@@ -25,6 +25,13 @@ pub enum Harness {
     Agy,
 }
 
+/// The harnesses not offered on Windows, each with why ([`Harness::unavailable`]): data, so that no
+/// code tells one harness from another for it.
+const NOT_ON_WINDOWS: &[(Harness, &str)] = &[(
+    Harness::Agy,
+    "agy is not offered on Windows yet: its first release is for the Mac",
+)];
+
 impl Harness {
     /// Every harness, in the order the page lists them.
     pub const ALL: [Harness; 6] = [
@@ -39,8 +46,13 @@ impl Harness {
     /// Why this harness is not offered on this system, where it is not: agy's first release is
     /// for the Mac (the owner's word, T-1861), until a live Windows run on it passes.
     pub fn unavailable(self, windows: bool) -> Option<&'static str> {
-        (windows && self == Harness::Agy)
-            .then_some("agy is not offered on Windows yet: its first release is for the Mac")
+        if !windows {
+            return None;
+        }
+        NOT_ON_WINDOWS
+            .iter()
+            .find(|(held, _)| *held == self)
+            .map(|(_, why)| *why)
     }
 
     /// The CLI's own name (`claude`), as the page and the launcher say it.
