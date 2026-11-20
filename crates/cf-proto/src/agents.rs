@@ -21,16 +21,19 @@ pub enum Harness {
     /// Meta's Muse Code (`muse`): detected and read since 3.0.6 (T-703); no
     /// window is opened on it yet.
     Muse,
+    /// Google's Antigravity CLI (`agy`): the sixth harness (T-1861).
+    Agy,
 }
 
 impl Harness {
     /// Every harness, in the order the page lists them.
-    pub const ALL: [Harness; 5] = [
+    pub const ALL: [Harness; 6] = [
         Harness::Claude,
         Harness::Codex,
         Harness::Pi,
         Harness::Devin,
         Harness::Muse,
+        Harness::Agy,
     ];
 
     /// The CLI's own name (`claude`), as the page and the launcher say it.
@@ -41,6 +44,7 @@ impl Harness {
             Harness::Pi => "pi",
             Harness::Devin => "devin",
             Harness::Muse => "muse",
+            Harness::Agy => "agy",
         }
     }
 
@@ -166,6 +170,9 @@ impl Harness {
                 "TRACEPARENT",
                 "TRACESTATE",
             ],
+            // Only what agy's binary names (1.5.13, T-1861): `GEMINI_CLI`, the mark Google's
+            // CLIs give the shells they start. Its shell is not yet seen live (no login ran).
+            Harness::Agy => &["GEMINI_CLI"],
         }
     }
 }
@@ -388,6 +395,7 @@ mod tests {
             (Harness::Pi, "pi", "pi"),
             (Harness::Devin, "devin", "devin"),
             (Harness::Muse, "muse", "muse"),
+            (Harness::Agy, "agy", "agy"),
         ];
         for (harness, name, kind) in names {
             assert_eq!(harness.as_str(), name);
@@ -533,7 +541,7 @@ mod tests {
     #[test]
     fn the_harnesses_are_listed_as_the_page_lists_them() {
         let names: Vec<_> = Harness::ALL.into_iter().map(Harness::as_str).collect();
-        assert_eq!(names, ["claude", "codex", "pi", "devin", "muse"]);
+        assert_eq!(names, ["claude", "codex", "pi", "devin", "muse", "agy"]);
     }
 
     #[test]

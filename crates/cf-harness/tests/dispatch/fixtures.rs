@@ -364,12 +364,12 @@ fn the_vocabulary_is_the_enum_s_own() {
     let words = Vocabulary::of_the_product();
     assert_eq!(
         words.ids.iter().map(String::as_str).collect::<Vec<_>>(),
-        ["claude", "codex", "devin", "muse", "pi"]
+        ["agy", "claude", "codex", "devin", "muse", "pi"]
     );
     // Claude's kind is the one word besides an id: the roster and the pages say `claude-code`.
     assert_eq!(
         words.kinds.iter().map(String::as_str).collect::<Vec<_>>(),
-        ["claude-code", "codex", "devin", "muse", "pi"]
+        ["agy", "claude-code", "codex", "devin", "muse", "pi"]
     );
     assert!(words.variants.contains("Muse") && words.variants.contains("Claude"));
 }

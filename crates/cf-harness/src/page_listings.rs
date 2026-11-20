@@ -21,6 +21,13 @@ fn recorded(path: &str) -> Value {
     serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()
 }
 
+fn recorded_text(path: &str) -> String {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(path);
+    std::fs::read_to_string(&path).unwrap()
+}
+
 /// Each harness's listing, by its program's name, as its adapter reads its recording.
 fn listings() -> Vec<(&'static str, ModelListing)> {
     vec![
@@ -49,6 +56,10 @@ fn listings() -> Vec<(&'static str, ModelListing)> {
             "muse",
             crate::muse::models::parse(&recorded("muse/msp-model-list.json")["result"], AT)
                 .unwrap(),
+        ),
+        (
+            "agy",
+            crate::agy::models::parse(&recorded_text("agy/agy-models.txt"), AT).unwrap(),
         ),
     ]
 }

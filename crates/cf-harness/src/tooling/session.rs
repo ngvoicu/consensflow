@@ -40,7 +40,7 @@ pub(super) fn newest(
     match harness {
         Harness::Devin => devin_session(workspace, since_ms, env),
         Harness::Codex => codex_session(workspace, since_ms, env),
-        Harness::Claude | Harness::Pi => Err(format!(
+        Harness::Claude | Harness::Pi | Harness::Agy => Err(format!(
             "{kind} opens on a session id of its own choosing: none to find"
         )),
         Harness::Muse => muse_session(workspace, since_ms, env),

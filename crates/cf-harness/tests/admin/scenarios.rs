@@ -451,13 +451,38 @@ fn expected(scenario: &Value, index: usize) -> Value {
 
 /// Plays one scenario, and says each step where Rust answers otherwise than
 /// Node.
+/// What Node answered knew five harnesses: agy (the sixth, T-1861) is left out of what the
+/// admin answers before it is compared with the recordings, wherever it is named, and is held by
+/// its own tests.
+fn without_agy(value: Value) -> Value {
+    match value {
+        Value::Array(items) => Value::Array(
+            items
+                .into_iter()
+                .filter(|item| {
+                    item.as_str() != Some("agy")
+                        && item.get("id").and_then(Value::as_str) != Some("agy")
+                })
+                .map(without_agy)
+                .collect(),
+        ),
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .filter(|(name, _)| name != "agy")
+                .map(|(name, item)| (name, without_agy(item)))
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
 fn play(scenario: &Value) -> Vec<String> {
     let name = field(scenario, "name");
     let dir = tempfile::tempdir().unwrap();
     let mut play = Play::new(scenario, root_of(dir.path()));
     let mut differing = Vec::new();
     for (index, step) in scenario["steps"].as_array().unwrap().iter().enumerate() {
-        let actual = play.step(index, step);
+        let actual = without_agy(play.step(index, step));
         let node = expected(scenario, index);
         if text(&actual) != text(&node) {
             differing.push(format!(

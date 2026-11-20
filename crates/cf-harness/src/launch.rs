@@ -7,6 +7,7 @@ use std::rc::Rc;
 use cf_base::env::Env;
 use cf_proto::agents::Harness;
 
+use crate::agy::AgyAdapter;
 use crate::claude::ClaudeAdapter;
 use crate::codex::CodexAdapter;
 use crate::contract::Adapter;
@@ -23,6 +24,7 @@ pub fn adapter(harness: Harness, services: &Services) -> Rc<dyn Adapter> {
         Harness::Devin => Rc::new(DevinAdapter::new(services)),
         Harness::Pi => Rc::new(PiAdapter::new(services)),
         Harness::Muse => Rc::new(MuseAdapter::new(services)),
+        Harness::Agy => Rc::new(AgyAdapter::new(services)),
     }
 }
 
@@ -37,6 +39,6 @@ pub(crate) fn background_work(harness: Harness, env: &Env) -> Option<(Vec<PathBu
             crate::codex::memories::memories_folders(env),
             crate::codex::memories::WORDS,
         )),
-        Harness::Claude | Harness::Devin | Harness::Pi | Harness::Muse => None,
+        Harness::Claude | Harness::Devin | Harness::Pi | Harness::Muse | Harness::Agy => None,
     }
 }

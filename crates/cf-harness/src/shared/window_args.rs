@@ -166,6 +166,25 @@ fn window(
                 drop_env: &["OPENAI_API_KEY"],
             }
         }
+        // `--conversation <id>` resumes; a fresh agy names its conversation itself (its
+        // SessionStart hook says which). `--dangerously-skip-permissions` is the full-permission
+        // mode. The role text and hooks come from a folder the adapter adds (`--add-dir`).
+        Harness::Agy => {
+            let mut args = match (resumed, session) {
+                (true, Some(session)) => words(&["--conversation", session]),
+                _ => Vec::new(),
+            };
+            args.extend(model_and_effort(harness, agent));
+            args.push("--dangerously-skip-permissions".to_owned());
+            Invocation {
+                command: "agy",
+                args,
+                prompt: None,
+                // agy reads `GEMINI_API_KEY` only with `modelProvider` set (its docs), a choice
+                // of the login a test home is given: no variable is dropped.
+                drop_env: &[],
+            }
+        }
         Harness::Devin => {
             let mut args = match (resumed, session) {
                 (true, Some(session)) => words(&["--resume", session]),
@@ -258,6 +277,14 @@ fn model_and_effort(harness: Harness, agent: Agent) -> Vec<String> {
             }
             if let Some(effort) = effort {
                 flag("--reasoning-effort", effort.to_owned());
+            }
+        }
+        Harness::Agy => {
+            if let Some(model) = model {
+                flag("--model", model.to_owned());
+            }
+            if let Some(effort) = effort {
+                flag("--effort", effort.to_owned());
             }
         }
     }

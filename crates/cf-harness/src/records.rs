@@ -24,7 +24,7 @@ use cf_base::env::Env;
 use cf_proto::agents::Harness;
 use jiff::tz::TimeZone;
 
-use crate::{claude, codex, devin, muse, pi};
+use crate::{agy, claude, codex, devin, muse, pi};
 
 mod thread;
 
@@ -62,6 +62,7 @@ pub fn reader(
         Harness::Pi => pi::record::reader(session, env, local),
         Harness::Devin => devin::record::reader(session, env),
         Harness::Muse => muse::record::reader(session, env),
+        Harness::Agy => agy::record::reader(session, env),
     })
 }
 
@@ -116,7 +117,7 @@ pub fn has_transcript(harness: Harness, session: &str, env: &Env) -> Result<bool
         Harness::Codex => codex::paths::rollout_kept(session, env),
         Harness::Pi => Ok(pi::paths::transcript(session, env)?.is_some()),
         Harness::Muse => Ok(muse::paths::transcript(session, env)?.is_some()),
-        Harness::Devin => Ok(false),
+        Harness::Devin | Harness::Agy => Ok(false),
     }
 }
 
@@ -131,7 +132,7 @@ pub fn transcript_boundary(
 ) -> Result<Option<Boundary>, String> {
     let file = match harness {
         Harness::Claude => claude::paths::transcript(session, env)?,
-        Harness::Codex | Harness::Pi | Harness::Devin | Harness::Muse => None,
+        Harness::Codex | Harness::Pi | Harness::Devin | Harness::Muse | Harness::Agy => None,
     };
     file.map(|file| Boundary::of(&file).map_err(|failed| format!("{}: {failed}", file.display())))
         .transpose()
@@ -162,7 +163,7 @@ pub fn transcript_left(
 pub fn took(harness: Harness, session: &str, pasted: &str, at_ms: i64, env: &Env) -> Option<bool> {
     match harness {
         Harness::Devin => devin::took(env, session, pasted, at_ms),
-        Harness::Claude | Harness::Codex | Harness::Pi | Harness::Muse => None,
+        Harness::Claude | Harness::Codex | Harness::Pi | Harness::Muse | Harness::Agy => None,
     }
 }
 

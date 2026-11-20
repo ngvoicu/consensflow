@@ -26,12 +26,13 @@ use crate::shared::paths::{home, set};
 /// Every harness, in the order Node's harness list had them: the order
 /// detection answers in and the Harnesses page lists its rows in. It is not
 /// [`Harness::ALL`]'s, the roster's.
-const DETECTION_ORDER: [Harness; 5] = [
+const DETECTION_ORDER: [Harness; 6] = [
     Harness::Devin,
     Harness::Claude,
     Harness::Codex,
     Harness::Pi,
     Harness::Muse,
+    Harness::Agy,
 ];
 
 /// A harness whose CLI is installed here, as `detectHarnesses` lists it.
@@ -55,6 +56,8 @@ fn locations(harness: Harness) -> &'static [&'static [&'static str]] {
         // Muse's installer (`install.sh`): its launcher and the binaries it runs, in
         // `.local/bin` on macOS and Linux. On Windows it is elsewhere ([`windows_programs`]).
         Harness::Muse => &[&[".local", "bin"]],
+        // agy 1.5.13 installed itself in `.local/bin` on macOS; Windows is not probed.
+        Harness::Agy => &[&[".local", "bin"]],
     }
 }
 
@@ -171,7 +174,7 @@ pub fn harness_path(harness: Harness, env: &Env) -> Option<PathBuf> {
 }
 
 /// All supported harnesses, whether installed or not (`knownHarnesses`).
-pub fn known_harnesses() -> [Harness; 5] {
+pub fn known_harnesses() -> [Harness; 6] {
     DETECTION_ORDER
 }
 

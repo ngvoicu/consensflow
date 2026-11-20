@@ -306,7 +306,7 @@ fn inherited_harness_homes() -> Vec<PathBuf> {
         "LOCALAPPDATA",
     ] {
         if let Some(base) = inherited_path(name) {
-            for harness in ["claude", "codex", "pi", "devin", "muse"] {
+            for harness in ["claude", "codex", "pi", "devin", "muse", "agy"] {
                 forbidden.push(base.join(harness));
             }
         }

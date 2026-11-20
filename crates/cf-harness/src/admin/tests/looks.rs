@@ -220,8 +220,9 @@ fn every_harness_is_looked_at_at_once_each_asked_its_own_version_and_release() {
     fixture.latest.says(Harness::Muse, "1.4.14-R1");
     let rows = fixture.check(None, false);
     let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
-    assert_eq!(ids, ["devin", "claude", "codex", "pi", "muse"]);
-    assert!(rows
+    assert_eq!(ids, ["devin", "claude", "codex", "pi", "muse", "agy"]);
+    // agy is not installed here: its row says no update, as any missing CLI's does.
+    assert!(rows[..5]
         .iter()
         .all(|row| matches!(row.update, Update::Available(_))));
     let Update::Available(release) = &rows[4].update else {

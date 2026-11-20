@@ -1,0 +1,173 @@
+//! agy's windows. Each launch runs `agy` in full permission (`--dangerously-skip-permissions`,
+//! the posture of every harness: decisions/2026-09-19-yolo-everywhere), on its agent's model and
+//! effort, with its role text and hooks in a folder of ConsensFlow's own that agy is told to
+//! read as one more workspace folder (`--add-dir`, [`super::install`]): nothing is written into
+//! the person's project or into agy's global `~/.gemini`. A conversation is resumed with
+//! `--conversation <id>`. No first message is on the command line: it is pasted once the
+//! window has drawn ([`FirstMessage::Delivered`]).
+//!
+//! Not proven (T-1861 step 1, no login could run agy): the keys that interrupt and that empty
+//! its input box, how it reads a paste, its self-updater (which has a lock and a last-check file
+//! in its data folder, and no switch that stops it was found), the Windows install, and that its
+//! members have no question tool. Each stands as the default of every window until a signed-in
+//! run shows it.
+
+use std::rc::Rc;
+
+use cf_base::env::Env;
+use cf_proto::agents::Harness;
+use cf_proto::models::ModelListing;
+use cf_proto::specs::Variant;
+
+use super::install;
+use super::window::AgyWindow;
+use crate::contract::{
+    Adapter, FirstMessage, Input, Launch, LaunchId, NoDefault, Prepared, Skill, Specs, Work,
+};
+use crate::detect::executable;
+use crate::seams::Services;
+use crate::shared::paths::{agents_skills, home};
+use crate::shared::{specmint, window_args};
+
+/// The key that empties agy's input box: Control-U, the line editors' own. Unproven in agy.
+pub(super) const CLEAR_INPUT: [u8; 1] = [0x15];
+
+/// The variable agy's binary names for switching its updater off (a string of 1.5.13, found
+/// with `strings`: `AGY_CLI_DISABLE_AUTO_UPDATE`). Unproven: a run that signs in has not shown
+/// that the updater stays still with it set; `agy models` creates its updater folder either way.
+pub(super) const NO_UPDATE: (&str, &str) = ("AGY_CLI_DISABLE_AUTO_UPDATE", "1");
+
+/// agy, as the engine launches its windows.
+pub struct AgyAdapter {
+    services: Services,
+}
+
+impl AgyAdapter {
+    /// The adapter of the windows the engine's `services` serve.
+    pub fn new(services: &Services) -> Self {
+        Self {
+            services: services.clone(),
+        }
+    }
+
+    fn env(&self) -> &Env {
+        &self.services.env
+    }
+}
+
+/// The folders agy keeps the skills a person installed in, which a chief given specs finds its
+/// Specmint in where it is there (docs: `~/.gemini/skills`, `~/.gemini/antigravity-cli/skills`).
+fn skill_roots(env: &Env) -> Vec<String> {
+    let mut roots = Vec::new();
+    if let Ok(home) = home(env) {
+        for parts in [
+            [".gemini", "skills"].as_slice(),
+            [".gemini", "antigravity-cli", "skills"].as_slice(),
+        ] {
+            let mut all = vec![home.as_str()];
+            all.extend(parts);
+            roots.push(cf_base::path::join(&all));
+        }
+    }
+    roots.extend(agents_skills(env).ok());
+    roots
+}
+
+impl Adapter for AgyAdapter {
+    /// agy keeps the machine's one login (its keyring entry), which all its windows use.
+    fn one_login(&self) -> bool {
+        true
+    }
+
+    fn models(&self, _fetch: bool) -> Work<'_, Result<ModelListing, String>> {
+        Box::pin(super::models::listed(
+            self.env(),
+            &*self.services.processes,
+            &*self.services.time,
+        ))
+    }
+
+    fn model_gone(&self, words: &str, asked: &str) -> bool {
+        super::models::gone(words, asked)
+    }
+
+    fn default_model(&self) -> Work<'_, Result<Option<String>, NoDefault>> {
+        Box::pin(super::models::default_model(
+            self.env(),
+            &*self.services.processes,
+            &*self.services.time,
+        ))
+    }
+
+    fn prepare<'a>(&'a self, launch: &'a Launch<'a>) -> Work<'a, Result<Prepared, String>> {
+        Box::pin(async move {
+            let env = self.env();
+            let executable = executable(Harness::Agy, env)?;
+            let installed = install::write(
+                env,
+                launch.id,
+                launch.role,
+                launch.instructions,
+                &self.services.bundle.pane_cf,
+            )?;
+            let mut argv = vec![
+                executable,
+                "--add-dir".to_owned(),
+                installed.add_dir.clone(),
+            ];
+            if let Some(copy) = specmint::write_own(Harness::Agy, env, launch)? {
+                argv.extend(["--add-dir".to_owned(), copy.root]);
+            }
+            let agent = launch.agent.unwrap_or_default();
+            let open = if launch.resume.is_none() {
+                window_args::start
+            } else {
+                window_args::resume
+            };
+            let invocation = open(Harness::Agy, agent, launch.resume, None)
+                .ok_or_else(|| "an agy window opens on a conversation id".to_owned())?;
+            argv.extend(invocation.args);
+            Ok(Prepared {
+                argv,
+                env: vec![(NO_UPDATE.0.to_owned(), NO_UPDATE.1.to_owned())],
+                drop_env: invocation
+                    .drop_env
+                    .iter()
+                    .map(|&name| name.to_owned())
+                    .collect(),
+                native_session: launch.resume.map(str::to_owned),
+                window: Rc::new(AgyWindow::new(
+                    &self.services,
+                    launch.resume,
+                    installed.events,
+                    launch.first_message_ms,
+                )),
+            })
+        })
+    }
+
+    fn first_message(&self) -> FirstMessage {
+        FirstMessage::Delivered
+    }
+
+    fn input(&self) -> Input {
+        Input::Pasted {
+            clear: &CLEAR_INPUT,
+        }
+    }
+
+    fn specmint(&self, variant: Variant, folder: &str) -> Result<Skill, String> {
+        let env = self.env();
+        specmint::place(
+            Harness::Agy,
+            env,
+            variant,
+            folder,
+            specmint::installed(&skill_roots(env), variant),
+        )
+    }
+
+    fn place_specmint(&self, specs: &Specs<'_>, id: &LaunchId) -> Result<(), String> {
+        specmint::write_own_of(Harness::Agy, self.env(), Some(*specs), id).map(|_| ())
+    }
+}

@@ -18,7 +18,7 @@ use cf_base::env::Env;
 use cf_base::js;
 use cf_board::door::{self, DOOR_WAIT};
 use cf_board::Board;
-use cf_harness::{claude, devin, muse};
+use cf_harness::{claude, devin, hook_capture, muse};
 use cf_proto::questions::{Answer, Question, Reply};
 
 pub fn run(
@@ -69,6 +69,13 @@ pub fn run(
                 .and_then(|part| part.to_str())
                 .and_then(|part| part.parse().ok())
                 .unwrap_or(0),
+        ),
+        // agy sends each hook its event's payload: written down in the launch's events
+        // file, the window's record, and nothing said back.
+        Some("capture") => hook_capture::event_hook(
+            input,
+            args.first().map(Path::new),
+            args.get(1).and_then(|event| event.to_str()),
         ),
         _ => None,
     };

@@ -226,3 +226,31 @@ fn a_model_and_effort_picked_reach_each_harness_s_window_as_it_takes_them() {
         assert!(args.contains(&flags.join(" ")), "{harness:?}: {args}");
     }
 }
+
+#[test]
+fn an_agy_window_runs_in_full_permission_on_its_model_and_effort_and_resumes_by_conversation() {
+    let agent = Agent {
+        model: Some("gemini-4-neon-high"),
+        effort: Some("high"),
+        thinking: None,
+        designer: false,
+    };
+    let fresh = start(Harness::Agy, agent, None, None).unwrap();
+    assert_eq!(fresh.command, "agy");
+    assert_eq!(
+        fresh.args,
+        [
+            "--model",
+            "gemini-4-neon-high",
+            "--effort",
+            "high",
+            "--dangerously-skip-permissions"
+        ]
+    );
+    assert_eq!(fresh.prompt, None);
+    let resumed = resume(Harness::Agy, agent, Some("c-1"), None).unwrap();
+    assert_eq!(&resumed.args[..2], ["--conversation", "c-1"]);
+    assert!(resume(Harness::Agy, agent, None, None).is_none());
+    let bare = start(Harness::Agy, Agent::default(), None, None).unwrap();
+    assert_eq!(bare.args, ["--dangerously-skip-permissions"]);
+}

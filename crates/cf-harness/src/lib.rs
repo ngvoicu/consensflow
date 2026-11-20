@@ -25,12 +25,14 @@ mod standin_boot {
 }
 
 pub mod admin;
+pub mod agy;
 pub mod background;
 pub mod claude;
 pub mod codex;
 pub mod contract;
 pub mod detect;
 pub mod devin;
+pub mod hook_capture;
 pub mod launch;
 pub mod muse;
 #[cfg(test)]
