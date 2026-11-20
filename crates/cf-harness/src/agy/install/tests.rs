@@ -32,7 +32,10 @@ fn a_launch_writes_its_role_and_hooks_in_consensflows_own_folder_and_nowhere_els
     assert!(installed
         .add_dir
         .starts_with(&*home.path().to_string_lossy().into_owned()));
-    assert!(installed.add_dir.contains("integrations/agy/"));
+    assert!(installed
+        .add_dir
+        .replace('\\', "/")
+        .contains("integrations/agy/"));
     // Neither the project nor agy's own folder is touched.
     assert_eq!(fs::read_dir(project.path()).unwrap().count(), 0);
     assert!(!home.path().join(".gemini").exists());
