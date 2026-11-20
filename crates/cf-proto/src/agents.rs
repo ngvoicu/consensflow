@@ -36,6 +36,13 @@ impl Harness {
         Harness::Agy,
     ];
 
+    /// Why this harness is not offered on this system, where it is not: agy's first release is
+    /// for the Mac (the owner's word, T-1861), until a live Windows run on it passes.
+    pub fn unavailable(self, windows: bool) -> Option<&'static str> {
+        (windows && self == Harness::Agy)
+            .then_some("agy is not offered on Windows yet: its first release is for the Mac")
+    }
+
     /// The CLI's own name (`claude`), as the page and the launcher say it.
     pub fn as_str(self) -> &'static str {
         match self {

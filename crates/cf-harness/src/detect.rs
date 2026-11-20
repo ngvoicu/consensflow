@@ -163,6 +163,9 @@ fn managed(harness: Harness, env: &Env) -> Vec<PathBuf> {
 /// CLI is found where one was: a Pi in npm's folder is still the Pi found when
 /// a managed one is there too.
 pub fn harness_path(harness: Harness, env: &Env) -> Option<PathBuf> {
+    if harness.unavailable(env.on_windows()).is_some() {
+        return None;
+    }
     let command = harness.as_str();
     cf_process::on_search_path(command, env).or_else(|| {
         let folders = homed(harness, env).into_iter().chain(npm_global(env));
@@ -205,7 +208,12 @@ pub fn detect_harnesses(env: &Env) -> Vec<Detected> {
 pub(crate) fn executable(harness: Harness, env: &Env) -> Result<String, String> {
     harness_path(harness, env)
         .map(|path| path.to_string_lossy().into_owned())
-        .ok_or_else(|| format!("{} is not installed on this machine", harness.as_str()))
+        .ok_or_else(|| {
+            harness.unavailable(env.on_windows()).map_or_else(
+                || format!("{} is not installed on this machine", harness.as_str()),
+                str::to_owned,
+            )
+        })
 }
 
 #[cfg(test)]

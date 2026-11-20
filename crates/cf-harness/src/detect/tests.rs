@@ -113,3 +113,36 @@ fn the_installed_and_the_missing_are_told_apart_each_in_the_order_of_the_list() 
         r#"[{"id":"devin","command":"devin"},{"id":"codex","command":"codex"},{"id":"pi","command":"pi"}]"#
     );
 }
+
+/// agy's first release is the Mac's: on Windows it is not found whatever is installed, and its
+/// refusal says why (T-1861).
+#[test]
+fn agy_is_found_on_the_mac_and_on_windows_is_not_offered_with_its_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    startable(&bin.join("agy"));
+    startable(&bin.join("agy.exe"));
+    let vars = |os: &str| {
+        Env::from_vars([
+            ("HOME", dir.path().to_str().unwrap()),
+            ("PATH", bin.to_str().unwrap()),
+            ("OS", os),
+        ])
+    };
+    let mac = vars("Darwin");
+    if !cfg!(windows) {
+        assert_eq!(harness_path(Harness::Agy, &mac), Some(bin.join("agy")));
+    }
+    let windows = vars("Windows_NT");
+    assert_eq!(harness_path(Harness::Agy, &windows), None);
+    assert_eq!(
+        executable(Harness::Agy, &windows),
+        Err("agy is not offered on Windows yet: its first release is for the Mac".to_owned())
+    );
+    assert!(missing_harnesses(&windows).contains(&Harness::Agy));
+    // Every other harness is offered wherever it is installed.
+    assert!(Harness::ALL
+        .into_iter()
+        .filter(|harness| *harness != Harness::Agy)
+        .all(|harness| harness.unavailable(true).is_none()));
+}
