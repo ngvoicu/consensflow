@@ -6711,6 +6711,7 @@ test('the chief is picked as a harness, then a model it lists, then an effort it
       ['Pi', false],
       ['Devin', false],
       ['Muse Code', false],
+      ['agy', false],
     ])
     await expect(harness).toHaveValue('')
     await expect(models).toBeDisabled()
@@ -7002,6 +7003,7 @@ test("adds a member on a model its harness lists, the harness's own listing, nev
     ['Pi', false],
     ['Devin', false],
     ['Muse Code', false],
+    ['agy', false],
   ])
   await expect(models).toBeDisabled()
   await harness.selectOption({ label: 'Claude Code' })
@@ -7107,7 +7109,7 @@ test("Refresh beside the chief's model reads the picked harness's models again, 
     await expect(models.locator('option')).toHaveText(['Pick a model', 'swe-2', 'swe-3'])
     // Every installed harness was read as the dialog opened, and Devin once more at Refresh.
     expect(await calls(page, 'models.get')).toEqual([
-      ...['claude', 'codex', 'pi', 'devin', 'muse'].map((harness) => ({ harness })),
+      ...['claude', 'codex', 'pi', 'devin', 'muse', 'agy'].map((harness) => ({ harness })),
       { harness: 'devin', refresh: true },
     ])
     await page.evaluate(() => {
@@ -7445,6 +7447,7 @@ test('an image designer is picked on Codex alone, and Add member says so when Co
     ['Pi', false],
     ['Devin', false],
     ['Muse Code', false],
+    ['agy', false],
   ])
 })
 
@@ -7519,7 +7522,7 @@ test('takes a member off the staff once the human confirms', async ({ page }) =>
   await expect(page.locator('#status')).toHaveText('@zeus left the staff.')
 })
 
-const HARNESSES = ['claude', 'codex', 'devin', 'muse', 'pi']
+const HARNESSES = ['agy', 'claude', 'codex', 'devin', 'muse', 'pi']
 const harnessesAsked = async (page) =>
   (await calls(page, 'models.get')).map((body) => body.harness).sort()
 
@@ -9154,6 +9157,7 @@ test("offers a new project's chief only the harnesses installed here, and its st
     ['Codex', false],
     ['Pi', false],
     ['Muse Code', false],
+    ['agy', false],
   ])
   await expect(dialog.locator('tr[data-model="swe-1-6-slow"]')).toHaveCount(0)
   await expect(dialog.locator('tr[data-model="gpt-5.6-luna"]')).toHaveCount(1)
@@ -9162,6 +9166,7 @@ test("offers a new project's chief only the harnesses installed here, and its st
     ['Codex', false],
     ['Pi', false],
     ['Muse Code', false],
+    ['agy', false],
   ])
 })
 
@@ -9193,7 +9198,7 @@ test('refuses a new project when no harness is installed here, and says where to
   page,
 }) => {
   const data = model()
-  data.missing = ['claude', 'codex', 'pi', 'devin', 'muse']
+  data.missing = ['claude', 'codex', 'pi', 'devin', 'muse', 'agy']
   await open(page, data)
   await page.getByRole('button', { name: 'New project' }).click()
   await expect(page.locator('#status')).toHaveText(
@@ -10676,7 +10681,7 @@ test('opens Harnesses from Settings in a dialog where a check runs against the d
     const harnesses = await openScreen(page, 'Harnesses')
     await expect(harnesses).toBeVisible()
     const screen = harnesses.frameLocator('iframe')
-    await expect(screen.locator('.host')).toHaveCount(5)
+    await expect(screen.locator('.host')).toHaveCount(6)
     await expect(
       screen.locator('.host').filter({ has: screen.locator('strong', { hasText: /^pi$/ }) }),
     ).toContainText('Version 1.2.3')
@@ -15676,6 +15681,7 @@ test('switches the chief from its card to a harness installed here and a model o
     ['Codex', false],
     ['Pi', false],
     ['Muse Code', false],
+    ['agy', false],
   ])
   // Only the harness and model the chief is on are no switch: another model of its
   // harness is a fresh conversation with the handoff.
@@ -15790,7 +15796,7 @@ test('refuses Switch chief when no harness is installed here, and says where to 
   page,
 }) => {
   const data = model()
-  data.missing = ['claude', 'codex', 'pi', 'devin', 'muse']
+  data.missing = ['claude', 'codex', 'pi', 'devin', 'muse', 'agy']
   await open(page, data)
   await page.getByRole('button', { name: 'Switch the chief to another harness or model' }).click()
   await expect(page.locator('#status')).toHaveText(
