@@ -1178,11 +1178,13 @@ mod tests {
     /// The cheap models, as [`given`] has them.
     fn cheap_ones() -> Vec<(String, Option<String>)> {
         Harness::ALL
+            .into_iter()
+            .chain([Harness::Agy])
             .map(|harness| {
                 let (name, effort) = cheap(harness);
                 on(name, effort)
             })
-            .to_vec()
+            .collect()
     }
 
     fn refused(models: &str, claude: Option<&str>) -> String {
@@ -1226,6 +1228,7 @@ mod tests {
                 on("swe-2", Some("max")),
                 on("gpt-6.1-sol", Some("high")),
                 on("muse-spark-1.3", Some("minimal")),
+                on("gpt-oss-120b-medium", None),
             ]
         );
         // Spaces around a piece, a harness, a model or an effort are let be, and so is
@@ -1361,7 +1364,7 @@ mod tests {
             models.line(),
             "the models --models and the cheap ones give: claude claude-sonnet-5-5; \
              pi openai/gpt-6-luna; devin swe-2, effort medium; codex gpt-6.1-sol, effort high; \
-             muse muse-spark-1.3, effort minimal"
+             muse muse-spark-1.3, effort minimal; agy gpt-oss-120b-medium"
         );
         // What a window launched on an agent runs on is the agent's: Pi's effort is its
         // thinking, and the stand-in agent's windows run on nothing of a harness.
