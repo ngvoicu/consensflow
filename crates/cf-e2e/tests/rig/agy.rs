@@ -48,3 +48,36 @@ fn an_agy_worker_takes_a_task_in_a_window_whose_conversation_its_hook_names_and_
     rig.close()?;
     Ok(())
 }
+
+#[test]
+fn an_agy_chief_runs_cf_in_its_shell_and_the_task_it_gives_reaches_its_worker() -> Outcome {
+    let rig = Rig::start(config().agy(FAKE_AGY))?;
+    rig.stand_ins(&json!({
+        "schemaVersion": 1,
+        "agents": [
+            { "id": "chief", "kind": "agy", "model": "gpt-oss-120b-medium" },
+            { "id": "agy-worker", "kind": "agy", "model": "gpt-oss-120b-medium", "workTier": "standard" },
+        ],
+    }))?;
+    let project = Project::open(&rig, "chief", json!({}))?;
+    project.add_member("agy-worker")?;
+    rig.tell(
+        project.id(),
+        "RUN: cf task add --tier standard \"Reply with exactly: AGY_CHIEF_DONE\"",
+    )?;
+    rig.wait_for("the worker to answer the chief's task", secs(120), || {
+        Ok(matches!(
+            project.task(1)?["state"].as_str(),
+            Some("done" | "accepted" | "failed" | "paused")
+        ))
+    })?;
+    let task = project.task(1)?;
+    assert!(
+        matches!(task["state"].as_str(), Some("done" | "accepted")),
+        "T-1: {task}\n{}\n{}",
+        rig.log(),
+        rig.failure_report()
+    );
+    rig.close()?;
+    Ok(())
+}
