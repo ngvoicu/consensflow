@@ -50,6 +50,8 @@ fn a_window_is_at_rest_by_its_footer_and_not_while_it_works_or_asks_to_trust() {
     let work = "⣷  Generating...\n──────\n>\n──────\nesc to cancelauto · GPT-OSS 120B (Medium)";
     assert!(at_rest(&screen(rest)));
     assert!(!at_rest(&screen(work)));
+    // A redraw caught halfway can show both footers: the work sign wins.
+    assert!(!at_rest(&screen(&format!("{work}\n{rest}"))));
     assert!(!at_rest(&screen(TRUST_ON_YES)));
     assert!(!at_rest(&[]));
 }
