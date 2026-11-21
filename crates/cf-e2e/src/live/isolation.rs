@@ -332,21 +332,50 @@ impl Plan {
     /// login file of the kept home `kept`, which the guard compares by its metadata and never reads.
     /// agy writes its conversations, its settings and its logs below that `HOME`.
     fn agy(kept: &Path) -> Self {
-        let login = kept
-            .join(".gemini")
-            .join("antigravity-cli")
-            .join("antigravity-oauth-token");
+        let app = kept.join(".gemini").join("antigravity-cli");
+        let login = app.join("antigravity-oauth-token");
+        // What a first start of agy asks (a colour scheme, the terms) is answered in these files
+        // of the kept home, which hold no login: without them a window opens on its onboarding.
+        let settled = [
+            (
+                "antigravity-cli/antigravity-oauth-token",
+                app.join("antigravity-oauth-token"),
+            ),
+            ("antigravity-cli/settings.json", app.join("settings.json")),
+            (
+                "antigravity-cli/cache/onboarding.json",
+                app.join("cache").join("onboarding.json"),
+            ),
+            (
+                "antigravity-cli/cache/default_project_id.txt",
+                app.join("cache").join("default_project_id.txt"),
+            ),
+            (
+                "config/config.json",
+                kept.join(".gemini").join("config").join("config.json"),
+            ),
+            (
+                "config/projects/default-cli-project.json",
+                kept.join(".gemini")
+                    .join("config")
+                    .join("projects")
+                    .join("default-cli-project.json"),
+            ),
+        ];
         Self {
             folders: Vec::new(),
             vars: vec![("HOME", "agy-home".into())],
             set: Vec::new(),
-            seeds: vec![Seed::Copy {
-                from: login.clone(),
-                to: "agy-home/.gemini/antigravity-cli/antigravity-oauth-token".into(),
-                // Copied as it is, never read: the kit knows no format of it, and the kept home
-                // holds a test login of the owner's making, not his own account's files.
-                login: false,
-            }],
+            seeds: settled
+                .iter()
+                .map(|(to, from)| Seed::Copy {
+                    from: from.clone(),
+                    to: PathBuf::from("agy-home/.gemini").join(to),
+                    // Copied as they are, never read: the kit knows no format of the login, and
+                    // the kept home holds a test login of the owner's making.
+                    login: false,
+                })
+                .collect(),
             watched: vec![login.clone()],
             login_watched: vec![login.clone()],
             records: Vec::new(),
