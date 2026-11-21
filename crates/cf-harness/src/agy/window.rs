@@ -107,19 +107,22 @@ fn shows(screen: &[String], words: &str) -> bool {
     screen.iter().any(|line| line.contains(words))
 }
 
-/// Whether `screen` draws `words` as its footer: the line right under a rule across the screen
-/// (the input box's lower one) that begins with them (`live/ok`). A line of a conversation that
-/// quotes the words, or begins with them, sits under no rule of the box and is no footer.
+/// Whether `screen` draws `words` as its footer (`live/ok`): the last line drawn, or the line
+/// right under a rule across the screen (the input box's lower one; a tail of the screen the
+/// engine reads may begin below the rule's row). A line of a conversation that quotes the
+/// words, or begins with them, is above the box and is no footer.
 fn footer(screen: &[String], words: &str) -> bool {
     let mut rows = screen.iter().filter(|line| !line.trim().is_empty());
     let mut above = rows.next();
+    let mut last = above;
     for line in rows {
         if above.is_some_and(|rule| is_rule(rule)) && line.trim_start().starts_with(words) {
             return true;
         }
         above = Some(line);
+        last = Some(line);
     }
-    false
+    last.is_some_and(|line| line.trim_start().starts_with(words))
 }
 
 /// Where the trust dialog is on `screen`, where it is the live one: its question on a line of

@@ -360,3 +360,13 @@ fn a_resumed_window_that_opens_another_conversation_is_followed_by_its_start() {
     let failed = finished(silent.started());
     assert!(failed.is_err(), "no hook, no conversation: {failed:?}");
 }
+
+/// The engine reads the pane host's tail of the screen, which may begin below the box's lower
+/// rule: a footer that is the last line drawn is read as it is (the rig's agy cases held on it).
+#[test]
+fn a_footer_that_is_the_last_line_of_a_cut_tail_is_read() {
+    assert!(at_rest_on(REST_FOOTER));
+    assert!(at_rest_on(&format!(">\n{RULE}\n{REST_FOOTER}")));
+    assert!(!at_rest_on("esc to cancelauto · GPT-OSS 120B"));
+    assert!(!at_rest_on(&format!("{REST_FOOTER}\nan answer line")));
+}

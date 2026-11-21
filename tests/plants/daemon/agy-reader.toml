@@ -327,3 +327,14 @@ runs = ["agy-detect"]
 file = "crates/cf-harness/src/detect.rs"
 find = '''(!stand_in).then_some(why)'''
 replace = '''Some(why)'''
+
+[[plant]]
+name = "agy reader: the last line drawn is no footer"
+meant = "a_footer_that_is_the_last_line_of_a_cut_tail_is_read"
+runs = ["agy-window"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/window.rs"
+find = '''    last.is_some_and(|line| line.trim_start().starts_with(words))'''
+replace = '''    let _ = last;
+    false'''
