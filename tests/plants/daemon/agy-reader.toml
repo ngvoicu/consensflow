@@ -1,0 +1,85 @@
+# agy's reader and window decide where a turn ends, whether it was stopped or failed, and when the
+# window is at rest (T-1861): each plant takes one deciding line out, and the case named in
+# `meant` fails.
+#
+# Every name holds `agy reader`: `npm run plants:daemon -- "agy reader"` runs them all.
+
+[run]
+agy-record = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "agy::record::tests::"]
+agy-window = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "agy::window::tests::"]
+
+[[plant]]
+name = "agy reader: the answer of a model step with no call ends the turn"
+meant = "a_plain_answer_is_a_settled_turn_of_the_users_words_and_the_models"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''                    self.turn = if done { Turn::Answered } else { Turn::Open };'''
+replace = '''                    self.turn = Turn::Open;'''
+
+[[plant]]
+name = "agy reader: a tool call keeps the turn open for its result"
+meant = "a_tool_call_without_its_result_and_a_result_without_the_answer_keep_the_turn_open"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''                    self.last_call = call(calls);
+                    self.turn = Turn::Open;'''
+replace = '''                    self.last_call = call(calls);
+                    self.turn = Turn::Answered;'''
+
+[[plant]]
+name = "agy reader: an Escape's error step is an abort and no failure"
+meant = "an_escape_ends_the_turn_aborted_and_the_next_message_answers_on"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''self.turn = if said.contains(INTERRUPTED) {'''
+replace = '''self.turn = if said.contains(INTERRUPTED) && false {'''
+
+[[plant]]
+name = "agy reader: any other error step fails the turn"
+meant = "any_other_error_step_fails_the_turn_in_agys_own_words"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''                    Turn::Failed(said.to_owned())'''
+replace = '''                    Turn::Answered'''
+
+[[plant]]
+name = "agy reader: a user's message opens a turn"
+meant = "a_users_message_with_no_answer_yet_is_a_turn_in_flight"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''                item(Role::User, request(text("content")));
+                self.turn = Turn::Open;'''
+replace = '''                item(Role::User, request(text("content")));
+                self.turn = Turn::Idle;'''
+
+[[plant]]
+name = "agy reader: a window at work is not at rest"
+meant = "a_window_is_at_rest_by_its_footer_and_not_while_it_works_or_asks_to_trust"
+runs = ["agy-window"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/window.rs"
+find = '''shows(screen, REST_SIGN) && !shows(screen, WORK_SIGN) &&'''
+replace = '''shows(screen, REST_SIGN) &&'''
+
+[[plant]]
+name = "agy reader: the trust dialog on yes is answered with Enter"
+meant = "the_trust_dialog_is_answered_toward_yes_by_the_key_its_choice_needs"
+runs = ["agy-window"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/window.rs"
+find = '''    Some(if chosen(TRUST_YES) {
+        Question::Toward(ENTER)'''
+replace = '''    Some(if chosen(TRUST_YES) {
+        Question::Toward(DOWN)'''
