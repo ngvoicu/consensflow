@@ -20,7 +20,8 @@ use serde_json::Value;
 /// bridge sessions. (A word is what JavaScript's `\w` made it: ASCII.)
 const PERSONAL: [(&str, &str); 7] = [
     (r"/Users/", "/Users/jane/Projects/app"),
-    (r"/home/", "/home/jane/app"),
+    // A folder named `home` inside a placeholder path (`/kit/home/.gemini`) is no home folder.
+    (r"(?:^|[^A-Za-z0-9_.-])/home/", "/home/jane/app"),
     (
         r"/var/folders/",
         "/private/var/folders/5f/cy8ywl/T/muse-rec-1/work",
@@ -35,6 +36,24 @@ const PERSONAL: [(&str, &str); 7] = [
     ),
     (r"cse_0[A-Za-z0-9_]{6,}", "cse_01Abcdefg"),
     (r"session_0[A-Za-z0-9_]{6,}", "session_01Abcdefg"),
+];
+
+/// What a screen recording's redraws leave of the owner's folders even when a path is cut
+/// short (`/Users/` and the first letters of a name): the owner's home name, the repository's
+/// namespace and the kit's kept folders. A recording of any harness's window holds none of them.
+const FRAGMENTS: [(&str, &str); 6] = [
+    // The patterns and their samples are spelled in parts, so that this file holds none of the
+    // names it looks for.
+    (r"(?i)gabr[i]el", concat!("/Users/gab", "riel...")),
+    (r"(?i)voic[u]", concat!("...ngvoi", "cu/consens...")),
+    (r"(?i)kit-homes", "/trees/.kit-homes/agy"),
+    (
+        r"(?i)consensflow-trees",
+        concat!("ngvoi", "cu/consensflow-trees/.kit"),
+    ),
+    (r"(?i)agy-mac", "/.kit-homes/agy-mac/.gemini"),
+    // A path cut at its first folder: the start of `/Users`, with nothing after it.
+    (r"/Users?(?:[^A-Za-z0-9_.-]|$)", "/Users\\n"),
 ];
 
 fn folder(harness: &str) -> PathBuf {
@@ -220,6 +239,88 @@ fn all_workspace_fixtures_hold_no_account_user_workspace_ids_or_email() {
             }
             _ => assert!(!check.text(&text), "identity value in {}", path.display()),
         }
+    }
+}
+
+/// Every file under `folder`, as the workspace's fixture folders hold them.
+fn fixtures_under(crates: &std::path::Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(crates)? {
+        let folder = entry?.path().join("tests/fixtures");
+        if folder.is_dir() {
+            fixture_files(&folder, &mut files)?;
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+/// No harness's recording can carry the owner's folders: the folder patterns of the Claude, Muse
+/// and history checks run over every fixture of every crate, agy's among them (T-1881: the agy
+/// screen recording held the home's name and the repository's namespace in redraw fragments
+/// no check looked for), and the fragment patterns over every harness fixture that is not
+/// prose.
+#[test]
+fn no_fixture_of_any_harness_holds_a_folder_of_the_owner_or_a_fragment_of_one() {
+    let crates = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let harness_fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let files = fixtures_under(&crates).unwrap();
+    assert!(
+        files
+            .iter()
+            .any(|path| path.starts_with(harness_fixtures.join("agy"))),
+        "agy's fixtures are among them"
+    );
+    let folders: Vec<(Regex, &str)> = PERSONAL[..4]
+        .iter()
+        .map(|(pattern, _)| (Regex::new(pattern).unwrap(), *pattern))
+        .collect();
+    let fragments: Vec<(Regex, &str)> = FRAGMENTS
+        .iter()
+        .map(|(pattern, _)| (Regex::new(pattern).unwrap(), *pattern))
+        .collect();
+    for path in files {
+        let data = fs::read(&path).unwrap();
+        let text = String::from_utf8_lossy(&data);
+        for (found, pattern) in &folders {
+            assert!(
+                !found.is_match(&text),
+                "{} matches {pattern}",
+                path.display()
+            );
+        }
+        let prose = path.extension().is_some_and(|ext| ext == "md");
+        if path.starts_with(&harness_fixtures) && !prose {
+            for (found, pattern) in &fragments {
+                assert!(
+                    !found.is_match(&text),
+                    "{} matches {pattern}",
+                    path.display()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn what_the_fragment_check_looks_for_is_what_a_cut_redraw_has() {
+    for (pattern, sample) in FRAGMENTS {
+        assert!(
+            Regex::new(pattern).unwrap().is_match(sample),
+            "{pattern} does not find {sample}"
+        );
+    }
+    // Placeholder paths of the fixtures are not found.
+    for clean in ["/work/proj", "/kit/home/.gemini", "/Users-of-this"] {
+        assert!(
+            !FRAGMENTS
+                .iter()
+                .any(|(p, _)| Regex::new(p).unwrap().is_match(clean)),
+            "{clean}"
+        );
     }
 }
 
