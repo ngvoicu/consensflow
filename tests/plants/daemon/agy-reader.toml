@@ -35,13 +35,24 @@ find = '''filter(|stopped| **stopped == key)'''
 replace = '''filter(|_| true)'''
 
 [[plant]]
-name = "agy reader: a Stop that says agy goes on ends a turn"
+name = "agy reader: a Stop that says agy continues ends a turn"
 meant = "only_a_stop_that_names_the_turns_message_in_this_conversation_ends_it"
 runs = ["agy-record"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
 find = '''                && payload.get("continuationActive") != Some(&Value::Bool(true))
+'''
+replace = ''''''
+
+[[plant]]
+name = "agy reader: a Stop that says agy is not idle ends a turn"
+meant = "only_a_stop_that_names_the_turns_message_in_this_conversation_ends_it"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''                && payload.get("fullyIdle") != Some(&Value::Bool(false))
 '''
 replace = ''''''
 

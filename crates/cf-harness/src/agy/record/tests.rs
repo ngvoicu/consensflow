@@ -137,13 +137,19 @@ fn a_users_message_with_no_answer_yet_is_a_turn_in_flight() {
 /// A Stop for another message, or another conversation, or one that says agy goes on, ends nothing.
 #[test]
 fn only_a_stop_that_names_the_turns_message_in_this_conversation_ends_it() {
-    let continuing = json!({"event": "Stop", "payload": {
-        "conversationId": OK, "lastUserInput": ASK_OK, "continuationActive": true,
-        "fullyIdle": false}});
+    let goes_on = |active: bool, idle: bool| {
+        format!(
+            "{}\n",
+            json!({"event": "Stop", "payload": {
+                "conversationId": OK, "lastUserInput": ASK_OK, "continuationActive": active,
+                "fullyIdle": idle}})
+        )
+    };
     for events in [
         stop(OK, "Reply with exactly the word: other"),
         stop(TOOL, ASK_OK),
-        format!("{continuing}\n"),
+        goes_on(true, true),
+        goes_on(false, false),
         "not json\n".to_owned(),
     ] {
         let record = record(read(OK, &fixture("ok"), &events));
