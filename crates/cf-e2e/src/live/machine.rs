@@ -62,6 +62,9 @@ pub enum Harness {
     Devin,
     Codex,
     Muse,
+    /// Google's Antigravity CLI, run in the kit's kept home (`agy_home`): not in [`Harness::ALL`],
+    /// which a suite runs where its run names none, so that no suite spends its quota unasked.
+    Agy,
 }
 
 impl Harness {
@@ -85,12 +88,16 @@ impl Harness {
             Self::Devin => "devin",
             Self::Codex => "codex",
             Self::Muse => "muse",
+            Self::Agy => "agy",
         }
     }
 
     /// The harness a word on a command line names.
     pub fn from_name(word: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|harness| harness.name() == word)
+        Self::ALL
+            .into_iter()
+            .chain([Self::Agy])
+            .find(|harness| harness.name() == word)
     }
 
     /// What the roster calls its kind.
@@ -114,6 +121,8 @@ impl Harness {
             // Muse keeps its login's metadata in its config folder and the secret in the
             // system's keychain, which the run's windows reach by the user's name.
             Self::Muse => &[".config/muse"],
+            // Its login is in the kept home, which the run is given as its own.
+            Self::Agy => &[".gemini"],
         }
     }
 
@@ -125,6 +134,7 @@ impl Harness {
             Self::Devin => "log in with `devin auth login`",
             Self::Codex => "log in with `codex login`, or name its home in CODEX_HOME",
             Self::Muse => "log in with `muse login`",
+            Self::Agy => "sign in with `agy` in the kept home (live::agy_home)",
         }
     }
 }

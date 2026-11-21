@@ -141,3 +141,35 @@ fn a_conversation_with_no_transcript_yet_is_a_record_not_there() {
     let reading = (*reader(OK, &env).look(&Options::default(), 0)).clone();
     assert!(matches!(reading, Reading::Missing(_)), "{reading:?}");
 }
+
+#[test]
+fn a_hooks_word_of_where_the_transcript_is_beats_the_home_the_daemon_reads() {
+    // The conversation's brain is in a home the daemon does not run on (the kit's runs).
+    let elsewhere = tempfile::tempdir().unwrap();
+    let file = elsewhere.path().join("transcript_full.jsonl");
+    fs::write(&file, fixture("ok")).unwrap();
+    let config = tempfile::tempdir().unwrap();
+    let launch = config
+        .path()
+        .join("integrations/agy/11111111-1111-4111-8111-111111111111");
+    fs::create_dir_all(&launch).unwrap();
+    let event = serde_json::json!({
+        "event": "SessionStart",
+        "payload": {"conversationId": OK, "transcriptPath": file.to_str().unwrap()}
+    });
+    fs::write(
+        launch.join("events.jsonl"),
+        format!("{{}}\nnot json\n{event}\n"),
+    )
+    .unwrap();
+    let daemon_home = tempfile::tempdir().unwrap();
+    let env = Env::from_vars([
+        ("HOME", daemon_home.path().to_str().unwrap()),
+        ("CONSENSFLOW_HOME", config.path().to_str().unwrap()),
+    ]);
+    let reading = (*reader(OK, &env).look(&Options::default(), 0)).clone();
+    assert_eq!(record(reading).settlement, Settlement::Settled);
+    // Another conversation's events name no file for this one: its home is read, and holds none.
+    let other = (*reader(TOOL, &env).look(&Options::default(), 0)).clone();
+    assert!(matches!(other, Reading::Missing(_)), "{other:?}");
+}

@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use cf_base::env::Env;
+use cf_base::home::config_root;
 use serde_json::Value;
 
 use crate::shared::paths::home;
@@ -42,10 +43,44 @@ pub(crate) fn transcript_in(home: &Path, session: &str) -> PathBuf {
         .join(".system_generated/logs/transcript_full.jsonl")
 }
 
-/// The transcript of `session` in the home `env` names, where it is yet.
+/// The transcript of `session`: where a hook of one of ConsensFlow's launches said it is
+/// (`transcriptPath` of an event naming the conversation, in the launch's events file under
+/// `integrations/agy`), else where agy keeps it under the home `env` names. The hook's word comes
+/// first because the home a window runs on need not be the one the daemon reads (the kit's runs).
 fn transcript(session: &str, env: &Env) -> Result<Option<PathBuf>, String> {
+    if let Some(said) = said_by_hooks(session, env) {
+        return Ok(Some(said));
+    }
     let file = transcript_in(Path::new(&home(env)?), session);
     Ok(file.is_file().then_some(file))
+}
+
+/// The transcript a launch's events name for `session`, where it is a file.
+fn said_by_hooks(session: &str, env: &Env) -> Option<PathBuf> {
+    let launches = Path::new(&config_root(env)?)
+        .join("integrations")
+        .join("agy");
+    for launch in std::fs::read_dir(launches).ok()?.flatten() {
+        let Ok(events) = std::fs::read_to_string(launch.path().join("events.jsonl")) else {
+            continue;
+        };
+        for line in events.lines() {
+            let Ok(event) = serde_json::from_str::<Value>(line) else {
+                continue;
+            };
+            let Some(payload) = event.get("payload") else {
+                continue;
+            };
+            let named = payload.get("conversationId").and_then(Value::as_str);
+            let path = payload.get("transcriptPath").and_then(Value::as_str);
+            if let (Some(named), Some(path)) = (named, path) {
+                if named == session && Path::new(path).is_file() {
+                    return Some(PathBuf::from(path));
+                }
+            }
+        }
+    }
+    None
 }
 
 /// The reader of conversation `session`.

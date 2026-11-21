@@ -328,6 +328,30 @@ impl Plan {
         }
     }
 
+    /// agy: its windows are given a `HOME` of the run's own (`agy-home`) holding a copy of the
+    /// login file of the kept home `kept`, which the guard compares by its metadata and never reads.
+    /// agy writes its conversations, its settings and its logs below that `HOME`.
+    fn agy(kept: &Path) -> Self {
+        let login = kept
+            .join(".gemini")
+            .join("antigravity-cli")
+            .join("antigravity-oauth-token");
+        Self {
+            folders: Vec::new(),
+            vars: vec![("HOME", "agy-home".into())],
+            set: Vec::new(),
+            seeds: vec![Seed::Copy {
+                from: login.clone(),
+                to: "agy-home/.gemini/antigravity-cli/antigravity-oauth-token".into(),
+                login: true,
+            }],
+            watched: vec![login.clone()],
+            login_watched: vec![login.clone()],
+            records: Vec::new(),
+            described: login.display().to_string(),
+        }
+    }
+
     /// Devin: the four folders of the XDG layout, where it keeps its login and config (and its
     /// sessions, logs and cache); the login (`credentials.toml`, an API key) and `config.json`
     /// are copied. Git gets a run-owned config; no owner Git folder or credentials are carried.
@@ -522,6 +546,13 @@ impl Isolation {
             // not a silence (T-946: Muse came after T-724's list and ran on the owner's):
             // Claude Code's config folder is the kit's copy of its login (`super::login`).
             Harness::Claude => None,
+            // agy's login is a file in its kept home (`super::agy_home`), copied into a home of
+            // the run's own that its windows are given as `HOME`.
+            Harness::Agy => Some(Self::new(
+                Harness::Agy,
+                home,
+                Plan::agy(&super::agy_home::kept(&user)),
+            )),
         })
     }
 
@@ -1268,6 +1299,7 @@ const fn proper(harness: Harness) -> &'static str {
         Harness::Devin => "Devin",
         Harness::Codex => "Codex",
         Harness::Muse => "Muse Code",
+        Harness::Agy => "agy",
     }
 }
 

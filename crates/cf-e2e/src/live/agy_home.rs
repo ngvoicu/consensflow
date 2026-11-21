@@ -8,6 +8,22 @@ use std::path::{Path, PathBuf};
 /// The folder of the kept homes, beside the trees, under the person's `consensflow-trees`.
 pub const KEPT_HOMES: &str = ".kit-homes";
 
+/// The kept home the kit's runs copy agy's login from: `CF_AGY_HOME` where it is set, else the
+/// Mac's under the `consensflow-trees` folder of `user`'s home.
+pub fn kept(user: &Path) -> PathBuf {
+    crate::process::own_var("CF_AGY_HOME")
+        .filter(|path| !path.is_empty())
+        .map_or_else(
+            || {
+                mac(&user
+                    .join("Projects")
+                    .join("ngvoicu")
+                    .join("consensflow-trees"))
+            },
+            PathBuf::from,
+        )
+}
+
 /// The Mac's kept home for agy, under `trees`.
 pub fn mac(trees: &Path) -> PathBuf {
     trees.join(KEPT_HOMES).join("agy-mac")

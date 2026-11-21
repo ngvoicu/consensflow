@@ -107,6 +107,8 @@ fn cheap(harness: Harness) -> (&'static str, Option<&'static str>) {
         // A preferred inexpensive non-contributor model. The roster picks it (or the older
         // Spark) only from Muse's fresh account listing before it opens a window.
         Harness::Muse => ("muse-spark-1.3", Some("minimal")),
+        // The owner's model for agy's runs (T-1861): `agy models` lists it for his account.
+        Harness::Agy => ("gpt-oss-120b-medium", None),
     }
 }
 
@@ -120,6 +122,8 @@ fn efforts(harness: Harness) -> &'static [&'static str] {
         Harness::Pi => &["off", "minimal", "low", "medium", "high", "xhigh", "max"],
         Harness::Devin => &["low", "medium", "high", "xhigh", "max"],
         Harness::Muse => &["minimal", "low", "medium", "high", "xhigh", "max", "ultra"],
+        // Its efforts are in its model ids (`gpt-oss-120b-medium`).
+        Harness::Agy => &[],
     }
 }
 
@@ -593,6 +597,7 @@ pub fn validate_window(rig: &Rig, agent: &Value) -> Result {
 pub fn validate_in_env(model: &Model, home: &[(String, String)]) -> Result {
     let names: &[&str] = match model.harness {
         Harness::Claude => &["CLAUDE_CONFIG_DIR"],
+        Harness::Agy => &["HOME"],
         Harness::Codex => &["CODEX_HOME"],
         Harness::Pi => &["PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR"],
         Harness::Devin if cfg!(windows) => &["USERPROFILE", "APPDATA", "LOCALAPPDATA"],
@@ -893,7 +898,7 @@ pub fn question_tool(harness: Harness) -> Option<&'static str> {
         Harness::Claude => Some("AskUserQuestion tool"),
         Harness::Codex => Some("request_user_input tool"),
         Harness::Devin => Some("ask_user_question tool"),
-        Harness::Muse | Harness::Pi => None,
+        Harness::Muse | Harness::Pi | Harness::Agy => None,
     }
 }
 
