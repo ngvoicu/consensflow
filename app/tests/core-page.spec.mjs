@@ -19494,3 +19494,29 @@ test('T1859 a team with one no-end hold gives the other part reset time in eithe
     )
   }
 })
+
+/**
+ * T-1861's screenshots, where `CF_T1861_SHOTS` names a folder: New project and a member's editor with
+ * their harness lists open (a native pop-up is no part of a page's shot).
+ */
+test('T-1861 shots: the harness lists of New project and a member editor', async ({ page }) => {
+  const dir = process.env.CF_T1861_SHOTS
+  test.skip(!dir, 'CF_T1861_SHOTS names where the shots go')
+  mkdirSync(dir, { recursive: true })
+  await page.setViewportSize({ width: 1280, height: 1000 })
+  await open(page)
+  const listed = (select) =>
+    select.evaluate((element) => {
+      element.size = element.options.length
+    })
+  await page.getByRole('button', { name: 'New project' }).click()
+  const made = page.getByRole('dialog', { name: 'New project' })
+  await listed(made.locator('[name="chiefHarness"]'))
+  await made.screenshot({ path: join(dir, 'new-project.png') })
+  await made.getByRole('button', { name: 'Cancel' }).click()
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  await listed(settings.locator('[name="memberHarness"]'))
+  await settings.locator('[name="memberHarness"]').scrollIntoViewIfNeeded()
+  await settings.screenshot({ path: join(dir, 'member-editor.png') })
+})
