@@ -1107,10 +1107,10 @@ fn human_notes(c: &Context, project: i64, about: &str) -> usize {
         .count()
 }
 
-/// T-1929, 18: an unmatched Stop is told once, ever: not again across later turns, nor after the
-/// daemon restarts.
+/// T-1929, 18: an unmatched Stop is told once, ever: not again across later turns, nor in the new
+/// window a Close and Resume opens (the ledger holds what was told).
 #[test]
-fn one_unmatched_stop_is_told_once_across_later_turns_and_a_restart() {
+fn one_unmatched_stop_is_told_once_across_later_turns_and_a_close_and_resume() {
     let home = Home::opened(1);
     let c = engine(&home);
     snap(&c, rows(""));
@@ -1140,13 +1140,9 @@ fn one_unmatched_stop_is_told_once_across_later_turns_and_a_restart() {
         passes(&c, 4);
     }
     assert_eq!(human_notes(&c, project, "cannot tie"), 1);
-    // The daemon restarts: the same stored Stop is not told again.
-    c.ledger.borrow_mut().suspend_for_restart().unwrap();
-    let restarted = c.make();
-    restarted.settle_after_restart().unwrap();
-    restarted.resume_project(project).unwrap();
-    // The resumed window's own hook says the conversation it shows (the old Stop stays in the
-    // first launch's events, where it was).
+    // The project is closed and resumed: its window's record is a new one, which remembers none of
+    // what was told, and the same stored Stop is not told again (the ledger holds the note).
+    c.close_project(project).unwrap();
     let opened = fs::read_to_string(&home.events)
         .unwrap()
         .lines()
@@ -1158,13 +1154,25 @@ fn one_unmatched_stop_is_told_once_across_later_turns_and_a_restart() {
         fs::create_dir_all(events.parent().unwrap()).unwrap();
         fs::write(&events, format!("{opened}\n")).unwrap();
     }
-    home.user(10, "A last question");
-    home.say(11, "A last answer");
+    c.resume_project(project).unwrap();
     for _ in 0..8 {
         c.advance(10_000);
-        restarted.pass().unwrap();
+        passes(&c, 2);
     }
     assert_eq!(human_notes(&c, project, "cannot tie"), 1);
+    // That window is read: a Stop it has not seen is told.
+    append(
+        &Context::agy_events(home.path(), 2),
+        &json!({"event": "Stop", "payload": {"conversationId": SID, "fullyIdle": true,
+            "continuationActive": false, "hookEventName": "Stop",
+            "lastUserInput": "[Pasted text #2 +12 lines]"}}),
+    );
+    home.user(10, "A last question");
+    for _ in 0..8 {
+        c.advance(10_000);
+        passes(&c, 2);
+    }
+    assert_eq!(human_notes(&c, project, "cannot tie"), 2);
 }
 
 /// T-1929, 18: a Stop that names no input counts as unmatched, and is told once.

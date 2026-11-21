@@ -200,9 +200,6 @@ pub(crate) struct DeliveryPart {
     /// over) as its last look read it: for a harness whose reading cannot say
     /// where its turn began ([`lost_in_turn`](crate::turn_end::lost_in_turn)).
     pub(crate) lost: usize,
-    /// The Stops of its harness's end of a turn that the record cannot tie to a message that were
-    /// told already, by their identity (`arrival::tell_unmatched_end`).
-    pub(crate) unmatched_told: std::collections::HashSet<String>,
     /// The message last handed over to the window, and how many lines its
     /// record had lost before it: one lost since is lost from that turn.
     pub(crate) lost_before: Option<(i64, usize)>,

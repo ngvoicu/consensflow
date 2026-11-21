@@ -1561,7 +1561,7 @@ impl Dispatcher {
             return Ok(());
         }
         record.delivery.borrow_mut().lost = observed.lost().len();
-        self.tell_unmatched_end(project, participant, record, &observed)?;
+        self.tell_unmatched_end(project, participant, &observed)?;
         // Which look this is, for a rest to be read over looks that follow each other.
         let looked = self.looked(record);
         // Quota belongs to the member: a session that runs out takes its member out.

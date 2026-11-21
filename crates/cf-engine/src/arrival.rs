@@ -961,18 +961,13 @@ impl Dispatcher {
         &self,
         project: &ProjectView,
         participant: &ParticipantView,
-        record: &Record,
         observed: &Observed,
     ) -> Result<(), EngineError> {
         let stops = match observed.reading.as_deref() {
             Some(Reading::Known(known)) => known.lines.unmatched_stops.clone(),
             _ => return Ok(()),
         };
-        let fresh: Vec<String> = stops
-            .into_iter()
-            .filter(|stop| !record.delivery.borrow().unmatched_told.contains(stop))
-            .collect();
-        if fresh.is_empty() {
+        if stops.is_empty() {
             return Ok(());
         }
         let task = self
@@ -990,23 +985,19 @@ impl Dispatcher {
             .find(|each| each.handle == to)
             .map(|each| each.id);
         let what = number.map_or_else(String::new, |number| format!(" on T-{number}"));
-        for stop in fresh {
-            // One note for each Stop, ever: one told before a restart is in the ledger.
+        let Some(recipient) = recipient else {
+            return Ok(());
+        };
+        let mut told_now = false;
+        for stop in stops {
+            // One note for each Stop, ever: the ledger holds the ones told (before a restart too).
             let opening = format!("agy's Stop {} ended a turn", stop_tag(&stop));
-            let told = match recipient {
-                Some(id) => self
-                    .seams
-                    .ledger
-                    .borrow()
-                    .newest_own_note(id, &opening)?
-                    .is_some(),
-                None => false,
-            };
-            record
-                .delivery
-                .borrow_mut()
-                .unmatched_told
-                .insert(stop.clone());
+            let told = self
+                .seams
+                .ledger
+                .borrow()
+                .newest_own_note(recipient, &opening)?
+                .is_some();
             if told {
                 continue;
             }
@@ -1023,8 +1014,11 @@ impl Dispatcher {
                     body,
                 },
             )?;
+            told_now = true;
         }
-        self.changed();
+        if told_now {
+            self.changed();
+        }
         Ok(())
     }
 

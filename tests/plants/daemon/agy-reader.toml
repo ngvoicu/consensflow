@@ -483,7 +483,7 @@ runs = ["agy-dispatcher"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/arrival.rs"
-find = '''        if fresh.is_empty() {'''
+find = '''        if stops.is_empty() {'''
 replace = '''        if true {'''
 
 [[plant]]
@@ -664,19 +664,16 @@ replace = '''            self.unknown(record, "its record could not be read");
         if delivering.receipt_told'''
 
 [[plant]]
-name = "agy reader: an unmatched Stop told before a restart is told again"
-meant = "one_unmatched_stop_is_told_once_across_later_turns_and_a_restart"
+name = "agy reader: an unmatched Stop is told again whatever the ledger holds"
+meant = "one_unmatched_stop_is_told_once_across_later_turns_and_a_close_and_resume"
 runs = ["agy-dispatcher"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/arrival.rs"
-find = '''            let told = match recipient {
-                Some(id) => self
-                    .seams
-                    .ledger
-                    .borrow()
-                    .newest_own_note(id, &opening)?
-                    .is_some(),
-                None => false,
-            };'''
+find = '''            let told = self
+                .seams
+                .ledger
+                .borrow()
+                .newest_own_note(recipient, &opening)?
+                .is_some();'''
 replace = '''            let told = false;'''
