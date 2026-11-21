@@ -141,6 +141,7 @@ impl Adapter for AgyAdapter {
                     launch.resume,
                     installed.events,
                     launch.first_message_ms,
+                    launch.directory,
                 )),
             })
         })

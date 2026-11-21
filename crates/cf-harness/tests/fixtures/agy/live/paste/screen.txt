@@ -1,0 +1,238 @@
+
+@@0.44
+
+@@0.46
+
+@@0.47
+
+▄▀▀▄
+▀▀▀▀▀▀
+▀▀▀▀▀▀▀▀
+  ▄▀▀    ▀▀▄
+ ▄▀▀      ▀▀▄
+
+ Welcome to the Antigravity CLI. You are currently not signed in.
+
+ ⣷  Signing in...
+@@0.52
+
+▄▀▀▄        Antigravity CLI 1.5.13
+▀▀▀▀▀▀       [scrubbed]
+▀▀▀▀▀▀▀▀      /work/proj
+   ▄▀▀    ▀▀▄
+  ▄▀▀      ▀▀▄
+
+──────────────────────────────────────────────────────────────────────────────────
+@@0.52
+──────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts
+@@1.26
+		  GPT-OSS 120B (Medium)
+/work/proj
+
+
+
+
+
+GPT-OSS 120B (Medium)
+@@1.68
+Auto mode: edits & safe commands auto-approved (shift+tab to cycle)
+
+auto · 
+@@1.75
+M
+ ┃ Auto is now the default agent mode
+ ┃ Press Shift+Tab to switch agent modes, or change Agent Mode in /config.
+ ┃ esc to dismiss
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+@@1.75
+[m
+? for shortcutsauto · GPT-OSS 120B (Medium)
+@@2.11
+ (Antigravity Starter Quota)
+
+
+
+
+
+
+
+
+
+
+@@5.21
+p
+@@5.22
+artial words here
+
+ a
+@@6.25
+
+@@6.27
+
+
+? for shortcuts
+@@8.33
+Line one of the paste
+  Line two
+  Finally reply with exactly the word: pasted
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+auto · GPT-OSS 120B (Medium)
+@@10.36
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ auto · GPT-OSS 120B (Medium)
+@@10.38
+────────────────────────────────────────────────────────────
+> Line one of the paste
+  Line two
+  Finally reply with exactly the word: pasted
+⣷  Generating...
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────�
+@@10.38
+�───────────────────────────
+esc to cancelauto · GPT-OSS 120B (Medium)
+@@10.41
+..
+
+
+@@10.48
+⣯ 
+
+
+@@10.58
+⣟  Generating...
+
+
+@@10.68
+⡿ 
+
+
+@@10.79
+⢿ 
+
+
+@@10.89
+⣻ 
+
+
+@@10.99
+⣽  The...
+
+
+@@11.01
+e user wants: "Line one...
+
+
+@@11.03
+ of the paste\n...
+
+
+@@11.06
+"Line one of the paste\nLine two\nFinally reply with exactly the word:...
+
+
+@@11.09
+⣾  The user wants: "Line one of the paste\nLine two\nFinally reply with exactly the word: pasted". Likely they want u...
+
+
+@@11.13
+ine on
+
+
+@@11.16
+Line o
+
+
+@@11.19
+⣷
+
+
+@@11.21
+"Line 
+
+
+@@11.26
+ "Line
+
+
+@@11.28
+ Line one of...
+
+
+@@11.29
+⣯  Line two...
+
+
+@@11.31
+ But...
+
+
+@@11.33
+ the last line...
+
+
+@@11.34
+ must be exactly "...
+
+
+@@11.38
+⣟  But the last line must be exactl
+
+
+@@11.43
+		line must be exactly "pasted". So produce exactly...
+
+
+@@11.44
+ Thus answer with...
+
+
+@@11.46
+ with those three lines...
+
+
+@@11.48
+
+▸ Thought Process
+
+  Line one of the paste
+  Line two
+⡿  Thus answer with those three lines...
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+esc to cancelauto · GPT-OSS 120B (Medium)
+@@11.49
+  pasted
+⡿  Thus answer with those three lines...
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+esc to cancelauto · GPT-OSS 120B (Medium)
+@@11.58
+⢿  Thus answer with those three lines..
+
+
+@@11.63
+for 1s
+
+
+
+
+nes...
+
+
+@@11.66
+
+
+
+
+? for shortcuts

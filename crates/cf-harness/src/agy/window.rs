@@ -22,13 +22,15 @@ use cf_proto::agents::Harness;
 use serde_json::Value;
 
 use crate::contract::{
-    Admission, Held, Observed, Over, Pane, PaneHost, Readiness, Records, Window, Work,
+    Admission, Held, Observed, Over, Pane, PaneHost, Question, Readiness, Records, Trusts, Window,
+    Work,
 };
 use crate::records::Options;
 use crate::seams::{Services, Time};
 use crate::shared::admission::admission;
 use crate::shared::pane;
 use crate::shared::record_state::record_state;
+use crate::shared::trust::{DOWN, ENTER};
 
 /// The keys of a payload that name the conversation, in the order they are tried.
 pub(super) const ID_KEYS: [&str; 4] = [
@@ -42,7 +44,7 @@ pub(super) const ID_KEYS: [&str; 4] = [
 const HOLD: &str = "agy has not said yet which conversation its window shows";
 
 /// What a window whose pane has drawn nothing is held for.
-const STARTING: &str = "agy has not drawn its window yet";
+const STARTING: &str = "agy has not shown its prompt at rest yet";
 
 /// How often a window that names no conversation yet is looked at.
 const LOOK_EVERY: Duration = Duration::from_millis(250);
@@ -65,6 +67,47 @@ pub(super) fn conversation_in(text: &str) -> Option<String> {
     })
 }
 
+/// What agy's folder trust dialog asks (`tests/fixtures/agy/live/trust`): it opens a first start
+/// in a folder not in its `trustedWorkspaces`, whatever the permission flag says.
+const TRUST_QUESTION: &str = "Do you trust the contents of this project?";
+
+/// The choice of that dialog that says yes, and the one that quits.
+const TRUST_YES: &str = "Yes, I trust this folder";
+const TRUST_NO: &str = "No, exit";
+
+/// What its footer says at rest, and at work (`live/ok`: `? for shortcuts` and `esc to cancel`).
+const REST_SIGN: &str = "? for shortcuts";
+const WORK_SIGN: &str = "esc to cancel";
+
+fn shows(screen: &[String], words: &str) -> bool {
+    screen.iter().any(|line| line.contains(words))
+}
+
+/// That dialog on `screen`, and the key toward yes: Enter where the choice is on yes, Down where
+/// it is on the other (`> ` marks the choice).
+pub(super) fn trust_question(screen: &[String]) -> Option<Question> {
+    if !shows(screen, TRUST_QUESTION) {
+        return None;
+    }
+    let chosen = |words: &str| {
+        screen
+            .iter()
+            .any(|line| line.trim_start().starts_with('>') && line.contains(words))
+    };
+    Some(if chosen(TRUST_YES) {
+        Question::Toward(ENTER)
+    } else if chosen(TRUST_NO) {
+        Question::Toward(DOWN)
+    } else {
+        Question::Unplaced
+    })
+}
+
+/// Whether `screen` is agy's prompt at rest.
+pub(super) fn at_rest(screen: &[String]) -> bool {
+    shows(screen, REST_SIGN) && !shows(screen, WORK_SIGN) && !shows(screen, TRUST_QUESTION)
+}
+
 /// An agy window, and what the engine told it of itself.
 pub(super) struct AgyWindow {
     env: Env,
@@ -77,6 +120,8 @@ pub(super) struct AgyWindow {
     /// How long a fresh window has to name its conversation.
     first_message_ms: i64,
     pid: Cell<Option<u32>>,
+    /// What a yes to its folder trust question trusts: the project's folder.
+    trusts: Trusts,
 }
 
 impl AgyWindow {
@@ -85,6 +130,7 @@ impl AgyWindow {
         session: Option<&str>,
         events: PathBuf,
         first_message_ms: i64,
+        directory: &str,
     ) -> Self {
         Self {
             env: services.env.clone(),
@@ -94,6 +140,11 @@ impl AgyWindow {
             events,
             first_message_ms,
             pid: Cell::default(),
+            trusts: Trusts {
+                folder: directory.to_owned(),
+                inside: true,
+                servers_above: None,
+            },
         }
     }
 
@@ -120,6 +171,26 @@ impl Window for AgyWindow {
 
     fn follow(&self, session: &str) {
         *self.session.borrow_mut() = Some(session.to_owned());
+    }
+
+    fn trusts(&self) -> Option<&Trusts> {
+        Some(&self.trusts)
+    }
+
+    fn toward_trust(&self, screen: &[String]) -> Option<Question> {
+        trust_question(screen)
+    }
+
+    fn names_trust_choices(&self, screen: &[String]) -> bool {
+        shows(screen, TRUST_YES) && shows(screen, TRUST_NO)
+    }
+
+    fn shows_prompt(&self, screen: &[String]) -> bool {
+        at_rest(screen)
+    }
+
+    fn ready_sign(&self) -> Option<&str> {
+        Some(REST_SIGN)
     }
 
     fn started(&self) -> Work<'_, Result<Option<String>, String>> {
@@ -170,15 +241,17 @@ impl Window for AgyWindow {
             {
                 return Ok(Readiness::Held(Held::Unsaid));
             }
-            let drawn = snapshot
+            let lines: Vec<String> = snapshot
                 .get("bottom")
                 .and_then(Value::as_array)
-                .is_some_and(|lines| {
+                .map(|lines| {
                     lines
                         .iter()
-                        .any(|line| line.as_str().is_some_and(|l| !l.trim().is_empty()))
-                });
-            if !drawn {
+                        .filter_map(|line| line.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if !lines.is_empty() && !at_rest(&lines) {
                 return Ok(Readiness::Held(Held::Because(STARTING.to_owned())));
             }
             Ok(Readiness::Ready)
