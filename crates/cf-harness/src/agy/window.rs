@@ -22,14 +22,15 @@ use cf_proto::agents::Harness;
 use serde_json::Value;
 
 use crate::contract::{
-    Admission, Held, Observed, Over, Pane, PaneHost, Question, Readiness, Records, Trusts, Window,
-    Work,
+    Admission, Held, InputBox, Observed, Over, Pane, PaneHost, Question, Readiness, Records,
+    Trusts, Window, Work,
 };
 use crate::records::Options;
 use crate::seams::{Services, Time};
 use crate::shared::admission::admission;
+use crate::shared::directory::real_path;
 use crate::shared::pane;
-use crate::shared::record_state::record_state;
+use crate::shared::record_state::{record_state, switched_to};
 use crate::shared::trust::{DOWN, ENTER};
 
 /// The keys of a payload that name the conversation, in the order they are tried.
@@ -67,6 +68,12 @@ pub(super) fn conversation_in(text: &str) -> Option<String> {
     })
 }
 
+/// The conversation the last event of `text` that names one names: the one the window shows now
+/// (a SessionStart says it when a conversation opens, and again for a new one).
+pub(super) fn latest_in(text: &str) -> Option<String> {
+    text.lines().rev().find_map(conversation_in)
+}
+
 /// What agy's folder trust dialog asks (`tests/fixtures/agy/live/trust`): it opens a first start
 /// in a folder not in its `trustedWorkspaces`, whatever the permission flag says.
 const TRUST_QUESTION: &str = "Do you trust the contents of this project?";
@@ -79,18 +86,62 @@ const TRUST_NO: &str = "No, exit";
 const REST_SIGN: &str = "? for shortcuts";
 const WORK_SIGN: &str = "esc to cancel";
 
+/// The line of a dialog's own footer, which closes it.
+const DIALOG_SIGN: &str = "↑/↓ Navigate";
+
+/// The line of a dialog that says what it is about to trust.
+const WORKSPACE_SIGN: &str = "Accessing workspace:";
+
 fn shows(screen: &[String], words: &str) -> bool {
     screen.iter().any(|line| line.contains(words))
 }
 
-/// That dialog on `screen`, and the key toward yes: Enter where the choice is on yes, Down where
-/// it is on the other (`> ` marks the choice).
-pub(super) fn trust_question(screen: &[String]) -> Option<Question> {
-    if !shows(screen, TRUST_QUESTION) {
+/// Whether a line of `screen` begins with `words`: a footer is its own line. A sentence that
+/// quotes its words (help text, a conversation) is no footer.
+fn footer(screen: &[String], words: &str) -> bool {
+    screen
+        .iter()
+        .any(|line| line.trim_start().starts_with(words))
+}
+
+/// Where the trust dialog is on `screen`, where it is the live one: its question on a line of
+/// its own, nothing under it but the choices and the dialog's own footer, which is the last
+/// line drawn. A dialog quoted above the prompt's rule and footer is a conversation's words.
+fn trust_dialog(screen: &[String]) -> Option<usize> {
+    let at = screen
+        .iter()
+        .rposition(|line| line.trim() == TRUST_QUESTION)?;
+    let under = &screen[at + 1..];
+    if footer(under, REST_SIGN) || footer(under, WORK_SIGN) {
         return None;
     }
+    let last = under.iter().rev().find(|line| !line.trim().is_empty())?;
+    last.trim_start().starts_with(DIALOG_SIGN).then_some(at)
+}
+
+/// The folder the dialog at line `at` says it trusts: the line under `Accessing workspace:`.
+fn dialog_folder(screen: &[String], at: usize) -> Option<&str> {
+    let mut above = screen[..at]
+        .iter()
+        .rev()
+        .filter(|line| !line.trim().is_empty());
+    let folder = above.next()?.trim();
+    above
+        .next()
+        .is_some_and(|line| line.trim() == WORKSPACE_SIGN)
+        .then_some(folder)
+}
+
+/// That dialog on `screen`, and the key toward yes: Enter where the choice is on yes, Down where
+/// it is on the other (`> ` marks the choice). A dialog that does not name one of the
+/// `folders` (the window's own) is the human's: no key.
+pub(super) fn trust_question(screen: &[String], folders: &[String]) -> Option<Question> {
+    let at = trust_dialog(screen)?;
+    if !dialog_folder(screen, at).is_some_and(|shown| folders.iter().any(|own| own == shown)) {
+        return Some(Question::Unplaced);
+    }
     let chosen = |words: &str| {
-        screen
+        screen[at..]
             .iter()
             .any(|line| line.trim_start().starts_with('>') && line.contains(words))
     };
@@ -105,7 +156,7 @@ pub(super) fn trust_question(screen: &[String]) -> Option<Question> {
 
 /// Whether `screen` is agy's prompt at rest.
 pub(super) fn at_rest(screen: &[String]) -> bool {
-    shows(screen, REST_SIGN) && !shows(screen, WORK_SIGN) && !shows(screen, TRUST_QUESTION)
+    footer(screen, REST_SIGN) && !footer(screen, WORK_SIGN) && trust_dialog(screen).is_none()
 }
 
 /// An agy window, and what the engine told it of itself.
@@ -122,6 +173,8 @@ pub(super) struct AgyWindow {
     pid: Cell<Option<u32>>,
     /// What a yes to its folder trust question trusts: the project's folder.
     trusts: Trusts,
+    /// The folder names its trust dialog may show for the project's folder.
+    folders: Vec<String>,
 }
 
 impl AgyWindow {
@@ -145,7 +198,25 @@ impl AgyWindow {
                 inside: true,
                 servers_above: None,
             },
+            folders: {
+                let mut folders = vec![directory.to_owned()];
+                folders.extend(real_path(directory).ok().filter(|real| real != directory));
+                folders
+            },
         }
+    }
+
+    /// The conversation the latest event of the hooks names: the one the window shows now.
+    fn shown(&self) -> Option<String> {
+        latest_in(&fs::read_to_string(&self.events).ok()?)
+    }
+
+    /// Whether the window shows another conversation than the one it is known on: a resume of
+    /// a conversation agy does not know opens a new one, and a new conversation in the window
+    /// says its own id.
+    fn shows_another(&self) -> Option<String> {
+        let known = self.session.borrow().clone()?;
+        self.shown().filter(|shown| *shown != known)
     }
 
     /// The conversation the hooks have named, if they have.
@@ -178,11 +249,11 @@ impl Window for AgyWindow {
     }
 
     fn toward_trust(&self, screen: &[String]) -> Option<Question> {
-        trust_question(screen)
+        trust_question(screen, &self.folders)
     }
 
     fn names_trust_choices(&self, screen: &[String]) -> bool {
-        shows(screen, TRUST_YES) && shows(screen, TRUST_NO)
+        trust_dialog(screen).is_some() && shows(screen, TRUST_YES) && shows(screen, TRUST_NO)
     }
 
     fn shows_prompt(&self, screen: &[String]) -> bool {
@@ -233,6 +304,9 @@ impl Window for AgyWindow {
             if self.session.borrow().is_none() {
                 return Ok(Readiness::Held(Held::Because(HOLD.to_owned())));
             }
+            if self.shows_another().is_some() {
+                return Ok(Readiness::Held(Held::ShowsAnother));
+            }
             let snapshot = pane::snapshot_drawn(host, pane)
                 .await
                 .map_err(|failed| failed.message)?;
@@ -270,6 +344,11 @@ impl Window for AgyWindow {
                     reason: HOLD.to_owned(),
                 });
             }
+            if self.shows_another().is_some() {
+                return Ok(Admission::Refused {
+                    reason: "the window shows another conversation".to_owned(),
+                });
+            }
             let sent = pane::write_paste(host, pane, &self.body(text), None).await;
             Ok(admission(&sent, "agy refused the paste", false))
         })
@@ -297,8 +376,24 @@ impl Window for AgyWindow {
                 .records
                 .look(Harness::Agy, &session, &Options::default())
                 .await;
-            Ok(record_state(reading))
+            let observed = record_state(reading);
+            Ok(match self.shows_another() {
+                Some(shown) => switched_to(observed, shown),
+                None => observed,
+            })
         })
+    }
+
+    fn input_box<'a>(
+        &'a self,
+        host: &'a dyn PaneHost,
+        pane: &'a Pane,
+    ) -> Work<'a, Option<InputBox>> {
+        Box::pin(crate::shared::input_box::on_screen(
+            host,
+            pane,
+            Harness::Agy,
+        ))
     }
 }
 

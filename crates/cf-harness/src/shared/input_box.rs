@@ -68,7 +68,8 @@ pub(crate) fn read(
         Harness::Claude => crate::claude::input_box::read(screen, cursor),
         Harness::Devin => crate::devin::input_box::read(screen, cursor),
         Harness::Muse => crate::muse::read_input_box(screen, cursor),
-        Harness::Codex | Harness::Pi | Harness::Agy => None,
+        Harness::Agy => crate::agy::input_box::read(screen, cursor),
+        Harness::Codex | Harness::Pi => None,
     }
 }
 
@@ -82,7 +83,8 @@ pub(crate) fn shown(harness: Harness, screen: &[String], cursor: Option<Cursor>)
         Harness::Devin => crate::devin::input_box::MARK,
         // Muse's rules are drawn shorter than Claude's and Devin's: its own reader.
         Harness::Muse => return crate::muse::input_box_words(screen, cursor),
-        Harness::Codex | Harness::Pi | Harness::Agy => return None,
+        Harness::Agy => crate::agy::input_box::MARK,
+        Harness::Codex | Harness::Pi => return None,
     };
     match read(harness, screen, cursor)? {
         InputBox::Empty => Some(String::new()),
