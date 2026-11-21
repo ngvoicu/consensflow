@@ -170,7 +170,9 @@ fn one_paste(label: &str, body: &str) {
         c.log.warnings.borrow()
     );
     let sent = pastes.borrow()[0].clone();
-    assert!(sent.contains(&format!("[ConsensFlow m-{}", note.id)) && sent.contains(body));
+    // (A window on Windows is pasted the console's text of it: its first line is the same.)
+    let first_line = body.lines().next().unwrap();
+    assert!(sent.contains(&format!("[ConsensFlow m-{}", note.id)) && sent.contains(first_line));
     let entered = enters(&c);
     snap(&c, rows(&sent));
     // Past the time the engine gave a paste's Enter again, then past its whole arrival window.
