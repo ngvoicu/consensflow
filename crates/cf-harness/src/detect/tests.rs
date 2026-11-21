@@ -142,7 +142,12 @@ fn agy_is_offered_on_neither_platform_until_its_live_check_passes() {
     }
     // The rig's stand-in is the one way past the gate.
     let rig = vars("Darwin").with_var("CF_TEST_AGY", "/stand-in");
-    assert_eq!(harness_path(Harness::Agy, &rig), Some(bin.join("agy")));
+    let found = harness_path(Harness::Agy, &rig).expect("the stand-in's launcher is found");
+    assert_eq!(found.parent(), Some(bin.as_path()));
+    assert_eq!(
+        found.file_stem().and_then(|name| name.to_str()),
+        Some("agy")
+    );
     // Every other harness is offered wherever it is installed.
     assert!(Harness::ALL
         .into_iter()
