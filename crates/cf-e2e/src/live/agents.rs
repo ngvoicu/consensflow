@@ -58,6 +58,7 @@ pub fn harness_of(agent: &Value) -> Option<Harness> {
     }
     Harness::ALL
         .into_iter()
+        .chain([Harness::Agy])
         .find(|harness| harness.kind() == kind)
 }
 
@@ -161,7 +162,7 @@ impl fmt::Display for Model {
 /// The model of every harness in a run, in the order of [`Harness::ALL`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Models {
-    models: [Model; 5],
+    models: [Model; 6],
     /// The harnesses the flags named, in the order they did.
     named: Vec<Harness>,
     /// What the run says besides, of a model it chose for a harness the flags did not name
@@ -307,7 +308,14 @@ pub fn parse(
     models: Option<&str>,
     claude_model: Option<&str>,
 ) -> std::result::Result<Models, String> {
-    let mut chosen = Harness::ALL.map(Model::cheap);
+    let mut chosen = [
+        Model::cheap(Harness::Claude),
+        Model::cheap(Harness::Pi),
+        Model::cheap(Harness::Devin),
+        Model::cheap(Harness::Codex),
+        Model::cheap(Harness::Muse),
+        Model::cheap(Harness::Agy),
+    ];
     let mut named: Vec<Harness> = Vec::new();
     for piece in models.unwrap_or_default().split(',').map(str::trim) {
         if piece.is_empty() {
@@ -352,6 +360,7 @@ pub fn parse(
 fn slot(harness: Harness) -> usize {
     Harness::ALL
         .iter()
+        .chain([&Harness::Agy])
         .position(|each| *each == harness)
         .unwrap_or_default()
 }
