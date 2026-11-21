@@ -227,3 +227,136 @@ fn a_window_whose_hook_names_the_conversation_it_was_resumed_on_is_not_switched(
     );
     assert_eq!(finished(window.observe()).unwrap().switched, None);
 }
+
+// ---- the second reading, T-1885: findings 6, 7 and 8 ----
+
+/// 6: the footer is read in its screen position, the line under the box's lower rule. An answer
+/// line that begins with a footer's words, or a quoted footer on a line of its own, is part of
+/// the conversation above the box (the probes of the second reading).
+#[test]
+fn a_conversation_line_that_begins_with_a_footers_words_does_not_hold_a_window_at_rest() {
+    for quoted in [
+        "esc to cancel a turn, then correct the instruction.",
+        "esc to cancel",
+        "? for shortcuts",
+    ] {
+        let at_rest = format!("an answer\n{quoted}\n{RULE}\n>\n{RULE}\n{REST_FOOTER}");
+        assert!(at_rest_on(&at_rest), "{quoted:?} held an idle window");
+        let working =
+            format!("an answer\n{quoted}\n{RULE}\n>\n{RULE}\nesc to cancelauto · GPT-OSS 120B");
+        assert!(
+            !at_rest_on(&working),
+            "{quoted:?} made a working window rest"
+        );
+    }
+    // Words that only mention the footer, as the control sentence does, move nothing.
+    let said = format!("Press esc to cancel a turn.\n{RULE}\n>\n{RULE}\n{REST_FOOTER}");
+    assert!(at_rest_on(&said));
+}
+
+fn at_rest_on(text: &str) -> bool {
+    at_rest(&screen(text))
+}
+
+/// 7: a pasted note whose second line is a Markdown quotation draws a `>` under the box's own:
+/// the box is the last ruled one, so the words under its first line are its paste, not another
+/// box (the second reading's blockquote probe read an unknown box and pasted twice).
+#[test]
+fn a_paste_with_a_quotation_line_is_read_as_the_one_box_that_holds_it() {
+    let home = Home::new();
+    let window = home.window(Some("c-1"));
+    let host = ScriptedHost::default();
+    host.answer(
+        "pane.snapshot",
+        [
+            box_with(&["> [board] note for you", "  > a quoted line", "  and more"]),
+            box_with(&["> a thought", "  > quoted"]),
+        ],
+    );
+    let read = || finished(window.input_box(&host, &pane()));
+    assert_eq!(read(), Some(InputBox::Holds));
+    assert_eq!(read(), Some(InputBox::Holds));
+    // No box where the last two rules hold no `>` row under the upper one.
+    let lines = screen(&format!("{RULE}\nsome words\n{RULE}\n{REST_FOOTER}"));
+    assert_eq!(crate::agy::input_box::read(&lines, None), None);
+}
+
+/// 7: words left unsent in the box hold the delivery (the board is told once, by the engine's
+/// `Held::Unsent` path), and a paste is never written behind them.
+#[test]
+fn a_window_whose_box_holds_unsent_words_is_held_and_refuses_a_paste() {
+    let home = Home::new();
+    let window = home.window(Some("c-1"));
+    home.hook_said("c-1");
+    let host = ScriptedHost::default();
+    host.answer(
+        "pane.snapshot",
+        [
+            box_with(&["> half a thought"]),
+            box_with(&["> half a thought"]),
+            box_with(&[">"]),
+        ],
+    );
+    let ready = finished(window.ready(&host, &pane())).unwrap();
+    assert_eq!(ready, Readiness::Held(Held::Unsent));
+    let refused = finished(window.deliver(&host, &pane(), "words")).unwrap();
+    assert!(matches!(refused, Admission::Refused { .. }), "{refused:?}");
+    assert!(
+        host.take_asked().iter().all(|(op, _)| op != "pane.write"),
+        "nothing was written into the box"
+    );
+    // The same window with the box empty is ready.
+    assert_eq!(
+        finished(window.ready(&host, &pane())).unwrap(),
+        Readiness::Ready
+    );
+}
+
+/// 8: a resumed window's id on the command line proves nothing (agy opens a new conversation for
+/// an id it does not know). Until its hook has named the conversation it shows, nothing is pasted,
+/// its record is not read and the window is not at rest; then the hook decides (held and followed
+/// where it names another, free where it names the same).
+#[test]
+fn a_resumed_window_is_held_until_its_hook_has_named_the_conversation_it_shows() {
+    let home = Home::new();
+    let window = home.window(Some("old"));
+    let host = ScriptedHost::default();
+    host.answer("pane.snapshot", [box_with(&[">"])]);
+    let ready = finished(window.ready(&host, &pane())).unwrap();
+    assert!(
+        matches!(ready, Readiness::Held(Held::Because(_))),
+        "{ready:?}"
+    );
+    assert!(matches!(
+        finished(window.deliver(&host, &pane(), "words")).unwrap(),
+        Admission::Refused { .. }
+    ));
+    let seen = finished(window.observe()).unwrap();
+    assert!(
+        seen.reading.is_none() && !seen.settled,
+        "no record is read yet"
+    );
+    // The first hook says it is the same conversation: now the window is free.
+    home.hook_said("old");
+    host.answer("pane.snapshot", [box_with(&[">"])]);
+    assert_eq!(
+        finished(window.ready(&host, &pane())).unwrap(),
+        Readiness::Ready
+    );
+    assert_eq!(finished(window.started()).unwrap(), None);
+}
+
+/// 8: the start of a resumed window waits for its hook, and follows where it names another
+/// conversation; where none is named it fails as a fresh one does.
+#[test]
+fn a_resumed_window_that_opens_another_conversation_is_followed_by_its_start() {
+    let home = Home::new();
+    let window = home.window(Some("old"));
+    home.hook_said("new");
+    assert_eq!(finished(window.started()).unwrap(), Some("new".to_owned()));
+    let quiet = Home::new();
+    let services = quiet.fakes.services(&quiet.env, Path::new(""));
+    let silent = AgyWindow::new(&services, Some("old"), quiet.events(), 0, "/work/proj");
+    let failed = finished(silent.started());
+    assert!(failed.is_err(), "no hook, no conversation: {failed:?}");
+}

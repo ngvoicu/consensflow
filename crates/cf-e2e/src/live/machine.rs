@@ -62,9 +62,6 @@ pub enum Harness {
     Devin,
     Codex,
     Muse,
-    /// Google's Antigravity CLI, run in the kit's kept home (`agy_home`): not in [`Harness::ALL`],
-    /// which a suite runs where its run names none, so that no suite spends its quota unasked.
-    Agy,
 }
 
 impl Harness {
@@ -88,16 +85,12 @@ impl Harness {
             Self::Devin => "devin",
             Self::Codex => "codex",
             Self::Muse => "muse",
-            Self::Agy => "agy",
         }
     }
 
     /// The harness a word on a command line names.
     pub fn from_name(word: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .chain([Self::Agy])
-            .find(|harness| harness.name() == word)
+        Self::ALL.into_iter().find(|harness| harness.name() == word)
     }
 
     /// What the roster calls its kind.
@@ -121,9 +114,6 @@ impl Harness {
             // Muse keeps its login's metadata in its config folder and the secret in the
             // system's keychain, which the run's windows reach by the user's name.
             Self::Muse => &[".config/muse"],
-            // Its login is in the kept home, which agy itself says is signed in or not
-            // ([`agy_installed`]); the owner's home is never looked in.
-            Self::Agy => &[],
         }
     }
 
@@ -135,7 +125,6 @@ impl Harness {
             Self::Devin => "log in with `devin auth login`",
             Self::Codex => "log in with `codex login`, or name its home in CODEX_HOME",
             Self::Muse => "log in with `muse login`",
-            Self::Agy => "sign in with `agy` in the kept home (live::agy_home)",
         }
     }
 }
@@ -161,19 +150,6 @@ pub struct Installed {
     /// The home of the run's own its windows run on in place of the person's, with a copy
     /// of the login ([`Installed::isolation`]).
     isolation: Option<Arc<Isolation>>,
-    /// agy: the owner's program and home, which the run watches and never runs (`command` is a
-    /// copy of it in a folder of the run's own, held here so that it lasts as long as this).
-    owner_program: Option<Arc<OwnProgram>>,
-}
-
-/// The owner's program of a harness the kit runs a copy of ([`super::agy_home`]), and where it
-/// is looked at: its launcher's link and its folder, by the owner's home.
-#[derive(Debug)]
-pub struct OwnProgram {
-    owner_command: PathBuf,
-    owner_home: PathBuf,
-    /// The folder the copy is in, taken away with the run.
-    _copy: crate::door::Made,
 }
 
 impl Installed {
@@ -186,33 +162,6 @@ impl Installed {
             node: None,
             claude_config: None,
             isolation: None,
-            owner_program: None,
-        }
-    }
-
-    /// This harness, run from `copy`, a copy of the owner's program `owner` made for the run
-    /// (kept in `folder`, which goes with the run); the owner's launcher is what a run watches.
-    #[must_use]
-    pub fn running_a_copy_of(
-        mut self,
-        owner: PathBuf,
-        owner_home: PathBuf,
-        folder: crate::door::Made,
-    ) -> Self {
-        self.owner_program = Some(Arc::new(OwnProgram {
-            owner_command: owner,
-            owner_home,
-            _copy: folder,
-        }));
-        self
-    }
-
-    /// The program and the home whose launcher the run's guard looks at: the owner's, where the
-    /// run runs a copy of it, else this harness's own.
-    fn watched_launcher(&self) -> (&Path, &Path) {
-        match &self.owner_program {
-            Some(own) => (&own.owner_command, &own.owner_home),
-            None => (&self.command, &self.home),
         }
     }
 
@@ -357,11 +306,6 @@ impl Installed {
         );
         if let Some(config) = config {
             probe = probe.var("CLAUDE_CONFIG_DIR", config);
-        }
-        // agy is asked on its kept home, never the owner's: it makes its folders in the home it
-        // is run in.
-        if self.harness == Harness::Agy {
-            probe = probe.var("HOME", &self.home);
         }
         let ran = probe.run().ok().filter(|ran| ran.code == Some(0));
         let line = ran
@@ -633,8 +577,7 @@ fn rig_keeping_claude_in(
         }
         // The owner's launcher of every harness the rig seats is looked at when the rig starts
         // and when it ends, whatever home the harness runs on (T-1082).
-        let (watched, watched_home) = install.watched_launcher();
-        let guard = Guard::new(install.harness, watched, watched_home);
+        let guard = Guard::new(install.harness, &install.command, &install.home);
         let guard = if install
             .claude_config()
             .is_some_and(|config| config.keeps_its_findings())
@@ -764,9 +707,6 @@ fn installed_with_owner_check(
 ) -> Result<Installed> {
     let name = harness.name();
     let command = command(name)?;
-    if harness == Harness::Agy {
-        return agy_installed(command, &self::home()?, planned, watch_owner);
-    }
     let home = home_of(
         harness,
         own_var("CODEX_HOME"),
@@ -792,28 +732,6 @@ fn installed_with_owner_check(
         Some(node) => installed.with_node(node),
         None => installed,
     })
-}
-
-/// agy, as the kit runs it: from a copy of the owner's program made before anything is asked of
-/// it, in the kept home as it stands, which agy itself says is signed in (`agy models` there). The
-/// owner's home and the owner's `~/.gemini` are never looked in, and no login is copied.
-fn agy_installed(
-    owner: PathBuf,
-    user: &Path,
-    planned: Duration,
-    watch_owner: bool,
-) -> Result<Installed> {
-    let kept = super::agy_home::kept(user);
-    let (folder, copy) = super::agy_home::own_copy(&owner)?;
-    if !kept.is_dir() || !super::agy_home::signed_in(&copy, &kept) {
-        return Err(no_login(Harness::Agy, &[kept]));
-    }
-    let installed = Installed::at(Harness::Agy, copy, kept).running_a_copy_of(
-        owner,
-        user.to_path_buf(),
-        folder,
-    );
-    with_homes(installed, planned, watch_owner)
 }
 
 /// `installed`, whose windows run on a home of the run's own: Claude Code's on a config
@@ -850,17 +768,8 @@ fn with_homes(mut installed: Installed, planned: Duration, watch_owner: bool) ->
 /// folder of the `PATH`, or it keeps no login where it reads one. None where it can
 /// ([`installed`] finds it then).
 pub fn lacks(harness: Harness) -> Option<String> {
-    let found = match command(harness.name()) {
-        Ok(found) => found,
-        Err(missing) => return Some(missing.to_string()),
-    };
-    if harness == Harness::Agy {
-        // Asked of agy itself, on a copy that goes with this call, in the kept home.
-        let kept = super::agy_home::kept(&self::home().ok()?);
-        let signed = super::agy_home::own_copy(&found).is_ok_and(|(_copy_folder, copy)| {
-            kept.is_dir() && super::agy_home::signed_in(&copy, &kept)
-        });
-        return (!signed).then(|| no_login(harness, &[kept]).to_string());
+    if let Err(missing) = command(harness.name()) {
+        return Some(missing.to_string());
     }
     let home = home_of(
         harness,

@@ -176,14 +176,14 @@ fn window(
             };
             args.extend(model_and_effort(harness, agent));
             args.push("--dangerously-skip-permissions".to_owned());
-            // agy makes a conversation at its first message and names it to no one before: a
-            // fresh window is opened on a constant first prompt of its own (`-i`), which is all a
-            // command line holds of it, so that its SessionStart hook names the conversation
-            // before the engine pastes the real first message (T-1861, seen live: the window held
-            // for ever on "agy never said which conversation it opened").
-            if !resumed {
-                args.extend(words(&["-i", AGY_OPENING]));
-            }
+            // agy makes a conversation at its first message and names it to no one before, and
+            // ignores a resume id it does not know (it opens another conversation): its window
+            // is opened, fresh or resumed, on a constant first prompt of its own (`-i`), which
+            // is all a command line holds of it, so that its SessionStart hook names the
+            // conversation it shows before the engine pastes any board message (T-1861, seen
+            // live: the window held for ever on "agy never said which conversation it opened";
+            // T-1885, 8: a resumed window was pasted into before its hook had spoken).
+            args.extend(words(&["-i", AGY_OPENING]));
             Invocation {
                 command: "agy",
                 args,

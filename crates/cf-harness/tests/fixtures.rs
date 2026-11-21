@@ -20,8 +20,7 @@ use serde_json::Value;
 /// bridge sessions. (A word is what JavaScript's `\w` made it: ASCII.)
 const PERSONAL: [(&str, &str); 7] = [
     (r"/Users/", "/Users/jane/Projects/app"),
-    // A folder named `home` inside a placeholder path (`/kit/home/.gemini`) is no home folder.
-    (r"(?:^|[^A-Za-z0-9_.-])/home/", "/home/jane/app"),
+    (r"/home/", "/home/jane/app"),
     (
         r"/var/folders/",
         "/private/var/folders/5f/cy8ywl/T/muse-rec-1/work",
@@ -305,6 +304,26 @@ fn no_fixture_of_any_harness_holds_a_folder_of_the_owner_or_a_fragment_of_one() 
     }
 }
 
+/// The second reading's probe (T-1885, 15): a home folder mounted below another folder
+/// (`/var/home/…`) is as personal as `/home/…`, which the check refused on main; the placeholder
+/// paths of the fixtures are named so that no home folder is left in them.
+#[test]
+fn a_mounted_home_folder_is_found_as_a_personal_one() {
+    let found = |text: &str| {
+        PERSONAL
+            .iter()
+            .any(|(pattern, _)| Regex::new(pattern).unwrap().is_match(text))
+    };
+    for personal in [
+        "/home/test-person/work",
+        "/var/home/test-person/work",
+        "/mnt/home/test-person/work",
+    ] {
+        assert!(found(personal), "{personal}");
+    }
+    assert!(!found("/kit/kept/.gemini"));
+}
+
 #[test]
 fn what_the_fragment_check_looks_for_is_what_a_cut_redraw_has() {
     for (pattern, sample) in FRAGMENTS {
@@ -314,7 +333,7 @@ fn what_the_fragment_check_looks_for_is_what_a_cut_redraw_has() {
         );
     }
     // Placeholder paths of the fixtures are not found.
-    for clean in ["/work/proj", "/kit/home/.gemini", "/Users-of-this"] {
+    for clean in ["/work/proj", "/kit/kept/.gemini", "/Users-of-this"] {
         assert!(
             !FRAGMENTS
                 .iter()

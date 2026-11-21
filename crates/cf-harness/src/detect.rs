@@ -163,7 +163,7 @@ fn managed(harness: Harness, env: &Env) -> Vec<PathBuf> {
 /// CLI is found where one was: a Pi in npm's folder is still the Pi found when
 /// a managed one is there too.
 pub fn harness_path(harness: Harness, env: &Env) -> Option<PathBuf> {
-    if harness.unavailable(env.on_windows()).is_some() {
+    if not_offered(harness, env).is_some() {
         return None;
     }
     let command = harness.as_str();
@@ -174,6 +174,16 @@ pub fn harness_path(harness: Harness, env: &Env) -> Option<PathBuf> {
         let folders = folders.chain(managed(harness, env));
         cf_process::find_in(command, folders, env)
     })
+}
+
+/// Why `harness` is not offered here, where it is not: on neither platform until its live check
+/// has passed, unless the rig's stand-in for it runs in its place (it sets the harness's variable).
+fn not_offered(harness: Harness, env: &Env) -> Option<&'static str> {
+    let why = harness.unavailable()?;
+    let stand_in = harness
+        .stand_in_variable()
+        .is_some_and(|variable| env.os(variable).is_some());
+    (!stand_in).then_some(why)
 }
 
 /// All supported harnesses, whether installed or not (`knownHarnesses`).
@@ -209,7 +219,7 @@ pub(crate) fn executable(harness: Harness, env: &Env) -> Result<String, String> 
     harness_path(harness, env)
         .map(|path| path.to_string_lossy().into_owned())
         .ok_or_else(|| {
-            harness.unavailable(env.on_windows()).map_or_else(
+            not_offered(harness, env).map_or_else(
                 || format!("{} is not installed on this machine", harness.as_str()),
                 str::to_owned,
             )

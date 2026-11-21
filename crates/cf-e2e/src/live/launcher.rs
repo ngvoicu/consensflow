@@ -68,9 +68,6 @@ pub const MUSE_UPDATES_OFF: [(&str, &str); 1] = [("MUSE_NO_AUTO_UPDATE", "1")];
 /// is set, line 1069; it also skips Pi's update check and catalog refresh). Every Pi the kit
 /// starts has it: a rig's windows, the version probe and the login renewal, which runs on the
 /// owner's own agent folder (T-1378).
-pub const AGY_UPDATES_OFF: [(&str, &str); 1] = [("AGY_CLI_DISABLE_AUTO_UPDATE", "1")];
-
-/// What Pi is told.
 pub const PI_UPDATES_OFF: [(&str, &str); 1] = [("PI_OFFLINE", "1")];
 
 /// The variables that keep `harness` from updating or installing anything itself, as the kit
@@ -81,8 +78,6 @@ pub const fn updates_off_of(harness: Harness) -> &'static [(&'static str, &'stat
         Harness::Claude => &CLAUDE_UPDATES_OFF,
         Harness::Muse => &MUSE_UPDATES_OFF,
         Harness::Pi => &PI_UPDATES_OFF,
-        // agy's switch is a string of its binary, never seen to change what it does (T-1861).
-        Harness::Agy => &AGY_UPDATES_OFF,
         Harness::Codex | Harness::Devin => &[],
     }
 }
@@ -161,7 +156,7 @@ impl Watch {
                     files.push(install.join(".muse-version"));
                 }
             }
-            Harness::Codex | Harness::Pi | Harness::Agy => {}
+            Harness::Codex | Harness::Pi => {}
         }
         Self {
             home: home.to_path_buf(),

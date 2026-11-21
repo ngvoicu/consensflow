@@ -424,10 +424,6 @@ pub(super) fn record_homes_safe(harness: Harness, env: &[(String, String)]) -> b
             owned("PI_CODING_AGENT_DIR").is_some() && owned("PI_CODING_AGENT_SESSION_DIR").is_some()
         }
         Harness::Devin => super::guard::devin_store_path(cfg!(windows), env).is_ok(),
-        Harness::Agy => owned("HOME").is_some_and(|home| {
-            let brain = home.join(".gemini").join("antigravity-cli");
-            crate::door::is_made_or_below(&brain) && no_record_links(&brain)
-        }),
         Harness::Muse => owned("XDG_DATA_HOME").is_some_and(|home| {
             let muse = home.join("muse");
             let sessions = muse.join("sessions");

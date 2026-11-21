@@ -114,10 +114,11 @@ fn the_installed_and_the_missing_are_told_apart_each_in_the_order_of_the_list() 
     );
 }
 
-/// agy's first release is the Mac's: on Windows it is not found whatever is installed, and its
-/// refusal says why (T-1861).
+/// agy is offered on neither platform until its live check passes: it is not found whatever is
+/// installed, its refusal says why, and only the rig's stand-in (its variable in the
+/// environment) lifts that (T-1887).
 #[test]
-fn agy_is_found_on_the_mac_and_on_windows_is_not_offered_with_its_reason() {
+fn agy_is_offered_on_neither_platform_until_its_live_check_passes() {
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("bin");
     startable(&bin.join("agy"));
@@ -129,20 +130,22 @@ fn agy_is_found_on_the_mac_and_on_windows_is_not_offered_with_its_reason() {
             ("OS", os),
         ])
     };
-    let mac = vars("Darwin");
-    if !cfg!(windows) {
-        assert_eq!(harness_path(Harness::Agy, &mac), Some(bin.join("agy")));
+    for os in ["Darwin", "Windows_NT"] {
+        let env = vars(os);
+        assert_eq!(harness_path(Harness::Agy, &env), None, "{os}");
+        assert_eq!(
+            executable(Harness::Agy, &env),
+            Err("agy is not offered yet: its live check is pending".to_owned()),
+            "{os}"
+        );
+        assert!(missing_harnesses(&env).contains(&Harness::Agy), "{os}");
     }
-    let windows = vars("Windows_NT");
-    assert_eq!(harness_path(Harness::Agy, &windows), None);
-    assert_eq!(
-        executable(Harness::Agy, &windows),
-        Err("agy is not offered on Windows yet: its first release is for the Mac".to_owned())
-    );
-    assert!(missing_harnesses(&windows).contains(&Harness::Agy));
+    // The rig's stand-in is the one way past the gate.
+    let rig = vars("Darwin").with_var("CF_TEST_AGY", "/stand-in");
+    assert_eq!(harness_path(Harness::Agy, &rig), Some(bin.join("agy")));
     // Every other harness is offered wherever it is installed.
     assert!(Harness::ALL
         .into_iter()
         .filter(|harness| *harness != Harness::Agy)
-        .all(|harness| harness.unavailable(true).is_none()));
+        .all(|harness| harness.unavailable().is_none()));
 }

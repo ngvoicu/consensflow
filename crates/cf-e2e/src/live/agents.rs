@@ -58,7 +58,6 @@ pub fn harness_of(agent: &Value) -> Option<Harness> {
     }
     Harness::ALL
         .into_iter()
-        .chain([Harness::Agy])
         .find(|harness| harness.kind() == kind)
 }
 
@@ -108,8 +107,6 @@ fn cheap(harness: Harness) -> (&'static str, Option<&'static str>) {
         // A preferred inexpensive non-contributor model. The roster picks it (or the older
         // Spark) only from Muse's fresh account listing before it opens a window.
         Harness::Muse => ("muse-spark-1.3", Some("minimal")),
-        // The owner's model for agy's runs (T-1861): `agy models` lists it for his account.
-        Harness::Agy => ("gpt-oss-120b-medium", None),
     }
 }
 
@@ -123,8 +120,6 @@ fn efforts(harness: Harness) -> &'static [&'static str] {
         Harness::Pi => &["off", "minimal", "low", "medium", "high", "xhigh", "max"],
         Harness::Devin => &["low", "medium", "high", "xhigh", "max"],
         Harness::Muse => &["minimal", "low", "medium", "high", "xhigh", "max", "ultra"],
-        // Its efforts are in its model ids (`gpt-oss-120b-medium`).
-        Harness::Agy => &[],
     }
 }
 
@@ -162,7 +157,7 @@ impl fmt::Display for Model {
 /// The model of every harness in a run, in the order of [`Harness::ALL`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Models {
-    models: [Model; 6],
+    models: [Model; 5],
     /// The harnesses the flags named, in the order they did.
     named: Vec<Harness>,
     /// What the run says besides, of a model it chose for a harness the flags did not name
@@ -308,14 +303,7 @@ pub fn parse(
     models: Option<&str>,
     claude_model: Option<&str>,
 ) -> std::result::Result<Models, String> {
-    let mut chosen = [
-        Model::cheap(Harness::Claude),
-        Model::cheap(Harness::Pi),
-        Model::cheap(Harness::Devin),
-        Model::cheap(Harness::Codex),
-        Model::cheap(Harness::Muse),
-        Model::cheap(Harness::Agy),
-    ];
+    let mut chosen = Harness::ALL.map(Model::cheap);
     let mut named: Vec<Harness> = Vec::new();
     for piece in models.unwrap_or_default().split(',').map(str::trim) {
         if piece.is_empty() {
@@ -360,7 +348,6 @@ pub fn parse(
 fn slot(harness: Harness) -> usize {
     Harness::ALL
         .iter()
-        .chain([&Harness::Agy])
         .position(|each| *each == harness)
         .unwrap_or_default()
 }
@@ -606,7 +593,6 @@ pub fn validate_window(rig: &Rig, agent: &Value) -> Result {
 pub fn validate_in_env(model: &Model, home: &[(String, String)]) -> Result {
     let names: &[&str] = match model.harness {
         Harness::Claude => &["CLAUDE_CONFIG_DIR"],
-        Harness::Agy => &["HOME"],
         Harness::Codex => &["CODEX_HOME"],
         Harness::Pi => &["PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR"],
         Harness::Devin if cfg!(windows) => &["USERPROFILE", "APPDATA", "LOCALAPPDATA"],
@@ -907,7 +893,7 @@ pub fn question_tool(harness: Harness) -> Option<&'static str> {
         Harness::Claude => Some("AskUserQuestion tool"),
         Harness::Codex => Some("request_user_input tool"),
         Harness::Devin => Some("ask_user_question tool"),
-        Harness::Muse | Harness::Pi | Harness::Agy => None,
+        Harness::Muse | Harness::Pi => None,
     }
 }
 
@@ -1178,13 +1164,11 @@ mod tests {
     /// The cheap models, as [`given`] has them.
     fn cheap_ones() -> Vec<(String, Option<String>)> {
         Harness::ALL
-            .into_iter()
-            .chain([Harness::Agy])
             .map(|harness| {
                 let (name, effort) = cheap(harness);
                 on(name, effort)
             })
-            .collect()
+            .to_vec()
     }
 
     fn refused(models: &str, claude: Option<&str>) -> String {
@@ -1228,7 +1212,6 @@ mod tests {
                 on("swe-2", Some("max")),
                 on("gpt-6.1-sol", Some("high")),
                 on("muse-spark-1.3", Some("minimal")),
-                on("gpt-oss-120b-medium", None),
             ]
         );
         // Spaces around a piece, a harness, a model or an effort are let be, and so is
@@ -1364,7 +1347,7 @@ mod tests {
             models.line(),
             "the models --models and the cheap ones give: claude claude-sonnet-5-5; \
              pi openai/gpt-6-luna; devin swe-2, effort medium; codex gpt-6.1-sol, effort high; \
-             muse muse-spark-1.3, effort minimal; agy gpt-oss-120b-medium"
+             muse muse-spark-1.3, effort minimal"
         );
         // What a window launched on an agent runs on is the agent's: Pi's effort is its
         // thinking, and the stand-in agent's windows run on nothing of a harness.

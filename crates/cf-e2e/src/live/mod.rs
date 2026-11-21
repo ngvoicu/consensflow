@@ -89,7 +89,6 @@
 //! or what a window showed, fit a line.
 
 pub mod agents;
-pub mod agy_home;
 pub mod ask;
 pub mod calls;
 pub mod claude;

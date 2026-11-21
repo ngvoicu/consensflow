@@ -21,6 +21,7 @@ use cf_base::text::{console_text, window_text};
 use cf_proto::agents::Harness;
 use serde_json::Value;
 
+use super::input_box;
 use crate::contract::{
     Admission, Held, InputBox, Observed, Over, Pane, PaneHost, Question, Readiness, Records,
     Trusts, Window, Work,
@@ -29,6 +30,7 @@ use crate::records::Options;
 use crate::seams::{Services, Time};
 use crate::shared::admission::admission;
 use crate::shared::directory::real_path;
+use crate::shared::input_box::{is_rule, Cursor};
 use crate::shared::pane;
 use crate::shared::record_state::{record_state, switched_to};
 use crate::shared::trust::{DOWN, ENTER};
@@ -43,6 +45,15 @@ pub(super) const ID_KEYS: [&str; 4] = [
 
 /// What a window that has not said which conversation it shows is held for.
 const HOLD: &str = "agy has not said yet which conversation its window shows";
+
+/// What a window resumed on a conversation is held for until its hook has named the one it shows:
+/// agy ignores a resume id it does not know and opens another conversation, so the id on the
+/// command line is no proof (T-1885, 8).
+const HOLD_RESUMED: &str =
+    "agy has not said yet whether its window shows the conversation it was resumed on";
+
+/// What a window whose input box holds words that were not sent is held for.
+const HOLD_UNSENT: &str = "agy's input box holds words that were not sent";
 
 /// What a window whose pane has drawn nothing is held for.
 const STARTING: &str = "agy has not shown its prompt at rest yet";
@@ -96,12 +107,19 @@ fn shows(screen: &[String], words: &str) -> bool {
     screen.iter().any(|line| line.contains(words))
 }
 
-/// Whether a line of `screen` begins with `words`: a footer is its own line. A sentence that
-/// quotes its words (help text, a conversation) is no footer.
+/// Whether `screen` draws `words` as its footer: the line right under a rule across the screen
+/// (the input box's lower one) that begins with them (`live/ok`). A line of a conversation that
+/// quotes the words, or begins with them, sits under no rule of the box and is no footer.
 fn footer(screen: &[String], words: &str) -> bool {
-    screen
-        .iter()
-        .any(|line| line.trim_start().starts_with(words))
+    let mut rows = screen.iter().filter(|line| !line.trim().is_empty());
+    let mut above = rows.next();
+    for line in rows {
+        if above.is_some_and(|rule| is_rule(rule)) && line.trim_start().starts_with(words) {
+            return true;
+        }
+        above = Some(line);
+    }
+    false
 }
 
 /// Where the trust dialog is on `screen`, where it is the live one: its question on a line of
@@ -168,6 +186,9 @@ pub(super) struct AgyWindow {
     session: RefCell<Option<String>>,
     /// Where its hooks write the events agy sends.
     events: PathBuf,
+    /// Whether the window was resumed on a conversation: its hook must name the one it shows
+    /// before anything is pasted ([`HOLD_RESUMED`]).
+    resumed: bool,
     /// How long a fresh window has to name its conversation.
     first_message_ms: i64,
     pid: Cell<Option<u32>>,
@@ -190,6 +211,7 @@ impl AgyWindow {
             records: Rc::clone(&services.records),
             time: Rc::clone(&services.time),
             session: RefCell::new(session.map(str::to_owned)),
+            resumed: session.is_some(),
             events,
             first_message_ms,
             pid: Cell::default(),
@@ -219,9 +241,20 @@ impl AgyWindow {
         self.shown().filter(|shown| *shown != known)
     }
 
+    /// Whether the window's conversation is established: a fresh window's is, once it has one;
+    /// a resumed window's, once its hook has named the conversation it shows.
+    fn identified(&self) -> bool {
+        self.session.borrow().is_some() && (!self.resumed || self.named().is_some())
+    }
+
     /// The conversation the hooks have named, if they have.
     fn named(&self) -> Option<String> {
         conversation_in(&fs::read_to_string(&self.events).ok()?)
+    }
+
+    /// Whether the window's input box holds words, as its screen draws it now.
+    async fn box_holds(&self, host: &dyn PaneHost, pane: &Pane) -> bool {
+        crate::shared::input_box::on_screen(host, pane, Harness::Agy).await == Some(InputBox::Holds)
     }
 
     fn body(&self, text: &str) -> String {
@@ -266,14 +299,17 @@ impl Window for AgyWindow {
 
     fn started(&self) -> Work<'_, Result<Option<String>, String>> {
         Box::pin(async move {
-            if self.session.borrow().is_some() {
+            if !self.resumed && self.session.borrow().is_some() {
                 return Ok(None);
             }
             let deadline = self.time.wall_ms() + self.first_message_ms;
             while self.time.wall_ms() < deadline {
-                if let Some(session) = self.named() {
-                    *self.session.borrow_mut() = Some(session.clone());
-                    return Ok(Some(session));
+                if let Some(named) = self.named() {
+                    let known = self.session.borrow().clone();
+                    *self.session.borrow_mut() = Some(named.clone());
+                    // A resumed window the hook names on the conversation it was resumed on
+                    // has nothing new to say; on another it is followed there.
+                    return Ok((known.as_deref() != Some(&named)).then_some(named));
                 }
                 self.time.sleep(LOOK_EVERY).await;
             }
@@ -286,12 +322,13 @@ impl Window for AgyWindow {
 
     fn came_up(&self) -> Work<'_, Option<Option<String>>> {
         Box::pin(async move {
-            if self.session.borrow().is_some() {
+            if !self.resumed && self.session.borrow().is_some() {
                 return None;
             }
-            let session = self.named()?;
-            *self.session.borrow_mut() = Some(session.clone());
-            Some(Some(session))
+            let named = self.named()?;
+            let known = self.session.borrow().clone();
+            *self.session.borrow_mut() = Some(named.clone());
+            Some((known.as_deref() != Some(&named)).then_some(named))
         })
     }
 
@@ -303,6 +340,9 @@ impl Window for AgyWindow {
         Box::pin(async move {
             if self.session.borrow().is_none() {
                 return Ok(Readiness::Held(Held::Because(HOLD.to_owned())));
+            }
+            if !self.identified() {
+                return Ok(Readiness::Held(Held::Because(HOLD_RESUMED.to_owned())));
             }
             if self.shows_another().is_some() {
                 return Ok(Readiness::Held(Held::ShowsAnother));
@@ -328,6 +368,13 @@ impl Window for AgyWindow {
             if !lines.is_empty() && !at_rest(&lines) {
                 return Ok(Readiness::Held(Held::Because(STARTING.to_owned())));
             }
+            // Never paste behind words in the box that were not sent: the human's, or a paste
+            // of ConsensFlow's whose Enter did not take (the delivery is reconciled by its own
+            // path, which presses it once more).
+            if input_box::read(&lines, Cursor::of(snapshot.get("cursor"))) == Some(InputBox::Holds)
+            {
+                return Ok(Readiness::Held(Held::Unsent));
+            }
             Ok(Readiness::Ready)
         })
     }
@@ -344,9 +391,19 @@ impl Window for AgyWindow {
                     reason: HOLD.to_owned(),
                 });
             }
+            if !self.identified() {
+                return Ok(Admission::Refused {
+                    reason: HOLD_RESUMED.to_owned(),
+                });
+            }
             if self.shows_another().is_some() {
                 return Ok(Admission::Refused {
                     reason: "the window shows another conversation".to_owned(),
+                });
+            }
+            if self.box_holds(host, pane).await {
+                return Ok(Admission::Refused {
+                    reason: HOLD_UNSENT.to_owned(),
                 });
             }
             let sent = pane::write_paste(host, pane, &self.body(text), None).await;
@@ -356,7 +413,8 @@ impl Window for AgyWindow {
 
     fn observe(&self) -> Work<'_, Result<Observed, String>> {
         Box::pin(async move {
-            let Some(session) = self.session.borrow().clone() else {
+            let session = self.session.borrow().clone().filter(|_| self.identified());
+            let Some(session) = session else {
                 return Ok(Observed {
                     reading: None,
                     settled: false,

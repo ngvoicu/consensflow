@@ -241,3 +241,52 @@ fn a_progress_sentence_beside_a_tool_call_is_cut_from_the_answer_by_a_tool_item(
         .collect();
     assert_eq!(after_the_last_tool, ["hello_agy"]);
 }
+
+/// The second reading's probe (T-1885, 4): a thinking row whose `content` is only a space and a
+/// newline is no answer; no visible word, no settled turn and no assistant item.
+#[test]
+fn a_step_whose_content_is_only_blanks_is_still_thinking_not_an_answer() {
+    let text = first(&fixture("interrupted"), 2);
+    let mut rows: Vec<Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    rows[1]["content"] = Value::from(" \n");
+    let text: String = rows.iter().map(|row| format!("{row}\n")).collect();
+    let record = record(read(INTERRUPTED, &text));
+    assert!(record.in_flight);
+    assert_eq!(record.settlement, Settlement::InFlight);
+    assert!(record.items.iter().all(|item| item.role != Role::Assistant));
+}
+
+/// The second reading's probe (T-1885, 5): at the prefix where the tool call is in flight and
+/// the model has not answered, the progress sentence beside the call is not a complete message,
+/// so no Finish can take it for the task's result.
+#[test]
+fn the_words_beside_a_call_in_flight_are_never_a_complete_message() {
+    let text = fixture("tool");
+    let mut rows: Vec<Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    rows[1]["content"] = Value::from("Checking the file now.");
+    let prefix: String = rows.iter().take(2).map(|row| format!("{row}\n")).collect();
+    let record = record(read(TOOL, &prefix));
+    assert!(record.in_flight);
+    let progress = record
+        .items
+        .iter()
+        .find(|item| item.text.as_ref() == "Checking the file now.")
+        .unwrap();
+    assert!(!progress.complete, "tool progress is not a finished answer");
+    // The last assistant message, once the model answers, is the one complete one.
+    let whole: String = rows.iter().map(|row| format!("{row}\n")).collect();
+    let record = self::record(read(TOOL, &whole));
+    let complete: Vec<&str> = record
+        .items
+        .iter()
+        .filter(|item| item.role == Role::Assistant && item.complete)
+        .map(|item| item.text.as_ref())
+        .collect();
+    assert_eq!(complete, ["hello_agy"]);
+}

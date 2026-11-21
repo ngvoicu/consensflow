@@ -49,7 +49,7 @@ pub fn stand_in_worker() -> Value {
 const fn tier(harness: Harness) -> &'static str {
     match harness {
         Harness::Claude => "complex",
-        Harness::Pi | Harness::Muse | Harness::Agy => "standard",
+        Harness::Pi | Harness::Muse => "standard",
         Harness::Devin | Harness::Codex => "critical",
     }
 }

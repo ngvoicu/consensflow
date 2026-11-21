@@ -25,11 +25,13 @@ pub enum Harness {
     Agy,
 }
 
-/// The harnesses not offered on Windows, each with why ([`Harness::unavailable`]): data, so that no
-/// code tells one harness from another for it.
-const NOT_ON_WINDOWS: &[(Harness, &str)] = &[(
+/// The harnesses not offered yet, on either platform, each with why and the variable the rig's
+/// stand-in for it sets ([`Harness::unavailable`]): data, so that no code tells one harness from
+/// another for it.
+const NOT_OFFERED: &[(Harness, &str, &str)] = &[(
     Harness::Agy,
-    "agy is not offered on Windows yet: its first release is for the Mac",
+    "agy is not offered yet: its live check is pending",
+    "CF_TEST_AGY",
 )];
 
 impl Harness {
@@ -43,16 +45,22 @@ impl Harness {
         Harness::Agy,
     ];
 
-    /// Why this harness is not offered on this system, where it is not: agy's first release is
-    /// for the Mac (the owner's word, T-1861), until a live Windows run on it passes.
-    pub fn unavailable(self, windows: bool) -> Option<&'static str> {
-        if !windows {
-            return None;
-        }
-        NOT_ON_WINDOWS
+    /// Why this harness is not offered, where it is not: agy's live check is pending (the owner's
+    /// word, T-1887), so it is offered on neither platform until one passes.
+    pub fn unavailable(self) -> Option<&'static str> {
+        NOT_OFFERED
             .iter()
-            .find(|(held, _)| *held == self)
-            .map(|(_, why)| *why)
+            .find(|(held, _, _)| *held == self)
+            .map(|(_, why, _)| *why)
+    }
+
+    /// The variable whose presence in the environment says a stand-in runs in this harness's
+    /// place (the rig's), which lifts [`Harness::unavailable`]: the offline cases need it.
+    pub fn stand_in_variable(self) -> Option<&'static str> {
+        NOT_OFFERED
+            .iter()
+            .find(|(held, _, _)| *held == self)
+            .map(|(_, _, variable)| *variable)
     }
 
     /// The CLI's own name (`claude`), as the page and the launcher say it.

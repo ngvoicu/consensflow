@@ -63,12 +63,6 @@ struct Expect {
 
 fn expect(harness: Harness) -> Expect {
     match harness {
-        // agy's items the history draws are not asserted: its record was read in T-1861.
-        Harness::Agy => Expect {
-            status: false,
-            diff: false,
-            compaction: false,
-        },
         Harness::Claude | Harness::Codex | Harness::Pi | Harness::Muse => Expect {
             status: true,
             diff: true,
@@ -121,7 +115,6 @@ fn record_folders(harness: Harness) -> &'static [(&'static str, &'static str)] {
         Harness::Pi => &[("PI_CODING_AGENT_DIR", "sessions")],
         Harness::Devin => &[("XDG_DATA_HOME", "devin")],
         Harness::Muse => &[("XDG_DATA_HOME", "muse"), ("XDG_STATE_HOME", "muse")],
-        Harness::Agy => &[("HOME", ".gemini")],
     }
 }
 

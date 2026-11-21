@@ -75,16 +75,6 @@ pub use writes::{
     set_modified, set_permissions, write, write_executable, write_whole,
 };
 
-/// The folders of agy's data, below its kept home's `.gemini/antigravity-cli`, where a
-/// conversation keeps a file named by its id.
-pub const AGY_CONVERSATION_FOLDERS: [&str; 5] = [
-    "conversations",
-    "brain",
-    "annotations",
-    "presence",
-    "implicit",
-];
-
 /// The variable that makes the door say only.
 pub const AUDIT: &str = "CF_LIVE_AUDIT";
 
@@ -546,43 +536,6 @@ impl Door {
             return Removed::Said(path.to_path_buf());
         }
         remove_whole(path)
-    }
-
-    /// Takes away `entry` (`folder/name`) of the conversation folders of agy's kept home
-    /// `kept`, a file or folder agy made for a conversation of this run: left, and said, where
-    /// the entry was there when the run began (`before`, its listing then), is not in one of
-    /// [`AGY_CONVERSATION_FOLDERS`], or names more than one folder's entry.
-    pub fn remove_conversation(
-        &self,
-        kept: &Path,
-        entry: &str,
-        before: &std::collections::BTreeSet<String>,
-    ) -> Removed {
-        let (folder, name) = entry.split_once('/').unwrap_or_default();
-        let one_name = !name.is_empty() && name != ".." && !name.contains(['/', '\\']);
-        let path = kept
-            .join(".gemini")
-            .join("antigravity-cli")
-            .join(folder)
-            .join(name);
-        if !AGY_CONVERSATION_FOLDERS.contains(&folder) || !one_name {
-            return Removed::Left(path, "it is no entry of agy's conversation folders".into());
-        }
-        if before.contains(entry) {
-            return Removed::Left(path, "it was there before this run began".into());
-        }
-        if fs::symlink_metadata(&path).is_err() {
-            return Removed::Absent(path);
-        }
-        if self.says_only() {
-            self.say(
-                "remove",
-                &said_path(&path),
-                "a conversation file of this run in agy's kept home",
-            );
-            return Removed::Said(path);
-        }
-        remove_whole(&path)
     }
 
     /// Takes away `record`, the one entry a harness wrote for the renewal's own folder.

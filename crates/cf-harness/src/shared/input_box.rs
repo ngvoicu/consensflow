@@ -83,7 +83,8 @@ pub(crate) fn shown(harness: Harness, screen: &[String], cursor: Option<Cursor>)
         Harness::Devin => crate::devin::input_box::MARK,
         // Muse's rules are drawn shorter than Claude's and Devin's: its own reader.
         Harness::Muse => return crate::muse::input_box_words(screen, cursor),
-        Harness::Agy => crate::agy::input_box::MARK,
+        // agy's box is picked by its rules, not by its mark: its own reader.
+        Harness::Agy => return crate::agy::input_box::words(screen, cursor),
         Harness::Codex | Harness::Pi => return None,
     };
     match read(harness, screen, cursor)? {

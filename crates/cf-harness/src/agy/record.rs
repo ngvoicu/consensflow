@@ -186,12 +186,22 @@ impl Parser for Log {
                     .get("tool_calls")
                     .and_then(Value::as_array)
                     .map_or(&[][..], Vec::as_slice);
-                if !text("content").is_empty() {
-                    item(Role::Assistant, text("content"), &id, done);
+                // Words are visible ones: a content of blanks is thinking, not words.
+                let words = !text("content").trim().is_empty();
+                if words {
+                    // Beside a call they are progress, never a finished message: only an
+                    // answer with no call after it is complete (the task's result is the last
+                    // complete assistant message).
+                    item(
+                        Role::Assistant,
+                        text("content"),
+                        &id,
+                        done && calls.is_empty(),
+                    );
                 }
                 if calls.is_empty() {
-                    // Thinking alone (no words, no call) is a step on the way to the answer.
-                    self.turn = if done && !text("content").is_empty() {
+                    // Thinking alone (no visible words, no call) is a step on the way.
+                    self.turn = if done && words {
                         Turn::Answered
                     } else {
                         Turn::Open

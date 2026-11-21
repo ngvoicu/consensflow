@@ -252,9 +252,10 @@ fn an_agy_window_runs_in_full_permission_on_its_model_and_effort_and_resumes_by_
     assert_eq!(fresh.prompt, None);
     let resumed = resume(Harness::Agy, agent, Some("c-1"), None).unwrap();
     assert_eq!(&resumed.args[..2], ["--conversation", "c-1"]);
-    assert!(
-        !resumed.args.contains(&"-i".to_owned()),
-        "a resumed window is opened on no prompt"
+    assert_eq!(
+        &resumed.args[resumed.args.len() - 2..],
+        ["-i", AGY_OPENING],
+        "a resumed window is opened on the constant prompt too: its hook names its conversation"
     );
     assert!(resume(Harness::Agy, agent, None, None).is_none());
     let bare = start(Harness::Agy, Agent::default(), None, None).unwrap();
