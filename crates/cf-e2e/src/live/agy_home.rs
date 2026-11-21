@@ -57,7 +57,7 @@ mod tests {
         assert_eq!(home, Path::new("/t/consensflow-trees/.kit-homes/agy-mac"));
         assert!(!home.to_string_lossy().contains(".runs"));
         assert_eq!(
-            mac_sign_in(&home),
+            mac_sign_in(&home).replace('\\', "/"),
             "HOME='/t/consensflow-trees/.kit-homes/agy-mac' agy"
         );
         let win = windows(r"C:\Users\AGV");

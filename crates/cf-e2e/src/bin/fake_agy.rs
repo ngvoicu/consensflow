@@ -14,7 +14,7 @@
 //! `RUN: <command>` runs the command in its shell, as agy's `run_command` tool, and answers its
 //! output.
 
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -72,7 +72,7 @@ impl Agy {
         let Some(file) = self.transcript() else {
             return;
         };
-        let _ = fs::create_dir_all(file.parent().unwrap_or(Path::new(".")));
+        let _ = cf_e2e::door::make_dir(file.parent().unwrap_or(Path::new(".")));
         let mut step = json!({
             "step_index": self.steps, "source": source, "type": kind, "status": "DONE",
             "created_at": now(),
@@ -81,7 +81,7 @@ impl Agy {
             into.extend(from.clone());
         }
         self.steps += 1;
-        if let Ok(mut out) = OpenOptions::new().create(true).append(true).open(file) {
+        if let Ok(mut out) = cf_e2e::door::append(&file) {
             let _ = writeln!(out, "{step}");
         }
     }
