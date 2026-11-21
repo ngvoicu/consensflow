@@ -379,7 +379,8 @@ impl Window for AgyWindow {
             }
             // A message the record holds already is delivered: nothing is pasted a second time,
             // whatever gave it back to be delivered again (T-1929, 7).
-            if let Some(session) = self.session.borrow().clone() {
+            let session = self.session.borrow().clone();
+            if let Some(session) = session {
                 if self.record_holds(&session, text).await {
                     return Ok(Admission::Admitted { queued: false });
                 }

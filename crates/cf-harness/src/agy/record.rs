@@ -365,7 +365,9 @@ impl Answer for Log {
             if turns.is_empty() {
                 turns.push(Turn::begun(Key::Words(String::new()), 1, false, 0));
             }
-            let turn = turns.last_mut().expect("a turn");
+            let Some(turn) = turns.last_mut() else {
+                continue;
+            };
             match &said.step {
                 Step::User(_) => {}
                 Step::Model {
