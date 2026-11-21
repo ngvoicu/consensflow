@@ -7,7 +7,7 @@
 //! - **member**: the chief is the stand-in; the check, as the chief, gives the agy member a task that
 //!   has it ask a question with `cf ask`, answers it from the board with `cf answer`, and the member's
 //!   result must carry the answer.
-//! - **chief**: the worker is the stand-in; the check types to the agy chief, as the human does,
+//! - **chief**: the worker is agy too; the check types to the agy chief, as the human does,
 //!   the command that gives the worker a task, and the board must hold that task from the chief.
 //!
 //! The windows run on a home of the run's own that holds a copy of the kept home's login file
@@ -16,9 +16,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use cf_e2e::live::members::{
-    find, member_as, stand_in_chief, stand_in_worker, tier_flag, Members, Plan,
-};
+use cf_e2e::live::members::{find, member_as, stand_in_chief, tier_flag, Members, Plan};
 use cf_e2e::live::report::{self, Check};
 use cf_e2e::live::{self, text, Harness, Log};
 use cf_e2e::Result;
@@ -83,10 +81,14 @@ fn member_run(log: &Log, checks: &mut Vec<Check>, version: &str) -> Result<()> {
 }
 
 fn chief_run(log: &Log, checks: &mut Vec<Check>, version: &str) -> Result<()> {
-    let plan = Plan::new("agy-chief", member_as(Harness::Agy, "agy-chief")).with(stand_in_worker());
+    let plan = Plan::new("agy-chief", member_as(Harness::Agy, "agy-chief"))
+        .with(member_as(Harness::Agy, "agy-worker"));
     let mut members = Members::open(&plan, Path::new(FAKE_AGENT), log)?;
-    members.add("worker", &[])?;
-    let tier = members.tier_of("worker").unwrap_or("standard").to_owned();
+    members.add("agy-worker", &[])?;
+    let tier = members
+        .tier_of("agy-worker")
+        .unwrap_or("standard")
+        .to_owned();
     let brief = format!(
         "Run exactly this command in your shell, then reply with one line:\ncf task add {} \"Reply with exactly: AGY_CHIEF_TASK\"",
         tier_flag(&tier).join(" ")
@@ -129,7 +131,7 @@ fn agy_asks_as_a_member_and_gives_a_task_as_a_chief() -> Result {
         ),
         ("chief", chief_run),
     ] {
-        if let Err(failed) = run(&log.scoped(name), &mut checks, &version) {
+        if let Err(failed) = run(&log.scoped("agy"), &mut checks, &version) {
             checks.push(Check::new("agy", name, false, failed.to_string()));
         }
     }
