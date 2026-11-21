@@ -113,11 +113,12 @@ fn said_by_hooks(session: &str, env: &Env) -> Option<PathBuf> {
 }
 
 /// How a turn is told by its message: ConsensFlow's own header (the message id in the first line
-/// of what it pastes, `[ConsensFlow m-12 · T-3 · …]`, its id followed by the separator the
-/// header always has), else the first line's words, white space as one space. Never the whole
-/// text: a long paste agy trims, wraps or re-ends with CRLF still matches by its first line. A
-/// line that merely begins `[ConsensFlow m-12` and goes on in other words is no header: it is
-/// told by its words, and so is no board message's turn nor its Stop (T-1929, 4).
+/// of what it pastes, `[ConsensFlow m-12 · T-3 · …]`: the id, a space and a separator mark, which
+/// is the header's own and which a Windows console carries as other ASCII), else the first line's
+/// words, white space as one space. Never the whole text: a long paste agy trims, wraps or
+/// re-ends with CRLF still matches by its first line. A line that merely begins
+/// `[ConsensFlow m-12` and goes on in other words is no header: it is told by its words, and so
+/// is no board message's turn nor its Stop (T-1929, 4).
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Key {
     Header(i64),
@@ -127,7 +128,10 @@ enum Key {
 fn key_of(text: &str) -> Key {
     let board = delivery_of(text).filter(|message| {
         text.find(HEADER_START).is_some_and(|at| {
-            text[at + HEADER_START.len()..].starts_with(&format!("{message} \u{b7} "))
+            text[at + HEADER_START.len()..]
+                .strip_prefix(&format!("{message} "))
+                .and_then(|after| after.chars().next())
+                .is_some_and(|separator| !separator.is_alphanumeric() && !separator.is_whitespace())
         })
     });
     match board {
