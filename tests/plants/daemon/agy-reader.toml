@@ -603,8 +603,8 @@ replace = '''self.named().is_none()'''
 
 [[plant]]
 name = "agy reader: a brief the record holds is pasted"
-meant = "a_brief_the_record_holds_already_is_never_pasted"
-runs = ["agy-dispatcher"]
+meant = "a_message_the_record_holds_is_never_pasted_again"
+runs = ["agy-window"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/window.rs"

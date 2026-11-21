@@ -344,3 +344,35 @@ fn a_named_window_whose_transcript_is_not_written_yet_is_not_at_rest() {
     let seen = finished(window.observe()).unwrap();
     assert!(!seen.settled, "a record that is not there is no rest");
 }
+
+/// T-1929, 7: a message the record holds already, by its header, is never pasted: the window says
+/// it is delivered and writes nothing; another message's header in the record is no such proof.
+#[test]
+fn a_message_the_record_holds_is_never_pasted_again() {
+    let home = Home::new();
+    let window = home.window(Some("c-1"));
+    home.hook_said("c-1");
+    let file = crate::agy::record::transcript_in(home.dir.path(), "c-1");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let brief = |id: i64| format!("[ConsensFlow m-{id} \u{b7} T-1 \u{b7} task from @chief]\nWords");
+    let user = |text: String| {
+        json!({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT",
+            "status": "DONE", "content": format!("<USER_REQUEST>\n{text}\n</USER_REQUEST>")})
+    };
+    fs::write(&file, format!("{}\n", user(brief(4)))).unwrap();
+    let host = ScriptedHost::default();
+    let held = finished(window.deliver(&host, &pane(), &brief(4))).unwrap();
+    assert!(
+        matches!(held, Admission::Admitted { queued: false }),
+        "{held:?}"
+    );
+    assert!(host.take_asked().is_empty(), "nothing was written");
+    // Another message of the board is pasted.
+    host.answer(
+        "pane.write_paste",
+        [Answer::Now(Ok(json!({"ok": true, "admitted": true})))],
+    );
+    finished(window.deliver(&host, &pane(), &brief(5))).unwrap();
+    let asked: Vec<String> = host.take_asked().into_iter().map(|(op, _)| op).collect();
+    assert_eq!(asked, ["pane.write_paste"]);
+}

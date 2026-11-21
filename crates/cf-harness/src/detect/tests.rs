@@ -198,6 +198,22 @@ fn agy_is_offered_on_neither_platform_until_its_live_check_passes() {
         program.to_string_lossy().as_bytes(),
     )
     .unwrap();
+    // Where the mark and the variable both name a file that does not exist, the launcher is
+    // none either.
+    let missing = "/missing/not-a-stand-in";
+    std::fs::write(stand_in_mark(&launcher), missing.as_bytes()).unwrap();
+    let named_missing = Env::from_vars([
+        ("HOME", dir.path().to_str().unwrap()),
+        ("PATH", rig_bin.to_str().unwrap()),
+        ("OS", "Darwin"),
+        ("CF_TEST_AGY", missing),
+    ]);
+    assert_eq!(harness_path(Harness::Agy, &named_missing), None);
+    std::fs::write(
+        stand_in_mark(&launcher),
+        program.to_string_lossy().as_bytes(),
+    )
+    .unwrap();
     // The same launcher with the variable gone, empty, or naming no file is no stand-in.
     for value in [None, Some(""), Some("/missing/not-a-stand-in")] {
         let mut env = Env::from_vars([

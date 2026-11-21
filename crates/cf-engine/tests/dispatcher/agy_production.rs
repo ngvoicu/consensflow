@@ -1145,9 +1145,22 @@ fn one_unmatched_stop_is_told_once_across_later_turns_and_a_restart() {
     let restarted = c.make();
     restarted.settle_after_restart().unwrap();
     restarted.resume_project(project).unwrap();
+    // The resumed window's own hook says the conversation it shows (the old Stop stays in the
+    // first launch's events, where it was).
+    let opened = fs::read_to_string(&home.events)
+        .unwrap()
+        .lines()
+        .next()
+        .unwrap()
+        .to_owned();
+    for n in 2..=4 {
+        let events = Context::agy_events(home.path(), n);
+        fs::create_dir_all(events.parent().unwrap()).unwrap();
+        fs::write(&events, format!("{opened}\n")).unwrap();
+    }
     home.user(10, "A last question");
     home.say(11, "A last answer");
-    for _ in 0..6 {
+    for _ in 0..8 {
         c.advance(10_000);
         restarted.pass().unwrap();
     }
