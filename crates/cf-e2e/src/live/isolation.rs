@@ -343,7 +343,9 @@ impl Plan {
             seeds: vec![Seed::Copy {
                 from: login.clone(),
                 to: "agy-home/.gemini/antigravity-cli/antigravity-oauth-token".into(),
-                login: true,
+                // Copied as it is, never read: the kit knows no format of it, and the kept home
+                // holds a test login of the owner's making, not his own account's files.
+                login: false,
             }],
             watched: vec![login.clone()],
             login_watched: vec![login.clone()],
