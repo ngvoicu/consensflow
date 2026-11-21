@@ -744,3 +744,14 @@ fn an_unmatched_stop_has_an_identity_that_stays_and_one_with_no_input_is_one() {
         first.lines.unmatched_stops[1]
     );
 }
+
+/// 4: a Windows console carries the header's middle dot as ASCII, and the header is still the
+/// board's, by its id and a mark after it.
+#[test]
+fn a_header_whose_separator_a_console_carried_as_ascii_is_still_the_board_message() {
+    let carried = "[ConsensFlow m-9 | T-2 | task from @chief]\nCount the lines.";
+    let transcript = joined(&[user_row(0, carried), said_row(1, "Seven.")]);
+    let over = record(read(OK, &transcript, &stop(OK, carried)));
+    assert!(!over.in_flight);
+    assert_eq!(over.items.last().unwrap().text.as_ref(), "Seven.");
+}
