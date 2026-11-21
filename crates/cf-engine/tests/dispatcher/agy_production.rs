@@ -681,6 +681,22 @@ fn later_launches(home: &Home, from: usize, to: usize) {
     }
 }
 
+/// The events of a launch whose hooks say it shows conversation `session`, its transcript `file`:
+/// the home's own events with the conversation and the transcript named, by their JSON (a path is
+/// escaped in it on Windows).
+fn hook_said_in(home: &Home, session: &str, file: &Path) -> String {
+    fs::read_to_string(&home.events)
+        .unwrap()
+        .lines()
+        .map(|line| {
+            let mut event: Value = serde_json::from_str(line).unwrap();
+            event["payload"]["conversationId"] = json!(session);
+            event["payload"]["transcriptPath"] = json!(file);
+            format!("{event}\n")
+        })
+        .collect()
+}
+
 fn copies_of(pastes: &Rc<RefCell<Vec<String>>>, id: i64) -> usize {
     pastes
         .borrow()
@@ -886,11 +902,7 @@ fn resumed_chief(show_dialog: bool, different: bool) {
     } else {
         home.transcript.clone()
     };
-    let said = fs::read_to_string(&home.events)
-        .unwrap()
-        .replace(SID, named)
-        .replace(home.transcript.to_str().unwrap(), file.to_str().unwrap());
-    fs::write(&events, said).unwrap();
+    fs::write(&events, hook_said_in(&home, named, &file)).unwrap();
     snap(&c, rows(""));
     for _ in 0..12 {
         c.advance(500);
@@ -1234,11 +1246,7 @@ fn cancel_and_add_pastes_the_new_message_into_a_fresh_window_and_it_is_received(
     let fresh = home.path().join("fresh.jsonl");
     let sid = "00000000-0000-4000-8000-000000000011";
     fs::copy(&home.transcript, &fresh).unwrap();
-    let said = fs::read_to_string(&home.events)
-        .unwrap()
-        .replace(SID, sid)
-        .replace(home.transcript.to_str().unwrap(), fresh.to_str().unwrap());
-    fs::write(&events, said).unwrap();
+    fs::write(&events, hook_said_in(&home, sid, &fresh)).unwrap();
     for _ in 0..14 {
         c.advance(5_000);
         passes(&c, 3);
