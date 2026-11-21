@@ -68,6 +68,9 @@ pub(crate) struct Delivering {
     pub(crate) queued: bool,
     /// Enter was pressed once more for it.
     pub(crate) entered_again: bool,
+    /// Its window sends once ([`cf_harness::contract::Window::sent_once`]) and its record never
+    /// showed it in the arrival window: whoever can act was told, once (`arrival`).
+    pub(crate) receipt_told: bool,
     /// The rows its paste was begun with, which an Enter pressed once more for it
     /// sends with it (`arrival`). None for a launch's first message that went in
     /// as its window opened, which is never pressed for.
@@ -1273,6 +1276,7 @@ impl Dispatcher {
             chief: self.begins(record, message),
             queued: false,
             entered_again: false,
+            receipt_told: false,
             carried,
             session: None,
             owed: None,

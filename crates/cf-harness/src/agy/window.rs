@@ -1,13 +1,12 @@
 //! An agy window: the TUI in a pane, its words pasted, its conversation named by what its
 //! SessionStart hook writes down (`cf hook capture`).
 //!
-//! **What is not proven here** (T-1861 step 1, before a login could run agy): that agy's
-//! SessionStart payload carries the conversation's id under one of [`ID_KEYS`] (a fresh window
-//! learns its conversation from nothing else: `--conversation` resumes, and agy names no id on
-//! its command line), what its screen shows at rest, at work and in a dialog, and how it reads
-//! a paste. The window therefore holds until it knows its conversation and its pane has drawn,
-//! and pastes as every window does; its record reads as unknown ([`super::record`]) until a
-//! signed-in run is recorded.
+//! **agy's own record decides** (T-1906): its transcript and its hooks say whether the window is
+//! at work, whether a message arrived and whether a turn ended ([`super::record`]); the screen is
+//! read for one thing only, agy's folder trust dialog on a fresh window, before any conversation
+//! exists. A window therefore takes no paste until its hook has named the conversation it
+//! shows, and its delivery is one paste and one Enter ([`Window::sent_once`]): the input box is
+//! never read, and a paste the record never showed is held, not sent again.
 
 use std::cell::{Cell, RefCell};
 use std::fs;
@@ -21,16 +20,14 @@ use cf_base::text::{console_text, window_text};
 use cf_proto::agents::Harness;
 use serde_json::Value;
 
-use super::input_box;
 use crate::contract::{
-    Admission, Held, InputBox, Observed, Over, Pane, PaneHost, Question, Readiness, Records,
-    Trusts, Window, Work,
+    Admission, Held, Observed, Over, Pane, PaneHost, Question, Readiness, Records, Trusts, Window,
+    Work,
 };
-use crate::records::Options;
+use crate::records::{Options, Reading};
 use crate::seams::{Services, Time};
 use crate::shared::admission::admission;
 use crate::shared::directory::real_path;
-use crate::shared::input_box::{is_rule, Cursor};
 use crate::shared::pane;
 use crate::shared::record_state::{record_state, switched_to};
 use crate::shared::trust::{DOWN, ENTER};
@@ -51,12 +48,6 @@ const HOLD: &str = "agy has not said yet which conversation its window shows";
 /// command line is no proof (T-1885, 8).
 const HOLD_RESUMED: &str =
     "agy has not said yet whether its window shows the conversation it was resumed on";
-
-/// What a window whose input box holds words that were not sent is held for.
-const HOLD_UNSENT: &str = "agy's input box holds words that were not sent";
-
-/// What a window whose pane has drawn nothing is held for.
-const STARTING: &str = "agy has not shown its prompt at rest yet";
 
 /// How often a window that names no conversation yet is looked at.
 const LOOK_EVERY: Duration = Duration::from_millis(250);
@@ -93,10 +84,6 @@ const TRUST_QUESTION: &str = "Do you trust the contents of this project?";
 const TRUST_YES: &str = "Yes, I trust this folder";
 const TRUST_NO: &str = "No, exit";
 
-/// What its footer says at rest, and at work (`live/ok`: `? for shortcuts` and `esc to cancel`).
-const REST_SIGN: &str = "? for shortcuts";
-const WORK_SIGN: &str = "esc to cancel";
-
 /// The line of a dialog's own footer, which closes it.
 const DIALOG_SIGN: &str = "↑/↓ Navigate";
 
@@ -107,35 +94,15 @@ fn shows(screen: &[String], words: &str) -> bool {
     screen.iter().any(|line| line.contains(words))
 }
 
-/// Whether `screen` draws `words` as its footer (`live/ok`): the last line drawn, or the line
-/// right under a rule across the screen (the input box's lower one; a tail of the screen the
-/// engine reads may begin below the rule's row). A line of a conversation that quotes the
-/// words, or begins with them, is above the box and is no footer.
-fn footer(screen: &[String], words: &str) -> bool {
-    let mut rows = screen.iter().filter(|line| !line.trim().is_empty());
-    let mut above = rows.next();
-    let mut last = above;
-    for line in rows {
-        if above.is_some_and(|rule| is_rule(rule)) && line.trim_start().starts_with(words) {
-            return true;
-        }
-        above = Some(line);
-        last = Some(line);
-    }
-    last.is_some_and(|line| line.trim_start().starts_with(words))
-}
-
 /// Where the trust dialog is on `screen`, where it is the live one: its question on a line of
 /// its own, nothing under it but the choices and the dialog's own footer, which is the last
-/// line drawn. A dialog quoted above the prompt's rule and footer is a conversation's words.
+/// line drawn. It is read only before a conversation exists ([`AgyWindow::before_conversation`]),
+/// so a dialog a conversation quotes is never taken for it.
 fn trust_dialog(screen: &[String]) -> Option<usize> {
     let at = screen
         .iter()
         .rposition(|line| line.trim() == TRUST_QUESTION)?;
     let under = &screen[at + 1..];
-    if footer(under, REST_SIGN) || footer(under, WORK_SIGN) {
-        return None;
-    }
     let last = under.iter().rev().find(|line| !line.trim().is_empty())?;
     last.trim_start().starts_with(DIALOG_SIGN).then_some(at)
 }
@@ -173,11 +140,6 @@ pub(super) fn trust_question(screen: &[String], folders: &[String]) -> Option<Qu
     } else {
         Question::Unplaced
     })
-}
-
-/// Whether `screen` is agy's prompt at rest.
-pub(super) fn at_rest(screen: &[String]) -> bool {
-    footer(screen, REST_SIGN) && !footer(screen, WORK_SIGN) && trust_dialog(screen).is_none()
 }
 
 /// An agy window, and what the engine told it of itself.
@@ -255,9 +217,10 @@ impl AgyWindow {
         conversation_in(&fs::read_to_string(&self.events).ok()?)
     }
 
-    /// Whether the window's input box holds words, as its screen draws it now.
-    async fn box_holds(&self, host: &dyn PaneHost, pane: &Pane) -> bool {
-        crate::shared::input_box::on_screen(host, pane, Harness::Agy).await == Some(InputBox::Holds)
+    /// Whether no conversation exists yet for the window: its hook has named none. The only time
+    /// its screen is read: agy asks to trust the folder before it opens one.
+    fn before_conversation(&self) -> bool {
+        self.named().is_none()
     }
 
     fn body(&self, text: &str) -> String {
@@ -285,19 +248,26 @@ impl Window for AgyWindow {
     }
 
     fn toward_trust(&self, screen: &[String]) -> Option<Question> {
-        trust_question(screen, &self.folders)
+        self.before_conversation()
+            .then(|| trust_question(screen, &self.folders))
+            .flatten()
     }
 
     fn names_trust_choices(&self, screen: &[String]) -> bool {
-        trust_dialog(screen).is_some() && shows(screen, TRUST_YES) && shows(screen, TRUST_NO)
+        self.before_conversation()
+            && trust_dialog(screen).is_some()
+            && shows(screen, TRUST_YES)
+            && shows(screen, TRUST_NO)
     }
 
-    fn shows_prompt(&self, screen: &[String]) -> bool {
-        at_rest(screen)
+    /// The window is past what it asks as it starts once its hook has named its conversation:
+    /// agy opens none before its folder is trusted.
+    fn shows_prompt(&self, _screen: &[String]) -> bool {
+        !self.before_conversation()
     }
 
-    fn ready_sign(&self) -> Option<&str> {
-        Some(REST_SIGN)
+    fn sent_once(&self) -> bool {
+        true
     }
 
     fn started(&self) -> Work<'_, Result<Option<String>, String>> {
@@ -350,33 +320,15 @@ impl Window for AgyWindow {
             if self.shows_another().is_some() {
                 return Ok(Readiness::Held(Held::ShowsAnother));
             }
-            let snapshot = pane::snapshot_drawn(host, pane)
+            // The pane has drawn, and no paste of the host's is on its way. Nothing else of the
+            // screen is read: the record says whether the window is at work.
+            let snapshot = pane::snapshot(host, pane)
                 .await
                 .map_err(|failed| failed.message)?;
             if snapshot.get("ok") != Some(&Value::Bool(true))
                 || js::truthy(snapshot.get("pasteInFlight"))
             {
                 return Ok(Readiness::Held(Held::Unsaid));
-            }
-            let lines: Vec<String> = snapshot
-                .get("bottom")
-                .and_then(Value::as_array)
-                .map(|lines| {
-                    lines
-                        .iter()
-                        .filter_map(|line| line.as_str().map(str::to_owned))
-                        .collect()
-                })
-                .unwrap_or_default();
-            if !lines.is_empty() && !at_rest(&lines) {
-                return Ok(Readiness::Held(Held::Because(STARTING.to_owned())));
-            }
-            // Never paste behind words in the box that were not sent: the human's, or a paste
-            // of ConsensFlow's whose Enter did not take (the delivery is reconciled by its own
-            // path, which presses it once more).
-            if input_box::read(&lines, Cursor::of(snapshot.get("cursor"))) == Some(InputBox::Holds)
-            {
-                return Ok(Readiness::Held(Held::Unsent));
             }
             Ok(Readiness::Ready)
         })
@@ -402,11 +354,6 @@ impl Window for AgyWindow {
             if self.shows_another().is_some() {
                 return Ok(Admission::Refused {
                     reason: "the window shows another conversation".to_owned(),
-                });
-            }
-            if self.box_holds(host, pane).await {
-                return Ok(Admission::Refused {
-                    reason: HOLD_UNSENT.to_owned(),
                 });
             }
             let sent = pane::write_paste(host, pane, &self.body(text), None).await;
@@ -437,24 +384,19 @@ impl Window for AgyWindow {
                 .records
                 .look(Harness::Agy, &session, &Options::default())
                 .await;
+            // A conversation the hook named whose transcript is not written yet is a window at
+            // work on its first message: it is at rest only by agy's own Stop.
+            let unwritten = matches!(&*reading, Reading::Missing(_));
             let observed = record_state(reading);
+            let observed = Observed {
+                settled: observed.settled && !unwritten,
+                ..observed
+            };
             Ok(match self.shows_another() {
                 Some(shown) => switched_to(observed, shown),
                 None => observed,
             })
         })
-    }
-
-    fn input_box<'a>(
-        &'a self,
-        host: &'a dyn PaneHost,
-        pane: &'a Pane,
-    ) -> Work<'a, Option<InputBox>> {
-        Box::pin(crate::shared::input_box::on_screen(
-            host,
-            pane,
-            Harness::Agy,
-        ))
     }
 }
 

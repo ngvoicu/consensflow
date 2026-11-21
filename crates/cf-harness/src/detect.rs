@@ -14,7 +14,8 @@
 //! harnesses those are: the ones that are installed here, and the ones that are
 //! not.
 
-use std::path::PathBuf;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 
 use cf_base::env::Env;
 use cf_proto::agents::Harness;
@@ -163,28 +164,52 @@ fn managed(harness: Harness, env: &Env) -> Vec<PathBuf> {
 /// CLI is found where one was: a Pi in npm's folder is still the Pi found when
 /// a managed one is there too.
 pub fn harness_path(harness: Harness, env: &Env) -> Option<PathBuf> {
-    if not_offered(harness, env).is_some() {
-        return None;
-    }
     let command = harness.as_str();
-    cf_process::on_search_path(command, env).or_else(|| {
+    let found = cf_process::on_search_path(command, env).or_else(|| {
         let folders = homed(harness, env).into_iter().chain(npm_global(env));
         let folders = folders.chain(windows_programs(harness, env));
         let folders = folders.chain(env.tool_folders().iter().cloned());
         let folders = folders.chain(managed(harness, env));
         cf_process::find_in(command, folders, env)
-    })
+    });
+    if harness.unavailable().is_some() {
+        return found.filter(|launcher| stands_in(harness, launcher, env));
+    }
+    found
 }
 
-/// Why `harness` is not offered here, where it is not: on neither platform until its live check
-/// has passed, unless the rig's stand-in for it runs in its place (it sets the harness's variable).
-fn not_offered(harness: Harness, env: &Env) -> Option<&'static str> {
-    let why = harness.unavailable()?;
-    let stand_in = harness
-        .stand_in_variable()
-        .is_some_and(|variable| env.os(variable).is_some());
-    (!stand_in).then_some(why)
+/// Whether `launcher` is the rig's stand-in for `harness`, which alone lifts the gate of
+/// [`Harness::unavailable`] (on neither platform is a harness offered until its live check has
+/// passed; **the seam for that check is [`Harness::unavailable`]'s one table**, `NOT_OFFERED` in
+/// `cf-proto/src/agents.rs`: a run that has passed it takes its row out). A variable in the environment is no proof: an installation's
+/// environment may carry one (set or empty, a shell's export) and its own agy is no stand-in
+/// (T-1903, 16). The rig's launcher is a script that runs the program the variable names, so it
+/// is the stand-in where the variable names a file that exists and the launcher, a short script,
+/// says it runs that program (by the variable or by its path), which an installed program does
+/// not.
+fn stands_in(harness: Harness, launcher: &Path, env: &Env) -> bool {
+    let Some(variable) = harness.stand_in_variable() else {
+        return false;
+    };
+    let Some(program) = env.path(variable).filter(|program| program.is_file()) else {
+        return false;
+    };
+    let Ok(mut file) = std::fs::File::open(launcher) else {
+        return false;
+    };
+    let mut head = Vec::new();
+    if std::io::Read::take(&mut file, SHIM_BYTES)
+        .read_to_end(&mut head)
+        .is_err()
+    {
+        return false;
+    }
+    let text = String::from_utf8_lossy(&head);
+    text.contains(variable) || text.contains(&*program.to_string_lossy())
 }
+
+/// How much of a launcher is read to tell the rig's shim from an installed program.
+const SHIM_BYTES: u64 = 4096;
 
 /// All supported harnesses, whether installed or not (`knownHarnesses`).
 pub fn known_harnesses() -> [Harness; 6] {
@@ -219,7 +244,7 @@ pub(crate) fn executable(harness: Harness, env: &Env) -> Result<String, String> 
     harness_path(harness, env)
         .map(|path| path.to_string_lossy().into_owned())
         .ok_or_else(|| {
-            not_offered(harness, env).map_or_else(
+            harness.unavailable().map_or_else(
                 || format!("{} is not installed on this machine", harness.as_str()),
                 str::to_owned,
             )

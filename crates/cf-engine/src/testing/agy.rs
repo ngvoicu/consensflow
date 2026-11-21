@@ -125,8 +125,11 @@ pub fn stand_in_env(root: &Path) -> Env {
         fs::write(&launcher, "#!/bin/sh\nexec \"$CF_TEST_AGY\" \"$@\"\n")
             .expect("a launcher written");
         #[cfg(unix)]
-        fs::set_permissions(&launcher, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-            .expect("a launcher made executable");
+        fs::set_permissions(
+            &launcher,
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        )
+        .expect("a launcher made executable");
     }
     let path = root.to_str().expect("a path");
     Env::from_vars([

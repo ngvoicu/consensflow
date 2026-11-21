@@ -787,6 +787,7 @@ impl Dispatcher {
             free_since: None,
             turned: false,
             entered_again: false,
+            receipt_told: false,
             carried: Vec::new(),
             session: None,
             // Owed once the plan says the window is delivered it (`owe`).

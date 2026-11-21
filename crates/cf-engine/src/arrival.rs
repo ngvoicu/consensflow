@@ -235,6 +235,11 @@ impl Dispatcher {
             return Ok(());
         };
         self.watched(record, &delivering);
+        // A window that is handed a message once is waited on for its record alone: never
+        // pasted again, and never pressed Enter for again (T-1906).
+        if delivering.owed.is_none() && self.sent_once(record) {
+            return self.wait_for_receipt(record, observed, &delivering);
+        }
         if delivering.launch {
             // A first message waits as long as its window asks one of the questions its
             // harness asks as it starts (its folder's trust, its folder's grants, the
@@ -886,6 +891,94 @@ impl Dispatcher {
     /// Whether the window takes what it is handed pasted into its input box.
     fn pasted(&self, record: &Record) -> bool {
         matches!(record.window.borrow().input, Input::Pasted { .. })
+    }
+
+    /// Whether the window's harness is handed a message once, and never again.
+    fn sent_once(&self, record: &Record) -> bool {
+        self.window_of(record)
+            .0
+            .is_some_and(|window| window.sent_once())
+    }
+
+    /// The wait of a message handed once to a window whose record alone says whether it arrived
+    /// (`Window::sent_once`): it is confirmed by that record whenever the record shows it (the
+    /// look before this one asked), and until then it is neither pasted again nor pressed Enter
+    /// for. Once the arrival window has passed with no receipt, whoever gave the task is told
+    /// once; the message stays on its way, held, as a record that is late is.
+    fn wait_for_receipt(
+        &self,
+        record: &Record,
+        observed: &Observed,
+        delivering: &Delivering,
+    ) -> Result<(), EngineError> {
+        // A look that could not read the record says nothing of the paste.
+        if observed
+            .reading
+            .as_deref()
+            .is_some_and(Reading::read_failed)
+        {
+            self.unknown(record, "its record could not be read");
+            return Ok(());
+        }
+        if delivering.receipt_told || self.now() - delivering.since <= self.seams.limits.arrival_ms
+        {
+            return Ok(());
+        }
+        let message = self.seams.ledger.borrow().message(delivering.message)?;
+        let Some(message) = message.filter(|found| found.state == "delivering") else {
+            return Ok(());
+        };
+        let told = self.receipt_notes(&message)?;
+        {
+            let mut ledger = self.seams.ledger.borrow_mut();
+            for note in &told {
+                ledger.note(message.project_id, note)?;
+            }
+        }
+        if let Some(delivering) = record
+            .delivery
+            .borrow_mut()
+            .delivering
+            .as_mut()
+            .filter(|now| now.message == message.id)
+        {
+            delivering.receipt_told = true;
+        }
+        self.seams.log.warn(&format!(
+            "m-{} was handed over once and its window's record never showed it in {} s: it is held, and not pasted or entered again",
+            message.id,
+            self.seams.limits.arrival_ms / 1000
+        ));
+        self.changed();
+        Ok(())
+    }
+
+    /// The notes that say `message` is held with no receipt: to its task's requester where that
+    /// is another than its recipient, else to the chief ([`Dispatcher::unproven_notes`]'s
+    /// readers).
+    fn receipt_notes(&self, message: &MessageView) -> Result<Vec<NewNote>, EngineError> {
+        let requester = match message.task_number {
+            Some(number) => self
+                .seams
+                .ledger
+                .borrow()
+                .task(message.project_id, number)?
+                .map(|thread| thread.task.requester),
+            None => None,
+        };
+        let to = requester
+            .filter(|requester| *requester != message.recipient)
+            .unwrap_or_else(|| "chief".to_owned());
+        Ok(vec![NewNote {
+            from: None,
+            to,
+            task: message.task_number,
+            body: format!(
+                "m-{id} was pasted into @{who}'s window once and its record has not shown it; it is held, and is not pasted or entered again. It is confirmed when the record shows it. @{who} can read it with `cf inbox read m-{id}`.",
+                id = message.id,
+                who = message.recipient,
+            ),
+        }])
     }
 
     /// Whether the window's harness says its agent has the message on its way.

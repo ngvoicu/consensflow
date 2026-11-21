@@ -7,7 +7,6 @@
 //! read yet, and says so where it is not (`record`, `window`).
 
 mod adapter;
-pub(crate) mod input_box;
 pub(crate) mod install;
 pub mod models;
 pub mod record;

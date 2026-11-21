@@ -140,14 +140,59 @@ fn agy_is_offered_on_neither_platform_until_its_live_check_passes() {
         );
         assert!(missing_harnesses(&env).contains(&Harness::Agy), "{os}");
     }
-    // The rig's stand-in is the one way past the gate.
-    let rig = vars("Darwin").with_var("CF_TEST_AGY", "/stand-in");
+    // An environment variable alone lifts nothing (T-1903, 16): empty, naming nothing, or naming a
+    // file, an installed agy is no stand-in, on either platform.
+    let program = dir.path().join("stand-in-program");
+    startable(&program);
+    for os in ["Darwin", "Windows_NT"] {
+        for value in [
+            "",
+            "/missing/not-a-stand-in",
+            program.to_str().unwrap(),
+            "1",
+        ] {
+            let env = vars(os).with_var("CF_TEST_AGY", value);
+            assert_eq!(harness_path(Harness::Agy, &env), None, "{os} {value:?}");
+            assert_eq!(
+                executable(Harness::Agy, &env),
+                Err("agy is not offered yet: its live check is pending".to_owned()),
+                "{os} {value:?}"
+            );
+            assert!(
+                missing_harnesses(&env).contains(&Harness::Agy),
+                "{os} {value:?}"
+            );
+        }
+    }
+    // The rig's stand-in is the one way past the gate: its launcher is a script that runs the
+    // program the variable names, found on the PATH as the rig seats it.
+    let rig_bin = dir.path().join("rig-bin");
+    let launcher = rig_bin.join(if cfg!(windows) { "agy.exe" } else { "agy" });
+    startable_with(&launcher, "#!/bin/sh\nexec \"$CF_TEST_AGY\" \"$@\"\n");
+    let rig = Env::from_vars([
+        ("HOME", dir.path().to_str().unwrap()),
+        ("PATH", rig_bin.to_str().unwrap()),
+        ("OS", "Darwin"),
+        ("CF_TEST_AGY", program.to_str().unwrap()),
+    ]);
     let found = harness_path(Harness::Agy, &rig).expect("the stand-in's launcher is found");
-    assert_eq!(found.parent(), Some(bin.as_path()));
+    assert_eq!(found.parent(), Some(rig_bin.as_path()));
     assert_eq!(
         found.file_stem().and_then(|name| name.to_str()),
         Some("agy")
     );
+    // The same launcher with the variable gone, empty, or naming no file is no stand-in.
+    for value in [None, Some(""), Some("/missing/not-a-stand-in")] {
+        let mut env = Env::from_vars([
+            ("HOME", dir.path().to_str().unwrap()),
+            ("PATH", rig_bin.to_str().unwrap()),
+            ("OS", "Darwin"),
+        ]);
+        if let Some(value) = value {
+            env = env.with_var("CF_TEST_AGY", value);
+        }
+        assert_eq!(harness_path(Harness::Agy, &env), None, "{value:?}");
+    }
     // Every other harness is offered wherever it is installed.
     assert!(Harness::ALL
         .into_iter()

@@ -799,6 +799,16 @@ pub trait Window {
     fn held(&self) -> bool {
         false
     }
+    /// Whether the window's harness is handed a message once, by one paste and one Enter, and
+    /// never again: its record alone says whether it arrived (agy: the screen's input box is
+    /// read for nothing, and a paste its record never showed is not pasted or entered again).
+    /// A delivery that has waited its arrival window with no receipt is held, the chief told
+    /// once, and it is confirmed whenever the record shows it. False for every other harness
+    /// (the default): theirs is pressed Enter for once more, and pasted again, by the rule of
+    /// `arrival`.
+    fn sent_once(&self) -> bool {
+        false
+    }
     /// The engine pressed the interrupt keys into the window, and the host
     /// took them: the turn it shows at work is the one they were for. A
     /// harness whose record says how an interrupted turn ended has no use for

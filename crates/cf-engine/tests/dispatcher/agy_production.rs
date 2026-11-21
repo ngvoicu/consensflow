@@ -27,9 +27,7 @@ fn rows(body: &str) -> Vec<String> {
         out.push(format!("{}{}", if i == 0 { "> " } else { "  " }, line));
     }
     out.extend([RULE.to_owned(), FOOT.to_owned()]);
-    let first = out
-        .len()
-        .saturating_sub(cf_proto::panes::BOTTOM_LINES);
+    let first = out.len().saturating_sub(cf_proto::panes::BOTTOM_LINES);
     out[first..].to_vec()
 }
 
@@ -296,7 +294,10 @@ fn words_with_no_stop_do_not_end_the_turn() {
     w.stop();
     assert_eq!(
         w.outcome(),
-        ("done".to_owned(), vec!["I am checking the figures.".to_owned()])
+        (
+            "done".to_owned(),
+            vec!["I am checking the figures.".to_owned()]
+        )
     );
 }
 
