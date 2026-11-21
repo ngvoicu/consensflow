@@ -49,9 +49,10 @@ fn append(file: &Path, row: &Value) {
 
 /// An agy home: the conversation's transcript, and the file its hooks write.
 struct Home {
-    root: tempfile::TempDir,
     transcript: PathBuf,
     events: PathBuf,
+    // Last: a temporary folder is removed after the fields that hold files in it.
+    root: tempfile::TempDir,
 }
 
 impl Home {
@@ -65,9 +66,9 @@ impl Home {
         fs::write(&transcript, "").unwrap();
         fs::write(&events, "").unwrap();
         let home = Self {
-            root,
             transcript,
             events,
+            root,
         };
         home.hook("SessionStart", OPENING);
         home.user(0, OPENING);
@@ -231,8 +232,9 @@ fn a_long_note_clipped_to_the_hosts_view_is_pasted_and_entered_once() {
 struct Worker {
     c: Context,
     project: i64,
-    home: Home,
     brief: String,
+    // Last, as `Home`'s temporary folder goes after what holds files in it.
+    home: Home,
 }
 
 fn worker() -> Worker {
@@ -258,8 +260,8 @@ fn worker() -> Worker {
     Worker {
         c,
         project,
-        home,
         brief,
+        home,
     }
 }
 
