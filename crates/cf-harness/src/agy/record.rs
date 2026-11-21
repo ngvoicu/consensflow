@@ -158,8 +158,9 @@ impl Parser for Log {
                 .and_then(Value::as_u64)
                 .unwrap_or(index as u64)
         );
+        // A step the transcript says again (as it goes on, then done) is the one item, as said last.
         let mut item = |role: Role, words: &str| {
-            self.items.push(Item {
+            let said = Item {
                 id: Arc::from(id.as_str()),
                 role,
                 text: Arc::from(words),
@@ -169,7 +170,11 @@ impl Parser for Log {
                 compaction: false,
                 synthetic: false,
                 detail: None,
-            });
+            };
+            match self.items.iter_mut().find(|item| item.id == said.id) {
+                Some(again) => *again = said,
+                None => self.items.push(said),
+            }
         };
         match text("type") {
             "USER_INPUT" => {

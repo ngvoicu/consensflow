@@ -173,3 +173,23 @@ fn a_hooks_word_of_where_the_transcript_is_beats_the_home_the_daemon_reads() {
     let other = (*reader(TOOL, &env).look(&Options::default(), 0)).clone();
     assert!(matches!(other, Reading::Missing(_)), "{other:?}");
 }
+
+#[test]
+fn a_step_the_transcript_says_twice_is_one_item_as_it_was_said_last() {
+    let mut text = first(&fixture("ok"), 1);
+    for (status, content) in [("ACTIVE", "o"), ("DONE", "ok")] {
+        text.push_str(&format!(
+            r#"{{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"{status}","content":"{content}"}}"#
+        ));
+        text.push('\n');
+    }
+    let record = record(read(OK, &text));
+    assert_eq!(
+        words(&record),
+        [
+            (Role::User, "Reply with exactly the word: ok".to_owned()),
+            (Role::Assistant, "ok".to_owned())
+        ]
+    );
+    assert_eq!(record.settlement, Settlement::Settled);
+}
