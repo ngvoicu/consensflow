@@ -42,7 +42,8 @@ Auto mode: edits & safe commands auto-approved (shift+tab to cycle)
 
 auto · 
 @@1.95
-M
+
+M
  ┃ Auto is now the default agent mode
  ┃ Press Shift+Tab to switch agent modes, or change Agent Mode in /config.
  ┃ esc to dismiss
@@ -93,35 +94,43 @@ line.
 ��─────────────────────
 esc to cancelauto · GPT-OSS 120B (Medium)
 @@6.37
-⣯  Generating..
+
+⣯  Generating..
 
 
 @@6.47
-⣟  Generating...
+
+⣟  Generating...
 
 
 @@6.57
-⡿  Generating
+
+⡿  Generating
 
 
 @@6.67
-⢿  Generating.
+
+⢿  Generating.
 
 
 @@6.79
-⣻  Generating...
+
+⣻  Generating...
 
 
 @@6.89
-⣽ 
+
+⣽ 
 
 
 @@6.99
-⣾ 
+
+⣾ 
 
 
 @@7.09
-⣷ 
+
+⣷ 
 
 
 @@7.10
@@ -137,7 +146,8 @@ esc to cancelauto · GPT-OSS 120B (Medium)
 
 
 @@7.19
-⣯  The user asks: run shell command echo hello_agy and
+
+⣯  The user asks: run shell command echo hello_agy and
 
 
 @@7.22
@@ -145,11 +155,13 @@ y and
 
 
 @@7.27
-⣟  The user asks: run shell command echo hello_agy and t
+
+⣟  The user asks: run shell command echo hello_agy and t
 
 
 @@7.37
-⡿  The user asks: run shell command echo hello_agy and tel
+
+⡿  The user asks: run shell command echo hello_agy and tel
 
 
 @@7.42
@@ -172,11 +184,13 @@ esc to cancelauto · GPT-OSS 120B (Medium)
 
 
 @@7.47
-⢿ 
+
+⢿ 
 
 
 @@7.49
-● Ran 
+
+● Ran 
 
 
 
@@ -185,7 +199,8 @@ esc to cancelauto · GPT-OSS 120B (Medium)
 
 
 @@7.57
-⣻ 
+
+⣻ 
 
 
 @@7.60
@@ -193,7 +208,8 @@ comman
 
 
 @@7.69
-⣽  Running command
+
+⣽  Running command
 
 
 @@7.74
@@ -201,7 +217,8 @@ mmand.
 
 
 @@7.79
-⣾ 
+
+⣾ 
 
 
 @@7.84
@@ -209,15 +226,18 @@ mand..
 
 
 @@7.89
-⣷ 
+
+⣷ 
 
 
 @@7.99
-⣯  Running command...
+
+⣯  Running command...
 
 
 @@8.09
-⣟  Running command
+
+⣟  Running command
 
 
 @@8.15
@@ -229,7 +249,8 @@ mand..
 
 
 @@8.19
-⡿  We need to output the exact output in one...
+
+⡿  We need to output the exact output in one...
 
 
 @@8.20
@@ -249,7 +270,8 @@ one line. The command output is "hello_agy". The response includes some extr...
 
 
 @@8.27
-⢿
+
+⢿
 
 
 @@8.30
@@ -278,7 +300,8 @@ lo_agy
 
 
 @@8.37
-⣻
+
+⣻
 
 
 @@8.39

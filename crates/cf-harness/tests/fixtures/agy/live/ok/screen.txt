@@ -30,7 +30,8 @@ Antigravity CLI requires permission to read, edit, and execute files here.
 @@1.09
 GPT-OSS 120B (Medium)
 @@1.49
-auto · 
+
+auto · 
 @@4.15
 
 ▄▀▀▄        Antigravity CLI 1.5.13
@@ -80,35 +81,43 @@ ting..
 
 
 @@11.48
-⣯ 
+
+⣯ 
 
 
 @@11.58
-⣟  Generating...
+
+⣟  Generating...
 
 
 @@11.67
-⡿  Generating
+
+⡿  Generating
 
 
 @@11.78
-⢿  Generating.
+
+⢿  Generating.
 
 
 @@11.88
-⣻  Generating..
+
+⣻  Generating..
 
 
 @@11.98
-⣽  Generating...
+
+⣽  Generating...
 
 
 @@12.08
-⣾ 
+
+⣾ 
 
 
 @@12.17
-⣷ 
+
+⣷ 
 
 
 @@12.21
@@ -124,7 +133,8 @@ ting..
 
 
 @@12.27
-⣯  User a
+
+⣯  User a
 
 
 @@12.32
@@ -138,7 +148,8 @@ ting..
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 esc to cancelauto · GPT-OSS 120B (Medium)
 @@12.38
-⣟  User asks to reply with exactly the word "ok". Should respond wit
+
+⣟  User asks to reply with exactly the word "ok". Should respond wit
 
 
 @@12.43

@@ -42,7 +42,8 @@ Auto mode: edits & safe commands auto-approved (shift+tab to cycle)
 
 auto · 
 @@1.75
-M
+
+M
  ┃ Auto is now the default agent mode
  ┃ Press Shift+Tab to switch agent modes, or change Agent Mode in /config.
  ┃ esc to dismiss
@@ -88,7 +89,8 @@ auto · GPT-OSS 120B (Medium)
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  auto · GPT-OSS 120B (Medium)
 @@10.38
-────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────
 > Line one of the paste
   Line two
   Finally reply with exactly the word: pasted
@@ -104,27 +106,33 @@ esc to cancelauto · GPT-OSS 120B (Medium)
 
 
 @@10.48
-⣯ 
+
+⣯ 
 
 
 @@10.58
-⣟  Generating...
+
+⣟  Generating...
 
 
 @@10.68
-⡿ 
+
+⡿ 
 
 
 @@10.79
-⢿ 
+
+⢿ 
 
 
 @@10.89
-⣻ 
+
+⣻ 
 
 
 @@10.99
-⣽  The...
+
+⣽  The...
 
 
 @@11.01
@@ -140,7 +148,8 @@ e user wants: "Line one...
 
 
 @@11.09
-⣾  The user wants: "Line one of the paste\nLine two\nFinally reply with exactly the word: pasted". Likely they want u...
+
+⣾  The user wants: "Line one of the paste\nLine two\nFinally reply with exactly the word: pasted". Likely they want u...
 
 
 @@11.13
@@ -152,7 +161,8 @@ Line o
 
 
 @@11.19
-⣷
+
+⣷
 
 
 @@11.21
@@ -168,7 +178,8 @@ Line o
 
 
 @@11.29
-⣯  Line two...
+
+⣯  Line two...
 
 
 @@11.31
@@ -184,7 +195,8 @@ Line o
 
 
 @@11.38
-⣟  But the last line must be exactl
+
+⣟  But the last line must be exactl
 
 
 @@11.43
@@ -211,14 +223,16 @@ Line o
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 esc to cancelauto · GPT-OSS 120B (Medium)
 @@11.49
-  pasted
+
+  pasted
 ⡿  Thus answer with those three lines...
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 >
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 esc to cancelauto · GPT-OSS 120B (Medium)
 @@11.58
-⢿  Thus answer with those three lines..
+
+⢿  Thus answer with those three lines..
 
 
 @@11.63
