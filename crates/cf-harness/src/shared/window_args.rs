@@ -176,6 +176,14 @@ fn window(
             };
             args.extend(model_and_effort(harness, agent));
             args.push("--dangerously-skip-permissions".to_owned());
+            // agy makes a conversation at its first message and names it to no one before: a
+            // fresh window is opened on a constant first prompt of its own (`-i`), which is all a
+            // command line holds of it, so that its SessionStart hook names the conversation
+            // before the engine pastes the real first message (T-1861, seen live: the window held
+            // for ever on "agy never said which conversation it opened").
+            if !resumed {
+                args.extend(words(&["-i", AGY_OPENING]));
+            }
             Invocation {
                 command: "agy",
                 args,
@@ -206,6 +214,11 @@ fn window(
         }
     })
 }
+
+/// What a fresh agy window is first told on its command line, so that agy opens its conversation:
+/// no message of anyone's, and nothing secret.
+pub(crate) const AGY_OPENING: &str =
+    "This window was opened by ConsensFlow. Reply with exactly the word: ready";
 
 /// How Muse names a model in its contributor mode, where Meta trains on what the
 /// model sees: `muse-spark-1.3-contributor`.
