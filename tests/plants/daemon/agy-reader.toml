@@ -15,7 +15,11 @@ runs = ["agy-record"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
-find = '''                    self.turn = if done { Turn::Answered } else { Turn::Open };'''
+find = '''                    self.turn = if done && !text("content").is_empty() {
+                        Turn::Answered
+                    } else {
+                        Turn::Open
+                    };'''
 replace = '''                    self.turn = Turn::Open;'''
 
 [[plant]]
@@ -57,9 +61,9 @@ runs = ["agy-record"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
-find = '''                item(Role::User, request(text("content")));
+find = '''                item(Role::User, request(text("content")), &id, done);
                 self.turn = Turn::Open;'''
-replace = '''                item(Role::User, request(text("content")));
+replace = '''                item(Role::User, request(text("content")), &id, done);
                 self.turn = Turn::Idle;'''
 
 [[plant]]
@@ -69,8 +73,8 @@ runs = ["agy-window"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/window.rs"
-find = '''shows(screen, REST_SIGN) && !shows(screen, WORK_SIGN) &&'''
-replace = '''shows(screen, REST_SIGN) &&'''
+find = '''footer(screen, REST_SIGN) && !footer(screen, WORK_SIGN) &&'''
+replace = '''footer(screen, REST_SIGN) &&'''
 
 [[plant]]
 name = "agy reader: the trust dialog on yes is answered with Enter"
@@ -83,3 +87,108 @@ find = '''    Some(if chosen(TRUST_YES) {
         Question::Toward(ENTER)'''
 replace = '''    Some(if chosen(TRUST_YES) {
         Question::Toward(DOWN)'''
+
+[[plant]]
+name = "agy reader: a step of thinking alone settles the turn"
+meant = "a_step_of_thinking_alone_keeps_the_turn_open"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''                    self.turn = if done && !text("content").is_empty() {'''
+replace = '''                    self.turn = if done {'''
+
+[[plant]]
+name = "agy reader: a call is no tool item between the progress sentence and the answer"
+meant = "a_progress_sentence_beside_a_tool_call_is_cut_from_the_answer_by_a_tool_item"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''                    item(Role::Tool, "", &format!("{id}-call"), true);'''
+replace = ''''''
+
+[[plant]]
+name = "agy reader: a tool's result is no tool item"
+meant = "a_progress_sentence_beside_a_tool_call_is_cut_from_the_answer_by_a_tool_item"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''                item(Role::Tool, text("content"), &id, done);'''
+replace = '''                item(Role::Custom, text("content"), &id, done);'''
+
+[[plant]]
+name = "agy reader: a sentence that quotes a footer is a footer"
+meant = "a_sentence_that_quotes_a_footers_words_does_not_move_the_windows_state"
+runs = ["agy-window"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/window.rs"
+find = '''        .any(|line| line.trim_start().starts_with(words))'''
+replace = '''        .any(|line| line.contains(words))'''
+
+[[plant]]
+name = "agy reader: a trust dialog quoted above the prompt is a question"
+meant = "a_quoted_trust_dialog_above_an_idle_footer_is_no_question"
+runs = ["agy-window"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/window.rs"
+find = '''    last.trim_start().starts_with(DIALOG_SIGN).then_some(at)'''
+replace = '''    let _ = last;
+    Some(at)'''
+
+[[plant]]
+name = "agy reader: a trust dialog of another folder is answered"
+meant = "a_trust_dialog_that_shows_another_folder_is_left_to_the_human"
+runs = ["agy-window"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/window.rs"
+find = '''    if !dialog_folder(screen, at).is_some_and(|shown| folders.iter().any(|own| own == shown)) {'''
+replace = '''    if false {'''
+
+[[plant]]
+name = "agy reader: the input box always reads empty"
+meant = "the_window_reads_its_input_box_empty_or_holding_a_paste_left_there"
+runs = ["agy-window"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/input_box.rs"
+find = '''    Some(if boxed.typed.is_empty() && !boxed.more {'''
+replace = '''    Some(if true {'''
+
+[[plant]]
+name = "agy reader: a window on another conversation than its hook names is ready"
+meant = "a_window_whose_hook_names_another_conversation_than_it_was_resumed_on_is_held_then_followed"
+runs = ["agy-window"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/window.rs"
+find = '''            if self.shows_another().is_some() {
+                return Ok(Readiness::Held(Held::ShowsAnother));'''
+replace = '''            if false {
+                return Ok(Readiness::Held(Held::ShowsAnother));'''
+
+[[plant]]
+name = "agy reader: a window on another conversation than its hook names takes a paste"
+meant = "a_window_whose_hook_names_another_conversation_than_it_was_resumed_on_is_held_then_followed"
+runs = ["agy-window"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/window.rs"
+find = '''            if self.shows_another().is_some() {
+                return Ok(Admission::Refused {'''
+replace = '''            if false {
+                return Ok(Admission::Refused {'''
+
+[[plant]]
+name = "agy reader: a window on another conversation than its hook names is not followed"
+meant = "a_window_whose_hook_names_another_conversation_than_it_was_resumed_on_is_held_then_followed"
+runs = ["agy-window"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/window.rs"
+find = '''                Some(shown) => switched_to(observed, shown),'''
+replace = '''                Some(_) => observed,'''

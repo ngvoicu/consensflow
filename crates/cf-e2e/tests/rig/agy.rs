@@ -3,6 +3,12 @@
 //! SessionStart hook names, its transcript read by the daemon), and an agy chief runs `cf` in its
 //! shell. What the stand-in cannot say is agy's own: the real thing is `cargo xtask live agy`.
 
+// agy is not offered on Windows yet (`Harness::unavailable`, the gate its first release has):
+// `harness_path` refuses it there before it looks for the stand-in's launcher, so these two
+// success cases cannot pass on a Windows runner. The gate's own case is in cf-harness
+// (`agy_is_found_on_the_mac_and_on_windows_is_not_offered_with_its_reason`), which Windows CI runs.
+#![cfg(not(windows))]
+
 use cf_e2e::rig::{Project, Rig};
 use serde_json::json;
 
