@@ -14,6 +14,10 @@
 //! `RUN: <command>` runs the command in its shell, as agy's `run_command` tool, and answers its
 //! output.
 
+// A stand-in is a program of its own: its clock, its environment and the shell its hooks run in
+// are its own, as a real agy's are.
+#![allow(clippy::disallowed_methods)]
+
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -161,11 +165,14 @@ fn answer_to(text: &str) -> String {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("--version") {
-        println!("1.5.13");
+        let _ = writeln!(std::io::stdout(), "1.5.13");
         return;
     }
     if args.first().map(String::as_str) == Some("models") {
-        println!("gemini-3.8-flash-medium\tGemini 3.8 Flash (Medium)\ngpt-oss-120b-medium\tGPT-OSS 120B (Medium)");
+        let _ = writeln!(
+            std::io::stdout(),
+            "gemini-3.8-flash-medium\tGemini 3.8 Flash (Medium)\ngpt-oss-120b-medium\tGPT-OSS 120B (Medium)"
+        );
         return;
     }
     let mut agy = Agy {
@@ -216,7 +223,8 @@ fn main() {
         .status();
 
     if std::env::var("FAKE_AGY_TRUST").as_deref() == Ok("1") {
-        print!(
+        let _ = write!(
+            std::io::stdout(),
             "\x1b[2J\x1b[HAccessing workspace:\r\n\r\n{}\r\n\r\nDo you trust the contents of this project?\r\n\r\n> Yes, I trust this folder\r\n  No, exit\r\n\r\n  ↑/↓ Navigate · enter Confirm\r\n",
             agy.cwd.display()
         );

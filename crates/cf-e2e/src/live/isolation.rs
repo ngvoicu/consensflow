@@ -84,6 +84,7 @@ mod tests;
 #[cfg(test)]
 mod windows;
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::fs;
 use std::io::Write;
@@ -175,6 +176,10 @@ struct Plan {
     records: Vec<PathBuf>,
     /// Where the login is copied from, as a run says it.
     described: String,
+    /// A home the windows run in as it stands, with nothing copied into it and nothing of it
+    /// removed with the run: agy's kept home (`super::agy_home`). The run's own conversations
+    /// in it are cleared when the run ends.
+    in_place: Option<PathBuf>,
 }
 
 impl Plan {
@@ -194,6 +199,7 @@ impl Plan {
             watched: vec![owner.join("auth.json"), owner.join("config.toml")],
             login_watched: vec![owner.join("auth.json")],
             records: Vec::new(),
+            in_place: None,
             described: owner.join("auth.json").display().to_string(),
         }
     }
@@ -247,6 +253,7 @@ impl Plan {
             watched,
             login_watched,
             records: vec![owner.join("sessions")],
+            in_place: None,
             described: owner.join("auth.json").display().to_string(),
         }
     }
@@ -302,6 +309,7 @@ impl Plan {
             ],
             login_watched: vec![owner.join("credentials.toml")],
             records: Vec::new(),
+            in_place: None,
             described: owner.join("credentials.toml").display().to_string(),
         }
     }
@@ -324,62 +332,26 @@ impl Plan {
             ],
             login_watched: vec![config.join("auth.json")],
             records: Vec::new(),
+            in_place: None,
             described: config.join("auth.json").display().to_string(),
         }
     }
 
-    /// agy: its windows are given a `HOME` of the run's own (`agy-home`) holding a copy of the
-    /// login file of the kept home `kept`, which the guard compares by its metadata and never reads.
-    /// agy writes its conversations, its settings and its logs below that `HOME`.
+    /// agy: its windows run in the kept home `kept` as it stands, `HOME` pointed at it. Nothing
+    /// is copied or read of its login, and nothing of the owner's `~/.gemini` is watched or
+    /// touched: the kept home is the run's. What the run leaves of its own conversations in it is
+    /// cleared when it ends ([`super::agy_home::clear_since`]).
     fn agy(kept: &Path) -> Self {
-        let app = kept.join(".gemini").join("antigravity-cli");
-        let login = app.join("antigravity-oauth-token");
-        // What a first start of agy asks (a colour scheme, the terms) is answered in these files
-        // of the kept home, which hold no login: without them a window opens on its onboarding.
-        let settled = [
-            (
-                "antigravity-cli/antigravity-oauth-token",
-                app.join("antigravity-oauth-token"),
-            ),
-            ("antigravity-cli/settings.json", app.join("settings.json")),
-            (
-                "antigravity-cli/cache/onboarding.json",
-                app.join("cache").join("onboarding.json"),
-            ),
-            (
-                "antigravity-cli/cache/default_project_id.txt",
-                app.join("cache").join("default_project_id.txt"),
-            ),
-            (
-                "config/config.json",
-                kept.join(".gemini").join("config").join("config.json"),
-            ),
-            (
-                "config/projects/default-cli-project.json",
-                kept.join(".gemini")
-                    .join("config")
-                    .join("projects")
-                    .join("default-cli-project.json"),
-            ),
-        ];
         Self {
             folders: Vec::new(),
-            vars: vec![("HOME", "agy-home".into())],
+            vars: vec![("HOME", kept.to_path_buf())],
             set: Vec::new(),
-            seeds: settled
-                .iter()
-                .map(|(to, from)| Seed::Copy {
-                    from: from.clone(),
-                    to: PathBuf::from("agy-home/.gemini").join(to),
-                    // Copied as they are, never read: the kit knows no format of the login, and
-                    // the kept home holds a test login of the owner's making.
-                    login: false,
-                })
-                .collect(),
-            watched: vec![login.clone()],
-            login_watched: vec![login.clone()],
+            seeds: Vec::new(),
+            watched: Vec::new(),
+            login_watched: Vec::new(),
             records: Vec::new(),
-            described: login.display().to_string(),
+            in_place: Some(kept.to_path_buf()),
+            described: format!("{} (kept home, run in place)", kept.display()),
         }
     }
 
@@ -425,6 +397,7 @@ impl Plan {
             ],
             login_watched: vec![data.join("devin").join("credentials.toml")],
             records: Vec::new(),
+            in_place: None,
             described: data
                 .join("devin")
                 .join("credentials.toml")
@@ -481,7 +454,24 @@ struct Made {
     /// The owner's setup when it was made.
     owner: Seen,
     /// The folder, removed when this is dropped: with the run, however it ends.
-    folder: crate::door::Made,
+    folder: Folder,
+    /// agy's kept home: its conversation entries when the run began, to clear what the run made.
+    before: BTreeSet<String>,
+}
+
+/// The home of a run: a folder of its own the door made, or a kept home it runs in as it stands.
+enum Folder {
+    Own(crate::door::Made),
+    Kept(PathBuf),
+}
+
+impl Folder {
+    fn path(&self) -> &Path {
+        match self {
+            Self::Own(made) => made.path(),
+            Self::Kept(kept) => kept,
+        }
+    }
 }
 
 /// The home a harness's windows run on for a run: made when the rig first asks for it, with a
@@ -579,12 +569,15 @@ impl Isolation {
             Harness::Claude => None,
             // agy's login is a file in its kept home (`super::agy_home`), copied into a home of
             // the run's own that its windows are given as `HOME`.
-            Harness::Agy => Some(Self::new(
-                Harness::Agy,
-                home,
-                Plan::agy(&super::agy_home::kept(&user)),
-            )),
+            // The home an agy install is given is its kept home ([`super::machine::agy_installed`]).
+            Harness::Agy => Some(Self::agy(&user, home)),
         })
+    }
+
+    /// agy's: its windows run in the kept home `kept`, in place ([`Plan::agy`]), with nothing
+    /// copied.
+    pub fn agy(user: &Path, kept: &Path) -> Self {
+        Self::new(Harness::Agy, user, Plan::agy(kept))
     }
 
     /// Muse Code's: its windows run through the rig's own launcher, which gives each the
@@ -692,6 +685,16 @@ impl Isolation {
         if let Some(made) = made.as_ref() {
             return Ok(made.folder.path().to_path_buf());
         }
+        // A kept home is run in as it stands: nothing is made, copied or read.
+        if let Some(kept) = &self.plan.in_place {
+            *made = Some(Made {
+                folder: Folder::Kept(kept.clone()),
+                copied: Vec::new(),
+                owner: self.look(),
+                before: super::agy_home::conversations(kept),
+            });
+            return Ok(kept.clone());
+        }
         // Nothing is made before the login is known to be one that can be used.
         let seeds = self
             .plan
@@ -719,9 +722,10 @@ impl Isolation {
         }
         let path = folder.path().to_path_buf();
         *made = Some(Made {
-            folder,
+            folder: Folder::Own(folder),
             copied,
             owner: self.look(),
+            before: BTreeSet::new(),
         });
         Ok(path)
     }
@@ -1031,6 +1035,13 @@ impl Isolation {
     fn evidence(&self) -> Option<String> {
         let made = self.made.lock().unwrap_or_else(PoisonError::into_inner);
         made.as_ref()?;
+        if self.plan.in_place.is_some() {
+            return Some(format!(
+                "{} ran in its kept home as it stands: no login was copied, read or printed, and the owner's own {} folders were not looked at",
+                proper(self.harness),
+                proper(self.harness)
+            ));
+        }
         let now = self.look();
         Some(format!(
             "the owner's {} setup is as it was: {}; the copy of the login in the run's home is as it was copied",
@@ -1306,6 +1317,22 @@ impl HarnessHome for Isolation {
                 .iter()
             {
                 let _ = writeln!(std::io::stderr(), "{}", renewed.said(renewal.machine()));
+            }
+        }
+        if let Some(kept) = &self.plan.in_place {
+            let before = self
+                .made
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_ref()
+                .map(|made| made.before.clone());
+            if let Some(before) = before {
+                let cleared = super::agy_home::clear_since(kept, &before);
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "agy's kept home: {} conversation file(s) of this run cleared",
+                    cleared.len()
+                );
             }
         }
         let (touched, refreshed) = self.findings();
