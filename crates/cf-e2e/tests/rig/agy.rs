@@ -41,7 +41,9 @@ fn an_agy_worker_takes_a_task_in_a_window_whose_conversation_its_hook_names_and_
     let task = project.task(1)?;
     assert!(
         matches!(task["state"].as_str(), Some("done" | "accepted")),
-        "T-1: {task}"
+        "T-1: {task}\n{}\n{}",
+        rig.log(),
+        rig.failure_report()
     );
     rig.close()?;
     Ok(())
