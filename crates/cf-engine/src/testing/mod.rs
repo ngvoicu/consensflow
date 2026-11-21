@@ -11,6 +11,7 @@
 
 mod adapter;
 mod adapters;
+mod agy;
 pub mod ask;
 mod background;
 mod context;
@@ -28,6 +29,7 @@ pub use adapter::{
     AfterPrepare, CameUp, Deliver, FakeAdapter, FakeAgent, Prepare, Ready, Started, Taking,
 };
 pub use adapters::{FakeAdapters, FakeRecords};
+pub use agy::stand_in_env;
 pub use background::FakeBackground;
 pub use context::{paced_mode, Closed, Context, Made, PACED_VARIABLE, START_MS};
 pub use executor::{Answer, Gate, GateWait};
