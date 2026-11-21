@@ -89,7 +89,7 @@ use std::rc::Rc;
 use cf_base::{js, time};
 use cf_harness::contract::{Input, InputBox, Observed, Pane};
 use cf_harness::records::{Item, Reading, Role, Settlement};
-use cf_ledger::NewNote;
+use cf_ledger::{NewNote, ParticipantView, ProjectView};
 use cf_proto::ledger::MessageView;
 use cf_proto::panes::{SCREEN_QUIET_MS, TAIL_LINES};
 use cf_proto::trace::WindowEvent;
@@ -953,6 +953,56 @@ impl Dispatcher {
         Ok(())
     }
 
+    /// A harness's own end of a turn that its record cannot tie to a message (agy's Stop whose
+    /// words match none of the record's messages): the turn stays in flight, nothing is pasted
+    /// again, and the chief (the human, for the chief's own window) is told once for each, so
+    /// that a task never reads "working" for good in silence (T-1906, round 2).
+    pub(crate) fn tell_unmatched_end(
+        &self,
+        project: &ProjectView,
+        participant: &ParticipantView,
+        record: &Record,
+        observed: &Observed,
+    ) -> Result<(), EngineError> {
+        let count = match observed.reading.as_deref() {
+            Some(Reading::Known(known)) => known.lines.unmatched_stops,
+            _ => return Ok(()),
+        };
+        let told = record.delivery.borrow().unmatched_told;
+        if count <= told {
+            if count == 0 {
+                record.delivery.borrow_mut().unmatched_told = 0;
+            }
+            return Ok(());
+        }
+        record.delivery.borrow_mut().unmatched_told = count;
+        let task = self
+            .seams
+            .ledger
+            .borrow()
+            .active_task(participant.id, false)?;
+        let (to, number) = match &task {
+            Some(thread) => (thread.task.requester.clone(), Some(thread.task.number)),
+            None => ("human".to_owned(), None),
+        };
+        let what = number.map_or_else(String::new, |number| format!(" on T-{number}"));
+        let body = format!(
+            "@{who}'s window{what} ended a turn (agy's Stop) that ConsensFlow cannot tie to the message it was given. The task stays working and nothing is pasted again. Look at the window; if its work is done, finish the task with `cf task finish`; if not, cancel it with `cf task cancel` and add it again with `cf task add`, so that it starts in a fresh window.",
+            who = participant.handle,
+        );
+        self.seams.ledger.borrow_mut().note(
+            project.id,
+            &NewNote {
+                from: None,
+                to,
+                task: number,
+                body,
+            },
+        )?;
+        self.changed();
+        Ok(())
+    }
+
     /// The notes that say `message` is held with no receipt: to its task's requester where that
     /// is another than its recipient, else to the chief ([`Dispatcher::unproven_notes`]'s
     /// readers).
@@ -969,14 +1019,22 @@ impl Dispatcher {
         let to = requester
             .filter(|requester| *requester != message.recipient)
             .unwrap_or_else(|| "chief".to_owned());
+        // The way on that never pastes twice: the task, called off and added again, begins in a
+        // fresh window (a cancel stops the window a task's brief went into).
+        let way = message.task_number.map_or_else(String::new, |number| {
+            format!(
+                " If the message did not go in, cancel the task with `cf task cancel T-{number}` and add it again with `cf task add`: it starts in a fresh window."
+            )
+        });
         Ok(vec![NewNote {
             from: None,
             to,
             task: message.task_number,
             body: format!(
-                "m-{id} was pasted into @{who}'s window once and its record has not shown it; it is held, and is not pasted or entered again. It is confirmed when the record shows it. @{who} can read it with `cf inbox read m-{id}`.",
+                "m-{id} was pasted into @{who}'s window once and its record has not shown it; it is held, and is not pasted or entered again. It is confirmed when the record shows it. Look at the window.{way}",
                 id = message.id,
                 who = message.recipient,
+                way = way,
             ),
         }])
     }

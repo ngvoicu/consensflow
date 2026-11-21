@@ -15,26 +15,6 @@ agy-window = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "agy::w
 agy-dispatcher = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::"]
 
 [[plant]]
-name = "agy reader: a Stop is not needed to end a turn"
-meant = "a_plain_answer_is_an_open_turn_until_agys_stop_ends_it"
-runs = ["agy-record"]
-
-[[plant.edit]]
-file = "crates/cf-harness/src/agy/record.rs"
-find = '''Some(said >= turns.get(&key).copied().unwrap_or(1))'''
-replace = '''Some(true)'''
-
-[[plant]]
-name = "agy reader: a Stop of another message ends a turn"
-meant = "only_a_stop_that_names_the_turns_message_in_this_conversation_ends_it"
-runs = ["agy-record"]
-
-[[plant.edit]]
-file = "crates/cf-harness/src/agy/record.rs"
-find = '''filter(|stopped| **stopped == key)'''
-replace = '''filter(|_| true)'''
-
-[[plant]]
 name = "agy reader: a Stop that says agy continues ends a turn"
 meant = "only_a_stop_that_names_the_turns_message_in_this_conversation_ends_it"
 runs = ["agy-record"]
@@ -68,36 +48,6 @@ find = '''                && payload.get("conversationId").and_then(Value::as_st
 replace = ''''''
 
 [[plant]]
-name = "agy reader: a message's words are told by their white space"
-meant = "only_a_stop_that_names_the_turns_message_in_this_conversation_ends_it"
-runs = ["agy-record"]
-
-[[plant.edit]]
-file = "crates/cf-harness/src/agy/record.rs"
-find = '''None => text.split_whitespace().collect::<Vec<_>>().join(" "),'''
-replace = '''None => text.to_owned(),'''
-
-[[plant]]
-name = "agy reader: a board message is told by its header"
-meant = "a_board_turn_after_the_opening_is_the_turn_of_the_task"
-runs = ["agy-record"]
-
-[[plant.edit]]
-file = "crates/cf-harness/src/agy/record.rs"
-find = '''Some(message) => format!("m-{message}"),'''
-replace = '''Some(_) => text.split_whitespace().collect::<Vec<_>>().join(" "),'''
-
-[[plant]]
-name = "agy reader: the nth turn of a message ends on the first Stop"
-meant = "the_nth_turn_of_one_message_ends_on_the_nth_stop"
-runs = ["agy-record"]
-
-[[plant.edit]]
-file = "crates/cf-harness/src/agy/record.rs"
-find = '''Some(said >= turns.get(&key).copied().unwrap_or(1))'''
-replace = '''Some(said >= 1)'''
-
-[[plant]]
 name = "agy reader: a Stop after the last step is not met at the next look"
 meant = "a_stop_that_comes_after_the_last_step_ends_the_turn_at_the_next_look"
 runs = ["agy-record"]
@@ -110,16 +60,6 @@ find = '''        if now == self.stops {
 replace = '''        if true {
             return false;
         }'''
-
-[[plant]]
-name = "agy reader: the opening exchange is a turn of the record"
-meant = "the_opening_exchange_is_no_item_and_its_reply_no_result"
-runs = ["agy-record"]
-
-[[plant.edit]]
-file = "crates/cf-harness/src/agy/record.rs"
-find = '''in_opening = key == opening;'''
-replace = '''in_opening = false;'''
 
 [[plant]]
 name = "agy reader: the words beside a call are an assistant message"
@@ -478,3 +418,105 @@ runs = ["agy-dispatcher"]
 file = "crates/cf-engine/src/arrival.rs"
 find = '''            ledger.note(message.project_id, note)?;'''
 replace = '''            let _ = (note, &mut ledger);'''
+
+[[plant]]
+name = "agy reader: a Stop is not needed to end a turn"
+meant = "a_plain_answer_is_an_open_turn_until_agys_stop_ends_it"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''Some(said >= turns.max(1))'''
+replace = '''Some(true)'''
+
+[[plant]]
+name = "agy reader: a Stop of another message ends a turn"
+meant = "only_a_stop_that_names_the_turns_message_in_this_conversation_ends_it"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''.filter(|stopped| stopped.same(&key))'''
+replace = '''.filter(|_| true)'''
+
+[[plant]]
+name = "agy reader: a truncated copy of a message is no match"
+meant = "a_message_with_no_header_is_told_by_its_first_line_not_its_whole_text"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''&& (a.starts_with(b.as_str()) || b.starts_with(a.as_str()))'''
+replace = '''&& a == b'''
+
+[[plant]]
+name = "agy reader: a board message is told by its whole text, not its header"
+meant = "a_long_paste_the_stop_copies_with_crlf_stripped_or_cut_short_is_still_its_message"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''Some(message) => Key::Header(message),'''
+replace = '''Some(_) => Key::Words(text.to_owned()),'''
+
+[[plant]]
+name = "agy reader: the nth turn of a message ends on the first Stop"
+meant = "the_nth_turn_of_one_message_ends_on_the_nth_stop"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''Some(said >= turns.max(1))'''
+replace = '''Some(said >= 1)'''
+
+[[plant]]
+name = "agy reader: the opening exchange is a turn of the record"
+meant = "the_opening_exchange_is_no_item_and_its_reply_no_result"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''in_opening = key.same(&opening);'''
+replace = '''in_opening = false;'''
+
+[[plant]]
+name = "agy reader: a Stop tied to no message is not counted"
+meant = "a_stop_tied_to_no_message_leaves_the_turn_open_and_is_counted"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''.filter(|stopped| !asked.iter().any(|turn| turn.same(stopped)))'''
+replace = '''.filter(|_| false)'''
+
+[[plant]]
+name = "agy reader: an unmatched Stop is never told"
+meant = "a_stop_tied_to_no_message_is_told_once_and_the_task_stays_working"
+runs = ["agy-dispatcher"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/arrival.rs"
+find = '''        if count <= told {'''
+replace = '''        if true {'''
+
+[[plant]]
+name = "agy reader: an unmatched Stop is told at every look"
+meant = "a_stop_tied_to_no_message_is_told_once_and_the_task_stays_working"
+runs = ["agy-dispatcher"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/arrival.rs"
+find = '''        if count <= told {'''
+replace = '''        if count == 0 {'''
+
+[[plant]]
+name = "agy reader: the note for a delivery with no receipt names no fresh window"
+meant = "the_note_for_a_delivery_with_no_receipt_names_a_way_on_that_cf_allows"
+runs = ["agy-dispatcher"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/arrival.rs"
+find = '''it starts in a fresh window."
+            )'''
+replace = '''it starts."
+            )'''

@@ -497,3 +497,85 @@ fn a_board_turn_after_the_opening_is_the_turn_of_the_task() {
     );
     assert!(!record(read(OK, &text, &by_header)).in_flight);
 }
+
+// ---- round 2 (T-1906): a turn is told by ConsensFlow's header, never the whole text ----
+
+/// A board paste of `lines` lines as the record holds it (the header first), and the same
+/// message as the Stop hook's `lastUserInput` where agy's copy differs from the pasted bytes.
+fn board_paste(lines: usize) -> String {
+    let mut text = String::from("[ConsensFlow m-9 · T-2 · task from @chief]\n");
+    for n in 0..lines {
+        text.push_str(&format!("line {n} of a long brief  \n"));
+    }
+    text
+}
+
+fn answered(brief: &str) -> String {
+    joined(&[
+        json!({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE",
+            "content": format!("<USER_REQUEST>\n{brief}\n</USER_REQUEST>")}),
+        json!({"step_index": 1, "type": "PLANNER_RESPONSE", "source": "MODEL", "status": "DONE",
+            "content": "Done."}),
+    ])
+}
+
+/// The Stop's copy of a long paste may be re-ended with CRLF, stripped of its trailing spaces, or
+/// cut short: its header line still ties it to the message.
+#[test]
+fn a_long_paste_the_stop_copies_with_crlf_stripped_or_cut_short_is_still_its_message() {
+    let brief = board_paste(60);
+    let transcript = answered(&brief);
+    let crlf = brief.replace('\n', "\r\n");
+    let stripped: String = brief
+        .lines()
+        .map(|line| format!("{}\n", line.trim_end()))
+        .collect();
+    let cut: String = brief
+        .lines()
+        .take(12)
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let header_only = "[ConsensFlow m-9 · T-2 · task from @chief]".to_owned();
+    for copy in [crlf, stripped, cut, header_only] {
+        let record = record(read(OK, &transcript, &stop(OK, &copy)));
+        assert!(!record.in_flight, "{copy:?}");
+        assert_eq!(record.lines.unmatched_stops, 0);
+    }
+}
+
+/// A message with no header is told by its first line, a truncated copy included.
+#[test]
+fn a_message_with_no_header_is_told_by_its_first_line_not_its_whole_text() {
+    let said = "Please check the totals\nand then the totals again\nuntil they agree";
+    let transcript = answered(said);
+    for copy in [
+        "Please check the totals\r\nand then",
+        "Please check the totals",
+        "Please check the tot",
+    ] {
+        let record = record(read(OK, &transcript, &stop(OK, copy)));
+        assert!(!record.in_flight, "{copy:?}");
+    }
+}
+
+/// A Stop tied to no message of the record leaves the turn in flight and is counted once for the
+/// engine to tell (`Lines::unmatched_stops`); one tied to its message is no such Stop.
+#[test]
+fn a_stop_tied_to_no_message_leaves_the_turn_open_and_is_counted() {
+    let transcript = answered(&board_paste(3));
+    let unmatched = stop(OK, "something else entirely");
+    let open = record(read(OK, &transcript, &unmatched));
+    assert!(open.in_flight);
+    assert_eq!(open.lines.unmatched_stops, 1);
+    // The same Stop twice is two.
+    let twice = format!("{unmatched}{unmatched}");
+    assert_eq!(
+        record(read(OK, &transcript, &twice)).lines.unmatched_stops,
+        2
+    );
+    // Its own Stop beside it ends the turn: nothing is left to tell.
+    let both = format!("{unmatched}{}", stop(OK, &board_paste(3)));
+    let over = record(read(OK, &transcript, &both));
+    assert!(!over.in_flight);
+    assert_eq!(over.lines.unmatched_stops, 0);
+}

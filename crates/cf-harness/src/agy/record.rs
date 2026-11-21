@@ -31,7 +31,7 @@
 //! streams: a quota refusal is read as any other error, a failure with agy's words and no quota.
 //! A Stop that never comes leaves the turn in flight.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -111,20 +111,48 @@ fn said_by_hooks(session: &str, env: &Env) -> Option<PathBuf> {
     })
 }
 
-/// A message's words as a turn is told by them: the delivery it is where it begins with a
-/// board header (ConsensFlow's paste), else its words with every run of white space as one space
-/// (the hook's copy of a pasted message may break its lines as the record does not).
-fn key_of(text: &str) -> String {
+/// How a turn is told by its message: ConsensFlow's own header line (the message id it puts in
+/// the first line of what it pastes), else the first line's words, white space as one space. Never
+/// the whole text: a long paste agy trims, wraps, re-ends with CRLF or truncates still matches by
+/// its first line (T-1906, round 2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Key {
+    Header(i64),
+    Words(String),
+}
+
+fn key_of(text: &str) -> Key {
     match delivery_of(text) {
-        Some(message) => format!("m-{message}"),
-        None => text.split_whitespace().collect::<Vec<_>>().join(" "),
+        Some(message) => Key::Header(message),
+        None => Key::Words(
+            text.lines()
+                .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+                .find(|line| !line.is_empty())
+                .unwrap_or_default(),
+        ),
+    }
+}
+
+impl Key {
+    /// Whether two keys name one message: the same header id, or first lines one of which begins
+    /// the other (a truncated copy).
+    fn same(&self, other: &Key) -> bool {
+        match (self, other) {
+            (Key::Header(a), Key::Header(b)) => a == b,
+            (Key::Words(a), Key::Words(b)) => {
+                !a.is_empty()
+                    && !b.is_empty()
+                    && (a.starts_with(b.as_str()) || b.starts_with(a.as_str()))
+            }
+            _ => false,
+        }
     }
 }
 
 /// The messages agy's Stop hook ended for conversation `session`, each by its key
 /// ([`key_of`]), in the order the hooks wrote them. A Stop that says agy goes on (a continuation,
 /// or not fully idle) ends no turn.
-fn stops(session: &str, env: &Env) -> Vec<String> {
+fn stops(session: &str, env: &Env) -> Vec<Key> {
     hook_payloads(env)
         .into_iter()
         .filter(|(name, payload)| {
@@ -188,7 +216,7 @@ struct Log {
     /// The steps by their place in the transcript, each as it was said last.
     steps: BTreeMap<u64, Said>,
     /// The messages agy's Stop ended ([`stops`]).
-    stops: Vec<String>,
+    stops: Vec<Key>,
 }
 
 impl Log {
@@ -299,8 +327,8 @@ impl Answer for Log {
         // The turn the latest step left, by the message that began it: how it stands, and how
         // many turns of that message there have been.
         let mut turn = Turn::Idle;
-        let mut key = String::new();
-        let mut turns: HashMap<String, usize> = HashMap::new();
+        let mut key = Key::Words(String::new());
+        let mut asked: Vec<Key> = Vec::new();
         let mut in_opening = false;
         for (place, said) in &self.steps {
             let id = format!("step-{place}");
@@ -320,8 +348,8 @@ impl Answer for Log {
             match &said.step {
                 Step::User(words) => {
                     key = key_of(words);
-                    *turns.entry(key.clone()).or_default() += 1;
-                    in_opening = key == opening;
+                    asked.push(key.clone());
+                    in_opening = key.same(&opening);
                     if !in_opening {
                         item(Role::User, words, id, said.done);
                     }
@@ -371,8 +399,13 @@ impl Answer for Log {
             Turn::Idle => None,
             Turn::Interrupted | Turn::Failed(_) => Some(true),
             Turn::Open | Turn::Answered => {
-                let said = self.stops.iter().filter(|stopped| **stopped == key).count();
-                Some(said >= turns.get(&key).copied().unwrap_or(1))
+                let said = self
+                    .stops
+                    .iter()
+                    .filter(|stopped| stopped.same(&key))
+                    .count();
+                let turns = asked.iter().filter(|turn| turn.same(&key)).count();
+                Some(said >= turns.max(1))
             }
         };
         // The result is the turn's last assistant message: an earlier one of the turn is progress,
@@ -396,7 +429,19 @@ impl Answer for Log {
                 _ => {}
             }
         }
+        // A Stop that no message of the record is tied to, in a turn still open: agy said a turn
+        // ended and ConsensFlow cannot tell which. The turn stays in flight (nothing is guessed);
+        // the engine tells the chief once (`Lines::unmatched_stops`).
+        let unmatched = if ended == Some(false) {
+            self.stops
+                .iter()
+                .filter(|stopped| !asked.iter().any(|turn| turn.same(stopped)))
+                .count()
+        } else {
+            0
+        };
         let mut record = Record::new();
+        record.lines.unmatched_stops = unmatched;
         record.items = items;
         record.last_call = last_call;
         record.aborted = turn == Turn::Interrupted;

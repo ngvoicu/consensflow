@@ -536,3 +536,107 @@ fn a_quoted_footer_after_a_divider_holds_no_delivery() {
         c.message(note.id).state
     );
 }
+
+// ---- round 2 (T-1906): the Stop is tied by the message's header, and never silently ----
+
+/// A long multi-line brief whose Stop copy differs from the pasted bytes (CRLF, a cut tail) still
+/// ends its turn, and the result posts.
+#[test]
+fn a_stop_that_copies_the_brief_with_crlf_and_a_cut_tail_still_ends_the_turn() {
+    let w = worker();
+    w.home.say(3, "The total is seven.");
+    let cut: String = w.brief.lines().take(2).collect::<Vec<_>>().join("\r\n");
+    w.home.hook("Stop", &cut);
+    assert_eq!(
+        w.outcome(),
+        ("done".to_owned(), vec!["The total is seven.".to_owned()])
+    );
+}
+
+fn chief_notes(c: &Context, project: i64, about: &str) -> Vec<String> {
+    c.inbox(c.id(project, "chief"))
+        .into_iter()
+        .filter(|m| m.kind == "note" && m.body.contains(about))
+        .map(|m| m.body)
+        .collect()
+}
+
+/// A Stop that cannot be tied to the brief: the task stays working, nothing is pasted again, and
+/// the chief is told once, however many looks pass.
+#[test]
+fn a_stop_tied_to_no_message_is_told_once_and_the_task_stays_working() {
+    let w = worker();
+    let pastes = pastes_of(&w.c);
+    w.home.say(3, "The total is seven.");
+    w.home.hook("Stop", "[Pasted text #1 +40 lines]");
+    assert_eq!(w.outcome(), working());
+    for _ in 0..3 {
+        w.c.advance(60_000);
+        passes(&w.c, 3);
+    }
+    assert_eq!(w.outcome(), working());
+    let told = chief_notes(&w.c, w.project, "cannot tie");
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(
+        told[0].contains("T-1") && told[0].contains("cf task cancel"),
+        "{}",
+        told[0]
+    );
+    assert!(pastes.borrow().is_empty(), "nothing is pasted again");
+    // A second unmatched Stop is told too, once.
+    w.home.hook("Stop", "another thing");
+    passes(&w.c, 3);
+    assert_eq!(chief_notes(&w.c, w.project, "cannot tie").len(), 2);
+}
+
+/// A brief whose paste never shows in the record: held, pasted once, the chief's one note names
+/// the way on, and that way works: the task cancelled and added again starts a new paste.
+#[test]
+fn the_note_for_a_delivery_with_no_receipt_names_a_way_on_that_cf_allows() {
+    let home = Home::opened(2);
+    let c = engine(&home);
+    snap(&c, rows(""));
+    let project = c
+        .open_project(json!({"directory": home.path(), "name": "no-receipt",
+            "chief": {"harness": "claude-code", "model": "claude-opus-5"},
+            "staff": [{"agent": "zeus", "harness": "agy", "role": "worker", "tier": "standard",
+                "model": "gpt-oss-120b-medium"}]}))
+        .unwrap()
+        .unwrap()
+        .id;
+    let pastes = pastes_of(&c);
+    c.give(project, "zeus", "Report the answer.");
+    passes(&c, 3);
+    assert_eq!(pastes.borrow().len(), 1);
+    for wait in [31_000, 200_000] {
+        c.advance(wait);
+        passes(&c, 4);
+    }
+    assert_eq!(pastes.borrow().len(), 1, "never pasted twice");
+    let told = chief_notes(&c, project, "pasted into @zeus");
+    assert_eq!(told.len(), 1, "{told:?}");
+    for words in [
+        "Look at the window",
+        "cf task cancel T-1",
+        "cf task add",
+        "fresh window",
+    ] {
+        assert!(told[0].contains(words), "{words}: {}", told[0]);
+    }
+    // The way on, as `cf` runs it: cancel the task, add it again.
+    c.ledger
+        .borrow_mut()
+        .cancel_task(project, 1, "chief")
+        .unwrap();
+    c.give(project, "zeus", "Report the answer.");
+    for _ in 0..4 {
+        c.advance(10_000);
+        c.pass().unwrap();
+    }
+    assert_eq!(c.task(project, 1).task.state, "cancelled");
+    assert!(
+        !pastes.borrow().is_empty() && pastes.borrow().len() <= 2,
+        "the new task is pasted: {}",
+        pastes.borrow().len()
+    );
+}

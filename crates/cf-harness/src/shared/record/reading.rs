@@ -211,6 +211,10 @@ pub struct Lines {
     /// notifications, its reader): a turn is to begin for each while its program runs,
     /// and none began where it no longer does (T-814).
     pub held_by_notices: bool,
+    /// How many Stops of its harness's own end of a turn the record cannot tie to any message
+    /// it holds, while its turn reads in flight (agy's Stop hook, T-1906): the turn stays in
+    /// flight, and the engine tells whoever can act, once for each.
+    pub unmatched_stops: usize,
 }
 
 /// A monitor a turn armed that its harness has said no end of: its task's id, what its
