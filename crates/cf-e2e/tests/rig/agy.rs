@@ -33,9 +33,9 @@ fn an_agy_worker_takes_a_task_in_a_window_whose_conversation_its_hook_names_and_
         "DISPATCH --tier standard Reply with exactly: AGY_DONE",
     )?;
     rig.wait_for("the agy worker to answer T-1", secs(120), || {
-        Ok(!matches!(
+        Ok(matches!(
             project.task(1)?["state"].as_str(),
-            Some("open" | "queued" | "working")
+            Some("done" | "accepted" | "failed" | "paused")
         ))
     })?;
     let task = project.task(1)?;
