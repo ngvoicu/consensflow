@@ -120,6 +120,9 @@ pub(super) fn environment(
             ("CF_TEST_CODEX_THREADS".to_owned(), "unique".to_owned()),
         ]);
     }
+    if let Some(agy) = &config.agy {
+        env.push(("CF_TEST_AGY".to_owned(), text(agy)));
+    }
     if let Some(devin) = &config.devin {
         env.push(("CF_TEST_DEVIN".to_owned(), text(devin)));
         // A run of the suite on another Devin's wire log (T-1417): the shape the test's own
@@ -294,6 +297,9 @@ pub(super) fn write_fake_install(
     write_shim(&own, "claude", "CF_TEST_HARNESS", &config.stand_in)?;
     if let Some(devin) = &config.devin {
         write_shim(&own, "devin", "CF_TEST_DEVIN", devin)?;
+    }
+    if let Some(agy) = &config.agy {
+        write_shim(&own, "agy", "CF_TEST_AGY", agy)?;
     }
     if let Some(codex) = &config.codex {
         write_shim(&system, "codex", "CF_TEST_CODEX", codex)?;

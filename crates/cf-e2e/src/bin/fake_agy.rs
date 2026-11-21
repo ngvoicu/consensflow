@@ -1,0 +1,340 @@
+//! A stand-in for the `agy` CLI in the integration tests (T-1861). It speaks agy 1.5.13's launch
+//! arguments (`--add-dir`, `--model`, `--conversation`, `-i`, the permission flag), keeps its
+//! conversation as agy does (`$HOME/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/
+//! transcript_full.jsonl`, a line a step: `USER_INPUT`, `PLANNER_RESPONSE`, `GENERIC`,
+//! `ERROR_MESSAGE`), runs the hooks of the `.agents/hooks.json` of each folder it was given with the
+//! payload on their input (`SessionStart` at the first message, `PreInvocation`, `PostInvocation`,
+//! `Stop`), and draws what the daemon reads off its screen: its footer, `? for shortcuts` at rest
+//! and `esc to cancel` at work, and its folder trust dialog (`FAKE_AGY_TRUST=1`). It reads its
+//! terminal raw: a bracketed paste followed by Enter is one message, Control-U empties its box, and
+//! Escape alone stops a turn at work (`ERROR_MESSAGE` "The stream was interrupted").
+//!
+//! What it answers: the word a message asks for (`exactly the word: X`, `exactly one line: X`,
+//! `exactly: X`), else `ok`. `SLEEP <seconds>` in a message makes the turn last that long, and
+//! `RUN: <command>` runs the command in its shell, as agy's `run_command` tool, and answers its
+//! output.
+
+use std::fs::{self, OpenOptions};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+const REST: &str = "? for shortcuts";
+const WORK: &str = "esc to cancel";
+
+struct Agy {
+    home: PathBuf,
+    cwd: PathBuf,
+    folders: Vec<PathBuf>,
+    model: String,
+    conversation: Option<String>,
+    steps: usize,
+    last: String,
+}
+
+fn now() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    format!("1970-01-01T00:00:{:02}Z", secs % 60)
+}
+
+impl Agy {
+    fn new_conversation(&mut self) -> String {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos());
+        let id = format!(
+            "{:08x}-0000-4000-8000-{:012x}",
+            std::process::id(),
+            nanos & 0xffff_ffff_ffff
+        );
+        self.conversation = Some(id.clone());
+        id
+    }
+
+    fn transcript(&self) -> Option<PathBuf> {
+        let id = self.conversation.as_ref()?;
+        Some(
+            self.home
+                .join(".gemini/antigravity-cli/brain")
+                .join(id)
+                .join(".system_generated/logs/transcript_full.jsonl"),
+        )
+    }
+
+    fn step(&mut self, kind: &str, source: &str, extra: Value) {
+        let Some(file) = self.transcript() else {
+            return;
+        };
+        let _ = fs::create_dir_all(file.parent().unwrap_or(Path::new(".")));
+        let mut step = json!({
+            "step_index": self.steps, "source": source, "type": kind, "status": "DONE",
+            "created_at": now(),
+        });
+        if let (Some(into), Some(from)) = (step.as_object_mut(), extra.as_object()) {
+            into.extend(from.clone());
+        }
+        self.steps += 1;
+        if let Ok(mut out) = OpenOptions::new().create(true).append(true).open(file) {
+            let _ = writeln!(out, "{step}");
+        }
+    }
+
+    /// Runs the hooks of every folder for `event`, as agy does, with the payload on their input.
+    fn hook(&self, event: &str, extra: Value) {
+        let mut payload = json!({
+            "hookEventName": event,
+            "conversationId": self.conversation,
+            "transcriptPath": self.transcript().map(|file| file.to_string_lossy().into_owned()),
+            "cwd": self.cwd.to_string_lossy(),
+            "lastUserInput": self.last,
+            "modelName": self.model,
+        });
+        if let (Some(into), Some(from)) = (payload.as_object_mut(), extra.as_object()) {
+            into.extend(from.clone());
+        }
+        for folder in &self.folders {
+            let Ok(text) = fs::read_to_string(folder.join(".agents/hooks.json")) else {
+                continue;
+            };
+            let Ok(groups) = serde_json::from_str::<Value>(&text) else {
+                continue;
+            };
+            for group in groups
+                .as_object()
+                .into_iter()
+                .flat_map(|groups| groups.values())
+            {
+                for handler in group[event].as_array().into_iter().flatten() {
+                    let Some(command) = handler["command"].as_str() else {
+                        continue;
+                    };
+                    let Ok(mut child) = Command::new("/bin/sh")
+                        .args(["-c", command])
+                        .stdin(Stdio::piped())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .spawn()
+                    else {
+                        continue;
+                    };
+                    if let Some(mut input) = child.stdin.take() {
+                        let _ = input.write_all(payload.to_string().as_bytes());
+                    }
+                    let _ = child.wait();
+                }
+            }
+        }
+    }
+
+    fn draw(&self, footer: &str, above: &str) {
+        let rule = "─".repeat(100);
+        let mut out = std::io::stdout();
+        let _ = write!(
+            out,
+            "\x1b[2J\x1b[H{above}\r\n{rule}\r\n>\r\n{rule}\r\n{footer}auto · {}\r\n",
+            self.model
+        );
+        let _ = out.flush();
+    }
+}
+
+/// The word a message asks to be answered with.
+fn answer_to(text: &str) -> String {
+    for key in ["exactly the word:", "exactly one line:", "exactly:"] {
+        if let Some(at) = text.find(key) {
+            let word = text[at + key.len()..].lines().next().unwrap_or("").trim();
+            if !word.is_empty() {
+                return word.to_owned();
+            }
+        }
+    }
+    "ok".to_owned()
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--version") {
+        println!("1.5.13");
+        return;
+    }
+    if args.first().map(String::as_str) == Some("models") {
+        println!("gemini-3.8-flash-medium\tGemini 3.8 Flash (Medium)\ngpt-oss-120b-medium\tGPT-OSS 120B (Medium)");
+        return;
+    }
+    let mut agy = Agy {
+        home: PathBuf::from(std::env::var_os("HOME").unwrap_or_default()),
+        cwd: std::env::current_dir().unwrap_or_default(),
+        folders: Vec::new(),
+        model: "GPT-OSS 120B (Medium)".to_owned(),
+        conversation: None,
+        steps: 0,
+        last: String::new(),
+    };
+    let mut opening = None;
+    let mut at = 0;
+    while at < args.len() {
+        let value = args.get(at + 1).cloned();
+        match (args[at].as_str(), value) {
+            ("--add-dir", Some(folder)) => {
+                agy.folders.push(PathBuf::from(folder));
+                at += 1;
+            }
+            ("--model", Some(model)) => {
+                agy.model = model;
+                at += 1;
+            }
+            ("--conversation", Some(id)) => {
+                agy.conversation = Some(id);
+                at += 1;
+            }
+            ("-i", Some(prompt)) => {
+                opening = Some(prompt);
+                at += 1;
+            }
+            _ => {}
+        }
+        at += 1;
+    }
+    agy.folders.push(agy.cwd.clone());
+    if let Some(id) = &agy.conversation {
+        // A conversation resumed has its steps already.
+        if let Some(file) = agy.transcript() {
+            agy.steps = fs::read_to_string(file).map_or(0, |text| text.lines().count());
+        }
+        let _ = id;
+    }
+    let _ = Command::new("stty")
+        .args(["raw", "-echo"])
+        .stdin(Stdio::inherit())
+        .status();
+
+    if std::env::var("FAKE_AGY_TRUST").as_deref() == Ok("1") {
+        print!(
+            "\x1b[2J\x1b[HAccessing workspace:\r\n\r\n{}\r\n\r\nDo you trust the contents of this project?\r\n\r\n> Yes, I trust this folder\r\n  No, exit\r\n\r\n  ↑/↓ Navigate · enter Confirm\r\n",
+            agy.cwd.display()
+        );
+        let _ = std::io::stdout().flush();
+        let mut byte = [0_u8; 1];
+        while std::io::stdin().read(&mut byte).is_ok_and(|read| read == 1) {
+            if byte[0] == b'\r' {
+                break;
+            }
+        }
+    }
+    agy.draw(REST, "");
+
+    let (keys, input) = mpsc::channel::<u8>();
+    thread::spawn(move || {
+        let mut byte = [0_u8; 1];
+        while std::io::stdin().read(&mut byte).is_ok_and(|read| read == 1) {
+            if keys.send(byte[0]).is_err() {
+                break;
+            }
+        }
+    });
+    if let Some(prompt) = opening {
+        turn(&mut agy, &prompt, &input);
+    }
+    let mut text = Vec::<u8>::new();
+    let mut pasting = false;
+    while let Ok(byte) = input.recv() {
+        match byte {
+            0x1b => {
+                // A control sequence (`ESC [ … final`), or a lone Escape, which at rest does nothing.
+                if input.recv_timeout(Duration::from_millis(40)) == Ok(b'[') {
+                    let mut sequence = Vec::new();
+                    while let Ok(next) = input.recv_timeout(Duration::from_millis(40)) {
+                        sequence.push(next);
+                        if (0x40..=0x7e).contains(&next) {
+                            break;
+                        }
+                    }
+                    match sequence.as_slice() {
+                        b"200~" => pasting = true,
+                        b"201~" => pasting = false,
+                        _ => {}
+                    }
+                }
+            }
+            b'\r' | b'\n' if !pasting => {
+                let said = String::from_utf8_lossy(&text).into_owned();
+                text.clear();
+                if !said.trim().is_empty() {
+                    turn(&mut agy, said.trim(), &input);
+                }
+            }
+            0x15 => text.clear(),
+            0x03 => {}
+            other => text.push(other),
+        }
+    }
+}
+
+/// One turn of the conversation on `said`.
+fn turn(agy: &mut Agy, said: &str, input: &mpsc::Receiver<u8>) {
+    let first = agy.conversation.is_none() || agy.steps == 0;
+    if agy.conversation.is_none() {
+        agy.new_conversation();
+    }
+    agy.last = said.to_owned();
+    agy.step("USER_INPUT", "USER_EXPLICIT", json!({ "content": format!("<USER_REQUEST>\n{said}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nstand-in\n</ADDITIONAL_METADATA>") }));
+    if first {
+        agy.hook("SessionStart", json!({}));
+    }
+    agy.hook(
+        "PreInvocation",
+        json!({ "invocationNum": 0, "initialNumSteps": agy.steps }),
+    );
+    agy.draw(WORK, "⣷  Generating...");
+    let mut answer = answer_to(said);
+    if let Some(at) = said.find("RUN:") {
+        let command = said[at + 4..]
+            .lines()
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_owned();
+        agy.step("PLANNER_RESPONSE", "MODEL", json!({ "tool_calls": [{ "name": "run_command", "args": { "CommandLine": command } }], "content": "" }));
+        let ran = Command::new("/bin/sh")
+            .args(["-c", &command])
+            .current_dir(&agy.cwd)
+            .output();
+        let output = ran
+            .map(|ran| String::from_utf8_lossy(&ran.stdout).into_owned())
+            .unwrap_or_default();
+        agy.step("GENERIC", "MODEL", json!({ "content": output }));
+        answer = output.trim().to_owned();
+    }
+    let seconds = said
+        .split("SLEEP ")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .and_then(|word| word.parse::<u64>().ok())
+        .unwrap_or(0);
+    let until = Instant::now() + Duration::from_secs(seconds);
+    while Instant::now() < until {
+        if input.recv_timeout(Duration::from_millis(100)) == Ok(0x1b) {
+            agy.step("ERROR_MESSAGE", "SYSTEM", json!({ "error": "The stream was interrupted. Please continue the task you were working on.", "content": "Error: The stream was interrupted. Please continue the task you were working on." }));
+            agy.draw(REST, "");
+            return;
+        }
+    }
+    agy.step(
+        "PLANNER_RESPONSE",
+        "MODEL",
+        json!({ "content": answer, "model": agy.model }),
+    );
+    agy.hook(
+        "PostInvocation",
+        json!({ "invocationNum": 0, "initialNumSteps": agy.steps }),
+    );
+    agy.hook("Stop", json!({ "terminationReason": "NO_TOOL_CALL", "fullyIdle": true, "error": "", "continuationActive": false }));
+    agy.draw(REST, &format!("  {answer}"));
+}

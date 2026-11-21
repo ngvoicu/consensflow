@@ -79,6 +79,8 @@ const ALLOW_LIVE_MATRIX: bool = false;
 
 #[path = "rig/advisor_off.rs"]
 mod advisor_off;
+#[path = "rig/agy.rs"]
+mod agy;
 #[path = "rig/approval.rs"]
 mod approval;
 #[path = "rig/background_close.rs"]

@@ -40,6 +40,14 @@ name = "fake-devin"
 path = "src/bin/fake_devin.rs"
 required-features = ["test-support"]
 
+# The stand-in for the `agy` a window runs (T-1861): its launch arguments, its footer at rest and
+# at work, its folder trust dialog, the conversation it names with its SessionStart hook, the
+# transcript it writes under its brain folder, and Escape as agy takes it.
+[[bin]]
+name = "fake-agy"
+path = "src/bin/fake_agy.rs"
+required-features = ["test-support"]
+
 # The stand-in for the `cf` a member's window runs where the real one has no
 # daemon to reach: it writes down the calls it is given, for the check that asks
 # a window to run `cf ask` and reads what came of it (`live::calls`).
