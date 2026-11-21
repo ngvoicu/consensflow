@@ -31,8 +31,8 @@ pub(crate) fn parse(text: &str, at: i64) -> Result<ModelListing, String> {
     let mut models: Vec<ModelChoice> = Vec::new();
     for line in text.lines() {
         let line = line.trim();
-        // A slug, then at least two spaces and the label; the doc's own `...` is no model.
-        let Some((slug, label)) = line.split_once("  ") else {
+        // A slug, then a tab (what agy prints) or at least two spaces (what its docs show), and the label; the doc's own `...` is no model.
+        let Some((slug, label)) = line.split_once('\t').or_else(|| line.split_once("  ")) else {
             continue;
         };
         let (slug, label) = (slug.trim(), label.trim());

@@ -1,9 +1,143 @@
+//! The reader against what agy 1.5.13 wrote on gpt-oss-120b-medium (`tests/fixtures/agy/live`, three
+//! short runs of T-1861 in the kit's kept home, scrubbed): a plain answer, a tool call and its
+//! answer, and an Escape that cut a turn before the next was asked.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use cf_base::env::Env;
+
 use super::*;
+use crate::records::{Options, Reading};
+use crate::shared::record::reading::{Record, Role, Settlement};
+
+const OK: &str = "00000000-0000-4000-8000-000000000001";
+const TOOL: &str = "00000000-0000-4000-8000-000000000002";
+const INTERRUPTED: &str = "00000000-0000-4000-8000-000000000003";
+
+fn fixture(name: &str) -> String {
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/agy/live")
+        .join(name)
+        .join("transcript_full.jsonl");
+    fs::read_to_string(file).unwrap()
+}
+
+/// A home that holds `lines` of the transcript of `session`, as agy keeps it.
+fn home_with(session: &str, text: &str) -> (tempfile::TempDir, Env) {
+    let home = tempfile::tempdir().unwrap();
+    let file = transcript_in(home.path(), session);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, text).unwrap();
+    let env = Env::from_vars([("HOME", home.path().to_str().unwrap())]);
+    (home, env)
+}
+
+fn first(text: &str, lines: usize) -> String {
+    text.lines()
+        .take(lines)
+        .map(|line| format!("{line}\n"))
+        .collect()
+}
+
+fn read(session: &str, text: &str) -> Reading {
+    let (_home, env) = home_with(session, text);
+    let mut reader = reader(session, &env);
+    (*reader.look(&Options::default(), 0)).clone()
+}
+
+fn record(reading: Reading) -> Record {
+    match reading {
+        Reading::Known(record) => record,
+        other => panic!("not read: {other:?}"),
+    }
+}
+
+fn words(record: &Record) -> Vec<(Role, String)> {
+    record
+        .items
+        .iter()
+        .map(|item| (item.role, item.text.to_string()))
+        .collect()
+}
 
 #[test]
-fn an_agy_record_reads_as_unknown_never_as_rest() {
-    let mut reader = reader("c1", &Env::from_vars([("HOME", "/h")]));
-    let reading = reader.look(&Options::default(), 0);
-    assert!(reading.read_failed());
-    assert_eq!(reading.reason(), Some(NOT_READ));
+fn the_transcript_is_where_agy_keeps_a_conversations_brain() {
+    assert_eq!(
+        transcript_in(Path::new("/h"), "c1"),
+        PathBuf::from(
+            "/h/.gemini/antigravity-cli/brain/c1/.system_generated/logs/transcript_full.jsonl"
+        )
+    );
+}
+
+#[test]
+fn a_plain_answer_is_a_settled_turn_of_the_users_words_and_the_models() {
+    let record = record(read(OK, &fixture("ok")));
+    assert_eq!(
+        words(&record),
+        [
+            (Role::User, "Reply with exactly the word: ok".to_owned()),
+            (Role::Assistant, "ok".to_owned())
+        ]
+    );
+    assert_eq!(record.settlement, Settlement::Settled);
+    assert!(!record.in_flight && !record.failed && !record.aborted);
+}
+
+#[test]
+fn a_users_message_with_no_answer_yet_is_a_turn_in_flight() {
+    let record = record(read(OK, &first(&fixture("ok"), 1)));
+    assert_eq!(record.settlement, Settlement::InFlight);
+    assert!(record.in_flight);
+}
+
+#[test]
+fn a_tool_call_without_its_result_and_a_result_without_the_answer_keep_the_turn_open() {
+    let text = fixture("tool");
+    for lines in [2, 3] {
+        let record = record(read(TOOL, &first(&text, lines)));
+        assert!(record.in_flight, "{lines} lines");
+        assert_eq!(record.settlement, Settlement::InFlight);
+    }
+    let call = record(read(TOOL, &first(&text, 2)));
+    let last = call
+        .last_call
+        .expect("the call is the last one the record shows");
+    assert_eq!(last.tool, "run_command");
+    let done = record(read(TOOL, &text));
+    assert_eq!(done.settlement, Settlement::Settled);
+    assert_eq!(done.items.last().unwrap().text.as_ref(), "hello_agy");
+}
+
+#[test]
+fn an_escape_ends_the_turn_aborted_and_the_next_message_answers_on() {
+    let text = fixture("interrupted");
+    let cut = record(read(INTERRUPTED, &first(&text, 3)));
+    assert_eq!(cut.settlement, Settlement::Settled);
+    assert!(cut.aborted, "the stream was interrupted");
+    assert!(!cut.failed, "an Escape is no failure");
+    let after = record(read(INTERRUPTED, &text));
+    assert_eq!(after.settlement, Settlement::Settled);
+    assert!(!after.aborted);
+    assert_eq!(after.items.last().unwrap().text.as_ref(), "after");
+}
+
+#[test]
+fn any_other_error_step_fails_the_turn_in_agys_own_words() {
+    let mut text = first(&fixture("ok"), 1);
+    text.push_str(r#"{"step_index":1,"source":"SYSTEM","type":"ERROR_MESSAGE","status":"DONE","error":"model overloaded","content":"Error: model overloaded"}"#);
+    text.push('\n');
+    let record = record(read(OK, &text));
+    assert!(record.failed);
+    assert_eq!(record.failure.as_deref(), Some("model overloaded"));
+    assert_eq!(record.settlement, Settlement::Settled);
+}
+
+#[test]
+fn a_conversation_with_no_transcript_yet_is_a_record_not_there() {
+    let home = tempfile::tempdir().unwrap();
+    let env = Env::from_vars([("HOME", home.path().to_str().unwrap())]);
+    let reading = (*reader(OK, &env).look(&Options::default(), 0)).clone();
+    assert!(matches!(reading, Reading::Missing(_)), "{reading:?}");
 }

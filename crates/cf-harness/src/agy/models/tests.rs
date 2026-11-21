@@ -37,3 +37,17 @@ fn only_a_refusal_naming_the_asked_model_is_a_model_gone() {
     assert!(!gone(words, "bar"));
     assert!(!gone("rate limited", "foo"));
 }
+
+#[test]
+fn the_list_agy_printed_for_a_signed_in_account_names_gpt_oss_120b() {
+    let file =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/agy/live/models.txt");
+    let listing = parse(&std::fs::read_to_string(file).unwrap(), 1).unwrap();
+    assert_eq!(listing.models.len(), 6);
+    let oss = listing
+        .models
+        .iter()
+        .find(|model| model.id == "gpt-oss-120b-medium")
+        .unwrap();
+    assert_eq!(oss.label, "GPT-OSS 120B (Medium)");
+}

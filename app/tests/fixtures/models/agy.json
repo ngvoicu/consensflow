@@ -1,86 +1,6 @@
 {
   "models": [
     {
-      "id": "gemini-4-neon-xhigh",
-      "label": "Gemini 4 Neon (XHigh)",
-      "efforts": []
-    },
-    {
-      "id": "gemini-4-neon-high",
-      "label": "Gemini 4 Neon (High)",
-      "efforts": []
-    },
-    {
-      "id": "gemini-4-neon-medium",
-      "label": "Gemini 4 Neon (Medium)",
-      "efforts": []
-    },
-    {
-      "id": "gemini-4-neon-low",
-      "label": "Gemini 4 Neon (Low)",
-      "efforts": []
-    },
-    {
-      "id": "gemini-4-carbon-high",
-      "label": "Gemini 4 Carbon (High)",
-      "efforts": []
-    },
-    {
-      "id": "gemini-4-carbon-medium",
-      "label": "Gemini 4 Carbon (Medium)",
-      "efforts": []
-    },
-    {
-      "id": "gemini-4-carbon-low",
-      "label": "Gemini 4 Carbon (Low)",
-      "efforts": []
-    },
-    {
-      "id": "gemini-4-argon-high",
-      "label": "Gemini 4 Argon (High)",
-      "efforts": []
-    },
-    {
-      "id": "gemini-4-argon-medium",
-      "label": "Gemini 4 Argon (Medium)",
-      "efforts": []
-    },
-    {
-      "id": "gemini-4-hydrogen-xhigh",
-      "label": "Gemini 4 Hydrogen (XHigh)",
-      "efforts": []
-    },
-    {
-      "id": "gemini-4-hydrogen-high",
-      "label": "Gemini 4 Hydrogen (High)",
-      "efforts": []
-    },
-    {
-      "id": "gemini-4-hydrogen-medium",
-      "label": "Gemini 4 Hydrogen (Medium)",
-      "efforts": []
-    },
-    {
-      "id": "gemini-4-hydrogen-low",
-      "label": "Gemini 4 Hydrogen (Low)",
-      "efforts": []
-    },
-    {
-      "id": "gemini-pro-orchestrator-neon",
-      "label": "Orchestrator (Neon)",
-      "efforts": []
-    },
-    {
-      "id": "gemini-pro-orchestrator",
-      "label": "Orchestrator (Carbon)",
-      "efforts": []
-    },
-    {
-      "id": "gemini-pro-orchestrator-argon",
-      "label": "Orchestrator (Argon)",
-      "efforts": []
-    },
-    {
       "id": "gemini-3.8-flash-high",
       "label": "Gemini 3.8 Flash (High)",
       "efforts": []
@@ -91,28 +11,23 @@
       "efforts": []
     },
     {
-      "id": "gemini-3.7-flash-high",
-      "label": "Gemini 3.7 Flash (High)",
+      "id": "gemini-3.8-flash-low",
+      "label": "Gemini 3.8 Flash (Low)",
       "efforts": []
     },
     {
-      "id": "gemini-3.7-flash-medium",
-      "label": "Gemini 3.7 Flash (Medium)",
+      "id": "claude-sonnet-4-6",
+      "label": "Claude Sonnet 4.6 (Thinking)",
       "efforts": []
     },
     {
-      "id": "gemini-3.6-flash-high",
-      "label": "Gemini 3.6 Flash (High)",
+      "id": "claude-opus-4-6-thinking",
+      "label": "Claude Opus 4.6 (Thinking)",
       "efforts": []
     },
     {
-      "id": "gemini-3.6-flash-medium",
-      "label": "Gemini 3.6 Flash (Medium)",
-      "efforts": []
-    },
-    {
-      "id": "gemini-3.1-pro-high",
-      "label": "Gemini 3.1 Pro (High)",
+      "id": "gpt-oss-120b-medium",
+      "label": "GPT-OSS 120B (Medium)",
       "efforts": []
     }
   ],

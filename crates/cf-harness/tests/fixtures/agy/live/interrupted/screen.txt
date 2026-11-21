@@ -1,0 +1,763 @@
+
+@@0.10
+
+@@0.11
+
+@@0.12
+
+▄▀▀▄
+▀▀▀▀▀▀
+▀▀▀▀▀▀▀▀
+  ▄▀▀    ▀▀▄
+ ▄▀▀      ▀▀▄
+
+ Welcome to the Antigravity CLI. You are currently not signed in.
+
+ ⣷  Signing in...
+@@0.16
+
+▄▀▀▄        Antigravity CLI 1.5.13
+▀▀▀▀▀▀       [scrubbed]
+▀▀▀▀▀▀▀▀      /work/proj
+   ▄▀▀    ▀▀▄
+  ▄▀▀      ▀▀▄
+
+──────────────────────────────────────────────────────────────────────────────────
+@@0.16
+──────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts
+@@1.04
+		  GPT-OSS 120B (Medium)
+/work/proj
+
+
+
+
+
+GPT-OSS 120B (Medium)
+@@1.39
+Auto mode: edits & safe commands auto-approved (shift+tab to cycle)
+
+auto · 
+@@1.45
+
+M
+ ┃ Auto is now the default agent mode
+ ┃ Press Shift+Tab to switch agent modes, or change Agent Mode in /config.
+ ┃ esc to dismiss
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+@@1.45
+[m
+? for shortcutsauto · GPT-OSS 120B (Medium)
+@@1.99
+ (Antigravity Starter Quota)
+
+
+
+
+
+
+
+
+
+
+@@5.04
+W
+@@5.06
+rite the numbers from 1 to 300, each on its o
+
+ a
+@@5.07
+wn line, with a short comment after each.
+@@6.09
+
+@@6.11
+
+
+────────────────────────────────────────────────────────────
+> Write the numbers from 1 to 300, each on its own line, with a short comment after each.
+⣷  Generating...
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+───────────────────────────────────────────────────────────────────────────────────────────────�
+@@6.11
+�────────────────────────
+esc to cancelauto · GPT-OSS 120B (Medium)
+@@6.21
+
+⣯  Generatin
+
+
+@@6.31
+
+⣟  Generating
+
+
+@@6.41
+
+⡿  Generating.
+
+
+@@6.51
+
+⢿  Generating...
+
+
+@@6.61
+
+⣻  Generatin
+
+
+@@6.71
+
+⣽  Generating
+
+
+@@6.80
+
+⣾  Generating.
+
+
+@@6.92
+
+⣷  Generating...
+
+
+@@7.02
+
+⣯  The user...
+
+
+@@7.11
+
+⣟  The user.
+
+
+@@7.12
+ asks: "Write the numbers from 1...
+└ Tip: Use /feedback to share your experience with the team.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+esc to cancelauto · GPT-OSS 120B (Medium)
+@@7.15
+ to 300, each on its own line,...
+
+
+
+@@7.17
+user asks: "Write the numbers from 1 to 300, each on its own line, with a short comment after each."...
+
+
+
+@@7.19
+ We need to output...
+
+
+
+@@7.21
+
+⡿  We need to  300 lines. That's a lot. Probably we should create an artifact...
+
+
+
+@@7.22
+ Probably we should create an artifact (a markdown file...
+
+
+
+@@7.24
+lot. Probably we should create an artifact (a markdown file) with the list, ...
+
+
+
+@@7.27
+ lot. 
+
+
+
+@@7.31
+
+⢿  We need to output 300 lines. That's a lot.
+
+
+
+@@7.32
+ Each...
+
+
+
+@@7.34
+ Each line: "1 # comment...
+
+
+
+@@7.37
+1 # comment", etc. Short comment after each, maybe just "Number one...
+
+
+
+@@7.39
+omment after each, maybe just "Number one", etc. But that's...
+
+
+
+@@7.41
+
+⣻  Each line: "1 # comment", etc. Short comment after each, maybe just "Number one", etc. But that's repetitive. Coul...
+
+
+
+@@7.42
+ort co
+
+
+
+@@7.46
+hort c
+
+
+
+@@7.51
+
+⣽  Each line: "1 # comment", etc. Short 
+
+
+
+@@7.54
+ Short
+
+
+
+@@7.61
+
+⣾  Each line: "1 # comment", etc. Shor
+
+
+
+@@7.66
+ We'll create artifact file with 300 lines each "n # comment n". Use write_file...
+
+
+
+@@7.69
+ifact file with 300 lines each "n # comment n". Use write_file with ArtifactMetadata: RequestFeedb...
+
+
+
+@@7.71
+
+⣷  We'll create artifact file with 
+
+
+
+@@7.74
+e with
+
+
+
+@@7.77
+ Let's create file at...
+
+
+
+@@7.79
+s create file at /work/proj...
+
+
+
+@@7.80
+
+⣯  Let's create file at /work/proj/...
+
+
+
+@@7.82
+			/work/proj/note...
+
+
+
+@@7.84
+			/work/....
+
+
+
+@@7.86
+at /work/proj/.kit...
+
+
+
+@@7.87
+at /kit/home/.gemini...
+
+
+
+@@7.89
+work/proj/notes/agy...
+
+
+
+@@7.91
+
+⣟  Let's create file at /work
+
+
+
+@@7.94
+ /wor
+
+
+
+@@7.97
+t /Use
+
+
+
+@@8.01
+
+⡿  We'll generate content...
+
+
+
+@@8.02
+ate content programmatically. Use tool...
+
+
+
+@@8.04
+ write_file....
+
+
+
+@@8.11
+
+⢿  We'll generate content programmatically. Use to
+
+
+
+@@8.21
+
+⣻  We'll generate content programmatically. Use 
+
+
+
+@@8.31
+
+⣽  We'll generate content programmatically. Us
+
+
+
+@@8.41
+
+⣾  We'll generate content programmatically.
+
+
+
+@@8.51
+
+⣷  We'll generate content programmaticall
+
+
+
+@@8.61
+
+⣯  We'll generate content programmatic
+
+
+
+@@8.71
+
+⣟  We'll generate content programmat
+
+
+
+@@8.81
+
+⡿  We'll generate content program
+
+
+
+@@8.91
+
+⢿  We'll generate content progr
+
+
+
+@@9.01
+
+⣻  We'll generate content pr
+
+
+
+@@9.11
+
+⣽  We'll generate content 
+
+
+
+@@9.21
+
+⣾  We'll generate conte
+
+
+
+@@9.31
+
+⣷  We'll generate con
+
+
+
+@@9.41
+
+⣯  We'll generate 
+
+
+
+@@9.51
+
+⣟  We'll generat
+
+
+
+@@9.61
+
+⡿  We'll gene
+
+
+
+@@9.71
+
+⢿  We'll ge
+
+
+
+@@9.81
+
+⣻  We'll
+
+
+
+@@9.91
+
+⣽  We'
+
+
+
+@@10.01
+
+⣾ 
+
+
+
+@@10.11
+
+⣷ 
+
+
+
+@@10.21
+
+⣯  W
+
+
+
+@@10.31
+
+⣟  We'l
+
+
+
+@@10.41
+
+⡿  We'll 
+
+
+
+@@10.51
+
+⢿  We'll gen
+
+
+
+@@10.61
+
+⣻  We'll gener
+
+
+
+@@10.71
+
+⣽  We'll generate
+
+
+
+@@10.81
+
+⣾  We'll generate c
+
+
+
+@@10.91
+
+⣷  We'll generate cont
+
+
+
+@@11.01
+
+⣯  We'll generate conten
+
+
+
+@@11.11
+
+⣟  We'll generate content p
+
+
+
+@@11.21
+
+⡿  We'll generate content pro
+
+
+
+@@11.31
+
+⢿  We'll generate content progra
+
+
+
+@@11.41
+
+⣻  We'll generate content programm
+
+
+
+@@11.51
+
+⣽  We'll generate content programmati
+
+
+
+@@11.61
+
+⣾  We'll generate content programmatica
+
+
+
+@@11.71
+
+⣷  We'll generate content programmatically
+
+
+
+@@11.81
+
+⣯  We'll generate content programmatically. 
+
+
+
+@@11.91
+
+⣟  We'll generate content programmatically. Use
+
+
+
+@@12.01
+
+⡿  We'll generate content programmatically. Use t
+
+
+
+@@12.11
+
+⢿  We'll generate content programmatically. Use tool
+
+
+
+@@12.21
+
+⣻  We'll generate content programmatically. Use tool w
+
+
+
+@@12.31
+
+⣽  We'll generate content programmatically. Use tool writ
+
+
+
+@@12.41
+
+⣾  We'll generate content programmatically. Use tool write_
+
+
+
+@@12.51
+
+⣷  We'll generate content programmatically. Use tool write_fil
+
+
+
+@@12.61
+
+⣯  We'll generate content programmatically. Use tool write_file.
+
+
+
+@@12.71
+
+⣟  We'll generate content programmatically. Use tool write_file....
+
+
+
+@@12.81
+
+⡿  We'll generate content programmatically. Use tool write_file.
+
+
+
+@@12.91
+
+⢿  We'll generate content programmatically. Use tool write_file....
+
+
+
+@@13.01
+
+⣻ 
+
+
+
+@@13.11
+
+⣽  We'll generate content programmatically. Use tool write_file....
+
+
+
+@@13.17
+
+▸ Thought for 7s
+  We'll generate content programmatically. Use tool write_file.
+
+  ⎿  Interrupted · What should Antigravity CLI do instead?
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcutsauto · GPT-OSS 120B (Medium
+@@13.17
+)
+@@17.22
+R
+@@17.24
+eply with exactly the word: after
+
+ a
+@@18.26
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ auto · GPT-OSS 120B (Medium)
+@@18.27
+M
+> Reply with exactly the word: after
+⣷  Generating...
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+esc to cancelauto · GPT-OSS 120B (Medium)
+@@18.37
+
+⣯  Generating..
+
+
+@@18.47
+
+⣟  Generating...
+
+
+@@18.57
+
+⡿ 
+
+
+@@18.67
+
+⢿ 
+
+
+@@18.77
+
+⣻ 
+
+
+@@18.87
+
+⣽ 
+
+
+@@18.97
+
+⣾ 
+
+
+@@19.02
+ We...
+
+
+@@19.04
+ have two user requests sequential...
+
+
+@@19.06
+			ests sequentially. First was a large...
+
+
+@@19.07
+
+⣷  We have two user requests sequentially. First was a large task: write numbers...
+
+
+@@19.09
+e two user requests sequentially. First was a large task: write numbers 1...
+
+
+@@19.17
+
+⣯  We have two user requests sequentially. First was a large task: write numbe
+
+
+@@19.19
+e numbers 1-300 each line with comment. Then a...
+
+
+@@19.27
+
+⣟
+
+
+@@19.32
+
+▸ Thought for 1s
+
+  after
+⣟  We have two user requests sequentially. First was a large task: write numbers 1-300 each line with comment. Then a...
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+esc to cancelauto · GPT-OSS 120B (Medium)
+[2
+@@19.32
+A
+@@19.37
+
+
+
+
+? for shortcuts

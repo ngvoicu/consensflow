@@ -1,0 +1,149 @@
+
+@@0.28
+
+@@0.30
+
+@@0.30
+
+▄▀▀▄
+▀▀▀▀▀▀
+▀▀▀▀▀▀▀▀
+  ▄▀▀    ▀▀▄
+ ▄▀▀      ▀▀▄
+
+ Welcome to the Antigravity CLI. You are currently not signed in.
+
+ ⣷  Signing in...
+@@0.35
+Accessing workspace:
+
+/work/proj
+
+Do you trust the contents of this project?
+
+Antigravity CLI requires permission to read, edit, and execute files here.
+
+> Yes, I trust this folder
+  No, exit
+
+  ↑/↓ Navigate · enter Confirm
+@@1.09
+GPT-OSS 120B (Medium)
+@@1.49
+auto · 
+@@4.15
+
+▄▀▀▄        Antigravity CLI 1.5.13
+▀▀▀▀▀▀       [scrubbed] (Antigravity Starter Quota)
+▀▀▀▀▀▀▀▀      GPT-OSS 120B (Medium)
+   ▄▀▀    ▀▀▄     /work/proj
+  ▄▀▀      ▀▀▄
+
+
+ ┃ Auto is now the default agent mode
+ ┃ Press Shift+Tab to switch agent modes, or change Agent Mode in /config.
+ ┃ esc to dismiss
+─�
+@@4.15
+��──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcutsauto · GPT-OSS 120B (Medium)
+@@10.25
+R
+@@10.27
+eply with exactly the word
+
+ a
+@@10.29
+: ok
+@@11.31
+
+@@11.32
+
+
+? for shortcuts
+@@11.37
+
+
+────────────────────────────────────────────────────────────
+> Reply with exactly the word: ok
+⣷  Generating...
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────�
+@@11.38
+��──────
+esc to cancelauto · GPT-OSS 120B (Medium)
+@@11.44
+ting..
+
+
+@@11.48
+⣯ 
+
+
+@@11.58
+⣟  Generating...
+
+
+@@11.67
+⡿  Generating
+
+
+@@11.78
+⢿  Generating.
+
+
+@@11.88
+⣻  Generating..
+
+
+@@11.98
+⣽  Generating...
+
+
+@@12.08
+⣾ 
+
+
+@@12.17
+⣷ 
+
+
+@@12.21
+ User asks...
+
+
+@@12.22
+	asks to reply with exactly the word "ok...
+
+
+@@12.24
+ User asks to reply with exactly the word "ok"....
+
+
+@@12.27
+⣯  User a
+
+
+@@12.32
+
+▸ Thought Process
+
+  ok
+⣯  User asks to reply with exactly the word "ok". Should respond with just "ok"....
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+esc to cancelauto · GPT-OSS 120B (Medium)
+@@12.38
+⣟  User asks to reply with exactly the word "ok". Should respond wit
+
+
+@@12.43
+
+
+
+
+? for shortcuts

@@ -1,0 +1,293 @@
+
+@@0.11
+
+@@0.13
+
+@@0.13
+
+▄▀▀▄
+▀▀▀▀▀▀
+▀▀▀▀▀▀▀▀
+  ▄▀▀    ▀▀▄
+ ▄▀▀      ▀▀▄
+
+ Welcome to the Antigravity CLI. You are currently not signed in.
+
+ ⣷  Signing in...
+@@0.18
+
+▄▀▀▄        Antigravity CLI 1.5.13
+▀▀▀▀▀▀       [scrubbed]
+▀▀▀▀▀▀▀▀      /work/proj
+   ▄▀▀    ▀▀▄
+  ▄▀▀      ▀▀▄
+
+──────────────────────────────────────────────────────────────────────────────────
+@@0.18
+──────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts
+@@1.36
+		  GPT-OSS 120B (Medium)
+/work/proj
+
+
+
+
+
+GPT-OSS 120B (Medium)
+@@1.68
+Auto mode: edits & safe commands auto-approved (shift+tab to cycle)
+
+auto · 
+@@1.95
+M
+ ┃ Auto is now the default agent mode
+ ┃ Press Shift+Tab to switch agent modes, or change Agent Mode in /config.
+ ┃ esc to dismiss
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+@@1.95
+[m
+? for shortcutsauto · GPT-OSS 120B (Medium)
+@@2.49
+ (Antigravity Starter Quota)
+
+
+
+
+
+
+
+
+
+
+@@5.15
+R
+@@5.17
+un the shell comma
+
+ a
+@@5.18
+nd: echo hello_agy a
+@@5.20
+nd tell me its ex
+@@5.22
+act output in one
+@@5.24
+line.
+@@6.25
+
+@@6.27
+
+
+────────────────────────────────────────────────────────────
+> Run the shell command: echo hello_agy and tell me its exact output in one line.
+⣷  Generating...
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+──────────────────────────────────────────────────────────────────────────────────────────────────�
+@@6.27
+��─────────────────────
+esc to cancelauto · GPT-OSS 120B (Medium)
+@@6.37
+⣯  Generating..
+
+
+@@6.47
+⣟  Generating...
+
+
+@@6.57
+⡿  Generating
+
+
+@@6.67
+⢿  Generating.
+
+
+@@6.79
+⣻  Generating...
+
+
+@@6.89
+⣽ 
+
+
+@@6.99
+⣾ 
+
+
+@@7.09
+⣷ 
+
+
+@@7.10
+ The user asks: run shell command echo hello_agy and...
+
+
+@@7.12
+ The user asks: run shell command echo hello_agy and tell the exact output in one line....
+
+
+@@7.14
+ The user asks: run shell command echo hello_agy and tell the exact output in one line. Need to use run_command too...
+
+
+@@7.19
+⣯  The user asks: run shell command echo hello_agy and
+
+
+@@7.22
+y and 
+
+
+@@7.27
+⣟  The user asks: run shell command echo hello_agy and t
+
+
+@@7.37
+⡿  The user asks: run shell command echo hello_agy and tel
+
+
+@@7.42
+d tell 
+
+
+@@7.44
+
+○ Thought for 1.0s (The user asks: run shell command echo hello_agy and tell the exact output in one line. Need to...)
+○ Running (echo hello_agy) (ctrl+o to expand)
+⡿  The user asks: run shell command echo hello_agy and tell the exact output in one line. Need to use run_command too...
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+───────────────────────────────────────────────────────────────────────────────────
+@@7.44
+─────────────────────────────────────
+esc to cancelauto · GPT-OSS 120B (Medium)
+@@7.45
+ Running command...
+
+
+@@7.47
+⢿ 
+
+
+@@7.49
+● Ran 
+
+
+
+@@7.54
+ comma
+
+
+@@7.57
+⣻ 
+
+
+@@7.60
+comman
+
+
+@@7.69
+⣽  Running command
+
+
+@@7.74
+mmand.
+
+
+@@7.79
+⣾ 
+
+
+@@7.84
+mand..
+
+
+@@7.89
+⣷ 
+
+
+@@7.99
+⣯  Running command...
+
+
+@@8.09
+⣟  Running command
+
+
+@@8.15
+ We...
+
+
+@@8.17
+ need...
+
+
+@@8.19
+⡿  We need to output the exact output in one...
+
+
+@@8.20
+output the exact output in one line. The command output is...
+
+
+@@8.22
+ommand output is "hello_ag...
+
+
+@@8.24
+one line. The command output is "hello_agy". The response includes some...
+
+
+@@8.26
+one line. The command output is "hello_agy". The response includes some extr...
+
+
+@@8.27
+⢿
+
+
+@@8.30
+llo_ag
+
+
+@@8.32
+
+▸ Thought Process
+
+  hello_ag
+⢿  We need to output the exact output in one line. The command output is "hello_agy". The response includes some extr...
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+esc to cancelauto · GPT-OSS 120B (
+@@8.32
+Medium)
+@@8.34
+	agy
+
+
+
+@@8.35
+lo_agy
+
+
+@@8.37
+⣻
+
+
+@@8.39
+o_agy"
+
+
+@@8.45
+
+
+
+
+? for shortcuts

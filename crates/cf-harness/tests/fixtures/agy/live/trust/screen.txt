@@ -1,0 +1,33 @@
+
+@@0.63
+
+@@0.65
+
+@@0.65
+
+▄▀▀▄
+▀▀▀▀▀▀
+▀▀▀▀▀▀▀▀
+  ▄▀▀    ▀▀▄
+ ▄▀▀      ▀▀▄
+
+ Welcome to the Antigravity CLI. You are currently not signed in.
+
+ ⣷  Signing in...
+@@0.70
+Accessing workspace:
+
+/work/proj
+
+Do you trust the contents of this project?
+
+Antigravity CLI requires permission to read, edit, and execute files here.
+
+> Yes, I trust this folder
+  No, exit
+
+  ↑/↓ Navigate · enter Confirm
+@@1.63
+GPT-OSS 120B (Medium)
+@@2.01
+auto · 

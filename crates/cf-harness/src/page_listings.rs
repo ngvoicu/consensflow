@@ -59,7 +59,7 @@ fn listings() -> Vec<(&'static str, ModelListing)> {
         ),
         (
             "agy",
-            crate::agy::models::parse(&recorded_text("agy/agy-models.txt"), AT).unwrap(),
+            crate::agy::models::parse(&recorded_text("agy/live/models.txt"), AT).unwrap(),
         ),
     ]
 }
