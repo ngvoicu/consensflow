@@ -159,12 +159,12 @@ impl Parser for Log {
                 .unwrap_or(index as u64)
         );
         // A step the transcript says again (as it goes on, then done) is the one item, as said last.
-        let mut item = |role: Role, words: &str| {
+        let mut item = |role: Role, words: &str, id: &str, complete: bool| {
             let said = Item {
-                id: Arc::from(id.as_str()),
+                id: Arc::from(id),
                 role,
                 text: Arc::from(words),
-                complete: done,
+                complete,
                 at: at.clone(),
                 commentary: false,
                 compaction: false,
@@ -178,7 +178,7 @@ impl Parser for Log {
         };
         match text("type") {
             "USER_INPUT" => {
-                item(Role::User, request(text("content")));
+                item(Role::User, request(text("content")), &id, done);
                 self.turn = Turn::Open;
             }
             "PLANNER_RESPONSE" => {
@@ -187,13 +187,21 @@ impl Parser for Log {
                     .and_then(Value::as_array)
                     .map_or(&[][..], Vec::as_slice);
                 if !text("content").is_empty() {
-                    item(Role::Assistant, text("content"));
+                    item(Role::Assistant, text("content"), &id, done);
                 }
                 if calls.is_empty() {
-                    self.turn = if done { Turn::Answered } else { Turn::Open };
+                    // Thinking alone (no words, no call) is a step on the way to the answer.
+                    self.turn = if done && !text("content").is_empty() {
+                        Turn::Answered
+                    } else {
+                        Turn::Open
+                    };
                 } else {
                     self.last_call = call(calls);
                     self.turn = Turn::Open;
+                    // The call is a tool item: it cuts the words before it (a progress
+                    // sentence) from the answer that follows its result.
+                    item(Role::Tool, "", &format!("{id}-call"), true);
                 }
             }
             "ERROR_MESSAGE" => {
@@ -209,7 +217,10 @@ impl Parser for Log {
                 };
             }
             // A tool's result: the model answers it next.
-            _ => self.turn = Turn::Open,
+            _ => {
+                item(Role::Tool, text("content"), &id, done);
+                self.turn = Turn::Open;
+            }
         }
         Ok(())
     }

@@ -193,3 +193,51 @@ fn a_step_the_transcript_says_twice_is_one_item_as_it_was_said_last() {
     );
     assert_eq!(record.settlement, Settlement::Settled);
 }
+
+/// Row 2 of `live/interrupted` is the model thinking before it says anything: no words, no call.
+/// The turn is not settled there (review T-1881, blocker 4).
+#[test]
+fn a_step_of_thinking_alone_keeps_the_turn_open() {
+    let record = record(read(INTERRUPTED, &first(&fixture("interrupted"), 2)));
+    assert!(record.in_flight, "thinking is not an answer");
+    assert_eq!(record.settlement, Settlement::InFlight);
+    assert!(record.items.iter().all(|item| item.role != Role::Assistant));
+    // The Escape that follows still ends it, aborted.
+    let cut = self::record(read(INTERRUPTED, &first(&fixture("interrupted"), 3)));
+    assert!(cut.aborted && !cut.in_flight);
+}
+
+/// The model's progress sentence beside a tool call is not the answer: a tool item stands between
+/// it and the answer, where the engine clears the run the board's result is made of (blocker 5).
+#[test]
+fn a_progress_sentence_beside_a_tool_call_is_cut_from_the_answer_by_a_tool_item() {
+    let text = fixture("tool");
+    let mut rows: Vec<Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    rows[1]["content"] = Value::from("Running the command now.");
+    let text: String = rows.iter().map(|row| format!("{row}\n")).collect();
+    let record = record(read(TOOL, &text));
+    let roles: Vec<Role> = record.items.iter().map(|item| item.role).collect();
+    assert_eq!(
+        roles,
+        [
+            Role::User,
+            Role::Assistant,
+            Role::Tool,
+            Role::Tool,
+            Role::Assistant
+        ]
+    );
+    assert_eq!(record.items.last().unwrap().text.as_ref(), "hello_agy");
+    // Where the answer of the turn is cut after the last tool item.
+    let after_the_last_tool: Vec<&str> = record
+        .items
+        .iter()
+        .rev()
+        .take_while(|item| item.role != Role::Tool)
+        .map(|item| item.text.as_ref())
+        .collect();
+    assert_eq!(after_the_last_tool, ["hello_agy"]);
+}
