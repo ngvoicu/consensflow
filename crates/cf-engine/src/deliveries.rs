@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use cf_base::js;
 use cf_harness::contract::{
-    Admission, Held, HostError, Input, Observed, Over, Pane, PaneHost, Readiness, Work,
+    Admission, Held, HostError, Input, Observed, Over, Pane, PaneHost, Readiness, Window, Work,
 };
 use cf_harness::records::{Reading, Role};
 use cf_ledger::model::MAX_BODY;
@@ -200,9 +200,9 @@ pub(crate) struct DeliveryPart {
     /// over) as its last look read it: for a harness whose reading cannot say
     /// where its turn began ([`lost_in_turn`](crate::turn_end::lost_in_turn)).
     pub(crate) lost: usize,
-    /// How many Stops of its harness's end of a turn that the record cannot tie to a message
-    /// were told already (`arrival::tell_unmatched_end`).
-    pub(crate) unmatched_told: usize,
+    /// The Stops of its harness's end of a turn that the record cannot tie to a message that were
+    /// told already, by their identity (`arrival::tell_unmatched_end`).
+    pub(crate) unmatched_told: std::collections::HashSet<String>,
     /// The message last handed over to the window, and how many lines its
     /// record had lost before it: one lost since is lost from that turn.
     pub(crate) lost_before: Option<(i64, usize)>,
@@ -897,7 +897,10 @@ impl Dispatcher {
         let cleared = record.delivery.borrow().emptied.as_ref() == Some(&pane);
         let admitting = Admitting::handing(self, message.id, carried.clone()).cleared(cleared);
         let awaiting_report = AwaitingBriefReport::new(record, &pane, message.id);
-        let outcome = match returning(window.deliver(&admitting, &pane, &text)).await {
+        let outcome = match self
+            .hand_over(&*window, &admitting, &pane, &text, message.id)
+            .await
+        {
             Ok(admission) => admission,
             // An adapter that failed never handed it over, and its error must show.
             Err(error) => Admission::Refused {
@@ -1113,7 +1116,9 @@ impl Dispatcher {
         let session = conversation.and_then(|conversation| conversation.native_session);
         let admitting = Admitting::handing(self, first.message, first.carried.clone());
         let awaiting_report = AwaitingBriefReport::new(record, &pane, first.message);
-        let handed = returning(window.deliver(&admitting, &pane, &text)).await;
+        let handed = self
+            .hand_over(&*window, &admitting, &pane, &text, first.message)
+            .await;
         let reported = record
             .delivery
             .borrow()
@@ -1262,6 +1267,49 @@ impl Dispatcher {
         };
         self.give_back(message, because)?;
         Ok(Enter::Withheld)
+    }
+
+    /// Hands `text`, message `message`, to `window`: its own `deliver`. A window whose harness is
+    /// handed a message once ([`Window::sent_once`]) is handed it once and never again, whatever
+    /// gave it back to its queue after (a Close and Resume, a restart, any re-delivery): the
+    /// second time nothing is written, and the message is waited for in the window's record as it
+    /// was the first, where it is confirmed if it shows (T-1929, 7).
+    async fn hand_over(
+        &self,
+        window: &dyn Window,
+        host: &dyn PaneHost,
+        pane: &Pane,
+        text: &str,
+        message: i64,
+    ) -> Result<Admission, String> {
+        let once = window.sent_once();
+        if once
+            && self
+                .seams
+                .ledger
+                .borrow()
+                .handed_once(message)
+                .unwrap_or(false)
+        {
+            self.seams.log.warn(&format!(
+                "m-{message} was handed to its window once already: it is not pasted again, and is waited for in the window's record"
+            ));
+            return Ok(Admission::Admitted { queued: false });
+        }
+        let handed = returning(window.deliver(host, pane, text)).await;
+        if once
+            && matches!(
+                handed,
+                Ok(Admission::Admitted { .. } | Admission::Uncertain { .. })
+            )
+        {
+            self.seams
+                .ledger
+                .borrow_mut()
+                .note_handed_once(message)
+                .map_err(|error| error.to_string())?;
+        }
+        handed
     }
 
     /// `message`, begun with the rows `carried`, as it goes into `record`'s window

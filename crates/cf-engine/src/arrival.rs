@@ -911,14 +911,14 @@ impl Dispatcher {
         observed: &Observed,
         delivering: &Delivering,
     ) -> Result<(), EngineError> {
-        // A look that could not read the record says nothing of the paste.
+        // A look that could not read the record says nothing of the paste, and the deadline
+        // runs all the same: a record that stays unreadable still ends in the one note.
         if observed
             .reading
             .as_deref()
             .is_some_and(Reading::read_failed)
         {
             self.unknown(record, "its record could not be read");
-            return Ok(());
         }
         if delivering.receipt_told || self.now() - delivering.since <= self.seams.limits.arrival_ms
         {
@@ -964,18 +964,17 @@ impl Dispatcher {
         record: &Record,
         observed: &Observed,
     ) -> Result<(), EngineError> {
-        let count = match observed.reading.as_deref() {
-            Some(Reading::Known(known)) => known.lines.unmatched_stops,
+        let stops = match observed.reading.as_deref() {
+            Some(Reading::Known(known)) => known.lines.unmatched_stops.clone(),
             _ => return Ok(()),
         };
-        let told = record.delivery.borrow().unmatched_told;
-        if count <= told {
-            if count == 0 {
-                record.delivery.borrow_mut().unmatched_told = 0;
-            }
+        let fresh: Vec<String> = stops
+            .into_iter()
+            .filter(|stop| !record.delivery.borrow().unmatched_told.contains(stop))
+            .collect();
+        if fresh.is_empty() {
             return Ok(());
         }
-        record.delivery.borrow_mut().unmatched_told = count;
         let task = self
             .seams
             .ledger
@@ -985,20 +984,46 @@ impl Dispatcher {
             Some(thread) => (thread.task.requester.clone(), Some(thread.task.number)),
             None => ("human".to_owned(), None),
         };
+        let recipient = project
+            .participants
+            .iter()
+            .find(|each| each.handle == to)
+            .map(|each| each.id);
         let what = number.map_or_else(String::new, |number| format!(" on T-{number}"));
-        let body = format!(
-            "@{who}'s window{what} ended a turn (agy's Stop) that ConsensFlow cannot tie to the message it was given. The task stays working and nothing is pasted again. Look at the window; if its work is done, finish the task with `cf task finish`; if not, cancel it with `cf task cancel` and add it again with `cf task add`, so that it starts in a fresh window.",
-            who = participant.handle,
-        );
-        self.seams.ledger.borrow_mut().note(
-            project.id,
-            &NewNote {
-                from: None,
-                to,
-                task: number,
-                body,
-            },
-        )?;
+        for stop in fresh {
+            // One note for each Stop, ever: one told before a restart is in the ledger.
+            let opening = format!("agy's Stop {} ended a turn", stop_tag(&stop));
+            let told = match recipient {
+                Some(id) => self
+                    .seams
+                    .ledger
+                    .borrow()
+                    .newest_own_note(id, &opening)?
+                    .is_some(),
+                None => false,
+            };
+            record
+                .delivery
+                .borrow_mut()
+                .unmatched_told
+                .insert(stop.clone());
+            if told {
+                continue;
+            }
+            let body = format!(
+                "{opening} of @{who}'s window{what} that ConsensFlow cannot tie to the message it was given. The task stays working and nothing is pasted again. Look at the window. If the work is not done, cancel the task with `cf task cancel` and add it again with `cf task add`, so that it starts in a fresh window.",
+                who = participant.handle,
+            );
+            self.seams.ledger.borrow_mut().note(
+                project.id,
+                &NewNote {
+                    from: None,
+                    to: to.clone(),
+                    task: number,
+                    body,
+                },
+            )?;
+        }
         self.changed();
         Ok(())
     }
@@ -1361,5 +1386,17 @@ fn item_ms(item: &Item) -> Option<i64> {
         Value::String(at) => time::parse(at),
         Value::Number(ms) => ms.as_i64(),
         _ => None,
+    }
+}
+
+/// A Stop's identity as a note says it: its launch's last eight characters and its line in that
+/// launch's events (`launch:line`, as the reader gives it).
+fn stop_tag(stop: &str) -> String {
+    match stop.rsplit_once(':') {
+        Some((launch, line)) => {
+            let from = launch.len().saturating_sub(8);
+            format!("{}:{line}", launch.get(from..).unwrap_or(launch))
+        }
+        None => stop.to_owned(),
     }
 }

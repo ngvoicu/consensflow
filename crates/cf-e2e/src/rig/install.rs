@@ -300,6 +300,10 @@ pub(super) fn write_fake_install(
     }
     if let Some(agy) = &config.agy {
         write_shim(&own, "agy", "CF_TEST_AGY", agy)?;
+        // The mark that says this launcher is the rig's, which alone lifts agy's gate
+        // (`cf_proto::agents::stand_in_mark`).
+        let launcher = own.join(stand_in::program_name("agy"));
+        crate::door::write(stand_in_mark(&launcher), agy.to_string_lossy().into_owned())?;
     }
     if let Some(codex) = &config.codex {
         write_shim(&system, "codex", "CF_TEST_CODEX", codex)?;
@@ -334,6 +338,16 @@ pub(super) fn write_fake_install(
         None => {}
     }
     Ok(fake_bin)
+}
+
+/// What follows a stand-in launcher's name for the file that marks it as the rig's own
+/// (`cf_proto::agents::STAND_IN_MARK`, which a test of this file holds it to).
+const STAND_IN_MARK: &str = ".cf-stand-in";
+
+fn stand_in_mark(launcher: &Path) -> PathBuf {
+    let mut mark = launcher.as_os_str().to_owned();
+    mark.push(STAND_IN_MARK);
+    PathBuf::from(mark)
 }
 
 /// The folder of the rig's own commands under `root`: its stand-ins, and the launcher of a
@@ -447,6 +461,15 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
+
+    #[test]
+    fn the_stand_in_mark_is_the_one_the_product_looks_for() {
+        let launcher = Path::new("/a/bin/agy");
+        assert_eq!(
+            stand_in_mark(launcher),
+            cf_proto::agents::stand_in_mark(launcher)
+        );
+    }
 
     fn config() -> Config {
         Config::new("/the/stand-in").var("CF_TEST_QUOTA_OUT", "worker")

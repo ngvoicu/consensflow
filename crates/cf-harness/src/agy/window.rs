@@ -20,11 +20,12 @@ use cf_base::text::{console_text, window_text};
 use cf_proto::agents::Harness;
 use serde_json::Value;
 
+use super::record::board_message;
 use crate::contract::{
     Admission, Held, Observed, Over, Pane, PaneHost, Question, Readiness, Records, Trusts, Window,
     Work,
 };
-use crate::records::{Options, Reading};
+use crate::records::{Options, Reading, Role};
 use crate::seams::{Services, Time};
 use crate::shared::admission::admission;
 use crate::shared::directory::real_path;
@@ -217,10 +218,30 @@ impl AgyWindow {
         conversation_in(&fs::read_to_string(&self.events).ok()?)
     }
 
-    /// Whether no conversation exists yet for the window: its hook has named none. The only time
-    /// its screen is read: agy asks to trust the folder before it opens one.
+    /// Whether no conversation exists yet for the window: it is a fresh launch (not a resume,
+    /// whose screen restores a conversation's own output) and its hook has named none. The only
+    /// time its screen is read: agy asks to trust the folder before it opens one, on what this
+    /// launch drew (T-1929, 6).
     fn before_conversation(&self) -> bool {
-        self.named().is_none()
+        !self.resumed && self.named().is_none()
+    }
+
+    /// Whether the record of `session` holds the board message `text` is, as a user's message.
+    async fn record_holds(&self, session: &str, text: &str) -> bool {
+        let Some(message) = board_message(text) else {
+            return false;
+        };
+        let reading = self
+            .records
+            .look(Harness::Agy, session, &Options::default())
+            .await;
+        match &*reading {
+            Reading::Known(record) => record
+                .items
+                .iter()
+                .any(|item| item.role == Role::User && board_message(&item.text) == Some(message)),
+            _ => false,
+        }
     }
 
     fn body(&self, text: &str) -> String {
@@ -263,7 +284,7 @@ impl Window for AgyWindow {
     /// The window is past what it asks as it starts once its hook has named its conversation:
     /// agy opens none before its folder is trusted.
     fn shows_prompt(&self, _screen: &[String]) -> bool {
-        !self.before_conversation()
+        self.named().is_some()
     }
 
     fn sent_once(&self) -> bool {
@@ -355,6 +376,13 @@ impl Window for AgyWindow {
                 return Ok(Admission::Refused {
                     reason: "the window shows another conversation".to_owned(),
                 });
+            }
+            // A message the record holds already is delivered: nothing is pasted a second time,
+            // whatever gave it back to be delivered again (T-1929, 7).
+            if let Some(session) = self.session.borrow().clone() {
+                if self.record_holds(&session, text).await {
+                    return Ok(Admission::Admitted { queued: false });
+                }
             }
             let sent = pane::write_paste(host, pane, &self.body(text), None).await;
             Ok(admission(&sent, "agy refused the paste", false))

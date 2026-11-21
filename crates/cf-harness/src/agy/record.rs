@@ -72,7 +72,7 @@ fn transcript(session: &str, env: &Env) -> Result<Option<PathBuf>, String> {
 
 /// The events of every launch of ConsensFlow's agy windows, each as the payload it carries: the
 /// hooks write one JSON line an event, in each launch's folder under `integrations/agy`.
-fn hook_payloads(env: &Env) -> Vec<(String, Value)> {
+fn hook_payloads(env: &Env) -> Vec<(String, Value, String)> {
     let Some(config) = config_root(env) else {
         return Vec::new();
     };
@@ -85,7 +85,8 @@ fn hook_payloads(env: &Env) -> Vec<(String, Value)> {
         let Ok(events) = std::fs::read_to_string(launch.path().join("events.jsonl")) else {
             continue;
         };
-        for line in events.lines() {
+        let launch_name = launch.file_name().to_string_lossy().into_owned();
+        for (number, line) in events.lines().enumerate() {
             let Ok(event) = serde_json::from_str::<Value>(line) else {
                 continue;
             };
@@ -95,7 +96,7 @@ fn hook_payloads(env: &Env) -> Vec<(String, Value)> {
                 .unwrap_or_default()
                 .to_owned();
             if let Some(payload) = event.get("payload") {
-                payloads.push((name, payload.clone()));
+                payloads.push((name, payload.clone(), format!("{launch_name}:{number}")));
             }
         }
     }
@@ -104,17 +105,19 @@ fn hook_payloads(env: &Env) -> Vec<(String, Value)> {
 
 /// The transcript a launch's events name for `session`, where it is a file.
 fn said_by_hooks(session: &str, env: &Env) -> Option<PathBuf> {
-    hook_payloads(env).into_iter().find_map(|(_, payload)| {
+    hook_payloads(env).into_iter().find_map(|(_, payload, _)| {
         let named = payload.get("conversationId").and_then(Value::as_str)?;
         let path = payload.get("transcriptPath").and_then(Value::as_str)?;
         (named == session && Path::new(path).is_file()).then(|| PathBuf::from(path))
     })
 }
 
-/// How a turn is told by its message: ConsensFlow's own header line (the message id it puts in
-/// the first line of what it pastes), else the first line's words, white space as one space. Never
-/// the whole text: a long paste agy trims, wraps, re-ends with CRLF or truncates still matches by
-/// its first line (T-1906, round 2).
+/// How a turn is told by its message: ConsensFlow's own header (the message id in the first line
+/// of what it pastes, `[ConsensFlow m-12 · T-3 · …]`, its id followed by the separator the
+/// header always has), else the first line's words, white space as one space. Never the whole
+/// text: a long paste agy trims, wraps or re-ends with CRLF still matches by its first line. A
+/// line that merely begins `[ConsensFlow m-12` and goes on in other words is no header: it is
+/// told by its words, and so is no board message's turn nor its Stop (T-1929, 4).
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Key {
     Header(i64),
@@ -122,7 +125,12 @@ enum Key {
 }
 
 fn key_of(text: &str) -> Key {
-    match delivery_of(text) {
+    let board = delivery_of(text).filter(|message| {
+        text.find(HEADER_START).is_some_and(|at| {
+            text[at + HEADER_START.len()..].starts_with(&format!("{message} \u{b7} "))
+        })
+    });
+    match board {
         Some(message) => Key::Header(message),
         None => Key::Words(
             text.lines()
@@ -133,40 +141,57 @@ fn key_of(text: &str) -> Key {
     }
 }
 
+/// The board message `text` is, by its header: the id its first line names, where that is
+/// ConsensFlow's header ([`Key::Header`]).
+pub(super) fn board_message(text: &str) -> Option<i64> {
+    match key_of(text) {
+        Key::Header(message) => Some(message),
+        Key::Words(_) => None,
+    }
+}
+
+/// The header's marker, up to its id.
+const HEADER_START: &str = "[ConsensFlow m-";
+
 impl Key {
-    /// Whether two keys name one message: the same header id, or first lines one of which begins
-    /// the other (a truncated copy).
-    fn same(&self, other: &Key) -> bool {
-        match (self, other) {
+    /// Whether a Stop whose input is `stop` ended a turn that began with the message this key
+    /// tells: the same header id, or a first line the Stop's copy is the beginning of (agy may
+    /// cut a copy short, and never makes it longer).
+    fn ended_by(&self, stop: &Key) -> bool {
+        match (self, stop) {
             (Key::Header(a), Key::Header(b)) => a == b,
-            (Key::Words(a), Key::Words(b)) => {
-                !a.is_empty()
-                    && !b.is_empty()
-                    && (a.starts_with(b.as_str()) || b.starts_with(a.as_str()))
-            }
+            (Key::Words(said), Key::Words(copy)) => !copy.is_empty() && said.starts_with(copy),
             _ => false,
         }
     }
 }
 
-/// The messages agy's Stop hook ended for conversation `session`, each by its key
-/// ([`key_of`]), in the order the hooks wrote them. A Stop that says agy goes on (a continuation,
-/// or not fully idle) ends no turn.
-fn stops(session: &str, env: &Env) -> Vec<Key> {
+/// A Stop of agy's hook for a conversation: what began the turn it ended (none where its payload
+/// says no input), and its own identity, the launch's folder and its line in the events file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct StopSeen {
+    key: Option<Key>,
+    id: String,
+}
+
+/// The Stops agy's hook wrote for conversation `session` that end a turn, in the order the hooks
+/// wrote them. A Stop that says agy goes on (a continuation, or not fully idle) ends none.
+fn stops(session: &str, env: &Env) -> Vec<StopSeen> {
     hook_payloads(env)
         .into_iter()
-        .filter(|(name, payload)| {
+        .filter(|(name, payload, _)| {
             let event = payload.get("hookEventName").and_then(Value::as_str);
             (name == "Stop" || event == Some("Stop"))
                 && payload.get("conversationId").and_then(Value::as_str) == Some(session)
                 && payload.get("continuationActive") != Some(&Value::Bool(true))
                 && payload.get("fullyIdle") != Some(&Value::Bool(false))
         })
-        .filter_map(|(_, payload)| {
-            payload
+        .map(|(_, payload, id)| StopSeen {
+            key: payload
                 .get("lastUserInput")
                 .and_then(Value::as_str)
-                .map(key_of)
+                .map(key_of),
+            id,
         })
         .collect()
 }
@@ -216,7 +241,7 @@ struct Log {
     /// The steps by their place in the transcript, each as it was said last.
     steps: BTreeMap<u64, Said>,
     /// The messages agy's Stop ended ([`stops`]).
-    stops: Vec<Key>,
+    stops: Vec<StopSeen>,
 }
 
 impl Log {
@@ -323,152 +348,201 @@ impl Answer for Log {
         }
         let opening = key_of(AGY_OPENING);
         let mut items: Vec<Item> = Vec::new();
-        let mut last_call = None;
-        // The turn the latest step left, by the message that began it: how it stands, and how
-        // many turns of that message there have been.
-        let mut turn = Turn::Idle;
-        let mut key = Key::Words(String::new());
-        let mut asked: Vec<Key> = Vec::new();
-        let mut in_opening = false;
+        // The turns of the record, each begun by a user's message.
+        let mut turns: Vec<Turn> = Vec::new();
         for (place, said) in &self.steps {
             let id = format!("step-{place}");
-            let mut item = |role: Role, words: &str, id: String, complete: bool| {
-                items.push(Item {
-                    id: Arc::from(id),
-                    role,
-                    text: Arc::from(words),
-                    complete,
-                    at: said.at.clone(),
-                    commentary: false,
-                    compaction: false,
-                    synthetic: false,
-                    detail: None,
-                });
-            };
-            match &said.step {
-                Step::User(words) => {
-                    key = key_of(words);
-                    asked.push(key.clone());
-                    in_opening = key.same(&opening);
-                    if !in_opening {
-                        item(Role::User, words, id, said.done);
-                    }
-                    turn = Turn::Open;
+            if let Step::User(words) = &said.step {
+                let key = key_of(words);
+                let ordinal = 1 + turns.iter().filter(|turn| turn.key == key).count();
+                let in_opening = key == opening;
+                turns.push(Turn::begun(key, ordinal, in_opening, items.len()));
+                if !in_opening {
+                    items.push(item(said, Role::User, words, id, said.done));
                 }
+                continue;
+            }
+            if turns.is_empty() {
+                turns.push(Turn::begun(Key::Words(String::new()), 1, false, 0));
+            }
+            let turn = turns.last_mut().expect("a turn");
+            match &said.step {
+                Step::User(_) => {}
                 Step::Model {
                     words,
                     calls,
                     call,
                     done,
                 } => {
-                    turn = Turn::Open;
                     if *calls > 0 {
-                        last_call.clone_from(call);
+                        turn.last_call.clone_from(call);
                         // The call is a tool item: it cuts the words before it from the answer
                         // that follows its result. The words beside it are progress: no item.
-                        if !in_opening {
-                            item(Role::Tool, "", format!("{id}-call"), true);
+                        if !turn.opening {
+                            items.push(item(said, Role::Tool, "", format!("{id}-call"), true));
                         }
-                    } else if !words.trim().is_empty() {
-                        if !in_opening {
-                            item(Role::Assistant, words, id, *done);
-                        }
-                        if *done {
-                            turn = Turn::Answered;
-                        }
+                    } else if !words.trim().is_empty() && !turn.opening {
+                        items.push(item(said, Role::Assistant, words, id, *done));
                     }
                 }
                 Step::Result(words) => {
-                    if !in_opening {
-                        item(Role::Tool, words, id, said.done);
+                    if !turn.opening {
+                        items.push(item(said, Role::Tool, words, id, said.done));
                     }
-                    turn = Turn::Open;
                 }
                 Step::Error(words) => {
-                    turn = if words.contains(INTERRUPTED) {
-                        Turn::Interrupted
+                    turn.cut = Some(if words.contains(INTERRUPTED) {
+                        Cut::Interrupted
                     } else {
-                        Turn::Failed(words.clone())
-                    };
+                        Cut::Failed(words.clone())
+                    });
                 }
             }
         }
-        // A turn ends on agy's own word: a Stop for the n-th message of its words, or the record's
-        // own interruption or error.
-        let ended = match turn {
-            Turn::Idle => None,
-            Turn::Interrupted | Turn::Failed(_) => Some(true),
-            Turn::Open | Turn::Answered => {
-                let said = self
-                    .stops
-                    .iter()
-                    .filter(|stopped| stopped.same(&key))
-                    .count();
-                let turns = asked.iter().filter(|turn| turn.same(&key)).count();
-                Some(said >= turns.max(1))
-            }
-        };
-        // The result is the turn's last assistant message: an earlier one of the turn is progress,
-        // and while the turn is not over by agy's word, no message of it is a finished answer.
-        let over = matches!(ended, Some(true)) || in_opening;
-        let mut last_user = 0;
-        for (at, item) in items.iter().enumerate() {
-            if item.role == Role::User {
-                last_user = at + 1;
-            }
+        // Where each turn's items end: a turn's items are those from where it began to where the
+        // next began.
+        let ends: Vec<usize> = turns
+            .iter()
+            .skip(1)
+            .map(|turn| turn.from)
+            .chain([items.len()])
+            .collect();
+        for (at, turn) in turns.iter_mut().enumerate() {
+            turn.settle(&items[turn.from..ends[at]], &self.stops);
         }
-        let mut later_assistant = false;
-        for (at, item) in items.iter_mut().enumerate().rev() {
-            match item.role {
-                Role::User => later_assistant = false,
-                Role::Assistant => {
+        // The turn of the task is the latest that began with a board message (by its header);
+        // what comes after it in the record, a person's typing, is none of the task's and is
+        // left out of what the engine reads, so that it can neither end the task's turn, give it
+        // words to answer with, nor complete its progress (T-1929, 4 and 5).
+        let task = turns
+            .iter()
+            .rposition(|turn| matches!(turn.key, Key::Header(_)));
+        let last = turns.len() - 1;
+        let focus = task.unwrap_or(last);
+        let kept = ends[focus];
+        // The result is the last assistant message of a turn that ended on its own Stop: nothing
+        // of a turn stopped by Escape or by an error, nor of one not over, and progress before a
+        // later step is never it.
+        for (at, turn) in turns.iter().enumerate() {
+            let own = &mut items[turn.from..ends[at]];
+            let mut later_assistant = false;
+            let last_item = own.len().checked_sub(1);
+            for (place, item) in own.iter_mut().enumerate().rev() {
+                if item.role == Role::Assistant {
                     item.commentary = later_assistant;
+                    item.complete = item.complete && turn.stopped && Some(place) == last_item;
                     later_assistant = true;
-                    item.complete = item.complete && (over || at < last_user);
                 }
-                _ => {}
             }
         }
-        // A Stop that no message of the record is tied to, in a turn still open: agy said a turn
-        // ended and ConsensFlow cannot tell which. The turn stays in flight (nothing is guessed);
-        // the engine tells the chief once (`Lines::unmatched_stops`).
-        let unmatched = if ended == Some(false) {
+        // A Stop that no message of the record is tied to, or that names none: agy said a turn
+        // ended and ConsensFlow cannot tell which. The turn stays in flight (nothing is
+        // guessed); the engine tells the chief once for each (`Lines::unmatched_stops`).
+        let over = turns[last].ended() && task.is_none_or(|task| turns[task].ended());
+        let unmatched = if over {
+            Vec::new()
+        } else {
             self.stops
                 .iter()
-                .filter(|stopped| !asked.iter().any(|turn| turn.same(stopped)))
-                .count()
-        } else {
-            0
+                .filter(|stop| {
+                    stop.key
+                        .as_ref()
+                        .is_none_or(|key| !turns.iter().any(|turn| turn.key.ended_by(key)))
+                })
+                .map(|stop| stop.id.clone())
+                .collect()
         };
+        items.truncate(kept);
+        let at = &turns[focus];
         let mut record = Record::new();
         record.lines.unmatched_stops = unmatched;
         record.items = items;
-        record.last_call = last_call;
-        record.aborted = turn == Turn::Interrupted;
-        if let Turn::Failed(words) = &turn {
+        record.last_call = turns[..=focus]
+            .iter()
+            .rev()
+            .find_map(|turn| turn.last_call.clone());
+        record.aborted = matches!(at.cut, Some(Cut::Interrupted));
+        if let Some(Cut::Failed(words)) = &at.cut {
             record.failed = true;
             record.failure = Some(words.clone());
         }
-        record.in_flight = ended == Some(false);
-        record.settlement = match ended {
-            Some(true) => Settlement::Settled,
-            Some(false) => Settlement::InFlight,
-            None => Settlement::Unknown,
+        record.in_flight = !over;
+        record.settlement = if over {
+            Settlement::Settled
+        } else {
+            Settlement::InFlight
         };
         Ok(record)
     }
 }
 
-/// How the latest step left the turn.
-#[derive(PartialEq)]
-enum Turn {
-    Idle,
-    /// A message, a call, a result or thinking, with the model's answer still to come.
-    Open,
-    /// The model said its words with no call: agy's Stop is still to come.
-    Answered,
+fn item(said: &Said, role: Role, words: &str, id: String, complete: bool) -> Item {
+    Item {
+        id: Arc::from(id),
+        role,
+        text: Arc::from(words),
+        complete,
+        at: said.at.clone(),
+        commentary: false,
+        compaction: false,
+        synthetic: false,
+        detail: None,
+    }
+}
+
+/// How agy's own record cut a turn.
+#[derive(Clone, PartialEq)]
+enum Cut {
     Interrupted,
     Failed(String),
+}
+
+/// One turn of the record: begun by a user's message, its items from `from` on, and how it
+/// ended.
+struct Turn {
+    key: Key,
+    /// Which turn of that message it is: the n-th of one message ends on the n-th Stop that
+    /// names it.
+    ordinal: usize,
+    /// The window's opening exchange (the constant `-i` prompt and agy's reply): no item of it
+    /// is kept.
+    opening: bool,
+    from: usize,
+    last_call: Option<Arc<LastCall>>,
+    cut: Option<Cut>,
+    /// Ended on agy's own Stop, with the turn's words all written.
+    stopped: bool,
+}
+
+impl Turn {
+    fn begun(key: Key, ordinal: usize, opening: bool, from: usize) -> Self {
+        Self {
+            key,
+            ordinal,
+            opening,
+            from,
+            last_call: None,
+            cut: None,
+            stopped: false,
+        }
+    }
+
+    /// Ended on agy's word, given the items it left: its Stop, which comes after the last of
+    /// its steps. A Stop that comes before the record's last step of the turn (a tool's result
+    /// with no answer to it yet) ends it no more than the step does: the record is behind.
+    fn settle(&mut self, items: &[Item], stops: &[StopSeen]) {
+        let named = stops
+            .iter()
+            .filter(|stop| stop.key.as_ref().is_some_and(|key| self.key.ended_by(key)))
+            .count();
+        let behind = items.last().is_some_and(|item| item.role == Role::Tool);
+        self.stopped = named >= self.ordinal && !behind && self.cut.is_none();
+    }
+
+    /// Whether agy's own word ended it: a Stop, or the record's interruption or error.
+    fn ended(&self) -> bool {
+        self.stopped || self.cut.is_some()
+    }
 }
 
 #[cfg(test)]

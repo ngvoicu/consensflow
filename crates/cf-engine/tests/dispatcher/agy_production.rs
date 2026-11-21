@@ -640,3 +640,623 @@ fn the_note_for_a_delivery_with_no_receipt_names_a_way_on_that_cf_allows() {
         pastes.borrow().len()
     );
 }
+
+// ---- round 3 (T-1930, closing T-1929's findings) ----
+
+/// A task given to the agy worker whose brief was pasted once and never shows in the record.
+fn unreceived(visible: bool) -> (Context, Home, i64, i64, Rc<RefCell<Vec<String>>>) {
+    let home = Home::opened(2);
+    let c = engine(&home);
+    snap(&c, rows(""));
+    let project = c
+        .open_project(json!({"directory": home.path(), "name": "agy-review",
+            "chief": {"harness": "claude-code", "model": "claude-opus-5"},
+            "staff": [{"agent": "zeus", "harness": "agy", "role": "worker", "tier": "standard",
+                "model": "gpt-oss-120b-medium"}]}))
+        .unwrap()
+        .unwrap()
+        .id;
+    if !visible {
+        c.host.set_snapshot(json!({"bottom": rows(""), "tail": [],
+            "pasteInFlight": true, "quietMs": 60000, "screenQuietMs": 60000}));
+    }
+    let pastes = pastes_of(&c);
+    let id = c
+        .give(project, "zeus", "Report the total.")
+        .message
+        .unwrap()
+        .id;
+    passes(&c, 4);
+    assert_eq!(pastes.borrow().len(), usize::from(visible));
+    (c, home, project, id, pastes)
+}
+
+/// Another launch's events and transcript, as a window the dispatcher opens next has them: the
+/// hooks of launches `from` to `to` say the conversation `SID` is shown.
+fn later_launches(home: &Home, from: usize, to: usize) {
+    for n in from..=to {
+        let events = Context::agy_events(home.path(), n);
+        fs::create_dir_all(events.parent().unwrap()).unwrap();
+        fs::copy(&home.events, &events).unwrap();
+    }
+}
+
+fn copies_of(pastes: &Rc<RefCell<Vec<String>>>, id: i64) -> usize {
+    pastes
+        .borrow()
+        .iter()
+        .filter(|body| body.contains(&format!("[ConsensFlow m-{id} ")))
+        .count()
+}
+
+/// T-1929, 4: a Stop for a typed line that only begins with the board's message number is no end
+/// of the task's turn.
+#[test]
+fn a_stop_for_a_typed_line_with_the_message_number_does_not_end_the_task_turn() {
+    let w = worker();
+    w.home.say(3, "I am checking.");
+    let id = w
+        .brief
+        .split_once("m-")
+        .unwrap()
+        .1
+        .split_whitespace()
+        .next()
+        .unwrap();
+    w.home.hook(
+        "Stop",
+        &format!("[ConsensFlow m-{id} is the number I was asking about."),
+    );
+    assert_eq!(w.outcome(), working());
+}
+
+/// T-1929, 4: another message's Stop that quotes the header after its own header is no end.
+#[test]
+fn another_boards_stop_quoting_the_header_does_not_end_the_task_turn() {
+    let w = worker();
+    w.home.say(3, "I am checking.");
+    w.home.hook(
+        "Stop",
+        &format!("[ConsensFlow m-777 · quoted example]\n{}", w.brief),
+    );
+    assert_eq!(w.outcome(), working());
+    w.stop();
+    assert_eq!(w.outcome().0, "done");
+}
+
+/// T-1929, 4: a person's question typed in the window, answered and Stopped, is not the task's
+/// turn: the task is still working on the brief, and its result is its own, once it stops.
+#[test]
+fn a_person_typing_in_the_window_never_ends_the_task_turn() {
+    let w = worker();
+    w.home.say(3, "I am checking.");
+    w.home.user(4, "Which window am I in?");
+    w.home.say(5, "This is the worker window.");
+    w.home.hook("Stop", "Which window am I in?");
+    assert_eq!(w.outcome(), working());
+    w.stop();
+    assert_eq!(
+        w.outcome(),
+        ("done".to_owned(), vec!["I am checking.".to_owned()])
+    );
+}
+
+/// T-1929, 4: a non-header message told by its first line is not ended by a Stop whose first line
+/// merely continues it.
+#[test]
+fn a_stop_whose_first_line_only_continues_another_messages_is_no_end_of_it() {
+    use cf_harness::contract::Records;
+    use cf_harness::records::{Options, Reading};
+    use cf_harness::testing::{finished, Fakes};
+    use cf_proto::agents::Harness;
+    let home = Home::opened(2);
+    home.user(2, "Plan\nUse Monday.");
+    home.say(3, "Starting.");
+    home.hook("Stop", "Planning a lunch for Tuesday");
+    let env = cf_engine::testing::stand_in_env(home.path());
+    let fakes = Fakes::new(&env);
+    let read = finished(fakes.records.look(Harness::Agy, SID, &Options::default()));
+    let Reading::Known(record) = &*read else {
+        panic!("unread");
+    };
+    assert!(record.in_flight);
+}
+
+/// T-1929, 5: progress followed by the recorded Escape is no result: a turn stopped by Escape
+/// (a pause) gives none.
+#[test]
+fn a_turn_stopped_by_escape_never_gives_its_progress_as_the_result() {
+    let w = worker();
+    w.home.say(3, "I am reviewing the totals.");
+    let recorded = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../cf-harness/tests/fixtures/agy/live/interrupted/transcript_full.jsonl"
+    ));
+    let mut error: Value = recorded
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .find(|step| step["type"] == "ERROR_MESSAGE")
+        .unwrap();
+    error["step_index"] = json!(4);
+    append(&w.home.transcript, &error);
+    assert!(w.outcome().1.is_empty());
+}
+
+/// T-1929, 5: a Stop that comes before the record's answer to the last tool result ends nothing
+/// yet; the result, once written, is that answer, never the progress before the tool.
+#[test]
+fn a_stop_before_the_answer_to_the_last_tool_result_gives_no_result_until_the_answer() {
+    let w = worker();
+    w.home.say(3, "I am reading the file.");
+    let mut tool = tool_rows();
+    tool[1]["step_index"] = json!(4);
+    tool[1]["content"] = json!("I am running the command.");
+    tool[2]["step_index"] = json!(5);
+    append(&w.home.transcript, &tool[1]);
+    append(&w.home.transcript, &tool[2]);
+    w.stop();
+    assert_eq!(w.outcome(), working());
+    tool[3]["step_index"] = json!(6);
+    append(&w.home.transcript, &tool[3]);
+    assert_eq!(
+        w.outcome(),
+        ("done".to_owned(), vec!["hello_agy".to_owned()])
+    );
+}
+
+/// T-1929, 5: a person's new message never makes the earlier progress eligible for Finish.
+#[test]
+fn a_persons_new_message_does_not_make_earlier_progress_finishable() {
+    let w = worker();
+    w.home.say(3, "I am checking the figures.");
+    w.home.user(4, "What time is it?");
+    assert_eq!(w.outcome(), working());
+    assert!(w.c.finish_task(w.project, 1, "chief").is_err());
+    assert_eq!(w.outcome(), working());
+}
+
+/// T-1929, 6: a trust dialog the restored conversation ends in is no prompt of the new launch:
+/// the dispatcher's Resume sends no key before its own hook speaks.
+fn resumed_chief(show_dialog: bool, different: bool) {
+    let home = Home::opened(1);
+    let c = engine(&home);
+    snap(&c, rows(""));
+    let project = agy_chief(&c, home.path());
+    passes(&c, 4);
+    let chief = c.id(project, "chief");
+    let first = c.host.last("chief").unwrap();
+    let folder = first.cwd.clone();
+    let original = first.pane;
+    c.close_project(project).unwrap();
+    let drawn = if show_dialog {
+        format!(
+            "Accessing workspace:\n\n{folder}\n\nDo you trust the contents of this project?\n\nAntigravity CLI requires permission to read, edit, and execute files here.\n\n> Yes, I trust this folder\n  No, exit\n\n  ↑/↓ Navigate · enter Confirm"
+        )
+        .lines()
+        .map(str::to_owned)
+        .collect()
+    } else {
+        rows("")
+    };
+    snap(&c, drawn);
+    let writes = pastes_of(&c);
+    c.resume_project(project).unwrap();
+    for _ in 0..4 {
+        c.advance(500);
+        c.timers.fire_next();
+        c.settle();
+        passes(&c, 1);
+    }
+    let launched = c.host.last("chief").unwrap();
+    assert_ne!(launched.pane, original);
+    let root = launched
+        .argv
+        .windows(2)
+        .find(|pair| pair[0] == "--add-dir")
+        .unwrap()[1]
+        .clone();
+    let events = Path::new(&root).parent().unwrap().join("events.jsonl");
+    assert!(!events.exists());
+    let note = c.note_from_consensflow(project, "chief", "Deliver after the identity.");
+    for _ in 0..12 {
+        c.advance(500);
+        c.timers.fire_next();
+        c.settle();
+        passes(&c, 1);
+    }
+    let keys = c
+        .host
+        .inputs()
+        .into_iter()
+        .filter(|input| {
+            input["generation"] == launched.pane.generation && input["bytes"] == json!([13])
+        })
+        .count();
+    assert!(writes.borrow().is_empty(), "no paste before the hook");
+    assert_eq!(keys, 0, "a restored dialog is answered with no key");
+    let named = if different {
+        "00000000-0000-4000-8000-000000000063"
+    } else {
+        SID
+    };
+    let file = if different {
+        let other = home.path().join("other-transcript.jsonl");
+        fs::copy(&home.transcript, &other).unwrap();
+        other
+    } else {
+        home.transcript.clone()
+    };
+    let said = fs::read_to_string(&home.events)
+        .unwrap()
+        .replace(SID, named)
+        .replace(home.transcript.to_str().unwrap(), file.to_str().unwrap());
+    fs::write(&events, said).unwrap();
+    snap(&c, rows(""));
+    for _ in 0..12 {
+        c.advance(500);
+        c.timers.fire_next();
+        c.settle();
+        passes(&c, 1);
+    }
+    let seen = c
+        .ledger
+        .borrow()
+        .current_conversation(chief)
+        .unwrap()
+        .unwrap()
+        .native_session;
+    assert_eq!(seen.as_deref(), Some(named));
+    assert_eq!(copies_of(&writes, note.id), 1);
+}
+
+#[test]
+fn a_resumed_window_with_a_restored_trust_dialog_is_sent_no_key() {
+    resumed_chief(true, true);
+}
+
+#[test]
+fn a_resumed_window_whose_hook_names_another_conversation_is_followed() {
+    resumed_chief(false, true);
+}
+
+#[test]
+fn a_resumed_window_whose_hook_names_the_same_conversation_is_freed() {
+    resumed_chief(false, false);
+}
+
+/// T-1929, 6, at the window: the prepared window knows it was resumed, so it reads no trust
+/// prompt from what the restored conversation drew; a fresh one does.
+#[test]
+fn a_resumed_window_reads_no_trust_prompt_but_a_fresh_one_does() {
+    use cf_harness::contract::{Launch, LaunchId};
+    use cf_harness::testing::{finished, Fakes};
+    use cf_proto::agents::Harness;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let env = cf_engine::testing::stand_in_env(root);
+    let fakes = Fakes::new(&env);
+    let adapter = cf_harness::launch::adapter(Harness::Agy, &fakes.services(&env, root));
+    let id = LaunchId::new("00000000-0000-4000-8000-000000000001").unwrap();
+    let make = |resume| {
+        finished(adapter.prepare(&Launch {
+            id: &id,
+            project: 1,
+            handle: "zeus",
+            role: "worker",
+            directory: root.to_str().unwrap(),
+            resume,
+            previous_gone: true,
+            message: None,
+            agent: None,
+            instructions: "Review",
+            specs: None,
+            compaction: None,
+            advisor_off: false,
+            suggestion_off: false,
+            first_message_ms: 30000,
+            starts_given_up: 0,
+        }))
+        .unwrap()
+        .window
+    };
+    let dialog: Vec<String> = format!(
+        "Accessing workspace:\n\n{}\n\nDo you trust the contents of this project?\n\nAntigravity CLI requires permission to read, edit, and execute files here.\n\n> Yes, I trust this folder\n  No, exit\n\n  ↑/↓ Navigate · enter Confirm",
+        root.display()
+    )
+    .lines()
+    .map(str::to_owned)
+    .collect();
+    let fresh = make(None);
+    let resumed = make(Some(SID));
+    assert!(fresh.toward_trust(&dialog).is_some());
+    assert!(resumed.toward_trust(&dialog).is_none());
+    assert!(!resumed.names_trust_choices(&dialog));
+}
+
+/// T-1929, 7: Close Project, then Resume, never pastes a held message again.
+#[test]
+fn a_held_brief_is_not_pasted_again_after_close_project_and_resume() {
+    let (c, home, project, id, pastes) = unreceived(true);
+    c.advance(240_000);
+    passes(&c, 4);
+    c.close_project(project).unwrap();
+    later_launches(&home, 3, 6);
+    c.resume_project(project).unwrap();
+    for _ in 0..30 {
+        c.advance(5_000);
+        passes(&c, 2);
+    }
+    assert_eq!(copies_of(&pastes, id), 1);
+}
+
+/// T-1929, 7: nor after the daemon restarts, however the ledger was settled for it.
+#[test]
+fn a_held_brief_is_not_pasted_again_after_a_daemon_restart() {
+    let (c, home, project, id, pastes) = unreceived(true);
+    c.advance(240_000);
+    passes(&c, 4);
+    c.ledger.borrow_mut().suspend_for_restart().unwrap();
+    let restarted = c.make();
+    restarted.settle_after_restart().unwrap();
+    restarted.resume_project(project).unwrap();
+    later_launches(&home, 3, 6);
+    for _ in 0..28 {
+        c.advance(10_000);
+        restarted.pass().unwrap();
+    }
+    assert_eq!(copies_of(&pastes, id), 1);
+}
+
+/// T-1929, 7: where agy's record shows the message, a re-delivery after the close is delivered
+/// by the record alone, never by another paste.
+#[test]
+fn a_brief_the_record_shows_is_delivered_at_resume_with_no_paste() {
+    let (c, home, project, id, pastes) = unreceived(true);
+    let brief = pastes.borrow()[0].clone();
+    c.close_project(project).unwrap();
+    home.user(2, &brief);
+    later_launches(&home, 3, 6);
+    c.resume_project(project).unwrap();
+    for _ in 0..12 {
+        c.advance(5_000);
+        passes(&c, 2);
+    }
+    assert_eq!(copies_of(&pastes, id), 1);
+    assert_ne!(c.message(id).state, "queued");
+    assert_ne!(c.message(id).state, "delivering");
+}
+
+/// T-1929, 7: a record that cannot be read after the paste still reaches the one no-receipt note
+/// by its deadline.
+#[test]
+fn an_unreadable_record_still_reaches_the_no_receipt_note_by_its_deadline() {
+    let (c, home, project, id, pastes) = unreceived(true);
+    fs::write(&home.transcript, "null\n").unwrap();
+    for _ in 0..42 {
+        c.advance(10_000);
+        passes(&c, 1);
+    }
+    assert_eq!(pastes.borrow().len(), 1);
+    assert_eq!(c.message(id).state, "delivering");
+    assert_eq!(chief_notes(&c, project, "pasted into @zeus").len(), 1);
+}
+
+/// T-1929, 7 (control): the pane's exit while a delivery is held pastes it no more.
+#[test]
+fn a_held_brief_is_not_pasted_again_when_its_pane_exits() {
+    let (c, home, _project, id, pastes) = unreceived(true);
+    c.advance(240_000);
+    passes(&c, 4);
+    c.exit("zeus");
+    later_launches(&home, 3, 6);
+    for _ in 0..24 {
+        c.advance(10_000);
+        passes(&c, 2);
+    }
+    assert_eq!(copies_of(&pastes, id), 1);
+}
+
+/// T-1929, 16: a launcher that forwards to an installed vendor program is no stand-in, though
+/// an inherited `CF_TEST_AGY` names that program, on either platform's shape.
+#[test]
+fn an_installed_agy_is_offered_on_neither_platform_whatever_the_variable_names() {
+    use cf_base::env::Env;
+    use cf_harness::detect::{harness_path, missing_harnesses};
+    use cf_proto::agents::Harness;
+    for os in ["Darwin", "Windows_NT"] {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        let bin = dir.join("bin");
+        fs::create_dir(&bin).unwrap();
+        let vendor = dir.join("vendor-cli");
+        fs::write(&vendor, b"an ordinary installed program").unwrap();
+        let (name, body) = if os == "Darwin" {
+            (
+                "agy",
+                format!("#!/bin/sh\nexec \"{}\" \"$@\"\n", vendor.display()),
+            )
+        } else {
+            (
+                "agy.cmd",
+                format!("@echo off\r\n\"{}\" %*\r\n", vendor.display()),
+            )
+        };
+        let launcher = bin.join(name);
+        fs::write(&launcher, body).unwrap();
+        #[cfg(unix)]
+        fs::set_permissions(
+            &launcher,
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        )
+        .unwrap();
+        let base = Env::from_vars([
+            ("HOME", dir.to_str().unwrap()),
+            ("PATH", bin.to_str().unwrap()),
+            ("OS", os),
+        ]);
+        let named = base.with_var("CF_TEST_AGY", vendor.to_str().unwrap());
+        assert!(harness_path(Harness::Agy, &named).is_none(), "{os}");
+        assert!(missing_harnesses(&named).contains(&Harness::Agy), "{os}");
+    }
+}
+
+fn human_notes(c: &Context, project: i64, about: &str) -> usize {
+    c.inbox(c.id(project, "human"))
+        .into_iter()
+        .filter(|m| m.kind == "note" && m.body.contains(about))
+        .count()
+}
+
+/// T-1929, 18: an unmatched Stop is told once, ever: not again across later turns, nor after the
+/// daemon restarts.
+#[test]
+fn one_unmatched_stop_is_told_once_across_later_turns_and_a_restart() {
+    let home = Home::opened(1);
+    let c = engine(&home);
+    snap(&c, rows(""));
+    let project = agy_chief(&c, home.path());
+    passes(&c, 4);
+    home.user(2, "Earlier typed question");
+    home.say(3, "An earlier answer.");
+    home.hook("Stop", "[Pasted text from the earlier question]");
+    passes(&c, 4);
+    assert_eq!(human_notes(&c, project, "cannot tie"), 1);
+    let writes = pastes_of(&c);
+    home.user(4, "Thank you");
+    home.say(5, "You are welcome");
+    home.hook("Stop", "Thank you");
+    passes(&c, 4);
+    for (n, body) in ["One real board note", "Another board note"]
+        .iter()
+        .enumerate()
+    {
+        c.note_from_consensflow(project, "chief", body);
+        passes(&c, 4);
+        let brief = writes.borrow().last().unwrap().clone();
+        home.user(6 + 2 * n, &brief);
+        home.say(7 + 2 * n, "I am checking.");
+        passes(&c, 4);
+        home.hook("Stop", &brief);
+        passes(&c, 4);
+    }
+    assert_eq!(human_notes(&c, project, "cannot tie"), 1);
+    // The daemon restarts: the same stored Stop is not told again.
+    c.ledger.borrow_mut().suspend_for_restart().unwrap();
+    let restarted = c.make();
+    restarted.settle_after_restart().unwrap();
+    restarted.resume_project(project).unwrap();
+    home.user(10, "A last question");
+    home.say(11, "A last answer");
+    for _ in 0..6 {
+        c.advance(10_000);
+        restarted.pass().unwrap();
+    }
+    assert_eq!(human_notes(&c, project, "cannot tie"), 1);
+}
+
+/// T-1929, 18: a Stop that names no input counts as unmatched, and is told once.
+#[test]
+fn a_stop_with_no_input_is_unmatched_and_told_once() {
+    let w = worker();
+    w.home.say(3, "I have a result.");
+    append(
+        &w.home.events,
+        &json!({"event": "Stop", "payload": {"conversationId": SID, "fullyIdle": true,
+            "continuationActive": false, "hookEventName": "Stop"}}),
+    );
+    for _ in 0..6 {
+        w.c.advance(10_000);
+        passes(&w.c, 1);
+    }
+    assert_eq!(w.outcome(), working());
+    assert_eq!(chief_notes(&w.c, w.project, "cannot tie").len(), 1);
+}
+
+/// T-1929, 18: the note offers nothing ConsensFlow refuses: the way on is the cancel and add.
+#[test]
+fn the_unmatched_stop_note_offers_only_the_way_that_works() {
+    let w = worker();
+    w.home.say(3, "The total is seven.");
+    w.home.hook("Stop", "[Pasted text #1 +40 lines]");
+    assert_eq!(w.outcome(), working());
+    let notes = chief_notes(&w.c, w.project, "cannot tie");
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].contains("cf task cancel") && notes[0].contains("cf task add"));
+    assert!(!notes[0].contains("cf task finish"), "{}", notes[0]);
+}
+
+/// T-1929, 20: the way on the no-receipt note names reaches a fresh window: the second message's
+/// id is pasted once into a new pane generation and the new task's receipt makes it work.
+#[test]
+fn cancel_and_add_pastes_the_new_message_into_a_fresh_window_and_it_is_received() {
+    let (c, home, project, id, pastes) = unreceived(true);
+    for _ in 0..25 {
+        c.advance(10_000);
+        passes(&c, 1);
+    }
+    let first_pane = c.host.last("zeus").unwrap().pane;
+    let told = chief_notes(&c, project, "pasted into @zeus");
+    assert_eq!(told.len(), 1);
+    assert!(told[0].contains("cf task cancel T-1") && told[0].contains("cf task add"));
+    c.ledger
+        .borrow_mut()
+        .cancel_task(project, 1, "chief")
+        .unwrap();
+    let next = c
+        .give(project, "zeus", "Report the replacement total.")
+        .message
+        .unwrap()
+        .id;
+    // The new launch has its own hooks and record.
+    let events = Context::agy_events(home.path(), 3);
+    fs::create_dir_all(events.parent().unwrap()).unwrap();
+    let fresh = home.path().join("fresh.jsonl");
+    let sid = "00000000-0000-4000-8000-000000000011";
+    fs::copy(&home.transcript, &fresh).unwrap();
+    let said = fs::read_to_string(&home.events)
+        .unwrap()
+        .replace(SID, sid)
+        .replace(home.transcript.to_str().unwrap(), fresh.to_str().unwrap());
+    fs::write(&events, said).unwrap();
+    for _ in 0..14 {
+        c.advance(5_000);
+        passes(&c, 3);
+    }
+    let second_pane = c.host.last("zeus").unwrap().pane;
+    assert_ne!(first_pane, second_pane, "a fresh window");
+    assert_ne!(first_pane.generation, second_pane.generation);
+    assert_eq!(copies_of(&pastes, id), 1, "the first message once");
+    assert_eq!(copies_of(&pastes, next), 1, "the second message once");
+    let second = pastes
+        .borrow()
+        .iter()
+        .find(|body| body.contains(&format!("[ConsensFlow m-{next} ")))
+        .unwrap()
+        .clone();
+    append(
+        &fresh,
+        &json!({"step_index": 2, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE",
+            "content": format!("<USER_REQUEST>{second}</USER_REQUEST>")}),
+    );
+    passes(&c, 4);
+    assert_eq!(c.task(project, 2).task.state, "working");
+    assert_eq!(c.task(project, 1).task.state, "cancelled");
+}
+
+/// T-1929, 7: a brief the record holds already (the ledger knows of no hand-over of it) is never
+/// pasted: it is delivered by the record alone.
+#[test]
+fn a_brief_the_record_holds_already_is_never_pasted() {
+    let (c, home, _project, id, pastes) = unreceived(false);
+    home.user(
+        2,
+        &format!("[ConsensFlow m-{id} · T-1 · task from @chief]\nReport the total."),
+    );
+    snap(&c, rows(""));
+    for _ in 0..6 {
+        c.advance(5_000);
+        passes(&c, 2);
+    }
+    assert!(pastes.borrow().is_empty(), "{:?}", pastes.borrow());
+    assert_eq!(c.message(id).state, "delivered");
+}

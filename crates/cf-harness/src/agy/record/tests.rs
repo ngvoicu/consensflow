@@ -414,7 +414,7 @@ fn the_result_is_the_last_assistant_message_of_the_turn() {
     assert_eq!(
         said,
         [
-            ("I am checking the figures.", true, true),
+            ("I am checking the figures.", true, false),
             ("The total is seven.", false, true)
         ]
     );
@@ -539,7 +539,7 @@ fn a_long_paste_the_stop_copies_with_crlf_stripped_or_cut_short_is_still_its_mes
     for copy in [crlf, stripped, cut, header_only] {
         let record = record(read(OK, &transcript, &stop(OK, &copy)));
         assert!(!record.in_flight, "{copy:?}");
-        assert_eq!(record.lines.unmatched_stops, 0);
+        assert!(record.lines.unmatched_stops.is_empty());
     }
 }
 
@@ -566,16 +566,181 @@ fn a_stop_tied_to_no_message_leaves_the_turn_open_and_is_counted() {
     let unmatched = stop(OK, "something else entirely");
     let open = record(read(OK, &transcript, &unmatched));
     assert!(open.in_flight);
-    assert_eq!(open.lines.unmatched_stops, 1);
+    assert_eq!(open.lines.unmatched_stops.len(), 1);
     // The same Stop twice is two.
     let twice = format!("{unmatched}{unmatched}");
     assert_eq!(
-        record(read(OK, &transcript, &twice)).lines.unmatched_stops,
+        record(read(OK, &transcript, &twice))
+            .lines
+            .unmatched_stops
+            .len(),
         2
     );
     // Its own Stop beside it ends the turn: nothing is left to tell.
     let both = format!("{unmatched}{}", stop(OK, &board_paste(3)));
     let over = record(read(OK, &transcript, &both));
     assert!(!over.in_flight);
-    assert_eq!(over.lines.unmatched_stops, 0);
+    assert!(over.lines.unmatched_stops.is_empty());
+}
+
+// ---- round 3 (T-1930, T-1929's findings 4, 5 and 18) ----
+
+fn user_row(step: usize, words: &str) -> Value {
+    json!({"step_index": step, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE",
+        "content": format!("<USER_REQUEST>\n{words}\n</USER_REQUEST>")})
+}
+
+fn said_row(step: usize, words: &str) -> Value {
+    json!({"step_index": step, "type": "PLANNER_RESPONSE", "source": "MODEL", "status": "DONE",
+        "content": words})
+}
+
+fn no_answer_is_complete(record: &Record) -> bool {
+    record
+        .items
+        .iter()
+        .all(|item| item.role != Role::Assistant || !item.complete)
+}
+
+const BRIEF: &str = "[ConsensFlow m-9 · T-2 · task from @chief]\nCount the lines.";
+
+/// 4: a line that merely begins with the board's message number is no header: a Stop for it
+/// ends nothing of the board's turn, and is counted as one the record cannot tie.
+#[test]
+fn a_line_that_merely_begins_with_the_message_number_is_not_the_board_message() {
+    let transcript = joined(&[user_row(0, BRIEF), said_row(1, "I am checking.")]);
+    let typed = stop(OK, "[ConsensFlow m-9 is the number I was asking about.");
+    let open = record(read(OK, &transcript, &typed));
+    assert!(open.in_flight);
+    assert_eq!(open.lines.unmatched_stops.len(), 1);
+    assert!(no_answer_is_complete(&open));
+}
+
+/// 4: a person's typed line after the board's message, answered and stopped, is no end of the
+/// board's turn, and what it says is no part of what the engine reads.
+#[test]
+fn a_typed_line_after_the_board_message_neither_ends_its_turn_nor_is_read() {
+    let transcript = joined(&[
+        user_row(0, BRIEF),
+        said_row(1, "I am checking."),
+        user_row(2, "Which window am I in?"),
+        said_row(3, "This is the worker window."),
+    ]);
+    let typed = stop(OK, "Which window am I in?");
+    let open = record(read(OK, &transcript, &typed));
+    assert!(open.in_flight, "the board's turn has no Stop of its own");
+    assert!(no_answer_is_complete(&open));
+    assert_eq!(
+        words(&open),
+        [
+            (Role::User, BRIEF.to_owned()),
+            (Role::Assistant, "I am checking.".to_owned())
+        ]
+    );
+    // Its own Stop ends it, with the words it said and none of the person's.
+    let both = format!("{typed}{}", stop(OK, BRIEF));
+    let over = record(read(OK, &transcript, &both));
+    assert!(!over.in_flight);
+    assert_eq!(over.items.last().unwrap().text.as_ref(), "I am checking.");
+    assert!(over.items.last().unwrap().complete);
+}
+
+/// 4: a Stop copies the beginning of a message's first line, never more: one that goes on past it
+/// is another message's.
+#[test]
+fn a_stop_whose_first_line_goes_on_past_the_messages_is_another_messages() {
+    let transcript = joined(&[user_row(0, "Plan\nUse Monday."), said_row(1, "Starting.")]);
+    let record = record(read(
+        OK,
+        &transcript,
+        &stop(OK, "Planning a lunch for Tuesday"),
+    ));
+    assert!(record.in_flight);
+    assert_eq!(record.lines.unmatched_stops.len(), 1);
+}
+
+/// 5: a turn Escape stopped gives no result, whatever progress it said.
+#[test]
+fn a_turn_stopped_by_escape_has_no_complete_answer() {
+    let error = rows(&fixture("interrupted"))
+        .into_iter()
+        .find(|step| step["type"] == "ERROR_MESSAGE")
+        .unwrap();
+    let mut error = error;
+    error["step_index"] = json!(2);
+    let transcript = joined(&[
+        user_row(0, BRIEF),
+        said_row(1, "I am reviewing the totals."),
+        error,
+    ]);
+    let record = record(read(OK, &transcript, ""));
+    assert!(record.aborted && !record.in_flight);
+    assert!(no_answer_is_complete(&record));
+}
+
+/// 5: a Stop that comes before the record's answer to the last tool result ends nothing yet; the
+/// answer, once written, is the result and the progress before the tool is not.
+#[test]
+fn a_stop_before_the_answer_to_the_last_tool_result_is_no_end_yet() {
+    let tool = rows(&fixture("tool"));
+    let brief_stop = stop(OK, BRIEF);
+    let mut steps = vec![user_row(0, BRIEF), said_row(1, "I am reading the file.")];
+    for (place, mut step) in tool[1..3].iter().cloned().enumerate() {
+        step["step_index"] = json!(2 + place);
+        steps.push(step);
+    }
+    let behind = record(read(OK, &joined(&steps), &brief_stop));
+    assert!(behind.in_flight);
+    assert!(no_answer_is_complete(&behind));
+    let mut answer = tool[3].clone();
+    answer["step_index"] = json!(4);
+    steps.push(answer);
+    let over = record(read(OK, &joined(&steps), &brief_stop));
+    assert!(!over.in_flight);
+    let last = over.items.last().unwrap();
+    assert_eq!(last.text.as_ref(), "hello_agy");
+    assert!(last.complete);
+    assert!(
+        over.items
+            .iter()
+            .filter(|item| item.role == Role::Assistant)
+            .filter(|item| item.complete)
+            .count()
+            == 1
+    );
+}
+
+/// 5: of a turn's assistant messages only the last is complete, and not before the turn's Stop; a
+/// later user message never makes an earlier one complete.
+#[test]
+fn a_later_user_message_never_completes_earlier_progress() {
+    let transcript = joined(&[
+        user_row(0, BRIEF),
+        said_row(1, "I am checking the figures."),
+        user_row(2, "What time is it?"),
+    ]);
+    let open = record(read(OK, &transcript, ""));
+    assert!(open.in_flight);
+    assert!(no_answer_is_complete(&open));
+}
+
+/// 18: each unmatched Stop is told by its own identity, which stays the same look after look; a
+/// Stop that names no input is one of them.
+#[test]
+fn an_unmatched_stop_has_an_identity_that_stays_and_one_with_no_input_is_one() {
+    let transcript = joined(&[user_row(0, BRIEF), said_row(1, "I am checking.")]);
+    let none = format!(
+        "{}\n",
+        json!({"event": "Stop", "payload": {"conversationId": OK, "hookEventName": "Stop",
+            "fullyIdle": true, "continuationActive": false}})
+    );
+    let events = format!("{}{none}", stop(OK, "[Pasted text #1 +40 lines]"));
+    let first = record(read(OK, &transcript, &events));
+    let second = record(read(OK, &transcript, &events));
+    assert_eq!(first.lines.unmatched_stops.len(), 2);
+    assert_eq!(first.lines.unmatched_stops, second.lines.unmatched_stops);
+    assert_ne!(
+        first.lines.unmatched_stops[0],
+        first.lines.unmatched_stops[1]
+    );
 }

@@ -1136,7 +1136,19 @@ impl Ledger {
         messages::delivery_begun_ms(&self.store, message_id)
     }
 
-    /// Whether message `message_id` was ever given back to its queue for `reason`.
+    /// Whether message `message_id` was ever handed to a window whose harness is handed a message
+    /// once ([`Ledger::note_handed_once`]).
+    pub fn handed_once(&self, message_id: i64) -> Result<bool, LedgerError> {
+        messages::handed_once(&self.store, message_id)
+    }
+
+    /// Notes that message `message_id` was handed to a window whose harness is handed a message
+    /// once (`delivery.handed`), so that nothing hands it over again.
+    pub fn note_handed_once(&mut self, message_id: i64) -> Result<(), LedgerError> {
+        messages::note_handed_once(&mut self.store, message_id)
+    }
+
+    /// Whether `message_id` was ever given back to its queue for `reason`.
     pub fn given_back_because(&self, message_id: i64, reason: &str) -> Result<bool, LedgerError> {
         messages::given_back_because(&self.store, message_id, reason)
     }

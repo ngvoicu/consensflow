@@ -14,11 +14,10 @@
 //! harnesses those are: the ones that are installed here, and the ones that are
 //! not.
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use cf_base::env::Env;
-use cf_proto::agents::Harness;
+use cf_proto::agents::{stand_in_mark, Harness};
 use serde::Serialize;
 
 use crate::pi::paths::agent_dir;
@@ -181,12 +180,12 @@ pub fn harness_path(harness: Harness, env: &Env) -> Option<PathBuf> {
 /// Whether `launcher` is the rig's stand-in for `harness`, which alone lifts the gate of
 /// [`Harness::unavailable`] (on neither platform is a harness offered until its live check has
 /// passed; **the seam for that check is [`Harness::unavailable`]'s one table**, `NOT_OFFERED` in
-/// `cf-proto/src/agents.rs`: a run that has passed it takes its row out). A variable in the environment is no proof: an installation's
-/// environment may carry one (set or empty, a shell's export) and its own agy is no stand-in
-/// (T-1903, 16). The rig's launcher is a script that runs the program the variable names, so it
-/// is the stand-in where the variable names a file that exists and the launcher, a short script,
-/// says it runs that program (by the variable or by its path), which an installed program does
-/// not.
+/// `cf-proto/src/agents.rs`: a run that has passed it takes its row out). A variable in the
+/// environment is no proof: an installation's environment may carry one (set or empty, a shell's
+/// export) and its own launcher may run the very program it names (T-1903, 16; T-1929, 16). What
+/// the rig does and an installation never does is write a mark beside the launcher it seats
+/// ([`stand_in_mark`]) that names the program, which is also the one the variable names and
+/// which exists.
 fn stands_in(harness: Harness, launcher: &Path, env: &Env) -> bool {
     let Some(variable) = harness.stand_in_variable() else {
         return false;
@@ -194,22 +193,9 @@ fn stands_in(harness: Harness, launcher: &Path, env: &Env) -> bool {
     let Some(program) = env.path(variable).filter(|program| program.is_file()) else {
         return false;
     };
-    let Ok(mut file) = std::fs::File::open(launcher) else {
-        return false;
-    };
-    let mut head = Vec::new();
-    if std::io::Read::take(&mut file, SHIM_BYTES)
-        .read_to_end(&mut head)
-        .is_err()
-    {
-        return false;
-    }
-    let text = String::from_utf8_lossy(&head);
-    text.contains(variable) || text.contains(&*program.to_string_lossy())
+    std::fs::read_to_string(stand_in_mark(launcher))
+        .is_ok_and(|named| named.trim() == program.to_string_lossy())
 }
-
-/// How much of a launcher is read to tell the rig's shim from an installed program.
-const SHIM_BYTES: u64 = 4096;
 
 /// All supported harnesses, whether installed or not (`knownHarnesses`).
 pub fn known_harnesses() -> [Harness; 6] {

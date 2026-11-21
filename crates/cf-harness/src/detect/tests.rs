@@ -175,12 +175,29 @@ fn agy_is_offered_on_neither_platform_until_its_live_check_passes() {
         ("OS", "Darwin"),
         ("CF_TEST_AGY", program.to_str().unwrap()),
     ]);
+    // A launcher with no mark of the rig's beside it is none, whatever it runs.
+    assert_eq!(harness_path(Harness::Agy, &rig), None);
+    std::fs::write(
+        stand_in_mark(&launcher),
+        program.to_string_lossy().as_bytes(),
+    )
+    .unwrap();
     let found = harness_path(Harness::Agy, &rig).expect("the stand-in's launcher is found");
     assert_eq!(found.parent(), Some(rig_bin.as_path()));
     assert_eq!(
         found.file_stem().and_then(|name| name.to_str()),
         Some("agy")
     );
+    // A mark that names another program is no stand-in's either.
+    let other = dir.path().join("other-program");
+    startable(&other);
+    std::fs::write(stand_in_mark(&launcher), other.to_string_lossy().as_bytes()).unwrap();
+    assert_eq!(harness_path(Harness::Agy, &rig), None);
+    std::fs::write(
+        stand_in_mark(&launcher),
+        program.to_string_lossy().as_bytes(),
+    )
+    .unwrap();
     // The same launcher with the variable gone, empty, or naming no file is no stand-in.
     for value in [None, Some(""), Some("/missing/not-a-stand-in")] {
         let mut env = Env::from_vars([

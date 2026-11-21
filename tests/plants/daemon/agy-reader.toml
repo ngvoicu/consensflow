@@ -68,10 +68,10 @@ runs = ["agy-record"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
-find = '''                        last_call.clone_from(call);
+find = '''                        turn.last_call.clone_from(call);
 '''
-replace = '''                        item(Role::Assistant, words, id.clone(), *done);
-                        last_call.clone_from(call);
+replace = '''                        items.push(item(said, Role::Assistant, words, id.clone(), *done));
+                        turn.last_call.clone_from(call);
 '''
 
 [[plant]]
@@ -81,7 +81,7 @@ runs = ["agy-record"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
-find = '''                            item(Role::Tool, "", format!("{id}-call"), true);
+find = '''                            items.push(item(said, Role::Tool, "", format!("{id}-call"), true));
 '''
 replace = ''''''
 
@@ -92,8 +92,8 @@ runs = ["agy-record"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
-find = '''                        item(Role::Tool, words, id, said.done);'''
-replace = '''                        item(Role::User, words, id, said.done);'''
+find = '''                        items.push(item(said, Role::Tool, words, id, said.done));'''
+replace = '''                        items.push(item(said, Role::User, words, id, said.done));'''
 
 [[plant]]
 name = "agy reader: an earlier assistant message of a turn is no progress"
@@ -112,8 +112,8 @@ runs = ["agy-record"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
-find = '''item.complete = item.complete && (over || at < last_user);'''
-replace = '''item.complete = item.complete;'''
+find = '''item.complete && turn.stopped && Some(place) == last_item'''
+replace = '''item.complete && Some(place) == last_item'''
 
 [[plant]]
 name = "agy reader: a step said again keeps its first words"
@@ -137,8 +137,8 @@ runs = ["agy-record"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
-find = '''} else if !words.trim().is_empty() {'''
-replace = '''} else if !words.is_empty() {'''
+find = '''} else if !words.trim().is_empty() && !turn.opening {'''
+replace = '''} else if !words.is_empty() && !turn.opening {'''
 
 [[plant]]
 name = "agy reader: an Escape's error step is an abort and no failure"
@@ -147,8 +147,8 @@ runs = ["agy-record"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
-find = '''turn = if words.contains(INTERRUPTED) {'''
-replace = '''turn = if words.contains(INTERRUPTED) && false {'''
+find = '''turn.cut = Some(if words.contains(INTERRUPTED) {'''
+replace = '''turn.cut = Some(if words.contains(INTERRUPTED) && false {'''
 
 [[plant]]
 name = "agy reader: any other error step fails the turn"
@@ -157,24 +157,10 @@ runs = ["agy-record"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
-find = '''                        Turn::Failed(words.clone())
+find = '''                        Cut::Failed(words.clone())
 '''
-replace = '''                        Turn::Answered
+replace = '''                        Cut::Interrupted
 '''
-
-[[plant]]
-name = "agy reader: a user's message opens a turn"
-meant = "a_users_message_with_no_answer_yet_is_a_turn_in_flight"
-runs = ["agy-record"]
-
-[[plant.edit]]
-file = "crates/cf-harness/src/agy/record.rs"
-find = '''                    turn = Turn::Open;
-                }
-                Step::Model {'''
-replace = '''                    turn = Turn::Idle;
-                }
-                Step::Model {'''
 
 [[plant]]
 name = "agy reader: the trust dialog on yes is answered with Enter"
@@ -216,7 +202,7 @@ runs = ["agy-window"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/window.rs"
-find = '''        self.named().is_none()
+find = '''        !self.resumed && self.named().is_none()
     }'''
 replace = '''        true
     }'''
@@ -228,7 +214,7 @@ runs = ["agy-window"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/window.rs"
-find = '''        !self.before_conversation()
+find = '''        self.named().is_some()
     }'''
 replace = '''        false
     }'''
@@ -374,8 +360,9 @@ runs = ["agy-detect"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/detect.rs"
-find = '''    text.contains(variable) || text.contains(&*program.to_string_lossy())'''
-replace = '''    let _ = text;
+find = '''    std::fs::read_to_string(stand_in_mark(launcher))
+        .is_ok_and(|named| named.trim() == program.to_string_lossy())'''
+replace = '''    let _ = (stand_in_mark(launcher), program);
     true'''
 
 [[plant]]
@@ -426,8 +413,8 @@ runs = ["agy-record"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
-find = '''Some(said >= turns.max(1))'''
-replace = '''Some(true)'''
+find = '''named >= self.ordinal &&'''
+replace = '''true &&'''
 
 [[plant]]
 name = "agy reader: a Stop of another message ends a turn"
@@ -436,7 +423,7 @@ runs = ["agy-record"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
-find = '''.filter(|stopped| stopped.same(&key))'''
+find = '''.filter(|stop| stop.key.as_ref().is_some_and(|key| self.key.ended_by(key)))'''
 replace = '''.filter(|_| true)'''
 
 [[plant]]
@@ -446,8 +433,8 @@ runs = ["agy-record"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
-find = '''&& (a.starts_with(b.as_str()) || b.starts_with(a.as_str()))'''
-replace = '''&& a == b'''
+find = '''!copy.is_empty() && said.starts_with(copy),'''
+replace = '''!copy.is_empty() && said == copy,'''
 
 [[plant]]
 name = "agy reader: a board message is told by its whole text, not its header"
@@ -466,8 +453,8 @@ runs = ["agy-record"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
-find = '''Some(said >= turns.max(1))'''
-replace = '''Some(said >= 1)'''
+find = '''named >= self.ordinal'''
+replace = '''named >= 1'''
 
 [[plant]]
 name = "agy reader: the opening exchange is a turn of the record"
@@ -476,8 +463,8 @@ runs = ["agy-record"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
-find = '''in_opening = key.same(&opening);'''
-replace = '''in_opening = false;'''
+find = '''let in_opening = key == opening;'''
+replace = '''let in_opening = false;'''
 
 [[plant]]
 name = "agy reader: a Stop tied to no message is not counted"
@@ -486,8 +473,8 @@ runs = ["agy-record"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
-find = '''.filter(|stopped| !asked.iter().any(|turn| turn.same(stopped)))'''
-replace = '''.filter(|_| false)'''
+find = '''.is_none_or(|key| !turns.iter().any(|turn| turn.key.ended_by(key)))'''
+replace = '''.is_none_or(|_| false)'''
 
 [[plant]]
 name = "agy reader: an unmatched Stop is never told"
@@ -496,18 +483,8 @@ runs = ["agy-dispatcher"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/arrival.rs"
-find = '''        if count <= told {'''
+find = '''        if fresh.is_empty() {'''
 replace = '''        if true {'''
-
-[[plant]]
-name = "agy reader: an unmatched Stop is told at every look"
-meant = "a_stop_tied_to_no_message_is_told_once_and_the_task_stays_working"
-runs = ["agy-dispatcher"]
-
-[[plant.edit]]
-file = "crates/cf-engine/src/arrival.rs"
-find = '''        if count <= told {'''
-replace = '''        if count == 0 {'''
 
 [[plant]]
 name = "agy reader: the note for a delivery with no receipt names no fresh window"
@@ -520,3 +497,186 @@ find = '''it starts in a fresh window."
             )'''
 replace = '''it starts."
             )'''
+
+# ---- round 3 (T-1930, T-1929's findings 4 to 7, 16 and 18) ----
+
+[[plant]]
+name = "agy reader: a line that begins with the message number is the board's header"
+meant = "a_line_that_merely_begins_with_the_message_number_is_not_the_board_message"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''.starts_with(&format!("{message} \u{b7} "))'''
+replace = '''.starts_with(&format!("{message}"))'''
+
+[[plant]]
+name = "agy reader: a Stop whose first line goes on past the message's ends it"
+meant = "a_stop_whose_first_line_goes_on_past_the_messages_is_another_messages"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''!copy.is_empty() && said.starts_with(copy),'''
+replace = '''!copy.is_empty() && (said.starts_with(copy) || copy.starts_with(said.as_str())),'''
+
+[[plant]]
+name = "agy reader: a Stop that names no input is not unmatched"
+meant = "an_unmatched_stop_has_an_identity_that_stays_and_one_with_no_input_is_one"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''.is_none_or(|key| !turns.iter().any(|turn| turn.key.ended_by(key)))'''
+replace = '''.is_some_and(|key| !turns.iter().any(|turn| turn.key.ended_by(key)))'''
+
+[[plant]]
+name = "agy reader: two unmatched Stops share an identity"
+meant = "an_unmatched_stop_has_an_identity_that_stays_and_one_with_no_input_is_one"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''format!("{launch_name}:{number}")'''
+replace = '''format!("{launch_name}")'''
+
+[[plant]]
+name = "agy reader: what follows the task's turn is read"
+meant = "a_typed_line_after_the_board_message_neither_ends_its_turn_nor_is_read"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''        items.truncate(kept);
+'''
+replace = ''''''
+
+[[plant]]
+name = "agy reader: a person's turn ending ends the task's"
+meant = "a_typed_line_after_the_board_message_neither_ends_its_turn_nor_is_read"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''let over = turns[last].ended() && task.is_none_or(|task| turns[task].ended());'''
+replace = '''let over = turns[last].ended();'''
+
+[[plant]]
+name = "agy reader: a Stop before the answer to the last tool result ends the turn"
+meant = "a_stop_before_the_answer_to_the_last_tool_result_is_no_end_yet"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''named >= self.ordinal && !behind && self.cut.is_none()'''
+replace = '''named >= self.ordinal && self.cut.is_none()'''
+
+[[plant]]
+name = "agy reader: a turn stopped by Escape has a complete answer"
+meant = "a_turn_stopped_by_escape_has_no_complete_answer"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''item.complete && turn.stopped && Some(place) == last_item'''
+replace = '''item.complete && turn.ended() && Some(place) == last_item'''
+
+[[plant]]
+name = "agy reader: every assistant message of a stopped turn is a complete answer"
+meant = "the_result_is_the_last_assistant_message_of_the_turn"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''item.complete && turn.stopped && Some(place) == last_item'''
+replace = '''item.complete && turn.stopped'''
+
+[[plant]]
+name = "agy reader: a restored conversation's screen is read for the trust prompt"
+meant = "a_resumed_window_reads_no_trust_prompt_but_a_fresh_one_does"
+runs = ["agy-dispatcher"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/window.rs"
+find = '''!self.resumed && self.named().is_none()'''
+replace = '''self.named().is_none()'''
+
+[[plant]]
+name = "agy reader: a brief the record holds is pasted"
+meant = "a_brief_the_record_holds_already_is_never_pasted"
+runs = ["agy-dispatcher"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/window.rs"
+find = '''if self.record_holds(&session, text).await {'''
+replace = '''if false && self.record_holds(&session, text).await {'''
+
+[[plant]]
+name = "agy reader: a launcher with a mark that names no program is the rig's"
+meant = "agy_is_offered_on_neither_platform_until_its_live_check_passes"
+runs = ["agy-detect"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/detect.rs"
+find = '''.is_ok_and(|named| named.trim() == program.to_string_lossy())'''
+replace = '''.is_ok()'''
+
+[[plant]]
+name = "agy reader: a message handed once is handed again"
+meant = "a_held_brief_is_not_pasted_again_after_close_project_and_resume"
+runs = ["agy-dispatcher"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/deliveries.rs"
+find = '''            && self
+                .seams
+                .ledger
+                .borrow()
+                .handed_once(message)
+                .unwrap_or(false)
+'''
+replace = '''            && false
+'''
+
+[[plant]]
+name = "agy reader: a hand-over of a window that is handed a message once is not noted"
+meant = "a_held_brief_is_not_pasted_again_after_close_project_and_resume"
+runs = ["agy-dispatcher"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/deliveries.rs"
+find = '''.note_handed_once(message)'''
+replace = '''.note_handed_once(i64::MAX)'''
+
+[[plant]]
+name = "agy reader: an unreadable record holds the no-receipt note back"
+meant = "an_unreadable_record_still_reaches_the_no_receipt_note_by_its_deadline"
+runs = ["agy-dispatcher"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/arrival.rs"
+find = '''            self.unknown(record, "its record could not be read");
+        }
+        if delivering.receipt_told'''
+replace = '''            self.unknown(record, "its record could not be read");
+            return Ok(());
+        }
+        if delivering.receipt_told'''
+
+[[plant]]
+name = "agy reader: an unmatched Stop told before a restart is told again"
+meant = "one_unmatched_stop_is_told_once_across_later_turns_and_a_restart"
+runs = ["agy-dispatcher"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/arrival.rs"
+find = '''            let told = match recipient {
+                Some(id) => self
+                    .seams
+                    .ledger
+                    .borrow()
+                    .newest_own_note(id, &opening)?
+                    .is_some(),
+                None => false,
+            };'''
+replace = '''            let told = false;'''

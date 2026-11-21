@@ -34,6 +34,19 @@ const NOT_OFFERED: &[(Harness, &str, &str)] = &[(
     "CF_TEST_AGY",
 )];
 
+/// What the rig writes after a stand-in launcher's name for the file that marks it as the rig's
+/// own, which holds the path of the program it runs: no installation has one, so a launcher with
+/// it is told from an installed program's (T-1929, 16).
+pub const STAND_IN_MARK: &str = ".cf-stand-in";
+
+/// The file that marks `launcher` as the rig's stand-in ([`STAND_IN_MARK`]).
+#[must_use]
+pub fn stand_in_mark(launcher: &std::path::Path) -> std::path::PathBuf {
+    let mut mark = launcher.as_os_str().to_owned();
+    mark.push(STAND_IN_MARK);
+    std::path::PathBuf::from(mark)
+}
+
 impl Harness {
     /// Every harness, in the order the page lists them.
     pub const ALL: [Harness; 6] = [

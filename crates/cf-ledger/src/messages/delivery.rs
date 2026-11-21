@@ -1129,6 +1129,40 @@ pub(crate) fn given_back_because(
         .exists(params![message_id, reason])?)
 }
 
+/// Notes, in the ledger's events, that message `message_id` was handed to a window whose harness
+/// is handed a message once (`delivery.handed`): whatever gives it back to its queue after, it is
+/// never handed over again (T-1929, 7).
+pub(crate) fn note_handed_once(store: &mut Store, message_id: i64) -> Result<(), LedgerError> {
+    store.write(|store| {
+        let project = store
+            .db
+            .query_row(
+                "SELECT project_id FROM message WHERE id = ?",
+                [message_id],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()?;
+        if let Some(project) = project {
+            store.log(project, "delivery.handed", json!({ "message": message_id }))?;
+        }
+        Ok(())
+    })
+}
+
+/// Whether message `message_id` was ever handed to a window that is handed a message once
+/// ([`note_handed_once`]).
+pub(crate) fn handed_once(store: &Store, message_id: i64) -> Result<bool, LedgerError> {
+    Ok(store
+        .db
+        .prepare(
+            "SELECT 1 FROM message m
+               JOIN event e ON e.project_id = m.project_id AND e.kind = 'delivery.handed'
+                AND json_extract(e.data, '$.message') = m.id
+              WHERE m.id = ?1",
+        )?
+        .exists([message_id])?)
+}
+
 /// Every message on its way to a window, oldest first. At start none of
 /// those windows is left (they died with the previous process), so each is
 /// settled before anything else is delivered.
