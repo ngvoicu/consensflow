@@ -507,8 +507,8 @@ runs = ["agy-record"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
-find = '''.starts_with(&format!("{message} \u{b7} "))'''
-replace = '''.starts_with(&format!("{message}"))'''
+find = '''.is_some_and(|separator| !separator.is_alphanumeric() && !separator.is_whitespace())'''
+replace = '''.is_some_and(|_| true)'''
 
 [[plant]]
 name = "agy reader: a Stop whose first line goes on past the message's ends it"
