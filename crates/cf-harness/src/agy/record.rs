@@ -11,7 +11,9 @@
 //! - `GENERIC` (`source: MODEL`): a tool's result, which the model answers next;
 //! - `ERROR_MESSAGE` (`source: SYSTEM`): `error` holds agy's words. An Escape writes
 //!   `The stream was interrupted. Please continue the task you were working on.`: the turn is
-//!   over and stopped, no failure. Any other error fails the turn in its own words.
+//!   over and stopped, no failure. Any other error (one of agy's own retries, a refusal) is a turn still
+//!   at work: only agy's Stop with the error as the turn's last step fails it, in its words (and a
+//!   cut stream's last failed model step with no notice after it, with no Stop).
 //!
 //! **Only agy's own word decides a turn** (T-1906; the screen decides nothing):
 //!
@@ -19,7 +21,8 @@
 //!   prompt it is opened on (`-i`, [`AGY_OPENING`]) and agy's reply to it, is no task's turn: the
 //!   record holds none of its items, so its reply is never a result and never proves a delivery.
 //! - **A turn ends** only on agy's Stop hook for the message that began it, or on an interruption
-//!   or error step the record itself writes. A model step with words and no call, a thinking
+//!   Escape step the record itself writes. A later turn's own Stop (a person's line typed while
+//!   the turn was at work; agy runs one turn at a time) ends it with no result. A model step with words and no call, a thinking
 //!   step, a progress sentence or a tool step never ends it. Stops are matched to turns by the
 //!   words of the message (`lastUserInput`): the n-th turn of one message is over once n Stops
 //!   named it.

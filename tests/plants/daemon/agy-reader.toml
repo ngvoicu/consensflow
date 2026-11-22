@@ -705,3 +705,59 @@ runs = ["agy-record"]
 file = "crates/cf-harness/src/agy/record.rs"
 find = '''            Some(words) if stopped => self.cut = Some(Cut::Failed(words.clone())),'''
 replace = '''            Some(_) if stopped => self.stopped = true,'''
+
+[[plant]]
+name = "agy reader: an error after a tool step is a record running behind"
+meant = "an_error_after_a_tool_step_fails_the_turn_at_the_stop"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''let behind = self.last_error.is_none()
+            && items'''
+replace = '''let behind = true
+            && items'''
+
+[[plant]]
+name = "agy reader: a later turn's own Stop ends no task turn"
+meant = "a_later_turns_own_stop_ends_the_task_turn_with_no_result"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''                    turns[task].abandoned = true;'''
+replace = '''                    let _ = &mut turns[task];'''
+
+[[plant]]
+name = "agy reader: a task turn over by a later Stop is told to nobody"
+meant = "a_later_turns_own_stop_ends_the_task_turn_with_no_result"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''                    ended_without_result.push(id);'''
+replace = '''                    let _ = id;'''
+
+[[plant]]
+name = "agy reader: a held delivery to a chief is told to the chief"
+meant = "a_held_delivery_to_an_agy_chief_tells_the_human_and_not_the_chief"
+runs = ["agy-dispatcher"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/arrival.rs"
+find = '''if message.recipient_role == "chief" {
+                    "human".to_owned()'''
+replace = '''if false {
+                    "human".to_owned()'''
+
+[[plant]]
+name = "agy reader: a person's answered line is told to the chief twice"
+meant = "a_persons_line_answered_while_the_task_was_at_work_ends_its_turn_with_no_result_and_one_note"
+runs = ["agy-dispatcher"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/arrival.rs"
+find = '''            let opening = format!("agy's Stop {} ended the turn", stop_tag(&stop));
+            let told = self'''
+replace = '''            let opening = format!("agy's Stop {} ended the turn", stop_tag(&stop));
+            let told = false && self'''
