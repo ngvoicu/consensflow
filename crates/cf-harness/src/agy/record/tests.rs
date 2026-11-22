@@ -787,3 +787,40 @@ fn an_error_step_that_is_not_a_retry_still_fails_the_turn() {
     let failed = record(read(OK, &joined(&[user_row(0, BRIEF), other]), ""));
     assert!(failed.failed && !failed.in_flight);
 }
+
+fn cut_row(step: usize) -> Value {
+    json!({"step_index": step, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "ERROR",
+        "model": "fake-model", "content": "Partial answer",
+        "error": "stream reading error: read tcp 127.0.0.1:64800->127.0.0.1:63940: read: connection reset by peer"})
+}
+
+fn cut_retry(step: usize, attempt: usize) -> Value {
+    json!({"step_index": step, "source": "SYSTEM", "type": "ERROR_MESSAGE", "status": "DONE",
+        "error": format!("API error (attempt {attempt}): stream reading error: connection reset by peer")})
+}
+
+/// T-1939: with its stream cut agy writes a failed model step and then the notice of its retry; the
+/// last model step with no notice after it is its end: the turn fails in agy's words, and the
+/// partial answer is no result.
+#[test]
+fn a_cut_stream_whose_last_failed_step_has_no_retry_after_it_fails_the_turn() {
+    let mut steps = vec![user_row(0, BRIEF)];
+    for attempt in 1..=8 {
+        steps.push(cut_row(steps.len()));
+        steps.push(cut_retry(steps.len(), attempt));
+        let retrying = record(read(OK, &joined(&steps), ""));
+        assert!(
+            retrying.in_flight && !retrying.failed,
+            "after attempt {attempt}"
+        );
+    }
+    steps.push(cut_row(steps.len()));
+    let over = record(read(OK, &joined(&steps), ""));
+    assert!(over.failed && !over.in_flight);
+    assert_eq!(over.settlement, Settlement::Settled);
+    assert!(over
+        .failure
+        .as_deref()
+        .is_some_and(|words| words.contains("connection reset by peer")));
+    assert!(no_answer_is_complete(&over));
+}

@@ -688,3 +688,13 @@ file = "crates/cf-harness/src/agy/record.rs"
 find = '''                Step::Error(words) if words.starts_with(RETRY) => {}
 '''
 replace = ''''''
+
+[[plant]]
+name = "agy reader: the last failed model step is no end of the turn"
+meant = "a_cut_stream_whose_last_failed_step_has_no_retry_after_it_fails_the_turn"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''                turn.cut.get_or_insert(Cut::Failed(words.clone()));'''
+replace = '''                let _ = words;'''

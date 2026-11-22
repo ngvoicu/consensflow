@@ -229,6 +229,8 @@ enum Step {
         calls: usize,
         call: Option<Arc<LastCall>>,
         done: bool,
+        /// What agy says failed the step (`status: ERROR`), where it did.
+        failed: Option<String>,
     },
     /// A tool's result.
     Result(String),
@@ -312,6 +314,8 @@ impl Parser for Log {
                     calls: calls.len(),
                     call: call(calls),
                     done,
+                    failed: (text("status") == "ERROR" && !text("error").is_empty())
+                        .then(|| text("error").to_owned()),
                 }
             }
             "ERROR_MESSAGE" => Step::Error(
@@ -383,6 +387,7 @@ impl Answer for Log {
                     calls,
                     call,
                     done,
+                    ..
                 } => {
                     if *calls > 0 {
                         turn.last_call.clone_from(call);
@@ -410,6 +415,25 @@ impl Answer for Log {
                         Cut::Failed(words.clone())
                     });
                 }
+            }
+        }
+        // A failed model step is one of agy's own retries where a notice of it follows (agy
+        // writes the step, then `API error (attempt N)`); the last step of the record, with no
+        // notice after it, is agy's end: the turn fails in its words (T-1939).
+        if let Some((
+            _,
+            Said {
+                step:
+                    Step::Model {
+                        failed: Some(words),
+                        ..
+                    },
+                ..
+            },
+        )) = self.steps.last_key_value()
+        {
+            if let Some(turn) = turns.last_mut() {
+                turn.cut.get_or_insert(Cut::Failed(words.clone()));
             }
         }
         // Where each turn's items end: a turn's items are those from where it began to where the
