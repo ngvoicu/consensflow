@@ -147,20 +147,18 @@ runs = ["agy-record"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
-find = '''turn.cut = Some(if words.contains(INTERRUPTED) {'''
-replace = '''turn.cut = Some(if words.contains(INTERRUPTED) && false {'''
+find = '''Step::Error(words) if words.contains(INTERRUPTED) => {'''
+replace = '''Step::Error(words) if words.contains(INTERRUPTED) && false => {'''
 
 [[plant]]
 name = "agy reader: any other error step fails the turn"
-meant = "any_other_error_step_fails_the_turn_in_agys_own_words"
+meant = "an_error_step_is_a_turn_at_work_until_the_stop_and_a_failed_one_at_it"
 runs = ["agy-record"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
-find = '''                        Cut::Failed(words.clone())
-'''
-replace = '''                        Cut::Interrupted
-'''
+find = '''                Step::Error(words) => turn.last_error = Some(words.clone()),'''
+replace = '''                Step::Error(_) => {}'''
 
 [[plant]]
 name = "agy reader: the trust dialog on yes is answered with Enter"
