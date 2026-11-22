@@ -677,3 +677,14 @@ find = '''            let told = self
                 .newest_own_note(recipient, &opening)?
                 .is_some();'''
 replace = '''            let told = false;'''
+
+[[plant]]
+name = "agy reader: one of agy's own retries fails the turn"
+meant = "an_error_step_that_is_one_of_agys_own_retries_is_no_failed_turn"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''                Step::Error(words) if words.starts_with(RETRY) => {}
+'''
+replace = ''''''

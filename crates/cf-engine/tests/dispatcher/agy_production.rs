@@ -1289,3 +1289,18 @@ fn a_brief_the_record_holds_already_is_never_pasted() {
     assert!(pastes.borrow().is_empty(), "{:?}", pastes.borrow());
     assert_eq!(c.message(id).state, "delivered");
 }
+
+/// T-1939: with its model endpoint refused agy writes an error step for each of its own retries
+/// while it runs: the task is not failed by the first of them, nor by the last it wrote.
+#[test]
+fn agys_own_retry_errors_do_not_fail_the_task() {
+    let w = worker();
+    for attempt in 1..=5 {
+        append(
+            &w.home.transcript,
+            &json!({"step_index": 2 + attempt, "source": "SYSTEM", "type": "ERROR_MESSAGE",
+                "status": "DONE", "error": format!("API error (attempt {attempt}): request failed: dial tcp 127.0.0.1:63941: connect: connection refused")}),
+        );
+        assert_eq!(w.outcome(), working(), "after attempt {attempt}");
+    }
+}

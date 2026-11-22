@@ -48,6 +48,10 @@ use crate::shared::record::jsonl::Stop;
 use crate::shared::record::reading::{null_record, Item, Record, Role, Settlement};
 use crate::shared::window_args::AGY_OPENING;
 
+/// How the error step of one of agy's own retries begins (T-1939: with its model endpoint refused
+/// or cut, agy writes one for each attempt while it still runs).
+const RETRY: &str = "API error (attempt ";
+
 /// The words an Escape leaves as an error step.
 const INTERRUPTED: &str = "The stream was interrupted";
 
@@ -396,6 +400,9 @@ impl Answer for Log {
                         items.push(item(said, Role::Tool, words, id, said.done));
                     }
                 }
+                // One of agy's own retries (`API error (attempt N): …`, written while it still
+                // runs): the turn is not over, and only its Stop or a later error ends it.
+                Step::Error(words) if words.starts_with(RETRY) => {}
                 Step::Error(words) => {
                     turn.cut = Some(if words.contains(INTERRUPTED) {
                         Cut::Interrupted

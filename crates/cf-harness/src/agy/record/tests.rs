@@ -755,3 +755,35 @@ fn a_header_whose_separator_a_console_carried_as_ascii_is_still_the_board_messag
     assert!(!over.in_flight);
     assert_eq!(over.items.last().unwrap().text.as_ref(), "Seven.");
 }
+
+// ---- T-1939's dropped-connection probe: agy's own retries are no failure ----
+
+fn retry_row(step: usize, attempt: usize) -> Value {
+    json!({"step_index": step, "source": "SYSTEM", "type": "ERROR_MESSAGE", "status": "DONE",
+        "error": format!("API error (attempt {attempt}): request failed: Post \"http://127.0.0.1:63941/v1/chat/completions\": dial tcp 127.0.0.1:63941: connect: connection refused")})
+}
+
+/// With its model endpoint refused agy writes an error step for each of its own retries while it
+/// still runs: none of them fails the turn, and the turn stays in flight (no Stop, no end).
+#[test]
+fn an_error_step_that_is_one_of_agys_own_retries_is_no_failed_turn() {
+    let mut steps = vec![user_row(0, BRIEF)];
+    for attempt in 1..=8 {
+        steps.push(retry_row(attempt, attempt));
+        let open = record(read(OK, &joined(&steps), ""));
+        assert!(open.in_flight && !open.failed, "after attempt {attempt}");
+        assert_eq!(open.settlement, Settlement::InFlight);
+    }
+    // Its own Stop still ends the turn, with no failure.
+    let over = record(read(OK, &joined(&steps), &stop(OK, BRIEF)));
+    assert!(!over.in_flight && !over.failed);
+}
+
+/// An error step that is none of its retries still fails the turn in agy's words.
+#[test]
+fn an_error_step_that_is_not_a_retry_still_fails_the_turn() {
+    let other = json!({"step_index": 1, "source": "SYSTEM", "type": "ERROR_MESSAGE",
+        "status": "DONE", "error": "Quota exceeded for this model"});
+    let failed = record(read(OK, &joined(&[user_row(0, BRIEF), other]), ""));
+    assert!(failed.failed && !failed.in_flight);
+}
