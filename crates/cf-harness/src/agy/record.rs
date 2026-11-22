@@ -442,6 +442,24 @@ impl Answer for Log {
         for (at, turn) in turns.iter_mut().enumerate() {
             turn.settle(&items[turn.from..ends[at]], &self.stops);
         }
+        // agy runs one turn at a time: a later turn that ended on its own Stop means the task's
+        // turn, still not over, is (a person's line typed while it was at work). It ends with no
+        // result, and the engine tells the chief (T-1989, 22).
+        let mut ended_without_result = Vec::new();
+        if let Some(task) = turns
+            .iter()
+            .rposition(|turn| matches!(turn.key, Key::Header(_)))
+        {
+            if !turns[task].ended() {
+                let later = turns[task + 1..]
+                    .iter()
+                    .find_map(|turn| turn.stopped.then(|| turn.stop_id.clone()).flatten());
+                if let Some(id) = later {
+                    turns[task].abandoned = true;
+                    ended_without_result.push(id);
+                }
+            }
+        }
         // The turn of the task is the latest that began with a board message (by its header);
         // what comes after it in the record, a person's typing, is none of the task's and is
         // left out of what the engine reads, so that it can neither end the task's turn, give it
@@ -488,6 +506,7 @@ impl Answer for Log {
         let at = &turns[focus];
         let mut record = Record::new();
         record.lines.unmatched_stops = unmatched;
+        record.lines.ended_without_result = ended_without_result;
         record.items = items;
         record.last_call = turns[..=focus]
             .iter()
@@ -546,6 +565,11 @@ struct Turn {
     last_error: Option<String>,
     /// Ended on agy's own Stop, with the turn's words all written.
     stopped: bool,
+    /// The identity of the Stop that ended it.
+    stop_id: Option<String>,
+    /// Over because a later turn ended on its own Stop (agy runs one turn at a time), with no
+    /// result of its own.
+    abandoned: bool,
 }
 
 impl Turn {
@@ -559,6 +583,8 @@ impl Turn {
             cut: None,
             last_error: None,
             stopped: false,
+            stop_id: None,
+            abandoned: false,
         }
     }
 
@@ -566,12 +592,18 @@ impl Turn {
     /// its steps. A Stop that comes before the record's last step of the turn (a tool's result
     /// with no answer to it yet) ends it no more than the step does: the record is behind.
     fn settle(&mut self, items: &[Item], stops: &[StopSeen]) {
-        let named = stops
+        let named: Vec<&StopSeen> = stops
             .iter()
             .filter(|stop| stop.key.as_ref().is_some_and(|key| self.key.ended_by(key)))
-            .count();
-        let behind = items.last().is_some_and(|item| item.role == Role::Tool);
-        let stopped = named >= self.ordinal && !behind && self.cut.is_none();
+            .collect();
+        // A tool's result with no answer to it yet is a record running behind; an error after it
+        // is the turn's last step, and the Stop ends it.
+        let behind =
+            self.last_error.is_none() && items.last().is_some_and(|item| item.role == Role::Tool);
+        let stopped = named.len() >= self.ordinal && !behind && self.cut.is_none();
+        if stopped {
+            self.stop_id = named.get(self.ordinal - 1).map(|stop| stop.id.clone());
+        }
         match &self.last_error {
             // Its Stop came with an error the last step: the turn failed in agy's words.
             Some(words) if stopped => self.cut = Some(Cut::Failed(words.clone())),
@@ -581,7 +613,7 @@ impl Turn {
 
     /// Whether agy's own word ended it: a Stop, or the record's interruption or error.
     fn ended(&self) -> bool {
-        self.stopped || self.cut.is_some()
+        self.stopped || self.abandoned || self.cut.is_some()
     }
 }
 

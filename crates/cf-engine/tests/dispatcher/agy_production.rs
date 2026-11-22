@@ -188,12 +188,18 @@ fn one_paste(label: &str, body: &str) {
         "delivering",
         "{label}: held for its receipt, never given up"
     );
+    // The chief's own window is the held one: its note goes to the human, never to the chief,
+    // where it would queue behind the held message (T-1989, 26).
     let told: Vec<_> = c
-        .inbox(c.id(project, "chief"))
+        .inbox(c.id(project, "human"))
         .into_iter()
         .filter(|m| m.body.contains(&format!("m-{}", note.id)) && m.kind == "note")
         .collect();
-    assert_eq!(told.len(), 1, "{label}: the chief is told once: {told:?}");
+    assert_eq!(told.len(), 1, "{label}: the human is told once: {told:?}");
+    assert!(c
+        .inbox(c.id(project, "chief"))
+        .into_iter()
+        .all(|m| !m.body.contains(&format!("m-{}", note.id)) || m.kind != "note"));
     // The record shows it at last: the delivery is confirmed, nothing pasted.
     home.user(2, &sent);
     passes(&c, 3);
@@ -1306,4 +1312,100 @@ fn agys_own_retry_errors_do_not_fail_the_task() {
     // Its Stop after the last of them, an error its last step: the task fails (N35).
     w.stop();
     assert_eq!(w.outcome().0, "failed");
+}
+
+// ---- round 2 of T-1930 (T-1989's findings 21, 22 and 26) ----
+
+/// 21: an error after a tool step fails the task at the Stop.
+#[test]
+fn an_error_after_a_tool_step_fails_the_task_at_the_stop() {
+    let w = worker();
+    let mut tool = tool_rows();
+    tool[1]["step_index"] = json!(3);
+    tool[2]["step_index"] = json!(4);
+    append(&w.home.transcript, &tool[1]);
+    append(&w.home.transcript, &tool[2]);
+    for attempt in 1..=3 {
+        append(
+            &w.home.transcript,
+            &json!({"step_index": 4 + attempt, "source": "SYSTEM", "type": "ERROR_MESSAGE",
+                "status": "DONE", "error": format!("API error (attempt {attempt}): connection refused")}),
+        );
+    }
+    assert_eq!(w.outcome(), working());
+    w.stop();
+    assert_eq!(w.outcome().0, "failed");
+}
+
+/// 22: a person's line typed while the board's turn is at work, answered and stopped: the task's
+/// turn is over with no result, and the chief is told once.
+#[test]
+fn a_persons_line_answered_while_the_task_was_at_work_ends_its_turn_with_no_result_and_one_note() {
+    let w = worker();
+    w.home.say(3, "I am checking.");
+    w.home.user(4, "Which window am I in?");
+    w.home.say(5, "This is the worker window.");
+    assert_eq!(w.outcome(), working());
+    w.home.hook("Stop", "Which window am I in?");
+    for _ in 0..3 {
+        w.c.advance(10_000);
+        passes(&w.c, 2);
+    }
+    assert_eq!(w.outcome(), working(), "no result, the task not finished");
+    assert!(w.c.finish_task(w.project, 1, "chief").is_err());
+    let told = chief_notes(&w.c, w.project, "with no result");
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("cf task cancel"), "{}", told[0]);
+}
+
+/// 22: an agy chief's window typed in while a board turn is at work is at rest after the person's
+/// own Stop: the next note goes in.
+#[test]
+fn an_agy_chief_typed_in_during_a_board_turn_takes_the_next_note() {
+    let home = Home::opened(1);
+    let c = engine(&home);
+    snap(&c, rows(""));
+    let project = agy_chief(&c, home.path());
+    passes(&c, 4);
+    let writes = pastes_of(&c);
+    c.note_from_consensflow(project, "chief", "First note.");
+    passes(&c, 4);
+    let brief = writes.borrow().last().unwrap().clone();
+    home.user(2, &brief);
+    home.say(3, "Working.");
+    home.user(4, "A person's question");
+    home.say(5, "An answer.");
+    home.hook("Stop", "A person's question");
+    for _ in 0..6 {
+        c.advance(10_000);
+        passes(&c, 2);
+    }
+    c.note_from_consensflow(project, "chief", "Second note.");
+    for _ in 0..6 {
+        c.advance(10_000);
+        passes(&c, 2);
+    }
+    assert_eq!(writes.borrow().len(), 2, "the second note was pasted");
+}
+
+/// 26: a held delivery to an agy chief tells the human once; the chief gets no note that would
+/// queue behind the held message.
+#[test]
+fn a_held_delivery_to_an_agy_chief_tells_the_human_and_not_the_chief() {
+    let home = Home::opened(1);
+    let c = engine(&home);
+    snap(&c, rows(""));
+    let project = agy_chief(&c, home.path());
+    passes(&c, 3);
+    let note = c.note_from_consensflow(project, "chief", "Review the figures.");
+    for wait in [31_000, 200_000] {
+        c.advance(wait);
+        passes(&c, 4);
+    }
+    let human = c
+        .inbox(c.id(project, "human"))
+        .into_iter()
+        .filter(|m| m.kind == "note" && m.body.contains(&format!("m-{}", note.id)))
+        .count();
+    assert_eq!(human, 1);
 }

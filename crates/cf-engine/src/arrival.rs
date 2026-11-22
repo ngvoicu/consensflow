@@ -963,11 +963,14 @@ impl Dispatcher {
         participant: &ParticipantView,
         observed: &Observed,
     ) -> Result<(), EngineError> {
-        let stops = match observed.reading.as_deref() {
-            Some(Reading::Known(known)) => known.lines.unmatched_stops.clone(),
+        let (stops, unfinished) = match observed.reading.as_deref() {
+            Some(Reading::Known(known)) => (
+                known.lines.unmatched_stops.clone(),
+                known.lines.ended_without_result.clone(),
+            ),
             _ => return Ok(()),
         };
-        if stops.is_empty() {
+        if stops.is_empty() && unfinished.is_empty() {
             return Ok(());
         }
         let task = self
@@ -989,6 +992,32 @@ impl Dispatcher {
             return Ok(());
         };
         let mut told_now = false;
+        for stop in unfinished {
+            let opening = format!("agy's Stop {} ended the turn", stop_tag(&stop));
+            let told = self
+                .seams
+                .ledger
+                .borrow()
+                .newest_own_note(recipient, &opening)?
+                .is_some();
+            if told {
+                continue;
+            }
+            let body = format!(
+                "{opening} of @{who}'s window{what} with no result: a line typed in the window was answered while the task was at work, and agy runs one turn at a time. Look at the window, where the answer is. The task has no result to finish with: cancel it with `cf task cancel` and add it again with `cf task add`, so that it starts in a fresh window.",
+                who = participant.handle,
+            );
+            self.seams.ledger.borrow_mut().note(
+                project.id,
+                &NewNote {
+                    from: None,
+                    to: to.clone(),
+                    task: number,
+                    body,
+                },
+            )?;
+            told_now = true;
+        }
         for stop in stops {
             // One note for each Stop, ever: the ledger holds the ones told (before a restart too).
             let opening = format!("agy's Stop {} ended a turn", stop_tag(&stop));
@@ -1035,9 +1064,17 @@ impl Dispatcher {
                 .map(|thread| thread.task.requester),
             None => None,
         };
+        // A note to the chief's own window would queue behind the very message it tells of: the
+        // human is told (T-1989, 26).
         let to = requester
             .filter(|requester| *requester != message.recipient)
-            .unwrap_or_else(|| "chief".to_owned());
+            .unwrap_or_else(|| {
+                if message.recipient_role == "chief" {
+                    "human".to_owned()
+                } else {
+                    "chief".to_owned()
+                }
+            });
         // The way on that never pastes twice: the task, called off and added again, begins in a
         // fresh window (a cancel stops the window a task's brief went into).
         let way = message.task_number.map_or_else(String::new, |number| {

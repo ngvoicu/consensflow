@@ -216,6 +216,10 @@ pub struct Lines {
     /// hook, T-1906): the turn stays in flight, and the engine tells whoever can act, once for
     /// each Stop, by its identity, ever (T-1929, 18).
     pub unmatched_stops: Vec<String>,
+    /// The identity of the Stop of a later turn (a person's line typed while the task's turn was
+    /// at work) that ended the task's turn with no result of its own, where its harness runs one
+    /// turn at a time (agy, T-1989, 22): the engine tells the chief once.
+    pub ended_without_result: Vec<String>,
 }
 
 /// A monitor a turn armed that its harness has said no end of: its task's id, what its

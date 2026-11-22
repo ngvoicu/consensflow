@@ -616,8 +616,9 @@ fn a_typed_line_after_the_board_message_neither_ends_its_turn_nor_is_read() {
         said_row(3, "This is the worker window."),
     ]);
     let typed = stop(OK, "Which window am I in?");
+    // The person's Stop ends nothing with a result (it ends the board's turn with none, finding
+    // 22): what the person's turn said is never the task's answer.
     let open = record(read(OK, &transcript, &typed));
-    assert!(open.in_flight, "the board's turn has no Stop of its own");
     assert!(no_answer_is_complete(&open));
     assert_eq!(
         words(&open),
@@ -839,4 +840,68 @@ fn a_cut_stream_whose_last_failed_step_has_no_retry_after_it_fails_the_turn() {
         .as_deref()
         .is_some_and(|words| words.contains("connection reset by peer")));
     assert!(no_answer_is_complete(&over));
+}
+
+// ---- round 2 of T-1930 (T-1989's findings 21 and 22) ----
+
+fn tool_pair(first: usize) -> Vec<Value> {
+    let tool = rows(&fixture("tool"));
+    let mut call = tool[1].clone();
+    let mut result = tool[2].clone();
+    call["step_index"] = json!(first);
+    result["step_index"] = json!(first + 1);
+    vec![call, result]
+}
+
+/// 21: an error after a tool step (a tool call, its result, then agy's errors with no model step)
+/// is the turn's last step at the Stop: it fails in agy's words, and is no record running behind.
+#[test]
+fn an_error_after_a_tool_step_fails_the_turn_at_the_stop() {
+    let mut steps = vec![user_row(0, BRIEF)];
+    steps.extend(tool_pair(1));
+    steps.push(retry_row(3, 1));
+    steps.push(retry_row(4, 2));
+    let text = joined(&steps);
+    assert!(record(read(OK, &text, "")).in_flight);
+    let over = record(read(OK, &text, &stop(OK, BRIEF)));
+    assert!(over.failed && !over.in_flight);
+    assert_eq!(over.settlement, Settlement::Settled);
+    // A tool result with no error after it is still a record running behind.
+    let mut behind = vec![user_row(0, BRIEF)];
+    behind.extend(tool_pair(1));
+    assert!(record(read(OK, &joined(&behind), &stop(OK, BRIEF))).in_flight);
+}
+
+/// 22: a person's line typed while the board's turn is at work, answered and stopped by its own
+/// Stop: agy runs one turn at a time, so the board's turn is over, with no result, and the engine
+/// is told (`Lines::ended_without_result`).
+#[test]
+fn a_later_turns_own_stop_ends_the_task_turn_with_no_result() {
+    let transcript = joined(&[
+        user_row(0, BRIEF),
+        said_row(1, "I am checking."),
+        user_row(2, "Which window am I in?"),
+        said_row(3, "This is the worker window."),
+    ]);
+    let typed = stop(OK, "Which window am I in?");
+    let over = record(read(OK, &transcript, &typed));
+    assert!(!over.in_flight);
+    assert_eq!(over.settlement, Settlement::Settled);
+    assert!(no_answer_is_complete(&over));
+    assert_eq!(
+        words(&over),
+        [
+            (Role::User, BRIEF.to_owned()),
+            (Role::Assistant, "I am checking.".to_owned())
+        ]
+    );
+    assert_eq!(over.lines.ended_without_result.len(), 1);
+    // Before that Stop the person's turn is at work.
+    let working = record(read(OK, &transcript, ""));
+    assert!(working.in_flight && working.lines.ended_without_result.is_empty());
+    // With the board turn's own Stop there is a result and nothing to tell.
+    let both = format!("{typed}{}", stop(OK, BRIEF));
+    let done = record(read(OK, &transcript, &both));
+    assert!(done.lines.ended_without_result.is_empty());
+    assert!(done.items.last().unwrap().complete);
 }
