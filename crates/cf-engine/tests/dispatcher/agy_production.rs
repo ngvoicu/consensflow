@@ -1303,4 +1303,7 @@ fn agys_own_retry_errors_do_not_fail_the_task() {
         );
         assert_eq!(w.outcome(), working(), "after attempt {attempt}");
     }
+    // Its Stop after the last of them, an error its last step: the task fails (N35).
+    w.stop();
+    assert_eq!(w.outcome().0, "failed");
 }

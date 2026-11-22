@@ -221,17 +221,6 @@ fn an_escape_ends_the_turn_aborted_with_no_stop_and_the_next_message_ends_on_its
 }
 
 #[test]
-fn any_other_error_step_fails_the_turn_in_agys_own_words() {
-    let mut text = first(&fixture("ok"), 1);
-    text.push_str(r#"{"step_index":1,"source":"SYSTEM","type":"ERROR_MESSAGE","status":"DONE","error":"model overloaded","content":"Error: model overloaded"}"#);
-    text.push('\n');
-    let record = record(read(OK, &text, ""));
-    assert!(record.failed);
-    assert_eq!(record.failure.as_deref(), Some("model overloaded"));
-    assert_eq!(record.settlement, Settlement::Settled);
-}
-
-#[test]
 fn a_conversation_with_no_transcript_yet_is_a_record_not_there() {
     let home = tempfile::tempdir().unwrap();
     let env = Env::from_vars([("HOME", home.path().to_str().unwrap())]);
@@ -766,7 +755,7 @@ fn retry_row(step: usize, attempt: usize) -> Value {
 /// With its model endpoint refused agy writes an error step for each of its own retries while it
 /// still runs: none of them fails the turn, and the turn stays in flight (no Stop, no end).
 #[test]
-fn an_error_step_that_is_one_of_agys_own_retries_is_no_failed_turn() {
+fn an_error_step_that_is_one_of_agys_own_retries_is_no_failed_turn_before_its_stop() {
     let mut steps = vec![user_row(0, BRIEF)];
     for attempt in 1..=8 {
         steps.push(retry_row(attempt, attempt));
@@ -774,18 +763,45 @@ fn an_error_step_that_is_one_of_agys_own_retries_is_no_failed_turn() {
         assert!(open.in_flight && !open.failed, "after attempt {attempt}");
         assert_eq!(open.settlement, Settlement::InFlight);
     }
-    // Its own Stop still ends the turn, with no failure.
+    // Its own Stop after the last of them ends the turn, failed in agy's words (N35).
     let over = record(read(OK, &joined(&steps), &stop(OK, BRIEF)));
-    assert!(!over.in_flight && !over.failed);
+    assert!(!over.in_flight && over.failed);
 }
 
-/// An error step that is none of its retries still fails the turn in agy's words.
+/// N35 (T-1955), 1 and 2: any error step before the turn's own Stop is a turn at work; at the Stop
+/// a turn whose last step is an error reads failed and settled, in agy's words (a retry notice, a
+/// model step with status ERROR and any other error included).
 #[test]
-fn an_error_step_that_is_not_a_retry_still_fails_the_turn() {
+fn an_error_step_is_a_turn_at_work_until_the_stop_and_a_failed_one_at_it() {
     let other = json!({"step_index": 1, "source": "SYSTEM", "type": "ERROR_MESSAGE",
         "status": "DONE", "error": "Quota exceeded for this model"});
-    let failed = record(read(OK, &joined(&[user_row(0, BRIEF), other]), ""));
-    assert!(failed.failed && !failed.in_flight);
+    let steps = joined(&[user_row(0, BRIEF), other]);
+    let working = record(read(OK, &steps, ""));
+    assert!(working.in_flight && !working.failed);
+    let over = record(read(OK, &steps, &stop(OK, BRIEF)));
+    assert!(over.failed && !over.in_flight);
+    assert_eq!(over.settlement, Settlement::Settled);
+    assert_eq!(
+        over.failure.as_deref(),
+        Some("Quota exceeded for this model")
+    );
+    // The last of agy's own retries, then its Stop.
+    let retries = joined(&[user_row(0, BRIEF), retry_row(1, 1), retry_row(2, 2)]);
+    let over = record(read(OK, &retries, &stop(OK, BRIEF)));
+    assert!(over.failed && !over.in_flight);
+    // A step after the error (agy went on and answered) leaves no failure at the Stop.
+    let recovered = joined(&[user_row(0, BRIEF), retry_row(1, 1), said_row(2, "Seven.")]);
+    let over = record(read(OK, &recovered, &stop(OK, BRIEF)));
+    assert!(!over.failed && !over.in_flight);
+    assert_eq!(over.items.last().unwrap().text.as_ref(), "Seven.");
+    // A cut stream's last failed model step at its Stop (the same end, seen with a hook).
+    let mut cut = vec![user_row(0, BRIEF)];
+    cut.push(cut_row(1));
+    cut.push(retry_row(2, 1));
+    cut.push(cut_row(3));
+    let over = record(read(OK, &joined(&cut), &stop(OK, BRIEF)));
+    assert!(over.failed && !over.in_flight);
+    assert!(no_answer_is_complete(&over));
 }
 
 fn cut_row(step: usize) -> Value {

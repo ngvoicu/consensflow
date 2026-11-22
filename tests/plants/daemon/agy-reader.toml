@@ -679,15 +679,14 @@ find = '''            let told = self
 replace = '''            let told = false;'''
 
 [[plant]]
-name = "agy reader: one of agy's own retries fails the turn"
-meant = "an_error_step_that_is_one_of_agys_own_retries_is_no_failed_turn"
+name = "agy reader: an error step before the turn's Stop fails the turn"
+meant = "an_error_step_that_is_one_of_agys_own_retries_is_no_failed_turn_before_its_stop"
 runs = ["agy-record"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
-find = '''                Step::Error(words) if words.starts_with(RETRY) => {}
-'''
-replace = ''''''
+find = '''                Step::Error(words) => turn.last_error = Some(words.clone()),'''
+replace = '''                Step::Error(words) => turn.cut = Some(Cut::Failed(words.clone())),'''
 
 [[plant]]
 name = "agy reader: the last failed model step is no end of the turn"
@@ -698,3 +697,13 @@ runs = ["agy-record"]
 file = "crates/cf-harness/src/agy/record.rs"
 find = '''                turn.cut.get_or_insert(Cut::Failed(words.clone()));'''
 replace = '''                let _ = words;'''
+
+[[plant]]
+name = "agy reader: a Stop after an error as the last step is no failure"
+meant = "an_error_step_is_a_turn_at_work_until_the_stop_and_a_failed_one_at_it"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''            Some(words) if stopped => self.cut = Some(Cut::Failed(words.clone())),'''
+replace = '''            Some(_) if stopped => self.stopped = true,'''

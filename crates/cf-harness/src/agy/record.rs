@@ -48,10 +48,6 @@ use crate::shared::record::jsonl::Stop;
 use crate::shared::record::reading::{null_record, Item, Record, Role, Settlement};
 use crate::shared::window_args::AGY_OPENING;
 
-/// How the error step of one of agy's own retries begins (T-1939: with its model endpoint refused
-/// or cut, agy writes one for each attempt while it still runs).
-const RETRY: &str = "API error (attempt ";
-
 /// The words an Escape leaves as an error step.
 const INTERRUPTED: &str = "The stream was interrupted";
 
@@ -387,8 +383,9 @@ impl Answer for Log {
                     calls,
                     call,
                     done,
-                    ..
+                    failed,
                 } => {
+                    turn.last_error.clone_from(failed);
                     if *calls > 0 {
                         turn.last_call.clone_from(call);
                         // The call is a tool item: it cuts the words before it from the answer
@@ -401,20 +398,18 @@ impl Answer for Log {
                     }
                 }
                 Step::Result(words) => {
+                    turn.last_error = None;
                     if !turn.opening {
                         items.push(item(said, Role::Tool, words, id, said.done));
                     }
                 }
-                // One of agy's own retries (`API error (attempt N): …`, written while it still
-                // runs): the turn is not over, and only its Stop or a later error ends it.
-                Step::Error(words) if words.starts_with(RETRY) => {}
-                Step::Error(words) => {
-                    turn.cut = Some(if words.contains(INTERRUPTED) {
-                        Cut::Interrupted
-                    } else {
-                        Cut::Failed(words.clone())
-                    });
+                // An Escape's step is the turn's own end. Any other error step (one of agy's own
+                // retries, `API error (attempt N)`, a refusal) is a turn still at work: only
+                // agy's Stop after it, with it the turn's last step, fails the turn (N35).
+                Step::Error(words) if words.contains(INTERRUPTED) => {
+                    turn.cut = Some(Cut::Interrupted);
                 }
+                Step::Error(words) => turn.last_error = Some(words.clone()),
             }
         }
         // A failed model step is one of agy's own retries where a notice of it follows (agy
@@ -547,6 +542,8 @@ struct Turn {
     from: usize,
     last_call: Option<Arc<LastCall>>,
     cut: Option<Cut>,
+    /// What agy said in the error step the turn's last step is, where it is one.
+    last_error: Option<String>,
     /// Ended on agy's own Stop, with the turn's words all written.
     stopped: bool,
 }
@@ -560,6 +557,7 @@ impl Turn {
             from,
             last_call: None,
             cut: None,
+            last_error: None,
             stopped: false,
         }
     }
@@ -573,7 +571,12 @@ impl Turn {
             .filter(|stop| stop.key.as_ref().is_some_and(|key| self.key.ended_by(key)))
             .count();
         let behind = items.last().is_some_and(|item| item.role == Role::Tool);
-        self.stopped = named >= self.ordinal && !behind && self.cut.is_none();
+        let stopped = named >= self.ordinal && !behind && self.cut.is_none();
+        match &self.last_error {
+            // Its Stop came with an error the last step: the turn failed in agy's words.
+            Some(words) if stopped => self.cut = Some(Cut::Failed(words.clone())),
+            _ => self.stopped = stopped,
+        }
     }
 
     /// Whether agy's own word ended it: a Stop, or the record's interruption or error.
