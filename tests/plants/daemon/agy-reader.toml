@@ -411,8 +411,8 @@ runs = ["agy-record"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
-find = '''named >= self.ordinal &&'''
-replace = '''true &&'''
+find = '''let stopped = named.len() >= self.ordinal &&'''
+replace = '''let stopped = true &&'''
 
 [[plant]]
 name = "agy reader: a Stop of another message ends a turn"
@@ -451,8 +451,8 @@ runs = ["agy-record"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
-find = '''named >= self.ordinal'''
-replace = '''named >= 1'''
+find = '''named.len() >= self.ordinal && !behind'''
+replace = '''named.len() >= 1 && !behind'''
 
 [[plant]]
 name = "agy reader: the opening exchange is a turn of the record"
@@ -481,7 +481,7 @@ runs = ["agy-dispatcher"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/arrival.rs"
-find = '''        if stops.is_empty() {'''
+find = '''        if stops.is_empty() && unfinished.is_empty() {'''
 replace = '''        if true {'''
 
 [[plant]]
@@ -550,24 +550,14 @@ find = '''        items.truncate(kept);
 replace = ''''''
 
 [[plant]]
-name = "agy reader: a person's turn ending ends the task's"
-meant = "a_typed_line_after_the_board_message_neither_ends_its_turn_nor_is_read"
-runs = ["agy-record"]
-
-[[plant.edit]]
-file = "crates/cf-harness/src/agy/record.rs"
-find = '''let over = turns[last].ended() && task.is_none_or(|task| turns[task].ended());'''
-replace = '''let over = turns[last].ended();'''
-
-[[plant]]
 name = "agy reader: a Stop before the answer to the last tool result ends the turn"
 meant = "a_stop_before_the_answer_to_the_last_tool_result_is_no_end_yet"
 runs = ["agy-record"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
-find = '''named >= self.ordinal && !behind && self.cut.is_none()'''
-replace = '''named >= self.ordinal && self.cut.is_none()'''
+find = '''!behind && self.cut.is_none();'''
+replace = '''self.cut.is_none();'''
 
 [[plant]]
 name = "agy reader: a turn stopped by Escape has a complete answer"
@@ -668,13 +658,15 @@ runs = ["agy-dispatcher"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/arrival.rs"
-find = '''            let told = self
+find = '''ended a turn", stop_tag(&stop));
+            let told = self
                 .seams
                 .ledger
                 .borrow()
                 .newest_own_note(recipient, &opening)?
                 .is_some();'''
-replace = '''            let told = false;'''
+replace = '''ended a turn", stop_tag(&stop));
+            let told = false;'''
 
 [[plant]]
 name = "agy reader: an error step before the turn's Stop fails the turn"
@@ -713,10 +705,8 @@ runs = ["agy-record"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
-find = '''let behind = self.last_error.is_none()
-            && items'''
-replace = '''let behind = true
-            && items'''
+find = '''self.last_error.is_none() && items.last()'''
+replace = '''true && items.last()'''
 
 [[plant]]
 name = "agy reader: a later turn's own Stop ends no task turn"
