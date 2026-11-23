@@ -23,6 +23,8 @@ pub enum FeedError {
     NotesUnreadable(String),
     #[error("release notes exceed 64 KiB")]
     NotesTooLong,
+    #[error("tauri.conf.json states no usable macOS minimumSystemVersion: {0}")]
+    NoMinimum(String),
     #[error("could not write {path}: {cause}")]
     Unwritable { path: String, cause: String },
 }
@@ -39,6 +41,31 @@ pub struct Build<'a> {
     pub archive: &'a str,
     /// The archive's signature.
     pub signature: &'a str,
+    /// The oldest macOS the build runs on, as the app's configuration states it.
+    pub minimum_macos: &'a str,
+}
+
+/// The oldest macOS the app's configuration (`app/src-tauri/tauri.conf.json`,
+/// `bundle.macOS.minimumSystemVersion`) says the build runs on. The feed carries
+/// it, so that an installed app on an older Mac refuses an update it could not
+/// open. Windows states none in the configuration, so the feed names none.
+pub fn minimum_macos(repo: &Path) -> Result<String, FeedError> {
+    let file = repo.join("app").join("src-tauri").join("tauri.conf.json");
+    let text = fs::read_to_string(&file)
+        .map_err(|cause| FeedError::NoMinimum(format!("{}: {cause}", file.display())))?;
+    let json: Value = serde_json::from_str(&text)
+        .map_err(|cause| FeedError::NoMinimum(format!("{}: {cause}", file.display())))?;
+    let minimum = json
+        .pointer("/bundle/macOS/minimumSystemVersion")
+        .and_then(Value::as_str)
+        .ok_or_else(|| FeedError::NoMinimum(format!("{} has none", file.display())))?;
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    if !minimum.split('.').all(digits) || minimum.split('.').count() > 3 {
+        return Err(FeedError::NoMinimum(format!(
+            "\"{minimum}\" is not a version"
+        )));
+    }
+    Ok(minimum.to_string())
 }
 
 /// The release notes in the file at `path`: its text without the blank around it.
@@ -65,6 +92,9 @@ pub fn render(build: &Build) -> String {
                 "url": format!("{DOWNLOADS}/v{}/{}", build.version, build.archive),
                 "signature": build.signature,
             },
+        },
+        "consensflow": {
+            "minimum_system": { "macos": build.minimum_macos },
         },
     });
     format!("{}\n", js::stringify(&entry))

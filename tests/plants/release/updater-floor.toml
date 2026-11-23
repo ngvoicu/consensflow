@@ -1,0 +1,50 @@
+# The update feed's minimum system version (T-2115): the release tools write the oldest macOS a
+# build runs on from the app's configuration, and the installed app reads it before it downloads
+# anything and stays on its version when its Mac is older (an app replaced by one that will not
+# open is the loss). Plants: the comparison left out, the field ignored by the check, the refusal
+# not acted on, and the tool writing something else than the configuration states.
+
+[run]
+floor-app = ["cargo", "xtask", "app", "test", "updates::"]
+release-lib = ["cargo", "test", "--offline", "-p", "cf-release", "--lib"]
+prepare-update = ["cargo", "test", "--offline", "-p", "cf-release", "--test", "prepare_update"]
+
+[[plant]]
+name = "update floor: a Mac older than the minimum is let through"
+meant = "a_mac_below_the_minimum_refuses_with_both_versions_named"
+runs = ["floor-app"]
+
+[[plant.edit]]
+file = "app/src-tauri/src/updates/floor.rs"
+find = "if at_least(&have, &minimum) {"
+replace = "if at_least(&have, &minimum) || true {"
+
+[[plant]]
+name = "update floor: the feed's field is not read"
+meant = "an_update_that_needs_a_newer_macos_is_refused_before_anything_is_downloaded"
+runs = ["floor-app"]
+
+[[plant.edit]]
+file = "app/src-tauri/src/updates/floor.rs"
+find = '.pointer("/consensflow/minimum_system")?'
+replace = '.pointer("/consensflow/minimum_systems")?'
+
+[[plant]]
+name = "update floor: a refusal is dropped and the update offered"
+meant = "an_update_that_needs_a_newer_macos_is_refused_before_anything_is_downloaded"
+runs = ["floor-app"]
+
+[[plant.edit]]
+file = "app/src-tauri/src/updates/check.rs"
+find = "    if refusal.is_some() {"
+replace = "    if false {"
+
+[[plant]]
+name = "update floor: the feed names a minimum the configuration does not state"
+meant = "the_feed_carries_the_minimum_macos_the_configuration_states"
+runs = ["release-lib", "prepare-update"]
+
+[[plant.edit]]
+file = "tools/cf-release/src/update/feed.rs"
+find = '"minimum_system": { "macos": build.minimum_macos },'
+replace = '"minimum_system": { "macos": "13.5" },'

@@ -8,12 +8,13 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tauri_plugin_updater::Update;
 
 mod check;
+mod floor;
 #[cfg(target_os = "macos")]
 mod relaunch;
 
 use check::{check_by_page, check_in_app, Found};
 #[cfg(test)]
-use check::{describe_check_error, test_update_url, validate_release};
+use check::{describe_check_error, judge, test_update_url, validate_release};
 pub(crate) use check::{feed_unavailable, ReleaseInfo};
 #[cfg(target_os = "macos")]
 pub(crate) use relaunch::relaunch_installed;
@@ -489,6 +490,17 @@ impl UpdateManager {
     /// What a check found becomes the state: available, or nothing newer.
     fn found(&self, found: Found) {
         let mut state = self.state();
+        if let Some(refusal) = found.refusal {
+            state.snapshot.phase = Phase::Error;
+            state.snapshot.error = Some(refusal);
+            state.pending = None;
+            state.snapshot.available = None;
+            state.snapshot.page = None;
+            state.snapshot.last_checked = time::OffsetDateTime::now_utc()
+                .format(&time::format_description::well_known::Rfc3339)
+                .ok();
+            return;
+        }
         state.snapshot.phase = if found.available.is_some() {
             Phase::Available
         } else {
@@ -1224,6 +1236,120 @@ mod tests {
                     );
                 }
             });
+            server.join().unwrap();
+        }
+    }
+
+    /// A feed that names a minimum system, served once on a local port, and what the app does
+    /// with it on a system of `running` version. The server answers one request: a second
+    /// one (an archive) would find nobody.
+    #[cfg(target_os = "macos")]
+    fn check_against_feed(
+        minimum: Option<&str>,
+        running: &str,
+    ) -> (Found, UpdateManager, std::thread::JoinHandle<usize>) {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.config_mut().plugins.0.insert(
+            "updater".into(),
+            json!({"pubkey": conf["plugins"]["updater"]["pubkey"], "dangerousInsecureTransportProtocol": true}),
+        );
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_updater::Builder::new().build())
+            .build(context)
+            .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(false).unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let mut doc = release("9.0.0");
+        if let Some(minimum) = minimum {
+            doc["consensflow"]["minimum_system"] = json!({"macos": minimum, "windows": "99.0"});
+        }
+        let body = serde_json::to_vec(&doc).unwrap();
+        let server = std::thread::spawn(move || {
+            let mut served = 0;
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+                .unwrap();
+            let mut header = Vec::new();
+            while !header.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                socket.read_exact(&mut byte).unwrap();
+                header.push(byte[0]);
+            }
+            write!(socket, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n", body.len()).unwrap();
+            socket.write_all(&body).unwrap();
+            served += 1;
+            // Anything that asks again within a moment is a download.
+            listener.set_nonblocking(true).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            while listener.accept().is_ok() {
+                served += 1;
+            }
+            served
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let manager = UpdateManager::new("0.1.0", dir.path().join("prefs.json"));
+        let snapshot = manager.snapshot();
+        let found = tauri::async_runtime::block_on(async {
+            let pending = app
+                .updater_builder()
+                .target("darwin-aarch64")
+                .endpoints(vec![endpoint.parse().unwrap()])
+                .unwrap()
+                .no_proxy()
+                .executable_path(dir.path().join("Test.app/Contents/MacOS/app"))
+                .build()
+                .unwrap()
+                .check()
+                .await
+                .unwrap();
+            judge(pending, &snapshot, None, Some(running)).unwrap()
+        });
+        (found, manager, server)
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_update_that_needs_a_newer_macos_is_refused_before_anything_is_downloaded() {
+        let (found, manager, server) = check_against_feed(Some("15.4"), "14.6");
+        assert!(found.pending.is_none() && found.available.is_none());
+        manager.found(found);
+        let snapshot = manager.snapshot();
+        assert_eq!(snapshot.phase, Phase::Error);
+        assert_eq!(
+            snapshot.error.as_deref(),
+            Some("This update needs macOS 15.4 or later. This Mac has macOS 14.6.")
+        );
+        assert!(snapshot.available.is_none());
+        // Nothing to download, and nothing was asked of the server but the feed.
+        let result = tauri::async_runtime::block_on(manager.download(|_| {}));
+        assert_eq!(result.unwrap_err(), "Check for updates before downloading");
+        assert_eq!(server.join().unwrap(), 1);
+        // It keeps working: a check again is allowed.
+        assert!(manager.begin_check());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_update_a_mac_can_run_is_offered_whatever_the_minimum_names() {
+        for (minimum, running) in [
+            (Some("15.4"), "15.4"),
+            (Some("15.4"), "26.0"),
+            (Some("15.4"), "27.1"),
+            (None, "10.15"),
+        ] {
+            let (found, manager, server) = check_against_feed(minimum, running);
+            assert!(found.refusal.is_none(), "{minimum:?} on {running}");
+            assert!(found.pending.is_some());
+            manager.found(found);
+            let snapshot = manager.snapshot();
+            assert_eq!(snapshot.phase, Phase::Available);
+            assert_eq!(snapshot.available.unwrap().version, "9.0.0");
             server.join().unwrap();
         }
     }

@@ -130,12 +130,14 @@ fn run(env: &Env, args: &[OsString], _console: &mut Console) -> Result<(), Failu
     let signature = signature::read(&options.signature).map_err(failed)?;
     let asset = archive::inspect(&options.archive, &bundle).map_err(failed)?;
 
+    let minimum = feed::minimum_macos(&options.repo).map_err(failed)?;
     let entry = feed::render(&feed::Build {
         version: &bundle.version,
         notes: &notes,
         date: &options.date,
         archive: &asset,
         signature: &signature,
+        minimum_macos: &minimum,
     });
     feed::write(&options.output, &entry).map_err(failed)
 }

@@ -329,7 +329,9 @@ pub fn write_sources(repo: &Path, version: &str) {
     .unwrap();
     fs::write(
         repo.join("app").join("src-tauri").join("tauri.conf.json"),
-        format!(r#"{{"version":"{version}"}}"#),
+        format!(
+            r#"{{"version":"{version}","bundle":{{"macOS":{{"minimumSystemVersion":"15.4"}}}}}}"#
+        ),
     )
     .unwrap();
 }

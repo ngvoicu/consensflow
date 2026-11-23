@@ -24,7 +24,7 @@
 
 run_limit_minutes = 10
 rebuild = ["cargo", "xtask", "build-cf", "--offline"]
-tables = ["feeds", "publish", "workflow", "installers", "portable", "updater", "updater-product", "tooling", "sidecar", "drivers", "update", "sign-mac", "packaged", "wiring", "live-models", "live-windows", "windows-runner", "release-commands", "ci-times", "ci-gate", "live-app", "tauri-2-12", "identity"]
+tables = ["feeds", "publish", "workflow", "installers", "portable", "updater", "updater-product", "updater-floor", "tooling", "sidecar", "drivers", "update", "sign-mac", "packaged", "wiring", "live-models", "live-windows", "windows-runner", "release-commands", "ci-times", "ci-gate", "live-app", "tauri-2-12", "identity"]
 
 [run]
 # The smoke's readers of evidence (processes, daemon, ledger), and of the terminal command.

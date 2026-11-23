@@ -11,6 +11,9 @@ pub(super) struct Found {
     pub(super) pending: Option<Update>,
     pub(super) available: Option<ReleaseInfo>,
     pub(super) page: Option<String>,
+    /// Why the update the feed names is not offered: this system is older than the
+    /// one the update needs. The app stays on its version.
+    pub(super) refusal: Option<String>,
 }
 
 /// The signed update the feed offers this platform, checked, for the app to
@@ -57,10 +60,27 @@ pub(super) async fn check_in_app<R: Runtime>(
             });
     }
     let updater = builder.build().map_err(|e| e.to_string())?;
-    let mut pending = updater
+    let pending = updater
         .check()
         .await
         .map_err(|e| describe_check_error(snapshot.channel, e))?;
+    judge(
+        pending,
+        snapshot,
+        fixture,
+        super::floor::running_version().as_deref(),
+    )
+}
+
+/// What the update the feed named, if it named one, comes to: checked as a release,
+/// then held to the system it runs on (`running`, its version) before anything of
+/// it is downloaded.
+pub(super) fn judge(
+    mut pending: Option<Update>,
+    snapshot: &UpdateSnapshot,
+    fixture: Option<url::Url>,
+    running: Option<&str>,
+) -> Result<Found, String> {
     let available = pending
         .as_ref()
         .map(|update| {
@@ -72,6 +92,17 @@ pub(super) async fn check_in_app<R: Runtime>(
             )
         })
         .transpose()?;
+    let refusal = pending
+        .as_ref()
+        .and_then(|update| super::floor::refusal(&update.raw_json, super::floor::THIS, running?));
+    if refusal.is_some() {
+        return Ok(Found {
+            pending: None,
+            available: None,
+            page: None,
+            refusal,
+        });
+    }
     if let (Some(endpoint), Some(update)) = (fixture, pending.as_mut()) {
         update.download_url = endpoint.join("archive").map_err(|e| e.to_string())?;
     }
@@ -79,6 +110,7 @@ pub(super) async fn check_in_app<R: Runtime>(
         pending,
         available,
         page: None,
+        refusal: None,
     })
 }
 
@@ -89,6 +121,16 @@ pub(super) async fn check_by_page(snapshot: &UpdateSnapshot) -> Result<Found, St
         crate::update_page::read_feed(snapshot.channel.endpoint(), snapshot.channel).await?;
     let available =
         crate::update_page::newer_release(&snapshot.current_version, snapshot.channel, &document)?;
+    if available.is_some() {
+        if let Some(refusal) = super::floor::refusal_here(&document) {
+            return Ok(Found {
+                pending: None,
+                available: None,
+                page: None,
+                refusal: Some(refusal),
+            });
+        }
+    }
     let page = available
         .as_ref()
         .map(|release| crate::update_page::page_of(&release.version));
@@ -96,6 +138,7 @@ pub(super) async fn check_by_page(snapshot: &UpdateSnapshot) -> Result<Found, St
         pending: None,
         available,
         page,
+        refusal: None,
     })
 }
 

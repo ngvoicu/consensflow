@@ -37,8 +37,8 @@ fn builds_correct_deterministic_tauri_metadata_on_the_happy_path() {
         entry["platforms"]["darwin-aarch64"]["signature"],
         fs::read_to_string(&release.signature).unwrap().trim()
     );
-    assert!(entry.get("consensflow").is_none());
-    assert_eq!(entry.as_object().unwrap().len(), 4);
+    assert_eq!(entry["consensflow"]["minimum_system"]["macos"], "15.4");
+    assert_eq!(entry.as_object().unwrap().len(), 5);
 
     // Run again, it writes the same bytes.
     let first = fs::read(&release.output).unwrap();
@@ -256,4 +256,49 @@ fn the_binary_ends_with_the_status_the_workflow_reads_and_says_it_on_stderr() {
         refused.stderr,
         "cf-release prepare-update: channel must be alpha or stable\n"
     );
+}
+
+fn set_minimum(release: &Release, minimum: Option<&str>) {
+    let conf = release
+        .repo
+        .join("app")
+        .join("src-tauri")
+        .join("tauri.conf.json");
+    let mut json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&conf).unwrap()).unwrap();
+    json["bundle"] = match minimum {
+        Some(minimum) => serde_json::json!({"macOS": {"minimumSystemVersion": minimum}}),
+        None => serde_json::json!({}),
+    };
+    fs::write(&conf, json.to_string()).unwrap();
+}
+
+#[test]
+fn the_feed_carries_the_minimum_macos_the_configuration_states() {
+    let release = Release::new();
+    set_minimum(&release, Some("14.6"));
+    release.run(&[]).finished();
+    assert_eq!(
+        release.entry()["consensflow"]["minimum_system"]["macos"],
+        "14.6"
+    );
+}
+
+#[test]
+fn a_configuration_without_a_minimum_writes_no_feed() {
+    let release = Release::new();
+    set_minimum(&release, None);
+    release
+        .run(&[])
+        .refused("tauri.conf.json states no usable macOS minimumSystemVersion");
+    assert!(!release.output.exists());
+}
+
+#[test]
+fn a_minimum_that_is_not_a_version_writes_no_feed() {
+    let release = Release::new();
+    set_minimum(&release, Some("fifteen"));
+    release
+        .run(&[])
+        .refused("tauri.conf.json states no usable macOS minimumSystemVersion");
 }
