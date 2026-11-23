@@ -54,7 +54,7 @@ use cf_publish::version::Version;
 use cf_release::version::source_version;
 
 use super::github::{finish_by_hand, Left, Watched};
-use super::{notes_at, plain_of, refused, short, Error, Options, Release, ALPHA_FEED, STABLE_FEED};
+use super::{notes_at, plain_of, refused, short, Error, Options, Release};
 use crate::process::Invocation;
 
 /// The files a version change changes, and nothing else, as the checkout names them.
@@ -96,10 +96,7 @@ pub(super) fn release(release: &mut Release, options: &Options) -> Result<String
     let tag = format!("v{plain}");
     release.tag_is_new(&tag)?;
 
-    let alpha_feed = super::feeds_moved(alpha)
-        .into_iter()
-        .next()
-        .unwrap_or_else(|| ALPHA_FEED.to_owned());
+    let alpha_feed = release.rolling_feed(alpha)?;
     let alpha_served = release.served_by(&alpha_feed)?;
     if alpha_served.as_str() != alpha {
         return Err(refused(format!(
@@ -107,12 +104,14 @@ pub(super) fn release(release: &mut Release, options: &Options) -> Result<String
         )));
     }
     let ours = Version::parse(&plain).map_err(|cause| refused(cause.to_string()))?;
-    let stable_served = release.served_by(STABLE_FEED)?;
+    let stable_feed = release.rolling_feed(&plain)?;
+    let stable_served = release.served_by(&stable_feed)?;
     if stable_served >= ours {
         return Err(refused(format!(
-            "{STABLE_FEED} already serves {stable_served}: {plain} was released, or a later version"
+            "{stable_feed} already serves {stable_served}: {plain} was released, or a later version"
         )));
     }
+    release.minimum_fits(&commit, &plain)?;
     let branch = format!("release/{plain}");
     branch_is_new(release, &branch, &tag, &commit)?;
 
@@ -165,7 +164,7 @@ pub(super) fn release(release: &mut Release, options: &Options) -> Result<String
         left: Left::Tag(&tag),
         head: None,
     })?;
-    let moved = super::feeds_moved(&plain);
+    let moved = release.feeds_moved(&plain)?;
     for feed in &moved {
         release.wait_for_feed(feed, &plain, run)?;
     }

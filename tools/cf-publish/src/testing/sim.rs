@@ -65,6 +65,7 @@ impl From<String> for Served {
 
 type Sometimes = Arc<Mutex<dyn FnMut() -> Option<Served> + Send>>;
 type Failing = Arc<Mutex<dyn FnMut(&[String], usize) -> Option<String> + Send>>;
+type FailingReads = Arc<Mutex<dyn FnMut(&str, usize) -> Option<Served> + Send>>;
 
 #[derive(Clone)]
 enum Override {
@@ -147,7 +148,9 @@ struct State {
     requests: Vec<String>,
     trace: Vec<Call>,
     failing: Option<Failing>,
+    failing_reads: Option<FailingReads>,
     calls: usize,
+    read_calls: usize,
     next_id: u64,
 }
 
@@ -389,6 +392,25 @@ impl Handle {
         self.state().failing = Some(Arc::new(Mutex::new(failing)));
     }
 
+    /// Every download from now on is asked of `failing(path, index)`: what it serves instead of
+    /// the release's file, or nothing. `index` counts the downloads asked for since this was set.
+    pub fn fail_reads(&self, failing: impl FnMut(&str, usize) -> Option<Served> + Send + 'static) {
+        let mut state = self.state();
+        state.read_calls = 0;
+        state.failing_reads = Some(Arc::new(Mutex::new(failing)));
+    }
+
+    /// No download fails any more.
+    pub fn clear_fail_reads(&self) {
+        self.state().failing_reads = None;
+    }
+
+    /// How many `gh` calls, and how many downloads, have been asked for so far.
+    pub fn counts(&self) -> (usize, usize) {
+        let state = self.state();
+        (state.calls, state.requests.len())
+    }
+
     /// No call fails any more.
     pub fn clear_fail(&self) {
         self.state().failing = None;
@@ -435,10 +457,25 @@ impl Handle {
                 json!({"status": answer.status, "stdout": answer.stdout, "stderr": answer.stderr});
             return respond(200, body.to_string().into_bytes());
         }
-        let instead = {
+        let (instead, failing) = {
             let mut state = self.state();
             state.requests.push(request.path.clone());
-            state.overrides.get(&request.path).cloned()
+            let index = state.read_calls;
+            state.read_calls += 1;
+            (
+                state.overrides.get(&request.path).cloned(),
+                state.failing_reads.clone().map(|failing| (failing, index)),
+            )
+        };
+        let instead = match failing {
+            Some((failing, index)) => {
+                let served = {
+                    let mut failing = failing.lock().expect("the failing closure");
+                    failing(&request.path, index)
+                };
+                served.map(Override::Always).or(instead)
+            }
+            None => instead,
         };
         // Asked with the state free, as `gh`'s closure is.
         let forced = match instead {

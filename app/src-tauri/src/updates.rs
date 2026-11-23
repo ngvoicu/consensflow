@@ -41,11 +41,13 @@ impl Channel {
     /// (`tools/cf-publish`) moves them. The apps before the flip release read
     /// `update-alpha` and `update-stable`; those stay pinned to the flip
     /// release, with its assets, for the apps that read them still. The apps
-    /// before the guard (the first release that checks a system's minimum
-    /// before it downloads an update) read `feed-alpha`, which is pinned to the
-    /// guard for good: every app that reads it is offered the guard before any
-    /// later release, whatever its system. From the guard on an app reads
-    /// `feed2-alpha` and `feed2-stable` (`guard.feeds` of the manifest).
+    /// before the checking apps (the first release that checks a system's
+    /// minimum before it downloads an update, one per channel: `guard` in the
+    /// manifest) read `feed-alpha` and `feed-stable`, each frozen at its
+    /// channel's bridge for good: every app that reads one is offered that
+    /// bridge before any later release, whatever its system. From the bridge on
+    /// an app reads `feed2-alpha` and `feed2-stable` (`guard.feeds`), which are
+    /// made once, before either bridge ships, so they never answer 404.
     fn endpoint(self) -> url::Url {
         let tag = if self == Self::Alpha {
             "feed2-alpha"

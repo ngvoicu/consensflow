@@ -164,10 +164,14 @@ mod the_mac_job_as_a_hand_run_and_as_a_tag_run {
     fn plans_the_feeds_from_the_archive_a_tag_is_refused_for_a_release_before_the_bridge_a_hand_run_is_told(
     ) {
         let github = Github::start();
-        let dir = folder_of(&cf_publish::testing::Files::default().with(
-            "archive.tar.gz",
-            archive_of(&["ConsensFlow.app/Contents/MacOS/app"]),
-        ));
+        let dir = folder_of(
+            &cf_publish::testing::Files::default()
+                .with(
+                    "archive.tar.gz",
+                    archive_of(&["ConsensFlow.app/Contents/MacOS/app"]),
+                )
+                .with("latest.json", "{}"),
+        );
         let mac = job(&read("release.yml"), "mac");
         let notes = step(&mac, NOTES).script();
         let plan = &notes[notes

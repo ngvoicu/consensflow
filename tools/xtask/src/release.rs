@@ -132,31 +132,6 @@ const REPOSITORY: &str = "ngvoicu/consensflow";
 /// Where installed apps read the feeds: `<this>/<feed>/latest.json`.
 const DOWNLOADS: &str = "https://github.com/ngvoicu/consensflow/releases/download";
 
-/// The feeds the bridge and every release after it move (`app/feeds.json`): what a release before
-/// the guard moves, and what the checks before a release read.
-const ALPHA_FEED: &str = "feed-alpha";
-const STABLE_FEED: &str = "feed-stable";
-
-/// The feeds a release of `version` is served from, in the order the publisher moves them, by the
-/// rule of `app/feeds.json`: from the guard on, the guard's feeds (and for the guard the feed it
-/// pins, and for a stable release the stable feed that is not pinned yet); before it, as it was.
-fn feeds_moved(version: &str) -> Vec<String> {
-    let before_the_guard = |version: &str| {
-        let mut feeds = vec![ALPHA_FEED.to_owned()];
-        if !version.contains('-') {
-            feeds.push(STABLE_FEED.to_owned());
-        }
-        feeds
-    };
-    let Ok(parsed) = cf_publish::version::Version::parse(version) else {
-        return before_the_guard(version);
-    };
-    cf_publish::manifest::Manifest::embedded()
-        .ok()
-        .and_then(|manifest| cf_publish::rule::feeds_moved(&parsed, &manifest).ok())
-        .unwrap_or_else(|| before_the_guard(version))
-}
-
 /// Why a release did not go on.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -219,9 +194,74 @@ struct Release<'a> {
     system: &'a mut dyn System,
     said: &'a mut dyn Write,
     pace: Pace,
+    /// `app/feeds.json` as the commands were built with it: the rule of the feeds they wait for,
+    /// compare with and verify. The tests give their own.
+    manifest: cf_publish::manifest::Manifest,
 }
 
 impl Release<'_> {
+    /// The plan of the rule of `app/feeds.json` for `version`: the feeds it moves, in the order
+    /// the publisher moves them, and what must hold first. The commands wait for and verify what
+    /// the publisher moves from this same plan; a version the rule refuses is refused here, never
+    /// read from a list of feeds of its own.
+    fn plan_of(&self, version: &str) -> Result<cf_publish::rule::Rules, Error> {
+        let parsed = cf_publish::version::Version::parse(version)
+            .map_err(|cause| refused(cause.to_string()))?;
+        cf_publish::rule::rules_for(&parsed, &self.manifest)
+            .map_err(|cause| refused(cause.to_string()))
+    }
+
+    /// The feeds a release of `version` is served from, in the order the publisher moves them.
+    fn feeds_moved(&self, version: &str) -> Result<Vec<String>, Error> {
+        self.plan_of(version).map(|rules| rules.feeds())
+    }
+
+    /// The rolling feed a release of `version` moves, which serves the newest release of its
+    /// channel: what a proposed version is compared with before it is tagged.
+    fn rolling_feed(&self, version: &str) -> Result<String, Error> {
+        self.plan_of(version)?
+            .open()
+            .first()
+            .map(|moved| moved.feed.clone())
+            .ok_or_else(|| refused(format!("{version} moves no rolling feed")))
+    }
+
+    /// The rolling feed of the other channel, which a release of `version` leaves as it was: an
+    /// alpha leaves Stable's, which must exist (the setup made it) before anything is tagged.
+    fn unmoved_feed(&self, version: &str) -> String {
+        let channel = if version.contains('-') {
+            cf_publish::version::Channel::Stable
+        } else {
+            cf_publish::version::Channel::Alpha
+        };
+        self.manifest.current().of(channel).to_owned()
+    }
+
+    /// Holds the macOS minimum `commit` builds for (`bundle.macOS.minimumSystemVersion`) to the
+    /// feeds `version` will move, before any tag is pushed: a build that declares more than the
+    /// apps without the check were handed is refused where the release moves a feed they read.
+    fn minimum_fits(&mut self, commit: &str, version: &str) -> Result<(), Error> {
+        let parsed = cf_publish::version::Version::parse(version)
+            .map_err(|cause| refused(cause.to_string()))?;
+        let spec = format!("{commit}:app/src-tauri/tauri.conf.json");
+        let text = self.git(&["show", &spec])?;
+        let document: serde_json::Value = serde_json::from_str(&text).map_err(|cause| {
+            refused(format!("tauri.conf.json at {commit} is not JSON: {cause}"))
+        })?;
+        let declared = document
+            .pointer("/bundle/macOS/minimumSystemVersion")
+            .cloned();
+        let problems =
+            cf_publish::rule::declared_problems(&parsed, &self.manifest, declared.as_ref());
+        if problems.is_empty() {
+            return Ok(());
+        }
+        Err(refused(format!(
+            "{commit}'s build is refused by the rule of the feeds {version} moves, and nothing was tagged:\n- {}",
+            problems.join("\n- ")
+        )))
+    }
+
     /// Says a line of how the run is going. A line that cannot be written is
     /// no reason to stop a release half done.
     fn say(&mut self, line: &str) {
@@ -467,11 +507,13 @@ fn options(args: &[OsString], takes_version: bool) -> Result<Options, Failure> {
 fn alpha(context: &Context, args: &[OsString], console: &mut Console) -> Result<i32, Failure> {
     let options = options(args, false)?;
     let mut system = Real::new(&context.env);
+    let manifest = embedded()?;
     let mut release = Release {
         root: context.root.clone(),
         system: &mut system,
         said: console.err,
         pace: Pace::REAL,
+        manifest,
     };
     let outcome = alpha::release(&mut release, &options);
     finish(outcome, console.out, release.said)
@@ -480,11 +522,13 @@ fn alpha(context: &Context, args: &[OsString], console: &mut Console) -> Result<
 fn promote(context: &Context, args: &[OsString], console: &mut Console) -> Result<i32, Failure> {
     let options = options(args, true)?;
     let mut system = Real::new(&context.env);
+    let manifest = embedded()?;
     let mut release = Release {
         root: context.root.clone(),
         system: &mut system,
         said: console.err,
         pace: Pace::REAL,
+        manifest,
     };
     let outcome = promote::release(&mut release, &options);
     finish(outcome, console.out, release.said)
@@ -493,14 +537,22 @@ fn promote(context: &Context, args: &[OsString], console: &mut Console) -> Resul
 fn verify(context: &Context, args: &[OsString], console: &mut Console) -> Result<i32, Failure> {
     let version = verify::version_of(args)?;
     let mut system = Real::new(&context.env);
+    let manifest = embedded()?;
     let mut release = Release {
         root: context.root.clone(),
         system: &mut system,
         said: console.err,
         pace: Pace::REAL,
+        manifest,
     };
     let outcome = verify::release(&mut release, &version);
     finish(outcome, console.out, release.said)
+}
+
+/// The manifest the commands were built with, or why the commands cannot go on.
+fn embedded() -> Result<cf_publish::manifest::Manifest, Failure> {
+    cf_publish::manifest::Manifest::embedded()
+        .map_err(|cause| Failure::Usage(format!("release: {cause}")))
 }
 
 /// The run's answer: what it did on `out` and 0, or why it stopped on `err` and 1.

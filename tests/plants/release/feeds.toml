@@ -8,18 +8,13 @@
 
 [[plant]]
 name = "feeds: the bridge is taken for a later release"
-meant = "moves_the_bridge_to_the_new_feed_and_the_old_feed_of_the_channel_in_use_the_new_first"
+meant = "tells_the_bridge_from_a_later_release_and_refuses_one_before_it"
 runs = ["feeds"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/rule.rs"
-find = '''
-    Ok(if order == Ordering::Equal {
-        Role::Bridge
-    } else {
-        Role::Later
-    })'''
-replace = "    Ok(Role::Later)"
+find = "        role: if first { Role::Bridge } else { Role::Later },"
+replace = "        role: Role::Later,"
 
 [[plant]]
 name = "feeds: a release before the bridge is let through"
@@ -28,8 +23,8 @@ runs = ["feeds"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/rule.rs"
-find = "if order == Ordering::Less {"
-replace = "if order == Ordering::Less && false {"
+find = "    if version < bridge {"
+replace = "    if version < bridge && false {"
 
 [[plant]]
 name = "feeds: a later release moves the old feeds too"
@@ -38,8 +33,8 @@ runs = ["feeds"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/rule.rs"
-find = "if role_of(version, manifest)? == Role::Later {"
-replace = "if role_of(version, manifest)? == Role::Later && false {"
+find = "    let first = version == bridge;"
+replace = "    let first = true;"
 
 [[plant]]
 name = "feeds: an old feed is held to the bridge by what it names, not byte for byte"
@@ -92,8 +87,8 @@ runs = ["feeds"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/checks.rs"
-find = "problems.extend(bridge_problems(base, manifest, &mut reads));"
-replace = "let _ = bridge_problems;"
+find = "                problems.extend(pinned_problems(what, version, &[feed], base, &mut reads));"
+replace = "                let _ = what;"
 
 [[plant]]
 name = "feeds: a later release finds nothing to check before it moves"
@@ -102,10 +97,8 @@ runs = ["feeds"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/checks.rs"
-find = '''
-            let mut problems = bridge_problems(base, manifest, &mut reads);'''
-replace = '''
-            let mut problems = Vec::new();'''
+find = "        Ok(rules) => pin_problems(&rules, base, &mut Reader::new(patience)),"
+replace = "        Ok(_) => Vec::new(),"
 
 [[plant]]
 name = "feeds: only the archive of the release is held to the file built"
@@ -307,8 +300,8 @@ runs = ["feeds"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/checks.rs"
-find = "Ok(body) if *body == latest || later_release(body, version).is_some() => body,"
-replace = "Ok(body) if *body == latest => body,"
+find = "if later_release(body, version).is_some()"
+replace = "if false && later_release(body, version).is_some()"
 
 [[plant]]
 name = "feeds: the check accepts what is not a later release instead of what is"
@@ -317,8 +310,8 @@ runs = ["feeds"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/checks.rs"
-find = "Ok(body) if *body == latest || later_release(body, version).is_some() => body,"
-replace = "Ok(body) if *body == latest || later_release(body, version).is_none() => body,"
+find = "if later_release(body, version).is_some()"
+replace = "if later_release(body, version).is_none()"
 
 [[plant]]
 name = "feeds: the check approves any feed it can read"
@@ -327,10 +320,12 @@ runs = ["feeds"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/checks.rs"
-find = "Ok(body) if *body == latest || later_release(body, version).is_some() => body,"
-replace = "Ok(body) => body,"
+find = '''            Ok(_) => {
+                problems.push(format!("{feed} does not serve this release's latest.json"));
+                continue;
+            }'''
+replace = "            Ok(body) => body,"
 
-# What the check holds a feed to that the publisher left a record of: that it did not go back.
 [[plant]]
 name = "feeds: the check does not look at what a feed named before (asked of the check)"
 meant = "does_not_approve_a_feed_that_names_an_earlier_release_than_it_did_when_the_publisher_read_it"

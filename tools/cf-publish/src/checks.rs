@@ -31,7 +31,7 @@ use crate::digest::sha256_hex;
 use crate::failure::Failure;
 use crate::manifest::Manifest;
 use crate::read::{Patience, Reader};
-use crate::rule::{role_of, Role};
+use crate::rule::{rules_for, Rules};
 use crate::sums::{listed_in, SIGNATURE, SUMS};
 use crate::version::{later_release, named_release, Channel, Version};
 
@@ -55,55 +55,6 @@ fn shown(value: Option<&Value>) -> String {
 /// The archive a latest.json names for the Mac.
 fn archive_named(document: &Value) -> Option<&Value> {
     document.get("platforms")?.get(TARGET)?.get("url")
-}
-
-/// What the old feeds of the channels in use must serve for the bridge to have reached them.
-fn bridge_problems(base: &str, manifest: &Manifest, reads: &mut Reader) -> Vec<String> {
-    let feeds: Vec<&str> = manifest
-        .bridge
-        .legacy
-        .iter()
-        .map(|channel| manifest.legacy.of(*channel))
-        .collect();
-    pinned_problems("the bridge", &manifest.bridge.version, &feeds, base, reads)
-}
-
-/// What the second-generation feeds the guards pin must serve for each guard that `version` is
-/// after (or is, where `inclusive`) to have reached the apps that read them: none where the
-/// manifest names no guard.
-fn guard_problems(
-    base: &str,
-    manifest: &Manifest,
-    version: &Version,
-    inclusive: bool,
-    reads: &mut Reader,
-) -> Vec<String> {
-    let Some(guard) = &manifest.guard else {
-        return Vec::new();
-    };
-    let mut problems = Vec::new();
-    for channel in guard.pinned() {
-        let Some(pinned_to) = guard.of(channel) else {
-            continue;
-        };
-        let applies = version.channels().contains(&channel)
-            && (version > pinned_to || (inclusive && version == pinned_to));
-        if applies {
-            let what = if channel == Channel::Alpha {
-                "the guard"
-            } else {
-                "the Stable guard"
-            };
-            problems.extend(pinned_problems(
-                what,
-                pinned_to,
-                &[manifest.feeds.of(channel)],
-                base,
-                reads,
-            ));
-        }
-    }
-    problems
 }
 
 /// What the pinned feeds must serve, and have, for `what` (the bridge or the guard, `version`) to have
@@ -222,7 +173,7 @@ fn pinned_problems(
 
 /// What the release's own latest.json (`latest`, bytes) must say: its version,
 /// and its archive at the download address it was published to.
-fn metadata_problems(latest: &[u8], version: &Version, base: &str) -> Vec<String> {
+pub fn metadata_problems(latest: &[u8], version: &Version, base: &str) -> Vec<String> {
     let wanted = format!(
         "{base}/v{version}/{}",
         name_of(&ReleaseAssets::of(version).archive)
@@ -288,36 +239,43 @@ pub fn asset_problems(
     Ok(problems)
 }
 
-/// What a release must find true before it moves any feed. For the bridge there
-/// is nothing the feeds can say yet; for a later release, the old channels in
-/// use serve the bridge with its files. The problems found refuse the release.
+/// The problems with the feeds that pin the bridges `rules` needs: each serves its bridge's own
+/// latest.json byte for byte, with its files (see [`pinned_problems`]).
+fn pin_problems(rules: &Rules, base: &str, reads: &mut Reader) -> Vec<String> {
+    rules
+        .pins
+        .iter()
+        .flat_map(|pin| pinned_problems(pin.what, &pin.version, &[pin.feed.as_str()], base, reads))
+        .collect()
+}
+
+/// What a release must find true before it moves any feed: each bridge it needs has reached the
+/// feed that pins it, with its files. The problems found refuse the release, and a release the
+/// rule refuses has that as its problem.
 pub fn check_prerequisites(
     version: &Version,
     base: &str,
     manifest: &Manifest,
     patience: Patience,
 ) -> Vec<String> {
-    match role_of(version, manifest) {
+    match rules_for(version, manifest) {
         Err(refusal) => vec![refusal.to_string()],
-        Ok(Role::Bridge) => Vec::new(),
-        Ok(Role::Guard | Role::Later) => {
-            let mut reads = Reader::new(patience);
-            let mut problems = bridge_problems(base, manifest, &mut reads);
-            problems.extend(guard_problems(base, manifest, version, false, &mut reads));
-            problems
-        }
+        Ok(rules) => pin_problems(&rules, base, &mut Reader::new(patience)),
     }
 }
 
-/// The feeds a release moves that are not pinned: the ones it holds to serving it, and that no
+/// The feeds a release moves that are not frozen: the ones it holds to serving it, and that no
 /// run moves backward.
 pub fn moving_feeds(version: &Version, manifest: &Manifest) -> Vec<String> {
-    let pinned = manifest.pinned_feeds();
-    crate::rule::feeds_moved(version, manifest)
+    rules_for(version, manifest)
+        .map(|rules| {
+            rules
+                .open()
+                .iter()
+                .map(|moved| moved.feed.clone())
+                .collect()
+        })
         .unwrap_or_default()
-        .into_iter()
-        .filter(|feed| !pinned.contains(&feed.as_str()))
-        .collect()
 }
 
 /// What `dir`'s [`FEEDS_BEFORE`] says each feed named, by feed: the release it
@@ -391,20 +349,42 @@ pub fn check_feeds(
     manifest: &Manifest,
     patience: Patience,
 ) -> Result<Vec<String>, Failure> {
-    if let Err(refusal) = role_of(version, manifest) {
-        return Ok(vec![refusal.to_string()]);
-    }
+    let rules = match rules_for(version, manifest) {
+        Ok(rules) => rules,
+        Err(refusal) => return Ok(vec![refusal.to_string()]),
+    };
     let mut reads = Reader::new(patience);
     let latest = built(dir, &ReleaseAssets::of(version).metadata)?;
     let mut problems = asset_problems(dir, version, base, &mut reads)?;
     problems.extend(metadata_problems(&latest, version, base));
     let (before, unread) = named_before(dir);
     problems.extend(unread);
-    for feed in moving_feeds(version, manifest) {
-        let feed = feed.as_str();
-        // The publisher writes an entry for every new feed it moves, a release
-        // or null: a record without one holds that feed to nothing.
-        let was = match before.as_ref().map(|record| record.get(feed)) {
+    for moved in &rules.moves {
+        let feed = moved.feed.as_str();
+        let open = moved.frozen_at.is_none();
+        if let Some(frozen) = &moved.frozen_at {
+            // A frozen feed serves the bridge it is frozen at, byte for byte, with its files; a
+            // release before the bridge leaves it where it is.
+            if frozen == version {
+                let what = if feed == manifest.feeds.of(Channel::Alpha) && manifest.guard.is_some()
+                {
+                    "Alpha's bridge"
+                } else if feed == manifest.feeds.of(Channel::Stable) && manifest.guard.is_some() {
+                    "Stable's bridge"
+                } else {
+                    "the bridge"
+                };
+                problems.extend(pinned_problems(what, version, &[feed], base, &mut reads));
+            }
+            continue;
+        }
+        // The publisher writes an entry for every open feed it moves, a release: a record
+        // without one holds that feed to nothing.
+        let was = match before
+            .as_ref()
+            .map(|record| record.get(feed))
+            .filter(|_| open)
+        {
             Some(Some(was)) => was.as_ref(),
             Some(None) => {
                 problems.push(format!(
@@ -417,7 +397,15 @@ pub fn check_feeds(
         };
         let found = reads.feed(&format!("{base}/{feed}/latest.json"), &latest);
         let body = match &found {
-            Ok(body) if *body == latest || later_release(body, version).is_some() => body,
+            Ok(body) if *body == latest => body,
+            Ok(body)
+                if later_release(body, version).is_some()
+                    && moved.frozen_at.as_ref().is_none_or(|frozen| {
+                        named_release(body).is_some_and(|named| named <= *frozen)
+                    }) =>
+            {
+                body
+            }
             Ok(_) => {
                 problems.push(format!("{feed} does not serve this release's latest.json"));
                 continue;
@@ -438,8 +426,7 @@ pub fn check_feeds(
             }
         }
     }
-    problems.extend(bridge_problems(base, manifest, &mut reads));
-    problems.extend(guard_problems(base, manifest, version, true, &mut reads));
+    problems.extend(pin_problems(&rules, base, &mut reads));
     for channel in Channel::ALL
         .into_iter()
         .filter(|channel| !manifest.bridge.legacy.contains(channel))

@@ -34,13 +34,13 @@ fn an_alpha_is_trialled_by_hand_then_tagged_with_its_notes_watched_and_served_by
     fake.running_for = 2;
     fake.unlisted_for = 1;
     fake.feed_lag = 2;
-    let stable = fake.feeds["feed-stable"].clone();
+    let stable = fake.feeds["feed2-stable"].clone();
     let head = world.head();
     let (outcome, said) = released(&world, &mut fake, false);
     assert_eq!(
         outcome.unwrap(),
         format!(
-            "released {ALPHA} on {}: feed-alpha serves it, feed-stable is as it was\n",
+            "released {ALPHA} on {}: feed2-alpha serves it, feed2-stable is as it was\n",
             &head[..8]
         )
     );
@@ -54,8 +54,8 @@ fn an_alpha_is_trialled_by_hand_then_tagged_with_its_notes_watched_and_served_by
         git(&world.root, &["tag", "-l", "--format=%(contents)", &tag]),
         "The title of the release\n\nWhat changed, for the people updating."
     );
-    assert_eq!(fake.serves("feed-alpha").as_deref(), Some(ALPHA));
-    assert_eq!(fake.feeds["feed-stable"], stable);
+    assert_eq!(fake.serves("feed2-alpha").as_deref(), Some(ALPHA));
+    assert_eq!(fake.feeds["feed2-stable"], stable);
     // CI asked as the tag's gate asks it, then the hand run of the Release workflow on
     // main (the one branch the `release` environment admits besides tags) watched to
     // its end, then the tag to origin before upstream, then the release.
@@ -115,7 +115,7 @@ fn an_alpha_is_trialled_by_hand_then_tagged_with_its_notes_watched_and_served_by
         "trial: run 1001 of release.yml, until it ends",
         "trial run 1001: success",
         "release run 1002: success",
-        "feed-alpha serves 3.0.6-alpha.1",
+        "feed2-alpha serves 3.0.6-alpha.1",
     ] {
         assert!(said.contains(line), "{line}: {said}");
     }
@@ -154,7 +154,7 @@ fn a_published_release_is_checked_once_the_feeds_serve_it_and_what_held_is_said(
         .unwrap();
     let last_feed_read = lines
         .iter()
-        .rposition(|line| line.starts_with("curl") && line.ends_with("feed-stable/latest.json"))
+        .rposition(|line| line.starts_with("curl") && line.ends_with("feed2-stable/latest.json"))
         .unwrap();
     assert!(tagged < downloaded, "{lines:#?}");
     assert!(last_feed_read < downloaded, "{lines:#?}");
@@ -162,7 +162,7 @@ fn a_published_release_is_checked_once_the_feeds_serve_it_and_what_held_is_said(
         "verify: SHA256SUMS lists 5 files, each in the release and hashing as listed".to_owned(),
         format!("verify: ConsensFlow_{ALPHA}_aarch64.app.tar.gz is signed by the key v{ALPHA}'s tauri.conf.json pins"),
         format!("verify: a copy of ConsensFlow_{ALPHA}_aarch64.app.tar.gz with one byte changed is refused"),
-        format!("verify: feed-alpha serves {ALPHA}: its latest.json is the release's"),
+        format!("verify: feed2-alpha serves {ALPHA}: its latest.json is the release's"),
     ] {
         assert!(said.contains(&line), "{line}: {said}");
     }
@@ -193,7 +193,7 @@ fn a_release_that_does_not_verify_once_published_says_it_is_published_and_never_
     );
     // The tag stays, and so does the release: nothing was undone.
     assert!(World::tagged(&world.upstream, &format!("v{ALPHA}")).is_some());
-    assert_eq!(fake.serves("feed-alpha").as_deref(), Some(ALPHA));
+    assert_eq!(fake.serves("feed2-alpha").as_deref(), Some(ALPHA));
 }
 
 #[test]
@@ -249,7 +249,7 @@ fn a_dry_run_watches_ci_says_it_would_trial_and_tag_and_starts_and_tags_nothing(
     for remote in [&world.root, &world.origin, &world.upstream] {
         assert_eq!(World::tagged(remote, &format!("v{ALPHA}")), None);
     }
-    assert_eq!(fake.serves("feed-alpha").as_deref(), Some("3.0.5"));
+    assert_eq!(fake.serves("feed2-alpha").as_deref(), Some("3.0.5"));
 }
 
 #[test]
@@ -367,12 +367,12 @@ fn a_tag_on_upstream_is_refused_with_its_release_run_to_rerun() {
 #[test]
 fn a_version_feed_alpha_does_not_come_before_is_refused_before_ci_is_asked() {
     for (serves, said) in [
-        (ALPHA, format!("feed-alpha serves {ALPHA}, which {ALPHA} does not come after: set a later version")),
-        ("3.0.6", format!("feed-alpha serves 3.0.6, which {ALPHA} does not come after: set a later version")),
-        ("3.0.6-alpha.2", format!("feed-alpha serves 3.0.6-alpha.2, which {ALPHA} does not come after: set a later version")),
+        (ALPHA, format!("feed2-alpha serves {ALPHA}, which {ALPHA} does not come after: set a later version")),
+        ("3.0.6", format!("feed2-alpha serves 3.0.6, which {ALPHA} does not come after: set a later version")),
+        ("3.0.6-alpha.2", format!("feed2-alpha serves 3.0.6-alpha.2, which {ALPHA} does not come after: set a later version")),
     ] {
         let (world, mut fake) = ready();
-        fake.feeds.insert("feed-alpha".into(), super::fake::latest(serves));
+        fake.feeds.insert("feed2-alpha".into(), super::fake::latest(serves));
         assert_eq!(refusal(released(&world, &mut fake, true).0), said);
         assert!(fake.when("gh").is_none(), "{:#?}", fake.lines());
     }
@@ -624,7 +624,7 @@ fn a_release_run_that_fails_says_to_rerun_it_and_a_run_again_says_the_same() {
             &format!("{tag} stays on upstream; {}", advice(&tag, Some(1002)))
         )
     );
-    assert_eq!(fake.serves("feed-alpha").as_deref(), Some("3.0.5"));
+    assert_eq!(fake.serves("feed2-alpha").as_deref(), Some("3.0.5"));
     // Run again, it refuses the tag, and names the same run.
     let said = refusal(released(&world, &mut fake, false).0);
     assert_eq!(
@@ -686,7 +686,7 @@ fn a_trial_that_ends_red_names_its_job_its_step_and_its_run_and_nothing_is_tagge
             fake.runs
         );
         nothing_tagged(&world, &fake);
-        assert_eq!(fake.serves("feed-alpha").as_deref(), Some("3.0.5"));
+        assert_eq!(fake.serves("feed2-alpha").as_deref(), Some("3.0.5"));
     }
 }
 
@@ -1008,10 +1008,10 @@ fn a_feed_alpha_that_never_serves_the_alpha_after_a_green_run_says_the_release_i
     assert_eq!(
         said,
         format!(
-            "release run 1002 ended green, its own check of the feeds with it, yet feed-alpha does not serve \
+            "release run 1002 ended green, its own check of the feeds with it, yet feed2-alpha does not serve \
              {ALPHA} after 5 reads (it serves 3.0.5): the release is published, and GitHub's download links \
              can lag; read it again in a few minutes, \
-             `curl -sL https://github.com/ngvoicu/consensflow/releases/download/feed-alpha/latest.json`, \
+             `curl -sL https://github.com/ngvoicu/consensflow/releases/download/feed2-alpha/latest.json`, \
              and run nothing again"
         )
     );
@@ -1028,7 +1028,7 @@ fn a_feed_stable_the_alpha_moved_fails_the_release() {
     assert_eq!(
         said,
         format!(
-            "feed-stable serves {ALPHA}, and served 3.0.5 before {ALPHA} was released: \
+            "feed2-stable serves {ALPHA}, and served 3.0.5 before {ALPHA} was released: \
              an alpha never moves it; read the publish job of run 1002"
         )
     );
@@ -1041,19 +1041,19 @@ fn a_feed_stable_that_answers_no_release_after_a_green_run_says_the_release_is_p
         (22, "it serves no release"),
     ] {
         let (world, mut fake) = ready();
-        fake.failing_after_the_tag = vec![("feed-stable", code); 5];
+        fake.failing_after_the_tag = vec![("feed2-stable", code); 5];
         let said = refusal(released(&world, &mut fake, false).0);
         assert_eq!(
             said,
             format!(
-                "feed-stable answered no release in 5 reads ({last}): an outage of the feed or of GitHub, \
+                "feed2-stable answered no release in 5 reads ({last}): an outage of the feed or of GitHub, \
                  not a version to change; release run 1002 ended green, so the release is published; \
-                 read feed-stable by hand, \
-                 `curl -sL https://github.com/ngvoicu/consensflow/releases/download/feed-stable/latest.json`, \
+                 read feed2-stable by hand, \
+                 `curl -sL https://github.com/ngvoicu/consensflow/releases/download/feed2-stable/latest.json`, \
                  which served 3.0.5 before it, and run nothing again"
             )
         );
-        assert_eq!(fake.serves("feed-alpha").as_deref(), Some(ALPHA));
+        assert_eq!(fake.serves("feed2-alpha").as_deref(), Some(ALPHA));
     }
 }
 
@@ -1061,13 +1061,17 @@ fn a_feed_stable_that_answers_no_release_after_a_green_run_says_the_release_is_p
 fn a_feed_that_answers_404_or_no_network_for_a_while_is_read_again_and_is_no_alarm() {
     let (world, mut fake) = ready();
     fake.feed_lag = 1;
-    // Before the tag: feed-alpha times out once, feed-stable answers 404 once.
-    fake.failing_reads = vec![("feed-alpha", 28), ("feed-stable", 22)];
-    // After it: feed-alpha cannot be resolved once, feed-stable answers 404 twice.
-    fake.failing_after_the_tag = vec![("feed-alpha", 6), ("feed-stable", 22), ("feed-stable", 22)];
+    // Before the tag: feed2-alpha times out once, feed2-stable answers 404 once.
+    fake.failing_reads = vec![("feed2-alpha", 28), ("feed2-stable", 22)];
+    // After it: feed2-alpha cannot be resolved once, feed2-stable answers 404 twice.
+    fake.failing_after_the_tag = vec![
+        ("feed2-alpha", 6),
+        ("feed2-stable", 22),
+        ("feed2-stable", 22),
+    ];
     let done = released(&world, &mut fake, false).0.unwrap();
     assert!(
-        done.contains("feed-alpha serves it, feed-stable is as it was"),
+        done.contains("feed2-alpha serves it, feed2-stable is as it was"),
         "{done}"
     );
 }
@@ -1084,14 +1088,14 @@ fn a_feed_alpha_that_answers_no_release_is_an_outage_not_a_version_to_change() {
         let (world, mut fake) = ready();
         match failing {
             None => {
-                fake.feeds.remove("feed-alpha");
+                fake.feeds.remove("feed2-alpha");
             }
-            Some(code) => fake.failing_reads = vec![("feed-alpha", code); 5],
+            Some(code) => fake.failing_reads = vec![("feed2-alpha", code); 5],
         }
         assert_eq!(
             refusal(released(&world, &mut fake, true).0),
             format!(
-                "feed-alpha answered no release in 5 reads ({last}): an outage of the feed or of GitHub, \
+                "feed2-alpha answered no release in 5 reads ({last}): an outage of the feed or of GitHub, \
                  not a version to change; nothing was done, run again later"
             )
         );
@@ -1158,4 +1162,52 @@ fn a_tag_whose_release_run_never_appears_says_what_to_do_with_the_tag() {
             advice(&tag, None)
         )
     );
+}
+
+#[test]
+fn a_build_that_declares_more_than_the_apps_without_the_check_were_handed_is_refused_before_ci_is_asked_where_its_release_moves_a_frozen_feed(
+) {
+    // The alpha bridge of the tests' manifest moves feed-alpha, which the apps without the check read.
+    let bridge = "3.0.5-alpha.9";
+    let world = World::new(bridge);
+    world.declare("15.4");
+    let mut fake = Fake::with_ci_on(&world, &world.head(), "3.0.5-alpha.1", "3.0.5");
+    let said = refusal(released(&world, &mut fake, true).0);
+    assert!(said.contains("declares macOS 15.4, above 13.5"), "{said}");
+    assert!(said.contains("nothing was tagged"), "{said}");
+    assert!(fake.when("gh").is_none(), "{:#?}", fake.lines());
+    // The alpha after it moves feeds the checking apps read alone: it may raise the minimum.
+    let world = World::new(ALPHA);
+    world.declare("15.4");
+    let mut fake = Fake::with_ci_on(&world, &world.head(), "3.0.5", "3.0.5");
+    let (outcome, said) = released(&world, &mut fake, true);
+    outcome.unwrap_or_else(|why| panic!("{why}: {said}"));
+}
+
+#[test]
+fn a_build_that_declares_no_minimum_is_refused_from_the_bridges_on() {
+    let world = World::new(ALPHA);
+    let path = world.root.join("app/src-tauri/tauri.conf.json");
+    let text = std::fs::read_to_string(&path).unwrap().replace(
+        "\"minimumSystemVersion\": \"13.5\"",
+        "\"hardenedRuntime\": true",
+    );
+    super::fake::write(&path, &text);
+    git(&world.root, &["commit", "-qam", "no minimum"]);
+    git(&world.root, &["push", "-q", "origin", "main"]);
+    git(&world.root, &["push", "-q", "upstream", "main"]);
+    let mut fake = Fake::with_ci_on(&world, &world.head(), "3.0.5", "3.0.5");
+    let said = refusal(released(&world, &mut fake, true).0);
+    assert!(said.contains("declares no macOS minimum"), "{said}");
+    assert!(fake.when("gh").is_none(), "{:#?}", fake.lines());
+}
+
+#[test]
+fn the_other_channels_feed_is_read_before_anything_is_tagged_and_must_be_there() {
+    // An alpha leaves feed2-stable as it was; the setup made it, and a world without it is not ready.
+    let (world, mut fake) = ready();
+    fake.feeds.remove("feed2-stable");
+    let said = refusal(released(&world, &mut fake, true).0);
+    assert!(said.contains("feed2-stable answered no release"), "{said}");
+    assert!(fake.when("gh").is_none(), "{:#?}", fake.lines());
 }

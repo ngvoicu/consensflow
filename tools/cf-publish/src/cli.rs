@@ -1,12 +1,15 @@
 //! The command line:
 //!
 //! ```text
-//! cf-publish feeds plan --version <v> --archive <file> [--dry-run]
+//! cf-publish feeds plan --version <v> --archive <file> [--latest <file>] [--dry-run]
 //!     prints the feeds this release moves, one per line, the new ones first
 //! cf-publish feeds prerequisites --version <v> --base <url> [--dry-run]
 //!     says whether the old feeds serve the bridge, which a later release needs
 //! cf-publish feeds check --dir <dir> --version <v> --base <url>
 //!     says whether, once published, the files and the feeds serve what the rule says
+//! cf-publish feeds setup --base <url> [--dry-run]
+//!     makes feed2-alpha and feed2-stable serve the bytes of feed-alpha and feed-stable, once,
+//!     before either bridge ships (refuses a new feed that holds other bytes)
 //! cf-publish sums --dir <dist> --version <v>
 //!     writes the SHA256SUMS of the release built in <dist>, and the copy of it the
 //!     signing job signs, whose name it prints
@@ -39,6 +42,7 @@ use crate::manifest::Manifest;
 use crate::publish::{publish_release, Means, Publication};
 use crate::read::Patience;
 use crate::rule::{plan_feeds, role_of, Role};
+use crate::setup::{setup_feeds, SetupMeans};
 use crate::sums::{update_key, write_sums};
 use crate::version::Version;
 
@@ -179,10 +183,12 @@ fn say(
     Ok(u8::from(!dry))
 }
 
-/// The feeds a release moves, and the role it has, or why it may not.
+/// The feeds a release moves, and the role it has, or why it may not; with the latest.json it
+/// made (`latest`), what that declares held to the rule too.
 fn planned(
     version: &str,
     archive: &str,
+    latest: Option<&str>,
     env: &Environment,
 ) -> Result<(Version, Role, Vec<String>), Failure> {
     let manifest = manifest_of(env)?;
@@ -190,6 +196,14 @@ fn planned(
     let version = Version::parse(version)?;
     let feeds = plan_feeds(&version, &missing_for_old_apps(&members), &manifest)?;
     let role = role_of(&version, &manifest)?;
+    if let Some(latest) = latest {
+        let bytes = std::fs::read(latest)
+            .map_err(|cause| Failure::new(format!("could not read {latest}: {cause}")))?;
+        let problems = crate::rule::minimum_problems(&version, &manifest, &bytes);
+        if !problems.is_empty() {
+            return Err(Failure::new(problems.join("; ")));
+        }
+    }
     Ok((version, role, feeds))
 }
 
@@ -203,7 +217,7 @@ fn plan(
         return Err(Failure::new("plan needs --version and --archive"));
     };
     let dry = options.flag("dry-run");
-    match planned(version, archive, env) {
+    match planned(version, archive, options.get("latest"), env) {
         Ok((version, role, feeds)) => {
             writeln!(
                 err,
@@ -245,10 +259,12 @@ fn prerequisites(
         match role {
             Some(Role::Bridge) => "it is the bridge",
             Some(Role::Guard) =>
-                "it is the guard, and the old feeds serve the bridge, with its files",
-            _ if manifest.guard.is_some() =>
-                "the old feeds serve the bridge and the guard, with their files",
-            _ => "the old feeds serve the bridge, with its files",
+                "it moves a frozen feed, and the bridges it needs are out, with their files",
+            Some(Role::Later) if manifest.guard.is_none() => {
+                "the old feeds serve the bridge, with its files"
+            }
+            Some(Role::Later) => "the bridges it needs are out, with their files",
+            None => "the rule is met",
         }
     );
     say(&problems, options.flag("dry-run"), &ok, out, err)
@@ -282,6 +298,49 @@ fn check(
     )
 }
 
+/// `cf-publish feeds setup`: the new feeds, made once.
+fn setup(
+    options: &Options,
+    env: &Environment,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<u8, Failure> {
+    let Some(base) = options.get("base") else {
+        return Err(Failure::new("setup needs --base"));
+    };
+    let manifest = manifest_of(env)?;
+    let dry = options.flag("dry-run");
+    let scratch = (0..)
+        .map(|count| {
+            std::env::temp_dir().join(format!("cf-publish-setup-{}-{count}", std::process::id()))
+        })
+        .find(|path| std::fs::create_dir(path).is_ok())
+        .ok_or_else(|| Failure::new("could not make a folder for the setup"))?;
+    let log = |line: &str| {
+        let _ = writeln!(std::io::stderr(), "feeds: {line}");
+    };
+    let means = SetupMeans {
+        gh: &ProcessGh,
+        log: &log,
+    };
+    let done = setup_feeds(&manifest, base, options.patience()?, &means, &scratch, dry);
+    let _ = std::fs::remove_dir_all(&scratch);
+    for (feed, did) in done? {
+        writeln!(
+            out,
+            "feeds: {feed} {}{}",
+            did,
+            if dry {
+                " (dry run: nothing written)"
+            } else {
+                ""
+            }
+        )?;
+    }
+    let _ = err;
+    Ok(0)
+}
+
 /// `cf-publish feeds …`.
 fn feeds(
     args: &[String],
@@ -292,14 +351,17 @@ fn feeds(
     let (command, rest) = args.split_first().map_or((None, &[][..]), |(first, rest)| {
         (Some(first.as_str()), rest)
     });
-    let takes = ["version", "archive", "dir", "base", "attempts", "wait"];
+    let takes = [
+        "version", "archive", "latest", "dir", "base", "attempts", "wait",
+    ];
     let options = Options::parse(rest, &takes, &["dry-run"])?;
     match command {
         Some("plan") => plan(&options, env, out, err),
         Some("prerequisites") => prerequisites(&options, env, out, err),
         Some("check") => check(&options, env, out, err),
+        Some("setup") => setup(&options, env, out, err),
         _ => Err(Failure::new(
-            "usage: cf-publish feeds plan|prerequisites|check",
+            "usage: cf-publish feeds plan|prerequisites|check|setup",
         )),
     }
 }

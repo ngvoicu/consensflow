@@ -195,8 +195,27 @@ pub fn version_files(version: &str) -> Vec<(&'static str, String)> {
 pub fn conf(version: &str, key: &str) -> String {
     format!(
         "{{\n  \"productName\": \"ConsensFlow\",\n  \"version\": \"{version}\",\n  \
+         \"bundle\": {{\n    \"macOS\": {{\n      \"minimumSystemVersion\": \"13.5\"\n    }}\n  }},\n  \
          \"plugins\": {{\n    \"updater\": {{\n      \"pubkey\": \"{key}\"\n    }}\n  }}\n}}\n"
     )
+}
+
+/// The manifest the release commands are tested with, whatever `app/feeds.json` configures today
+/// (the shipping manifest's own bridges are asserted in `cf-publish`'s tests): both bridges are out
+/// and the feeds of every version these tests release come after them.
+pub fn test_manifest() -> cf_publish::manifest::Manifest {
+    cf_publish::manifest::Manifest::from_json(&json!({
+        "feeds": { "alpha": "feed-alpha", "stable": "feed-stable" },
+        "legacy": { "alpha": "update-alpha", "stable": "update-stable" },
+        "bridge": { "version": "3.0.0-alpha.81", "legacy": ["alpha"] },
+        "guard": {
+            "feeds": { "alpha": "feed2-alpha", "stable": "feed2-stable" },
+            "alpha": { "version": "3.0.5-alpha.9" },
+            "stable": { "version": "3.0.5" },
+        },
+        "highest_minimum_without_check": { "macos": "13.5" },
+    }))
+    .unwrap()
 }
 
 /// A checkout and its two remotes, in a temporary tree, and the notes of a release.
@@ -285,6 +304,17 @@ impl World {
         self.commit("pin another key");
     }
 
+    /// The build declares `minimum` as the macOS it needs, in a commit pushed to both remotes.
+    pub fn declare(&self, minimum: &str) {
+        let path = self.root.join("app/src-tauri/tauri.conf.json");
+        let text = fs::read_to_string(&path)
+            .unwrap()
+            .replace("\"13.5\"", &format!("\"{minimum}\""));
+        write(&path, &text);
+        self.commit("raise the minimum");
+        self.push_main();
+    }
+
     pub fn push_main(&self) {
         for remote in ["origin", "upstream"] {
             git(&self.root, &["push", "-q", remote, "main"]);
@@ -339,6 +369,7 @@ impl World {
                 feed: Duration::ZERO,
                 feed_attempts: 5,
             },
+            manifest: test_manifest(),
         };
         let outcome = run(&mut release, options);
         (outcome, String::from_utf8(said).unwrap())
@@ -399,7 +430,7 @@ pub struct Fake {
     pub running_for: u32,
     pub unlisted_for: u32,
     /// Whether a green Release run publishes, and whether an alpha's moves
-    /// `feed-stable` too, as no release of the alpha channel may.
+    /// `feed2-stable` too, as no release of the alpha channel may.
     pub publishes: bool,
     pub alpha_moves_stable: bool,
     /// What `cargo update` writes beyond the version: text added to the
@@ -450,7 +481,7 @@ impl Fake {
     /// GitHub as `world`'s upstream has it, with feeds that serve
     /// `alpha_feed` and `stable_feed`.
     pub fn new(world: &World, alpha_feed: &str, stable_feed: &str) -> Self {
-        let feeds = [("feed-alpha", alpha_feed), ("feed-stable", stable_feed)]
+        let feeds = [("feed2-alpha", alpha_feed), ("feed2-stable", stable_feed)]
             .into_iter()
             .map(|(feed, version)| (feed.to_owned(), latest(version)))
             .collect();
@@ -619,13 +650,13 @@ impl Fake {
                 if self.publishes_files {
                     self.releases.insert(target.to_owned(), files);
                 }
-                let mut feeds = vec!["feed-alpha"];
-                if !version.contains('-') || self.alpha_moves_stable {
-                    feeds.push("feed-stable");
+                let parsed = cf_publish::version::Version::parse(version).unwrap();
+                let mut feeds = cf_publish::rule::feeds_moved(&parsed, &test_manifest()).unwrap();
+                if version.contains('-') && self.alpha_moves_stable {
+                    feeds.push("feed2-stable".to_owned());
                 }
                 for feed in feeds {
-                    self.waiting
-                        .push((feed.to_owned(), latest(version), self.feed_lag));
+                    self.waiting.push((feed, latest(version), self.feed_lag));
                 }
             }
         } else if target == "main" || target == "refs/heads/main" {

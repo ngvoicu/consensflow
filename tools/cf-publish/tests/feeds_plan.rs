@@ -50,37 +50,51 @@ mod the_plan_from_the_command_line {
 
     #[test]
     #[cfg_attr(windows, ignore = "the release pipeline is macOS and Linux")]
-    fn the_repositorys_own_manifest_moves_the_guard_to_the_new_feed_and_the_one_it_pins_and_a_later_release_to_the_new_feed_only(
+    fn the_repositorys_own_manifest_moves_each_bridge_to_the_new_feed_and_the_one_it_freezes_and_a_later_release_to_the_new_feeds_only(
     ) {
+        // Whatever releases the manifest names as the two bridges today: the plan is read from it.
         let dir = TempDir::new("feeds");
         let free = archive(&dir, "free.tar.gz", &node_free_layout());
         let manifest = Manifest::embedded().unwrap();
         let guard = manifest
             .guard
             .as_ref()
-            .expect("the repository names a guard");
-        let new = guard.feeds.of(Channel::Alpha);
-        assert_ne!(new, manifest.feeds.of(Channel::Alpha));
-
-        let moving = plan_on_the_real_manifest(guard.alpha.as_str(), &free);
-        assert_eq!(moving.status, 0, "{}", moving.stderr);
-        assert_eq!(
-            moving.stdout,
-            format!("{new}\n{}\n", manifest.feeds.of(Channel::Alpha))
+            .expect("the repository names the bridges");
+        let (new_alpha, new_stable) = (
+            guard.feeds.of(Channel::Alpha),
+            guard.feeds.of(Channel::Stable),
         );
-        assert!(moving.stderr.contains("is the guard"), "{}", moving.stderr);
+        assert_ne!(new_alpha, manifest.feeds.of(Channel::Alpha));
+
+        let alpha = plan_on_the_real_manifest(guard.alpha.as_str(), &free);
+        assert_eq!(alpha.status, 0, "{}", alpha.stderr);
+        assert_eq!(
+            alpha.stdout,
+            format!("{new_alpha}\n{}\n", manifest.feeds.of(Channel::Alpha))
+        );
+        assert!(
+            alpha.stderr.contains("a bridge to the apps that check"),
+            "{}",
+            alpha.stderr
+        );
+
+        let stable = plan_on_the_real_manifest(guard.stable.as_str(), &free);
+        assert_eq!(stable.status, 0, "{}", stable.stderr);
+        assert_eq!(
+            stable.stdout,
+            format!("{new_stable}\n{}\n", manifest.feeds.of(Channel::Stable))
+        );
 
         let later = plan_on_the_real_manifest(AFTER, &free);
         assert_eq!(later.status, 0, "{}", later.stderr);
-        assert_eq!(later.stdout, format!("{new}\n"));
+        assert_eq!(later.stdout, format!("{new_alpha}\n"));
+        let later = plan_on_the_real_manifest("99.0.0", &free);
+        assert_eq!(later.status, 0, "{}", later.stderr);
+        assert_eq!(later.stdout, format!("{new_stable}\n{new_alpha}\n"));
 
-        let bridge = plan_on_the_real_manifest(manifest.bridge.version.as_str(), &free);
-        assert_eq!(bridge.status, 1);
-        assert!(
-            bridge.stderr.contains("comes before the guard"),
-            "{}",
-            bridge.stderr
-        );
+        let first = plan_on_the_real_manifest(manifest.bridge.version.as_str(), &free);
+        assert_eq!(first.status, 1);
+        assert!(first.stderr.contains("never written"), "{}", first.stderr);
     }
 
     #[test]
@@ -151,7 +165,7 @@ mod the_plan_from_the_command_line {
             ("check", "feeds: check needs --dir, --version and --base"),
             (
                 "publish",
-                "feeds: usage: cf-publish feeds plan|prerequisites|check",
+                "feeds: usage: cf-publish feeds plan|prerequisites|check|setup",
             ),
         ] {
             let ran = run(&["feeds", command]);

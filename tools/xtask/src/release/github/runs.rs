@@ -2,9 +2,7 @@
 
 use serde_json::Value;
 
-use super::super::{
-    first_word, refused, short, Error, Release, ALPHA_FEED, DOWNLOADS, REPOSITORY, STABLE_FEED,
-};
+use super::super::{first_word, refused, short, Error, Release, DOWNLOADS, REPOSITORY};
 use crate::process::Invocation;
 
 /// The run to watch: which workflow, on which commit, started by which event.
@@ -119,7 +117,7 @@ pub(in crate::release) fn rerun_advice(tag: &str, run: Option<u64>) -> String {
     let version = tag.strip_prefix('v').unwrap_or(tag);
     format!(
         "{rerun}: the publisher finishes from where it stopped; then read the feeds, \
-         {DOWNLOADS}/{ALPHA_FEED}/latest.json and {DOWNLOADS}/{STABLE_FEED}/latest.json. \
+         the feeds the release moves, {DOWNLOADS}/<feed>/latest.json. \
          A failure that is real spends {version}: release the next version"
     )
 }

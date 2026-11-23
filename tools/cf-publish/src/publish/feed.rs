@@ -1,30 +1,125 @@
-//! Moving one feed: its release made if there is none, what a swap that was cut
-//! short left beside latest.json settled, and latest.json uploaded, left, or
-//! swapped for this release's.
+//! One feed, in the two halves of a publication: what it serves now, read before anything is
+//! written, and then what is done to it: what a swap that was cut short left beside latest.json
+//! settled, latest.json swapped for this release's, the feed titled as pinned.
+//!
+//! A feed is never made here, and one that is not there, or serves nothing, or serves something
+//! that is not a latest.json, or cannot be read, is a failure and never an empty feed to fill:
+//! the feeds are made once, by the setup ([`setup`](crate::setup)), before any release moves them.
 
 use std::fs;
 
 use crate::failure::Failure;
 use crate::gh::{Asset, ReleaseState};
-use crate::publish::{FeedDone, Run, LATEST};
-use crate::read::Reader;
-use crate::version::{later_release, named_release, Version};
+use crate::publish::{Run, LATEST};
+use crate::read::{Reader, Refusal};
+use crate::rule::Move;
+use crate::version::{named_release, Version};
 
 /// Beside latest.json while one is being swapped for another.
 const NEXT: &str = "latest.next.json";
 const PREVIOUS: &str = "latest.previous.json";
 
-/// What moving a feed did, and what it named before it was changed.
-pub struct Moved {
-    pub did: FeedDone,
-    /// The release the feed named before this run changed it, or none.
-    pub named: Option<Version>,
+/// What is to be done to a feed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    /// Its latest.json is swapped for this release's.
+    Write,
+    /// It already serves this release's latest.json.
+    Same,
+    /// It already names a later release, which it is left at: no feed is moved backward.
+    Later(Version),
 }
 
-/// Puts what a swap that was cut short left beside latest.json right: the
-/// previous latest.json back if latest.json is gone, then what is left of a swap
-/// gone. Resolves to what the feed holds now.
-fn settle(run: &Run, feed: &str, state: ReleaseState) -> Result<ReleaseState, Failure> {
+/// A feed a release moves, as it was read before anything was written, and what is to be done.
+pub struct Planned {
+    pub mv: Move,
+    pub state: ReleaseState,
+    /// What it serves: its latest.json, or the previous one where a swap was cut short between
+    /// its two renames and latest.json is not there.
+    pub served: Vec<u8>,
+    /// The release the feed named, which is none only where it is not one: never, for a planned feed.
+    pub named: Version,
+    pub action: Action,
+}
+
+/// The words the apps and the people reading a feed's page are told it is.
+pub fn label_of(feed: &str) -> String {
+    let name = feed.split_once('-').map_or(feed, |(_, name)| name);
+    let mut letters = name.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(letters).collect()
+    })
+}
+
+/// Why a feed that cannot be read is not one to move: it is not known what it serves.
+fn unreadable(feed: &str, refusal: &Refusal) -> String {
+    format!(
+        "{feed} cannot be read ({}): it is not known what it serves, and no feed is moved backward",
+        refusal.why
+    )
+}
+
+/// What `feed` serves, as `run` is about to move it to `built`, or why it may not be: read only.
+pub fn read(run: &Run, reads: &Reader, mv: &Move, built: &[u8]) -> Result<Planned, String> {
+    let feed = mv.feed.as_str();
+    let state = match run.runner.state(feed) {
+        Ok(Some(state)) => state,
+        Ok(None) => {
+            return Err(format!(
+                "{feed} does not exist: the feeds are made once, by `cf-publish feeds setup`, before a release moves them, and no release makes one"
+            ))
+        }
+        Err(cause) => return Err(format!("{feed} cannot be looked at: {cause}")),
+    };
+    let asset = if state.has(LATEST) {
+        LATEST
+    } else if state.has(PREVIOUS) {
+        PREVIOUS
+    } else {
+        return Err(format!(
+            "{feed} holds no {LATEST}: it is not an empty feed to fill, and it is left as it is"
+        ));
+    };
+    let served = match reads.served(&format!("{}/{feed}/{asset}", run.base)) {
+        Ok(served) => served,
+        Err(refusal) => return Err(unreadable(feed, &refusal)),
+    };
+    let Some(named) = named_release(&served) else {
+        return Err(format!(
+            "{feed} serves something that is not a latest.json naming a release: it is left as it is"
+        ));
+    };
+    if let Some(frozen) = &mv.frozen_at {
+        if named > *frozen {
+            return Err(format!(
+                "{feed} serves {named}, after {frozen}, the release it is frozen at: no release moves it, and it is left as it is"
+            ));
+        }
+    }
+    let action = if served == built {
+        Action::Same
+    } else if named > *run.version {
+        Action::Later(named.clone())
+    } else if named == *run.version {
+        return Err(format!(
+            "{feed} serves {named} with other bytes than this release's latest.json: a feed is rewritten only with the bytes it already has, so the files of the original build are needed"
+        ));
+    } else {
+        Action::Write
+    };
+    Ok(Planned {
+        mv: mv.clone(),
+        state,
+        served,
+        named,
+        action,
+    })
+}
+
+/// Puts what a swap that was cut short left beside latest.json right: the previous latest.json
+/// back if latest.json is gone, then what is left of a swap gone. Resolves to what the feed
+/// holds now.
+pub fn settle(run: &Run, feed: &str, state: ReleaseState) -> Result<ReleaseState, Failure> {
     let runner = &run.runner;
     let mut moved = false;
     if !state.has(LATEST) && state.has(PREVIOUS) {
@@ -91,121 +186,35 @@ fn swap(run: &Run, feed: &str) -> Result<(), Failure> {
     Ok(())
 }
 
-/// The word with its first letter capitalized.
-fn capitalized(word: &str) -> String {
-    let mut letters = word.chars();
-    letters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(letters).collect()
-    })
+/// What `planned` was read as, now done: what was left beside its latest.json is settled, and
+/// its latest.json swapped for `dir/latest.json` where that is the plan.
+pub fn carry_out(run: &Run, planned: &Planned) -> Result<(), Failure> {
+    let state = settle(run, &planned.mv.feed, planned.state.clone())?;
+    if planned.action == Action::Write {
+        if !state.has(LATEST) {
+            return Err(Failure::new(format!(
+                "{} holds no {LATEST} after what a cut-short swap left was settled",
+                planned.mv.feed
+            )));
+        }
+        swap(run, &planned.mv.feed)?;
+    }
+    Ok(())
 }
 
-/// One feed made to serve `dir/latest.json`: the release made if there is none,
-/// what a cut-short swap left settled, and latest.json uploaded, left, or
-/// swapped. Resolves to what was done, which is `Superseded` where the feed
-/// already names a later release, which it is left at (no feed is moved
-/// backward); and to the release the feed named before it was changed, or none.
-/// What a feed names is read before it is changed: one that cannot be read
-/// fails the run with the feed as it was, but a latest.json that is listed and
-/// not served at all is a broken one, which is swapped. A feed of the old
-/// generation, or one the guard pins, is marked as pinned: `pinned` is the feed the apps go on to read.
-pub fn move_feed(
-    run: &Run,
-    reads: &mut Reader,
-    feed: &str,
-    pinned: Option<&str>,
-) -> Result<Moved, Failure> {
-    let runner = &run.runner;
-    let name = feed.split_once('-').map_or(feed, |(_, name)| name);
-    let label = capitalized(name);
-    let existing = runner.state(feed)?;
-    let made = existing.is_none();
-    let state = match existing {
-        Some(state) => state,
-        None => {
-            let title = format!("{label} update feed");
-            runner.must(
-                &[
-                    "release",
-                    "create",
-                    feed,
-                    "--prerelease",
-                    "--title",
-                    &title,
-                    "--notes",
-                    "The latest.json installed apps read on this channel. Do not delete.",
-                ],
-                &format!("making the feed {feed}"),
-            )?;
-            ReleaseState {
-                draft: false,
-                assets: Vec::new(),
-            }
-        }
-    };
-    let state = settle(run, feed, state)?;
-    let mut did = FeedDone::Kept;
-    let mut named = None;
-    if !state.has(LATEST) {
-        runner.must(
-            &["release", "upload", feed, LATEST],
-            &format!("uploading {LATEST} to {feed}"),
-        )?;
-        did = if made {
-            FeedDone::Created
-        } else {
-            FeedDone::Uploaded
-        };
-    } else {
-        // A listed latest.json that is not served is a broken one, which a swap mends;
-        // any other failure to read it leaves it unknown whether it names a later release.
-        let served = reads.file(&format!("{}/{feed}/{LATEST}", run.base));
-        if let Err(refusal) = &served {
-            if refusal.status != Some(404) {
-                return Err(Failure::new(format!(
-                    "{feed} cannot be read ({}): it is not known whether it names a release after {}, and no feed is moved backward",
-                    refusal.why, run.version
-                )));
-            }
-        }
-        named = served.as_ref().ok().and_then(|body| named_release(body));
-        let later = served
-            .as_ref()
-            .ok()
-            .and_then(|body| later_release(body, run.version));
-        if let Some(later) = later {
-            runner.log(&format!(
-                "{feed} names {later}, which comes after {}: it is left alone, and nothing is moved backward",
-                run.version
-            ));
-            did = FeedDone::Superseded(later);
-        } else {
-            let differs = match &served {
-                Err(_) => true,
-                Ok(body) => {
-                    let built = fs::read(run.dir.join(LATEST)).map_err(|cause| {
-                        Failure::new(format!("could not read {LATEST}: {cause}"))
-                    })?;
-                    *body != built
-                }
-            };
-            if differs {
-                swap(run, feed)?;
-                did = FeedDone::Replaced;
-            }
-        }
-    }
-    if let Some(successor) = pinned {
-        let title = format!("{label} update feed, pinned");
-        let notes = format!(
-            "Pinned to ConsensFlow {}, the first release to read {successor}: the apps before it read this feed and install it, and from it on read {successor}. Never move this feed, and never delete this release or the one it names.",
-            run.version
-        );
-        runner.must(
-            &[
-                "release", "edit", feed, "--title", &title, "--notes", &notes,
-            ],
-            &format!("marking {feed} as pinned"),
-        )?;
-    }
-    Ok(Moved { did, named })
+/// A feed frozen at this release is marked as pinned: `successor` is the feed the apps go on to
+/// read. Done once the feed is known to serve this release's bytes.
+pub fn mark_pinned(run: &Run, feed: &str, successor: &str) -> Result<(), Failure> {
+    let title = format!("{} update feed, pinned", label_of(feed));
+    let notes = format!(
+        "Pinned to ConsensFlow {}, the last release this feed serves: the apps before it read this feed and install it, and from it on read {successor}. Never move this feed, and never delete this release or the one it names.",
+        run.version
+    );
+    run.runner.must(
+        &[
+            "release", "edit", feed, "--title", &title, "--notes", &notes,
+        ],
+        &format!("marking {feed} as pinned"),
+    )?;
+    Ok(())
 }

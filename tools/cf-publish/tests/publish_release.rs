@@ -11,7 +11,7 @@
 use std::fs;
 
 use cf_publish::testing::signing::{sign, sign_legacy};
-use cf_publish::testing::worlds::{before, before_with, did, gap, mentioning, releasing};
+use cf_publish::testing::worlds::{before, before_with, changes, did, gap, mentioning, releasing};
 use cf_publish::testing::{latest_json, published_assets, Served, BRIDGE, LATER, OLDER};
 
 const LATEST: &str = "latest.json";
@@ -31,7 +31,7 @@ mod publishing_the_bridge {
         let done = world.publish().unwrap();
         assert_eq!(done.version.as_str(), BRIDGE);
         assert_eq!(done.release.to_string(), "created");
-        assert_eq!(did(&done), ["feed-alpha created", "update-alpha replaced"]);
+        assert_eq!(did(&done), ["feed-alpha replaced", "update-alpha replaced"]);
         let github = &world.github;
         let tag = format!("v{BRIDGE}");
         assert!(!github.is_draft(&tag), "published");
@@ -136,13 +136,14 @@ mod publishing_the_bridge {
         let world = before(BRIDGE);
         world.publish().unwrap();
         let github = &world.github;
-        assert_eq!(github.title("feed-alpha"), "Alpha update feed");
+        // The setup made the feed and titled it; a publish only moves what it serves.
+        assert_eq!(github.title("feed-alpha"), "feed-alpha");
         assert!(github.is_prerelease("feed-alpha"));
         assert_eq!(github.title("update-alpha"), "Alpha update feed, pinned");
         let notes = github.notes("update-alpha");
         assert!(
             notes.starts_with(
-                "Pinned to ConsensFlow 3.0.0-alpha.81, the first release to read feed-alpha: "
+                "Pinned to ConsensFlow 3.0.0-alpha.81, the last release this feed serves: "
             ) && notes.contains("from it on read feed-alpha."),
             "{notes}"
         );
@@ -164,8 +165,11 @@ mod publishing_the_bridge {
             .collect();
         assert_eq!(
             deletes,
-            [["release", "delete-asset", "update-alpha", PREVIOUS]],
-            "only the previous file is deleted, after the new one is in place"
+            [
+                ["release", "delete-asset", "feed-alpha", PREVIOUS],
+                ["release", "delete-asset", "update-alpha", PREVIOUS]
+            ],
+            "only the previous file of each feed is deleted, after the new one is in place"
         );
         assert!(!github
             .calls()
@@ -390,7 +394,7 @@ mod publishing_a_later_release {
         let world = before(LATER);
         let pinned = world.github.asset_text("update-alpha", LATEST);
         let done = world.publish().unwrap();
-        assert_eq!(did(&done), ["feed-alpha created"]);
+        assert_eq!(did(&done), ["feed-alpha replaced"]);
         assert_eq!(
             mentioning(&world.github.calls(), "update-alpha"),
             Vec::<Vec<String>>::new()
@@ -407,7 +411,7 @@ mod publishing_a_later_release {
     fn moves_both_new_feeds_for_a_stable_release_and_the_old_feeds_neither() {
         let world = before("3.0.1");
         let done = world.publish().unwrap();
-        assert_eq!(did(&done), ["feed-alpha created", "feed-stable created"]);
+        assert_eq!(did(&done), ["feed-alpha replaced", "feed-stable replaced"]);
         let github = &world.github;
         assert!(
             !github.is_prerelease("v3.0.1"),
@@ -444,17 +448,19 @@ mod publishing_a_later_release {
         );
         let github = &world.github;
         assert_eq!(
-            github.calls(),
+            changes(&github.calls()),
             Vec::<Vec<String>>::new(),
-            "no release, no feed, not so much as a look"
+            "no release made, no feed moved"
         );
         assert!(!github.has(&format!("v{LATER}")));
-        assert!(!github.has("feed-alpha"));
+        assert!(github
+            .asset_text("feed-alpha", LATEST)
+            .contains("3.0.0-alpha.80"));
     }
 
     #[test]
     fn is_refused_for_every_way_the_old_feed_or_the_bridge_can_fail_to_be_there() {
-        let changes: [(String, Served); 5] = [
+        let breaks: [(String, Served); 5] = [
             ("/update-alpha/latest.json".to_string(), Served::Status(404)),
             ("/update-alpha/latest.json".to_string(), Served::Status(503)),
             (
@@ -467,12 +473,16 @@ mod publishing_a_later_release {
             ),
             (format!("/v{BRIDGE}/SHA256SUMS"), Served::Status(404)),
         ];
-        for (path, served) in changes {
+        for (path, served) in breaks {
             let world = before(LATER);
             world.github.serve(&path, served);
             let refused = world.publish().unwrap_err().to_string();
             assert!(refused.contains("nothing was moved"), "{path}: {refused}");
-            assert_eq!(world.github.calls(), Vec::<Vec<String>>::new(), "{path}");
+            assert_eq!(
+                changes(&world.github.calls()),
+                Vec::<Vec<String>>::new(),
+                "{path}"
+            );
         }
     }
 
@@ -500,7 +510,8 @@ mod the_bridge_that_failed_before_it_moved_update_alpha_and_the_release_after_it
 
         // alpha.81, the bridge: the release is made and the new feed moved, and the run dies at update-alpha.
         github.fail(|args, _| {
-            args_include(args, "update-alpha").then(|| "the network went away".to_string())
+            (args_include(args, "update-alpha") && args[1] != "view")
+                .then(|| "the network went away".to_string())
         });
         let cut = world.publish(BRIDGE).unwrap_err().to_string();
         assert!(cut.contains("the network went away"), "{cut}");
@@ -520,9 +531,9 @@ mod the_bridge_that_failed_before_it_moved_update_alpha_and_the_release_after_it
             "{refused}"
         );
         assert_eq!(
-            github.calls().len(),
-            calls,
-            "nothing was asked of gh for it"
+            changes(&github.calls()[calls..]),
+            Vec::<Vec<String>>::new(),
+            "nothing was written for it"
         );
         assert!(!github.has(&format!("v{LATER}")));
 

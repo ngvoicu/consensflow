@@ -18,7 +18,7 @@ fn options(world: &World, alpha: &str, dry_run: bool) -> Options {
     }
 }
 
-/// A checkout whose alpha was released from its main, which feed-alpha serves.
+/// A checkout whose alpha was released from its main, which feed2-alpha serves.
 fn released() -> (World, Fake) {
     let world = World::new(ALPHA);
     world.released(ALPHA);
@@ -178,19 +178,19 @@ fn a_tested_alpha_is_promoted_from_a_branch_at_its_commit_and_main_is_never_writ
             "{said}"
         );
         assert_eq!(fake.runs_of("release.yml", "push").len(), 1);
-        assert_eq!(fake.serves("feed-alpha").as_deref(), Some(PLAIN));
-        assert_eq!(fake.serves("feed-stable").as_deref(), Some(PLAIN));
+        assert_eq!(fake.serves("feed2-alpha").as_deref(), Some(PLAIN));
+        assert_eq!(fake.serves("feed2-stable").as_deref(), Some(PLAIN));
         no_tree_left(&world);
         assert_eq!(
             done,
             format!(
-                "released {PLAIN} from {ALPHA}'s commit {} as {} on {BRANCH}: feed-alpha and feed-stable serve it\n\
+                "released {PLAIN} from {ALPHA}'s commit {} as {} on {BRANCH}: feed2-stable and feed2-alpha serve it\n\
                  nothing goes back to main: its next alpha needs a version after {PLAIN} (3.0.7-alpha.1 or later)\n",
                 &alpha_commit[..8],
                 &promoted[..8]
             )
         );
-        assert!(said.contains("feed-stable serves 3.0.6"), "{said}");
+        assert!(said.contains("feed2-stable serves 3.0.6"), "{said}");
     }
 }
 
@@ -200,7 +200,7 @@ fn a_promoted_release_is_checked_once_both_feeds_serve_it_and_a_bad_one_is_told_
     let (outcome, said) = promoted(&world, &mut fake, ALPHA, false);
     outcome.unwrap();
     // A plain version is served by both feeds, and both are held to the release.
-    for feed in ["feed-alpha", "feed-stable"] {
+    for feed in ["feed2-alpha", "feed2-stable"] {
         let line = format!("verify: {feed} serves {PLAIN}: its latest.json is the release's");
         assert!(said.contains(&line), "{line}: {said}");
     }
@@ -344,22 +344,22 @@ fn a_fetch_of_the_alpha_that_fails_is_gits_error_never_not_released() {
 fn an_alpha_feed_alpha_does_not_serve_is_refused() {
     for serves in ["3.0.6-alpha.2", "3.0.5", PLAIN] {
         let (world, mut fake) = released();
-        fake.feeds.insert("feed-alpha".into(), latest(serves));
+        fake.feeds.insert("feed2-alpha".into(), latest(serves));
         let said = refusal(promoted(&world, &mut fake, ALPHA, false).0);
         assert_eq!(
             said,
             format!(
-                "feed-alpha serves {serves}, not {ALPHA}: only the alpha it serves, which alpha installs run, is promoted"
+                "feed2-alpha serves {serves}, not {ALPHA}: only the alpha it serves, which alpha installs run, is promoted"
             )
         );
         assert!(fake.when("git worktree add").is_none());
     }
     // A feed that answers no release is an outage, said as one.
     let (world, mut fake) = released();
-    fake.feeds.remove("feed-alpha");
+    fake.feeds.remove("feed2-alpha");
     let said = refusal(promoted(&world, &mut fake, ALPHA, false).0);
     assert!(
-        said.starts_with("feed-alpha answered no release in 5 reads"),
+        said.starts_with("feed2-alpha answered no release in 5 reads"),
         "{said}"
     );
 }
@@ -382,14 +382,14 @@ fn a_version_already_released_is_refused() {
         )
     );
 
-    // feed-stable serves it, or a later one, with no tag here.
+    // feed2-stable serves it, or a later one, with no tag here.
     for serves in [PLAIN, "3.0.7"] {
         let (world, mut fake) = released();
-        fake.feeds.insert("feed-stable".into(), latest(serves));
+        fake.feeds.insert("feed2-stable".into(), latest(serves));
         let said = refusal(promoted(&world, &mut fake, ALPHA, false).0);
         assert_eq!(
             said,
-            format!("feed-stable already serves {serves}: 3.0.6 was released, or a later version")
+            format!("feed2-stable already serves {serves}: 3.0.6 was released, or a later version")
         );
         assert!(fake.when("git worktree add").is_none());
     }
@@ -589,7 +589,7 @@ fn feeds_that_do_not_serve_after_a_green_run_say_the_release_is_published() {
     let run = fake.runs_of("release.yml", "push")[0].id;
     assert!(
         said.starts_with(&format!(
-            "release run {run} ended green, its own check of the feeds with it, yet feed-alpha does not serve 3.0.6 after 5 reads (it serves {ALPHA})"
+            "release run {run} ended green, its own check of the feeds with it, yet feed2-stable does not serve 3.0.6 after 5 reads (it serves 3.0.5)"
         )),
         "{said}"
     );

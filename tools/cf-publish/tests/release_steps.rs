@@ -66,6 +66,11 @@ mod the_publish_job_run_as_written {
                 "update-alpha",
                 latest_json(github.base(), "3.0.0-alpha.1", "notes"),
             );
+            feed(
+                &github,
+                "feed-alpha",
+                latest_json(github.base(), "3.0.0-alpha.1", "notes"),
+            );
             let runner_temp = TempDir::new("runner");
             let folder = runner_temp.path().join("publisher");
             fs::create_dir(&folder).unwrap();
@@ -160,7 +165,7 @@ mod the_publish_job_run_as_written {
         assert!(
             has_line(
                 &published.stdout,
-                &format!("publish: {version}: the release was created; feed-alpha created, update-alpha replaced")
+                &format!("publish: {version}: the release was created; feed-alpha replaced, update-alpha replaced")
             ),
             "{}",
             published.stdout
@@ -184,8 +189,7 @@ mod the_publish_job_run_as_written {
     fn is_run_again_after_a_failure_and_finishes_the_work() {
         let world = World::new();
         world.github.fail(|args, _| {
-            args.iter()
-                .any(|arg| arg == "update-alpha")
+            (args.iter().any(|arg| arg == "update-alpha") && args[1] != "view")
                 .then(|| "the network went away".to_string())
         });
         let cut = world.step(PUBLISH, &world.bridge);
@@ -244,7 +248,7 @@ mod the_publish_job_run_as_written {
         assert!(
             has_line(
                 &again.stdout,
-                &format!("publish: feed-alpha names 99.0.0-alpha.1, which comes after {version}: it is left alone, and nothing is moved backward")
+                "publish: feed-alpha: superseded by 99.0.0-alpha.1"
             ),
             "{}",
             again.stdout
@@ -321,7 +325,10 @@ mod the_publish_job_run_as_written {
                 Vec::<Vec<String>>::new(),
                 "{missing}: gh reached GitHub"
             );
-            assert!(!world.github.has("feed-alpha"));
+            assert!(world
+                .github
+                .asset_text("feed-alpha", "latest.json")
+                .contains("3.0.0-alpha.1"));
         }
     }
 

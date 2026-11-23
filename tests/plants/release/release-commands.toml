@@ -754,8 +754,8 @@ runs = ["release-commands"]
 
 [[plant.edit]]
 file = "tools/xtask/src/release/alpha.rs"
-find = "release.served_after(STABLE_FEED, run, &stable_before)?"
-replace = "release.served_by(STABLE_FEED)?"
+find = "release.served_after(&stable_feed, run, &stable_before)"
+replace = "release.served_by(&stable_feed)"
 
 [[plant]]
 name = "release: a CI run still going is refused, not waited for"
@@ -1309,8 +1309,12 @@ runs = ["release-commands"]
 
 [[plant.edit]]
 file = "tools/xtask/src/release.rs"
-find = "        if !version.contains('-') {"
-replace = "        if true {"
+find = "        self.plan_of(version).map(|rules| rules.feeds())"
+replace = '''        self.plan_of(version).map(|rules| {
+            let mut feeds = rules.feeds();
+            feeds.push("feed2-stable".to_owned());
+            feeds
+        })'''
 
 [[plant]]
 name = "release: a plain version's feed-stable is not checked"
@@ -1319,8 +1323,8 @@ runs = ["release-commands"]
 
 [[plant.edit]]
 file = "tools/xtask/src/release.rs"
-find = "        if !version.contains('-') {"
-replace = "        if false {"
+find = "        self.plan_of(version).map(|rules| rules.feeds())"
+replace = "        self.plan_of(version).map(|rules| rules.feeds().into_iter().take(1).collect())"
 
 [[plant]]
 name = "release: an update archive or signature the release lacks is let by"

@@ -10,7 +10,6 @@ use std::path::Path;
 use cf_publish::testing::worlds::{before, changes, did, mentioning};
 use cf_publish::testing::{gh_dir, published_assets, run_binary, Github, Spec, BRIDGE, LATER};
 
-const LATEST: &str = "latest.json";
 const NEXT: &str = "latest.next.json";
 
 fn args_include(args: &[String], word: &str) -> bool {
@@ -33,7 +32,12 @@ mod a_publish_cut_short_while_it_makes_the_versioned_release {
         let cut = world.publish().unwrap_err().to_string();
         assert!(cut.contains("upload interrupted"), "{cut}");
         assert!(github.is_draft(&tag), "not public");
-        assert!(!github.has("feed-alpha"), "no feed moved");
+        assert!(
+            github
+                .asset_text("feed-alpha", "latest.json")
+                .contains("3.0.0-alpha.80"),
+            "no feed moved"
+        );
         github.clear_fail();
         let done = world.publish().unwrap();
         assert_eq!(done.release.to_string(), "remade");
@@ -93,7 +97,7 @@ mod a_publish_cut_short_while_it_makes_the_versioned_release {
         );
         assert!(github.is_draft(&tag), "still not public");
         assert_eq!(
-            mentioning(&github.calls(), "feed-alpha"),
+            changes(&mentioning(&github.calls(), "feed-alpha")),
             Vec::<Vec<String>>::new()
         );
     }
@@ -148,7 +152,7 @@ mod a_publish_cut_short_while_it_makes_the_versioned_release {
                     "release".to_string(),
                     "upload".to_string(),
                     "feed-alpha".to_string(),
-                    LATEST.to_string()
+                    NEXT.to_string()
                 ],
                 vec![
                     "release".to_string(),
@@ -172,9 +176,7 @@ mod a_publish_cut_short_while_it_makes_the_versioned_release {
             published_assets(&world.files).with(&archive, "an archive from another build");
         github.release(&tag, Spec::new().prerelease().assets(published.iter()));
         let refused = world.publish().unwrap_err().to_string();
-        let words = format!(
-            "the release {tag} (kept) does not hold the files built here, and no feed was moved: a published release's files are not replaced"
-        );
+        let words = format!("{BRIDGE} may not move a feed, and nothing was moved:");
         assert!(refused.starts_with(&words), "{refused}");
         assert!(
             refused.contains(&format!(
@@ -187,7 +189,9 @@ mod a_publish_cut_short_while_it_makes_the_versioned_release {
             Vec::<Vec<String>>::new(),
             "nothing changed at all"
         );
-        assert!(!github.has("feed-alpha"));
+        assert!(github
+            .asset_text("feed-alpha", "latest.json")
+            .contains("3.0.0-alpha.80"));
     }
 }
 
@@ -199,7 +203,8 @@ mod a_publish_cut_short_while_it_moves_the_feeds {
         let world = before(BRIDGE);
         let github = &world.github;
         github.fail(|args, _| {
-            args_include(args, "update-alpha").then(|| "died at the old feed".to_string())
+            (args_include(args, "update-alpha") && args[1] != "view")
+                .then(|| "died at the old feed".to_string())
         });
         let cut = world.publish().unwrap_err().to_string();
         assert!(cut.contains("died at the old feed"), "{cut}");

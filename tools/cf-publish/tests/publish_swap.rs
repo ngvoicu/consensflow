@@ -21,6 +21,13 @@ fn old() -> String {
 /// The bridge, about to be published, against an update-alpha that holds `assets`.
 fn replacing(assets: &[(&str, &str)]) -> Before {
     let world = before(BRIDGE);
+    // feed-alpha already serves the bridge: only update-alpha is swapped.
+    world.github.release(
+        "feed-alpha",
+        Spec::new()
+            .prerelease()
+            .assets([(LATEST, world.files.text(LATEST))]),
+    );
     world.github.release(
         "update-alpha",
         Spec::new().prerelease().assets(assets.iter().copied()),
@@ -74,7 +81,11 @@ fn uploads_the_new_one_beside_the_old_and_swaps_them_by_rename_deleting_nothing_
         .iter()
         .position(|args| args[1] == "view" && args[2] == "update-alpha")
         .unwrap();
-    let briefs: Vec<String> = calls[start..].iter().map(|args| brief(args)).collect();
+    let briefs: Vec<String> = calls[start..]
+        .iter()
+        .filter(|args| args[0] == "api" || args_include(args, "update-alpha"))
+        .map(|args| brief(args))
+        .collect();
     assert_eq!(
         briefs,
         [
@@ -237,10 +248,7 @@ fn settles(assets: &[(&str, &str)]) {
     let world = replacing(assets);
     let done = world.publish().unwrap();
     let update = did(&done)[1].clone();
-    assert!(
-        update == "update-alpha replaced" || update == "update-alpha uploaded",
-        "{update}"
-    );
+    assert_eq!(update, "update-alpha replaced");
     assert_eq!(holds(&world), [LATEST], "nothing is left beside it");
     assert_eq!(serves(&world).unwrap(), world.files.text(LATEST));
     assert_eq!(world.check(), Vec::<String>::new());
@@ -259,9 +267,9 @@ fn settles_the_old_one_set_aside_and_the_new_one_not_yet_in_place_and_moves_the_
 }
 
 #[test]
-fn settles_the_new_one_in_place_and_the_old_one_not_yet_deleted_and_moves_the_feed() {
+fn settles_a_previous_one_a_swap_left_beside_the_latest_json_and_moves_the_feed() {
     let old = old();
-    settles(&[(PREVIOUS, &old), (LATEST, "new")]);
+    settles(&[(PREVIOUS, &old), (LATEST, &old)]);
 }
 
 #[test]
@@ -270,14 +278,26 @@ fn settles_the_old_one_set_aside_and_nothing_else_and_moves_the_feed() {
     settles(&[(PREVIOUS, &old)]);
 }
 
-#[test]
-fn settles_the_new_one_beside_nothing_the_feed_lost_its_latest_json_and_moves_the_feed() {
-    settles(&[(NEXT, "new")]);
+/// A feed that holds no latest.json and no previous one is not an empty feed to fill: the run
+/// fails with nothing written.
+fn refuses(assets: &[(&str, &str)]) {
+    let world = replacing(assets);
+    let why = world.publish().unwrap_err().to_string();
+    assert!(why.contains("update-alpha holds no latest.json"), "{why}");
+    assert_eq!(
+        cf_publish::testing::worlds::changes(&world.github.calls()),
+        Vec::<Vec<String>>::new()
+    );
 }
 
 #[test]
-fn settles_a_feed_with_no_files_at_all_and_moves_the_feed() {
-    settles(&[]);
+fn refuses_the_new_one_beside_nothing_the_feed_lost_its_latest_json() {
+    refuses(&[(NEXT, "new")]);
+}
+
+#[test]
+fn refuses_a_feed_with_no_files_at_all() {
+    refuses(&[]);
 }
 
 #[test]

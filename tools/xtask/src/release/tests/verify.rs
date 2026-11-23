@@ -18,7 +18,7 @@ const VERSION: &str = "3.0.6-alpha.1";
 const TAG: &str = "v3.0.6-alpha.1";
 
 /// A checkout at the alpha, tagged and pushed, and a GitHub that holds its release
-/// as it should be and serves it on feed-alpha.
+/// as it should be and serves it on feed2-alpha.
 fn published() -> (World, Fake) {
     let world = World::new(VERSION);
     world.released(VERSION);
@@ -40,6 +40,7 @@ fn verified(world: &World, fake: &mut Fake, version: &str) -> (Result<String, Er
             feed: Duration::ZERO,
             feed_attempts: 5,
         },
+        manifest: super::fake::test_manifest(),
     };
     let outcome = verify::release(&mut release, version);
     (outcome, String::from_utf8(said).unwrap())
@@ -98,7 +99,7 @@ fn files_of(fake: &mut Fake) -> &mut super::fake::Files {
 fn a_release_that_is_as_it_should_be_passes_and_says_what_it_checked() {
     let (world, mut fake) = published();
     let (outcome, _) = verified(&world, &mut fake, VERSION);
-    assert_eq!(outcome.unwrap(), good_report(VERSION, &["feed-alpha"]));
+    assert_eq!(outcome.unwrap(), good_report(VERSION, &["feed2-alpha"]));
 }
 
 #[test]
@@ -111,7 +112,7 @@ fn a_plain_version_is_served_by_both_feeds_and_both_are_checked() {
     let (outcome, _) = verified(&world, &mut fake, "3.0.6");
     assert_eq!(
         outcome.unwrap(),
-        good_report("3.0.6", &["feed-alpha", "feed-stable"])
+        good_report("3.0.6", &["feed2-stable", "feed2-alpha"])
     );
 }
 
@@ -181,7 +182,7 @@ fn the_key_is_the_one_the_tag_pins_not_the_one_the_checkout_pins_now() {
     // main moved on and pins another key; the release is of the tag.
     world.pin(VERSION, OTHER_KEY.trim());
     let (outcome, _) = verified(&world, &mut fake, VERSION);
-    assert_eq!(outcome.unwrap(), good_report(VERSION, &["feed-alpha"]));
+    assert_eq!(outcome.unwrap(), good_report(VERSION, &["feed2-alpha"]));
 }
 
 #[test]
@@ -198,7 +199,7 @@ fn a_signature_whose_trusted_comment_was_changed_fails() {
     let entry = latest(VERSION).replace(archive_sig(VERSION).trim(), &sig);
     files.insert("latest.json".to_owned(), entry.clone().into_bytes());
     sign_sums(files, VERSION);
-    fake.feeds.insert("feed-alpha".to_owned(), entry);
+    fake.feeds.insert("feed2-alpha".to_owned(), entry);
     let said = refusal(verified(&world, &mut fake, VERSION).0);
     assert_eq!(
         said,
@@ -411,12 +412,12 @@ fn an_update_archive_or_signature_the_release_lacks_fails_for_the_update_needs_b
 fn a_feed_that_serves_a_later_release_is_told_and_not_checked() {
     let (world, mut fake) = published();
     fake.feeds
-        .insert("feed-alpha".to_owned(), latest("3.0.6-alpha.2"));
+        .insert("feed2-alpha".to_owned(), latest("3.0.6-alpha.2"));
     let (outcome, _) = verified(&world, &mut fake, VERSION);
     let done = outcome.unwrap();
     assert!(
         done.contains(&format!(
-            "  feed-alpha serves 3.0.6-alpha.2, a later release than {VERSION}: not checked\n"
+            "  feed2-alpha serves 3.0.6-alpha.2, a later release than {VERSION}: not checked\n"
         )),
         "{done}"
     );
@@ -427,17 +428,17 @@ fn a_feed_that_serves_an_earlier_release_or_none_fails() {
     for (feed, why) in [
         (
             Some(latest("3.0.5")),
-            "feed-alpha serves 3.0.5, not 3.0.6-alpha.1".to_owned(),
+            "feed2-alpha serves 3.0.5, not 3.0.6-alpha.1".to_owned(),
         ),
         (
             None,
-            "feed-alpha could not be read: it serves no release".to_owned(),
+            "feed2-alpha could not be read: it serves no release".to_owned(),
         ),
     ] {
         let (world, mut fake) = published();
         match feed {
-            Some(body) => fake.feeds.insert("feed-alpha".to_owned(), body),
-            None => fake.feeds.remove("feed-alpha"),
+            Some(body) => fake.feeds.insert("feed2-alpha".to_owned(), body),
+            None => fake.feeds.remove("feed2-alpha"),
         };
         assert_eq!(
             refusal(verified(&world, &mut fake, VERSION).0),
@@ -451,10 +452,10 @@ fn a_feed_whose_latest_json_is_not_the_releases_fails() {
     let (world, mut fake) = published();
     let changed = latest(VERSION).replace("\"notes\":\"notes\"", "\"notes\":\"other notes\"");
     assert_ne!(changed, latest(VERSION));
-    fake.feeds.insert("feed-alpha".to_owned(), changed);
+    fake.feeds.insert("feed2-alpha".to_owned(), changed);
     assert_eq!(
         refusal(verified(&world, &mut fake, VERSION).0),
-        does_not_verify(&["feed-alpha's latest.json is not the release's".to_owned()])
+        does_not_verify(&["feed2-alpha's latest.json is not the release's".to_owned()])
     );
 }
 
@@ -466,10 +467,10 @@ fn a_feed_whose_signature_is_not_the_sig_fails() {
     let files = files_of(&mut fake);
     files.insert("latest.json".to_owned(), other.clone().into_bytes());
     sign_sums(files, VERSION);
-    fake.feeds.insert("feed-alpha".to_owned(), other);
+    fake.feeds.insert("feed2-alpha".to_owned(), other);
     assert_eq!(
         refusal(verified(&world, &mut fake, VERSION).0),
-        does_not_verify(&["feed-alpha's signature for darwin-aarch64 is not the .sig".to_owned()])
+        does_not_verify(&["feed2-alpha's signature for darwin-aarch64 is not the .sig".to_owned()])
     );
 }
 
@@ -482,7 +483,7 @@ fn a_feed_whose_address_gives_another_archive_than_the_releases_fails() {
     assert_eq!(
         refusal(verified(&world, &mut fake, VERSION).0),
         does_not_verify(&[format!(
-            "feed-alpha's archive, read from {url}, is not the release's"
+            "feed2-alpha's archive, read from {url}, is not the release's"
         )])
     );
 }
@@ -496,11 +497,11 @@ fn a_feed_whose_address_gives_nothing_fails_with_what_curl_said() {
     let files = files_of(&mut fake);
     files.insert("latest.json".to_owned(), moved.clone().into_bytes());
     sign_sums(files, VERSION);
-    fake.feeds.insert("feed-alpha".to_owned(), moved);
+    fake.feeds.insert("feed2-alpha".to_owned(), moved);
     assert_eq!(
         refusal(verified(&world, &mut fake, VERSION).0),
         does_not_verify(&[
-            "feed-alpha's archive could not be read from https://example.invalid/none.tar.gz: \
+            "feed2-alpha's archive could not be read from https://example.invalid/none.tar.gz: \
              curl ended 22: curl: (22) The requested URL returned error: 404"
                 .to_owned()
         ])
@@ -512,7 +513,7 @@ fn a_tag_the_checkout_lacks_is_fetched_by_name_from_upstream() {
     let (world, mut fake) = published();
     super::fake::git(&world.root, &["tag", "-d", TAG]);
     let (outcome, _) = verified(&world, &mut fake, VERSION);
-    assert_eq!(outcome.unwrap(), good_report(VERSION, &["feed-alpha"]));
+    assert_eq!(outcome.unwrap(), good_report(VERSION, &["feed2-alpha"]));
 }
 
 #[test]

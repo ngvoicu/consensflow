@@ -13,6 +13,7 @@
 //! runs under the repository's write token), and the hook needs cf-process, or libc and unsafe
 //! code of this crate's own. Each start says so where it is made.
 
+pub mod bridges;
 mod built;
 mod http;
 pub mod signing;
@@ -75,28 +76,32 @@ pub fn rule_with(bridge: &str, legacy: &[&str]) -> Manifest {
     .expect("a manifest")
 }
 
-/// A guard, for the tests of the rule with one: the release after [`LATER`] and [`NEWER`] that is
-/// the first to check a system's minimum, and the one after it.
-pub const GUARD: &str = "3.0.0-alpha.90";
-pub const AFTER_GUARD: &str = "3.0.0-alpha.91";
+/// The bridges of the tests, one per channel, in the order the real ones have: Stable's (a
+/// maintenance release) is older than Alpha's in version order. [`GUARD`] is Alpha's bridge, the
+/// last alpha `feed-alpha` is moved to, and [`STABLE_GUARD`] Stable's, the last stable
+/// `feed-stable` is moved to; the release after each is the first that moves the new feeds only.
+pub const GUARD: &str = "3.0.2-alpha.3";
+pub const AFTER_GUARD: &str = "3.0.2-alpha.4";
+pub const STABLE_GUARD: &str = "3.0.1";
+pub const AFTER_STABLE_GUARD: &str = "3.0.2";
 
-/// The rule of [`rule`] with [`GUARD`] as alpha's guard, which pins feed-alpha for alpha and reads
-/// feed2-alpha and feed2-stable, and 13.5 the highest minimum the apps without the check have been
-/// handed. Stable has no guard yet.
+/// The rule of [`rule`] with [`GUARD`] and [`STABLE_GUARD`] as the bridges, which freeze
+/// feed-alpha and feed-stable, and feed2-alpha and feed2-stable as the feeds after them, and 13.5
+/// the highest minimum the apps without the check have been handed.
 pub fn rule_guarded() -> Manifest {
-    rule_guarded_with(None)
+    rule_bridged(GUARD, STABLE_GUARD)
 }
 
-/// The same with a Stable guard at `stable`, where given.
-pub fn rule_guarded_with(stable: Option<&str>) -> Manifest {
+/// The same with the bridges at `alpha` and `stable`.
+pub fn rule_bridged(alpha: &str, stable: &str) -> Manifest {
     Manifest::from_json(&json!({
         "feeds": { "alpha": "feed-alpha", "stable": "feed-stable" },
         "legacy": { "alpha": "update-alpha", "stable": "update-stable" },
         "bridge": { "version": BRIDGE, "legacy": ["alpha"] },
         "guard": {
             "feeds": { "alpha": "feed2-alpha", "stable": "feed2-stable" },
-            "alpha": { "version": GUARD },
-            "stable": stable.map(|version| json!({ "version": version })),
+            "alpha": { "version": alpha },
+            "stable": { "version": stable },
         },
         "highest_minimum_without_check": { "macos": "13.5" },
     }))

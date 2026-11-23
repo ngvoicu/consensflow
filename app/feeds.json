@@ -5,7 +5,7 @@
   "guard": {
     "feeds": { "alpha": "feed2-alpha", "stable": "feed2-stable" },
     "alpha": { "version": "3.0.7-alpha.16" },
-    "stable": null
+    "stable": { "version": "3.0.6" }
   },
   "highest_minimum_without_check": { "macos": "13.5" }
 }

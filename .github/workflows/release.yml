@@ -24,21 +24,28 @@
 #
 # The update feeds. Installed apps read a rolling release's latest.json: the
 # apps before the bridge (3.0.0-alpha.80 and earlier) read update-alpha and
-# update-stable, the bridge and those after it read feed-alpha and feed-stable
-# (app/feeds.json, which also records which release is the bridge). Every
-# release moves the new feed of its channels. The bridge moves the old feed of
-# each channel in use too, once: it is what the old apps install, being the
-# last release laid out as they check for. A later release moves the new feeds
-# only, and only once the old feeds serve the bridge, with its files: it reads
-# that from the feeds, not from the tags, since a bridge whose release failed
-# leaves its tag behind and the old apps where they were. It fails before it
-# moves anything when they do not. Nothing deletes the release the old feeds
-# name. No run moves a feed backward: the job of a release that is run again
-# from the Actions page after a later one went out does what is left of it and
-# leaves a feed that names the later release as it is, and says so. The rule, its
-# checks and the moving are cf-publish's (tools/cf-publish), which a run that died
-# is finished by running again; what runs under the repository's write token is
-# said at the jobs below, `publisher` and `publish`.
+# update-stable, the bridge and those after it read feed-alpha and feed-stable,
+# and the apps that check a system's minimum read feed2-alpha and feed2-stable
+# (app/feeds.json, which also records the bridges, one per channel). A release moves
+# the feeds its kind and channel say, and only once the feeds it needs serve their
+# bridge with its files: an alpha up to Alpha's bridge moves feed2-alpha and
+# feed-alpha (the last release it serves), an alpha after it moves feed2-alpha
+# only; Stable's bridge moves feed2-stable and feed-stable, a stable after it
+# feed2-stable and feed2-alpha. The two bridges ship in either order. It reads all
+# of that from the feeds, not from the tags, since a bridge whose release failed
+# leaves its tag behind and the old apps where they were, and it reads before it
+# writes: nothing moves unless every check of its plan passes. No publish ever
+# makes a feed (the setup does, once: cf-publish feeds setup) and a feed the plan
+# expects that is missing or cannot be read is a failure. Nothing deletes the
+# release a feed names. No run moves a feed backward: the job of a release that
+# is run again from the Actions page after a later one went out does what is left of
+# it and leaves a feed that names the later release as it is, and says so. Never run
+# again the release job of a tag from before the bridges: its publisher does not
+# know the frozen feeds. The rule, its checks and the moving are cf-publish's
+# (tools/cf-publish), which a run that died is finished by running again; what runs
+# under the repository's write token is said at the jobs below, `publisher` and
+# `publish`.
+
 name: Release
 
 on:
@@ -103,7 +110,7 @@ jobs:
       - name: Build cf-publish, the rule of the feeds
         run: cargo build --release --locked -p cf-publish
       # A release after the bridge finds out here, before an hour of building,
-      # that the old feeds serve the bridge with its files; the publish job asks
+      # that the feeds it needs serve their bridge with its files; the publish job asks
       # again before it moves anything. A hand run says what a tag would be
       # refused for, and is not failed by it.
       - name: The old feeds serve the bridge, for a release after it
@@ -225,13 +232,14 @@ jobs:
             --archive "$out/$archive" --signature "$out/$archive.sig" \
             --notes "$out/notes.txt" --output "$out/latest.json" \
             --channel "$channel" --date "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          # The feeds this release moves, by the rule and the archive. It fails
-          # here, before anything is published, for a bridge the old apps would
-          # refuse, or a release before the bridge; a hand run says so instead.
+          # The feeds this release moves, by the rule, the archive and the latest.json
+          # just made. It fails here, before anything is published, for a bridge the old
+          # apps would refuse, a release before the bridge, or a macOS minimum the
+          # feeds it moves may not carry; a hand run says so instead.
           dry=()
           if [ "$GITHUB_EVENT_NAME" != push ]; then dry=(--dry-run); fi
           app/src-tauri/target/release/cf-publish feeds plan --version "$version" \
-            --archive "$out/$archive" ${dry[@]+"${dry[@]}"}
+            --archive "$out/$archive" --latest "$out/latest.json" ${dry[@]+"${dry[@]}"}
       # The SHA-256 of the list of what is uploaded, each file's SHA-256 by its
       # path, sorted: the job's output, which the sign job holds the download to.
       - name: What the Mac's files hash to

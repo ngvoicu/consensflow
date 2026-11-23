@@ -4,8 +4,8 @@
 #     curl -fsSL https://consensflow.ngvoicu.dev/install.sh | sh
 #     curl -fsSL https://consensflow.ngvoicu.dev/install.sh | sh -s -- --alpha
 #
-# It reads the release from the update feed the app reads (feed-stable, or
-# feed-alpha with --alpha), or takes the one --version names, and installs
+# It reads the release from the update feed the app reads (feed2-stable, or
+# feed2-alpha with --alpha), or takes the one --version names, and installs
 # nothing until every check below has passed:
 #
 # - the release's SHA256SUMS carries a minisign signature by ConsensFlow's
@@ -449,7 +449,7 @@ main() {
     remove_stale_runs
 
     if [ -z "$version" ]; then
-        feed="$releases/download/feed-$channel/latest.json"
+        feed="$releases/download/feed2-$channel/latest.json"
         fetch "$feed" "$tmp/latest.json" || refuse "could not read the $channel update feed at $feed."
         version=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$tmp/latest.json" | head -n 1)
         case "$version" in

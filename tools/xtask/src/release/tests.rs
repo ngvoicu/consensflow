@@ -14,7 +14,7 @@ use std::path::Path;
 
 use super::promote::{version_only, VERSION_FILES};
 use super::*;
-use fake::version_files;
+use fake::{version_files, Fake, World};
 
 fn words(line: &str) -> Vec<OsString> {
     line.split_whitespace().map(OsString::from).collect()
@@ -60,7 +60,7 @@ fn advice(tag: &str, run: Option<u64>) -> String {
     };
     format!(
         "{rerun}: the publisher finishes from where it stopped; then read the feeds, \
-         {feeds}/feed-alpha/latest.json and {feeds}/feed-stable/latest.json. \
+         the feeds the release moves, {feeds}/<feed>/latest.json. \
          A failure that is real spends {}: release the next version",
         &tag[1..]
     )
@@ -282,16 +282,25 @@ fn a_version_file_that_does_not_say_the_alpha_is_refused() {
 }
 
 #[test]
-fn the_feeds_are_the_ones_the_manifest_names_for_every_release_after_the_bridge() {
+fn the_feeds_the_commands_read_are_the_ones_the_shipping_manifest_names() {
+    // The commands read the manifest they were built with, never a name of their own.
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
         .nth(2)
         .unwrap();
-    let manifest: serde_json::Value =
+    let document: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(root.join("app").join("feeds.json")).unwrap())
             .unwrap();
-    assert_eq!(manifest["feeds"]["alpha"], ALPHA_FEED);
-    assert_eq!(manifest["feeds"]["stable"], STABLE_FEED);
+    let manifest = cf_publish::manifest::Manifest::embedded().unwrap();
+    let guard = manifest.guard.as_ref().unwrap();
+    assert_eq!(
+        document["guard"]["feeds"]["alpha"],
+        guard.feeds.of(cf_publish::version::Channel::Alpha)
+    );
+    assert_eq!(
+        document["guard"]["feeds"]["stable"],
+        guard.feeds.of(cf_publish::version::Channel::Stable)
+    );
 }
 
 #[test]
@@ -316,18 +325,41 @@ fn promote_path(root: &Path, relative: &str) -> std::path::PathBuf {
 }
 
 #[test]
-fn a_release_is_served_from_the_feeds_its_version_moves_by_the_rule_of_the_manifest() {
-    // Before the guard: the feeds as they were.
-    assert_eq!(feeds_moved("3.0.6-alpha.1"), ["feed-alpha"]);
-    assert_eq!(feeds_moved("3.0.6"), ["feed-alpha", "feed-stable"]);
-    // From the guard on: the guard's feeds, the feed the guard pins moved by the guard alone, and the
-    // stable feed that is not pinned yet moved with a stable release.
-    let manifest = cf_publish::manifest::Manifest::embedded().unwrap();
-    let guard = manifest.guard.as_ref().unwrap().alpha.to_string();
-    assert_eq!(feeds_moved(&guard), ["feed2-alpha", "feed-alpha"]);
-    assert_eq!(feeds_moved("99.0.0-alpha.1"), ["feed2-alpha"]);
+fn a_release_is_served_from_the_feeds_its_kind_and_channel_move_by_the_rule_of_the_manifest() {
+    let world = World::new("3.0.5");
+    let mut fake = Fake::new(&world, "3.0.5-alpha.9", "3.0.5");
+    let mut said = Vec::new();
+    let release = Release {
+        root: world.root.clone(),
+        system: &mut fake,
+        said: &mut said,
+        pace: Pace::REAL,
+        manifest: fake::test_manifest(),
+    };
+    // Up to each channel's bridge: the new feed, then the frozen one.
     assert_eq!(
-        feeds_moved("99.0.0"),
-        ["feed2-alpha", "feed2-stable", "feed-stable"]
+        release.feeds_moved("3.0.5-alpha.9").unwrap(),
+        ["feed2-alpha", "feed-alpha"]
     );
+    assert_eq!(
+        release.feeds_moved("3.0.5").unwrap(),
+        ["feed2-stable", "feed-stable"]
+    );
+    // After them: the new feeds only, a stable one moving the alpha feed too.
+    assert_eq!(
+        release.feeds_moved("3.0.6-alpha.1").unwrap(),
+        ["feed2-alpha"]
+    );
+    assert_eq!(
+        release.feeds_moved("3.0.6").unwrap(),
+        ["feed2-stable", "feed2-alpha"]
+    );
+    // Their rolling feeds, which a proposed version is compared with.
+    assert_eq!(
+        release.rolling_feed("3.0.6-alpha.1").unwrap(),
+        "feed2-alpha"
+    );
+    assert_eq!(release.rolling_feed("3.0.6").unwrap(), "feed2-stable");
+    // A version before the first bridge is refused, never read from a list of its own.
+    assert!(release.feeds_moved("3.0.0-alpha.80").is_err());
 }

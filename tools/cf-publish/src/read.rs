@@ -216,6 +216,13 @@ impl Reader {
         )
     }
 
+    /// A feed's latest.json that must be there: asked again, within the whole patience, while it
+    /// is not served (a 404 or a failure of GitHub that passes), and what it served last when it
+    /// is not served at all.
+    pub fn served(&self, url: &str) -> Fetched<Vec<u8>> {
+        until(self.patience, || fetch_body(url), |found| found.is_ok())
+    }
+
     /// A published file's body.
     pub fn file(&self, url: &str) -> Fetched<Vec<u8>> {
         until(self.blips, || fetch_body(url), |found| found.is_ok())

@@ -6,7 +6,7 @@ use cf_publish::version::Version;
 use cf_release::version::source_version;
 
 use super::github::{Left, Watched};
-use super::{notes_at, plain_of, refused, short, Error, Options, Release, ALPHA_FEED, STABLE_FEED};
+use super::{notes_at, plain_of, refused, short, Error, Options, Release};
 
 pub(super) fn release(release: &mut Release, options: &Options) -> Result<String, Error> {
     let version = source_version(&release.root).map_err(|cause| refused(cause.to_string()))?;
@@ -16,22 +16,25 @@ pub(super) fn release(release: &mut Release, options: &Options) -> Result<String
     let tag = format!("v{version}");
     release.tag_is_new(&tag)?;
 
-    // The publisher never moves a feed backward: a version feed-alpha does not
-    // come before would be released and never served. (From the guard on, feed-alpha is pinned
-    // to the guard and a later release is served from the guard's feeds: it is read all the same,
-    // for a version that does not come after the guard is refused by the publisher.)
-    let served = release.served_by(ALPHA_FEED)?;
+    // The publisher never moves a feed backward: a version the rolling feed does not come
+    // before would be released and never served. The rolling feed is the one the release moves
+    // (`feed2-alpha`), never a frozen one, which keeps serving its bridge for good; the other
+    // channel's is read too, and must exist (the setup made it).
+    let rolling = release.rolling_feed(&version)?;
+    let served = release.served_by(&rolling)?;
     let ours = Version::parse(&version).map_err(|cause| refused(cause.to_string()))?;
     if served >= ours {
         return Err(refused(format!(
-            "{ALPHA_FEED} serves {served}, which {version} does not come after: set a later version"
+            "{rolling} serves {served}, which {version} does not come after: set a later version"
         )));
     }
-    let stable_before = release.served_by(STABLE_FEED)?;
+    let stable_feed = release.unmoved_feed(&version);
+    let stable_before = release.served_by(&stable_feed)?;
     release.say(&format!(
-        "{version} on {}: {ALPHA_FEED} serves {served}",
+        "{version} on {}: {rolling} serves {served}",
         short(&commit)
     ));
+    release.minimum_fits(&commit, &version)?;
 
     // CI's green run of main's commit is the gate: the Release run of the tag
     // checks that it passed (its `gate` job), by this same rule, and runs it no
@@ -77,15 +80,15 @@ pub(super) fn release(release: &mut Release, options: &Options) -> Result<String
         left: Left::Tag(&tag),
         head: None,
     })?;
-    let moved = super::feeds_moved(&version);
+    let moved = release.feeds_moved(&version)?;
     for feed in &moved {
         release.wait_for_feed(feed, &version, run)?;
     }
     // By the release it names, read as the one before was: a 404 is no change.
-    let stable_after = release.served_after(STABLE_FEED, run, &stable_before)?;
+    let stable_after = release.served_after(&stable_feed, run, &stable_before)?;
     if stable_after != stable_before {
         return Err(refused(format!(
-            "{STABLE_FEED} serves {stable_after}, and served {stable_before} before {version} was released: \
+            "{stable_feed} serves {stable_after}, and served {stable_before} before {version} was released: \
              an alpha never moves it; read the publish job of run {run}"
         )));
     }
@@ -93,7 +96,7 @@ pub(super) fn release(release: &mut Release, options: &Options) -> Result<String
     // what T-862 checked by hand.
     release.verify_published(&version, run)?;
     Ok(format!(
-        "released {version} on {}: {} serves it, {STABLE_FEED} is as it was\n",
+        "released {version} on {}: {} serves it, {stable_feed} is as it was\n",
         short(&commit),
         moved.join(", ")
     ))

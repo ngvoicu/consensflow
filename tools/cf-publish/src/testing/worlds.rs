@@ -25,6 +25,13 @@ pub fn feed(github: &Github, feed: &str, body: impl AsRef<[u8]>) {
     );
 }
 
+/// The feeds the apps after the bridge read, as they are before any release of the tests moves
+/// them: no publish makes a feed, so each is there already, serving an older release.
+fn olds(github: &Github) {
+    serving(github, "feed-alpha", OLDER);
+    serving(github, "feed-stable", "2.9.9");
+}
+
 /// The feed `name` serving the latest.json of the release `version`.
 pub fn serving(github: &Github, name: &str, version: &str) {
     feed(github, name, latest_json(github.base(), version, "notes"));
@@ -145,6 +152,7 @@ pub fn before_with(version: &str, serving: Option<&str>, members: &[&str]) -> Be
         "update-alpha",
         latest_json(github.base(), serving, "notes"),
     );
+    olds(&github);
     let files = built_files(github.base(), version);
     Before {
         dir: folder_of(&files),
@@ -222,6 +230,7 @@ pub fn releasing() -> Releasing {
         "update-alpha",
         latest_json(github.base(), OLDER, "notes"),
     );
+    olds(&github);
     Releasing {
         github,
         built: RefCell::default(),

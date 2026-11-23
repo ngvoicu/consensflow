@@ -44,12 +44,12 @@ mod the_manifest_the_app_and_the_release_workflow_read {
     }
 
     #[test]
-    fn names_a_guard_that_pins_alpha_and_reads_feeds_no_older_app_reads() {
+    fn names_a_bridge_per_channel_and_reads_feeds_no_older_app_reads() {
         let manifest = Manifest::embedded().unwrap();
         let guard = manifest.guard.as_ref().expect("a guard");
         assert!(guard.alpha > manifest.bridge.version);
-        assert_eq!(guard.pinned(), [Channel::Alpha]);
-        assert_eq!(guard.stable, None, "Stable's guard is not decided");
+        assert!(guard.alpha.is_prerelease() && !guard.stable.is_prerelease());
+        assert!(guard.stable > manifest.bridge.version);
         assert_eq!(guard.highest_minimum, "13.5");
         for channel in Channel::ALL {
             let new = guard.feeds.of(channel);
@@ -59,7 +59,10 @@ mod the_manifest_the_app_and_the_release_workflow_read {
             );
         }
         assert_eq!(manifest.current(), &guard.feeds);
-        assert_eq!(manifest.pinned_feeds(), ["update-alpha", "feed-alpha"]);
+        assert_eq!(
+            manifest.pinned_feeds(),
+            ["update-alpha", "feed-alpha", "feed-stable"]
+        );
     }
 
     #[test]
@@ -87,7 +90,7 @@ mod the_manifest_the_app_and_the_release_workflow_read {
             ),
             (
                 |m| m["guard"]["alpha"] = json!({}),
-                "guard.alpha names no release",
+                "guard.alpha.version names no release",
             ),
             (
                 |m| m["guard"]["alpha"] = json!({ "version": 5 }),
@@ -140,30 +143,20 @@ mod the_manifest_the_app_and_the_release_workflow_read {
             assert!(refused.contains(says), "{refused} does not say {says}");
         }
         let whole = Manifest::from_json(&made(|_| {})).unwrap();
-        assert_eq!(whole.guard.as_ref().unwrap().stable, Some(v("3.0.7")));
-        // Stable's entry may be absent, null or empty: no guard yet.
+        assert_eq!(whole.guard.as_ref().unwrap().stable, v("3.0.7"));
+        // Each channel has a bridge: an entry that is absent, null or empty is refused.
         for none in [json!(null), json!({})] {
             let mut manifest = made(|_| {});
             manifest["guard"]["stable"] = none;
-            assert_eq!(
-                Manifest::from_json(&manifest)
-                    .unwrap()
-                    .guard
-                    .unwrap()
-                    .stable,
-                None
+            let refused = Manifest::from_json(&manifest).unwrap_err().to_string();
+            assert!(
+                refused.contains("guard.stable.version names no release"),
+                "{refused}"
             );
         }
         let mut manifest = made(|_| {});
         manifest["guard"].as_object_mut().unwrap().remove("stable");
-        assert_eq!(
-            Manifest::from_json(&manifest)
-                .unwrap()
-                .guard
-                .unwrap()
-                .stable,
-            None
-        );
+        assert!(Manifest::from_json(&manifest).is_err());
         // No guard at all is the rule as it was, and needs no highest minimum.
         let mut manifest = made(|_| {});
         manifest.as_object_mut().unwrap().remove("guard");

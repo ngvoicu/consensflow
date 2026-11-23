@@ -69,8 +69,8 @@ runs = ["publish"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/publish/feed.rs"
-find = "if differs {"
-replace = "if differs || true {"
+find = "    let action = if served == built {"
+replace = "    let action = if served == built && false {"
 
 [[plant]]
 name = "publish: a previous latest.json left by a cut swap is not put back first"
@@ -143,8 +143,17 @@ runs = ["publish"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/publish.rs"
-find = "if !wrong.is_empty() {"
-replace = "if false {"
+find = "            problems.extend(asset_problems(dir, &version, base, &mut reads)?);"
+replace = "            let _ = &mut reads;"
+
+[[plant.edit]]
+file = "tools/cf-publish/src/publish.rs"
+find = '''    if !wrong.is_empty() {
+        return Err(Failure::new(format!(
+            "the release {tag} ('''
+replace = '''    if false {
+        return Err(Failure::new(format!(
+            "the release {tag} ('''
 
 [[plant]]
 name = "publish: the rule is not asked before anything moves"
@@ -182,9 +191,9 @@ meant = "marks_the_old_feed_as_pinned_to_the_bridge_and_the_new_one_is_only_the_
 runs = ["publish"]
 
 [[plant.edit]]
-file = "tools/cf-publish/src/publish/feed.rs"
-find = "if let Some(successor) = pinned {"
-replace = "if let Some(successor) = pinned.filter(|_| false) {"
+file = "tools/cf-publish/src/publish.rs"
+find = "        let frozen_here = planned.mv.frozen_at.as_ref() == Some(&version);"
+replace = "        let frozen_here = false;"
 
 [[plant]]
 name = "publish: a hand run on a tag publishes: only the ref type is asked"
@@ -224,8 +233,8 @@ runs = ["publish"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/publish/feed.rs"
-find = "if let Some(later) = later {"
-replace = "if let Some(later) = later.filter(|_| false) {"
+find = "    } else if named > *run.version {"
+replace = "    } else if false {"
 
 [[plant]]
 name = "publish: a feed that names a later release fails the run instead of being left alone"
@@ -234,8 +243,8 @@ runs = ["publish"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/publish/feed.rs"
-find = "did = FeedDone::Superseded(later);"
-replace = 'return Err(Failure::new("superseded"));'
+find = "        Action::Later(named.clone())"
+replace = "        return Err(\"superseded\".to_string())"
 
 [[plant]]
 name = "publish: a feed that was left alone is said to be kept"
@@ -244,8 +253,8 @@ runs = ["publish"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/publish/feed.rs"
-find = "did = FeedDone::Superseded(later);"
-replace = "did = FeedDone::Kept;"
+find = "        Action::Later(named.clone())"
+replace = "        Action::Same"
 
 [[plant]]
 name = "publish: a feed that is left alone is not said to be, in the log"
@@ -253,13 +262,9 @@ meant = "leaves_feed_alpha_at_alpha_82_when_alpha_81s_failed_publish_is_run_agai
 runs = ["publish"]
 
 [[plant.edit]]
-file = "tools/cf-publish/src/publish/feed.rs"
-find = '''
-            runner.log(&format!(
-                "{feed} names {later}, which comes after {}: it is left alone, and nothing is moved backward",
-                run.version
-            ));'''
-replace = "            let _ = runner;"
+file = "tools/cf-publish/src/publish.rs"
+find = "        (means.log)(&format!(\"{}: {done}\", planned.mv.feed));"
+replace = "        let _ = &done;"
 
 [[plant]]
 name = "publish: a feed that cannot be read is swapped all the same"
@@ -268,48 +273,19 @@ runs = ["publish"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/publish/feed.rs"
-find = "if refusal.status != Some(404) {"
-replace = "if false {"
-
-[[plant]]
-name = "publish: a feed that is listed and not served is left as it is, not mended"
-meant = "reads_a_feed_again_past_a_blip_and_swaps_a_latest_json_that_is_listed_and_not_served_at_all"
-runs = ["publish"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/publish/feed.rs"
-find = "if refusal.status != Some(404) {"
-replace = "if true {"
-
-[[plant]]
-name = "publish: a feed that is listed and not served is taken for one that names a later release"
-meant = "reads_a_feed_again_past_a_blip_and_swaps_a_latest_json_that_is_listed_and_not_served_at_all"
-runs = ["publish"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/publish/feed.rs"
-find = '''
-        let later = served
-            .as_ref()
-            .ok()
-            .and_then(|body| later_release(body, run.version));'''
-replace = '''
-        let later = served.as_ref().map_or_else(
-            |_| Some(run.version.clone()),
-            |body| later_release(body, run.version),
-        );'''
+find = "        Err(refusal) => return Err(unreadable(feed, &refusal)),"
+replace = "        Err(_) => b\"{\\\"version\\\":\\\"0.0.0\\\"}\".to_vec(),"
 
 [[plant]]
 name = "publish: a feed is read once, not again past a blip"
-meant = "reads_a_feed_again_past_a_blip_and_swaps_a_latest_json_that_is_listed_and_not_served_at_all"
+meant = "reads_a_feed_again_past_a_blip_and_refuses_a_latest_json_that_is_listed_and_not_served_at_all"
 runs = ["publish"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/publish/feed.rs"
-find = 'let served = reads.file(&format!("{}/{feed}/{LATEST}", run.base));'
-replace = 'let served = reads.once(&format!("{}/{feed}/{LATEST}", run.base));'
+find = "    let served = match reads.served(&format!(\"{}/{feed}/{asset}\", run.base)) {"
+replace = "    let served = match reads.once(&format!(\"{}/{feed}/{asset}\", run.base)) {"
 
-# What the check that follows is left to hold the new feeds to.
 [[plant]]
 name = "publish: the check is left no record of what the feeds named"
 meant = "leaves_the_check_a_record_of_what_each_new_feed_named_before_the_run_changed_it_and_none_of_the_old_feed"
@@ -331,9 +307,9 @@ meant = "leaves_the_check_a_record_of_what_each_new_feed_named_before_the_run_ch
 runs = ["publish"]
 
 [[plant.edit]]
-file = "tools/cf-publish/src/publish/feed.rs"
-find = "named = served.as_ref().ok().and_then(|body| named_release(body));"
-replace = "named = Some(run.version.clone());"
+file = "tools/cf-publish/src/publish.rs"
+find = "            Value::String(planned.named.to_string()),"
+replace = "            Value::String(version.to_string()),"
 
 [[plant]]
 name = "publish: the record holds the old feed too"
@@ -342,5 +318,5 @@ runs = ["publish"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/publish.rs"
-find = "if pinned.is_none() {"
-replace = "if true {"
+find = ".filter(|planned| planned.mv.frozen_at.is_none())"
+replace = ".filter(|_| true)"

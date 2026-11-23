@@ -194,7 +194,7 @@ impl Release<'_> {
             return Ok(report);
         }
         self.check_signature(tag, folder, &archive, &signature, &mut report)?;
-        for feed in feeds_of(version) {
+        for feed in self.feeds_moved(version)? {
             self.check_feed(&feed, version, folder, &archive, &signature, &mut report)?;
         }
         Ok(report)
@@ -547,11 +547,6 @@ impl Release<'_> {
         }
         Ok(())
     }
-}
-
-/// The feeds that serve a release of `version`: the ones the publisher moves for it.
-fn feeds_of(version: &str) -> Vec<String> {
-    super::feeds_moved(version)
 }
 
 /// The names of the files in `folder`.

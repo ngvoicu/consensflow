@@ -69,6 +69,7 @@ mod process;
 pub mod publish;
 pub mod read;
 pub mod rule;
+pub mod setup;
 pub mod sums;
 pub mod version;
 
