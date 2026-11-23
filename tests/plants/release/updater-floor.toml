@@ -2,11 +2,15 @@
 # build runs on from the app's configuration, and the installed app reads it before it downloads
 # anything and stays on its version when its Mac is older (an app replaced by one that will not
 # open is the loss). Plants: the comparison left out, the field ignored by the check, the refusal
-# not acted on, and the tool writing something else than the configuration states.
+# not acted on, and the tool writing something else than the configuration states. And the path older
+# apps cannot skip: an unreadable version installing, a minimum that cannot be read let through, a later
+# build published to the feed the guard pins, the pinned feed not asked for the guard, and the app
+# reading the feed the apps before the guard read.
 
 [run]
 floor-app = ["cargo", "xtask", "app", "test", "updates::"]
 release-lib = ["cargo", "test", "--offline", "-p", "cf-release", "--lib"]
+publish-guard = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "publish_guard"]
 prepare-update = ["cargo", "test", "--offline", "-p", "cf-release", "--test", "prepare_update"]
 
 [[plant]]
@@ -26,8 +30,8 @@ runs = ["floor-app"]
 
 [[plant.edit]]
 file = "app/src-tauri/src/updates/floor.rs"
-find = '.pointer("/consensflow/minimum_system")?'
-replace = '.pointer("/consensflow/minimum_systems")?'
+find = 'section.get("minimum_system")'
+replace = 'section.get("minimum_systems")'
 
 [[plant]]
 name = "update floor: a refusal is dropped and the update offered"
@@ -48,3 +52,55 @@ runs = ["release-lib", "prepare-update"]
 file = "tools/cf-release/src/update/feed.rs"
 find = '"minimum_system": { "macos": build.minimum_macos },'
 replace = '"minimum_system": { "macos": "13.5" },'
+
+[[plant]]
+name = "update floor: a Mac whose version cannot be read installs an update with a minimum"
+meant = "an_update_with_a_declared_minimum_is_refused_when_this_macs_version_cannot_be_read"
+runs = ["floor-app"]
+
+[[plant.edit]]
+file = "app/src-tauri/src/updates/floor.rs"
+find = "let Some(have) = running.and_then(running_numbers) else {"
+replace = "let Some(have) = running.and_then(running_numbers).or(Some(vec![u64::MAX])) else {"
+
+[[plant]]
+name = "update floor: a minimum that cannot be read installs"
+meant = "a_declared_minimum_that_cannot_be_read_refuses_the_update"
+runs = ["floor-app"]
+
+[[plant.edit]]
+file = "app/src-tauri/src/updates/floor.rs"
+find = "Some(_) => Declared::Unreadable,"
+replace = "Some(_) => Declared::Nothing,"
+
+[[plant]]
+name = "update floor: a later build is published to the feed the guard pins"
+meant = "a_later_release_moves_the_new_feed_and_leaves_the_pinned_one_at_the_guard"
+runs = ["publish-guard"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/rule.rs"
+find = "if role == Role::Guard || !guard.pinned.contains(channel) {"
+replace = "if true {"
+
+[[plant]]
+name = "update floor: a later build is published before the guard reached the pinned feed"
+meant = "a_later_release_is_refused_before_the_guard_has_reached_the_old_feed"
+runs = ["publish-guard"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/checks.rs"
+find = "            problems.extend(guard_problems(base, manifest, &mut reads));\n            problems\n"
+replace = "            problems\n"
+
+[[plant]]
+name = "update floor: the app reads the feed the apps before the guard read"
+meant = "each_channel_reads_its_own_feed_and_the_manifest_the_workflow_moves_names_the_same"
+runs = ["floor-app"]
+
+[[plant.edit]]
+file = "app/src-tauri/src/updates.rs"
+find = '''        let tag = if self == Self::Alpha {
+            "feed2-alpha"'''
+replace = '''        let tag = if self == Self::Alpha {
+            "feed-alpha"'''

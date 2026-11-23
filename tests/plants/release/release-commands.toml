@@ -396,10 +396,12 @@ runs = ["release-commands"]
 [[plant.edit]]
 file = "tools/xtask/src/release/promote.rs"
 find = '''
-    release.wait_for_feed(STABLE_FEED, &plain, run)?;
+    for feed in &moved {
+        release.wait_for_feed(feed, &plain, run)?;
 '''
 replace = '''
-
+    for feed in moved.iter().take(1) {
+        release.wait_for_feed(feed, &plain, run)?;
 '''
 
 [[plant]]
@@ -1306,9 +1308,9 @@ meant = "a_release_that_is_as_it_should_be_passes_and_says_what_it_checked"
 runs = ["release-commands"]
 
 [[plant.edit]]
-file = "tools/xtask/src/release/verify.rs"
-find = "    if version.contains('-') {"
-replace = "    if false {"
+file = "tools/xtask/src/release.rs"
+find = "        if !version.contains('-') {"
+replace = "        if true {"
 
 [[plant]]
 name = "release: a plain version's feed-stable is not checked"
@@ -1316,9 +1318,9 @@ meant = "a_plain_version_is_served_by_both_feeds_and_both_are_checked"
 runs = ["release-commands"]
 
 [[plant.edit]]
-file = "tools/xtask/src/release/verify.rs"
-find = "        vec![ALPHA_FEED, STABLE_FEED]"
-replace = "        vec![ALPHA_FEED]"
+file = "tools/xtask/src/release.rs"
+find = "        if !version.contains('-') {"
+replace = "        if false {"
 
 [[plant]]
 name = "release: an update archive or signature the release lacks is let by"

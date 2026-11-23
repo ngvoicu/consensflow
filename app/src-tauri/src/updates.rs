@@ -697,7 +697,10 @@ mod tests {
                 "{name}"
             );
             assert_ne!(feed, legacy, "{name}: the new feed is not the oldest one");
-            assert_ne!(feed, before, "{name}: the new feed is not the one the apps before the guard read");
+            assert_ne!(
+                feed, before,
+                "{name}: the new feed is not the one the apps before the guard read"
+            );
         }
     }
 

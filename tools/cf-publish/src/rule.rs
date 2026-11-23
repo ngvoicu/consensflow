@@ -39,7 +39,7 @@ impl Role {
 pub fn role_of(version: &Version, manifest: &Manifest) -> Result<Role, Failure> {
     if let Some(guard) = &manifest.guard {
         let order = version.cmp(&guard.version);
-        if order == Ordering::Less {
+        if *version < guard.version {
             return Err(Failure::new(format!(
                 "{version} comes before the guard {} that app/feeds.json names, and it would read feeds that the apps before the guard are pinned away from or that no app reads: set guard.version to the first release made from this tree",
                 guard.version

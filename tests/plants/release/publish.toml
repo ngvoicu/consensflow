@@ -183,8 +183,8 @@ runs = ["publish"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/publish/feed.rs"
-find = "if pinned {"
-replace = "if false {"
+find = "if let Some(successor) = pinned {"
+replace = "if let Some(successor) = pinned.filter(|_| false) {"
 
 [[plant]]
 name = "publish: a hand run on a tag publishes: only the ref type is asked"
@@ -342,5 +342,5 @@ runs = ["publish"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/publish.rs"
-find = "if !pinned {"
+find = "if pinned.is_none() {"
 replace = "if true {"

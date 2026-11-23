@@ -60,7 +60,7 @@ runs = ["feeds"]
 file = "tools/cf-publish/src/checks.rs"
 find = '''
                 problems.push(format!(
-                    "{feed} cannot be read ({}): the apps before the bridge read it",
+                    "{feed} cannot be read ({}): the apps before {what} read it",
                     refusal.why
                 ));'''
 replace = "                let _ = refusal;"
@@ -102,8 +102,10 @@ runs = ["feeds"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/checks.rs"
-find = "Ok(Role::Later) => bridge_problems(base, manifest, &mut Reader::new(patience)),"
-replace = "Ok(Role::Later) => Vec::new(),"
+find = '''
+            let mut problems = bridge_problems(base, manifest, &mut reads);'''
+replace = '''
+            let mut problems = Vec::new();'''
 
 [[plant]]
 name = "feeds: only the archive of the release is held to the file built"
@@ -163,11 +165,11 @@ file = "tools/cf-publish/src/checks.rs"
 find = '''
     if document.get("version").and_then(Value::as_str) != Some(version.as_str()) {
         problems.push(format!(
-            "the bridge's {tag}/latest.json names {}, not {version}",'''
+            "{what}'s {tag}/latest.json names {}, not {version}",'''
 replace = '''
     if false {
         problems.push(format!(
-            "the bridge's {tag}/latest.json names {}, not {version}",'''
+            "{what}'s {tag}/latest.json names {}, not {version}",'''
 
 [[plant]]
 name = "feeds: a release's latest.json is not asked to name its own archive"
@@ -188,7 +190,7 @@ runs = ["feeds"]
 file = "tools/cf-publish/src/checks.rs"
 find = '''
             problems.push(format!(
-                "the bridge's {tag}/SHA256SUMS cannot be read ({})",
+                "{what}'s {tag}/SHA256SUMS cannot be read ({})",
                 refusal.why
             ));
             return problems;'''
