@@ -53,9 +53,9 @@ use crate::failure::Failure;
 use crate::gh::{Gh, ReleaseState, Runner};
 use crate::manifest::Manifest;
 use crate::read::{Patience, Reader};
-use crate::rule::plan_feeds;
+use crate::rule::{minimum_problems, plan_feeds};
 use crate::sums::{signed_sums, SIGNATURE, SUMS};
-use crate::version::Version;
+use crate::version::{Channel, Version};
 
 /// What a feed serves, and what a release is replaced by.
 pub const LATEST: &str = "latest.json";
@@ -302,7 +302,14 @@ pub fn publish_release(publication: &Publication, means: &Means) -> Result<Publi
     signed_sums(dir, &version, key)?;
     let missing = missing_for_old_apps(&(means.members)(&on_disk(dir, &assets.archive))?);
     let feeds = plan_feeds(&version, &missing, manifest)?;
-    let problems = check_prerequisites(&version, base, manifest, patience);
+    let mut problems = minimum_problems(
+        &version,
+        manifest,
+        &fs::read(on_disk(dir, &assets.metadata)).unwrap_or_default(),
+    );
+    if problems.is_empty() {
+        problems = check_prerequisites(&version, base, manifest, patience);
+    }
     if !problems.is_empty() {
         return Err(Failure::new(format!(
             "{version} may not move a feed, and nothing was moved:\n- {}",
@@ -354,6 +361,24 @@ pub fn publish_release(publication: &Publication, means: &Means) -> Result<Publi
         }
         moved.push((feed.clone(), done.did));
     }
+    // The guard also gives the stable feed it reads what the old one serves, so that an app from the
+    // guard on, on the Stable channel, sees what the apps before it see.
+    if let Some(guard) = &manifest.guard {
+        let new = guard.feeds.of(Channel::Stable);
+        if guard.alpha == version && !feeds.iter().any(|moved| moved == new) {
+            if let Some(done) = seed_stable(
+                &run,
+                &mut reads,
+                manifest.feeds.of(Channel::Stable),
+                new,
+                dir,
+                means,
+            )? {
+                (means.log)(&format!("{new}: {done}"));
+                moved.push((new.to_string(), done));
+            }
+        }
+    }
     // What the check that follows holds the new feeds to: none went back to this release.
     write(
         dir,
@@ -365,6 +390,50 @@ pub fn publish_release(publication: &Publication, means: &Means) -> Result<Publi
         release: versioned,
         feeds: moved,
     })
+}
+
+/// `new` made to serve what `old` serves now, where it serves nothing yet: left alone where it has a
+/// latest.json (a later release may have moved it), and not made where `old` is not there.
+fn seed_stable(
+    run: &Run,
+    reads: &mut Reader,
+    old: &str,
+    new: &str,
+    dir: &Path,
+    means: &Means,
+) -> Result<Option<FeedDone>, Failure> {
+    if run
+        .runner
+        .state(new)?
+        .is_some_and(|state| state.has(LATEST))
+    {
+        return Ok(Some(FeedDone::Kept));
+    }
+    let served = match reads.file(&format!("{}/{old}/{LATEST}", run.base)) {
+        Ok(body) => body,
+        Err(refusal) if refusal.status == Some(404) => {
+            (means.log)(&format!("{old} serves nothing, so {new} is not made"));
+            return Ok(None);
+        }
+        Err(refusal) => {
+            return Err(Failure::new(format!(
+                "{old} cannot be read ({}): {new} is to serve what it serves",
+                refusal.why
+            )))
+        }
+    };
+    let folder = dir.join("seed-stable");
+    fs::create_dir_all(&folder)
+        .map_err(|cause| Failure::new(format!("could not make {}: {cause}", folder.display())))?;
+    write(&folder, LATEST, &served)?;
+    let seeding = Run {
+        runner: Runner::new(means.gh, &folder, means.log),
+        dir: &folder,
+        repo: run.repo,
+        base: run.base,
+        version: run.version,
+    };
+    feed::move_feed(&seeding, reads, new, None).map(|moved| Some(moved.did))
 }
 
 /// Writes `bytes` to `name` in `dir`.

@@ -10,7 +10,8 @@
 use std::cmp::Ordering;
 
 use crate::failure::Failure;
-use crate::manifest::Manifest;
+use crate::manifest::{numbers, Manifest};
+use crate::version::Channel;
 use crate::version::Version;
 
 /// What a release is to the bridge the manifest names.
@@ -38,18 +39,28 @@ impl Role {
 /// What `version` is to the bridge `manifest` names. A release before it is refused.
 pub fn role_of(version: &Version, manifest: &Manifest) -> Result<Role, Failure> {
     if let Some(guard) = &manifest.guard {
-        let order = version.cmp(&guard.version);
-        if *version < guard.version {
+        if *version < guard.alpha {
             return Err(Failure::new(format!(
-                "{version} comes before the guard {} that app/feeds.json names, and it would read feeds that the apps before the guard are pinned away from or that no app reads: set guard.version to the first release made from this tree",
-                guard.version
+                "{version} comes before the guard {} that app/feeds.json names, and it would read feeds that the apps before the guard are pinned away from or that no app reads: set guard.alpha.version to the first release made from this tree",
+                guard.alpha
             )));
         }
-        return Ok(if order == Ordering::Equal {
-            Role::Guard
-        } else {
-            Role::Later
-        });
+        if let Some(stable) = &guard.stable {
+            if version
+                .channels()
+                .contains(&crate::version::Channel::Stable)
+                && version < stable
+            {
+                return Err(Failure::new(format!(
+                    "{version} comes before Stable's guard {stable} that app/feeds.json names: no stable release is made before it"
+                )));
+            }
+        }
+        let is_a_guard = version
+            .channels()
+            .iter()
+            .any(|channel| guard.of(*channel) == Some(version));
+        return Ok(if is_a_guard { Role::Guard } else { Role::Later });
     }
     let bridge = &manifest.bridge.version;
     let order = version.cmp(bridge);
@@ -69,16 +80,17 @@ pub fn role_of(version: &Version, manifest: &Manifest) -> Result<Role, Failure> 
 /// bridge the old ones in use too.
 pub fn feeds_moved(version: &Version, manifest: &Manifest) -> Result<Vec<String>, Failure> {
     if let Some(guard) = &manifest.guard {
-        let role = role_of(version, manifest)?;
-        // The third generation's feeds first, then what a channel not yet pinned still reads,
-        // and for the guard the pins.
+        role_of(version, manifest)?;
+        // The third generation's feeds first, then the old feed of each channel that has no guard
+        // yet, which still moves with the release as it was, and of each channel whose guard this
+        // is, which the release pins.
         let mut feeds: Vec<String> = version
             .channels()
             .iter()
             .map(|channel| guard.feeds.of(*channel).to_string())
             .collect();
         for channel in version.channels() {
-            if role == Role::Guard || !guard.pinned.contains(channel) {
+            if guard.of(*channel).is_none_or(|pinned| pinned == version) {
                 feeds.push(manifest.feeds.of(*channel).to_string());
             }
         }
@@ -119,4 +131,54 @@ pub fn plan_feeds(
         )));
     }
     Ok(feeds)
+}
+
+/// What the release's own latest.json (`latest`, bytes) declares of the macOS it needs, held to
+/// the rule: from the guard on a release declares one (`prepare-update` always writes it, so a
+/// missing one is a build that went wrong), and none is above the highest minimum the apps
+/// without the check have been handed where a feed those apps read is among the feeds the release
+/// moves (the feed pinned to a guard, the feed of a channel with no guard yet, an `update-*` feed):
+/// those apps cannot refuse it, and would be left with an app that will not open. None where the
+/// manifest names no guard.
+pub fn minimum_problems(version: &Version, manifest: &Manifest, latest: &[u8]) -> Vec<String> {
+    let Some(guard) = &manifest.guard else {
+        return Vec::new();
+    };
+    let Ok(moved) = feeds_moved(version, manifest) else {
+        return Vec::new();
+    };
+    let unchecked: Vec<&str> = moved
+        .iter()
+        .map(String::as_str)
+        .filter(|feed| {
+            *feed != guard.feeds.of(Channel::Alpha) && *feed != guard.feeds.of(Channel::Stable)
+        })
+        .collect();
+    let document: serde_json::Value = serde_json::from_slice(latest).unwrap_or_default();
+    let declared = document.pointer("/consensflow/minimum_system/macos");
+    let Some(declared) = declared else {
+        return vec![format!(
+            "{version}'s latest.json declares no macOS minimum, and every release from the guard on does: the build went wrong"
+        )];
+    };
+    let Some(wanted) = declared.as_str().and_then(numbers) else {
+        return vec![format!(
+            "{version}'s latest.json declares a macOS minimum that cannot be read ({declared})"
+        )];
+    };
+    let highest = numbers(&guard.highest_minimum).unwrap_or_default();
+    let pad = |v: &[u64]| {
+        (0..3)
+            .map(|i| v.get(i).copied().unwrap_or(0))
+            .collect::<Vec<_>>()
+    };
+    if unchecked.is_empty() || pad(&wanted) <= pad(&highest) {
+        return Vec::new();
+    }
+    vec![format!(
+        "{version} declares macOS {}, above {}, the highest minimum the apps that read {} have been handed: those apps cannot refuse it, and would be left with an app that will not open",
+        declared.as_str().unwrap_or_default(),
+        guard.highest_minimum,
+        unchecked.join(", ")
+    )]
 }

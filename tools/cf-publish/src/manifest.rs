@@ -51,20 +51,48 @@ pub struct Bridge {
     pub legacy: Vec<Channel>,
 }
 
-/// The guard: the first release that checks a system's minimum before it
-/// downloads an update, and that reads a third generation of feeds. The apps
-/// before it read [`Manifest::feeds`]; those feeds are pinned to the guard for
-/// the channels in `pinned`, so that every app that reads them is offered the
-/// guard first, whatever its system, and the guard refuses what the system
-/// cannot run. A channel not in `pinned` has its old feed moved along with the
-/// release, as it was, until it is decided which release bridges it.
+/// The guards: for each channel, the first release that checks a system's minimum before it
+/// downloads an update, and that reads a third generation of feeds ([`Guard::feeds`]). The apps
+/// before it read [`Manifest::feeds`]; the feed of a channel that has a guard is pinned to it, so
+/// that every app that reads it is offered the guard first, whatever its system, and the guard
+/// refuses what the system cannot run. A channel with no guard yet has its old feed moved along
+/// with the release, as it was, until it is decided which release bridges it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Guard {
-    pub version: Version,
-    /// The feeds the guard and every release after it read.
+    /// The feeds the guards and every release after them read.
     pub feeds: Feeds,
-    /// The channels whose second-generation feed is pinned to the guard.
-    pub pinned: Vec<Channel>,
+    /// Alpha's guard: the release the second-generation alpha feed is pinned to.
+    pub alpha: Version,
+    /// Stable's guard, once it is decided: the release the second-generation stable feed is pinned to.
+    pub stable: Option<Version>,
+    /// The highest macOS minimum the apps without the check have been handed: no feed they read
+    /// is given a release that declares more.
+    pub highest_minimum: String,
+}
+
+impl Guard {
+    /// The release `channel`'s old feed is pinned to, where it has one.
+    pub fn of(&self, channel: Channel) -> Option<&Version> {
+        match channel {
+            Channel::Alpha => Some(&self.alpha),
+            Channel::Stable => self.stable.as_ref(),
+        }
+    }
+
+    /// The channels whose old feed is pinned.
+    pub fn pinned(&self) -> Vec<Channel> {
+        Channel::ALL
+            .into_iter()
+            .filter(|channel| self.of(*channel).is_some())
+            .collect()
+    }
+
+    /// The earliest release of any guard.
+    pub fn first(&self) -> &Version {
+        self.stable
+            .as_ref()
+            .map_or(&self.alpha, |stable| stable.min(&self.alpha))
+    }
 }
 
 /// What the rule needs of `app/feeds.json`.
@@ -98,24 +126,52 @@ fn feeds_of(document: &Value, group: &str) -> Result<Feeds, Failure> {
     })
 }
 
-/// The guard `document` names: a release after the bridge, feeds named nowhere
-/// else, and among the channels it belongs to, the ones whose feed it pins.
+/// The version `entry` of the guard names, or none where the channel has no guard yet (the entry
+/// is absent, null or an empty object); a version that belongs to the channel, and comes after
+/// `after` (or is it, where not `strictly`).
+fn entry_of(
+    guard: &Value,
+    channel: Channel,
+    after: &Version,
+    strictly: bool,
+) -> Result<Option<Version>, Failure> {
+    let name = channel.name();
+    let entry = match guard.get(name) {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::Object(entry)) if entry.is_empty() => return Ok(None),
+        Some(entry) => entry,
+    };
+    let version = entry
+        .get("version")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            Failure::new(format!(
+                "app/feeds.json: guard.{name}.version names no release"
+            ))
+        })?;
+    let version = Version::parse(version)?;
+    if !version.channels().contains(&channel) {
+        return Err(Failure::new(format!(
+            "app/feeds.json: guard.{name}.version {version} does not belong to the {name} channel"
+        )));
+    }
+    if version < *after || (strictly && version == *after) {
+        return Err(Failure::new(format!(
+            "app/feeds.json: guard.{name}.version {version} does not come after {after}"
+        )));
+    }
+    Ok(Some(version))
+}
+
+/// The guards `document` names: feeds named nowhere else, alpha's guard after the bridge, and
+/// stable's, where it has one, not before alpha's.
 fn guard_of(
     guard: &Value,
+    highest: Option<&Value>,
     bridge: &Version,
     feeds: &Feeds,
     legacy: &Feeds,
 ) -> Result<Guard, Failure> {
-    let version = guard
-        .get("version")
-        .and_then(Value::as_str)
-        .ok_or_else(|| Failure::new("app/feeds.json: guard.version names no release"))?;
-    let version = Version::parse(version)?;
-    if version <= *bridge {
-        return Err(Failure::new(format!(
-            "app/feeds.json: guard.version {version} does not come after the bridge {bridge}"
-        )));
-    }
     let named = feeds_of(guard, "feeds")
         .map_err(|_| Failure::new("app/feeds.json: guard.feeds names no feed for each channel"))?;
     let taken = [
@@ -132,28 +188,42 @@ fn guard_of(
     if named.of(Channel::Alpha) == named.of(Channel::Stable) {
         return Err(Failure::new("app/feeds.json: a feed is named twice"));
     }
-    let belongs = version.channels();
-    let pinned: Option<Vec<Channel>> = guard
-        .get("pinned")
-        .and_then(Value::as_array)
-        .filter(|listed| !listed.is_empty())
-        .and_then(|listed| {
-            listed
-                .iter()
-                .map(|name| name.as_str().and_then(Channel::from_name))
-                .collect()
-        })
-        .filter(|channels: &Vec<Channel>| channels.iter().all(|c| belongs.contains(c)));
-    let Some(pinned) = pinned else {
-        return Err(Failure::new(format!(
-            "app/feeds.json: guard.pinned names the channels that {version} belongs to and pins"
-        )));
+    let Some(alpha) = entry_of(guard, Channel::Alpha, bridge, true)? else {
+        return Err(Failure::new(
+            "app/feeds.json: guard.alpha names no release: the first channel's guard is the one the rule starts from",
+        ));
     };
+    let stable = entry_of(guard, Channel::Stable, &alpha, false)?;
+    let highest_minimum = highest
+        .and_then(|highest| highest.get("macos"))
+        .and_then(Value::as_str)
+        .filter(|text| numbers(text).is_some())
+        .ok_or_else(|| {
+            Failure::new(
+                "app/feeds.json: highest_minimum_without_check.macos names no macOS version",
+            )
+        })?
+        .to_string();
     Ok(Guard {
-        version,
         feeds: named,
-        pinned,
+        alpha,
+        stable,
+        highest_minimum,
     })
+}
+
+/// A system version as its numbers: one to three parts of one to nine digits, as the release tool
+/// writes one and the app reads one.
+pub fn numbers(text: &str) -> Option<Vec<u64>> {
+    let parts: Vec<&str> = text.split('.').collect();
+    if parts.len() > 3
+        || !parts
+            .iter()
+            .all(|part| (1..=9).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return None;
+    }
+    parts.iter().map(|part| part.parse().ok()).collect()
 }
 
 impl Manifest {
@@ -173,7 +243,12 @@ impl Manifest {
             .map(|channel| self.legacy.of(*channel))
             .collect();
         if let Some(guard) = &self.guard {
-            pinned.extend(guard.pinned.iter().map(|channel| self.feeds.of(*channel)));
+            pinned.extend(
+                guard
+                    .pinned()
+                    .into_iter()
+                    .map(|channel| self.feeds.of(channel)),
+            );
         }
         pinned
     }
@@ -185,7 +260,7 @@ impl Manifest {
                 return Some(self.feeds.of(channel));
             }
             if let Some(guard) = &self.guard {
-                if guard.pinned.contains(&channel) && self.feeds.of(channel) == feed {
+                if guard.of(channel).is_some() && self.feeds.of(channel) == feed {
                     return Some(guard.feeds.of(channel));
                 }
             }
@@ -241,7 +316,13 @@ impl Manifest {
         };
         let guard = match document.get("guard") {
             None | Some(Value::Null) => None,
-            Some(guard) => Some(guard_of(guard, &version, &feeds, &legacy)?),
+            Some(guard) => Some(guard_of(
+                guard,
+                document.get("highest_minimum_without_check"),
+                &version,
+                &feeds,
+                &legacy,
+            )?),
         };
         Ok(Self {
             feeds,

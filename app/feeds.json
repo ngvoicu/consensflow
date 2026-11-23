@@ -3,8 +3,9 @@
   "legacy": { "alpha": "update-alpha", "stable": "update-stable" },
   "bridge": { "version": "3.0.0-alpha.81", "legacy": ["alpha"] },
   "guard": {
-    "version": "3.0.7-alpha.16",
     "feeds": { "alpha": "feed2-alpha", "stable": "feed2-stable" },
-    "pinned": ["alpha"]
-  }
+    "alpha": { "version": "3.0.7-alpha.16" },
+    "stable": null
+  },
+  "highest_minimum_without_check": { "macos": "13.5" }
 }

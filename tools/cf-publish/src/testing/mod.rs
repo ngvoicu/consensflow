@@ -31,8 +31,9 @@ use crate::read::Patience;
 use crate::version::Version;
 
 pub use built::{
-    archive_name, archive_of, built_files, download, folder_of, installer_name, latest_json,
-    portable_name, published_assets, signed, with_archive_url, Files, TempDir,
+    archive_name, archive_of, built_files, built_files_declaring, download, folder_of,
+    installer_name, latest_json, portable_name, published_assets, signed, with_archive_url, Files,
+    TempDir,
 };
 pub use sim::{Call, Github, Handle, Served, Snapshot, Spec};
 
@@ -79,18 +80,25 @@ pub fn rule_with(bridge: &str, legacy: &[&str]) -> Manifest {
 pub const GUARD: &str = "3.0.0-alpha.90";
 pub const AFTER_GUARD: &str = "3.0.0-alpha.91";
 
-/// The rule of [`rule`] with [`GUARD`] as the guard, which pins feed-alpha for alpha and reads
-/// feed2-alpha and feed2-stable.
+/// The rule of [`rule`] with [`GUARD`] as alpha's guard, which pins feed-alpha for alpha and reads
+/// feed2-alpha and feed2-stable, and 13.5 the highest minimum the apps without the check have been
+/// handed. Stable has no guard yet.
 pub fn rule_guarded() -> Manifest {
+    rule_guarded_with(None)
+}
+
+/// The same with a Stable guard at `stable`, where given.
+pub fn rule_guarded_with(stable: Option<&str>) -> Manifest {
     Manifest::from_json(&json!({
         "feeds": { "alpha": "feed-alpha", "stable": "feed-stable" },
         "legacy": { "alpha": "update-alpha", "stable": "update-stable" },
         "bridge": { "version": BRIDGE, "legacy": ["alpha"] },
         "guard": {
-            "version": GUARD,
             "feeds": { "alpha": "feed2-alpha", "stable": "feed2-stable" },
-            "pinned": ["alpha"],
+            "alpha": { "version": GUARD },
+            "stable": stable.map(|version| json!({ "version": version })),
         },
+        "highest_minimum_without_check": { "macos": "13.5" },
     }))
     .expect("a manifest")
 }

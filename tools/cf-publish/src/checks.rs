@@ -68,18 +68,42 @@ fn bridge_problems(base: &str, manifest: &Manifest, reads: &mut Reader) -> Vec<S
     pinned_problems("the bridge", &manifest.bridge.version, &feeds, base, reads)
 }
 
-/// What the second-generation feeds the guard pins must serve for the guard to have reached the
-/// apps that read them: none where the manifest names no guard.
-fn guard_problems(base: &str, manifest: &Manifest, reads: &mut Reader) -> Vec<String> {
+/// What the second-generation feeds the guards pin must serve for each guard that `version` is
+/// after (or is, where `inclusive`) to have reached the apps that read them: none where the
+/// manifest names no guard.
+fn guard_problems(
+    base: &str,
+    manifest: &Manifest,
+    version: &Version,
+    inclusive: bool,
+    reads: &mut Reader,
+) -> Vec<String> {
     let Some(guard) = &manifest.guard else {
         return Vec::new();
     };
-    let feeds: Vec<&str> = guard
-        .pinned
-        .iter()
-        .map(|channel| manifest.feeds.of(*channel))
-        .collect();
-    pinned_problems("the guard", &guard.version, &feeds, base, reads)
+    let mut problems = Vec::new();
+    for channel in guard.pinned() {
+        let Some(pinned_to) = guard.of(channel) else {
+            continue;
+        };
+        let applies = version.channels().contains(&channel)
+            && (version > pinned_to || (inclusive && version == pinned_to));
+        if applies {
+            let what = if channel == Channel::Alpha {
+                "the guard"
+            } else {
+                "the Stable guard"
+            };
+            problems.extend(pinned_problems(
+                what,
+                pinned_to,
+                &[manifest.feeds.of(channel)],
+                base,
+                reads,
+            ));
+        }
+    }
+    problems
 }
 
 /// What the pinned feeds must serve, and have, for `what` (the bridge or the guard, `version`) to have
@@ -276,11 +300,10 @@ pub fn check_prerequisites(
     match role_of(version, manifest) {
         Err(refusal) => vec![refusal.to_string()],
         Ok(Role::Bridge) => Vec::new(),
-        Ok(Role::Guard) => bridge_problems(base, manifest, &mut Reader::new(patience)),
-        Ok(Role::Later) => {
+        Ok(Role::Guard | Role::Later) => {
             let mut reads = Reader::new(patience);
             let mut problems = bridge_problems(base, manifest, &mut reads);
-            problems.extend(guard_problems(base, manifest, &mut reads));
+            problems.extend(guard_problems(base, manifest, version, false, &mut reads));
             problems
         }
     }
@@ -416,7 +439,7 @@ pub fn check_feeds(
         }
     }
     problems.extend(bridge_problems(base, manifest, &mut reads));
-    problems.extend(guard_problems(base, manifest, &mut reads));
+    problems.extend(guard_problems(base, manifest, version, true, &mut reads));
     for channel in Channel::ALL
         .into_iter()
         .filter(|channel| !manifest.bridge.legacy.contains(channel))

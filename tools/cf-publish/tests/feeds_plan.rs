@@ -62,7 +62,7 @@ mod the_plan_from_the_command_line {
         let new = guard.feeds.of(Channel::Alpha);
         assert_ne!(new, manifest.feeds.of(Channel::Alpha));
 
-        let moving = plan_on_the_real_manifest(guard.version.as_str(), &free);
+        let moving = plan_on_the_real_manifest(guard.alpha.as_str(), &free);
         assert_eq!(moving.status, 0, "{}", moving.stderr);
         assert_eq!(
             moving.stdout,

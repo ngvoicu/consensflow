@@ -156,6 +156,21 @@ pub fn built_files(base: &str, version: &str) -> Files {
     signed(files)
 }
 
+/// [`built_files`] whose latest.json declares `minimum` as the macOS the build needs, as
+/// `prepare-update` writes it; none declares none.
+pub fn built_files_declaring(base: &str, version: &str, minimum: Option<&str>) -> Files {
+    let files = built_files(base, version);
+    let Some(minimum) = minimum else {
+        return files;
+    };
+    let latest = files.text("latest.json");
+    let body = latest.trim_end().strip_suffix('}').expect("a JSON object");
+    signed(files.with(
+        "latest.json",
+        format!("{body},\"consensflow\":{{\"minimum_system\":{{\"macos\":\"{minimum}\"}}}}}}\n"),
+    ))
+}
+
 /// Whether `path` is one of the release's files, which SHA256SUMS lists: not
 /// the notes, nor SHA256SUMS and its signature.
 fn listed(path: &str) -> bool {

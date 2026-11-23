@@ -323,7 +323,7 @@ fn a_release_is_served_from_the_feeds_its_version_moves_by_the_rule_of_the_manif
     // From the guard on: the guard's feeds, the feed the guard pins moved by the guard alone, and the
     // stable feed that is not pinned yet moved with a stable release.
     let manifest = cf_publish::manifest::Manifest::embedded().unwrap();
-    let guard = manifest.guard.as_ref().unwrap().version.to_string();
+    let guard = manifest.guard.as_ref().unwrap().alpha.to_string();
     assert_eq!(feeds_moved(&guard), ["feed2-alpha", "feed-alpha"]);
     assert_eq!(feeds_moved("99.0.0-alpha.1"), ["feed2-alpha"]);
     assert_eq!(

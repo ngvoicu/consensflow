@@ -47,8 +47,10 @@ mod the_manifest_the_app_and_the_release_workflow_read {
     fn names_a_guard_that_pins_alpha_and_reads_feeds_no_older_app_reads() {
         let manifest = Manifest::embedded().unwrap();
         let guard = manifest.guard.as_ref().expect("a guard");
-        assert!(guard.version > manifest.bridge.version);
-        assert_eq!(guard.pinned, [Channel::Alpha]);
+        assert!(guard.alpha > manifest.bridge.version);
+        assert_eq!(guard.pinned(), [Channel::Alpha]);
+        assert_eq!(guard.stable, None, "Stable's guard is not decided");
+        assert_eq!(guard.highest_minimum, "13.5");
         for channel in Channel::ALL {
             let new = guard.feeds.of(channel);
             assert!(
@@ -68,23 +70,28 @@ mod the_manifest_the_app_and_the_release_workflow_read {
                 "legacy": { "alpha": "update-alpha", "stable": "update-stable" },
                 "bridge": { "version": BRIDGE, "legacy": ["alpha"] },
                 "guard": {
-                    "version": "3.0.0-alpha.90",
                     "feeds": { "alpha": "feed2-alpha", "stable": "feed2-stable" },
-                    "pinned": ["alpha"],
+                    "alpha": { "version": "3.0.0-alpha.90" },
+                    "stable": { "version": "3.0.7" },
                 },
+                "highest_minimum_without_check": { "macos": "13.5" },
             });
             change(&mut manifest);
             manifest
         };
         type Change = fn(&mut Value);
-        let cases: [(Change, &str); 7] = [
+        let cases: [(Change, &str); 10] = [
             (
-                |m| m["guard"]["version"] = json!(BRIDGE),
-                "does not come after the bridge",
+                |m| m["guard"]["alpha"]["version"] = json!(BRIDGE),
+                "does not come after",
             ),
             (
-                |m| drop(m["guard"].as_object_mut().unwrap().remove("version")),
-                "guard.version names no release",
+                |m| m["guard"]["alpha"] = json!({}),
+                "guard.alpha names no release",
+            ),
+            (
+                |m| m["guard"]["alpha"] = json!({ "version": 5 }),
+                "guard.alpha.version names no release",
             ),
             (
                 |m| {
@@ -106,25 +113,65 @@ mod the_manifest_the_app_and_the_release_workflow_read {
                 "a feed is named twice",
             ),
             (
-                |m| m["guard"]["pinned"] = json!([]),
-                "guard.pinned names the channels",
+                |m| m["guard"]["stable"] = json!({ "version": "3.0.7-alpha.1" }),
+                "does not belong to the stable channel",
             ),
             (
-                |m| m["guard"]["pinned"] = json!(["stable"]),
-                "guard.pinned names the channels",
+                |m| m["guard"]["stable"] = json!({ "version": "2.9.0" }),
+                "does not come after",
+            ),
+            (
+                |m| {
+                    drop(
+                        m.as_object_mut()
+                            .unwrap()
+                            .remove("highest_minimum_without_check"),
+                    )
+                },
+                "highest_minimum_without_check.macos names no macOS version",
+            ),
+            (
+                |m| m["highest_minimum_without_check"]["macos"] = json!("13.5-beta"),
+                "highest_minimum_without_check.macos names no macOS version",
             ),
         ];
         for (change, says) in cases {
             let refused = Manifest::from_json(&made(change)).unwrap_err().to_string();
             assert!(refused.contains(says), "{refused} does not say {says}");
         }
-        assert!(Manifest::from_json(&made(|_| {})).unwrap().guard.is_some());
-        assert!(
-            Manifest::from_json(&made(|m| drop(m.as_object_mut().unwrap().remove("guard"))))
+        let whole = Manifest::from_json(&made(|_| {})).unwrap();
+        assert_eq!(whole.guard.as_ref().unwrap().stable, Some(v("3.0.7")));
+        // Stable's entry may be absent, null or empty: no guard yet.
+        for none in [json!(null), json!({})] {
+            let mut manifest = made(|_| {});
+            manifest["guard"]["stable"] = none;
+            assert_eq!(
+                Manifest::from_json(&manifest)
+                    .unwrap()
+                    .guard
+                    .unwrap()
+                    .stable,
+                None
+            );
+        }
+        let mut manifest = made(|_| {});
+        manifest["guard"].as_object_mut().unwrap().remove("stable");
+        assert_eq!(
+            Manifest::from_json(&manifest)
                 .unwrap()
                 .guard
-                .is_none()
+                .unwrap()
+                .stable,
+            None
         );
+        // No guard at all is the rule as it was, and needs no highest minimum.
+        let mut manifest = made(|_| {});
+        manifest.as_object_mut().unwrap().remove("guard");
+        manifest
+            .as_object_mut()
+            .unwrap()
+            .remove("highest_minimum_without_check");
+        assert!(Manifest::from_json(&manifest).unwrap().guard.is_none());
     }
 
     #[test]
