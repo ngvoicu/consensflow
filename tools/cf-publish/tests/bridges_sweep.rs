@@ -33,8 +33,16 @@ enum Step {
 /// What a fault is, at the call `at` of a step.
 #[derive(Clone, Copy, Debug)]
 enum Fault {
-    /// The `gh` call fails.
+    /// The `gh` call fails, and is not carried out.
     Gh(usize),
+    /// The `gh` call is carried out on GitHub's side and its reply is lost: it fails to the
+    /// caller, and happened (an upload, a rename, the title edit).
+    GhAfter(usize),
+    /// Two `gh` calls in a row fail, and are not carried out: a rename and its compensation.
+    GhPair(usize),
+    /// Six downloads in a row answer 200 with an earlier release's bytes, as a CDN serves them
+    /// stale: at preflight, at verification, and at the last look at the public downloads.
+    Stale(usize),
     /// The downloads from the read `at` on answer this status, six in a row.
     Read(usize, u16),
 }
@@ -163,6 +171,32 @@ impl Watch {
                 "{after}: {feed} does not exist"
             );
         }
+        if let Step::Publish(version) = step {
+            // Every feed the release moves, and both new feeds, are looked at by the check: one
+            // taken away before it is a problem it reports.
+            let mut feeds: Vec<String> =
+                cf_publish::rule::rules_for(&cf_publish::testing::v(version), &world.manifest)
+                    .expect("a rule")
+                    .feeds();
+            feeds.extend(["feed2-alpha".to_string(), "feed2-stable".to_string()]);
+            feeds.sort();
+            feeds.dedup();
+            for feed in feeds {
+                let held = world.bytes(&feed).expect("a feed");
+                world.github.remove(&feed, "latest.json");
+                assert_ne!(
+                    world.check(version),
+                    Vec::<String>::new(),
+                    "{after}: {feed} was taken away and the check found nothing"
+                );
+                world.github.set_asset(&feed, "latest.json", held);
+            }
+            assert_eq!(
+                world.check(version),
+                Vec::<String>::new(),
+                "{after}: restored"
+            );
+        }
         for client in world.clients(&self.published) {
             let (taken, why) = world.walk(&client);
             let end = taken
@@ -211,6 +245,31 @@ fn faulted(steps: &[Step], index: usize, fault: Fault) {
                 .github
                 .fail(move |_, call| (call == calls + at).then(|| "HTTP 503".to_string()));
         }
+        Fault::GhAfter(at) => {
+            let (calls, _) = world.github.counts();
+            world
+                .github
+                .fail_after(move |_, call| (call == calls + at).then(|| "HTTP 502".to_string()));
+        }
+        Fault::GhPair(at) => {
+            let (calls, _) = world.github.counts();
+            world.github.fail(move |_, call| {
+                (call == calls + at || call == calls + at + 1).then(|| "HTTP 503".to_string())
+            });
+        }
+        Fault::Stale(at) => {
+            let stale = cf_publish::testing::latest_json(
+                world.github.base(),
+                cf_publish::testing::bridges::ALPHA_BEFORE,
+                "notes",
+            )
+            .into_bytes();
+            world.github.fail_reads(move |_, read| {
+                (at..at + 6)
+                    .contains(&read)
+                    .then(|| Served::Body(stale.clone()))
+            });
+        }
         Fault::Read(at, status) => {
             world.github.fail_reads(move |_, read| {
                 (at..at + 6)
@@ -223,6 +282,16 @@ fn faulted(steps: &[Step], index: usize, fault: Fault) {
     world.github.clear_fail();
     world.github.clear_fail_reads();
     watch.hold(&world, &format!("{name}, which ended {first:?}"));
+    if first.is_ok() {
+        // A run that ended green is held to the publisher's own check at once.
+        if let Step::Publish(version) = step {
+            assert_eq!(
+                world.check(version),
+                Vec::<String>::new(),
+                "{name}: green, and the check"
+            );
+        }
+    }
     run(&world, step).unwrap_or_else(|why| panic!("{name}: run again on the same files: {why}"));
     watch.green(&world, step, &format!("{name}, run again"));
     // A rerun of a green step changes nothing.
@@ -246,7 +315,7 @@ fn sweep(order: &[Step]) {
     let mut runs = 0;
     for index in 0..order.len() {
         let (calls, reads) = calls_of(order, index);
-        runs += calls + 2 * reads;
+        runs += 3 * calls + 3 * reads;
         assert!(
             calls > 0 && reads > 0,
             "{:?} made no remote call",
@@ -254,10 +323,15 @@ fn sweep(order: &[Step]) {
         );
         for at in 0..calls {
             faulted(order, index, Fault::Gh(at));
+            faulted(order, index, Fault::GhAfter(at));
+            if at + 1 < calls {
+                faulted(order, index, Fault::GhPair(at));
+            }
         }
         for at in 0..reads {
             faulted(order, index, Fault::Read(at, 503));
             faulted(order, index, Fault::Read(at, 404));
+            faulted(order, index, Fault::Stale(at));
         }
     }
     assert!(runs > 100, "the sweep ran {runs} faults");

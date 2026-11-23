@@ -12,7 +12,7 @@ use std::fs;
 
 use cf_publish::testing::signing::{sign, sign_legacy};
 use cf_publish::testing::worlds::{before, before_with, changes, did, gap, mentioning, releasing};
-use cf_publish::testing::{latest_json, published_assets, Served, BRIDGE, LATER, OLDER};
+use cf_publish::testing::{latest_json, published_assets, BRIDGE, LATER, OLDER};
 
 const LATEST: &str = "latest.json";
 const PREVIOUS: &str = "latest.previous.json";
@@ -396,7 +396,7 @@ mod publishing_a_later_release {
         let done = world.publish().unwrap();
         assert_eq!(did(&done), ["feed-alpha replaced"]);
         assert_eq!(
-            mentioning(&world.github.calls(), "update-alpha"),
+            changes(&mentioning(&world.github.calls(), "update-alpha")),
             Vec::<Vec<String>>::new()
         );
         assert_eq!(
@@ -427,11 +427,11 @@ mod publishing_a_later_release {
         );
         let calls = github.calls();
         assert_eq!(
-            mentioning(&calls, "update-alpha"),
+            changes(&mentioning(&calls, "update-alpha")),
             Vec::<Vec<String>>::new()
         );
         assert_eq!(
-            mentioning(&calls, "update-stable"),
+            changes(&mentioning(&calls, "update-stable")),
             Vec::<Vec<String>>::new()
         );
     }
@@ -460,28 +460,45 @@ mod publishing_a_later_release {
 
     #[test]
     fn is_refused_for_every_way_the_old_feed_or_the_bridge_can_fail_to_be_there() {
-        let breaks: [(String, Served); 5] = [
-            ("/update-alpha/latest.json".to_string(), Served::Status(404)),
-            ("/update-alpha/latest.json".to_string(), Served::Status(503)),
-            (
-                format!("/v{BRIDGE}/ConsensFlow_{BRIDGE}_aarch64.app.tar.gz"),
-                "junk".into(),
-            ),
-            (
-                format!("/v{BRIDGE}/ConsensFlow_{BRIDGE}_x64-portable.exe"),
-                Served::Status(404),
-            ),
-            (format!("/v{BRIDGE}/SHA256SUMS"), Served::Status(404)),
+        type Break = fn(&cf_publish::testing::worlds::Before);
+        let archive = format!("ConsensFlow_{BRIDGE}_aarch64.app.tar.gz");
+        let portable = format!("ConsensFlow_{BRIDGE}_x64-portable.exe");
+        let _ = (&archive, &portable);
+        let breaks: [(&str, Break); 5] = [
+            ("the old feed's latest.json is gone", |world| {
+                world.github.remove("update-alpha", LATEST);
+            }),
+            ("the old feed cannot be read", |world| {
+                world
+                    .github
+                    .fail_api_read("update-alpha", LATEST, "HTTP 503");
+            }),
+            ("the bridge's archive is not the one published", |world| {
+                world.github.put(
+                    &format!("v{BRIDGE}"),
+                    &format!("ConsensFlow_{BRIDGE}_aarch64.app.tar.gz"),
+                    "junk, not the archive",
+                );
+            }),
+            ("the bridge's portable exe is gone", |world| {
+                world.github.remove(
+                    &format!("v{BRIDGE}"),
+                    &format!("ConsensFlow_{BRIDGE}_x64-portable.exe"),
+                );
+            }),
+            ("the bridge's SHA256SUMS is gone", |world| {
+                world.github.remove(&format!("v{BRIDGE}"), "SHA256SUMS");
+            }),
         ];
-        for (path, served) in breaks {
+        for (name, breaking) in breaks {
             let world = before(LATER);
-            world.github.serve(&path, served);
+            breaking(&world);
             let refused = world.publish().unwrap_err().to_string();
-            assert!(refused.contains("nothing was moved"), "{path}: {refused}");
+            assert!(refused.contains("nothing was moved"), "{name}: {refused}");
             assert_eq!(
                 changes(&world.github.calls()),
                 Vec::<Vec<String>>::new(),
-                "{path}"
+                "{name}"
             );
         }
     }

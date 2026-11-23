@@ -9,7 +9,7 @@
 use std::fs;
 
 use cf_publish::testing::worlds::{before, before_with, changes, did, feed, releasing};
-use cf_publish::testing::{latest_json, Served, BRIDGE, LATER, NEWER, OLD_LAYOUT};
+use cf_publish::testing::{latest_json, BRIDGE, LATER, NEWER, OLD_LAYOUT};
 use serde_json::json;
 
 const LATEST: &str = "latest.json";
@@ -303,36 +303,64 @@ fn moves_a_feed_that_names_no_release(body: &str) {
 #[test]
 fn changes_no_feed_it_cannot_read_which_may_name_a_later_release_and_says_so_run_again_it_finishes()
 {
-    for (instead, says) in [
-        (
-            Served::Status(503),
-            "feed-alpha cannot be read (HTTP 503): it is not known what it serves, and no feed is moved backward".to_string(),
-        ),
-        (Served::Reset, "feed-alpha cannot be read (unreachable: ".to_string()),
-    ] {
-        let world = before_with(LATER, None, &OLD_LAYOUT);
-        let github = &world.github;
-        feed(github, "feed-alpha", latest_json(github.base(), BRIDGE, "notes"));
-        github.serve("/feed-alpha/latest.json", instead);
-        let refused = world.publish().unwrap_err().to_string();
-        assert!(refused.contains(&says), "{refused}");
-        let touched: Vec<Vec<String>> = changes(&github.calls())
-            .into_iter()
-            .filter(|args| args.iter().any(|arg| arg == "feed-alpha"))
-            .collect();
-        assert_eq!(touched, Vec::<Vec<String>>::new(), "feed-alpha was not touched");
-        github.unserve("/feed-alpha/latest.json");
-        let done = world.publish().unwrap();
-        assert_eq!(did(&done), ["feed-alpha replaced"]);
-        assert_eq!(github.asset_text("feed-alpha", LATEST), world.files.text(LATEST));
-        assert_eq!(world.check(), Vec::<String>::new());
-    }
+    let world = before_with(LATER, None, &OLD_LAYOUT);
+    let github = &world.github;
+    feed(
+        github,
+        "feed-alpha",
+        latest_json(github.base(), BRIDGE, "notes"),
+    );
+    github.fail_api_read("feed-alpha", LATEST, "HTTP 503");
+    let refused = world.publish().unwrap_err().to_string();
+    assert!(
+        refused.contains("feed-alpha cannot be read (unreachable: reading latest.json: HTTP 503): it is not known what it serves, and no feed is moved backward"),
+        "{refused}"
+    );
+    let touched: Vec<Vec<String>> = changes(&github.calls())
+        .into_iter()
+        .filter(|args| args.iter().any(|arg| arg == "feed-alpha"))
+        .collect();
+    assert_eq!(
+        touched,
+        Vec::<Vec<String>>::new(),
+        "feed-alpha was not touched"
+    );
+    github.clear_fail();
+    let done = world.publish().unwrap();
+    assert_eq!(did(&done), ["feed-alpha replaced"]);
+    assert_eq!(
+        github.asset_text("feed-alpha", LATEST),
+        world.files.text(LATEST)
+    );
+    assert_eq!(world.check(), Vec::<String>::new());
 }
 
 #[test]
-fn reads_a_feed_again_past_a_blip_and_refuses_a_latest_json_that_is_listed_and_not_served_at_all() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Arc;
+fn reads_a_feed_again_past_a_blip_and_refuses_a_latest_json_that_is_listed_and_not_read_at_all() {
+    // One failed read of the asset is read again; reads that all fail are a failure, never an
+    // empty feed to fill.
+    let world = before(LATER);
+    let github = &world.github;
+    feed(
+        github,
+        "feed-alpha",
+        latest_json(github.base(), BRIDGE, "notes"),
+    );
+    let mut failed = false;
+    let path = format!(
+        "repos/{}/releases/assets/{}",
+        github.repo(),
+        github.asset_id("feed-alpha", LATEST).unwrap()
+    );
+    github.fail(move |args, _| {
+        if args.last() == Some(&path) && !failed {
+            failed = true;
+            return Some("HTTP 502".to_string());
+        }
+        None
+    });
+    let done = world.publish().unwrap();
+    assert_eq!(did(&done), ["feed-alpha replaced"]);
 
     let world = before(LATER);
     let github = &world.github;
@@ -341,29 +369,8 @@ fn reads_a_feed_again_past_a_blip_and_refuses_a_latest_json_that_is_listed_and_n
         "feed-alpha",
         latest_json(github.base(), BRIDGE, "notes"),
     );
-    let asked = Arc::new(AtomicUsize::new(0));
-    let counted = Arc::clone(&asked);
-    github.serve_with("/feed-alpha/latest.json", move || {
-        (counted.fetch_add(1, Ordering::SeqCst) + 1 < 2).then_some(Served::Status(503))
-    });
-    let done = world.publish().unwrap();
-    assert_eq!(did(&done), ["feed-alpha replaced"]);
-    assert_eq!(
-        asked.load(Ordering::SeqCst),
-        3,
-        "read again after the blip, and once more to check what it serves"
-    );
-
-    // A 404 for the whole of the reads is a failure, never an empty feed to fill.
-    let world = before(LATER);
-    let github = &world.github;
-    let before = latest_json(github.base(), BRIDGE, "notes");
-    feed(github, "feed-alpha", &before);
-    github.serve("/feed-alpha/latest.json", Served::Status(404));
+    github.fail_api_read("feed-alpha", LATEST, "HTTP 404: Not Found");
     let why = world.publish().unwrap_err().to_string();
-    assert!(
-        why.contains("feed-alpha cannot be read (HTTP 404)"),
-        "{why}"
-    );
+    assert!(why.contains("feed-alpha cannot be read"), "{why}");
     assert_eq!(changes(&github.calls()), Vec::<Vec<String>>::new());
 }

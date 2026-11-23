@@ -202,9 +202,9 @@ mod the_checks_from_the_command_line {
     }
 
     #[test]
-    fn never_asks_gh_it_reads_what_installed_apps_read() {
-        // The check reads public download addresses: a `gh` it never runs, and a token it never
-        // needs. A `gh` that asks the simulator is first on its PATH, to tell if it ever did.
+    fn reads_through_gh_what_github_holds_where_it_has_the_repository_and_changes_nothing() {
+        // With the repository known the check decides by what GitHub's API holds, and confirms by
+        // the public downloads, which installed apps read. It changes nothing.
         let (crossed, dir, _) = world();
         let github = &crossed.github;
         let dir = dir.path().to_string_lossy().into_owned();
@@ -233,6 +233,10 @@ mod the_checks_from_the_command_line {
             Some(bin.path()),
         );
         assert_eq!(ran.status, 0, "{}", ran.said());
-        assert_eq!(github.calls(), Vec::<Vec<String>>::new());
+        assert!(!github.calls().is_empty(), "it asked gh");
+        assert_eq!(
+            cf_publish::testing::worlds::changes(&github.calls()),
+            Vec::<Vec<String>>::new()
+        );
     }
 }

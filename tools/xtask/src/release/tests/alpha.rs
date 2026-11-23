@@ -1211,3 +1211,28 @@ fn the_other_channels_feed_is_read_before_anything_is_tagged_and_must_be_there()
     assert!(said.contains("feed2-stable answered no release"), "{said}");
     assert!(fake.when("gh").is_none(), "{:#?}", fake.lines());
 }
+
+#[test]
+fn a_commit_whose_manifest_predates_or_differs_from_the_rule_is_refused_before_ci_is_asked() {
+    // A commit that predates the bridges (its feeds.json names none, as the alpha before them).
+    let world = World::new(ALPHA);
+    let mut old = super::fake::test_feeds();
+    old.as_object_mut().unwrap().remove("guard");
+    old.as_object_mut()
+        .unwrap()
+        .remove("highest_minimum_without_check");
+    world.feeds(&old);
+    let mut fake = Fake::with_ci_on(&world, &world.head(), "3.0.5", "3.0.5");
+    let said = refusal(released(&world, &mut fake, true).0);
+    assert!(said.contains("predates the bridges"), "{said}");
+    assert!(fake.when("gh").is_none(), "{:#?}", fake.lines());
+    // A commit that names another Alpha bridge than the rule this run was built for.
+    let world = World::new(ALPHA);
+    let mut other = super::fake::test_feeds();
+    other["guard"]["alpha"]["version"] = serde_json::json!("3.0.5-alpha.10");
+    world.feeds(&other);
+    let mut fake = Fake::with_ci_on(&world, &world.head(), "3.0.5", "3.0.5");
+    let said = refusal(released(&world, &mut fake, true).0);
+    assert!(said.contains("names other bridges or feeds"), "{said}");
+    assert!(fake.when("gh").is_none(), "{:#?}", fake.lines());
+}

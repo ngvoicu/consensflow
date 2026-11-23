@@ -319,7 +319,7 @@ pub fn changes(calls: &[Vec<String>]) -> Vec<Vec<String>> {
         .filter(|args| {
             let group = args.first().map(String::as_str);
             let verb = args.get(1).map(String::as_str);
-            group == Some("api")
+            (group == Some("api") && args.iter().any(|arg| arg == "PATCH"))
                 || matches!(verb, Some("create" | "upload" | "delete-asset" | "edit"))
         })
         .cloned()

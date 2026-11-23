@@ -476,8 +476,12 @@ runs = ["signed-sums"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/checks.rs"
-find = "    for path in assets.all().into_iter().chain([SUMS, SIGNATURE]) {"
-replace = "    for path in assets.all().into_iter().chain([SUMS]) {"
+find = '''    for path in assets.all().into_iter().chain([SUMS, SIGNATURE]) {
+        let name = name_of(path);
+        match reads.hash('''
+replace = '''    for path in assets.all().into_iter().chain([SUMS]) {
+        let name = name_of(path);
+        match reads.hash('''
 
 [[plant]]
 name = "installers: the copy that is signed is named for no release"

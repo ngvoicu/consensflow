@@ -34,6 +34,7 @@ pub(super) fn release(release: &mut Release, options: &Options) -> Result<String
         "{version} on {}: {rolling} serves {served}",
         short(&commit)
     ));
+    release.candidate_agrees(&commit)?;
     release.minimum_fits(&commit, &version)?;
 
     // CI's green run of main's commit is the gate: the Release run of the tag

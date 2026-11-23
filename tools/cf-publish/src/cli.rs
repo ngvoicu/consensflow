@@ -35,12 +35,12 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::assets::{members_of, missing_for_old_apps};
-use crate::checks::{check_feeds, check_prerequisites};
+use crate::checks::{check_feeds, check_feeds_with, check_prerequisites};
 use crate::failure::Failure;
 use crate::gh::ProcessGh;
 use crate::manifest::Manifest;
 use crate::publish::{publish_release, Means, Publication};
-use crate::read::Patience;
+use crate::read::{Patience, Reader};
 use crate::rule::{plan_feeds, role_of, Role};
 use crate::setup::{setup_feeds, SetupMeans};
 use crate::sums::{update_key, write_sums};
@@ -287,7 +287,26 @@ fn check(
     let patience = options.patience()?;
     let problems = match Version::parse(version) {
         Err(refusal) => vec![refusal.to_string()],
-        Ok(version) => check_feeds(Path::new(dir), &version, base, &manifest, patience)?,
+        Ok(version) => {
+            let dir = Path::new(dir);
+            // With the repository known (the workflow's step has it), what is decided is read
+            // through the API, and the public downloads only confirm it.
+            let repo = options
+                .get("repo")
+                .or(env.gh_repo.as_deref())
+                .filter(|repo| !repo.is_empty());
+            match repo {
+                Some(repo) => check_feeds_with(
+                    dir,
+                    &version,
+                    base,
+                    &manifest,
+                    &mut Reader::through(&ProcessGh, repo, patience),
+                    Some(&mut Reader::new(patience)),
+                )?,
+                None => check_feeds(dir, &version, base, &manifest, patience)?,
+            }
+        }
     };
     say(
         &problems,
@@ -323,7 +342,26 @@ fn setup(
         gh: &ProcessGh,
         log: &log,
     };
-    let done = setup_feeds(&manifest, base, options.patience()?, &means, &scratch, dry);
+    let repo = options
+        .get("repo")
+        .or(env.gh_repo.as_deref())
+        .or(env.github_repository.as_deref())
+        .filter(|repo| !repo.is_empty());
+    let Some(repo) = repo else {
+        let _ = std::fs::remove_dir_all(&scratch);
+        return Err(Failure::new(
+            "setup needs the repository: --repo, or GH_REPO",
+        ));
+    };
+    let done = setup_feeds(
+        &manifest,
+        base,
+        repo,
+        options.patience()?,
+        &means,
+        &scratch,
+        dry,
+    );
     let _ = std::fs::remove_dir_all(&scratch);
     for (feed, did) in done? {
         writeln!(

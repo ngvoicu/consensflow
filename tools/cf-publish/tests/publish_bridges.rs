@@ -98,14 +98,18 @@ mod the_setup {
     fn refuses_where_an_old_feed_is_missing_or_cannot_be_read_and_writes_nothing() {
         // An old feed that reads as 404 for good is no empty feed to copy.
         let world = world();
-        world.github.serve("/feed-stable/latest.json", 404);
+        world
+            .github
+            .fail_api_read("feed-stable", "latest.json", "HTTP 404: Not Found");
         let why = world.setup().expect_err("refused").to_string();
         assert!(why.contains("feed-stable cannot be read"), "{why}");
         assert!(!world.github.has("feed2-alpha"));
         assert_eq!(changes(&world.github.calls()), Vec::<Vec<String>>::new());
         // And a 503.
         let world = self::world();
-        world.github.serve("/feed-alpha/latest.json", 503);
+        world
+            .github
+            .fail_api_read("feed-alpha", "latest.json", "HTTP 503");
         let why = world.setup().expect_err("refused").to_string();
         assert!(why.contains("feed-alpha cannot be read"), "{why}");
         assert!(!world.github.has("feed2-stable"));
@@ -157,7 +161,9 @@ mod no_publish_makes_a_feed {
     fn a_feed_that_reads_as_404_is_a_failure_and_never_an_empty_feed_to_fill() {
         let world = set_up();
         let start = mark(&world);
-        world.github.serve("/feed-alpha/latest.json", 404);
+        world
+            .github
+            .fail_api_read("feed-alpha", "latest.json", "HTTP 404: Not Found");
         let why = refused(world.publish(GUARD));
         assert!(why.contains("feed-alpha cannot be read"), "{why}");
         assert_eq!(written(&world, start), Vec::<Vec<String>>::new());
@@ -171,7 +177,9 @@ mod no_publish_makes_a_feed {
     #[test]
     fn a_503_on_a_feed_read_moves_nothing() {
         let world = set_up();
-        world.github.serve("/feed2-alpha/latest.json", 503);
+        world
+            .github
+            .fail_api_read("feed2-alpha", "latest.json", "HTTP 503");
         let why = refused(world.publish(GUARD));
         assert!(why.contains("feed2-alpha cannot be read"), "{why}");
         assert!(!world.github.has(&format!("v{GUARD}")));
@@ -236,6 +244,35 @@ mod the_pin_is_marked_on_the_bytes_it_names {
     }
 }
 
+mod a_pin_waits_for_its_bytes {
+    use super::*;
+
+    #[test]
+    fn a_pin_is_not_titled_while_its_bytes_cannot_be_confirmed() {
+        let world = set_up();
+        // Once the old feed's swap is done, GitHub's API cannot be asked for any file.
+        let mut swapped = false;
+        world.github.fail(move |args, _| {
+            if args.get(1).map(String::as_str) == Some("delete-asset")
+                && args.iter().any(|arg| arg == "feed-alpha")
+            {
+                swapped = true;
+            }
+            (swapped && args.first().map(String::as_str) == Some("api"))
+                .then(|| "HTTP 503".to_string())
+        });
+        refused(world.publish(GUARD));
+        world.github.clear_fail();
+        assert_eq!(world.served("feed-alpha").as_deref(), Some(GUARD));
+        assert_eq!(world.github.title("feed-alpha"), "feed-alpha");
+        world.publish(GUARD).expect("run again");
+        assert_eq!(
+            world.github.title("feed-alpha"),
+            "Alpha update feed, pinned"
+        );
+    }
+}
+
 mod a_rerun_never_moves_a_feed_backward {
     use super::*;
 
@@ -246,10 +283,12 @@ mod a_rerun_never_moves_a_feed_backward {
         world.publish(AFTER_GUARD).expect("the alpha after it");
         assert_eq!(world.served("feed2-alpha").as_deref(), Some(AFTER_GUARD));
         // T-2123's finding 7: the guarded publisher's own rerun, with feed2-alpha 404.
-        world.github.serve("/feed2-alpha/latest.json", 404);
+        world
+            .github
+            .fail_api_read("feed2-alpha", "latest.json", "HTTP 404: Not Found");
         let why = refused(world.publish(GUARD));
         assert!(why.contains("feed2-alpha cannot be read"), "{why}");
-        world.github.unserve("/feed2-alpha/latest.json");
+        world.github.clear_fail();
         assert_eq!(world.served("feed2-alpha").as_deref(), Some(AFTER_GUARD));
     }
 
@@ -347,7 +386,7 @@ mod what_each_kind_of_release_moves_and_needs {
         let done = world.publish(AFTER_GUARD).expect("the alpha after it");
         assert_eq!(did(&done), ["feed2-alpha replaced"]);
         assert!(
-            mentioning(&world.github.calls()[calls..], "feed-alpha").is_empty(),
+            changes(&mentioning(&world.github.calls()[calls..], "feed-alpha")).is_empty(),
             "a later alpha touched the frozen feed"
         );
     }
@@ -613,5 +652,317 @@ mod a_pre_bridge_app_on_the_new_alpha_feed {
         let (taken, why) = world.walk(&client);
         assert!(taken.is_empty(), "{taken:?}");
         assert!(why.contains("refused"), "{why}");
+    }
+}
+
+/// Round 2 (T-2135): what is decided is what GitHub's API holds for an asset, as its listing
+/// identifies it; a public download is looked at last and decides nothing.
+mod a_stale_download_decides_nothing {
+    use super::*;
+    use cf_publish::testing::Served;
+
+    #[test]
+    fn a_stale_public_read_of_a_feed_does_not_roll_it_back_or_pass_a_check_it_should_fail() {
+        let world = set_up();
+        world.publish(GUARD).expect("alpha's bridge");
+        world.publish(AFTER_GUARD).expect("the alpha after it");
+        let stale = world.latest_of(ALPHA_BEFORE);
+        // The first public read of feed2-alpha is an earlier release's bytes, served by a CDN.
+        let mut served = 0;
+        world
+            .github
+            .serve_with("/feed2-alpha/latest.json", move || {
+                served += 1;
+                (served == 1).then(|| Served::Body(stale.clone().into_bytes()))
+            });
+        let done = world.publish(GUARD).expect("the bridge again");
+        assert_eq!(done.feeds[0].0, "feed2-alpha");
+        assert_eq!(world.served("feed2-alpha").as_deref(), Some(AFTER_GUARD));
+        assert_eq!(world.check(AFTER_GUARD), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_feed_that_really_holds_a_later_release_is_not_titled_pinned_on_a_stale_read_of_the_bridge()
+    {
+        let world = set_up();
+        world
+            .github
+            .put("feed-alpha", "latest.json", world.latest_of(AFTER_GUARD));
+        // The public download says the bridge, as a CDN may; the API holds what is there.
+        world
+            .github
+            .serve("/feed-alpha/latest.json", world.latest_of(GUARD));
+        let why = refused(world.publish(GUARD));
+        assert!(why.contains("frozen at"), "{why}");
+        assert_eq!(world.github.title("feed-alpha"), "feed-alpha");
+    }
+
+    #[test]
+    fn a_public_download_that_never_serves_what_github_holds_fails_the_run_after_the_work_is_done()
+    {
+        let world = set_up();
+        world
+            .github
+            .serve("/feed2-alpha/latest.json", world.latest_of(ALPHA_BEFORE));
+        let why = refused(world.publish(GUARD));
+        assert!(why.contains("not downloaded as GitHub holds it"), "{why}");
+        // The work is done and right: a rerun, once the download serves it, is green.
+        world.github.unserve("/feed2-alpha/latest.json");
+        world.publish(GUARD).expect("run again");
+        assert_eq!(world.check(GUARD), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_asset_replaced_is_the_one_the_plan_read() {
+        let world = set_up();
+        let handle = world.github.handle();
+        let other = latest_json(
+            world.github.base(),
+            ALPHA_BEFORE,
+            "replaced by another writer",
+        );
+        // Another writer replaces feed-alpha's latest.json after the plan read it, as the swap starts.
+        world.github.fail(move |args, _| {
+            if args.get(1).map(String::as_str) == Some("upload")
+                && args.iter().any(|arg| arg == "latest.next.json")
+                && args.iter().any(|arg| arg == "feed-alpha")
+            {
+                handle.put("feed-alpha", "latest.json", &other);
+            }
+            None
+        });
+        let why = refused(world.publish(GUARD));
+        assert!(why.contains("is not the asset the plan read"), "{why}");
+        world.github.clear_fail();
+        assert!(world
+            .github
+            .names("feed-alpha")
+            .unwrap()
+            .iter()
+            .all(|name| name == "latest.json"));
+    }
+}
+
+mod both_new_endpoints_are_there_before_and_after_a_bridge {
+    use super::*;
+
+    #[test]
+    fn a_bridge_is_refused_with_the_opposite_endpoint_missing_and_nothing_is_written() {
+        for (bridge, missing) in [(GUARD, "feed2-stable"), (STABLE_GUARD, "feed2-alpha")] {
+            let world = set_up();
+            world.github.remove(missing, "latest.json");
+            let start = mark(&world);
+            let why = refused(world.publish(bridge));
+            assert!(why.contains(&format!("{missing} cannot be read")), "{why}");
+            assert_eq!(written(&world, start), Vec::<Vec<String>>::new());
+            assert!(!world.github.has(&format!("v{bridge}")));
+        }
+    }
+
+    #[test]
+    fn the_green_check_fails_when_a_new_endpoint_is_gone_after_the_publish() {
+        let world = set_up();
+        world.publish(GUARD).expect("alpha's bridge");
+        assert_eq!(world.check(GUARD), Vec::<String>::new());
+        world.github.remove("feed2-stable", "latest.json");
+        let problems = world.check(GUARD);
+        assert!(
+            problems
+                .iter()
+                .any(|problem| problem.contains("feed2-stable cannot be read")),
+            "{problems:?}"
+        );
+    }
+
+    #[test]
+    fn a_setup_cut_half_way_is_completed_by_running_it_again() {
+        let world = world();
+        world.github.fail(|args, _| {
+            (args.get(1).map(String::as_str) == Some("upload")
+                && args.iter().any(|arg| arg == "feed2-stable"))
+            .then(|| "HTTP 502".to_string())
+        });
+        world.setup().expect_err("cut");
+        world.github.clear_fail();
+        // The new Alpha is made, the new Stable empty: a bridge is refused.
+        assert!(world.bytes("feed2-alpha").is_some() && world.bytes("feed2-stable").is_none());
+        refused(world.publish(GUARD));
+        let done = world.setup().expect("the setup again");
+        assert_eq!(
+            done.iter()
+                .map(|(_, did)| did.to_string())
+                .collect::<Vec<_>>(),
+            ["kept", "filled"]
+        );
+        assert_eq!(world.bytes("feed2-stable"), world.bytes("feed-stable"));
+        world.publish(GUARD).expect("alpha's bridge");
+    }
+
+    #[test]
+    fn a_lookup_that_finds_nothing_for_a_feed_that_is_there_makes_nothing() {
+        let world = world();
+        cf_publish::testing::worlds::feed(
+            &world.github,
+            "feed2-stable",
+            latest_json(world.github.base(), "3.0.9", "other"),
+        );
+        // The listing says "not found" for it once; the other lookup finds it.
+        world.github.fail(|args, _| {
+            (args.get(1).map(String::as_str) == Some("view")
+                && args.iter().any(|arg| arg == "feed2-stable"))
+            .then(|| "release not found".to_string())
+        });
+        let why = world.setup().expect_err("refused").to_string();
+        assert!(why.contains("not known whether it exists"), "{why}");
+        assert!(!world.github.has("feed2-alpha"));
+        assert_eq!(changes(&world.github.calls()), Vec::<Vec<String>>::new());
+    }
+
+    #[test]
+    fn a_draft_destination_is_refused_for_no_app_sees_it() {
+        let world = world();
+        world.github.release(
+            "feed2-stable",
+            cf_publish::testing::Spec::new().draft().prerelease(),
+        );
+        let why = world.setup().expect_err("refused").to_string();
+        assert!(why.contains("is a draft"), "{why}");
+        assert!(!world.github.has("feed2-alpha"));
+        assert_eq!(changes(&world.github.calls()), Vec::<Vec<String>>::new());
+    }
+}
+
+mod check_before_filling_and_before_any_write {
+    use super::*;
+
+    #[test]
+    fn a_partly_public_release_with_a_differing_asset_is_refused_before_anything_is_added() {
+        let world = set_up();
+        let tag = format!("v{GUARD}");
+        world.github.release(
+            &tag,
+            cf_publish::testing::Spec::new()
+                .prerelease()
+                .assets([("latest.json", "{\"not\":\"the one built\"}")]),
+        );
+        let start = mark(&world);
+        let why = refused(world.publish(GUARD));
+        assert!(why.contains("latest.json is not the one built"), "{why}");
+        assert_eq!(world.github.names(&tag).unwrap(), ["latest.json"]);
+        assert_eq!(written(&world, start), Vec::<Vec<String>>::new());
+    }
+
+    #[test]
+    fn an_unused_legacy_feed_that_cannot_be_read_stops_the_run_before_any_feed_moves() {
+        let world = set_up();
+        let start = mark(&world);
+        world.github.fail(|args, _| {
+            args.iter()
+                .any(|arg| arg == "update-stable")
+                .then(|| "HTTP 503".to_string())
+        });
+        let why = refused(world.publish(GUARD));
+        assert!(why.contains("update-stable"), "{why}");
+        world.github.clear_fail();
+        assert_eq!(written(&world, start), Vec::<Vec<String>>::new());
+        assert_eq!(world.served("feed-alpha").as_deref(), Some(ALPHA_BEFORE));
+    }
+}
+
+mod only_usable_metadata_moves_a_feed {
+    use super::*;
+
+    #[test]
+    fn a_candidate_with_no_signature_for_the_platform_is_refused_and_nothing_moves() {
+        let world = set_up();
+        let start = mark(&world);
+        world.tamper_latest(GUARD, |text| {
+            text.replace(&format!(",\"signature\":\"signature of {GUARD}\\n\""), "")
+        });
+        let why = refused(world.publish(GUARD));
+        assert!(why.contains("has no signature"), "{why}");
+        assert_eq!(written(&world, start), Vec::<Vec<String>>::new());
+    }
+
+    #[test]
+    fn a_signature_that_is_not_the_one_of_the_archive_built_is_refused() {
+        let world = set_up();
+        world.tamper_latest(GUARD, |text| {
+            text.replace("signature of", "another signature of")
+        });
+        let why = refused(world.publish(GUARD));
+        assert!(why.contains("not the one of the archive built"), "{why}");
+    }
+
+    #[test]
+    fn a_later_release_on_a_feed_is_left_only_when_its_bytes_are_its_own_releases() {
+        let world = set_up();
+        world.publish(GUARD).expect("alpha's bridge");
+        world.publish(AFTER_GUARD).expect("the alpha after it");
+        // Rolling metadata replaced by a bare version property, which is not alpha.4's own bytes.
+        world.github.put(
+            "feed2-alpha",
+            "latest.json",
+            format!("{{\"version\":\"{AFTER_GUARD}\"}}"),
+        );
+        let start = mark(&world);
+        let why = refused(world.publish(GUARD));
+        assert!(why.contains("not the latest.json of"), "{why}");
+        assert_eq!(written(&world, start), Vec::<Vec<String>>::new());
+    }
+
+    #[test]
+    fn the_setup_refuses_to_copy_a_source_the_apps_cannot_use() {
+        let world = world();
+        world.github.put(
+            "feed-alpha",
+            "latest.json",
+            format!("{{\"version\":\"{ALPHA_BEFORE}\"}}"),
+        );
+        let why = world.setup().expect_err("refused").to_string();
+        assert!(why.contains("the apps cannot use"), "{why}");
+        assert!(!world.github.has("feed2-alpha"));
+        assert_eq!(changes(&world.github.calls()), Vec::<Vec<String>>::new());
+    }
+}
+
+mod every_planned_feed_is_checked {
+    use super::*;
+
+    #[test]
+    fn a_frozen_feed_a_bridge_ahead_is_checked_too_and_removing_it_fails_the_check() {
+        // alpha.4 is the bridge: alpha.3 is moved to both Alpha feeds, the old one frozen later.
+        let world = today_with(rule_bridged(AFTER_GUARD, STABLE_GUARD));
+        world.declares(AFTER_GUARD, "15.4");
+        world.setup().expect("the setup");
+        world.publish(GUARD).expect("the alpha before the bridge");
+        assert_eq!(world.check(GUARD), Vec::<String>::new());
+        world.github.remove("feed-alpha", "latest.json");
+        let problems = world.check(GUARD);
+        assert!(
+            problems
+                .iter()
+                .any(|problem| problem.contains("feed-alpha")),
+            "{problems:?}"
+        );
+    }
+
+    #[test]
+    fn a_frozen_feed_past_its_bridge_fails_the_check() {
+        let world = today_with(rule_bridged(AFTER_GUARD, STABLE_GUARD));
+        world.setup().expect("the setup");
+        world.publish(GUARD).expect("the alpha before the bridge");
+        world.github.put(
+            "feed-alpha",
+            "latest.json",
+            world.latest_of("3.0.2-alpha.9"),
+        );
+        let problems = world.check(GUARD);
+        assert!(
+            problems
+                .iter()
+                .any(|problem| problem.contains("feed-alpha")),
+            "{problems:?}"
+        );
     }
 }

@@ -603,3 +603,44 @@ fn the_command_takes_the_version_alone() {
         "the version is not a canonical semantic version: v3.0.6"
     );
 }
+
+#[test]
+fn a_frozen_feed_a_release_before_its_bridge_moves_is_verified_with_its_frozen_at_rule() {
+    // 3.0.5-alpha.5 is before the tests' Alpha bridge (3.0.5-alpha.9): it moves feed2-alpha and
+    // feed-alpha, which is frozen at the bridge.
+    let version = "3.0.5-alpha.5";
+    let setup = |frozen: &str| {
+        let world = World::new(version);
+        world.released(version);
+        let mut fake = Fake::new(&world, version, "3.0.5");
+        fake.releases
+            .insert(format!("v{version}"), good_release(version));
+        fake.feeds.insert("feed-alpha".to_owned(), latest(frozen));
+        (world, fake)
+    };
+    // Served as the release: the report names both feeds.
+    let (world, mut fake) = setup(version);
+    let outcome = verified(&world, &mut fake, version).0.unwrap();
+    assert!(
+        outcome.contains("feed-alpha serves 3.0.5-alpha.5"),
+        "{outcome}"
+    );
+    // A later release the bridge allows is held, not checked.
+    let (world, mut fake) = setup("3.0.5-alpha.7");
+    let said = verified(&world, &mut fake, version).0.unwrap();
+    assert!(
+        said.contains("feed-alpha serves 3.0.5-alpha.7, a later release"),
+        "{said}"
+    );
+    // A release past the bridge on a frozen feed is a problem, as is a feed that is not there.
+    let (world, mut fake) = setup("3.0.5-alpha.10");
+    let said = refusal(verified(&world, &mut fake, version).0);
+    assert!(
+        said.contains("after 3.0.5-alpha.9, the release it is frozen at"),
+        "{said}"
+    );
+    let (world, mut fake) = setup(version);
+    fake.feeds.remove("feed-alpha");
+    let said = refusal(verified(&world, &mut fake, version).0);
+    assert!(said.contains("feed-alpha could not be read"), "{said}");
+}

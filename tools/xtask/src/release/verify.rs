@@ -194,8 +194,8 @@ impl Release<'_> {
             return Ok(report);
         }
         self.check_signature(tag, folder, &archive, &signature, &mut report)?;
-        for feed in self.feeds_moved(version)? {
-            self.check_feed(&feed, version, folder, &archive, &signature, &mut report)?;
+        for moved in self.plan_of(version)?.moves {
+            self.check_feed(&moved, version, folder, &archive, &signature, &mut report)?;
         }
         Ok(report)
     }
@@ -419,13 +419,14 @@ impl Release<'_> {
     /// What a feed serves, held to the release when it serves this version.
     fn check_feed(
         &mut self,
-        feed: &str,
+        moved: &cf_publish::rule::Move,
         version: &str,
         folder: &Path,
         archive: &str,
         signature: &str,
         report: &mut Report,
     ) -> Result<(), Error> {
+        let feed = moved.feed.as_str();
         let address = Self::feed_address(feed);
         let invocation = Invocation::new("curl", &self.root)
             .args(["-sfL", "--max-time", "60"])
@@ -450,6 +451,15 @@ impl Release<'_> {
         };
         let ours = Version::parse(version).map_err(|cause| refused(cause.to_string()))?;
         if served > ours {
+            // A feed frozen at its bridge serves nothing past it, and at this release serves this one.
+            if let Some(frozen) = &moved.frozen_at {
+                if *frozen == ours || served > *frozen {
+                    report.problems.push(format!(
+                        "{feed} serves {served}, after {frozen}, the release it is frozen at"
+                    ));
+                    return Ok(());
+                }
+            }
             report.held.push(format!(
                 "{feed} serves {served}, a later release than {version}: not checked"
             ));

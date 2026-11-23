@@ -87,8 +87,8 @@ runs = ["feeds"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/checks.rs"
-find = "                problems.extend(pinned_problems(what, version, &[feed], base, &mut reads));"
-replace = "                let _ = what;"
+find = "problems.extend(pinned_problems(what, version, &[feed], base, decide));"
+replace = "let _ = what;"
 
 [[plant]]
 name = "feeds: a later release finds nothing to check before it moves"
@@ -97,8 +97,8 @@ runs = ["feeds"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/checks.rs"
-find = "        Ok(rules) => pin_problems(&rules, base, &mut Reader::new(patience)),"
-replace = "        Ok(_) => Vec::new(),"
+find = "            let mut problems = pin_problems(&rules, base, reads);"
+replace = "            let mut problems = Vec::new();"
 
 [[plant]]
 name = "feeds: only the archive of the release is held to the file built"
@@ -107,8 +107,12 @@ runs = ["feeds"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/checks.rs"
-find = 'for path in assets.all().into_iter().chain([SUMS, SIGNATURE]) {'
-replace = "for path in [assets.archive.as_str()] {"
+find = '''    for path in assets.all().into_iter().chain([SUMS, SIGNATURE]) {
+        let name = name_of(path);
+        match reads.hash('''
+replace = '''    for path in [assets.archive.as_str()] {
+        let name = name_of(path);
+        match reads.hash('''
 
 [[plant]]
 name = "feeds: a feed served stale is read once"
@@ -300,8 +304,8 @@ runs = ["feeds"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/checks.rs"
-find = "if later_release(body, version).is_some()"
-replace = "if false && later_release(body, version).is_some()"
+find = "if later_release(&body, version).is_some()"
+replace = "if false && later_release(&body, version).is_some()"
 
 [[plant]]
 name = "feeds: the check accepts what is not a later release instead of what is"
@@ -310,8 +314,8 @@ runs = ["feeds"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/checks.rs"
-find = "if later_release(body, version).is_some()"
-replace = "if later_release(body, version).is_none()"
+find = "if later_release(&body, version).is_some()"
+replace = "if later_release(&body, version).is_none()"
 
 [[plant]]
 name = "feeds: the check approves any feed it can read"
@@ -320,11 +324,11 @@ runs = ["feeds"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/checks.rs"
-find = '''            Ok(_) => {
-                problems.push(format!("{feed} does not serve this release's latest.json"));
-                continue;
-            }'''
-replace = "            Ok(body) => body,"
+find = '''                Ok(_) => {
+                    problems.push(format!("{feed} does not serve this release's latest.json"));
+                    continue;
+                }'''
+replace = "                Ok(body) => body,"
 
 [[plant]]
 name = "feeds: the check does not look at what a feed named before (asked of the check)"

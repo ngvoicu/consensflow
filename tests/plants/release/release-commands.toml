@@ -1304,7 +1304,7 @@ replace = '''
 
 [[plant]]
 name = "release: an alpha's feed-stable is held to it too"
-meant = "a_release_that_is_as_it_should_be_passes_and_says_what_it_checked"
+meant = "an_alpha_is_trialled_by_hand_then_tagged_with_its_notes_watched_and_served_by_feed_alpha_alone"
 runs = ["release-commands"]
 
 [[plant.edit]]
@@ -1322,9 +1322,9 @@ meant = "a_plain_version_is_served_by_both_feeds_and_both_are_checked"
 runs = ["release-commands"]
 
 [[plant.edit]]
-file = "tools/xtask/src/release.rs"
-find = "        self.plan_of(version).map(|rules| rules.feeds())"
-replace = "        self.plan_of(version).map(|rules| rules.feeds().into_iter().take(1).collect())"
+file = "tools/xtask/src/release/verify.rs"
+find = "        for moved in self.plan_of(version)?.moves {"
+replace = "        for moved in self.plan_of(version)?.moves.into_iter().take(1) {"
 
 [[plant]]
 name = "release: an update archive or signature the release lacks is let by"

@@ -237,6 +237,30 @@ impl Release<'_> {
         self.manifest.current().of(channel).to_owned()
     }
 
+    /// Holds the commit a release is made from to the rule this run was built for: the
+    /// `app/feeds.json` the tag will carry (read at the exact commit) names the same bridges and
+    /// feeds, which is the plan this run waits for and the tag's publisher carries out. A commit that
+    /// predates the bridges, or names others, is refused before anything is tagged.
+    fn candidate_agrees(&mut self, commit: &str) -> Result<(), Error> {
+        let spec = format!("{commit}:app/feeds.json");
+        let text = self.git(&["show", &spec])?;
+        let document: serde_json::Value = serde_json::from_str(&text)
+            .map_err(|cause| refused(format!("app/feeds.json at {commit} is not JSON: {cause}")))?;
+        let candidate = cf_publish::manifest::Manifest::from_json(&document)
+            .map_err(|cause| refused(format!("app/feeds.json at {commit} is refused: {cause}")))?;
+        if candidate.guard.is_none() {
+            return Err(refused(format!(
+                "{commit} predates the bridges: its app/feeds.json names none, so its publisher moves other feeds than the ones this run waits for. Release from a commit that carries them"
+            )));
+        }
+        if candidate != self.manifest {
+            return Err(refused(format!(
+                "app/feeds.json at {commit} names other bridges or feeds than the rule this run was built for: the tag's publisher would carry out another plan than the one that was checked"
+            )));
+        }
+        Ok(())
+    }
+
     /// Holds the macOS minimum `commit` builds for (`bundle.macOS.minimumSystemVersion`) to the
     /// feeds `version` will move, before any tag is pushed: a build that declares more than the
     /// apps without the check were handed is refused where the release moves a feed they read.

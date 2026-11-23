@@ -75,6 +75,7 @@ fn asset_json(repo: &str, tag: &str, name: &str, asset: &Asset) -> Value {
         "id": format!("RA_{}", asset.id),
         "label": "",
         "name": name,
+        "digest": format!("sha256:{}", crate::digest::sha256_hex(&asset.data)),
         "size": asset.data.len(),
         "state": "uploaded",
         "url": format!("https://github.com/{repo}/releases/download/{tag}/{name}"),
@@ -208,17 +209,34 @@ pub(super) fn release(
     }
 }
 
-/// `gh api --method PATCH repos/<repo>/releases/assets/<id> -f name=<new>`: an asset renamed.
+/// `gh api` as the publisher runs it: an asset renamed (`--method PATCH repos/<repo>/releases/assets/<id>
+/// -f name=<new>`), an asset's bytes read (`-H "Accept: application/octet-stream"
+/// repos/<repo>/releases/assets/<id>`), and a release looked up by its tag
+/// (`repos/<repo>/releases/tags/<tag>`, which a draft is not found by).
 pub(super) fn api(state: &mut State, repo: &str, rest: &[String]) -> Result<Answer, String> {
-    let Parsed { positional, flags } = parse(rest, &["method", "f"], &[])?;
-    let id = positional
-        .first()
-        .and_then(|path| path.strip_prefix(&format!("repos/{repo}/releases/assets/")))
+    let Parsed { positional, flags } = parse(rest, &["method", "f", "H"], &[])?;
+    let path = positional.first().cloned().unwrap_or_default();
+    let assets = format!("repos/{repo}/releases/assets/");
+    let id = path
+        .strip_prefix(&assets)
         .and_then(|id| id.parse::<u64>().ok());
+    if let Some(tag) = path.strip_prefix(&format!("repos/{repo}/releases/tags/")) {
+        return Ok(match state.releases.get(tag) {
+            Some(one) if !one.draft => done(format!("{{\"tag_name\":\"{tag}\"}}\n")),
+            _ => refuse("HTTP 404: Not Found", 1),
+        });
+    }
+    let method = flags.get("method").map_or("GET", String::as_str);
+    if let (Some(id), "GET") = (id, method) {
+        for one in state.releases.values() {
+            if let Some((_, asset)) = one.assets.iter().find(|(_, asset)| asset.id == id) {
+                return Ok(done(String::from_utf8_lossy(&asset.data).into_owned()));
+            }
+        }
+        return Ok(refuse("HTTP 404: Not Found", 1));
+    }
     let renamed = flags.get("f").and_then(|field| field.strip_prefix("name="));
-    let (Some(id), Some(renamed), Some("PATCH")) =
-        (id, renamed, flags.get("method").map(String::as_str))
-    else {
+    let (Some(id), Some(renamed), "PATCH") = (id, renamed, method) else {
         return Err(format!(
             "the simulator does not know gh api {}",
             rest.join(" ")

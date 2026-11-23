@@ -12,12 +12,10 @@ runs = ["publish"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/publish/feed.rs"
-find = '''
-fn swap(run: &Run, feed: &str) -> Result<(), Failure> {
+find = '''fn swap(run: &Run, feed: &str, identity: &Asset) -> Result<(), Failure> {
     let runner = &run.runner;
 '''
-replace = '''
-fn swap(run: &Run, feed: &str) -> Result<(), Failure> {
+replace = '''fn swap(run: &Run, feed: &str, identity: &Asset) -> Result<(), Failure> {
     let runner = &run.runner;
     runner.must(&["release", "delete-asset", feed, LATEST, "--yes"], "deleting")?;
 '''
@@ -39,8 +37,8 @@ runs = ["publish"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/publish/feed.rs"
-find = "if let Err(again) = runner.rename(run.repo, aside.as_ref(), LATEST) {"
-replace = "if let Err(again) = Ok::<(), Failure>(drop(aside)) {"
+find = "            put_back = runner.rename(run.repo, aside.as_ref(), LATEST);"
+replace = "            put_back = Err(Failure::new(\"not put back\"));"
 
 [[plant]]
 name = "publish: a rename of a file that is not there is tried all the same"
@@ -143,8 +141,8 @@ runs = ["publish"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/publish.rs"
-find = "            problems.extend(asset_problems(dir, &version, base, &mut reads)?);"
-replace = "            let _ = &mut reads;"
+find = "        problems.extend(listing_problems(dir, &version, published)?);"
+replace = "        let _ = published;"
 
 [[plant.edit]]
 file = "tools/cf-publish/src/publish.rs"
@@ -278,7 +276,7 @@ replace = "        Err(_) => b\"{\\\"version\\\":\\\"0.0.0\\\"}\".to_vec(),"
 
 [[plant]]
 name = "publish: a feed is read once, not again past a blip"
-meant = "reads_a_feed_again_past_a_blip_and_refuses_a_latest_json_that_is_listed_and_not_served_at_all"
+meant = "reads_a_feed_again_past_a_blip_and_refuses_a_latest_json_that_is_listed_and_not_read_at_all"
 runs = ["publish"]
 
 [[plant.edit]]

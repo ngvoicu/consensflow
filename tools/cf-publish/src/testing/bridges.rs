@@ -16,10 +16,11 @@ use super::{
     built_files_declaring, folder_of, latest_json, quick, rule_guarded, v, Files, Github, Spec,
     TempDir, GUARD, OLD_LAYOUT, STABLE_GUARD,
 };
-use crate::checks::check_feeds;
+use crate::checks::check_feeds_with;
 use crate::failure::Failure;
 use crate::manifest::{numbers, Manifest};
 use crate::publish::{publish_release, Means, Publication, Published};
+use crate::read::Reader;
 use crate::setup::{setup_feeds, Done, SetupMeans};
 use crate::version::{Channel, Version};
 
@@ -137,6 +138,15 @@ impl Bridges {
         }
     }
 
+    /// A latest.json of `version` as the feeds hold one: what it publishes where it has been
+    /// built, else the fixture a feed was made with.
+    pub fn latest_of(&self, version: &str) -> String {
+        if self.built.borrow().contains_key(version) {
+            return self.latest(version);
+        }
+        latest_json(self.github.base(), version, "notes")
+    }
+
     /// The latest.json `version` publishes.
     pub fn latest(&self, version: &str) -> String {
         self.folder(version);
@@ -154,6 +164,7 @@ impl Bridges {
         setup_feeds(
             &self.manifest,
             self.github.base(),
+            self.github.repo(),
             quick(),
             &means,
             scratch.path(),
@@ -191,12 +202,13 @@ impl Bridges {
 
     /// What the check finds once `version` is published.
     pub fn check(&self, version: &str) -> Vec<String> {
-        check_feeds(
+        check_feeds_with(
             &self.folder(version),
             &v(version),
             self.github.base(),
             &self.manifest,
-            quick(),
+            &mut Reader::through(&self.github, self.github.repo(), quick()),
+            Some(&mut Reader::new(quick())),
         )
         .expect("the check reads the folder")
     }

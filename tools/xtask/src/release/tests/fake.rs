@@ -204,7 +204,12 @@ pub fn conf(version: &str, key: &str) -> String {
 /// (the shipping manifest's own bridges are asserted in `cf-publish`'s tests): both bridges are out
 /// and the feeds of every version these tests release come after them.
 pub fn test_manifest() -> cf_publish::manifest::Manifest {
-    cf_publish::manifest::Manifest::from_json(&json!({
+    cf_publish::manifest::Manifest::from_json(&test_feeds()).unwrap()
+}
+
+/// `app/feeds.json` of the tests' checkouts.
+pub fn test_feeds() -> serde_json::Value {
+    json!({
         "feeds": { "alpha": "feed-alpha", "stable": "feed-stable" },
         "legacy": { "alpha": "update-alpha", "stable": "update-stable" },
         "bridge": { "version": "3.0.0-alpha.81", "legacy": ["alpha"] },
@@ -214,8 +219,7 @@ pub fn test_manifest() -> cf_publish::manifest::Manifest {
             "stable": { "version": "3.0.5" },
         },
         "highest_minimum_without_check": { "macos": "13.5" },
-    }))
-    .unwrap()
+    })
 }
 
 /// A checkout and its two remotes, in a temporary tree, and the notes of a release.
@@ -265,6 +269,10 @@ impl World {
         };
         write(&world.root.join(".gitignore"), "app/src-tauri/target/\n");
         write(&world.root.join("README.md"), "ConsensFlow\n");
+        write(
+            &world.root.join("app/feeds.json"),
+            &serde_json::to_string_pretty(&test_feeds()).unwrap(),
+        );
         world.at_version(version, "the first commit");
         for remote in ["origin", "upstream"] {
             let path = if remote == "origin" {
@@ -312,6 +320,16 @@ impl World {
             .replace("\"13.5\"", &format!("\"{minimum}\""));
         write(&path, &text);
         self.commit("raise the minimum");
+        self.push_main();
+    }
+
+    /// `app/feeds.json` replaced by `feeds`, in a commit pushed to both remotes.
+    pub fn feeds(&self, feeds: &serde_json::Value) {
+        write(
+            &self.root.join("app/feeds.json"),
+            &serde_json::to_string_pretty(feeds).unwrap(),
+        );
+        self.commit("change the feeds");
         self.push_main();
     }
 

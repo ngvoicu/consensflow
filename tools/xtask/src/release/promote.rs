@@ -111,6 +111,7 @@ pub(super) fn release(release: &mut Release, options: &Options) -> Result<String
             "{stable_feed} already serves {stable_served}: {plain} was released, or a later version"
         )));
     }
+    release.candidate_agrees(&commit)?;
     release.minimum_fits(&commit, &plain)?;
     let branch = format!("release/{plain}");
     branch_is_new(release, &branch, &tag, &commit)?;

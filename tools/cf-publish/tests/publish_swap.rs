@@ -83,18 +83,24 @@ fn uploads_the_new_one_beside_the_old_and_swaps_them_by_rename_deleting_nothing_
         .unwrap();
     let briefs: Vec<String> = calls[start..]
         .iter()
-        .filter(|args| args[0] == "api" || args_include(args, "update-alpha"))
+        .filter(|args| {
+            (args[0] == "api" && args_include(args, "PATCH")) || args_include(args, "update-alpha")
+        })
         .map(|args| brief(args))
         .collect();
     assert_eq!(
         briefs,
         [
+            // What the plan reads: the listing, then the asset by its id.
+            "view update-alpha".to_string(),
             "view update-alpha".to_string(),
             format!("upload update-alpha {NEXT}"),
             "view update-alpha".to_string(),
             format!("rename to {PREVIOUS}"),
             format!("rename to {LATEST}"),
             format!("delete-asset update-alpha {PREVIOUS}"),
+            // What it reads to confirm the move, before the pin is titled.
+            "view update-alpha".to_string(),
             "edit update-alpha".to_string(),
         ]
     );
@@ -147,19 +153,20 @@ fn says_what_is_missing_when_the_live_latest_json_is_gone_before_it_can_be_set_a
     let world = replacing(&[(LATEST, &old)]);
     // Somebody deletes it between the upload of the new one and the first rename.
     let handle = world.github.handle();
-    let mut views = 0;
+    let mut uploaded = false;
     world.github.fail(move |args, _| {
-        if args[1] == "view" && args[2] == "update-alpha" {
-            views += 1;
-            if views == 2 {
-                handle.remove("update-alpha", LATEST);
-            }
+        if args[1] == "upload" && args_include(args, NEXT) && args_include(args, "update-alpha") {
+            uploaded = true;
+        }
+        if uploaded && args[1] == "view" && args[2] == "update-alpha" {
+            uploaded = false;
+            handle.remove("update-alpha", LATEST);
         }
         None
     });
     let refused = world.publish().unwrap_err().to_string();
     assert!(
-        refused.contains("there is no file to rename to latest.previous.json"),
+        refused.contains("update-alpha's latest.json is not the asset the plan read"),
         "{refused}"
     );
     assert_eq!(
@@ -309,7 +316,7 @@ fn puts_the_previous_latest_json_back_first_when_the_feed_has_none_so_it_is_serv
         .github
         .calls()
         .into_iter()
-        .find(|args| args[0] == "api")
+        .find(|args| args[0] == "api" && args_include(args, "PATCH"))
         .unwrap();
     assert_eq!(
         first.last().unwrap(),

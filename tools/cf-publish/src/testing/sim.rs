@@ -148,6 +148,7 @@ struct State {
     requests: Vec<String>,
     trace: Vec<Call>,
     failing: Option<Failing>,
+    failing_after: Option<Failing>,
     failing_reads: Option<FailingReads>,
     calls: usize,
     read_calls: usize,
@@ -241,11 +242,11 @@ impl Handle {
 
     /// One `gh` call, in the folder `cwd`.
     pub fn gh(&self, args: &[String], cwd: &Path) -> Answer {
-        let (index, failing) = {
+        let (index, failing, failing_after) = {
             let mut state = self.state();
             let index = state.calls;
             state.calls += 1;
-            (index, state.failing.clone())
+            (index, state.failing.clone(), state.failing_after.clone())
         };
         // Asked with the state free: it may be a closure that changes a release.
         let why = failing.and_then(|failing| {
@@ -269,6 +270,17 @@ impl Handle {
                 };
                 answer.unwrap_or_else(|message| refuse(&message, 2))
             }
+        };
+        // A call GitHub carried out and whose reply was lost: it is applied, and fails.
+        let answer = match (answer.status, failing_after) {
+            (0, Some(failing)) => {
+                let mut failing = failing.lock().expect("the failing closure");
+                match failing(args, index) {
+                    Some(why) => refuse(&why, 1),
+                    None => answer,
+                }
+            }
+            _ => answer,
         };
         let mut state = self.state();
         let after = snapshot(&state);
@@ -334,6 +346,53 @@ impl Handle {
             .find(|(held, _)| held == name)
             .expect("the asset is there");
         asset.data = data.as_ref().to_vec();
+    }
+
+    /// The asset `name` of `tag` set to `data`, made if the release holds none (with a new id).
+    pub fn set_asset(&self, tag: &str, name: &str, data: impl AsRef<[u8]>) {
+        let mut state = self.state();
+        let id = state.next_id;
+        state.next_id += 1;
+        let one = state.releases.get_mut(tag).expect("the release is there");
+        one.assets.retain(|(held, _)| held != name);
+        one.assets.push((
+            name.to_string(),
+            Asset {
+                id,
+                data: data.as_ref().to_vec(),
+            },
+        ));
+    }
+
+    /// The API's number of the asset `name` of `tag`, if the release holds one.
+    pub fn asset_id(&self, tag: &str, name: &str) -> Option<u64> {
+        let state = self.state();
+        let one = state.releases.get(tag)?;
+        one.assets
+            .iter()
+            .find(|(held, _)| held == name)
+            .map(|(_, asset)| asset.id)
+    }
+
+    /// Reading the asset `name` of `tag` through the API (what a decision does) fails from now on,
+    /// with `why`: the public download of it is not touched.
+    pub fn fail_api_read(&self, tag: &str, name: &str, why: &str) {
+        let id = {
+            let state = self.state();
+            let one = state.releases.get(tag).expect("the release is there");
+            one.assets
+                .iter()
+                .find(|(held, _)| held == name)
+                .expect("the asset is there")
+                .1
+                .id
+        };
+        let path = format!("repos/{}/releases/assets/{id}", self.repo());
+        let why = why.to_string();
+        self.fail(move |args, _| {
+            (args.first().map(String::as_str) == Some("api") && args.last() == Some(&path))
+                .then(|| why.clone())
+        });
     }
 
     /// An asset gone where it is, as no `gh` call of the publisher does: a file
@@ -411,9 +470,20 @@ impl Handle {
         (state.calls, state.requests.len())
     }
 
+    /// Every call from now on is carried out, and then asked of `failing(args, index)`: a reason
+    /// its reply is lost (it failed to the caller, and happened), or nothing.
+    pub fn fail_after(
+        &self,
+        failing: impl FnMut(&[String], usize) -> Option<String> + Send + 'static,
+    ) {
+        self.state().failing_after = Some(Arc::new(Mutex::new(failing)));
+    }
+
     /// No call fails any more.
     pub fn clear_fail(&self) {
-        self.state().failing = None;
+        let mut state = self.state();
+        state.failing = None;
+        state.failing_after = None;
     }
 
     /// `path` serves `served` instead of what the release holds.

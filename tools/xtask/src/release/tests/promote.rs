@@ -792,3 +792,21 @@ fn a_promotion_waits_for_a_run_by_hand_that_goes_on_beside_a_red_push_run() {
     promoted(&world, &mut fake, ALPHA, false).0.unwrap();
     assert!(World::tagged(&world.upstream, &format!("v{PLAIN}")).is_some());
 }
+
+#[test]
+fn an_alpha_from_a_commit_that_predates_the_bridges_is_refused_before_anything_is_pushed() {
+    // alpha.15 after a Stable-first 3.0.6: the feeds still serve it, and its own tag publishes by
+    // another rule than the plan the checks approved.
+    let world = World::new(ALPHA);
+    let mut old = super::fake::test_feeds();
+    old.as_object_mut().unwrap().remove("guard");
+    old.as_object_mut()
+        .unwrap()
+        .remove("highest_minimum_without_check");
+    world.feeds(&old);
+    world.released(ALPHA);
+    let mut fake = Fake::new(&world, ALPHA, "3.0.5");
+    let said = refusal(promoted(&world, &mut fake, ALPHA, true).0);
+    assert!(said.contains("predates the bridges"), "{said}");
+    assert!(fake.when("git push").is_none(), "{:#?}", fake.lines());
+}

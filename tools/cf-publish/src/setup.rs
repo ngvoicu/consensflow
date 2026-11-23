@@ -12,6 +12,7 @@
 use std::fs;
 use std::path::Path;
 
+use crate::checks::usable_problems;
 use crate::failure::Failure;
 use crate::gh::{Gh, ReleaseState, Runner};
 use crate::manifest::Manifest;
@@ -60,6 +61,7 @@ impl std::fmt::Display for Done {
 pub fn setup_feeds(
     manifest: &Manifest,
     base: &str,
+    repo: &str,
     patience: Patience,
     means: &SetupMeans,
     dir: &Path,
@@ -71,7 +73,8 @@ pub fn setup_feeds(
         ));
     };
     let runner = Runner::new(means.gh, dir, means.log);
-    let reads = Reader::new(patience);
+    // What is decided is read through the API, as GitHub holds each asset.
+    let reads = Reader::through(means.gh, repo, patience);
     let mut problems = Vec::new();
     let mut channels = Vec::new();
     for channel in Channel::ALL {
@@ -85,12 +88,33 @@ pub fn setup_feeds(
             }
         };
         let state = match runner.state(new) {
-            Ok(state) => state,
+            Ok(Some(state)) => Some(state),
+            // A lookup that finds nothing is asked again another way before a feed is made: one
+            // that missed a release that is there would make it fail after the other was made.
+            Ok(None) => match runner.confirmed_missing(repo, new) {
+                Ok(true) => None,
+                Ok(false) => {
+                    problems.push(format!(
+                        "{new} was not found and was found: it is not known whether it exists, and nothing is made until it is"
+                    ));
+                    continue;
+                }
+                Err(cause) => {
+                    problems.push(format!("{new} cannot be looked at: {cause}"));
+                    continue;
+                }
+            },
             Err(cause) => {
                 problems.push(format!("{new} cannot be looked at: {cause}"));
                 continue;
             }
         };
+        if state.as_ref().is_some_and(|state| state.draft) {
+            problems.push(format!(
+                "{new} is a draft, which no app sees: it is left as it is"
+            ));
+            continue;
+        }
         if let Some(state) = &state {
             if let Some(problem) = new_problem(&reads, base, new, &bytes, state) {
                 problems.push(problem);
@@ -125,21 +149,39 @@ pub fn setup_feeds(
     if dry_run {
         return Ok(done);
     }
-    // Each new feed serves what its old one serves, byte for byte, and the old ones are as they were.
-    let reads = Reader::new(patience);
+    // Each new feed holds what its old one holds, byte for byte, and the old ones are as they
+    // were (as GitHub holds them); then the public downloads are looked at, last, waiting for the
+    // CDN, and they decide nothing.
+    let reads = Reader::through(means.gh, repo, patience);
+    let public = Reader::new(patience);
     let mut wrong = Vec::new();
     for channel in &channels {
         for (feed, wanted) in [
             (&channel.new, &channel.bytes),
             (&channel.old, &channel.bytes),
         ] {
-            match reads.feed(&format!("{base}/{feed}/{LATEST}"), wanted) {
+            let url = format!("{base}/{feed}/{LATEST}");
+            match reads.feed(&url, wanted) {
                 Ok(body) if body == *wanted => {}
-                Ok(_) => wrong.push(format!(
-                    "{feed} does not serve what {} served when it was read",
-                    channel.old
+                Ok(_) => {
+                    wrong.push(format!(
+                        "{feed} does not hold what {} held when it was read",
+                        channel.old
+                    ));
+                    continue;
+                }
+                Err(refusal) => {
+                    wrong.push(format!("{feed} cannot be read ({})", refusal.why));
+                    continue;
+                }
+            }
+            match public.feed(&url, wanted) {
+                Ok(body) if body == *wanted => {}
+                Ok(_) => wrong.push(format!("{feed} is not downloaded as GitHub holds it")),
+                Err(refusal) => wrong.push(format!(
+                    "{feed} cannot be downloaded ({}) to confirm what GitHub holds",
+                    refusal.why
                 )),
-                Err(refusal) => wrong.push(format!("{feed} cannot be read ({})", refusal.why)),
             }
         }
     }
@@ -170,6 +212,13 @@ fn old_bytes(runner: &Runner, reads: &Reader, base: &str, old: &str) -> Result<V
     if named_release(&bytes).is_none() {
         return Err(format!(
             "{old} serves something that is not a latest.json naming a release"
+        ));
+    }
+    let unusable = usable_problems(&bytes, None, None);
+    if !unusable.is_empty() {
+        return Err(format!(
+            "{old} serves a latest.json the apps cannot use ({}): it is not copied",
+            unusable.join("; ")
         ));
     }
     Ok(bytes)

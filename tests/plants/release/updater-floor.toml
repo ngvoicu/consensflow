@@ -14,6 +14,7 @@ floor-app = ["cargo", "xtask", "app", "test", "updates::"]
 release-lib = ["cargo", "test", "--offline", "-p", "cf-release", "--lib"]
 publish-bridges = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "publish_bridges"]
 prepare-update = ["cargo", "test", "--offline", "-p", "cf-release", "--test", "prepare_update"]
+release-commands-xtask = ["cargo", "test", "--offline", "-p", "xtask", "release"]
 
 [[plant]]
 name = "update floor: a Mac older than the minimum is let through"
@@ -104,13 +105,13 @@ runs = ["publish-bridges"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/publish.rs"
-find = "    let mut problems = metadata_problems(&built, &version, base);"
+find = "    let mut problems = candidate_problems(dir, &built, &version, base);"
 replace = "    let mut problems = Vec::new();"
 
 [[plant.edit]]
 file = "tools/cf-publish/src/publish.rs"
 find = "    let mut moved = Vec::new();"
-replace = '''    let late = metadata_problems(&read(&assets.metadata)?, &version, base);
+replace = '''    let late = candidate_problems(dir, &read(&assets.metadata)?, &version, base);
     if !late.is_empty() {
         return Err(Failure::new(late.join("; ")));
     }
@@ -168,8 +169,8 @@ runs = ["publish-bridges"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/checks.rs"
-find = "        Ok(rules) => pin_problems(&rules, base, &mut Reader::new(patience)),"
-replace = "        Ok(_) => Vec::new(),"
+find = "            let mut problems = pin_problems(&rules, base, reads);"
+replace = "            let mut problems = Vec::new();"
 
 [[plant]]
 name = "update bridges: a minimum above the highest the unchecked apps were handed is let through"
@@ -200,3 +201,120 @@ runs = ["publish-bridges"]
 file = "tools/cf-publish/src/publish.rs"
 find = "        let frozen_here = planned.mv.frozen_at.as_ref() == Some(&version);"
 replace = "        let frozen_here = false;"
+
+[[plant]]
+name = "update bridges round 2: a decision is taken from a public download"
+meant = "a_stale_public_read_of_a_feed_does_not_roll_it_back_or_pass_a_check_it_should_fail"
+runs = ["publish-bridges"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/publish.rs"
+find = "    let mut decide = Reader::through(means.gh, repo, patience);"
+replace = "    let mut decide = Reader::new(patience);"
+
+[[plant]]
+name = "update bridges round 2: a pin is titled before its bytes are confirmed"
+meant = "a_pin_is_not_titled_while_its_bytes_cannot_be_confirmed"
+runs = ["publish-bridges"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/publish.rs"
+find = """    if !wrong.is_empty() {
+        return Err(Failure::new(format!(
+            "the feeds do not serve what was planned"""
+replace = """    if false {
+        return Err(Failure::new(format!(
+            "the feeds do not serve what was planned"""
+
+[[plant]]
+name = "update bridges round 2: a bridge is published with the other endpoint missing"
+meant = "a_bridge_is_refused_with_the_opposite_endpoint_missing_and_nothing_is_written"
+runs = ["publish-bridges"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/checks.rs"
+find = "            problems.extend(endpoint_problems(&rules, manifest, base, reads));"
+replace = "            let _ = endpoint_problems;"
+
+[[plant]]
+name = "update bridges round 2: a planned frozen feed is skipped by the check"
+meant = "a_frozen_feed_a_bridge_ahead_is_checked_too_and_removing_it_fails_the_check"
+runs = ["publish-bridges"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/checks.rs"
+find = "        let open = moved.frozen_at.is_none();"
+replace = """        let open = moved.frozen_at.is_none();
+        if !open {
+            continue;
+        }"""
+
+[[plant]]
+name = "update bridges round 2: the asset replaced is not held to the one the plan read"
+meant = "the_asset_replaced_is_the_one_the_plan_read"
+runs = ["publish-bridges"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/publish/feed.rs"
+find = "        Some(now) if same_asset(now, identity) => {}"
+replace = "        Some(_) => {}"
+
+[[plant]]
+name = "update bridges round 2: a partly public release is filled before its assets are checked"
+meant = "a_partly_public_release_with_a_differing_asset_is_refused_before_anything_is_added"
+runs = ["publish-bridges"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/publish.rs"
+find = "        problems.extend(listing_problems(dir, &version, published)?);"
+replace = "        let _ = published;"
+
+[[plant]]
+name = "update bridges round 2: a candidate's signature is not asked for"
+meant = "a_candidate_with_no_signature_for_the_platform_is_refused_and_nothing_moves"
+runs = ["publish-bridges"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/checks.rs"
+find = "        _ => problems.push(format!(\"its {TARGET} entry has no signature\")),"
+replace = "        _ => {}"
+
+[[plant]]
+name = "update bridges round 2: a later release on a feed is left without being authenticated"
+meant = "a_later_release_on_a_feed_is_left_only_when_its_bytes_are_its_own_releases"
+runs = ["publish-bridges"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/publish/feed.rs"
+find = "            Ok(own) if own == served => {}"
+replace = "            Ok(_) => {}"
+
+[[plant]]
+name = "update bridges round 2: a destination looked up and not found is made without being asked again"
+meant = "a_lookup_that_finds_nothing_for_a_feed_that_is_there_makes_nothing"
+runs = ["publish-bridges"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/gh.rs"
+find = "        if self.state(tag)?.is_some() {\n            return Ok(false);\n        }"
+replace = "        if self.state(tag)?.is_some() {\n            return Ok(false);\n        }\n        if true {\n            return Ok(true);\n        }"
+
+[[plant]]
+name = "update bridges round 2: a candidate is promoted without reading its own manifest"
+meant = "an_alpha_from_a_commit_that_predates_the_bridges_is_refused_before_anything_is_pushed"
+runs = ["release-commands-xtask"]
+
+[[plant.edit]]
+file = "tools/xtask/src/release/promote.rs"
+find = "    release.candidate_agrees(&commit)?;"
+replace = "    let _ = &commit;"
+
+[[plant]]
+name = "update bridges round 2: a frozen target past its bridge is held, not refused, by the verification"
+meant = "a_frozen_feed_a_release_before_its_bridge_moves_is_verified_with_its_frozen_at_rule"
+runs = ["release-commands-xtask"]
+
+[[plant.edit]]
+file = "tools/xtask/src/release/verify.rs"
+find = "                if *frozen == ours || served > *frozen {"
+replace = "                if false {"

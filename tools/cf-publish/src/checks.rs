@@ -198,6 +198,174 @@ pub fn metadata_problems(latest: &[u8], version: &Version, base: &str) -> Vec<St
     problems
 }
 
+/// What the apps that read a latest.json require of it, which a feed is not moved to a document
+/// without: the release it names, and for the Mac an archive address and the signature of that
+/// archive (the updater refuses an entry without either). `signature_file` is the `.sig` the
+/// release was built with, which the entry's signature must be.
+pub fn usable_problems(
+    latest: &[u8],
+    version: Option<&Version>,
+    signature_file: Option<&[u8]>,
+) -> Vec<String> {
+    let Ok(document) = serde_json::from_slice::<Value>(latest) else {
+        return vec!["it is not JSON".to_string()];
+    };
+    let mut problems = Vec::new();
+    match document.get("version").and_then(Value::as_str) {
+        Some(named) if Version::parse(named).is_ok() => {
+            if version.is_some_and(|version| version.as_str() != named) {
+                problems.push(format!("it names {named}, not the release it is for"));
+            }
+        }
+        _ => problems.push("it names no release".to_string()),
+    }
+    let entry = document
+        .get("platforms")
+        .and_then(|platforms| platforms.get(TARGET));
+    if !entry
+        .and_then(|entry| entry.get("url"))
+        .and_then(Value::as_str)
+        .is_some_and(|url| !url.is_empty())
+    {
+        problems.push(format!("its {TARGET} entry has no archive address"));
+    }
+    match entry
+        .and_then(|entry| entry.get("signature"))
+        .and_then(Value::as_str)
+    {
+        Some(signature) if !signature.trim().is_empty() => {
+            if let Some(file) = signature_file {
+                if String::from_utf8_lossy(file).trim() != signature.trim() {
+                    problems.push(format!(
+                        "its {TARGET} signature is not the one of the archive built"
+                    ));
+                }
+            }
+        }
+        _ => problems.push(format!("its {TARGET} entry has no signature")),
+    }
+    problems
+}
+
+/// What the candidate's latest.json (`latest`) lacks for its release in `dir`, for a feed to be
+/// moved to it: [`metadata_problems`], and what the apps require of it ([`usable_problems`]).
+pub fn candidate_problems(dir: &Path, latest: &[u8], version: &Version, base: &str) -> Vec<String> {
+    let mut problems = metadata_problems(latest, version, base);
+    let signature = fs::read(on_disk(dir, &ReleaseAssets::of(version).signature)).ok();
+    problems.extend(
+        usable_problems(latest, Some(version), signature.as_deref())
+            .into_iter()
+            .map(|problem| format!("this release's latest.json is unusable: {problem}")),
+    );
+    problems
+}
+
+/// The files of the release built in `dir` that the published release `state` already holds,
+/// each held to the file built by the identity the listing gives it: its size, and its digest
+/// where one is listed. Read before anything is added to a partly public release.
+pub fn listing_problems(
+    dir: &Path,
+    version: &Version,
+    state: &crate::gh::ReleaseState,
+) -> Result<Vec<String>, Failure> {
+    let tag = format!("v{version}");
+    let assets = ReleaseAssets::of(version);
+    let mut problems = Vec::new();
+    for path in assets.all().into_iter().chain([SUMS, SIGNATURE]) {
+        let name = name_of(path);
+        let Some(held) = state.asset(name) else {
+            continue;
+        };
+        let wanted = built(dir, path)?;
+        if held.size.is_some_and(|size| size != wanted.len() as u64) {
+            problems.push(format!(
+                "{name} is not the one built in {tag}: its size differs"
+            ));
+        } else if held
+            .digest
+            .as_deref()
+            .is_some_and(|digest| digest != format!("sha256:{}", sha256_hex(&wanted)))
+        {
+            problems.push(format!(
+                "{name} is not the one built in {tag}: its digest differs"
+            ));
+        }
+    }
+    Ok(problems)
+}
+
+/// The legacy feeds of the channels the first bridge does not move are unused: none serves this
+/// release (and one that cannot be read is not known not to).
+pub fn legacy_problems(
+    version: &Version,
+    base: &str,
+    manifest: &Manifest,
+    reads: &Reader,
+) -> Vec<String> {
+    let mut problems = Vec::new();
+    for channel in Channel::ALL
+        .into_iter()
+        .filter(|channel| !manifest.bridge.legacy.contains(channel))
+    {
+        let feed = manifest.legacy.of(channel);
+        let body = match reads.once(&format!("{base}/{feed}/latest.json")) {
+            Ok(body) => body,
+            Err(refusal) if refusal.status == Some(404) => continue,
+            Err(refusal) => {
+                problems.push(format!("{feed} cannot be read ({})", refusal.why));
+                continue;
+            }
+        };
+        match serde_json::from_slice::<Value>(&body) {
+            Ok(Value::Null) | Err(_) => {
+                problems.push(format!("{feed} serves something that is not a latest.json"));
+            }
+            Ok(document) => {
+                if document.get("version").and_then(Value::as_str) == Some(version.as_str()) {
+                    problems.push(format!(
+                        "{feed} serves this release, which the rule does not move it to"
+                    ));
+                }
+            }
+        }
+    }
+    problems
+}
+
+/// The new feeds a release leaves as they are (the other channel's, where it moves one only): each
+/// must exist and be readable, for an app that selects that channel reads it from the first bridge on.
+pub fn endpoint_problems(
+    rules: &Rules,
+    manifest: &Manifest,
+    base: &str,
+    reads: &Reader,
+) -> Vec<String> {
+    let Some(guard) = &manifest.guard else {
+        return Vec::new();
+    };
+    let moved = rules.feeds();
+    let mut problems = Vec::new();
+    for channel in Channel::ALL {
+        let feed = guard.feeds.of(channel);
+        if moved.iter().any(|moved| moved == feed) {
+            continue;
+        }
+        match reads.served(&format!("{base}/{feed}/latest.json")) {
+            Ok(body) if usable_problems(&body, None, None).is_empty() => {}
+            Ok(_) => problems.push(format!(
+                "{feed} serves something the apps cannot use: it is the feed of the {} channel from the first bridge on",
+                channel.name()
+            )),
+            Err(refusal) => problems.push(format!(
+                "{feed} cannot be read ({}): it is the feed of the {} channel from the first bridge on, and made once by `cf-publish feeds setup`",
+                refusal.why,
+                channel.name()
+            )),
+        }
+    }
+    problems
+}
+
 /// The bytes of `path` in the folder `dir` that was built.
 fn built(dir: &Path, path: &str) -> Result<Vec<u8>, Failure> {
     fs::read(on_disk(dir, path)).map_err(|cause| {
@@ -258,9 +426,23 @@ pub fn check_prerequisites(
     manifest: &Manifest,
     patience: Patience,
 ) -> Vec<String> {
+    check_prerequisites_with(version, base, manifest, &mut Reader::new(patience))
+}
+
+/// [`check_prerequisites`], read as `reads` reads: a reader made through the API decides.
+pub fn check_prerequisites_with(
+    version: &Version,
+    base: &str,
+    manifest: &Manifest,
+    reads: &mut Reader,
+) -> Vec<String> {
     match rules_for(version, manifest) {
         Err(refusal) => vec![refusal.to_string()],
-        Ok(rules) => pin_problems(&rules, base, &mut Reader::new(patience)),
+        Ok(rules) => {
+            let mut problems = pin_problems(&rules, base, reads);
+            problems.extend(endpoint_problems(&rules, manifest, base, reads));
+            problems
+        }
     }
 }
 
@@ -349,35 +531,41 @@ pub fn check_feeds(
     manifest: &Manifest,
     patience: Patience,
 ) -> Result<Vec<String>, Failure> {
+    check_feeds_with(
+        dir,
+        version,
+        base,
+        manifest,
+        &mut Reader::new(patience),
+        None,
+    )
+}
+
+/// [`check_feeds`] with what decides read as `decide` reads (a reader made through the API reads
+/// each asset as GitHub holds it) and the public downloads read as `confirm` reads: they are held
+/// to what was decided, last, and decide nothing. Every feed the release moves is looked at,
+/// the frozen ones with their frozen-at rule: one frozen at this release serves its bytes with
+/// their files, one frozen later serves this release or a release after it that is not past the
+/// bridge. Both new feeds must be there, and the feeds of channels not in use unused.
+pub fn check_feeds_with(
+    dir: &Path,
+    version: &Version,
+    base: &str,
+    manifest: &Manifest,
+    decide: &mut Reader,
+    mut confirm: Option<&mut Reader>,
+) -> Result<Vec<String>, Failure> {
     let rules = match rules_for(version, manifest) {
         Ok(rules) => rules,
         Err(refusal) => return Ok(vec![refusal.to_string()]),
     };
-    let mut reads = Reader::new(patience);
     let latest = built(dir, &ReleaseAssets::of(version).metadata)?;
-    let mut problems = asset_problems(dir, version, base, &mut reads)?;
-    problems.extend(metadata_problems(&latest, version, base));
+    let mut problems = candidate_problems(dir, &latest, version, base);
     let (before, unread) = named_before(dir);
     problems.extend(unread);
     for moved in &rules.moves {
         let feed = moved.feed.as_str();
         let open = moved.frozen_at.is_none();
-        if let Some(frozen) = &moved.frozen_at {
-            // A frozen feed serves the bridge it is frozen at, byte for byte, with its files; a
-            // release before the bridge leaves it where it is.
-            if frozen == version {
-                let what = if feed == manifest.feeds.of(Channel::Alpha) && manifest.guard.is_some()
-                {
-                    "Alpha's bridge"
-                } else if feed == manifest.feeds.of(Channel::Stable) && manifest.guard.is_some() {
-                    "Stable's bridge"
-                } else {
-                    "the bridge"
-                };
-                problems.extend(pinned_problems(what, version, &[feed], base, &mut reads));
-            }
-            continue;
-        }
         // The publisher writes an entry for every open feed it moves, a release: a record
         // without one holds that feed to nothing.
         let was = match before
@@ -395,63 +583,78 @@ pub fn check_feeds(
             }
             None => None,
         };
-        let found = reads.feed(&format!("{base}/{feed}/latest.json"), &latest);
-        let body = match &found {
-            Ok(body) if *body == latest => body,
-            Ok(body)
-                if later_release(body, version).is_some()
-                    && moved.frozen_at.as_ref().is_none_or(|frozen| {
-                        named_release(body).is_some_and(|named| named <= *frozen)
-                    }) =>
-            {
-                body
+        let url = format!("{base}/{feed}/latest.json");
+        let found = decide.feed(&url, &latest);
+        let body = if moved.frozen_at.as_ref() == Some(version) {
+            // A frozen feed serves the bridge it is frozen at, byte for byte, with its files.
+            let what = if feed == manifest.feeds.of(Channel::Alpha) && manifest.guard.is_some() {
+                "Alpha's bridge"
+            } else if feed == manifest.feeds.of(Channel::Stable) && manifest.guard.is_some() {
+                "Stable's bridge"
+            } else {
+                "the bridge"
+            };
+            problems.extend(pinned_problems(what, version, &[feed], base, decide));
+            match found {
+                Ok(body) if body == latest => body,
+                _ => continue,
             }
-            Ok(_) => {
-                problems.push(format!("{feed} does not serve this release's latest.json"));
-                continue;
-            }
-            Err(refusal) => {
-                problems.push(format!(
-                    "{feed} does not serve this release's latest.json ({})",
-                    refusal.why
-                ));
-                continue;
+        } else {
+            match found {
+                Ok(body) if body == latest => body,
+                Ok(body)
+                    if later_release(&body, version).is_some()
+                        && moved.frozen_at.as_ref().is_none_or(|frozen| {
+                            named_release(&body).is_some_and(|named| named <= *frozen)
+                        }) =>
+                {
+                    body
+                }
+                Ok(_) => {
+                    problems.push(format!("{feed} does not serve this release's latest.json"));
+                    continue;
+                }
+                Err(refusal) => {
+                    problems.push(format!(
+                        "{feed} does not serve this release's latest.json ({})",
+                        refusal.why
+                    ));
+                    continue;
+                }
             }
         };
-        if let (Some(now), Some(was)) = (named_release(body), was) {
+        if let (Some(now), Some(was)) = (named_release(&body), was) {
             if now < *was {
                 problems.push(format!(
                     "{feed} went backward: it named {was} when this release was published, and names {now} now"
                 ));
             }
         }
-    }
-    problems.extend(pin_problems(&rules, base, &mut reads));
-    for channel in Channel::ALL
-        .into_iter()
-        .filter(|channel| !manifest.bridge.legacy.contains(channel))
-    {
-        let feed = manifest.legacy.of(channel);
-        let body = match reads.once(&format!("{base}/{feed}/latest.json")) {
-            Ok(body) => body,
-            Err(refusal) if refusal.status == Some(404) => continue,
-            Err(refusal) => {
-                problems.push(format!("{feed} cannot be read ({})", refusal.why));
-                continue;
-            }
-        };
-        match serde_json::from_slice::<Value>(&body) {
-            Ok(Value::Null) | Err(_) => {
-                problems.push(format!("{feed} serves something that is not a latest.json"));
-            }
-            Ok(document) => {
-                if document.get("version").and_then(Value::as_str) == Some(version.as_str()) {
-                    problems.push(format!(
-                        "{feed} serves this release, which the rule does not move it to"
-                    ));
-                }
+        // The public download, last: held to what was decided, waiting for the CDN. Where what
+        // decides is the public download, it is not asked again.
+        if let Some(public) = confirm.as_deref_mut() {
+            match public.feed(&url, &body) {
+                Ok(served) if served == body => {}
+                Ok(served)
+                    if named_release(&served)
+                        .zip(named_release(&body))
+                        .is_some_and(|(served, decided)| served > decided) => {}
+                Ok(_) => problems.push(format!(
+                    "{feed} is not downloaded as GitHub holds it: the download serves other bytes"
+                )),
+                Err(refusal) => problems.push(format!(
+                    "{feed} cannot be downloaded ({}) to confirm what GitHub holds",
+                    refusal.why
+                )),
             }
         }
     }
+    problems.extend(pin_problems(&rules, base, decide));
+    problems.extend(endpoint_problems(&rules, manifest, base, decide));
+    problems.extend(legacy_problems(version, base, manifest, decide));
+    problems.extend(match confirm {
+        Some(public) => asset_problems(dir, version, base, public)?,
+        None => asset_problems(dir, version, base, decide)?,
+    });
     Ok(problems)
 }

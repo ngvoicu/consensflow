@@ -52,7 +52,10 @@ use serde_json::{Map, Value};
 
 use self::feed::{Action, Planned};
 use crate::assets::{missing_for_old_apps, name_of, on_disk, ReleaseAssets};
-use crate::checks::{asset_problems, check_prerequisites, metadata_problems, FEEDS_BEFORE};
+use crate::checks::{
+    asset_problems, candidate_problems, check_prerequisites_with, legacy_problems,
+    listing_problems, FEEDS_BEFORE,
+};
 use crate::failure::Failure;
 use crate::gh::{Gh, ReleaseState, Runner};
 use crate::manifest::Manifest;
@@ -276,12 +279,15 @@ struct Plan {
     release: Option<ReleaseState>,
 }
 
-/// Reads, and writes nothing: the plan of `publication`, or every problem that stops it.
+/// Reads, and writes nothing: the plan of `publication`, or every problem that stops it. What is
+/// decided is read through GitHub's API, each asset as the listing identifies it (id, size,
+/// digest): a public download, which a CDN can serve stale, decides nothing.
 fn plan_of(publication: &Publication, means: &Means, run: &Run) -> Result<Plan, Failure> {
     let Publication {
         dir,
         tag,
         base,
+        repo,
         manifest,
         patience,
         key,
@@ -301,13 +307,19 @@ fn plan_of(publication: &Publication, means: &Means, run: &Run) -> Result<Plan, 
     let rules = rules_for(&version, manifest)?;
     let built = fs::read(on_disk(dir, &assets.metadata))
         .map_err(|cause| Failure::new(format!("could not read {}: {cause}", assets.metadata)))?;
-    let mut problems = metadata_problems(&built, &version, base);
+    let mut decide = Reader::through(means.gh, repo, patience);
+    let mut problems = candidate_problems(dir, &built, &version, base);
     problems.extend(minimum_problems(&version, manifest, &built));
-    problems.extend(check_prerequisites(&version, base, manifest, patience));
-    let reads = Reader::new(patience);
+    problems.extend(check_prerequisites_with(
+        &version,
+        base,
+        manifest,
+        &mut decide,
+    ));
+    problems.extend(legacy_problems(&version, base, manifest, &decide));
     let mut feeds = Vec::new();
     for moved in &rules.moves {
-        match feed::read(run, &reads, moved, &built) {
+        match feed::read(run, &decide, moved, &built) {
             Ok(planned) => feeds.push(planned),
             Err(problem) => problems.push(problem),
         }
@@ -320,15 +332,9 @@ fn plan_of(publication: &Publication, means: &Means, run: &Run) -> Result<Plan, 
         }
     };
     if let Some(published) = release.as_ref().filter(|state| !state.draft) {
-        let whole = assets
-            .all()
-            .into_iter()
-            .chain([SUMS, SIGNATURE])
-            .all(|file| published.has(name_of(file)));
-        if whole {
-            let mut reads = Reader::new(patience);
-            problems.extend(asset_problems(dir, &version, base, &mut reads)?);
-        }
+        // Each public asset is held to the file built before any is added to a partly public
+        // release, by the identity the listing gives it.
+        problems.extend(listing_problems(dir, &version, published)?);
     }
     if !problems.is_empty() {
         return Err(Failure::new(format!(
@@ -383,8 +389,21 @@ pub fn publish_release(publication: &Publication, means: &Means) -> Result<Publi
     let mut files = paths.to_vec();
     files.extend([SUMS, SIGNATURE]);
     let versioned = release_versioned(&run, tag, &files, "body.md", plan.release.clone())?;
-    let mut reads = Reader::new(patience);
-    let wrong = asset_problems(dir, &version, base, &mut reads)?;
+    // The release as GitHub lists it: every file there, at the identity of the file built, and
+    // public. A public download decides nothing and is looked at last.
+    let state = run
+        .runner
+        .state(tag)?
+        .ok_or_else(|| Failure::new(format!("the release {tag} is gone after it was made")))?;
+    let mut wrong = listing_problems(dir, &version, &state)?;
+    for file in &files {
+        if !state.has(name_of(file)) {
+            wrong.push(format!("{} is not in the release", name_of(file)));
+        }
+    }
+    if state.draft {
+        wrong.push("the release is still a draft, which no app sees".to_string());
+    }
     if !wrong.is_empty() {
         return Err(Failure::new(format!(
             "the release {tag} ({versioned}) does not hold the files built here, and no feed was moved: a published release's files are not replaced, so delete the release if it was a mistake, and run again:\n- {}",
@@ -404,7 +423,7 @@ pub fn publish_release(publication: &Publication, means: &Means) -> Result<Publi
         moved.push((planned.mv.feed.clone(), done));
     }
     // Every feed serves what was planned, before any is marked as pinned.
-    let reads = Reader::new(patience);
+    let reads = Reader::through(means.gh, repo, patience);
     let mut wrong = Vec::new();
     for planned in &plan.feeds {
         let wanted = if planned.action == Action::Write {
@@ -446,6 +465,37 @@ pub fn publish_release(publication: &Publication, means: &Means) -> Result<Publi
                 feed::mark_pinned(&run, &planned.mv.feed, successor)?;
             }
         }
+    }
+    // The public downloads, last: held to what GitHub holds, waiting a bounded time for the CDN.
+    // They decide nothing, and a failure here fails the run loudly, after what is done is done.
+    let mut public = Reader::new(patience);
+    let mut late = asset_problems(dir, &version, base, &mut public)?;
+    for planned in &plan.feeds {
+        let wanted = if planned.action == Action::Write {
+            built.as_slice()
+        } else {
+            planned.served.as_slice()
+        };
+        match public.feed(&format!("{base}/{}/{LATEST}", planned.mv.feed), wanted) {
+            Ok(body)
+                if body == wanted
+                    || later_release(&body, &planned.named.clone().max(version.clone()))
+                        .is_some() => {}
+            Ok(_) => late.push(format!(
+                "{} is not downloaded as GitHub holds it",
+                planned.mv.feed
+            )),
+            Err(refusal) => late.push(format!(
+                "{} cannot be downloaded ({}) to confirm what GitHub holds",
+                planned.mv.feed, refusal.why
+            )),
+        }
+    }
+    if !late.is_empty() {
+        return Err(Failure::new(format!(
+            "GitHub holds what was planned, and the public downloads do not serve it yet; run this again when they do:\n- {}",
+            late.join("\n- ")
+        )));
     }
     // What the check that follows holds the open feeds to: none went back to this release.
     let mut before = Map::new();

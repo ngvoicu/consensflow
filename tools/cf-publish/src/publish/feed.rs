@@ -34,6 +34,9 @@ pub enum Action {
 pub struct Planned {
     pub mv: Move,
     pub state: ReleaseState,
+    /// The asset those bytes were read from, as the listing described it when they were: what
+    /// is replaced is held to being that one still.
+    pub identity: Asset,
     /// What it serves: its latest.json, or the previous one where a swap was cut short between
     /// its two renames and latest.json is not there.
     pub served: Vec<u8>,
@@ -80,6 +83,13 @@ pub fn read(run: &Run, reads: &Reader, mv: &Move, built: &[u8]) -> Result<Planne
             "{feed} holds no {LATEST}: it is not an empty feed to fill, and it is left as it is"
         ));
     };
+    let identity = state.asset(asset).cloned().unwrap_or(Asset {
+        name: asset.to_string(),
+        size: None,
+        state: None,
+        api_url: None,
+        digest: None,
+    });
     let served = match reads.served(&format!("{}/{feed}/{asset}", run.base)) {
         Ok(served) => served,
         Err(refusal) => return Err(unreadable(feed, &refusal)),
@@ -99,6 +109,23 @@ pub fn read(run: &Run, reads: &Reader, mv: &Move, built: &[u8]) -> Result<Planne
     let action = if served == built {
         Action::Same
     } else if named > *run.version {
+        // A later release a feed already serves is that release's own bytes, or it is not one to
+        // be left in place: it is held to the latest.json its own release published.
+        let own = reads.file(&format!("{}/v{named}/latest.json", run.base));
+        match own {
+            Ok(own) if own == served => {}
+            Ok(_) => {
+                return Err(format!(
+                    "{feed} serves {named} with bytes that are not the latest.json of v{named}'s own release: it is left as it is"
+                ))
+            }
+            Err(refusal) => {
+                return Err(format!(
+                    "{feed} serves {named}, and v{named}'s own latest.json cannot be read to authenticate it ({}): it is left as it is",
+                    refusal.why
+                ))
+            }
+        }
         Action::Later(named.clone())
     } else if named == *run.version {
         return Err(format!(
@@ -110,6 +137,7 @@ pub fn read(run: &Run, reads: &Reader, mv: &Move, built: &[u8]) -> Result<Planne
     Ok(Planned {
         mv: mv.clone(),
         state,
+        identity,
         served,
         named,
         action,
@@ -143,10 +171,33 @@ pub fn settle(run: &Run, feed: &str, state: ReleaseState) -> Result<ReleaseState
         .ok_or_else(|| Failure::new(format!("the feed {feed} is gone")))
 }
 
+/// Whether `now` is the asset `then` described: the same id, size and digest.
+fn same_asset(now: &Asset, then: &Asset) -> bool {
+    now.id() == then.id() && now.size == then.size && now.digest == then.digest
+}
+
+/// Whether the rename of `from` to `to` was carried out all the same, for a rename whose reply was
+/// lost fails to the caller and is done: the feed now holds `to`, and it is the asset `from` was.
+fn renamed_all_the_same(run: &Run, feed: &str, from: &Asset, to: &str) -> bool {
+    run.runner
+        .state(feed)
+        .ok()
+        .flatten()
+        .and_then(|state| state.asset(to).map(|found| found.id() == from.id()))
+        .unwrap_or(false)
+}
+
+/// Whether the feed already holds `to` as the asset `from` was (`from` is none: it does not).
+fn renamed_all_the_same_asset(run: &Run, feed: &str, from: Option<&Asset>, to: &str) -> bool {
+    from.is_some_and(|from| renamed_all_the_same(run, feed, from, to))
+}
+
 /// Replaces a feed's latest.json by `dir/latest.json` without a moment in which
 /// there is none that an upload could stretch: the new one is uploaded beside
-/// it, and the names swapped by two renames. A failure puts back what was.
-fn swap(run: &Run, feed: &str) -> Result<(), Failure> {
+/// it, and the names swapped by two renames. The asset replaced is the one the plan read
+/// (`identity`). A failure puts back what was, and a rename whose reply was lost is not a failure
+/// where the feed holds it done.
+fn swap(run: &Run, feed: &str, identity: &Asset) -> Result<(), Failure> {
     let runner = &run.runner;
     let copied = fs::copy(run.dir.join(LATEST), run.dir.join(NEXT));
     copied.map_err(|cause| Failure::new(format!("could not copy {LATEST} to {NEXT}: {cause}")))?;
@@ -161,21 +212,59 @@ fn swap(run: &Run, feed: &str) -> Result<(), Failure> {
     let held = runner
         .state(feed)?
         .ok_or_else(|| Failure::new(format!("the feed {feed} is gone")))?;
+    match held.asset(LATEST) {
+        Some(now) if same_asset(now, identity) => {}
+        _ => {
+            runner.ask(&clear_next);
+            return Err(Failure::new(format!(
+                "{feed}'s {LATEST} is not the asset the plan read: another run replaced it, and this one stops"
+            )));
+        }
+    }
     if let Err(cause) = runner.rename(run.repo, held.asset(LATEST), PREVIOUS) {
-        runner.ask(&clear_next);
-        return Err(cause);
+        let done = held
+            .asset(LATEST)
+            .is_some_and(|old| renamed_all_the_same(run, feed, old, PREVIOUS));
+        if !done {
+            runner.ask(&clear_next);
+            return Err(cause);
+        }
     }
     if let Err(cause) = runner.rename(run.repo, held.asset(NEXT), LATEST) {
+        // Put the old one back first: where this rename was in fact carried out, that is refused
+        // (the name is taken), and the feed then holds the new one, which is what was wanted.
         let aside = held.asset(LATEST).map(|asset| Asset {
             name: PREVIOUS.to_string(),
             ..asset.clone()
         });
-        if let Err(again) = runner.rename(run.repo, aside.as_ref(), LATEST) {
-            return Err(Failure::new(format!(
-                "{cause}; and {feed} lacks its {LATEST} until this is run again, for putting {PREVIOUS} back failed: {again}"
-            )));
+        // Putting the old one back is tried a few times: a feed without its latest.json is the one
+        // moment the swap cannot afford, and a failure that lasts a call is not the end of it.
+        let mut put_back = Ok(());
+        for _ in 0..3 {
+            put_back = runner.rename(run.repo, aside.as_ref(), LATEST);
+            if put_back.is_ok() || renamed_all_the_same_asset(run, feed, aside.as_ref(), LATEST) {
+                put_back = Ok(());
+                break;
+            }
         }
-        return Err(cause);
+        if let Err(again) = put_back {
+            let done = held
+                .asset(NEXT)
+                .is_some_and(|new| renamed_all_the_same(run, feed, new, LATEST));
+            if !done {
+                let now = runner.state(feed).ok().flatten();
+                let lacks = now.as_ref().is_none_or(|state| !state.has(LATEST));
+                return Err(Failure::new(if lacks {
+                    format!(
+                        "{cause}; and {feed} lacks its {LATEST} until this is run again, for putting {PREVIOUS} back failed: {again}"
+                    )
+                } else {
+                    format!("{cause}; {feed} holds a {LATEST} and a {PREVIOUS} that running this again settles: {again}")
+                }));
+            }
+        } else {
+            return Err(cause);
+        }
     }
     let cleared = runner.ask(&["release", "delete-asset", feed, PREVIOUS, "--yes"]);
     if cleared.status != 0 {
@@ -197,7 +286,7 @@ pub fn carry_out(run: &Run, planned: &Planned) -> Result<(), Failure> {
                 planned.mv.feed
             )));
         }
-        swap(run, &planned.mv.feed)?;
+        swap(run, &planned.mv.feed, &planned.identity)?;
     }
     Ok(())
 }

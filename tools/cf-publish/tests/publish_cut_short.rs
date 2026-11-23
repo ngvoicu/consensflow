@@ -180,7 +180,7 @@ mod a_publish_cut_short_while_it_makes_the_versioned_release {
         assert!(refused.starts_with(&words), "{refused}");
         assert!(
             refused.contains(&format!(
-                ":\n- {archive} does not download from {tag} as the one built"
+                ":\n- {archive} is not the one built in {tag}: its size differs"
             )),
             "{refused}"
         );

@@ -118,7 +118,7 @@ pub fn portable_name(version: &str) -> String {
 /// under `base`.
 pub fn latest_json(base: &str, version: &str, notes: &str) -> String {
     format!(
-        "{{\"version\":\"{version}\",\"notes\":\"{notes}\",\"pub_date\":\"2026-10-06T12:00:00Z\",\"platforms\":{{\"darwin-aarch64\":{{\"url\":\"{base}/v{version}/ConsensFlow_{version}_aarch64.app.tar.gz\",\"signature\":\"signed\"}}}}}}\n"
+        "{{\"version\":\"{version}\",\"notes\":\"{notes}\",\"pub_date\":\"2026-10-06T12:00:00Z\",\"platforms\":{{\"darwin-aarch64\":{{\"url\":\"{base}/v{version}/ConsensFlow_{version}_aarch64.app.tar.gz\",\"signature\":\"signature of {version}\\n\"}}}}}}\n"
     )
 }
 

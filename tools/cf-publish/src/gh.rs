@@ -55,6 +55,8 @@ pub struct Asset {
     pub state: Option<String>,
     /// The address of the asset in GitHub's API, which is what renames it.
     pub api_url: Option<String>,
+    /// The digest the API lists for the bytes it holds (`sha256:<hex>`), where it lists one.
+    pub digest: Option<String>,
 }
 
 impl Asset {
@@ -70,11 +72,15 @@ impl Asset {
                 .get("apiUrl")
                 .and_then(Value::as_str)
                 .map(str::to_string),
+            digest: asset
+                .get("digest")
+                .and_then(Value::as_str)
+                .map(str::to_string),
         })
     }
 
     /// Its number in GitHub's API: the end of its address.
-    fn id(&self) -> Option<&str> {
+    pub fn id(&self) -> Option<&str> {
         let (_, id) = self.api_url.as_deref()?.rsplit_once("/releases/assets/")?;
         (!id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())).then_some(id)
     }
@@ -170,6 +176,67 @@ impl<'a> Runner<'a> {
         }
         Err(Failure::new(format!(
             "could not look at the release {tag}: {}",
+            answer.stderr.trim()
+        )))
+    }
+
+    /// The bytes the API holds for `asset`, read through its id and held to the identity the
+    /// listing gave it: its size, and its digest where one is listed. This is how a decision
+    /// reads a file: a public download can be stale, the API's own copy cannot.
+    pub fn asset_bytes(&self, repo: &str, asset: &Asset) -> Result<Vec<u8>, Failure> {
+        let Some(id) = asset.id() else {
+            return Err(Failure::new(format!(
+                "gh gave no address for {}, which cannot be read",
+                asset.name
+            )));
+        };
+        let path = format!("repos/{repo}/releases/assets/{id}");
+        let bytes = self
+            .must(
+                &["api", "-H", "Accept: application/octet-stream", &path],
+                &format!("reading {}", asset.name),
+            )?
+            .into_bytes();
+        if asset.size.is_some_and(|size| size != bytes.len() as u64) {
+            return Err(Failure::new(format!(
+                "{} read as {} bytes, not the {} the listing gives it",
+                asset.name,
+                bytes.len(),
+                asset.size.unwrap_or_default()
+            )));
+        }
+        if let Some(wanted) = asset
+            .digest
+            .as_deref()
+            .and_then(|digest| digest.strip_prefix("sha256:"))
+        {
+            if crate::digest::sha256_hex(&bytes) != wanted {
+                return Err(Failure::new(format!(
+                    "{} does not read as the digest the listing gives it",
+                    asset.name
+                )));
+            }
+        }
+        Ok(bytes)
+    }
+
+    /// Whether the release `tag` is confirmed not to exist: a lookup that says so is asked again
+    /// another way (its tag, in the API), for one that failed to find a release that was there is
+    /// not a destination to make. An answer that is neither "found" nor "not found" is an error.
+    pub fn confirmed_missing(&self, repo: &str, tag: &str) -> Result<bool, Failure> {
+        if self.state(tag)?.is_some() {
+            return Ok(false);
+        }
+        let answer = self.ask(&["api", &format!("repos/{repo}/releases/tags/{tag}")]);
+        if answer.status == 0 {
+            return Ok(false);
+        }
+        let said = answer.stderr.to_lowercase();
+        if said.contains("404") || said.contains("not found") {
+            return Ok(true);
+        }
+        Err(Failure::new(format!(
+            "could not tell whether the release {tag} exists: {}",
             answer.stderr.trim()
         )))
     }
