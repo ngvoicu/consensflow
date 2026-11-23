@@ -65,3 +65,19 @@ fn each_platform_reads_its_own_minimum() {
         None
     );
 }
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn this_system_names_its_version_in_numbers_the_check_compares() {
+    let version = running_version().expect("the system's version");
+    let parts = numbers(&version).unwrap_or_else(|| panic!("not numbers: {version}"));
+    assert!(parts[0] >= 10, "{version}");
+    assert_eq!(
+        refusal(
+            &json!({"consensflow": {"minimum_system": {THIS.key: "1"}}}),
+            THIS,
+            &version
+        ),
+        None
+    );
+}
