@@ -17,7 +17,9 @@ pub(super) fn release(release: &mut Release, options: &Options) -> Result<String
     release.tag_is_new(&tag)?;
 
     // The publisher never moves a feed backward: a version feed-alpha does not
-    // come before would be released and never served.
+    // come before would be released and never served. (From the guard on, feed-alpha is pinned
+    // to the guard and a later release is served from the guard's feeds: it is read all the same,
+    // for a version that does not come after the guard is refused by the publisher.)
     let served = release.served_by(ALPHA_FEED)?;
     let ours = Version::parse(&version).map_err(|cause| refused(cause.to_string()))?;
     if served >= ours {
@@ -75,7 +77,10 @@ pub(super) fn release(release: &mut Release, options: &Options) -> Result<String
         left: Left::Tag(&tag),
         head: None,
     })?;
-    release.wait_for_feed(ALPHA_FEED, &version, run)?;
+    let moved = super::feeds_moved(&version);
+    for feed in &moved {
+        release.wait_for_feed(feed, &version, run)?;
+    }
     // By the release it names, read as the one before was: a 404 is no change.
     let stable_after = release.served_after(STABLE_FEED, run, &stable_before)?;
     if stable_after != stable_before {
@@ -88,7 +93,8 @@ pub(super) fn release(release: &mut Release, options: &Options) -> Result<String
     // what T-862 checked by hand.
     release.verify_published(&version, run)?;
     Ok(format!(
-        "released {version} on {}: {ALPHA_FEED} serves it, {STABLE_FEED} is as it was\n",
-        short(&commit)
+        "released {version} on {}: {} serves it, {STABLE_FEED} is as it was\n",
+        short(&commit),
+        moved.join(", ")
     ))
 }

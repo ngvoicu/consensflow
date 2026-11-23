@@ -132,9 +132,30 @@ const REPOSITORY: &str = "ngvoicu/consensflow";
 /// Where installed apps read the feeds: `<this>/<feed>/latest.json`.
 const DOWNLOADS: &str = "https://github.com/ngvoicu/consensflow/releases/download";
 
-/// The feeds the bridge and every release after it move (`app/feeds.json`).
+/// The feeds the bridge and every release after it move (`app/feeds.json`): what a release before
+/// the guard moves, and what the checks before a release read.
 const ALPHA_FEED: &str = "feed-alpha";
 const STABLE_FEED: &str = "feed-stable";
+
+/// The feeds a release of `version` is served from, in the order the publisher moves them, by the
+/// rule of `app/feeds.json`: from the guard on, the guard's feeds (and for the guard the feed it
+/// pins, and for a stable release the stable feed that is not pinned yet); before it, as it was.
+fn feeds_moved(version: &str) -> Vec<String> {
+    let before_the_guard = |version: &str| {
+        let mut feeds = vec![ALPHA_FEED.to_owned()];
+        if !version.contains('-') {
+            feeds.push(STABLE_FEED.to_owned());
+        }
+        feeds
+    };
+    let Ok(parsed) = cf_publish::version::Version::parse(version) else {
+        return before_the_guard(version);
+    };
+    cf_publish::manifest::Manifest::embedded()
+        .ok()
+        .and_then(|manifest| cf_publish::rule::feeds_moved(&parsed, &manifest).ok())
+        .unwrap_or_else(|| before_the_guard(version))
+}
 
 /// Why a release did not go on.
 #[derive(Debug, thiserror::Error)]

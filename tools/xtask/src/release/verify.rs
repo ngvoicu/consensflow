@@ -50,7 +50,7 @@ use minisign_verify::{PublicKey, Signature};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use super::{refused, Error, Release, ALPHA_FEED, REPOSITORY, STABLE_FEED};
+use super::{refused, Error, Release, REPOSITORY};
 use crate::dispatch::Failure;
 use crate::process::Invocation;
 
@@ -195,7 +195,7 @@ impl Release<'_> {
         }
         self.check_signature(tag, folder, &archive, &signature, &mut report)?;
         for feed in feeds_of(version) {
-            self.check_feed(feed, version, folder, &archive, &signature, &mut report)?;
+            self.check_feed(&feed, version, folder, &archive, &signature, &mut report)?;
         }
         Ok(report)
     }
@@ -549,14 +549,9 @@ impl Release<'_> {
     }
 }
 
-/// The feeds that serve a release of `version`: an alpha's moves `feed-alpha`
-/// alone, a plain version's both.
-fn feeds_of(version: &str) -> Vec<&'static str> {
-    if version.contains('-') {
-        vec![ALPHA_FEED]
-    } else {
-        vec![ALPHA_FEED, STABLE_FEED]
-    }
+/// The feeds that serve a release of `version`: the ones the publisher moves for it.
+fn feeds_of(version: &str) -> Vec<String> {
+    super::feeds_moved(version)
 }
 
 /// The names of the files in `folder`.

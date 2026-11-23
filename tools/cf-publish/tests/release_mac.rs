@@ -85,6 +85,10 @@ mod the_mac_job_as_a_hand_run_and_as_a_tag_run {
             &[
                 ("GITHUB_EVENT_NAME", event),
                 ("GITHUB_REPOSITORY", github.repo()),
+                (
+                    "CF_PUBLISH_TEST_MANIFEST",
+                    cf_publish::testing::UNGUARDED_MANIFEST,
+                ),
             ],
             &[],
         )

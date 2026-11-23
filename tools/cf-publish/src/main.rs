@@ -27,6 +27,7 @@ fn main() -> ExitCode {
         gh_repo: variable("GH_REPO"),
         github_repository: variable("GITHUB_REPOSITORY"),
         test_key: variable("CF_PUBLISH_TEST_KEY"),
+        test_manifest: variable("CF_PUBLISH_TEST_MANIFEST"),
     };
     let status = cf_publish::run(
         &args,

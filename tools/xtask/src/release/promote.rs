@@ -96,10 +96,14 @@ pub(super) fn release(release: &mut Release, options: &Options) -> Result<String
     let tag = format!("v{plain}");
     release.tag_is_new(&tag)?;
 
-    let alpha_served = release.served_by(ALPHA_FEED)?;
+    let alpha_feed = super::feeds_moved(alpha)
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| ALPHA_FEED.to_owned());
+    let alpha_served = release.served_by(&alpha_feed)?;
     if alpha_served.as_str() != alpha {
         return Err(refused(format!(
-            "{ALPHA_FEED} serves {alpha_served}, not {alpha}: only the alpha it serves, which alpha installs run, is promoted"
+            "{alpha_feed} serves {alpha_served}, not {alpha}: only the alpha it serves, which alpha installs run, is promoted"
         )));
     }
     let ours = Version::parse(&plain).map_err(|cause| refused(cause.to_string()))?;
@@ -161,14 +165,17 @@ pub(super) fn release(release: &mut Release, options: &Options) -> Result<String
         left: Left::Tag(&tag),
         head: None,
     })?;
-    release.wait_for_feed(ALPHA_FEED, &plain, run)?;
-    release.wait_for_feed(STABLE_FEED, &plain, run)?;
+    let moved = super::feeds_moved(&plain);
+    for feed in &moved {
+        release.wait_for_feed(feed, &plain, run)?;
+    }
     release.verify_published(&plain, run)?;
     Ok(format!(
-        "released {plain} from {alpha}'s commit {} as {} on {branch}: {ALPHA_FEED} and {STABLE_FEED} serve it\n\
+        "released {plain} from {alpha}'s commit {} as {} on {branch}: {} serve it\n\
          nothing goes back to main: its next alpha needs a version after {plain} ({}-alpha.1 or later)\n",
         short(&commit),
         short(&promoted),
+        moved.join(" and "),
         next_patch(&plain)
     ))
 }

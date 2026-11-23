@@ -40,12 +40,17 @@ impl Channel {
     /// here. `app/feeds.json` names the feeds and `cf-publish`
     /// (`tools/cf-publish`) moves them. The apps before the flip release read
     /// `update-alpha` and `update-stable`; those stay pinned to the flip
-    /// release, with its assets, for the apps that read them still.
+    /// release, with its assets, for the apps that read them still. The apps
+    /// before the guard (the first release that checks a system's minimum
+    /// before it downloads an update) read `feed-alpha`, which is pinned to the
+    /// guard for good: every app that reads it is offered the guard before any
+    /// later release, whatever its system. From the guard on an app reads
+    /// `feed2-alpha` and `feed2-stable` (`guard.feeds` of the manifest).
     fn endpoint(self) -> url::Url {
         let tag = if self == Self::Alpha {
-            "feed-alpha"
+            "feed2-alpha"
         } else {
-            "feed-stable"
+            "feed2-stable"
         };
         format!("https://github.com/ngvoicu/consensflow/releases/download/{tag}/latest.json")
             .parse()
@@ -675,22 +680,24 @@ mod tests {
         let download = "https://github.com/ngvoicu/consensflow/releases/download";
         assert_eq!(
             Channel::Alpha.endpoint().as_str(),
-            format!("{download}/feed-alpha/latest.json")
+            format!("{download}/feed2-alpha/latest.json")
         );
         assert_eq!(
             Channel::Stable.endpoint().as_str(),
-            format!("{download}/feed-stable/latest.json")
+            format!("{download}/feed2-stable/latest.json")
         );
         let manifest: Value = serde_json::from_str(include_str!("../../feeds.json")).unwrap();
         for (channel, name) in [(Channel::Alpha, "alpha"), (Channel::Stable, "stable")] {
-            let feed = manifest["feeds"][name].as_str().unwrap();
+            let feed = manifest["guard"]["feeds"][name].as_str().unwrap();
+            let before = manifest["feeds"][name].as_str().unwrap();
             let legacy = manifest["legacy"][name].as_str().unwrap();
             assert_eq!(
                 channel.endpoint().as_str(),
                 format!("{download}/{feed}/latest.json"),
                 "{name}"
             );
-            assert_ne!(feed, legacy, "{name}: the new feed is not the old one");
+            assert_ne!(feed, legacy, "{name}: the new feed is not the oldest one");
+            assert_ne!(feed, before, "{name}: the new feed is not the one the apps before the guard read");
         }
     }
 

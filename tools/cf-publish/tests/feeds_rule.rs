@@ -44,6 +44,90 @@ mod the_manifest_the_app_and_the_release_workflow_read {
     }
 
     #[test]
+    fn names_a_guard_that_pins_alpha_and_reads_feeds_no_older_app_reads() {
+        let manifest = Manifest::embedded().unwrap();
+        let guard = manifest.guard.as_ref().expect("a guard");
+        assert!(guard.version > manifest.bridge.version);
+        assert_eq!(guard.pinned, [Channel::Alpha]);
+        for channel in Channel::ALL {
+            let new = guard.feeds.of(channel);
+            assert!(
+                ![manifest.feeds.of(channel), manifest.legacy.of(channel)].contains(&new),
+                "{new}"
+            );
+        }
+        assert_eq!(manifest.current(), &guard.feeds);
+        assert_eq!(manifest.pinned_feeds(), ["update-alpha", "feed-alpha"]);
+    }
+
+    #[test]
+    fn refuses_a_guard_that_does_not_say_what_the_rule_needs() {
+        let made = |change: fn(&mut Value)| {
+            let mut manifest = json!({
+                "feeds": { "alpha": "feed-alpha", "stable": "feed-stable" },
+                "legacy": { "alpha": "update-alpha", "stable": "update-stable" },
+                "bridge": { "version": BRIDGE, "legacy": ["alpha"] },
+                "guard": {
+                    "version": "3.0.0-alpha.90",
+                    "feeds": { "alpha": "feed2-alpha", "stable": "feed2-stable" },
+                    "pinned": ["alpha"],
+                },
+            });
+            change(&mut manifest);
+            manifest
+        };
+        type Change = fn(&mut Value);
+        let cases: [(Change, &str); 7] = [
+            (
+                |m| m["guard"]["version"] = json!(BRIDGE),
+                "does not come after the bridge",
+            ),
+            (
+                |m| drop(m["guard"].as_object_mut().unwrap().remove("version")),
+                "guard.version names no release",
+            ),
+            (
+                |m| {
+                    drop(
+                        m["guard"]["feeds"]
+                            .as_object_mut()
+                            .unwrap()
+                            .remove("stable"),
+                    )
+                },
+                "guard.feeds names no feed for each channel",
+            ),
+            (
+                |m| m["guard"]["feeds"]["alpha"] = json!("feed-alpha"),
+                "a feed is named twice",
+            ),
+            (
+                |m| m["guard"]["feeds"]["stable"] = json!("feed2-alpha"),
+                "a feed is named twice",
+            ),
+            (
+                |m| m["guard"]["pinned"] = json!([]),
+                "guard.pinned names the channels",
+            ),
+            (
+                |m| m["guard"]["pinned"] = json!(["stable"]),
+                "guard.pinned names the channels",
+            ),
+        ];
+        for (change, says) in cases {
+            let refused = Manifest::from_json(&made(change)).unwrap_err().to_string();
+            assert!(refused.contains(says), "{refused} does not say {says}");
+        }
+        assert!(Manifest::from_json(&made(|_| {})).unwrap().guard.is_some());
+        assert!(
+            Manifest::from_json(&made(|m| drop(m.as_object_mut().unwrap().remove("guard"))))
+                .unwrap()
+                .guard
+                .is_none()
+        );
+    }
+
+    #[test]
     fn refuses_a_manifest_that_does_not_say_what_the_rule_needs() {
         let made = |change: fn(&mut Value)| {
             let mut manifest = json!({

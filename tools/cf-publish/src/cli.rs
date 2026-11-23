@@ -59,6 +59,23 @@ pub struct Environment {
     /// `CF_PUBLISH_TEST_KEY`, the tests' own key, which a build with the tests'
     /// kit (`test-support`) checks SHA256SUMS against; never read otherwise.
     pub test_key: Option<String>,
+    /// `CF_PUBLISH_TEST_MANIFEST`, the text of a feeds manifest the tests run the binary on in
+    /// place of `app/feeds.json`; never read where the tests' kit is not built.
+    pub test_manifest: Option<String>,
+}
+
+/// The manifest the rule is read from: `app/feeds.json` as it was when this was built, or in a
+/// build with the tests' kit the one `CF_PUBLISH_TEST_MANIFEST` carries.
+fn manifest_of(env: &Environment) -> Result<Manifest, Failure> {
+    #[cfg(feature = "test-support")]
+    if let Some(text) = env.test_manifest.as_ref().filter(|text| !text.is_empty()) {
+        let document: serde_json::Value = serde_json::from_str(text)
+            .map_err(|cause| Failure::new(format!("CF_PUBLISH_TEST_MANIFEST: {cause}")))?;
+        return Manifest::from_json(&document);
+    }
+    #[cfg(not(feature = "test-support"))]
+    let _ = &env.test_manifest;
+    Manifest::embedded()
 }
 
 /// The words after a command's name, by option.
@@ -163,8 +180,12 @@ fn say(
 }
 
 /// The feeds a release moves, and the role it has, or why it may not.
-fn planned(version: &str, archive: &str) -> Result<(Version, Role, Vec<String>), Failure> {
-    let manifest = Manifest::embedded()?;
+fn planned(
+    version: &str,
+    archive: &str,
+    env: &Environment,
+) -> Result<(Version, Role, Vec<String>), Failure> {
+    let manifest = manifest_of(env)?;
     let members = members_of(Path::new(archive))?;
     let version = Version::parse(version)?;
     let feeds = plan_feeds(&version, &missing_for_old_apps(&members), &manifest)?;
@@ -172,12 +193,17 @@ fn planned(version: &str, archive: &str) -> Result<(Version, Role, Vec<String>),
     Ok((version, role, feeds))
 }
 
-fn plan(options: &Options, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8, Failure> {
+fn plan(
+    options: &Options,
+    env: &Environment,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<u8, Failure> {
     let (Some(version), Some(archive)) = (options.get("version"), options.get("archive")) else {
         return Err(Failure::new("plan needs --version and --archive"));
     };
     let dry = options.flag("dry-run");
-    match planned(version, archive) {
+    match planned(version, archive, env) {
         Ok((version, role, feeds)) => {
             writeln!(
                 err,
@@ -195,35 +221,45 @@ fn plan(options: &Options, out: &mut dyn Write, err: &mut dyn Write) -> Result<u
 
 fn prerequisites(
     options: &Options,
+    env: &Environment,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<u8, Failure> {
     let (Some(version), Some(base)) = (options.get("version"), options.get("base")) else {
         return Err(Failure::new("prerequisites needs --version and --base"));
     };
-    let manifest = Manifest::embedded()?;
+    let manifest = manifest_of(env)?;
     let patience = options.patience()?;
-    let (problems, bridge) = match Version::parse(version) {
-        Err(refusal) => (vec![refusal.to_string()], false),
+    let (problems, role) = match Version::parse(version) {
+        Err(refusal) => (vec![refusal.to_string()], None),
         Ok(version) => {
             let problems = check_prerequisites(&version, base, &manifest, patience);
-            let bridge = problems.is_empty()
-                && role_of(&version, &manifest).is_ok_and(|role| role == Role::Bridge);
-            (problems, bridge)
+            let role = role_of(&version, &manifest)
+                .ok()
+                .filter(|_| problems.is_empty());
+            (problems, role)
         }
     };
     let ok = format!(
         "{version} may move its feeds ({})",
-        if bridge {
-            "it is the bridge"
-        } else {
-            "the old feeds serve the bridge, with its files"
+        match role {
+            Some(Role::Bridge) => "it is the bridge",
+            Some(Role::Guard) =>
+                "it is the guard, and the old feeds serve the bridge, with its files",
+            _ if manifest.guard.is_some() =>
+                "the old feeds serve the bridge and the guard, with their files",
+            _ => "the old feeds serve the bridge, with its files",
         }
     );
     say(&problems, options.flag("dry-run"), &ok, out, err)
 }
 
-fn check(options: &Options, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8, Failure> {
+fn check(
+    options: &Options,
+    env: &Environment,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<u8, Failure> {
     let (Some(dir), Some(version), Some(base)) = (
         options.get("dir"),
         options.get("version"),
@@ -231,7 +267,7 @@ fn check(options: &Options, out: &mut dyn Write, err: &mut dyn Write) -> Result<
     ) else {
         return Err(Failure::new("check needs --dir, --version and --base"));
     };
-    let manifest = Manifest::embedded()?;
+    let manifest = manifest_of(env)?;
     let patience = options.patience()?;
     let problems = match Version::parse(version) {
         Err(refusal) => vec![refusal.to_string()],
@@ -247,16 +283,21 @@ fn check(options: &Options, out: &mut dyn Write, err: &mut dyn Write) -> Result<
 }
 
 /// `cf-publish feeds …`.
-fn feeds(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<u8, Failure> {
+fn feeds(
+    args: &[String],
+    env: &Environment,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<u8, Failure> {
     let (command, rest) = args.split_first().map_or((None, &[][..]), |(first, rest)| {
         (Some(first.as_str()), rest)
     });
     let takes = ["version", "archive", "dir", "base", "attempts", "wait"];
     let options = Options::parse(rest, &takes, &["dry-run"])?;
     match command {
-        Some("plan") => plan(&options, out, err),
-        Some("prerequisites") => prerequisites(&options, out, err),
-        Some("check") => check(&options, out, err),
+        Some("plan") => plan(&options, env, out, err),
+        Some("prerequisites") => prerequisites(&options, env, out, err),
+        Some("check") => check(&options, env, out, err),
         _ => Err(Failure::new(
             "usage: cf-publish feeds plan|prerequisites|check",
         )),
@@ -307,7 +348,7 @@ fn publish(args: &[String], env: &Environment, out: &mut dyn Write) -> Result<u8
             env.ref_name.as_deref().unwrap_or("undefined"),
         )));
     }
-    let manifest = Manifest::embedded()?;
+    let manifest = manifest_of(env)?;
     let key = signing_key(env)?;
     let out = RefCell::new(out);
     let log = |line: &str| {
@@ -361,7 +402,7 @@ fn signing_key(env: &Environment) -> Result<String, Failure> {
 /// ends with, 0 when it finished and 1 when it could not or the rule refused.
 pub fn run(args: &[String], env: &Environment, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let (who, result) = match args.first().map(String::as_str) {
-        Some("feeds") => ("feeds", feeds(&args[1..], out, err)),
+        Some("feeds") => ("feeds", feeds(&args[1..], env, out, err)),
         Some("sums") => ("sums", sums(&args[1..], out)),
         Some("publish") => ("publish", publish(&args[1..], env, out)),
         _ => (

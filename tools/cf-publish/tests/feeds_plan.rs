@@ -37,6 +37,52 @@ mod the_plan_from_the_command_line {
         target
     }
 
+    /// The plan on the manifest the repository really has (`CF_PUBLISH_TEST_MANIFEST` empty).
+    fn plan_on_the_real_manifest(version: &str, archive: &Path) -> Ran {
+        let archive = archive.to_string_lossy();
+        run_binary(
+            Path::new(env!("CARGO_BIN_EXE_cf-publish")),
+            &["feeds", "plan", "--version", version, "--archive", &archive],
+            &[("CF_PUBLISH_TEST_MANIFEST", "")],
+            None,
+        )
+    }
+
+    #[test]
+    #[cfg_attr(windows, ignore = "the release pipeline is macOS and Linux")]
+    fn the_repositorys_own_manifest_moves_the_guard_to_the_new_feed_and_the_one_it_pins_and_a_later_release_to_the_new_feed_only(
+    ) {
+        let dir = TempDir::new("feeds");
+        let free = archive(&dir, "free.tar.gz", &node_free_layout());
+        let manifest = Manifest::embedded().unwrap();
+        let guard = manifest
+            .guard
+            .as_ref()
+            .expect("the repository names a guard");
+        let new = guard.feeds.of(Channel::Alpha);
+        assert_ne!(new, manifest.feeds.of(Channel::Alpha));
+
+        let moving = plan_on_the_real_manifest(guard.version.as_str(), &free);
+        assert_eq!(moving.status, 0, "{}", moving.stderr);
+        assert_eq!(
+            moving.stdout,
+            format!("{new}\n{}\n", manifest.feeds.of(Channel::Alpha))
+        );
+        assert!(moving.stderr.contains("is the guard"), "{}", moving.stderr);
+
+        let later = plan_on_the_real_manifest(AFTER, &free);
+        assert_eq!(later.status, 0, "{}", later.stderr);
+        assert_eq!(later.stdout, format!("{new}\n"));
+
+        let bridge = plan_on_the_real_manifest(manifest.bridge.version.as_str(), &free);
+        assert_eq!(bridge.status, 1);
+        assert!(
+            bridge.stderr.contains("comes before the guard"),
+            "{}",
+            bridge.stderr
+        );
+    }
+
     #[test]
     #[cfg_attr(windows, ignore = "the release pipeline is macOS and Linux")]
     fn names_the_feeds_one_per_line_the_bridge_to_both_generations_a_later_release_to_the_new() {

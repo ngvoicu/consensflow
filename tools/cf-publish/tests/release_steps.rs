@@ -118,6 +118,11 @@ mod the_publish_job_run_as_written {
                 ("HOME", runner_temp.as_str()),
                 // The binary built with the tests' kit checks SHA256SUMS against the tests' key.
                 ("CF_PUBLISH_TEST_KEY", test_key()),
+                // The tests of the bridge's own steps run on the manifest before it named a guard.
+                (
+                    "CF_PUBLISH_TEST_MANIFEST",
+                    cf_publish::testing::UNGUARDED_MANIFEST,
+                ),
             ]
             .iter()
             .map(|(name, value)| ((*name).to_string(), (*value).to_string()))

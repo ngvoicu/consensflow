@@ -45,6 +45,14 @@ pub const OLDER: &str = "3.0.0-alpha.80";
 pub const LATER: &str = "3.0.0-alpha.82";
 pub const NEWER: &str = "3.0.0-alpha.83";
 
+/// `app/feeds.json` as it was before it named a guard: the manifest the binary's older tests run on
+/// (`CF_PUBLISH_TEST_MANIFEST`, which a build with the tests' kit reads; empty is the real one).
+pub const UNGUARDED_MANIFEST: &str = r#"{
+  "feeds": { "alpha": "feed-alpha", "stable": "feed-stable" },
+  "legacy": { "alpha": "update-alpha", "stable": "update-stable" },
+  "bridge": { "version": "3.0.0-alpha.81", "legacy": ["alpha"] }
+}"#;
+
 /// The version `text` says.
 pub fn v(text: &str) -> Version {
     Version::parse(text).expect("a semantic version")
@@ -62,6 +70,27 @@ pub fn rule_with(bridge: &str, legacy: &[&str]) -> Manifest {
         "feeds": { "alpha": "feed-alpha", "stable": "feed-stable" },
         "legacy": { "alpha": "update-alpha", "stable": "update-stable" },
         "bridge": { "version": bridge, "legacy": legacy },
+    }))
+    .expect("a manifest")
+}
+
+/// A guard, for the tests of the rule with one: the release after [`LATER`] and [`NEWER`] that is
+/// the first to check a system's minimum, and the one after it.
+pub const GUARD: &str = "3.0.0-alpha.90";
+pub const AFTER_GUARD: &str = "3.0.0-alpha.91";
+
+/// The rule of [`rule`] with [`GUARD`] as the guard, which pins feed-alpha for alpha and reads
+/// feed2-alpha and feed2-stable.
+pub fn rule_guarded() -> Manifest {
+    Manifest::from_json(&json!({
+        "feeds": { "alpha": "feed-alpha", "stable": "feed-stable" },
+        "legacy": { "alpha": "update-alpha", "stable": "update-stable" },
+        "bridge": { "version": BRIDGE, "legacy": ["alpha"] },
+        "guard": {
+            "version": GUARD,
+            "feeds": { "alpha": "feed2-alpha", "stable": "feed2-stable" },
+            "pinned": ["alpha"],
+        },
     }))
     .expect("a manifest")
 }
@@ -170,6 +199,7 @@ fn run_with(
     for name in WORKFLOW_VARIABLES {
         command.env_remove(name);
     }
+    command.env("CF_PUBLISH_TEST_MANIFEST", UNGUARDED_MANIFEST);
     command.envs(env.iter().copied());
     if let Some(path) = path {
         command.env("PATH", path);
