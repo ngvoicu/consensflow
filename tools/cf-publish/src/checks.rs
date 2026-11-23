@@ -57,51 +57,78 @@ fn archive_named(document: &Value) -> Option<&Value> {
     document.get("platforms")?.get(TARGET)?.get("url")
 }
 
-/// What the old channels in use must serve, and have, for the bridge to have
+/// What the old feeds of the channels in use must serve for the bridge to have reached them.
+fn bridge_problems(base: &str, manifest: &Manifest, reads: &mut Reader) -> Vec<String> {
+    let feeds: Vec<&str> = manifest
+        .bridge
+        .legacy
+        .iter()
+        .map(|channel| manifest.legacy.of(*channel))
+        .collect();
+    pinned_problems("the bridge", &manifest.bridge.version, &feeds, base, reads)
+}
+
+/// What the second-generation feeds the guard pins must serve for the guard to have reached the
+/// apps that read them: none where the manifest names no guard.
+fn guard_problems(base: &str, manifest: &Manifest, reads: &mut Reader) -> Vec<String> {
+    let Some(guard) = &manifest.guard else {
+        return Vec::new();
+    };
+    let feeds: Vec<&str> = guard
+        .pinned
+        .iter()
+        .map(|channel| manifest.feeds.of(*channel))
+        .collect();
+    pinned_problems("the guard", &guard.version, &feeds, base, reads)
+}
+
+/// What the pinned feeds must serve, and have, for `what` (the bridge or the guard, `version`) to have
 /// reached the apps that read them: each serves the bridge's own latest.json
 /// (the one its release published) byte for byte, that names the bridge and its
 /// archive, and the bridge's Mac archive, installer and portable download as
 /// its SHA256SUMS says.
-fn bridge_problems(base: &str, manifest: &Manifest, reads: &mut Reader) -> Vec<String> {
-    let version = &manifest.bridge.version;
+fn pinned_problems(
+    what: &str,
+    version: &Version,
+    feeds: &[&str],
+    base: &str,
+    reads: &mut Reader,
+) -> Vec<String> {
     let tag = format!("v{version}");
     let assets = ReleaseAssets::of(version);
     let published = match reads.file(&format!("{base}/{tag}/latest.json")) {
         Ok(body) => body,
         Err(refusal) => {
             return vec![format!(
-                "the bridge's {tag}/latest.json cannot be read ({}), so no feed can be held to it",
+                "{what}'s {tag}/latest.json cannot be read ({}), so no feed can be held to it",
                 refusal.why
             )]
         }
     };
     let Ok(document) = serde_json::from_slice::<Value>(&published) else {
-        return vec![format!(
-            "the bridge's {tag}/latest.json is not a latest.json"
-        )];
+        return vec![format!("{what}'s {tag}/latest.json is not a latest.json")];
     };
     let mut problems = Vec::new();
     let archive = format!("{base}/{tag}/{}", name_of(&assets.archive));
     if document.get("version").and_then(Value::as_str) != Some(version.as_str()) {
         problems.push(format!(
-            "the bridge's {tag}/latest.json names {}, not {version}",
+            "{what}'s {tag}/latest.json names {}, not {version}",
             shown(document.get("version"))
         ));
     }
     if archive_named(&document).and_then(Value::as_str) != Some(archive.as_str()) {
         problems.push(format!(
-            "the bridge's {tag}/latest.json names {} for the Mac, not {archive}",
+            "{what}'s {tag}/latest.json names {} for the Mac, not {archive}",
             archive_named(&document)
                 .map_or_else(|| "no archive".to_string(), |url| shown(Some(url)))
         ));
     }
-    for channel in &manifest.bridge.legacy {
-        let feed = manifest.legacy.of(*channel);
+    for feed in feeds {
         let found = match reads.feed(&format!("{base}/{feed}/latest.json"), &published) {
             Ok(body) => body,
             Err(refusal) => {
                 problems.push(format!(
-                    "{feed} cannot be read ({}): the apps before the bridge read it",
+                    "{feed} cannot be read ({}): the apps before {what} read it",
                     refusal.why
                 ));
                 continue;
@@ -119,10 +146,12 @@ fn bridge_problems(base: &str, manifest: &Manifest, reads: &mut Reader) -> Vec<S
         };
         let named = named.get("version");
         problems.push(if named.and_then(Value::as_str) == Some(version.as_str()) {
-            format!("{feed} names the bridge {version}, but is not the bridge's own latest.json byte for byte")
+            format!(
+                "{feed} names {what} {version}, but is not {what}'s own latest.json byte for byte"
+            )
         } else {
             format!(
-                "{feed} serves {}, not the bridge {version}: the apps that read it do not reach the bridge",
+                "{feed} serves {}, not {what} {version}: the apps that read it do not reach {what}",
                 shown(named)
             )
         });
@@ -131,7 +160,7 @@ fn bridge_problems(base: &str, manifest: &Manifest, reads: &mut Reader) -> Vec<S
         Ok(body) => body,
         Err(refusal) => {
             problems.push(format!(
-                "the bridge's {tag}/SHA256SUMS cannot be read ({})",
+                "{what}'s {tag}/SHA256SUMS cannot be read ({})",
                 refusal.why
             ));
             return problems;
@@ -142,7 +171,7 @@ fn bridge_problems(base: &str, manifest: &Manifest, reads: &mut Reader) -> Vec<S
         Err(rows) => {
             problems.extend(
                 rows.into_iter()
-                    .map(|row| format!("the bridge's {tag}/SHA256SUMS {row}")),
+                    .map(|row| format!("{what}'s {tag}/SHA256SUMS {row}")),
             );
             return problems;
         }
@@ -150,16 +179,16 @@ fn bridge_problems(base: &str, manifest: &Manifest, reads: &mut Reader) -> Vec<S
     for path in assets.retained() {
         let name = name_of(path);
         let Some(wanted) = listed.get(name) else {
-            problems.push(format!("the bridge's {tag}/SHA256SUMS lists no {name}"));
+            problems.push(format!("{what}'s {tag}/SHA256SUMS lists no {name}"));
             continue;
         };
         match reads.hash(&format!("{base}/{tag}/{name}")) {
             Err(refusal) => problems.push(format!(
-                "the bridge's {name} cannot be downloaded ({})",
+                "{what}'s {name} cannot be downloaded ({})",
                 refusal.why
             )),
             Ok(got) if got != *wanted => problems.push(format!(
-                "the bridge's {name} does not download as the one its SHA256SUMS lists"
+                "{what}'s {name} does not download as the one its SHA256SUMS lists"
             )),
             Ok(_) => {}
         }
@@ -247,8 +276,25 @@ pub fn check_prerequisites(
     match role_of(version, manifest) {
         Err(refusal) => vec![refusal.to_string()],
         Ok(Role::Bridge) => Vec::new(),
-        Ok(Role::Later) => bridge_problems(base, manifest, &mut Reader::new(patience)),
+        Ok(Role::Guard) => bridge_problems(base, manifest, &mut Reader::new(patience)),
+        Ok(Role::Later) => {
+            let mut reads = Reader::new(patience);
+            let mut problems = bridge_problems(base, manifest, &mut reads);
+            problems.extend(guard_problems(base, manifest, &mut reads));
+            problems
+        }
     }
+}
+
+/// The feeds a release moves that are not pinned: the ones it holds to serving it, and that no
+/// run moves backward.
+pub fn moving_feeds(version: &Version, manifest: &Manifest) -> Vec<String> {
+    let pinned = manifest.pinned_feeds();
+    crate::rule::feeds_moved(version, manifest)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|feed| !pinned.contains(&feed.as_str()))
+        .collect()
 }
 
 /// What `dir`'s [`FEEDS_BEFORE`] says each feed named, by feed: the release it
@@ -331,8 +377,8 @@ pub fn check_feeds(
     problems.extend(metadata_problems(&latest, version, base));
     let (before, unread) = named_before(dir);
     problems.extend(unread);
-    for channel in version.channels() {
-        let feed = manifest.feeds.of(*channel);
+    for feed in moving_feeds(version, manifest) {
+        let feed = feed.as_str();
         // The publisher writes an entry for every new feed it moves, a release
         // or null: a record without one holds that feed to nothing.
         let was = match before.as_ref().map(|record| record.get(feed)) {
@@ -370,6 +416,7 @@ pub fn check_feeds(
         }
     }
     problems.extend(bridge_problems(base, manifest, &mut reads));
+    problems.extend(guard_problems(base, manifest, &mut reads));
     for channel in Channel::ALL
         .into_iter()
         .filter(|channel| !manifest.bridge.legacy.contains(channel))

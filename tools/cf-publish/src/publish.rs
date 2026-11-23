@@ -342,10 +342,10 @@ pub fn publish_release(publication: &Publication, means: &Means) -> Result<Publi
     let mut moved = Vec::new();
     let mut before = Map::new();
     for feed in &feeds {
-        let pinned = manifest.legacy.contains(feed);
+        let pinned = manifest.successor_of(feed);
         let done = feed::move_feed(&run, &mut reads, feed, pinned)?;
         (means.log)(&format!("{feed}: {}", done.did));
-        if !pinned {
+        if pinned.is_none() {
             before.insert(
                 feed.clone(),
                 done.named

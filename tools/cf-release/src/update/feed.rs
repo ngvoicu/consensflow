@@ -59,7 +59,10 @@ pub fn minimum_macos(repo: &Path) -> Result<String, FeedError> {
         .pointer("/bundle/macOS/minimumSystemVersion")
         .and_then(Value::as_str)
         .ok_or_else(|| FeedError::NoMinimum(format!("{} has none", file.display())))?;
-    let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    // One to three parts of one to nine digits: the app reads exactly this, and refuses an update whose
+    // minimum it cannot read.
+    let digits =
+        |part: &str| (1..=9).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit());
     if !minimum.split('.').all(digits) || minimum.split('.').count() > 3 {
         return Err(FeedError::NoMinimum(format!(
             "\"{minimum}\" is not a version"

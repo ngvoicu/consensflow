@@ -302,3 +302,15 @@ fn a_minimum_that_is_not_a_version_writes_no_feed() {
         .run(&[])
         .refused("tauri.conf.json states no usable macOS minimumSystemVersion");
 }
+
+#[test]
+fn a_minimum_the_app_could_not_read_writes_no_feed() {
+    for minimum in ["15.4.1.2", "15.4-beta", "+15", "", "99999999999999999999"] {
+        let release = Release::new();
+        set_minimum(&release, Some(minimum));
+        release
+            .run(&[])
+            .refused("tauri.conf.json states no usable macOS minimumSystemVersion");
+        assert!(!release.output.exists(), "{minimum:?}");
+    }
+}

@@ -18,6 +18,8 @@ use crate::version::Version;
 pub enum Role {
     /// The bridge itself.
     Bridge,
+    /// The guard: the first release that checks a system's minimum.
+    Guard,
     /// A release after it.
     Later,
 }
@@ -27,6 +29,7 @@ impl Role {
     pub fn describe(self) -> &'static str {
         match self {
             Role::Bridge => "the bridge",
+            Role::Guard => "the guard",
             Role::Later => "a later release",
         }
     }
@@ -34,6 +37,20 @@ impl Role {
 
 /// What `version` is to the bridge `manifest` names. A release before it is refused.
 pub fn role_of(version: &Version, manifest: &Manifest) -> Result<Role, Failure> {
+    if let Some(guard) = &manifest.guard {
+        let order = version.cmp(&guard.version);
+        if order == Ordering::Less {
+            return Err(Failure::new(format!(
+                "{version} comes before the guard {} that app/feeds.json names, and it would read feeds that the apps before the guard are pinned away from or that no app reads: set guard.version to the first release made from this tree",
+                guard.version
+            )));
+        }
+        return Ok(if order == Ordering::Equal {
+            Role::Guard
+        } else {
+            Role::Later
+        });
+    }
     let bridge = &manifest.bridge.version;
     let order = version.cmp(bridge);
     if order == Ordering::Less {
@@ -51,6 +68,22 @@ pub fn role_of(version: &Version, manifest: &Manifest) -> Result<Role, Failure> 
 /// The feeds a release moves: the new feed of each of its channels, and for the
 /// bridge the old ones in use too.
 pub fn feeds_moved(version: &Version, manifest: &Manifest) -> Result<Vec<String>, Failure> {
+    if let Some(guard) = &manifest.guard {
+        let role = role_of(version, manifest)?;
+        // The third generation's feeds first, then what a channel not yet pinned still reads,
+        // and for the guard the pins.
+        let mut feeds: Vec<String> = version
+            .channels()
+            .iter()
+            .map(|channel| guard.feeds.of(*channel).to_string())
+            .collect();
+        for channel in version.channels() {
+            if role == Role::Guard || !guard.pinned.contains(channel) {
+                feeds.push(manifest.feeds.of(*channel).to_string());
+            }
+        }
+        return Ok(feeds);
+    }
     let mut feeds: Vec<String> = version
         .channels()
         .iter()

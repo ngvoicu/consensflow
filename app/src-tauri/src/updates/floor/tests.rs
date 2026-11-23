@@ -1,6 +1,11 @@
 use super::*;
 use serde_json::json;
 
+/// The refusal on a system whose version is `running`.
+fn refusal(document: &Value, platform: Platform, running: &str) -> Option<String> {
+    super::refusal(document, platform, Some(running))
+}
+
 fn feed(minimum: Value) -> Value {
     json!({"version": "3.0.8", "consensflow": {"minimum_system": minimum}})
 }
@@ -42,13 +47,59 @@ fn a_feed_without_the_field_refuses_nothing() {
 }
 
 #[test]
-fn a_minimum_or_a_running_version_that_cannot_be_compared_refuses_nothing() {
+fn a_declared_minimum_that_cannot_be_read_refuses_the_update() {
+    let wrong = [
+        json!({"macos": "fifteen"}),
+        json!({"macos": 15.4}),
+        json!({"macos": null}),
+        json!({"macos": "15.4-beta"}),
+        json!({"macos": "+15"}),
+        json!({"macos": ""}),
+        json!({"macos": ["15", "4"]}),
+        json!({"macos": "99999999999999999999999"}),
+        json!("15.4"),
+        json!(["macos"]),
+    ];
+    for minimum in wrong {
+        let said = refusal(&feed(minimum.clone()), MACOS, "26.0");
+        let said = said.unwrap_or_else(|| panic!("{minimum} was let through"));
+        assert!(
+            said.contains("could not be read") && said.contains("releases/tag/v3.0.8"),
+            "{said}"
+        );
+    }
+}
+
+#[test]
+fn a_feed_that_names_no_minimum_for_this_platform_refuses_nothing() {
+    assert_eq!(refusal(&json!({"version": "3.0.8"}), MACOS, "10.15"), None);
+    assert_eq!(refusal(&feed(json!({})), MACOS, "10.15"), None);
     assert_eq!(
-        refusal(&feed(json!({"macos": "fifteen"})), MACOS, "14.6"),
+        refusal(&feed(json!({"windows": "10.0.1"})), MACOS, "10.15"),
         None
     );
-    assert_eq!(refusal(&feed(json!({"macos": 15})), MACOS, "14.6"), None);
-    assert_eq!(refusal(&feed(json!({"macos": "15.4"})), MACOS, ""), None);
+    assert_eq!(refusal(&feed(json!({"macos": 5})), WINDOWS, "10.0.1"), None);
+}
+
+#[test]
+fn a_version_with_a_suffix_is_compared_by_its_numbers() {
+    assert!(refusal(&feed(json!({"macos": "15.4"})), MACOS, "14.6-beta").is_some());
+    assert_eq!(
+        refusal(&feed(json!({"macos": "15.4"})), MACOS, "15.4-beta"),
+        None
+    );
+}
+
+#[test]
+fn a_version_that_has_no_numbers_refuses_the_update() {
+    for running in ["", "beta", ".", "-1"] {
+        let said = refusal(&feed(json!({"macos": "15.4"})), MACOS, running)
+            .unwrap_or_else(|| panic!("{running:?} was let through"));
+        assert!(
+            said.contains("could not be read") && said.contains("releases/tag/v3.0.8"),
+            "{said}"
+        );
+    }
 }
 
 #[test]
@@ -70,7 +121,7 @@ fn each_platform_reads_its_own_minimum() {
 #[test]
 fn this_system_names_its_version_in_numbers_the_check_compares() {
     let version = running_version().expect("the system's version");
-    let parts = numbers(&version).unwrap_or_else(|| panic!("not numbers: {version}"));
+    let parts = running_numbers(&version).unwrap_or_else(|| panic!("not numbers: {version}"));
     assert!(parts[0] >= 10, "{version}");
     assert_eq!(
         refusal(

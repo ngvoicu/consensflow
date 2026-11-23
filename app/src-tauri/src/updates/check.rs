@@ -94,7 +94,7 @@ pub(super) fn judge(
         .transpose()?;
     let refusal = pending
         .as_ref()
-        .and_then(|update| super::floor::refusal(&update.raw_json, super::floor::THIS, running?));
+        .and_then(|update| super::floor::refusal(&update.raw_json, super::floor::THIS, running));
     if refusal.is_some() {
         return Ok(Found {
             pending: None,

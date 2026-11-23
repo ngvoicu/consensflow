@@ -1248,7 +1248,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     fn check_against_feed(
         minimum: Option<&str>,
-        running: &str,
+        running: Option<&str>,
     ) -> (Found, UpdateManager, std::thread::JoinHandle<usize>) {
         use std::io::{Read, Write};
         use std::net::TcpListener;
@@ -1310,7 +1310,7 @@ mod tests {
                 .check()
                 .await
                 .unwrap();
-            judge(pending, &snapshot, None, Some(running)).unwrap()
+            judge(pending, &snapshot, None, running).unwrap()
         });
         (found, manager, server)
     }
@@ -1318,7 +1318,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn an_update_that_needs_a_newer_macos_is_refused_before_anything_is_downloaded() {
-        let (found, manager, server) = check_against_feed(Some("15.4"), "14.6");
+        let (found, manager, server) = check_against_feed(Some("15.4"), Some("14.6"));
         assert!(found.pending.is_none() && found.available.is_none());
         manager.found(found);
         let snapshot = manager.snapshot();
@@ -1338,6 +1338,34 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
+    fn an_update_with_a_declared_minimum_is_refused_when_this_macs_version_cannot_be_read() {
+        let (found, manager, server) = check_against_feed(Some("15.4"), None);
+        assert!(found.pending.is_none() && found.available.is_none());
+        manager.found(found);
+        let snapshot = manager.snapshot();
+        assert_eq!(snapshot.phase, Phase::Error);
+        let said = snapshot.error.unwrap();
+        assert!(
+            said.contains("could not be read") && said.contains("releases/tag/v9.0.0"),
+            "{said}"
+        );
+        let result = tauri::async_runtime::block_on(manager.download(|_| {}));
+        assert_eq!(result.unwrap_err(), "Check for updates before downloading");
+        assert_eq!(server.join().unwrap(), 1);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_update_without_a_declared_minimum_is_offered_when_this_macs_version_cannot_be_read() {
+        let (found, manager, server) = check_against_feed(None, None);
+        assert!(found.refusal.is_none() && found.pending.is_some());
+        manager.found(found);
+        assert_eq!(manager.snapshot().phase, Phase::Available);
+        server.join().unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
     fn an_update_a_mac_can_run_is_offered_whatever_the_minimum_names() {
         for (minimum, running) in [
             (Some("15.4"), "15.4"),
@@ -1345,7 +1373,7 @@ mod tests {
             (Some("15.4"), "27.1"),
             (None, "10.15"),
         ] {
-            let (found, manager, server) = check_against_feed(minimum, running);
+            let (found, manager, server) = check_against_feed(minimum, Some(running));
             assert!(found.refusal.is_none(), "{minimum:?} on {running}");
             assert!(found.pending.is_some());
             manager.found(found);

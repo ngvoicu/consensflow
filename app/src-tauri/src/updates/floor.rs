@@ -31,14 +31,36 @@ pub(super) const WINDOWS: Platform = Platform {
 /// This platform's.
 pub(super) const THIS: Platform = if cfg!(windows) { WINDOWS } else { MACOS };
 
-/// A system version as its numbers: `15.4` is `[15, 4]`.
-fn numbers(version: &str) -> Option<Vec<u64>> {
-    let parts = version
-        .trim()
-        .split('.')
-        .map(|part| part.parse::<u64>().ok())
-        .collect::<Option<Vec<_>>>()?;
-    (!parts.is_empty()).then_some(parts)
+/// The most digits one part of a version may have, as the release tool holds it to.
+const PART_DIGITS: usize = 9;
+
+/// A minimum a feed names, as its numbers: one to three parts of digits only, as the release tool
+/// writes it. Anything else is not one.
+fn minimum_numbers(version: &str) -> Option<Vec<u64>> {
+    let parts: Vec<&str> = version.split('.').collect();
+    let digits = |part: &&str| {
+        !part.is_empty() && part.len() <= PART_DIGITS && part.bytes().all(|b| b.is_ascii_digit())
+    };
+    if parts.len() > 3 || !parts.iter().all(digits) {
+        return None;
+    }
+    parts.iter().map(|part| part.parse().ok()).collect()
+}
+
+/// The version a system names, as its numbers: the dotted digits it begins with
+/// (`14.6-beta` is `[14, 6]`).
+fn running_numbers(version: &str) -> Option<Vec<u64>> {
+    let end = version
+        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .unwrap_or(version.len());
+    let parts: Vec<&str> = version[..end].split('.').collect();
+    let digits = |part: &&str| {
+        !part.is_empty() && part.len() <= PART_DIGITS && part.bytes().all(|b| b.is_ascii_digit())
+    };
+    if !parts.iter().all(digits) {
+        return None;
+    }
+    parts.iter().map(|part| part.parse().ok()).collect()
 }
 
 /// Whether `running` is at least `minimum`, a missing number counting as 0.
@@ -52,17 +74,76 @@ fn at_least(running: &[u64], minimum: &[u64]) -> bool {
     pad(running) >= pad(minimum)
 }
 
-/// Why the update the feed `document` names cannot run on a system of this
-/// `running` version, in words for the person; none when it can, when the feed
-/// names no minimum for this platform, or when a version is not one that can be
-/// compared (the update is then taken as today).
-pub(super) fn refusal(document: &Value, platform: Platform, running: &str) -> Option<String> {
-    let named = document
-        .pointer("/consensflow/minimum_system")?
-        .get(platform.key)?
-        .as_str()?;
-    let minimum = numbers(named)?;
-    let have = numbers(running)?;
+/// What the feed `document` declares as the minimum for `platform`.
+enum Declared<'a> {
+    /// Nothing: a feed from before the field, or one that names no minimum for this platform.
+    Nothing,
+    /// A minimum, as the text the feed gave.
+    Minimum(&'a str),
+    /// Something is declared, and it is not a minimum that can be read.
+    Unreadable,
+}
+
+fn declared<'a>(document: &'a Value, platform: Platform) -> Declared<'a> {
+    let Some(section) = document.get("consensflow") else {
+        return Declared::Nothing;
+    };
+    let Some(section) = section.as_object() else {
+        return Declared::Unreadable;
+    };
+    let Some(systems) = section.get("minimum_system") else {
+        return Declared::Nothing;
+    };
+    let Some(systems) = systems.as_object() else {
+        return Declared::Unreadable;
+    };
+    match systems.get(platform.key) {
+        None => Declared::Nothing,
+        Some(Value::String(text)) if minimum_numbers(text).is_some() => Declared::Minimum(text),
+        Some(_) => Declared::Unreadable,
+    }
+}
+
+/// Where a person reads about the release `document` names, and downloads it by hand.
+fn page_of(document: &Value) -> String {
+    match document.get("version").and_then(Value::as_str) {
+        Some(version) => crate::update_page::page_of(version),
+        None => "https://github.com/ngvoicu/consensflow/releases".to_string(),
+    }
+}
+
+/// Why the update the feed `document` names cannot be offered on a system whose version is
+/// `running`, in words for the person; none when it can, or when the feed declares no minimum for
+/// this platform (a feed from before the field is taken as it always was). An update that declares
+/// a minimum is not offered when the minimum cannot be read or the system's version cannot be, and
+/// the words say so and point to the release's page: an update that will not open is worse than one
+/// that was refused.
+pub(super) fn refusal(
+    document: &Value,
+    platform: Platform,
+    running: Option<&str>,
+) -> Option<String> {
+    let named = match declared(document, platform) {
+        Declared::Nothing => return None,
+        Declared::Minimum(named) => named,
+        Declared::Unreadable => {
+            return Some(format!(
+                "The minimum {system} version this update needs could not be read from the update feed, so it was not offered. See {page} to check that this {this} can run it.",
+                system = platform.system,
+                this = platform.this,
+                page = page_of(document),
+            ))
+        }
+    };
+    let Some(have) = running.and_then(running_numbers) else {
+        return Some(format!(
+            "This update needs {system} {named} or later, and this {this}'s {system} version could not be read, so it was not offered. See {page} to check that this {this} can run it.",
+            system = platform.system,
+            this = platform.this,
+            page = page_of(document),
+        ));
+    };
+    let minimum = minimum_numbers(named)?;
     if at_least(&have, &minimum) {
         return None;
     }
@@ -70,6 +151,7 @@ pub(super) fn refusal(document: &Value, platform: Platform, running: &str) -> Op
         "This update needs {system} {named} or later. This {this} has {system} {running}.",
         system = platform.system,
         this = platform.this,
+        running = running.unwrap_or_default(),
     ))
 }
 
@@ -132,7 +214,7 @@ pub(super) fn running_version() -> Option<String> {
 
 /// The refusal of the update `document` names on the system this app runs on.
 pub(super) fn refusal_here(document: &Value) -> Option<String> {
-    refusal(document, THIS, &running_version()?)
+    refusal(document, THIS, running_version().as_deref())
 }
 
 #[cfg(test)]

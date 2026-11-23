@@ -107,12 +107,12 @@ fn capitalized(word: &str) -> String {
 /// What a feed names is read before it is changed: one that cannot be read
 /// fails the run with the feed as it was, but a latest.json that is listed and
 /// not served at all is a broken one, which is swapped. A feed of the old
-/// generation is marked as pinned.
+/// generation, or one the guard pins, is marked as pinned: `pinned` is the feed the apps go on to read.
 pub fn move_feed(
     run: &Run,
     reads: &mut Reader,
     feed: &str,
-    pinned: bool,
+    pinned: Option<&str>,
 ) -> Result<Moved, Failure> {
     let runner = &run.runner;
     let name = feed.split_once('-').map_or(feed, |(_, name)| name);
@@ -194,10 +194,10 @@ pub fn move_feed(
             }
         }
     }
-    if pinned {
+    if let Some(successor) = pinned {
         let title = format!("{label} update feed, pinned");
         let notes = format!(
-            "Pinned to ConsensFlow {}, the first release to read feed-{name}: the apps before it read this feed and install it, and from it on read feed-{name}. Never move this feed, and never delete this release or the one it names.",
+            "Pinned to ConsensFlow {}, the first release to read {successor}: the apps before it read this feed and install it, and from it on read {successor}. Never move this feed, and never delete this release or the one it names.",
             run.version
         );
         runner.must(
