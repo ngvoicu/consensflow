@@ -12,9 +12,11 @@ mod floor;
 #[cfg(target_os = "macos")]
 mod relaunch;
 
+#[cfg(all(test, target_os = "macos"))]
+use check::judge;
 use check::{check_by_page, check_in_app, Found};
 #[cfg(test)]
-use check::{describe_check_error, judge, test_update_url, validate_release};
+use check::{describe_check_error, test_update_url, validate_release};
 pub(crate) use check::{feed_unavailable, ReleaseInfo};
 #[cfg(target_os = "macos")]
 pub(crate) use relaunch::relaunch_installed;
