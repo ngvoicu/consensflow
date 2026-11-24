@@ -4,8 +4,8 @@
 #     curl -fsSL https://consensflow.ngvoicu.dev/install.sh | sh
 #     curl -fsSL https://consensflow.ngvoicu.dev/install.sh | sh -s -- --alpha
 #
-# It reads the release from the update feed the app reads (feed-stable, or
-# feed-alpha with --alpha), or takes the one --version names, and installs
+# It reads the release from the update feed the app reads (stable/latest.json,
+# or alpha/latest.json with --alpha, on the feeds branch of the repository), or takes the one --version names, and installs
 # nothing until every check below has passed:
 #
 # - the release's SHA256SUMS carries a minisign signature by ConsensFlow's
@@ -70,6 +70,8 @@ Environment (each the same as its option, where it has one):
                                  of /Applications or ~/Applications
   CONSENSFLOW_RELEASES_URL=URL   where the releases are, by default
                                  https://github.com/ngvoicu/consensflow/releases
+  CONSENSFLOW_FEEDS_URL=URL      where the update feeds are, by default
+                                 https://raw.githubusercontent.com/ngvoicu/consensflow/refs/heads/feeds
 
 Uninstall: quit ConsensFlow and move ConsensFlow.app from /Applications (or
 ~/Applications) to the Trash. Your projects, boards and settings stay in
@@ -374,6 +376,8 @@ main() {
     official=https://github.com/ngvoicu/consensflow/releases
     releases="${CONSENSFLOW_RELEASES_URL:-$official}"
     releases="${releases%/}"
+    feeds="${CONSENSFLOW_FEEDS_URL:-https://raw.githubusercontent.com/ngvoicu/consensflow/refs/heads/feeds}"
+    feeds="${feeds%/}"
     channel="${CONSENSFLOW_CHANNEL:-stable}"
     version="${CONSENSFLOW_VERSION:-}"
     named="$version"
@@ -449,7 +453,7 @@ main() {
     remove_stale_runs
 
     if [ -z "$version" ]; then
-        feed="$releases/download/feed-$channel/latest.json"
+        feed="$feeds/$channel/latest.json"
         fetch "$feed" "$tmp/latest.json" || refuse "could not read the $channel update feed at $feed."
         version=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$tmp/latest.json" | head -n 1)
         case "$version" in

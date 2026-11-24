@@ -2,8 +2,8 @@
 #
 #     irm https://consensflow.ngvoicu.dev/install.ps1 | iex
 #
-# It reads the release from the update feed the app reads (feed-stable, or
-# feed-alpha with $env:CONSENSFLOW_CHANNEL = 'alpha'), or takes the one
+# It reads the release from the update feed the app reads (stable/latest.json,
+# or alpha/latest.json on the feeds branch of the repository, with $env:CONSENSFLOW_CHANNEL = 'alpha'), or takes the one
 # $env:CONSENSFLOW_VERSION names, and installs nothing until every check below
 # has passed:
 #
@@ -37,6 +37,8 @@
 #     $env:CONSENSFLOW_VERSION = '3.0.7'      that release ('v3.0.7' works too)
 #     $env:CONSENSFLOW_RELEASES_URL = '...'   where the releases are, by default
 #                                             https://github.com/ngvoicu/consensflow/releases
+#     $env:CONSENSFLOW_FEEDS_URL = '...'      where the update feeds are, by default
+#                                             https://raw.githubusercontent.com/ngvoicu/consensflow/refs/heads/feeds
 #
 # or as arguments to the script itself:
 #
@@ -95,6 +97,8 @@ Environment (each the same as its option):
   $env:CONSENSFLOW_VERSION = 'VERSION'
   $env:CONSENSFLOW_RELEASES_URL = 'URL'   where the releases are, by default
                                           https://github.com/ngvoicu/consensflow/releases
+  $env:CONSENSFLOW_FEEDS_URL = 'URL'      where the update feeds are, by default
+                                          https://raw.githubusercontent.com/ngvoicu/consensflow/refs/heads/feeds
 
 Uninstall: Settings > Apps > Installed apps > ConsensFlow > Uninstall, or run
 "$env:LOCALAPPDATA\ConsensFlow\uninstall.exe". Your projects, boards and
@@ -104,6 +108,7 @@ remove everything.
 
     $official = 'https://github.com/ngvoicu/consensflow/releases'
     $releases = if ($env:CONSENSFLOW_RELEASES_URL) { $env:CONSENSFLOW_RELEASES_URL.TrimEnd('/') } else { $official }
+    $feeds = if ($env:CONSENSFLOW_FEEDS_URL) { $env:CONSENSFLOW_FEEDS_URL.TrimEnd('/') } else { 'https://raw.githubusercontent.com/ngvoicu/consensflow/refs/heads/feeds' }
     $channel = if ($env:CONSENSFLOW_CHANNEL) { $env:CONSENSFLOW_CHANNEL } else { 'stable' }
     $version = if ($env:CONSENSFLOW_VERSION) { $env:CONSENSFLOW_VERSION } else { '' }
     $asked = $version
@@ -583,7 +588,7 @@ remove everything.
             Stop-CfInstall "ConsensFlow $($machine.DisplayVersion) is installed for every user of this PC, in $where. This installer installs for your user only, and would put a second ConsensFlow beside it. Uninstall that one first (Settings > Apps > Installed apps > ConsensFlow), or keep updating it from the app."
         }
         if (-not $version) {
-            $feed = "$releases/download/feed-$channel/latest.json"
+            $feed = "$feeds/$channel/latest.json"
             try { Get-CfDownload $feed (Join-Path $tmp 'latest.json') } catch { Stop-CfInstall "could not read the $channel update feed at ${feed}: $($_.Exception.Message)" }
             try { $version = [string](Get-Content -Raw (Join-Path $tmp 'latest.json') | ConvertFrom-Json).version } catch { $version = '' }
             if ($version -cnotmatch '\A[0-9][0-9A-Za-z.+-]*\z') { Stop-CfInstall "the $channel update feed at $feed names no version." }

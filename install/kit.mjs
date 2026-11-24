@@ -284,10 +284,10 @@ export function scriptedRelease(releases, version, artifacts, key, { sums, signa
   return out
 }
 
-/** A feed's latest.json naming `version`, as the update feeds have it. */
-export function feedOf(releases, channel, version) {
+/** A feed's latest.json naming `version`, as the update feeds have it: `feeds` is where the feeds branch is served. */
+export function feedOf(feeds, channel, version) {
   return {
-    [`${releases}/download/feed-${channel}/latest.json`]: JSON.stringify({
+    [`${feeds}/${channel}/latest.json`]: JSON.stringify({
       version,
       notes: `ConsensFlow ${version}\n\nNotes that mention "version": "0.0.1" in passing.`,
       pub_date: '2026-10-27T00:00:00Z',

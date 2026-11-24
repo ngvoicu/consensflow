@@ -228,6 +228,7 @@ for (const [label, shell] of shells) {
             TMPDIR: at.tmp,
             LOCALAPPDATA: at.local,
             CONSENSFLOW_RELEASES_URL: `${server.url}/releases`,
+            CONSENSFLOW_FEEDS_URL: `${server.url}/feeds`,
             CONSENSFLOW_CHANNEL: '',
             CONSENSFLOW_VERSION: '',
             ...env,
@@ -287,8 +288,8 @@ for (const [label, shell] of shells) {
       key = makeKey()
       Object.assign(
         files,
-        feedOf('/releases', 'stable', '3.0.7'),
-        feedOf('/releases', 'alpha', '3.0.7-alpha.2'),
+        feedOf('/feeds', 'stable', '3.0.7'),
+        feedOf('/feeds', 'alpha', '3.0.7-alpha.2'),
       )
       for (const version of ['3.0.7-alpha.1', '3.0.7-alpha.2', '3.0.7']) publish(version)
       server = await serve(files)
@@ -356,7 +357,7 @@ for (const [label, shell] of shells) {
     describe('on Windows', { skip: !windows && 'the rest runs on Windows' }, () => {
       /** The release a case downloaded, by what it asked the server for. */
       function downloaded(from) {
-        return server.asked.slice(from).filter((asked) => !asked.includes('/feed-'))
+        return server.asked.slice(from).filter((asked) => !asked.includes('/feeds/'))
       }
 
       test('an installer that cannot start reports the spawn error', async () => {
@@ -425,7 +426,7 @@ for (const [label, shell] of shells) {
               new RegExp(`${setupName(version).replaceAll('.', '\\.')} was changed`),
             )
             assert.equal(
-              server.asked.slice(from).some((asked) => asked.includes('/feed-')),
+              server.asked.slice(from).some((asked) => asked.includes('/feeds/')),
               feed,
               `${args} ${JSON.stringify(env)}: a feed read`,
             )
@@ -615,7 +616,7 @@ for (const [label, shell] of shells) {
             await install(at),
             /ConsensFlow 3\.0\.8 is installed, newer than 3\.0\.7, which the stable channel names\. To go back to 3\.0\.7, run this with --version 3\.0\.7/,
           )
-          assert.deepEqual(server.asked.slice(from), ['/releases/download/feed-stable/latest.json'])
+          assert.deepEqual(server.asked.slice(from), ['/feeds/stable/latest.json'])
           stopAtHash('3.0.7')
           try {
             assertRefused(

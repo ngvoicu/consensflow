@@ -202,6 +202,7 @@ function install(at, args = [], { env = {}, shell = '/bin/sh', launcher } = {}) 
         HOME: at.dir,
         TMPDIR: at.tmp,
         CONSENSFLOW_RELEASES_URL: `${server.url}/releases`,
+        CONSENSFLOW_FEEDS_URL: `${server.url}/feeds`,
         CONSENSFLOW_INSTALL_DIR: at.apps,
         ...env,
       },
@@ -342,7 +343,11 @@ test('on Linux, install.sh refuses in plain words and installs nothing', {
 }, () => {
   const ran = spawnSync('sh', [INSTALL_SH], {
     encoding: 'utf8',
-    env: { ...process.env, CONSENSFLOW_RELEASES_URL: 'http://127.0.0.1:9/none' },
+    env: {
+      ...process.env,
+      CONSENSFLOW_RELEASES_URL: 'http://127.0.0.1:9/none',
+      CONSENSFLOW_FEEDS_URL: 'http://127.0.0.1:9/none',
+    },
   })
   assert.equal(ran.status, 1, ran.stdout + ran.stderr)
   assert.equal(
@@ -374,8 +379,8 @@ describe('install.sh', { skip: !mac && "the Mac's installer runs on macOS" }, ()
     chmodSync(notarized, 0o755)
     Object.assign(
       files,
-      feedOf('/releases', 'stable', '3.0.7'),
-      feedOf('/releases', 'alpha', '3.0.7-alpha.2'),
+      feedOf('/feeds', 'stable', '3.0.7'),
+      feedOf('/feeds', 'alpha', '3.0.7-alpha.2'),
     )
     for (const version of Object.keys(dmgs)) publish(version)
     server = await serve(files)
@@ -411,7 +416,7 @@ describe('install.sh', { skip: !mac && "the Mac's installer runs on macOS" }, ()
       const from = server.asked.length
       assertInstalled(at, await install(at, ['--version', 'v3.0.7-alpha.1']), '3.0.7-alpha.1')
       assert.ok(
-        !server.asked.slice(from).some((asked) => asked.includes('/feed-')),
+        !server.asked.slice(from).some((asked) => asked.includes('/feeds/')),
         'no feed was read',
       )
       const env = freshCase()
@@ -444,6 +449,7 @@ describe('install.sh', { skip: !mac && "the Mac's installer runs on macOS" }, ()
             HOME: at.dir,
             TMPDIR: at.tmp,
             CONSENSFLOW_RELEASES_URL: `${server.url}/releases`,
+            CONSENSFLOW_FEEDS_URL: `${server.url}/feeds`,
             CONSENSFLOW_INSTALL_DIR: at.apps,
           },
         })
@@ -534,7 +540,7 @@ describe('install.sh', { skip: !mac && "the Mac's installer runs on macOS" }, ()
     })
 
     test('a feed that names no version', async () => {
-      Object.assign(files, { '/releases/download/feed-alpha/latest.json': '{"notes":"none"}' })
+      Object.assign(files, { '/feeds/alpha/latest.json': '{"notes":"none"}' })
       try {
         const at = freshCase()
         assertRefused(
@@ -543,7 +549,7 @@ describe('install.sh', { skip: !mac && "the Mac's installer runs on macOS" }, ()
           /the alpha update feed at .* names no version/,
         )
       } finally {
-        Object.assign(files, feedOf('/releases', 'alpha', '3.0.7-alpha.2'))
+        Object.assign(files, feedOf('/feeds', 'alpha', '3.0.7-alpha.2'))
       }
     })
   })
@@ -1532,7 +1538,7 @@ describe('install.sh', { skip: !mac && "the Mac's installer runs on macOS" }, ()
         /ConsensFlow 3\.0\.8 is installed in .*, newer than 3\.0\.7, which the stable channel names\. To go back to 3\.0\.7, run this with --version 3\.0\.7\./,
         '3.0.8',
       )
-      assert.deepEqual(server.asked.slice(from), ['/releases/download/feed-stable/latest.json'])
+      assert.deepEqual(server.asked.slice(from), ['/feeds/stable/latest.json'])
     })
 
     test('a release is newer than its own alphas', async () => {
