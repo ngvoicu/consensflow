@@ -201,9 +201,16 @@ fn the_closing_rename_is_asked_again_and_a_few_failures_do_not_stop_the_freeze()
 fn a_closing_rename_that_never_holds_fails_with_the_feed_named_in_the_first_line_and_a_rerun_restores_it(
 ) {
     let world = ready();
-    world
-        .github
-        .fail(|args, _| rename_to_latest(args).then(|| "gh: Bad Gateway (HTTP 502)".to_string()));
+    // The closing rename (of the staged file) never holds; putting the old file back would.
+    let handle = world.github.handle();
+    world.github.fail(move |args, _| {
+        let staged = handle.asset_id(FEED, NEXT)?;
+        (rename_to_latest(args)
+            && args
+                .join(" ")
+                .contains(&format!("/releases/assets/{staged} ")))
+        .then(|| "gh: Bad Gateway (HTTP 502)".to_string())
+    });
     let said = world
         .freeze(Channel::Alpha)
         .expect_err("the window stays open")

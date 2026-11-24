@@ -442,10 +442,11 @@ fn a_commit_is_made_on_the_commit_the_plan_read_not_on_what_the_branch_is_at_whe
     let world = started();
     world.publish(GUARD).expect("publish");
     let handle = world.github.handle();
+    // Another run moves the branch while this one makes its tree, before it makes its commit.
     world.github.fail(move |args, _| {
         if args
             .join(" ")
-            .contains("--method POST repos/ngvoicu/consensflow/git/commits")
+            .contains("--method POST repos/ngvoicu/consensflow/git/trees")
         {
             handle.other_writer(BRANCH, &[("README.md", b"another run was here\n")]);
         }
