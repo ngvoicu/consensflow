@@ -73,10 +73,10 @@ runs = ["state"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/prove.rs"
-find = '''    for want in &wanted {
-        for encoding in Encoding::BOTH {'''
-replace = '''    for want in wanted.iter().filter(|want| !want.url.ends_with("stable/latest.json")) {
-        for encoding in Encoding::BOTH {'''
+find = '''    for want in &held.feeds {
+        for encoding in Encoding::ALL {'''
+replace = '''    for want in held.feeds.iter().filter(|want| !want.url.ends_with("stable/latest.json")) {
+        for encoding in Encoding::ALL {'''
 
 [[plant]]
 name = "feeds: the proof takes a later release for what the API holds"
@@ -106,20 +106,29 @@ replace = '''                    Some((_, bytes)) if *bytes == bridge.bytes => {
 
 [[plant]]
 name = "feeds: the freeze puts the previous file back when the closing rename keeps failing"
-meant = "a_closing_rename_that_never_holds_fails_with_the_feed_named_in_the_first_line_and_a_rerun_restores_it"
+meant = "a_closing_rename_that_never_holds_fails_with_the_close_command_in_the_first_line_and_close_restores_it"
 runs = ["freeze"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/freeze.rs"
 find = '''            (None, next, _) => {
-                closing_asks += 1;
-                if closing_asks > CLOSE_ASKS {'''
+                if !sent_3 {'''
 replace = '''            (None, next, previous) => {
-                closing_asks += 1;
+                if !sent_3 {'''
+
+[[plant.edit]]
+file = "tools/cf-publish/src/freeze.rs"
+find = '''                closing_asks += 1;
                 if closing_asks > CLOSE_ASKS {
-                    if let Some((asset, _)) = previous {
+                    return Err(Failure::new(format!(
+                        "{} step 4 was asked'''
+replace = '''                closing_asks += 1;
+                if closing_asks > CLOSE_ASKS {
+                    if let Some(asset) = previous {
                         let _ = means.api.rename(asset, LATEST);
-                    }'''
+                    }
+                    return Err(Failure::new(format!(
+                        "{} step 4 was asked'''
 
 [[plant]]
 name = "feeds: a staged file with other bytes is renamed into place in the window"
@@ -228,8 +237,8 @@ runs = ["validity"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/valid.rs"
-find = '''        None => problems.push("it has no pub_date".to_string()),'''
-replace = '        None => {}'
+find = '        problems.push("it has no pub_date".to_string());'
+replace = "        let _ = &problems;"
 
 [[plant]]
 name = "feeds: an http archive address is taken for the app's"
@@ -360,8 +369,8 @@ runs = ["state"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/prove.rs"
-find = '        if expected(&after, manifest, &public.raw, &public.download)? == wanted {'
-replace = '        if after.branch.is_some() || wanted.is_empty() {'
+find = "        if held_of(api, &after, manifest, public, release)?.0 == held {"
+replace = "        if after.branch.is_some() || held.feeds.is_empty() {"
 
 [[plant]]
 name = "feeds: a tag's publication ends without its proof"
@@ -382,9 +391,13 @@ meant = "every_case_of_the_feed_validity_file_gets_the_verdict_the_app_gives"
 runs = ["validity"]
 
 [[plant.edit]]
-file = "tools/cf-publish/src/valid.rs"
-find = '            Some(url) if is_absolute(url) => {}'
-replace = '            Some(_) => {}'
+file = "tools/cf-publish/src/remote.rs"
+find = '''    let Some((scheme, rest)) = url.split_once(':') else {
+        return Some("it has no scheme".into());
+    };'''
+replace = '''    let Some((scheme, rest)) = url.split_once(':') else {
+        return None;
+    };'''
 
 [[plant]]
 name = "feeds: a body over the Windows page's limit is let through"
@@ -436,16 +449,6 @@ file = "tools/cf-publish/src/freeze.rs"
 find = '                        let closing = means.api.rename(stage, LATEST);'
 replace = '''                        let _ = means.api.releases();
                         let closing = means.api.rename(stage, LATEST);'''
-
-[[plant]]
-name = "feeds: the freeze's recovery waits for the plan's reads"
-meant = "an_interrupted_recovery_closes_the_window_whatever_unrelated_reads_fail"
-runs = ["freeze"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/freeze.rs"
-find = '        recover(means, channel).map_err(|failure| windowed(failure, &names, channel))?;'
-replace = '        let _ = &recover;'
 
 [[plant]]
 name = "feeds: the sums are not asked of a release whose tree signs none"
