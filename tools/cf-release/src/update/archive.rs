@@ -15,6 +15,7 @@ use tar::Archive;
 
 use super::bundle::Bundle;
 use super::info::{self, Info};
+use super::macho;
 use super::tree::{self, Entry, Kind, Tree, TreeError, PERMISSION_BITS, ROOT};
 use crate::version::{self, VersionError};
 
@@ -24,6 +25,9 @@ const INFO_PLIST: &str = "ConsensFlow.app/Contents/Info.plist";
 /// The most of an `Info.plist` that is read into memory: an archive that holds a
 /// larger one has not an app's.
 const INFO_PLIST_LIMIT: u64 = 1 << 20;
+
+/// The most of one Mach-O file that is read whole.
+const MACHO_LIMIT: u64 = 1 << 30;
 
 /// An archive the release will not publish.
 #[derive(Debug, thiserror::Error)]
@@ -38,6 +42,14 @@ pub enum ArchiveError {
     Version(#[from] VersionError),
     #[error("archive packaged version does not match the bundle")]
     VersionMismatch,
+    #[error("the archive needs macOS {needs} ({because}), and tauri.conf.json states {configured}: the feed would declare a floor below what the artifact needs, and a Mac below {needs} would be offered an app it cannot open")]
+    Needs {
+        needs: String,
+        because: String,
+        configured: String,
+    },
+    #[error("the archive's macOS minimum cannot be read: {0}")]
+    FloorUnreadable(String),
     #[error("the {whose} Info.plist names macOS {found} (LSMinimumSystemVersion), and tauri.conf.json states {configured}: the feed would declare a floor the artifact does not have")]
     Floor {
         whose: &'static str,
@@ -134,10 +146,67 @@ pub fn inspect(
             }
         }
     }
+    needs(&info, &found.macho, configured_minimum)?;
     if let Some(difference) = tree::first_difference(&expected, &found.tree) {
         return Err(Finding::Mismatch(difference).into());
     }
     Ok(asset)
+}
+
+/// The macOS the archive needs is the highest of what its `Info.plist` says (the general key and
+/// each architecture's) and what each Mach-O file in it declares; the document may not declare
+/// less, whatever the configuration says.
+fn needs(
+    info: &Info,
+    machos: &[(String, macho::Version)],
+    configured_minimum: &str,
+) -> Result<(), ArchiveError> {
+    let mut parts: Vec<(String, macho::Version)> = machos.to_vec();
+    let mut named = |what: String, text: &str| -> Result<(), ArchiveError> {
+        let version = macho::parse(text).ok_or_else(|| {
+            ArchiveError::FloorUnreadable(format!("{what} is {text:?}, which is no system version"))
+        })?;
+        parts.push((what, version));
+        Ok(())
+    };
+    if let Some(text) = info.text(info::MINIMUM) {
+        named(format!("Info.plist {}", info::MINIMUM), text)?;
+    }
+    for (architecture, text) in info
+        .by_architecture()
+        .map_err(ArchiveError::FloorUnreadable)?
+    {
+        named(
+            format!(
+                "Info.plist {} {architecture}",
+                info::MINIMUM_BY_ARCHITECTURE
+            ),
+            &text,
+        )?;
+    }
+    let highest = parts
+        .iter()
+        .map(|(_, version)| *version)
+        .max()
+        .unwrap_or([0, 0, 0]);
+    let configured = macho::parse(configured_minimum).ok_or_else(|| {
+        ArchiveError::FloorUnreadable(format!(
+            "the configuration's {configured_minimum:?} is no system version"
+        ))
+    })?;
+    if highest > configured {
+        return Err(ArchiveError::Needs {
+            needs: macho::text(highest),
+            because: parts
+                .iter()
+                .filter(|(_, version)| *version == highest)
+                .map(|(what, _)| what.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
+            configured: configured_minimum.to_string(),
+        });
+    }
+    Ok(())
 }
 
 fn unreadable(path: &Path, cause: &io::Error) -> ArchiveError {
@@ -163,6 +232,8 @@ fn asset_name(archive: &Path, version: &str) -> Result<String, ArchiveError> {
 struct Scan {
     tree: Tree,
     info: Option<Vec<u8>>,
+    /// The macOS minimum each Mach-O file of the archive declares.
+    macho: Vec<(String, macho::Version)>,
 }
 
 /// Reads the archive from its first entry to its last.
@@ -172,6 +243,7 @@ fn scan(path: &Path) -> Result<Scan, Finding> {
     let mut scan = Scan {
         tree: Tree::new(),
         info: None,
+        macho: Vec::new(),
     };
     for entry in archive.entries()? {
         scan.add(&mut entry?)?;
@@ -215,7 +287,32 @@ impl Scan {
         entry: &mut tar::Entry<'_, R>,
     ) -> Result<(u64, String), Finding> {
         if name != INFO_PLIST || entry.size() > INFO_PLIST_LIMIT {
-            return Ok(tree::digest(entry)?);
+            // A Mach-O is read whole, for the macOS it needs; any other file only hashed.
+            let size = entry.size();
+            let mut head = [0u8; 4];
+            let mut filled = 0;
+            while filled < 4 {
+                match entry.read(&mut head[filled..])? {
+                    0 => break,
+                    read => filled += read,
+                }
+            }
+            let mut rest = head[..filled].chain(&mut *entry);
+            if filled == 4 && macho::looks_like_macho(&head) && size <= MACHO_LIMIT {
+                let mut bytes = Vec::new();
+                rest.read_to_end(&mut bytes)?;
+                let minimum = macho::minimum(&bytes).map_err(|why| {
+                    Finding::Unreadable(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("{name}: {why}"),
+                    ))
+                })?;
+                if let Some(version) = minimum {
+                    self.macho.push((name.to_string(), version));
+                }
+                return Ok(tree::digest(&mut bytes.as_slice())?);
+            }
+            return Ok(tree::digest(&mut rest)?);
         }
         let mut bytes = Vec::new();
         entry.read_to_end(&mut bytes)?;

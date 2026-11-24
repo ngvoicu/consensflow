@@ -4,8 +4,9 @@
 //! the apps already shipped, so this is the one place a feed can lack its file: between two
 //! renames. The command makes that window one call wide and only ever moves forward.
 //!
-//! 1. **Plan:** the bridge is public, valid, at 13.5 at most, and already offered on the new feed.
-//!    The old feed is authentic and names an older release.
+//! 1. **Plan:** the bridge is public, valid, at 13.5 at most, whole (its files and its sums are
+//!    checked again here, as the offer checked them), and already offered on the new feed. The old
+//!    feed is authentic and names an older release.
 //! 2. Upload the bridge's `latest.json` as `latest.next.json`, and hold it to the bridge's bytes
 //!    through the API. The public address is untouched so far; a bad upload is deleted and sent
 //!    again.
@@ -15,14 +16,17 @@
 //! 5. Delete `latest.previous.json`. Confirm through the API. Prove. Title the feed "pinned".
 //!    Prove again.
 //!
-//! **Recovery is the same command.** It reads which of the three names are there and which bytes
-//! each holds, and goes forward from that state. Where a rename's answer was lost and the state
-//! cannot be read, it tries step 4 first: GitHub refuses it while the old `latest.json` is still
-//! there, which says step 3 is still to do. Whenever the feed has no `latest.json`, the verified
-//! new file becomes it. It never deletes the staged file while the feed lacks its file.
+//! **Recovery writes nothing by itself.** A run that finds the feed with no `latest.json` that it
+//! did not itself open (a run stopped between the two renames, or one whose answer was lost) writes
+//! nothing: it prints the one closing command and stops. `feeds close --channel <c>` is that
+//! command, and it makes only the closing rename: it plans everything again (the bridge's release
+//! and files, its sums, the new feeds), holds the staged file's bytes to the bridge's own release,
+//! and only then renames the staged file to `latest.json`. It never deletes the staged file while
+//! the old address is empty, never uploads a document, and never installs any other file. A
+//! finished freeze (`feeds freeze`) then removes what is left, confirms and proves.
 //!
 //! What stays possible: if the process is stopped between steps 3 and 4, or step 4 keeps failing,
-//! the old feed answers 404 until the command is run again. The apps that ask meanwhile say the
+//! the old feed answers 404 until the closing command is run. The apps that ask meanwhile say the
 //! feed is unavailable and ask again later; none is stranded and none is offered anything wrong.
 //! So the freeze is run attended, and its failure says in its first line that the feed is in the
 //! window and what to run.
@@ -34,7 +38,7 @@ use std::time::Duration;
 use crate::api::Asset;
 use crate::failure::Failure;
 use crate::manifest::{Manifest, OldFeed};
-use crate::offer::Means;
+use crate::offer::{release_checks, Means};
 use crate::prove::prove;
 use crate::rule::{minimum_problems, Offer};
 use crate::state::{named, new_problems, old_problems, read, LATEST};
@@ -65,14 +69,24 @@ pub enum Frozen {
 struct Seen {
     latest: Option<(Asset, Vec<u8>)>,
     next: Option<(Asset, Vec<u8>)>,
-    previous: Option<(Asset, Vec<u8>)>,
+    /// Only that it is there: its bytes decide nothing, and a failing read of them stops nothing.
+    previous: Option<Asset>,
 }
 
-/// The words a failure inside the window starts with.
-fn window(feed: &str, channel: Channel) -> String {
+/// The one command that closes a window: it makes only the closing rename, after planning
+/// everything again. The repository is named, and the run is not a dry one.
+pub fn close_command(repo: &str, channel: Channel) -> String {
     format!(
-        "THE FEED {feed} HAS NO {LATEST}: it is in the freeze's window; run `cf-publish feeds freeze --channel {}` again, now.",
+        "gh workflow run feeds.yml --repo {repo} --ref main -f operation=close -f channel={} -f dry_run=false",
         channel.name()
+    )
+}
+
+/// The words a failure with the window open starts with: the command is the way to close it.
+fn window(feed: &str, channel: Channel, repo: &str) -> String {
+    format!(
+        "THE FEED {feed} HAS NO {LATEST}: it is in the freeze's window. Close it with exactly: {}",
+        close_command(repo, channel)
     )
 }
 
@@ -113,7 +127,8 @@ fn read_seen(means: &Means, feed: &OldFeed) -> Result<Seen, Failure> {
             Some(asset) => Ok(Some((asset.clone(), means.api.bytes(asset)?))),
         }
     };
-    let (latest, next, previous) = (held(LATEST)?, held(NEXT)?, held(PREVIOUS)?);
+    let (latest, next) = (held(LATEST)?, held(NEXT)?);
+    let previous = release.asset(PREVIOUS).cloned();
     for asset in &release.assets {
         if ![LATEST, NEXT, PREVIOUS].contains(&asset.name.as_str()) {
             return Err(Failure::new(format!(
@@ -226,7 +241,7 @@ fn forward(
                 if closing_asks > CLOSE_ASKS {
                     return Err(Failure::new(format!(
                         "{} the state could not be read ({unread}), and step 4 did not answer",
-                        window(tag, channel)
+                        window(tag, channel, means.api.repo())
                     )));
                 }
                 thread::sleep(wait_of(means, closing_asks));
@@ -254,8 +269,11 @@ fn forward(
         match (&seen.latest, &seen.next, &seen.previous) {
             // The feed serves the bridge.
             (Some((_, bytes)), _, _) if *bytes == bridge.bytes => {
-                for (name, stray) in [(NEXT, &seen.next), (PREVIOUS, &seen.previous)] {
-                    if stray.is_some() {
+                for (name, stray) in [
+                    (NEXT, seen.next.is_some()),
+                    (PREVIOUS, seen.previous.is_some()),
+                ] {
+                    if stray {
                         delete(means, tag, name)?;
                         wrote = true;
                     }
@@ -266,30 +284,35 @@ fn forward(
                     Frozen::Already
                 });
             }
-            // The window: the feed has no latest.json.
+            // The window: the feed has no latest.json. A window this run did not open (its own
+            // step 3 was not sent) is not closed here: nothing is written, and the command that
+            // closes it is the answer.
             (None, next, _) => {
+                if !sent_3 {
+                    return Err(Failure::new(window(tag, channel, means.api.repo())));
+                }
                 closing_asks += 1;
                 if closing_asks > CLOSE_ASKS {
                     return Err(Failure::new(format!(
                         "{} step 4 was asked {CLOSE_ASKS} times and did not hold",
-                        window(tag, channel)
+                        window(tag, channel, means.api.repo())
                     )));
                 }
                 if closing_asks > 1 {
                     thread::sleep(wait_of(means, closing_asks));
                 }
                 match next {
+                    // The staged file this run verified before it opened the window.
                     Some((asset, bytes)) if *bytes == bridge.bytes => {
                         let _ = means.api.rename(asset, LATEST);
                         wrote = true;
                     }
-                    // A staged file that is not the bridge's is not renamed into place.
-                    Some(_) => {
-                        let _ = delete(means, tag, NEXT);
-                    }
-                    None => {
-                        let _ = upload(means, tag, LATEST, &bridge.bytes);
-                        wrote = true;
+                    // Anything else is not put in its place, and the stage is not deleted.
+                    _ => {
+                        return Err(Failure::new(format!(
+                            "{} the staged file is not the bridge's, or is gone, and nothing was written to put another in its place",
+                            window(tag, channel, means.api.repo())
+                        )))
                     }
                 }
             }
@@ -394,6 +417,9 @@ fn plan(means: &Means, channel: Channel) -> Result<Planned, Failure> {
                     manifest,
                     &bytes,
                 ));
+                // The files of the bridge and its sums are checked again here, as the offer
+                // checked them: a fault after a good offer must not be pinned.
+                found.extend(release_checks(means, release, &bridge_version, &bytes)?);
             }
         },
     }
@@ -457,9 +483,10 @@ fn mark_pinned(
 
 /// What a failure of the plan or of the steps says of the feeds: where the command could not read
 /// the state, or stopped inside the steps, a feed may be in the window (a run stopped earlier may
-/// have left it there, and this one could not see), and the first line says so. A refusal made
-/// from a state that was read, and says it changed nothing, is said as it is.
-fn windowed(failure: Failure, names: &[String], channel: Channel) -> Failure {
+/// have left it there, and this one could not see), and the first line says so and gives the one
+/// command that closes it. A refusal made from a state that was read, and says it changed nothing
+/// or begins with the window's own words, is said as it is.
+fn windowed(failure: Failure, names: &[String], channel: Channel, repo: &str) -> Failure {
     let said = failure.message();
     if said.starts_with("THE FEED ")
         || said.contains("and nothing was written")
@@ -468,33 +495,107 @@ fn windowed(failure: Failure, names: &[String], channel: Channel) -> Failure {
         return failure;
     }
     Failure::new(format!(
-        "THE FEED {} MAY HAVE NO {LATEST}: the freeze did not finish, so run `cf-publish feeds freeze --channel {}` again, now. ({said})",
+        "THE FEED {} MAY HAVE NO {LATEST}: the freeze did not finish. Look, and close it if it has none, with exactly: {} ({said})",
         names.join(" AND "),
-        channel.name()
+        close_command(repo, channel)
     ))
 }
 
-/// A feed a run left in the window is closed first, before the plan reads anything unrelated
-/// (the branch's rules, the new feeds): the one thing read is the old feed's own release and the
-/// bridge's file, and the verified staged file is renamed into place at once.
-fn recover(means: &Means, channel: Channel) -> Result<(), Failure> {
-    let bridge_version = means.manifest.bridge(channel).version.clone();
-    let tag = format!("v{bridge_version}");
+/// The old feeds of `channel` that have no `latest.json`, read from the release listing alone: no
+/// file is read, so nothing but the listing can fail.
+fn open_windows(means: &Means, channel: Channel) -> Result<Vec<String>, Failure> {
+    let mut open = Vec::new();
+    let releases = means.api.releases()?;
     for feed in means.manifest.frozen_at_bridge(channel) {
-        if read_seen(means, feed)?.latest.is_some() {
+        let release = releases.public(&feed.name)?.ok_or_else(|| {
+            Failure::new(format!(
+                "the old feed {} is not a public release",
+                feed.name
+            ))
+        })?;
+        if !release.has(LATEST) {
+            open.push(feed.name.clone());
+        }
+    }
+    Ok(open)
+}
+
+/// What `close` did for a feed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Closed {
+    /// The feed has its `latest.json`: there is no window.
+    NoWindow,
+    /// The staged file was renamed to `latest.json`.
+    Closed,
+    /// A dry run: the staged file would be renamed.
+    Would,
+}
+
+/// Closes a window, and does nothing else: the one command a freeze that left a feed with no
+/// `latest.json` prints. For each old feed of the channel that has no `latest.json`, everything is
+/// checked again (the plan of the freeze: the bridge's release, its files and sums, the new
+/// feeds), the staged file is read and held to the bridge's own bytes, and the staged file is
+/// renamed to `latest.json`: one call. The staged file is never deleted and no document is
+/// uploaded; where the staged file is missing or is not the bridge's, nothing is written.
+pub fn close(
+    means: &Means,
+    channel: Channel,
+    dry_run: bool,
+) -> Result<Vec<(String, Closed)>, Failure> {
+    let open = open_windows(means, channel)?;
+    let mut done: Vec<(String, Closed)> = Vec::new();
+    for feed in means.manifest.frozen_at_bridge(channel) {
+        if !open.contains(&feed.name) {
+            done.push((feed.name.clone(), Closed::NoWindow));
+        }
+    }
+    if open.is_empty() {
+        return Ok(done);
+    }
+    let still = |why: String| {
+        Failure::new(format!(
+            "{} Nothing was written: {why}",
+            window(&open.join(" AND "), channel, means.api.repo())
+        ))
+    };
+    let planned = plan(means, channel).map_err(|failure| still(failure.to_string()))?;
+    for feed in &planned.feeds {
+        if !open.contains(&feed.name) {
             continue;
         }
-        let releases = means.api.releases()?;
-        let asset = releases
-            .public(&tag)?
-            .and_then(|release| release.asset(LATEST))
-            .ok_or_else(|| Failure::new(format!("the bridge {tag} holds no {LATEST}")))?;
-        let bridge = Bridged {
-            bytes: means.api.bytes(asset)?,
+        let release = means
+            .api
+            .releases()?
+            .public(&feed.name)?
+            .cloned()
+            .ok_or_else(|| still(format!("the old feed {} is gone", feed.name)))?;
+        let Some(stage) = release.asset(NEXT) else {
+            return Err(still(format!(
+                "the old feed {} holds no {NEXT}, the file this closes it with, and no other document is put in its place",
+                feed.name
+            )));
         };
-        forward(means, feed, channel, &bridge, &bridge_version)?;
+        let staged = means.api.bytes(stage)?;
+        if staged != planned.bridge.bytes {
+            return Err(still(format!(
+                "the {NEXT} of {} is not the bridge's own {LATEST}, and is neither deleted nor installed",
+                feed.name
+            )));
+        }
+        if dry_run {
+            done.push((feed.name.clone(), Closed::Would));
+            continue;
+        }
+        means.api.rename(stage, LATEST).map_err(|why| {
+            Failure::new(format!(
+                "{} the closing rename of {} was refused ({why})",
+                window(&feed.name, channel, means.api.repo()),
+                feed.name
+            ))
+        })?;
+        done.push((feed.name.clone(), Closed::Closed));
     }
-    Ok(())
+    Ok(done)
 }
 
 /// Freezes the old feeds of `channel` at its bridge. With `dry_run` it plans and writes nothing.
@@ -509,10 +610,16 @@ pub fn freeze(
         .iter()
         .map(|feed| feed.name.clone())
         .collect();
-    if !dry_run {
-        recover(means, channel).map_err(|failure| windowed(failure, &names, channel))?;
+    let repo = means.api.repo();
+    // A window that is open is read from the listing alone, before the plan reads anything, and
+    // is not closed here.
+    let open =
+        open_windows(means, channel).map_err(|failure| windowed(failure, &names, channel, repo))?;
+    if !open.is_empty() {
+        return Err(Failure::new(window(&open.join(" AND "), channel, repo)));
     }
-    let planned = plan(means, channel).map_err(|failure| windowed(failure, &names, channel))?;
+    let planned =
+        plan(means, channel).map_err(|failure| windowed(failure, &names, channel, repo))?;
     if dry_run {
         return Ok(Vec::new());
     }
@@ -525,7 +632,7 @@ pub fn freeze(
             &planned.bridge,
             &planned.bridge_version,
         )
-        .map_err(|failure| windowed(failure, &names, channel))?;
+        .map_err(|failure| windowed(failure, &names, channel, repo))?;
         done.push((feed.name.clone(), frozen));
     }
     // Confirm through the API, prove, title, prove again.

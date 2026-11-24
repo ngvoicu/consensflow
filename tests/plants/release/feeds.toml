@@ -16,6 +16,7 @@ rule = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "feeds_rule"
 validity = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "feed_validity"]
 retained = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "feeds_retained"]
 release-steps = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "release_steps"]
+floor-proof = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "floor_and_proof"]
 prepare-update = ["cargo", "test", "--offline", "-p", "cf-release", "--test", "prepare_update"]
 xtask-verify = ["cargo", "test", "--offline", "-p", "xtask", "--lib", "--", "release::tests::verify"]
 
@@ -480,3 +481,226 @@ runs = ["publish-release"]
 file = "tools/cf-publish/src/api.rs"
 find = '''        call.extend(["--repo", self.repo]);'''
 replace = ''
+
+[[plant]]
+name = "feeds: a program's own minimum is not counted"
+meant = "a_program_that_needs_more_than_the_document_declares_is_refused_before_any_write"
+runs = ["floor-proof"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/floor.rs"
+find = 'Ok(Some(version)) => sources.push((name, version)),'
+replace = 'Ok(Some(_)) => {}'
+
+[[plant]]
+name = "feeds: the architecture entries of the plist are not counted"
+meant = "an_architecture_entry_of_the_plist_counts_as_the_archives_minimum"
+runs = ["floor-proof"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/floor.rs"
+find = 'let by_arch = "<key>LSMinimumSystemVersionByArchitecture</key>";'
+replace = 'let by_arch = "<key>NoSuchKey</key>";'
+
+[[plant]]
+name = "feeds: a plist that cannot be read is taken for no minimum"
+meant = "a_plist_that_cannot_be_read_is_refused_not_taken_for_no_minimum"
+runs = ["floor-proof"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/floor.rs"
+find = '.map_err(|why| format!("{INFO_PLIST} cannot be read: {why}"))?,'
+replace = '.unwrap_or_default(),'
+
+[[plant]]
+name = "feeds: the offer does not read the archive's minimum"
+meant = "the_offer_refuses_a_published_release_whose_program_needs_more_than_its_document_says"
+runs = ["floor-proof"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/offer.rs"
+find = '''    problems.extend(crate::floor::problems_of_bytes(
+        latest,
+        &archive_bytes,
+        api.runner().dir(),
+    ));
+'''
+replace = ''''''
+
+[[plant]]
+name = "feeds: a freeze does not check the bridge's files and sums again"
+meant = "a_freeze_checks_the_bridges_files_and_sums_again_before_it_writes"
+runs = ["floor-proof"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/freeze.rs"
+find = 'found.extend(release_checks(means, release, &bridge_version, &bytes)?);'
+replace = 'let _ = release;'
+
+[[plant]]
+name = "feeds: close renames a staged file without holding it to the bridge's bytes"
+meant = "a_staged_file_with_other_bytes_is_never_renamed_into_place_and_never_deleted_in_the_window"
+runs = ["freeze"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/freeze.rs"
+find = '        if staged != planned.bridge.bytes {'
+replace = '        if false {'
+
+[[plant]]
+name = "feeds: close reads the previous file"
+meant = "recovery_does_not_read_the_previous_file_so_its_failing_read_stops_nothing"
+runs = ["freeze"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/freeze.rs"
+find = '''        let staged = means.api.bytes(stage)?;
+'''
+replace = '''        let staged = means.api.bytes(stage)?;
+        if let Some(previous) = release.asset(PREVIOUS) {
+            let _ = means.api.bytes(previous)?;
+        }
+'''
+
+[[plant]]
+name = "feeds: a freeze writes into a window it did not open"
+meant = "a_feed_found_in_the_window_is_not_written_by_a_freeze_and_the_close_command_closes_it"
+runs = ["freeze"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/freeze.rs"
+find = '''                if !sent_3 {
+                    return Err(Failure::new(window(tag, channel, means.api.repo())));
+                }
+'''
+replace = ''''''
+
+[[plant.edit]]
+file = "tools/cf-publish/src/freeze.rs"
+find = '''    if !open.is_empty() {
+        return Err(Failure::new(window(&open.join(" AND "), channel, repo)));
+    }
+    let planned'''
+replace = "    let planned"
+
+[[plant]]
+name = "feeds: the proof does not ask without a header"
+meant = "a_request_with_no_accept_encoding_is_proved_too"
+runs = ["floor-proof"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/read.rs"
+find = '[Encoding::Absent, Encoding::Plain, Encoding::Gzip];'
+replace = '[Encoding::Plain, Encoding::Plain, Encoding::Gzip];'
+
+[[plant]]
+name = "feeds: an archive is read at a canonical name, not the document's address"
+meant = "the_archive_is_read_at_the_address_the_document_names_not_at_a_canonical_file_name"
+runs = ["floor-proof"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/prove.rs"
+find = '            url: format!("{download}/{tag}/{file}"),'
+replace = "            url: format!(\"{download}/{tag}/ConsensFlow_{}_aarch64.app.tar.gz\", tag.trim_start_matches('v')),"
+
+[[plant]]
+name = "feeds: the proof does not read the identities again after the public reads"
+meant = "an_archive_that_changes_in_the_api_while_it_is_read_is_proved_again"
+runs = ["floor-proof"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/prove.rs"
+find = '        if held_of(api, &after, manifest, public, release)?.0 == held {'
+replace = '        if { let _ = (&after, &held); true } {'
+
+[[plant]]
+name = "feeds: a tag's publication does not prove its own archive"
+meant = "a_tags_publication_proves_its_own_archive_at_the_address_its_document_gives"
+runs = ["floor-proof"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/cli.rs"
+find = '    prove_release_archive(&api, &public, &done.version).map_err(|failure| {'
+replace = '    Ok::<(), Failure>(()).map_err(|failure| {'
+
+[[plant]]
+name = "feeds: a retained release is held to a canonical archive, not the document's"
+meant = "a_retained_document_that_names_another_archive_of_the_same_release_is_held_to_that_one"
+runs = ["floor-proof"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/retained.rs"
+find = '        release.asset(&archive_file),'
+replace = '        release.asset(name_of(&assets.archive)),'
+
+[[plant]]
+name = "feeds: an empty download of a retained release passes"
+meant = "a_zero_byte_download_of_a_retained_release_is_refused"
+runs = ["floor-proof"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/retained.rs"
+find = '                if empty {'
+replace = '                if false {'
+
+[[plant]]
+name = "feeds: an empty host passes the shape"
+meant = "every_case_of_the_feed_validity_file_gets_the_verdict_the_app_gives"
+runs = ["validity"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/remote.rs"
+find = '    if host.is_empty() {'
+replace = '    if false {'
+
+[[plant]]
+name = "feeds: a port above 65535 passes the shape"
+meant = "every_case_of_the_feed_validity_file_gets_the_verdict_the_app_gives"
+runs = ["validity"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/remote.rs"
+find = 'Ok(number) if numeric && number <= 65535 => {}'
+replace = 'Ok(_) if numeric => {}'
+
+[[plant]]
+name = "feeds: a name beside version passes the shape"
+meant = "every_case_of_the_feed_validity_file_gets_the_verdict_the_app_gives"
+runs = ["validity"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/remote.rs"
+find = '        (Some(_), Some(_)) => problems.push('
+replace = '        (Some(_), Some(_)) => drop('
+
+[[plant]]
+name = "feeds: a numeric top-level url passes the shape"
+meant = "every_case_of_the_feed_validity_file_gets_the_verdict_the_app_gives"
+runs = ["validity"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/remote.rs"
+find = '''        Some(_) => problems.push(
+            "its top-level url is not text: the updater refuses the whole document".to_string(),
+        ),'''
+replace = '''        Some(_) => {}'''
+
+[[plant]]
+name = "feeds: a stray asset of an offered release passes"
+meant = "is_refused_with_a_file_that_is_no_file_of_the_release"
+runs = ["offer"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/offer.rs"
+find = '        if asset.name != SIGNATURE && !required.contains(&asset.name) {'
+replace = '        if false {'
+
+[[plant]]
+name = "feeds: a present signature of unsigned sums is not checked"
+meant = "is_refused_with_a_signature_of_its_sums_that_does_not_hold"
+runs = ["offer"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/offer.rs"
+find = '    if let Some(asset) = release.asset(SIGNATURE) {'
+replace = '    if let Some(asset) = release.asset(SIGNATURE).filter(|_| signed) {'

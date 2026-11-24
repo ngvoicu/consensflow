@@ -206,6 +206,8 @@ pub struct Built<'a> {
     /// The `.sig` file built beside the archive.
     pub signature: &'a [u8],
     pub archive: &'a [u8],
+    /// Where the archive is on disk: its own `Info.plist` and executables are read from it.
+    pub archive_path: &'a Path,
     /// The archive's members, as `tar -t` lists them.
     pub members: &'a [String],
 }
@@ -223,6 +225,7 @@ pub fn archive_problems(built: &Built) -> Vec<String> {
         latest,
         signature,
         archive,
+        archive_path,
         members,
     } = *built;
     let assets = ReleaseAssets::of(version);
@@ -251,6 +254,7 @@ pub fn archive_problems(built: &Built) -> Vec<String> {
             missing.join(", ")
         ));
     }
+    problems.extend(crate::floor::problems_of_archive(latest, archive_path));
     problems
 }
 
@@ -271,6 +275,7 @@ fn plan_of(publication: &Publication, means: &Means, version: &Version) -> Resul
     let signature = fs::read(on_disk(dir, &assets.signature)).unwrap_or_default();
     let members = (means.members)(&on_disk(dir, &assets.archive))?;
     let archive = fs::read(on_disk(dir, &assets.archive)).unwrap_or_default();
+    let archive_path = on_disk(dir, &assets.archive);
     let problems = archive_problems(&Built {
         version,
         repo,
@@ -278,6 +283,7 @@ fn plan_of(publication: &Publication, means: &Means, version: &Version) -> Resul
         latest: &latest,
         signature: &signature,
         archive: &archive,
+        archive_path: &archive_path,
         members: &members,
     });
     if problems.is_empty() {

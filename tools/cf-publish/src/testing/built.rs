@@ -190,9 +190,26 @@ pub fn built_files(version: &str) -> Files {
 /// [`built_files`] whose latest.json declares `minimum` as the macOS the build needs, as
 /// `prepare-update` writes it; none declares none.
 pub fn built_files_declaring(version: &str, minimum: Option<&str>) -> Files {
-    let files = built_files(version);
+    built_files_of(version, minimum, None)
+}
+
+/// [`built_files_declaring`] with the Mac archive given instead of the default one: its signature
+/// is made again, latest.json carries it, and the sums list the new archive.
+pub fn built_files_of(version: &str, minimum: Option<&str>, archive: Option<Vec<u8>>) -> Files {
+    let mut files = built_files(version);
+    if let Some(archive) = archive {
+        let name = archive_name(version);
+        let sig = super::signing::sign(&archive, &name);
+        let latest = files
+            .text("latest.json")
+            .replace(&archive_signature(version), &sig);
+        files = files
+            .with(&name, archive)
+            .with(&format!("{name}.sig"), sig)
+            .with("latest.json", latest);
+    }
     let Some(minimum) = minimum else {
-        return files;
+        return signed(files);
     };
     let latest = files.text("latest.json");
     let body = latest.trim_end().strip_suffix('}').expect("a JSON object");
@@ -200,6 +217,29 @@ pub fn built_files_declaring(version: &str, minimum: Option<&str>) -> Files {
         "latest.json",
         format!("{body},\"consensflow\":{{\"minimum_system\":{{\"macos\":\"{minimum}\"}}}}}}\n"),
     ))
+}
+
+/// The Mac archive of `version` whose `Info.plist` says `plist` (and, per architecture,
+/// `by_architecture`) and whose program, where `program` is given, is a Mach-O needing that macOS.
+pub fn archive_needing(
+    version: &str,
+    plist: &str,
+    by_architecture: &[(&str, &str)],
+    program: Option<&str>,
+) -> Vec<u8> {
+    let mut names = super::bundle_layout();
+    names.push(format!(
+        "ConsensFlow.app/Contents/Resources/release-{version}"
+    ));
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut contents = vec![(
+        "ConsensFlow.app/Contents/Info.plist",
+        info_plist(plist, by_architecture),
+    )];
+    if let Some(program) = program {
+        contents.push(("ConsensFlow.app/Contents/MacOS/app", macho_needing(program)));
+    }
+    archive_with(&names, &contents)
 }
 
 /// Whether `path` is one of the release's files, which SHA256SUMS lists: not
@@ -262,12 +302,65 @@ pub fn published_assets(files: &Files) -> Files {
 /// holding its own name), made as the release makes its own: what `tar -t`
 /// lists is what the old apps' updater is held to.
 pub fn archive_of(names: &[&str]) -> Vec<u8> {
+    archive_with(names, &[])
+}
+
+/// An `Info.plist` as the build writes one, naming the macOS it needs (`LSMinimumSystemVersion`)
+/// and, where given, one per architecture.
+pub fn info_plist(minimum: &str, by_architecture: &[(&str, &str)]) -> Vec<u8> {
+    let mut text = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\n<key>CFBundleExecutable</key><string>app</string>\n<key>LSMinimumSystemVersion</key><string>{minimum}</string>\n"
+    );
+    if !by_architecture.is_empty() {
+        text.push_str("<key>LSMinimumSystemVersionByArchitecture</key><dict>");
+        for (architecture, version) in by_architecture {
+            text.push_str(&format!(
+                "<key>{architecture}</key><string>{version}</string>"
+            ));
+        }
+        text.push_str("</dict>\n");
+    }
+    text.push_str("</dict></plist>\n");
+    text.into_bytes()
+}
+
+/// A thin arm64 Mach-O whose `LC_BUILD_VERSION` says it needs macOS `minimum` (`26.0`).
+pub fn macho_needing(minimum: &str) -> Vec<u8> {
+    let mut parts = minimum
+        .split('.')
+        .map(|part| part.parse::<u32>().expect("a number"));
+    let packed = (parts.next().unwrap_or(0) << 16)
+        | (parts.next().unwrap_or(0) << 8)
+        | parts.next().unwrap_or(0);
+    let mut command = Vec::new();
+    for word in [0x32u32, 24, 1, packed, 0, 0] {
+        command.extend(word.to_le_bytes());
+    }
+    let mut file = Vec::new();
+    for word in [0xfeed_facf_u32, 0x0100_000c, 0, 2, 1, 24, 0, 0] {
+        file.extend(word.to_le_bytes());
+    }
+    file.extend(command);
+    file
+}
+
+/// The files of `archive_of`, with the content of some given (a path in the archive and its
+/// bytes): the `Info.plist` and the program of a build that needs another macOS than the default.
+pub fn archive_with(names: &[&str], contents: &[(&str, Vec<u8>)]) -> Vec<u8> {
     let dir = TempDir::new("archive");
     let tree = dir.path().join("tree");
+    let plist = "ConsensFlow.app/Contents/Info.plist";
     for name in names {
         let target = tree.join(name);
         fs::create_dir_all(target.parent().expect("a file has a folder")).expect("a folder");
-        fs::write(target, name).expect("a file");
+        let given = contents.iter().find(|(path, _)| path == name);
+        let data = match given {
+            Some((_, data)) => data.clone(),
+            // The default build needs macOS 13.5, as the bridges do.
+            None if *name == plist => info_plist("13.5", &[]),
+            None => name.as_bytes().to_vec(),
+        };
+        fs::write(target, data).expect("a file");
     }
     let target = dir.path().join("archive.tar.gz");
     // The test starts what it archives with.

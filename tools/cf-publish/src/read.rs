@@ -30,10 +30,13 @@ pub struct Refusal {
 /// What a read found: the thing read, or why there is none.
 pub type Fetched<T> = Result<T, Refusal>;
 
-/// How a client asks: the apps' HTTP clients may or may not ask for a compressed body, so a
-/// proof reads both.
+/// How a client asks: the apps' HTTP clients and the installers' `curl` may or may not ask for a
+/// compressed body, so a proof reads every form.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Encoding {
+    /// No `Accept-Encoding` header at all, as the shell installer's `curl` and a client that sets
+    /// none ask.
+    Absent,
     /// `Accept-Encoding: identity`, exactly.
     Plain,
     /// `Accept-Encoding: gzip`, exactly, the body decoded.
@@ -41,10 +44,13 @@ pub enum Encoding {
 }
 
 impl Encoding {
-    pub const BOTH: [Encoding; 2] = [Encoding::Plain, Encoding::Gzip];
+    /// The three ways a client asks: no header, `identity` and `gzip`. A host that varies on the
+    /// header can serve a different body to each.
+    pub const ALL: [Encoding; 3] = [Encoding::Absent, Encoding::Plain, Encoding::Gzip];
 
     pub fn name(self) -> &'static str {
         match self {
+            Encoding::Absent => "no Accept-Encoding",
             Encoding::Plain => "plain",
             Encoding::Gzip => "gzip",
         }
@@ -114,6 +120,7 @@ fn get_in_process(url: &str, encoding: Encoding) -> Fetched<Vec<u8>> {
         let mut stream =
             std::net::TcpStream::connect(host).map_err(|cause| unreachable(&cause.to_string()))?;
         let accept = match encoding {
+            Encoding::Absent => "",
             Encoding::Plain => "Accept-Encoding: identity\r\n",
             Encoding::Gzip => "Accept-Encoding: gzip\r\n",
         };
@@ -199,6 +206,8 @@ fn fetch(
     // longer list (`deflate, gzip`), and a host that varies on the header serves another body to
     // it than to the exact one. A decoded body is asked for with the exact header too.
     match encoding {
+        // curl sends no `Accept-Encoding` unless it is asked to.
+        Encoding::Absent => {}
         Encoding::Plain => args.extend(["--header", "Accept-Encoding: identity"]),
         Encoding::Gzip => args.extend(["--header", "Accept-Encoding: gzip", "--compressed"]),
     }
@@ -263,14 +272,14 @@ pub fn body(url: &str, encoding: Encoding) -> Fetched<Vec<u8>> {
     Ok(body)
 }
 
-/// The SHA-256 of what `url` serves, read as it streams.
-pub fn sha256(url: &str) -> Fetched<String> {
+/// The SHA-256 of what `url` serves a client asking in `encoding`, read as it streams.
+pub fn sha256(url: &str, encoding: Encoding) -> Fetched<String> {
     #[cfg(feature = "test-support")]
     if IN_PROCESS.load(std::sync::atomic::Ordering::SeqCst) {
-        return get_in_process(url, Encoding::Plain).map(|bytes| crate::digest::sha256_hex(&bytes));
+        return get_in_process(url, encoding).map(|bytes| crate::digest::sha256_hex(&bytes));
     }
     let mut hash = Sha256::new();
-    fetch(url, Encoding::Plain, HASH_LIMIT, |bytes| hash.update(bytes))?;
+    fetch(url, encoding, HASH_LIMIT, |bytes| hash.update(bytes))?;
     Ok(hex(&hash.finalize()))
 }
 

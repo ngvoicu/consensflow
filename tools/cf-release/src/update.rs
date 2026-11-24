@@ -24,6 +24,10 @@ mod channel;
 mod date;
 mod feed;
 mod info;
+/// The Mach-O reader `cf-publish` compiles too: one reader, so that the document is written and
+/// held to the same minimum.
+#[path = "../../cf-publish/src/macho.rs"]
+mod macho;
 mod signature;
 mod tree;
 

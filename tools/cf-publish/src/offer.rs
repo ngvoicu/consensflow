@@ -139,7 +139,7 @@ fn signs_sums(version: &Version, manifest: &Manifest) -> bool {
 
 /// What is wrong with the release as GitHub holds it, for it to be offered. Reads through the API
 /// only.
-fn release_checks(
+pub(crate) fn release_checks(
     means: &Means,
     release: &Release,
     version: &Version,
@@ -162,6 +162,17 @@ fn release_checks(
             Some(_) => {}
         }
     }
+    // Nothing else is a file of the release: a stray asset is refused, as xtask's `release verify`
+    // refuses it.
+    let required = required_files(version, signed);
+    for asset in &release.assets {
+        if asset.name != SIGNATURE && !required.contains(&asset.name) {
+            problems.push(format!(
+                "the release {} holds {}, which is no file of it",
+                release.tag, asset.name
+            ));
+        }
+    }
     if !problems.is_empty() {
         return Ok(problems);
     }
@@ -181,6 +192,11 @@ fn release_checks(
     let signature_bytes = api.bytes(signature)?;
     problems.extend(release_problems(latest, release, Some(&signature_bytes)));
     let archive_bytes = api.bytes(archive)?;
+    problems.extend(crate::floor::problems_of_bytes(
+        latest,
+        &archive_bytes,
+        api.runner().dir(),
+    ));
     problems.extend(signature_problems(
         means.key,
         &signature_bytes,
@@ -190,12 +206,10 @@ fn release_checks(
     // The list of the files' hashes is held to the files for every release; its signature is
     // checked wherever the release has one to carry.
     let sums = api.bytes(release.asset(SUMS).ok_or_else(|| Failure::new("no sums"))?)?;
-    if signed {
-        let sig = api.bytes(
-            release
-                .asset(SIGNATURE)
-                .ok_or_else(|| Failure::new("no sums signature"))?,
-        )?;
+    // Where a signature is there it is checked, for the release that must carry one and for the
+    // one that may lack it alike.
+    if let Some(asset) = release.asset(SIGNATURE) {
+        let sig = api.bytes(asset)?;
         if let Err(why) = check_signature(means.key, &sig, &sums, &signed_name(version)) {
             problems.push(format!("{SIGNATURE} does not hold: {why}"));
         }

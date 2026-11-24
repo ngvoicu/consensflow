@@ -16,6 +16,10 @@ pub const VERSION: &str = "CFBundleShortVersionString";
 /// older one, so this, and not the configuration it was made from, is the floor of the artifact.
 pub const MINIMUM: &str = "LSMinimumSystemVersion";
 
+/// The oldest macOS the bundle needs per architecture (`LSMinimumSystemVersionByArchitecture`): a
+/// dictionary of architecture to version.
+pub const MINIMUM_BY_ARCHITECTURE: &str = "LSMinimumSystemVersionByArchitecture";
+
 /// What an `Info.plist` says.
 pub struct Info(Dictionary);
 
@@ -26,6 +30,26 @@ impl Info {
             Value::Dictionary(dictionary) => Some(Self(dictionary)),
             _ => None,
         }
+    }
+
+    /// Each architecture's minimum, `(architecture, version text)`: none where the key is absent,
+    /// an error where it is there and is not a dictionary of text.
+    pub fn by_architecture(&self) -> Result<Vec<(String, String)>, String> {
+        let Some(value) = self.0.get(MINIMUM_BY_ARCHITECTURE) else {
+            return Ok(Vec::new());
+        };
+        let dictionary = value
+            .as_dictionary()
+            .ok_or_else(|| format!("{MINIMUM_BY_ARCHITECTURE} is not a dictionary"))?;
+        dictionary
+            .iter()
+            .map(|(architecture, version)| {
+                version
+                    .as_string()
+                    .map(|text| (architecture.clone(), text.to_string()))
+                    .ok_or_else(|| format!("{MINIMUM_BY_ARCHITECTURE} {architecture} is not text"))
+            })
+            .collect()
     }
 
     /// The text under `key`, if it holds some.

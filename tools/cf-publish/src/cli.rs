@@ -15,6 +15,9 @@
 //!     offers a published release on the new feeds it serves, forward only
 //! cf-publish feeds freeze --channel alpha|stable [--dry-run]
 //!     once at each bridge: the old feed's last write
+//! cf-publish feeds close --channel alpha|stable [--dry-run]
+//!     closes the window a freeze left (the old feed with no latest.json), by one rename and
+//!     nothing else, after planning everything again
 //! cf-publish feeds prove [--tag v<version>] [--archives]
 //!     writes nothing: reads the five public addresses until each serves what the API holds
 //! cf-publish sums --dir <dist> --version <v>
@@ -42,12 +45,12 @@ use std::time::Duration;
 use crate::api::Api;
 use crate::assets::members_of;
 use crate::failure::Failure;
-use crate::freeze::{freeze, Frozen};
+use crate::freeze::{close, freeze, Closed, Frozen};
 use crate::gh::{ProcessGh, Runner};
 use crate::init::{init, Inited};
 use crate::manifest::Manifest;
 use crate::offer::{offer, Means, Source};
-use crate::prove::{prove, Public};
+use crate::prove::{prove, prove_release_archive, Public};
 use crate::publish::{
     archive_problems, publish_release, Built, Means as PublishMeans, Publication, Writes,
 };
@@ -301,10 +304,13 @@ fn feeds(args: &[String], env: &Environment, out: &mut dyn Write) -> Result<u8, 
     let result = feeds_run(args, env, out, &calls);
     let calls = calls.into_inner();
     match result {
-        Ok(status) => {
+        // The calls come before what the run wrote, so that the last line a run ends with is the
+        // one that says what it wrote.
+        Ok((status, wrote)) => {
             for line in calls {
                 writeln!(out, "feeds: {line}")?;
             }
+            writeln!(out, "feeds: {wrote}")?;
             Ok(status)
         }
         Err(failure) if calls.is_empty() => Err(failure),
@@ -324,7 +330,7 @@ fn feeds_run(
     env: &Environment,
     out: &mut dyn Write,
     calls: &RefCell<Vec<String>>,
-) -> Result<u8, Failure> {
+) -> Result<(u8, String), Failure> {
     let (command, rest) = args.split_first().map_or((None, &[][..]), |(first, rest)| {
         (Some(first.as_str()), rest)
     });
@@ -410,6 +416,31 @@ fn feeds_run(
                 ));
             }
         }
+        Some("close") => {
+            let channel = options
+                .get("channel")
+                .and_then(Channel::from_name)
+                .ok_or_else(|| Failure::new("close needs --channel alpha or stable"))?;
+            let mut closed = false;
+            for (feed, did) in close(&means, channel, dry)? {
+                closed |= did == Closed::Closed;
+                say(format!(
+                    "{feed}: {}",
+                    match did {
+                        Closed::NoWindow => "has its latest.json: nothing to close",
+                        Closed::Closed => "its staged file is now its latest.json",
+                        Closed::Would =>
+                            "its staged file would be renamed to latest.json (a dry run)",
+                    }
+                ));
+            }
+            if closed {
+                say(format!(
+                    "the window is closed: now run `cf-publish feeds freeze --channel {}` to finish the freeze",
+                    channel.name()
+                ));
+            }
+        }
         Some("prove") => {
             let version = match options.get("tag") {
                 Some(tag) => Some(tag.strip_prefix('v').map_or_else(
@@ -432,12 +463,11 @@ fn feeds_run(
         }
         _ => {
             return Err(Failure::new(
-                "usage: cf-publish feeds init|offer|freeze|prove",
+                "usage: cf-publish feeds init|offer|freeze|close|prove",
             ))
         }
     }
-    say(tally.said());
-    Ok(0)
+    Ok((0, tally.said()))
 }
 
 /// `cf-publish release …`.
@@ -511,6 +541,7 @@ fn check_archive(options: &Options, env: &Environment, out: &mut dyn Write) -> R
         latest: &latest,
         signature: &signature,
         archive: &bytes,
+        archive_path: Path::new(archive),
         members: &members,
     });
     if !problems.is_empty() {
@@ -589,6 +620,19 @@ fn publish(options: &Options, env: &Environment, out: &mut dyn Write) -> Result<
             done.version
         ))
     })?;
+    // And its own archive, which no feed names yet: it downloads at the address its document
+    // gives, in each way a client asks, as the API lists it.
+    prove_release_archive(&api, &public, &done.version).map_err(|failure| {
+        Failure::new(format!(
+            "the release {} was published, and its archive failed its proof: {failure}",
+            done.version
+        ))
+    })?;
+    writeln!(
+        out.borrow_mut(),
+        "release: the archive of {} downloads as the API lists it, asked for in each way",
+        done.version
+    )?;
     writeln!(
         out.borrow_mut(),
         "release: every public address serves what the API holds"

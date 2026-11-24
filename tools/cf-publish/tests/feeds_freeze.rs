@@ -133,51 +133,77 @@ fn a_staged_file_with_other_bytes_is_deleted_and_sent_again() {
 }
 
 #[test]
-fn a_feed_found_in_the_window_is_closed_by_the_same_command() {
+fn a_feed_found_in_the_window_is_not_written_by_a_freeze_and_the_close_command_closes_it() {
     let world = ready();
     // As a run stopped between its two renames left it.
     let old = world.bytes(FEED).expect("the old file");
     world.github.remove(FEED, "latest.json");
     world.github.set_asset(FEED, PREVIOUS, &old);
     world.github.set_asset(FEED, NEXT, bridge_bytes(&world));
-    world.freeze(Channel::Alpha).expect("freeze");
+    let writes = world.github.mutation_count();
+    let said = world
+        .freeze(Channel::Alpha)
+        .expect_err("a freeze writes nothing to a window it did not open")
+        .to_string();
+    assert_eq!(
+        said.lines().next().unwrap(),
+        "THE FEED feed-alpha HAS NO latest.json: it is in the freeze's window. Close it with exactly: gh workflow run feeds.yml --repo ngvoicu/consensflow --ref main -f operation=close -f channel=alpha -f dry_run=false",
+        "{said}"
+    );
+    assert_eq!(world.github.mutation_count(), writes, "nothing was written");
+    assert_eq!(world.bytes(FEED), None);
+    // The one closing command makes one rename and nothing else.
+    world.close(Channel::Alpha).expect("close");
+    assert_eq!(world.github.mutation_count(), writes + 1);
     assert_eq!(world.bytes(FEED), Some(bridge_bytes(&world)));
-    assert_eq!(names(&world), ["latest.json"]);
     never_deleted_the_stage_while_the_feed_lacked_its_file(&world);
+    // And the freeze then finishes what is left.
+    world.freeze(Channel::Alpha).expect("freeze");
+    assert_eq!(names(&world), ["latest.json"]);
 }
 
 #[test]
-fn a_staged_file_with_other_bytes_is_never_renamed_into_place_in_the_window() {
+fn a_staged_file_with_other_bytes_is_never_renamed_into_place_and_never_deleted_in_the_window() {
     let world = ready();
     let old = world.bytes(FEED).expect("the old file");
     world.github.remove(FEED, "latest.json");
     world.github.set_asset(FEED, PREVIOUS, &old);
     world.github.set_asset(FEED, NEXT, b"half an upload");
-    world.freeze(Channel::Alpha).expect("freeze");
-    assert_eq!(
-        world.bytes(FEED),
-        Some(bridge_bytes(&world)),
-        "the feed serves the bridge's bytes, not the staged junk"
-    );
-    assert_eq!(names(&world), ["latest.json"]);
+    let writes = world.github.mutation_count();
+    for refused in [
+        world.freeze(Channel::Alpha).map(|_| ()),
+        world.close(Channel::Alpha).map(|_| ()),
+    ] {
+        let said = refused.expect_err("nothing is installed").to_string();
+        assert!(
+            said.starts_with("THE FEED feed-alpha HAS NO latest.json"),
+            "{said}"
+        );
+    }
+    assert_eq!(world.github.mutation_count(), writes, "nothing was written");
+    assert_eq!(world.bytes(FEED), None, "the junk is not the feed");
+    assert!(names(&world).contains(&NEXT.to_string()), "the stage stays");
 }
 
 #[test]
-fn a_feed_with_no_latest_json_and_no_staged_file_gets_the_bridges_bytes_never_a_deleted_stage() {
+fn a_feed_with_no_latest_json_and_no_staged_file_gets_no_document_installed() {
     let world = ready();
     let old = world.bytes(FEED).expect("the old file");
     world.github.remove(FEED, "latest.json");
     world.github.set_asset(FEED, PREVIOUS, &old);
-    world.freeze(Channel::Alpha).expect("freeze");
-    assert_eq!(world.bytes(FEED), Some(bridge_bytes(&world)));
-    assert_eq!(names(&world), ["latest.json"]);
-    // At no moment was the staged file deleted while the feed lacked its file.
-    for call in world.github.trace() {
-        let line = call.args.join(" ");
-        if line.contains("delete-asset") && line.contains(NEXT) {
-            panic!("the staged file was deleted: {line}");
-        }
+    let writes = world.github.mutation_count();
+    for refused in [
+        world.freeze(Channel::Alpha).map(|_| ()),
+        world.close(Channel::Alpha).map(|_| ()),
+    ] {
+        refused.expect_err("no document is put in its place");
     }
+    assert_eq!(
+        world.github.mutation_count(),
+        writes,
+        "nothing was uploaded"
+    );
+    assert_eq!(world.bytes(FEED), None);
 }
 
 #[test]
@@ -198,7 +224,7 @@ fn the_closing_rename_is_asked_again_and_a_few_failures_do_not_stop_the_freeze()
 }
 
 #[test]
-fn a_closing_rename_that_never_holds_fails_with_the_feed_named_in_the_first_line_and_a_rerun_restores_it(
+fn a_closing_rename_that_never_holds_fails_with_the_close_command_in_the_first_line_and_close_restores_it(
 ) {
     let world = ready();
     // The closing rename (of the staged file) never holds; putting the old file back would.
@@ -220,10 +246,7 @@ fn a_closing_rename_that_never_holds_fails_with_the_feed_named_in_the_first_line
         first.starts_with("THE FEED feed-alpha HAS NO latest.json"),
         "{first}"
     );
-    assert!(
-        first.contains("cf-publish feeds freeze --channel alpha"),
-        "{first}"
-    );
+    assert!(first.contains("gh workflow run feeds.yml --repo ngvoicu/consensflow --ref main -f operation=close -f channel=alpha -f dry_run=false"), "{first}");
     world.github.clear_fail();
     assert_eq!(world.bytes(FEED), None, "the feed is in the window");
     assert!(world
@@ -240,14 +263,14 @@ fn a_closing_rename_that_never_holds_fails_with_the_feed_named_in_the_first_line
         "the staged file stays"
     );
     world
-        .freeze(Channel::Alpha)
-        .expect("one unfaulted rerun restores the file");
+        .freeze_attended(Channel::Alpha)
+        .expect("the close command, then the freeze, restore the file");
     assert_eq!(world.bytes(FEED), Some(bridge_bytes(&world)));
     assert_eq!(names(&world), ["latest.json"]);
 }
 
 #[test]
-fn a_process_that_stops_between_the_two_renames_leaves_the_window_and_the_rerun_closes_it() {
+fn a_process_that_stops_between_the_two_renames_leaves_the_window_and_close_closes_it() {
     // Which call is the first rename, in a clean run.
     let probe = ready();
     let start = probe.github.calls().len();
@@ -268,8 +291,18 @@ fn a_process_that_stops_between_the_two_renames_leaves_the_window_and_the_rerun_
     assert!(stopped.is_err_and(|payload| payload.is::<Stopped>()));
     world.github.clear_fail();
     assert_eq!(world.bytes(FEED), None, "stopped inside the window");
-    world.freeze(Channel::Alpha).expect("the rerun closes it");
+    let writes = world.github.mutation_count();
+    world
+        .freeze(Channel::Alpha)
+        .expect_err("a rerun writes nothing to it");
+    assert_eq!(world.github.mutation_count(), writes);
+    world
+        .close(Channel::Alpha)
+        .expect("the one command closes it");
     assert_eq!(world.bytes(FEED), Some(bridge_bytes(&world)));
+    world
+        .freeze(Channel::Alpha)
+        .expect("and the freeze finishes");
     assert_eq!(names(&world), ["latest.json"]);
 }
 
@@ -406,9 +439,9 @@ fn the_closing_rename_is_the_very_next_call_after_the_opening_one() {
 }
 
 #[test]
-fn an_interrupted_recovery_closes_the_window_whatever_unrelated_reads_fail() {
-    // A run stopped at the opening rename. The branch's rules, which no step of the closing needs,
-    // fail from then on; the one command still closes the old feed's window.
+fn close_plans_everything_again_so_an_unrelated_failing_read_stops_it_and_writes_nothing() {
+    // A run stopped at the opening rename. The branch's rules fail from then on: the command that
+    // closes the window checks everything again, so it stops, and nothing is written for it.
     let probe = ready();
     let start = probe.github.calls().len();
     probe.freeze(Channel::Alpha).expect("clean");
@@ -429,13 +462,90 @@ fn an_interrupted_recovery_closes_the_window_whatever_unrelated_reads_fail() {
     world
         .github
         .fail_endpoint("rules/branches", "gh: Service Unavailable (HTTP 503)");
-    let _ = world.freeze(Channel::Alpha);
+    let writes = world.github.mutation_count();
+    let said = world
+        .close(Channel::Alpha)
+        .expect_err("it checks everything again");
+    assert!(said.message().starts_with("THE FEED feed-alpha"), "{said}");
+    assert_eq!(world.github.mutation_count(), writes);
     world.github.clear_fail();
-    assert_eq!(
-        world.bytes(FEED),
-        Some(bridge_bytes(&world)),
-        "the window was closed first"
+    world
+        .close(Channel::Alpha)
+        .expect("once the read answers it closes");
+    assert_eq!(world.bytes(FEED), Some(bridge_bytes(&world)));
+}
+
+#[test]
+fn recovery_does_not_read_the_previous_file_so_its_failing_read_stops_nothing() {
+    let probe = ready();
+    let start = probe.github.calls().len();
+    probe.freeze(Channel::Alpha).expect("clean");
+    let at = probe
+        .github
+        .calls()
+        .iter()
+        .skip(start)
+        .position(|args| rename_any(args))
+        .unwrap()
+        + start;
+    let world = ready();
+    world.github.stop_at(at, true);
+    let stopped = catch_unwind(AssertUnwindSafe(|| world.freeze(Channel::Alpha)));
+    assert!(stopped.is_err_and(|payload| payload.is::<Stopped>()));
+    world.github.clear_fail();
+    // Only the read of `latest.previous.json` fails.
+    let handle = world.github.handle();
+    let previous = handle.asset_id(FEED, PREVIOUS).expect("the previous file");
+    world.github.fail_endpoint(
+        &format!("/releases/assets/{previous}"),
+        "gh: Service Unavailable (HTTP 503)",
     );
+    world
+        .close(Channel::Alpha)
+        .expect("close needs no byte of it");
+    assert_eq!(world.bytes(FEED), Some(bridge_bytes(&world)));
+    world.github.clear_fail();
+}
+
+#[test]
+fn a_bridge_document_that_changed_after_the_window_opened_is_not_installed() {
+    // The candidate is mutable: the bridge tag's `latest.json` is replaced by a later release's
+    // document (declaring 26.0) after the freeze opened the window.
+    let probe = ready();
+    let start = probe.github.calls().len();
+    probe.freeze(Channel::Alpha).expect("clean");
+    let at = probe
+        .github
+        .calls()
+        .iter()
+        .skip(start)
+        .position(|args| rename_any(args))
+        .unwrap()
+        + start;
+    let world = ready();
+    world.github.stop_at(at, true);
+    let stopped = catch_unwind(AssertUnwindSafe(|| world.freeze(Channel::Alpha)));
+    assert!(stopped.is_err_and(|payload| payload.is::<Stopped>()));
+    world.github.clear_fail();
+    let changed = world
+        .latest(GUARD)
+        .replace("\"notes\":\"notes\"", "\"notes\":\"a later document\"");
+    assert_ne!(changed, world.latest(GUARD));
+    world
+        .github
+        .set_asset(&format!("v{GUARD}"), "latest.json", changed);
+    let writes = world.github.mutation_count();
+    let said = world
+        .close(Channel::Alpha)
+        .expect_err("the bridge is not what it was");
+    assert!(said.message().starts_with("THE FEED feed-alpha"), "{said}");
+    assert_eq!(
+        world.github.mutation_count(),
+        writes,
+        "nothing was installed or deleted"
+    );
+    assert_eq!(world.bytes(FEED), None);
+    assert!(names(&world).contains(&NEXT.to_string()));
 }
 
 #[test]

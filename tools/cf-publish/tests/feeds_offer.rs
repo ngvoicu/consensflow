@@ -497,6 +497,35 @@ mod the_release_cut_from_a_tree_that_signs_no_sums {
     }
 
     #[test]
+    fn is_refused_with_a_signature_of_its_sums_that_does_not_hold() {
+        let world = world_with(|assets| {
+            assets.push(("SHA256SUMS.sig".to_string(), b"not a signature".to_vec()));
+        });
+        let said = world
+            .offer(STABLE_GUARD)
+            .expect_err("a present signature is checked");
+        assert!(
+            said.to_string().contains("SHA256SUMS.sig does not hold"),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn is_refused_with_a_file_that_is_no_file_of_the_release() {
+        let world = world_with(|assets| {
+            assets.push(("extra.txt".to_string(), b"nobody built this".to_vec()));
+        });
+        let said = world
+            .offer(STABLE_GUARD)
+            .expect_err("a stray asset is refused");
+        assert!(
+            said.to_string()
+                .contains("extra.txt, which is no file of it"),
+            "{said}"
+        );
+    }
+
+    #[test]
     fn is_refused_when_a_file_is_not_the_one_its_sums_list() {
         let world = world_with(|assets| {
             for (name, data) in assets.iter_mut() {

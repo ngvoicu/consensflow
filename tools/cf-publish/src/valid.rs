@@ -19,6 +19,7 @@ use serde_json::Value;
 use crate::api::Release;
 use crate::assets::TARGET;
 use crate::manifest::numbers;
+pub use crate::remote::is_rfc3339;
 use crate::sums::check_archive_signature;
 use crate::version::{Channel, Version};
 
@@ -30,68 +31,6 @@ pub const NOTES_LIMIT: usize = 64 * 1024;
 
 fn field<'a>(document: &'a Value, name: &str) -> Option<&'a Value> {
     document.get(name)
-}
-
-/// Whether `text` is a date and time as RFC 3339 writes one.
-pub fn is_rfc3339(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    let digits = |from: usize, to: usize| {
-        bytes
-            .get(from..to)
-            .is_some_and(|part| part.iter().all(u8::is_ascii_digit))
-    };
-    let number = |from: usize, to: usize| -> u32 { text[from..to].parse().unwrap_or(u32::MAX) };
-    if bytes.len() < 20
-        || !(digits(0, 4)
-            && bytes[4] == b'-'
-            && digits(5, 7)
-            && bytes[7] == b'-'
-            && digits(8, 10)
-            && matches!(bytes[10], b'T' | b't')
-            && digits(11, 13)
-            && bytes[13] == b':'
-            && digits(14, 16)
-            && bytes[16] == b':'
-            && digits(17, 19))
-    {
-        return false;
-    }
-    let (year, month, day) = (number(0, 4), number(5, 7), number(8, 10));
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let longest = match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if leap => 29,
-        2 => 28,
-        _ => return false,
-    };
-    if day < 1 || day > longest || number(11, 13) > 23 || number(14, 16) > 59 || number(17, 19) > 59
-    {
-        return false;
-    }
-    let mut at = 19;
-    if bytes[at] == b'.' {
-        let start = at + 1;
-        at = start;
-        while bytes.get(at).is_some_and(u8::is_ascii_digit) {
-            at += 1;
-        }
-        if at == start {
-            return false;
-        }
-    }
-    match &bytes[at..] {
-        [b'Z' | b'z'] => true,
-        [b'+' | b'-', ..] => {
-            bytes.len() == at + 6
-                && digits(at + 1, at + 3)
-                && bytes[at + 3] == b':'
-                && digits(at + 4, at + 6)
-                && number(at + 1, at + 3) <= 23
-                && number(at + 4, at + 6) <= 59
-        }
-        _ => false,
-    }
 }
 
 /// The archive address a latest.json names for the Mac, as the app requires it.
@@ -120,54 +59,6 @@ fn address_problems(url: &str, repo: &str, version: &Version) -> Option<String> 
         return wrong("its file is not a versioned .app.tar.gz");
     }
     None
-}
-
-/// Whether `url` has a scheme, as an absolute URL does: a relative one is refused by the Mac
-/// updater, which reads the whole platform map of the document.
-fn is_absolute(url: &str) -> bool {
-    let Some((scheme, rest)) = url.split_once(':') else {
-        return false;
-    };
-    let mut letters = scheme.chars();
-    letters
-        .next()
-        .is_some_and(|first| first.is_ascii_alphabetic())
-        && letters.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
-        && (!matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https")
-            || rest
-                .strip_prefix("//")
-                .is_some_and(|host| !host.starts_with('/')))
-}
-
-/// What is wrong with the platform map as the Mac updater reads it: every entry, whatever
-/// platform it is for, is an object with an absolute `url` and a `signature`, or the updater
-/// refuses the whole document.
-fn platforms_problems(document: &Value) -> Vec<String> {
-    let Some(platforms) = document.get("platforms") else {
-        return Vec::new();
-    };
-    let Some(platforms) = platforms.as_object() else {
-        return vec!["its platforms are not a map".to_string()];
-    };
-    let mut problems = Vec::new();
-    for (name, entry) in platforms {
-        let url = entry.get("url").and_then(Value::as_str);
-        match url {
-            Some(url) if is_absolute(url) => {}
-            Some(url) => problems.push(format!(
-                "its {name} entry's address {url:?} is not an absolute URL: the updater refuses the whole map"
-            )),
-            None => problems.push(format!(
-                "its {name} entry has no address: the updater refuses the whole map"
-            )),
-        }
-        if entry.get("signature").and_then(Value::as_str).is_none() {
-            problems.push(format!(
-                "its {name} entry has no signature text: the updater refuses the whole map"
-            ));
-        }
-    }
-    problems
 }
 
 /// What is wrong with `latest` as a feed's document for `channel`, as the installed app reads it:
@@ -236,12 +127,13 @@ pub fn document_problems(
                 ));
             }
         }
-        Some(_) => problems.push("its notes are not text".to_string()),
+        Some(_) => {} // not text: the shape says so
     }
-    match field(&document, "pub_date").and_then(Value::as_str) {
-        Some(date) if is_rfc3339(date) => {}
-        Some(date) => problems.push(format!("its pub_date {date:?} is not an RFC 3339 time")),
-        None => problems.push("it has no pub_date".to_string()),
+    // The shape the updater reads (its fields' types, the dates, every address): the one function
+    // the app compiles too.
+    problems.extend(crate::remote::shape_problems(&document));
+    if field(&document, "pub_date").is_none_or(Value::is_null) {
+        problems.push("it has no pub_date".to_string());
     }
     let entry = document
         .get("platforms")
@@ -268,7 +160,6 @@ pub fn document_problems(
             }
         }
     }
-    problems.extend(platforms_problems(&document));
     for (pointer, what) in [
         ("/consensflow", "consensflow"),
         ("/consensflow/minimum_system", "consensflow.minimum_system"),
@@ -304,6 +195,17 @@ pub fn archive_name_of(latest: &[u8]) -> Option<String> {
         .get("url")?
         .as_str()?;
     url.rsplit('/').next().map(str::to_string)
+}
+
+/// The address the document gives the Mac archive, exactly as it is written.
+pub fn archive_url_of(latest: &[u8]) -> Option<String> {
+    let document: Value = serde_json::from_slice(latest).ok()?;
+    document
+        .get("platforms")?
+        .get(TARGET)?
+        .get("url")?
+        .as_str()
+        .map(str::to_string)
 }
 
 /// The signature the document gives the Mac archive.

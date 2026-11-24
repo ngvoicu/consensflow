@@ -699,7 +699,7 @@ mod the_feeds_workflow_run_as_written {
                     operation: "publish",
                     ..Inputs::default()
                 },
-                "there is no operation 'publish': init, offer, freeze or prove",
+                "there is no operation 'publish': init, offer, freeze, close or prove",
             ),
         ] {
             let done = operate(&runner, inputs, &[]);

@@ -410,10 +410,12 @@ fn a_bridge_ends_with_the_freeze_to_start_by_hand_and_no_other_release_does() {
     let freeze = |channel: &str, version: &str, old: &str| {
         format!(
             "{version} is the {channel} channel's bridge: {old} gets its last write now, by hand and \
-             watched, and no release command starts it. Start the freeze, `gh workflow run feeds.yml \
+             watched, and no release command starts it. Plan it first, `gh workflow run feeds.yml \
+             --repo ngvoicu/consensflow --ref main -f operation=freeze -f channel={channel} -f dry_run=true`, then start the freeze, `gh workflow run feeds.yml \
              --repo ngvoicu/consensflow --ref main -f operation=freeze -f channel={channel} -f dry_run=false` (its run is \
-             `cf-publish feeds freeze --channel {channel}`), watch it to its end, and if it stops do \
-             what its first line says; then `cargo xtask release verify {version}`\n"
+             `cf-publish feeds freeze --channel {channel}`), and watch it to its end. If it stops with the feed \
+             in its window, the first line of its failure is the one command that closes it, with the repository named: \
+             run exactly that, then the freeze again; then `cargo xtask release verify {version}`\n"
         )
     };
     // The tests' bridges: Alpha's 3.0.5-alpha.9, Stable's 3.0.5, each with its old feed.

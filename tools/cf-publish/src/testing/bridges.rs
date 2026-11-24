@@ -12,14 +12,13 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use super::{
-    built_files_declaring, folder_of, latest_json, published_assets, quick, rule_guarded, signing,
-    v, Files, Github, Spec, TempDir, ALPHA_BEFORE, BRIDGE, GUARD, OLDER, STABLE_BEFORE,
-    STABLE_GUARD,
+    built_files_of, folder_of, latest_json, published_assets, quick, rule_guarded, signing, v,
+    Files, Github, Spec, TempDir, ALPHA_BEFORE, BRIDGE, GUARD, OLDER, STABLE_BEFORE, STABLE_GUARD,
 };
 use crate::api::Api;
 use crate::assets::members_of;
 use crate::failure::Failure;
-use crate::freeze::{freeze, Frozen};
+use crate::freeze::{close, freeze, Closed, Frozen};
 use crate::gh::Runner;
 use crate::init::{init, Inited};
 use crate::manifest::{numbers, Manifest};
@@ -56,6 +55,8 @@ pub struct World {
     pub github: Github,
     pub manifest: Manifest,
     declared: RefCell<BTreeMap<String, String>>,
+    /// The Mac archives that are not the default one, by version.
+    archives: RefCell<BTreeMap<String, Vec<u8>>>,
     published: RefCell<Vec<String>>,
     offered: RefCell<Vec<String>>,
     frozen: RefCell<Vec<Channel>>,
@@ -98,6 +99,7 @@ pub fn today_with(manifest: Manifest) -> World {
         manifest,
         scratch: TempDir::new("feeds"),
         declared: RefCell::default(),
+        archives: RefCell::default(),
         built: RefCell::default(),
         published: RefCell::default(),
         offered: RefCell::default(),
@@ -112,6 +114,14 @@ impl World {
         self.declared
             .borrow_mut()
             .insert(version.to_string(), minimum.to_string());
+    }
+
+    /// The Mac archive of `version` is this one (set before it is built): its signature, its
+    /// document and its sums follow it.
+    pub fn archive_is(&self, version: &str, archive: Vec<u8>) {
+        self.archives
+            .borrow_mut()
+            .insert(version.to_string(), archive);
     }
 
     /// `version` declares no minimum at all: set before it is built.
@@ -139,8 +149,11 @@ impl World {
                 .get(version)
                 .cloned()
                 .unwrap_or_else(|| "13.5".to_string());
-            let files =
-                built_files_declaring(version, Some(minimum.as_str()).filter(|m| !m.is_empty()));
+            let files = built_files_of(
+                version,
+                Some(minimum.as_str()).filter(|m| !m.is_empty()),
+                self.archives.borrow().get(version).cloned(),
+            );
             let dir = folder_of(&files);
             (files, dir)
         });
@@ -240,6 +253,15 @@ impl World {
                 "the release {version} was published, and the final proof of the feeds failed: {failure}"
             ))
         })?;
+        // And its own archive, as a tag's publication proves it.
+        self.with_means(|means| {
+            crate::prove::prove_release_archive(means.api, means.public, &done.version)
+        })
+        .map_err(|failure| {
+            Failure::new(format!(
+                "the release {version} was published, and its archive failed its proof: {failure}"
+            ))
+        })?;
         Ok(done)
     }
 
@@ -267,6 +289,26 @@ impl World {
             self.frozen.borrow_mut().push(channel);
         }
         done
+    }
+
+    /// `feeds close` of `channel`: the one rename that closes a freeze's window.
+    pub fn close(&self, channel: Channel) -> Result<Vec<(String, Closed)>, Failure> {
+        self.with_means(|means| close(means, channel, false))
+    }
+
+    /// The freeze as its operator runs it: a window it finds is closed by the one command it
+    /// prints, and the freeze is run again.
+    pub fn freeze_attended(&self, channel: Channel) -> Result<Vec<(String, Frozen)>, Failure> {
+        match self.freeze(channel) {
+            Err(failure)
+                if failure.message().starts_with("THE FEED ")
+                    && failure.message().contains("operation=close") =>
+            {
+                self.close(channel)?;
+                self.freeze(channel)
+            }
+            other => other,
+        }
     }
 
     /// How long the public reads of the feed commands wait: `attempts` asks, no pause.

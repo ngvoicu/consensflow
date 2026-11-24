@@ -117,6 +117,21 @@ impl App {
         self
     }
 
+    /// An `LSMinimumSystemVersionByArchitecture` entry for arm64 in the `Info.plist`.
+    pub fn with_arm64_minimum(&mut self, minimum: &str) -> &mut Self {
+        let item = self.item(INFO_PLIST);
+        let text = String::from_utf8(item.data.clone()).unwrap();
+        item.data = text
+            .replace(
+                "</dict></plist>",
+                &format!(
+                    "<key>LSMinimumSystemVersionByArchitecture</key><dict><key>arm64</key><string>{minimum}</string></dict></dict></plist>"
+                ),
+            )
+            .into_bytes();
+        self
+    }
+
     /// The path called `name`.
     pub fn item(&mut self, name: &str) -> &mut Item {
         self.items
@@ -207,6 +222,22 @@ pub struct Spec<'a> {
     pub bundle_minimum: Option<&'a str>,
     /// The same for the app in the archive.
     pub archive_minimum: Option<&'a str>,
+    /// What the program is, in the folder and in the archive both, if not the text it is.
+    pub executable: Option<Vec<u8>>,
+    /// An `LSMinimumSystemVersionByArchitecture` entry for arm64, in the plist of both.
+    pub arm64_minimum: Option<&'a str>,
+}
+
+/// A thin arm64 Mach-O whose `LC_BUILD_VERSION` needs macOS `major.minor`.
+pub fn macho_needing(major: u32, minor: u32) -> Vec<u8> {
+    let mut file = Vec::new();
+    for word in [0xfeed_facf_u32, 0x0100_000c, 0, 2, 1, 24, 0, 0] {
+        file.extend(word.to_le_bytes());
+    }
+    for word in [0x32_u32, 24, 1, (major << 16) | (minor << 8), 0, 0] {
+        file.extend(word.to_le_bytes());
+    }
+    file
 }
 
 /// The words a signer writes, with the file name its trusted comment gives.
@@ -254,6 +285,12 @@ impl Release {
         if let Some(minimum) = spec.bundle_minimum {
             app.with_minimum(minimum);
         }
+        if let Some(bytes) = &spec.executable {
+            app.item(EXECUTABLE).data.clone_from(bytes);
+        }
+        if let Some(minimum) = spec.arm64_minimum {
+            app.with_arm64_minimum(minimum);
+        }
         let bundle = app.write_folder(&staged);
 
         let name = format!("ConsensFlow-{version}_aarch64.app.tar.gz");
@@ -261,6 +298,12 @@ impl Release {
         archived.items.extend(spec.extra.iter().cloned());
         if let Some(minimum) = spec.archive_minimum {
             archived.with_minimum(minimum);
+        }
+        if let Some(bytes) = &spec.executable {
+            archived.item(EXECUTABLE).data.clone_from(bytes);
+        }
+        if let Some(minimum) = spec.arm64_minimum {
+            archived.with_arm64_minimum(minimum);
         }
         let release = Self {
             archive: dir.path().join(&name),

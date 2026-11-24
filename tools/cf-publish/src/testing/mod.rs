@@ -31,8 +31,9 @@ use crate::read::Patience;
 use crate::version::Version;
 
 pub use built::{
-    archive_bytes, archive_name, archive_of, archive_signature, built_files, built_files_declaring,
-    download, folder_of, installer_name, latest_json, portable_name, published_assets, signed,
+    archive_bytes, archive_name, archive_needing, archive_of, archive_signature, archive_with,
+    built_files, built_files_declaring, built_files_of, download, folder_of, info_plist,
+    installer_name, latest_json, macho_needing, portable_name, published_assets, signed,
     with_archive_url, Files, TempDir, DOWNLOADS,
 };
 pub use sim::{Call, Event, Github, Handle, Saved, Served, Snapshot, Spec, Stopped};

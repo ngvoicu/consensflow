@@ -183,6 +183,11 @@ pub(super) fn test_update_url(
     Ok(Some(url))
 }
 
+/// The publisher's check of a document's shape (`tools/cf-publish/src/remote.rs`), the one source
+/// both compile.
+#[path = "../../../../tools/cf-publish/src/remote.rs"]
+mod remote;
+
 #[derive(Clone, Debug, Serialize)]
 pub struct ReleaseInfo {
     pub(crate) version: String,
@@ -196,6 +201,12 @@ pub fn validate_release(
     document: &Value,
     target: &str,
 ) -> Result<ReleaseInfo, String> {
+    // The document's shape is judged by the function the publisher validates each document with:
+    // one source file, so that the two cannot read a feed differently. The updater's own
+    // deserialization follows, and the app's tests hold the two to the same verdicts.
+    if let Some(problem) = remote::shape_problems(document).into_iter().next() {
+        return Err(problem);
+    }
     let release: RemoteRelease =
         serde_json::from_value(document.clone()).map_err(|e| e.to_string())?;
     let current = Version::parse(current).map_err(|e| e.to_string())?;

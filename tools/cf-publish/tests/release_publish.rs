@@ -600,7 +600,7 @@ mod the_feeds_workflow {
             "{operation:?}"
         );
         assert!(
-            operation.contains(&"options: [init, offer, freeze, prove]".to_string()),
+            operation.contains(&"options: [init, offer, freeze, close, prove]".to_string()),
             "{operation:?}"
         );
         // Left as it is, a run writes nothing.

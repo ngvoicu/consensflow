@@ -9,7 +9,7 @@ use std::os::unix::fs::PermissionsExt;
 use tar::EntryType;
 
 use super::fixture::EXECUTABLE as BIN;
-use super::fixture::{differs, unsound, Item, Release, Spec, CF, INFO_PLIST, ROOT};
+use super::fixture::{differs, macho_needing, unsound, Item, Release, Spec, CF, INFO_PLIST, ROOT};
 
 #[test]
 fn rejects_an_archive_whose_packaged_version_differs() {
@@ -429,6 +429,41 @@ fn refuses_a_bundle_and_an_archive_that_need_more_than_the_configuration_says() 
         "the archive's Info.plist names macOS 15.4 (LSMinimumSystemVersion), and tauri.conf.json states 13.5: the feed would declare a floor the artifact does not have\n",
     );
     assert!(!release.output.exists(), "nothing is written for it");
+}
+
+#[test]
+fn refuses_a_program_that_needs_more_than_the_configuration_and_the_plist_say() {
+    // T-2194's case: the plist and the configuration say 15.4, the one program needs 26.0.
+    let release = Release::of(&Spec {
+        executable: Some(macho_needing(26, 0)),
+        ..Spec::default()
+    });
+    release.run(&[]).refused(
+        "the archive needs macOS 26.0 (ConsensFlow.app/Contents/MacOS/ConsensFlow), and tauri.conf.json states 15.4: the feed would declare a floor below what the artifact needs, and a Mac below 26.0 would be offered an app it cannot open\n",
+    );
+    assert!(!release.output.exists(), "nothing is written for it");
+}
+
+#[test]
+fn takes_a_program_that_needs_what_the_configuration_says_or_less() {
+    for (major, minor) in [(15, 4), (14, 0), (11, 0)] {
+        let release = Release::of(&Spec {
+            executable: Some(macho_needing(major, minor)),
+            ..Spec::default()
+        });
+        release.run(&[]).finished();
+    }
+}
+
+#[test]
+fn refuses_an_architecture_entry_of_the_plist_above_the_configuration() {
+    let release = Release::of(&Spec {
+        arm64_minimum: Some("26.0"),
+        ..Spec::default()
+    });
+    release.run(&[]).refused(
+        "the archive needs macOS 26.0 (Info.plist LSMinimumSystemVersionByArchitecture arm64), and tauri.conf.json states 15.4: the feed would declare a floor below what the artifact needs, and a Mac below 26.0 would be offered an app it cannot open\n",
+    );
 }
 
 #[test]

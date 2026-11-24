@@ -113,10 +113,12 @@ fn the_stable_bridge_is_offered_then_its_freeze_is_said_and_never_started() {
             "offered v{bridge}: feeds run 1001 offered it from main at {short} on feeds:alpha/latest.json \
              and feeds:stable/latest.json, and the feeds prove\n\
              {bridge} is the stable channel's bridge: feed-stable gets its last write now, by hand and \
-             watched, and no release command starts it. Start the freeze, `gh workflow run feeds.yml \
+             watched, and no release command starts it. Plan it first, `gh workflow run feeds.yml \
+             --repo ngvoicu/consensflow --ref main -f operation=freeze -f channel=stable -f dry_run=true`, then start the freeze, `gh workflow run feeds.yml \
              --repo ngvoicu/consensflow --ref main -f operation=freeze -f channel=stable -f dry_run=false` (its run is \
-             `cf-publish feeds freeze --channel stable`), watch it to its end, and if it stops do what its \
-             first line says; then `cargo xtask release verify {bridge}`\n",
+             `cf-publish feeds freeze --channel stable`), and watch it to its end. If it stops with the feed \
+             in its window, the first line of its failure is the one command that closes it, with the repository named: \
+             run exactly that, then the freeze again; then `cargo xtask release verify {bridge}`\n",
             short = &head[..8]
         )
     );

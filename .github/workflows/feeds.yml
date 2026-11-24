@@ -10,6 +10,9 @@
 #            new feeds of its channels, forward only (`tag`), then proves;
 #   freeze   once at each bridge, attended: the old feed's last write
 #            (`channel`), then proves;
+#   close    closes the window a freeze left (the old feed with no latest.json):
+#            one rename and nothing else, after everything is planned again
+#            (`channel`);
 #   prove    writes nothing: every public address serves what the API holds
 #            (with `tag`, the feeds the release serves name it or a later one).
 #
@@ -34,17 +37,17 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: 'init (once), offer (a release), freeze (once at a bridge), or prove (writes nothing)'
+        description: 'init (once), offer (a release), freeze (once at a bridge), close (the window a freeze left), or prove (writes nothing)'
         required: true
         type: choice
-        options: [init, offer, freeze, prove]
+        options: [init, offer, freeze, close, prove]
         default: prove
       tag:
         description: 'offer: the release, v<version>; prove: the release to hold the feeds to, or empty'
         required: false
         type: string
       channel:
-        description: 'freeze: the channel whose old feed is frozen at its bridge, alpha or stable'
+        description: 'freeze or close: the channel whose old feed is frozen at its bridge, alpha or stable'
         required: false
         type: string
       alpha_from:
@@ -193,9 +196,9 @@ jobs:
           case "$OPERATION" in
             init) args=(--alpha-from "$ALPHA_FROM" --stable-from "$STABLE_FROM") ;;
             offer) args=(--tag "$TAG") ;;
-            freeze) args=(--channel "$CHANNEL") ;;
+            freeze|close) args=(--channel "$CHANNEL") ;;
             prove) args=(); if [ -n "$TAG" ]; then args=(--tag "$TAG"); fi ;;
-            *) echo "there is no operation '$OPERATION': init, offer, freeze or prove" >&2; exit 1 ;;
+            *) echo "there is no operation '$OPERATION': init, offer, freeze, close or prove" >&2; exit 1 ;;
           esac
           if [ "$DRY_RUN" = true ]; then args+=(--dry-run); fi
           said="$RUNNER_TEMP/feeds-said.txt"

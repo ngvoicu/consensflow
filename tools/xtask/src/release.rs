@@ -323,10 +323,12 @@ impl Release<'_> {
                 .collect();
             words += &format!(
                 "{version} is the {name} channel's bridge: {} gets its last write now, by hand and \
-                 watched, and no release command starts it. Start the freeze, `gh workflow run feeds.yml \
+                 watched, and no release command starts it. Plan it first, `gh workflow run feeds.yml \
+                 --repo {REPOSITORY} --ref main -f operation=freeze -f channel={name} -f dry_run=true`, then start the freeze, `gh workflow run feeds.yml \
                  --repo {REPOSITORY} --ref main -f operation=freeze -f channel={name} -f dry_run=false` (its run is \
-                 `cf-publish feeds freeze --channel {name}`), watch it to its end, and if it stops do \
-                 what its first line says; then `cargo xtask release verify {version}`\n",
+                 `cf-publish feeds freeze --channel {name}`), and watch it to its end. If it stops with the feed \
+                 in its window, the first line of its failure is the one command that closes it, with the repository named: \
+                 run exactly that, then the freeze again; then `cargo xtask release verify {version}`\n",
                 old.join(" and ")
             );
         }

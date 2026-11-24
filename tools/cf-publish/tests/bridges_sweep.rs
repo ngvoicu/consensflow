@@ -11,7 +11,7 @@
 //! | F4 | F2, then the next state read fails: once, three times, for good | every call that writes |
 //! | F5 | a failure during recovery: each call of the rerun fails, F1 and F2 | after each fault that writes |
 //! | F6 | a persistent error on one endpoint, the ones the step does not write included | the ref, each old feed's release, each named release, the listing, the git objects |
-//! | F7 | a public address serves an earlier file, a 404 or a 503: for 6 reads, and for good | each of the five addresses and the archive, each alone |
+//! | F7 | a public address serves an earlier file, a 404 or a 503: for 6 reads, and for good; or an earlier file to one way of asking (no `Accept-Encoding`, `identity`, `gzip`) | each of the five addresses and the archive, each alone |
 //! | F8 | a listing without digests: one asset, and all | every step |
 //! | F9 | a draft the listing shows; a listing page that fails | publish, init, offer |
 //! | F10 | another writer moves the branch between the plan and the write | init, offer |
@@ -24,7 +24,9 @@
 //!   holds both files and each is an authentic, valid document of a release that was published.
 //! - A2, the old feeds: after every state change each holds an authentic `latest.json`, except
 //!   between a freeze's two renames. A run that ends there exits non-zero, says so in its first
-//!   line, and one unfaulted rerun restores the file; the cases that end there are listed.
+//!   line, which is the one command that closes it; a freeze that finds the window writes nothing,
+//!   and that command (`feeds close`) and then the freeze restore the file. The cases that end
+//!   there are listed.
 //! - A3, forward only: no feed's version goes down at any change.
 //! - A4, the ceilings: no old feed ever names more than its pin or declares above 13.5;
 //!   `update-alpha` never changes.
@@ -38,6 +40,12 @@
 //!   mutating call of any kind, titles included.
 //! - A9, every body is usable: every document a public address served validates.
 //! - The starts of the table still end at the newest release their Mac can run.
+//!
+//! Beside the three orders, `close_under_every_fault_…` runs `feeds close` under the faults of F1
+//! to F3 at each of its calls, on both channels, from a window a freeze left; and
+//! `floor_and_proof` (T-2194's findings 24, 26 and 28) holds the release of every step of the road
+//! to the macOS its archive's own bytes say, an archive that changes during the proof, and the
+//! retained releases.
 
 // A failure in a test is the test's answer.
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::too_many_lines)]
@@ -127,6 +135,18 @@ enum Ended {
     Green,
     Refused(String),
     Stopped,
+}
+
+/// The step as its operator runs it to its end: a freeze that finds its feed in the window writes
+/// nothing and prints the one command that closes it; that command is run, and the freeze again.
+fn converge(world: &World, step: Step) -> Result<(), String> {
+    match step {
+        Step::Freeze(channel) => world
+            .freeze_attended(channel)
+            .map(|_| ())
+            .map_err(|failure| failure.to_string()),
+        _ => run(world, step),
+    }
 }
 
 fn run_caught(world: &World, step: Step) -> Ended {
@@ -392,7 +412,7 @@ fn proved(world: &World, at: &str) -> Vec<String> {
     }
     for (url, held) in want {
         // Each encoding, asked for exactly: a host that varies on the header serves each its own.
-        for encoding in Encoding::BOTH {
+        for encoding in Encoding::ALL {
             match (body(&url, encoding), &held) {
                 (Ok(served), Some(held)) if served == *held => {}
                 (served, held) => wrong.push(format!(
@@ -451,9 +471,9 @@ enum Fault {
     Endpoint(String),
     Public(String, Wrong, Lasts, Vec<u8>),
     Lag(usize),
-    /// The exact `gzip` request is served this body for good, the others the truth: a host that
-    /// varies on `Accept-Encoding`.
-    GzipStale(String, Vec<u8>),
+    /// The request that sends exactly this `Accept-Encoding` (`""`: none at all) is served this
+    /// body for good, the others the truth: a host that varies on `Accept-Encoding`.
+    FormStale(String, &'static str, Vec<u8>),
     HideAll,
     HideOne(String, String),
     Draft(String),
@@ -518,7 +538,7 @@ fn install(world: &World, fault: &Fault, base: usize) {
             });
         }
         Fault::Lag(reads) => github.raw_lag(*reads),
-        Fault::GzipStale(path, stale) => github.serve_to_encoding(path, "gzip", stale),
+        Fault::FormStale(path, header, stale) => github.serve_to_encoding(path, header, stale),
         Fault::HideAll => github.hide_all_digests(true),
         Fault::HideOne(tag, name) => {
             if github.asset_id(tag, name).is_some() {
@@ -710,7 +730,7 @@ impl Sweep<'_> {
         }
         // Converges: the same step, unfaulted.
         let writes = github.mutation_count();
-        let converged = run(world, step);
+        let converged = converge(world, step);
         if let Err(why) = &converged {
             wrong.push(format!(
                 "{at}: A8: the step run again unfaulted failed: {why}"
@@ -866,19 +886,26 @@ impl Sweep<'_> {
             }
         }
         for (sub, stale) in self.addresses() {
-            // A host that varies on the header: the exact gzip request is served the older file.
-            // (A step that holds the older file to be the truth is green; any other must fail.)
+            // A host that varies on the header: the request that sends exactly this header, or
+            // none at all, is served the older file. (A step that holds the older file to be the
+            // truth is green; any other must fail.)
             let path = if sub.starts_with("/refs/") {
                 format!("/ngvoicu/consensflow{sub}")
             } else {
                 sub.clone()
             };
-            self.trial(
-                "F7",
-                &format!("{sub} stale to the exact gzip request"),
-                &[Fault::GzipStale(path, stale)],
-                None,
-            );
+            for (form, header) in [
+                ("no Accept-Encoding", ""),
+                ("Accept-Encoding: identity", "identity"),
+                ("Accept-Encoding: gzip", "gzip"),
+            ] {
+                self.trial(
+                    "F7",
+                    &format!("{sub} stale to the request with {form}"),
+                    &[Fault::FormStale(path.clone(), header, stale.clone())],
+                    None,
+                );
+            }
         }
         for reads in [1, 3] {
             self.trial(
@@ -1127,4 +1154,110 @@ fn the_orders_run_clean_and_every_start_reaches_what_its_mac_can_run() {
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
         let _ = (AFTER_GUARD, AFTER_STABLE_GUARD);
     }
+}
+
+/// `feeds close` under the faults of the design at each of its calls, on each channel: from a window
+/// a freeze left (stopped after its opening rename), whatever fails, the feed is never given any
+/// file but the bridge's own staged one, the staged file is never deleted while the feed lacks its
+/// file, and the road the operator takes (the freeze, which prints the command; `close`; the freeze
+/// again) ends with the feed frozen and a further run that writes nothing.
+// The sweep says what it ran: that is its output.
+#[allow(clippy::print_stdout)]
+#[test]
+fn close_under_every_fault_installs_no_other_document_and_the_attended_road_converges() {
+    quiet_stops();
+    let mut trials = 0;
+    for (channel, bridge, feed) in [
+        (Channel::Alpha, GUARD, "feed-alpha"),
+        (Channel::Stable, STABLE_GUARD, "feed-stable"),
+    ] {
+        let world = world();
+        world.init().expect("init");
+        world.publish(bridge).expect("publish");
+        world.offer(bridge).expect("offer");
+        let ready = world.checkpoint();
+        // Which call of a clean freeze is its opening rename.
+        let start = world.github.calls().len();
+        world.freeze(channel).expect("a clean freeze");
+        let opening = world
+            .github
+            .calls()
+            .iter()
+            .skip(start)
+            .position(|args| {
+                let call = args.join(" ");
+                call.contains("--method PATCH") && call.contains("/releases/assets/")
+            })
+            .expect("a rename")
+            + start;
+        world.rewind(&ready);
+        // The freeze stops right after it: the feed is in the window.
+        install(
+            &world,
+            &Fault::StopAfter(opening - start),
+            world.github.counts().0,
+        );
+        let stopped = catch_unwind(AssertUnwindSafe(|| world.freeze(channel)));
+        assert!(stopped.is_err_and(|payload| payload.is::<Stopped>()));
+        world.github.clear_faults();
+        assert_eq!(world.bytes(feed), None, "the feed is in the window");
+        let bridge_bytes = world.latest(bridge).into_bytes();
+        let window = world.checkpoint();
+        // What a clean close is made of.
+        let before = world.github.events().len();
+        world.close(channel).expect("a clean close");
+        let calls: Vec<bool> = world.github.events()[before..]
+            .iter()
+            .filter_map(|event| match event {
+                Event::Gh { change, .. } => Some(change.is_some()),
+                Event::Public(_) => None,
+            })
+            .collect();
+        assert!(calls.len() > 3, "{calls:?}");
+        for (at, writes) in calls.iter().copied().enumerate() {
+            let mut faults = vec![Fault::Fail(at), Fault::StopBefore(at)];
+            if writes {
+                faults.extend([Fault::Lose(at), Fault::StopAfter(at)]);
+            }
+            for fault in faults {
+                trials += 1;
+                let said = format!("{channel:?} close with {fault:?}");
+                world.rewind(&window);
+                install(&world, &fault, world.github.counts().0);
+                let ended = catch_unwind(AssertUnwindSafe(|| world.close(channel)));
+                world.github.clear_faults();
+                if let Err(payload) = ended {
+                    assert!(payload.is::<Stopped>(), "{said}");
+                }
+                // Whatever happened, the feed holds the bridge's bytes or nothing, and a feed that
+                // holds nothing still has its staged file.
+                match world.bytes(feed) {
+                    Some(held) => assert_eq!(held, bridge_bytes, "{said}: another document"),
+                    None => assert!(
+                        world
+                            .github
+                            .names(feed)
+                            .unwrap()
+                            .contains(&"latest.next.json".to_string()),
+                        "{said}: the staged file is gone while the feed lacks its file"
+                    ),
+                }
+                // The operator's road ends with the feed frozen.
+                world
+                    .freeze_attended(channel)
+                    .unwrap_or_else(|why| panic!("{said}: the road did not converge: {why}"));
+                assert_eq!(world.bytes(feed), Some(bridge_bytes.clone()), "{said}");
+                assert_eq!(
+                    world.github.names(feed),
+                    Some(vec!["latest.json".to_string()]),
+                    "{said}"
+                );
+                let writes = world.github.mutation_count();
+                world.freeze(channel).expect("a frozen feed");
+                assert_eq!(world.github.mutation_count(), writes, "{said}");
+            }
+        }
+    }
+    println!("close under faults: {trials} runs, each converging");
+    assert!(trials > 20, "the close ran {trials} faults");
 }

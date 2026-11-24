@@ -744,8 +744,9 @@ impl Handle {
         );
     }
 
-    /// `path` serves `body` to a request whose `Accept-Encoding` is exactly `header`, and what it
-    /// serves otherwise to any other: a host that varies on the header.
+    /// `path` serves `body` to a request whose `Accept-Encoding` is exactly `header` (`""` for one
+    /// that sent none), and what it serves otherwise to any other: a host that varies on the
+    /// header.
     pub fn serve_to_encoding(&self, path: &str, header: &str, body: impl AsRef<[u8]>) {
         self.state().by_encoding.insert(
             (path.to_string(), header.to_string()),
@@ -949,13 +950,10 @@ impl Handle {
         let exact = {
             let mut state = self.state();
             state.encodings.push(header.clone());
-            header
-                .as_ref()
-                .and_then(|header| {
-                    state
-                        .by_encoding
-                        .get(&(request.path.clone(), header.clone()))
-                })
+            // A request that sent no header is the one `serve_to_encoding` names with "".
+            state
+                .by_encoding
+                .get(&(request.path.clone(), header.clone().unwrap_or_default()))
                 .cloned()
         };
         if let Some(body) = exact {
