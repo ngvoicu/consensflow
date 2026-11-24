@@ -15,7 +15,7 @@ verifiers = ["node", "--test", "tests/install-verifiers.test.mjs"]
 # Windows' script against a scripted feed, in Windows PowerShell and PowerShell 7.
 ps1 = ["node", "--test", "tests/install-ps1.test.mjs"]
 # The publisher's signed SHA256SUMS: what it publishes, what it checks after, and `cf-publish sums`.
-signed-sums = ["cargo", "test", "--offline", "--no-fail-fast", "-p", "cf-publish", "--test", "publish_release", "--test", "feeds_check", "--test", "sums_cli"]
+signed-sums = ["cargo", "test", "--offline", "--no-fail-fast", "-p", "cf-publish", "--test", "publish_release", "--test", "sums_cli"]
 # The one-line installers' own real run, as a faked Windows and a Mac outside GitHub Actions (what it refuses before it reads).
 real-install = ["node", "--test", "tests/real-install.test.mjs"]
 # The rule over every workflow: a downloaded binary runs only where the job that built it ran.
@@ -461,27 +461,25 @@ replace = "    if signed.is_empty() {"
 
 [[plant]]
 name = "installers: the publisher leaves the signature out of the release"
-meant = "publishes_the_sums_that_were_signed_and_their_signature_as_they_are"
+meant = "is_published_as_it_was_signed_with_the_sums_it_signs"
 runs = ["signed-sums"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/publish.rs"
-find = "    files.extend([SUMS, SIGNATURE]);"
-replace = "    files.extend([SUMS]);"
+find = '        files.extend([SUMS.to_string(), SIGNATURE.to_string()]);'
+replace = '        files.extend([SUMS.to_string()]);'
 
 [[plant]]
 name = "installers: the check after publishing does not read the signature back"
-meant = "finds_a_file_of_the_release_that_does_not_download_as_the_one_built_whichever_it_is"
+meant = "of_a_public_release_that_is_not_the_one_built_is_refused"
 runs = ["signed-sums"]
 
 [[plant.edit]]
-file = "tools/cf-publish/src/checks.rs"
-find = '''    for path in assets.all().into_iter().chain([SUMS, SIGNATURE]) {
-        let name = name_of(path);
-        match reads.hash('''
-replace = '''    for path in assets.all().into_iter().chain([SUMS]) {
-        let name = name_of(path);
-        match reads.hash('''
+file = "tools/cf-publish/src/publish.rs"
+find = '''    for (name, wanted) in built {
+        match release.asset(name) {'''
+replace = '''    for (name, wanted) in built.iter().filter(|(name, _)| name.as_str() != SIGNATURE) {
+        match release.asset(name) {'''
 
 [[plant]]
 name = "installers: the copy that is signed is named for no release"
@@ -1187,13 +1185,15 @@ replace = '''          # those out unless told, and the sign job would refuse a 
 
 [[plant]]
 name = "installers: the publisher takes minisign's legacy kind"
-meant = "is_refused_for_a_signature_the_installers_would_refuse_before_anything_is_asked"
+meant = "is_refused_in_minisigns_legacy_kind_and_with_carriage_returns"
 runs = ["signed-sums"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/sums.rs"
-find = "    key.verify(bytes, &signature, false)"
-replace = "    key.verify(bytes, &signature, true)"
+find = '''    key.verify(bytes, &signature, false)
+        .map_err(|cause| format!("it does not sign SHA256SUMS under the update key ({cause})"))?;'''
+replace = '''    key.verify(bytes, &signature, true)
+        .map_err(|cause| format!("it does not sign SHA256SUMS under the update key ({cause})"))?;'''
 
 [[plant]]
 name = "installers: a release build of cf-publish takes the key CF_PUBLISH_TEST_KEY names"

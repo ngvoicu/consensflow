@@ -308,3 +308,112 @@ fn a_lost_answer_of_the_publishing_edit_is_read_back_from_the_listing() {
         ReleaseDone::Kept
     );
 }
+
+// ---- the signature of SHA256SUMS: what the installers would refuse is never published ----
+
+mod the_signature_of_the_sums {
+    use std::fs;
+
+    use cf_publish::digest::{base64_decode, base64_encode};
+    use cf_publish::testing::bridges::today;
+    use cf_publish::testing::signing::{sign, sign_legacy};
+    use cf_publish::testing::AFTER_GUARD;
+
+    #[test]
+    fn is_refused_for_a_signature_the_installers_would_refuse_before_anything_is_written() {
+        type Case = (&'static str, fn(&[u8]) -> String, &'static str);
+        let cases: [Case; 4] = [
+            (
+                "a signature that is no signature",
+                |_| "dW50cnVzdGVkIGNvbW1lbnQ6IHgK".to_string(),
+                "the signature file is not a minisign signature",
+            ),
+            (
+                "another release's",
+                |sums| sign(sums, "ConsensFlow_9.9.9_SHA256SUMS"),
+                "the signature is for",
+            ),
+            (
+                "an update archive's",
+                |sums| sign(sums, "ConsensFlow.app.tar.gz"),
+                "the signature is for",
+            ),
+            (
+                "of other bytes",
+                |_| sign(b"other bytes", &format!("ConsensFlow_{AFTER_GUARD}_SHA256SUMS")),
+                "it does not sign SHA256SUMS under the update key",
+            ),
+        ];
+        for (name, signature, refused) in cases {
+            let world = today();
+            let dir = world.folder(AFTER_GUARD);
+            let sums = fs::read(dir.join("SHA256SUMS")).unwrap();
+            fs::write(dir.join("SHA256SUMS.sig"), signature(&sums)).unwrap();
+            let said = world.publish(AFTER_GUARD).unwrap_err().to_string();
+            assert!(
+                said.starts_with("SHA256SUMS.sig does not hold: ") && said.contains(refused),
+                "{name}: {said}"
+            );
+            assert_eq!(world.github.calls(), Vec::<Vec<String>>::new(), "{name}");
+        }
+    }
+
+    #[test]
+    fn is_refused_in_minisigns_legacy_kind_and_with_carriage_returns() {
+        let world = today();
+        let dir = world.folder(AFTER_GUARD);
+        let sums = fs::read(dir.join("SHA256SUMS")).unwrap();
+        let legacy = sign_legacy(&sums, &format!("ConsensFlow_{AFTER_GUARD}_SHA256SUMS"));
+        let original = fs::read(dir.join("SHA256SUMS.sig")).unwrap();
+        fs::write(dir.join("SHA256SUMS.sig"), legacy).unwrap();
+        let said = world.publish(AFTER_GUARD).unwrap_err().to_string();
+        assert!(
+            said.starts_with("SHA256SUMS.sig does not hold: it does not sign SHA256SUMS under the update key"),
+            "{said}"
+        );
+        assert_eq!(world.github.calls(), Vec::<Vec<String>>::new());
+        // CRLF line ends, which the installers refuse.
+        let text = String::from_utf8(base64_decode(String::from_utf8(original).unwrap().trim()).unwrap())
+            .unwrap()
+            .replace('\n', "\r\n");
+        fs::write(dir.join("SHA256SUMS.sig"), base64_encode(text.as_bytes())).unwrap();
+        let said = world.publish(AFTER_GUARD).unwrap_err().to_string();
+        assert!(said.contains("not a minisign signature"), "{said}");
+    }
+
+    #[test]
+    fn is_checked_under_the_update_key_the_installers_pin() {
+        let pinned = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../install/install.sh"))
+            .unwrap()
+            .lines()
+            .find_map(|line| line.strip_prefix("    key=").map(str::to_string))
+            .unwrap();
+        assert_eq!(cf_publish::sums::update_key().unwrap(), pinned);
+    }
+
+    #[test]
+    fn is_published_as_it_was_signed_with_the_sums_it_signs() {
+        let world = today();
+        world.publish(AFTER_GUARD).unwrap();
+        let tag = format!("v{AFTER_GUARD}");
+        for name in ["SHA256SUMS", "SHA256SUMS.sig"] {
+            assert_eq!(
+                world.github.asset_text(&tag, name),
+                fs::read_to_string(world.folder(AFTER_GUARD).join(name)).unwrap(),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn of_a_public_release_that_is_not_the_one_built_is_refused() {
+        let world = today();
+        world.publish(AFTER_GUARD).unwrap();
+        let tag = format!("v{AFTER_GUARD}");
+        world.github.put(&tag, "SHA256SUMS.sig", sign(b"other bytes", "other"));
+        let writes = world.github.mutation_count();
+        let said = world.publish(AFTER_GUARD).unwrap_err().to_string();
+        assert!(said.contains("SHA256SUMS.sig is not the one built"), "{said}");
+        assert_eq!(world.github.mutation_count(), writes);
+    }
+}
