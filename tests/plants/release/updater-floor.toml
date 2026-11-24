@@ -10,7 +10,7 @@
 floor-app = ["cargo", "xtask", "app", "test", "updates::"]
 release-lib = ["cargo", "test", "--offline", "-p", "cf-release", "--lib"]
 prepare-update = ["cargo", "test", "--offline", "-p", "cf-release", "--test", "prepare_update"]
-release-commands-xtask = ["cargo", "test", "--offline", "-p", "xtask", "release"]
+release-commands-xtask = ["cargo", "test", "--offline", "-p", "xtask", "--lib", "--", "release::"]
 
 [[plant]]
 name = "update floor: a Mac older than the minimum is let through"

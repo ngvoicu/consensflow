@@ -41,12 +41,13 @@ const DESCRIBE: &str = "What this commit's publisher would write for a tag of it
 /// `$RUNNER_TEMP` with the publisher downloaded into it.
 struct Runner {
     world: World,
+    /// What the publisher hashes to, as the job that built it reported.
+    sha256: String,
+    // The temporary folders go last.
     gh: TempDir,
     runner_temp: TempDir,
     /// The temporary folder the commands make their scratch in.
     tmp: TempDir,
-    /// What the publisher hashes to, as the job that built it reported.
-    sha256: String,
 }
 
 impl Runner {

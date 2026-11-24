@@ -55,14 +55,15 @@ pub enum Read {
 pub struct World {
     pub github: Github,
     pub manifest: Manifest,
-    /// The folder the feed commands work in.
-    pub scratch: TempDir,
     declared: RefCell<BTreeMap<String, String>>,
-    built: RefCell<BTreeMap<String, (Files, TempDir)>>,
     published: RefCell<Vec<String>>,
     offered: RefCell<Vec<String>>,
     frozen: RefCell<Vec<Channel>>,
     patience: std::cell::Cell<crate::read::Patience>,
+    // The temporary folders go last: Windows will not remove one from under a file that is open.
+    built: RefCell<BTreeMap<String, (Files, TempDir)>>,
+    /// The folder the feed commands work in.
+    pub scratch: TempDir,
 }
 
 /// The world today: the old feeds serving what they serve, the ruleset on the branch, no branch.
