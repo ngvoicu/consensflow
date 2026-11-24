@@ -383,7 +383,7 @@ runs = ["release-steps"]
 file = "tools/cf-publish/src/cli.rs"
 find = '''    writeln!(
         out.borrow_mut(),
-        "release: {} is proved: its release holds the files built, and its archive downloads as the API lists it, asked for three ways; no feed was read or moved",
+        "release: {} is proved: its archive downloads as the API lists it, asked for three ways, and the release held every file built (name, size and digest, and latest.json's bytes) as of the read made after that; no feed was read or moved",
         done.version
     )?;'''
 replace = '    let _ = &api;'
