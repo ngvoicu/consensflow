@@ -30,6 +30,21 @@ fn names(world: &World) -> Vec<String> {
     world.github.names(FEED).expect("the old feed")
 }
 
+/// At no moment is the staged file deleted while the feed lacks its file: after each such call
+/// the feed holds a latest.json.
+fn never_deleted_the_stage_while_the_feed_lacked_its_file(world: &World) {
+    for call in world.github.trace() {
+        let line = call.args.join(" ");
+        if line.contains("delete-asset") && line.contains(&format!("{FEED} {NEXT}")) {
+            let held = &call.after[FEED].assets;
+            assert!(
+                held.contains(&"latest.json".to_string()),
+                "the staged file was deleted while the feed had no latest.json: {line}"
+            );
+        }
+    }
+}
+
 fn rename_to_latest(args: &[String]) -> bool {
     let call = args.join(" ");
     call.contains("--method PATCH")
@@ -127,6 +142,19 @@ fn a_feed_found_in_the_window_is_closed_by_the_same_command() {
     world.github.set_asset(FEED, NEXT, bridge_bytes(&world));
     world.freeze(Channel::Alpha).expect("freeze");
     assert_eq!(world.bytes(FEED), Some(bridge_bytes(&world)));
+    assert_eq!(names(&world), ["latest.json"]);
+    never_deleted_the_stage_while_the_feed_lacked_its_file(&world);
+}
+
+#[test]
+fn a_staged_file_with_other_bytes_is_never_renamed_into_place_in_the_window() {
+    let world = ready();
+    let old = world.bytes(FEED).expect("the old file");
+    world.github.remove(FEED, "latest.json");
+    world.github.set_asset(FEED, PREVIOUS, &old);
+    world.github.set_asset(FEED, NEXT, b"half an upload");
+    world.freeze(Channel::Alpha).expect("freeze");
+    assert_eq!(world.bytes(FEED), Some(bridge_bytes(&world)), "the feed serves the bridge's bytes, not the staged junk");
     assert_eq!(names(&world), ["latest.json"]);
 }
 

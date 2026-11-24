@@ -1,417 +1,319 @@
-# Plants in the rule of the feeds and its checks (tools/cf-publish: `rule`,
-# `checks`, `version`, `assets` and `read`): which release is the bridge, what a
-# later release finds true before it moves a feed, what the feeds serve once it
-# has, and that no feed is moved backward (the comparison of what a feed names
-# with the release run, and what the check accepts of a feed left alone). The
-# publisher's tests of the rule, against GitHub as its simulator
-# (`cf_publish::testing`) has it, must catch each.
+# Plants in the publisher of the update feeds (tools/cf-publish: `api`, `state`, `prove`, `offer`,
+# `init`, `freeze`, `publish`, `rule` and `valid`): a decision never read from the public, a file
+# identified by its bytes where the listing gives no digest, the branch moved by one update that
+# is never forced and never on another commit than the one the plan read, the proof that reads
+# every address and takes nothing but the bytes the API holds, a feed that is never without its
+# file but between the freeze's two renames, and the checks that come before a write. The
+# publisher's tests, against GitHub as its simulator (`cf_publish::testing`) has it, must catch
+# each; the sweep (`bridges_sweep`) holds the same under every fault.
+
+[run]
+publish-release = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "publish_release"]
+state = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "feeds_state"]
+offer = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "feeds_offer"]
+freeze = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "feeds_freeze"]
+rule = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "feeds_rule"]
+validity = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "feed_validity"]
 
 [[plant]]
-name = "feeds: the bridge is taken for a later release"
-meant = "tells_the_bridge_from_a_later_release_and_refuses_one_before_it"
-runs = ["feeds"]
+name = "feeds: a digestless file is identified by its size, not by its bytes"
+meant = "a_digestless_listing_does_not_stop_a_publish_that_is_right"
+runs = ["publish-release"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/api.rs"
+find = '            None => Ok(sha256_hex(&self.bytes(asset)?)),'
+replace = '            None => Ok(asset.size.unwrap_or(0).to_string()),'
+
+[[plant]]
+name = "feeds: the plan of an offer reads a public address"
+meant = "the_plan_of_an_offer_that_goes_through_reads_the_api_alone"
+runs = ["state"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/offer.rs"
+find = '''    let version = tag_of(tag)?;
+    let manifest = means.manifest;
+    let world = read(means.api, manifest)?;'''
+replace = '''    let version = tag_of(tag)?;
+    let manifest = means.manifest;
+    let _ = crate::read::body(&format!("{}/alpha/latest.json", means.public.raw), crate::read::Encoding::Plain);
+    let world = read(means.api, manifest)?;'''
+
+[[plant]]
+name = "feeds: the branch's update is forced"
+meant = "a_forced_update_is_never_asked_for_so_another_writers_commit_is_never_lost"
+runs = ["offer"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/api.rs"
+find = '''&json!({"sha": sha, "force": false}),'''
+replace = '''&json!({"sha": sha, "force": true}),'''
+
+[[plant]]
+name = "feeds: the commit is made on what the branch is at when it is written, not on what the plan read"
+meant = "a_commit_is_made_on_the_commit_the_plan_read_not_on_what_the_branch_is_at_when_it_is_written"
+runs = ["offer"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/offer.rs"
+find = '    let commit = api.create_commit(&message, &tree, &[plan.commit.clone()])?;'
+replace = '''    let parent = api.branch(&means.manifest.branch)?.unwrap_or_else(|| plan.commit.clone());
+    let commit = api.create_commit(&message, &tree, &[parent])?;'''
+
+[[plant]]
+name = "feeds: the proof leaves the stable endpoint unread"
+meant = "a_404_on_either_new_endpoint_fails_the_proof_and_so_every_operation"
+runs = ["state"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/prove.rs"
+find = '''    for want in &wanted {
+        for encoding in Encoding::BOTH {'''
+replace = '''    for want in wanted.iter().filter(|want| !want.url.ends_with("stable/latest.json")) {
+        for encoding in Encoding::BOTH {'''
+
+[[plant]]
+name = "feeds: the proof takes a later release for what the API holds"
+meant = "a_public_old_feed_that_serves_a_later_release_fails_the_proof"
+runs = ["state"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/prove.rs"
+find = '        Ok(served) if served == want.bytes => Ok(()),'
+replace = '        Ok(served) if served == want.bytes || named(&served) > named(&want.bytes) => Ok(()),'
+
+[[plant]]
+name = "feeds: the freeze deletes the staged file while the feed has no latest.json"
+meant = "a_feed_found_in_the_window_is_closed_by_the_same_command"
+runs = ["freeze"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/freeze.rs"
+find = '''                    Some((asset, bytes)) if *bytes == bridge.bytes => {
+                        let _ = means.api.rename(asset, LATEST);
+                        wrote = true;
+                    }'''
+replace = '''                    Some((_, bytes)) if *bytes == bridge.bytes => {
+                        let _ = delete(means, tag, NEXT);
+                        wrote = true;
+                    }'''
+
+[[plant]]
+name = "feeds: the freeze puts the previous file back when the closing rename keeps failing"
+meant = "a_closing_rename_that_never_holds_fails_with_the_feed_named_in_the_first_line_and_a_rerun_restores_it"
+runs = ["freeze"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/freeze.rs"
+find = '''            (None, next, _) => {
+                closing_asks += 1;
+                if closing_asks > CLOSE_ASKS {'''
+replace = '''            (None, next, previous) => {
+                closing_asks += 1;
+                if closing_asks > CLOSE_ASKS {
+                    if let Some((asset, _)) = previous {
+                        let _ = means.api.rename(asset, LATEST);
+                    }'''
+
+[[plant]]
+name = "feeds: a staged file with other bytes is renamed into place in the window"
+meant = "a_staged_file_with_other_bytes_is_never_renamed_into_place_in_the_window"
+runs = ["freeze"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/freeze.rs"
+find = '''                    Some((asset, bytes)) if *bytes == bridge.bytes => {
+                        let _ = means.api.rename(asset, LATEST);'''
+replace = '''                    Some((asset, _)) => {
+                        let _ = means.api.rename(asset, LATEST);'''
+
+[[plant]]
+name = "feeds: the closing rename is asked once"
+meant = "the_closing_rename_is_asked_again_and_a_few_failures_do_not_stop_the_freeze"
+runs = ["freeze"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/freeze.rs"
+find = 'const CLOSE_ASKS: u32 = 20;'
+replace = 'const CLOSE_ASKS: u32 = 1;'
+
+[[plant]]
+name = "feeds: the freeze does not ask that the bridge is offered first"
+meant = "the_bridge_must_be_offered_on_the_new_feed_before_the_old_feed_is_frozen"
+runs = ["freeze"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/freeze.rs"
+find = '        Some(offered) if offered >= bridge_version => {}'
+replace = '        Some(_) => {}'
+
+[[plant]]
+name = "feeds: the ruleset is not asked for by the state"
+meant = "the_ruleset_is_asked_for_and_without_it_nothing_is_written"
+runs = ["offer"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/state.rs"
+find = '    if !world.protected {'
+replace = '    if false {'
+
+[[plant]]
+name = "feeds: init does not ask for the ruleset"
+meant = "init_refuses_without_the_ruleset_and_writes_nothing"
+runs = ["offer"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/init.rs"
+find = '    if !world.protected {'
+replace = '    if false {'
+
+[[plant]]
+name = "feeds: a new feed is not held to the bytes of the release it names"
+meant = "a_new_feed_that_names_a_later_version_with_other_bytes_than_that_release_fails_the_state"
+runs = ["state"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/state.rs"
+find = '                        Some(Some(release_bytes)) if *release_bytes == held.bytes => {}'
+replace = '                        Some(Some(_)) => {}'
+
+[[plant]]
+name = "feeds: a file of the branch is not hashed again to its id"
+meant = "a_blob_of_the_branch_is_held_to_its_id"
+runs = ["state"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/api.rs"
+find = '        if git_blob_id(&bytes) != id {'
+replace = '        if false {'
+
+[[plant]]
+name = "feeds: a short page of the listing is the last"
+meant = "the_listing_is_read_page_by_page_drafts_included"
+runs = ["state"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/api.rs"
+find = '            if listed.is_empty() {'
+replace = '            if listed.len() < 100 {'
+
+[[plant]]
+name = "feeds: a page of the listing that fails is the end of it"
+meant = "a_listing_that_fails_is_an_error_and_never_an_absent_release"
+runs = ["state"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/api.rs"
+find = '''            let answer = self.get(
+                &format!("releases?per_page=100&page={page}"),
+                "listing the releases",
+            )?;'''
+replace = '''            let Ok(answer) = self.get(
+                &format!("releases?per_page=100&page={page}"),
+                "listing the releases",
+            ) else {
+                return Ok(Releases { all });
+            };'''
+
+[[plant]]
+name = "feeds: a document needs no pub_date"
+meant = "every_case_of_the_feed_validity_file_gets_the_verdict_the_app_gives"
+runs = ["validity"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/valid.rs"
+find = '''        None => problems.push("it has no pub_date".to_string()),'''
+replace = '        None => {}'
+
+[[plant]]
+name = "feeds: an http archive address is taken for the app's"
+meant = "every_case_of_the_feed_validity_file_gets_the_verdict_the_app_gives"
+runs = ["validity"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/valid.rs"
+find = '''url.strip_prefix("https://github.com/")'''
+replace = '''url.strip_prefix("http://github.com/").or_else(|| url.strip_prefix("https://github.com/"))'''
+
+[[plant]]
+name = "feeds: a public release that differs from the files built is kept"
+meant = "a_public_release_that_lacks_a_file_is_refused_before_any_write_and_never_completed"
+runs = ["publish-release"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/publish.rs"
+find = '''        let wrong = differences(&api, release, &built)?;
+        if !wrong.is_empty() {'''
+replace = '''        let wrong = differences(&api, release, &built)?;
+        if false && !wrong.is_empty() {'''
+
+[[plant]]
+name = "feeds: an offer above a bridge does not ask that the old feeds are frozen"
+meant = "an_offer_above_a_bridge_refuses_while_the_old_feed_is_not_frozen_and_goes_through_after"
+runs = ["offer"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/offer.rs"
+find = '    found.extend(frozen_problems(&world, &offer, manifest));'
+replace = '    let _ = frozen_problems;'
+
+[[plant]]
+name = "feeds: a feed that names a later release is written back to this one"
+meant = "a_release_that_is_kept_or_left_makes_no_git_call_at_all"
+runs = ["offer"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/offer.rs"
+find = '            Some(current) => Action::Leave(current),'
+replace = '            Some(_) => Action::Write,'
+
+[[plant]]
+name = "feeds: another run's commit is taken for the one this run made"
+meant = "another_writer_between_the_plan_and_the_write_stops_the_offer_and_the_branch_is_theirs"
+runs = ["offer"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/offer.rs"
+find = '            Ok(Some(at)) if at == to => return Ok(to.to_string()),'
+replace = '            Ok(Some(_)) => return Ok(to.to_string()),'
+
+[[plant]]
+name = "feeds: a lost answer is not read from the ref"
+meant = "an_update_whose_answer_is_lost_but_took_effect_is_read_from_the_ref_and_is_done"
+runs = ["offer"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/offer.rs"
+find = '            Ok(Some(at)) if at == to => return Ok(to.to_string()),'
+replace = '            Ok(Some(at)) if at == to && false => return Ok(to.to_string()),'
+
+[[plant]]
+name = "feeds: the ceiling of the apps without the check is not asked"
+meant = "at_or_below_a_bridge_a_release_declares_13_5_at_most_and_above_it_any_minimum_that_reads"
+runs = ["rule"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/rule.rs"
-find = "        role: if first { Role::Bridge } else { Role::Later },"
-replace = "        role: Role::Later,"
+find = '    if at_most(&wanted, &numbers(ceiling).unwrap_or_default()) {'
+replace = '    if true {'
 
 [[plant]]
-name = "feeds: a release before the bridge is let through"
-meant = "after_a_release_is_published_the_files_and_the_feeds_serve_what_the_rule_says::refuses_a_release_before_the_bridge"
-runs = ["feeds"]
+name = "feeds: a document from the bridge on needs no minimum"
+meant = "from_the_bridge_on_a_document_declares_a_minimum_that_reads_and_below_it_may_not"
+runs = ["rule"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/rule.rs"
-find = "    if version < bridge {"
-replace = "    if version < bridge && false {"
+find = '                    must_declare: version >= bridge,'
+replace = '                    must_declare: false,'
 
 [[plant]]
-name = "feeds: a later release moves the old feeds too"
-meant = "moves_a_later_release_to_the_new_feeds_only_no_old_feed_is_so_much_as_named"
-runs = ["feeds"]
+name = "feeds: the stable's bridge signs no sums, and neither does any other"
+meant = "an_offer_refuses_sums_that_are_not_signed_by_the_update_key"
+runs = ["offer"]
 
 [[plant.edit]]
-file = "tools/cf-publish/src/rule.rs"
-find = "    let first = version == bridge;"
-replace = "    let first = true;"
-
-[[plant]]
-name = "feeds: an old feed is held to the bridge by what it names, not byte for byte"
-meant = "refuses_where_the_old_feed_still_serves_the_release_before_the_bridge"
-runs = ["feeds"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/checks.rs"
-find = "if found == published {"
-replace = "if found == published || true {"
-
-[[plant]]
-name = "feeds: an old feed that cannot be read is taken for absent"
-meant = "refuses_a_feed_that_is_not_there_a_required_feed_is_not_absent"
-runs = ["feeds"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/checks.rs"
-find = '''
-                problems.push(format!(
-                    "{feed} cannot be read ({}): the apps before {what} read it",
-                    refusal.why
-                ));'''
-replace = "                let _ = refusal;"
-
-[[plant]]
-name = "feeds: the bridge's archive is asked to be served, not to be the one published"
-meant = "refuses_a_bridge_archive_that_serves_junk_though_its_address_answers"
-runs = ["feeds"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/checks.rs"
-find = "Ok(got) if got != *wanted => problems.push(format!("
-replace = "Ok(got) if got != *wanted && false => problems.push(format!("
-
-[[plant]]
-name = "feeds: the bridge's Windows files are not asked for"
-meant = "refuses_the_bridges_windows_installer_or_portable_that_is_gone_or_serves_junk"
-runs = ["feeds"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/assets.rs"
-find = "vec![&self.archive, &self.installer, &self.portable]"
-replace = "vec![&self.archive]"
-
-[[plant]]
-name = "feeds: the bridge is not looked for after the release is published"
-meant = "finds_the_bridge_not_carried_to_the_old_feed_it_still_serves_the_release_before"
-runs = ["feeds"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/checks.rs"
-find = "problems.extend(pinned_problems(what, version, &[feed], base, decide));"
-replace = "let _ = what;"
-
-[[plant]]
-name = "feeds: a later release finds nothing to check before it moves"
-meant = "refuses_where_the_old_feed_still_serves_the_release_before_the_bridge"
-runs = ["feeds"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/checks.rs"
-find = "            let mut problems = pin_problems(&rules, base, reads);"
-replace = "            let mut problems = Vec::new();"
-
-[[plant]]
-name = "feeds: only the archive of the release is held to the file built"
-meant = "finds_a_file_of_the_release_that_does_not_download_as_the_one_built_whichever_it_is"
-runs = ["feeds"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/checks.rs"
-find = '''    for path in assets.all().into_iter().chain([SUMS, SIGNATURE]) {
-        let name = name_of(path);
-        match reads.hash('''
-replace = '''    for path in [assets.archive.as_str()] {
-        let name = name_of(path);
-        match reads.hash('''
-
-[[plant]]
-name = "feeds: a feed served stale is read once"
-meant = "waits_out_an_old_feed_served_stale_for_a_moment"
-runs = ["feeds"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/read.rs"
-find = '''
-        until(
-            self.patience,
-            || fetch_body(url),
-            |found| match found {'''
-replace = '''
-        until(
-            Patience::new(1, self.patience.wait),
-            || fetch_body(url),
-            |found| match found {'''
-
-[[plant]]
-name = "feeds: the old feed of a channel not in use may not be absent"
-meant = "lets_the_old_feed_of_a_channel_not_in_use_be_absent_and_finds_it_serving_this_release"
-runs = ["feeds"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/checks.rs"
-find = "Err(refusal) if refusal.status == Some(404) => continue,"
-replace = "Err(refusal) if false && refusal.status == Some(404) => continue,"
-
-[[plant]]
-name = "feeds: versions are compared as text"
-meant = "orders_versions_as_semantic_versioning_does"
-runs = ["feeds"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/version.rs"
-find = "a.len().cmp(&b.len()).then_with(|| a.cmp(b))"
-replace = "a.cmp(b)"
-
-[[plant]]
-name = "feeds: the bridge's latest.json is not asked to name the bridge"
-meant = "refuses_a_bridge_whose_latest_json_names_another_release_or_an_archive_elsewhere"
-runs = ["feeds"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/checks.rs"
-find = '''
-    if document.get("version").and_then(Value::as_str) != Some(version.as_str()) {
-        problems.push(format!(
-            "{what}'s {tag}/latest.json names {}, not {version}",'''
-replace = '''
-    if false {
-        problems.push(format!(
-            "{what}'s {tag}/latest.json names {}, not {version}",'''
-
-[[plant]]
-name = "feeds: a release's latest.json is not asked to name its own archive"
-meant = "finds_a_latest_json_that_names_no_archive_of_this_release"
-runs = ["feeds"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/checks.rs"
-find = "if archive_named(&document).and_then(Value::as_str) != Some(wanted.as_str()) {"
-replace = "if false {"
-
-[[plant]]
-name = "feeds: a missing SHA256SUMS is let pass"
-meant = "refuses_where_sha256sums_is_gone_or_lists_no_file_the_old_apps_need"
-runs = ["feeds"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/checks.rs"
-find = '''
-            problems.push(format!(
-                "{what}'s {tag}/SHA256SUMS cannot be read ({})",
-                refusal.why
-            ));
-            return problems;'''
-replace = '''
-            let _ = refusal;
-            return problems;'''
-
-# No feed is moved backward: the comparison of what a feed names with the release run, planted wrong.
-[[plant]]
-name = "feeds: no feed is ever taken for one that names a later release (asked of the rule)"
-meant = "says_which_release_a_feed_names_where_that_one_is_after_a_given_release_and_none_where_it_is_not"
-runs = ["feeds"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/version.rs"
-find = "named_release(body).filter(|named| named > version)"
-replace = "named_release(body).filter(|named| named > version && false)"
-
-[[plant]]
-name = "feeds: no feed is ever taken for one that names a later release (a run again, end to end)"
-meant = "leaves_feed_alpha_at_alpha_82_when_alpha_81s_failed_publish_is_run_again_and_finishes_what_is_left"
-runs = ["publish"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/version.rs"
-find = "named_release(body).filter(|named| named > version)"
-replace = "named_release(body).filter(|named| named > version && false)"
-
-[[plant]]
-name = "feeds: every feed that names a release is taken for one that names a later release (asked of the rule)"
-meant = "says_which_release_a_feed_names_where_that_one_is_after_a_given_release_and_none_where_it_is_not"
-runs = ["feeds"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/version.rs"
-find = "named_release(body).filter(|named| named > version)"
-replace = "named_release(body).filter(|named| named > version || true)"
-
-[[plant]]
-name = "feeds: every feed that names a release is taken for one that names a later release (a run again, end to end)"
-meant = "leaves_feed_alpha_at_alpha_82_when_alpha_81s_failed_publish_is_run_again_and_finishes_what_is_left"
-runs = ["publish"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/version.rs"
-find = "named_release(body).filter(|named| named > version)"
-replace = "named_release(body).filter(|named| named > version || true)"
-
-[[plant]]
-name = "feeds: the comparison is reversed: an earlier release is taken for a later one (asked of the rule)"
-meant = "says_which_release_a_feed_names_where_that_one_is_after_a_given_release_and_none_where_it_is_not"
-runs = ["feeds"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/version.rs"
-find = "named_release(body).filter(|named| named > version)"
-replace = "named_release(body).filter(|named| named < version)"
-
-[[plant]]
-name = "feeds: the comparison is reversed: an earlier release is taken for a later one (a run again, end to end)"
-meant = "leaves_feed_alpha_at_alpha_82_when_alpha_81s_failed_publish_is_run_again_and_finishes_what_is_left"
-runs = ["publish"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/version.rs"
-find = "named_release(body).filter(|named| named > version)"
-replace = "named_release(body).filter(|named| named < version)"
-
-[[plant]]
-name = "feeds: the very same release is taken for a later one (asked of the rule)"
-meant = "says_which_release_a_feed_names_where_that_one_is_after_a_given_release_and_none_where_it_is_not"
-runs = ["feeds"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/version.rs"
-find = "named_release(body).filter(|named| named > version)"
-replace = "named_release(body).filter(|named| named >= version)"
-
-[[plant]]
-name = "feeds: the very same release is taken for a later one (a run again, end to end)"
-meant = "moves_a_feed_that_names_this_very_release_with_other_bytes_for_equal_is_not_later"
-runs = ["publish"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/version.rs"
-find = "named_release(body).filter(|named| named > version)"
-replace = "named_release(body).filter(|named| named >= version)"
-
-[[plant]]
-name = "feeds: a version that is not a semantic one is compared all the same"
-meant = "moves_a_feed_whose_latest_json_names_a_version_that_is_not_a_semantic_one_it_names_no_release"
-runs = ["publish"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/version.rs"
-find = 'Version::parse(document.get("version")?.as_str()?).ok()'
-replace = 'Version::parse(document.get("version")?.as_str()?).ok().or_else(|| Version::parse("99.0.0").ok())'
-
-[[plant]]
-name = "feeds: what is not a latest.json is taken for one that names a later release"
-meant = "moves_a_feed_whose_latest_json_is_not_a_latest_json_it_names_no_release"
-runs = ["publish"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/version.rs"
-find = "let document: Value = serde_json::from_slice(body).ok()?;"
-replace = 'let document: Value = serde_json::from_slice(body).unwrap_or_else(|_| serde_json::json!({ "version": "99.0.0" }));'
-
-# What the check accepts of a feed that a run left alone.
-[[plant]]
-name = "feeds: the check does not accept a feed left at a later release"
-meant = "accepts_a_new_feed_that_names_a_later_release_which_a_run_of_this_release_left_alone_and_does_not_wait_for_it"
-runs = ["feeds"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/checks.rs"
-find = "if later_release(&body, version).is_some()"
-replace = "if false && later_release(&body, version).is_some()"
-
-[[plant]]
-name = "feeds: the check accepts what is not a later release instead of what is"
-meant = "does_not_approve_a_feed_that_names_an_earlier_release_this_one_with_other_bytes_or_none"
-runs = ["feeds"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/checks.rs"
-find = "if later_release(&body, version).is_some()"
-replace = "if later_release(&body, version).is_none()"
-
-[[plant]]
-name = "feeds: the check approves any feed it can read"
-meant = "does_not_approve_a_feed_that_names_an_earlier_release_this_one_with_other_bytes_or_none"
-runs = ["feeds"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/checks.rs"
-find = '''                Ok(_) => {
-                    problems.push(format!("{feed} does not serve this release's latest.json"));
-                    continue;
-                }'''
-replace = "                Ok(body) => body,"
-
-[[plant]]
-name = "feeds: the check does not look at what a feed named before (asked of the check)"
-meant = "does_not_approve_a_feed_that_names_an_earlier_release_than_it_did_when_the_publisher_read_it"
-runs = ["feeds"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/checks.rs"
-find = "if now < *was {"
-replace = "if false {"
-
-[[plant]]
-name = "feeds: the check does not look at what a feed named before (a run again, end to end)"
-meant = "leaves_feed_alpha_at_alpha_82_when_alpha_81s_failed_publish_is_run_again_and_finishes_what_is_left"
-runs = ["publish"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/checks.rs"
-find = "if now < *was {"
-replace = "if false {"
-
-[[plant]]
-name = "feeds: a feed that is as it was is taken for one that went backward (asked of the check)"
-meant = "does_not_approve_a_feed_that_names_an_earlier_release_than_it_did_when_the_publisher_read_it"
-runs = ["feeds"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/checks.rs"
-find = "if now < *was {"
-replace = "if now <= *was {"
-
-[[plant]]
-name = "feeds: a feed that is as it was is taken for one that went backward (a run again, end to end)"
-meant = "leaves_feed_alpha_at_alpha_82_when_alpha_81s_failed_publish_is_run_again_and_finishes_what_is_left"
-runs = ["publish"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/checks.rs"
-find = "if now < *was {"
-replace = "if now <= *was {"
-
-[[plant]]
-name = "feeds: a feed that moved forward is taken for one that went backward (asked of the check)"
-meant = "does_not_approve_a_feed_that_names_an_earlier_release_than_it_did_when_the_publisher_read_it"
-runs = ["feeds"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/checks.rs"
-find = "if now < *was {"
-replace = "if now > *was {"
-
-[[plant]]
-name = "feeds: a feed that moved forward is taken for one that went backward (a run again, end to end)"
-meant = "leaves_feed_alpha_at_alpha_82_when_alpha_81s_failed_publish_is_run_again_and_finishes_what_is_left"
-runs = ["publish"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/checks.rs"
-find = "if now < *was {"
-replace = "if now > *was {"
-
-[[plant]]
-name = "feeds: a record's entry that names no release is passed over"
-meant = "refuses_a_record_of_what_the_feeds_named_that_is_there_and_does_not_read_it_is_not_absent"
-runs = ["feeds"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/checks.rs"
-find = "if version.is_none() && !entry.is_null() {"
-replace = "if version.is_none() && !entry.is_null() && entry.is_null() {"
-
-[[plant]]
-name = "feeds: a feed that names a later release is waited for as if it were served stale"
-meant = "accepts_a_new_feed_that_names_a_later_release_which_a_run_of_this_release_left_alone_and_does_not_wait_for_it"
-runs = ["feeds"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/read.rs"
-find = '''
-                Ok(body) => {
-                    body == expected
-                        || own
-                            .as_ref()
-                            .is_some_and(|own| later_release(body, own).is_some())
-                }'''
-replace = "                Ok(body) => body == expected,"
+file = "tools/cf-publish/src/offer.rs"
+find = '        bridge.signed_sums || bridge.version != *version'
+replace = '        false'
