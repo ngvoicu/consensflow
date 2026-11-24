@@ -806,10 +806,10 @@ platforms = ["macos"]
 [[plant.edit]]
 file = "install/install.sh"
 find = '''    if checked=$(osascript -l JavaScript "$tmp/verify.js" "$key" "$(cat "$tmp/SHA256SUMS.sig")" \
-        "$(od -An -tx1 -v "$tmp/SHA256SUMS" | tr -d ' \n')" "$signed" "$dmg" 2>&1 </dev/null); then'''
+        "$(od -An -tx1 -v "$tmp/SHA256SUMS" | tr -d ' \n')" "$signed" latest.json "$dmg" 2>&1 </dev/null); then'''
 replace = '''    if checked=$(osascript -l JavaScript "$tmp/verify.js" "$key" "$(cat "$tmp/SHA256SUMS.sig")" \
-        "$(od -An -tx1 -v "$tmp/SHA256SUMS" | tr -d ' \n')" "$signed" "$dmg" 2>&1 </dev/null) || true; then
-        [ "$checked" = ok ] && checked="ok $(awk -v name="$dmg" 'NF == 2 && $2 == name { print $1 }' "$tmp/SHA256SUMS")"'''
+        "$(od -An -tx1 -v "$tmp/SHA256SUMS" | tr -d ' \n')" "$signed" latest.json "$dmg" 2>&1 </dev/null) || true; then
+        [ "$checked" = ok ] && checked="ok $(awk -v name=latest.json 'NF == 2 && $2 == name { print $1 }' "$tmp/SHA256SUMS") $(awk -v name="$dmg" 'NF == 2 && $2 == name { print $1 }' "$tmp/SHA256SUMS")"'''
 
 [[plant]]
 name = "installers: install.sh reads the DMG's hash from SHA256SUMS again, after its signature was checked"
@@ -820,7 +820,7 @@ platforms = ["macos"]
 [[plant.edit]]
 file = "install/install.sh"
 find = '''        "0:ok "*) expected=${checked#ok } ;;'''
-replace = '''        "0:ok "*) expected=$(awk -v name="$dmg" 'NF == 2 && ($2 == name || $2 == "*" name) { print $1 }' "$tmp/SHA256SUMS") ;;'''
+replace = '''        "0:ok "*) expected="$(awk -v name=latest.json 'NF == 2 && ($2 == name || $2 == "*" name) { print $1 }' "$tmp/SHA256SUMS") $(awk -v name="$dmg" 'NF == 2 && ($2 == name || $2 == "*" name) { print $1 }' "$tmp/SHA256SUMS")" ;;'''
 
 [[plant]]
 name = "installers: install.sh's check takes the first of two lines that name the DMG"
@@ -2083,3 +2083,93 @@ platforms = ["macos"]
 file = "install/install.ps1"
 find = '''        if (-not $text.TrimStart().StartsWith('{')) { return $null }'''
 replace = ''''''
+
+# --- the release's own latest.json, and the bundle's own minimum ---
+
+[[plant]]
+name = "installers: install.sh judges the minimum by the feed's copy of latest.json, not the release's"
+meant = "a release the feed says needs 13.5 is held to its own signed latest.json's minimum, on the default route too"
+runs = [["node", "--test", "--test-name-pattern", "held to its own signed latest.json", "tests/install-sh.test.mjs"]]
+platforms = ["macos"]
+
+[[plant.edit]]
+file = "install/install.sh"
+find = '''    minimum=$(declared_minimum "$tmp/release.json")'''
+replace = '''    minimum=$(declared_minimum "$tmp/latest.json")'''
+
+[[plant]]
+name = "installers: install.sh does not hold latest.json to the hash the signed SHA256SUMS lists"
+meant = "a latest.json that the signed SHA256SUMS does not list as it is, or does not list, judges nothing: the install is refused"
+runs = [["node", "--test", "--test-name-pattern", "judges nothing", "tests/install-sh.test.mjs"]]
+platforms = ["macos"]
+
+[[plant.edit]]
+file = "install/install.sh"
+find = '''    [ "$got" = "$listed_document" ] || refuse'''
+replace = '''    [ "$got" = "$got" ] || refuse'''
+
+[[plant]]
+name = "installers: install.sh does not read the deployment target of the app's programs"
+meant = "an app whose program needs more than its plists say is refused, whatever the feed says: the floor is the highest of what the bundle holds"
+runs = [["node", "--test", "--test-name-pattern", "program needs more than its plists", "tests/install-sh.test.mjs"]]
+platforms = ["macos"]
+
+[[plant.edit]]
+file = "install/install.sh"
+find = '''        macho_targets "$file" > "$tmp/targets" || true'''
+replace = '''        : > "$tmp/targets"'''
+
+[[plant]]
+name = "installers: install.sh reads only the first slice of a fat program"
+meant = "an app whose program needs more than its plists say is refused, whatever the feed says: the floor is the highest of what the bundle holds"
+runs = [["node", "--test", "--test-name-pattern", "program needs more than its plists", "tests/install-sh.test.mjs"]]
+platforms = ["macos"]
+
+[[plant.edit]]
+file = "install/install.sh"
+find = '''            "slice "*) slice_targets "$1" "${line#slice }" 1 ;;'''
+replace = '''            "slice "*) [ -n "${first:-}" ] || { first=1; slice_targets "$1" "${line#slice }" 1; } ;;'''
+
+[[plant]]
+name = "installers: install.sh does not read the per-architecture minimums"
+meant = "an app whose program needs more than its plists say is refused, whatever the feed says: the floor is the highest of what the bundle holds"
+runs = [["node", "--test", "--test-name-pattern", "program needs more than its plists", "tests/install-sh.test.mjs"]]
+platforms = ["macos"]
+
+[[plant.edit]]
+file = "install/install.sh"
+find = '''    if architectures=$("$plistbuddy" -c 'Print :LSMinimumSystemVersionByArchitecture' "$plist" 2>/dev/null); then'''
+replace = '''    if false; then architectures=""'''
+
+[[plant]]
+name = "installers: install.sh asks the app to quit under another bundle id"
+meant = "is asked by its bundle id, never by a pid read earlier"
+runs = [["node", "--test", "--test-name-pattern", "bundle id", "tests/install-sh.test.mjs"]]
+platforms = ["macos"]
+
+[[plant.edit]]
+file = "install/install.sh"
+find = "    bundle_id=dev.ngvoicu.consensflow"
+replace = "    bundle_id=dev.example.other"
+
+[[plant]]
+name = "installers: install.ps1 judges the minimum by the feed's copy of latest.json"
+meant = "install.ps1 in Windows PowerShell › on Windows › a release the feed says runs on this PC is held to its own signed latest.json's minimum on the default route too"
+runs = ["ps1"]
+platforms = ["windows"]
+
+[[plant.edit]]
+file = "install/install.ps1"
+find = '''        $floor = Get-CfFloorProblem (Read-CfDocument $document) $version'''
+replace = '''        $floor = Get-CfFloorProblem (Read-CfDocument (Join-Path $tmp 'latest.json')) $version'''
+
+[[plant]]
+name = "installers: install.ps1 does not hold latest.json to the hash the signed SHA256SUMS lists"
+meant = "install.ps1 in Windows PowerShell › on Windows › a release the feed says runs on this PC is held to its own signed latest.json's minimum on the default route too"
+runs = ["ps1"]
+platforms = ["windows"]
+
+[[plant.edit]]
+file = "install/install.ps1"
+find = '''        if (-not [string]::Equals($documentHash, $listedDocument, [StringComparison]::Ordinal)) {'''
+replace = '''        if ($false) {'''
