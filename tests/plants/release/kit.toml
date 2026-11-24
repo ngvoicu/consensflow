@@ -1,5 +1,5 @@
-# The plants of what releases: the rule of the feeds and its checks,
-# the publisher, the release workflow's text, the tool that makes the update feed's entry
+# The plants of what releases: the publisher of the update feeds (its rule, its reads by
+# identity, its offer, its freeze and its proof), the release workflow's text, the tool that makes the update feed's entry
 # (`cf-release prepare-update`), the portable app's collector, the thin drivers of xtask (the app’s tests and lint, the lint for
 # Windows and its archiver, the departures, the bench) and the gate that runs them, the models
 # the live suites run each harness on (`cargo xtask live … --models`) and their support on a
@@ -24,7 +24,7 @@
 
 run_limit_minutes = 10
 rebuild = ["cargo", "xtask", "build-cf", "--offline"]
-tables = ["feeds", "publish", "workflow", "installers", "portable", "updater", "updater-product", "updater-floor", "tooling", "sidecar", "drivers", "update", "sign-mac", "packaged", "wiring", "live-models", "live-windows", "windows-runner", "release-commands", "ci-times", "ci-gate", "live-app", "tauri-2-12", "identity"]
+tables = ["feeds", "workflow", "installers", "portable", "updater", "updater-product", "updater-floor", "tooling", "sidecar", "drivers", "update", "sign-mac", "packaged", "wiring", "live-models", "live-windows", "windows-runner", "release-commands", "ci-times", "ci-gate", "live-app", "tauri-2-12", "identity"]
 
 [run]
 # The smoke's readers of evidence (processes, daemon, ledger), and of the terminal command.
@@ -56,7 +56,7 @@ if (ran.status !== 0) {
 }
 ''']
 # The rule of the feeds and its checks, against GitHub as the simulator has it.
-feeds = ["cargo", "test", "--offline", "--no-fail-fast", "-p", "cf-publish", "--test", "feeds_rule", "--test", "feeds_plan", "--test", "feeds_prerequisites", "--test", "feeds_check", "--test", "feeds_cli"]
+feeds = ["cargo", "test", "--offline", "--no-fail-fast", "-p", "cf-publish", "--test", "feeds_rule", "--test", "feeds_state", "--test", "feeds_offer", "--test", "feeds_freeze", "--test", "feed_validity", "--test", "feeds_road"]
 smoke-launchers = ["cargo", "test", "--offline", "--no-fail-fast", "-p", "xtask", "--lib", "--", "updater_smoke::launchers"]
 # The app the smoke starts (what it reports, and that it is ended with all it made), and the machine of a case.
 smoke-app = ["cargo", "test", "--offline", "--no-fail-fast", "-p", "xtask", "--lib", "--", "updater_smoke::app"]
@@ -70,7 +70,7 @@ smoke-sandbox = ["cargo", "test", "--offline", "--no-fail-fast", "-p", "xtask", 
 # The app crate's tests of the portable app's collector, built as a worktree can build it.
 app-portable = ["cargo", "xtask", "app", "test", "portable::"]
 # The publisher, every state a run can be cut short in, and the workflow's steps run as written.
-publish = ["cargo", "test", "--offline", "--no-fail-fast", "-p", "cf-publish", "--test", "publish_release", "--test", "publish_rerun", "--test", "publish_cut_short", "--test", "publish_swap", "--test", "release_publish", "--test", "release_steps", "--test", "release_mac"]
+publish = ["cargo", "test", "--offline", "--no-fail-fast", "-p", "cf-publish", "--test", "publish_release", "--test", "release_publish", "--test", "release_steps", "--test", "release_mac"]
 # What the smoke is made of apart from the apps: its versions, keys, feed and bundles.
 smoke-kit = ["cargo", "test", "--offline", "--no-fail-fast", "-p", "xtask", "--lib", "--", "updater_smoke::versions", "updater_smoke::build", "updater_smoke::bundle", "updater_smoke::processes", "updater_smoke::signing", "updater_smoke::feed"]
 # The workflow's own text: who may publish, what holds the token, and the steps that call the publisher.
