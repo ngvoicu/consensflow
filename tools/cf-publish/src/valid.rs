@@ -277,18 +277,28 @@ pub fn document_problems(
                         "its consensflow holds {key}, a field the release tooling does not write"
                     ));
                 }
+                // Absent as a whole, as the older releases have it, or complete, as the tooling
+                // writes it: an object with its `macos` leaf. Never half of one.
                 match object.get("minimum_system") {
-                    None => {}
+                    None => problems.push(
+                        "its consensflow holds no minimum_system: it is absent, or complete"
+                            .to_string(),
+                    ),
                     Some(Value::Object(minimum)) => {
                         for key in minimum.keys().filter(|key| key.as_str() != "macos") {
                             problems.push(format!("its minimum_system holds {key}, a field the release tooling does not write"));
                         }
-                        if let Some(declared) = minimum.get("macos") {
-                            if declared.as_str().and_then(numbers).is_none() {
+                        match minimum.get("macos") {
+                            None => problems.push(
+                                "its minimum_system holds no macos: it is absent, or complete"
+                                    .to_string(),
+                            ),
+                            Some(declared) if declared.as_str().and_then(numbers).is_none() => {
                                 problems.push(format!(
                                     "it declares a macos minimum that cannot be read ({declared})"
                                 ));
                             }
+                            Some(_) => {}
                         }
                     }
                     Some(_) => problems.push(

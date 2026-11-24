@@ -1,5 +1,5 @@
 {
-  "about": "One file of cases that both sides hold a feed's latest.json to: the app (validate_release, and the floor's reading of the declared macOS minimum, in app/src-tauri/src/updates.rs) and the publisher (cf_publish::valid::document_problems, in tools/cf-publish/tests/feed_validity.rs). Each case: the channel the document is read on, the version installed (lower than the document's), the document, and the verdict both must give. A case's notes_bytes, where it has one, makes the document's notes that many bytes of x.",
+  "about": "One file of cases that both sides hold a feed's latest.json to: the app (validate_release, and the floor's reading of the declared macOS minimum, in app/src-tauri/src/updates.rs) and the publisher (cf_publish::valid::document_problems, in tools/cf-publish/tests/feed_validity.rs). Each case: the channel the document is read on, the version installed (lower than the document's), the document, and the verdict both must give. A case's notes_bytes, where it has one, makes the document's notes that many bytes of x; its body_bytes pads the serialized document with spaces, in an otherwise valid document, to that many bytes.",
   "repo": "ngvoicu/consensflow",
   "cases": [
     {
@@ -610,7 +610,7 @@
         }
       },
       "valid": false,
-      "pad_bytes": 1048576
+      "body_bytes": 1048577
     },
     {
       "name": "a major version above u64::MAX",
@@ -868,6 +868,67 @@
           "minimum_system": {
             "macos": "13.5"
           }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a body of exactly the Windows page's limit",
+      "channel": "alpha",
+      "installed": "3.0.7-alpha.15",
+      "document": {
+        "version": "3.0.7-alpha.17",
+        "notes": "What changed in this alpha.",
+        "pub_date": "2026-11-24T12:00:00Z",
+        "platforms": {
+          "darwin-aarch64": {
+            "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkK",
+            "url": "https://github.com/ngvoicu/consensflow/releases/download/v3.0.7-alpha.17/ConsensFlow_3.0.7-alpha.17_aarch64.app.tar.gz"
+          }
+        },
+        "consensflow": {
+          "minimum_system": {
+            "macos": "13.5"
+          }
+        }
+      },
+      "valid": true,
+      "body_bytes": 1048576
+    },
+    {
+      "name": "an empty consensflow object",
+      "channel": "alpha",
+      "installed": "3.0.7-alpha.15",
+      "document": {
+        "version": "3.0.7-alpha.17",
+        "notes": "What changed in this alpha.",
+        "pub_date": "2026-11-24T12:00:00Z",
+        "platforms": {
+          "darwin-aarch64": {
+            "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkK",
+            "url": "https://github.com/ngvoicu/consensflow/releases/download/v3.0.7-alpha.17/ConsensFlow_3.0.7-alpha.17_aarch64.app.tar.gz"
+          }
+        },
+        "consensflow": {}
+      },
+      "valid": false
+    },
+    {
+      "name": "a minimum_system with no macos",
+      "channel": "alpha",
+      "installed": "3.0.7-alpha.15",
+      "document": {
+        "version": "3.0.7-alpha.17",
+        "notes": "What changed in this alpha.",
+        "pub_date": "2026-11-24T12:00:00Z",
+        "platforms": {
+          "darwin-aarch64": {
+            "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkK",
+            "url": "https://github.com/ngvoicu/consensflow/releases/download/v3.0.7-alpha.17/ConsensFlow_3.0.7-alpha.17_aarch64.app.tar.gz"
+          }
+        },
+        "consensflow": {
+          "minimum_system": {}
         }
       },
       "valid": false

@@ -198,6 +198,73 @@ mod the_publish_job_run_as_written {
         );
     }
 
+    /// Publishes `GUARD`, changing the release's own file `name` (removed where `with` is none)
+    /// during the third public read of its archive, which is the last: what the tag's closing line
+    /// claims must still be true after it.
+    fn published_while_a_file_changes(name: &str, change: fn(&World) -> Option<Vec<u8>>) -> Ran {
+        let runner = Runner::new();
+        let with = change(&runner.world);
+        runner.world.init().expect("the feeds' branch is made");
+        let handle = runner.world.github.handle();
+        let tag = format!("v{GUARD}");
+        let archive = cf_publish::testing::archive_name(GUARD);
+        let reads = std::sync::atomic::AtomicUsize::new(0);
+        let name = name.to_string();
+        runner.world.github.fail_reads(move |path, _| {
+            if path.ends_with(&archive)
+                && reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 2
+            {
+                match &with {
+                    None => handle.remove(&tag, &name),
+                    Some(bytes) => handle.put(&tag, &name, bytes),
+                }
+            }
+            None
+        });
+        run(&runner, PUBLISH, GUARD, &[], &[])
+    }
+
+    #[test]
+    fn a_file_removed_while_the_archive_is_proved_fails_the_publication_and_is_named() {
+        let setup = cf_publish::testing::installer_name(GUARD);
+        let published = published_while_a_file_changes(&setup, |_| None);
+        assert_ne!(published.status, 0, "{}", published.said());
+        assert!(
+            published
+                .said()
+                .contains(&format!("{setup} is not in the release")),
+            "{}",
+            published.said()
+        );
+        assert!(
+            !published.said().contains("held every file built"),
+            "{}",
+            published.said()
+        );
+    }
+
+    #[test]
+    fn latest_json_changed_while_the_archive_is_proved_fails_the_publication_and_is_named() {
+        let published = published_while_a_file_changes("latest.json", |world| {
+            let changed = world
+                .latest(GUARD)
+                .replace("\"notes\":\"notes\"", "\"notes\":\"other notes\"");
+            assert_ne!(changed, world.latest(GUARD));
+            Some(changed.into_bytes())
+        });
+        assert_ne!(published.status, 0, "{}", published.said());
+        assert!(
+            published.said().contains("latest.json"),
+            "{}",
+            published.said()
+        );
+        assert!(
+            !published.said().contains("held every file built"),
+            "{}",
+            published.said()
+        );
+    }
+
     #[test]
     fn publishes_the_versioned_release_and_writes_no_feed() {
         let runner = Runner::new();
@@ -223,7 +290,7 @@ mod the_publish_job_run_as_written {
         // reads no feed and claims none (the offer's work and `feeds prove`'s).
         assert_eq!(
             published.stdout.lines().last(),
-            Some(&format!("release: {GUARD} is proved: its release holds the files built, and its archive downloads as the API lists it, asked for three ways; no feed was read or moved")[..]),
+            Some(&format!("release: {GUARD} is proved: its archive downloads as the API lists it, asked for three ways, and the release held every file built (name, size and digest, and latest.json's bytes) as of the read made after that; no feed was read or moved")[..]),
             "{}",
             published.stdout
         );

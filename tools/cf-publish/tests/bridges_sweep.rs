@@ -873,8 +873,12 @@ impl Sweep<'_> {
                 for lasts in [Lasts::Six, Lasts::Good] {
                     let proves = true;
                     // A 404 or a 503 for good fails every step that proves; for six reads none does.
+                    // A release's own archive, read where it is proved, is refused when it is
+                    // stale for good too: the stale bytes are not what the API lists.
+                    let archive = sub.ends_with(".app.tar.gz");
                     let expect = match (wrong, lasts) {
                         (Wrong::NotFound | Wrong::Unavailable, Lasts::Good) if proves => Some(true),
+                        (Wrong::Stale, Lasts::Good) if archive => Some(true),
                         (_, Lasts::Six) => Some(false),
                         _ => None,
                     };
@@ -901,11 +905,15 @@ impl Sweep<'_> {
                 ("Accept-Encoding: identity", "identity"),
                 ("Accept-Encoding: gzip", "gzip"),
             ] {
+                // The archive of a release is refused whichever way it is asked: a proof that
+                // takes the stale bytes of one of them for the truth is wrong. A feed address
+                // may hold the older file to be the truth for a step.
+                let expect = sub.ends_with(".app.tar.gz").then_some(true);
                 self.trial(
                     "F7",
                     &format!("{sub} stale to the request with {form}"),
                     &[Fault::FormStale(path.clone(), header, stale.clone())],
-                    None,
+                    expect,
                 );
             }
         }

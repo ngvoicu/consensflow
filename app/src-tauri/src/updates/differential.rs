@@ -59,9 +59,6 @@ fn corpus() -> Vec<(Value, &'static str)> {
         if let Some(bytes) = case.get("notes_bytes") {
             document["notes"] = "x".repeat(bytes.as_u64().unwrap() as usize).into();
         }
-        if let Some(bytes) = case.get("pad_bytes") {
-            document["pad"] = "x".repeat(bytes.as_u64().unwrap() as usize).into();
-        }
         docs.push((document, channel_of(case["channel"].as_str().unwrap())));
     }
     let seeds: Value = serde_json::from_str(include_str!(

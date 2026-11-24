@@ -848,14 +848,14 @@ mod tests {
             if let Some(bytes) = case.get("notes_bytes") {
                 document["notes"] = "x".repeat(bytes.as_u64().unwrap() as usize).into();
             }
-            if let Some(bytes) = case.get("pad_bytes") {
-                document["pad"] = "x".repeat(bytes.as_u64().unwrap() as usize).into();
-            }
             // The Mac's updater, and the floor it reads for its own system.
             let release = validate_release(installed, channel, &document, "darwin-aarch64");
             let minimum = floor::refusal(&document, floor::MACOS, Some("999.0"));
             // The Windows page: the body it reads, the release it checks, the floor it reads.
-            let body = serde_json::to_vec(&document).unwrap();
+            let mut body = serde_json::to_vec(&document).unwrap();
+            if let Some(size) = case.get("body_bytes") {
+                body.resize(size.as_u64().unwrap() as usize, b' ');
+            }
             let page = crate::update_page::within_feed_limit(body.len())
                 && crate::update_page::newer_release(installed, channel, &document).is_ok()
                 && floor::refusal(&document, floor::WINDOWS, Some("999.0")).is_none();

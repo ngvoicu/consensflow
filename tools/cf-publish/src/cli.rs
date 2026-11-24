@@ -52,7 +52,8 @@ use crate::manifest::Manifest;
 use crate::offer::{offer, Means, Source};
 use crate::prove::{prove, prove_release_archive, Public};
 use crate::publish::{
-    archive_problems, publish_release, Built, Means as PublishMeans, Publication, Writes,
+    archive_problems, held_as_built, publish_release, Built, Means as PublishMeans, Publication,
+    Writes,
 };
 use crate::read::Patience;
 use crate::sums::{update_key, write_sums};
@@ -608,10 +609,11 @@ fn publish(options: &Options, env: &Environment, out: &mut dyn Write) -> Result<
         done.release,
         tally.said()
     )?;
-    // A tag's publication proves and states only its own release: the release holds the files
-    // built (the plan and the last read of it have held them), and the archive its document names
-    // downloads, at that address and asked for in each way, as the API lists it. It reads no feed
-    // and says nothing of one: moving a feed, and proving it, is the offer's work and `feeds prove`'s.
+    // A tag's publication proves and states only its own release: the archive its document names
+    // downloads, at that address and asked for in each way, as the API lists it; and the release,
+    // read again from the API after that last public read, holds every file built. It claims only
+    // what that read saw. It reads no feed and says nothing of one: moving a feed, and proving it,
+    // is the offer's work and `feeds prove`'s.
     let public = public_of(options, env, repo, &manifest)?;
     let runner = Runner::new(&ProcessGh, Path::new(dir), &log);
     let api = Api::new(runner, repo);
@@ -621,9 +623,15 @@ fn publish(options: &Options, env: &Environment, out: &mut dyn Write) -> Result<
             done.version
         ))
     })?;
+    held_as_built(Path::new(dir), &api, &done.version).map_err(|failure| {
+        Failure::new(format!(
+            "the release {} was published, and its last read failed: {failure}",
+            done.version
+        ))
+    })?;
     writeln!(
         out.borrow_mut(),
-        "release: {} is proved: its release holds the files built, and its archive downloads as the API lists it, asked for three ways; no feed was read or moved",
+        "release: {} is proved: its archive downloads as the API lists it, asked for three ways, and the release held every file built (name, size and digest, and latest.json's bytes) as of the read made after that; no feed was read or moved",
         done.version
     )?;
     Ok(0)

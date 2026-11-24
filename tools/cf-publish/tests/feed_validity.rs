@@ -39,11 +39,12 @@ fn every_case_of_the_feed_validity_file_gets_the_verdict_the_app_gives() {
             let bytes = usize::try_from(bytes.as_u64().expect("notes_bytes is a count")).unwrap();
             document["notes"] = "x".repeat(bytes).into();
         }
-        if let Some(bytes) = case.get("pad_bytes") {
-            let bytes = usize::try_from(bytes.as_u64().expect("pad_bytes is a count")).unwrap();
-            document["pad"] = "x".repeat(bytes).into();
+        let mut bytes = serde_json::to_vec(&document).unwrap();
+        // The size alone, in an otherwise valid document: whitespace, which JSON takes.
+        if let Some(size) = case.get("body_bytes") {
+            let size = usize::try_from(size.as_u64().expect("body_bytes is a count")).unwrap();
+            bytes.resize(size, b' ');
         }
-        let bytes = serde_json::to_vec(&document).unwrap();
         let problems = document_problems(&bytes, repo, Some(channel), None);
         if problems.is_empty() != valid {
             wrong.push(format!(

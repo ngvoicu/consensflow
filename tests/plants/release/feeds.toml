@@ -17,6 +17,7 @@ validity = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "feed_va
 retained = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "feeds_retained"]
 release-steps = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "release_steps"]
 differential-app = ["cargo", "xtask", "app", "test", "updates::differential"]
+sweep = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "bridges_sweep", "stable_bridge"]
 floor-proof = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "floor_and_proof"]
 prepare-update = ["cargo", "test", "--offline", "-p", "cf-release", "--test", "prepare_update"]
 xtask-verify = ["cargo", "test", "--offline", "-p", "xtask", "--lib", "--", "release::tests::verify"]
@@ -717,3 +718,62 @@ runs = ["floor-proof"]
 file = "tools/cf-publish/src/floor.rs"
 find = '        if rest.starts_with("<dict/>") || rest.starts_with("<dict />") {'
 replace = '        if false {'
+
+[[plant]]
+name = "feeds: a tag's publication does not read its release again after the public reads"
+meant = "a_file_removed_while_the_archive_is_proved_fails_the_publication_and_is_named"
+runs = ["release-steps"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/cli.rs"
+find = '    held_as_built(Path::new(dir), &api, &done.version).map_err(|failure| {'
+replace = '    Ok::<(), Failure>(()).map_err(|failure| {'
+
+[[plant]]
+name = "feeds: an empty consensflow is taken for absent"
+meant = "an_empty_consensflow_or_an_empty_minimum_system_is_refused_with_no_write"
+runs = ["floor-proof"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/valid.rs"
+find = '''                    None => problems.push(
+                        "its consensflow holds no minimum_system: it is absent, or complete"
+                            .to_string(),
+                    ),
+'''
+replace = '''                    None => {}
+'''
+
+[[plant]]
+name = "feeds: a minimum_system without macos is taken"
+meant = "an_empty_consensflow_or_an_empty_minimum_system_is_refused_with_no_write"
+runs = ["floor-proof"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/valid.rs"
+find = '''                            None => problems.push(
+                                "its minimum_system holds no macos: it is absent, or complete"
+                                    .to_string(),
+                            ),
+'''
+replace = '''                            None => {}
+'''
+
+[[plant]]
+name = "feeds: stale archive bytes asked with a header are taken for the truth"
+meant = "stable_bridge_before_both_alphas_every_fault_converges"
+runs = ["sweep"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/prove.rs"
+find = '''    let mut count = 0;
+    let found = until(
+        public.download_patience,
+'''
+replace = '''    if encoding != Encoding::Absent {
+        return Ok(());
+    }
+    let mut count = 0;
+    let found = until(
+        public.download_patience,
+'''

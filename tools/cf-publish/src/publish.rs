@@ -196,6 +196,51 @@ fn differences(
     Ok(wrong)
 }
 
+/// The release read again from the API, held to what was built: it is public, it holds each file
+/// built under its name, of its size and its digest, `latest.json` with the very bytes built, and no
+/// other file. A tag's publication claims only what this read saw, so it is made after the last
+/// public read: a file removed or replaced meanwhile is named here.
+pub fn held_as_built(dir: &Path, api: &Api, version: &Version) -> Result<(), Failure> {
+    let writes = Writes::of(version);
+    let built = built_identities(dir, &writes)?;
+    let tag = writes.release.clone();
+    let release = api
+        .releases()?
+        .of(&tag)?
+        .cloned()
+        .ok_or_else(|| Failure::new(format!("the release {tag} is gone")))?;
+    let mut wrong = differences(api, &release, &built)?;
+    if release.draft {
+        wrong.push("the release is a draft, which no app sees".to_string());
+    }
+    let metadata = ReleaseAssets::of(version).metadata;
+    for path in &writes.files {
+        let name = name_of(path);
+        let Some(asset) = release.asset(name) else {
+            continue;
+        };
+        let bytes = fs::read(on_disk(dir, path))
+            .map_err(|cause| Failure::new(format!("could not read {path}: {cause}")))?;
+        if let Some(size) = asset.size.filter(|size| *size != bytes.len() as u64) {
+            wrong.push(format!(
+                "{name} is {size} bytes, not the {} built",
+                bytes.len()
+            ));
+        }
+        if name == metadata && api.bytes(asset)? != bytes {
+            wrong.push(format!("{name} does not hold the bytes built"));
+        }
+    }
+    if wrong.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure::new(format!(
+            "the release {tag} does not hold what was built:\n- {}",
+            wrong.join("\n- ")
+        )))
+    }
+}
+
 /// The files of a release as built, for the check of its Mac archive and its document.
 pub struct Built<'a> {
     pub version: &'a Version,

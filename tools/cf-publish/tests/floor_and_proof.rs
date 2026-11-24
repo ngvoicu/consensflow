@@ -387,3 +387,21 @@ fn an_empty_dictionary_of_architecture_overrides_does_not_stop_a_publication() {
             .unwrap_or_else(|why| panic!("{empty}: {why}"));
     }
 }
+
+// ---- T-2214, 40: the consensflow extension is absent or complete ----
+
+#[test]
+fn an_empty_consensflow_or_an_empty_minimum_system_is_refused_with_no_write() {
+    for half in [r#"{}"#, r#"{"minimum_system":{}}"#] {
+        let world = today();
+        world.declares_nothing(GUARD);
+        world.folder(GUARD);
+        world.tamper_latest(GUARD, |text| {
+            let body = text.trim_end().strip_suffix('}').expect("a JSON object");
+            format!("{body},\"consensflow\":{half}}}\n")
+        });
+        let said = refusal(world.publish(GUARD));
+        assert!(said.contains("absent, or complete"), "{half}: {said}");
+        assert_eq!(world.github.mutation_count(), 0, "{half}");
+    }
+}
