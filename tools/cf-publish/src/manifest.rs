@@ -151,7 +151,11 @@ impl Manifest {
                 .get("channel")
                 .and_then(Value::as_str)
                 .and_then(Channel::from_name)
-                .ok_or_else(|| Failure::new(format!("app/feeds.json: old.{name}.channel names no channel")))?;
+                .ok_or_else(|| {
+                    Failure::new(format!(
+                        "app/feeds.json: old.{name}.channel names no channel"
+                    ))
+                })?;
             let pin = match entry.get("pin").and_then(Value::as_str) {
                 Some("bridge") => Pin::Bridge(channel),
                 Some(version) => Pin::Release(Version::parse(version)?),

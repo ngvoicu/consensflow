@@ -157,8 +157,8 @@ impl Options {
         if !self.values.contains_key("attempts") && !self.values.contains_key("wait") {
             return Ok(own);
         }
-        let attempts = u32::try_from(self.number("attempts", u64::from(own.attempts))?)
-            .unwrap_or(u32::MAX);
+        let attempts =
+            u32::try_from(self.number("attempts", u64::from(own.attempts))?).unwrap_or(u32::MAX);
         if attempts == 0 {
             return Err(Failure::new("--attempts needs at least 1"));
         }
@@ -265,11 +265,7 @@ const FEEDS_TAKES: [&str; 13] = [
 ];
 
 /// `cf-publish feeds …`.
-fn feeds(
-    args: &[String],
-    env: &Environment,
-    out: &mut dyn Write,
-) -> Result<u8, Failure> {
+fn feeds(args: &[String], env: &Environment, out: &mut dyn Write) -> Result<u8, Failure> {
     let (command, rest) = args.split_first().map_or((None, &[][..]), |(first, rest)| {
         (Some(first.as_str()), rest)
     });
@@ -308,12 +304,16 @@ fn feeds(
     };
     match command {
         Some("init") => {
-            let (Some(alpha), Some(stable)) = (options.get("alpha-from"), options.get("stable-from"))
+            let (Some(alpha), Some(stable)) =
+                (options.get("alpha-from"), options.get("stable-from"))
             else {
                 return Err(Failure::new("init needs --alpha-from and --stable-from"));
             };
             match init(&means, alpha, stable, dry)? {
-                Inited::Made(commit) => say(format!("the branch {} is made at {commit}", manifest.branch)),
+                Inited::Made(commit) => say(format!(
+                    "the branch {} is made at {commit}",
+                    manifest.branch
+                )),
                 Inited::Already => say(format!(
                     "the branch {} is there with these files: nothing to do",
                     manifest.branch
@@ -367,8 +367,17 @@ fn feeds(
                 )?),
                 None => None,
             };
-            let proved = prove(&api, &manifest, &public, version.as_ref(), options.flag("archives"))?;
-            say(format!("every public address serves what the API holds ({} reads)", proved.reads));
+            let proved = prove(
+                &api,
+                &manifest,
+                &public,
+                version.as_ref(),
+                options.flag("archives"),
+            )?;
+            say(format!(
+                "every public address serves what the API holds ({} reads)",
+                proved.reads
+            ));
         }
         _ => {
             return Err(Failure::new(

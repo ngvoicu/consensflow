@@ -85,6 +85,75 @@ impl Patience {
     }
 }
 
+/// Whether a public read is made by the kit's own HTTP client in this process rather than by
+/// `curl`: the sweep makes hundreds of thousands of reads of loopback addresses, which a process
+/// each would take hours to make. Only the tests' kit has it, and only the sweep turns it on.
+#[cfg(feature = "test-support")]
+static IN_PROCESS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Turns the in-process reader on or off (the tests' kit only).
+#[cfg(feature = "test-support")]
+pub fn in_process(on: bool) {
+    IN_PROCESS.store(on, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// One GET of an `http://` address on loopback, redirects followed, the body whole.
+#[cfg(feature = "test-support")]
+fn get_in_process(url: &str, encoding: Encoding) -> Fetched<Vec<u8>> {
+    use std::io::Write;
+    let mut url = url.to_string();
+    for _ in 0..5 {
+        let rest = url
+            .strip_prefix("http://")
+            .ok_or_else(|| unreachable("the in-process reader takes http addresses"))?;
+        let (host, path) = rest
+            .split_once('/')
+            .map_or((rest, "/".to_string()), |(host, path)| {
+                (host, format!("/{path}"))
+            });
+        let mut stream =
+            std::net::TcpStream::connect(host).map_err(|cause| unreachable(&cause.to_string()))?;
+        let accept = if encoding == Encoding::Gzip {
+            "Accept-Encoding: gzip\r\n"
+        } else {
+            ""
+        };
+        stream
+            .write_all(
+                format!("GET {path} HTTP/1.1\r\nHost: {host}\r\n{accept}Connection: close\r\n\r\n")
+                    .as_bytes(),
+            )
+            .map_err(|cause| unreachable(&cause.to_string()))?;
+        let mut response = Vec::new();
+        stream
+            .read_to_end(&mut response)
+            .map_err(|cause| unreachable(&cause.to_string()))?;
+        let at = response
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .ok_or_else(|| unreachable("no answer"))?;
+        let head = String::from_utf8_lossy(&response[..at]).into_owned();
+        let status: u16 = head
+            .split(' ')
+            .nth(1)
+            .and_then(|code| code.parse().ok())
+            .ok_or_else(|| unreachable("no status"))?;
+        if (300..400).contains(&status) {
+            let to = head
+                .lines()
+                .find_map(|line| line.strip_prefix("Location: "))
+                .ok_or_else(|| unreachable("a redirect to nowhere"))?;
+            url = to.trim().to_string();
+            continue;
+        }
+        if (200..300).contains(&status) {
+            return Ok(response[at + 4..].to_vec());
+        }
+        return Err(refused(status));
+    }
+    Err(unreachable("too many redirects"))
+}
+
 fn refused(status: u16) -> Refusal {
     Refusal {
         status: Some(status),
@@ -180,13 +249,23 @@ fn fetch(
 
 /// The body of `url`, as a client asking in `encoding` gets it.
 pub fn body(url: &str, encoding: Encoding) -> Fetched<Vec<u8>> {
+    #[cfg(feature = "test-support")]
+    if IN_PROCESS.load(std::sync::atomic::Ordering::SeqCst) {
+        return get_in_process(url, encoding);
+    }
     let mut body = Vec::new();
-    fetch(url, encoding, BODY_LIMIT, |bytes| body.extend_from_slice(bytes))?;
+    fetch(url, encoding, BODY_LIMIT, |bytes| {
+        body.extend_from_slice(bytes)
+    })?;
     Ok(body)
 }
 
 /// The SHA-256 of what `url` serves, read as it streams.
 pub fn sha256(url: &str) -> Fetched<String> {
+    #[cfg(feature = "test-support")]
+    if IN_PROCESS.load(std::sync::atomic::Ordering::SeqCst) {
+        return get_in_process(url, Encoding::Plain).map(|bytes| crate::digest::sha256_hex(&bytes));
+    }
     let mut hash = Sha256::new();
     fetch(url, Encoding::Plain, HASH_LIMIT, |bytes| hash.update(bytes))?;
     Ok(hex(&hash.finalize()))

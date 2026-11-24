@@ -148,7 +148,12 @@ fn release_checks(
     for name in required_files(version, signed) {
         match release.asset(&name) {
             None => problems.push(format!("the release {} holds no {name}", release.tag)),
-            Some(asset) if asset.state.as_deref().is_some_and(|state| state != "uploaded") => {
+            Some(asset)
+                if asset
+                    .state
+                    .as_deref()
+                    .is_some_and(|state| state != "uploaded") =>
+            {
                 problems.push(format!("{name} of {} is not fully uploaded", release.tag));
             }
             Some(_) => {}
@@ -165,7 +170,8 @@ fn release_checks(
     let assets = ReleaseAssets::of(version);
     let archive_name = name_of(&assets.archive);
     let signature_name = name_of(&assets.signature);
-    let (Some(archive), Some(signature)) = (release.asset(archive_name), release.asset(signature_name))
+    let (Some(archive), Some(signature)) =
+        (release.asset(archive_name), release.asset(signature_name))
     else {
         return Ok(problems);
     };
@@ -180,7 +186,11 @@ fn release_checks(
     ));
     if signed {
         let sums = api.bytes(release.asset(SUMS).ok_or_else(|| Failure::new("no sums"))?)?;
-        let sig = api.bytes(release.asset(SIGNATURE).ok_or_else(|| Failure::new("no sums signature"))?)?;
+        let sig = api.bytes(
+            release
+                .asset(SIGNATURE)
+                .ok_or_else(|| Failure::new("no sums signature"))?,
+        )?;
         if let Err(why) = check_signature(means.key, &sig, &sums, &signed_name(version)) {
             problems.push(format!("{SIGNATURE} does not hold: {why}"));
         }
@@ -194,15 +204,17 @@ fn release_checks(
                     };
                     match listed.get(*name) {
                         None => problems.push(format!("{SUMS} lists no {name}")),
-                        Some(hash) if *hash != api.identity(asset)? => problems.push(format!(
-                            "{name} is not the file {SUMS} lists"
-                        )),
+                        Some(hash) if *hash != api.identity(asset)? => {
+                            problems.push(format!("{name} is not the file {SUMS} lists"))
+                        }
                         Some(_) => {}
                     }
                 }
                 for listed_name in listed.keys() {
                     if !wanted.contains(&listed_name.as_str()) {
-                        problems.push(format!("{SUMS} lists {listed_name}, which is no file of the release"));
+                        problems.push(format!(
+                            "{SUMS} lists {listed_name}, which is no file of the release"
+                        ));
                     }
                 }
             }
@@ -254,21 +266,21 @@ pub fn plan(means: &Means, tag: &str, source: &Source) -> Result<Plan, Failure> 
             bytes.to_vec()
         }
         Source::Published => match world.releases.of(tag)? {
-            Some(release) if !release.draft => {
-                match release.asset(LATEST) {
-                    Some(asset) => {
-                        let latest = means.api.bytes(asset)?;
-                        found.extend(release_checks(means, release, &version, &latest)?);
-                        latest
-                    }
-                    None => {
-                        found.push(format!("the release {tag} holds no {LATEST}"));
-                        Vec::new()
-                    }
+            Some(release) if !release.draft => match release.asset(LATEST) {
+                Some(asset) => {
+                    let latest = means.api.bytes(asset)?;
+                    found.extend(release_checks(means, release, &version, &latest)?);
+                    latest
                 }
-            }
+                None => {
+                    found.push(format!("the release {tag} holds no {LATEST}"));
+                    Vec::new()
+                }
+            },
             Some(_) => {
-                found.push(format!("the release {tag} is a draft: nothing is offered of it"));
+                found.push(format!(
+                    "the release {tag} is a draft: nothing is offered of it"
+                ));
                 Vec::new()
             }
             None => {
@@ -282,7 +294,10 @@ pub fn plan(means: &Means, tag: &str, source: &Source) -> Result<Plan, Failure> 
     }
     found.extend(frozen_problems(&world, &offer, manifest));
     let Some(branch) = &world.branch else {
-        found.push(format!("the branch {} does not exist: `feeds init` makes it", manifest.branch));
+        found.push(format!(
+            "the branch {} does not exist: `feeds init` makes it",
+            manifest.branch
+        ));
         return Err(refused(&version, &found));
     };
     let mut moves = Vec::new();
@@ -354,11 +369,7 @@ pub fn write(means: &Means, plan: &Plan) -> Result<String, Failure> {
         files.insert(manifest.path(channel).to_string(), blob.clone());
     }
     let tree = api.create_tree(&files)?;
-    let names: Vec<&str> = plan
-        .writes()
-        .into_iter()
-        .map(Channel::name)
-        .collect();
+    let names: Vec<&str> = plan.writes().into_iter().map(Channel::name).collect();
     let message = format!("Offer {} on {}", plan.version, names.join(" and "));
     let commit = api.create_commit(&message, &tree, &[plan.commit.clone()])?;
     move_branch_to(means, &commit, &plan.commit)

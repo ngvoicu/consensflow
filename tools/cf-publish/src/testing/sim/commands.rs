@@ -286,11 +286,17 @@ pub(super) fn api(
         .collect();
     let method = flags.get("method").map_or("GET", String::as_str);
     let Some(path) = path.strip_prefix(&format!("repos/{repo}/")) else {
-        return Err(format!("the simulator does not know gh api {}", rest.join(" ")));
+        return Err(format!(
+            "the simulator does not know gh api {}",
+            rest.join(" ")
+        ));
     };
     // The releases, listed page by page, drafts among them.
     if path == "releases" && method == "GET" {
-        let per_page: usize = query.get("per_page").and_then(|n| n.parse().ok()).unwrap_or(30);
+        let per_page: usize = query
+            .get("per_page")
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(30);
         let page: usize = query.get("page").and_then(|n| n.parse().ok()).unwrap_or(1);
         let size = per_page.min(state.page_size).max(1);
         if state.failing_pages.contains(&page) {
@@ -319,14 +325,20 @@ pub(super) fn api(
         }
         let renamed = flags.get("f").and_then(|field| field.strip_prefix("name="));
         let (Some(renamed), "PATCH") = (renamed, method) else {
-            return Err(format!("the simulator does not know gh api {}", rest.join(" ")));
+            return Err(format!(
+                "the simulator does not know gh api {}",
+                rest.join(" ")
+            ));
         };
         for one in state.releases.values_mut() {
             let Some(at) = one.assets.iter().position(|(_, asset)| asset.id == id) else {
                 continue;
             };
             if one.assets.iter().any(|(held, _)| held == renamed) {
-                return Ok(refuse("gh: Validation Failed (HTTP 422): already_exists", 1));
+                return Ok(refuse(
+                    "gh: Validation Failed (HTTP 422): already_exists",
+                    1,
+                ));
             }
             let (_, asset) = one.assets.remove(at);
             one.assets.push((renamed.to_string(), asset));
@@ -409,7 +421,10 @@ pub(super) fn api(
                     return Err("a tree entry without a path and a sha".to_string());
                 };
                 if !state.git.blobs.contains_key(sha) {
-                    return Ok(refuse("gh: Validation Failed (HTTP 422): tree.sha is not a blob", 1));
+                    return Ok(refuse(
+                        "gh: Validation Failed (HTTP 422): tree.sha is not a blob",
+                        1,
+                    ));
                 }
                 files.insert(path.to_string(), sha.to_string());
             }
@@ -419,23 +434,47 @@ pub(super) fn api(
         }
         ("git/commits", "POST") => {
             let body = input_of(&flags, cwd)?;
-            let tree = body["tree"].as_str().ok_or("a commit with no tree")?.to_string();
+            let tree = body["tree"]
+                .as_str()
+                .ok_or("a commit with no tree")?
+                .to_string();
             if !state.git.trees.contains_key(&tree) {
-                return Ok(refuse("gh: Validation Failed (HTTP 422): tree is missing", 1));
+                return Ok(refuse(
+                    "gh: Validation Failed (HTTP 422): tree is missing",
+                    1,
+                ));
             }
             let parents: Vec<String> = body["parents"]
                 .as_array()
-                .map(|parents| parents.iter().filter_map(|p| p.as_str().map(str::to_string)).collect())
+                .map(|parents| {
+                    parents
+                        .iter()
+                        .filter_map(|p| p.as_str().map(str::to_string))
+                        .collect()
+                })
                 .unwrap_or_default();
-            if parents.iter().any(|parent| !state.git.commits.contains_key(parent)) {
-                return Ok(refuse("gh: Validation Failed (HTTP 422): a parent is missing", 1));
+            if parents
+                .iter()
+                .any(|parent| !state.git.commits.contains_key(parent))
+            {
+                return Ok(refuse(
+                    "gh: Validation Failed (HTTP 422): a parent is missing",
+                    1,
+                ));
             }
             let message = body["message"].as_str().unwrap_or_default().to_string();
             state.git.serial += 1;
             let id = sha1_hex(
                 format!("commit {tree} {parents:?} {message} {}", state.git.serial).as_bytes(),
             );
-            state.git.commits.insert(id.clone(), Commit { tree, parents, message });
+            state.git.commits.insert(
+                id.clone(),
+                Commit {
+                    tree,
+                    parents,
+                    message,
+                },
+            );
             Ok(done(json!({"sha": id}).to_string()))
         }
         ("git/refs", "POST") => {
@@ -450,11 +489,16 @@ pub(super) fn api(
                 return Ok(refuse("gh: Reference already exists (HTTP 422)", 1));
             }
             if !state.git.commits.contains_key(&sha) {
-                return Ok(refuse("gh: Validation Failed (HTTP 422): the commit is missing", 1));
+                return Ok(refuse(
+                    "gh: Validation Failed (HTTP 422): the commit is missing",
+                    1,
+                ));
             }
             state.git.refs.insert(name.clone(), sha.clone());
             state.moved(&name, None, &sha);
-            Ok(done(json!({"ref": format!("refs/heads/{name}")}).to_string()))
+            Ok(done(
+                json!({"ref": format!("refs/heads/{name}")}).to_string(),
+            ))
         }
         (other, "PATCH") if other.starts_with("git/refs/heads/") => {
             let branch = other.trim_start_matches("git/refs/heads/").to_string();
@@ -465,16 +509,24 @@ pub(super) fn api(
                 return Ok(not_found());
             };
             if !state.git.commits.contains_key(&sha) {
-                return Ok(refuse("gh: Validation Failed (HTTP 422): the commit is missing", 1));
+                return Ok(refuse(
+                    "gh: Validation Failed (HTTP 422): the commit is missing",
+                    1,
+                ));
             }
             if (!force || state.git.protected.contains(&branch)) && !follows(state, &sha, &old) {
                 return Ok(refuse("gh: Update is not a fast forward (HTTP 422)", 1));
             }
             state.git.refs.insert(branch.clone(), sha.clone());
             state.moved(&branch, Some(&old), &sha);
-            Ok(done(json!({"ref": format!("refs/heads/{branch}")}).to_string()))
+            Ok(done(
+                json!({"ref": format!("refs/heads/{branch}")}).to_string(),
+            ))
         }
-        _ => Err(format!("the simulator does not know gh api {}", rest.join(" "))),
+        _ => Err(format!(
+            "the simulator does not know gh api {}",
+            rest.join(" ")
+        )),
     }
 }
 

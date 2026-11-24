@@ -1,0 +1,211 @@
+# The update feeds are moved here, from main, and nowhere else: a tag's Release
+# run publishes its versioned release and writes no feed (release.yml). Every
+# operation is cf-publish's (tools/cf-publish), built from main's tree, and
+# reads app/feeds.json as main has it: no tag's tree decides a feed.
+#
+#   init     once: makes the branch of the new feeds (`feeds`), both endpoints
+#            together, from the releases the old feeds name that day
+#            (`alpha_from`, `stable_from`);
+#   offer    every release, once its Release run published it: offers it on the
+#            new feeds of its channels, forward only (`tag`), then proves;
+#   freeze   once at each bridge, attended: the old feed's last write
+#            (`channel`), then proves;
+#   prove    writes nothing: every public address serves what the API holds
+#            (with `tag`, the feeds the release serves name it or a later one).
+#
+# `dry_run` (the default) plans and writes nothing; the plan, and what was
+# written, is the job summary. `cargo xtask release alpha` and `release
+# promote` start an offer here once the tag's Release run published, on main's
+# commit, and watch it; a person starts the rest (Actions → Feeds → Run
+# workflow, on main). The same binary runs from a logged-in shell when Actions
+# is down.
+#
+# It runs on main alone, one run at a time, and only on a commit CI passed on
+# both platforms. What runs under the repository's write token is said at the
+# jobs below, `publisher` and `feeds`.
+
+name: Feeds
+
+# The run's name in the list of runs, which says a dry run (installers.yml waits
+# for a Feeds run that was none).
+run-name: Feeds ${{ inputs.operation }}${{ inputs.tag && format(' {0}', inputs.tag) || '' }}${{ inputs.channel && format(' {0}', inputs.channel) || '' }}${{ inputs.dry_run && ' (dry run)' || '' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: 'init (once), offer (a release), freeze (once at a bridge), or prove (writes nothing)'
+        required: true
+        type: choice
+        options: [init, offer, freeze, prove]
+        default: prove
+      tag:
+        description: 'offer: the release, v<version>; prove: the release to hold the feeds to, or empty'
+        required: false
+        type: string
+      channel:
+        description: 'freeze: the channel whose old feed is frozen at its bridge, alpha or stable'
+        required: false
+        type: string
+      alpha_from:
+        description: 'init: the release the alpha feed starts from, the one feed-alpha names, v<version>'
+        required: false
+        type: string
+      stable_from:
+        description: 'init: the release the stable feed starts from, the one feed-stable names, v<version>'
+        required: false
+        type: string
+      dry_run:
+        description: 'Plan, and write nothing'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+# One run at a time, and one never cut short by another: a feed is moved by one
+# call that either happened or did not, but the freeze has a window between two
+# renames that only its own run closes.
+concurrency:
+  group: feeds
+  cancel-in-progress: false
+
+jobs:
+  # The run is on main, and CI's whole gate (ci.yml) passed its commit on both
+  # platforms: the code that moves the feeds is the code CI tested. The rule is
+  # cf-release's (`ci-passed`), built where no secret is, as release.yml's gate
+  # builds it; a run of another ref, or of a commit CI has not passed, is refused
+  # and nothing runs under the write token.
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: The run is on main
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "the feeds are moved from main alone, and this run is on $GITHUB_REF: nothing is run" >&2
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$(cat .github/rust-version)" --profile minimal --no-self-update && rustup default "$(cat .github/rust-version)"
+      - name: Build the release tool
+        run: cargo build --release --locked -p cf-release
+      - name: CI passed this commit on both platforms
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          app/src-tauri/target/release/cf-release ci-passed --github "$GITHUB_REPOSITORY" \
+            --commit "$GITHUB_SHA"
+
+  # What runs under the repository's write token is built here, where there is no
+  # token and no secret, and does not run here: cf-publish, built with `--locked`
+  # as release.yml's publisher job builds it (tools/cf-publish/tests/closure.rs
+  # lists what it is built from). The binary's SHA-256 is this job's output, which
+  # the feeds job checks the binary it downloads against before it runs it: any
+  # job of a run can replace an artifact of it, and no job can forge another's
+  # output.
+  publisher:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      sha256: ${{ steps.build.outputs.sha256 }}
+    steps:
+      # The whole tree: cargo reads the manifest of every member of the
+      # workspace. Only cf-publish's crate is built.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$(cat .github/rust-version)" --profile minimal --no-self-update && rustup default "$(cat .github/rust-version)"
+      - name: Build cf-publish, and say what it hashes to
+        id: build
+        run: |
+          set -euo pipefail
+          cargo build --release --locked -p cf-publish
+          sha256=$(shasum -a 256 app/src-tauri/target/release/cf-publish | cut -d' ' -f1)
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+          echo "cf-publish hashes to $sha256"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cf-publish
+          path: app/src-tauri/target/release/cf-publish
+          if-no-files-found: error
+
+  # The operation, under the write token. Nothing of the tree, nothing from npm or
+  # crates.io and no installer runs here: no checkout. The code under the token is
+  # the one binary the publisher job built, checked against the hash that job
+  # reported before it is run, and the runner's own gh and curl (the API and the
+  # public reads); the only action is GitHub's own download-artifact. The token
+  # reaches the one step that runs the binary, and no other.
+  feeds:
+    if: github.ref == 'refs/heads/main'
+    needs: [gate, publisher]
+    runs-on: ubuntu-latest
+    # A proof waits up to ten minutes for a raw address and five for a download,
+    # and the freeze asks its second rename again for minutes.
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: cf-publish
+          path: ${{ runner.temp }}/publisher
+      # An artifact comes without the bit that makes a file run, and can have
+      # been replaced since it was uploaded; the hash is the publisher job's.
+      - name: The publisher is the binary that was built
+        env:
+          PUBLISHER_SHA256: ${{ needs.publisher.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          publisher="$RUNNER_TEMP/publisher/cf-publish"
+          got=$(shasum -a 256 "$publisher" | cut -d' ' -f1)
+          if [ -z "$PUBLISHER_SHA256" ] || [ "$got" != "$PUBLISHER_SHA256" ]; then
+            echo "the publisher downloaded hashes to $got, and the job that built it says ${PUBLISHER_SHA256:-nothing}" >&2
+            exit 1
+          fi
+          echo "the publisher is the binary that was built: $got"
+          chmod +x "$publisher"
+      # The inputs reach the command as variables, never as the script's text. What
+      # it says (its plan, each call to GitHub, the commits, each public read, and
+      # one line of what it wrote) is the log and the job's summary, a failure's line
+      # among it.
+      - name: The operation on the feeds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          OPERATION: ${{ inputs.operation }}
+          TAG: ${{ inputs.tag }}
+          CHANNEL: ${{ inputs.channel }}
+          ALPHA_FROM: ${{ inputs.alpha_from }}
+          STABLE_FROM: ${{ inputs.stable_from }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          case "$OPERATION" in
+            init) args=(--alpha-from "$ALPHA_FROM" --stable-from "$STABLE_FROM") ;;
+            offer) args=(--tag "$TAG") ;;
+            freeze) args=(--channel "$CHANNEL") ;;
+            prove) args=(); if [ -n "$TAG" ]; then args=(--tag "$TAG"); fi ;;
+            *) echo "there is no operation '$OPERATION': init, offer, freeze or prove" >&2; exit 1 ;;
+          esac
+          if [ "$DRY_RUN" = true ]; then args+=(--dry-run); fi
+          said="$RUNNER_TEMP/feeds-said.txt"
+          status=0
+          "$RUNNER_TEMP/publisher/cf-publish" feeds "$OPERATION" ${args[@]+"${args[@]}"} 2>&1 | tee "$said" || status=$?
+          {
+            echo "### feeds $OPERATION ${args[*]:-}"
+            echo
+            echo '```'
+            cat "$said"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"

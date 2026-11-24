@@ -2,12 +2,12 @@
 //! release in a folder of their own, the way `npm test` made them, in the
 //! system's temporary folder.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::collections::HashMap;
 use std::process::Command;
-use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use crate::digest::sha256_hex;
 use crate::sums::{SIGNATURE, SUMS};
@@ -128,7 +128,9 @@ pub fn archive_bytes(version: &str) -> Vec<u8> {
         return bytes.clone();
     }
     let mut names = super::old_apps_layout();
-    names.push(format!("ConsensFlow.app/Contents/Resources/release-{version}"));
+    names.push(format!(
+        "ConsensFlow.app/Contents/Resources/release-{version}"
+    ));
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let bytes = archive_of(&names);
     made.lock()

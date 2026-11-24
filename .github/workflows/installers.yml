@@ -13,9 +13,11 @@
 # before it is installed, opened, and upgraded in place once it quits when asked;
 # then a feed naming the release before it is refused, and that release named
 # with --version goes in and opens.
-# It runs after a Release run that a tag's push started and that succeeded (not
-# after a hand run, which publishes nothing, nor after a failed one), on a
-# change to the installers, and by hand.
+# It runs after a run of the Feeds workflow that succeeded and was no dry run:
+# a fresh install sees a release once main offers it on its feed, not once its
+# tag published it (a tag's Release run moves no feed). Not after a dry run,
+# which moves nothing, nor after a failed one. And on a change to the
+# installers, and by hand.
 name: Installers
 
 on:
@@ -29,7 +31,7 @@ on:
       - tests/fixtures/install/**
       - .github/workflows/installers.yml
   workflow_run:
-    workflows: [Release]
+    workflows: [Feeds]
     types: [completed]
   workflow_dispatch:
 
@@ -52,7 +54,9 @@ jobs:
       - run: node --test tests/install-sh.test.mjs tests/install-ps1.test.mjs tests/install-verifiers.test.mjs tests/real-install.test.mjs tests/to-site.test.mjs
 
   real-release:
-    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    # A Feeds run is started by hand (or by a release command) on main, and its
+    # name ends "(dry run)" when it is one (feeds.yml's run-name).
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_branch == 'main' && !endsWith(github.event.workflow_run.display_title, '(dry run)'))
     strategy:
       fail-fast: false
       matrix:

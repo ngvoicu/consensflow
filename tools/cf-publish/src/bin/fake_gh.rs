@@ -82,7 +82,8 @@ fn main() -> ExitCode {
     let address = base.strip_prefix("http://").unwrap_or(&base);
     match ask(address, &args) {
         Ok(answer) => {
-            let _ = std::io::stdout().write_all(&unhex(answer["stdout"].as_str().unwrap_or_default()));
+            let _ =
+                std::io::stdout().write_all(&unhex(answer["stdout"].as_str().unwrap_or_default()));
             let _ = std::io::stderr()
                 .write_all(answer["stderr"].as_str().unwrap_or_default().as_bytes());
             let status = answer["status"].as_i64().unwrap_or(1);

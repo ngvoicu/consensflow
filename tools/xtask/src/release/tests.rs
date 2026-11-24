@@ -1,17 +1,21 @@
 //! The release's checks and steps, on a checkout in a temporary tree whose
 //! remotes are bare repositories beside it, and a GitHub that is a script:
-//! nothing here reaches GitHub or moves a feed. This file is what the two
+//! nothing here reaches GitHub or moves a feed. This file is what the
 //! commands share (their words, the version they take, the notes, the change
-//! that is the version alone); `alpha` and `promote` are each command's run.
+//! that is the version alone, the plan a candidate's publisher must keep, the
+//! words of a bridge); `alpha`, `promote`, `offer` and `verify` are each
+//! command's run.
 
 mod alpha;
 mod fake;
+mod offer;
 mod promote;
 mod verify;
 
 use std::ffi::OsString;
 use std::path::Path;
 
+use super::github::plan_problems;
 use super::promote::{version_only, VERSION_FILES};
 use super::*;
 use fake::{version_files, Fake, World};
@@ -49,7 +53,6 @@ const TRIAL_NEXT_WITHOUT_A_RUN: &str = "nothing was tagged. A hand run may still
 /// What a refusal says to do about `tag` on upstream, whose Release run is `run`,
 /// written out as a person reads it.
 fn advice(tag: &str, run: Option<u64>) -> String {
-    let feeds = "https://github.com/ngvoicu/consensflow/releases/download";
     let rerun = match run {
         Some(id) => format!(
             "if run {id} failed, rerun it, `gh run rerun {id} --failed --repo ngvoicu/consensflow`"
@@ -59,12 +62,51 @@ fn advice(tag: &str, run: Option<u64>) -> String {
             .to_owned(),
     };
     format!(
-        "{rerun}: the publisher finishes from where it stopped; then read the feeds, \
-         the feeds the release moves, {feeds}/<feed>/latest.json. \
-         A failure that is real spends {}: release the next version",
-        &tag[1..]
+        "{rerun}: the publisher finishes the versioned release from where it stopped; then offer it, \
+         `cargo xtask release offer {version}`, which moves its feeds from main and proves them. \
+         A failure that is real spends {version}: release the next version",
+        version = &tag[1..]
     )
 }
+
+/// What a refusal says is next for the release of `version`, published and not offered yet,
+/// when it names run `run` and when it can name none.
+fn offer_next(version: &str, run: Option<u64>) -> String {
+    match run {
+        Some(id) => format!(
+            "v{version} is published and may not be offered yet: read run {id} \
+             (https://github.com/ngvoicu/consensflow/actions/runs/{id}); once what stopped it is fixed, \
+             or was a flake, run `cargo xtask release offer {version}`, which offers it from main as it \
+             is then and proves it"
+        ),
+        None => format!(
+            "v{version} is published and may not be offered yet: once main's CI is green and no run of \
+             feeds.yml goes on (`gh run list --repo ngvoicu/consensflow --workflow feeds.yml`), run \
+             `cargo xtask release offer {version}`, which offers it from main as it is then and proves it"
+        ),
+    }
+}
+
+/// The line of the cargo build and run of the checkout's publisher, proving, with `tag`.
+fn prove_line(tag: Option<&str>) -> String {
+    let mut line = "cargo run -q --locked -p cf-publish --bin cf-publish -- feeds prove --repo \
+                    ngvoicu/consensflow"
+        .to_owned();
+    if let Some(tag) = tag {
+        line += &format!(" --tag {tag}");
+    }
+    line
+}
+
+/// The line that starts the Feeds workflow's offer of `tag` on main.
+fn offer_line(tag: &str) -> String {
+    format!(
+        "gh workflow run feeds.yml --repo ngvoicu/consensflow --ref main -f operation=offer -f tag={tag} -f dry_run=false"
+    )
+}
+
+/// What the prover says when every public address serves what the API holds.
+const PROVED: &str = "every public address serves what the API holds (10 reads); wrote nothing";
 
 /// What a refusal says of `tag` that the checkout or origin has and upstream does
 /// not: it is `place`, and `undo` takes it away.
@@ -292,15 +334,15 @@ fn the_feeds_the_commands_read_are_the_ones_the_shipping_manifest_names() {
         serde_json::from_str(&fs::read_to_string(root.join("app").join("feeds.json")).unwrap())
             .unwrap();
     let manifest = cf_publish::manifest::Manifest::embedded().unwrap();
-    let guard = manifest.guard.as_ref().unwrap();
-    assert_eq!(
-        document["guard"]["feeds"]["alpha"],
-        guard.feeds.of(cf_publish::version::Channel::Alpha)
-    );
-    assert_eq!(
-        document["guard"]["feeds"]["stable"],
-        guard.feeds.of(cf_publish::version::Channel::Stable)
-    );
+    assert_eq!(document["branch"], manifest.branch.as_str());
+    for channel in Channel::ALL {
+        assert_eq!(
+            document["paths"][channel.name()],
+            manifest.path(channel),
+            "{}",
+            channel.name()
+        );
+    }
 }
 
 #[test]
@@ -325,7 +367,7 @@ fn promote_path(root: &Path, relative: &str) -> std::path::PathBuf {
 }
 
 #[test]
-fn a_release_is_served_from_the_feeds_its_kind_and_channel_move_by_the_rule_of_the_manifest() {
+fn a_proposed_version_is_held_to_its_own_channels_feed_named_as_the_manifest_names_it() {
     let world = World::new("3.0.5");
     let mut fake = Fake::new(&world, "3.0.5-alpha.9", "3.0.5");
     let mut said = Vec::new();
@@ -336,30 +378,95 @@ fn a_release_is_served_from_the_feeds_its_kind_and_channel_move_by_the_rule_of_t
         pace: Pace::REAL,
         manifest: fake::test_manifest(),
     };
-    // Up to each channel's bridge: the new feed, then the frozen one.
+    // An alpha is compared with the Alpha feed, a plain version with the Stable one.
+    for (version, channel) in [
+        ("3.0.6-alpha.1", Channel::Alpha),
+        ("3.0.6", Channel::Stable),
+    ] {
+        assert_eq!(
+            Release::own_channel(&Version::parse(version).unwrap()),
+            channel
+        );
+    }
+    assert_eq!(release.feed_name(Channel::Alpha), "feeds:alpha/latest.json");
     assert_eq!(
-        release.feeds_moved("3.0.5-alpha.9").unwrap(),
-        ["feed2-alpha", "feed-alpha"]
+        release.feed_name(Channel::Stable),
+        "feeds:stable/latest.json"
+    );
+}
+
+#[test]
+fn a_bridge_ends_with_the_freeze_to_start_by_hand_and_no_other_release_does() {
+    let world = World::new("3.0.5");
+    let mut fake = Fake::new(&world, "3.0.5-alpha.9", "3.0.5");
+    let mut said = Vec::new();
+    let release = Release {
+        root: world.root.clone(),
+        system: &mut fake,
+        said: &mut said,
+        pace: Pace::REAL,
+        manifest: fake::test_manifest(),
+    };
+    let freeze = |channel: &str, version: &str, old: &str| {
+        format!(
+            "{version} is the {channel} channel's bridge: {old} gets its last write now, by hand and \
+             watched, and no release command starts it. Start the freeze, `gh workflow run feeds.yml \
+             --repo ngvoicu/consensflow --ref main -f operation=freeze -f channel={channel}` (its run is \
+             `cf-publish feeds freeze --channel {channel}`), watch it to its end, and if it stops do \
+             what its first line says; then `cargo xtask release verify {version}`\n"
+        )
+    };
+    // The tests' bridges: Alpha's 3.0.5-alpha.9, Stable's 3.0.5, each with its old feed.
+    assert_eq!(
+        release.freeze_words("3.0.5-alpha.9").unwrap(),
+        Some(freeze("alpha", "3.0.5-alpha.9", "feed-alpha"))
     );
     assert_eq!(
-        release.feeds_moved("3.0.5").unwrap(),
-        ["feed2-stable", "feed-stable"]
+        release.freeze_words("3.0.5").unwrap(),
+        Some(freeze("stable", "3.0.5", "feed-stable"))
     );
-    // After them: the new feeds only, a stable one moving the alpha feed too.
-    assert_eq!(
-        release.feeds_moved("3.0.6-alpha.1").unwrap(),
-        ["feed2-alpha"]
-    );
-    assert_eq!(
-        release.feeds_moved("3.0.6").unwrap(),
-        ["feed2-stable", "feed2-alpha"]
-    );
-    // Their rolling feeds, which a proposed version is compared with.
-    assert_eq!(
-        release.rolling_feed("3.0.6-alpha.1").unwrap(),
-        "feed2-alpha"
-    );
-    assert_eq!(release.rolling_feed("3.0.6").unwrap(), "feed2-stable");
-    // A version before the first bridge is refused, never read from a list of its own.
-    assert!(release.feeds_moved("3.0.0-alpha.80").is_err());
+    for version in ["3.0.5-alpha.8", "3.0.6-alpha.1", "3.0.6", "3.0.4"] {
+        assert_eq!(release.freeze_words(version).unwrap(), None, "{version}");
+    }
+}
+
+#[test]
+fn a_publisher_plan_lists_the_one_versioned_release_and_no_feed_or_it_is_refused() {
+    let version = Version::parse("3.0.6-alpha.1").unwrap();
+    // What the publisher of this tree describes is what the gate takes.
+    let described = cf_publish::publish::Writes::of(&version).describe();
+    assert!(plan_problems(&described, "3.0.6-alpha.1").is_empty());
+    // Another release, more than one, a feed, a branch, a field left out, or no JSON at all.
+    let mut other = described.clone();
+    other["releases"] = serde_json::json!(["v3.0.6-alpha.2"]);
+    let mut two = described.clone();
+    two["releases"] = serde_json::json!(["v3.0.6-alpha.1", "feed-alpha"]);
+    let mut feed = described.clone();
+    feed["feeds"] = serde_json::json!(["alpha/latest.json"]);
+    let mut branch = described.clone();
+    branch["branches"] = serde_json::json!(["feeds"]);
+    let mut silent = described.clone();
+    silent.as_object_mut().unwrap().remove("feeds");
+    for (plan, said) in [
+        (
+            other,
+            "it writes the releases [\"v3.0.6-alpha.2\"], not [\"v3.0.6-alpha.1\"]",
+        ),
+        (
+            two,
+            "it writes the releases [\"v3.0.6-alpha.1\",\"feed-alpha\"], not [\"v3.0.6-alpha.1\"]",
+        ),
+        (
+            feed,
+            "it writes the feeds [\"alpha/latest.json\"], and a tag's publisher writes none",
+        ),
+        (
+            branch,
+            "it writes the branches [\"feeds\"], and a tag's publisher writes none",
+        ),
+        (silent, "it does not say which feeds it writes"),
+        (serde_json::Value::Null, "it is not a JSON object"),
+    ] {
+        assert_eq!(plan_problems(&plan, "3.0.6-alpha.1"), [said]);
+    }
 }

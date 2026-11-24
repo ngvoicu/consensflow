@@ -1,7 +1,8 @@
 # One version tag builds and publishes everything people download: the Mac
 # app (the DMG, and the signed update bundle installed apps fetch through the
-# update feed), signed with the Developer ID and notarized, the Windows
-# installer and the portable Windows exe.
+# update feeds), signed with the Developer ID and notarized, the Windows
+# installer and the portable Windows exe: its versioned release, and nothing
+# else.
 #
 #   git tag -a v<version> -m "<release notes>" && git push upstream v<version>
 #
@@ -16,35 +17,31 @@
 # the notes; a tag without one gets the commits since the previous release.
 # A hand run (Actions → Release → Run workflow) builds, signs and smoke-tests
 # the same files and publishes nothing, even where it is run on a tag: only the
-# push of a tag publishes. It prints the feeds a tag would move, and what a tag
-# would be refused for. `cargo xtask release alpha` gives its hand run — the
-# trial before the tag — the notes it was given as the `notes` input, so the
-# trial reads the ones the tag will carry; a run without them writes the
-# commits since the previous release, cut under the feed's 64 KiB.
+# push of a tag publishes. It says what a tag would be refused for. `cargo xtask
+# release alpha` gives its hand run — the trial before the tag — the notes it
+# was given as the `notes` input, so the trial reads the ones the tag will
+# carry; a run without them writes the commits since the previous release, cut
+# under the feed's 64 KiB.
 #
-# The update feeds. Installed apps read a rolling release's latest.json: the
-# apps before the bridge (3.0.0-alpha.80 and earlier) read update-alpha and
-# update-stable, the bridge and those after it read feed-alpha and feed-stable,
-# and the apps that check a system's minimum read feed2-alpha and feed2-stable
-# (app/feeds.json, which also records the bridges, one per channel). A release moves
-# the feeds its kind and channel say, and only once the feeds it needs serve their
-# bridge with its files: an alpha up to Alpha's bridge moves feed2-alpha and
-# feed-alpha (the last release it serves), an alpha after it moves feed2-alpha
-# only; Stable's bridge moves feed2-stable and feed-stable, a stable after it
-# feed2-stable and feed2-alpha. The two bridges ship in either order. It reads all
-# of that from the feeds, not from the tags, since a bridge whose release failed
-# leaves its tag behind and the old apps where they were, and it reads before it
-# writes: nothing moves unless every check of its plan passes. No publish ever
-# makes a feed (the setup does, once: cf-publish feeds setup) and a feed the plan
-# expects that is missing or cannot be read is a failure. Nothing deletes the
-# release a feed names. No run moves a feed backward: the job of a release that
-# is run again from the Actions page after a later one went out does what is left of
-# it and leaves a feed that names the later release as it is, and says so. Never run
-# again the release job of a tag from before the bridges: its publisher does not
-# know the frozen feeds. The rule, its checks and the moving are cf-publish's
-# (tools/cf-publish), which a run that died is finished by running again; what runs
-# under the repository's write token is said at the jobs below, `publisher` and
-# `publish`.
+# The update feeds. A tag publishes its versioned release and writes no feed:
+# the publish job runs `cf-publish release publish`, which writes the one
+# release `cf-publish release describe` lists (CI keeps that answer for every
+# commit, and the release commands read it before they push a tag). Installed
+# apps read the feeds app/feeds.json names: the new ones, two files of the
+# `feeds` branch served raw, and the old ones, rolling releases that a bridge
+# writes once and nothing after. Moving a feed is main's alone: the Feeds
+# workflow (feeds.yml), run on main once this run published, offers the
+# release as GitHub holds it (`cf-publish feeds offer`) and proves what every
+# public address serves (`feeds prove`); `cargo xtask release alpha` and
+# `release promote` start it. Until then the feeds serve the release before
+# this one, which strands no one. The Mac job asks the rule first, reading
+# only (`feeds offer --dry-run --latest`, with the latest.json it built): a
+# build the feeds would not take is refused before anything is published, and
+# a hand run is told. Never run again the release job of a tag from before
+# this: its publisher moves feeds by the rule of its day. The rule, its checks
+# and the publishing are cf-publish's (tools/cf-publish), which a run that died
+# is finished by running again; what runs under the repository's write token
+# is said at the jobs below, `publisher` and `publish`.
 
 name: Release
 
@@ -64,9 +61,9 @@ on:
 permissions:
   contents: read
 
-# Releases go out one at a time, so two tags never race to move the feed. A
-# hand run publishes nothing and queues apart, on a tag as on a branch: in the
-# same group it would replace a tag's run that waits there.
+# Releases go out one at a time, so two tags never race to make their
+# releases. A hand run publishes nothing and queues apart, on a tag as on a
+# branch: in the same group it would replace a tag's run that waits there.
 concurrency:
   group: ${{ github.event_name == 'push' && github.ref_type == 'tag' && 'release' || format('release-trial-{0}', github.run_id) }}
   cancel-in-progress: false
@@ -104,23 +101,10 @@ jobs:
       # The rule of the feeds is cf-publish's, the crate the publish job runs. It
       # is built here by itself, with `--locked`, in a step that has no key in its
       # environment (a build runs every build script the lockfile names), and
-      # called by its path below: it asks the questions that come before the
-      # build, and plans the feeds. The binary that publishes is the publisher
-      # job's.
+      # called by its path once the build is done, to ask whether the feeds
+      # would take it. The binary that publishes is the publisher job's.
       - name: Build cf-publish, the rule of the feeds
         run: cargo build --release --locked -p cf-publish
-      # A release after the bridge finds out here, before an hour of building,
-      # that the feeds it needs serve their bridge with its files; the publish job asks
-      # again before it moves anything. A hand run says what a tag would be
-      # refused for, and is not failed by it.
-      - name: The old feeds serve the bridge, for a release after it
-        run: |
-          set -euo pipefail
-          dry=()
-          if [ "$GITHUB_EVENT_NAME" != push ]; then dry=(--dry-run); fi
-          app/src-tauri/target/release/cf-publish feeds prerequisites \
-            --version "$(node -p "require('./package.json').version")" \
-            --base "https://github.com/$GITHUB_REPOSITORY/releases/download" ${dry[@]+"${dry[@]}"}
 
       - run: npm ci
       - run: npm ci --prefix app
@@ -232,14 +216,30 @@ jobs:
             --archive "$out/$archive" --signature "$out/$archive.sig" \
             --notes "$out/notes.txt" --output "$out/latest.json" \
             --channel "$channel" --date "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          # The feeds this release moves, by the rule, the archive and the latest.json
-          # just made. It fails here, before anything is published, for a bridge the old
-          # apps would refuse, a release before the bridge, or a macOS minimum the
-          # feeds it moves may not carry; a hand run says so instead.
-          dry=()
-          if [ "$GITHUB_EVENT_NAME" != push ]; then dry=(--dry-run); fi
-          app/src-tauri/target/release/cf-publish feeds plan --version "$version" \
-            --archive "$out/$archive" --latest "$out/latest.json" ${dry[@]+"${dry[@]}"}
+      # Whether the feeds would take this build once it is published: main's Feeds
+      # workflow offers it then, and this asks the same rule first, as this tree has
+      # it, with the latest.json just made in place of the published release's and
+      # the feeds as GitHub's API holds them (cf-publish `feeds offer --dry-run
+      # --latest`, which reads and writes nothing). A build the feeds would refuse (a
+      # release above its channel's bridge before that channel's old feed is frozen,
+      # a macOS minimum its channel may not carry yet, a latest.json the app would
+      # refuse) is refused here, before anything is published. The token is the
+      # run's, which reads (`contents: read`). A hand run is told what a tag would be
+      # refused for, and is not failed by it.
+      - name: The feeds would take this build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          status=0
+          app/src-tauri/target/release/cf-publish feeds offer --tag "v$version" --dry-run \
+            --latest "$RUNNER_TEMP/release/latest.json" || status=$?
+          if [ "$status" -ne 0 ]; then
+            if [ "$GITHUB_EVENT_NAME" = push ]; then exit "$status"; fi
+            echo "::warning::a tag of v$version would be refused: the feeds would not take this build, for what is said above"
+          fi
       # The SHA-256 of the list of what is uploaded, each file's SHA-256 by its
       # path, sorted: the job's output, which the sign job holds the download to.
       - name: What the Mac's files hash to
@@ -508,7 +508,8 @@ jobs:
     # binary the publisher job built (cf-publish, see there), checked against the
     # hash that job reported before it is run, and the runner's own gh, curl, tar
     # and shasum; the only action is GitHub's own download-artifact, which fetches
-    # the files. The token reaches the two steps that run the binary, and no other.
+    # the files. The token reaches the one step that runs the binary, and no other,
+    # and that step writes the versioned release and no feed.
     steps:
       # The files the Mac and Windows jobs built, each into a folder of its own, and
       # the sign job's SHA256SUMS and its signature into the folder published from.
@@ -581,42 +582,20 @@ jobs:
             fi
           done
           echo "SHA256SUMS and its signature are the ones the sign job made"
-      # Versioned files first, then the rolling feeds installed apps read: a
-      # feed naming an archive that is not up yet would fail every check. It is
-      # cf-publish's, in this order: the rule's refusals before anything moves
-      # (a later release is refused until the old feeds serve the bridge with its
-      # files), the versioned release, whose files are held to the ones built
-      # here (a release made by a run that died is finished, not refused for
-      # existing), then each feed the rule names, its latest.json swapped in
-      # without a moment spent deleted, and left alone where it already names a
-      # later release. Run again after a failure, it finishes the work; it leaves
-      # feeds-before.json in this folder, what each new feed named before it
-      # changed any, for the check below.
-      - name: Publish the release, then its update feeds
+      # The versioned release, and nothing else: no feed is written by a tag's run
+      # (main's Feeds workflow offers the release once it is out). It is
+      # cf-publish's (`release publish`): the plan's refusals before anything is
+      # written (each file built there, the sums signed, the archive's signature,
+      # a latest.json the app would take), then a draft made, filled, held file by
+      # file to the files built here, and published. A draft a run that died left
+      # is emptied and filled again; a public release is never changed: one that
+      # holds exactly these files is kept, any other refused. Run again after a
+      # failure, it finishes the work.
+      - name: Publish the versioned release
         working-directory: ${{ runner.temp }}/dist
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          "$RUNNER_TEMP/publisher/cf-publish" publish --dir . --tag "$GITHUB_REF_NAME" \
-            --base "https://github.com/$GITHUB_REPOSITORY/releases/download"
-      # What the rule says, read back from where installed apps read it: every
-      # file of the release downloads as the one built, every new feed of its
-      # channels serves its latest.json (or names a later release, which the
-      # publisher left it at, and never one that went back), and the old feeds
-      # in use serve the bridge, with the archive, installer and portable the
-      # old apps need (cf-publish feeds check).
-      - name: The feeds serve this release, and its archive downloads
-        working-directory: ${{ runner.temp }}/dist
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          # A feed just swapped can answer 404 for a few minutes while GitHub's
-          # download links catch up (alpha.83, 2026-10-08): 36 reads, 5 s apart.
-          "$RUNNER_TEMP/publisher/cf-publish" feeds check --dir . \
-            --version "${GITHUB_REF_NAME#v}" \
-            --base "https://github.com/$GITHUB_REPOSITORY/releases/download" \
-            --attempts 36
+          "$RUNNER_TEMP/publisher/cf-publish" release publish --dir . --tag "$GITHUB_REF_NAME"

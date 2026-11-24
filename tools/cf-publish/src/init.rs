@@ -47,16 +47,14 @@ fn start_of(
         return Ok((Vec::new(), vec![format!("{tag} holds no {LATEST}")]));
     };
     let bytes = means.api.bytes(asset)?;
-    let version = tag.strip_prefix('v').and_then(|text| Version::parse(text).ok());
-    let mut problems: Vec<String> = document_problems(
-        &bytes,
-        means.api.repo(),
-        Some(channel),
-        version.as_ref(),
-    )
-    .into_iter()
-    .map(|problem| format!("{tag}'s latest.json: {problem}"))
-    .collect();
+    let version = tag
+        .strip_prefix('v')
+        .and_then(|text| Version::parse(text).ok());
+    let mut problems: Vec<String> =
+        document_problems(&bytes, means.api.repo(), Some(channel), version.as_ref())
+            .into_iter()
+            .map(|problem| format!("{tag}'s latest.json: {problem}"))
+            .collect();
     if version.is_none() {
         problems.push(format!("{tag} is not a version tag"));
     }

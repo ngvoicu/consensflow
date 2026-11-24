@@ -388,6 +388,26 @@ jobs:
       # workspace, checked before anything builds.
       - run: cargo fmt --all --check
       - run: npm run lint
+      # What a tag of this tree's version would write, as this commit's own publisher
+      # says it (`cf-publish release describe`, built with `--locked` as release.yml
+      # builds it): the one versioned release, and no feed. The answer is kept as the
+      # artifact publisher-plan.json, which `cargo xtask release alpha` and `release
+      # promote` read from the candidate's run before they push a branch or a tag: a
+      # commit whose publisher would write anything else, or that has no answer (a
+      # publisher from before the feeds branch), is refused there.
+      - name: What this commit's publisher would write for a tag of its version
+        run: |
+          set -euo pipefail
+          cargo build --release --locked -p cf-publish
+          app/src-tauri/target/release/cf-publish release describe \
+            --tag "v$(node -p "require('./package.json').version")" > "$RUNNER_TEMP/publisher-plan.json"
+          cat "$RUNNER_TEMP/publisher-plan.json"
+        timeout-minutes: 10
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: publisher-plan.json
+          path: ${{ runner.temp }}/publisher-plan.json
+          if-no-files-found: error
       # The page, and the native cf for the page's Playwright suite, built into bin/.
       - run: npm --prefix app run bundle:ui
       - run: npm --prefix app run prepare-sidecar

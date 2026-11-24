@@ -33,8 +33,8 @@ find = "group: ${{ github.event_name == 'push' && github.ref_type == 'tag' && 'r
 replace = "group: ${{ github.ref_type == 'tag' && 'release' ||"
 
 [[plant]]
-name = "workflow: a hand run is failed by what a tag would be refused for, before the build"
-meant = "asks_the_old_feeds_before_the_build_a_tag_is_refused_a_hand_run_is_told_what_a_tag_would_be"
+name = "workflow: a hand run is failed by what a tag would be refused for"
+meant = "refuses_a_tag_above_the_bridge_before_the_old_feed_is_frozen_and_tells_a_hand_run"
 runs = ["workflow"]
 # Its test runs the steps under bash or parses them with ruby, which the Windows machines lack.
 platforms = ["macos", "linux"]
@@ -42,23 +42,31 @@ platforms = ["macos", "linux"]
 [[plant.edit]]
 file = ".github/workflows/release.yml"
 find = '''
-if [ "$GITHUB_EVENT_NAME" != push ]; then dry=(--dry-run); fi
-          app/src-tauri/target/release/cf-publish feeds prerequisites'''
-replace = "app/src-tauri/target/release/cf-publish feeds prerequisites"
+            if [ "$GITHUB_EVENT_NAME" = push ]; then exit "$status"; fi'''
+replace = '''
+            exit "$status"'''
 
 [[plant]]
-name = "workflow: a hand run is failed by the plan of the feeds"
-meant = "plans_the_feeds_from_the_archive_a_tag_is_refused_for_a_release_before_the_bridge_a_hand_run_is_told"
+name = "workflow: a tag is published though the feeds would not take its build"
+meant = "refuses_a_tag_above_the_bridge_before_the_old_feed_is_frozen_and_tells_a_hand_run"
 runs = ["workflow"]
 # Its test runs the steps under bash or parses them with ruby, which the Windows machines lack.
 platforms = ["macos", "linux"]
 
 [[plant.edit]]
 file = ".github/workflows/release.yml"
-find = '''
-if [ "$GITHUB_EVENT_NAME" != push ]; then dry=(--dry-run); fi
-          app/src-tauri/target/release/cf-publish feeds plan'''
-replace = "app/src-tauri/target/release/cf-publish feeds plan"
+find = 'if [ "$GITHUB_EVENT_NAME" = push ]; then exit "$status"; fi'
+replace = 'if [ "$GITHUB_EVENT_NAME" = never ]; then exit "$status"; fi'
+
+[[plant]]
+name = "workflow: the Mac job's question of the feeds is no dry run"
+meant = "asks_the_feeds_whether_they_would_take_the_build_as_a_dry_run_on_the_latest_json_it_made"
+runs = ["workflow"]
+
+[[plant.edit]]
+file = ".github/workflows/release.yml"
+find = 'cf-publish feeds offer --tag "v$version" --dry-run \'
+replace = 'cf-publish feeds offer --tag "v$version" \'
 
 [[plant]]
 name = "workflow: the Mac job asks the rule without having built it"
@@ -235,7 +243,7 @@ replace = '''
 
 [[plant]]
 name = "workflow: the token is the publish job again"
-meant = "gives_the_write_token_to_the_two_steps_that_run_the_publisher_and_to_no_other"
+meant = "gives_the_write_token_to_the_step_that_publishes_the_versioned_release_and_to_no_other"
 runs = ["workflow"]
 
 [[plant.edit]]
@@ -253,7 +261,7 @@ replace = '''
 
 [[plant]]
 name = "workflow: the token reaches the check of the hash"
-meant = "gives_the_write_token_to_the_two_steps_that_run_the_publisher_and_to_no_other"
+meant = "gives_the_write_token_to_the_step_that_publishes_the_versioned_release_and_to_no_other"
 runs = ["workflow"]
 
 [[plant.edit]]
@@ -268,7 +276,7 @@ replace = '''
 
 [[plant]]
 name = "workflow: the step that publishes is given no token"
-meant = "gives_the_write_token_to_the_two_steps_that_run_the_publisher_and_to_no_other"
+meant = "gives_the_write_token_to_the_step_that_publishes_the_versioned_release_and_to_no_other"
 runs = ["workflow"]
 
 [[plant.edit]]
@@ -279,17 +287,17 @@ find = '''
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          "$RUNNER_TEMP/publisher/cf-publish" publish --dir . --tag "$GITHUB_REF_NAME" \'''
+          "$RUNNER_TEMP/publisher/cf-publish" release publish --dir . --tag "$GITHUB_REF_NAME"'''
 replace = '''
         env:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          "$RUNNER_TEMP/publisher/cf-publish" publish --dir . --tag "$GITHUB_REF_NAME" \'''
+          "$RUNNER_TEMP/publisher/cf-publish" release publish --dir . --tag "$GITHUB_REF_NAME"'''
 
 [[plant]]
 name = "workflow: the step that publishes is given no repository"
-meant = "publishes_the_bridge_and_moves_its_feeds_and_the_step_after_it_finds_them_right"
+meant = "publishes_the_versioned_release_and_writes_no_feed"
 runs = ["workflow"]
 # Its test runs the steps under bash or parses them with ruby, which the Windows machines lack.
 platforms = ["macos", "linux"]
@@ -302,23 +310,25 @@ find = '''
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          "$RUNNER_TEMP/publisher/cf-publish" publish --dir . --tag "$GITHUB_REF_NAME" \'''
+          "$RUNNER_TEMP/publisher/cf-publish" release publish --dir . --tag "$GITHUB_REF_NAME"'''
 replace = '''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          "$RUNNER_TEMP/publisher/cf-publish" publish --dir . --tag "$GITHUB_REF_NAME" \'''
+          "$RUNNER_TEMP/publisher/cf-publish" release publish --dir . --tag "$GITHUB_REF_NAME"'''
 
 [[plant]]
-name = "workflow: the step that checks the feeds is gone"
-meant = "checks_the_feeds_after_it_publishes_them_and_asks_the_old_feeds_before_it_builds"
+name = "workflow: the tag's run moves the feeds after it publishes"
+meant = "writes_no_feed_from_a_tag_the_publish_job_publishes_the_versioned_release_and_stops"
 runs = ["workflow"]
 
 [[plant.edit]]
 file = ".github/workflows/release.yml"
-find = "- name: The feeds serve this release, and its archive downloads"
-replace = "- name: The feeds are not looked at"
+find = '          "$RUNNER_TEMP/publisher/cf-publish" release publish --dir . --tag "$GITHUB_REF_NAME"'
+replace = '''
+          "$RUNNER_TEMP/publisher/cf-publish" release publish --dir . --tag "$GITHUB_REF_NAME"
+          "$RUNNER_TEMP/publisher/cf-publish" feeds offer --tag "$GITHUB_REF_NAME"'''
 
 [[plant]]
 name = "workflow: a file is replaced by deleting it first, in a step"
@@ -327,22 +337,140 @@ runs = ["workflow"]
 
 [[plant.edit]]
 file = ".github/workflows/release.yml"
-find = '          "$RUNNER_TEMP/publisher/cf-publish" publish --dir . --tag "$GITHUB_REF_NAME" \'
+find = '          "$RUNNER_TEMP/publisher/cf-publish" release publish --dir . --tag "$GITHUB_REF_NAME"'
 replace = '''
           gh release upload feed-alpha latest.json --clobber
-          "$RUNNER_TEMP/publisher/cf-publish" publish --dir . --tag "$GITHUB_REF_NAME" \'''
+          "$RUNNER_TEMP/publisher/cf-publish" release publish --dir . --tag "$GITHUB_REF_NAME"'''
 
 [[plant]]
 name = "workflow: the publisher is given the tag without its v"
-meant = "publishes_the_bridge_and_moves_its_feeds_and_the_step_after_it_finds_them_right"
+meant = "publishes_the_versioned_release_and_writes_no_feed"
 runs = ["workflow"]
 # Its test runs the steps under bash or parses them with ruby, which the Windows machines lack.
 platforms = ["macos", "linux"]
 
 [[plant.edit]]
 file = ".github/workflows/release.yml"
-find = '--dir . --tag "$GITHUB_REF_NAME" \'
-replace = '--dir . --tag "${GITHUB_REF_NAME#v}" \'
+find = 'release publish --dir . --tag "$GITHUB_REF_NAME"'
+replace = 'release publish --dir . --tag "${GITHUB_REF_NAME#v}"'
+
+[[plant]]
+name = "feeds: the operation runs on any ref"
+meant = "refuses_every_ref_but_main_before_anything_is_built"
+runs = ["workflow"]
+# Its test runs the steps under bash, which the Windows machines lack.
+platforms = ["macos", "linux"]
+
+[[plant.edit]]
+file = ".github/workflows/feeds.yml"
+find = 'if [ "$GITHUB_REF" != refs/heads/main ]; then'
+replace = 'if [ "$GITHUB_REF" = refs/heads/none ]; then'
+
+[[plant]]
+name = "feeds: a run cancels the one in progress"
+meant = "runs_one_at_a_time_and_never_cancels_a_run_in_progress"
+runs = ["workflow"]
+
+[[plant.edit]]
+file = ".github/workflows/feeds.yml"
+find = "  cancel-in-progress: false"
+replace = "  cancel-in-progress: true"
+
+[[plant]]
+name = "feeds: the gate only tells a commit CI has not passed, as for a hand run of the release"
+meant = "moves_nothing_unless_ci_passed_the_commit_asked_with_no_event_that_would_only_tell"
+runs = ["workflow"]
+
+[[plant.edit]]
+file = ".github/workflows/feeds.yml"
+find = '--commit "$GITHUB_SHA"'
+replace = '--commit "$GITHUB_SHA" --event "$GITHUB_EVENT_NAME"'
+
+[[plant]]
+name = "feeds: the tree is checked out in the job under the write token"
+meant = "runs_the_operation_with_the_binary_that_was_built_and_nothing_of_the_tree"
+runs = ["workflow"]
+
+[[plant.edit]]
+file = ".github/workflows/feeds.yml"
+find = '''
+    steps:
+      - uses: actions/download-artifact@v8'''
+replace = '''
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8'''
+
+[[plant]]
+name = "feeds: the token reaches the check of the hash"
+meant = "gives_the_write_token_to_the_one_step_that_runs_the_operation_and_the_inputs_as_variables"
+runs = ["workflow"]
+
+[[plant.edit]]
+file = ".github/workflows/feeds.yml"
+find = '''
+        env:
+          PUBLISHER_SHA256: ${{ needs.publisher.outputs.sha256 }}'''
+replace = '''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISHER_SHA256: ${{ needs.publisher.outputs.sha256 }}'''
+
+[[plant]]
+name = "feeds: an input is written into the script"
+meant = "gives_the_write_token_to_the_one_step_that_runs_the_operation_and_the_inputs_as_variables"
+runs = ["workflow"]
+
+[[plant.edit]]
+file = ".github/workflows/feeds.yml"
+find = '            offer) args=(--tag "$TAG") ;;'
+replace = '            offer) args=(--tag "${{ inputs.tag }}") ;;'
+
+[[plant]]
+name = "feeds: a dry run writes"
+meant = "a_dry_init_plans_and_writes_nothing_and_init_makes_both_endpoints_saying_so_in_the_summary"
+runs = ["workflow"]
+# Its test runs the steps under bash, which the Windows machines lack.
+platforms = ["macos", "linux"]
+
+[[plant.edit]]
+file = ".github/workflows/feeds.yml"
+find = 'if [ "$DRY_RUN" = true ]; then args+=(--dry-run); fi'
+replace = 'if [ "$DRY_RUN" = yes ]; then args+=(--dry-run); fi'
+
+[[plant]]
+name = "feeds: the operation's failure is not the step's"
+meant = "a_failure_is_the_steps_failure_and_its_line_is_in_the_summary"
+runs = ["workflow"]
+# Its test runs the steps under bash, which the Windows machines lack.
+platforms = ["macos", "linux"]
+
+[[plant.edit]]
+file = ".github/workflows/feeds.yml"
+find = '          exit "$status"'
+replace = "          exit 0"
+
+[[plant]]
+name = "ci: the publisher's plan is kept under another name"
+meant = "is_this_commits_own_publisher_s_answer_kept_as_an_artifact_by_a_job_the_gate_waits_for"
+runs = ["workflow"]
+
+[[plant.edit]]
+file = ".github/workflows/ci.yml"
+find = "          name: publisher-plan.json"
+replace = "          name: publisher-plan"
+
+[[plant]]
+name = "ci: the publisher's plan is of another version than the tree's"
+meant = "is_the_one_versioned_release_of_the_trees_version_and_no_feed"
+runs = ["workflow"]
+# Its test runs the steps under bash, which the Windows machines lack.
+platforms = ["macos", "linux"]
+
+[[plant.edit]]
+file = ".github/workflows/ci.yml"
+find = '''--tag "v$(node -p "require('./package.json').version")" > "$RUNNER_TEMP/publisher-plan.json"'''
+replace = '''--tag "v0.0.1" > "$RUNNER_TEMP/publisher-plan.json"'''
 
 [[plant]]
 name = "workflow: a step of the publisher job is not shell: a bracket is left open"

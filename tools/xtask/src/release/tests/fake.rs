@@ -3,15 +3,18 @@
 //! really pushes to; and a GitHub that is a script. `gh` lists, shows and
 //! starts runs the test sets up (`gh workflow run` starts a hand run of the
 //! Release workflow, the trial, which publishes nothing and may end red at a
-//! step the test names), and answers `gh api` for CI's runs of a commit
-//! and a run's jobs as the Actions API does; a push of `main` or of a `release/` branch to
-//! upstream starts CI, a push of a tag starts the Release run, which (when it
-//! ends green) puts the version
-//! on the feeds a release of its channel moves and hosts the release itself (the
-//! files `gh release download` and `curl -o` give, signed by a key the checkout
-//! pins); `curl` reads those feeds; and
-//! `cargo update` writes the lockfile's version as cargo does. Nothing here
-//! reaches GitHub or moves a feed.
+//! step the test names, or a run of the Feeds workflow, which offers a release
+//! on the new feeds), and answers `gh api` for CI's runs of a commit, a run's
+//! jobs and artifacts as the Actions API does, and for a file of the feeds
+//! branch as the contents API does. A push of `main` or of a `release/` branch
+//! to upstream starts CI, whose run keeps `publisher-plan.json` (what the
+//! commit's publisher, `cf_publish::publish::Writes`, says it writes); a push
+//! of a tag starts the Release run, which (when it ends green) hosts the release
+//! itself (the files `gh release download` gives, signed by a key the checkout
+//! pins) and moves no feed. `cargo run … cf-publish feeds prove` is the prover,
+//! held to the feeds as the script holds them; `cargo update` writes the
+//! lockfile's version as cargo does. Nothing here reaches GitHub, reads a public
+//! address or moves a feed.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -21,14 +24,16 @@ use std::time::Duration;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use cf_base::env::Env;
+use cf_publish::rule::Offer;
 use cf_publish::testing::signing::{sign, test_key};
+use cf_publish::version::{named_release, Channel, Version};
 use serde_json::json;
 
 use sha2::{Digest, Sha256};
 
 use crate::process::{self, Captured, Invocation};
 use crate::release::system::System;
-use crate::release::{Error, Pace, Release, DOWNLOADS};
+use crate::release::{Error, Pace, Release};
 
 /// The id the tests' key says of itself, as a minisign public key's comment writes it.
 pub const KEY_ID: &str = "CF7E57C0FFEE0001";
@@ -36,6 +41,22 @@ pub const KEY_ID: &str = "CF7E57C0FFEE0001";
 pub const OTHER_KEY: &str = include_str!("fixtures/other.pub");
 /// The update archive of every stand-in release.
 pub const ARCHIVE: &[u8] = include_bytes!("fixtures/archive.bin");
+/// Where a release's files are downloaded from, as a latest.json names its archive.
+pub const DOWNLOADS: &str = "https://github.com/ngvoicu/consensflow/releases/download";
+/// The paths of the new feeds on the feeds branch, as the tests' manifest names them.
+pub const ALPHA_FEED: &str = "alpha/latest.json";
+pub const STABLE_FEED: &str = "stable/latest.json";
+/// How cargo starts the publisher of the checkout's tree, and the words of its prover.
+const PUBLISHER: [&str; 7] = [
+    "run",
+    "-q",
+    "--locked",
+    "-p",
+    "cf-publish",
+    "--bin",
+    "cf-publish",
+];
+const PROVE: [&str; 4] = ["feeds", "prove", "--repo", "ngvoicu/consensflow"];
 
 /// The files of a stand-in release by their names, as a published one holds them.
 pub type Files = BTreeMap<String, Vec<u8>>;
@@ -60,7 +81,7 @@ pub fn archive_sig(version: &str) -> String {
 /// `sums`'s signature for `version` under the tests' key, as the sign job leaves
 /// it beside the list: its trusted comment names the release's SHA256SUMS.
 pub fn signature_of(sums: &str, version: &str) -> Vec<u8> {
-    let version = cf_publish::version::Version::parse(version).unwrap();
+    let version = Version::parse(version).unwrap();
     sign(sums.as_bytes(), &cf_publish::sums::signed_name(&version)).into_bytes()
 }
 
@@ -201,23 +222,27 @@ pub fn conf(version: &str, key: &str) -> String {
 }
 
 /// The manifest the release commands are tested with, whatever `app/feeds.json` configures today
-/// (the shipping manifest's own bridges are asserted in `cf-publish`'s tests): both bridges are out
-/// and the feeds of every version these tests release come after them.
+/// (the shipping manifest's own bridges are asserted in `cf-publish`'s tests): Alpha's bridge is
+/// 3.0.5-alpha.9 and Stable's 3.0.5, so the 3.0.6 releases these tests make come after both.
 pub fn test_manifest() -> cf_publish::manifest::Manifest {
     cf_publish::manifest::Manifest::from_json(&test_feeds()).unwrap()
 }
 
-/// `app/feeds.json` of the tests' checkouts.
+/// `app/feeds.json` of the tests' checkouts, in the shape the publisher reads.
 pub fn test_feeds() -> serde_json::Value {
     json!({
-        "feeds": { "alpha": "feed-alpha", "stable": "feed-stable" },
-        "legacy": { "alpha": "update-alpha", "stable": "update-stable" },
-        "bridge": { "version": "3.0.0-alpha.81", "legacy": ["alpha"] },
-        "guard": {
-            "feeds": { "alpha": "feed2-alpha", "stable": "feed2-stable" },
+        "branch": "feeds",
+        "paths": { "alpha": ALPHA_FEED, "stable": STABLE_FEED },
+        "bridge": {
             "alpha": { "version": "3.0.5-alpha.9" },
-            "stable": { "version": "3.0.5" },
+            "stable": { "version": "3.0.5", "signed_sums": false },
         },
+        "old": {
+            "update-alpha": { "channel": "alpha", "pin": "3.0.0-alpha.81" },
+            "feed-alpha": { "channel": "alpha", "pin": "bridge" },
+            "feed-stable": { "channel": "stable", "pin": "bridge" },
+        },
+        "never": ["update-stable"],
         "highest_minimum_without_check": { "macos": "13.5" },
     })
 }
@@ -323,16 +348,6 @@ impl World {
         self.push_main();
     }
 
-    /// `app/feeds.json` replaced by `feeds`, in a commit pushed to both remotes.
-    pub fn feeds(&self, feeds: &serde_json::Value) {
-        write(
-            &self.root.join("app/feeds.json"),
-            &serde_json::to_string_pretty(feeds).unwrap(),
-        );
-        self.commit("change the feeds");
-        self.push_main();
-    }
-
     pub fn push_main(&self) {
         for remote in ["origin", "upstream"] {
             git(&self.root, &["push", "-q", remote, "main"]);
@@ -367,14 +382,13 @@ impl World {
             .then(|| git(remote, &["rev-parse", &reference]))
     }
 
-    /// The release run of `options` on `system`, with no waits: what it answered
+    /// The release command `run` on `system`, with no waits: what it answered
     /// and what it said on the way.
-    pub fn run(
+    pub fn run<T>(
         &self,
         system: &mut Fake,
-        run: fn(&mut Release, &crate::release::Options) -> Result<String, Error>,
-        options: &crate::release::Options,
-    ) -> (Result<String, Error>, String) {
+        run: impl FnOnce(&mut Release) -> Result<T, Error>,
+    ) -> (Result<T, Error>, String) {
         let mut said = Vec::new();
         let mut release = Release {
             root: self.root.clone(),
@@ -384,12 +398,10 @@ impl World {
                 appear: Duration::ZERO,
                 appear_attempts: 5,
                 poll: Duration::ZERO,
-                feed: Duration::ZERO,
-                feed_attempts: 5,
             },
             manifest: test_manifest(),
         };
-        let outcome = run(&mut release, options);
+        let outcome = run(&mut release);
         (outcome, String::from_utf8(said).unwrap())
     }
 }
@@ -419,22 +431,26 @@ pub type AfterDispatch = Box<dyn FnOnce(&mut Fake)>;
 pub struct Fake {
     upstream: PathBuf,
     pub runs: Vec<FakeRun>,
-    /// What each feed serves, by its name.
+    /// What each new feed holds on the feeds branch, by its path.
     pub feeds: BTreeMap<String, String>,
     /// The releases published, by tag: their files, as `gh release download` gives them.
     pub releases: BTreeMap<String, Files>,
-    /// What a download from an address gives instead of the release's file there.
-    pub downloads: BTreeMap<String, Vec<u8>>,
     /// What is done to the files a release run publishes, by its version, once they
     /// are made: a byte changed after SHA256SUMS was written, say.
     pub published_with: Option<fn(&str, &mut Files)>,
-    /// Whether a green Release run that publishes puts the release's files up, as it
-    /// does the feeds' entries; not, and `gh release download` finds none.
+    /// Whether a green Release run puts the release's files up; not, and `gh release
+    /// download` finds none.
     pub publishes_files: bool,
-    /// What a finished Release run puts on a feed, and the reads of it before it shows.
-    waiting: Vec<(String, String, u32)>,
-    /// The reads of a feed before a publish shows on it.
-    pub feed_lag: u32,
+    /// Whether a green run of the Feeds workflow offers its release: moves the new feeds the
+    /// release serves forward to it, as main's publisher does.
+    pub offers: bool,
+    /// Whether the runs of CI keep `publisher-plan.json`, as CI does from the update feeds'
+    /// publication on, and what is done to the plan the publisher describes.
+    pub keeps_plans: bool,
+    pub plan_with: Option<fn(&mut serde_json::Value)>,
+    /// What the prover says is wrong, beside what it finds of the feeds; none, and it holds
+    /// where the feeds do.
+    pub prove_fails: Option<&'static str>,
     /// How each run of a workflow by an event ends; `success` where none is named.
     pub conclusions: BTreeMap<(&'static str, &'static str), &'static str>,
     /// The job and the step that fail a run of a workflow by an event that does
@@ -447,10 +463,6 @@ pub struct Fake {
     /// The looks at a new run before it ends, and the lists it is not yet in.
     pub running_for: u32,
     pub unlisted_for: u32,
-    /// Whether a green Release run publishes, and whether an alpha's moves
-    /// `feed2-stable` too, as no release of the alpha channel may.
-    pub publishes: bool,
-    pub alpha_moves_stable: bool,
     /// What `cargo update` writes beyond the version: text added to the
     /// lockfile, and a file of its own.
     pub cargo_adds_to_the_lockfile: Option<&'static str>,
@@ -459,11 +471,6 @@ pub struct Fake {
     /// the start of the references it refuses (`""` for all).
     pub refuses_pushes: Option<&'static str>,
     pub refused_refs: &'static str,
-    /// Reads of a feed that fail, in order: the feed, and curl's status
-    /// (22 for a 404, 28 for a time-out, 6 for a name that does not resolve).
-    pub failing_reads: Vec<(&'static str, i32)>,
-    /// Reads that fail once a tag is pushed: the feeds' answers during and after the release.
-    pub failing_after_the_tag: Vec<(&'static str, i32)>,
     /// Whether a fetch of a tag by name fails, as one does when the network does.
     pub tag_fetch_fails: bool,
     /// Whether a tag pushed to upstream starts its Release run.
@@ -488,31 +495,36 @@ pub struct Fake {
     /// whether someone runs CI on it by hand as well, beside the push's run.
     pub branches_start_ci: bool,
     pub branch_ci_by_hand: bool,
-    /// Whether every `gh` fails, as it does when it is not logged in.
+    /// Whether every `gh` fails, as it does when it is not logged in, and the part of a path
+    /// every `gh api` of which fails so.
     pub gh_fails: bool,
+    pub api_fails_for: Option<&'static str>,
+    /// Whether `gh run list` fails so, every other `gh` answering.
+    pub run_list_fails: bool,
     /// Every program run, in order.
     pub ran: Vec<Invocation>,
     pub pauses: u32,
 }
 
 impl Fake {
-    /// GitHub as `world`'s upstream has it, with feeds that serve
+    /// GitHub as `world`'s upstream has it, with new feeds that name
     /// `alpha_feed` and `stable_feed`.
     pub fn new(world: &World, alpha_feed: &str, stable_feed: &str) -> Self {
-        let feeds = [("feed2-alpha", alpha_feed), ("feed2-stable", stable_feed)]
+        let feeds = [(ALPHA_FEED, alpha_feed), (STABLE_FEED, stable_feed)]
             .into_iter()
-            .map(|(feed, version)| (feed.to_owned(), latest(version)))
+            .map(|(path, version)| (path.to_owned(), latest(version)))
             .collect();
         Self {
             upstream: world.upstream.clone(),
             runs: Vec::new(),
             feeds,
             releases: BTreeMap::new(),
-            downloads: BTreeMap::new(),
             published_with: None,
             publishes_files: true,
-            waiting: Vec::new(),
-            feed_lag: 0,
+            offers: true,
+            keeps_plans: true,
+            plan_with: None,
+            prove_fails: None,
             conclusions: BTreeMap::new(),
             failed_steps: BTreeMap::new(),
             ci_jobs: vec![
@@ -522,14 +534,10 @@ impl Fake {
             ci_jobs_failures: 0,
             running_for: 1,
             unlisted_for: 0,
-            publishes: true,
-            alpha_moves_stable: false,
             cargo_adds_to_the_lockfile: None,
             cargo_writes: None,
             refuses_pushes: None,
             refused_refs: "",
-            failing_reads: Vec::new(),
-            failing_after_the_tag: Vec::new(),
             tag_fetch_fails: false,
             tags_start_runs: true,
             hand_runs_start: true,
@@ -542,6 +550,8 @@ impl Fake {
             branches_start_ci: true,
             branch_ci_by_hand: false,
             gh_fails: false,
+            api_fails_for: None,
+            run_list_fails: false,
             ran: Vec::new(),
             pauses: 0,
         }
@@ -564,6 +574,13 @@ impl Fake {
         self.lines().iter().position(|line| line.starts_with(start))
     }
 
+    /// Where in what was run the last line that starts with `start` is.
+    pub fn last(&self, start: &str) -> Option<usize> {
+        self.lines()
+            .iter()
+            .rposition(|line| line.starts_with(start))
+    }
+
     /// The runs of `workflow` by `event`.
     pub fn runs_of(&self, workflow: &str, event: &str) -> Vec<&FakeRun> {
         self.runs
@@ -572,11 +589,9 @@ impl Fake {
             .collect()
     }
 
-    /// What `feed` serves, by its version.
-    pub fn serves(&self, feed: &str) -> Option<String> {
-        let body = self.feeds.get(feed)?;
-        let document: serde_json::Value = serde_json::from_str(body).ok()?;
-        document["version"].as_str().map(str::to_owned)
+    /// What the new feed at `path` names, by its version.
+    pub fn serves(&self, path: &str) -> Option<String> {
+        named_release(self.feeds.get(path)?.as_bytes()).map(|version| version.as_str().to_owned())
     }
 
     /// A run of `workflow` on `commit` by `event`, as GitHub starts one: its id.
@@ -599,14 +614,19 @@ impl Fake {
                 .map(|(job, ended)| ((*job).to_owned(), (*ended).to_owned()))
                 .collect()
         } else {
-            ["mac", "windows / build"]
-                .into_iter()
+            let names: &[&str] = if workflow == "feeds.yml" {
+                &["gate", "publisher", "run"]
+            } else {
+                &["mac", "windows / build"]
+            };
+            names
+                .iter()
                 .map(|job| {
                     let ended = match failed {
-                        Some((named, _)) if named != job => "success",
+                        Some((named, _)) if named != *job => "success",
                         _ => conclusion,
                     };
-                    (job.to_owned(), ended.to_owned())
+                    ((*job).to_owned(), ended.to_owned())
                 })
                 .collect()
         };
@@ -650,7 +670,6 @@ impl Fake {
     fn pushed(&mut self, refspec: &str) {
         let target = refspec.rsplit(':').next().unwrap_or(refspec);
         if let Some(version) = target.strip_prefix('v') {
-            self.failing_reads.append(&mut self.failing_after_the_tag);
             if !self.tags_start_runs {
                 return;
             }
@@ -660,22 +679,13 @@ impl Fake {
                 .runs
                 .iter()
                 .any(|run| run.id == id && run.conclusion == "success");
-            if green && self.publishes {
+            // The tag's publisher makes the versioned release, and moves no feed.
+            if green && self.publishes_files {
                 let mut files = good_release(version);
                 if let Some(then) = self.published_with {
                     then(version, &mut files);
                 }
-                if self.publishes_files {
-                    self.releases.insert(target.to_owned(), files);
-                }
-                let parsed = cf_publish::version::Version::parse(version).unwrap();
-                let mut feeds = cf_publish::rule::feeds_moved(&parsed, &test_manifest()).unwrap();
-                if version.contains('-') && self.alpha_moves_stable {
-                    feeds.push("feed2-stable".to_owned());
-                }
-                for feed in feeds {
-                    self.waiting.push((feed, latest(version), self.feed_lag));
-                }
+                self.releases.insert(target.to_owned(), files);
             }
         } else if target == "main" || target == "refs/heads/main" {
             let commit = self.upstream_commit("main");
@@ -695,8 +705,40 @@ impl Fake {
         }
     }
 
+    /// What main's publisher does in the green Feeds run `run`, asked to offer `tag`: each new
+    /// feed the release serves, by the manifest's rule, that names an earlier release (or none)
+    /// moves to it; a feed that names it or a later one is left.
+    fn offered(&mut self, run: u64, tag: &str) {
+        let green = self
+            .runs
+            .iter()
+            .any(|listed| listed.id == run && listed.conclusion == "success");
+        if !green || !self.offers {
+            return;
+        }
+        let version = tag.strip_prefix('v').unwrap();
+        let ours = Version::parse(version).unwrap();
+        let manifest = test_manifest();
+        for channel in Offer::of(&ours, &manifest).served() {
+            let path = manifest.path(channel).to_owned();
+            let named = self
+                .feeds
+                .get(&path)
+                .and_then(|body| named_release(body.as_bytes()));
+            if named.is_none_or(|named| named < ours) {
+                self.feeds.insert(path, latest(version));
+            }
+        }
+    }
+
     fn gh(&mut self, args: &[String]) -> Captured {
-        if self.gh_fails {
+        let api_fails = args.first().is_some_and(|word| word == "api")
+            && self
+                .api_fails_for
+                .is_some_and(|part| args.iter().any(|arg| arg.contains(part)));
+        let list_fails =
+            self.run_list_fails && args.starts_with(&["run".to_owned(), "list".to_owned()]);
+        if self.gh_fails || api_fails || list_fails {
             return Captured {
                 code: 4,
                 stdout: String::new(),
@@ -711,7 +753,7 @@ impl Fake {
         };
         let words: Vec<&str> = args.iter().map(String::as_str).collect();
         match words.as_slice() {
-            ["api", path] if path.contains("/actions/runs/") && self.ci_jobs_failures > 0 => {
+            ["api", path] if path.contains("/jobs") && self.ci_jobs_failures > 0 => {
                 self.ci_jobs_failures -= 1;
                 Captured {
                     code: 1,
@@ -719,7 +761,15 @@ impl Fake {
                     stderr: "HTTP 502: Bad Gateway".to_owned(),
                 }
             }
-            ["api", path] => said(&self.api(path)),
+            ["api", path] => {
+                let route = path
+                    .strip_prefix("repos/ngvoicu/consensflow/")
+                    .unwrap_or_else(|| panic!("the API is asked another repository: {path}"));
+                match route.strip_prefix("contents/") {
+                    Some(file) => self.contents(file),
+                    None => said(&self.actions(path)),
+                }
+            }
             ["release", "download", tag, ..] => {
                 let Some(files) = self.releases.get(*tag) else {
                     return Captured {
@@ -735,11 +785,31 @@ impl Fake {
                 }
                 said("")
             }
-            ["workflow", "run", workflow, ..] => {
+            ["run", "download", id, ..] => {
+                let id: u64 = id.parse().unwrap();
                 assert_eq!(
-                    *workflow, "release.yml",
-                    "only the Release workflow is run by hand"
+                    flag("--name").as_deref(),
+                    Some("publisher-plan.json"),
+                    "the one artifact asked for is the publisher's plan"
                 );
+                let dir =
+                    PathBuf::from(flag("--dir").expect("an artifact is downloaded into a folder"));
+                self.plan_download(id, &dir)
+            }
+            ["workflow", "run", workflow, ..] => {
+                assert!(
+                    matches!(*workflow, "release.yml" | "feeds.yml"),
+                    "only the Release workflow's trial and the Feeds workflow's offer are run by hand: {args:?}"
+                );
+                let tag = words.iter().find_map(|word| word.strip_prefix("tag="));
+                if *workflow == "feeds.yml" {
+                    assert!(
+                        words.contains(&"operation=offer")
+                            && words.contains(&"dry_run=false")
+                            && tag.is_some(),
+                        "a release command starts an offer of a tag, and never a freeze: {args:?}"
+                    );
+                }
                 if self.dispatch_fails {
                     return Captured {
                         code: 1,
@@ -754,7 +824,10 @@ impl Fake {
                 if self.hand_runs_start {
                     let commit =
                         self.upstream_commit(&flag("--ref").expect("a hand run is on a branch"));
-                    self.start("release.yml", &commit, "workflow_dispatch");
+                    let id = self.start(workflow, &commit, "workflow_dispatch");
+                    if *workflow == "feeds.yml" {
+                        self.offered(id, tag.unwrap_or_default());
+                    }
                 }
                 if let Some(then) = self.after_dispatch.take() {
                     then(self);
@@ -830,9 +903,37 @@ impl Fake {
         }
     }
 
+    /// What the contents API answers for `file` (`<path>?ref=<branch>`): the new feed at that
+    /// path of the feeds branch, its bytes in base64 wrapped in lines as GitHub wraps them; 404
+    /// where the branch holds none.
+    fn contents(&self, file: &str) -> Captured {
+        let (path, query) = file.split_once('?').unwrap_or((file, ""));
+        assert_eq!(query, "ref=feeds", "a feed is read from the feeds branch");
+        let Some(body) = self.feeds.get(path) else {
+            return Captured {
+                code: 1,
+                stdout: String::new(),
+                stderr: "gh: Not Found (HTTP 404)".to_owned(),
+            };
+        };
+        let encoded = STANDARD.encode(body);
+        let wrapped: Vec<String> = encoded
+            .as_bytes()
+            .chunks(60)
+            .map(|line| String::from_utf8(line.to_vec()).unwrap())
+            .collect();
+        said(
+            &json!({
+                "type": "file", "encoding": "base64", "path": path,
+                "content": wrapped.join("\n") + "\n",
+            })
+            .to_string(),
+        )
+    }
+
     /// What the Actions API answers `path`: CI's runs of a commit, newest
-    /// first, each run looked at once more; or a run's jobs.
-    fn api(&mut self, path: &str) -> String {
+    /// first, each run looked at once more; a run's jobs; or a run's artifacts.
+    fn actions(&mut self, path: &str) -> String {
         let (route, query) = path.split_once('?').unwrap_or((path, ""));
         let word = |name: &str| {
             query
@@ -842,9 +943,9 @@ impl Fake {
         };
         let page: usize = word("page").and_then(|page| page.parse().ok()).unwrap_or(1);
         let prefix = "repos/ngvoicu/consensflow/actions/";
-        let route = route
-            .strip_prefix(prefix)
-            .unwrap_or_else(|| panic!("the API is asked another repository: {path}"));
+        let route = route.strip_prefix(prefix).unwrap_or_else(|| {
+            panic!("the API is asked what GitHub's script does not answer: {path}")
+        });
         if let Some(workflow) = route
             .strip_prefix("workflows/")
             .and_then(|rest| rest.strip_suffix("/runs"))
@@ -873,6 +974,20 @@ impl Fake {
             }
             return json!({ "total_count": listed.len(), "workflow_runs": listed }).to_string();
         }
+        if let Some(id) = route
+            .strip_prefix("runs/")
+            .and_then(|rest| rest.strip_suffix("/artifacts"))
+        {
+            let id: u64 = id.parse().unwrap();
+            let run = self.runs.iter().find(|run| run.id == id).unwrap();
+            let artifacts: Vec<_> = (self.keeps_plans && run.workflow == "ci.yml")
+                .then(
+                    || json!({ "id": 5000 + id, "name": "publisher-plan.json", "expired": false }),
+                )
+                .into_iter()
+                .collect();
+            return json!({ "total_count": artifacts.len(), "artifacts": artifacts }).to_string();
+        }
         let id: u64 = route
             .strip_prefix("runs/")
             .and_then(|rest| rest.strip_suffix("/jobs"))
@@ -895,63 +1010,97 @@ impl Fake {
         answer
     }
 
-    /// `curl -o path address`: the file a release holds at `address`, or what
-    /// `downloads` says is there, written to `path`; 404 where there is none.
-    fn download(&self, path: &str, address: &str) -> Captured {
-        let held = address
-            .strip_prefix(DOWNLOADS)
-            .and_then(|rest| rest.strip_prefix('/'))
-            .and_then(|rest| rest.split_once('/'))
-            .and_then(|(tag, name)| self.releases.get(tag)?.get(name));
-        match self.downloads.get(address).or(held) {
-            Some(bytes) => {
-                fs::write(path, bytes).unwrap();
-                said("")
-            }
-            None => Captured {
-                code: 22,
-                stdout: String::new(),
-                stderr: "curl: (22) The requested URL returned error: 404".to_owned(),
-            },
-        }
-    }
-
-    fn curl(&mut self, address: &str) -> Captured {
-        let feed = address
-            .strip_suffix("/latest.json")
-            .and_then(|rest| rest.rsplit('/').next())
-            .unwrap()
-            .to_owned();
-        let mut still = Vec::new();
-        for (named, body, reads) in std::mem::take(&mut self.waiting) {
-            if named != feed {
-                still.push((named, body, reads));
-            } else if reads == 0 {
-                self.feeds.insert(named, body);
-            } else {
-                still.push((named, body, reads - 1));
-            }
-        }
-        self.waiting = still;
-        if let Some(at) = self
-            .failing_reads
-            .iter()
-            .position(|(named, _)| *named == feed)
-        {
-            let (_, code) = self.failing_reads.remove(at);
+    /// `gh run download <run> --name publisher-plan.json --dir <dir>`: the plan CI's run kept,
+    /// what the publisher at the run's commit describes for the version its sources say
+    /// (`cf-publish release describe`), written into `dir`.
+    fn plan_download(&self, id: u64, dir: &Path) -> Captured {
+        let run = self.runs.iter().find(|run| run.id == id).unwrap();
+        if !self.keeps_plans || run.workflow != "ci.yml" {
             return Captured {
-                code,
+                code: 1,
                 stdout: String::new(),
-                stderr: format!("curl: ({code}) the read failed"),
+                stderr: "no artifact matches any of the names or patterns provided".to_owned(),
             };
         }
-        match self.feeds.get(&feed) {
-            Some(body) => said(body),
-            None => Captured {
-                code: 22,
-                stdout: String::new(),
-                stderr: "curl: (22) The requested URL returned error: 404".to_owned(),
-            },
+        let package = git(
+            &self.upstream,
+            &["show", &format!("{}:package.json", run.commit)],
+        );
+        let document: serde_json::Value = serde_json::from_str(&package).unwrap();
+        let version = Version::parse(document["version"].as_str().unwrap()).unwrap();
+        let mut plan = cf_publish::publish::Writes::of(&version).describe();
+        if let Some(then) = self.plan_with {
+            then(&mut plan);
+        }
+        fs::write(
+            dir.join("publisher-plan.json"),
+            serde_json::to_string_pretty(&plan).unwrap(),
+        )
+        .unwrap();
+        said("")
+    }
+
+    /// `cf-publish feeds prove [--tag v<version>]`, as the prover answers of the feeds the
+    /// script holds: both new feeds are there, and each the release is offered on names it or
+    /// a later release. Its calls are logged as the publisher logs them.
+    fn prove(&self, words: &[String]) -> Captured {
+        assert_eq!(
+            words
+                .iter()
+                .take(PROVE.len())
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            PROVE,
+            "the release commands run the publisher's prover, and nothing else of it: {words:?}"
+        );
+        let rest: Vec<&str> = words[PROVE.len()..].iter().map(String::as_str).collect();
+        let tag = match rest.as_slice() {
+            [] => None,
+            ["--tag", tag] => Some(*tag),
+            _ => panic!("the prover is asked what it does not take: {words:?}"),
+        };
+        let manifest = test_manifest();
+        let mut problems: Vec<String> = self
+            .prove_fails
+            .iter()
+            .map(|why| (*why).to_owned())
+            .collect();
+        for channel in Channel::ALL {
+            let path = manifest.path(channel);
+            if !self.feeds.contains_key(path) {
+                problems.push(format!("the branch feeds holds no {path}"));
+            }
+        }
+        if let Some(tag) = tag {
+            let ours = Version::parse(tag.strip_prefix('v').unwrap()).unwrap();
+            for channel in Offer::of(&ours, &manifest).served() {
+                let path = manifest.path(channel);
+                let named = self
+                    .feeds
+                    .get(path)
+                    .and_then(|body| named_release(body.as_bytes()));
+                match named {
+                    Some(named) if named >= ours => {}
+                    Some(named) => problems.push(format!(
+                        "{path} names {named}, which is earlier than {ours}: it is not offered yet"
+                    )),
+                    None => {}
+                }
+            }
+        }
+        let calls = "feeds: gh api repos/ngvoicu/consensflow/git/ref/heads/feeds\n";
+        if problems.is_empty() {
+            return said(&format!(
+                "{calls}feeds: every public address serves what the API holds (10 reads)\nfeeds: wrote nothing\n"
+            ));
+        }
+        Captured {
+            code: 1,
+            stdout: calls.to_owned(),
+            stderr: format!(
+                "feeds: the feeds do not hold:\n- {}\n",
+                problems.join("\n- ")
+            ),
         }
     }
 
@@ -997,7 +1146,7 @@ fn said(stdout: &str) -> Captured {
     }
 }
 
-/// A feed's latest.json, naming `version`.
+/// A release's latest.json, naming `version`.
 pub fn latest(version: &str) -> String {
     json!({
         "version": version,
@@ -1053,15 +1202,25 @@ impl System for Fake {
                 Ok(ran)
             }
             "gh" => Ok(self.gh(&args)),
-            "curl" => Ok(match args.iter().position(|arg| arg == "-o") {
-                Some(at) => self.download(&args[at + 1], args.last().unwrap()),
-                None => self.curl(args.last().unwrap()),
-            }),
+            "cargo" if args.first().is_some_and(|word| word == "run") => {
+                let at = args
+                    .iter()
+                    .position(|arg| arg == "--")
+                    .expect("cargo run hands the publisher its words after --");
+                assert_eq!(
+                    args[..at].to_vec(),
+                    PUBLISHER,
+                    "the publisher is cargo's build of the checkout's tree"
+                );
+                Ok(self.prove(&args[at + 1..]))
+            }
             "cargo" => {
                 assert_eq!(args, ["update", "--workspace", "--offline"]);
                 Ok(self.cargo(&invocation.cwd))
             }
-            program => panic!("a release does not run {program}"),
+            program => panic!(
+                "a release does not run {program}: no public address is read but by the prover"
+            ),
         }
     }
 

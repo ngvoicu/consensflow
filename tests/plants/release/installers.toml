@@ -723,14 +723,34 @@ find = "        .nth(1)"
 replace = "        .nth(0)"
 
 [[plant]]
-name = "installers: the real install runs after any Release run"
-meant = "installs_a_real_release_only_after_a_tags_release_run_that_succeeded"
+name = "installers: the real install runs after any Feeds run"
+meant = "installs_a_real_release_only_after_a_feeds_run_that_succeeded_and_was_no_dry_run"
 runs = ["sign-job"]
 
 [[plant.edit]]
 file = ".github/workflows/installers.yml"
-find = "    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')\n"
+find = "    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_branch == 'main' && !endsWith(github.event.workflow_run.display_title, '(dry run)'))\n"
 replace = ""
+
+[[plant]]
+name = "installers: the real install runs after a dry run of the feeds"
+meant = "installs_a_real_release_only_after_a_feeds_run_that_succeeded_and_was_no_dry_run"
+runs = ["sign-job"]
+
+[[plant.edit]]
+file = ".github/workflows/installers.yml"
+find = " && !endsWith(github.event.workflow_run.display_title, '(dry run)')"
+replace = ""
+
+[[plant]]
+name = "installers: the real install follows the tag's Release run, which offers nothing"
+meant = "installs_a_real_release_only_after_a_feeds_run_that_succeeded_and_was_no_dry_run"
+runs = ["sign-job"]
+
+[[plant.edit]]
+file = ".github/workflows/installers.yml"
+find = "    workflows: [Feeds]"
+replace = "    workflows: [Release]"
 
 [[plant]]
 name = "installers: the release workflow's check of install.sh's verifier ignores its exit"

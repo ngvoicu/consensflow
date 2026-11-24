@@ -43,12 +43,10 @@ pub fn files() -> Vec<String> {
 
 /// The release workflow's steps by name, and the places it names, as the tests ask for them.
 pub mod release {
-    /// The step that publishes the release and moves its feeds.
-    pub const PUBLISH: &str = "Publish the release, then its update feeds";
-    /// The step that reads the feeds back.
-    pub const CHECK: &str = "The feeds serve this release, and its archive downloads";
-    /// The Mac job's early question to the old feeds.
-    pub const PREREQUISITES: &str = "The old feeds serve the bridge, for a release after it";
+    /// The step that publishes the versioned release, and nothing else.
+    pub const PUBLISH: &str = "Publish the versioned release";
+    /// The Mac job's early question: would the feeds take this build.
+    pub const OFFER: &str = "The feeds would take this build";
     /// The Mac job's notes, and the plan of the feeds.
     pub const NOTES: &str = "Notes, and the update feed for this build";
     /// The publish job's check of the publisher against its hash.

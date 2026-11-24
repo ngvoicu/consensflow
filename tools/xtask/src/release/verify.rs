@@ -1,7 +1,7 @@
-//! `cargo xtask release verify X.Y.Z[-alpha.N]`: what a published release is, read
-//! from where people download it, and the step `release alpha` and `release promote`
-//! end with once the feeds serve their version. It reads and changes nothing but a
-//! folder of its own, which it removes.
+//! `cargo xtask release verify X.Y.Z[-alpha.N]`: what a published release is, its
+//! files read through `gh`, and the step `release alpha` and `release promote` end
+//! with once their release is offered. It writes nothing but a folder of its own,
+//! which it removes.
 //!
 //! It holds the release to what T-862 checked by hand on 3.0.6-alpha.3:
 //!
@@ -19,14 +19,14 @@
 //! 3. the update archive's `.sig` against the public key pinned in
 //!    `app/src-tauri/tauri.conf.json` **at the release's tag** (what an app of that
 //!    version carries), the file's signature and the trusted comment's both, by the
-//!    crate Tauri's updater verifies with; and, once the archive verified, as a
+//!    publisher's own check (`cf_publish::sums::check_archive_signature`, on the
+//!    crate Tauri's updater verifies with); and, once the archive verified, as a
 //!    control that a copy of it with one byte changed is refused, so that a check
 //!    which accepts anything is told;
-//! 4. each feed that serves this version: its `latest.json` is the release's, its
-//!    signature for the Mac is the `.sig`, and the archive its address gives is the
-//!    release's, byte for byte. A feed that serves a later release is told and left
-//!    alone (it no longer serves this one); one that serves an earlier one, or none,
-//!    is a problem.
+//! 4. the feeds, by the publisher's prover, `cf-publish feeds prove --tag
+//!    v<version>`: every public address serves what the API holds, each feed the
+//!    release is offered on names it or a later authentic release, and its archive
+//!    downloads to its listed hash. This command reads no feed of its own.
 //!
 //! Every problem found is said, not the first alone: a release that does not verify
 //! is refused with all of them. A `SHA256SUMS` with rows that do not read is said
@@ -43,9 +43,10 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use cf_publish::digest::hex;
 use cf_publish::sums::{
-    check_signature as check_signed_sums, listed_in, signed_name, SIGNATURE, SUMS,
+    check_archive_signature, check_signature as check_signed_sums, listed_in, signed_name,
+    SIGNATURE, SUMS,
 };
-use cf_publish::version::{named_release, Version};
+use cf_publish::version::Version;
 use minisign_verify::{PublicKey, Signature};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -53,9 +54,6 @@ use sha2::{Digest, Sha256};
 use super::{refused, Error, Release, REPOSITORY};
 use crate::dispatch::Failure;
 use crate::process::Invocation;
-
-/// The file the update's archive is signed for, and the one whose entry a feed carries.
-const PLATFORM: &str = "darwin-aarch64";
 
 /// Where the updater's public key is pinned.
 const CONF: &str = "app/src-tauri/tauri.conf.json";
@@ -69,8 +67,8 @@ pub(super) struct Report {
     pub problems: Vec<String>,
 }
 
-/// The version `release verify` was given: one, a canonical one.
-pub(super) fn version_of(args: &[OsString]) -> Result<String, Failure> {
+/// The version `release <verb>` (`verify`, `offer`) was given: one, a canonical one.
+pub(super) fn version_of(args: &[OsString], verb: &str) -> Result<String, Failure> {
     let mut version = None;
     for word in args {
         match word.to_str() {
@@ -79,23 +77,35 @@ pub(super) fn version_of(args: &[OsString]) -> Result<String, Failure> {
             }
             _ => {
                 return Err(Failure::Usage(format!(
-                    "release verify does not take {}",
+                    "release {verb} does not take {}",
                     word.to_string_lossy()
                 )))
             }
         }
     }
     let version = version.ok_or_else(|| {
-        Failure::Usage("release verify takes the version to verify, X.Y.Z or X.Y.Z-alpha.N".into())
+        Failure::Usage(format!(
+            "release {verb} takes the version to {verb}, X.Y.Z or X.Y.Z-alpha.N"
+        ))
     })?;
     cf_release::version::canonical("the version", &version)
         .map_err(|cause| Failure::Usage(cause.to_string()))?;
     Ok(version)
 }
 
-/// `release verify`: what the release held to, or why it does not verify.
+/// `release verify`: what the release held to, or why it does not verify. The feeds are
+/// the prover's: its verdict is one more line of the report.
 pub(super) fn release(release: &mut Release, version: &str) -> Result<String, Error> {
-    let report = release.verify(version)?;
+    let mut report = release.verify(version)?;
+    let tag = format!("v{version}");
+    match release.prove(Some(version))? {
+        Ok(proved) => report
+            .held
+            .push(format!("cf-publish feeds prove --tag {tag}: {proved}")),
+        Err(why) => report.problems.push(format!(
+            "cf-publish feeds prove --tag {tag} does not hold: {why}"
+        )),
+    }
     if !report.problems.is_empty() {
         return Err(refused(does_not_verify(version, &report.problems)));
     }
@@ -194,9 +204,6 @@ impl Release<'_> {
             return Ok(report);
         }
         self.check_signature(tag, folder, &archive, &signature, &mut report)?;
-        for moved in self.plan_of(version)?.moves {
-            self.check_feed(&moved, version, folder, &archive, &signature, &mut report)?;
-        }
         Ok(report)
     }
 
@@ -298,8 +305,9 @@ impl Release<'_> {
         Ok(())
     }
 
-    /// The archive's `.sig` against the key the tag's `tauri.conf.json` pins, and a
-    /// control that a copy with a byte changed is refused.
+    /// The archive's `.sig` against the key the tag's `tauri.conf.json` pins, by the
+    /// publisher's own check of an update's signature, and a control that a copy with a
+    /// byte changed is refused.
     fn check_signature(
         &mut self,
         tag: &str,
@@ -308,13 +316,17 @@ impl Release<'_> {
         signature: &str,
         report: &mut Report,
     ) -> Result<(), Error> {
-        let key = self.pinned_key(tag)?;
+        let key_text = self.pinned_key_text(tag)?;
+        let key = decoded_key(tag, &key_text)?;
+        // Its key line, as the publisher's check takes it.
+        let key_line = key_text.lines().nth(1).unwrap_or_default();
         let sig_path = folder.join(signature);
         let sig_text = fs::read_to_string(&sig_path).map_err(|source| Error::File {
             action: "read",
             path: sig_path,
             source,
         })?;
+        // Decoded here for what is said of it: the comment it signs.
         let parsed = STANDARD
             .decode(sig_text.trim())
             .ok()
@@ -336,7 +348,8 @@ impl Release<'_> {
             path,
             source,
         })?;
-        if let Err(cause) = key.verify(&bytes, &parsed, false) {
+        let sig_bytes = sig_text.as_bytes();
+        if let Err(cause) = check_archive_signature(key_line, sig_bytes, &bytes) {
             report.problems.push(format!(
                 "{archive} does not verify against the key {tag}'s tauri.conf.json pins: {cause}"
             ));
@@ -356,7 +369,7 @@ impl Release<'_> {
             Some(first) => *first ^= 1,
             None => bytes.push(0),
         }
-        if key.verify(&bytes, &parsed, false).is_ok() {
+        if check_archive_signature(key_line, sig_bytes, &bytes).is_ok() {
             report.problems.push(format!(
                 "the signature check accepted a copy of {archive} with one byte changed"
             ));
@@ -406,138 +419,13 @@ impl Release<'_> {
             .ok_or_else(|| unusable("it is not the base64 of a minisign public key".to_owned()))
     }
 
-    /// The same, as the key it is.
-    fn pinned_key(&mut self, tag: &str) -> Result<PublicKey, Error> {
-        let text = self.pinned_key_text(tag)?;
-        PublicKey::decode(&text).map_err(|cause| {
-            refused(format!(
-                "{CONF} at {tag} pins no usable updater key: {cause}"
-            ))
-        })
-    }
-
-    /// What a feed serves, held to the release when it serves this version.
-    fn check_feed(
-        &mut self,
-        moved: &cf_publish::rule::Move,
-        version: &str,
-        folder: &Path,
-        archive: &str,
-        signature: &str,
-        report: &mut Report,
-    ) -> Result<(), Error> {
-        let feed = moved.feed.as_str();
-        let address = Self::feed_address(feed);
-        let invocation = Invocation::new("curl", &self.root)
-            .args(["-sfL", "--max-time", "60"])
-            .arg(&address);
-        let answered = self.system.capture(&invocation)?;
-        let body = match answered.code {
-            0 => answered.stdout,
-            22 => String::new(),
-            code => {
-                report.problems.push(format!(
-                    "{feed} could not be read: curl ended {code}: {}",
-                    answered.stderr.trim()
-                ));
-                return Ok(());
-            }
-        };
-        let Some(served) = named_release(body.as_bytes()) else {
-            report
-                .problems
-                .push(format!("{feed} could not be read: it serves no release"));
-            return Ok(());
-        };
-        let ours = Version::parse(version).map_err(|cause| refused(cause.to_string()))?;
-        if served > ours {
-            // A feed frozen at its bridge serves nothing past it, and at this release serves this one.
-            if let Some(frozen) = &moved.frozen_at {
-                if *frozen == ours || served > *frozen {
-                    report.problems.push(format!(
-                        "{feed} serves {served}, after {frozen}, the release it is frozen at"
-                    ));
-                    return Ok(());
-                }
-            }
-            report.held.push(format!(
-                "{feed} serves {served}, a later release than {version}: not checked"
-            ));
-            return Ok(());
-        }
-        if served < ours {
-            report
-                .problems
-                .push(format!("{feed} serves {served}, not {version}"));
-            return Ok(());
-        }
-        let before = report.problems.len();
-        let read = |name: &str| -> Result<String, Error> {
-            let path = folder.join(name);
-            fs::read_to_string(&path).map_err(|source| Error::File {
-                action: "read",
-                path,
-                source,
-            })
-        };
-        if body != read("latest.json")? {
-            report
-                .problems
-                .push(format!("{feed}'s latest.json is not the release's"));
-        }
-        let entry = serde_json::from_str::<Value>(&body)
-            .ok()
-            .and_then(|document| document.pointer(&format!("/platforms/{PLATFORM}")).cloned());
-        let named = |key: &str| {
-            entry
-                .as_ref()
-                .and_then(|entry| entry.get(key))
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        };
-        let (Some(signed), Some(url)) = (named("signature"), named("url")) else {
-            report
-                .problems
-                .push(format!("{feed}'s latest.json names no {PLATFORM} archive"));
-            return Ok(());
-        };
-        if signed.trim() != read(signature)?.trim() {
-            report
-                .problems
-                .push(format!("{feed}'s signature for {PLATFORM} is not the .sig"));
-        }
-        let fetched = folder.join(format!("{feed}-archive"));
-        let download = Invocation::new("curl", &self.root)
-            .args(["-sfL", "--max-time", "600", "-o"])
-            .arg(&fetched)
-            .arg(&url);
-        let answered = self.system.capture(&download)?;
-        if answered.code != 0 {
-            report.problems.push(format!(
-                "{feed}'s archive could not be read from {url}: curl ended {}: {}",
-                answered.code,
-                answered.stderr.trim()
-            ));
-        } else if sha256_of(&fetched)? != sha256_of(&folder.join(archive))? {
-            report.problems.push(format!(
-                "{feed}'s archive, read from {url}, is not the release's"
-            ));
-        }
-        if report.problems.len() == before {
-            report.held.push(format!(
-                "{feed} serves {version}: its latest.json is the release's, its signature the .sig, \
-                 and its archive, read from its address, the release's"
-            ));
-        }
-        Ok(())
-    }
-
     /// The step a release ends with, once the Release run `run` ended green and
-    /// the feeds serve `version`: the release is published, so what it finds is
-    /// said as that, and never as a reason to run again.
+    /// `version` is offered and proved: the release is published, so what it finds
+    /// is said as that, and never as a reason to run again. The feeds were proved by
+    /// the offer just before; this holds the release's files and signatures.
     pub(super) fn verify_published(&mut self, version: &str, run: u64) -> Result<(), Error> {
         let published = format!(
-            "release run {run} ended green and the feeds serve {version}, so the release is published"
+            "release run {run} ended green and {version} is offered, so the release is published"
         );
         let read_by_hand =
             format!("run nothing again: `cargo xtask release verify {version}` checks it again");
@@ -557,6 +445,15 @@ impl Release<'_> {
         }
         Ok(())
     }
+}
+
+/// The updater's public key of the text `text` the tag `tag` pins, as the key it is.
+fn decoded_key(tag: &str, text: &str) -> Result<PublicKey, Error> {
+    PublicKey::decode(text).map_err(|cause| {
+        refused(format!(
+            "{CONF} at {tag} pins no usable updater key: {cause}"
+        ))
+    })
 }
 
 /// The names of the files in `folder`.

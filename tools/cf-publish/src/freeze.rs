@@ -31,7 +31,7 @@ use std::fs;
 use std::thread;
 use std::time::Duration;
 
-use crate::api::{Asset, Release};
+use crate::api::Asset;
 use crate::failure::Failure;
 use crate::manifest::{Manifest, OldFeed};
 use crate::offer::Means;
@@ -48,6 +48,8 @@ pub const PREVIOUS: &str = "latest.previous.json";
 /// How many times the closing rename is asked, and how long the longest wait between asks is.
 const CLOSE_ASKS: u32 = 20;
 const LONGEST_WAIT: Duration = Duration::from_secs(15);
+/// How many times in a row the state may fail to be read before the command stops.
+const UNREAD_ASKS: u32 = 5;
 
 /// What `freeze` did for a feed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,7 +63,6 @@ pub enum Frozen {
 /// What an old feed's release holds, classified by bytes.
 #[derive(Clone, Debug)]
 struct Seen {
-    release: Release,
     latest: Option<(Asset, Vec<u8>)>,
     next: Option<(Asset, Vec<u8>)>,
     previous: Option<(Asset, Vec<u8>)>,
@@ -77,7 +78,6 @@ fn window(feed: &str, channel: Channel) -> String {
 
 /// The bridge, as the plan read it.
 struct Bridged {
-    tag: String,
     bytes: Vec<u8>,
 }
 
@@ -101,10 +101,12 @@ fn pinned_words(feed: &str, bridge: &Version, successor: &str) -> (String, Strin
 
 fn read_seen(means: &Means, feed: &OldFeed) -> Result<Seen, Failure> {
     let releases = means.api.releases()?;
-    let release = releases
-        .public(&feed.name)?
-        .cloned()
-        .ok_or_else(|| Failure::new(format!("the old feed {} is not a public release", feed.name)))?;
+    let release = releases.public(&feed.name)?.cloned().ok_or_else(|| {
+        Failure::new(format!(
+            "the old feed {} is not a public release",
+            feed.name
+        ))
+    })?;
     let held = |name: &str| -> Result<Option<(Asset, Vec<u8>)>, Failure> {
         match release.asset(name) {
             None => Ok(None),
@@ -121,7 +123,6 @@ fn read_seen(means: &Means, feed: &OldFeed) -> Result<Seen, Failure> {
         }
     }
     Ok(Seen {
-        release,
         latest,
         next,
         previous,
@@ -152,10 +153,10 @@ fn upload(means: &Means, tag: &str, name: &str, bytes: &[u8]) -> Result<(), Fail
     let target = dir.join(name);
     fs::write(&target, bytes)
         .map_err(|cause| Failure::new(format!("could not write {name}: {cause}")))?;
-    let made = means
-        .api
-        .runner()
-        .must(&["release", "upload", tag, name], &format!("uploading {name} to {tag}"));
+    let made = means.api.runner().must(
+        &["release", "upload", tag, name],
+        &format!("uploading {name} to {tag}"),
+    );
     let _ = fs::remove_file(&target);
     made.map(|_| ())
 }
@@ -202,17 +203,25 @@ fn forward(
     // Step 3 was sent and may have taken effect: the feed may lack its file.
     let mut sent_3 = false;
     let mut closing_asks = 0;
+    let mut unread_streak = 0;
     let mut wrote = false;
     for _ in 0..200 {
         let seen = match read_seen(means, feed) {
             Ok(seen) => {
+                unread_streak = 0;
                 last = Some(seen.clone());
                 seen
             }
             Err(unread) => {
-                // The state cannot be read. With nothing sent that could open the window, stop.
+                // The state cannot be read. With nothing sent that could open the window, ask
+                // again a few times, and stop.
                 let (true, Some(known)) = (sent_3, last.as_ref()) else {
-                    return Err(unread);
+                    unread_streak += 1;
+                    if unread_streak > UNREAD_ASKS {
+                        return Err(unread);
+                    }
+                    thread::sleep(wait_of(means, unread_streak));
+                    continue;
                 };
                 closing_asks += 1;
                 if closing_asks > CLOSE_ASKS {
@@ -246,14 +255,17 @@ fn forward(
         match (&seen.latest, &seen.next, &seen.previous) {
             // The feed serves the bridge.
             (Some((_, bytes)), _, _) if *bytes == bridge.bytes => {
-                sent_3 = false;
                 for (name, stray) in [(NEXT, &seen.next), (PREVIOUS, &seen.previous)] {
                     if stray.is_some() {
                         delete(means, tag, name)?;
                         wrote = true;
                     }
                 }
-                return Ok(if wrote { Frozen::Written } else { Frozen::Already });
+                return Ok(if wrote {
+                    Frozen::Written
+                } else {
+                    Frozen::Already
+                });
             }
             // The window: the feed has no latest.json.
             (None, next, _) => {
@@ -309,7 +321,10 @@ fn forward(
                         sent_3 = true;
                         wrote = true;
                         if let Err(why) = means.api.rename(old, PREVIOUS) {
-                            means.api.runner().log(&format!("step 3 did not answer: {why}"));
+                            means
+                                .api
+                                .runner()
+                                .log(&format!("step 3 did not answer: {why}"));
                         }
                     }
                 }
@@ -336,7 +351,11 @@ fn plan(means: &Means, channel: Channel) -> Result<Planned, Failure> {
     let world = read(means.api, manifest)?;
     // The new feeds must hold; the old feeds are the ones this changes, and may be mid-freeze.
     let mut found = new_problems(&world, manifest, means.api.repo());
-    let feeds: Vec<OldFeed> = manifest.frozen_at_bridge(channel).into_iter().cloned().collect();
+    let feeds: Vec<OldFeed> = manifest
+        .frozen_at_bridge(channel)
+        .into_iter()
+        .cloned()
+        .collect();
     if feeds.is_empty() {
         found.push(format!(
             "no old feed is pinned to the {} bridge",
@@ -351,9 +370,14 @@ fn plan(means: &Means, channel: Channel) -> Result<Planned, Failure> {
             Some(asset) => {
                 bytes = means.api.bytes(asset)?;
                 found.extend(
-                    document_problems(&bytes, means.api.repo(), Some(channel), Some(&bridge_version))
-                        .into_iter()
-                        .map(|problem| format!("{tag}'s latest.json: {problem}")),
+                    document_problems(
+                        &bytes,
+                        means.api.repo(),
+                        Some(channel),
+                        Some(&bridge_version),
+                    )
+                    .into_iter()
+                    .map(|problem| format!("{tag}'s latest.json: {problem}")),
                 );
                 found.extend(minimum_problems(
                     &Offer::of(&bridge_version, manifest),
@@ -393,13 +417,18 @@ fn plan(means: &Means, channel: Channel) -> Result<Planned, Failure> {
     Ok(Planned {
         channel,
         bridge_version,
-        bridge: Bridged { tag, bytes },
+        bridge: Bridged { bytes },
         feeds,
     })
 }
 
 /// The title and notes of a pinned feed, written once and only if not already right.
-fn mark_pinned(means: &Means, feed: &OldFeed, planned: &Planned, manifest: &Manifest) -> Result<(), Failure> {
+fn mark_pinned(
+    means: &Means,
+    feed: &OldFeed,
+    planned: &Planned,
+    manifest: &Manifest,
+) -> Result<(), Failure> {
     let successor = manifest.raw_url(&means.public.raw, planned.channel);
     let (title, notes) = pinned_words(&feed.name, &planned.bridge_version, &successor);
     let releases = means.api.releases()?;
@@ -410,10 +439,31 @@ fn mark_pinned(means: &Means, feed: &OldFeed, planned: &Planned, manifest: &Mani
         return Ok(());
     }
     means.api.runner().must(
-        &["release", "edit", &feed.name, "--title", &title, "--notes", &notes],
+        &[
+            "release", "edit", &feed.name, "--title", &title, "--notes", &notes,
+        ],
         &format!("marking {} as pinned", feed.name),
     )?;
     Ok(())
+}
+
+/// What a failure of the plan or of the steps says of the feeds: where the command could not read
+/// the state, or stopped inside the steps, a feed may be in the window (a run stopped earlier may
+/// have left it there, and this one could not see), and the first line says so. A refusal made
+/// from a state that was read, and says it changed nothing, is said as it is.
+fn windowed(failure: Failure, names: &[String], channel: Channel) -> Failure {
+    let said = failure.message();
+    if said.starts_with("THE FEED ")
+        || said.contains("and nothing was written")
+        || said.contains("nothing is changed")
+    {
+        return failure;
+    }
+    Failure::new(format!(
+        "THE FEED {} MAY HAVE NO {LATEST}: the freeze did not finish, so run `cf-publish feeds freeze --channel {}` again, now. ({said})",
+        names.join(" AND "),
+        channel.name()
+    ))
 }
 
 /// Freezes the old feeds of `channel` at its bridge. With `dry_run` it plans and writes nothing.
@@ -422,13 +472,26 @@ pub fn freeze(
     channel: Channel,
     dry_run: bool,
 ) -> Result<Vec<(String, Frozen)>, Failure> {
-    let planned = plan(means, channel)?;
+    let names: Vec<String> = means
+        .manifest
+        .frozen_at_bridge(channel)
+        .iter()
+        .map(|feed| feed.name.clone())
+        .collect();
+    let planned = plan(means, channel).map_err(|failure| windowed(failure, &names, channel))?;
     if dry_run {
         return Ok(Vec::new());
     }
     let mut done = Vec::new();
     for feed in &planned.feeds {
-        let frozen = forward(means, feed, channel, &planned.bridge, &planned.bridge_version)?;
+        let frozen = forward(
+            means,
+            feed,
+            channel,
+            &planned.bridge,
+            &planned.bridge_version,
+        )
+        .map_err(|failure| windowed(failure, &names, channel))?;
         done.push((feed.name.clone(), frozen));
     }
     // Confirm through the API, prove, title, prove again.

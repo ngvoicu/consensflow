@@ -80,7 +80,11 @@ pub struct World {
 }
 
 /// The bytes of the `latest.json` of the public release `tag`, none where it is not there.
-fn latest_of(api: &Api, releases: &crate::api::Releases, tag: &str) -> Result<Option<Vec<u8>>, Failure> {
+fn latest_of(
+    api: &Api,
+    releases: &crate::api::Releases,
+    tag: &str,
+) -> Result<Option<Vec<u8>>, Failure> {
     let Some(release) = releases.public(tag)? else {
         return Ok(None);
     };
@@ -144,7 +148,12 @@ pub fn read(api: &Api, manifest: &Manifest) -> Result<World, Failure> {
     }
     let mut tags: Vec<String> = Vec::new();
     if let Some(branch) = &branch {
-        tags.extend(branch.feeds.values().filter_map(|held| named_tag(&held.bytes)));
+        tags.extend(
+            branch
+                .feeds
+                .values()
+                .filter_map(|held| named_tag(&held.bytes)),
+        );
     }
     tags.extend(
         old.iter()
@@ -173,7 +182,9 @@ fn version_of(bytes: &[u8]) -> Option<Version> {
 
 fn declared_minimum(bytes: &[u8]) -> Option<Value> {
     let document: Value = serde_json::from_slice(bytes).ok()?;
-    document.pointer("/consensflow/minimum_system/macos").cloned()
+    document
+        .pointer("/consensflow/minimum_system/macos")
+        .cloned()
 }
 
 /// What breaks the invariant in `world`, as sentences; none where it holds.
@@ -250,7 +261,11 @@ pub fn old_problems(world: &World, manifest: &Manifest) -> Vec<String> {
             problems.push(format!("the old feed {name} is a draft"));
             continue;
         }
-        let names: Vec<&str> = release.assets.iter().map(|asset| asset.name.as_str()).collect();
+        let names: Vec<&str> = release
+            .assets
+            .iter()
+            .map(|asset| asset.name.as_str())
+            .collect();
         if names != [LATEST] {
             problems.push(format!(
                 "the old feed {name} holds {} instead of {LATEST} alone",
@@ -306,7 +321,12 @@ pub fn old_problems(world: &World, manifest: &Manifest) -> Vec<String> {
         }
     }
     for never in &manifest.never {
-        if world.releases.all.iter().any(|release| release.tag == *never) {
+        if world
+            .releases
+            .all
+            .iter()
+            .any(|release| release.tag == *never)
+        {
             problems.push(format!("{never} exists, and no release of that name may"));
         }
     }
@@ -356,9 +376,10 @@ pub fn expected(
         });
     }
     for old in &world.old {
-        let bytes = old.latest.clone().ok_or_else(|| {
-            Failure::new(format!("THE FEED {} HAS NO {LATEST}", old.feed.name))
-        })?;
+        let bytes = old
+            .latest
+            .clone()
+            .ok_or_else(|| Failure::new(format!("THE FEED {} HAS NO {LATEST}", old.feed.name)))?;
         found.push(Expect {
             name: old.feed.name.clone(),
             url: format!("{download}/{}/{LATEST}", old.feed.name),

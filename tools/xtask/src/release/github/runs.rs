@@ -2,12 +2,16 @@
 
 use serde_json::Value;
 
-use super::super::{first_word, refused, short, Error, Release, DOWNLOADS, REPOSITORY};
+use super::super::{first_word, refused, short, Error, Release, REPOSITORY};
 use crate::process::Invocation;
+
+/// The workflow that moves the new feeds, `Feeds`: started by hand on main alone, by the
+/// release commands for an offer and by a person for a freeze.
+pub(in crate::release) const FEEDS: &str = "feeds.yml";
 
 /// The run to watch: which workflow, on which commit, started by which event.
 pub(in crate::release) struct Watched<'a> {
-    /// How the run is named in what is said: `ci`, `release`.
+    /// How the run is named in what is said: `ci`, `release`, `trial`, `feeds`.
     pub label: &'a str,
     pub workflow: &'a str,
     pub commit: &'a str,
@@ -46,11 +50,29 @@ pub(in crate::release) enum Left<'a> {
         tag: &'a str,
         commit: &'a str,
     },
+    /// The release of this version, published by its tag's run and not offered yet: the
+    /// offer, by a run of the Feeds workflow on main, is what is left.
+    Offer(&'a str),
 }
 
 impl Left<'_> {
+    /// What to do when the branch a run was asked for on moved on before GitHub took its
+    /// head, and run `run`, of the new head, is the one GitHub started.
+    pub(super) fn moved(&self, run: u64) -> String {
+        let address = run_address(run);
+        match *self {
+            Left::Offer(version) => format!(
+                "v{version} is published, and that run ({address}) offers it from main's new head: \
+                 once it ended, run `cargo xtask release offer {version}`, which proves it"
+            ),
+            _ => format!(
+                "nothing was tagged. Run the command again, once that run ({address}) has ended"
+            ),
+        }
+    }
+
     /// What to do about what was left, when run `run` (if there was one) did not end green.
-    pub(super) fn then(&self, run: Option<u64>) -> String {
+    pub(in crate::release) fn then(&self, run: Option<u64>) -> String {
         match *self {
             Left::Nothing => "nothing after it was done".to_owned(),
             Left::Trial => match run {
@@ -84,13 +106,27 @@ impl Left<'_> {
                 format!(
                     "{branch} is on origin and upstream at {}, and no tag was pushed. Its commit is the alpha's \
                      with the version alone changed: {rerun}, and once CI is green on it finish by hand, \
-                     `{}`, then watch its Release run and read both feeds; or start over, \
+                     `{}`, then watch its Release run and offer it, `cargo xtask release offer {}`; or start over, \
                      `git push origin --delete {branch} && git push upstream --delete {branch} && git branch -D {branch}`, \
                      and run again",
                     short(commit),
-                    finish_by_hand(tag, commit)
+                    finish_by_hand(tag, commit),
+                    tag.strip_prefix('v').unwrap_or(tag)
                 )
             }
+            Left::Offer(version) => match run {
+                Some(id) => format!(
+                    "v{version} is published and may not be offered yet: read run {id} ({}); once what \
+                     stopped it is fixed, or was a flake, run `cargo xtask release offer {version}`, which \
+                     offers it from main as it is then and proves it",
+                    run_address(id)
+                ),
+                None => format!(
+                    "v{version} is published and may not be offered yet: once main's CI is green and no run \
+                     of {FEEDS} goes on (`gh run list --repo {REPOSITORY} --workflow {FEEDS}`), run \
+                     `cargo xtask release offer {version}`, which offers it from main as it is then and proves it"
+                ),
+            },
         }
     }
 }
@@ -116,8 +152,8 @@ pub(in crate::release) fn rerun_advice(tag: &str, run: Option<u64>) -> String {
     };
     let version = tag.strip_prefix('v').unwrap_or(tag);
     format!(
-        "{rerun}: the publisher finishes from where it stopped; then read the feeds, \
-         the feeds the release moves, {DOWNLOADS}/<feed>/latest.json. \
+        "{rerun}: the publisher finishes the versioned release from where it stopped; then offer it, \
+         `cargo xtask release offer {version}`, which moves its feeds from main and proves them. \
          A failure that is real spends {version}: release the next version"
     )
 }
@@ -406,13 +442,12 @@ impl Release<'_> {
             return Ok(());
         }
         Err(refused(format!(
-            "{} moved on to {}: run {id} is of {}, not {}; nothing was tagged. Run the command again, once \
-             that run ({}) has ended",
+            "{} moved on to {}: run {id} is of {}, not {}; {}",
             head.branch,
             short(&now),
             short(&sha),
             short(watched.commit),
-            run_address(id)
+            watched.left.moved(id)
         )))
     }
 }

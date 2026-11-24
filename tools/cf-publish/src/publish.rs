@@ -103,7 +103,11 @@ impl Writes {
     /// What publishing `version` writes.
     pub fn of(version: &Version) -> Self {
         let assets = ReleaseAssets::of(version);
-        let mut files: Vec<String> = assets.all().iter().map(|path| (*path).to_string()).collect();
+        let mut files: Vec<String> = assets
+            .all()
+            .iter()
+            .map(|path| (*path).to_string())
+            .collect();
         files.extend([SUMS.to_string(), SIGNATURE.to_string()]);
         Self {
             release: format!("v{version}"),
@@ -172,7 +176,11 @@ fn differences(
         match release.asset(name) {
             None => wrong.push(format!("{name} is not in the release")),
             Some(asset) => {
-                if asset.state.as_deref().is_some_and(|state| state != "uploaded") {
+                if asset
+                    .state
+                    .as_deref()
+                    .is_some_and(|state| state != "uploaded")
+                {
                     wrong.push(format!("{name} is not fully uploaded"));
                 } else if api.identity(asset)? != *wanted {
                     wrong.push(format!("{name} is not the one built"));
@@ -206,9 +214,12 @@ fn plan_of(publication: &Publication, means: &Means, version: &Version) -> Resul
         }
     }
     signed_sums(dir, version, key)?;
-    let is_bridge = [crate::version::Channel::Alpha, crate::version::Channel::Stable]
-        .iter()
-        .any(|channel| manifest.bridge(*channel).version == *version);
+    let is_bridge = [
+        crate::version::Channel::Alpha,
+        crate::version::Channel::Stable,
+    ]
+    .iter()
+    .any(|channel| manifest.bridge(*channel).version == *version);
     if is_bridge {
         let missing = missing_for_old_apps(&(means.members)(&on_disk(dir, &assets.archive))?);
         if !missing.is_empty() {
@@ -236,7 +247,9 @@ fn plan_of(publication: &Publication, means: &Means, version: &Version) -> Resul
     }
     let archive = fs::read(on_disk(dir, &assets.archive)).unwrap_or_default();
     if let Err(why) = check_archive_signature(key, &signature, &archive) {
-        problems.push(format!("the archive built does not verify under the update key: {why}"));
+        problems.push(format!(
+            "the archive built does not verify under the update key: {why}"
+        ));
     }
     if problems.is_empty() {
         Ok(())
@@ -316,11 +329,10 @@ pub fn publish_release(publication: &Publication, means: &Means) -> Result<Publi
     let paths: Vec<&str> = writes.files.iter().map(String::as_str).collect();
     args.extend(&paths);
     runner.must(&args, &format!("filling the release {tag}"))?;
-    let filled = api
-        .releases()?
-        .of(tag)?
-        .cloned()
-        .ok_or_else(|| Failure::new(format!("the release {tag} is gone after it was filled")))?;
+    let filled =
+        api.releases()?.of(tag)?.cloned().ok_or_else(|| {
+            Failure::new(format!("the release {tag} is gone after it was filled"))
+        })?;
     let wrong = differences(&api, &filled, &built)?;
     if !wrong.is_empty() {
         return Err(Failure::new(format!(
@@ -332,11 +344,10 @@ pub fn publish_release(publication: &Publication, means: &Means) -> Result<Publi
         &["release", "edit", tag, "--draft=false"],
         &format!("publishing the release {tag}"),
     )?;
-    let public = api
-        .releases()?
-        .of(tag)?
-        .cloned()
-        .ok_or_else(|| Failure::new(format!("the release {tag} is gone after it was published")))?;
+    let public =
+        api.releases()?.of(tag)?.cloned().ok_or_else(|| {
+            Failure::new(format!("the release {tag} is gone after it was published"))
+        })?;
     let mut wrong = differences(&api, &public, &built)?;
     if public.draft {
         wrong.push("the release is still a draft, which no app sees".to_string());

@@ -60,6 +60,9 @@ pub struct World {
     declared: RefCell<BTreeMap<String, String>>,
     built: RefCell<BTreeMap<String, (Files, TempDir)>>,
     published: RefCell<Vec<String>>,
+    offered: RefCell<Vec<String>>,
+    frozen: RefCell<Vec<Channel>>,
+    patience: std::cell::Cell<crate::read::Patience>,
 }
 
 /// The world today: the old feeds serving what they serve, the ruleset on the branch, no branch.
@@ -96,6 +99,9 @@ pub fn today_with(manifest: Manifest) -> World {
         declared: RefCell::default(),
         built: RefCell::default(),
         published: RefCell::default(),
+        offered: RefCell::default(),
+        frozen: RefCell::default(),
+        patience: std::cell::Cell::new(quick()),
     }
 }
 
@@ -175,8 +181,8 @@ impl World {
         let public = Public {
             raw: self.github.raw_base(BRANCH),
             download: self.github.base().to_string(),
-            raw_patience: quick(),
-            download_patience: quick(),
+            raw_patience: self.patience.get(),
+            download_patience: self.patience.get(),
         };
         let means = Means {
             api: &api,
@@ -224,14 +230,72 @@ impl World {
         done
     }
 
-    /// `feeds offer` of `version`.
+    /// `feeds offer` of `version`. A green one is noted: the release is offered.
     pub fn offer(&self, version: &str) -> Result<Offered, Failure> {
-        self.with_means(|means| offer(means, &format!("v{version}"), &Source::Published, false, false))
+        let done = self.with_means(|means| {
+            offer(
+                means,
+                &format!("v{version}"),
+                &Source::Published,
+                false,
+                false,
+            )
+        });
+        if done.is_ok() && !self.offered.borrow().iter().any(|held| held == version) {
+            self.offered.borrow_mut().push(version.to_string());
+        }
+        done
     }
 
-    /// `feeds freeze` of `channel`.
+    /// `feeds freeze` of `channel`. A green one is noted: the channel's old feeds are frozen.
     pub fn freeze(&self, channel: Channel) -> Result<Vec<(String, Frozen)>, Failure> {
-        self.with_means(|means| freeze(means, channel, false))
+        let done = self.with_means(|means| freeze(means, channel, false));
+        if done.is_ok() && !self.frozen.borrow().contains(&channel) {
+            self.frozen.borrow_mut().push(channel);
+        }
+        done
+    }
+
+    /// How long the public reads of the feed commands wait: `attempts` asks, no pause.
+    pub fn patient(&self, attempts: u32) {
+        self.patience
+            .set(crate::read::Patience::new(attempts, Duration::ZERO));
+    }
+
+    /// The world as it is: GitHub's data, and what the model of the apps has been told.
+    pub fn checkpoint(&self) -> Checkpoint {
+        Checkpoint {
+            saved: self.github.snapshot(),
+            published: self.published.borrow().clone(),
+            offered: self.offered.borrow().clone(),
+            frozen: self.frozen.borrow().clone(),
+        }
+    }
+
+    /// The world as `checkpoint` had it: no fault, no count, no watcher.
+    pub fn rewind(&self, checkpoint: &Checkpoint) {
+        self.github.restore(&checkpoint.saved);
+        *self.published.borrow_mut() = checkpoint.published.clone();
+        *self.offered.borrow_mut() = checkpoint.offered.clone();
+        *self.frozen.borrow_mut() = checkpoint.frozen.clone();
+    }
+
+    /// The releases offered that an app can reach: a bridge only once its channel's old feeds are
+    /// frozen (the apps that cannot check read those), any other once offered.
+    fn reachable(&self) -> Vec<String> {
+        self.offered
+            .borrow()
+            .iter()
+            .filter(|version| {
+                let version = v(version);
+                Channel::ALL.into_iter().all(|channel| {
+                    self.manifest.bridge(channel).version != version
+                        || self.frozen.borrow().contains(&channel)
+                        || !version.channels().contains(&channel)
+                })
+            })
+            .cloned()
+            .collect()
     }
 
     /// `feeds prove`, of `version` where one is given.
@@ -327,7 +391,7 @@ impl World {
             (v(BRIDGE), "13.5".to_string()),
         ];
         found.extend(
-            self.published()
+            self.reachable()
                 .iter()
                 .map(|version| (v(version), self.minimum_of(version))),
         );
@@ -443,6 +507,14 @@ impl World {
 
 fn pad(numbers: &[u64]) -> [u64; 3] {
     [0, 1, 2].map(|i| numbers.get(i).copied().unwrap_or(0))
+}
+
+/// The world at one moment: see [`World::checkpoint`].
+pub struct Checkpoint {
+    saved: super::Saved,
+    published: Vec<String>,
+    offered: Vec<String>,
+    frozen: Vec<Channel>,
 }
 
 /// A published release the world holds, for tests that give it one directly.

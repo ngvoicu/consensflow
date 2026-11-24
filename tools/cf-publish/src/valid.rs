@@ -62,7 +62,7 @@ pub fn is_rfc3339(text: &str) -> bool {
         2 => 28,
         _ => return false,
     };
-    if day < 1 || day > longest || number(11, 13) > 23 || number(14, 16) > 59 || number(17, 19) > 60
+    if day < 1 || day > longest || number(11, 13) > 23 || number(14, 16) > 59 || number(17, 19) > 59
     {
         return false;
     }
@@ -139,7 +139,9 @@ pub fn document_problems(
         Some(text) => match Version::parse(text) {
             Ok(version) if version.is_canonical() => Some(version),
             _ => {
-                problems.push(format!("it names {text}, which is not a canonical semantic version"));
+                problems.push(format!(
+                    "it names {text}, which is not a canonical semantic version"
+                ));
                 None
             }
         },
@@ -155,8 +157,15 @@ pub fn document_problems(
                 claimed.map(Version::as_str).unwrap_or_default()
             ));
         }
+        if version.is_prerelease() && !version.first_identifier_is("alpha") {
+            problems.push(format!(
+                "{version} is a prerelease of no channel: only alphas are offered"
+            ));
+        }
         if channel == Some(Channel::Stable) && version.is_prerelease() {
-            problems.push(format!("the stable channel may not name the prerelease {version}"));
+            problems.push(format!(
+                "the stable channel may not name the prerelease {version}"
+            ));
         }
     }
     match field(&document, "notes") {
@@ -183,7 +192,9 @@ pub fn document_problems(
         None => problems.push(format!("it has no {TARGET} entry")),
         Some(entry) => {
             match entry.get("url").and_then(Value::as_str) {
-                None | Some("") => problems.push(format!("its {TARGET} entry has no archive address")),
+                None | Some("") => {
+                    problems.push(format!("its {TARGET} entry has no archive address"))
+                }
                 Some(url) => {
                     if let Some(version) = &version {
                         problems.extend(address_problems(url, repo, version));
@@ -197,6 +208,19 @@ pub fn document_problems(
             {
                 problems.push(format!("its {TARGET} entry has no signature"));
             }
+        }
+    }
+    for (pointer, what) in [
+        ("/consensflow", "consensflow"),
+        ("/consensflow/minimum_system", "consensflow.minimum_system"),
+    ] {
+        if document
+            .pointer(pointer)
+            .is_some_and(|held| !held.is_object())
+        {
+            problems.push(format!(
+                "its {what} is not an object, which the app reads as an unreadable minimum"
+            ));
         }
     }
     if let Some(declared) = document.pointer("/consensflow/minimum_system/macos") {
@@ -234,17 +258,16 @@ pub fn signature_of(latest: &[u8]) -> Option<String> {
 /// What is wrong with the document's claim on `release` that no document alone can tell: the
 /// archive it names is a file of that release, and the `.sig` file there holds its signature.
 /// `sig_file` is the text of the `.sig` asset where the release holds one.
-pub fn release_problems(
-    latest: &[u8],
-    release: &Release,
-    sig_file: Option<&[u8]>,
-) -> Vec<String> {
+pub fn release_problems(latest: &[u8], release: &Release, sig_file: Option<&[u8]>) -> Vec<String> {
     let mut problems = Vec::new();
     let Some(archive) = archive_name_of(latest) else {
         return vec!["it names no archive".to_string()];
     };
     if !release.has(&archive) {
-        problems.push(format!("the release {} holds no file {archive}", release.tag));
+        problems.push(format!(
+            "the release {} holds no file {archive}",
+            release.tag
+        ));
     }
     let signature_name = format!("{archive}.sig");
     if !release.has(&signature_name) {

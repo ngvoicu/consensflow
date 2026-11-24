@@ -6,7 +6,8 @@
 //! and the tables are joined in `dispatch`. It depends on no crate of the
 //! product, only on `cf-base` for the environment (read once, in `main`), on
 //! `cf-process` to find a program on the PATH, on the release tools `cf-release`
-//! and `cf-publish` (the order of releases, and what a feed names), and on the
+//! and `cf-publish` (the order of releases, the feeds' manifest and its rule, and
+//! the check of an update's signature), and on the
 //! crate `cf-portable` that writes and reads the portable exe, so it
 //! builds with no staged resources and no GUI toolchain.
 //!
@@ -30,7 +31,8 @@
 //! - how long CI takes: `ci_times` (`ci-times`), which reads the jobs' and steps'
 //!   times of CI's runs against the limits `ci.yml` gives them;
 //! - the releases: `release` (`release alpha`, `release promote` of a tested
-//!   alpha to its plain version, and `release verify` of a published one);
+//!   alpha to its plain version, `release verify` of a published one, and
+//!   `release offer` of one tagged by hand);
 //! - the Windows runner: `windows`, and `stops`, which it shares with `plants`;
 //! - `scrub_transcript` and `scrub_muse_session`: the fixtures that are made of a
 //!   Claude transcript and of a Muse session log;

@@ -300,21 +300,13 @@ find = "        if self.state(tag)?.is_some() {\n            return Ok(false);\n
 replace = "        if self.state(tag)?.is_some() {\n            return Ok(false);\n        }\n        if true {\n            return Ok(true);\n        }"
 
 [[plant]]
-name = "update bridges round 2: a candidate is promoted without reading its own manifest"
-meant = "an_alpha_from_a_commit_that_predates_the_bridges_is_refused_before_anything_is_pushed"
+name = "update feeds round 3: a promotion does not read its alpha's publisher plan"
+meant = "an_alpha_whose_ci_keeps_no_publisher_plan_is_refused_before_anything_is_pushed"
 runs = ["release-commands-xtask"]
 
 [[plant.edit]]
 file = "tools/xtask/src/release/promote.rs"
-find = "    release.candidate_agrees(&commit)?;"
-replace = "    let _ = &commit;"
-
-[[plant]]
-name = "update bridges round 2: a frozen target past its bridge is held, not refused, by the verification"
-meant = "a_frozen_feed_a_release_before_its_bridge_moves_is_verified_with_its_frozen_at_rule"
-runs = ["release-commands-xtask"]
-
-[[plant.edit]]
-file = "tools/xtask/src/release/verify.rs"
-find = "                if *frozen == ours || served > *frozen {"
-replace = "                if false {"
+find = '''
+    release.plan_holds(&commit, alpha_ci, alpha, Left::Nothing)?;'''
+replace = '''
+    let _ = alpha_ci;'''

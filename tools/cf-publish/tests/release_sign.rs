@@ -10,9 +10,12 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use cf_publish::testing::workflow::release::{
-    ARTIFACTS, HASH, PUBLISH, PUBLISH_ARTIFACTS, SIGN, SIGNATURE, SIGNED, SIGNED_FILES, SUMS,
+    ARTIFACTS, HASH, PUBLISH_ARTIFACTS, SIGN, SIGNATURE, SIGNED, SIGNED_FILES, SUMS,
 };
 use cf_publish::testing::workflow::{job, read, step};
+
+/// The publish job's step that publishes the versioned release.
+const PUBLISH: &str = "Publish the versioned release";
 
 mod its_text {
     use super::*;
@@ -276,16 +279,37 @@ mod what_it_signs_is_what_was_built {
 mod the_installers_workflow {
     use super::*;
 
+    /// A fresh install sees a release once main offers it on its feed, not once its tag
+    /// published it: the real install follows a run of the Feeds workflow (started by hand, or by
+    /// a release command, on main) that succeeded and was no dry run, whose name says so.
     #[test]
-    fn installs_a_real_release_only_after_a_tags_release_run_that_succeeded() {
-        let real = job(&read("installers.yml"), "real-release");
+    fn installs_a_real_release_only_after_a_feeds_run_that_succeeded_and_was_no_dry_run() {
+        let text = read("installers.yml");
+        let followed = text
+            .split("\n  workflow_run:\n")
+            .nth(1)
+            .expect("the installers follow a workflow")
+            .lines()
+            .find_map(|line| line.strip_prefix("    workflows: "))
+            .expect("the workflows followed");
+        assert_eq!(followed, "[Feeds]");
+        let real = job(&text, "real-release");
         let condition = real
             .lines()
             .find_map(|line| line.strip_prefix("    if: "))
             .expect("the real install has a condition");
         assert_eq!(
             condition,
-            "github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')"
+            "github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_branch == 'main' && !endsWith(github.event.workflow_run.display_title, '(dry run)'))"
+        );
+        // The name the condition reads is the one the Feeds workflow gives its dry runs.
+        let feeds = read("feeds.yml");
+        assert!(
+            feeds
+                .lines()
+                .any(|line| line.starts_with("run-name: Feeds ")
+                    && line.ends_with("${{ inputs.dry_run && ' (dry run)' || '' }}")),
+            "feeds.yml names no dry run"
         );
     }
 }

@@ -31,9 +31,9 @@ use crate::read::Patience;
 use crate::version::Version;
 
 pub use built::{
-    archive_bytes, archive_name, archive_of, archive_signature, built_files,
-    built_files_declaring, download, folder_of, installer_name, latest_json, portable_name,
-    published_assets, signed, with_archive_url, Files, TempDir, DOWNLOADS,
+    archive_bytes, archive_name, archive_of, archive_signature, built_files, built_files_declaring,
+    download, folder_of, installer_name, latest_json, portable_name, published_assets, signed,
+    with_archive_url, Files, TempDir, DOWNLOADS,
 };
 pub use sim::{Call, Event, Github, Handle, Saved, Served, Snapshot, Spec, Stopped};
 
@@ -199,7 +199,10 @@ fn run_with(
     for name in WORKFLOW_VARIABLES {
         command.env_remove(name);
     }
-    command.env("CF_PUBLISH_TEST_MANIFEST", manifest_json(GUARD, STABLE_GUARD));
+    command.env(
+        "CF_PUBLISH_TEST_MANIFEST",
+        manifest_json(GUARD, STABLE_GUARD),
+    );
     command.envs(env.iter().copied());
     if let Some(path) = path {
         command.env("PATH", path);

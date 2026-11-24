@@ -2,8 +2,10 @@
 //! remotes and GitHub as a script. A promotion always goes on `release/X.Y.Z`
 //! and never writes main, whether main moved on from the alpha or not.
 
-use super::fake::{git, git_says_yes, latest, version_files, write, Fake, World};
-use super::{advice, not_on_upstream, red_run, refusal};
+use super::fake::{
+    git, git_says_yes, latest, version_files, write, Fake, World, ALPHA_FEED, STABLE_FEED,
+};
+use super::{advice, not_on_upstream, offer_line, prove_line, red_run, refusal};
 use crate::release::{promote, Error, Options};
 
 const ALPHA: &str = "3.0.6-alpha.1";
@@ -18,20 +20,22 @@ fn options(world: &World, alpha: &str, dry_run: bool) -> Options {
     }
 }
 
-/// A checkout whose alpha was released from its main, which feed2-alpha serves.
+/// A checkout whose alpha was released from its main, CI green on it, which the Alpha feed
+/// names.
 fn released() -> (World, Fake) {
     let world = World::new(ALPHA);
     world.released(ALPHA);
-    let fake = Fake::new(&world, ALPHA, "3.0.5");
+    let fake = Fake::with_ci_on(&world, &world.head(), ALPHA, "3.0.5");
     (world, fake)
 }
 
-/// The same, with main moved on past the alpha's commit since.
+/// The same, with main moved on past the alpha's commit since, and CI green on it.
 fn moved_on() -> (World, Fake) {
-    let (world, fake) = released();
+    let (world, mut fake) = released();
     write(&world.root.join("README.md"), "a landing after the alpha\n");
     world.commit("a landing after the alpha");
     world.push_main();
+    fake.start("ci.yml", &world.head(), "push");
     (world, fake)
 }
 
@@ -41,7 +45,17 @@ fn promoted(
     alpha: &str,
     dry_run: bool,
 ) -> (Result<String, Error>, String) {
-    world.run(fake, promote::release, &options(world, alpha, dry_run))
+    let options = options(world, alpha, dry_run);
+    world.run(fake, |release| promote::release(release, &options))
+}
+
+/// The id of CI's run of `commit` by a push.
+fn ci_of(fake: &Fake, commit: &str) -> u64 {
+    fake.runs_of("ci.yml", "push")
+        .iter()
+        .find(|run| run.commit == commit)
+        .map(|run| run.id)
+        .unwrap()
 }
 
 /// The files the commit `commit` changed from its parent, and what its
@@ -102,7 +116,6 @@ const CHANGED: [&str; 5] = [
 fn a_tested_alpha_is_promoted_from_a_branch_at_its_commit_and_main_is_never_written() {
     for moved in [false, true] {
         let (world, mut fake) = if moved { moved_on() } else { released() };
-        fake.feed_lag = 1;
         let alpha_commit = world.commit_of(&format!("v{ALPHA}"));
         let main_before = world.head();
         let (outcome, said) = promoted(&world, &mut fake, ALPHA, false);
@@ -143,29 +156,43 @@ fn a_tested_alpha_is_promoted_from_a_branch_at_its_commit_and_main_is_never_writ
                 Some(promoted.clone())
             );
         }
-        // The branch's push ran CI on the version commit, watched green before the tag;
-        // nothing is started by hand: a hand run of the Release workflow holds the signing
-        // keys, and the `release` environment admits main and v* tags, not release/*.
+        // The branch's push ran CI on the version commit, watched green and its plan read
+        // before the tag; nothing of the release is started by hand: a hand run of the
+        // Release workflow holds the signing keys, and the `release` environment admits main
+        // and v* tags, not release/*. The one hand run is main's offer, after the tag's run.
         assert!(
-            fake.when("gh workflow run").is_none(),
+            fake.when("gh workflow run release.yml").is_none()
+                && fake.when("gh workflow run ci.yml").is_none(),
             "{:#?}",
             fake.lines()
         );
         let ci = fake.runs_of("ci.yml", "push");
         let ci: Vec<_> = ci.iter().filter(|run| run.commit == promoted).collect();
         assert_eq!(ci.len(), 1, "{:#?}", fake.runs);
+        let alpha_ci = ci_of(&fake, &alpha_commit);
+        let alpha_plan = fake.when(&format!("gh run download {alpha_ci} ")).unwrap();
         let watched = fake
             .when(&format!(
                 "gh api repos/ngvoicu/consensflow/actions/runs/{}/jobs?",
                 ci[0].id
             ))
             .unwrap();
+        let plan = fake
+            .when(&format!("gh run download {} ", ci[0].id))
+            .unwrap();
         let branch_pushed = fake
             .when(&format!("git push -q upstream {BRANCH}"))
             .unwrap();
         let tagged = fake.when(&format!("git push -q origin v{PLAIN}")).unwrap();
+        let offered = fake.when(&offer_line(&format!("v{PLAIN}"))).unwrap();
+        let proved = fake.when(&prove_line(Some(&format!("v{PLAIN}")))).unwrap();
         assert!(
-            branch_pushed < watched && watched < tagged,
+            alpha_plan < branch_pushed
+                && branch_pushed < watched
+                && watched < plan
+                && plan < tagged
+                && tagged < offered
+                && offered < proved,
             "{:#?}",
             fake.lines()
         );
@@ -177,31 +204,47 @@ fn a_tested_alpha_is_promoted_from_a_branch_at_its_commit_and_main_is_never_writ
             )),
             "{said}"
         );
+        for (commit, version) in [(&alpha_commit, ALPHA), (&promoted, PLAIN)] {
+            let line =
+                format!("keeps publisher-plan.json: its publisher writes v{version} and no feed");
+            assert!(
+                said.contains(&format!("of {} {line}", &commit[..8])),
+                "{line}: {said}"
+            );
+        }
         assert_eq!(fake.runs_of("release.yml", "push").len(), 1);
-        assert_eq!(fake.serves("feed2-alpha").as_deref(), Some(PLAIN));
-        assert_eq!(fake.serves("feed2-stable").as_deref(), Some(PLAIN));
+        // Offered on both channels, by main's publisher on main's commit.
+        assert_eq!(fake.serves(ALPHA_FEED).as_deref(), Some(PLAIN));
+        assert_eq!(fake.serves(STABLE_FEED).as_deref(), Some(PLAIN));
+        let offers = fake.runs_of("feeds.yml", "workflow_dispatch");
+        assert_eq!(offers.len(), 1);
+        assert_eq!(offers[0].commit, main_before);
         no_tree_left(&world);
         assert_eq!(
             done,
             format!(
-                "released {PLAIN} from {ALPHA}'s commit {} as {} on {BRANCH}: feed2-stable and feed2-alpha serve it\n\
+                "released {PLAIN} from {ALPHA}'s commit {} as {} on {BRANCH}: feeds run {} offered it from main \
+                 at {} on feeds:alpha/latest.json and feeds:stable/latest.json, and the feeds prove\n\
                  nothing goes back to main: its next alpha needs a version after {PLAIN} (3.0.7-alpha.1 or later)\n",
                 &alpha_commit[..8],
-                &promoted[..8]
+                &promoted[..8],
+                offers[0].id,
+                &main_before[..8]
             )
         );
-        assert!(said.contains("feed2-stable serves 3.0.6"), "{said}");
     }
 }
 
 #[test]
-fn a_promoted_release_is_checked_once_both_feeds_serve_it_and_a_bad_one_is_told_as_published() {
+fn a_promoted_release_is_checked_once_offered_on_both_feeds_and_a_bad_one_is_told_as_published() {
     let (world, mut fake) = released();
     let (outcome, said) = promoted(&world, &mut fake, ALPHA, false);
     outcome.unwrap();
-    // A plain version is served by both feeds, and both are held to the release.
-    for feed in ["feed2-alpha", "feed2-stable"] {
-        let line = format!("verify: {feed} serves {PLAIN}: its latest.json is the release's");
+    // Its files and signatures are held to the release, once it is offered.
+    for line in [
+        "verify: SHA256SUMS lists 5 files, each in the release and hashing as listed".to_owned(),
+        format!("verify: a copy of ConsensFlow_{PLAIN}_aarch64.app.tar.gz with one byte changed is refused"),
+    ] {
         assert!(said.contains(&line), "{line}: {said}");
     }
     let (world, mut fake) = released();
@@ -214,7 +257,7 @@ fn a_promoted_release_is_checked_once_both_feeds_serve_it_and_a_bad_one_is_told_
     let run = fake.runs_of("release.yml", "push")[0].id;
     assert!(
         said.starts_with(&format!(
-            "release run {run} ended green and the feeds serve {PLAIN}, so the release is published, \
+            "release run {run} ended green and {PLAIN} is offered, so the release is published, \
              yet checking it found v{PLAIN} does not verify, 1 problem:"
         )),
         "{said}"
@@ -262,7 +305,9 @@ fn a_promotion_dry_run_makes_the_commit_and_pushes_and_tags_nothing() {
 fn a_gh_that_fails_stops_a_promotion_before_any_push_in_the_dry_run_too() {
     for dry_run in [true, false] {
         let (world, mut fake) = released();
-        fake.gh_fails = true;
+        // The feeds and CI are read through the API; the Release runs are listed, as a gh
+        // that is not logged in fails to.
+        fake.run_list_fails = true;
         match promoted(&world, &mut fake, ALPHA, dry_run).0 {
             Err(Error::Program { command, code, .. }) => {
                 assert!(command.starts_with("gh run list "), "{command}");
@@ -341,27 +386,32 @@ fn a_fetch_of_the_alpha_that_fails_is_gits_error_never_not_released() {
 }
 
 #[test]
-fn an_alpha_feed_alpha_does_not_serve_is_refused() {
+fn an_alpha_the_alpha_feed_does_not_name_is_refused() {
     for serves in ["3.0.6-alpha.2", "3.0.5", PLAIN] {
         let (world, mut fake) = released();
-        fake.feeds.insert("feed2-alpha".into(), latest(serves));
+        fake.feeds.insert(ALPHA_FEED.into(), latest(serves));
         let said = refusal(promoted(&world, &mut fake, ALPHA, false).0);
         assert_eq!(
             said,
             format!(
-                "feed2-alpha serves {serves}, not {ALPHA}: only the alpha it serves, which alpha installs run, is promoted"
+                "feeds:alpha/latest.json names {serves}, not {ALPHA}: only the alpha it offers, which alpha installs run, is promoted"
             )
         );
         assert!(fake.when("git worktree add").is_none());
     }
-    // A feed that answers no release is an outage, said as one.
+    // Feeds that do not prove stop it first, before any feed is read.
     let (world, mut fake) = released();
-    fake.feeds.remove("feed2-alpha");
+    fake.feeds.remove(ALPHA_FEED);
     let said = refusal(promoted(&world, &mut fake, ALPHA, false).0);
-    assert!(
-        said.starts_with("feed2-alpha answered no release in 5 reads"),
-        "{said}"
+    assert_eq!(
+        said,
+        format!(
+            "`cf-publish feeds prove` does not hold, and nothing of {PLAIN} was tagged or pushed: the feeds \
+             do not hold:\n- the branch feeds holds no alpha/latest.json"
+        )
     );
+    assert!(fake.when("gh").is_none(), "{:#?}", fake.lines());
+    assert!(fake.when("git worktree add").is_none());
 }
 
 #[test]
@@ -382,14 +432,16 @@ fn a_version_already_released_is_refused() {
         )
     );
 
-    // feed2-stable serves it, or a later one, with no tag here.
+    // The Stable feed names it, or a later one, with no tag here.
     for serves in [PLAIN, "3.0.7"] {
         let (world, mut fake) = released();
-        fake.feeds.insert("feed2-stable".into(), latest(serves));
+        fake.feeds.insert(STABLE_FEED.into(), latest(serves));
         let said = refusal(promoted(&world, &mut fake, ALPHA, false).0);
         assert_eq!(
             said,
-            format!("feed2-stable already serves {serves}: 3.0.6 was released, or a later version")
+            format!(
+                "feeds:stable/latest.json already names {serves}: 3.0.6 was released, or a later version"
+            )
         );
         assert!(fake.when("git worktree add").is_none());
     }
@@ -403,7 +455,7 @@ fn leftover(places: &str, at: &str, alpha_commit: &str, undo: &str) -> String {
         "{BRANCH} is {places}, at {}: a promotion stopped before its tag. Start over: `{undo}`, and run again; \
          or, if its parent is {alpha_commit} and CI is green on it, finish it by hand: \
          `git tag -a v{PLAIN} -F <notes> {at} && git push origin v{PLAIN} && git push upstream v{PLAIN}`, \
-         then watch its Release run and read both feeds",
+         then watch its Release run and offer it, `cargo xtask release offer {PLAIN}`",
         &at[..8]
     )
 }
@@ -582,18 +634,25 @@ fn a_release_run_that_fails_says_to_rerun_it_and_a_run_again_names_the_same_run(
 }
 
 #[test]
-fn feeds_that_do_not_serve_after_a_green_run_say_the_release_is_published() {
+fn an_offer_that_does_not_prove_on_both_feeds_says_the_release_is_published_and_to_offer_it() {
     let (world, mut fake) = released();
-    fake.publishes = false;
+    // The Feeds run ends green and moves nothing: the prover finds both feeds behind.
+    fake.offers = false;
     let said = refusal(promoted(&world, &mut fake, ALPHA, false).0);
-    let run = fake.runs_of("release.yml", "push")[0].id;
-    assert!(
-        said.starts_with(&format!(
-            "release run {run} ended green, its own check of the feeds with it, yet feed2-stable does not serve 3.0.6 after 5 reads (it serves 3.0.5)"
-        )),
-        "{said}"
+    let run = fake.runs_of("feeds.yml", "workflow_dispatch")[0].id;
+    assert_eq!(
+        said,
+        format!(
+            "feeds run {run} ended green, yet `cf-publish feeds prove --tag v{PLAIN}` does not hold: the feeds \
+             do not hold:\n- alpha/latest.json names {ALPHA}, which is earlier than {PLAIN}: it is not offered \
+             yet\n- stable/latest.json names 3.0.5, which is earlier than {PLAIN}: it is not offered yet\n\
+             v{PLAIN} is published and may not be offered yet: read run {run} \
+             (https://github.com/ngvoicu/consensflow/actions/runs/{run}); once what stopped it is fixed, or \
+             was a flake, run `cargo xtask release offer {PLAIN}`, which offers it from main as it is then \
+             and proves it"
+        )
     );
-    assert!(said.ends_with("and run nothing again"), "{said}");
+    assert!(World::tagged(&world.upstream, &format!("v{PLAIN}")).is_some());
 }
 
 #[test]
@@ -660,7 +719,7 @@ fn ci_not_green(at: &str, rerun: &str) -> String {
         "{BRANCH} is on origin and upstream at {}, and no tag was pushed. Its commit is the alpha's with the \
          version alone changed: {rerun}, and once CI is green on it finish by hand, \
          `git tag -a v{PLAIN} -F <notes> {at} && git push origin v{PLAIN} && git push upstream v{PLAIN}`, \
-         then watch its Release run and read both feeds; or start over, \
+         then watch its Release run and offer it, `cargo xtask release offer {PLAIN}`; or start over, \
          `git push origin --delete {BRANCH} && git push upstream --delete {BRANCH} && git branch -D {BRANCH}`, \
          and run again",
         &at[..8]
@@ -683,7 +742,7 @@ fn ci_that_ended_red_on_the_version_commit_stops_it_before_the_tag() {
         fake.conclusions.insert(("ci.yml", "push"), ended);
         let said = refusal(promoted(&world, &mut fake, ALPHA, false).0);
         let at = git(&world.upstream, &["rev-parse", BRANCH]);
-        let run = fake.runs_of("ci.yml", "push")[0].id;
+        let run = ci_of(&fake, &at);
         assert_eq!(
             said,
             format!(
@@ -715,7 +774,7 @@ fn ci_without_both_platforms_summaries_green_on_the_version_commit_stops_it_befo
     ];
     let said = refusal(promoted(&world, &mut fake, ALPHA, false).0);
     let at = git(&world.upstream, &["rev-parse", BRANCH]);
-    let run = fake.runs_of("ci.yml", "push")[0].id;
+    let run = ci_of(&fake, &at);
     assert_eq!(
         said,
         format!(
@@ -794,19 +853,65 @@ fn a_promotion_waits_for_a_run_by_hand_that_goes_on_beside_a_red_push_run() {
 }
 
 #[test]
-fn an_alpha_from_a_commit_that_predates_the_bridges_is_refused_before_anything_is_pushed() {
-    // alpha.15 after a Stable-first 3.0.6: the feeds still serve it, and its own tag publishes by
-    // another rule than the plan the checks approved.
-    let world = World::new(ALPHA);
-    let mut old = super::fake::test_feeds();
-    old.as_object_mut().unwrap().remove("guard");
-    old.as_object_mut()
-        .unwrap()
-        .remove("highest_minimum_without_check");
-    world.feeds(&old);
-    world.released(ALPHA);
-    let mut fake = Fake::new(&world, ALPHA, "3.0.5");
-    let said = refusal(promoted(&world, &mut fake, ALPHA, true).0);
-    assert!(said.contains("predates the bridges"), "{said}");
-    assert!(fake.when("git push").is_none(), "{:#?}", fake.lines());
+fn an_alpha_whose_ci_keeps_no_publisher_plan_is_refused_before_anything_is_pushed() {
+    // An alpha cut before the update feeds' publication: its tree's publisher moves feeds from
+    // the tag, and the version commit would carry it unchanged.
+    for dry_run in [true, false] {
+        let (world, mut fake) = released();
+        fake.keeps_plans = false;
+        let alpha_commit = world.commit_of(&format!("v{ALPHA}"));
+        let run = ci_of(&fake, &alpha_commit);
+        let said = refusal(promoted(&world, &mut fake, ALPHA, dry_run).0);
+        assert_eq!(
+            said,
+            format!(
+                "{} carries a publisher from before the update feeds' publication: CI's run {run} of it \
+                 keeps no publisher-plan.json, what its own publisher says its tag writes (`cf-publish \
+                 release describe`), so its tag could write feeds; a release is made from a commit whose \
+                 publisher writes its versioned release alone; nothing after it was done",
+                &alpha_commit[..8]
+            )
+        );
+        assert!(
+            fake.when("git push").is_none() && fake.when("git branch").is_none(),
+            "{:#?}",
+            fake.lines()
+        );
+        for repository in [&world.root, &world.origin, &world.upstream] {
+            assert!(!has_branch(repository));
+        }
+        no_tree_left(&world);
+    }
+}
+
+#[test]
+fn a_version_commit_whose_publisher_plan_names_a_feed_is_refused_before_the_tag() {
+    // The alpha's plan holds; the version commit's names a feed (a backport that carries the new
+    // manifest on an old publisher, say).
+    let (world, mut fake) = released();
+    fake.plan_with = Some(|plan| {
+        if plan["releases"] == serde_json::json!(["v3.0.6"]) {
+            plan["feeds"] = serde_json::json!(["stable/latest.json"]);
+        }
+    });
+    let said = refusal(promoted(&world, &mut fake, ALPHA, false).0);
+    let at = git(&world.upstream, &["rev-parse", BRANCH]);
+    let run = ci_of(&fake, &at);
+    assert_eq!(
+        said,
+        format!(
+            "{} carries a publisher from before the update feeds' publication: the publisher-plan.json CI's \
+             run {run} kept of it does not list v{PLAIN} alone and no feed and no branch:\n- it writes the \
+             feeds [\"stable/latest.json\"], and a tag's publisher writes none\na release is made from a \
+             commit whose publisher writes its versioned release alone; {}",
+            &at[..8],
+            ci_not_green(
+                &at,
+                &format!(
+                    "start its CI by hand, `gh workflow run ci.yml --ref {BRANCH} --repo ngvoicu/consensflow`"
+                )
+            )
+        )
+    );
+    no_tag(&world, &fake);
 }

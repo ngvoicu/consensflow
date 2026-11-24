@@ -1,25 +1,36 @@
 //! `cargo xtask release alpha` and `cargo xtask release promote`: a version
 //! released as an alpha, and an alpha a person has tested promoted to the plain
-//! version it was cut for.
+//! version it was cut for; `cargo xtask release offer` of a release tagged by
+//! hand, and `cargo xtask release verify` of any published one.
 //!
-//! From 3.0.6 on every batch goes out as `X.Y.Z-alpha.N`, on `feed-alpha` only
-//! (`release.yml` sends a version with a pre-release part to the alpha channel,
-//! and an app on a pre-release reads `feed-alpha`). Nothing reaches
-//! `feed-stable` until Gabriel has tested an alpha by hand: then the plain
+//! Every batch goes out as `X.Y.Z-alpha.N`, on the Alpha channel only. Nothing
+//! reaches Stable until Gabriel has tested an alpha by hand: then the plain
 //! `X.Y.Z` is released from the alpha's own commit with only the version
-//! changed, and the publisher puts a plain version on both feeds.
+//! changed, and it is offered on both channels.
+//!
+//! **A tag publishes its release; main offers it** (the brain's
+//! `architecture/update-feeds-publication.md`). The tag's Release run makes the
+//! versioned release and nothing else. The new feeds are two files of the branch
+//! `app/feeds.json` names, and only main's publisher moves them: these commands
+//! start the `Feeds` workflow (`feeds.yml`, operation `offer`) on main once the
+//! tag's run ended green. What every public address serves is proved by the
+//! publisher's own prover, `cf-publish feeds prove`, built from the checkout's
+//! tree and run to its end; these commands have no feed reader of their own, and
+//! read a feed's file only through GitHub's API.
 //!
 //! ```text
 //! cargo xtask release alpha --notes FILE [--dry-run]
 //! cargo xtask release promote X.Y.Z-alpha.N --notes FILE [--dry-run]
+//! cargo xtask release offer X.Y.Z[-alpha.N]
+//! cargo xtask release verify X.Y.Z[-alpha.N]
 //! ```
 //!
-//! Both run in the main checkout. Each check that fails stops the run there,
+//! They run in the main checkout. Each check that fails stops the run there,
 //! before anything after it is done, and says why (`release: …`, status 1). A
 //! run that stopped half way (a tag or a branch pushed, a Release run that did
-//! not end green, a feed that does not serve yet) leaves what it pushed, and the
-//! next run's refusal says what to do with it: push the rest, rerun the run, or
-//! delete it and run again.
+//! not end green, a release not offered yet) leaves what it pushed, and the
+//! next run's refusal says what to do with it: push the rest, rerun the run,
+//! offer it, or delete it and run again.
 //!
 //! `release alpha` releases the version the sources agree on, which must be
 //! `X.Y.Z-alpha.N`:
@@ -27,15 +38,24 @@
 //! 1. the notes file says something, its first line being the release's title;
 //! 2. the checkout is clean, on `main`, and `main` is upstream's;
 //! 3. no tag `v<version>` is in the checkout, on origin or on upstream;
-//! 4. `feed-alpha` serves a version before this one, which the publisher would
-//!    otherwise leave where it is (a feed that answers no release in all its
-//!    reads is an outage, and refused as one);
-//! 5. CI passed `main`'s commit, by the rule the tag's own gate holds it to
+//! 4. `cf-publish feeds prove` holds: every public address serves what the API
+//!    holds, before anything is tagged;
+//! 5. the Alpha feed (the branch's `alpha/latest.json`, read through the API)
+//!    names a version before this one, which the offer would otherwise leave
+//!    where it is;
+//! 6. the macOS minimum the commit builds for is one the rule of the channels
+//!    it is offered on allows ([`Release::minimum_fits`]);
+//! 7. CI passed `main`'s commit, by the rule the tag's own gate holds it to
 //!    (cf-release's `ci_passed::verdict`: a run of `ci.yml` by a push or by
 //!    hand, green with both platforms' summaries), waited for while a run goes
 //!    on: this is the release's gate, which the Release run checks again and
 //!    does not run;
-//! 6. a hand run of the Release workflow (`gh workflow run release.yml --ref
+//! 8. that run of CI keeps the artifact `publisher-plan.json`, what the commit's
+//!    own publisher says it writes for its tag (`cf-publish release describe`),
+//!    and it lists the one versioned release `v<version>` and no feed and no
+//!    branch. A commit whose publisher is from before the update feeds'
+//!    publication keeps none, or another answer, and is refused;
+//! 9. a hand run of the Release workflow (`gh workflow run release.yml --ref
 //!    main`, the notes file as the run's `notes` input) on that commit, the
 //!    trial, watched to its end: it builds, signs and smoke-tests the packages
 //!    as the tag's run will, and publishes nothing, and its notes step reads
@@ -48,20 +68,24 @@
 //!    again before the dispatch, and a main that moves between that and the
 //!    dispatch is told from a run that is only late, and refused at once, with the
 //!    run of the new head;
-//! 7. the annotated tag, its message the notes, pushed to origin and upstream;
-//! 8. the Release run of the tag, watched to its end: its `gate` job finds CI's
-//!    green run of the commit, and its `mac` and `windows` jobs build, sign and
-//!    smoke-test the packages before `publish`;
-//! 9. `feed-alpha` read until it serves the version, and `feed-stable` checked
-//!    to serve the release it served before. A feed is read again on a 404 or
-//!    a network error, within its reads;
-//! 10. the published release verified (`release verify X.Y.Z` is the same check on
-//!     any published version): every file against `SHA256SUMS`, the update
-//!     archive's `.sig` against the key pinned at the tag, and the feed's entry
-//!     against the release's. What it finds is said as a release that is published
-//!     (never as a reason to run again).
+//! 10. the annotated tag, its message the notes, pushed to origin and upstream;
+//! 11. the Release run of the tag, watched to its end: its `gate` job finds CI's
+//!     green run of the commit, its `mac` and `windows` jobs build, sign and
+//!     smoke-test the packages, and `publish` makes the versioned release alone;
+//! 12. the offer ([`offer`]): upstream main's commit, CI green on it, a run of
+//!     `feeds.yml` (`operation=offer`, `tag=v<version>`) asked for on main, checked
+//!     to be of that commit and watched to its end, then `cf-publish feeds prove
+//!     --tag v<version>`;
+//! 13. the published release verified (`release verify X.Y.Z` is the same check
+//!     on any published version, with the prover's): every file against
+//!     `SHA256SUMS`, its signature and the update archive's `.sig` against the key
+//!     pinned at the tag. What it finds is said as a release that is published
+//!     (never as a reason to run again);
+//! 14. a release that is its channel's bridge (`app/feeds.json`) ends by saying
+//!     the freeze of its old feed, which is started by hand and watched: no
+//!     command here starts it.
 //!
-//! `--dry-run` does 1 to 5 and says what it would start and tag.
+//! `--dry-run` does 1 to 8 and says what it would start and tag.
 //!
 //! Why a trial before the tag. The Release run's `mac` job holds the one check
 //! of the app as built, signed under the Developer ID and run (the packaged
@@ -81,14 +105,18 @@
 //! with the version alone changed (`promote::version_only`), the alpha having had
 //! its trial and its tag's run.
 //!
-//! `release promote` is [`promote`]'s. The programs are `git`, `gh` (logged in,
-//! for the runs and the dispatch), `curl` (the feeds, read where installed apps
-//! read them) and `cargo` (the lockfile's version), behind [`system::System`], so
-//! that the tests give it a GitHub that is a script and never reach the real one.
+//! `release promote` is [`promote`]'s, `release offer` [`offer`]'s and `release
+//! verify` [`verify`]'s. The programs are `git`, `gh` (logged in, for the runs,
+//! the dispatches, the artifacts and the API) and `cargo` (the lockfile's
+//! version, and `cf-publish` built and run from the checkout's tree), behind
+//! [`system::System`], so that the tests give it a GitHub that is a script and
+//! never reach the real one.
 
 mod alpha;
 mod github;
+mod offer;
 mod promote;
+mod publisher;
 pub(crate) mod system;
 #[cfg(test)]
 mod tests;
@@ -100,6 +128,9 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use cf_publish::rule::{declared_problems, Offer};
+use cf_publish::version::{Channel, Version};
+
 use crate::context::Context;
 use crate::dispatch::{Command, Console, Failure, Run};
 use crate::process::{self, Invocation};
@@ -108,29 +139,32 @@ use system::{Real, System};
 pub const COMMANDS: &[Command] = &[
     Command {
         words: &["release", "alpha"],
-        about: "Release the version the sources agree on, X.Y.Z-alpha.N, to feed-alpha: every check, a hand run of the Release workflow, the tag, its Release run and the feeds",
+        about: "Release the version the sources agree on, X.Y.Z-alpha.N, on the Alpha channel: every check, a hand run of the Release workflow, the tag, its Release run, and its offer by the Feeds workflow on main",
         usage: "--notes FILE [--dry-run]",
         run: Run::Native(alpha),
     },
     Command {
         words: &["release", "promote"],
-        about: "Release the plain X.Y.Z of a tested alpha from the alpha's commit, the version alone changed, to both feeds",
+        about: "Release the plain X.Y.Z of a tested alpha from the alpha's commit, the version alone changed, offered on both channels",
         usage: "X.Y.Z-alpha.N --notes FILE [--dry-run]",
         run: Run::Native(promote),
     },
     Command {
         words: &["release", "verify"],
-        about: "Check a published release: its files against SHA256SUMS, its update archive's signature against the key pinned at its tag, and the feeds that serve it",
+        about: "Check a published release: its files against SHA256SUMS, its update archive's signature against the key pinned at its tag, and the feeds through cf-publish's prover",
         usage: "X.Y.Z[-alpha.N]",
         run: Run::Native(verify),
+    },
+    Command {
+        words: &["release", "offer"],
+        about: "Offer a published release, tagged by hand, on its new feeds: the Feeds workflow started on main as CI passed it and watched, then cf-publish's prover",
+        usage: "X.Y.Z[-alpha.N]",
+        run: Run::Native(offer),
     },
 ];
 
 /// The repository the release runs on, for `gh`.
 const REPOSITORY: &str = "ngvoicu/consensflow";
-
-/// Where installed apps read the feeds: `<this>/<feed>/latest.json`.
-const DOWNLOADS: &str = "https://github.com/ngvoicu/consensflow/releases/download";
 
 /// Why a release did not go on.
 #[derive(Debug, thiserror::Error)]
@@ -169,21 +203,15 @@ struct Pace {
     appear_attempts: u32,
     /// A run that is listed, until it ends.
     poll: Duration,
-    /// A feed, until it serves the version.
-    feed: Duration,
-    feed_attempts: u32,
 }
 
 impl Pace {
-    /// As release-305.sh waited (20 s for a run to show, 30 s between looks),
-    /// and the feeds ten minutes: a feed just swapped can answer 404 for a few
-    /// minutes while GitHub's download links catch up.
+    /// As release-305.sh waited: 20 s for a run to show, 30 s between looks. How long
+    /// a public address is waited on is the prover's own.
     const REAL: Pace = Pace {
         appear: Duration::from_secs(20),
         appear_attempts: 60,
         poll: Duration::from_secs(30),
-        feed: Duration::from_secs(10),
-        feed_attempts: 60,
     };
 }
 
@@ -194,79 +222,70 @@ struct Release<'a> {
     system: &'a mut dyn System,
     said: &'a mut dyn Write,
     pace: Pace,
-    /// `app/feeds.json` as the commands were built with it: the rule of the feeds they wait for,
-    /// compare with and verify. The tests give their own.
+    /// `app/feeds.json` as the commands were built with it: the branch of the new feeds and
+    /// their paths, the bridges, and the rule of the channels a release is offered on. The tests
+    /// give their own.
     manifest: cf_publish::manifest::Manifest,
 }
 
+/// `version`, parsed as the publisher reads it.
+fn parsed(version: &str) -> Result<Version, Error> {
+    Version::parse(version).map_err(|cause| refused(cause.to_string()))
+}
+
 impl Release<'_> {
-    /// The plan of the rule of `app/feeds.json` for `version`: the feeds it moves, in the order
-    /// the publisher moves them, and what must hold first. The commands wait for and verify what
-    /// the publisher moves from this same plan; a version the rule refuses is refused here, never
-    /// read from a list of feeds of its own.
-    fn plan_of(&self, version: &str) -> Result<cf_publish::rule::Rules, Error> {
-        let parsed = cf_publish::version::Version::parse(version)
-            .map_err(|cause| refused(cause.to_string()))?;
-        cf_publish::rule::rules_for(&parsed, &self.manifest)
-            .map_err(|cause| refused(cause.to_string()))
-    }
-
-    /// The feeds a release of `version` is served from, in the order the publisher moves them.
-    fn feeds_moved(&self, version: &str) -> Result<Vec<String>, Error> {
-        self.plan_of(version).map(|rules| rules.feeds())
-    }
-
-    /// The rolling feed a release of `version` moves, which serves the newest release of its
-    /// channel: what a proposed version is compared with before it is tagged.
-    fn rolling_feed(&self, version: &str) -> Result<String, Error> {
-        self.plan_of(version)?
-            .open()
-            .first()
-            .map(|moved| moved.feed.clone())
-            .ok_or_else(|| refused(format!("{version} moves no rolling feed")))
-    }
-
-    /// The rolling feed of the other channel, which a release of `version` leaves as it was: an
-    /// alpha leaves Stable's, which must exist (the setup made it) before anything is tagged.
-    fn unmoved_feed(&self, version: &str) -> String {
-        let channel = if version.contains('-') {
-            cf_publish::version::Channel::Stable
+    /// The channel whose new feed serves the newest release of `version`'s kind, which a
+    /// proposed version is compared with before it is tagged: Alpha for an alpha, Stable for a
+    /// plain version.
+    fn own_channel(version: &Version) -> Channel {
+        if version.is_prerelease() {
+            Channel::Alpha
         } else {
-            cf_publish::version::Channel::Alpha
-        };
-        self.manifest.current().of(channel).to_owned()
+            Channel::Stable
+        }
     }
 
-    /// Holds the commit a release is made from to the rule this run was built for: the
-    /// `app/feeds.json` the tag will carry (read at the exact commit) names the same bridges and
-    /// feeds, which is the plan this run waits for and the tag's publisher carries out. A commit that
-    /// predates the bridges, or names others, is refused before anything is tagged.
-    fn candidate_agrees(&mut self, commit: &str) -> Result<(), Error> {
-        let spec = format!("{commit}:app/feeds.json");
-        let text = self.git(&["show", &spec])?;
-        let document: serde_json::Value = serde_json::from_str(&text)
-            .map_err(|cause| refused(format!("app/feeds.json at {commit} is not JSON: {cause}")))?;
-        let candidate = cf_publish::manifest::Manifest::from_json(&document)
-            .map_err(|cause| refused(format!("app/feeds.json at {commit} is refused: {cause}")))?;
-        if candidate.guard.is_none() {
+    /// The new feed of `channel` as it is said: the branch and the path, as git names a file
+    /// of a branch (`feeds:alpha/latest.json`).
+    fn feed_name(&self, channel: Channel) -> String {
+        format!("{}:{}", self.manifest.branch, self.manifest.path(channel))
+    }
+
+    /// Refuses to go on unless `cf-publish feeds prove` holds: every public address serves what
+    /// the API holds, before anything of `version` is tagged or pushed.
+    fn proved_before(&mut self, version: &str) -> Result<(), Error> {
+        match self.prove(None)? {
+            Ok(proved) => {
+                self.say(&format!("prove: {proved}"));
+                Ok(())
+            }
+            Err(why) => Err(refused(format!(
+                "`cf-publish feeds prove` does not hold, and nothing of {version} was tagged or pushed: {why}"
+            ))),
+        }
+    }
+
+    /// Refuses `version` unless the new feed of its own channel, read through the API, names a
+    /// release before it: the offer moves a feed forward only, and would leave it where it is.
+    fn after_its_feed(&mut self, version: &str) -> Result<Version, Error> {
+        let ours = parsed(version)?;
+        let channel = Self::own_channel(&ours);
+        let named = self.named_by(channel)?;
+        if named >= ours {
             return Err(refused(format!(
-                "{commit} predates the bridges: its app/feeds.json names none, so its publisher moves other feeds than the ones this run waits for. Release from a commit that carries them"
+                "{} names {named}, which {version} does not come after: set a later version",
+                self.feed_name(channel)
             )));
         }
-        if candidate != self.manifest {
-            return Err(refused(format!(
-                "app/feeds.json at {commit} names other bridges or feeds than the rule this run was built for: the tag's publisher would carry out another plan than the one that was checked"
-            )));
-        }
-        Ok(())
+        Ok(named)
     }
 
     /// Holds the macOS minimum `commit` builds for (`bundle.macOS.minimumSystemVersion`) to the
-    /// feeds `version` will move, before any tag is pushed: a build that declares more than the
-    /// apps without the check were handed is refused where the release moves a feed they read.
+    /// rule of the channels `version` is offered on, before any tag is pushed: a build that
+    /// declares more than the apps without the check were handed is refused where the release is
+    /// at or below a channel's bridge, and one that declares none from a bridge on.
     fn minimum_fits(&mut self, commit: &str, version: &str) -> Result<(), Error> {
-        let parsed = cf_publish::version::Version::parse(version)
-            .map_err(|cause| refused(cause.to_string()))?;
+        let offer = Offer::of(&parsed(version)?, &self.manifest);
         let spec = format!("{commit}:app/src-tauri/tauri.conf.json");
         let text = self.git(&["show", &spec])?;
         let document: serde_json::Value = serde_json::from_str(&text).map_err(|cause| {
@@ -275,15 +294,43 @@ impl Release<'_> {
         let declared = document
             .pointer("/bundle/macOS/minimumSystemVersion")
             .cloned();
-        let problems =
-            cf_publish::rule::declared_problems(&parsed, &self.manifest, declared.as_ref());
+        let problems = declared_problems(&offer, &self.manifest, declared.as_ref());
         if problems.is_empty() {
             return Ok(());
         }
         Err(refused(format!(
-            "{commit}'s build is refused by the rule of the feeds {version} moves, and nothing was tagged:\n- {}",
+            "{commit}'s build is refused by the rule of the channels {version} is offered on, and nothing was tagged:\n- {}",
             problems.join("\n- ")
         )))
+    }
+
+    /// What is said of `version` when it is a channel's bridge (`app/feeds.json`): the
+    /// freeze of that channel's old feed, its last write, which is started by hand and
+    /// watched, never by these commands. None for any other release.
+    fn freeze_words(&self, version: &str) -> Result<Option<String>, Error> {
+        let ours = parsed(version)?;
+        let mut words = String::new();
+        for channel in Offer::of(&ours, &self.manifest).served() {
+            if self.manifest.bridge(channel).version != ours {
+                continue;
+            }
+            let name = channel.name();
+            let old: Vec<String> = self
+                .manifest
+                .frozen_at_bridge(channel)
+                .into_iter()
+                .map(|feed| feed.name.clone())
+                .collect();
+            words += &format!(
+                "{version} is the {name} channel's bridge: {} gets its last write now, by hand and \
+                 watched, and no release command starts it. Start the freeze, `gh workflow run feeds.yml \
+                 --repo {REPOSITORY} --ref main -f operation=freeze -f channel={name}` (its run is \
+                 `cf-publish feeds freeze --channel {name}`), watch it to its end, and if it stops do \
+                 what its first line says; then `cargo xtask release verify {version}`\n",
+                old.join(" and ")
+            );
+        }
+        Ok((!words.is_empty()).then_some(words))
     }
 
     /// Says a line of how the run is going. A line that cannot be written is
@@ -559,7 +606,7 @@ fn promote(context: &Context, args: &[OsString], console: &mut Console) -> Resul
 }
 
 fn verify(context: &Context, args: &[OsString], console: &mut Console) -> Result<i32, Failure> {
-    let version = verify::version_of(args)?;
+    let version = verify::version_of(args, "verify")?;
     let mut system = Real::new(&context.env);
     let manifest = embedded()?;
     let mut release = Release {
@@ -570,6 +617,21 @@ fn verify(context: &Context, args: &[OsString], console: &mut Console) -> Result
         manifest,
     };
     let outcome = verify::release(&mut release, &version);
+    finish(outcome, console.out, release.said)
+}
+
+fn offer(context: &Context, args: &[OsString], console: &mut Console) -> Result<i32, Failure> {
+    let version = verify::version_of(args, "offer")?;
+    let mut system = Real::new(&context.env);
+    let manifest = embedded()?;
+    let mut release = Release {
+        root: context.root.clone(),
+        system: &mut system,
+        said: console.err,
+        pace: Pace::REAL,
+        manifest,
+    };
+    let outcome = offer::release(&mut release, &version);
     finish(outcome, console.out, release.said)
 }
 

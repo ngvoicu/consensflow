@@ -76,7 +76,15 @@ impl Version {
                 .pre
                 .iter()
                 .flatten()
-                .all(|id| !is_number(id) || plain(id))
+                .all(|id| !id.is_empty() && (!is_number(id) || plain(id)))
+    }
+
+    /// Whether the first identifier of its pre-release is `word`.
+    pub fn first_identifier_is(&self, word: &str) -> bool {
+        self.pre
+            .as_ref()
+            .and_then(|pre| pre.first())
+            .is_some_and(|first| first == word)
     }
 
     /// The channels a release belongs to: every release is alpha's, a stable

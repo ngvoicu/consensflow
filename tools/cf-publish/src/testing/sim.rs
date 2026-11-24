@@ -209,6 +209,7 @@ struct State {
     requests: Vec<String>,
     trace: Vec<Call>,
     events: Vec<Event>,
+    bodies: Vec<(String, Vec<u8>)>,
     mutations: BTreeMap<&'static str, usize>,
     failing: Option<Failing>,
     failing_after: Option<Failing>,
@@ -235,6 +236,7 @@ impl State {
             requests: Vec::new(),
             trace: Vec::new(),
             events: Vec::new(),
+            bodies: Vec::new(),
             mutations: BTreeMap::new(),
             failing: None,
             failing_after: None,
@@ -471,6 +473,12 @@ impl Handle {
     /// What happened, in order: the `gh` calls and the public addresses read.
     pub fn events(&self) -> Vec<Event> {
         self.state().events.clone()
+    }
+
+    /// Every body a feed address (a path ending in `latest.json`) served with a 200, in order: what
+    /// an app asking at any time got, stale ones included.
+    pub fn bodies(&self) -> Vec<(String, Vec<u8>)> {
+        self.state().bodies.clone()
     }
 
     /// How many calls that change something were made, by kind.
@@ -791,7 +799,9 @@ impl Handle {
                 .get(&found.tree)
                 .map(|tree| {
                     tree.iter()
-                        .filter_map(|(path, id)| Some((path.clone(), state.git.blobs.get(id)?.clone())))
+                        .filter_map(|(path, id)| {
+                            Some((path.clone(), state.git.blobs.get(id)?.clone()))
+                        })
                         .collect()
                 })
                 .unwrap_or_default();
@@ -818,7 +828,8 @@ impl Handle {
             tree.insert((*path).to_string(), id);
         }
         state.git.serial += 1;
-        let tree_id = crate::digest::sha1_hex(format!("tree {tree:?} {}", state.git.serial).as_bytes());
+        let tree_id =
+            crate::digest::sha1_hex(format!("tree {tree:?} {}", state.git.serial).as_bytes());
         state.git.trees.insert(tree_id.clone(), tree);
         let commit_id =
             crate::digest::sha1_hex(format!("other {tree_id} {}", state.git.serial).as_bytes());
@@ -834,9 +845,35 @@ impl Handle {
         commit_id
     }
 
+    /// The blob `id` made to hold `bytes`, which are not the ones that hash to it.
+    pub fn corrupt_blob(&self, id: &str, bytes: &[u8]) {
+        self.state()
+            .git
+            .blobs
+            .insert(id.to_string(), bytes.to_vec());
+    }
+
     /// A tree is cut short when asked for, or is not.
     pub fn truncate_trees(&self, on: bool) {
         self.state().git.truncate_trees = on;
+    }
+
+    /// Every fault gone: no failing call, no stop, no served override, no failing page, no hidden
+    /// digest, no lagging cache, the listing whole again. The data and the counts stay.
+    pub fn clear_faults(&self) {
+        let mut state = self.state();
+        state.failing = None;
+        state.failing_after = None;
+        state.failing_reads = None;
+        state.stop = None;
+        state.overrides.clear();
+        state.failing_pages.clear();
+        state.hidden_digests.clear();
+        state.all_digests_hidden = false;
+        state.page_size = 100;
+        state.raw_lag = 0;
+        state.lagging.clear();
+        state.git.truncate_trees = false;
     }
 
     /// The data as it is now.
@@ -920,18 +957,26 @@ impl Handle {
             return Reply::Drop;
         }
         let file = self.file_for(&request.path, encoding);
-        match (forced, file) {
-            (Some(Served::Status(status)), _) => respond(status, Vec::new()),
-            (Some(Served::Redirect(to)), _) => Reply::Respond {
-                status: 302,
-                headers: vec![("Location".to_string(), to)],
-                body: Vec::new(),
-            },
-            (Some(Served::Body(body)), _) => respond(200, body),
-            (Some(Served::Reset), _) => Reply::Drop,
-            (None, Some(data)) => respond(200, data),
-            (None, None) => respond(404, Vec::new()),
+        let served = match (forced, file) {
+            (Some(Served::Status(status)), _) => return respond(status, Vec::new()),
+            (Some(Served::Redirect(to)), _) => {
+                return Reply::Respond {
+                    status: 302,
+                    headers: vec![("Location".to_string(), to)],
+                    body: Vec::new(),
+                }
+            }
+            (Some(Served::Body(body)), _) => body,
+            (Some(Served::Reset), _) => return Reply::Drop,
+            (None, Some(data)) => data,
+            (None, None) => return respond(404, Vec::new()),
+        };
+        if request.path.ends_with("latest.json") {
+            self.state()
+                .bodies
+                .push((request.path.clone(), served.clone()));
         }
+        respond(200, served)
     }
 
     /// What `path` serves where nothing forces it: a branch's file (the raw host, with its

@@ -1,0 +1,544 @@
+{
+  "about": "One file of cases that both sides hold a feed's latest.json to: the app (validate_release, and the floor's reading of the declared macOS minimum, in app/src-tauri/src/updates.rs) and the publisher (cf_publish::valid::document_problems, in tools/cf-publish/tests/feed_validity.rs). Each case: the channel the document is read on, the version installed (lower than the document's), the document, and the verdict both must give. A case's notes_bytes, where it has one, makes the document's notes that many bytes of x.",
+  "repo": "ngvoicu/consensflow",
+  "cases": [
+    {
+      "name": "a valid alpha",
+      "channel": "alpha",
+      "installed": "3.0.7-alpha.15",
+      "document": {
+        "version": "3.0.7-alpha.17",
+        "notes": "What changed in this alpha.",
+        "pub_date": "2026-11-24T12:00:00Z",
+        "platforms": {
+          "darwin-aarch64": {
+            "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkK",
+            "url": "https://github.com/ngvoicu/consensflow/releases/download/v3.0.7-alpha.17/ConsensFlow_3.0.7-alpha.17_aarch64.app.tar.gz"
+          }
+        },
+        "consensflow": {
+          "minimum_system": {
+            "macos": "13.5"
+          }
+        }
+      },
+      "valid": true
+    },
+    {
+      "name": "a valid stable",
+      "channel": "stable",
+      "installed": "3.0.6",
+      "document": {
+        "version": "3.0.7",
+        "notes": "What changed in this release.",
+        "pub_date": "2026-12-01T09:30:00.250+02:00",
+        "platforms": {
+          "darwin-aarch64": {
+            "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkK",
+            "url": "https://github.com/ngvoicu/consensflow/releases/download/v3.0.7/ConsensFlow_3.0.7_aarch64.app.tar.gz"
+          }
+        },
+        "consensflow": {
+          "minimum_system": {
+            "macos": "15.4"
+          }
+        }
+      },
+      "valid": true
+    },
+    {
+      "name": "a valid alpha that declares no minimum",
+      "channel": "alpha",
+      "installed": "3.0.7-alpha.15",
+      "document": {
+        "version": "3.0.7-alpha.16",
+        "notes": "What changed in this alpha.",
+        "pub_date": "2026-11-20T12:00:00Z",
+        "platforms": {
+          "darwin-aarch64": {
+            "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkK",
+            "url": "https://github.com/ngvoicu/consensflow/releases/download/v3.0.7-alpha.16/ConsensFlow_3.0.7-alpha.16_aarch64.app.tar.gz"
+          }
+        }
+      },
+      "valid": true
+    },
+    {
+      "name": "no pub_date",
+      "channel": "alpha",
+      "installed": "3.0.7-alpha.15",
+      "document": {
+        "version": "3.0.7-alpha.17",
+        "notes": "What changed in this alpha.",
+        "platforms": {
+          "darwin-aarch64": {
+            "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkK",
+            "url": "https://github.com/ngvoicu/consensflow/releases/download/v3.0.7-alpha.17/ConsensFlow_3.0.7-alpha.17_aarch64.app.tar.gz"
+          }
+        },
+        "consensflow": {
+          "minimum_system": {
+            "macos": "13.5"
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a pub_date that is not RFC 3339",
+      "channel": "alpha",
+      "installed": "3.0.7-alpha.15",
+      "document": {
+        "version": "3.0.7-alpha.17",
+        "notes": "What changed in this alpha.",
+        "pub_date": "2026-11-24",
+        "platforms": {
+          "darwin-aarch64": {
+            "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkK",
+            "url": "https://github.com/ngvoicu/consensflow/releases/download/v3.0.7-alpha.17/ConsensFlow_3.0.7-alpha.17_aarch64.app.tar.gz"
+          }
+        },
+        "consensflow": {
+          "minimum_system": {
+            "macos": "13.5"
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "notes of 65,536 bytes, the most the app takes",
+      "channel": "alpha",
+      "installed": "3.0.7-alpha.15",
+      "notes_bytes": 65536,
+      "document": {
+        "version": "3.0.7-alpha.17",
+        "pub_date": "2026-11-24T12:00:00Z",
+        "platforms": {
+          "darwin-aarch64": {
+            "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkK",
+            "url": "https://github.com/ngvoicu/consensflow/releases/download/v3.0.7-alpha.17/ConsensFlow_3.0.7-alpha.17_aarch64.app.tar.gz"
+          }
+        },
+        "consensflow": {
+          "minimum_system": {
+            "macos": "13.5"
+          }
+        }
+      },
+      "valid": true
+    },
+    {
+      "name": "notes of 65,537 bytes",
+      "channel": "alpha",
+      "installed": "3.0.7-alpha.15",
+      "notes_bytes": 65537,
+      "document": {
+        "version": "3.0.7-alpha.17",
+        "pub_date": "2026-11-24T12:00:00Z",
+        "platforms": {
+          "darwin-aarch64": {
+            "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkK",
+            "url": "https://github.com/ngvoicu/consensflow/releases/download/v3.0.7-alpha.17/ConsensFlow_3.0.7-alpha.17_aarch64.app.tar.gz"
+          }
+        },
+        "consensflow": {
+          "minimum_system": {
+            "macos": "13.5"
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a version that is not canonical",
+      "channel": "alpha",
+      "installed": "3.0.7-alpha.15",
+      "document": {
+        "version": "3.0.07-alpha.17",
+        "notes": "What changed in this alpha.",
+        "pub_date": "2026-11-24T12:00:00Z",
+        "platforms": {
+          "darwin-aarch64": {
+            "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkK",
+            "url": "https://github.com/ngvoicu/consensflow/releases/download/v3.0.07-alpha.17/ConsensFlow_3.0.07-alpha.17_aarch64.app.tar.gz"
+          }
+        },
+        "consensflow": {
+          "minimum_system": {
+            "macos": "13.5"
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "an http address",
+      "channel": "alpha",
+      "installed": "3.0.7-alpha.15",
+      "document": {
+        "version": "3.0.7-alpha.17",
+        "notes": "What changed in this alpha.",
+        "pub_date": "2026-11-24T12:00:00Z",
+        "platforms": {
+          "darwin-aarch64": {
+            "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkK",
+            "url": "http://github.com/ngvoicu/consensflow/releases/download/v3.0.7-alpha.17/ConsensFlow_3.0.7-alpha.17_aarch64.app.tar.gz"
+          }
+        },
+        "consensflow": {
+          "minimum_system": {
+            "macos": "13.5"
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "another host",
+      "channel": "alpha",
+      "installed": "3.0.7-alpha.15",
+      "document": {
+        "version": "3.0.7-alpha.17",
+        "notes": "What changed in this alpha.",
+        "pub_date": "2026-11-24T12:00:00Z",
+        "platforms": {
+          "darwin-aarch64": {
+            "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkK",
+            "url": "https://objects.githubusercontent.com/ngvoicu/consensflow/releases/download/v3.0.7-alpha.17/ConsensFlow_3.0.7-alpha.17_aarch64.app.tar.gz"
+          }
+        },
+        "consensflow": {
+          "minimum_system": {
+            "macos": "13.5"
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "another repository",
+      "channel": "alpha",
+      "installed": "3.0.7-alpha.15",
+      "document": {
+        "version": "3.0.7-alpha.17",
+        "notes": "What changed in this alpha.",
+        "pub_date": "2026-11-24T12:00:00Z",
+        "platforms": {
+          "darwin-aarch64": {
+            "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkK",
+            "url": "https://github.com/someone/consensflow/releases/download/v3.0.7-alpha.17/ConsensFlow_3.0.7-alpha.17_aarch64.app.tar.gz"
+          }
+        },
+        "consensflow": {
+          "minimum_system": {
+            "macos": "13.5"
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a port",
+      "channel": "alpha",
+      "installed": "3.0.7-alpha.15",
+      "document": {
+        "version": "3.0.7-alpha.17",
+        "notes": "What changed in this alpha.",
+        "pub_date": "2026-11-24T12:00:00Z",
+        "platforms": {
+          "darwin-aarch64": {
+            "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkK",
+            "url": "https://github.com:8443/ngvoicu/consensflow/releases/download/v3.0.7-alpha.17/ConsensFlow_3.0.7-alpha.17_aarch64.app.tar.gz"
+          }
+        },
+        "consensflow": {
+          "minimum_system": {
+            "macos": "13.5"
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a user in the address",
+      "channel": "alpha",
+      "installed": "3.0.7-alpha.15",
+      "document": {
+        "version": "3.0.7-alpha.17",
+        "notes": "What changed in this alpha.",
+        "pub_date": "2026-11-24T12:00:00Z",
+        "platforms": {
+          "darwin-aarch64": {
+            "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkK",
+            "url": "https://someone@github.com/ngvoicu/consensflow/releases/download/v3.0.7-alpha.17/ConsensFlow_3.0.7-alpha.17_aarch64.app.tar.gz"
+          }
+        },
+        "consensflow": {
+          "minimum_system": {
+            "macos": "13.5"
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a query",
+      "channel": "alpha",
+      "installed": "3.0.7-alpha.15",
+      "document": {
+        "version": "3.0.7-alpha.17",
+        "notes": "What changed in this alpha.",
+        "pub_date": "2026-11-24T12:00:00Z",
+        "platforms": {
+          "darwin-aarch64": {
+            "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkK",
+            "url": "https://github.com/ngvoicu/consensflow/releases/download/v3.0.7-alpha.17/ConsensFlow_3.0.7-alpha.17_aarch64.app.tar.gz?download=1"
+          }
+        },
+        "consensflow": {
+          "minimum_system": {
+            "macos": "13.5"
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a fragment",
+      "channel": "alpha",
+      "installed": "3.0.7-alpha.15",
+      "document": {
+        "version": "3.0.7-alpha.17",
+        "notes": "What changed in this alpha.",
+        "pub_date": "2026-11-24T12:00:00Z",
+        "platforms": {
+          "darwin-aarch64": {
+            "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkK",
+            "url": "https://github.com/ngvoicu/consensflow/releases/download/v3.0.7-alpha.17/ConsensFlow_3.0.7-alpha.17_aarch64.app.tar.gz#archive"
+          }
+        },
+        "consensflow": {
+          "minimum_system": {
+            "macos": "13.5"
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a file name without the version",
+      "channel": "alpha",
+      "installed": "3.0.7-alpha.15",
+      "document": {
+        "version": "3.0.7-alpha.17",
+        "notes": "What changed in this alpha.",
+        "pub_date": "2026-11-24T12:00:00Z",
+        "platforms": {
+          "darwin-aarch64": {
+            "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkK",
+            "url": "https://github.com/ngvoicu/consensflow/releases/download/v3.0.7-alpha.17/ConsensFlow_aarch64.app.tar.gz"
+          }
+        },
+        "consensflow": {
+          "minimum_system": {
+            "macos": "13.5"
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "an empty signature",
+      "channel": "alpha",
+      "installed": "3.0.7-alpha.15",
+      "document": {
+        "version": "3.0.7-alpha.17",
+        "notes": "What changed in this alpha.",
+        "pub_date": "2026-11-24T12:00:00Z",
+        "platforms": {
+          "darwin-aarch64": {
+            "signature": "",
+            "url": "https://github.com/ngvoicu/consensflow/releases/download/v3.0.7-alpha.17/ConsensFlow_3.0.7-alpha.17_aarch64.app.tar.gz"
+          }
+        },
+        "consensflow": {
+          "minimum_system": {
+            "macos": "13.5"
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "no darwin-aarch64 entry",
+      "channel": "alpha",
+      "installed": "3.0.7-alpha.15",
+      "document": {
+        "version": "3.0.7-alpha.17",
+        "notes": "What changed in this alpha.",
+        "pub_date": "2026-11-24T12:00:00Z",
+        "platforms": {
+          "darwin-x86_64": {
+            "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkK",
+            "url": "https://github.com/ngvoicu/consensflow/releases/download/v3.0.7-alpha.17/ConsensFlow_3.0.7-alpha.17_x64.app.tar.gz"
+          }
+        },
+        "consensflow": {
+          "minimum_system": {
+            "macos": "13.5"
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a minimum that does not read",
+      "channel": "alpha",
+      "installed": "3.0.7-alpha.15",
+      "document": {
+        "version": "3.0.7-alpha.17",
+        "notes": "What changed in this alpha.",
+        "pub_date": "2026-11-24T12:00:00Z",
+        "platforms": {
+          "darwin-aarch64": {
+            "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkK",
+            "url": "https://github.com/ngvoicu/consensflow/releases/download/v3.0.7-alpha.17/ConsensFlow_3.0.7-alpha.17_aarch64.app.tar.gz"
+          }
+        },
+        "consensflow": {
+          "minimum_system": {
+            "macos": "15.x"
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a stable-channel document naming a prerelease",
+      "channel": "stable",
+      "installed": "3.0.6",
+      "document": {
+        "version": "3.0.7-alpha.17",
+        "notes": "What changed in this alpha.",
+        "pub_date": "2026-11-24T12:00:00Z",
+        "platforms": {
+          "darwin-aarch64": {
+            "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkK",
+            "url": "https://github.com/ngvoicu/consensflow/releases/download/v3.0.7-alpha.17/ConsensFlow_3.0.7-alpha.17_aarch64.app.tar.gz"
+          }
+        },
+        "consensflow": {
+          "minimum_system": {
+            "macos": "13.5"
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a leap second that is not at the end of a month",
+      "channel": "alpha",
+      "installed": "3.0.7-alpha.15",
+      "document": {
+        "version": "3.0.7-alpha.17",
+        "notes": "What changed in this alpha.",
+        "pub_date": "2026-11-24T12:00:60Z",
+        "platforms": {
+          "darwin-aarch64": {
+            "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkK",
+            "url": "https://github.com/ngvoicu/consensflow/releases/download/v3.0.7-alpha.17/ConsensFlow_3.0.7-alpha.17_aarch64.app.tar.gz"
+          }
+        },
+        "consensflow": {
+          "minimum_system": {
+            "macos": "13.5"
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a beta on the alpha channel",
+      "channel": "alpha",
+      "installed": "3.0.7-alpha.15",
+      "document": {
+        "version": "3.0.7-beta.1",
+        "notes": "What changed in this alpha.",
+        "pub_date": "2026-11-24T12:00:00Z",
+        "platforms": {
+          "darwin-aarch64": {
+            "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkK",
+            "url": "https://github.com/ngvoicu/consensflow/releases/download/v3.0.7-beta.1/ConsensFlow_3.0.7-beta.1_aarch64.app.tar.gz"
+          }
+        },
+        "consensflow": {
+          "minimum_system": {
+            "macos": "13.5"
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "an empty pre-release identifier",
+      "channel": "alpha",
+      "installed": "3.0.7-alpha.15",
+      "document": {
+        "version": "3.0.7-alpha..17",
+        "notes": "What changed in this alpha.",
+        "pub_date": "2026-11-24T12:00:00Z",
+        "platforms": {
+          "darwin-aarch64": {
+            "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkK",
+            "url": "https://github.com/ngvoicu/consensflow/releases/download/v3.0.7-alpha..17/ConsensFlow_3.0.7-alpha..17_aarch64.app.tar.gz"
+          }
+        },
+        "consensflow": {
+          "minimum_system": {
+            "macos": "13.5"
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a minimum_system that is not an object",
+      "channel": "alpha",
+      "installed": "3.0.7-alpha.15",
+      "document": {
+        "version": "3.0.7-alpha.17",
+        "notes": "What changed in this alpha.",
+        "pub_date": "2026-11-24T12:00:00Z",
+        "platforms": {
+          "darwin-aarch64": {
+            "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkK",
+            "url": "https://github.com/ngvoicu/consensflow/releases/download/v3.0.7-alpha.17/ConsensFlow_3.0.7-alpha.17_aarch64.app.tar.gz"
+          }
+        },
+        "consensflow": {
+          "minimum_system": "13.5"
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a consensflow that is not an object",
+      "channel": "alpha",
+      "installed": "3.0.7-alpha.15",
+      "document": {
+        "version": "3.0.7-alpha.17",
+        "notes": "What changed in this alpha.",
+        "pub_date": "2026-11-24T12:00:00Z",
+        "platforms": {
+          "darwin-aarch64": {
+            "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkK",
+            "url": "https://github.com/ngvoicu/consensflow/releases/download/v3.0.7-alpha.17/ConsensFlow_3.0.7-alpha.17_aarch64.app.tar.gz"
+          }
+        },
+        "consensflow": "13.5"
+      },
+      "valid": false
+    }
+  ]
+}

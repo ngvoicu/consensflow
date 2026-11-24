@@ -35,26 +35,23 @@ pub enum Channel {
 }
 
 impl Channel {
-    /// The feed this channel's apps read: the `latest.json` of a rolling
-    /// GitHub release, which the macOS updater and the Windows page both read
-    /// here. `app/feeds.json` names the feeds and `cf-publish`
-    /// (`tools/cf-publish`) moves them. The apps before the flip release read
-    /// `update-alpha` and `update-stable`; those stay pinned to the flip
-    /// release, with its assets, for the apps that read them still. The apps
-    /// before the checking apps (the first release that checks a system's
-    /// minimum before it downloads an update, one per channel: `guard` in the
-    /// manifest) read `feed-alpha` and `feed-stable`, each frozen at its
-    /// channel's bridge for good: every app that reads one is offered that
-    /// bridge before any later release, whatever its system. From the bridge on
-    /// an app reads `feed2-alpha` and `feed2-stable` (`guard.feeds`), which are
-    /// made once, before either bridge ships, so they never answer 404.
+    /// The feed this channel's apps read: one file of the repository's
+    /// `feeds` branch, served raw, which the macOS updater and the Windows page
+    /// both read here. `app/feeds.json` names the branch and the two paths, and
+    /// `cf-publish` (`tools/cf-publish`) moves a feed by one fast-forward of
+    /// that branch, so the address serves the earlier file or the new one and
+    /// never nothing. The `refs/heads/` form can't be taken for a tag of the
+    /// same name. The feeds of the apps before the bridges (`update-alpha`,
+    /// `feed-alpha` and `feed-stable`, releases of the repository that each hold
+    /// one `latest.json`) stay pinned for the apps that read them; no app from
+    /// the bridges on reads them.
     fn endpoint(self) -> url::Url {
-        let tag = if self == Self::Alpha {
-            "feed2-alpha"
+        let path = if self == Self::Alpha {
+            "alpha/latest.json"
         } else {
-            "feed2-stable"
+            "stable/latest.json"
         };
-        format!("https://github.com/ngvoicu/consensflow/releases/download/{tag}/latest.json")
+        format!("https://raw.githubusercontent.com/ngvoicu/consensflow/refs/heads/feeds/{path}")
             .parse()
             .unwrap()
     }
@@ -660,8 +657,8 @@ mod tests {
     }
 
     /// What an installed app reads is a promise to it for as long as it is
-    /// installed: the two feeds, pinned here, and the same two the release
-    /// workflow moves (`app/feeds.json`, which `cf-publish` holds as it was built).
+    /// installed: the two feeds, pinned here, and the same two `cf-publish`
+    /// moves (`app/feeds.json`, which it holds as it was built).
     /// `windows-update-check-platform-not-found`: the feed's `latest.json` holds the
     /// Mac's signed archive alone, so a platform that took the updater's own check failed
     /// on it ("the platform `windows-x86_64` was not found in the response `platforms`
@@ -675,34 +672,48 @@ mod tests {
     }
 
     /// The macOS updater and the Windows page both take their address from
-    /// `Channel::endpoint`. The feeds of the apps before the flip release are
-    /// not among them.
+    /// `Channel::endpoint`: the channel's file on the `feeds` branch, served
+    /// raw, as `app/feeds.json` (which `cf-publish` holds as it was built) names
+    /// the branch and the path. No old feed, release download, is among them.
     #[test]
     fn each_channel_reads_its_own_feed_and_the_manifest_the_workflow_moves_names_the_same() {
-        let download = "https://github.com/ngvoicu/consensflow/releases/download";
+        let raw = "https://raw.githubusercontent.com/ngvoicu/consensflow/refs/heads";
         assert_eq!(
             Channel::Alpha.endpoint().as_str(),
-            format!("{download}/feed2-alpha/latest.json")
+            format!("{raw}/feeds/alpha/latest.json")
         );
         assert_eq!(
             Channel::Stable.endpoint().as_str(),
-            format!("{download}/feed2-stable/latest.json")
+            format!("{raw}/feeds/stable/latest.json")
         );
         let manifest: Value = serde_json::from_str(include_str!("../../feeds.json")).unwrap();
+        let branch = manifest["branch"].as_str().unwrap();
+        let old: Vec<&String> = manifest["old"].as_object().unwrap().keys().collect();
+        let never: Vec<&str> = manifest["never"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|name| name.as_str().unwrap())
+            .collect();
+        assert!(!old.is_empty() && !never.is_empty());
         for (channel, name) in [(Channel::Alpha, "alpha"), (Channel::Stable, "stable")] {
-            let feed = manifest["guard"]["feeds"][name].as_str().unwrap();
-            let before = manifest["feeds"][name].as_str().unwrap();
-            let legacy = manifest["legacy"][name].as_str().unwrap();
+            let path = manifest["paths"][name].as_str().unwrap();
+            let endpoint = channel.endpoint();
             assert_eq!(
-                channel.endpoint().as_str(),
-                format!("{download}/{feed}/latest.json"),
+                endpoint.as_str(),
+                format!("{raw}/{branch}/{path}"),
                 "{name}"
             );
-            assert_ne!(feed, legacy, "{name}: the new feed is not the oldest one");
-            assert_ne!(
-                feed, before,
-                "{name}: the new feed is not the one the apps before the guard read"
-            );
+            for feed in old
+                .iter()
+                .map(|feed| feed.as_str())
+                .chain(never.iter().copied())
+            {
+                assert!(
+                    !endpoint.path_segments().unwrap().any(|part| part == feed),
+                    "{name}: the app reads the old feed {feed}"
+                );
+            }
         }
     }
 
@@ -807,6 +818,45 @@ mod tests {
             "darwin-x86_64"
         )
         .is_err());
+    }
+
+    /// The app's side of the one file of cases that the publisher's test reads too
+    /// (`tests/fixtures/feed-validity/cases.json`; the publisher's side is
+    /// `tools/cf-publish/tests/feed_validity.rs`): a document is valid when the updater's checks
+    /// take it and the floor reads the macOS minimum it declares. A document the publisher passes
+    /// and the app refuses would be a feed no app can read.
+    #[test]
+    fn every_case_of_the_feed_validity_file_gets_the_verdict_the_publisher_gives() {
+        let file: Value = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/feed-validity/cases.json"
+        ))
+        .unwrap();
+        // The app holds an archive's address to this repository.
+        assert_eq!(file["repo"], "ngvoicu/consensflow");
+        let cases = file["cases"].as_array().unwrap();
+        assert!(!cases.is_empty());
+        let mut wrong = Vec::new();
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            let channel: Channel = serde_json::from_value(case["channel"].clone()).unwrap();
+            let installed = case["installed"].as_str().unwrap();
+            let valid = case["valid"].as_bool().unwrap();
+            let mut document = case["document"].clone();
+            if let Some(bytes) = case.get("notes_bytes") {
+                document["notes"] = "x".repeat(bytes.as_u64().unwrap() as usize).into();
+            }
+            let release = validate_release(installed, channel, &document, "darwin-aarch64");
+            // A minimum that reads refuses nothing on a system far above any.
+            let minimum = floor::refusal(&document, floor::MACOS, Some("999.0"));
+            if (release.is_ok() && minimum.is_none()) != valid {
+                wrong.push(format!(
+                    "{name}: the case's verdict is {}; the release check says {:?}, the floor {minimum:?}",
+                    if valid { "valid" } else { "not valid" },
+                    release.map(|release| release.version),
+                ));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     #[test]

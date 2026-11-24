@@ -1198,7 +1198,11 @@ fn ci_uploads_for_a_failed_job_the_reports_a_failed_case_keeps_and_no_other_file
     let names = step_with(&steps, "echo \"RIG_TEMP=")?;
     let matrix_names = step_with(&steps, "MATRIX_RIG_TEMP=")?;
     let smoke_names = step_with(&steps, "SMOKE_TEMP=")?;
-    let uploads = steps_with(&steps, "uses: actions/upload-artifact@");
+    // The publisher's plan is not a report: the promotion gate reads it, and it holds no log.
+    let uploads: Vec<&[String]> = steps_with(&steps, "uses: actions/upload-artifact@")
+        .into_iter()
+        .filter(|step| !step.iter().any(|line| line == "name: publisher-plan.json"))
+        .collect();
     assert_eq!(
         uploads.len(),
         8,

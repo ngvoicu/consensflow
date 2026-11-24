@@ -330,7 +330,9 @@ impl<'a> Api<'a> {
             .and_then(Value::as_bool)
             .unwrap_or(false)
         {
-            return Err(Failure::new("reading a tree: GitHub cut it short".to_string()));
+            return Err(Failure::new(
+                "reading a tree: GitHub cut it short".to_string(),
+            ));
         }
         let mut files = BTreeMap::new();
         for entry in document

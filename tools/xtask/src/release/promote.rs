@@ -5,14 +5,17 @@
 //! 1. The notes say something.
 //! 2. The alpha's tag is on upstream (`ls-remote`, then fetched by name: a
 //!    fetch that fails is git's error, never "not released"), and its commit is
-//!    the one promoted; `feed-alpha` serves that very alpha. An alpha a later one
-//!    replaced is not what alpha installs run, and is not promoted.
-//! 3. `vX.Y.Z` is no tag in the checkout, on origin or on upstream, and
-//!    `feed-stable` serves a version before it: a tag whose publish died leaves
-//!    the feed behind, and a feed can be ahead of any tag here. No
+//!    the one promoted.
+//! 3. `vX.Y.Z` is no tag in the checkout, on origin or on upstream.
+//! 4. `cf-publish feeds prove` holds: every public address serves what the API
+//!    holds. Then, read through the API, the Alpha feed names that very alpha (an
+//!    alpha a later one replaced is not what alpha installs run, and is not
+//!    promoted), and the Stable feed a version before `X.Y.Z` (a feed can be
+//!    ahead of any tag here). The macOS minimum the alpha's commit builds for is
+//!    one the rule of the channels `X.Y.Z` is offered on allows. No
 //!    `release/X.Y.Z` is in the checkout, on origin or on upstream: one a run
 //!    left is refused with what to do about it.
-//! 4. In a tree of its own at the alpha's commit (`app/src-tauri/target/promote/`,
+//! 5. In a tree of its own at the alpha's commit (`app/src-tauri/target/promote/`,
 //!    removed after), the version becomes `X.Y.Z` in the five files that hold
 //!    it: `package.json`, `package-lock.json` (twice), the root `Cargo.toml`,
 //!    `app/src-tauri/tauri.conf.json`, and the root `Cargo.lock`, which
@@ -20,41 +23,50 @@
 //!    files, or in them beyond `"X.Y.Z-alpha.N"` becoming `"X.Y.Z"`, is refused
 //!    ([`version_only`]). The change is committed there, its parent the alpha's
 //!    commit.
-//! 5. The branch `release/X.Y.Z` at the version commit, in the checkout and
+//! 6. The publisher at the alpha's commit, which the version commit carries
+//!    unchanged: the run of CI that passed the alpha keeps `publisher-plan.json`,
+//!    and it lists the alpha's versioned release alone, no feed and no branch. An
+//!    alpha cut before the update feeds' publication keeps none, and is refused
+//!    before anything is pushed.
+//! 7. The branch `release/X.Y.Z` at the version commit, in the checkout and
 //!    pushed to origin and upstream. Its push runs CI (`ci.yml` runs on
 //!    `release/*`), which is the gate of the version commit: the release
 //!    publishes only a commit CI passed on both platforms, and the command waits
 //!    until it did, by the tag's gate's own rule (a run by the push or by hand),
-//!    before any tag. A CI run that fails leaves the branch and no tag,
-//!    and says how to rerun it and finish by hand, or start over. There is no
+//!    before any tag; that run keeps the version commit's own `publisher-plan.json`,
+//!    which must list `vX.Y.Z` alone. A CI run that fails leaves the branch and no
+//!    tag, and says how to rerun it and finish by hand, or start over. There is no
 //!    hand run of the Release workflow before the tag, as `release alpha` has
 //!    (the `release` environment, which holds the signing keys, admits `main` and
 //!    `v*` tags alone, not `release/*`): the tag's own Release run builds, signs
 //!    and smoke-tests both platforms' packages before it publishes, and the
 //!    commit is the alpha's with the version alone changed, the alpha having
 //!    had its hand run and its tag's run.
-//! 6. The tag `vX.Y.Z` on the version commit, with the notes, pushed to origin
+//! 8. The tag `vX.Y.Z` on the version commit, with the notes, pushed to origin
 //!    and upstream; its Release run checks CI's green gate of that commit (its
-//!    `gate` job), and is watched to its end; both feeds read until they serve
-//!    `X.Y.Z`. A Release run that fails on a flake is finished with `gh run rerun`.
-//! 7. The published release verified, as `release alpha` ends with (`release verify`).
+//!    `gate` job), and is watched to its end. A Release run that fails on a flake
+//!    is finished with `gh run rerun`.
+//! 9. The offer, by main's publisher in the Feeds workflow, as `release alpha`
+//!    does it: both channels' feeds, then `cf-publish feeds prove --tag vX.Y.Z`.
+//! 10. The published release verified, as `release alpha` ends with (`release
+//!     verify`); Stable's bridge ends by saying the freeze, started by hand.
 //!
 //! Nothing goes back to `main`: the branch's one commit is the version, and
 //! `main`'s next alpha needs a version after `X.Y.Z` (`X.Y.(Z+1)-alpha.1` or
-//! later), which `release alpha` enforces, as `feed-alpha` then serves `X.Y.Z`.
+//! later), which `release alpha` enforces, as the Alpha feed then names `X.Y.Z`.
 //!
-//! `--dry-run` does 1 to 4, the commit made and left in no branch, asks `gh`
-//! for the Release runs as 6 does before its first push, and says what it would
+//! `--dry-run` does 1 to 6, the commit made and left in no branch, asks `gh`
+//! for the Release runs as 8 does before its first push, and says what it would
 //! push.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use cf_publish::version::Version;
+use cf_publish::version::Channel;
 use cf_release::version::source_version;
 
 use super::github::{finish_by_hand, Left, Watched};
-use super::{notes_at, plain_of, refused, short, Error, Options, Release};
+use super::{notes_at, parsed, plain_of, refused, short, Error, Options, Release};
 use crate::process::Invocation;
 
 /// The files a version change changes, and nothing else, as the checkout names them.
@@ -96,22 +108,27 @@ pub(super) fn release(release: &mut Release, options: &Options) -> Result<String
     let tag = format!("v{plain}");
     release.tag_is_new(&tag)?;
 
-    let alpha_feed = release.rolling_feed(alpha)?;
-    let alpha_served = release.served_by(&alpha_feed)?;
-    if alpha_served.as_str() != alpha {
+    // What the public is served holds before anything is pushed, by the publisher's own
+    // prover; then the feeds, read through the API.
+    release.proved_before(&plain)?;
+    let alpha_feed = release.feed_name(Channel::Alpha);
+    let alpha_named = release.named_by(Channel::Alpha)?;
+    if alpha_named.as_str() != alpha {
         return Err(refused(format!(
-            "{alpha_feed} serves {alpha_served}, not {alpha}: only the alpha it serves, which alpha installs run, is promoted"
+            "{alpha_feed} names {alpha_named}, not {alpha}: only the alpha it offers, which alpha installs run, is promoted"
         )));
     }
-    let ours = Version::parse(&plain).map_err(|cause| refused(cause.to_string()))?;
-    let stable_feed = release.rolling_feed(&plain)?;
-    let stable_served = release.served_by(&stable_feed)?;
-    if stable_served >= ours {
+    let ours = parsed(&plain)?;
+    let stable_feed = release.feed_name(Channel::Stable);
+    let stable_named = release.named_by(Channel::Stable)?;
+    if stable_named >= ours {
         return Err(refused(format!(
-            "{stable_feed} already serves {stable_served}: {plain} was released, or a later version"
+            "{stable_feed} already names {stable_named}: {plain} was released, or a later version"
         )));
     }
-    release.candidate_agrees(&commit)?;
+    release.say(&format!(
+        "{plain}: {alpha_feed} names {alpha}, {stable_feed} names {stable_named}"
+    ));
     release.minimum_fits(&commit, &plain)?;
     let branch = format!("release/{plain}");
     branch_is_new(release, &branch, &tag, &commit)?;
@@ -122,6 +139,10 @@ pub(super) fn release(release: &mut Release, options: &Options) -> Result<String
         short(&promoted),
         short(&commit)
     ));
+    // The publisher the version commit carries is the alpha's: CI's run that passed the alpha
+    // keeps what it writes for a tag, held before anything is pushed.
+    let alpha_ci = release.ci_passed(&commit, Left::Nothing)?;
+    release.plan_holds(&commit, alpha_ci, alpha, Left::Nothing)?;
     // Asked before anything is pushed, and in the dry run too: a gh that is not
     // logged in, or no network, then stops it with nothing on a remote.
     let before = release.newest_run("release.yml", Some(&promoted), Some("push"))?;
@@ -146,15 +167,15 @@ pub(super) fn release(release: &mut Release, options: &Options) -> Result<String
              `git push origin --delete {branch} && git branch -D {branch}`, and run again"
         )
     })?;
-    // The branch's push started CI on the version commit: the gate, before the tag.
-    release.ci_passed(
-        &promoted,
-        Left::Branch {
-            branch: &branch,
-            tag: &tag,
-            commit: &promoted,
-        },
-    )?;
+    // The branch's push started CI on the version commit: the gate, before the tag, and the run
+    // that keeps what the version commit's own publisher writes for its tag.
+    let left = Left::Branch {
+        branch: &branch,
+        tag: &tag,
+        commit: &promoted,
+    };
+    let ci = release.ci_passed(&promoted, left)?;
+    release.plan_holds(&promoted, ci, &plain, left)?;
     release.tag_and_push(&tag, &notes, &promoted)?;
     let run = release.watch(&Watched {
         label: "release",
@@ -165,19 +186,21 @@ pub(super) fn release(release: &mut Release, options: &Options) -> Result<String
         left: Left::Tag(&tag),
         head: None,
     })?;
-    let moved = release.feeds_moved(&plain)?;
-    for feed in &moved {
-        release.wait_for_feed(feed, &plain, run)?;
-    }
+    // The tag published its release alone; main's publisher offers it, on both channels.
+    let offered = release.offer(&plain)?;
     release.verify_published(&plain, run)?;
-    Ok(format!(
-        "released {plain} from {alpha}'s commit {} as {} on {branch}: {} serve it\n\
+    let mut done = format!(
+        "released {plain} from {alpha}'s commit {} as {} on {branch}: {}\n\
          nothing goes back to main: its next alpha needs a version after {plain} ({}-alpha.1 or later)\n",
         short(&commit),
         short(&promoted),
-        moved.join(" and "),
+        release.offered_words(&plain, &offered)?,
         next_patch(&plain)
-    ))
+    );
+    if let Some(freeze) = release.freeze_words(&plain)? {
+        done += &freeze;
+    }
+    Ok(done)
 }
 
 /// Refuses a `branch` a promotion that stopped left, in the checkout, on
@@ -214,11 +237,12 @@ fn branch_is_new(
     Err(refused(format!(
         "{branch} is {}, at {}: a promotion stopped before its tag. Start over: `{}`, and run again; \
          or, if its parent is {alpha_commit} and CI is green on it, finish it by hand: `{}`, \
-         then watch its Release run and read both feeds",
+         then watch its Release run and offer it, `cargo xtask release offer {}`",
         places.join(" and "),
         short(&at),
         undo.join(" && "),
-        finish_by_hand(tag, &at)
+        finish_by_hand(tag, &at),
+        tag.strip_prefix('v').unwrap_or(tag)
     )))
 }
 

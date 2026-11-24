@@ -107,24 +107,28 @@ let on_upstream = self.git(&["ls-remote", "--tags", "upstream", &reference])?;''
 replace = "let on_upstream = String::new();"
 
 [[plant]]
-name = "release: an alpha feed-alpha already serves is released again"
-meant = "a_version_feed_alpha_does_not_come_before_is_refused_before_ci_is_asked"
+name = "release: an alpha the Alpha feed already names is released again"
+meant = "a_version_the_alpha_feed_does_not_come_before_is_refused_before_ci_is_asked"
 runs = ["release-commands"]
 
 [[plant.edit]]
-file = "tools/xtask/src/release/alpha.rs"
-find = "if served >= ours {"
-replace = "if served > ours {"
+file = "tools/xtask/src/release.rs"
+find = '''
+        if named >= ours {'''
+replace = '''
+        if named > ours {'''
 
 [[plant]]
-name = "release: an alpha before what feed-alpha serves is released"
-meant = "a_version_feed_alpha_does_not_come_before_is_refused_before_ci_is_asked"
+name = "release: an alpha before what the Alpha feed names is released"
+meant = "a_version_the_alpha_feed_does_not_come_before_is_refused_before_ci_is_asked"
 runs = ["release-commands"]
 
 [[plant.edit]]
-file = "tools/xtask/src/release/alpha.rs"
-find = "if served >= ours {"
-replace = "if served.as_str().is_empty() {"
+file = "tools/xtask/src/release.rs"
+find = '''
+        if named >= ours {'''
+replace = '''
+        if named.as_str().is_empty() {'''
 
 [[plant]]
 name = "release: a run that did not end green is taken"
@@ -150,7 +154,7 @@ replace = "if newest.is_some() {"
 
 [[plant]]
 name = "release: a run is taken as it is before it ends"
-meant = "an_alpha_is_trialled_by_hand_then_tagged_with_its_notes_watched_and_served_by_feed_alpha_alone"
+meant = "an_alpha_is_trialled_by_hand_then_tagged_with_its_notes_watched_and_offered_by_main_on_the_alpha_feed_alone"
 runs = ["release-commands"]
 
 [[plant.edit]]
@@ -166,8 +170,11 @@ runs = ["release-commands"]
 
 [[plant.edit]]
 file = "tools/xtask/src/release/alpha.rs"
-find = "    release.ci_passed(&commit, Left::Nothing)?;"
-replace = "    let _ = release.ci_passed(&commit, Left::Nothing);"
+find = '''
+    let ci = release.ci_passed(&commit, Left::Nothing)?;
+    release.plan_holds(&commit, ci, &version, Left::Nothing)?;'''
+replace = '''
+    let _ = release.ci_passed(&commit, Left::Nothing);'''
 
 [[plant]]
 name = "release: a promotion tags whatever CI's run of its commit ended"
@@ -177,20 +184,10 @@ runs = ["release-commands"]
 [[plant.edit]]
 file = "tools/xtask/src/release/promote.rs"
 find = '''
-    release.ci_passed(
-        &promoted,'''
+    let ci = release.ci_passed(&promoted, left)?;
+    release.plan_holds(&promoted, ci, &plain, left)?;'''
 replace = '''
-    let _ = release.ci_passed(
-        &promoted,'''
-
-[[plant.edit]]
-file = "tools/xtask/src/release/promote.rs"
-find = '''
-    )?;
-    release.tag_and_push(&tag, &notes, &promoted)?;'''
-replace = '''
-    );
-    release.tag_and_push(&tag, &notes, &promoted)?;'''
+    let _ = release.ci_passed(&promoted, left);'''
 
 [[plant]]
 name = "release: a promotion takes the alpha's green CI for its version commit's"
@@ -200,11 +197,9 @@ runs = ["release-commands"]
 [[plant.edit]]
 file = "tools/xtask/src/release/promote.rs"
 find = '''
-    release.ci_passed(
-        &promoted,'''
+    let ci = release.ci_passed(&promoted, left)?;'''
 replace = '''
-    release.ci_passed(
-        &commit,'''
+    let ci = release.ci_passed(&commit, left)?;'''
 
 [[plant]]
 name = "release: a promotion's red CI says to rerun nothing"
@@ -241,28 +236,20 @@ find = "if options.dry_run {"
 replace = "if options.dry_run && version.is_empty() {"
 
 [[plant]]
-name = "release: a feed is taken as serving whatever it serves"
-meant = "a_feed_alpha_that_never_serves_the_alpha_after_a_green_run_says_the_release_is_published"
+name = "release: the offer is proved without its release"
+meant = "an_offer_that_does_not_prove_after_green_runs_says_the_release_is_published_and_to_offer_it"
 runs = ["release-commands"]
 
 [[plant.edit]]
-file = "tools/xtask/src/release/github/feed.rs"
-find = "self.read_until(name, |served| served.as_str() == version)?"
-replace = "self.read_until(name, |_| true)?"
-
-[[plant]]
-name = "release: a feed-stable an alpha moved is taken"
-meant = "a_feed_stable_the_alpha_moved_fails_the_release"
-runs = ["release-commands"]
-
-[[plant.edit]]
-file = "tools/xtask/src/release/alpha.rs"
-find = "if stable_after != stable_before {"
-replace = "if stable_after.as_str().is_empty() {"
+file = "tools/xtask/src/release/offer.rs"
+find = '''
+            .prove(Some(version))'''
+replace = '''
+            .prove(None)'''
 
 [[plant]]
 name = "release: the tag's message is not the notes"
-meant = "an_alpha_is_trialled_by_hand_then_tagged_with_its_notes_watched_and_served_by_feed_alpha_alone"
+meant = "an_alpha_is_trialled_by_hand_then_tagged_with_its_notes_watched_and_offered_by_main_on_the_alpha_feed_alone"
 runs = ["release-commands"]
 
 [[plant.edit]]
@@ -274,7 +261,7 @@ replace = '''
 
 [[plant]]
 name = "release: the tag goes to upstream alone"
-meant = "an_alpha_is_trialled_by_hand_then_tagged_with_its_notes_watched_and_served_by_feed_alpha_alone"
+meant = "an_alpha_is_trialled_by_hand_then_tagged_with_its_notes_watched_and_offered_by_main_on_the_alpha_feed_alone"
 runs = ["release-commands"]
 
 [[plant.edit]]
@@ -285,24 +272,28 @@ replace = '''
 self.push("upstream", tag, |said| {'''
 
 [[plant]]
-name = "release: an alpha feed-alpha does not serve is promoted"
-meant = "an_alpha_feed_alpha_does_not_serve_is_refused"
+name = "release: an alpha the Alpha feed does not name is promoted"
+meant = "an_alpha_the_alpha_feed_does_not_name_is_refused"
 runs = ["release-commands"]
 
 [[plant.edit]]
 file = "tools/xtask/src/release/promote.rs"
-find = "if alpha_served.as_str() != alpha {"
-replace = "if alpha_served.as_str().is_empty() {"
+find = '''
+    if alpha_named.as_str() != alpha {'''
+replace = '''
+    if alpha_named.as_str().is_empty() {'''
 
 [[plant]]
-name = "release: a plain version feed-stable serves is promoted again"
+name = "release: a plain version the Stable feed names is promoted again"
 meant = "a_version_already_released_is_refused"
 runs = ["release-commands"]
 
 [[plant.edit]]
 file = "tools/xtask/src/release/promote.rs"
-find = "if stable_served >= ours {"
-replace = "if stable_served > ours {"
+find = '''
+    if stable_named >= ours {'''
+replace = '''
+    if stable_named > ours {'''
 
 [[plant]]
 name = "release: a promotion looks for no tag of the plain version"
@@ -389,20 +380,16 @@ find = "let Some(at) = at else {"
 replace = "let Some(at) = at.filter(|_| false) else {"
 
 [[plant]]
-name = "release: feed-stable is not waited for"
+name = "release: a promotion is not offered"
 meant = "a_tested_alpha_is_promoted_from_a_branch_at_its_commit_and_main_is_never_written"
 runs = ["release-commands"]
 
 [[plant.edit]]
 file = "tools/xtask/src/release/promote.rs"
 find = '''
-    for feed in &moved {
-        release.wait_for_feed(feed, &plain, run)?;
-'''
+    let offered = release.offer(&plain)?;'''
 replace = '''
-    for feed in moved.iter().take(1) {
-        release.wait_for_feed(feed, &plain, run)?;
-'''
+    let offered = super::offer::Offered { run: 0, main: String::new() };'''
 
 [[plant]]
 name = "release: the promotion's tree is left"
@@ -516,49 +503,6 @@ replace = '''
 None => "nothing after it was done".to_owned(),'''
 
 [[plant]]
-name = "release: a feed read that cannot reach the feed ends the run"
-meant = "a_feed_that_answers_404_or_no_network_for_a_while_is_read_again_and_is_no_alarm"
-runs = ["release-commands"]
-
-[[plant.edit]]
-file = "tools/xtask/src/release/github/feed.rs"
-find = '''
-code => Read::Unreachable(format!("curl ended {code}: {}", answered.stderr.trim())),'''
-replace = "code => return Err(Error::Program { command: invocation.display(), code, said: answered.stderr.trim().to_owned() }),"
-
-[[plant]]
-name = "release: a feed is read once"
-meant = "a_feed_that_answers_404_or_no_network_for_a_while_is_read_again_and_is_no_alarm"
-runs = ["release-commands"]
-
-[[plant.edit]]
-file = "tools/xtask/src/release/github/feed.rs"
-find = "for attempt in 0..self.pace.feed_attempts {"
-replace = "for attempt in 0..1 {"
-
-[[plant]]
-name = "release: a feed that answers no release is said to want a later version"
-meant = "a_feed_alpha_that_answers_no_release_is_an_outage_not_a_version_to_change"
-runs = ["release-commands"]
-
-[[plant.edit]]
-file = "tools/xtask/src/release/github/feed.rs"
-find = "not a version to change; {}"
-replace = "set a later version; {}"
-
-[[plant]]
-name = "release: a green run with an unserved feed says nothing of the run"
-meant = "a_feed_alpha_that_never_serves_the_alpha_after_a_green_run_says_the_release_is_published"
-runs = ["release-commands"]
-
-[[plant.edit]]
-file = "tools/xtask/src/release/github/feed.rs"
-find = '''
-"release run {run} ended green, its own check of the feeds with it, yet {name} \'''
-replace = '''
-"release run {run} ended, yet {name} \'''
-
-[[plant]]
 name = "release: a fetch of the alpha that fails is read as never released"
 meant = "a_fetch_of_the_alpha_that_fails_is_gits_error_never_not_released"
 runs = ["release-commands"]
@@ -628,7 +572,7 @@ replace = '''
 [[plant.edit]]
 file = "tools/xtask/src/release/promote.rs"
 find = '''
-    // The branch's push started CI on the version commit: the gate, before the tag.
+    // The branch's push started CI on the version commit: the gate, before the tag, and the run
 '''
 replace = '''
     release.dispatch("ci.yml", &branch)?;
@@ -748,16 +692,6 @@ find = "or, if its parent is {alpha_commit} and CI is green on it, finish it by 
 replace = "or finish it by hand:"
 
 [[plant]]
-name = "release: feed-stable unread after a green alpha run says nothing was done"
-meant = "a_feed_stable_that_answers_no_release_after_a_green_run_says_the_release_is_published"
-runs = ["release-commands"]
-
-[[plant.edit]]
-file = "tools/xtask/src/release/alpha.rs"
-find = "release.served_after(&stable_feed, run, &stable_before)"
-replace = "release.served_by(&stable_feed)"
-
-[[plant]]
 name = "release: a CI run still going is refused, not waited for"
 meant = "a_ci_run_still_going_is_waited_for_beside_a_red_one"
 runs = ["release-commands"]
@@ -802,7 +736,7 @@ replace = "Err(Refusal::NeverRan(_)) if looks > self.pace.appear_attempts => {"
 
 [[plant]]
 name = "release: the trial is not started"
-meant = "an_alpha_is_trialled_by_hand_then_tagged_with_its_notes_watched_and_served_by_feed_alpha_alone"
+meant = "an_alpha_is_trialled_by_hand_then_tagged_with_its_notes_watched_and_offered_by_main_on_the_alpha_feed_alone"
 runs = ["release-commands"]
 
 [[plant.edit]]
@@ -822,7 +756,7 @@ replace = "    let _ = release.trial(&commit, &notes);"
 
 [[plant]]
 name = "release: the trial is run after the tag"
-meant = "an_alpha_is_trialled_by_hand_then_tagged_with_its_notes_watched_and_served_by_feed_alpha_alone"
+meant = "an_alpha_is_trialled_by_hand_then_tagged_with_its_notes_watched_and_offered_by_main_on_the_alpha_feed_alone"
 runs = ["release-commands"]
 
 [[plant.edit]]
@@ -841,7 +775,7 @@ replace = '''
 
 [[plant]]
 name = "release: the trial is asked for on a branch the signing keys' environment does not admit"
-meant = "an_alpha_is_trialled_by_hand_then_tagged_with_its_notes_watched_and_served_by_feed_alpha_alone"
+meant = "an_alpha_is_trialled_by_hand_then_tagged_with_its_notes_watched_and_offered_by_main_on_the_alpha_feed_alone"
 runs = ["release-commands"]
 
 [[plant.edit]]
@@ -1183,8 +1117,10 @@ runs = ["release-commands"]
 
 [[plant.edit]]
 file = "tools/xtask/src/release/verify.rs"
-find = "        if let Err(cause) = key.verify(&bytes, &parsed, false) {"
-replace = "        if let Err(cause) = Result::<(), minisign_verify::Error>::Ok(()) {"
+find = '''
+        if let Err(cause) = check_archive_signature(key_line, sig_bytes, &bytes) {'''
+replace = '''
+        if let Err(cause) = Result::<(), String>::Ok(()) {'''
 
 [[plant]]
 name = "release: the key is the checkout's, not the tag's"
@@ -1233,98 +1169,10 @@ runs = ["release-commands"]
 
 [[plant.edit]]
 file = "tools/xtask/src/release/verify.rs"
-find = "        if key.verify(&bytes, &parsed, false).is_ok() {"
-replace = "        if key.verify(&bytes, &parsed, false).is_err() {"
-
-[[plant]]
-name = "release: a feed that serves a later release is held to this one"
-meant = "a_feed_that_serves_a_later_release_is_told_and_not_checked"
-runs = ["release-commands"]
-
-[[plant.edit]]
-file = "tools/xtask/src/release/verify.rs"
-find = "        if served > ours {"
-replace = "        if served.as_str().is_empty() {"
-
-[[plant]]
-name = "release: a feed that serves an earlier release is held to this one"
-meant = "a_feed_that_serves_an_earlier_release_or_none_fails"
-runs = ["release-commands"]
-
-[[plant.edit]]
-file = "tools/xtask/src/release/verify.rs"
-find = "        if served < ours {"
-replace = "        if served.as_str().is_empty() {"
-
-[[plant]]
-name = "release: a feed's latest.json is not held to the release's"
-meant = "a_feed_whose_latest_json_is_not_the_releases_fails"
-runs = ["release-commands"]
-
-[[plant.edit]]
-file = "tools/xtask/src/release/verify.rs"
-find = '''        if body != read("latest.json")? {'''
-replace = "        if body.is_empty() {"
-
-[[plant]]
-name = "release: a feed's signature is not held to the .sig"
-meant = "a_feed_whose_signature_is_not_the_sig_fails"
-runs = ["release-commands"]
-
-[[plant.edit]]
-file = "tools/xtask/src/release/verify.rs"
-find = "        if signed.trim() != read(signature)?.trim() {"
-replace = "        if signed.is_empty() {"
-
-[[plant]]
-name = "release: a feed's archive is not held to the release's"
-meant = "a_feed_whose_address_gives_another_archive_than_the_releases_fails"
-runs = ["release-commands"]
-
-[[plant.edit]]
-file = "tools/xtask/src/release/verify.rs"
-find = "        } else if sha256_of(&fetched)? != sha256_of(&folder.join(archive))? {"
-replace = "        } else if false {"
-
-[[plant]]
-name = "release: a feed's archive that cannot be read is let by"
-meant = "a_feed_whose_address_gives_nothing_fails_with_what_curl_said"
-runs = ["release-commands"]
-
-[[plant.edit]]
-file = "tools/xtask/src/release/verify.rs"
 find = '''
-        if answered.code != 0 {
-            report.problems.push(format!(
-                "{feed}'s archive could not be read'''
+        if check_archive_signature(key_line, sig_bytes, &bytes).is_ok() {'''
 replace = '''
-        if false {
-            report.problems.push(format!(
-                "{feed}'s archive could not be read'''
-
-[[plant]]
-name = "release: an alpha's feed-stable is held to it too"
-meant = "an_alpha_is_trialled_by_hand_then_tagged_with_its_notes_watched_and_served_by_feed_alpha_alone"
-runs = ["release-commands"]
-
-[[plant.edit]]
-file = "tools/xtask/src/release.rs"
-find = "        self.plan_of(version).map(|rules| rules.feeds())"
-replace = '''        self.plan_of(version).map(|rules| {
-            let mut feeds = rules.feeds();
-            feeds.push("feed2-stable".to_owned());
-            feeds
-        })'''
-
-[[plant]]
-name = "release: a plain version's feed-stable is not checked"
-meant = "a_plain_version_is_served_by_both_feeds_and_both_are_checked"
-runs = ["release-commands"]
-
-[[plant.edit]]
-file = "tools/xtask/src/release/verify.rs"
-find = "        for moved in self.plan_of(version)?.moves {"
-replace = "        for moved in self.plan_of(version)?.moves.into_iter().take(1) {"
+        if check_archive_signature(key_line, sig_bytes, &bytes).is_err() {'''
 
 [[plant]]
 name = "release: an update archive or signature the release lacks is let by"
@@ -1392,7 +1240,7 @@ replace = '''
 
 [[plant]]
 name = "release: the release run's end is not followed by the check of the release"
-meant = "a_published_release_is_checked_once_the_feeds_serve_it_and_what_held_is_said"
+meant = "a_published_release_is_checked_once_offered_and_what_held_is_said"
 runs = ["release-commands"]
 
 [[plant.edit]]
@@ -1402,7 +1250,7 @@ replace = ""
 
 [[plant]]
 name = "release: a promotion is not followed by the check of its release"
-meant = "a_promoted_release_is_checked_once_both_feeds_serve_it_and_a_bad_one_is_told_as_published"
+meant = "a_promoted_release_is_checked_once_offered_on_both_feeds_and_a_bad_one_is_told_as_published"
 runs = ["release-commands"]
 
 [[plant.edit]]
@@ -1475,3 +1323,124 @@ replace = '''        self.gh(&[
             "main",
         ])?;
 '''
+
+[[plant]]
+name = "release: the feeds are not proved before a release"
+meant = "feeds_that_do_not_prove_stop_the_release_before_ci_is_asked_and_nothing_is_tagged"
+runs = ["release-commands"]
+
+[[plant.edit]]
+file = "tools/xtask/src/release.rs"
+find = '''
+        match self.prove(None)? {'''
+replace = '''
+        match Ok::<Result<String, String>, Error>(Ok(String::new()))? {'''
+
+[[plant]]
+name = "release: release alpha's gate does not read the candidate's publisher plan"
+meant = "a_commit_whose_ci_keeps_no_publisher_plan_carries_a_publisher_from_before_and_is_refused"
+runs = ["release-commands"]
+
+[[plant.edit]]
+file = "tools/xtask/src/release/alpha.rs"
+find = '''
+    release.plan_holds(&commit, ci, &version, Left::Nothing)?;'''
+replace = '''
+    let _ = ci;'''
+
+[[plant]]
+name = "release: a promotion does not read its version commit's publisher plan"
+meant = "a_version_commit_whose_publisher_plan_names_a_feed_is_refused_before_the_tag"
+runs = ["release-commands"]
+
+[[plant.edit]]
+file = "tools/xtask/src/release/promote.rs"
+find = '''
+    release.plan_holds(&promoted, ci, &plain, left)?;'''
+replace = '''
+    let _ = ci;'''
+
+[[plant]]
+name = "release: a publisher plan that names a feed or a branch is taken"
+meant = "a_commit_whose_publisher_plan_names_a_feed_or_another_release_is_refused_before_the_trial"
+runs = ["release-commands"]
+
+[[plant.edit]]
+file = "tools/xtask/src/release/github/plan.rs"
+find = '''
+            Some(Value::Array(listed)) if listed.is_empty() => {}'''
+replace = '''
+            Some(Value::Array(_)) => {}'''
+
+[[plant]]
+name = "release: a publisher plan of other releases is taken"
+meant = "a_commit_whose_publisher_plan_names_a_feed_or_another_release_is_refused_before_the_trial"
+runs = ["release-commands"]
+
+[[plant.edit]]
+file = "tools/xtask/src/release/github/plan.rs"
+find = '''
+        Some(releases) if *releases == wanted => {}'''
+replace = '''
+        Some(releases) if releases.is_array() => {}'''
+
+[[plant]]
+name = "release: a publisher plan CI did not keep is taken for one that lists nothing"
+meant = "a_commit_whose_ci_keeps_no_publisher_plan_carries_a_publisher_from_before_and_is_refused"
+runs = ["release-commands"]
+
+[[plant.edit]]
+file = "tools/xtask/src/release/github/plan.rs"
+find = '''
+        let Some(artifact) = kept else {'''
+replace = '''
+        let Some(artifact) = kept.or_else(|| Some(json!({ "name": PLAN }))) else {'''
+
+[[plant]]
+name = "release: the offer is asked of a main CI did not pass"
+meant = "an_offer_is_of_main_as_upstream_has_it_once_the_tag_s_run_ended_and_waits_for_its_ci"
+runs = ["release-commands"]
+
+[[plant.edit]]
+file = "tools/xtask/src/release/offer.rs"
+find = '''
+        self.ci_passed(&main, left)
+            .map_err(|error| stopped(error, left))?;'''
+replace = '''
+        let _ = self.ci_passed(&main, left);'''
+
+[[plant]]
+name = "release: a bridge's freeze is not said"
+meant = "an_alpha_at_its_channel_s_bridge_is_offered_then_says_the_freeze_and_stops_there"
+runs = ["release-commands"]
+
+[[plant.edit]]
+file = "tools/xtask/src/release.rs"
+find = '''
+            if self.manifest.bridge(channel).version != ours {'''
+replace = '''
+            if !words.is_empty() || words.is_empty() {'''
+
+[[plant]]
+name = "release: release verify proves the feeds without its release"
+meant = "a_release_the_feeds_do_not_offer_yet_fails"
+runs = ["release-commands"]
+
+[[plant.edit]]
+file = "tools/xtask/src/release/verify.rs"
+find = '''
+    match release.prove(Some(version))? {'''
+replace = '''
+    match release.prove(None)? {'''
+
+[[plant]]
+name = "release: release offer is not a command"
+meant = "every_command_of_the_plan_is_there_once"
+runs = ["dispatch-plan"]
+
+[[plant.edit]]
+file = "tools/xtask/src/release.rs"
+find = '''
+        words: &["release", "offer"],'''
+replace = '''
+        words: &["release", "offex"],'''
