@@ -571,7 +571,7 @@ fn the_one_release_cut_from_a_tree_that_signs_no_sums_may_lack_their_signature_a
     assert!(verified(&world, &mut fake, "3.0.6").0.is_err());
     let mut swapped = good_release("3.0.6");
     swapped.remove("SHA256SUMS.sig");
-    let name = format!("ConsensFlow_3.0.6_x64-portable.exe");
+    let name = "ConsensFlow_3.0.6_x64-portable.exe".to_string();
     swapped.insert(name, b"inert text".to_vec());
     fake.releases.insert("v3.0.6".to_owned(), swapped);
     assert!(verified(&world, &mut fake, "3.0.6").0.is_err());

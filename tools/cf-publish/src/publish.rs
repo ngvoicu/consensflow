@@ -325,7 +325,6 @@ pub fn publish_release(publication: &Publication, means: &Means) -> Result<Publi
     let body = page_of(&String::from_utf8_lossy(&notes), &version);
     fs::write(dir.join("body.md"), body.as_bytes())
         .map_err(|cause| Failure::new(format!("could not write body.md: {cause}")))?;
-    let runner = api.runner();
     let made = existing.is_none();
     let draft = match existing {
         Some(draft) => draft,
