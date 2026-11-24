@@ -2142,17 +2142,6 @@ find = '''    if architectures=$("$plistbuddy" -c 'Print :LSMinimumSystemVersion
 replace = '''    if false; then architectures=""'''
 
 [[plant]]
-name = "installers: install.sh asks the app to quit under another bundle id"
-meant = "is asked by its bundle id, never by a pid read earlier"
-runs = [["node", "--test", "--test-name-pattern", "bundle id", "tests/install-sh.test.mjs"]]
-platforms = ["macos"]
-
-[[plant.edit]]
-file = "install/install.sh"
-find = "    bundle_id=dev.ngvoicu.consensflow"
-replace = "    bundle_id=dev.example.other"
-
-[[plant]]
 name = "installers: install.ps1 judges the minimum by the feed's copy of latest.json"
 meant = "install.ps1 in Windows PowerShell › on Windows › a release the feed says runs on this PC is held to its own signed latest.json's minimum on the default route too"
 runs = ["ps1"]

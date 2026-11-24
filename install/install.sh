@@ -228,17 +228,9 @@ quit_open_app() {
         fi
     done
     say "ConsensFlow is open: asking it to quit, as Quit in its menu would..."
-    # Asked by its bundle id, from the one list of running apps this asks for, and only the
-    # instance that runs from $1: never by a process number read earlier, which another app may
-    # have by now.
-    osascript -l JavaScript -e 'function run(argv) {
-        ObjC.import("AppKit");
-        const running = $.NSRunningApplication.runningApplicationsWithBundleIdentifier(argv[0]);
-        for (let at = 0; at < running.count; at++) {
-            const app = running.objectAtIndex(at);
-            if (ObjC.unwrap(app.bundleURL.path) === argv[1]) app.terminate;
-        }
-    }' "$bundle_id" "$(cd "$1" && pwd -P)" >/dev/null 2>&1 || true
+    for pid in $running; do
+        osascript -l JavaScript -e "ObjC.import('AppKit'); const app = \$.NSRunningApplication.runningApplicationWithProcessIdentifier($pid); if (!app.isNil()) app.terminate;" >/dev/null 2>&1 || true
+    done
     waited=0
     while [ -n "$(processes_of "$1")" ]; do
         if [ "$waited" -ge "$quit_wait" ]; then
@@ -450,7 +442,6 @@ main() {
     spctl=/usr/sbin/spctl
     plistbuddy=/usr/libexec/PlistBuddy
     quit_wait=120
-    bundle_id=dev.ngvoicu.consensflow
 
     official=https://github.com/ngvoicu/consensflow/releases
     releases="${CONSENSFLOW_RELEASES_URL:-$official}"

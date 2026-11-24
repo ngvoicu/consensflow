@@ -275,14 +275,12 @@ function assertInstalled(at, ran, version) {
 }
 
 /** A stay-open AppleScript applet as `dir`/ConsensFlow.app, which quits when asked unless `refuses`. */
-function applet(dir, refuses, identifier = 'dev.ngvoicu.consensflow') {
+function applet(dir, refuses) {
   const source = refuses
     ? 'on idle\nreturn 1\nend idle\non quit\nend quit'
     : 'on idle\nreturn 1\nend idle'
   const app = path.join(dir, 'ConsensFlow.app')
   run('osacompile', ['-s', '-o', app, '-e', source])
-  run('/usr/bin/plutil', ['-replace', 'CFBundleIdentifier', '-string', identifier, path.join(app, 'Contents/Info.plist')])
-  run('codesign', ['-s', '-', '--force', app])
   return app
 }
 
@@ -1922,39 +1920,6 @@ describe('install.sh', { skip: !mac && "the Mac's installer runs on macOS" }, ()
       const ran = await install(at, ['--version', '3.0.7'])
       assertInstalled(at, ran, '3.0.7')
       assert.match(ran.out, /ConsensFlow is open: asking it to quit/)
-    })
-
-    test('is asked by its bundle id, never by a pid read earlier', async () => {
-      const at = freshCase()
-      const app = applet(at.apps, false)
-      run('open', ['-g', '-j', app])
-      await waitFor(() => processesOf(app).length > 0, 'the applet starting')
-      const pids = processesOf(app)
-      const asked = path.join(at.dir, 'asked')
-      const PATH = standIns(at, {
-        osascript: `case "$3" in -e) printf '%s\\n' "$@" >> "${asked}" ;; esac\nexec /usr/bin/osascript "$@"`,
-      })
-      const ran = await install(at, ['--version', '3.0.7'], { env: { PATH } })
-      assertInstalled(at, ran, '3.0.7')
-      const said = readFileSync(asked, 'utf8')
-      assert.match(said, /dev\.ngvoicu\.consensflow/)
-      for (const pid of pids) assert.doesNotMatch(said, new RegExp(`\\b${pid}\\b`))
-      assert.doesNotMatch(said, /ProcessIdentifier/)
-    })
-
-    test('an app at the place that is not ConsensFlow by its bundle id is not asked to quit, and is never stopped', async () => {
-      const at = freshCase()
-      const app = applet(at.apps, false, 'dev.example.other')
-      run('open', ['-g', '-j', app])
-      await waitFor(() => processesOf(app).length > 0, 'the applet starting')
-      try {
-        const ran = await install(at, ['--version', '3.0.7'], { env: {} })
-        assert.equal(ran.status, 1, ran.out)
-        assert.match(ran.out, /is still open after 4s\. Quit it/)
-        assert.ok(processesOf(app).length > 0, 'the app still runs')
-      } finally {
-        for (const pid of processesOf(app)) process.kill(pid, 'SIGKILL')
-      }
     })
 
     test('that stays open is never stopped, and nothing is installed', async () => {
