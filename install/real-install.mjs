@@ -49,7 +49,7 @@ import {
   watchReady,
 } from '../tests/support/powershell-start-lock.mjs'
 import {
-  feedOf,
+  documentOf,
   INSTALL_PS1,
   INSTALL_SH,
   makeKey,
@@ -106,7 +106,10 @@ function artifactOf(version) {
 
 const fetched = new Map()
 
-/** The release `version`'s SHA256SUMS and file, from GitHub, held to each other (downloaded once a run). */
+/**
+ * The release `version`'s SHA256SUMS and file, from GitHub, held to each other, and its
+ * latest.json where it has one (downloaded once a run).
+ */
 async function releaseFiles(version) {
   if (!fetched.has(version)) fetched.set(version, await fetchRelease(version))
   return fetched.get(version)
@@ -124,7 +127,8 @@ async function fetchRelease(version) {
   const hash = crypto.createHash('sha256').update(file).digest('hex')
   if (!listed?.startsWith(hash))
     fail(`${name} from GitHub does not hash to what ${version}'s SHA256SUMS lists`)
-  return { sums: sums.toString('latin1'), name, file }
+  const latest = await download(`${GITHUB}/download/v${version}/latest.json`)
+  return { sums: sums.toString('latin1'), name, file, latest: latest?.toString('utf8') }
 }
 
 /** The release before `version` that has this platform's file, by GitHub's list of releases. */
@@ -305,16 +309,28 @@ function closeApp(dir) {
   }
 }
 
-/** A mirror on this machine of the releases `versions`, signed by `key`, with the feed naming the last. */
+/**
+ * A mirror on this machine of the releases `versions`, signed by `key`, with the feed naming the
+ * last: each release's own latest.json, so the oldest system it declares is held to this machine's
+ * as the published script holds it (one with none, from before the feeds, is given a document of
+ * its version that declares none), and the feed a copy of the last one's.
+ */
 async function mirror(versions, key, tamper) {
   const files = {}
   for (const version of versions) {
-    const { sums, name, file } = await releaseFiles(version)
+    const { sums, name, file, latest } = await releaseFiles(version)
     const served = Buffer.from(file)
     if (tamper && version === versions.at(-1)) served[Math.floor(served.length / 2)] ^= 1
-    Object.assign(files, scriptedRelease('/releases', version, { [name]: served }, key, { sums }))
+    Object.assign(
+      files,
+      scriptedRelease('/releases', version, { [name]: served }, key, { sums, latest }),
+    )
   }
-  Object.assign(files, feedOf('/feeds', options.channel, versions.at(-1)))
+  const last = versions.at(-1)
+  Object.assign(files, {
+    [`/feeds/${options.channel}/latest.json`]:
+      files[`/releases/download/v${last}/latest.json`] ?? documentOf(last),
+  })
   return serve(files)
 }
 
@@ -343,8 +359,7 @@ if (dir) mkdirSync(dir, { recursive: true })
 const installEnv = mac ? { CONSENSFLOW_INSTALL_DIR: dir } : {}
 
 const feed = JSON.parse(
-  (await download(`${FEEDS}/${options.channel}/latest.json`))?.toString('utf8') ??
-    'null',
+  (await download(`${FEEDS}/${options.channel}/latest.json`))?.toString('utf8') ?? 'null',
 )
 if (!feed?.version) fail(`the ${options.channel} feed on GitHub names no version`)
 const version = feed.version

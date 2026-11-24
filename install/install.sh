@@ -8,6 +8,10 @@
 # or alpha/latest.json with --alpha, on the feeds branch of the repository), or takes the one --version names, and installs
 # nothing until every check below has passed:
 #
+# - this Mac's macOS is at least the oldest the release opens on, as its
+#   latest.json declares it (the feed's document, or the named release's own)
+#   and as the app in its DMG says in its Info.plist (LSMinimumSystemVersion):
+#   the floor the app holds its own updates to;
 # - the release's SHA256SUMS carries a minisign signature by ConsensFlow's
 #   update key (the key below, the one the app's updater holds), whose trusted
 #   comment names that release: ConsensFlow_<version>_SHA256SUMS;
@@ -136,6 +140,70 @@ newer_than() {
         BEGIN { exit !(order(a, b) > 0) }'
 }
 # version order: end
+
+# The text at the key path $1 (dotted) of the JSON document $2, as plutil reads JSON: the
+# value there, and only where it is text; nothing where there is none, or it is no text.
+text_at() {
+    [ "$(plutil -type "$1" "$2" 2>/dev/null || true)" = string ] || return 0
+    plutil -extract "$1" raw -o - "$2" 2>/dev/null || true
+}
+
+# What the release's latest.json $1 declares as the oldest macOS it opens on, read as the app
+# reads it (app/src-tauri/src/updates/floor.rs): consensflow.minimum_system.macos. Nothing where
+# it declares none (a release from before the field); "?" where something is declared there
+# that is no minimum's text.
+declared_minimum() {
+    for keypath in consensflow consensflow.minimum_system; do
+        kind=$(plutil -type "$keypath" "$1" 2>/dev/null) || return 0
+        [ "$kind" = dictionary ] || { echo '?'; return 0; }
+    done
+    kind=$(plutil -type consensflow.minimum_system.macos "$1" 2>/dev/null) || return 0
+    [ "$kind" = string ] || { echo '?'; return 0; }
+    minimum=$(plutil -extract consensflow.minimum_system.macos raw -o - "$1" 2>/dev/null || true)
+    echo "${minimum:-?}"
+}
+
+# Whether the macOS version $1 is at least the minimum $2, by their numbers, a missing one
+# counting as 0, as the app holds an update to it (app/src-tauri/src/updates/floor.rs): the
+# minimum is one to three parts of one to nine digits, as the release tools write it; of the
+# Mac's version, the dotted digits it begins with count (14.6-beta is 14.6). Ends 0 where it is,
+# 1 where it is not, 2 where the Mac's version cannot be read so, and 3 where the minimum cannot.
+at_least() {
+    LC_ALL=C awk -v have="$1" -v need="$2" '
+        function numbers(text, out,    n, i) {
+            n = split(text, out, ".")
+            if (n == 0) return 0
+            for (i = 1; i <= n; i++) if (out[i] !~ /^[0-9]+$/ || length(out[i]) > 9) return 0
+            return n
+        }
+        BEGIN {
+            m = numbers(need, want)
+            if (m == 0 || m > 3) exit 3
+            match(have, /^[0-9.]*/)
+            h = numbers(substr(have, 1, RLENGTH), got)
+            if (h == 0) exit 2
+            n = h > m ? h : m
+            for (i = 1; i <= n; i++) {
+                a = i <= h ? got[i] + 0 : 0
+                b = i <= m ? want[i] + 0 : 0
+                if (a != b) exit !(a > b)
+            }
+            exit 0
+        }'
+}
+
+# Refuses unless this Mac's macOS ($host) is at least the minimum $1 ("?" where what is
+# declared is no minimum's text) that $3 declares for $2: a release that would not open here
+# is worse than one refused. $4 says, after "or later", where the minimum was read.
+hold_to_minimum() {
+    if at_least "$host" "$1"; then return 0; else floor=$?; fi
+    page="See $releases/tag/v$version to check that this Mac can open it."
+    case $floor in
+        1) refuse "$2 needs macOS $1 or later$4. This Mac has macOS $host." ;;
+        2) refuse "$2 needs macOS $1 or later$4, and this Mac's macOS version could not be read (sw_vers -productVersion said '$host'). $page" ;;
+        *) refuse "the oldest macOS $2 opens on could not be read from $3. $page" ;;
+    esac
+}
 
 # The pids of this shell and the processes it runs under.
 ancestry() {
@@ -421,7 +489,7 @@ main() {
     if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" != 1 ]; then
         refuse "ConsensFlow for Mac is made for Apple silicon (M1 and later); this Mac has an Intel processor."
     fi
-    for tool in curl shasum od osascript hdiutil codesign ditto awk stat mount; do
+    for tool in curl shasum od osascript hdiutil codesign ditto awk stat mount plutil sw_vers; do
         command -v "$tool" >/dev/null 2>&1 || refuse "this Mac has no $tool, which the install needs."
     done
 
@@ -455,7 +523,8 @@ main() {
     if [ -z "$version" ]; then
         feed="$feeds/$channel/latest.json"
         fetch "$feed" "$tmp/latest.json" || refuse "could not read the $channel update feed at $feed."
-        version=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$tmp/latest.json" | head -n 1)
+        # The document's own version, at its top: never one inside another of its fields.
+        version=$(text_at version "$tmp/latest.json")
         case "$version" in
             [0-9]*) ;;
             *) refuse "the $channel update feed at $feed names no version." ;;
@@ -474,6 +543,24 @@ main() {
     release="$releases/download/v$version"
     signed="ConsensFlow_${version}_SHA256SUMS"
     dmg="ConsensFlow_${version}_aarch64.dmg"
+
+    # The oldest macOS the release opens on, as its latest.json declares it and the app holds an
+    # update to: the feed's document is a copy of that file, and a release that is named has its
+    # own read. Nothing is downloaded of the app for a Mac it would not open on.
+    if [ -n "$named" ]; then
+        document="$release/latest.json"
+        fetch "$document" "$tmp/latest.json" ||
+            refuse "could not download $document, which says the oldest macOS $version opens on: is $version a release of ConsensFlow?"
+        said=$(text_at version "$tmp/latest.json")
+        [ "$said" = "$version" ] || refuse "$document names ${said:-no version}, not $version."
+    else
+        document="$feed"
+    fi
+    host=$(sw_vers -productVersion 2>/dev/null || true)
+    minimum=$(declared_minimum "$tmp/latest.json")
+    if [ -n "$minimum" ]; then
+        hold_to_minimum "$minimum" "ConsensFlow $version" "$document" ", as $document says"
+    fi
 
     fetch "$release/SHA256SUMS" "$tmp/SHA256SUMS" || refuse "could not download $release/SHA256SUMS: is $version a release of ConsensFlow?"
     fetch "$release/SHA256SUMS.sig" "$tmp/SHA256SUMS.sig" ||
@@ -514,6 +601,11 @@ main() {
     mounted="$tmp/volume"
     [ -d "$mounted/ConsensFlow.app" ] || refuse "$dmg holds no ConsensFlow.app."
     check_app "$mounted/ConsensFlow.app" "the app in $dmg"
+    # The app's own word for the oldest macOS it opens on, which its signature seals, held to
+    # this Mac's too: none is no minimum.
+    if bundled=$("$plistbuddy" -c 'Print :LSMinimumSystemVersion' "$mounted/ConsensFlow.app/Contents/Info.plist" 2>/dev/null); then
+        hold_to_minimum "${bundled:-?}" "the app in $dmg" "its Info.plist's LSMinimumSystemVersion" " (its LSMinimumSystemVersion)"
+    fi
 
     # The copy that goes in is made beside the installed app, and checked again
     # there: what is moved into place is what was checked, whatever happened to

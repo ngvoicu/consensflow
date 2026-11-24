@@ -7,6 +7,9 @@
 # $env:CONSENSFLOW_VERSION names, and installs nothing until every check below
 # has passed:
 #
+# - this PC's Windows is at least the oldest the release runs on, as its
+#   latest.json declares it (the feed's document, or the named release's own):
+#   the floor the app holds its own updates to;
 # - the release's SHA256SUMS carries a minisign signature by ConsensFlow's
 #   update key (the key below, the one the app's updater holds), whose trusted
 #   comment names that release: ConsensFlow_<version>_SHA256SUMS;
@@ -490,6 +493,79 @@ remove everything.
     function Test-CfNewer([string]$a, [string]$b) { (CfVersionOrder $a $b) -gt 0 }
     # version order: end
 
+    # system floor: begin
+    # A release's latest.json (the feed's document is a copy of it), as JSON reads it: an
+    # object, or $null where the file is none. Its text is looked at first: ConvertFrom-Json
+    # takes an array for its items, and a property of those would be read as the document's.
+    function Read-CfDocument([string]$path) {
+        try { $text = [IO.File]::ReadAllText($path) } catch { return $null }
+        if (-not $text.TrimStart().StartsWith('{')) { return $null }
+        try { ConvertFrom-Json -InputObject $text } catch { $null }
+    }
+
+    # The field $name of the JSON object $object, by its exact name, as @{ Value = ... } (so that a
+    # null is told from no field, and an array is not taken apart); $null where $object is no
+    # object or has no such field.
+    function Get-CfField($object, [string]$name) {
+        if ($object -isnot [System.Management.Automation.PSCustomObject]) { return $null }
+        foreach ($field in $object.PSObject.Properties) {
+            if ([string]::Equals($field.Name, $name, [StringComparison]::Ordinal)) { return @{ Value = $field.Value } }
+        }
+        $null
+    }
+
+    # The version the document names at its top, as text; '' where it names none there.
+    function Get-CfDocumentVersion($document) {
+        $field = Get-CfField $document 'version'
+        if ($null -ne $field -and $field.Value -is [string]) { return $field.Value }
+        ''
+    }
+
+    # A system version as its numbers, as the app reads one (app/src-tauri/src/updates/floor.rs):
+    # a minimum is one to three parts of one to nine digits, as the release tools write it; of
+    # the version a system names, the dotted digits it begins with count (10.0.26100-beta is
+    # 10.0.26100). $null where it is not one.
+    function Get-CfSystemNumbers([string]$text, [bool]$minimum) {
+        if (-not $minimum) { $text = [regex]::Match($text, '\A[0-9.]*').Value }
+        $parts = $text.Split([char]'.')
+        if ($minimum -and $parts.Count -gt 3) { return $null }
+        foreach ($part in $parts) { if ($part -cnotmatch '\A[0-9]{1,9}\z') { return $null } }
+        , [long[]]$parts
+    }
+
+    # Why the release $version cannot go on this PC, whose Windows is $running, by what its
+    # latest.json $document (read from $where) declares as the oldest Windows it runs on,
+    # consensflow.minimum_system.windows, as the app holds an update to it: words, or $null where
+    # it can, or where it declares no minimum (a release from before the field). A minimum that
+    # cannot be read refuses, and so does a Windows whose version cannot be: a release that would
+    # not run here is worse than one refused.
+    function Get-CfFloorProblem($document, [string]$version, [string]$where, [string]$running, [string]$page) {
+        $unreadable = "the oldest Windows ConsensFlow $version runs on could not be read from $where. See $page to check that this PC can run it."
+        $section = Get-CfField $document 'consensflow'
+        if ($null -eq $section) { return $null }
+        if ($section.Value -isnot [System.Management.Automation.PSCustomObject]) { return $unreadable }
+        $systems = Get-CfField $section.Value 'minimum_system'
+        if ($null -eq $systems) { return $null }
+        if ($systems.Value -isnot [System.Management.Automation.PSCustomObject]) { return $unreadable }
+        $declared = Get-CfField $systems.Value 'windows'
+        if ($null -eq $declared) { return $null }
+        $minimum = $declared.Value
+        $need = if ($minimum -is [string]) { Get-CfSystemNumbers $minimum $true } else { $null }
+        if ($null -eq $need) { return $unreadable }
+        $have = Get-CfSystemNumbers $running $false
+        if ($null -eq $have) {
+            return "ConsensFlow $version needs Windows $minimum or later, as $where says, and this PC's Windows version could not be read ('$running'). See $page to check that this PC can run it."
+        }
+        for ($k = 0; $k -lt [Math]::Max($have.Count, $need.Count); $k++) {
+            $a = if ($k -lt $have.Count) { $have[$k] } else { 0 }
+            $b = if ($k -lt $need.Count) { $need[$k] } else { 0 }
+            if ($a -gt $b) { return $null }
+            if ($a -lt $b) { return "ConsensFlow $version needs Windows $minimum or later, as $where says. This PC has Windows $running." }
+        }
+        $null
+    }
+    # system floor: end
+
     # Where the per-user installer put ConsensFlow, by its uninstall entry, and
     # a ConsensFlow installed for every user of the PC, by its own.
     $userEntry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ConsensFlow'
@@ -590,7 +666,8 @@ remove everything.
         if (-not $version) {
             $feed = "$feeds/$channel/latest.json"
             try { Get-CfDownload $feed (Join-Path $tmp 'latest.json') } catch { Stop-CfInstall "could not read the $channel update feed at ${feed}: $($_.Exception.Message)" }
-            try { $version = [string](Get-Content -Raw (Join-Path $tmp 'latest.json') | ConvertFrom-Json).version } catch { $version = '' }
+            # The document's own version, at its top: never one inside another of its fields.
+            $version = Get-CfDocumentVersion (Read-CfDocument (Join-Path $tmp 'latest.json'))
             if ($version -cnotmatch '\A[0-9][0-9A-Za-z.+-]*\z') { Stop-CfInstall "the $channel update feed at $feed names no version." }
         }
         Write-Host "consensflow: ConsensFlow $version"
@@ -599,6 +676,27 @@ remove everything.
             Stop-CfInstall "ConsensFlow $($before.DisplayVersion) is installed, newer than $version, which the $channel channel names. To go back to $version, run this with --version $version (or `$env:CONSENSFLOW_VERSION = '$version')."
         }
         $release = "$releases/download/v$version"
+        # The oldest Windows the release runs on, as its latest.json declares it and the app holds
+        # an update to: the feed's document is a copy of that file, and a release that is named has
+        # its own read. Nothing is downloaded of the app for a PC it would not run on.
+        $document = Join-Path $tmp 'latest.json'
+        if ($asked) {
+            $where = "$release/latest.json"
+            try { Get-CfDownload $where $document } catch {
+                Stop-CfInstall "could not download ${where}, which says the oldest Windows $version runs on: is $version a release of ConsensFlow?"
+            }
+            $said = Get-CfDocumentVersion (Read-CfDocument $document)
+            if (-not [string]::Equals($said, $version, [StringComparison]::Ordinal)) {
+                $named = if ($said) { $said } else { 'no version' }
+                Stop-CfInstall "$where names $named, not $version."
+            }
+        } else {
+            $where = $feed
+        }
+        # This PC's Windows version, as the app reads it: major.minor.build.
+        $running = try { [string](Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).Version } catch { '' }
+        $floor = Get-CfFloorProblem (Read-CfDocument $document) $version $where $running "$releases/tag/v$version"
+        if ($floor) { Stop-CfInstall $floor }
         $signed = "ConsensFlow_${version}_SHA256SUMS"
         $installer = "ConsensFlow_${version}_x64-setup.exe"
         $sums = Join-Path $tmp 'SHA256SUMS'

@@ -27,6 +27,7 @@ import path from 'node:path'
 import { after, before, describe, test } from 'node:test'
 
 import {
+  documentOf,
   feedOf,
   INSTALL_SH,
   makeKey,
@@ -66,9 +67,10 @@ const dmgs = {}
 
 /**
  * A fake ConsensFlow.app of `version` in `dir`, signed ad hoc as `identifier`, with `extra`
- * among its resources where it is given (another build of the same version).
+ * among its resources where it is given (another build of the same version), and the oldest
+ * macOS it opens on as its Info.plist's LSMinimumSystemVersion where `minimum` gives one.
  */
-function fakeApp(dir, version, { identifier = 'dev.ngvoicu.consensflow', extra } = {}) {
+function fakeApp(dir, version, { identifier = 'dev.ngvoicu.consensflow', extra, minimum } = {}) {
   const app = path.join(dir, 'ConsensFlow.app')
   mkdirSync(path.join(app, 'Contents/MacOS'), { recursive: true })
   writeFileSync(
@@ -80,7 +82,7 @@ function fakeApp(dir, version, { identifier = 'dev.ngvoicu.consensflow', extra }
 <key>CFBundleIdentifier</key><string>${identifier}</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>${version}</string>
-</dict></plist>
+${minimum === undefined ? '' : `<key>LSMinimumSystemVersion</key><string>${minimum}</string>\n`}</dict></plist>
 `,
   )
   writeFileSync(path.join(app, 'Contents/MacOS/app'), '#!/bin/sh\nexit 0\n')
@@ -370,6 +372,13 @@ describe('install.sh', { skip: !mac && "the Mac's installer runs on macOS" }, ()
       fakeApp(mkdtempSync(path.join(work, 'app-')), '3.0.7', { extra: 'another build' }),
       'other.dmg',
     ]
+    // Builds of 3.0.7 whose Info.plist says the oldest macOS they open on.
+    for (const minimum of ['99.0', '15.4']) {
+      made[`needs ${minimum}`] = [
+        fakeApp(mkdtempSync(path.join(work, 'app-')), '3.0.7', { minimum }),
+        `needs-${minimum}.dmg`,
+      ]
+    }
     Object.assign(dmgs, await dmgsAtOnce(made))
     const notarized = path.join(work, 'spctl')
     writeFileSync(
@@ -382,7 +391,7 @@ describe('install.sh', { skip: !mac && "the Mac's installer runs on macOS" }, ()
       feedOf('/feeds', 'stable', '3.0.7'),
       feedOf('/feeds', 'alpha', '3.0.7-alpha.2'),
     )
-    for (const version of Object.keys(dmgs)) publish(version)
+    for (const version of ['3.0.7-alpha.1', '3.0.7-alpha.2', '3.0.7']) publish(version)
     server = await serve(files)
   })
 
@@ -429,11 +438,12 @@ describe('install.sh', { skip: !mac && "the Mac's installer runs on macOS" }, ()
       assertInstalled(equals, await install(equals, ['--version=3.0.7-alpha.1']), '3.0.7-alpha.1')
     })
 
-    test('it downloads only the files the release names: SHA256SUMS, its signature and the DMG', async () => {
+    test('it downloads only the files the release names: its latest.json, SHA256SUMS, its signature and the DMG', async () => {
       const at = freshCase()
       const from = server.asked.length
       assertInstalled(at, await install(at, ['--version', '3.0.7']), '3.0.7')
       assert.deepEqual(server.asked.slice(from), [
+        '/releases/download/v3.0.7/latest.json',
         '/releases/download/v3.0.7/SHA256SUMS',
         '/releases/download/v3.0.7/SHA256SUMS.sig',
         `/releases/download/v3.0.7/${dmgName('3.0.7')}`,
@@ -477,6 +487,27 @@ describe('install.sh', { skip: !mac && "the Mac's installer runs on macOS" }, ()
     }, async () => {
       const at = freshCase()
       assertInstalled(at, await install(at, [], { shell: '/bin/dash' }), '3.0.7')
+    })
+
+    test("the feed's version is the one at the top of its document, never one inside another field", async () => {
+      try {
+        for (const document of [
+          JSON.stringify({
+            ...JSON.parse(documentOf('3.0.7')),
+            extension: { version: '3.0.7-alpha.2' },
+          }),
+          JSON.stringify({
+            extension: { version: '3.0.7-alpha.2' },
+            ...JSON.parse(documentOf('3.0.7')),
+          }),
+        ]) {
+          files['/feeds/stable/latest.json'] = document
+          const at = freshCase()
+          assertInstalled(at, await install(at), '3.0.7')
+        }
+      } finally {
+        Object.assign(files, feedOf('/feeds', 'stable', '3.0.7'))
+      }
     })
   })
 
@@ -540,14 +571,22 @@ describe('install.sh', { skip: !mac && "the Mac's installer runs on macOS" }, ()
     })
 
     test('a feed that names no version', async () => {
-      Object.assign(files, { '/feeds/alpha/latest.json': '{"notes":"none"}' })
       try {
-        const at = freshCase()
-        assertRefused(
-          at,
-          await install(at, ['--alpha']),
-          /the alpha update feed at .* names no version/,
-        )
+        // Nothing; a version that is no text; one only inside another field; a document that is no object.
+        for (const document of [
+          '{"notes":"none"}',
+          '{"version":3.07}',
+          '{"notes":"none","extension":{"version":"3.0.7-alpha.2"}}',
+          `[${documentOf('3.0.7-alpha.2')}]`,
+        ]) {
+          Object.assign(files, { '/feeds/alpha/latest.json': document })
+          const at = freshCase()
+          assertRefused(
+            at,
+            await install(at, ['--alpha']),
+            /the alpha update feed at .* names no version/,
+          )
+        }
       } finally {
         Object.assign(files, feedOf('/feeds', 'alpha', '3.0.7-alpha.2'))
       }
@@ -1524,6 +1563,191 @@ describe('install.sh', { skip: !mac && "the Mac's installer runs on macOS" }, ()
         readFileSync(seen, 'utf8').trim(),
         /^consensflow-install\.[1-9][0-9]{0,4}\.[A-Za-z0-9]{6}$/,
       )
+    })
+  })
+
+  // What a release says it needs of the Mac, as the app holds an update to it
+  // (app/src-tauri/src/updates/floor.rs): its latest.json's consensflow.minimum_system.macos (the
+  // feed's document, or the named release's own), and its app's LSMinimumSystemVersion. This Mac's
+  // version is said by a stand-in sw_vers.
+  describe('the macOS a release needs', () => {
+    const needs = (macos) => ({ consensflow: { minimum_system: { macos } } })
+    const onMac = (at, version) => standIns(at, { sw_vers: `echo '${version}'` })
+    const dmgAsked = (from) => server.asked.slice(from).filter((asked) => asked.endsWith('.dmg'))
+
+    test("a release whose feed and app both need a newer macOS than this Mac's is refused, and the installed app kept", async () => {
+      Object.assign(files, feedOf('/feeds', 'stable', '3.0.7', needs('99.0')))
+      publish(
+        '3.0.7',
+        { latest: documentOf('3.0.7', needs('99.0')) },
+        {
+          [dmgName('3.0.7')]: dmgs['needs 99.0'],
+        },
+      )
+      try {
+        const at = freshCase()
+        fakeApp(at.apps, '3.0.6')
+        const from = server.asked.length
+        assertKept(
+          at,
+          await install(at, [], { env: { PATH: onMac(at, '27.0.1') } }),
+          /ConsensFlow 3\.0\.7 needs macOS 99\.0 or later, as .*latest\.json says\. This Mac has macOS 27\.0\.1\./,
+          '3.0.6',
+        )
+        assert.deepEqual(dmgAsked(from), [], 'no DMG was downloaded')
+      } finally {
+        Object.assign(files, feedOf('/feeds', 'stable', '3.0.7'))
+        publish('3.0.7')
+      }
+    })
+
+    test("an app whose own Info.plist needs a newer macOS than this Mac's is refused, though its release declares nothing", async () => {
+      publish('3.0.7', {}, { [dmgName('3.0.7')]: dmgs['needs 99.0'] })
+      try {
+        const at = freshCase()
+        fakeApp(at.apps, '3.0.6')
+        assertKept(
+          at,
+          await install(at, ['--version', '3.0.7'], { env: { PATH: onMac(at, '27.0.1') } }),
+          /the app in ConsensFlow_3\.0\.7_aarch64\.dmg needs macOS 99\.0 or later \(its LSMinimumSystemVersion\)\. This Mac has macOS 27\.0\.1\./,
+          '3.0.6',
+        )
+      } finally {
+        publish('3.0.7')
+      }
+    })
+
+    test('at the 15.4 floor: macOS 14.6 is refused; 15.4, and 15.10, install', async () => {
+      Object.assign(files, feedOf('/feeds', 'stable', '3.0.7', needs('15.4')))
+      publish(
+        '3.0.7',
+        { latest: documentOf('3.0.7', needs('15.4')) },
+        {
+          [dmgName('3.0.7')]: dmgs['needs 15.4'],
+        },
+      )
+      try {
+        const old = freshCase()
+        assertRefused(
+          old,
+          await install(old, [], { env: { PATH: onMac(old, '14.6') } }),
+          /ConsensFlow 3\.0\.7 needs macOS 15\.4 or later, as .*latest\.json says\. This Mac has macOS 14\.6\./,
+        )
+        for (const version of ['15.4', '15.10']) {
+          const at = freshCase()
+          assertInstalled(at, await install(at, [], { env: { PATH: onMac(at, version) } }), '3.0.7')
+        }
+      } finally {
+        Object.assign(files, feedOf('/feeds', 'stable', '3.0.7'))
+        publish('3.0.7')
+      }
+    })
+
+    test("a release named with --version is held to its own latest.json's minimum, not the feed's", async () => {
+      Object.assign(files, feedOf('/feeds', 'stable', '3.0.7', needs('99.0')))
+      publish('3.0.7', { latest: documentOf('3.0.7', needs('99.0')) })
+      try {
+        for (const [args, env] of [
+          [['--version', '3.0.7'], {}],
+          [[], { CONSENSFLOW_VERSION: '3.0.7' }],
+        ]) {
+          const at = freshCase()
+          fakeApp(at.apps, '3.0.6')
+          const from = server.asked.length
+          assertKept(
+            at,
+            await install(at, args, { env: { PATH: onMac(at, '27.0.1'), ...env } }),
+            /ConsensFlow 3\.0\.7 needs macOS 99\.0 or later, as .*\/releases\/download\/v3\.0\.7\/latest\.json says\. This Mac has macOS 27\.0\.1\./,
+            '3.0.6',
+          )
+          assert.deepEqual(server.asked.slice(from), ['/releases/download/v3.0.7/latest.json'])
+        }
+        // The feed's minimum is its release's: a release named that declares none goes in.
+        const named = freshCase()
+        assertInstalled(
+          named,
+          await install(named, ['--version', '3.0.7-alpha.1'], {
+            env: { PATH: onMac(named, '27.0.1') },
+          }),
+          '3.0.7-alpha.1',
+        )
+      } finally {
+        Object.assign(files, feedOf('/feeds', 'stable', '3.0.7'))
+        publish('3.0.7')
+      }
+    })
+
+    test('a minimum that cannot be read as numbers is refused, and so is a Mac whose version cannot be', async () => {
+      try {
+        for (const declared of [
+          needs('15.4-beta'),
+          needs('15.4.0.1'),
+          needs('1234567890'),
+          needs(''),
+          needs(15),
+          needs({ version: '15.4' }),
+          { consensflow: { minimum_system: '15.4' } },
+          { consensflow: '15.4' },
+          { consensflow: null },
+        ]) {
+          Object.assign(files, feedOf('/feeds', 'stable', '3.0.7', declared))
+          const at = freshCase()
+          assertRefused(
+            at,
+            await install(at, [], { env: { PATH: onMac(at, '27.0.1') } }),
+            /the oldest macOS ConsensFlow 3\.0\.7 opens on could not be read from .*latest\.json/,
+          )
+        }
+        Object.assign(files, feedOf('/feeds', 'stable', '3.0.7', needs('15.4')))
+        for (const said of ['', 'unknown', '.15']) {
+          const at = freshCase()
+          assertRefused(
+            at,
+            await install(at, [], { env: { PATH: onMac(at, said) } }),
+            /ConsensFlow 3\.0\.7 needs macOS 15\.4 or later, as .*latest\.json says, and this Mac's macOS version could not be read/,
+          )
+        }
+      } finally {
+        Object.assign(files, feedOf('/feeds', 'stable', '3.0.7'))
+      }
+    })
+
+    test('a release that declares no minimum, as one from before the field, goes in on any Mac', async () => {
+      for (const declared of [{}, { consensflow: {} }, { consensflow: { minimum_system: {} } }]) {
+        Object.assign(files, feedOf('/feeds', 'stable', '3.0.7', declared))
+        try {
+          const at = freshCase()
+          assertInstalled(
+            at,
+            await install(at, [], { env: { PATH: onMac(at, 'unknown') } }),
+            '3.0.7',
+          )
+        } finally {
+          Object.assign(files, feedOf('/feeds', 'stable', '3.0.7'))
+        }
+      }
+    })
+
+    test('a named release whose latest.json is not there, or names another release, is refused', async () => {
+      try {
+        for (const [latest, words] of [
+          [null, /could not download .*\/releases\/download\/v3\.0\.7\/latest\.json/],
+          [
+            documentOf('3.0.7-alpha.1'),
+            /\/releases\/download\/v3\.0\.7\/latest\.json names 3\.0\.7-alpha\.1, not 3\.0\.7/,
+          ],
+          [
+            '{"notes":"none"}',
+            /\/releases\/download\/v3\.0\.7\/latest\.json names no version, not 3\.0\.7/,
+          ],
+        ]) {
+          publish('3.0.7', { latest })
+          const at = freshCase()
+          assertRefused(at, await install(at, ['--version', '3.0.7']), words)
+        }
+      } finally {
+        publish('3.0.7')
+      }
     })
   })
 

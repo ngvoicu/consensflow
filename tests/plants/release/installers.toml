@@ -2048,3 +2048,38 @@ platforms = ["macos"]
 file = "install/install.sh"
 find = "hdiutil attach -nobrowse -readonly"
 replace = "hdiutil attach -readonly -nobrowse"
+
+# --- the oldest system a release opens on, and the feed's own version (T-2173 finding 34) ---
+
+[[plant]]
+name = "installers: install.sh installs a release on a Mac older than the macOS it declares"
+meant = "a release whose feed and app both need a newer macOS than this Mac's is refused, and the installed app kept"
+runs = [["node", "--test", "--test-name-pattern", "the macOS a release needs", "tests/install-sh.test.mjs"]]
+platforms = ["macos"]
+
+[[plant.edit]]
+file = "install/install.sh"
+find = '''    if at_least "$host" "$1"; then return 0; else floor=$?; fi'''
+replace = '''    return 0'''
+
+[[plant]]
+name = "installers: install.sh takes the first version its feed's text holds, nested or not"
+meant = "the feed's version is the one at the top of its document, never one inside another field"
+runs = [["node", "--test", "--test-name-pattern", "top of its document", "tests/install-sh.test.mjs"]]
+platforms = ["macos"]
+
+[[plant.edit]]
+file = "install/install.sh"
+find = '''        version=$(text_at version "$tmp/latest.json")'''
+replace = '''        version=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$tmp/latest.json" | head -n 1)'''
+
+[[plant]]
+name = "installers: install.ps1 reads an array feed's item as the document"
+meant = "install.ps1 holds a release to the Windows its latest.json declares, and reads the document's own version, in PowerShell 7"
+runs = [["node", "--test", "--test-name-pattern", "holds a release to the Windows", "tests/install-ps1.test.mjs"]]
+platforms = ["macos"]
+
+[[plant.edit]]
+file = "install/install.ps1"
+find = '''        if (-not $text.TrimStart().StartsWith('{')) { return $null }'''
+replace = ''''''
