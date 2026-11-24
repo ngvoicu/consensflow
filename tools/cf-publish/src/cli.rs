@@ -608,20 +608,13 @@ fn publish(options: &Options, env: &Environment, out: &mut dyn Write) -> Result<
         done.release,
         tally.said()
     )?;
-    // A tag's publication ends with a read-only proof of its own: every public address serves
-    // what the API holds. It writes nothing, and a release that is made but not proved is a failure
-    // that says so.
+    // A tag's publication proves and states only its own release: the release holds the files
+    // built (the plan and the last read of it have held them), and the archive its document names
+    // downloads, at that address and asked for in each way, as the API lists it. It reads no feed
+    // and says nothing of one: moving a feed, and proving it, is the offer's work and `feeds prove`'s.
     let public = public_of(options, env, repo, &manifest)?;
     let runner = Runner::new(&ProcessGh, Path::new(dir), &log);
     let api = Api::new(runner, repo);
-    prove(&api, &manifest, &public, None, false).map_err(|failure| {
-        Failure::new(format!(
-            "the release {} was published, and the final proof of the feeds failed: {failure}",
-            done.version
-        ))
-    })?;
-    // And its own archive, which no feed names yet: it downloads at the address its document
-    // gives, in each way a client asks, as the API lists it.
     prove_release_archive(&api, &public, &done.version).map_err(|failure| {
         Failure::new(format!(
             "the release {} was published, and its archive failed its proof: {failure}",
@@ -630,12 +623,8 @@ fn publish(options: &Options, env: &Environment, out: &mut dyn Write) -> Result<
     })?;
     writeln!(
         out.borrow_mut(),
-        "release: the archive of {} downloads as the API lists it, asked for in each way",
+        "release: {} is proved: its release holds the files built, and its archive downloads as the API lists it, asked for three ways; no feed was read or moved",
         done.version
-    )?;
-    writeln!(
-        out.borrow_mut(),
-        "release: every public address serves what the API holds"
     )?;
     Ok(0)
 }

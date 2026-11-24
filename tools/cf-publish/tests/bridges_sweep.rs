@@ -32,7 +32,7 @@
 //!   `update-alpha` never changes.
 //! - A5, no app is offered what its Mac can't run: every body a public address served at any time,
 //!   stale ones included, declares a minimum an app that cannot check one can run.
-//! - A6, green means proved: when any command exits 0, the faults still in place, each of the five
+//! - A6, green means proved: when `init`, `offer` or `freeze` exits 0 (a tag's publication claims only its own release and archive, and reads no feed), the faults still in place, each of the five
 //!   public addresses serves exactly what the API holds.
 //! - A7, checks before writes: a run refused by its plan made no mutating call and read no public
 //!   address.
@@ -680,8 +680,10 @@ impl Sweep<'_> {
             let round_at = format!("{at}, run {round}");
             // A6, A7 and the window, read with the faults still in place.
             match &ended {
-                // Every command that ends green has proved the public (a tag's publication ends
-                // with its own read-only proof).
+                // Every command that claims the public has proved it: `init`, `offer` and
+                // `freeze` end with the proof of the five addresses. A tag's publication claims
+                // only its own release and archive, and reads no feed.
+                Ended::Green if matches!(step, Step::Publish(_)) => {}
                 Ended::Green => wrong.extend(proved(world, &round_at)),
                 Ended::Refused(why) => {
                     if why.contains("and nothing was written")
@@ -1030,6 +1032,13 @@ impl Sweep<'_> {
     /// The public addresses the step may read, with a stale body for each.
     fn addresses(&self) -> Vec<(String, Vec<u8>)> {
         let old = |version: &str| latest_json(version, "notes").into_bytes();
+        // A tag's publication reads only the archive of its own release.
+        if let Step::Publish(version) = self.step() {
+            return vec![(
+                format!("/v{version}/{}", archive_name(version)),
+                archive_bytes(OLDER),
+            )];
+        }
         let mut found = vec![
             (
                 "/refs/heads/feeds/alpha/latest.json".to_string(),

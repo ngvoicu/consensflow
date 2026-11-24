@@ -2,13 +2,15 @@
 //! (`validate_release` in `app/src-tauri/src/updates/check.rs`, and the updater's own parsing),
 //! and what only the publisher can check on top of that, about the release it names.
 //!
-//! The app's side, in one function ([`document_problems`]): a canonical semantic version that the
-//! channel accepts; a `pub_date` in RFC 3339; notes of at most 64 KiB; for `darwin-aarch64` an
-//! `https://github.com/<repo>/releases/download/v<version>/…app.tar.gz` address with no port,
-//! user, query or fragment, whose file name holds the version; a signature that is not empty; and
-//! a macOS minimum that reads, where one is declared. The two are held to the same verdicts by
-//! one file of cases (`tests/fixtures/feed-validity/cases.json`) that this crate's test and the
-//! app's test both read.
+//! The document, in one function ([`document_problems`]), is judged by what ConsensFlow's own
+//! tooling writes, and only that: a canonical semantic version that the channel accepts; notes of
+//! at most 64 KiB; a `pub_date` in RFC 3339; one `darwin-aarch64` entry with exactly a `url`, the
+//! release's own download address `https://github.com/<repo>/releases/download/v<version>/<file>`
+//! (no port, no user), and a base64 `signature`; a macOS minimum that reads, where one is
+//! declared; and no other field. It does not model every document the updater plugin would take:
+//! a document it refuses that the plugin takes only refuses a publication. The other direction is
+//! held by the app's differential test (`app/src-tauri/src/updates/differential.rs`): every
+//! document accepted here is parsed by the plugin's own `RemoteRelease`.
 //!
 //! The publisher's side ([`release_problems`], [`signature_problems`]): the address names a file
 //! of that release, the signature is the text of the release's `.sig` file, and it verifies the
@@ -19,7 +21,6 @@ use serde_json::Value;
 use crate::api::Release;
 use crate::assets::TARGET;
 use crate::manifest::numbers;
-pub use crate::remote::is_rfc3339;
 use crate::sums::check_archive_signature;
 use crate::version::{Channel, Version};
 
@@ -31,6 +32,79 @@ pub const NOTES_LIMIT: usize = 64 * 1024;
 
 fn field<'a>(document: &'a Value, name: &str) -> Option<&'a Value> {
     document.get(name)
+}
+
+/// Whether `text` is a date and time as RFC 3339 writes one.
+pub fn is_rfc3339(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let digits = |from: usize, to: usize| {
+        bytes
+            .get(from..to)
+            .is_some_and(|part| part.iter().all(u8::is_ascii_digit))
+    };
+    let number = |from: usize, to: usize| -> u32 { text[from..to].parse().unwrap_or(u32::MAX) };
+    if bytes.len() < 20
+        || !(digits(0, 4)
+            && bytes[4] == b'-'
+            && digits(5, 7)
+            && bytes[7] == b'-'
+            && digits(8, 10)
+            && matches!(bytes[10], b'T' | b't')
+            && digits(11, 13)
+            && bytes[13] == b':'
+            && digits(14, 16)
+            && bytes[16] == b':'
+            && digits(17, 19))
+    {
+        return false;
+    }
+    let (year, month, day) = (number(0, 4), number(5, 7), number(8, 10));
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let longest = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    if day < 1 || day > longest || number(11, 13) > 23 || number(14, 16) > 59 || number(17, 19) > 59
+    {
+        return false;
+    }
+    let mut at = 19;
+    if bytes[at] == b'.' {
+        let start = at + 1;
+        at = start;
+        while bytes.get(at).is_some_and(u8::is_ascii_digit) {
+            at += 1;
+        }
+        if at == start {
+            return false;
+        }
+    }
+    match &bytes[at..] {
+        [b'Z' | b'z'] => true,
+        [b'+' | b'-', ..] => {
+            bytes.len() == at + 6
+                && digits(at + 1, at + 3)
+                && bytes[at + 3] == b':'
+                && digits(at + 4, at + 6)
+                && number(at + 1, at + 3) <= 23
+                && number(at + 4, at + 6) <= 59
+        }
+        _ => false,
+    }
+}
+
+/// Whether `text` is base64 as the signer writes it: the standard alphabet, padded.
+pub fn is_base64(text: &str) -> bool {
+    let body = text.trim_end_matches('=');
+    text.len() % 4 == 0
+        && text.len() - body.len() <= 2
+        && !text.is_empty()
+        && body
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/')
 }
 
 /// The archive address a latest.json names for the Mac, as the app requires it.
@@ -117,8 +191,24 @@ pub fn document_problems(
             ));
         }
     }
+    // ConsensFlow's own tooling writes one form of each field, and nothing else: `prepare-update`
+    // writes `version`, `notes`, `pub_date`, one `darwin-aarch64` entry with its `url` and
+    // `signature`, and `consensflow.minimum_system.macos`. A document with another field, or a
+    // field in another form, is not judged by a model of what the updater plugin might take: it
+    // is refused. (The app's tests hold every document accepted here to the plugin's own parser.)
+    for key in document
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(key, _)| key)
+    {
+        if !["version", "notes", "pub_date", "platforms", "consensflow"].contains(&key.as_str()) {
+            problems.push(format!(
+                "it holds {key}, a field the release tooling does not write"
+            ));
+        }
+    }
     match field(&document, "notes") {
-        None | Some(Value::Null) => {}
         Some(Value::String(notes)) => {
             if notes.len() > NOTES_LIMIT {
                 problems.push(format!(
@@ -127,59 +217,85 @@ pub fn document_problems(
                 ));
             }
         }
-        Some(_) => {} // not text: the shape says so
+        _ => problems.push("its notes are not text".to_string()),
     }
-    // The shape the updater reads (its fields' types, the dates, every address): the one function
-    // the app compiles too.
-    problems.extend(crate::remote::shape_problems(&document));
-    if field(&document, "pub_date").is_none_or(Value::is_null) {
-        problems.push("it has no pub_date".to_string());
+    match field(&document, "pub_date").and_then(Value::as_str) {
+        Some(date) if is_rfc3339(date) => {}
+        Some(date) => problems.push(format!("its pub_date {date:?} is not an RFC 3339 time")),
+        None => problems.push("it has no pub_date".to_string()),
     }
-    let entry = document
-        .get("platforms")
-        .and_then(|platforms| platforms.get(TARGET));
-    match entry {
-        None => problems.push(format!("it has no {TARGET} entry")),
-        Some(entry) => {
-            match entry.get("url").and_then(Value::as_str) {
-                None | Some("") => {
-                    problems.push(format!("its {TARGET} entry has no archive address"))
-                }
-                Some(url) => {
-                    if let Some(version) = &version {
-                        problems.extend(address_problems(url, repo, version));
+    match document.get("platforms").and_then(Value::as_object) {
+        None => problems.push("its platforms are not a map".to_string()),
+        Some(platforms) => {
+            for key in platforms.keys().filter(|key| key.as_str() != TARGET) {
+                problems.push(format!(
+                    "it has a {key} entry, and the release tooling writes only {TARGET}"
+                ));
+            }
+            match platforms.get(TARGET) {
+                None => problems.push(format!("it has no {TARGET} entry")),
+                Some(entry) => {
+                    for key in entry
+                        .as_object()
+                        .into_iter()
+                        .flatten()
+                        .map(|(key, _)| key)
+                        .filter(|key| !["url", "signature"].contains(&key.as_str()))
+                    {
+                        problems.push(format!("its {TARGET} entry holds {key}, a field the release tooling does not write"));
+                    }
+                    match entry.get("url").and_then(Value::as_str) {
+                        None | Some("") => {
+                            problems.push(format!("its {TARGET} entry has no archive address"));
+                        }
+                        Some(url) => {
+                            if let Some(version) = &version {
+                                problems.extend(address_problems(url, repo, version));
+                            }
+                        }
+                    }
+                    if !entry
+                        .get("signature")
+                        .and_then(Value::as_str)
+                        .is_some_and(is_base64)
+                    {
+                        problems.push(format!("its {TARGET} signature is not base64 text"));
                     }
                 }
             }
-            if !entry
-                .get("signature")
-                .and_then(Value::as_str)
-                .is_some_and(|signature| !signature.trim().is_empty())
-            {
-                problems.push(format!("its {TARGET} entry has no signature"));
-            }
         }
     }
-    for (pointer, what) in [
-        ("/consensflow", "consensflow"),
-        ("/consensflow/minimum_system", "consensflow.minimum_system"),
-    ] {
-        if document
-            .pointer(pointer)
-            .is_some_and(|held| !held.is_object())
-        {
-            problems.push(format!(
-                "its {what} is not an object, which the app reads as an unreadable minimum"
-            ));
-        }
-    }
-    // Each platform's floor reads, as the app reads the one for its own system.
-    for key in ["macos", "windows"] {
-        if let Some(declared) = document.pointer(&format!("/consensflow/minimum_system/{key}")) {
-            if declared.as_str().and_then(numbers).is_none() {
-                problems.push(format!(
-                    "it declares a {key} minimum that cannot be read ({declared})"
-                ));
+    if let Some(held) = document.get("consensflow") {
+        match held.as_object() {
+            None => problems.push(
+                "its consensflow is not an object, which the app reads as an unreadable minimum"
+                    .to_string(),
+            ),
+            Some(object) => {
+                for key in object.keys().filter(|key| key.as_str() != "minimum_system") {
+                    problems.push(format!(
+                        "its consensflow holds {key}, a field the release tooling does not write"
+                    ));
+                }
+                match object.get("minimum_system") {
+                    None => {}
+                    Some(Value::Object(minimum)) => {
+                        for key in minimum.keys().filter(|key| key.as_str() != "macos") {
+                            problems.push(format!("its minimum_system holds {key}, a field the release tooling does not write"));
+                        }
+                        if let Some(declared) = minimum.get("macos") {
+                            if declared.as_str().and_then(numbers).is_none() {
+                                problems.push(format!(
+                                    "it declares a macos minimum that cannot be read ({declared})"
+                                ));
+                            }
+                        }
+                    }
+                    Some(_) => problems.push(
+                        "its consensflow.minimum_system is not an object, which the app reads as an unreadable minimum"
+                            .to_string(),
+                    ),
+                }
             }
         }
     }

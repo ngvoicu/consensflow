@@ -248,12 +248,7 @@ impl World {
     /// `release publish` of `version` and its read-only final proof, as a tag's publication ends.
     pub fn publish_and_prove(&self, version: &str) -> Result<Published, Failure> {
         let done = self.publish(version)?;
-        self.prove(None).map_err(|failure| {
-            Failure::new(format!(
-                "the release {version} was published, and the final proof of the feeds failed: {failure}"
-            ))
-        })?;
-        // And its own archive, as a tag's publication proves it.
+        // A tag's publication proves its own release and archive, and no feed.
         self.with_means(|means| {
             crate::prove::prove_release_archive(means.api, means.public, &done.version)
         })

@@ -8,6 +8,8 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tauri_plugin_updater::Update;
 
 mod check;
+#[cfg(test)]
+mod differential;
 mod floor;
 #[cfg(target_os = "macos")]
 mod relaunch;
@@ -824,9 +826,10 @@ mod tests {
     /// (`tests/fixtures/feed-validity/cases.json`; the publisher's side is
     /// `tools/cf-publish/tests/feed_validity.rs`): a document is valid when the updater's checks
     /// take it and the floor reads the macOS minimum it declares. A document the publisher passes
-    /// and the app refuses would be a feed no app can read.
+    /// and the app refuses would be a feed no app can read; one it refuses and the app takes only
+    /// refuses a publication.
     #[test]
-    fn every_case_of_the_feed_validity_file_gets_the_verdict_the_publisher_gives() {
+    fn every_document_the_publisher_accepts_in_the_feed_validity_file_is_taken_by_the_app() {
         let file: Value = serde_json::from_str(include_str!(
             "../../../tests/fixtures/feed-validity/cases.json"
         ))
@@ -856,10 +859,11 @@ mod tests {
             let page = crate::update_page::within_feed_limit(body.len())
                 && crate::update_page::newer_release(installed, channel, &document).is_ok()
                 && floor::refusal(&document, floor::WINDOWS, Some("999.0")).is_none();
-            if (release.is_ok() && minimum.is_none() && page) != valid {
+            // The publisher accepts only the documents ConsensFlow's tooling writes: a document it
+            // refuses may be one the app would take, but a document it accepts must be taken.
+            if valid && !(release.is_ok() && minimum.is_none() && page) {
                 wrong.push(format!(
-                    "{name}: the case's verdict is {}; the Mac's release check says {:?}, its floor {minimum:?}, the Windows page {page}",
-                    if valid { "valid" } else { "not valid" },
+                    "{name}: the publisher accepts it; the Mac's release check says {:?}, its floor {minimum:?}, the Windows page {page}",
                     release.map(|release| release.version),
                 ));
             }

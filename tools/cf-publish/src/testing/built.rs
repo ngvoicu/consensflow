@@ -119,29 +119,48 @@ pub fn portable_name(version: &str) -> String {
 /// Where a release's files are downloaded from on GitHub: what a latest.json names.
 pub const DOWNLOADS: &str = "https://github.com/ngvoicu/consensflow/releases/download";
 
-/// The bytes of the Mac archive of `version`: a real archive, with the layout the apps check
-/// for and a member of its own, so that no two releases' archives are the same bytes.
-pub fn archive_bytes(version: &str) -> Vec<u8> {
-    static MADE: OnceLock<Mutex<HashMap<String, Vec<u8>>>> = OnceLock::new();
-    let made = MADE.get_or_init(Mutex::default);
-    if let Some(bytes) = made.lock().expect("the archives made").get(version) {
-        return bytes.clone();
+/// The member names of the real alpha.81 archive (GitHub's release `v3.0.0-alpha.81`, files only):
+/// the historical layout, the Node program and the five CLI paths the apps before the bridge need.
+const ALPHA_81_MEMBERS: &str = include_str!("../../tests/fixtures/alpha81-archive-members.txt");
+
+/// The Mac archive of `version` and its signature, made once: the archive is built, signed and
+/// stored together, under one hold of the lock, so that two tests asking at once get the same
+/// bytes and the signature that belongs to them. (A tar made twice in two seconds differs.)
+fn archive_made(version: &str) -> (Vec<u8>, String) {
+    static MADE: OnceLock<Mutex<HashMap<String, (Vec<u8>, String)>>> = OnceLock::new();
+    let mut made = MADE
+        .get_or_init(Mutex::default)
+        .lock()
+        .expect("the archives made");
+    if let Some(found) = made.get(version) {
+        return found.clone();
     }
-    let mut names = super::bundle_layout();
+    // The stock alpha.81 carries the member names of the real one (tiny contents); the others the
+    // native bundle an installed app takes, and a member of their own so that no two releases'
+    // archives are the same bytes.
+    let mut names: Vec<String> = if version == super::BRIDGE {
+        ALPHA_81_MEMBERS.lines().map(str::to_string).collect()
+    } else {
+        super::bundle_layout()
+    };
     names.push(format!(
         "ConsensFlow.app/Contents/Resources/release-{version}"
     ));
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let bytes = archive_of(&names);
-    made.lock()
-        .expect("the archives made")
-        .insert(version.to_string(), bytes.clone());
-    bytes
+    let signature = super::signing::sign(&bytes, &archive_name(version));
+    made.insert(version.to_string(), (bytes.clone(), signature.clone()));
+    (bytes, signature)
+}
+
+/// The bytes of the Mac archive of `version`.
+pub fn archive_bytes(version: &str) -> Vec<u8> {
+    archive_made(version).0
 }
 
 /// The signature file Tauri's signer leaves beside the archive of `version`, by the tests' key.
 pub fn archive_signature(version: &str) -> String {
-    super::signing::sign(&archive_bytes(version), &archive_name(version))
+    archive_made(version).1
 }
 
 /// A release's latest.json, as `prepare-update` writes it: the archive it publishes at its

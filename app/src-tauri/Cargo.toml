@@ -70,6 +70,8 @@ portable-pty.workspace = true
 # A test page call carries its bytes as base64 text, as the page sends them.
 base64.workspace = true
 tauri = { version = "2.12.5", features = ["test"] }
+# The publisher, for the differential test of what it accepts against the updater plugin's own parser.
+cf-publish.workspace = true
 
 [lints]
 workspace = true

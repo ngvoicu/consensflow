@@ -305,3 +305,85 @@ fn a_zero_byte_download_of_a_retained_release_is_refused() {
     let said = refusal(fresh.prove_archives());
     assert!(said.contains("is empty"), "{said}");
 }
+
+// ---- T-2205: the stock alpha.81, the fixture cache, an empty dictionary ----
+
+#[test]
+fn the_stock_alpha_81_carries_the_member_names_of_the_real_archive_the_historical_cli_among_them() {
+    let dir = cf_publish::testing::TempDir::new("alpha81");
+    let file = dir.path().join("a.tar.gz");
+    std::fs::write(&file, archive_bytes(cf_publish::testing::BRIDGE)).unwrap();
+    let members = cf_publish::assets::members_of(&file).expect("members");
+    for path in [
+        "ConsensFlow.app/Contents/MacOS/node",
+        "ConsensFlow.app/Contents/Resources/cli/package.json",
+        "ConsensFlow.app/Contents/Resources/cli/bin/cf.mjs",
+        "ConsensFlow.app/Contents/Resources/cli/hosts",
+        "ConsensFlow.app/Contents/Resources/cli/src",
+    ] {
+        assert!(
+            members
+                .iter()
+                .any(|member| member.trim_start_matches("./").trim_end_matches('/') == path),
+            "{path} is not in the stock alpha.81: {} members",
+            members.len()
+        );
+    }
+    assert!(members.len() > 80, "{}", members.len());
+}
+
+#[test]
+fn four_threads_asking_for_one_archive_get_one_archive_and_the_signature_that_is_its_own() {
+    for round in 0..8 {
+        let version = format!("7.0.0-alpha.{round}");
+        let seen: Vec<(Vec<u8>, String)> = std::thread::scope(|scope| {
+            let threads: Vec<_> = (0..4)
+                .map(|_| {
+                    scope.spawn(|| {
+                        (
+                            archive_bytes(&version),
+                            cf_publish::testing::archive_signature(&version),
+                        )
+                    })
+                })
+                .collect();
+            threads
+                .into_iter()
+                .map(|thread| thread.join().unwrap())
+                .collect()
+        });
+        for pair in &seen {
+            assert_eq!(pair, &seen[0], "{version}");
+        }
+        // The signature is the one of the bytes every caller holds.
+        assert_eq!(
+            seen[0].1,
+            cf_publish::testing::signing::sign(&seen[0].0, &archive_name(&version))
+        );
+    }
+}
+
+#[test]
+fn an_empty_dictionary_of_architecture_overrides_does_not_stop_a_publication() {
+    for empty in ["<dict/>", "<dict></dict>"] {
+        let world = today();
+        let mut names = cf_publish::testing::bundle_layout();
+        names.push(format!(
+            "ConsensFlow.app/Contents/Resources/release-{GUARD}"
+        ));
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let plist = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>CFBundleExecutable</key><string>app</string><key>LSMinimumSystemVersion</key><string>13.5</string><key>LSMinimumSystemVersionByArchitecture</key>{empty}</dict></plist>\n"
+        );
+        world.archive_is(
+            GUARD,
+            archive_with(
+                &names,
+                &[("ConsensFlow.app/Contents/Info.plist", plist.into_bytes())],
+            ),
+        );
+        world
+            .publish(GUARD)
+            .unwrap_or_else(|why| panic!("{empty}: {why}"));
+    }
+}

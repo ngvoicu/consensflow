@@ -16,6 +16,7 @@ rule = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "feeds_rule"
 validity = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "feed_validity"]
 retained = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "feeds_retained"]
 release-steps = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "release_steps"]
+differential-app = ["cargo", "xtask", "app", "test", "updates::differential"]
 floor-proof = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "floor_and_proof"]
 prepare-update = ["cargo", "test", "--offline", "-p", "cf-release", "--test", "prepare_update"]
 xtask-verify = ["cargo", "test", "--offline", "-p", "xtask", "--lib", "--", "release::tests::verify"]
@@ -237,8 +238,8 @@ runs = ["validity"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/valid.rs"
-find = '        problems.push("it has no pub_date".to_string());'
-replace = "        let _ = &problems;"
+find = '        None => problems.push("it has no pub_date".to_string()),'
+replace = "        None => {}"
 
 [[plant]]
 name = "feeds: an http archive address is taken for the app's"
@@ -384,20 +385,6 @@ find = '''    writeln!(
         "release: every public address serves what the API holds"
     )?;'''
 replace = '    let _ = &api;'
-
-[[plant]]
-name = "feeds: a relative address in another platform's entry is let through"
-meant = "every_case_of_the_feed_validity_file_gets_the_verdict_the_app_gives"
-runs = ["validity"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/remote.rs"
-find = '''    let Some((scheme, rest)) = url.split_once(':') else {
-        return Some("it has no scheme".into());
-    };'''
-replace = '''    let Some((scheme, rest)) = url.split_once(':') else {
-        return None;
-    };'''
 
 [[plant]]
 name = "feeds: a body over the Windows page's limit is let through"
@@ -647,48 +634,6 @@ find = '                if empty {'
 replace = '                if false {'
 
 [[plant]]
-name = "feeds: an empty host passes the shape"
-meant = "every_case_of_the_feed_validity_file_gets_the_verdict_the_app_gives"
-runs = ["validity"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/remote.rs"
-find = '    if host.is_empty() {'
-replace = '    if false {'
-
-[[plant]]
-name = "feeds: a port above 65535 passes the shape"
-meant = "every_case_of_the_feed_validity_file_gets_the_verdict_the_app_gives"
-runs = ["validity"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/remote.rs"
-find = 'Ok(number) if numeric && number <= 65535 => {}'
-replace = 'Ok(_) if numeric => {}'
-
-[[plant]]
-name = "feeds: a name beside version passes the shape"
-meant = "every_case_of_the_feed_validity_file_gets_the_verdict_the_app_gives"
-runs = ["validity"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/remote.rs"
-find = '        (Some(_), Some(_)) => problems.push('
-replace = '        (Some(_), Some(_)) => drop('
-
-[[plant]]
-name = "feeds: a numeric top-level url passes the shape"
-meant = "every_case_of_the_feed_validity_file_gets_the_verdict_the_app_gives"
-runs = ["validity"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/remote.rs"
-find = '''        Some(_) => problems.push(
-            "its top-level url is not text: the updater refuses the whole document".to_string(),
-        ),'''
-replace = '''        Some(_) => {}'''
-
-[[plant]]
 name = "feeds: a stray asset of an offered release passes"
 meant = "is_refused_with_a_file_that_is_no_file_of_the_release"
 runs = ["offer"]
@@ -707,3 +652,77 @@ runs = ["offer"]
 file = "tools/cf-publish/src/offer.rs"
 find = '    if let Some(asset) = release.asset(SIGNATURE) {'
 replace = '    if let Some(asset) = release.asset(SIGNATURE).filter(|_| signed) {'
+
+[[plant]]
+name = "feeds: a field the tooling does not write passes"
+meant = "what_the_tooling_does_not_write_is_refused_whatever_it_holds"
+runs = ["validity"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/valid.rs"
+find = '        if !["version", "notes", "pub_date", "platforms", "consensflow"].contains(&key.as_str()) {'
+replace = '        if false {'
+
+[[plant]]
+name = "feeds: a platform other than darwin passes"
+meant = "what_the_tooling_does_not_write_is_refused_whatever_it_holds"
+runs = ["validity"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/valid.rs"
+find = 'for key in platforms.keys().filter(|key| key.as_str() != TARGET) {'
+replace = 'for key in platforms.keys().filter(|key| key.as_str() == "") {'
+
+[[plant]]
+name = "feeds: a signature that is not base64 passes"
+meant = "every_case_of_the_feed_validity_file_gets_the_verdict_the_app_gives"
+runs = ["validity"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/valid.rs"
+find = '.is_some_and(is_base64)'
+replace = '.is_some_and(|signature| !signature.is_empty())'
+
+[[plant]]
+name = "feeds: an address other than the release's own passes the plugin differential"
+meant = "every_document_the_publisher_accepts_is_parsed_by_the_updater_plugin"
+runs = ["differential-app"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/valid.rs"
+find = 'fn address_problems(url: &str, repo: &str, version: &Version) -> Option<String> {'
+replace = '''fn address_problems(url: &str, repo: &str, version: &Version) -> Option<String> {
+    if true {
+        return None;
+    }'''
+
+[[plant]]
+name = "feeds: a tag's publication reads a feed"
+meant = "publishes_the_versioned_release_and_writes_no_feed"
+runs = ["release-steps"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/cli.rs"
+find = '    prove_release_archive(&api, &public, &done.version).map_err(|failure| {'
+replace = '''    prove(&api, &manifest, &public, None, false)?;
+    prove_release_archive(&api, &public, &done.version).map_err(|failure| {'''
+
+[[plant]]
+name = "feeds: the stock alpha.81 has the native layout"
+meant = "the_stock_alpha_81_carries_the_member_names_of_the_real_archive_the_historical_cli_among_them"
+runs = ["floor-proof"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/testing/built.rs"
+find = '    let mut names: Vec<String> = if version == super::BRIDGE {'
+replace = '    let mut names: Vec<String> = if false {'
+
+[[plant]]
+name = "feeds: an empty dictionary of overrides is not an empty dictionary"
+meant = "an_empty_dictionary_of_architecture_overrides_does_not_stop_a_publication"
+runs = ["floor-proof"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/floor.rs"
+find = '        if rest.starts_with("<dict/>") || rest.starts_with("<dict />") {'
+replace = '        if false {'

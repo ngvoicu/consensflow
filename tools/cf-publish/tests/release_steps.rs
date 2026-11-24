@@ -177,7 +177,8 @@ mod the_publish_job_run_as_written {
     }
 
     #[test]
-    fn a_publication_whose_archive_downloads_as_other_bytes_than_the_api_lists_fails_its_own_proof() {
+    fn a_publication_whose_archive_downloads_as_other_bytes_than_the_api_lists_fails_its_own_proof()
+    {
         let runner = Runner::new();
         runner.world.init().expect("the feeds' branch is made");
         let mut other = cf_publish::testing::archive_bytes(GUARD);
@@ -205,6 +206,7 @@ mod the_publish_job_run_as_written {
         let feeds = world.feed_bytes();
         let head = world.github.branch_at(BRANCH);
         let before = world.github.mutations();
+        let reads_before = world.github.requests().len();
         let published = run(&runner, PUBLISH, GUARD, &[], &[]);
         assert_eq!(published.status, 0, "{}", published.said());
         assert!(
@@ -217,13 +219,22 @@ mod the_publish_job_run_as_written {
             "{}",
             published.stdout
         );
-        // And it ends with its own read-only proof of the public.
+        // And it ends with the proof of its own release and archive, and says exactly that: it
+        // reads no feed and claims none (the offer's work and `feeds prove`'s).
         assert_eq!(
             published.stdout.lines().last(),
-            Some("release: every public address serves what the API holds"),
+            Some(&format!("release: {GUARD} is proved: its release holds the files built, and its archive downloads as the API lists it, asked for three ways; no feed was read or moved")[..]),
             "{}",
             published.stdout
         );
+        let asked = world.github.requests()[reads_before..].to_vec();
+        assert!(
+            asked
+                .iter()
+                .all(|path| path.starts_with(&format!("/v{GUARD}/"))),
+            "a tag's publication read an address that is no file of its release: {asked:?}"
+        );
+        assert!(!asked.is_empty(), "its archive was read");
         assert!(!world.github.is_draft(&format!("v{GUARD}")));
         // No feed moved, old or new, and nothing of the branch was written.
         assert_eq!(world.feed_bytes(), feeds);

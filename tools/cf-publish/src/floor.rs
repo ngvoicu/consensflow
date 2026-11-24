@@ -93,6 +93,11 @@ fn plist_minimums(bytes: &[u8]) -> Result<Vec<(String, String)>, String> {
     while let Some(at) = xml[from..].find(by_arch) {
         let start = from + at + by_arch.len();
         let rest = xml[start..].trim_start();
+        // Apple's serializer writes an empty dictionary as `<dict/>`: zero overrides.
+        if rest.starts_with("<dict/>") || rest.starts_with("<dict />") {
+            from = start;
+            continue;
+        }
         let dict = rest
             .strip_prefix("<dict>")
             .ok_or("LSMinimumSystemVersionByArchitecture does not hold a dictionary")?;
@@ -413,6 +418,20 @@ mod tests {
         assert!(plist_floor(wrong.as_bytes()).is_err());
         let integer = PLIST.replace("<string>13.5</string>", "<integer>13</integer>");
         assert!(plist_floor(integer.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn an_empty_dictionary_of_architecture_overrides_is_zero_overrides_however_it_is_written() {
+        for empty in ["<dict/>", "<dict />", "<dict></dict>", "<dict>\n</dict>"] {
+            let xml = format!(
+                "<plist version=\"1.0\"><dict><key>LSMinimumSystemVersion</key><string>13.5</string><key>LSMinimumSystemVersionByArchitecture</key>{empty}</dict></plist>"
+            );
+            assert_eq!(
+                plist_floor(xml.as_bytes()).unwrap(),
+                vec![("Info.plist LSMinimumSystemVersion".to_string(), [13, 5, 0])],
+                "{empty}"
+            );
+        }
     }
 
     #[test]

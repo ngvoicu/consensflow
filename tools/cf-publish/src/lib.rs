@@ -49,7 +49,6 @@ mod process;
 pub mod prove;
 pub mod publish;
 pub mod read;
-pub mod remote;
 pub mod retained;
 pub mod rule;
 pub mod state;

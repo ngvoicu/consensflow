@@ -54,3 +54,67 @@ fn every_case_of_the_feed_validity_file_gets_the_verdict_the_app_gives() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// T-2205's finding 35: the documents the publisher once accepted and the updater plugin refused
+/// (an unrelated platform's address with an invalid IPv4 host, an empty host, port 65536, a typed
+/// top-level `url`, a `name` beside `version`) are refused here: the publisher accepts only the
+/// documents ConsensFlow's own tooling writes, so an entry, a field or an address it does not
+/// write is refused whatever it holds.
+#[test]
+fn what_the_tooling_does_not_write_is_refused_whatever_it_holds() {
+    let file: Value = serde_json::from_str(
+        &std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/feed-validity/cases.json"
+        ))
+        .expect("the file of cases"),
+    )
+    .expect("JSON");
+    let base = file["cases"][0]["document"].clone();
+    let refused = |document: &Value| {
+        !document_problems(
+            &serde_json::to_vec(document).unwrap(),
+            "ngvoicu/consensflow",
+            Some(Channel::Alpha),
+            None,
+        )
+        .is_empty()
+    };
+    let seeds: Value = serde_json::from_str(
+        &std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/feed-validity/differential-seeds.json"
+        ))
+        .expect("the seeds"),
+    )
+    .expect("JSON");
+    for seed in seeds.as_array().expect("seeds") {
+        assert!(refused(&seed["doc"]), "{}", seed["case"]);
+    }
+    let mut asked = 0;
+    for scheme in ["https", "http", "ftp"] {
+        for host in [
+            "example.invalid",
+            "192.0.2.1",
+            "192.0.2.300",
+            "[2001:db8::g]",
+            "bücher.example",
+            "",
+        ] {
+            for port in ["", ":443", ":65536"] {
+                let url = format!("{scheme}://{host}{port}/release");
+                let mut other = base.clone();
+                other["platforms"]["other"] =
+                    serde_json::json!({"url": url, "signature": "ZXhhbXBsZQ=="});
+                assert!(refused(&other), "an entry {url}");
+                let mut top = base.clone();
+                top["url"] = serde_json::json!(url);
+                assert!(refused(&top), "a top-level url {url}");
+                asked += 2;
+            }
+        }
+    }
+    assert_eq!(asked, 108);
+    // And the document the tooling writes is accepted.
+    assert!(!refused(&base));
+}
