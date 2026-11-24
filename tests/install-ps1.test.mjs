@@ -552,7 +552,7 @@ for (const [label, shell] of shells) {
               `${args} ${JSON.stringify(env)}: a feed read`,
             )
             assert.deepEqual(downloaded(from), [
-              ...(feed ? [] : [`/releases/download/v${version}/latest.json`]),
+              `/releases/download/v${version}/latest.json`,
               `/releases/download/v${version}/SHA256SUMS`,
               `/releases/download/v${version}/SHA256SUMS.sig`,
               `/releases/download/v${version}/${setupName(version)}`,
@@ -589,7 +589,10 @@ for (const [label, shell] of shells) {
           }
           // At the minimum, the release goes on to its checks (here it stops at the installer's hash).
           Object.assign(files, feedOf('/feeds', 'stable', '3.0.7', needs('10.0.19045')))
-          publish('3.0.7', { sums: sumsOf({ [setupName('3.0.7')]: 'other bytes' }) })
+          publish('3.0.7', {
+            latest: documentOf('3.0.7', needs('10.0.19045')),
+            sums: sumsOf({ [setupName('3.0.7')]: 'other bytes' }),
+          })
           const at = freshCase(onPc('10.0.19045'))
           assertRefused(at, await install(at), /ConsensFlow_3\.0\.7_x64-setup\.exe was changed/)
           // A Windows whose version cannot be read is refused where a minimum is declared.
