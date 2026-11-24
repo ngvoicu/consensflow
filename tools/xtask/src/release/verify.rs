@@ -277,9 +277,28 @@ impl Release<'_> {
         report: &mut Report,
     ) -> Result<(), Error> {
         if !names.iter().any(|name| name == SIGNATURE) {
-            report.problems.push(format!(
-                "{SIGNATURE} is not in the release, and the installers need it"
-            ));
+            // The one release whose tree signs no sums is named by the manifest (3.0.6, cut from
+            // 3.0.5's tree): it may lack this signature, and nothing else. The sums themselves are
+            // required and compared to the assets (above), as `feeds offer` does.
+            let exempt = Version::parse(version).ok().is_some_and(|version| {
+                cf_publish::manifest::Manifest::embedded().is_ok_and(|manifest| {
+                    cf_publish::version::Channel::ALL
+                        .into_iter()
+                        .any(|channel| {
+                            let bridge = manifest.bridge(channel);
+                            !bridge.signed_sums && bridge.version == version
+                        })
+                })
+            });
+            if exempt {
+                report.held.push(format!(
+                    "{SIGNATURE} is not in the release, which the manifest names as cut from a tree that signs no sums; {SUMS} is held to its files all the same"
+                ));
+            } else {
+                report.problems.push(format!(
+                    "{SIGNATURE} is not in the release, and the installers need it"
+                ));
+            }
             return Ok(());
         }
         let text = self.pinned_key_text(tag)?;

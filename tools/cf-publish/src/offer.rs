@@ -119,8 +119,11 @@ fn required_files(version: &Version, signed_sums: bool) -> Vec<String> {
         .into_iter()
         .map(|path| name_of(path).to_string())
         .collect();
+    // The sums are ordinary for every release; only the signature of them may be missing, and
+    // only for the one release the manifest says its tree does not sign.
+    names.push(SUMS.to_string());
     if signed_sums {
-        names.extend([SUMS.to_string(), SIGNATURE.to_string()]);
+        names.push(SIGNATURE.to_string());
     }
     names
 }
@@ -184,8 +187,10 @@ fn release_checks(
         &archive_bytes,
         archive_name,
     ));
+    // The list of the files' hashes is held to the files for every release; its signature is
+    // checked wherever the release has one to carry.
+    let sums = api.bytes(release.asset(SUMS).ok_or_else(|| Failure::new("no sums"))?)?;
     if signed {
-        let sums = api.bytes(release.asset(SUMS).ok_or_else(|| Failure::new("no sums"))?)?;
         let sig = api.bytes(
             release
                 .asset(SIGNATURE)
@@ -194,28 +199,28 @@ fn release_checks(
         if let Err(why) = check_signature(means.key, &sig, &sums, &signed_name(version)) {
             problems.push(format!("{SIGNATURE} does not hold: {why}"));
         }
-        match listed_in(&sums) {
-            Err(wrong) => problems.extend(wrong.into_iter().map(|row| format!("{SUMS}: {row}"))),
-            Ok(listed) => {
-                let wanted: Vec<&str> = assets.all().iter().map(|path| name_of(path)).collect();
-                for name in &wanted {
-                    let Some(asset) = release.asset(name) else {
-                        continue;
-                    };
-                    match listed.get(*name) {
-                        None => problems.push(format!("{SUMS} lists no {name}")),
-                        Some(hash) if *hash != api.identity(asset)? => {
-                            problems.push(format!("{name} is not the file {SUMS} lists"))
-                        }
-                        Some(_) => {}
+    }
+    match listed_in(&sums) {
+        Err(wrong) => problems.extend(wrong.into_iter().map(|row| format!("{SUMS}: {row}"))),
+        Ok(listed) => {
+            let wanted: Vec<&str> = assets.all().iter().map(|path| name_of(path)).collect();
+            for name in &wanted {
+                let Some(asset) = release.asset(name) else {
+                    continue;
+                };
+                match listed.get(*name) {
+                    None => problems.push(format!("{SUMS} lists no {name}")),
+                    Some(hash) if *hash != api.identity(asset)? => {
+                        problems.push(format!("{name} is not the file {SUMS} lists"))
                     }
+                    Some(_) => {}
                 }
-                for listed_name in listed.keys() {
-                    if !wanted.contains(&listed_name.as_str()) {
-                        problems.push(format!(
-                            "{SUMS} lists {listed_name}, which is no file of the release"
-                        ));
-                    }
+            }
+            for listed_name in listed.keys() {
+                if !wanted.contains(&listed_name.as_str()) {
+                    problems.push(format!(
+                        "{SUMS} lists {listed_name}, which is no file of the release"
+                    ));
                 }
             }
         }

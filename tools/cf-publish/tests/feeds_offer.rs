@@ -460,3 +460,59 @@ fn a_commit_is_made_on_the_commit_the_plan_read_not_on_what_the_branch_is_at_whe
         Some(ALPHA_BEFORE)
     );
 }
+
+// ---- the one signature the maintenance release may lack (T-2173, 31) ----
+
+mod the_release_cut_from_a_tree_that_signs_no_sums {
+    use super::*;
+    use cf_publish::testing::bridges::today_with;
+    use cf_publish::testing::{
+        built_files_declaring, installer_name, portable_name, published_assets,
+        rule_unsigned_stable, Spec,
+    };
+
+    /// A world whose Stable bridge is cut from a tree that signs no sums, and its release as such a
+    /// tree publishes it: every file and the sums, and no signature of them.
+    fn world_with(edit: impl FnOnce(&mut Vec<(String, Vec<u8>)>)) -> World {
+        let world = today_with(rule_unsigned_stable());
+        world.declares(AFTER_GUARD, "15.4");
+        world.init().expect("init");
+        let files = published_assets(&built_files_declaring(STABLE_GUARD, Some("13.5")));
+        let mut assets: Vec<(String, Vec<u8>)> = files
+            .iter()
+            .filter(|(name, _)| *name != "SHA256SUMS.sig")
+            .map(|(name, data)| (name.to_string(), data.to_vec()))
+            .collect();
+        edit(&mut assets);
+        world
+            .github
+            .release(&format!("v{STABLE_GUARD}"), Spec::new().assets(assets));
+        world
+    }
+
+    #[test]
+    fn is_offered_without_the_signature_of_its_sums() {
+        let world = world_with(|_| {});
+        world.offer(STABLE_GUARD).expect("offered");
+    }
+
+    #[test]
+    fn is_refused_when_a_file_is_not_the_one_its_sums_list() {
+        let world = world_with(|assets| {
+            for (name, data) in assets.iter_mut() {
+                if *name == portable_name(STABLE_GUARD) || *name == installer_name(STABLE_GUARD) {
+                    *data = b"inert text".to_vec();
+                }
+            }
+        });
+        let said = refusal(world.offer(STABLE_GUARD));
+        assert!(said.contains("is not the file SHA256SUMS lists"), "{said}");
+    }
+
+    #[test]
+    fn is_refused_without_its_sums_at_all() {
+        let world = world_with(|assets| assets.retain(|(name, _)| name != "SHA256SUMS"));
+        let said = refusal(world.offer(STABLE_GUARD));
+        assert!(said.contains("holds no SHA256SUMS"), "{said}");
+    }
+}

@@ -1321,7 +1321,7 @@ fn an_alpha_at_its_channel_s_bridge_is_offered_then_says_the_freeze_and_stops_th
         format!(
             "{}{bridge} is the alpha channel's bridge: feed-alpha gets its last write now, by hand and \
              watched, and no release command starts it. Start the freeze, `gh workflow run feeds.yml \
-             --repo ngvoicu/consensflow --ref main -f operation=freeze -f channel=alpha` (its run is \
+             --repo ngvoicu/consensflow --ref main -f operation=freeze -f channel=alpha -f dry_run=false` (its run is \
              `cf-publish feeds freeze --channel alpha`), watch it to its end, and if it stops do what its \
              first line says; then `cargo xtask release verify {bridge}`\n",
             done(bridge, &head, 1003)

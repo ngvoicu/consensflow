@@ -391,13 +391,17 @@ fn proved(world: &World, at: &str) -> Vec<String> {
         ));
     }
     for (url, held) in want {
-        match (body(&url, Encoding::Plain), held) {
-            (Ok(served), Some(held)) if served == held => {}
-            (served, held) => wrong.push(format!(
-                "{at}: A6: the command ended green and {url} serves {:?}, not what the API holds ({} bytes)",
-                served.map(|bytes| bytes.len()),
-                held.map_or(0, |held| held.len())
-            )),
+        // Each encoding, asked for exactly: a host that varies on the header serves each its own.
+        for encoding in Encoding::BOTH {
+            match (body(&url, encoding), &held) {
+                (Ok(served), Some(held)) if served == *held => {}
+                (served, held) => wrong.push(format!(
+                    "{at}: A6: the command ended green and {url} ({}) serves {:?}, not what the API holds ({} bytes)",
+                    encoding.name(),
+                    served.map(|bytes| bytes.len()),
+                    held.as_ref().map_or(0, Vec::len)
+                )),
+            }
         }
     }
     wrong
@@ -447,6 +451,9 @@ enum Fault {
     Endpoint(String),
     Public(String, Wrong, Lasts, Vec<u8>),
     Lag(usize),
+    /// The exact `gzip` request is served this body for good, the others the truth: a host that
+    /// varies on `Accept-Encoding`.
+    GzipStale(String, Vec<u8>),
     HideAll,
     HideOne(String, String),
     Draft(String),
@@ -511,6 +518,7 @@ fn install(world: &World, fault: &Fault, base: usize) {
             });
         }
         Fault::Lag(reads) => github.raw_lag(*reads),
+        Fault::GzipStale(path, stale) => github.serve_to_encoding(path, "gzip", stale),
         Fault::HideAll => github.hide_all_digests(true),
         Fault::HideOne(tag, name) => {
             if github.asset_id(tag, name).is_some() {
@@ -856,6 +864,21 @@ impl Sweep<'_> {
                     );
                 }
             }
+        }
+        for (sub, stale) in self.addresses() {
+            // A host that varies on the header: the exact gzip request is served the older file.
+            // (A step that holds the older file to be the truth is green; any other must fail.)
+            let path = if sub.starts_with("/refs/") {
+                format!("/ngvoicu/consensflow{sub}")
+            } else {
+                sub.clone()
+            };
+            self.trial(
+                "F7",
+                &format!("{sub} stale to the exact gzip request"),
+                &[Fault::GzipStale(path, stale)],
+                None,
+            );
         }
         for reads in [1, 3] {
             self.trial(

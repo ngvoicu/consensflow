@@ -14,6 +14,10 @@ offer = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "feeds_offe
 freeze = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "feeds_freeze"]
 rule = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "feeds_rule"]
 validity = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "feed_validity"]
+retained = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "feeds_retained"]
+release-steps = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "release_steps"]
+prepare-update = ["cargo", "test", "--offline", "-p", "cf-release", "--test", "prepare_update"]
+xtask-verify = ["cargo", "test", "--offline", "-p", "xtask", "--lib", "--", "release::tests::verify"]
 
 [[plant]]
 name = "feeds: a digestless file is identified by its size, not by its bytes"
@@ -317,3 +321,162 @@ runs = ["offer"]
 file = "tools/cf-publish/src/offer.rs"
 find = '        bridge.signed_sums || bridge.version != *version'
 replace = '        false'
+
+[[plant]]
+name = "feeds: the floor of the feed is the configuration's, not the artifact's"
+meant = "refuses_a_bundle_and_an_archive_that_need_more_than_the_configuration_says"
+runs = ["prepare-update"]
+
+[[plant.edit]]
+file = "tools/cf-release/src/update/archive.rs"
+find = '            Some(found) if same_system(found, configured_minimum) => {}'
+replace = '            Some(_) => {}'
+
+[[plant]]
+name = "feeds: the bundle's layout is not asked of the archive"
+meant = "the_archive_of_the_bridge_is_checked_as_the_native_bundle_an_installed_app_takes"
+runs = ["publish-release"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/assets.rs"
+find = '        .filter(|required| !listed.contains(required))'
+replace = '        .filter(|_| false)'
+
+[[plant]]
+name = "feeds: gzip is asked for with curl's own list"
+meant = "each_encoding_is_asked_for_exactly_and_a_host_that_varies_on_the_header_is_caught"
+runs = ["state"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/read.rs"
+find = '''        Encoding::Gzip => args.extend(["--header", "Accept-Encoding: gzip", "--compressed"]),'''
+replace = '''        Encoding::Gzip => args.push("--compressed"),'''
+
+[[plant]]
+name = "feeds: the state is not read again after the proof's public reads"
+meant = "a_state_that_moves_during_the_proof_is_proved_again_and_not_certified_on_the_old_one"
+runs = ["state"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/prove.rs"
+find = '        if expected(&after, manifest, &public.raw, &public.download)? == wanted {'
+replace = '        if after.branch.is_some() || wanted.is_empty() {'
+
+[[plant]]
+name = "feeds: a tag's publication ends without its proof"
+meant = "publishes_the_versioned_release_and_writes_no_feed"
+runs = ["release-steps"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/cli.rs"
+find = '''    writeln!(
+        out.borrow_mut(),
+        "release: every public address serves what the API holds"
+    )?;'''
+replace = '    let _ = &api;'
+
+[[plant]]
+name = "feeds: a relative address in another platform's entry is let through"
+meant = "every_case_of_the_feed_validity_file_gets_the_verdict_the_app_gives"
+runs = ["validity"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/valid.rs"
+find = '            Some(url) if is_absolute(url) => {}'
+replace = '            Some(_) => {}'
+
+[[plant]]
+name = "feeds: a body over the Windows page's limit is let through"
+meant = "every_case_of_the_feed_validity_file_gets_the_verdict_the_app_gives"
+runs = ["validity"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/valid.rs"
+find = '    if latest.len() > BODY_LIMIT {'
+replace = '    if false {'
+
+[[plant]]
+name = "feeds: a major version above u64 is let through"
+meant = "every_case_of_the_feed_validity_file_gets_the_verdict_the_app_gives"
+runs = ["validity"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/version.rs"
+find = 'digits.parse::<u64>().is_ok()'
+replace = 'true'
+
+[[plant]]
+name = "feeds: the Windows floor is not read"
+meant = "every_case_of_the_feed_validity_file_gets_the_verdict_the_app_gives"
+runs = ["validity"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/valid.rs"
+find = '''    for key in ["macos", "windows"] {'''
+replace = '''    for key in ["macos"] {'''
+
+[[plant]]
+name = "feeds: the retained releases are not held to what a client needs"
+meant = "a_source_whose_signature_is_not_its_archives_is_refused_though_feed_and_release_agree"
+runs = ["retained"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/init.rs"
+find = '    for tag in &retained {'
+replace = '    for tag in &retained[..0] {'
+
+[[plant]]
+name = "feeds: a read comes between the freeze's two renames"
+meant = "the_closing_rename_is_the_very_next_call_after_the_opening_one"
+runs = ["freeze"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/freeze.rs"
+find = '                        let closing = means.api.rename(stage, LATEST);'
+replace = '''                        let _ = means.api.releases();
+                        let closing = means.api.rename(stage, LATEST);'''
+
+[[plant]]
+name = "feeds: the freeze's recovery waits for the plan's reads"
+meant = "an_interrupted_recovery_closes_the_window_whatever_unrelated_reads_fail"
+runs = ["freeze"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/freeze.rs"
+find = '        recover(means, channel).map_err(|failure| windowed(failure, &names, channel))?;'
+replace = '        let _ = &recover;'
+
+[[plant]]
+name = "feeds: the sums are not asked of a release whose tree signs none"
+meant = "is_refused_without_its_sums_at_all"
+runs = ["offer"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/offer.rs"
+find = '''    names.push(SUMS.to_string());
+    if signed_sums {
+        names.push(SIGNATURE.to_string());
+    }'''
+replace = '''    if signed_sums {
+        names.extend([SUMS.to_string(), SIGNATURE.to_string()]);
+    }'''
+
+[[plant]]
+name = "feeds: release verify asks the signature of the release that may lack it"
+meant = "the_one_release_cut_from_a_tree_that_signs_no_sums_may_lack_their_signature_and_nothing_else"
+runs = ["xtask-verify"]
+
+[[plant.edit]]
+file = "tools/xtask/src/release/verify.rs"
+find = '            if exempt {'
+replace = '            if false && exempt {'
+
+[[plant]]
+name = "feeds: a release command does not name its repository"
+meant = "every_release_command_names_the_repository_it_writes_to"
+runs = ["publish-release"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/api.rs"
+find = '''        call.extend(["--repo", self.repo]);'''
+replace = ''

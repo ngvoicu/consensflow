@@ -546,3 +546,37 @@ fn the_command_takes_the_version_alone() {
         );
     }
 }
+
+#[test]
+fn the_one_release_cut_from_a_tree_that_signs_no_sums_may_lack_their_signature_and_nothing_else() {
+    // The manifest names 3.0.6: the same rule as `feeds offer`, which requires the ordinary sums,
+    // compares the assets to them, and asks no signature of them.
+    let world = World::new("3.0.6");
+    world.released("3.0.6");
+    let mut fake = Fake::new(&world, "3.0.6", "3.0.6");
+    let mut release = good_release("3.0.6");
+    release.remove("SHA256SUMS.sig");
+    fake.releases.insert("v3.0.6".to_owned(), release);
+    let (outcome, _) = verified(&world, &mut fake, "3.0.6");
+    let report = outcome.unwrap();
+    assert!(
+        report.contains("cut from a tree that signs no sums"),
+        "{report}"
+    );
+    // Without the sums, or with a file the sums do not list as it is, it is refused.
+    let mut bare = good_release("3.0.6");
+    bare.remove("SHA256SUMS.sig");
+    bare.remove("SHA256SUMS");
+    fake.releases.insert("v3.0.6".to_owned(), bare);
+    assert!(verified(&world, &mut fake, "3.0.6").0.is_err());
+    let mut swapped = good_release("3.0.6");
+    swapped.remove("SHA256SUMS.sig");
+    let name = format!("ConsensFlow_3.0.6_x64-portable.exe");
+    swapped.insert(name, b"inert text".to_vec());
+    fake.releases.insert("v3.0.6".to_owned(), swapped);
+    assert!(verified(&world, &mut fake, "3.0.6").0.is_err());
+    // Any other release must have it.
+    let (world, mut fake) = published();
+    files_of(&mut fake).remove("SHA256SUMS.sig");
+    assert!(verified(&world, &mut fake, VERSION).0.is_err());
+}
