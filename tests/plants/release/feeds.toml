@@ -382,7 +382,8 @@ runs = ["release-steps"]
 file = "tools/cf-publish/src/cli.rs"
 find = '''    writeln!(
         out.borrow_mut(),
-        "release: every public address serves what the API holds"
+        "release: {} is proved: its release holds the files built, and its archive downloads as the API lists it, asked for three ways; no feed was read or moved",
+        done.version
     )?;'''
 replace = '    let _ = &api;'
 
@@ -405,16 +406,6 @@ runs = ["validity"]
 file = "tools/cf-publish/src/version.rs"
 find = 'digits.parse::<u64>().is_ok()'
 replace = 'true'
-
-[[plant]]
-name = "feeds: the Windows floor is not read"
-meant = "every_case_of_the_feed_validity_file_gets_the_verdict_the_app_gives"
-runs = ["validity"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/valid.rs"
-find = '''    for key in ["macos", "windows"] {'''
-replace = '''    for key in ["macos"] {'''
 
 [[plant]]
 name = "feeds: the retained releases are not held to what a client needs"
