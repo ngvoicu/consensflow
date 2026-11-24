@@ -51,7 +51,7 @@ fn release_build() -> PathBuf {
 
 #[test]
 fn the_release_build_refuses_a_release_signed_by_the_key_the_environment_names() {
-    let files = built_files("http://127.0.0.1:9", LATER);
+    let files = built_files(LATER);
     let dir = folder_of(&files);
     let tag = format!("v{LATER}");
     let dir_text = dir.path().to_str().unwrap();

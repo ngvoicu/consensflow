@@ -150,7 +150,7 @@ fn reads_each_row_as_the_release_writes_it_and_refuses_any_other_naming_it() {
 #[test]
 fn reads_what_the_publisher_writes_and_the_installers_signed_fixture() {
     let version = "3.0.7-alpha.5";
-    let files = built_files("https://example.invalid", version)
+    let files = built_files(version)
         .without("SHA256SUMS")
         .without("SHA256SUMS.sig");
     let dir = folder_of(&files);

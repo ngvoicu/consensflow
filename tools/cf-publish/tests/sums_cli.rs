@@ -23,7 +23,7 @@ fn sums(dir: &Path) -> Ran {
 
 /// The files of the release as the build jobs leave them: no sums, no signature.
 fn built() -> Files {
-    built_files("https://example.invalid", RELEASE)
+    built_files(RELEASE)
         .without("SHA256SUMS")
         .without("SHA256SUMS.sig")
 }

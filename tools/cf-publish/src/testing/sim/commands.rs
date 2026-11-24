@@ -1,19 +1,21 @@
-//! The `gh` commands the simulator knows: `gh release view|create|upload|
-//! delete-asset|edit` and `gh api --method PATCH …` (an asset renamed), as the
-//! publisher runs them. A command or a flag it does not know is an error of the
-//! simulator's own (status 2), not an answer of GitHub's.
+//! The `gh` commands the simulator knows: `gh release create|upload|delete-asset|edit` and the
+//! `gh api` calls the publisher makes (the paged listing of releases, an asset's bytes by id and
+//! its rename, the git data of a branch and its rules), as the publisher runs them. A command or
+//! a flag it does not know is an error of the simulator's own (status 2), not an answer of
+//! GitHub's: a call the publisher starts making is noticed here.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::Path;
 
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
-use super::{Asset, Model, Snapshot, State};
+use super::{Asset, Commit, Model, Snapshot, State};
+use crate::digest::{base64_decode, base64_encode, git_blob_id, sha1_hex};
 use crate::gh::Answer;
 
 /// A call that went well, and printed `stdout`.
-pub(super) fn done(stdout: impl Into<String>) -> Answer {
+pub(super) fn done(stdout: impl Into<Vec<u8>>) -> Answer {
     Answer {
         status: 0,
         stdout: stdout.into(),
@@ -25,8 +27,49 @@ pub(super) fn done(stdout: impl Into<String>) -> Answer {
 pub(super) fn refuse(stderr: &str, status: i32) -> Answer {
     Answer {
         status,
-        stdout: String::new(),
+        stdout: Vec::new(),
         stderr: format!("{stderr}\n"),
+    }
+}
+
+/// What `gh` says of a 404.
+fn not_found() -> Answer {
+    refuse("gh: Not Found (HTTP 404)", 1)
+}
+
+/// The kind of change a call makes, where it makes one: how the tests count what was written.
+pub(super) fn mutation_kind(args: &[String]) -> Option<&'static str> {
+    let line = args.join(" ");
+    let call = line.as_str();
+    if let Some(verb) = call.strip_prefix("release ") {
+        return if verb.starts_with("create") {
+            Some("release made")
+        } else if verb.starts_with("upload") {
+            Some("upload")
+        } else if verb.starts_with("delete-asset") {
+            Some("file deleted")
+        } else if verb.starts_with("edit") {
+            Some("release edited")
+        } else {
+            None
+        };
+    }
+    let post = call.contains("--method POST");
+    let patch = call.contains("--method PATCH");
+    if patch && call.contains("/releases/assets/") {
+        Some("file renamed")
+    } else if post && call.contains("/git/blobs") {
+        Some("blob")
+    } else if post && call.contains("/git/trees") {
+        Some("tree")
+    } else if post && call.contains("/git/commits") {
+        Some("commit")
+    } else if post && call.contains("/git/refs") {
+        Some("branch made")
+    } else if patch && call.contains("/git/refs/") {
+        Some("branch update")
+    } else {
+        None
     }
 }
 
@@ -68,17 +111,29 @@ fn parse(rest: &[String], values: &[&str], booleans: &[&str]) -> Result<Parsed, 
     Ok(Parsed { positional, flags })
 }
 
-fn asset_json(repo: &str, tag: &str, name: &str, asset: &Asset) -> Value {
-    json!({
-        "apiUrl": format!("https://api.github.com/repos/{repo}/releases/assets/{}", asset.id),
-        "contentType": "application/octet-stream",
-        "id": format!("RA_{}", asset.id),
-        "label": "",
+fn asset_json(state: &State, asset: &Asset, name: &str) -> Value {
+    let mut listed = json!({
+        "id": asset.id,
         "name": name,
-        "digest": format!("sha256:{}", crate::digest::sha256_hex(&asset.data)),
+        "content_type": "application/octet-stream",
         "size": asset.data.len(),
         "state": "uploaded",
-        "url": format!("https://github.com/{repo}/releases/download/{tag}/{name}"),
+    });
+    if !state.digest_hidden(asset.id) {
+        listed["digest"] = json!(format!("sha256:{}", crate::digest::sha256_hex(&asset.data)));
+    }
+    listed
+}
+
+fn release_json(state: &State, tag: &str, one: &Model) -> Value {
+    json!({
+        "id": one.id,
+        "tag_name": tag,
+        "name": one.title,
+        "body": one.notes,
+        "draft": one.draft,
+        "prerelease": one.prerelease,
+        "assets": one.assets.iter().map(|(name, asset)| asset_json(state, asset, name)).collect::<Vec<_>>(),
     })
 }
 
@@ -91,26 +146,6 @@ pub(super) fn release(
     cwd: &Path,
 ) -> Result<Answer, String> {
     match verb {
-        "view" => {
-            let Parsed { positional, flags } = parse(rest, &["json"], &[])?;
-            let tag = positional.first().cloned().unwrap_or_default();
-            let Some(one) = state.releases.get(&tag) else {
-                return Ok(refuse("release not found", 1));
-            };
-            let document = json!({
-                "assets": one.assets.iter().map(|(name, asset)| asset_json(repo, &tag, name, asset)).collect::<Vec<_>>(),
-                "isDraft": one.draft,
-                "isPrerelease": one.prerelease,
-                "name": one.title,
-                "body": one.notes,
-            });
-            let wanted = flags.get("json").cloned().unwrap_or_default();
-            let chosen: Map<String, Value> = wanted
-                .split(',')
-                .filter_map(|key| Some((key.to_string(), document.get(key)?.clone())))
-                .collect();
-            Ok(done(format!("{}\n", Value::Object(chosen))))
-        }
         "create" => {
             let Parsed { positional, flags } = parse(
                 rest,
@@ -131,9 +166,12 @@ pub(super) fn release(
                 }
                 (None, None) => String::new(),
             };
+            let id = state.next_id;
+            state.next_id += 1;
             state.releases.insert(
                 tag.clone(),
                 Model {
+                    id,
                     draft: flags.get("draft").is_some_and(|draft| draft == "true"),
                     prerelease: flags
                         .get("prerelease")
@@ -150,13 +188,13 @@ pub(super) fn release(
         "upload" => {
             let Parsed { positional, .. } = parse(rest, &[], &[])?;
             let Some((tag, files)) = positional.split_first() else {
-                return Ok(refuse("release not found", 1));
+                return Ok(refuse("gh: Not Found (HTTP 404)", 1));
             };
             let State {
                 releases, next_id, ..
             } = state;
             let Some(one) = releases.get_mut(tag) else {
-                return Ok(refuse("release not found", 1));
+                return Ok(refuse("gh: Not Found (HTTP 404)", 1));
             };
             for file in files {
                 let name = file.rsplit(['/', '\\']).next().unwrap_or(file).to_string();
@@ -176,13 +214,13 @@ pub(super) fn release(
                 positional.get(1).cloned().unwrap_or_default(),
             );
             let Some(one) = state.releases.get_mut(&tag) else {
-                return Ok(refuse("release not found", 1));
+                return Ok(refuse("gh: Not Found (HTTP 404)", 1));
             };
             let before = one.assets.len();
             one.assets.retain(|(held, _)| *held != name);
             if one.assets.len() == before {
                 return Ok(refuse(
-                    &format!("asset under the name \"{name}\" not found"),
+                    &format!("asset under the name \"{name}\" is missing"),
                     1,
                 ));
             }
@@ -192,7 +230,7 @@ pub(super) fn release(
             let Parsed { positional, flags } = parse(rest, &["title", "notes", "draft"], &[])?;
             let tag = positional.first().cloned().unwrap_or_default();
             let Some(one) = state.releases.get_mut(&tag) else {
-                return Ok(refuse("release not found", 1));
+                return Ok(refuse("gh: Not Found (HTTP 404)", 1));
             };
             if let Some(title) = flags.get("title") {
                 one.title = title.clone();
@@ -209,51 +247,235 @@ pub(super) fn release(
     }
 }
 
-/// `gh api` as the publisher runs it: an asset renamed (`--method PATCH repos/<repo>/releases/assets/<id>
-/// -f name=<new>`), an asset's bytes read (`-H "Accept: application/octet-stream"
-/// repos/<repo>/releases/assets/<id>`), and a release looked up by its tag
-/// (`repos/<repo>/releases/tags/<tag>`, which a draft is not found by).
-pub(super) fn api(state: &mut State, repo: &str, rest: &[String]) -> Result<Answer, String> {
-    let Parsed { positional, flags } = parse(rest, &["method", "f", "H"], &[])?;
-    let path = positional.first().cloned().unwrap_or_default();
-    let assets = format!("repos/{repo}/releases/assets/");
-    let id = path
-        .strip_prefix(&assets)
-        .and_then(|id| id.parse::<u64>().ok());
-    if let Some(tag) = path.strip_prefix(&format!("repos/{repo}/releases/tags/")) {
-        return Ok(match state.releases.get(tag) {
-            Some(one) if !one.draft => done(format!("{{\"tag_name\":\"{tag}\"}}\n")),
-            _ => refuse("HTTP 404: Not Found", 1),
+/// The body a call sent as a file (`--input <file>`), as JSON.
+fn input_of(flags: &HashMap<String, String>, cwd: &Path) -> Result<Value, String> {
+    let file = flags
+        .get("input")
+        .ok_or("the simulator wants the body of this call as --input <file>")?;
+    let bytes = fs::read(cwd.join(file)).map_err(|cause| format!("{file}: {cause}"))?;
+    serde_json::from_slice(&bytes).map_err(|cause| format!("{file}: {cause}"))
+}
+
+/// Whether `ancestor` is `commit` or one of its ancestors.
+fn follows(state: &State, commit: &str, ancestor: &str) -> bool {
+    let mut stack = vec![commit.to_string()];
+    while let Some(at) = stack.pop() {
+        if at == ancestor {
+            return true;
+        }
+        if let Some(found) = state.git.commits.get(&at) {
+            stack.extend(found.parents.iter().cloned());
+        }
+    }
+    false
+}
+
+/// `gh api` as the publisher runs it.
+pub(super) fn api(
+    state: &mut State,
+    repo: &str,
+    rest: &[String],
+    cwd: &Path,
+) -> Result<Answer, String> {
+    let Parsed { positional, flags } = parse(rest, &["method", "f", "H", "input"], &[])?;
+    let full = positional.first().cloned().unwrap_or_default();
+    let (path, query) = full.split_once('?').unwrap_or((full.as_str(), ""));
+    let query: HashMap<&str, &str> = query
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .collect();
+    let method = flags.get("method").map_or("GET", String::as_str);
+    let Some(path) = path.strip_prefix(&format!("repos/{repo}/")) else {
+        return Err(format!("the simulator does not know gh api {}", rest.join(" ")));
+    };
+    // The releases, listed page by page, drafts among them.
+    if path == "releases" && method == "GET" {
+        let per_page: usize = query.get("per_page").and_then(|n| n.parse().ok()).unwrap_or(30);
+        let page: usize = query.get("page").and_then(|n| n.parse().ok()).unwrap_or(1);
+        let size = per_page.min(state.page_size).max(1);
+        if state.failing_pages.contains(&page) {
+            return Ok(refuse("gh: Bad Gateway (HTTP 502)", 1));
+        }
+        let all: Vec<Value> = state
+            .releases
+            .iter()
+            .map(|(tag, one)| release_json(state, tag, one))
+            .collect();
+        let listed: Vec<Value> = all.into_iter().skip((page - 1) * size).take(size).collect();
+        return Ok(done(Value::Array(listed).to_string()));
+    }
+    // An asset: its bytes by id, or its rename.
+    if let Some(id) = path
+        .strip_prefix("releases/assets/")
+        .and_then(|id| id.parse::<u64>().ok())
+    {
+        if method == "GET" {
+            for one in state.releases.values() {
+                if let Some((_, asset)) = one.assets.iter().find(|(_, asset)| asset.id == id) {
+                    return Ok(done(asset.data.clone()));
+                }
+            }
+            return Ok(not_found());
+        }
+        let renamed = flags.get("f").and_then(|field| field.strip_prefix("name="));
+        let (Some(renamed), "PATCH") = (renamed, method) else {
+            return Err(format!("the simulator does not know gh api {}", rest.join(" ")));
+        };
+        for one in state.releases.values_mut() {
+            let Some(at) = one.assets.iter().position(|(_, asset)| asset.id == id) else {
+                continue;
+            };
+            if one.assets.iter().any(|(held, _)| held == renamed) {
+                return Ok(refuse("gh: Validation Failed (HTTP 422): already_exists", 1));
+            }
+            let (_, asset) = one.assets.remove(at);
+            one.assets.push((renamed.to_string(), asset));
+            return Ok(done("{}\n"));
+        }
+        return Ok(not_found());
+    }
+    // The rules of a branch.
+    if let (Some(branch), "GET") = (path.strip_prefix("rules/branches/"), method) {
+        let rules = if state.git.protected.contains(branch) {
+            json!([{"type": "deletion"}, {"type": "non_fast_forward"}])
+        } else {
+            json!([])
+        };
+        return Ok(done(rules.to_string()));
+    }
+    // Git data.
+    if let (Some(branch), "GET") = (path.strip_prefix("git/ref/heads/"), method) {
+        return Ok(match state.git.refs.get(branch) {
+            Some(sha) => done(
+                json!({"ref": format!("refs/heads/{branch}"), "object": {"type": "commit", "sha": sha}})
+                    .to_string(),
+            ),
+            None => not_found(),
         });
     }
-    let method = flags.get("method").map_or("GET", String::as_str);
-    if let (Some(id), "GET") = (id, method) {
-        for one in state.releases.values() {
-            if let Some((_, asset)) = one.assets.iter().find(|(_, asset)| asset.id == id) {
-                return Ok(done(String::from_utf8_lossy(&asset.data).into_owned()));
+    if let (Some(sha), "GET") = (path.strip_prefix("git/commits/"), method) {
+        return Ok(match state.git.commits.get(sha) {
+            Some(commit) => done(
+                json!({
+                    "sha": sha,
+                    "tree": {"sha": commit.tree},
+                    "parents": commit.parents.iter().map(|parent| json!({"sha": parent})).collect::<Vec<_>>(),
+                    "message": commit.message,
+                })
+                .to_string(),
+            ),
+            None => not_found(),
+        });
+    }
+    if let (Some(sha), "GET") = (path.strip_prefix("git/trees/"), method) {
+        return Ok(match state.git.trees.get(sha) {
+            Some(files) => done(
+                json!({
+                    "sha": sha,
+                    "truncated": state.git.truncate_trees,
+                    "tree": files.iter().map(|(path, id)| json!({"path": path, "mode": "100644", "type": "blob", "sha": id})).collect::<Vec<_>>(),
+                })
+                .to_string(),
+            ),
+            None => not_found(),
+        });
+    }
+    if let (Some(sha), "GET") = (path.strip_prefix("git/blobs/"), method) {
+        return Ok(match state.git.blobs.get(sha) {
+            Some(bytes) => done(
+                json!({"sha": sha, "encoding": "base64", "content": base64_encode(bytes), "size": bytes.len()})
+                    .to_string(),
+            ),
+            None => not_found(),
+        });
+    }
+    match (path, method) {
+        ("git/blobs", "POST") => {
+            let body = input_of(&flags, cwd)?;
+            let bytes = body["content"]
+                .as_str()
+                .and_then(base64_decode)
+                .ok_or("a blob that is not base64")?;
+            let id = git_blob_id(&bytes);
+            state.git.blobs.insert(id.clone(), bytes);
+            Ok(done(json!({"sha": id}).to_string()))
+        }
+        ("git/trees", "POST") => {
+            let body = input_of(&flags, cwd)?;
+            let mut files = BTreeMap::new();
+            for entry in body["tree"].as_array().ok_or("a tree with no entries")? {
+                let (Some(path), Some(sha)) = (entry["path"].as_str(), entry["sha"].as_str())
+                else {
+                    return Err("a tree entry without a path and a sha".to_string());
+                };
+                if !state.git.blobs.contains_key(sha) {
+                    return Ok(refuse("gh: Validation Failed (HTTP 422): tree.sha is not a blob", 1));
+                }
+                files.insert(path.to_string(), sha.to_string());
             }
+            let id = sha1_hex(format!("tree {files:?}").as_bytes());
+            state.git.trees.insert(id.clone(), files);
+            Ok(done(json!({"sha": id}).to_string()))
         }
-        return Ok(refuse("HTTP 404: Not Found", 1));
-    }
-    let renamed = flags.get("f").and_then(|field| field.strip_prefix("name="));
-    let (Some(id), Some(renamed), "PATCH") = (id, renamed, method) else {
-        return Err(format!(
-            "the simulator does not know gh api {}",
-            rest.join(" ")
-        ));
-    };
-    for one in state.releases.values_mut() {
-        let Some(at) = one.assets.iter().position(|(_, asset)| asset.id == id) else {
-            continue;
-        };
-        if one.assets.iter().any(|(held, _)| held == renamed) {
-            return Ok(refuse("HTTP 422: Validation Failed (already_exists)", 1));
+        ("git/commits", "POST") => {
+            let body = input_of(&flags, cwd)?;
+            let tree = body["tree"].as_str().ok_or("a commit with no tree")?.to_string();
+            if !state.git.trees.contains_key(&tree) {
+                return Ok(refuse("gh: Validation Failed (HTTP 422): tree is missing", 1));
+            }
+            let parents: Vec<String> = body["parents"]
+                .as_array()
+                .map(|parents| parents.iter().filter_map(|p| p.as_str().map(str::to_string)).collect())
+                .unwrap_or_default();
+            if parents.iter().any(|parent| !state.git.commits.contains_key(parent)) {
+                return Ok(refuse("gh: Validation Failed (HTTP 422): a parent is missing", 1));
+            }
+            let message = body["message"].as_str().unwrap_or_default().to_string();
+            state.git.serial += 1;
+            let id = sha1_hex(
+                format!("commit {tree} {parents:?} {message} {}", state.git.serial).as_bytes(),
+            );
+            state.git.commits.insert(id.clone(), Commit { tree, parents, message });
+            Ok(done(json!({"sha": id}).to_string()))
         }
-        let (_, asset) = one.assets.remove(at);
-        one.assets.push((renamed.to_string(), asset));
-        return Ok(done("{}\n"));
+        ("git/refs", "POST") => {
+            let body = input_of(&flags, cwd)?;
+            let name = body["ref"]
+                .as_str()
+                .and_then(|name| name.strip_prefix("refs/heads/"))
+                .ok_or("a ref that is no branch")?
+                .to_string();
+            let sha = body["sha"].as_str().ok_or("a ref with no sha")?.to_string();
+            if state.git.refs.contains_key(&name) {
+                return Ok(refuse("gh: Reference already exists (HTTP 422)", 1));
+            }
+            if !state.git.commits.contains_key(&sha) {
+                return Ok(refuse("gh: Validation Failed (HTTP 422): the commit is missing", 1));
+            }
+            state.git.refs.insert(name.clone(), sha.clone());
+            state.moved(&name, None, &sha);
+            Ok(done(json!({"ref": format!("refs/heads/{name}")}).to_string()))
+        }
+        (other, "PATCH") if other.starts_with("git/refs/heads/") => {
+            let branch = other.trim_start_matches("git/refs/heads/").to_string();
+            let body = input_of(&flags, cwd)?;
+            let sha = body["sha"].as_str().ok_or("a ref with no sha")?.to_string();
+            let force = body["force"].as_bool().unwrap_or(false);
+            let Some(old) = state.git.refs.get(&branch).cloned() else {
+                return Ok(not_found());
+            };
+            if !state.git.commits.contains_key(&sha) {
+                return Ok(refuse("gh: Validation Failed (HTTP 422): the commit is missing", 1));
+            }
+            if (!force || state.git.protected.contains(&branch)) && !follows(state, &sha, &old) {
+                return Ok(refuse("gh: Update is not a fast forward (HTTP 422)", 1));
+            }
+            state.git.refs.insert(branch.clone(), sha.clone());
+            state.moved(&branch, Some(&old), &sha);
+            Ok(done(json!({"ref": format!("refs/heads/{branch}")}).to_string()))
+        }
+        _ => Err(format!("the simulator does not know gh api {}", rest.join(" "))),
     }
-    Ok(refuse("HTTP 404: Not Found", 1))
 }
 
 /// Every release as it stands: whether it is a draft, and its assets' names, sorted.

@@ -1,35 +1,39 @@
-//! GitHub on this machine, as far as the release workflow touches it: the
-//! releases and their assets that `gh` makes (the commands the publisher runs,
-//! and no others: one it does not know, or a flag it does not know, is a
-//! failure, so a command the publisher starts using is noticed here), and the
-//! addresses installed apps and the checks download from, which serve the
-//! published ones (a draft's assets are not served).
+//! GitHub on this machine, as far as the publisher touches it: the releases and their assets that
+//! `gh` makes, the git data of a branch (blobs, trees, commits, refs that move only forward, and
+//! a ruleset), and the addresses installed apps and the checks read: a release's downloads
+//! (`/<tag>/<name>`, a draft's not served) and the raw host (`/<repo>/refs/heads/<branch>/<path>`,
+//! which serves a branch's file and, for a while after the branch moves, the previous commit's).
+//! It knows the commands the publisher runs and no others: one it does not know, or a flag it
+//! does not know, is a failure, so a command the publisher starts using is noticed here.
 //!
 //! ```text
 //! let github = Github::start();
 //! github.base()                  // where files are downloaded from: <base>/<tag>/<name>
+//! github.raw_base()              // where the branch is served: <raw>/<path>
 //! github.gh(&args, cwd)          // one `gh` call: the answer
 //! github.release(tag, spec)      // a release as it already is
 //! github.fail(|args, index| …)   // says why a call fails, or nothing
-//! github.serve(path, served)     // what a download address serves instead
-//! github.requests()              // the download addresses asked for
-//! github.trace()                 // after each call: the call, and every release's assets
+//! github.stop_at(index, after)   // the process ends inside call `index`
+//! github.watch(|github| …)       // asked after every call that changed something
+//! github.serve(path, served)     // what an address serves instead
+//! github.snapshot() / restore()  // the data, to start again from
 //! ```
 //!
-//! `POST /__gh` runs a call for a `gh` that is a process of its own (the
-//! workflow's step, run as written, with the `fake-gh` binary on its PATH).
+//! `POST /__gh` runs a call for a `gh` that is a process of its own (the workflow's step, run as
+//! written, with the `fake-gh` binary on its PATH).
 
 mod commands;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Deref;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use serde_json::{json, Value};
 
-use self::commands::{api, refuse, release, snapshot};
+use self::commands::{api, mutation_kind, refuse, release, snapshot};
 use super::http::{Reply, Request, Server};
+use crate::digest::hex;
 use crate::gh::{Answer, Gh};
 
 /// What a download address serves instead of the release's file.
@@ -63,9 +67,15 @@ impl From<String> for Served {
     }
 }
 
+/// The payload of the panic that stands for the process ending inside a call: a test catches it,
+/// and nothing of the publisher runs after.
+#[derive(Debug)]
+pub struct Stopped;
+
 type Sometimes = Arc<Mutex<dyn FnMut() -> Option<Served> + Send>>;
 type Failing = Arc<Mutex<dyn FnMut(&[String], usize) -> Option<String> + Send>>;
 type FailingReads = Arc<Mutex<dyn FnMut(&str, usize) -> Option<Served> + Send>>;
+type Watcher = Arc<dyn Fn(&Handle) + Send + Sync>;
 
 #[derive(Clone)]
 enum Override {
@@ -74,18 +84,43 @@ enum Override {
     Sometimes(Sometimes),
 }
 
+#[derive(Clone)]
 struct Asset {
     id: u64,
     data: Vec<u8>,
 }
 
+#[derive(Clone)]
 struct Model {
+    id: u64,
     draft: bool,
     prerelease: bool,
     title: String,
     notes: String,
     /// In the order they were made; a renamed asset moves to the end.
     assets: Vec<(String, Asset)>,
+}
+
+#[derive(Clone)]
+struct Commit {
+    tree: String,
+    parents: Vec<String>,
+    message: String,
+}
+
+/// The git data of the repository.
+#[derive(Clone, Default)]
+struct Git {
+    blobs: HashMap<String, Vec<u8>>,
+    /// A tree's files: path to blob id.
+    trees: HashMap<String, BTreeMap<String, String>>,
+    commits: HashMap<String, Commit>,
+    refs: BTreeMap<String, String>,
+    /// The branches a ruleset binds: no deletion, no update that is not a fast-forward.
+    protected: BTreeSet<String>,
+    /// Trees are cut short when asked for.
+    truncate_trees: bool,
+    serial: u64,
 }
 
 /// A release as the tests give it: whether it is a draft or a prerelease, and
@@ -141,18 +176,112 @@ pub struct Call {
     pub after: BTreeMap<String, Snapshot>,
 }
 
-#[derive(Default)]
+/// What happened, in order: a call of `gh` (with the kind of change it makes, where it makes
+/// one), or a public address read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Event {
+    Gh {
+        args: Vec<String>,
+        change: Option<&'static str>,
+    },
+    Public(String),
+}
+
+/// The data of the simulated GitHub, to start again from.
+#[derive(Clone)]
+pub struct Saved {
+    releases: BTreeMap<String, Model>,
+    git: Git,
+    next_id: u64,
+}
+
 struct State {
     releases: BTreeMap<String, Model>,
+    git: Git,
+    page_size: usize,
+    failing_pages: BTreeSet<usize>,
+    hidden_digests: BTreeSet<u64>,
+    all_digests_hidden: bool,
+    /// How many reads of a raw file still serve the previous commit's bytes after a move.
+    raw_lag: usize,
+    lagging: HashMap<(String, String), (Vec<u8>, usize)>,
     overrides: HashMap<String, Override>,
     requests: Vec<String>,
     trace: Vec<Call>,
+    events: Vec<Event>,
+    mutations: BTreeMap<&'static str, usize>,
     failing: Option<Failing>,
     failing_after: Option<Failing>,
     failing_reads: Option<FailingReads>,
+    stop: Option<(usize, bool)>,
+    watchers: Vec<Watcher>,
     calls: usize,
     read_calls: usize,
     next_id: u64,
+}
+
+impl State {
+    fn new() -> Self {
+        Self {
+            releases: BTreeMap::new(),
+            git: Git::default(),
+            page_size: 100,
+            failing_pages: BTreeSet::new(),
+            hidden_digests: BTreeSet::new(),
+            all_digests_hidden: false,
+            raw_lag: 0,
+            lagging: HashMap::new(),
+            overrides: HashMap::new(),
+            requests: Vec::new(),
+            trace: Vec::new(),
+            events: Vec::new(),
+            mutations: BTreeMap::new(),
+            failing: None,
+            failing_after: None,
+            failing_reads: None,
+            stop: None,
+            watchers: Vec::new(),
+            calls: 0,
+            read_calls: 0,
+            next_id: 1000,
+        }
+    }
+
+    fn digest_hidden(&self, id: u64) -> bool {
+        self.all_digests_hidden || self.hidden_digests.contains(&id)
+    }
+
+    /// The bytes of `path` in the commit `commit`.
+    fn file_at(&self, commit: &str, path: &str) -> Option<Vec<u8>> {
+        let tree = self.git.trees.get(&self.git.commits.get(commit)?.tree)?;
+        self.git.blobs.get(tree.get(path)?).cloned()
+    }
+
+    /// A branch moved from `old` to `new`: for a while the raw host serves what it served.
+    fn moved(&mut self, branch: &str, old: Option<&str>, _new: &str) {
+        let Some(old) = old else {
+            return;
+        };
+        if self.raw_lag == 0 {
+            return;
+        }
+        let Some(commit) = self.git.commits.get(old) else {
+            return;
+        };
+        let Some(tree) = self.git.trees.get(&commit.tree) else {
+            return;
+        };
+        for (path, id) in tree {
+            if let Some(bytes) = self.git.blobs.get(id) {
+                for encoding in ["plain", "gzip"] {
+                    self.lagging.insert(
+                        (format!("{branch}/{path}"), encoding.to_string()),
+                        (bytes.clone(), self.raw_lag),
+                    );
+                }
+            }
+        }
+    }
 }
 
 struct Inner {
@@ -197,10 +326,7 @@ impl Github {
         let handle = Handle(Arc::new(Inner {
             repo: "ngvoicu/consensflow".to_string(),
             base: OnceLock::new(),
-            state: Mutex::new(State {
-                next_id: 1000,
-                ..State::default()
-            }),
+            state: Mutex::new(State::new()),
         }));
         let serving = handle.clone();
         let server = Server::start(Arc::new(move |request| serving.answer(request)));
@@ -235,6 +361,12 @@ impl Handle {
         self.0.base.get().map_or("", String::as_str)
     }
 
+    /// Where the branch `branch` is served: `<raw>/<path>`, as raw.githubusercontent.com serves
+    /// `…/<repo>/refs/heads/<branch>/<path>`.
+    pub fn raw_base(&self, branch: &str) -> String {
+        format!("{}/{}/refs/heads/{branch}", self.base(), self.0.repo)
+    }
+
     /// `<owner>/<repo>`.
     pub fn repo(&self) -> &str {
         &self.0.repo
@@ -242,12 +374,28 @@ impl Handle {
 
     /// One `gh` call, in the folder `cwd`.
     pub fn gh(&self, args: &[String], cwd: &Path) -> Answer {
-        let (index, failing, failing_after) = {
+        let kind = mutation_kind(args);
+        let (index, failing, failing_after, stop) = {
             let mut state = self.state();
             let index = state.calls;
             state.calls += 1;
-            (index, state.failing.clone(), state.failing_after.clone())
+            state.events.push(Event::Gh {
+                args: args.to_vec(),
+                change: kind,
+            });
+            if let Some(kind) = kind {
+                *state.mutations.entry(kind).or_default() += 1;
+            }
+            (
+                index,
+                state.failing.clone(),
+                state.failing_after.clone(),
+                state.stop,
+            )
         };
+        if stop == Some((index, false)) {
+            std::panic::panic_any(Stopped);
+        }
         // Asked with the state free: it may be a closure that changes a release.
         let why = failing.and_then(|failing| {
             let mut failing = failing.lock().expect("the failing closure");
@@ -265,12 +413,13 @@ impl Handle {
                         Some((verb, rest)) => release(&mut state, self.repo(), verb, rest, cwd),
                         None => Err("the simulator does not know gh release undefined".to_string()),
                     },
-                    "api" => api(&mut state, self.repo(), rest),
+                    "api" => api(&mut state, self.repo(), rest, cwd),
                     other => Err(format!("the simulator does not know gh {other}")),
                 };
                 answer.unwrap_or_else(|message| refuse(&message, 2))
             }
         };
+        let applied = answer.status == 0 && kind.is_some();
         // A call GitHub carried out and whose reply was lost: it is applied, and fails.
         let answer = match (answer.status, failing_after) {
             (0, Some(failing)) => {
@@ -282,13 +431,26 @@ impl Handle {
             }
             _ => answer,
         };
-        let mut state = self.state();
-        let after = snapshot(&state);
-        state.trace.push(Call {
-            args: args.to_vec(),
-            status: answer.status,
-            after,
-        });
+        let watchers = {
+            let mut state = self.state();
+            let after = snapshot(&state);
+            state.trace.push(Call {
+                args: args.to_vec(),
+                status: answer.status,
+                after,
+            });
+            if applied {
+                state.watchers.clone()
+            } else {
+                Vec::new()
+            }
+        };
+        for watcher in watchers {
+            watcher(self);
+        }
+        if stop == Some((index, true)) {
+            std::panic::panic_any(Stopped);
+        }
         answer
     }
 
@@ -306,7 +468,22 @@ impl Handle {
         self.state().trace.clone()
     }
 
-    /// The download addresses asked for, in order.
+    /// What happened, in order: the `gh` calls and the public addresses read.
+    pub fn events(&self) -> Vec<Event> {
+        self.state().events.clone()
+    }
+
+    /// How many calls that change something were made, by kind.
+    pub fn mutations(&self) -> BTreeMap<&'static str, usize> {
+        self.state().mutations.clone()
+    }
+
+    /// How many calls that change something were made.
+    pub fn mutation_count(&self) -> usize {
+        self.state().mutations.values().sum()
+    }
+
+    /// The download and raw addresses asked for, in order.
     pub fn requests(&self) -> Vec<String> {
         self.state().requests.clone()
     }
@@ -314,6 +491,8 @@ impl Handle {
     /// A release as it already is.
     pub fn release(&self, tag: &str, spec: Spec) {
         let mut state = self.state();
+        let id = state.next_id;
+        state.next_id += 1;
         let assets = spec
             .assets
             .into_iter()
@@ -326,6 +505,7 @@ impl Handle {
         state.releases.insert(
             tag.to_string(),
             Model {
+                id,
                 draft: spec.draft,
                 prerelease: spec.prerelease,
                 title: tag.to_string(),
@@ -374,33 +554,17 @@ impl Handle {
             .map(|(_, asset)| asset.id)
     }
 
-    /// Reading the asset `name` of `tag` through the API (what a decision does) fails from now on,
-    /// with `why`: the public download of it is not touched.
-    pub fn fail_api_read(&self, tag: &str, name: &str, why: &str) {
-        let id = {
-            let state = self.state();
-            let one = state.releases.get(tag).expect("the release is there");
-            one.assets
-                .iter()
-                .find(|(held, _)| held == name)
-                .expect("the asset is there")
-                .1
-                .id
-        };
-        let path = format!("repos/{}/releases/assets/{id}", self.repo());
-        let why = why.to_string();
-        self.fail(move |args, _| {
-            (args.first().map(String::as_str) == Some("api") && args.last() == Some(&path))
-                .then(|| why.clone())
-        });
-    }
-
     /// An asset gone where it is, as no `gh` call of the publisher does: a file
     /// somebody else deleted.
     pub fn remove(&self, tag: &str, name: &str) {
         let mut state = self.state();
         let one = state.releases.get_mut(tag).expect("the release is there");
         one.assets.retain(|(held, _)| held != name);
+    }
+
+    /// A release gone, as no `gh` call of the publisher does.
+    pub fn remove_release(&self, tag: &str) {
+        self.state().releases.remove(tag);
     }
 
     pub fn has(&self, tag: &str) -> bool {
@@ -445,10 +609,55 @@ impl Handle {
         String::from_utf8_lossy(&self.asset(tag, name).expect("the asset is there")).into_owned()
     }
 
+    /// The listing lists no digest for the asset `name` of `tag` from now on.
+    pub fn hide_digest(&self, tag: &str, name: &str) {
+        let mut state = self.state();
+        let id = state
+            .releases
+            .get(tag)
+            .and_then(|one| one.assets.iter().find(|(held, _)| held == name))
+            .map(|(_, asset)| asset.id)
+            .expect("the asset is there");
+        state.hidden_digests.insert(id);
+    }
+
+    /// The listing lists no digest at all, or lists them again.
+    pub fn hide_all_digests(&self, hidden: bool) {
+        self.state().all_digests_hidden = hidden;
+    }
+
+    /// The listing holds at most `size` releases a page, whatever the caller asks.
+    pub fn page_size(&self, size: usize) {
+        self.state().page_size = size;
+    }
+
+    /// The listing page `page` fails from now on.
+    pub fn fail_page(&self, page: usize) {
+        self.state().failing_pages.insert(page);
+    }
+
+    /// Reading the asset `name` of `tag` through the API fails from now on, with `why`.
+    pub fn fail_api_read(&self, tag: &str, name: &str, why: &str) {
+        let id = self.asset_id(tag, name).expect("the asset is there");
+        let path = format!("repos/{}/releases/assets/{id}", self.repo());
+        let why = why.to_string();
+        self.fail(move |args, _| {
+            (args.first().map(String::as_str) == Some("api") && args.last() == Some(&path))
+                .then(|| why.clone())
+        });
+    }
+
     /// Every call from now on is asked of `failing(args, index)`: a reason it
     /// fails, or nothing.
     pub fn fail(&self, failing: impl FnMut(&[String], usize) -> Option<String> + Send + 'static) {
         self.state().failing = Some(Arc::new(Mutex::new(failing)));
+    }
+
+    /// Every call that mentions `text` fails with `why`, until [`clear_fail`](Self::clear_fail):
+    /// a persistent error on one endpoint.
+    pub fn fail_endpoint(&self, text: &str, why: &str) {
+        let (text, why) = (text.to_string(), why.to_string());
+        self.fail(move |args, _| args.join(" ").contains(&text).then(|| why.clone()));
     }
 
     /// Every download from now on is asked of `failing(path, index)`: what it serves instead of
@@ -479,11 +688,29 @@ impl Handle {
         self.state().failing_after = Some(Arc::new(Mutex::new(failing)));
     }
 
-    /// No call fails any more.
+    /// No call fails any more, and none stops the process.
     pub fn clear_fail(&self) {
         let mut state = self.state();
         state.failing = None;
         state.failing_after = None;
+        state.stop = None;
+    }
+
+    /// The process ends inside the call number `index` (counted from the start of the
+    /// simulator): before its effect, or after it. What ends is a panic of the payload
+    /// [`Stopped`], which the test catches: nothing of the publisher runs after.
+    pub fn stop_at(&self, index: usize, after: bool) {
+        self.state().stop = Some((index, after));
+    }
+
+    /// `watcher` is asked after every call that changed something, with the state as it is then.
+    pub fn watch(&self, watcher: impl Fn(&Handle) + Send + Sync + 'static) {
+        self.state().watchers.push(Arc::new(watcher));
+    }
+
+    /// No watcher is asked any more.
+    pub fn unwatch(&self) {
+        self.state().watchers.clear();
     }
 
     /// `path` serves `served` instead of what the release holds.
@@ -507,6 +734,131 @@ impl Handle {
         self.state().overrides.remove(path);
     }
 
+    /// For `reads` reads of each raw file after the branch moves, the raw host serves the file
+    /// the branch held before: the cache's lifetime.
+    pub fn raw_lag(&self, reads: usize) {
+        self.state().raw_lag = reads;
+    }
+
+    /// The branch `branch` is under a ruleset (no deletion, no update that is not a fast-forward),
+    /// or is not.
+    pub fn protect(&self, branch: &str, on: bool) {
+        let mut state = self.state();
+        if on {
+            state.git.protected.insert(branch.to_string());
+        } else {
+            state.git.protected.remove(branch);
+        }
+    }
+
+    /// The commit the branch is at.
+    pub fn branch_at(&self, branch: &str) -> Option<String> {
+        self.state().git.refs.get(branch).cloned()
+    }
+
+    /// The bytes of `path` on the branch's head.
+    pub fn file_on(&self, branch: &str, path: &str) -> Option<Vec<u8>> {
+        let state = self.state();
+        let head = state.git.refs.get(branch)?;
+        state.file_at(head, path)
+    }
+
+    /// The paths on the branch's head.
+    pub fn paths_on(&self, branch: &str) -> Vec<String> {
+        let state = self.state();
+        state
+            .git
+            .refs
+            .get(branch)
+            .and_then(|head| state.git.commits.get(head))
+            .and_then(|commit| state.git.trees.get(&commit.tree))
+            .map(|files| files.keys().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// The commits of the branch, oldest first, each with its files by path.
+    pub fn history(&self, branch: &str) -> Vec<BTreeMap<String, Vec<u8>>> {
+        let state = self.state();
+        let mut chain = Vec::new();
+        let mut at = state.git.refs.get(branch).cloned();
+        while let Some(commit) = at {
+            let Some(found) = state.git.commits.get(&commit) else {
+                break;
+            };
+            let files = state
+                .git
+                .trees
+                .get(&found.tree)
+                .map(|tree| {
+                    tree.iter()
+                        .filter_map(|(path, id)| Some((path.clone(), state.git.blobs.get(id)?.clone())))
+                        .collect()
+                })
+                .unwrap_or_default();
+            chain.push(files);
+            at = found.parents.first().cloned();
+        }
+        chain.reverse();
+        chain
+    }
+
+    /// Another writer: `files` set on the branch's head, as a commit on top of it, as no run of
+    /// the publisher does.
+    pub fn other_writer(&self, branch: &str, files: &[(&str, &[u8])]) -> String {
+        let mut state = self.state();
+        let head = state.git.refs.get(branch).cloned();
+        let mut tree = head
+            .as_ref()
+            .and_then(|head| state.git.commits.get(head))
+            .and_then(|commit| state.git.trees.get(&commit.tree).cloned())
+            .unwrap_or_default();
+        for (path, bytes) in files {
+            let id = crate::digest::git_blob_id(bytes);
+            state.git.blobs.insert(id.clone(), bytes.to_vec());
+            tree.insert((*path).to_string(), id);
+        }
+        state.git.serial += 1;
+        let tree_id = crate::digest::sha1_hex(format!("tree {tree:?} {}", state.git.serial).as_bytes());
+        state.git.trees.insert(tree_id.clone(), tree);
+        let commit_id =
+            crate::digest::sha1_hex(format!("other {tree_id} {}", state.git.serial).as_bytes());
+        state.git.commits.insert(
+            commit_id.clone(),
+            Commit {
+                tree: tree_id,
+                parents: head.iter().cloned().collect(),
+                message: "another writer".to_string(),
+            },
+        );
+        state.git.refs.insert(branch.to_string(), commit_id.clone());
+        commit_id
+    }
+
+    /// A tree is cut short when asked for, or is not.
+    pub fn truncate_trees(&self, on: bool) {
+        self.state().git.truncate_trees = on;
+    }
+
+    /// The data as it is now.
+    pub fn snapshot(&self) -> Saved {
+        let state = self.state();
+        Saved {
+            releases: state.releases.clone(),
+            git: state.git.clone(),
+            next_id: state.next_id,
+        }
+    }
+
+    /// The data as `saved` had it, and nothing else of what happened since: no fault, no
+    /// override, no watcher, no count.
+    pub fn restore(&self, saved: &Saved) {
+        let mut fresh = State::new();
+        fresh.releases = saved.releases.clone();
+        fresh.git = saved.git.clone();
+        fresh.next_id = saved.next_id;
+        *self.state() = fresh;
+    }
+
     /// An HTTP request: a `gh` call from a process of its own, or a download.
     fn answer(&self, request: Request) -> Reply {
         if request.method == "POST" && request.path == "/__gh" {
@@ -523,13 +875,21 @@ impl Handle {
                 .unwrap_or_default();
             let cwd = call["cwd"].as_str().unwrap_or(".").to_string();
             let answer = self.gh(&args, Path::new(&cwd));
-            let body =
-                json!({"status": answer.status, "stdout": answer.stdout, "stderr": answer.stderr});
+            let body = json!({"status": answer.status, "stdout": hex(&answer.stdout), "stderr": answer.stderr});
             return respond(200, body.to_string().into_bytes());
         }
+        let encoding = if request
+            .header("accept-encoding")
+            .is_some_and(|value| value.contains("gzip"))
+        {
+            "gzip"
+        } else {
+            "plain"
+        };
         let (instead, failing) = {
             let mut state = self.state();
             state.requests.push(request.path.clone());
+            state.events.push(Event::Public(request.path.clone()));
             let index = state.read_calls;
             state.read_calls += 1;
             (
@@ -559,17 +919,7 @@ impl Handle {
         if matches!(forced, Some(Served::Reset)) {
             return Reply::Drop;
         }
-        let file = request
-            .path
-            .strip_prefix('/')
-            .and_then(|path| path.split_once('/'))
-            .filter(|(tag, name)| !tag.is_empty() && !name.is_empty() && !name.contains('/'))
-            .and_then(|(tag, name)| {
-                let state = self.state();
-                let one = state.releases.get(tag).filter(|one| !one.draft)?;
-                let (_, asset) = one.assets.iter().find(|(held, _)| held == name)?;
-                Some(asset.data.clone())
-            });
+        let file = self.file_for(&request.path, encoding);
         match (forced, file) {
             (Some(Served::Status(status)), _) => respond(status, Vec::new()),
             (Some(Served::Redirect(to)), _) => Reply::Respond {
@@ -582,5 +932,32 @@ impl Handle {
             (None, Some(data)) => respond(200, data),
             (None, None) => respond(404, Vec::new()),
         }
+    }
+
+    /// What `path` serves where nothing forces it: a branch's file (the raw host, with its
+    /// cache), or a public release's file.
+    fn file_for(&self, path: &str, encoding: &str) -> Option<Vec<u8>> {
+        let raw = format!("/{}/refs/heads/", self.repo());
+        if let Some(rest) = path.strip_prefix(&raw) {
+            let (branch, file) = rest.split_once('/')?;
+            let mut state = self.state();
+            let key = (format!("{branch}/{file}"), encoding.to_string());
+            if let Some((old, left)) = state.lagging.get_mut(&key) {
+                if *left > 0 {
+                    *left -= 1;
+                    return Some(old.clone());
+                }
+            }
+            let head = state.git.refs.get(branch)?;
+            return state.file_at(head, file);
+        }
+        let (tag, name) = path
+            .strip_prefix('/')?
+            .split_once('/')
+            .filter(|(tag, name)| !tag.is_empty() && !name.is_empty() && !name.contains('/'))?;
+        let state = self.state();
+        let one = state.releases.get(tag).filter(|one| !one.draft)?;
+        let (_, asset) = one.assets.iter().find(|(held, _)| held == name)?;
+        Some(asset.data.clone())
     }
 }

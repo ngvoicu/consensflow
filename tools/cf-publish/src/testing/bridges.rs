@@ -1,42 +1,39 @@
-//! The world of the two bridges: GitHub as it is today (the first bridge crossed, `feed-alpha`
-//! and `feed-stable` serving an alpha and a stable made before the checking apps), the setup that
-//! makes the new feeds, and the releases that follow it, each built once and published through
-//! the real publisher. The apps are modelled as the feeds each generation reads, and what each
-//! does with an update ([`Bridges::walk`]).
+//! The world of the two bridges: GitHub as it is today (the old feeds serving what they serve, the
+//! ruleset on the branch of the new feeds made, the branch not yet), and the operations on it,
+//! each built once and run through the real publisher. The apps are modelled as the feeds each
+//! generation reads, and what each does with an update ([`World::walk`]).
 //!
 //! The versions keep the real ones' order: Stable's bridge (3.0.1, as 3.0.6) comes before every
 //! alpha of the next line in version order and is cut before, between or after them.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::time::Duration;
 
-use super::worlds::{crossed, feed};
 use super::{
-    built_files_declaring, folder_of, latest_json, quick, rule_guarded, v, Files, Github, Spec,
-    TempDir, GUARD, OLD_LAYOUT, STABLE_GUARD,
+    built_files_declaring, folder_of, latest_json, published_assets, quick, rule_guarded, signing,
+    v, Files, Github, Spec, TempDir, ALPHA_BEFORE, BRIDGE, GUARD, OLDER, STABLE_BEFORE,
+    STABLE_GUARD,
 };
-use crate::checks::check_feeds_with;
+use crate::api::Api;
+use crate::assets::members_of;
 use crate::failure::Failure;
+use crate::freeze::{freeze, Frozen};
+use crate::gh::Runner;
+use crate::init::{init, Inited};
 use crate::manifest::{numbers, Manifest};
-use crate::publish::{publish_release, Means, Publication, Published};
-use crate::read::Reader;
-use crate::setup::{setup_feeds, Done, SetupMeans};
+use crate::offer::{offer, Means, Offered, Source};
+use crate::prove::{prove, Proved, Public};
+use crate::publish::{publish_release, Means as PublishMeans, Publication, Published};
+use crate::state::{problems, read};
 use crate::version::{Channel, Version};
 
-/// The alpha `feed-alpha` serves before anything is done (the real alpha.15), and the stable
-/// `feed-stable` serves (3.0.5).
-pub const ALPHA_BEFORE: &str = "3.0.2-alpha.1";
-pub const STABLE_BEFORE: &str = "3.0.0";
+/// The branch of the new feeds.
+pub const BRANCH: &str = "feeds";
 
-/// Every feed a test looks at.
-pub const FEEDS: [&str; 5] = [
-    "update-alpha",
-    "feed-alpha",
-    "feed-stable",
-    "feed2-alpha",
-    "feed2-stable",
-];
+/// The old feeds, every one a test looks at.
+pub const OLD_FEEDS: [&str; 3] = ["update-alpha", "feed-alpha", "feed-stable"];
 
 /// What a client is: the version it runs, the channel it reads, and its Mac's macOS.
 #[derive(Clone, Debug)]
@@ -46,40 +43,63 @@ pub struct Client {
     pub mac: &'static str,
 }
 
-pub struct Bridges {
-    pub github: Github,
-    pub manifest: Manifest,
-    declared: RefCell<BTreeMap<String, String>>,
-    built: RefCell<BTreeMap<String, (Files, TempDir)>>,
+/// Where an app reads a feed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Read {
+    /// An old feed's `latest.json`.
+    Old(&'static str),
+    /// The new feed of a channel, on the branch.
+    New(Channel),
 }
 
-/// The world today: the first bridge crossed, the old feeds serving what they serve.
-pub fn today() -> Bridges {
+pub struct World {
+    pub github: Github,
+    pub manifest: Manifest,
+    /// The folder the feed commands work in.
+    pub scratch: TempDir,
+    declared: RefCell<BTreeMap<String, String>>,
+    built: RefCell<BTreeMap<String, (Files, TempDir)>>,
+    published: RefCell<Vec<String>>,
+}
+
+/// The world today: the old feeds serving what they serve, the ruleset on the branch, no branch.
+pub fn today() -> World {
     today_with(rule_guarded())
 }
 
 /// The same under another manifest.
-pub fn today_with(manifest: Manifest) -> Bridges {
-    let crossed = crossed();
-    feed(
-        &crossed.github,
-        "feed-alpha",
-        latest_json(crossed.github.base(), ALPHA_BEFORE, "notes"),
-    );
-    feed(
-        &crossed.github,
-        "feed-stable",
-        latest_json(crossed.github.base(), STABLE_BEFORE, "stable notes"),
-    );
-    Bridges {
-        github: crossed.github,
+pub fn today_with(manifest: Manifest) -> World {
+    let github = Github::start();
+    for version in [OLDER, BRIDGE, ALPHA_BEFORE, STABLE_BEFORE] {
+        let files = super::built_files(version);
+        github.release(
+            &format!("v{version}"),
+            Spec::new().assets(published_assets(&files).iter()),
+        );
+    }
+    let feed = |name: &str, version: &str| {
+        github.release(
+            name,
+            Spec::new()
+                .prerelease()
+                .assets([("latest.json", latest_json(version, "notes"))]),
+        );
+    };
+    feed("update-alpha", BRIDGE);
+    feed("feed-alpha", ALPHA_BEFORE);
+    feed("feed-stable", STABLE_BEFORE);
+    github.protect(BRANCH, true);
+    World {
+        github,
         manifest,
+        scratch: TempDir::new("feeds"),
         declared: RefCell::default(),
         built: RefCell::default(),
+        published: RefCell::default(),
     }
 }
 
-impl Bridges {
+impl World {
     /// The minimum release `version` declares: set before it is built; 13.5 where not said.
     pub fn declares(&self, version: &str, minimum: &str) {
         self.declared
@@ -112,11 +132,8 @@ impl Bridges {
                 .get(version)
                 .cloned()
                 .unwrap_or_else(|| "13.5".to_string());
-            let files = built_files_declaring(
-                self.github.base(),
-                version,
-                Some(minimum.as_str()).filter(|minimum| !minimum.is_empty()),
-            );
+            let files =
+                built_files_declaring(version, Some(minimum.as_str()).filter(|m| !m.is_empty()));
             let dir = folder_of(&files);
             (files, dir)
         });
@@ -138,79 +155,104 @@ impl Bridges {
         }
     }
 
-    /// A latest.json of `version` as the feeds hold one: what it publishes where it has been
-    /// built, else the fixture a feed was made with.
-    pub fn latest_of(&self, version: &str) -> String {
-        if self.built.borrow().contains_key(version) {
-            return self.latest(version);
-        }
-        latest_json(self.github.base(), version, "notes")
-    }
-
     /// The latest.json `version` publishes.
     pub fn latest(&self, version: &str) -> String {
         self.folder(version);
         self.built.borrow()[version].0.text("latest.json")
     }
 
-    /// The setup of the new feeds, as the command runs it.
-    pub fn setup(&self) -> Result<Vec<(String, Done)>, Failure> {
-        let scratch = TempDir::new("setup");
+    /// Runs `run` with the means of the feed commands: the API through the simulator, the public
+    /// addresses of the simulator, no pause.
+    pub fn with_means<R>(&self, run: impl FnOnce(&Means) -> R) -> R {
+        self.with_means_under(&self.manifest, run)
+    }
+
+    /// The same under another manifest.
+    pub fn with_means_under<R>(&self, manifest: &Manifest, run: impl FnOnce(&Means) -> R) -> R {
         let log = |_: &str| {};
-        let means = SetupMeans {
-            gh: &self.github,
-            log: &log,
+        let runner = Runner::new(&self.github, self.scratch.path(), &log);
+        let api = Api::new(runner, self.github.repo());
+        let public = Public {
+            raw: self.github.raw_base(BRANCH),
+            download: self.github.base().to_string(),
+            raw_patience: quick(),
+            download_patience: quick(),
         };
-        setup_feeds(
-            &self.manifest,
-            self.github.base(),
-            self.github.repo(),
-            quick(),
-            &means,
-            scratch.path(),
-            false,
-        )
+        let means = Means {
+            api: &api,
+            manifest,
+            key: signing::test_key(),
+            public: &public,
+            pause: Duration::ZERO,
+        };
+        run(&means)
     }
 
-    /// Publishes `version` from its folder.
+    /// `feeds init`, from the alpha and the stable the old feeds serve today.
+    pub fn init(&self) -> Result<Inited, Failure> {
+        self.with_means(|means| {
+            init(
+                means,
+                &format!("v{ALPHA_BEFORE}"),
+                &format!("v{STABLE_BEFORE}"),
+                false,
+            )
+        })
+    }
+
+    /// `release publish` of `version` from its folder.
     pub fn publish(&self, version: &str) -> Result<Published, Failure> {
-        self.publish_under(version, &self.manifest)
-    }
-
-    /// The same, held to another manifest.
-    pub fn publish_under(&self, version: &str, manifest: &Manifest) -> Result<Published, Failure> {
         let dir = self.folder(version);
         let tag = format!("v{version}");
         let publication = Publication {
             dir: &dir,
             tag: &tag,
-            base: self.github.base(),
             repo: self.github.repo(),
-            manifest,
-            patience: quick(),
-            key: super::signing::test_key(),
+            manifest: &self.manifest,
+            key: signing::test_key(),
         };
-        let members = |_: &Path| Ok(OLD_LAYOUT.iter().map(|name| (*name).to_string()).collect());
         let log = |_: &str| {};
-        let means = Means {
+        let means = PublishMeans {
             gh: &self.github,
-            members: &members,
+            members: &members_of,
             log: &log,
         };
-        publish_release(&publication, &means)
+        let done = publish_release(&publication, &means);
+        if done.is_ok() && !self.published.borrow().iter().any(|held| held == version) {
+            self.published.borrow_mut().push(version.to_string());
+        }
+        done
     }
 
-    /// What the check finds once `version` is published.
-    pub fn check(&self, version: &str) -> Vec<String> {
-        check_feeds_with(
-            &self.folder(version),
-            &v(version),
-            self.github.base(),
-            &self.manifest,
-            &mut Reader::through(&self.github, self.github.repo(), quick()),
-            Some(&mut Reader::new(quick())),
-        )
-        .expect("the check reads the folder")
+    /// `feeds offer` of `version`.
+    pub fn offer(&self, version: &str) -> Result<Offered, Failure> {
+        self.with_means(|means| offer(means, &format!("v{version}"), &Source::Published, false, false))
+    }
+
+    /// `feeds freeze` of `channel`.
+    pub fn freeze(&self, channel: Channel) -> Result<Vec<(String, Frozen)>, Failure> {
+        self.with_means(|means| freeze(means, channel, false))
+    }
+
+    /// `feeds prove`, of `version` where one is given.
+    pub fn prove(&self, version: Option<&str>) -> Result<Proved, Failure> {
+        self.with_means(|means| {
+            prove(
+                means.api,
+                means.manifest,
+                means.public,
+                version.map(v).as_ref(),
+                false,
+            )
+        })
+    }
+
+    /// What breaks the invariant now, read through the API as the publisher does.
+    pub fn broken(&self) -> Result<Vec<String>, Failure> {
+        self.with_means(|means| {
+            let world = read(means.api, means.manifest)?;
+            Ok(problems(&world, means.manifest, means.api.repo()))
+        })
     }
 
     /// The bytes feed `feed` serves, none where it has no latest.json.
@@ -218,39 +260,74 @@ impl Bridges {
         self.github.asset(feed, "latest.json")
     }
 
-    /// The release feed `feed` serves, none where it serves none.
-    pub fn served(&self, feed: &str) -> Option<String> {
-        let bytes = self.bytes(feed)?;
-        crate::version::named_release(&bytes).map(|named| named.to_string())
+    /// The bytes of the new feed of `channel`, none where the branch holds none.
+    pub fn new_feed(&self, channel: Channel) -> Option<Vec<u8>> {
+        self.github.file_on(BRANCH, self.manifest.path(channel))
     }
 
-    /// The macOS minimum feed `feed` declares, none where it declares none.
-    pub fn declared_by(&self, feed: &str) -> Option<String> {
-        let document: serde_json::Value = serde_json::from_slice(&self.bytes(feed)?).ok()?;
+    /// The release the bytes name.
+    fn named(bytes: Option<Vec<u8>>) -> Option<String> {
+        crate::version::named_release(&bytes?).map(|named| named.to_string())
+    }
+
+    /// The release feed `feed` serves, none where it serves none.
+    pub fn served(&self, feed: &str) -> Option<String> {
+        Self::named(self.bytes(feed))
+    }
+
+    /// The release the new feed of `channel` serves.
+    pub fn served_new(&self, channel: Channel) -> Option<String> {
+        Self::named(self.new_feed(channel))
+    }
+
+    /// The macOS minimum a document declares, none where it declares none.
+    pub fn declared_in(bytes: &[u8]) -> Option<String> {
+        let document: serde_json::Value = serde_json::from_slice(bytes).ok()?;
         document
             .pointer("/consensflow/minimum_system/macos")?
             .as_str()
             .map(str::to_string)
     }
 
-    /// Every feed as it is: the release it serves.
+    /// Every feed as it is: the release it serves. The new feeds are `new-alpha` and `new-stable`.
     pub fn snapshot(&self) -> BTreeMap<String, Option<String>> {
-        FEEDS
+        let mut found: BTreeMap<String, Option<String>> = OLD_FEEDS
             .iter()
             .map(|feed| ((*feed).to_string(), self.served(feed)))
-            .collect()
+            .collect();
+        for channel in Channel::ALL {
+            found.insert(format!("new-{}", channel.name()), self.served_new(channel));
+        }
+        found
+    }
+
+    /// Every file a feed serves, as bytes, by name.
+    pub fn feed_bytes(&self) -> BTreeMap<String, Option<Vec<u8>>> {
+        let mut found: BTreeMap<String, Option<Vec<u8>>> = OLD_FEEDS
+            .iter()
+            .map(|feed| ((*feed).to_string(), self.bytes(feed)))
+            .collect();
+        for channel in Channel::ALL {
+            found.insert(format!("new-{}", channel.name()), self.new_feed(channel));
+        }
+        found
+    }
+
+    /// The versions the publisher put out so far.
+    pub fn published(&self) -> Vec<String> {
+        self.published.borrow().clone()
     }
 
     /// The releases the world holds: `(version, minimum)`.
-    fn releases(&self, published: &[String]) -> Vec<(Version, String)> {
+    fn releases(&self) -> Vec<(Version, String)> {
         let mut found = vec![
             (v(ALPHA_BEFORE), "13.5".to_string()),
             (v(STABLE_BEFORE), "13.5".to_string()),
-            (v(super::OLDER), "13.5".to_string()),
-            (v(super::BRIDGE), "13.5".to_string()),
+            (v(OLDER), "13.5".to_string()),
+            (v(BRIDGE), "13.5".to_string()),
         ];
         found.extend(
-            published
+            self.published()
                 .iter()
                 .map(|version| (v(version), self.minimum_of(version))),
         );
@@ -260,24 +337,32 @@ impl Bridges {
     /// Whether the app of `version` checks an update's minimum before it downloads it: Stable's
     /// bridge and every release from Alpha's on.
     pub fn checks(&self, version: &Version) -> bool {
-        let Some(guard) = &self.manifest.guard else {
-            return false;
-        };
-        *version == guard.stable || *version >= guard.alpha
+        *version == self.manifest.bridge(Channel::Stable).version
+            || *version >= self.manifest.bridge(Channel::Alpha).version
     }
 
-    /// The feed an app of `version` reads for `channel`.
-    pub fn reads(&self, version: &Version, channel: Channel) -> String {
-        let Some(guard) = &self.manifest.guard else {
-            return self.manifest.feeds.of(channel).to_string();
-        };
-        let name = channel.name();
+    /// Where an app of `version` reads `channel`'s feed.
+    pub fn reads(&self, version: &Version, channel: Channel) -> Read {
         if self.checks(version) {
-            guard.feeds.of(channel).to_string()
-        } else if *version >= self.manifest.bridge.version {
-            self.manifest.feeds.of(channel).to_string()
+            Read::New(channel)
+        } else if *version >= v(BRIDGE) {
+            Read::Old(match channel {
+                Channel::Alpha => "feed-alpha",
+                Channel::Stable => "feed-stable",
+            })
         } else {
-            format!("update-{name}")
+            Read::Old(match channel {
+                Channel::Alpha => "update-alpha",
+                Channel::Stable => "update-stable",
+            })
+        }
+    }
+
+    /// The bytes an app reads there.
+    pub fn read_bytes(&self, read: Read) -> Option<Vec<u8>> {
+        match read {
+            Read::Old(feed) => self.bytes(feed),
+            Read::New(channel) => self.new_feed(channel),
         }
     }
 
@@ -288,22 +373,17 @@ impl Bridges {
         let mac = numbers(client.mac).expect("a macOS version");
         let mut taken = Vec::new();
         for _ in 0..12 {
-            let feed = self.reads(&at, client.channel);
-            let Some(bytes) = self.bytes(&feed) else {
-                return (taken, format!("{feed} serves nothing"));
+            let read = self.reads(&at, client.channel);
+            let Some(bytes) = self.read_bytes(read) else {
+                return (taken, format!("{read:?} serves nothing"));
             };
             let Some(offered) = crate::version::named_release(&bytes) else {
-                return (taken, format!("{feed} names no release"));
+                return (taken, format!("{read:?} names no release"));
             };
             if offered <= at {
                 return (taken, "current".to_string());
             }
-            let document: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
-            let wanted = document
-                .pointer("/consensflow/minimum_system/macos")
-                .and_then(|text| text.as_str())
-                .and_then(numbers);
-            if let Some(wanted) = wanted {
+            if let Some(wanted) = Self::declared_in(&bytes).as_deref().and_then(numbers) {
                 if self.checks(&at) && pad(&wanted) > pad(&mac) {
                     return (
                         taken,
@@ -318,11 +398,11 @@ impl Bridges {
     }
 
     /// The newest release the Mac of `client` can run, on its channel, among the releases the
-    /// world holds (`published`: what the publisher put out), and not older than what it runs.
-    pub fn newest_runnable(&self, client: &Client, published: &[String]) -> String {
+    /// world holds, and not older than what it runs.
+    pub fn newest_runnable(&self, client: &Client) -> String {
         let mac = numbers(client.mac).expect("a macOS version");
         let mut best = v(&client.installed);
-        for (version, minimum) in self.releases(published) {
+        for (version, minimum) in self.releases() {
             let on_channel = client.channel == Channel::Alpha || !version.is_prerelease();
             let wanted = numbers(&minimum).expect("a minimum");
             if on_channel && pad(&wanted) <= pad(&mac) && version > best {
@@ -332,13 +412,13 @@ impl Bridges {
         best.to_string()
     }
 
-    /// Whether the app of `version` ever ran on a Mac that is not 14.6 or 26: the starting
-    /// versions of the table.
-    pub fn clients(&self, published: &[String]) -> Vec<Client> {
+    /// The starting versions of the table, on two Macs each.
+    pub fn clients(&self) -> Vec<Client> {
         let mut clients = Vec::new();
+        let published = self.published();
         let mut starts: Vec<(String, Channel)> = vec![
-            (super::OLDER.to_string(), Channel::Alpha),
-            (super::BRIDGE.to_string(), Channel::Alpha),
+            (OLDER.to_string(), Channel::Alpha),
+            (BRIDGE.to_string(), Channel::Alpha),
             (ALPHA_BEFORE.to_string(), Channel::Alpha),
             (STABLE_BEFORE.to_string(), Channel::Stable),
         ];

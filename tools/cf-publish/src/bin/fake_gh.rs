@@ -46,6 +46,14 @@ fn ask(address: &str, args: &[String]) -> Result<Value, String> {
     serde_json::from_slice(&response[at + 4..]).map_err(|cause| cause.to_string())
 }
 
+/// The bytes a hex text says: the simulator sends what `gh` printed as hex, since a file is not text.
+fn unhex(text: &str) -> Vec<u8> {
+    text.as_bytes()
+        .chunks(2)
+        .filter_map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
+        .collect()
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args_os()
         .skip(1)
@@ -74,8 +82,7 @@ fn main() -> ExitCode {
     let address = base.strip_prefix("http://").unwrap_or(&base);
     match ask(address, &args) {
         Ok(answer) => {
-            let _ = std::io::stdout()
-                .write_all(answer["stdout"].as_str().unwrap_or_default().as_bytes());
+            let _ = std::io::stdout().write_all(&unhex(answer["stdout"].as_str().unwrap_or_default()));
             let _ = std::io::stderr()
                 .write_all(answer["stderr"].as_str().unwrap_or_default().as_bytes());
             let status = answer["status"].as_i64().unwrap_or(1);

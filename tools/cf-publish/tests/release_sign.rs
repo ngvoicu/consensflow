@@ -662,7 +662,7 @@ mod its_steps_as_written {
             &[("BUILT_SHA256", &built)],
         );
         assert_eq!(ran.status, 0, "{}", ran.said());
-        let files = built_files("https://example.invalid", RELEASE)
+        let files = built_files(RELEASE)
             .without("SHA256SUMS")
             .without("SHA256SUMS.sig");
         let dist = folder_of(&files);

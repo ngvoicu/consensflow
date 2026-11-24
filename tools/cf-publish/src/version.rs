@@ -13,7 +13,7 @@ use serde_json::Value;
 use crate::failure::Failure;
 
 /// A channel of releases: every release is alpha's, a stable one is stable's too.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Channel {
     Alpha,
     Stable,
@@ -64,6 +64,19 @@ impl Version {
     /// Whether it is an alpha: it has a pre-release.
     pub fn is_prerelease(&self) -> bool {
         self.pre.is_some()
+    }
+
+    /// Whether the text is the one canonical way to write its version: no leading zero in a
+    /// number, as the app's own parser requires of what a feed names.
+    pub fn is_canonical(&self) -> bool {
+        let plain = |digits: &str| digits == "0" || !digits.starts_with('0');
+        let core = self.text.split('-').next().unwrap_or_default();
+        core.split('.').all(plain)
+            && self
+                .pre
+                .iter()
+                .flatten()
+                .all(|id| !is_number(id) || plain(id))
     }
 
     /// The channels a release belongs to: every release is alpha's, a stable

@@ -1,53 +1,56 @@
 //! The command line:
 //!
 //! ```text
-//! cf-publish feeds plan --version <v> --archive <file> [--latest <file>] [--dry-run]
-//!     prints the feeds this release moves, one per line, the new ones first
-//! cf-publish feeds prerequisites --version <v> --base <url> [--dry-run]
-//!     says whether the old feeds serve the bridge, which a later release needs
-//! cf-publish feeds check --dir <dir> --version <v> --base <url>
-//!     says whether, once published, the files and the feeds serve what the rule says
-//! cf-publish feeds setup --base <url> [--dry-run]
-//!     makes feed2-alpha and feed2-stable serve the bytes of feed-alpha and feed-stable, once,
-//!     before either bridge ships (refuses a new feed that holds other bytes)
+//! cf-publish release publish --dir <dist> --tag v<version> [--repo <owner>/<repo>] [--dry-run]
+//!     makes the versioned release built in <dist>, and nothing else: no feed is touched
+//! cf-publish release describe --tag v<version>
+//!     prints, as JSON, every remote object that publishing the tag can write
+//! cf-publish feeds init --alpha-from v<x> --stable-from v<y> [--dry-run]
+//!     once: makes the branch of the new feeds, both endpoints together
+//! cf-publish feeds offer --tag v<version> [--latest <file>] [--dry-run] [--archives]
+//!     offers a published release on the new feeds it serves, forward only
+//! cf-publish feeds freeze --channel alpha|stable [--dry-run]
+//!     once at each bridge: the old feed's last write
+//! cf-publish feeds prove [--tag v<version>] [--archives]
+//!     writes nothing: reads the five public addresses until each serves what the API holds
 //! cf-publish sums --dir <dist> --version <v>
 //!     writes the SHA256SUMS of the release built in <dist>, and the copy of it the
 //!     signing job signs, whose name it prints
-//! cf-publish publish --dir <dist> --tag v<version> --base <url> [--repo <owner>/<repo>]
-//!     publishes the release built in <dist>, and moves its feeds
 //! ```
 //!
-//! `--dry-run` is for a hand run of the workflow, which publishes nothing: what
-//! a tag would be refused for is said, and is not a failure. `--attempts` and
-//! `--wait` (milliseconds) say how long the reads wait for a feed that is not
-//! right yet. `publish` works on `--repo`, else `GH_REPO`, else
-//! `GITHUB_REPOSITORY`, and only for the push of the tag it is asked for
-//! (`GITHUB_EVENT_NAME`, `GITHUB_REF_TYPE` and `GITHUB_REF_NAME`).
+//! Every feeds command works on `--repo`, else `GH_REPO`, else `GITHUB_REPOSITORY`, and derives
+//! where the public reads from it; `--raw-base` and `--download-base` name other bases (the
+//! tests'), `--attempts` and `--wait` (milliseconds) say how long a public read waits, and `--pause`
+//! (milliseconds) how long a command waits between asking GitHub again. Every command that
+//! writes has `--dry-run`, which plans and writes nothing, and ends with one line that says what
+//! it wrote, by kind and count.
 //!
-//! Every failure ends the run with status 1 and one line on stderr, prefixed by
-//! the command (`feeds: `, `sums: ` or `publish: `); a refusal of the rule is
-//! that too.
+//! Every failure ends the run with status 1 and one line on stderr, prefixed by the command
+//! (`feeds: `, `release: ` or `sums: `).
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::assets::{members_of, missing_for_old_apps};
-use crate::checks::{check_feeds, check_feeds_with, check_prerequisites};
+use crate::api::Api;
+use crate::assets::members_of;
 use crate::failure::Failure;
-use crate::gh::ProcessGh;
+use crate::freeze::{freeze, Frozen};
+use crate::gh::{ProcessGh, Runner};
+use crate::init::{init, Inited};
 use crate::manifest::Manifest;
-use crate::publish::{publish_release, Means, Publication};
-use crate::read::{Patience, Reader};
-use crate::rule::{plan_feeds, role_of, Role};
-use crate::setup::{setup_feeds, SetupMeans};
+use crate::offer::{offer, Means, Source};
+use crate::prove::{prove, Public};
+use crate::publish::{publish_release, Means as PublishMeans, Publication, Writes};
+use crate::read::Patience;
 use crate::sums::{update_key, write_sums};
-use crate::version::Version;
+use crate::version::{Channel, Version};
 
-/// What the workflow's run says about itself, read once by `main`: `publish`
-/// publishes only for the push of the version tag it is asked for.
+/// What the workflow's run says about itself, read once by `main`: `release publish` publishes
+/// only for the push of the version tag it is asked for.
 #[derive(Clone, Debug, Default)]
 pub struct Environment {
     /// `GITHUB_EVENT_NAME`.
@@ -61,7 +64,7 @@ pub struct Environment {
     /// `GITHUB_REPOSITORY`.
     pub github_repository: Option<String>,
     /// `CF_PUBLISH_TEST_KEY`, the tests' own key, which a build with the tests'
-    /// kit (`test-support`) checks SHA256SUMS against; never read otherwise.
+    /// kit (`test-support`) checks signatures against; never read otherwise.
     pub test_key: Option<String>,
     /// `CF_PUBLISH_TEST_MANIFEST`, the text of a feeds manifest the tests run the binary on in
     /// place of `app/feeds.json`; never read where the tests' kit is not built.
@@ -140,300 +143,272 @@ impl Options {
         self.flags.contains(name)
     }
 
-    /// How long reads wait: what `--attempts` and `--wait` say, else twelve
-    /// asks five seconds apart.
-    fn patience(&self) -> Result<Patience, Failure> {
-        let number = |name: &str, otherwise: u64| -> Result<u64, Failure> {
-            match self.values.get(name) {
-                None => Ok(otherwise),
-                Some(text) => text.parse().map_err(|_| {
-                    Failure::new(format!("--{name} needs a whole number, not {text}"))
-                }),
-            }
-        };
-        let attempts = u32::try_from(number("attempts", 12)?).unwrap_or(u32::MAX);
+    fn number(&self, name: &str, otherwise: u64) -> Result<u64, Failure> {
+        match self.values.get(name) {
+            None => Ok(otherwise),
+            Some(text) => text
+                .parse()
+                .map_err(|_| Failure::new(format!("--{name} needs a whole number, not {text}"))),
+        }
+    }
+
+    /// How long a public read waits when `--attempts` or `--wait` say so: `own` otherwise.
+    fn patience(&self, own: Patience) -> Result<Patience, Failure> {
+        if !self.values.contains_key("attempts") && !self.values.contains_key("wait") {
+            return Ok(own);
+        }
+        let attempts = u32::try_from(self.number("attempts", u64::from(own.attempts))?)
+            .unwrap_or(u32::MAX);
         if attempts == 0 {
             return Err(Failure::new("--attempts needs at least 1"));
         }
-        Ok(Patience::new(
-            attempts,
-            Duration::from_millis(number("wait", 5000)?),
-        ))
+        let wait = self.number("wait", own.wait.as_millis().try_into().unwrap_or(u64::MAX))?;
+        Ok(Patience::new(attempts, Duration::from_millis(wait)))
     }
 }
 
-/// What a command found, said as it is by the one that runs it: refusals, or
-/// for a hand run what a tag would meet. The status is 1 for a refusal, 0 for a
-/// hand run's.
-fn say(
-    problems: &[String],
-    dry: bool,
-    ok: &str,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> Result<u8, Failure> {
-    if problems.is_empty() {
-        writeln!(out, "feeds: {ok}")?;
-        return Ok(0);
-    }
-    for problem in problems {
-        let note = if dry { " (a tag would be refused)" } else { "" };
-        writeln!(err, "feeds{note}: {problem}")?;
-    }
-    Ok(u8::from(!dry))
-}
+/// What a command wrote, counted by kind from the `gh` calls it made.
+#[derive(Default)]
+struct Tally(RefCell<BTreeMap<&'static str, usize>>);
 
-/// The feeds a release moves, and the role it has, or why it may not; with the latest.json it
-/// made (`latest`), what that declares held to the rule too.
-fn planned(
-    version: &str,
-    archive: &str,
-    latest: Option<&str>,
-    env: &Environment,
-) -> Result<(Version, Role, Vec<String>), Failure> {
-    let manifest = manifest_of(env)?;
-    let members = members_of(Path::new(archive))?;
-    let version = Version::parse(version)?;
-    let feeds = plan_feeds(&version, &missing_for_old_apps(&members), &manifest)?;
-    let role = role_of(&version, &manifest)?;
-    if let Some(latest) = latest {
-        let bytes = std::fs::read(latest)
-            .map_err(|cause| Failure::new(format!("could not read {latest}: {cause}")))?;
-        let problems = crate::rule::minimum_problems(&version, &manifest, &bytes);
-        if !problems.is_empty() {
-            return Err(Failure::new(problems.join("; ")));
+impl Tally {
+    /// Counts `line` (a call as the runner logs it) if it writes.
+    fn count(&self, line: &str) {
+        let Some(call) = line.strip_prefix("gh ") else {
+            return;
+        };
+        let kind = if call.starts_with("release create") {
+            "release made"
+        } else if call.starts_with("release upload") {
+            "upload"
+        } else if call.starts_with("release delete-asset") {
+            "file deleted"
+        } else if call.starts_with("release edit") {
+            "release edited"
+        } else if call.contains("--method PATCH") && call.contains("/releases/assets/") {
+            "file renamed"
+        } else if call.contains("--method POST") && call.contains("/git/blobs") {
+            "blob"
+        } else if call.contains("--method POST") && call.contains("/git/trees") {
+            "tree"
+        } else if call.contains("--method POST") && call.contains("/git/commits") {
+            "commit"
+        } else if call.contains("--method POST") && call.contains("/git/refs") {
+            "branch made"
+        } else if call.contains("--method PATCH") && call.contains("/git/refs/") {
+            "branch update"
+        } else {
+            return;
+        };
+        *self.0.borrow_mut().entry(kind).or_default() += 1;
+    }
+
+    fn said(&self) -> String {
+        let counts = self.0.borrow();
+        if counts.is_empty() {
+            return "wrote nothing".to_string();
         }
-    }
-    Ok((version, role, feeds))
-}
-
-fn plan(
-    options: &Options,
-    env: &Environment,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> Result<u8, Failure> {
-    let (Some(version), Some(archive)) = (options.get("version"), options.get("archive")) else {
-        return Err(Failure::new("plan needs --version and --archive"));
-    };
-    let dry = options.flag("dry-run");
-    match planned(version, archive, options.get("latest"), env) {
-        Ok((version, role, feeds)) => {
-            writeln!(
-                err,
-                "feeds: {version} is {}: {}",
-                role.describe(),
-                feeds.join(", ")
-            )?;
-            writeln!(out, "{}", feeds.join("\n"))?;
-            Ok(0)
-        }
-        Err(refusal) if dry => say(&[refusal.to_string()], dry, "", out, err),
-        Err(refusal) => Err(refusal),
+        let parts: Vec<String> = counts
+            .iter()
+            .map(|(kind, count)| format!("{count} {kind}"))
+            .collect();
+        format!("wrote {}", parts.join(", "))
     }
 }
 
-fn prerequisites(
-    options: &Options,
-    env: &Environment,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> Result<u8, Failure> {
-    let (Some(version), Some(base)) = (options.get("version"), options.get("base")) else {
-        return Err(Failure::new("prerequisites needs --version and --base"));
-    };
-    let manifest = manifest_of(env)?;
-    let patience = options.patience()?;
-    let (problems, role) = match Version::parse(version) {
-        Err(refusal) => (vec![refusal.to_string()], None),
-        Ok(version) => {
-            let problems = check_prerequisites(&version, base, &manifest, patience);
-            let role = role_of(&version, &manifest)
-                .ok()
-                .filter(|_| problems.is_empty());
-            (problems, role)
-        }
-    };
-    let ok = format!(
-        "{version} may move its feeds ({})",
-        match role {
-            Some(Role::Bridge) => "it is the bridge",
-            Some(Role::Guard) =>
-                "it moves a frozen feed, and the bridges it needs are out, with their files",
-            Some(Role::Later) if manifest.guard.is_none() => {
-                "the old feeds serve the bridge, with its files"
-            }
-            Some(Role::Later) => "the bridges it needs are out, with their files",
-            None => "the rule is met",
-        }
-    );
-    say(&problems, options.flag("dry-run"), &ok, out, err)
-}
+/// A scratch folder for the commands that send files to GitHub, removed when it is dropped.
+struct Scratch(PathBuf);
 
-fn check(
-    options: &Options,
-    env: &Environment,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> Result<u8, Failure> {
-    let (Some(dir), Some(version), Some(base)) = (
-        options.get("dir"),
-        options.get("version"),
-        options.get("base"),
-    ) else {
-        return Err(Failure::new("check needs --dir, --version and --base"));
-    };
-    let manifest = manifest_of(env)?;
-    let patience = options.patience()?;
-    let problems = match Version::parse(version) {
-        Err(refusal) => vec![refusal.to_string()],
-        Ok(version) => {
-            let dir = Path::new(dir);
-            // With the repository known (the workflow's step has it), what is decided is read
-            // through the API, and the public downloads only confirm it.
-            let repo = options
-                .get("repo")
-                .or(env.gh_repo.as_deref())
-                .filter(|repo| !repo.is_empty());
-            match repo {
-                Some(repo) => check_feeds_with(
-                    dir,
-                    &version,
-                    base,
-                    &manifest,
-                    &mut Reader::through(&ProcessGh, repo, patience),
-                    Some(&mut Reader::new(patience)),
-                )?,
-                None => check_feeds(dir, &version, base, &manifest, patience)?,
+impl Scratch {
+    fn new(base: Option<&str>) -> Result<Self, Failure> {
+        let root = base.map_or_else(std::env::temp_dir, PathBuf::from);
+        for attempt in 0..1000 {
+            let path = root.join(format!("cf-publish-{}-{attempt}", std::process::id()));
+            if fs::create_dir(&path).is_ok() {
+                return Ok(Self(path));
             }
         }
-    };
-    say(
-        &problems,
-        false,
-        "serve this release as the rule says",
-        out,
-        err,
-    )
+        Err(Failure::new("could not make a scratch folder"))
+    }
 }
 
-/// `cf-publish feeds setup`: the new feeds, made once.
-fn setup(
-    options: &Options,
-    env: &Environment,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> Result<u8, Failure> {
-    let Some(base) = options.get("base") else {
-        return Err(Failure::new("setup needs --base"));
-    };
-    let manifest = manifest_of(env)?;
-    let dry = options.flag("dry-run");
-    let scratch = (0..)
-        .map(|count| {
-            std::env::temp_dir().join(format!("cf-publish-setup-{}-{count}", std::process::id()))
-        })
-        .find(|path| std::fs::create_dir(path).is_ok())
-        .ok_or_else(|| Failure::new("could not make a folder for the setup"))?;
-    let log = |line: &str| {
-        let _ = writeln!(std::io::stderr(), "feeds: {line}");
-    };
-    let means = SetupMeans {
-        gh: &ProcessGh,
-        log: &log,
-    };
-    let repo = options
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The repository a command works on.
+fn repo_of<'a>(options: &'a Options, env: &'a Environment) -> Result<&'a str, Failure> {
+    options
         .get("repo")
         .or(env.gh_repo.as_deref())
         .or(env.github_repository.as_deref())
-        .filter(|repo| !repo.is_empty());
-    let Some(repo) = repo else {
-        let _ = std::fs::remove_dir_all(&scratch);
-        return Err(Failure::new(
-            "setup needs the repository: --repo, or GH_REPO",
-        ));
-    };
-    let done = setup_feeds(
-        &manifest,
-        base,
-        repo,
-        options.patience()?,
-        &means,
-        &scratch,
-        dry,
-    );
-    let _ = std::fs::remove_dir_all(&scratch);
-    for (feed, did) in done? {
-        writeln!(
-            out,
-            "feeds: {feed} {}{}",
-            did,
-            if dry {
-                " (dry run: nothing written)"
-            } else {
-                ""
-            }
-        )?;
-    }
-    let _ = err;
-    Ok(0)
+        .filter(|repo| !repo.is_empty())
+        .ok_or_else(|| Failure::new("it needs the repository: --repo, or GH_REPO"))
 }
+
+const FEEDS_TAKES: [&str; 13] = [
+    "repo",
+    "tag",
+    "latest",
+    "channel",
+    "alpha-from",
+    "stable-from",
+    "raw-base",
+    "download-base",
+    "attempts",
+    "wait",
+    "pause",
+    "work",
+    "dir",
+];
 
 /// `cf-publish feeds …`.
 fn feeds(
     args: &[String],
     env: &Environment,
     out: &mut dyn Write,
-    err: &mut dyn Write,
 ) -> Result<u8, Failure> {
     let (command, rest) = args.split_first().map_or((None, &[][..]), |(first, rest)| {
         (Some(first.as_str()), rest)
     });
-    let takes = [
-        "version", "archive", "latest", "dir", "base", "attempts", "wait",
-    ];
-    let options = Options::parse(rest, &takes, &["dry-run"])?;
-    match command {
-        Some("plan") => plan(&options, env, out, err),
-        Some("prerequisites") => prerequisites(&options, env, out, err),
-        Some("check") => check(&options, env, out, err),
-        Some("setup") => setup(&options, env, out, err),
-        _ => Err(Failure::new(
-            "usage: cf-publish feeds plan|prerequisites|check|setup",
-        )),
-    }
-}
-
-/// `cf-publish sums …`: the SHA256SUMS of the release built in `--dir`, and the
-/// copy of it that is signed ([`write_sums`]).
-fn sums(args: &[String], out: &mut dyn Write) -> Result<u8, Failure> {
-    let options = Options::parse(args, &["dir", "version"], &[])?;
-    let (Some(dir), Some(version)) = (options.get("dir"), options.get("version")) else {
-        return Err(Failure::new("sums needs --dir and --version"));
+    let options = Options::parse(rest, &FEEDS_TAKES, &["dry-run", "archives"])?;
+    let manifest = manifest_of(env)?;
+    let repo = repo_of(&options, env)?;
+    let scratch = Scratch::new(options.get("work"))?;
+    let tally = Tally::default();
+    let out = RefCell::new(out);
+    let log = |line: &str| {
+        tally.count(line);
+        let _ = writeln!(out.borrow_mut(), "feeds: {line}");
     };
-    let signed = write_sums(Path::new(dir), &Version::parse(version)?)?;
-    writeln!(out, "{signed}")?;
+    let runner = Runner::new(&ProcessGh, &scratch.0, &log);
+    let api = Api::new(runner, repo);
+    let mut public = Public::of(repo, &manifest);
+    if let Some(raw) = options.get("raw-base") {
+        public.raw = raw.to_string();
+    }
+    if let Some(download) = options.get("download-base") {
+        public.download = download.to_string();
+    }
+    public.raw_patience = options.patience(public.raw_patience)?;
+    public.download_patience = options.patience(public.download_patience)?;
+    let key = signing_key(env)?;
+    let means = Means {
+        api: &api,
+        manifest: &manifest,
+        key: &key,
+        public: &public,
+        pause: Duration::from_millis(options.number("pause", 3000)?),
+    };
+    let dry = options.flag("dry-run");
+    let say = |line: String| {
+        let _ = writeln!(out.borrow_mut(), "feeds: {line}");
+    };
+    match command {
+        Some("init") => {
+            let (Some(alpha), Some(stable)) = (options.get("alpha-from"), options.get("stable-from"))
+            else {
+                return Err(Failure::new("init needs --alpha-from and --stable-from"));
+            };
+            match init(&means, alpha, stable, dry)? {
+                Inited::Made(commit) => say(format!("the branch {} is made at {commit}", manifest.branch)),
+                Inited::Already => say(format!(
+                    "the branch {} is there with these files: nothing to do",
+                    manifest.branch
+                )),
+            }
+        }
+        Some("offer") => {
+            let Some(tag) = options.get("tag") else {
+                return Err(Failure::new("offer needs --tag"));
+            };
+            let built = match options.get("latest") {
+                Some(path) => Some(
+                    fs::read(path)
+                        .map_err(|cause| Failure::new(format!("could not read {path}: {cause}")))?,
+                ),
+                None => None,
+            };
+            let source = match &built {
+                Some(bytes) => Source::Built(bytes),
+                None => Source::Published,
+            };
+            let dry = dry || built.is_some();
+            let offered = offer(&means, tag, &source, dry, options.flag("archives"))?;
+            for (channel, action) in &offered.plan.moves {
+                say(format!("{}: {action:?}", manifest.path(*channel)));
+            }
+            if dry {
+                say(format!("{tag} would be offered (a dry run)"));
+            }
+        }
+        Some("freeze") => {
+            let channel = options
+                .get("channel")
+                .and_then(Channel::from_name)
+                .ok_or_else(|| Failure::new("freeze needs --channel alpha or stable"))?;
+            for (feed, did) in freeze(&means, channel, dry)? {
+                say(format!(
+                    "{feed}: {}",
+                    match did {
+                        Frozen::Written => "frozen at its bridge",
+                        Frozen::Already => "already frozen at its bridge",
+                    }
+                ));
+            }
+        }
+        Some("prove") => {
+            let version = match options.get("tag") {
+                Some(tag) => Some(tag.strip_prefix('v').map_or_else(
+                    || Err(Failure::new(format!("{tag} is not a version tag"))),
+                    Version::parse,
+                )?),
+                None => None,
+            };
+            let proved = prove(&api, &manifest, &public, version.as_ref(), options.flag("archives"))?;
+            say(format!("every public address serves what the API holds ({} reads)", proved.reads));
+        }
+        _ => {
+            return Err(Failure::new(
+                "usage: cf-publish feeds init|offer|freeze|prove",
+            ))
+        }
+    }
+    say(tally.said());
     Ok(0)
 }
 
-/// `cf-publish publish …`: the release built in `--dir`, for the push of the
-/// version tag `--tag` and no other run.
-fn publish(args: &[String], env: &Environment, out: &mut dyn Write) -> Result<u8, Failure> {
-    let options = Options::parse(args, &["dir", "tag", "base", "repo"], &[])?;
-    let repo = options
-        .get("repo")
-        .or(env.gh_repo.as_deref())
-        .or(env.github_repository.as_deref())
-        .filter(|repo| !repo.is_empty());
-    let (Some(dir), Some(tag), Some(base), Some(repo)) = (
-        options.get("dir"),
-        options.get("tag"),
-        options.get("base"),
-        repo,
-    ) else {
-        return Err(Failure::new(
-            "publish needs --dir, --tag and --base, and the repository (GH_REPO)",
-        ));
+/// `cf-publish release …`.
+fn release(args: &[String], env: &Environment, out: &mut dyn Write) -> Result<u8, Failure> {
+    let (command, rest) = args.split_first().map_or((None, &[][..]), |(first, rest)| {
+        (Some(first.as_str()), rest)
+    });
+    let options = Options::parse(rest, &["dir", "tag", "repo"], &["dry-run"])?;
+    match command {
+        Some("describe") => {
+            let Some(tag) = options.get("tag") else {
+                return Err(Failure::new("describe needs --tag"));
+            };
+            let version = tag
+                .strip_prefix('v')
+                .ok_or_else(|| Failure::new(format!("{tag} is not a version tag")))
+                .and_then(Version::parse)?;
+            writeln!(out, "{}", Writes::of(&version).describe())?;
+            Ok(0)
+        }
+        Some("publish") => publish(&options, env, out),
+        _ => Err(Failure::new("usage: cf-publish release publish|describe")),
+    }
+}
+
+/// `cf-publish release publish …`: the release built in `--dir`, for the push of the version tag
+/// `--tag` and no other run.
+fn publish(options: &Options, env: &Environment, out: &mut dyn Write) -> Result<u8, Failure> {
+    let repo = repo_of(options, env)?;
+    let (Some(dir), Some(tag)) = (options.get("dir"), options.get("tag")) else {
+        return Err(Failure::new("publish needs --dir and --tag"));
     };
     if env.event_name.as_deref() != Some("push") || env.ref_type.as_deref() != Some("tag") {
         return Err(Failure::new(format!(
@@ -450,44 +425,53 @@ fn publish(args: &[String], env: &Environment, out: &mut dyn Write) -> Result<u8
     }
     let manifest = manifest_of(env)?;
     let key = signing_key(env)?;
+    let tally = Tally::default();
     let out = RefCell::new(out);
     let log = |line: &str| {
-        let _ = writeln!(out.borrow_mut(), "publish: {line}");
+        tally.count(line);
+        let _ = writeln!(out.borrow_mut(), "release: {line}");
     };
     let publication = Publication {
         dir: Path::new(dir),
         tag,
-        base,
         repo,
         manifest: &manifest,
-        patience: Patience::default(),
         key: &key,
     };
-    let means = Means {
+    let means = PublishMeans {
         gh: &ProcessGh,
         members: &members_of,
         log: &log,
     };
+    if options.flag("dry-run") {
+        return Err(Failure::new("publish has no dry run: its plan is the first thing it does, and it writes nothing where the plan refuses"));
+    }
     let done = publish_release(&publication, &means)?;
-    let moved: Vec<String> = done
-        .feeds
-        .iter()
-        .map(|(feed, did)| format!("{feed} {did}"))
-        .collect();
     writeln!(
         out.borrow_mut(),
-        "publish: {}: the release was {}; {}",
+        "release: {}: the release was {}; {}",
         done.version,
         done.release,
-        moved.join(", ")
+        tally.said()
     )?;
     Ok(0)
 }
 
-/// The key SHA256SUMS must be signed by: the update key this binary was built
-/// with. A build with the tests' kit (`test-support`, never the release's) takes
-/// the tests' own from `CF_PUBLISH_TEST_KEY`, for the tests that run the
-/// workflow's steps as written.
+/// `cf-publish sums …`: the SHA256SUMS of the release built in `--dir`, and the
+/// copy of it that is signed ([`write_sums`]).
+fn sums(args: &[String], out: &mut dyn Write) -> Result<u8, Failure> {
+    let options = Options::parse(args, &["dir", "version"], &[])?;
+    let (Some(dir), Some(version)) = (options.get("dir"), options.get("version")) else {
+        return Err(Failure::new("sums needs --dir and --version"));
+    };
+    let signed = write_sums(Path::new(dir), &Version::parse(version)?)?;
+    writeln!(out, "{signed}")?;
+    Ok(0)
+}
+
+/// The key signatures must verify under: the update key this binary was built with. A build with
+/// the tests' kit (`test-support`, never the release's) takes the tests' own from
+/// `CF_PUBLISH_TEST_KEY`, for the tests that run the workflow's steps as written.
 fn signing_key(env: &Environment) -> Result<String, Failure> {
     #[cfg(feature = "test-support")]
     if let Some(key) = &env.test_key {
@@ -502,13 +486,13 @@ fn signing_key(env: &Environment) -> Result<String, Failure> {
 /// ends with, 0 when it finished and 1 when it could not or the rule refused.
 pub fn run(args: &[String], env: &Environment, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let (who, result) = match args.first().map(String::as_str) {
-        Some("feeds") => ("feeds", feeds(&args[1..], env, out, err)),
+        Some("feeds") => ("feeds", feeds(&args[1..], env, out)),
+        Some("release") => ("release", release(&args[1..], env, out)),
         Some("sums") => ("sums", sums(&args[1..], out)),
-        Some("publish") => ("publish", publish(&args[1..], env, out)),
         _ => (
             "cf-publish",
             Err(Failure::new(
-                "usage: cf-publish feeds plan|prerequisites|check, sums, or publish",
+                "usage: cf-publish feeds init|offer|freeze|prove, release publish|describe, or sums",
             )),
         ),
     };

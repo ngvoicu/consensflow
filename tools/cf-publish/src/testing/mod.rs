@@ -19,7 +19,6 @@ mod http;
 pub mod signing;
 mod sim;
 pub mod workflow;
-pub mod worlds;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -32,83 +31,71 @@ use crate::read::Patience;
 use crate::version::Version;
 
 pub use built::{
-    archive_name, archive_of, built_files, built_files_declaring, download, folder_of,
-    installer_name, latest_json, portable_name, published_assets, signed, with_archive_url, Files,
-    TempDir,
+    archive_bytes, archive_name, archive_of, archive_signature, built_files,
+    built_files_declaring, download, folder_of, installer_name, latest_json, portable_name,
+    published_assets, signed, with_archive_url, Files, TempDir, DOWNLOADS,
 };
-pub use sim::{Call, Github, Handle, Served, Snapshot, Spec};
+pub use sim::{Call, Event, Github, Handle, Saved, Served, Snapshot, Spec, Stopped};
 
-/// The rule these tests hold the code to, whatever bridge the repository's
-/// manifest names today. alpha.80 is built from the code before the bridge: an
-/// ordinary release on the old feed, which is what the old feed serves until
-/// the bridge reaches it.
+/// The release the first bridge was cut for, which `update-alpha` is pinned to: an ordinary
+/// release made before the checking apps.
 pub const BRIDGE: &str = "3.0.0-alpha.81";
 pub const OLDER: &str = "3.0.0-alpha.80";
 pub const LATER: &str = "3.0.0-alpha.82";
 pub const NEWER: &str = "3.0.0-alpha.83";
 
-/// `app/feeds.json` as it was before it named a guard: the manifest the binary's older tests run on
-/// (`CF_PUBLISH_TEST_MANIFEST`, which a build with the tests' kit reads; empty is the real one).
-pub const UNGUARDED_MANIFEST: &str = r#"{
-  "feeds": { "alpha": "feed-alpha", "stable": "feed-stable" },
-  "legacy": { "alpha": "update-alpha", "stable": "update-stable" },
-  "bridge": { "version": "3.0.0-alpha.81", "legacy": ["alpha"] }
-}"#;
+/// The bridges of the tests, one per channel, in the order the real ones have: Stable's (a
+/// maintenance release) is older than Alpha's in version order. [`GUARD`] is Alpha's bridge, the
+/// last alpha `feed-alpha` is written to, and [`STABLE_GUARD`] Stable's, the last stable
+/// `feed-stable` is written to; the release after each is the first that is offered on the new
+/// feed only.
+pub const GUARD: &str = "3.0.2-alpha.3";
+pub const AFTER_GUARD: &str = "3.0.2-alpha.4";
+pub const STABLE_GUARD: &str = "3.0.1";
+pub const AFTER_STABLE_GUARD: &str = "3.0.2";
+/// What `feed-alpha` and `feed-stable` serve before anything is done: an alpha and a stable
+/// made before the checking apps.
+pub const ALPHA_BEFORE: &str = "3.0.2-alpha.1";
+pub const STABLE_BEFORE: &str = "3.0.0";
 
 /// The version `text` says.
 pub fn v(text: &str) -> Version {
     Version::parse(text).expect("a semantic version")
 }
 
-/// The manifest of the rule above: both generations of feeds, and [`BRIDGE`] as
-/// the bridge, with alpha the channel in use.
-pub fn rule() -> Manifest {
-    rule_with(BRIDGE, &["alpha"])
+/// The text of `app/feeds.json` the tests run under, with the bridges at `alpha` and `stable`.
+pub fn manifest_json(alpha: &str, stable: &str) -> String {
+    json!({
+        "branch": "feeds",
+        "paths": { "alpha": "alpha/latest.json", "stable": "stable/latest.json" },
+        "bridge": {
+            "alpha": { "version": alpha },
+            "stable": { "version": stable, "signed_sums": true },
+        },
+        "old": {
+            "update-alpha": { "channel": "alpha", "pin": BRIDGE },
+            "feed-alpha": { "channel": "alpha", "pin": "bridge" },
+            "feed-stable": { "channel": "stable", "pin": "bridge" },
+        },
+        "never": ["update-stable"],
+        "highest_minimum_without_check": { "macos": "13.5" },
+    })
+    .to_string()
 }
 
-/// The same feeds with another bridge, and other channels in use.
-pub fn rule_with(bridge: &str, legacy: &[&str]) -> Manifest {
-    Manifest::from_json(&json!({
-        "feeds": { "alpha": "feed-alpha", "stable": "feed-stable" },
-        "legacy": { "alpha": "update-alpha", "stable": "update-stable" },
-        "bridge": { "version": bridge, "legacy": legacy },
-    }))
-    .expect("a manifest")
+/// The manifest of the tests with the bridges at `alpha` and `stable`.
+pub fn rule_bridged(alpha: &str, stable: &str) -> Manifest {
+    let document: serde_json::Value =
+        serde_json::from_str(&manifest_json(alpha, stable)).expect("JSON");
+    Manifest::from_json(&document).expect("a manifest")
 }
 
-/// The bridges of the tests, one per channel, in the order the real ones have: Stable's (a
-/// maintenance release) is older than Alpha's in version order. [`GUARD`] is Alpha's bridge, the
-/// last alpha `feed-alpha` is moved to, and [`STABLE_GUARD`] Stable's, the last stable
-/// `feed-stable` is moved to; the release after each is the first that moves the new feeds only.
-pub const GUARD: &str = "3.0.2-alpha.3";
-pub const AFTER_GUARD: &str = "3.0.2-alpha.4";
-pub const STABLE_GUARD: &str = "3.0.1";
-pub const AFTER_STABLE_GUARD: &str = "3.0.2";
-
-/// The rule of [`rule`] with [`GUARD`] and [`STABLE_GUARD`] as the bridges, which freeze
-/// feed-alpha and feed-stable, and feed2-alpha and feed2-stable as the feeds after them, and 13.5
-/// the highest minimum the apps without the check have been handed.
+/// The manifest of the tests: [`GUARD`] and [`STABLE_GUARD`] as the bridges.
 pub fn rule_guarded() -> Manifest {
     rule_bridged(GUARD, STABLE_GUARD)
 }
 
-/// The same with the bridges at `alpha` and `stable`.
-pub fn rule_bridged(alpha: &str, stable: &str) -> Manifest {
-    Manifest::from_json(&json!({
-        "feeds": { "alpha": "feed-alpha", "stable": "feed-stable" },
-        "legacy": { "alpha": "update-alpha", "stable": "update-stable" },
-        "bridge": { "version": BRIDGE, "legacy": ["alpha"] },
-        "guard": {
-            "feeds": { "alpha": "feed2-alpha", "stable": "feed2-stable" },
-            "alpha": { "version": alpha },
-            "stable": { "version": stable },
-        },
-        "highest_minimum_without_check": { "macos": "13.5" },
-    }))
-    .expect("a manifest")
-}
-
-/// Two reads at most, a millisecond apart: a feed that is not right is not waited for.
+/// Two reads at most, a millisecond apart: a public address that is not right is not waited for.
 pub fn quick() -> Patience {
     Patience::new(2, Duration::from_millis(1))
 }
@@ -212,7 +199,7 @@ fn run_with(
     for name in WORKFLOW_VARIABLES {
         command.env_remove(name);
     }
-    command.env("CF_PUBLISH_TEST_MANIFEST", UNGUARDED_MANIFEST);
+    command.env("CF_PUBLISH_TEST_MANIFEST", manifest_json(GUARD, STABLE_GUARD));
     command.envs(env.iter().copied());
     if let Some(path) = path {
         command.env("PATH", path);

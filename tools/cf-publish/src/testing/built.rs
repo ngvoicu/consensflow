@@ -4,7 +4,9 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::collections::HashMap;
 use std::process::Command;
+use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::digest::sha256_hex;
@@ -114,11 +116,38 @@ pub fn portable_name(version: &str) -> String {
     format!("ConsensFlow_{version}_x64-portable.exe")
 }
 
-/// A release's latest.json, naming its archive where the release publishes it
-/// under `base`.
-pub fn latest_json(base: &str, version: &str, notes: &str) -> String {
+/// Where a release's files are downloaded from on GitHub: what a latest.json names.
+pub const DOWNLOADS: &str = "https://github.com/ngvoicu/consensflow/releases/download";
+
+/// The bytes of the Mac archive of `version`: a real archive, with the layout the apps check
+/// for and a member of its own, so that no two releases' archives are the same bytes.
+pub fn archive_bytes(version: &str) -> Vec<u8> {
+    static MADE: OnceLock<Mutex<HashMap<String, Vec<u8>>>> = OnceLock::new();
+    let made = MADE.get_or_init(Mutex::default);
+    if let Some(bytes) = made.lock().expect("the archives made").get(version) {
+        return bytes.clone();
+    }
+    let mut names = super::old_apps_layout();
+    names.push(format!("ConsensFlow.app/Contents/Resources/release-{version}"));
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let bytes = archive_of(&names);
+    made.lock()
+        .expect("the archives made")
+        .insert(version.to_string(), bytes.clone());
+    bytes
+}
+
+/// The signature file Tauri's signer leaves beside the archive of `version`, by the tests' key.
+pub fn archive_signature(version: &str) -> String {
+    super::signing::sign(&archive_bytes(version), &archive_name(version))
+}
+
+/// A release's latest.json, as `prepare-update` writes it: the archive it publishes at its
+/// download address on GitHub, and the signature of that archive.
+pub fn latest_json(version: &str, notes: &str) -> String {
     format!(
-        "{{\"version\":\"{version}\",\"notes\":\"{notes}\",\"pub_date\":\"2026-10-06T12:00:00Z\",\"platforms\":{{\"darwin-aarch64\":{{\"url\":\"{base}/v{version}/ConsensFlow_{version}_aarch64.app.tar.gz\",\"signature\":\"signature of {version}\\n\"}}}}}}\n"
+        "{{\"version\":\"{version}\",\"notes\":\"{notes}\",\"pub_date\":\"2026-10-06T12:00:00Z\",\"platforms\":{{\"darwin-aarch64\":{{\"url\":\"{DOWNLOADS}/v{version}/ConsensFlow_{version}_aarch64.app.tar.gz\",\"signature\":\"{}\"}}}}}}\n",
+        archive_signature(version)
     )
 }
 
@@ -136,15 +165,15 @@ pub fn with_archive_url(latest: &str, url: &str) -> String {
 /// What a built release's folder holds: a path in it mapped to its bytes, with
 /// the SHA256SUMS of its files and the signature the signing job adds
 /// ([`signed`]).
-pub fn built_files(base: &str, version: &str) -> Files {
+pub fn built_files(version: &str) -> Files {
     let mac = format!("ConsensFlow_{version}_aarch64");
     let text = |what: &str| format!("{what} of {version}\n");
     let files = Files::default()
         .with("notes.txt", format!("ConsensFlow {version}, the notes\n"))
         .with(&format!("{mac}.dmg"), text("dmg"))
-        .with(&format!("{mac}.app.tar.gz"), text("archive"))
-        .with(&format!("{mac}.app.tar.gz.sig"), text("signature"))
-        .with("latest.json", latest_json(base, version, "notes"))
+        .with(&format!("{mac}.app.tar.gz"), archive_bytes(version))
+        .with(&format!("{mac}.app.tar.gz.sig"), archive_signature(version))
+        .with("latest.json", latest_json(version, "notes"))
         .with(
             &format!("nsis/ConsensFlow_{version}_x64-setup.exe"),
             text("installer"),
@@ -158,8 +187,8 @@ pub fn built_files(base: &str, version: &str) -> Files {
 
 /// [`built_files`] whose latest.json declares `minimum` as the macOS the build needs, as
 /// `prepare-update` writes it; none declares none.
-pub fn built_files_declaring(base: &str, version: &str, minimum: Option<&str>) -> Files {
-    let files = built_files(base, version);
+pub fn built_files_declaring(version: &str, minimum: Option<&str>) -> Files {
+    let files = built_files(version);
     let Some(minimum) = minimum else {
         return files;
     };
