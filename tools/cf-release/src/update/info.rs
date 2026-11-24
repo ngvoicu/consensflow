@@ -12,6 +12,10 @@ pub const EXECUTABLE: &str = "CFBundleExecutable";
 /// The app's version, the one installed apps compare.
 pub const VERSION: &str = "CFBundleShortVersionString";
 
+/// The oldest macOS the bundle says it runs on: the system itself refuses to open the app on an
+/// older one, so this, and not the configuration it was made from, is the floor of the artifact.
+pub const MINIMUM: &str = "LSMinimumSystemVersion";
+
 /// What an `Info.plist` says.
 pub struct Info(Dictionary);
 

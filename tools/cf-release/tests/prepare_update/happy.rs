@@ -275,7 +275,11 @@ fn set_minimum(release: &Release, minimum: Option<&str>) {
 
 #[test]
 fn the_feed_carries_the_minimum_macos_the_configuration_states() {
-    let release = Release::new();
+    let release = Release::of(&Spec {
+        bundle_minimum: Some("14.6"),
+        archive_minimum: Some("14.6"),
+        ..Spec::default()
+    });
     set_minimum(&release, Some("14.6"));
     release.run(&[]).finished();
     assert_eq!(

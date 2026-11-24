@@ -38,6 +38,24 @@ pub enum ArchiveError {
     Version(#[from] VersionError),
     #[error("archive packaged version does not match the bundle")]
     VersionMismatch,
+    #[error("the {whose} Info.plist names macOS {found} (LSMinimumSystemVersion), and tauri.conf.json states {configured}: the feed would declare a floor the artifact does not have")]
+    Floor {
+        whose: &'static str,
+        found: String,
+        configured: String,
+    },
+}
+
+/// Whether two system versions are the same numbers (`13.5` is `13.5.0`).
+fn same_system(left: &str, right: &str) -> bool {
+    let numbers = |text: &str| -> Option<[u64; 3]> {
+        let parts: Vec<u64> = text
+            .split('.')
+            .map(|part| part.parse().ok())
+            .collect::<Option<_>>()?;
+        (parts.len() <= 3).then(|| [0, 1, 2].map(|at| parts.get(at).copied().unwrap_or(0)))
+    };
+    matches!((numbers(left), numbers(right)), (Some(a), Some(b)) if a == b)
 }
 
 /// What the check of the archive and the bundle found.
@@ -71,7 +89,11 @@ pub enum Finding {
 /// The archive must not be empty, must be named for the bundle's version, must
 /// hold the bundle and nothing else, and must say in its own `Info.plist` the
 /// version of the bundle.
-pub fn inspect(archive: &Path, bundle: &Bundle) -> Result<String, ArchiveError> {
+pub fn inspect(
+    archive: &Path,
+    bundle: &Bundle,
+    configured_minimum: &str,
+) -> Result<String, ArchiveError> {
     let size = fs::metadata(archive)
         .map_err(|cause| unreadable(archive, &cause))?
         .len();
@@ -94,6 +116,23 @@ pub fn inspect(archive: &Path, bundle: &Bundle) -> Result<String, ArchiveError> 
     version::canonical("archived bundle version", packaged)?;
     if packaged != bundle.version {
         return Err(ArchiveError::VersionMismatch);
+    }
+    // The floor the feed declares is the artifact's own: the bundle's and the archive's
+    // `Info.plist` must say what the configuration says.
+    for (whose, found) in [
+        ("archive's", info.text(info::MINIMUM)),
+        ("bundle's", bundle.minimum.as_deref()),
+    ] {
+        match found {
+            Some(found) if same_system(found, configured_minimum) => {}
+            other => {
+                return Err(ArchiveError::Floor {
+                    whose,
+                    found: other.unwrap_or("nothing").to_string(),
+                    configured: configured_minimum.to_string(),
+                })
+            }
+        }
     }
     if let Some(difference) = tree::first_difference(&expected, &found.tree) {
         return Err(Finding::Mismatch(difference).into());

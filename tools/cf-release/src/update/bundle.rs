@@ -21,6 +21,8 @@ pub struct Bundle {
     pub path: PathBuf,
     /// The version its `Info.plist` and its `cf` agree on.
     pub version: String,
+    /// The macOS minimum its own `Info.plist` names (`LSMinimumSystemVersion`).
+    pub minimum: Option<String>,
 }
 
 /// Why a folder is not the bundle of a release.
@@ -93,9 +95,14 @@ pub fn read(app: &Path, env: &Env) -> Result<Bundle, BundleError> {
             cf: cf_version,
         });
     }
+    let minimum = info
+        .as_ref()
+        .and_then(|info| info.text(info::MINIMUM))
+        .map(str::to_string);
     Ok(Bundle {
         path,
         version: version.to_string(),
+        minimum,
     })
 }
 

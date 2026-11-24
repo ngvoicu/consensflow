@@ -28,7 +28,7 @@ use std::path::Path;
 use serde_json::json;
 
 use crate::api::{Api, Release};
-use crate::assets::{missing_for_old_apps, name_of, on_disk, ReleaseAssets};
+use crate::assets::{missing_from_bundle, name_of, on_disk, ReleaseAssets};
 use crate::digest::sha256_hex;
 use crate::failure::Failure;
 use crate::gh::{Gh, Runner};
@@ -196,16 +196,68 @@ fn differences(
     Ok(wrong)
 }
 
+/// The files of a release as built, for the check of its Mac archive and its document.
+pub struct Built<'a> {
+    pub version: &'a Version,
+    pub repo: &'a str,
+    /// The minisign key line the archive's signature must verify under.
+    pub key: &'a str,
+    pub latest: &'a [u8],
+    /// The `.sig` file built beside the archive.
+    pub signature: &'a [u8],
+    pub archive: &'a [u8],
+    /// The archive's members, as `tar -t` lists them.
+    pub members: &'a [String],
+}
+
+/// What is wrong with the Mac archive and the latest.json built for it: the document as the app
+/// requires it, naming this archive and carrying its signature, the signature verifying the
+/// archive's bytes under the update key, and the archive the native bundle an installed app takes.
+/// The tag's publisher makes this check, and so does the trial that builds the artifacts
+/// (`release check-archive`), so that a tag is not spent on an archive the plan would refuse.
+pub fn archive_problems(built: &Built) -> Vec<String> {
+    let Built {
+        version,
+        repo,
+        key,
+        latest,
+        signature,
+        archive,
+        members,
+    } = *built;
+    let assets = ReleaseAssets::of(version);
+    let mut problems: Vec<String> = document_problems(latest, repo, None, Some(version))
+        .into_iter()
+        .map(|problem| format!("this release's latest.json: {problem}"))
+        .collect();
+    let wanted = name_of(&assets.archive);
+    if archive_name_of(latest).as_deref() != Some(wanted) {
+        problems.push(format!("this release's latest.json does not name {wanted}"));
+    }
+    if signature_of(latest).as_deref().map(str::trim)
+        != Some(String::from_utf8_lossy(signature).trim())
+    {
+        problems.push("this release's latest.json does not carry the signature built".to_string());
+    }
+    if let Err(why) = check_archive_signature(key, signature, archive) {
+        problems.push(format!(
+            "the archive built does not verify under the update key: {why}"
+        ));
+    }
+    let missing = missing_from_bundle(members);
+    if !missing.is_empty() {
+        problems.push(format!(
+            "the archive is not the bundle an installed app takes: it lacks {}",
+            missing.join(", ")
+        ));
+    }
+    problems
+}
+
 /// The release as the plan reads it: what is wrong with the files built, before anything is
 /// written.
 fn plan_of(publication: &Publication, means: &Means, version: &Version) -> Result<(), Failure> {
-    let Publication {
-        dir,
-        repo,
-        manifest,
-        key,
-        ..
-    } = *publication;
+    let Publication { dir, repo, key, .. } = *publication;
     let assets = ReleaseAssets::of(version);
     for path in assets.all().into_iter().chain(["notes.txt"]) {
         let size = fs::metadata(on_disk(dir, path)).map_or(0, |found| found.len());
@@ -214,43 +266,20 @@ fn plan_of(publication: &Publication, means: &Means, version: &Version) -> Resul
         }
     }
     signed_sums(dir, version, key)?;
-    let is_bridge = [
-        crate::version::Channel::Alpha,
-        crate::version::Channel::Stable,
-    ]
-    .iter()
-    .any(|channel| manifest.bridge(*channel).version == *version);
-    if is_bridge {
-        let missing = missing_for_old_apps(&(means.members)(&on_disk(dir, &assets.archive))?);
-        if !missing.is_empty() {
-            return Err(Failure::new(format!(
-                "the bridge must keep the layout the apps before it check for: its archive lacks {}",
-                missing.join(", ")
-            )));
-        }
-    }
     let latest = fs::read(on_disk(dir, &assets.metadata))
         .map_err(|cause| Failure::new(format!("could not read {}: {cause}", assets.metadata)))?;
-    let mut problems: Vec<String> = document_problems(&latest, repo, None, Some(version))
-        .into_iter()
-        .map(|problem| format!("this release's latest.json: {problem}"))
-        .collect();
-    let wanted = name_of(&assets.archive);
-    if archive_name_of(&latest).as_deref() != Some(wanted) {
-        problems.push(format!("this release's latest.json does not name {wanted}"));
-    }
     let signature = fs::read(on_disk(dir, &assets.signature)).unwrap_or_default();
-    if signature_of(&latest).as_deref().map(str::trim)
-        != Some(String::from_utf8_lossy(&signature).trim())
-    {
-        problems.push("this release's latest.json does not carry the signature built".to_string());
-    }
+    let members = (means.members)(&on_disk(dir, &assets.archive))?;
     let archive = fs::read(on_disk(dir, &assets.archive)).unwrap_or_default();
-    if let Err(why) = check_archive_signature(key, &signature, &archive) {
-        problems.push(format!(
-            "the archive built does not verify under the update key: {why}"
-        ));
-    }
+    let problems = archive_problems(&Built {
+        version,
+        repo,
+        key,
+        latest: &latest,
+        signature: &signature,
+        archive: &archive,
+        members: &members,
+    });
     if problems.is_empty() {
         Ok(())
     } else {

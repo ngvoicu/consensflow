@@ -85,7 +85,8 @@ impl App {
              <key>CFBundleIdentifier</key><string>dev.ngvoicu.consensflow</string>\
              <key>CFBundleExecutable</key><string>ConsensFlow</string>\
              <key>CFBundleShortVersionString</key><string>{version}</string>\
-             <key>CFBundleVersion</key><string>{version}</string></dict></plist>\n"
+             <key>CFBundleVersion</key><string>{version}</string>\
+             <key>LSMinimumSystemVersion</key><string>15.4</string></dict></plist>\n"
         );
         let script = format!("#!/bin/sh\necho {cf_version}\n");
         Self {
@@ -101,6 +102,16 @@ impl App {
                 Item::file(CF, 0o755, script.as_bytes()),
             ],
         }
+    }
+
+    /// The macOS minimum the `Info.plist` names, `minimum` instead of the 15.4 the sources say.
+    pub fn with_minimum(&mut self, minimum: &str) -> &mut Self {
+        let item = self.item(INFO_PLIST);
+        let text = String::from_utf8(item.data.clone()).unwrap();
+        item.data = text
+            .replace("<string>15.4</string></dict>", &format!("<string>{minimum}</string></dict>"))
+            .into_bytes();
+        self
     }
 
     /// The path called `name`.
@@ -189,6 +200,10 @@ pub struct Spec<'a> {
     pub archive_version: Option<&'a str>,
     /// More paths, in the folder and in the archive both.
     pub extra: Vec<Item>,
+    /// The macOS minimum the bundle's `Info.plist` names, if not the 15.4 the sources state.
+    pub bundle_minimum: Option<&'a str>,
+    /// The same for the app in the archive.
+    pub archive_minimum: Option<&'a str>,
 }
 
 /// The words a signer writes, with the file name its trusted comment gives.
@@ -233,11 +248,17 @@ impl Release {
         fs::create_dir(&staged).unwrap();
         let mut app = App::new(version, spec.cf_version.unwrap_or(version));
         app.items.extend(spec.extra.iter().cloned());
+        if let Some(minimum) = spec.bundle_minimum {
+            app.with_minimum(minimum);
+        }
         let bundle = app.write_folder(&staged);
 
         let name = format!("ConsensFlow-{version}_aarch64.app.tar.gz");
         let mut archived = App::new(archived_version, archived_version);
         archived.items.extend(spec.extra.iter().cloned());
+        if let Some(minimum) = spec.archive_minimum {
+            archived.with_minimum(minimum);
+        }
         let release = Self {
             archive: dir.path().join(&name),
             signature: dir.path().join(format!("{name}.sig")),

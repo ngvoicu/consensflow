@@ -3,6 +3,10 @@
 //! ```text
 //! cf-publish release publish --dir <dist> --tag v<version> [--repo <owner>/<repo>] [--dry-run]
 //!     makes the versioned release built in <dist>, and nothing else: no feed is touched
+//! cf-publish release check-archive --archive <file> --latest <file> --signature <file> --tag v<version> [--repo <owner>/<repo>]
+//!     the Mac archive and latest.json built, held to what the tag's publisher holds them to
+//!     (read-only: the trial that builds the artifacts runs it, so that no tag is spent on a
+//!     build the publisher would refuse)
 //! cf-publish release describe --tag v<version>
 //!     prints, as JSON, every remote object that publishing the tag can write
 //! cf-publish feeds init --alpha-from v<x> --stable-from v<y> [--dry-run]
@@ -44,7 +48,9 @@ use crate::init::{init, Inited};
 use crate::manifest::Manifest;
 use crate::offer::{offer, Means, Source};
 use crate::prove::{prove, Public};
-use crate::publish::{publish_release, Means as PublishMeans, Publication, Writes};
+use crate::publish::{
+    archive_problems, publish_release, Built, Means as PublishMeans, Publication, Writes,
+};
 use crate::read::Patience;
 use crate::sums::{update_key, write_sums};
 use crate::version::{Channel, Version};
@@ -394,8 +400,13 @@ fn release(args: &[String], env: &Environment, out: &mut dyn Write) -> Result<u8
     let (command, rest) = args.split_first().map_or((None, &[][..]), |(first, rest)| {
         (Some(first.as_str()), rest)
     });
-    let options = Options::parse(rest, &["dir", "tag", "repo"], &["dry-run"])?;
+    let options = Options::parse(
+        rest,
+        &["dir", "tag", "repo", "archive", "latest", "signature"],
+        &["dry-run"],
+    )?;
     match command {
+        Some("check-archive") => check_archive(&options, env, out),
         Some("describe") => {
             let Some(tag) = options.get("tag") else {
                 return Err(Failure::new("describe needs --tag"));
@@ -410,6 +421,52 @@ fn release(args: &[String], env: &Environment, out: &mut dyn Write) -> Result<u8
         Some("publish") => publish(&options, env, out),
         _ => Err(Failure::new("usage: cf-publish release publish|describe")),
     }
+}
+
+/// `cf-publish release check-archive …`: the archive and document built for a release, held to
+/// the checks of the tag's publisher.
+fn check_archive(options: &Options, env: &Environment, out: &mut dyn Write) -> Result<u8, Failure> {
+    let repo = repo_of(options, env)?;
+    let (Some(archive), Some(latest), Some(signature), Some(tag)) = (
+        options.get("archive"),
+        options.get("latest"),
+        options.get("signature"),
+        options.get("tag"),
+    ) else {
+        return Err(Failure::new(
+            "check-archive needs --archive, --latest, --signature and --tag",
+        ));
+    };
+    let version = tag
+        .strip_prefix('v')
+        .ok_or_else(|| Failure::new(format!("{tag} is not a version tag")))
+        .and_then(Version::parse)?;
+    let read = |path: &str| {
+        fs::read(path).map_err(|cause| Failure::new(format!("could not read {path}: {cause}")))
+    };
+    let (latest, signature, bytes) = (read(latest)?, read(signature)?, read(archive)?);
+    let members = members_of(Path::new(archive))?;
+    let key = signing_key(env)?;
+    let problems = archive_problems(&Built {
+        version: &version,
+        repo,
+        key: &key,
+        latest: &latest,
+        signature: &signature,
+        archive: &bytes,
+        members: &members,
+    });
+    if !problems.is_empty() {
+        return Err(Failure::new(format!(
+            "{tag}'s archive would be refused by the publisher:\n- {}",
+            problems.join("\n- ")
+        )));
+    }
+    writeln!(
+        out,
+        "release: {tag}'s archive and latest.json are what the publisher takes"
+    )?;
+    Ok(0)
 }
 
 /// `cf-publish release publish …`: the release built in `--dir`, for the push of the version tag

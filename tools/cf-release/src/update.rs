@@ -128,9 +128,9 @@ fn run(env: &Env, args: &[OsString], _console: &mut Console) -> Result<(), Failu
     date::check(&options.date).map_err(failed)?;
     let notes = feed::notes(&options.notes).map_err(failed)?;
     let signature = signature::read(&options.signature).map_err(failed)?;
-    let asset = archive::inspect(&options.archive, &bundle).map_err(failed)?;
-
     let minimum = feed::minimum_macos(&options.repo).map_err(failed)?;
+    let asset = archive::inspect(&options.archive, &bundle, &minimum).map_err(failed)?;
+
     let entry = feed::render(&feed::Build {
         version: &bundle.version,
         notes: &notes,

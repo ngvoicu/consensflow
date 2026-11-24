@@ -226,6 +226,21 @@ jobs:
       # refuse) is refused here, before anything is published. The token is the
       # run's, which reads (`contents: read`). A hand run is told what a tag would be
       # refused for, and is not failed by it.
+      # The tag's publisher holds the Mac archive and its latest.json to a check (the
+      # document as the app requires it, the signature under the update key, the native
+      # bundle an installed app takes), and a tag is not to be spent on a build it would
+      # refuse: the trial that builds the artifacts makes the same check, here, read-only.
+      - name: The Mac archive is what the publisher takes
+        env:
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          out="$RUNNER_TEMP/release"
+          app/src-tauri/target/release/cf-publish release check-archive \
+            --archive "$out/ConsensFlow_${version}_aarch64.app.tar.gz" \
+            --signature "$out/ConsensFlow_${version}_aarch64.app.tar.gz.sig" \
+            --latest "$out/latest.json" --tag "v$version"
       - name: The feeds would take this build
         env:
           GH_TOKEN: ${{ github.token }}

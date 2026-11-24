@@ -3,6 +3,8 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::too_many_lines)]
 
+use std::fs;
+
 use cf_publish::publish::{ReleaseDone, Writes};
 use cf_publish::testing::bridges::{today, World};
 use cf_publish::testing::{archive_name, v, Spec, AFTER_GUARD, GUARD};
@@ -183,46 +185,71 @@ fn a_latest_json_that_names_another_release_is_refused() {
 }
 
 #[test]
-fn a_bridge_whose_archive_lacks_what_the_old_apps_check_for_is_refused() {
+fn the_archive_of_the_bridge_is_checked_as_the_native_bundle_an_installed_app_takes() {
     use cf_publish::testing::{archive_of, built_files, folder_of, latest_json, signed, signing};
-    // A bridge built with an archive that has no Node, as the release after the bridge may.
-    let world = today();
-    let version = GUARD;
-    let archive = archive_of(&[
-        "ConsensFlow.app/Contents/MacOS/app",
-        "ConsensFlow.app/Contents/Resources/cli/bin/cf",
-    ]);
-    let name = archive_name(version);
-    let sig = signing::sign(&archive, &name);
-    let latest = latest_json(version, "notes")
-        .replace(&cf_publish::testing::archive_signature(version), &sig);
-    let files = signed(
-        built_files(version)
-            .with(&name, &archive)
-            .with(&format!("{name}.sig"), &sig)
-            .with("latest.json", latest),
+    // alpha.17's archive has no Node and no `cf.mjs`: the member list of the shipped alpha.15
+    // archive (GitHub's asset 781962273) is the layout, and it is taken.
+    let members: Vec<String> = fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/alpha15-archive-members.txt"
+    ))
+    .unwrap()
+    .lines()
+    .map(str::to_string)
+    .collect();
+    assert_eq!(
+        cf_publish::assets::missing_from_bundle(&members),
+        Vec::<String>::new()
     );
-    let dir = folder_of(&files);
-    let publication = cf_publish::publish::Publication {
-        dir: dir.path(),
-        tag: &format!("v{version}"),
-        repo: world.github.repo(),
-        manifest: &world.manifest,
-        key: signing::test_key(),
-    };
-    let log = |_: &str| {};
-    let means = cf_publish::publish::Means {
-        gh: &world.github,
-        members: &cf_publish::assets::members_of,
-        log: &log,
-    };
-    let said = cf_publish::publish::publish_release(&publication, &means)
-        .expect_err("refused")
-        .to_string();
-    assert!(said.contains("the bridge must keep the layout"), "{said}");
-    assert_eq!(world.github.mutation_count(), 0);
-    // The same archive for a release that is no bridge is fine.
-    let _ = v(version);
+    // An archive without its program, its `cf` or its seal is refused, for any release.
+    for (name, left_out) in [
+        ("its cf", "Resources/cli/bin/cf"),
+        ("its program", "MacOS/app"),
+        ("its seal", "_CodeSignature/CodeResources"),
+        ("its Info.plist", "Info.plist"),
+    ] {
+        let world = today();
+        let version = GUARD;
+        let names: Vec<String> = cf_publish::testing::bundle_layout()
+            .into_iter()
+            .filter(|member| !member.ends_with(left_out))
+            .collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let archive = archive_of(&names);
+        let archive_name = archive_name(version);
+        let sig = signing::sign(&archive, &archive_name);
+        let latest = latest_json(version, "notes")
+            .replace(&cf_publish::testing::archive_signature(version), &sig);
+        let files = signed(
+            built_files(version)
+                .with(&archive_name, &archive)
+                .with(&format!("{archive_name}.sig"), &sig)
+                .with("latest.json", latest),
+        );
+        let dir = folder_of(&files);
+        let publication = cf_publish::publish::Publication {
+            dir: dir.path(),
+            tag: &format!("v{version}"),
+            repo: world.github.repo(),
+            manifest: &world.manifest,
+            key: signing::test_key(),
+        };
+        let log = |_: &str| {};
+        let means = cf_publish::publish::Means {
+            gh: &world.github,
+            members: &cf_publish::assets::members_of,
+            log: &log,
+        };
+        let said = cf_publish::publish::publish_release(&publication, &means)
+            .expect_err("refused")
+            .to_string();
+        assert!(
+            said.contains("is not the bundle an installed app takes") && said.contains(left_out),
+            "{name}: {said}"
+        );
+        assert_eq!(world.github.mutation_count(), 0, "{name}");
+    }
+    let _ = v(AFTER_GUARD);
 }
 
 #[test]

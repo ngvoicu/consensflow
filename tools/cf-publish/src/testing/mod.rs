@@ -100,40 +100,20 @@ pub fn quick() -> Patience {
     Patience::new(2, Duration::from_millis(1))
 }
 
-/// What the old apps check an archive for, as `tar -t` would list it: the
-/// archive is not read where this is given.
-pub const OLD_LAYOUT: [&str; 6] = [
-    "ConsensFlow.app/Contents/MacOS/node",
-    "ConsensFlow.app/Contents/Resources/cli/package.json",
-    "ConsensFlow.app/Contents/Resources/cli/bin/cf.mjs",
-    "ConsensFlow.app/Contents/Resources/cli/bin/cf",
-    "ConsensFlow.app/Contents/Resources/cli/hosts/pi-extension/consensflow-delivery.mjs",
-    "ConsensFlow.app/Contents/Resources/cli/src/core/daemon.js",
-];
-
-/// What an archive the apps before the bridge install holds, as `tar -t` lists it.
-pub fn old_apps_layout() -> Vec<String> {
-    const ROOT: &str = "ConsensFlow.app/Contents/";
+/// What an archive an installed app takes holds, as `tar -t` lists the files of it: the native
+/// bundle (the member list of the shipped alpha.15 archive, less its folders).
+pub fn bundle_layout() -> Vec<String> {
     [
+        "Info.plist",
         "MacOS/app",
-        "MacOS/node",
-        "Resources/cli/package.json",
-        "Resources/cli/bin/cf.mjs",
+        "Resources/icon.icns",
         "Resources/cli/bin/cf",
-        "Resources/cli/hosts/pi-extension/consensflow-delivery.mjs",
-        "Resources/cli/src/core/daemon.js",
+        "_CodeSignature/CodeResources",
+        "CodeResources",
     ]
     .iter()
-    .map(|name| format!("{ROOT}{name}"))
+    .map(|name| format!("ConsensFlow.app/Contents/{name}"))
     .collect()
-}
-
-/// The same without a byte of Node's: what the release after the bridge may hold.
-pub fn node_free_layout() -> Vec<String> {
-    ["MacOS/app", "Resources/cli/bin/cf"]
-        .iter()
-        .map(|name| format!("ConsensFlow.app/Contents/{name}"))
-        .collect()
 }
 
 /// How a process ended, and what it said.

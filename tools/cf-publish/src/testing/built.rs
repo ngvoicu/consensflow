@@ -127,7 +127,7 @@ pub fn archive_bytes(version: &str) -> Vec<u8> {
     if let Some(bytes) = made.lock().expect("the archives made").get(version) {
         return bytes.clone();
     }
-    let mut names = super::old_apps_layout();
+    let mut names = super::bundle_layout();
     names.push(format!(
         "ConsensFlow.app/Contents/Resources/release-{version}"
     ));

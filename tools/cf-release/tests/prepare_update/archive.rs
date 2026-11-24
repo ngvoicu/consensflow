@@ -405,3 +405,60 @@ fn reads_an_info_plist_as_large_as_an_app_has_one_and_no_larger() {
         }
     }
 }
+
+// ---- the floor the feed declares is the artifact's own (T-2173, 24) ----
+
+/// The sources state `minimum`, as the configuration does.
+fn state_minimum(release: &Release, minimum: &str) {
+    let path = release.repo.join("app").join("src-tauri").join("tauri.conf.json");
+    let text = fs::read_to_string(&path).unwrap();
+    fs::write(&path, text.replace("\"15.4\"", &format!("\"{minimum}\""))).unwrap();
+}
+
+#[test]
+fn refuses_a_bundle_and_an_archive_that_need_more_than_the_configuration_says() {
+    // The reviewer's case: the packaged app needs macOS 15.4, the configuration says 13.5, and the
+    // feed would have told a Mac on 14.6 to take it.
+    let release = Release::new();
+    state_minimum(&release, "13.5");
+    release.run(&[]).refused(
+        "the archive's Info.plist names macOS 15.4 (LSMinimumSystemVersion), and tauri.conf.json states 13.5: the feed would declare a floor the artifact does not have\n",
+    );
+    assert!(!release.output.exists(), "nothing is written for it");
+}
+
+#[test]
+fn refuses_a_bundle_whose_own_plist_differs_from_the_configuration() {
+    let release = Release::of(&Spec {
+        bundle_minimum: Some("14.0"),
+        ..Spec::default()
+    });
+    release.run(&[]).refused(
+        "the bundle's Info.plist names macOS 14.0 (LSMinimumSystemVersion), and tauri.conf.json states 15.4: the feed would declare a floor the artifact does not have\n",
+    );
+}
+
+#[test]
+fn refuses_an_archive_whose_plist_names_no_minimum_at_all() {
+    let release = Release::new();
+    release.run(&[]).finished();
+    let mut bare = release.archived.clone();
+    let text = String::from_utf8(bare.item(INFO_PLIST).data.clone()).unwrap();
+    bare.item(INFO_PLIST).data = text
+        .replace("<key>LSMinimumSystemVersion</key><string>15.4</string>", "")
+        .into_bytes();
+    bare.write_archive(&release.archive);
+    release.run(&[]).refused(
+        "the archive's Info.plist names macOS nothing (LSMinimumSystemVersion), and tauri.conf.json states 15.4: the feed would declare a floor the artifact does not have\n",
+    );
+}
+
+#[test]
+fn takes_a_minimum_written_with_another_number_of_parts() {
+    let release = Release::of(&Spec {
+        bundle_minimum: Some("15.4.0"),
+        archive_minimum: Some("15.4.0"),
+        ..Spec::default()
+    });
+    release.run(&[]).finished();
+}

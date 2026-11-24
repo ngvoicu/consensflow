@@ -19,6 +19,10 @@ const PUBLISH: &str = "Publish the versioned release";
 /// The Mac job's step that asks whether the feeds would take the build.
 const OFFER: &str = "The feeds would take this build";
 
+/// The Mac job's step that holds the archive built to the publisher's own check, in the trial
+/// too: no tag is spent on a build the publisher would refuse.
+const ARCHIVE: &str = "The Mac archive is what the publisher takes";
+
 /// The feeds job's step that runs the operation.
 const OPERATION: &str = "The operation on the feeds";
 
@@ -355,7 +359,7 @@ mod who_may_publish {
         for word in ["GH_REPO:", "github.repository }}"] {
             assert_eq!(
                 live(&text).matches(word).count(),
-                2,
+                3,
                 "{word} is in some other place, or one fewer"
             );
         }
@@ -465,7 +469,8 @@ mod the_mac_job {
                 .position(|it| it == name)
                 .unwrap_or_else(|| panic!("no step {name}: {names:?}"))
         };
-        assert_eq!(at(OFFER), at(NOTES) + 1, "{names:?}");
+        assert_eq!(at(ARCHIVE), at(NOTES) + 1, "{names:?}");
+        assert_eq!(at(OFFER), at(ARCHIVE) + 1, "{names:?}");
         assert!(at(OFFER) < at("What the Mac's files hash to"), "{names:?}");
         // One question of the feeds in the job: the early one and the plan are one.
         let asking: Vec<String> = steps(&mac)
@@ -474,6 +479,22 @@ mod the_mac_job {
             .map(|step| step.name())
             .collect();
         assert_eq!(asking, [OFFER], "{names:?}");
+    }
+
+    #[test]
+    fn holds_the_archive_to_the_publishers_check_in_the_trial_that_builds_it_and_for_a_tag_alike() {
+        let mac = job(&read("release.yml"), "mac");
+        let checking = step(&mac, ARCHIVE);
+        let text = checking.text();
+        assert!(
+            text.contains("release check-archive")
+                && text.contains("--archive")
+                && text.contains("--latest"),
+            "{text}"
+        );
+        // Neither a tag nor a trial skips it, and it needs no token.
+        assert!(checking.field("if").is_none(), "{text}");
+        assert!(!text.contains("GH_TOKEN"), "{text}");
     }
 
     #[test]
