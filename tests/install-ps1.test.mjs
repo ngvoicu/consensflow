@@ -569,10 +569,12 @@ for (const [label, shell] of shells) {
         Object.assign(files, feedOf('/feeds', 'stable', '3.0.7', needs('99.0')))
         publish('3.0.7', { latest: documentOf('3.0.7', needs('99.0')) })
         try {
-          for (const [args, env, document] of [
-            [[], {}, '/feeds/stable/latest.json'],
-            [['--version', '3.0.7'], {}, '/releases/download/v3.0.7/latest.json'],
-            [[], { CONSENSFLOW_VERSION: '3.0.7' }, '/releases/download/v3.0.7/latest.json'],
+          const own = '/releases/download/v3.0.7/latest.json'
+          const checked = [own, '/releases/download/v3.0.7/SHA256SUMS', '/releases/download/v3.0.7/SHA256SUMS.sig']
+          for (const [args, env, asked] of [
+            [[], {}, ['/feeds/stable/latest.json', ...checked]],
+            [['--version', '3.0.7'], {}, checked],
+            [[], { CONSENSFLOW_VERSION: '3.0.7' }, checked],
           ]) {
             const at = freshCase(onPc('10.0.19045'))
             const from = server.asked.length
@@ -580,10 +582,10 @@ for (const [label, shell] of shells) {
               at,
               await install(at, args, { env }),
               new RegExp(
-                `ConsensFlow 3\\.0\\.7 needs Windows 99\\.0 or later, as .*${document.replaceAll('.', '\\.')} says\\. This PC has Windows 10\\.0\\.19045\\.`,
+                `ConsensFlow 3\\.0\\.7 needs Windows 99\\.0 or later, as .*\\/releases\\/download\\/v3\\.0\\.7\\/latest\\.json says\\. This PC has Windows 10\\.0\\.19045\\.`,
               ),
             )
-            assert.deepEqual(server.asked.slice(from), [document], 'nothing else was downloaded')
+            assert.deepEqual(server.asked.slice(from), asked, 'no installer was downloaded')
           }
           // At the minimum, the release goes on to its checks (here it stops at the installer's hash).
           Object.assign(files, feedOf('/feeds', 'stable', '3.0.7', needs('10.0.19045')))
@@ -597,6 +599,39 @@ for (const [label, shell] of shells) {
             await install(unknown),
             /needs Windows 10\.0\.19045 or later, as .* says, and this PC's Windows version could not be read/,
           )
+        } finally {
+          Object.assign(files, feedOf('/feeds', 'stable', '3.0.7'))
+          publish('3.0.7')
+        }
+      })
+
+      test("a release the feed says runs on this PC is held to its own signed latest.json's minimum on the default route too", async () => {
+        const needs = (windows) => ({ consensflow: { minimum_system: { windows } } })
+        Object.assign(files, feedOf('/feeds', 'stable', '3.0.7', needs('10.0.19045')))
+        publish('3.0.7', { latest: documentOf('3.0.7', needs('10.0.26100')) })
+        try {
+          const at = freshCase([[RUNNING, `$running = '10.0.19045'`]])
+          const from = server.asked.length
+          assertRefused(
+            at,
+            await install(at),
+            /ConsensFlow 3\.0\.7 needs Windows 10\.0\.26100 or later, as .*\/releases\/download\/v3\.0\.7\/latest\.json says\. This PC has Windows 10\.0\.19045\./,
+          )
+          assert.ok(
+            !server.asked.slice(from).some((asked) => asked.endsWith('-setup.exe')),
+            'no installer was downloaded',
+          )
+          // A latest.json the signed list does not list as it is judges nothing.
+          publish('3.0.7', {
+            latest: documentOf('3.0.7', needs('10.0.26100')),
+            sums: sumsOf({ [setupName('3.0.7')]: 'other bytes', 'latest.json': documentOf('3.0.7', needs('10.0.19045')) }),
+            listsLatest: false,
+          })
+          const swapped = freshCase([[RUNNING, `$running = '10.0.19045'`]])
+          assertRefused(swapped, await install(swapped), /latest\.json is not the file 3\.0\.7's SHA256SUMS lists/)
+          publish('3.0.7', { sums: sumsOf({ [setupName('3.0.7')]: 'other bytes' }), listsLatest: false })
+          const unlisted = freshCase([[RUNNING, `$running = '10.0.19045'`]])
+          assertRefused(unlisted, await install(unlisted), /3\.0\.7's SHA256SUMS lists no latest\.json/)
         } finally {
           Object.assign(files, feedOf('/feeds', 'stable', '3.0.7'))
           publish('3.0.7')

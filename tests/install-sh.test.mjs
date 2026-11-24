@@ -70,7 +70,11 @@ const dmgs = {}
  * among its resources where it is given (another build of the same version), and the oldest
  * macOS it opens on as its Info.plist's LSMinimumSystemVersion where `minimum` gives one.
  */
-function fakeApp(dir, version, { identifier = 'dev.ngvoicu.consensflow', extra, minimum } = {}) {
+function fakeApp(
+  dir,
+  version,
+  { identifier = 'dev.ngvoicu.consensflow', extra, minimum, byArchitecture, executable } = {},
+) {
   const app = path.join(dir, 'ConsensFlow.app')
   mkdirSync(path.join(app, 'Contents/MacOS'), { recursive: true })
   writeFileSync(
@@ -82,11 +86,32 @@ function fakeApp(dir, version, { identifier = 'dev.ngvoicu.consensflow', extra, 
 <key>CFBundleIdentifier</key><string>${identifier}</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>${version}</string>
-${minimum === undefined ? '' : `<key>LSMinimumSystemVersion</key><string>${minimum}</string>\n`}</dict></plist>
+${minimum === undefined ? '' : `<key>LSMinimumSystemVersion</key><string>${minimum}</string>\n`}${
+      byArchitecture === undefined
+        ? ''
+        : `<key>LSMinimumSystemVersionByArchitecture</key><dict>${Object.entries(byArchitecture)
+            .map(([arch, number]) => `<key>${arch}</key><string>${number}</string>`)
+            .join('')}</dict>\n`
+    }</dict></plist>
 `,
   )
   writeFileSync(path.join(app, 'Contents/MacOS/app'), '#!/bin/sh\nexit 0\n')
   chmodSync(path.join(app, 'Contents/MacOS/app'), 0o755)
+  // `executable`: `{ slices: { arm64: '26.0' } }` makes the program a Mach-O built for each
+  // architecture with that deployment target, as the linker records it (LC_BUILD_VERSION's minos).
+  if (executable) {
+    const source = path.join(dir, 'main.c')
+    writeFileSync(source, 'int main(void) { return 0; }\n')
+    const built = Object.entries(executable.slices).map(([arch, number]) => {
+      const out = path.join(dir, `main-${arch}`)
+      run('/usr/bin/clang', ['-arch', arch, `-mmacosx-version-min=${number}`, source, '-o', out])
+      return out
+    })
+    const program = path.join(app, 'Contents/MacOS/app')
+    if (built.length === 1) copyFileSync(built[0], program)
+    else run('/usr/bin/lipo', ['-create', ...built, '-output', program])
+    chmodSync(program, 0o755)
+  }
   if (extra) {
     mkdirSync(path.join(app, 'Contents/Resources'))
     writeFileSync(path.join(app, 'Contents/Resources/extra'), extra)
@@ -250,12 +275,14 @@ function assertInstalled(at, ran, version) {
 }
 
 /** A stay-open AppleScript applet as `dir`/ConsensFlow.app, which quits when asked unless `refuses`. */
-function applet(dir, refuses) {
+function applet(dir, refuses, identifier = 'dev.ngvoicu.consensflow') {
   const source = refuses
     ? 'on idle\nreturn 1\nend idle\non quit\nend quit'
     : 'on idle\nreturn 1\nend idle'
   const app = path.join(dir, 'ConsensFlow.app')
   run('osacompile', ['-s', '-o', app, '-e', source])
+  run('/usr/bin/plutil', ['-replace', 'CFBundleIdentifier', '-string', identifier, path.join(app, 'Contents/Info.plist')])
+  run('codesign', ['-s', '-', '--force', app])
   return app
 }
 
@@ -377,6 +404,19 @@ describe('install.sh', { skip: !mac && "the Mac's installer runs on macOS" }, ()
       made[`needs ${minimum}`] = [
         fakeApp(mkdtempSync(path.join(work, 'app-')), '3.0.7', { minimum }),
         `needs-${minimum}.dmg`,
+      ]
+    }
+    // Builds whose program, or whose Info.plist for an architecture, needs more than what the
+    // plist's own minimum (none here) says: the floor of an app is the highest of them all.
+    for (const [label, options] of Object.entries({
+      'mach-o 26.0': { executable: { slices: { arm64: '26.0' } } },
+      'fat with 26.0': { executable: { slices: { arm64: '14.0', x86_64: '26.0' } } },
+      'mach-o 13.5': { executable: { slices: { arm64: '13.5' } } },
+      'by architecture 99.0': { byArchitecture: { arm64: '99.0' } },
+    })) {
+      made[label] = [
+        fakeApp(mkdtempSync(path.join(work, 'app-')), '3.0.7', options),
+        `${label.replace(/[^0-9a-z.]+/g, '-')}.dmg`,
       ]
     }
     Object.assign(dmgs, await dmgsAtOnce(made))
@@ -1617,6 +1657,83 @@ describe('install.sh', { skip: !mac && "the Mac's installer runs on macOS" }, ()
       }
     })
 
+    test("a release the feed says needs 13.5 is held to its own signed latest.json's minimum, on the default route too", async () => {
+      Object.assign(files, feedOf('/feeds', 'stable', '3.0.7', needs('13.5')))
+      publish('3.0.7', { latest: documentOf('3.0.7', needs('26.0')) })
+      try {
+        const old = freshCase()
+        fakeApp(old.apps, '3.0.6')
+        const from = server.asked.length
+        assertKept(
+          old,
+          await install(old, [], { env: { PATH: onMac(old, '15.6') } }),
+          /ConsensFlow 3\.0\.7 needs macOS 26\.0 or later, as .*\/releases\/download\/v3\.0\.7\/latest\.json says\. This Mac has macOS 15\.6\./,
+          '3.0.6',
+        )
+        assert.deepEqual(dmgAsked(from), [], 'no DMG was downloaded')
+        const ok = freshCase()
+        assertInstalled(ok, await install(ok, [], { env: { PATH: onMac(ok, '26.0') } }), '3.0.7')
+      } finally {
+        Object.assign(files, feedOf('/feeds', 'stable', '3.0.7'))
+        publish('3.0.7')
+      }
+    })
+
+    test("a latest.json that the signed SHA256SUMS does not list as it is, or does not list, judges nothing: the install is refused", async () => {
+      try {
+        const lists = (document) => sumsOf({ [dmgName('3.0.7')]: dmgs['3.0.7'], 'latest.json': document })
+        for (const [args, sums, why] of [
+          [[], sumsOf({ [dmgName('3.0.7')]: dmgs['3.0.7'] }), /3\.0\.7's SHA256SUMS lists no latest\.json/],
+          [[], lists(documentOf('3.0.7', needs('13.5'))), /latest\.json is not the file 3\.0\.7's SHA256SUMS lists/],
+          [['--version', '3.0.7'], lists(documentOf('3.0.7', needs('13.5'))), /latest\.json is not the file 3\.0\.7's SHA256SUMS lists/],
+        ]) {
+          publish('3.0.7', {
+            latest: documentOf('3.0.7', needs('26.0')),
+            sums,
+            listsLatest: false,
+          })
+          const at = freshCase()
+          fakeApp(at.apps, '3.0.6')
+          const from = server.asked.length
+          assertKept(at, await install(at, args, { env: { PATH: onMac(at, '15.6') } }), why, '3.0.6')
+          assert.deepEqual(dmgAsked(from), [], 'no DMG was downloaded')
+        }
+      } finally {
+        publish('3.0.7')
+      }
+    })
+
+    test("an app whose program needs more than its plists say is refused, whatever the feed says: the floor is the highest of what the bundle holds", async () => {
+      for (const [label, host, why] of [
+        ['mach-o 26.0', '15.6', /needs macOS 26\.0 or later \(its executable's deployment target/],
+        ['fat with 26.0', '15.6', /needs macOS 26\.0 or later \(its executable's deployment target/],
+        ['by architecture 99.0', '27.0.1', /needs macOS 99\.0 or later \(its LSMinimumSystemVersionByArchitecture/],
+      ]) {
+        publish('3.0.7', {}, { [dmgName('3.0.7')]: dmgs[label] })
+        try {
+          const at = freshCase()
+          fakeApp(at.apps, '3.0.6')
+          assertKept(at, await install(at, [], { env: { PATH: onMac(at, host) } }), why, '3.0.6')
+        } finally {
+          publish('3.0.7')
+        }
+      }
+      // At or above it, and for a program that needs less, it goes in.
+      for (const [label, host] of [
+        ['mach-o 26.0', '26.0'],
+        ['fat with 26.0', '26.4'],
+        ['mach-o 13.5', '14.0'],
+      ]) {
+        publish('3.0.7', {}, { [dmgName('3.0.7')]: dmgs[label] })
+        try {
+          const at = freshCase()
+          assertInstalled(at, await install(at, [], { env: { PATH: onMac(at, host) } }), '3.0.7')
+        } finally {
+          publish('3.0.7')
+        }
+      }
+    })
+
     test('at the 15.4 floor: macOS 14.6 is refused; 15.4, and 15.10, install', async () => {
       Object.assign(files, feedOf('/feeds', 'stable', '3.0.7', needs('15.4')))
       publish(
@@ -1660,7 +1777,11 @@ describe('install.sh', { skip: !mac && "the Mac's installer runs on macOS" }, ()
             /ConsensFlow 3\.0\.7 needs macOS 99\.0 or later, as .*\/releases\/download\/v3\.0\.7\/latest\.json says\. This Mac has macOS 27\.0\.1\./,
             '3.0.6',
           )
-          assert.deepEqual(server.asked.slice(from), ['/releases/download/v3.0.7/latest.json'])
+          assert.deepEqual(server.asked.slice(from), [
+            '/releases/download/v3.0.7/latest.json',
+            '/releases/download/v3.0.7/SHA256SUMS',
+            '/releases/download/v3.0.7/SHA256SUMS.sig',
+          ])
         }
         // The feed's minimum is its release's: a release named that declares none goes in.
         const named = freshCase()
@@ -1691,6 +1812,7 @@ describe('install.sh', { skip: !mac && "the Mac's installer runs on macOS" }, ()
           { consensflow: null },
         ]) {
           Object.assign(files, feedOf('/feeds', 'stable', '3.0.7', declared))
+          publish('3.0.7', { latest: documentOf('3.0.7', declared) })
           const at = freshCase()
           assertRefused(
             at,
@@ -1699,6 +1821,7 @@ describe('install.sh', { skip: !mac && "the Mac's installer runs on macOS" }, ()
           )
         }
         Object.assign(files, feedOf('/feeds', 'stable', '3.0.7', needs('15.4')))
+        publish('3.0.7', { latest: documentOf('3.0.7', needs('15.4')) })
         for (const said of ['', 'unknown', '.15']) {
           const at = freshCase()
           assertRefused(
@@ -1709,6 +1832,7 @@ describe('install.sh', { skip: !mac && "the Mac's installer runs on macOS" }, ()
         }
       } finally {
         Object.assign(files, feedOf('/feeds', 'stable', '3.0.7'))
+        publish('3.0.7')
       }
     })
 
@@ -1798,6 +1922,39 @@ describe('install.sh', { skip: !mac && "the Mac's installer runs on macOS" }, ()
       const ran = await install(at, ['--version', '3.0.7'])
       assertInstalled(at, ran, '3.0.7')
       assert.match(ran.out, /ConsensFlow is open: asking it to quit/)
+    })
+
+    test('is asked by its bundle id, never by a pid read earlier', async () => {
+      const at = freshCase()
+      const app = applet(at.apps, false)
+      run('open', ['-g', '-j', app])
+      await waitFor(() => processesOf(app).length > 0, 'the applet starting')
+      const pids = processesOf(app)
+      const asked = path.join(at.dir, 'asked')
+      const PATH = standIns(at, {
+        osascript: `case "$3" in -e) printf '%s\\n' "$@" >> "${asked}" ;; esac\nexec /usr/bin/osascript "$@"`,
+      })
+      const ran = await install(at, ['--version', '3.0.7'], { env: { PATH } })
+      assertInstalled(at, ran, '3.0.7')
+      const said = readFileSync(asked, 'utf8')
+      assert.match(said, /dev\.ngvoicu\.consensflow/)
+      for (const pid of pids) assert.doesNotMatch(said, new RegExp(`\\b${pid}\\b`))
+      assert.doesNotMatch(said, /ProcessIdentifier/)
+    })
+
+    test('an app at the place that is not ConsensFlow by its bundle id is not asked to quit, and is never stopped', async () => {
+      const at = freshCase()
+      const app = applet(at.apps, false, 'dev.example.other')
+      run('open', ['-g', '-j', app])
+      await waitFor(() => processesOf(app).length > 0, 'the applet starting')
+      try {
+        const ran = await install(at, ['--version', '3.0.7'], { env: {} })
+        assert.equal(ran.status, 1, ran.out)
+        assert.match(ran.out, /is still open after 4s\. Quit it/)
+        assert.ok(processesOf(app).length > 0, 'the app still runs')
+      } finally {
+        for (const pid of processesOf(app)) process.kill(pid, 'SIGKILL')
+      }
     })
 
     test('that stays open is never stopped, and nothing is installed', async () => {

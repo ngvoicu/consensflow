@@ -274,9 +274,21 @@ export function scriptedRelease(
   version,
   artifacts,
   key,
-  { sums, signature, latest } = {},
+  { sums, signature, latest, listsLatest = true } = {},
 ) {
-  const text = sums ?? sumsOf(artifacts)
+  const document = latest === undefined ? documentOf(version) : latest
+  // The release's SHA256SUMS lists its latest.json, as the publisher's does (the installers judge
+  // what a release needs of the machine by it). Sums given as text are as given, plus that line
+  // unless `listsLatest` is false.
+  const listed =
+    document !== null && listsLatest ? sumsOf({ 'latest.json': document }) : ''
+  // (A list a release really published already names it: never twice.)
+  const text =
+    sums === undefined
+      ? sumsOf(artifacts) + listed
+      : listsLatest && !/[ \t]\*?latest\.json$/m.test(sums)
+        ? sums + listed
+        : sums
   const made = key.sign(Buffer.from(text, 'latin1'), signedName(version))
   const sig =
     signature === undefined
@@ -289,7 +301,6 @@ export function scriptedRelease(
     out[`${releases}/download/v${version}/${name}`] = bytes
   out[`${releases}/download/v${version}/SHA256SUMS`] = text
   if (sig !== null) out[`${releases}/download/v${version}/SHA256SUMS.sig`] = sig
-  const document = latest === undefined ? documentOf(version) : latest
   if (document !== null) out[`${releases}/download/v${version}/latest.json`] = document
   return out
 }
