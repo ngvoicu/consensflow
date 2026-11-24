@@ -99,21 +99,19 @@ pub fn init(
         }
         documents.insert(channel, bytes);
     }
-    match &world.branch {
-        Some(branch) => {
-            let same = Channel::ALL.into_iter().all(|channel| {
-                branch.feed(channel).map(|held| &held.bytes) == documents.get(&channel)
-            }) && branch.files.keys().all(|path| {
+    if let Some(branch) = &world.branch {
+        let same = Channel::ALL
+            .into_iter()
+            .all(|channel| branch.feed(channel).map(|held| &held.bytes) == documents.get(&channel))
+            && branch.files.keys().all(|path| {
                 path == "README.md" || Channel::ALL.iter().any(|c| manifest.path(*c) == path)
             });
-            if !same {
-                found.push(format!(
-                    "the branch {} exists and holds other files than these: nothing is changed",
-                    manifest.branch
-                ));
-            }
+        if !same {
+            found.push(format!(
+                "the branch {} exists and holds other files than these: nothing is changed",
+                manifest.branch
+            ));
         }
-        None => {}
     }
     if !found.is_empty() {
         return Err(Failure::new(format!(

@@ -417,7 +417,10 @@ fn a_forced_update_is_never_asked_for_so_another_writers_commit_is_never_lost() 
     // Another run writes between the plan and the write, and the ruleset is gone meanwhile: only
     // an update that is not forced still refuses to take their commit away.
     world.github.fail(move |args, _| {
-        if args.join(" ").contains("--method POST repos/ngvoicu/consensflow/git/commits") {
+        if args
+            .join(" ")
+            .contains("--method POST repos/ngvoicu/consensflow/git/commits")
+        {
             handle.other_writer(BRANCH, &[("README.md", b"another run was here\n")]);
             handle.protect(BRANCH, false);
         }
@@ -440,7 +443,10 @@ fn a_commit_is_made_on_the_commit_the_plan_read_not_on_what_the_branch_is_at_whe
     world.publish(GUARD).expect("publish");
     let handle = world.github.handle();
     world.github.fail(move |args, _| {
-        if args.join(" ").contains("--method POST repos/ngvoicu/consensflow/git/commits") {
+        if args
+            .join(" ")
+            .contains("--method POST repos/ngvoicu/consensflow/git/commits")
+        {
             handle.other_writer(BRANCH, &[("README.md", b"another run was here\n")]);
         }
         None
@@ -448,5 +454,8 @@ fn a_commit_is_made_on_the_commit_the_plan_read_not_on_what_the_branch_is_at_whe
     let said = refusal(world.offer(GUARD));
     world.github.clear_fail();
     assert!(said.contains("another run wrote"), "{said}");
-    assert_eq!(world.served_new(Channel::Alpha).as_deref(), Some(ALPHA_BEFORE));
+    assert_eq!(
+        world.served_new(Channel::Alpha).as_deref(),
+        Some(ALPHA_BEFORE)
+    );
 }

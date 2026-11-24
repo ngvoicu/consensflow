@@ -735,7 +735,7 @@ impl Sweep<'_> {
             wrong.extend(table_holds(world, &at));
         }
         // Every so often the road goes on from here, clean, to its end.
-        if converged.is_ok() && self.trials % 9 == 0 {
+        if converged.is_ok() && self.trials.is_multiple_of(9) {
             for later in &self.steps[self.index + 1..] {
                 if let Err(why) = run(world, *later) {
                     wrong.push(format!(
@@ -1026,6 +1026,8 @@ fn public_reads(github: &Handle) -> usize {
         .count()
 }
 
+// The sweep says what it ran: that is its output.
+#[allow(clippy::print_stdout)]
 fn sweep(order: &[Step]) {
     let world = world();
     let mut counts = Counts::default();

@@ -57,7 +57,7 @@ runs = ["offer"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/offer.rs"
-find = '    let commit = api.create_commit(&message, &tree, &[plan.commit.clone()])?;'
+find = '    let commit = api.create_commit(&message, &tree, std::slice::from_ref(&plan.commit))?;'
 replace = '''    let parent = api.branch(&means.manifest.branch)?.unwrap_or_else(|| plan.commit.clone());
     let commit = api.create_commit(&message, &tree, &[parent])?;'''
 

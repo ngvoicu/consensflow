@@ -154,7 +154,11 @@ fn a_staged_file_with_other_bytes_is_never_renamed_into_place_in_the_window() {
     world.github.set_asset(FEED, PREVIOUS, &old);
     world.github.set_asset(FEED, NEXT, b"half an upload");
     world.freeze(Channel::Alpha).expect("freeze");
-    assert_eq!(world.bytes(FEED), Some(bridge_bytes(&world)), "the feed serves the bridge's bytes, not the staged junk");
+    assert_eq!(
+        world.bytes(FEED),
+        Some(bridge_bytes(&world)),
+        "the feed serves the bridge's bytes, not the staged junk"
+    );
     assert_eq!(names(&world), ["latest.json"]);
 }
 

@@ -56,13 +56,12 @@ fn the_release_build_refuses_a_release_signed_by_the_key_the_environment_names()
     let tag = format!("v{LATER}");
     let dir_text = dir.path().to_str().unwrap();
     let args = [
+        "release",
         "publish",
         "--dir",
         dir_text,
         "--tag",
         tag.as_str(),
-        "--base",
-        "http://127.0.0.1:9",
         "--repo",
         "owner/repo",
     ];
@@ -76,7 +75,7 @@ fn the_release_build_refuses_a_release_signed_by_the_key_the_environment_names()
     assert_eq!(ran.status, 1, "{}", ran.said());
     assert!(
         ran.stderr
-            .starts_with("publish: SHA256SUMS.sig does not hold: it does not sign SHA256SUMS under the update key"),
+            .starts_with("release: SHA256SUMS.sig does not hold: it does not sign SHA256SUMS under the update key"),
         "{}",
         ran.said()
     );

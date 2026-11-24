@@ -340,7 +340,12 @@ mod the_signature_of_the_sums {
             ),
             (
                 "of other bytes",
-                |_| sign(b"other bytes", &format!("ConsensFlow_{AFTER_GUARD}_SHA256SUMS")),
+                |_| {
+                    sign(
+                        b"other bytes",
+                        &format!("ConsensFlow_{AFTER_GUARD}_SHA256SUMS"),
+                    )
+                },
                 "it does not sign SHA256SUMS under the update key",
             ),
         ];
@@ -368,14 +373,17 @@ mod the_signature_of_the_sums {
         fs::write(dir.join("SHA256SUMS.sig"), legacy).unwrap();
         let said = world.publish(AFTER_GUARD).unwrap_err().to_string();
         assert!(
-            said.starts_with("SHA256SUMS.sig does not hold: it does not sign SHA256SUMS under the update key"),
+            said.starts_with(
+                "SHA256SUMS.sig does not hold: it does not sign SHA256SUMS under the update key"
+            ),
             "{said}"
         );
         assert_eq!(world.github.calls(), Vec::<Vec<String>>::new());
         // CRLF line ends, which the installers refuse.
-        let text = String::from_utf8(base64_decode(String::from_utf8(original).unwrap().trim()).unwrap())
-            .unwrap()
-            .replace('\n', "\r\n");
+        let text =
+            String::from_utf8(base64_decode(String::from_utf8(original).unwrap().trim()).unwrap())
+                .unwrap()
+                .replace('\n', "\r\n");
         fs::write(dir.join("SHA256SUMS.sig"), base64_encode(text.as_bytes())).unwrap();
         let said = world.publish(AFTER_GUARD).unwrap_err().to_string();
         assert!(said.contains("not a minisign signature"), "{said}");
@@ -383,11 +391,14 @@ mod the_signature_of_the_sums {
 
     #[test]
     fn is_checked_under_the_update_key_the_installers_pin() {
-        let pinned = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../install/install.sh"))
-            .unwrap()
-            .lines()
-            .find_map(|line| line.strip_prefix("    key=").map(str::to_string))
-            .unwrap();
+        let pinned = fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../install/install.sh"
+        ))
+        .unwrap()
+        .lines()
+        .find_map(|line| line.strip_prefix("    key=").map(str::to_string))
+        .unwrap();
         assert_eq!(cf_publish::sums::update_key().unwrap(), pinned);
     }
 
@@ -410,10 +421,15 @@ mod the_signature_of_the_sums {
         let world = today();
         world.publish(AFTER_GUARD).unwrap();
         let tag = format!("v{AFTER_GUARD}");
-        world.github.put(&tag, "SHA256SUMS.sig", sign(b"other bytes", "other"));
+        world
+            .github
+            .put(&tag, "SHA256SUMS.sig", sign(b"other bytes", "other"));
         let writes = world.github.mutation_count();
         let said = world.publish(AFTER_GUARD).unwrap_err().to_string();
-        assert!(said.contains("SHA256SUMS.sig is not the one built"), "{said}");
+        assert!(
+            said.contains("SHA256SUMS.sig is not the one built"),
+            "{said}"
+        );
         assert_eq!(world.github.mutation_count(), writes);
     }
 }

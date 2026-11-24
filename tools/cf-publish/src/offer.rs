@@ -371,7 +371,7 @@ pub fn write(means: &Means, plan: &Plan) -> Result<String, Failure> {
     let tree = api.create_tree(&files)?;
     let names: Vec<&str> = plan.writes().into_iter().map(Channel::name).collect();
     let message = format!("Offer {} on {}", plan.version, names.join(" and "));
-    let commit = api.create_commit(&message, &tree, &[plan.commit.clone()])?;
+    let commit = api.create_commit(&message, &tree, std::slice::from_ref(&plan.commit))?;
     move_branch_to(means, &commit, &plan.commit)
 }
 
