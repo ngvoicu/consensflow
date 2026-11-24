@@ -17,7 +17,7 @@ validity = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "feed_va
 retained = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "feeds_retained"]
 release-steps = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "release_steps"]
 differential-app = ["cargo", "xtask", "app", "test", "updates::differential"]
-sweep = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "bridges_sweep", "stable_bridge"]
+stale-archive = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "bridges_sweep", "stale_archive"]
 floor-proof = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "floor_and_proof"]
 prepare-update = ["cargo", "test", "--offline", "-p", "cf-release", "--test", "prepare_update"]
 xtask-verify = ["cargo", "test", "--offline", "-p", "xtask", "--lib", "--", "release::tests::verify"]
@@ -761,8 +761,8 @@ replace = '''                            None => {}
 
 [[plant]]
 name = "feeds: stale archive bytes asked with a header are taken for the truth"
-meant = "stable_bridge_before_both_alphas_every_fault_converges"
-runs = ["sweep"]
+meant = "stale_archive_bytes_asked_each_way_are_refused_by_every_step_that_reads_the_archive"
+runs = ["stale-archive"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/prove.rs"

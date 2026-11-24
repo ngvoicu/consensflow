@@ -781,6 +781,31 @@ impl Sweep<'_> {
         self.counts.add(&step.label(), kind);
     }
 
+    /// A host that varies on the header: the request that sends exactly this header, or none at
+    /// all, is served the older file of `sub`. A step that holds the older file to be the truth is
+    /// green; any other must fail; and the archive of a release is refused whichever way it is
+    /// asked, since a proof that takes the stale bytes of one of them for the truth is wrong.
+    fn stale_to_each_form(&mut self, sub: &str, stale: &[u8]) {
+        let path = if sub.starts_with("/refs/") {
+            format!("/ngvoicu/consensflow{sub}")
+        } else {
+            sub.to_string()
+        };
+        for (form, header) in [
+            ("no Accept-Encoding", ""),
+            ("Accept-Encoding: identity", "identity"),
+            ("Accept-Encoding: gzip", "gzip"),
+        ] {
+            let expect = sub.ends_with(".app.tar.gz").then_some(true);
+            self.trial(
+                "F7",
+                &format!("{sub} stale to the request with {form}"),
+                &[Fault::FormStale(path.clone(), header, stale.to_vec())],
+                expect,
+            );
+        }
+    }
+
     /// The faults of the design at each remote call of the step, and the persistent and public
     /// ones.
     fn sweep(&mut self) {
@@ -892,30 +917,7 @@ impl Sweep<'_> {
             }
         }
         for (sub, stale) in self.addresses() {
-            // A host that varies on the header: the request that sends exactly this header, or
-            // none at all, is served the older file. (A step that holds the older file to be the
-            // truth is green; any other must fail.)
-            let path = if sub.starts_with("/refs/") {
-                format!("/ngvoicu/consensflow{sub}")
-            } else {
-                sub.clone()
-            };
-            for (form, header) in [
-                ("no Accept-Encoding", ""),
-                ("Accept-Encoding: identity", "identity"),
-                ("Accept-Encoding: gzip", "gzip"),
-            ] {
-                // The archive of a release is refused whichever way it is asked: a proof that
-                // takes the stale bytes of one of them for the truth is wrong. A feed address
-                // may hold the older file to be the truth for a step.
-                let expect = sub.ends_with(".app.tar.gz").then_some(true);
-                self.trial(
-                    "F7",
-                    &format!("{sub} stale to the request with {form}"),
-                    &[Fault::FormStale(path.clone(), header, stale.clone())],
-                    expect,
-                );
-            }
+            self.stale_to_each_form(&sub, &stale);
         }
         for reads in [1, 3] {
             self.trial(
@@ -1277,4 +1279,40 @@ fn close_under_every_fault_installs_no_other_document_and_the_attended_road_conv
     }
     println!("close under faults: {trials} runs, each converging");
     assert!(trials > 20, "the close ran {trials} faults");
+}
+
+/// The same refusals of the stale bytes of a release's archive, asked each way, for the steps that
+/// read it (each `release publish` and `feeds offer` of one order): what the sweep asserts at every
+/// step, in seconds, so that a proof that takes stale bytes for the truth for one way of asking is
+/// caught.
+#[test]
+fn stale_archive_bytes_asked_each_way_are_refused_by_every_step_that_reads_the_archive() {
+    let world = world();
+    let steps = order_of(0);
+    let mut counts = Counts::default();
+    let mut windows = Vec::new();
+    let mut checked = 0;
+    for index in 0..steps.len() {
+        let base = world.checkpoint();
+        if matches!(steps[index], Step::Publish(_) | Step::Offer(_)) {
+            let mut sweep = Sweep {
+                world: &world,
+                steps: &steps,
+                index,
+                base: &base,
+                counts: &mut counts,
+                trials: 0,
+                windows: &mut windows,
+            };
+            for (sub, stale) in sweep.addresses() {
+                if sub.ends_with(".app.tar.gz") {
+                    sweep.stale_to_each_form(&sub, &stale);
+                    checked += 1;
+                }
+            }
+            world.rewind(&base);
+        }
+        run(&world, steps[index]).unwrap_or_else(|why| panic!("{:?}: {why}", steps[index]));
+    }
+    assert!(checked >= 8, "{checked} archives were asked");
 }
