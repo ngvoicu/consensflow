@@ -271,8 +271,14 @@ const FEEDS_TAKES: [&str; 13] = [
 ];
 
 /// Where the public is read, and how long: the repository's, unless the options name other bases.
-fn public_of(options: &Options, repo: &str, manifest: &Manifest) -> Result<Public, Failure> {
+fn public_of(
+    options: &Options,
+    env: &Environment,
+    repo: &str,
+    manifest: &Manifest,
+) -> Result<Public, Failure> {
     let mut public = Public::of(repo, manifest);
+    public.key = Some(signing_key(env)?);
     if let Some(raw) = options.get("raw-base") {
         public.raw = raw.to_string();
     }
@@ -285,7 +291,40 @@ fn public_of(options: &Options, repo: &str, manifest: &Manifest) -> Result<Publi
 }
 
 /// `cf-publish feeds …`.
+///
+/// What it says of its own calls to GitHub comes after what it says of the result: a failure
+/// begins with its first line (a freeze that left a feed in the window begins with the command to
+/// run), and the calls follow it, so that the first thing a person reads in the log and in a job's
+/// summary is what to do.
 fn feeds(args: &[String], env: &Environment, out: &mut dyn Write) -> Result<u8, Failure> {
+    let calls = RefCell::new(Vec::<String>::new());
+    let result = feeds_run(args, env, out, &calls);
+    let calls = calls.into_inner();
+    match result {
+        Ok(status) => {
+            for line in calls {
+                writeln!(out, "feeds: {line}")?;
+            }
+            Ok(status)
+        }
+        Err(failure) if calls.is_empty() => Err(failure),
+        Err(failure) => Err(Failure::new(format!(
+            "{failure}\n\nthe calls made, in order:\n{}",
+            calls
+                .iter()
+                .map(|line| format!("  {line}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        ))),
+    }
+}
+
+fn feeds_run(
+    args: &[String],
+    env: &Environment,
+    out: &mut dyn Write,
+    calls: &RefCell<Vec<String>>,
+) -> Result<u8, Failure> {
     let (command, rest) = args.split_first().map_or((None, &[][..]), |(first, rest)| {
         (Some(first.as_str()), rest)
     });
@@ -297,11 +336,11 @@ fn feeds(args: &[String], env: &Environment, out: &mut dyn Write) -> Result<u8, 
     let out = RefCell::new(out);
     let log = |line: &str| {
         tally.count(line);
-        let _ = writeln!(out.borrow_mut(), "feeds: {line}");
+        calls.borrow_mut().push(line.to_string());
     };
     let runner = Runner::new(&ProcessGh, &scratch.0, &log);
     let api = Api::new(runner, repo);
-    let public = public_of(&options, repo, &manifest)?;
+    let public = public_of(&options, env, repo, &manifest)?;
     let key = signing_key(env)?;
     let means = Means {
         api: &api,
@@ -541,7 +580,7 @@ fn publish(options: &Options, env: &Environment, out: &mut dyn Write) -> Result<
     // A tag's publication ends with a read-only proof of its own: every public address serves
     // what the API holds. It writes nothing, and a release that is made but not proved is a failure
     // that says so.
-    let public = public_of(options, repo, &manifest)?;
+    let public = public_of(options, env, repo, &manifest)?;
     let runner = Runner::new(&ProcessGh, Path::new(dir), &log);
     let api = Api::new(runner, repo);
     prove(&api, &manifest, &public, None, false).map_err(|failure| {

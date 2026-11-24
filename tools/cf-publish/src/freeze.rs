@@ -315,11 +315,22 @@ fn forward(
                         let _ = stage;
                         delete(means, tag, NEXT)?;
                     }
-                    Some(_) => {
-                        // Step 3: the window may open from here.
-                        sent_3 = true;
+                    Some((stage, _)) => {
+                        // Steps 3 and 4, back to back: the staged file is verified, and the
+                        // closing rename is the very next call, with no read between. The window
+                        // is one call wide.
                         wrote = true;
-                        if let Err(why) = means.api.rename(old, PREVIOUS) {
+                        let aside = means.api.rename(old, PREVIOUS);
+                        let closing = means.api.rename(stage, LATEST);
+                        sent_3 = match (&aside, &closing) {
+                            // Closed.
+                            (_, Ok(())) => false,
+                            // The name is taken: step 3 did not happen, the feed has its file.
+                            (Err(_), Err(why)) if name_taken(why) => false,
+                            // Open, or not known to be closed: the loop reads and closes it.
+                            _ => true,
+                        };
+                        if let Err(why) = aside {
                             means
                                 .api
                                 .runner()
@@ -463,6 +474,29 @@ fn windowed(failure: Failure, names: &[String], channel: Channel) -> Failure {
     ))
 }
 
+/// A feed a run left in the window is closed first, before the plan reads anything unrelated
+/// (the branch's rules, the new feeds): the one thing read is the old feed's own release and the
+/// bridge's file, and the verified staged file is renamed into place at once.
+fn recover(means: &Means, channel: Channel) -> Result<(), Failure> {
+    let bridge_version = means.manifest.bridge(channel).version.clone();
+    let tag = format!("v{bridge_version}");
+    for feed in means.manifest.frozen_at_bridge(channel) {
+        if read_seen(means, feed)?.latest.is_some() {
+            continue;
+        }
+        let releases = means.api.releases()?;
+        let asset = releases
+            .public(&tag)?
+            .and_then(|release| release.asset(LATEST))
+            .ok_or_else(|| Failure::new(format!("the bridge {tag} holds no {LATEST}")))?;
+        let bridge = Bridged {
+            bytes: means.api.bytes(asset)?,
+        };
+        forward(means, feed, channel, &bridge, &bridge_version)?;
+    }
+    Ok(())
+}
+
 /// Freezes the old feeds of `channel` at its bridge. With `dry_run` it plans and writes nothing.
 pub fn freeze(
     means: &Means,
@@ -475,6 +509,9 @@ pub fn freeze(
         .iter()
         .map(|feed| feed.name.clone())
         .collect();
+    if !dry_run {
+        recover(means, channel).map_err(|failure| windowed(failure, &names, channel))?;
+    }
     let planned = plan(means, channel).map_err(|failure| windowed(failure, &names, channel))?;
     if dry_run {
         return Ok(Vec::new());

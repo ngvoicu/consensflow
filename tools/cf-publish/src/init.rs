@@ -12,6 +12,7 @@ use std::thread;
 use crate::failure::Failure;
 use crate::offer::Means;
 use crate::prove::prove;
+use crate::retained;
 use crate::state::{old_problems, read, LATEST};
 use crate::valid::document_problems;
 use crate::version::{Channel, Version};
@@ -98,6 +99,20 @@ pub fn init(
             }
         }
         documents.insert(channel, bytes);
+    }
+    // Every release the clients still read is held to what they need of it before anything is
+    // written: the two sources, and the release each old feed names.
+    let mut retained: Vec<String> = vec![alpha_from.to_string(), stable_from.to_string()];
+    retained.extend(world.old.iter().filter_map(|old| {
+        old.latest
+            .as_deref()
+            .and_then(crate::state::named)
+            .map(|version| format!("v{version}"))
+    }));
+    retained.sort();
+    retained.dedup();
+    for tag in &retained {
+        found.extend(retained::problems(api, &world.releases, tag, means.key)?);
     }
     if let Some(branch) = &world.branch {
         let same = Channel::ALL

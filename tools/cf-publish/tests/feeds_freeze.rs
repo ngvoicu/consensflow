@@ -379,3 +379,86 @@ fn the_title_is_written_after_the_proof_and_once() {
                 .contains("/refs/heads/feeds/alpha/latest.json")
     );
 }
+
+// ---- the window is one call wide (T-2173, 29) ----
+
+#[test]
+fn the_closing_rename_is_the_very_next_call_after_the_opening_one() {
+    let world = ready();
+    let start = world.github.calls().len();
+    world.freeze(Channel::Alpha).expect("freeze");
+    let calls = world.github.calls();
+    let renames: Vec<usize> = calls
+        .iter()
+        .enumerate()
+        .skip(start)
+        .filter(|(_, args)| rename_any(args))
+        .map(|(at, _)| at)
+        .collect();
+    assert_eq!(renames.len(), 2, "{renames:?}");
+    assert_eq!(
+        renames[1],
+        renames[0] + 1,
+        "a call came between the two renames: {:?}",
+        &calls[renames[0]..=renames[1]]
+    );
+    assert!(rename_to_latest(&calls[renames[1]]));
+}
+
+#[test]
+fn an_interrupted_recovery_closes_the_window_whatever_unrelated_reads_fail() {
+    // A run stopped at the opening rename. The branch's rules, which no step of the closing needs,
+    // fail from then on; the one command still closes the old feed's window.
+    let probe = ready();
+    let start = probe.github.calls().len();
+    probe.freeze(Channel::Alpha).expect("clean");
+    let at = probe
+        .github
+        .calls()
+        .iter()
+        .skip(start)
+        .position(|args| rename_any(args))
+        .unwrap()
+        + start;
+    let world = ready();
+    world.github.stop_at(at, true);
+    let stopped = catch_unwind(AssertUnwindSafe(|| world.freeze(Channel::Alpha)));
+    assert!(stopped.is_err_and(|payload| payload.is::<Stopped>()));
+    world.github.clear_fail();
+    assert_eq!(world.bytes(FEED), None, "stopped inside the window");
+    world
+        .github
+        .fail_endpoint("rules/branches", "gh: Service Unavailable (HTTP 503)");
+    let _ = world.freeze(Channel::Alpha);
+    world.github.clear_fail();
+    assert_eq!(
+        world.bytes(FEED),
+        Some(bridge_bytes(&world)),
+        "the window was closed first"
+    );
+}
+
+#[test]
+fn a_failure_that_leaves_the_window_says_the_command_to_run_in_its_first_line_before_any_call() {
+    let world = ready();
+    let handle = world.github.handle();
+    world.github.fail(move |args, _| {
+        let staged = handle.asset_id(FEED, NEXT)?;
+        (rename_to_latest(args)
+            && args
+                .join(" ")
+                .contains(&format!("/releases/assets/{staged} ")))
+        .then(|| "gh: Bad Gateway (HTTP 502)".to_string())
+    });
+    let said = world
+        .freeze(Channel::Alpha)
+        .expect_err("the window stays open")
+        .to_string();
+    assert!(
+        said.lines()
+            .next()
+            .unwrap()
+            .starts_with("THE FEED feed-alpha HAS NO latest.json"),
+        "{said}"
+    );
+}

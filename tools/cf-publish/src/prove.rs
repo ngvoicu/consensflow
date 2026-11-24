@@ -28,6 +28,8 @@ pub struct Public {
     pub download: String,
     pub raw_patience: Patience,
     pub download_patience: Patience,
+    /// The update key the retained releases' archives are verified under (`archives`).
+    pub key: Option<String>,
 }
 
 impl Public {
@@ -41,6 +43,7 @@ impl Public {
             download: format!("https://github.com/{repo}/releases/download"),
             raw_patience: Patience::raw(),
             download_patience: Patience::download(),
+            key: None,
         }
     }
 }
@@ -222,6 +225,21 @@ fn prove_once(
     named_versions.dedup();
     for version in &named_versions {
         wrong.extend(archive_problems(api, &world, version, public, &mut reads)?);
+    }
+    if archives {
+        // What the old feeds name is what the old apps still install: each retained release is
+        // held to what a client needs of it, not only to the bytes its feed serves.
+        let key = public.key.as_deref().ok_or_else(|| {
+            Failure::new("proving the retained releases needs the update key".to_string())
+        })?;
+        for version in &named_versions {
+            wrong.extend(crate::retained::problems(
+                api,
+                &world.releases,
+                &format!("v{version}"),
+                key,
+            )?);
+        }
     }
     if !wrong.is_empty() {
         return Err(Failure::new(format!(

@@ -184,6 +184,7 @@ impl World {
             download: self.github.base().to_string(),
             raw_patience: self.patience.get(),
             download_patience: self.patience.get(),
+            key: Some(signing::test_key().to_string()),
         };
         let means = Means {
             api: &api,
@@ -321,6 +322,11 @@ impl World {
                 false,
             )
         })
+    }
+
+    /// `feeds prove --archives`: the archives the old feeds name too, and each retained release.
+    pub fn prove_archives(&self) -> Result<Proved, Failure> {
+        self.with_means(|means| prove(means.api, means.manifest, means.public, None, true))
     }
 
     /// What breaks the invariant now, read through the API as the publisher does.
