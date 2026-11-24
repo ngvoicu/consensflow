@@ -270,6 +270,20 @@ const FEEDS_TAKES: [&str; 13] = [
     "dir",
 ];
 
+/// Where the public is read, and how long: the repository's, unless the options name other bases.
+fn public_of(options: &Options, repo: &str, manifest: &Manifest) -> Result<Public, Failure> {
+    let mut public = Public::of(repo, manifest);
+    if let Some(raw) = options.get("raw-base") {
+        public.raw = raw.to_string();
+    }
+    if let Some(download) = options.get("download-base") {
+        public.download = download.to_string();
+    }
+    public.raw_patience = options.patience(public.raw_patience)?;
+    public.download_patience = options.patience(public.download_patience)?;
+    Ok(public)
+}
+
 /// `cf-publish feeds …`.
 fn feeds(args: &[String], env: &Environment, out: &mut dyn Write) -> Result<u8, Failure> {
     let (command, rest) = args.split_first().map_or((None, &[][..]), |(first, rest)| {
@@ -287,15 +301,7 @@ fn feeds(args: &[String], env: &Environment, out: &mut dyn Write) -> Result<u8, 
     };
     let runner = Runner::new(&ProcessGh, &scratch.0, &log);
     let api = Api::new(runner, repo);
-    let mut public = Public::of(repo, &manifest);
-    if let Some(raw) = options.get("raw-base") {
-        public.raw = raw.to_string();
-    }
-    if let Some(download) = options.get("download-base") {
-        public.download = download.to_string();
-    }
-    public.raw_patience = options.patience(public.raw_patience)?;
-    public.download_patience = options.patience(public.download_patience)?;
+    let public = public_of(&options, repo, &manifest)?;
     let key = signing_key(env)?;
     let means = Means {
         api: &api,
@@ -402,7 +408,19 @@ fn release(args: &[String], env: &Environment, out: &mut dyn Write) -> Result<u8
     });
     let options = Options::parse(
         rest,
-        &["dir", "tag", "repo", "archive", "latest", "signature"],
+        &[
+            "dir",
+            "tag",
+            "repo",
+            "archive",
+            "latest",
+            "signature",
+            "raw-base",
+            "download-base",
+            "attempts",
+            "wait",
+            "pause",
+        ],
         &["dry-run"],
     )?;
     match command {
@@ -519,6 +537,22 @@ fn publish(options: &Options, env: &Environment, out: &mut dyn Write) -> Result<
         done.version,
         done.release,
         tally.said()
+    )?;
+    // A tag's publication ends with a read-only proof of its own: every public address serves
+    // what the API holds. It writes nothing, and a release that is made but not proved is a failure
+    // that says so.
+    let public = public_of(options, repo, &manifest)?;
+    let runner = Runner::new(&ProcessGh, Path::new(dir), &log);
+    let api = Api::new(runner, repo);
+    prove(&api, &manifest, &public, None, false).map_err(|failure| {
+        Failure::new(format!(
+            "the release {} was published, and the final proof of the feeds failed: {failure}",
+            done.version
+        ))
+    })?;
+    writeln!(
+        out.borrow_mut(),
+        "release: every public address serves what the API holds"
     )?;
     Ok(0)
 }

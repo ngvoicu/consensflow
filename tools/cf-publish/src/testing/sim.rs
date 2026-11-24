@@ -206,6 +206,11 @@ struct State {
     raw_lag: usize,
     lagging: HashMap<(String, String), (Vec<u8>, usize)>,
     overrides: HashMap<String, Override>,
+    /// Bodies a path serves to a request whose `Accept-Encoding` is exactly this, as a host that
+    /// varies on the header does.
+    by_encoding: HashMap<(String, String), Vec<u8>>,
+    /// The `Accept-Encoding` of each request, in order (none where it sent none).
+    encodings: Vec<Option<String>>,
     requests: Vec<String>,
     trace: Vec<Call>,
     events: Vec<Event>,
@@ -233,6 +238,8 @@ impl State {
             raw_lag: 0,
             lagging: HashMap::new(),
             overrides: HashMap::new(),
+            by_encoding: HashMap::new(),
+            encodings: Vec::new(),
             requests: Vec::new(),
             trace: Vec::new(),
             events: Vec::new(),
@@ -737,6 +744,20 @@ impl Handle {
         );
     }
 
+    /// `path` serves `body` to a request whose `Accept-Encoding` is exactly `header`, and what it
+    /// serves otherwise to any other: a host that varies on the header.
+    pub fn serve_to_encoding(&self, path: &str, header: &str, body: impl AsRef<[u8]>) {
+        self.state().by_encoding.insert(
+            (path.to_string(), header.to_string()),
+            body.as_ref().to_vec(),
+        );
+    }
+
+    /// The `Accept-Encoding` each request sent, in order.
+    pub fn encodings(&self) -> Vec<Option<String>> {
+        self.state().encodings.clone()
+    }
+
     /// `path` serves what the release holds again.
     pub fn unserve(&self, path: &str) {
         self.state().overrides.remove(path);
@@ -867,6 +888,7 @@ impl Handle {
         state.failing_reads = None;
         state.stop = None;
         state.overrides.clear();
+        state.by_encoding.clear();
         state.failing_pages.clear();
         state.hidden_digests.clear();
         state.all_digests_hidden = false;
@@ -923,6 +945,28 @@ impl Handle {
         } else {
             "plain"
         };
+        let header = request.header("accept-encoding").map(str::to_string);
+        let exact = {
+            let mut state = self.state();
+            state.encodings.push(header.clone());
+            header
+                .as_ref()
+                .and_then(|header| {
+                    state
+                        .by_encoding
+                        .get(&(request.path.clone(), header.clone()))
+                })
+                .cloned()
+        };
+        if let Some(body) = exact {
+            let mut state = self.state();
+            state.requests.push(request.path.clone());
+            state.events.push(Event::Public(request.path.clone()));
+            if request.path.ends_with("latest.json") {
+                state.bodies.push((request.path.clone(), body.clone()));
+            }
+            return respond(200, body);
+        }
         let (instead, failing) = {
             let mut state = self.state();
             state.requests.push(request.path.clone());

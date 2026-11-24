@@ -34,9 +34,9 @@ pub type Fetched<T> = Result<T, Refusal>;
 /// proof reads both.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Encoding {
-    /// No `Accept-Encoding`.
+    /// `Accept-Encoding: identity`, exactly.
     Plain,
-    /// `Accept-Encoding: gzip`, the body decoded.
+    /// `Accept-Encoding: gzip`, exactly, the body decoded.
     Gzip,
 }
 
@@ -113,10 +113,9 @@ fn get_in_process(url: &str, encoding: Encoding) -> Fetched<Vec<u8>> {
             });
         let mut stream =
             std::net::TcpStream::connect(host).map_err(|cause| unreachable(&cause.to_string()))?;
-        let accept = if encoding == Encoding::Gzip {
-            "Accept-Encoding: gzip\r\n"
-        } else {
-            ""
+        let accept = match encoding {
+            Encoding::Plain => "Accept-Encoding: identity\r\n",
+            Encoding::Gzip => "Accept-Encoding: gzip\r\n",
         };
         stream
             .write_all(
@@ -196,8 +195,12 @@ fn fetch(
         "--write-out",
         "%{http_code}",
     ];
-    if encoding == Encoding::Gzip {
-        args.push("--compressed");
+    // Each encoding is asked for as exactly this header says: curl's own `--compressed` sends a
+    // longer list (`deflate, gzip`), and a host that varies on the header serves another body to
+    // it than to the exact one. A decoded body is asked for with the exact header too.
+    match encoding {
+        Encoding::Plain => args.extend(["--header", "Accept-Encoding: identity"]),
+        Encoding::Gzip => args.extend(["--header", "Accept-Encoding: gzip", "--compressed"]),
     }
     args.extend(["--url", url]);
     let mut child = process::start("curl", args)

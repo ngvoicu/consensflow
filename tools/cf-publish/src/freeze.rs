@@ -153,8 +153,8 @@ fn upload(means: &Means, tag: &str, name: &str, bytes: &[u8]) -> Result<(), Fail
     let target = dir.join(name);
     fs::write(&target, bytes)
         .map_err(|cause| Failure::new(format!("could not write {name}: {cause}")))?;
-    let made = means.api.runner().must(
-        &["release", "upload", tag, name],
+    let made = means.api.release(
+        &["upload", tag, name],
         &format!("uploading {name} to {tag}"),
     );
     let _ = fs::remove_file(&target);
@@ -164,9 +164,8 @@ fn upload(means: &Means, tag: &str, name: &str, bytes: &[u8]) -> Result<(), Fail
 fn delete(means: &Means, tag: &str, name: &str) -> Result<(), Failure> {
     means
         .api
-        .runner()
-        .must(
-            &["release", "delete-asset", tag, name, "--yes"],
+        .release(
+            &["delete-asset", tag, name, "--yes"],
             &format!("deleting {name} of {tag}"),
         )
         .map(|_| ())
@@ -438,10 +437,8 @@ fn mark_pinned(
     if right {
         return Ok(());
     }
-    means.api.runner().must(
-        &[
-            "release", "edit", &feed.name, "--title", &title, "--notes", &notes,
-        ],
+    means.api.release(
+        &["edit", &feed.name, "--title", &title, "--notes", &notes],
         &format!("marking {} as pinned", feed.name),
     )?;
     Ok(())

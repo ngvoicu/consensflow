@@ -137,7 +137,9 @@ fn release_json(state: &State, tag: &str, one: &Model) -> Value {
     })
 }
 
-/// `gh release <verb> …`, run in the folder `cwd`.
+/// `gh release <verb> …`, run in the folder `cwd`. A release command that does not say which
+/// repository it is for would take the shell's `GH_REPO`: here it is an error, and a repository
+/// that is not the simulated one is a 404, as GitHub answers for a repository that is not there.
 pub(super) fn release(
     state: &mut State,
     repo: &str,
@@ -145,6 +147,20 @@ pub(super) fn release(
     rest: &[String],
     cwd: &Path,
 ) -> Result<Answer, String> {
+    let named = rest
+        .iter()
+        .position(|word| word == "--repo" || word == "-R");
+    let Some(at) = named else {
+        return Err(format!(
+            "gh release {verb} names no --repo: it would take the ambient GH_REPO"
+        ));
+    };
+    if rest.get(at + 1).map(String::as_str) != Some(repo) {
+        return Ok(not_found());
+    }
+    let mut rest = rest.to_vec();
+    rest.drain(at..at + 2);
+    let rest = &rest[..];
     match verb {
         "create" => {
             let Parsed { positional, flags } = parse(

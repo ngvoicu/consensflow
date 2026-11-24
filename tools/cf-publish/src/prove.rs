@@ -139,6 +139,11 @@ fn archive_problems(
 /// Proves the state: the invariant, then every public address. With `release`, that release
 /// is offered on each feed it serves, and its archive downloads as listed; with `archives`, the
 /// archives the old feeds name download as listed.
+///
+/// What the public served is held to the state it was read against, and the state is read again
+/// after the public reads: a ref or an old feed's asset that moved meanwhile (another run's fast
+/// forward) means the proof described bytes that are not the ones now held. It is made again
+/// against the new state, a bounded number of times, and then it fails.
 pub fn prove(
     api: &Api,
     manifest: &Manifest,
@@ -146,6 +151,31 @@ pub fn prove(
     release: Option<&Version>,
     archives: bool,
 ) -> Result<Proved, Failure> {
+    let mut reads = 0;
+    for _ in 0..AGAIN {
+        let (proved, wanted) = prove_once(api, manifest, public, release, archives)?;
+        reads += proved.reads;
+        let after = read(api, manifest)?;
+        if expected(&after, manifest, &public.raw, &public.download)? == wanted {
+            return Ok(Proved { reads });
+        }
+    }
+    Err(Failure::new(format!(
+        "the state moved while it was proved, {AGAIN} times: another run writes the feeds; run this again when it has ended"
+    )))
+}
+
+/// How many times a proof is made again against a state that moved under it.
+const AGAIN: usize = 3;
+
+/// One proof, against one reading of the state: what it proved, and what each address was held to.
+fn prove_once(
+    api: &Api,
+    manifest: &Manifest,
+    public: &Public,
+    release: Option<&Version>,
+    archives: bool,
+) -> Result<(Proved, Vec<Expect>), Failure> {
     let world = read(api, manifest)?;
     let mut found = problems(&world, manifest, api.repo());
     if let (Some(version), Some(branch)) = (release, &world.branch) {
@@ -199,7 +229,7 @@ pub fn prove(
             wrong.join("\n- ")
         )));
     }
-    Ok(Proved { reads })
+    Ok((Proved { reads }, wanted))
 }
 
 /// The channels a release is offered on.

@@ -460,3 +460,56 @@ mod the_signature_of_the_sums {
         assert_eq!(world.github.mutation_count(), writes);
     }
 }
+
+// ---- the repository is the one selected, and the ambient one never decides (T-2173, 33) ----
+
+#[test]
+fn every_release_command_names_the_repository_it_writes_to() {
+    let world = today();
+    world.init().expect("init");
+    world.publish(AFTER_GUARD).expect("publish");
+    world.offer(AFTER_GUARD).ok();
+    let bare: Vec<String> = world
+        .github
+        .calls()
+        .iter()
+        .filter(|call| call.first().map(String::as_str) == Some("release"))
+        .filter(|call| {
+            call.iter()
+                .position(|word| word == "--repo")
+                .and_then(|at| call.get(at + 1))
+                != Some(&"ngvoicu/consensflow".to_string())
+        })
+        .map(|call| call.join(" "))
+        .collect();
+    assert_eq!(bare, Vec::<String>::new());
+}
+
+#[test]
+fn a_publish_for_another_repository_writes_nothing_to_this_one() {
+    // The reviewer's two repositories: the one selected is not the simulated one; the simulated one,
+    // as the ambient GH_REPO of a shell would be, receives nothing.
+    let world = today();
+    let dir = world.folder(AFTER_GUARD);
+    let tag = tag();
+    let publication = cf_publish::publish::Publication {
+        dir: &dir,
+        tag: &tag,
+        repo: "other/repository",
+        manifest: &world.manifest,
+        key: cf_publish::testing::signing::test_key(),
+    };
+    let log = |_: &str| {};
+    let means = cf_publish::publish::Means {
+        gh: &world.github,
+        members: &cf_publish::assets::members_of,
+        log: &log,
+    };
+    let result = cf_publish::publish::publish_release(&publication, &means);
+    assert!(result.is_err());
+    assert!(
+        !world.github.has(&tag),
+        "the release was made in the repository that was not named"
+    );
+    assert_eq!(world.github.mutations().get("release made"), None);
+}

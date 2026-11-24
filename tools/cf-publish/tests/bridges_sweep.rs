@@ -114,7 +114,7 @@ fn world() -> World {
 fn run(world: &World, step: Step) -> Result<(), String> {
     match step {
         Step::Init => world.init().map(|_| ()),
-        Step::Publish(version) => world.publish(version).map(|_| ()),
+        Step::Publish(version) => world.publish_and_prove(version).map(|_| ()),
         Step::Offer(version) => world.offer(version).map(|_| ()),
         Step::Freeze(channel) => world.freeze(channel).map(|_| ()),
     }
@@ -652,11 +652,9 @@ impl Sweep<'_> {
             let round_at = format!("{at}, run {round}");
             // A6, A7 and the window, read with the faults still in place.
             match &ended {
-                // `release publish` proves no public address: it moves no feed.
-                Ended::Green if !matches!(step, Step::Publish(_)) => {
-                    wrong.extend(proved(world, &round_at))
-                }
-                Ended::Green => {}
+                // Every command that ends green has proved the public (a tag's publication ends
+                // with its own read-only proof).
+                Ended::Green => wrong.extend(proved(world, &round_at)),
                 Ended::Refused(why) => {
                     if why.contains("and nothing was written")
                         && (github.mutation_count() != writes || public_reads(github) != reads)
@@ -710,9 +708,7 @@ impl Sweep<'_> {
                 "{at}: A8: the step run again unfaulted failed: {why}"
             ));
         } else {
-            if !matches!(step, Step::Publish(_)) {
-                wrong.extend(proved(world, &at));
-            }
+            wrong.extend(proved(world, &at));
             let third = github.mutation_count();
             let again = run(world, step);
             if again.is_err() || github.mutation_count() != third {
@@ -845,7 +841,7 @@ impl Sweep<'_> {
         for (sub, stale) in self.addresses() {
             for wrong in [Wrong::Stale, Wrong::NotFound, Wrong::Unavailable] {
                 for lasts in [Lasts::Six, Lasts::Good] {
-                    let proves = !matches!(step, Step::Publish(_));
+                    let proves = true;
                     // A 404 or a 503 for good fails every step that proves; for six reads none does.
                     let expect = match (wrong, lasts) {
                         (Wrong::NotFound | Wrong::Unavailable, Lasts::Good) if proves => Some(true),

@@ -331,12 +331,12 @@ pub fn publish_release(publication: &Publication, means: &Means) -> Result<Publi
         Some(draft) => draft,
         None => {
             let title = format!("ConsensFlow {version}");
-            let mut args = vec!["release", "create", tag, "--draft", "--verify-tag"];
+            let mut args = vec!["create", tag, "--draft", "--verify-tag"];
             args.extend(["--title", &title, "--notes-file", "body.md"]);
             if version.is_prerelease() {
                 args.push("--prerelease");
             }
-            runner.must(&args, &format!("making the release {tag}"))?;
+            api.release(&args, &format!("making the release {tag}"))?;
             Release {
                 id: 0,
                 tag: tag.to_string(),
@@ -349,15 +349,15 @@ pub fn publish_release(publication: &Publication, means: &Means) -> Result<Publi
         }
     };
     for asset in &draft.assets {
-        runner.must(
-            &["release", "delete-asset", tag, asset.name.as_str(), "--yes"],
+        api.release(
+            &["delete-asset", tag, asset.name.as_str(), "--yes"],
             &format!("emptying the draft {tag}"),
         )?;
     }
-    let mut args = vec!["release", "upload", tag];
+    let mut args = vec!["upload", tag];
     let paths: Vec<&str> = writes.files.iter().map(String::as_str).collect();
     args.extend(&paths);
-    runner.must(&args, &format!("filling the release {tag}"))?;
+    api.release(&args, &format!("filling the release {tag}"))?;
     let filled =
         api.releases()?.of(tag)?.cloned().ok_or_else(|| {
             Failure::new(format!("the release {tag} is gone after it was filled"))
@@ -369,8 +369,8 @@ pub fn publish_release(publication: &Publication, means: &Means) -> Result<Publi
             wrong.join("\n- ")
         )));
     }
-    runner.must(
-        &["release", "edit", tag, "--draft=false"],
+    api.release(
+        &["edit", tag, "--draft=false"],
         &format!("publishing the release {tag}"),
     )?;
     let public =

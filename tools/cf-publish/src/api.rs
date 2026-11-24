@@ -488,6 +488,17 @@ impl<'a> Api<'a> {
             .all(|needed| rules.iter().any(|rule| rule == needed)))
     }
 
+    /// A `gh release <verb> …` call, bound to this repository: the call names it, so the ambient
+    /// `GH_REPO` of the shell it runs in never decides where it writes. `args` are the verb and
+    /// what follows it.
+    pub fn release(&self, args: &[&str], what: &str) -> Result<String, Failure> {
+        let mut call = vec!["release"];
+        call.extend(args.first());
+        call.extend(["--repo", self.repo]);
+        call.extend(args.iter().skip(1));
+        self.runner.must(&call, what)
+    }
+
     /// An asset of a release renamed, which GitHub does in one call.
     pub fn rename(&self, asset: &Asset, to: &str) -> Result<(), Failure> {
         self.runner

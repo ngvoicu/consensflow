@@ -231,6 +231,17 @@ impl World {
         done
     }
 
+    /// `release publish` of `version` and its read-only final proof, as a tag's publication ends.
+    pub fn publish_and_prove(&self, version: &str) -> Result<Published, Failure> {
+        let done = self.publish(version)?;
+        self.prove(None).map_err(|failure| {
+            Failure::new(format!(
+                "the release {version} was published, and the final proof of the feeds failed: {failure}"
+            ))
+        })?;
+        Ok(done)
+    }
+
     /// `feeds offer` of `version`. A green one is noted: the release is offered.
     pub fn offer(&self, version: &str) -> Result<Offered, Failure> {
         let done = self.with_means(|means| {

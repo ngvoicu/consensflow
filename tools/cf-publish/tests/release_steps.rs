@@ -160,34 +160,53 @@ mod the_publish_job_run_as_written {
             ],
             env,
             without,
-            &|script| script,
+            &|script| {
+                // The proof that ends a publication reads the loopback host, as the feeds' does.
+                let (raw, download) = (
+                    runner.world.github.raw_base(BRANCH),
+                    runner.world.github.base().to_string(),
+                );
+                script.replace(
+                    "release publish ",
+                    &format!(
+                        "release publish --raw-base '{raw}' --download-base '{download}' --attempts 2 --wait 1 --pause 0 "
+                    ),
+                )
+            },
         )
     }
 
     #[test]
     fn publishes_the_versioned_release_and_writes_no_feed() {
         let runner = Runner::new();
+        runner.world.init().expect("the feeds' branch is made");
         let world = &runner.world;
         let feeds = world.feed_bytes();
+        let head = world.github.branch_at(BRANCH);
+        let before = world.github.mutations();
         let published = run(&runner, PUBLISH, GUARD, &[], &[]);
         assert_eq!(published.status, 0, "{}", published.said());
-        let last = published
-            .stdout
-            .lines()
-            .last()
-            .unwrap_or_default()
-            .to_string();
         assert!(
-            last.starts_with(&format!(
-                "release: {GUARD}: the release was created; wrote "
-            )),
+            published
+                .stdout
+                .lines()
+                .any(|line| line.starts_with(&format!(
+                    "release: {GUARD}: the release was created; wrote "
+                ))),
+            "{}",
+            published.stdout
+        );
+        // And it ends with its own read-only proof of the public.
+        assert_eq!(
+            published.stdout.lines().last(),
+            Some("release: every public address serves what the API holds"),
             "{}",
             published.stdout
         );
         assert!(!world.github.is_draft(&format!("v{GUARD}")));
         // No feed moved, old or new, and nothing of the branch was written.
         assert_eq!(world.feed_bytes(), feeds);
-        assert_eq!(world.github.branch_at(BRANCH), None);
+        assert_eq!(world.github.branch_at(BRANCH), head);
         let mutations = world.github.mutations();
         for kind in [
             "blob",
@@ -198,7 +217,11 @@ mod the_publish_job_run_as_written {
             "file renamed",
             "file deleted",
         ] {
-            assert!(!mutations.contains_key(kind), "{kind}: {mutations:?}");
+            assert_eq!(
+                mutations.get(kind),
+                before.get(kind),
+                "{kind}: {mutations:?}"
+            );
         }
         for args in world.github.calls() {
             for feed in ["update-alpha", "feed-alpha", "feed-stable", "update-stable"] {
@@ -210,6 +233,7 @@ mod the_publish_job_run_as_written {
     #[test]
     fn is_run_again_after_a_failure_and_finishes_the_work() {
         let runner = Runner::new();
+        runner.world.init().expect("the feeds' branch is made");
         let github = &runner.world.github;
         github.fail(|args, _| {
             (args.first().map(String::as_str) == Some("release")
@@ -238,7 +262,7 @@ mod the_publish_job_run_as_written {
         let creates = github
             .calls()
             .iter()
-            .filter(|args| args[1] == "create" && args[2] == tag)
+            .filter(|args| args[1] == "create" && args.contains(&tag))
             .count();
         assert_eq!(creates, 1);
         // Once public, a third run finds it whole and writes nothing.

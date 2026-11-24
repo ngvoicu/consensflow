@@ -279,3 +279,60 @@ fn two_releases_of_one_tag_in_the_listing_decide_nothing() {
     });
     let _ = (v(GUARD), ALPHA_BEFORE, STABLE_BEFORE);
 }
+
+// ---- a proof that cannot pass on other bytes (T-2173, 26) ----
+
+#[test]
+fn each_encoding_is_asked_for_exactly_and_a_host_that_varies_on_the_header_is_caught() {
+    let world = started();
+    let path = raw("alpha/latest.json");
+    // A host that serves the older document to an exact `gzip` and the current one to the rest
+    // (the real raw host varies on Accept-Encoding).
+    world
+        .github
+        .serve_to_encoding(&path, "gzip", latest_json(ALPHA_BEFORE, "notes"));
+    let said = world
+        .offer(GUARD)
+        .expect_err("the exact gzip request is served the older document");
+    assert!(
+        said.message().contains("(gzip)") && said.message().contains(&path),
+        "{said}"
+    );
+    let asked: Vec<Option<String>> = world.github.encodings();
+    assert!(asked.contains(&Some("gzip".to_string())), "{asked:?}");
+    assert!(asked.contains(&Some("identity".to_string())), "{asked:?}");
+    assert!(
+        asked
+            .iter()
+            .flatten()
+            .all(|header| header == "gzip" || header == "identity"),
+        "no other list of encodings is sent: {asked:?}"
+    );
+}
+
+#[test]
+fn a_state_that_moves_during_the_proof_is_proved_again_and_not_certified_on_the_old_one() {
+    let world = started();
+    world.offer(GUARD).expect("offer");
+    world.freeze(Channel::Alpha).expect("freeze");
+    world.publish(AFTER_GUARD).expect("publish");
+    let old = world.latest(GUARD);
+    let next = world.latest(AFTER_GUARD);
+    // The public address keeps serving the document it served, as a cache does.
+    world.github.serve(&raw("alpha/latest.json"), old);
+    let handle = world.github.handle();
+    let moved = std::sync::atomic::AtomicBool::new(false);
+    world.github.fail_reads(move |path, _| {
+        if path.ends_with("alpha/latest.json")
+            && !moved.swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
+            // Another run offers the next release, a valid fast-forward, during the first read.
+            handle.other_writer(BRANCH, &[("alpha/latest.json", next.as_bytes())]);
+        }
+        None
+    });
+    let said = world
+        .prove(None)
+        .expect_err("what the public serves is not what the API holds now");
+    assert!(said.message().contains("alpha/latest.json"), "{said}");
+}
