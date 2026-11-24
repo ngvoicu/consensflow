@@ -127,7 +127,8 @@ const ALPHA_81_MEMBERS: &str = include_str!("../../tests/fixtures/alpha81-archiv
 /// stored together, under one hold of the lock, so that two tests asking at once get the same
 /// bytes and the signature that belongs to them. (A tar made twice in two seconds differs.)
 fn archive_made(version: &str) -> (Vec<u8>, String) {
-    static MADE: OnceLock<Mutex<HashMap<String, (Vec<u8>, String)>>> = OnceLock::new();
+    type Made = HashMap<String, (Vec<u8>, String)>;
+    static MADE: OnceLock<Mutex<Made>> = OnceLock::new();
     let mut made = MADE
         .get_or_init(Mutex::default)
         .lock()

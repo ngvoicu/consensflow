@@ -99,7 +99,7 @@ pub fn is_rfc3339(text: &str) -> bool {
 /// Whether `text` is base64 as the signer writes it: the standard alphabet, padded.
 pub fn is_base64(text: &str) -> bool {
     let body = text.trim_end_matches('=');
-    text.len() % 4 == 0
+    text.len().is_multiple_of(4)
         && text.len() - body.len() <= 2
         && !text.is_empty()
         && body
