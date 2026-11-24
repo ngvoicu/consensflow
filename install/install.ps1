@@ -8,7 +8,7 @@
 # has passed:
 #
 # - this PC's Windows is at least the oldest the release runs on, as its
-#   latest.json declares it (the feed's document, or the named release's own):
+#   latest.json declares it (the release's own file, which its signed SHA256SUMS lists, never the feed's copy):
 #   the floor the app holds its own updates to;
 # - the release's SHA256SUMS carries a minisign signature by ConsensFlow's
 #   update key (the key below, the one the app's updater holds), whose trusted
@@ -676,27 +676,19 @@ remove everything.
             Stop-CfInstall "ConsensFlow $($before.DisplayVersion) is installed, newer than $version, which the $channel channel names. To go back to $version, run this with --version $version (or `$env:CONSENSFLOW_VERSION = '$version')."
         }
         $release = "$releases/download/v$version"
-        # The oldest Windows the release runs on, as its latest.json declares it and the app holds
-        # an update to: the feed's document is a copy of that file, and a release that is named has
-        # its own read. Nothing is downloaded of the app for a PC it would not run on.
-        $document = Join-Path $tmp 'latest.json'
-        if ($asked) {
-            $where = "$release/latest.json"
-            try { Get-CfDownload $where $document } catch {
-                Stop-CfInstall "could not download ${where}, which says the oldest Windows $version runs on: is $version a release of ConsensFlow?"
-            }
-            $said = Get-CfDocumentVersion (Read-CfDocument $document)
-            if (-not [string]::Equals($said, $version, [StringComparison]::Ordinal)) {
-                $named = if ($said) { $said } else { 'no version' }
-                Stop-CfInstall "$where names $named, not $version."
-            }
-        } else {
-            $where = $feed
+        # The oldest Windows the release runs on is judged from the release's own latest.json,
+        # which the signed SHA256SUMS lists: never from the feed's copy, which could say less of a
+        # release it names. Nothing is downloaded of the app for a PC it would not run on.
+        $document = Join-Path $tmp 'release.json'
+        $where = "$release/latest.json"
+        try { Get-CfDownload $where $document } catch {
+            Stop-CfInstall "could not download ${where}, which says the oldest Windows $version runs on: is $version a release of ConsensFlow?"
         }
-        # This PC's Windows version, as the app reads it: major.minor.build.
-        $running = try { [string](Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).Version } catch { '' }
-        $floor = Get-CfFloorProblem (Read-CfDocument $document) $version $where $running "$releases/tag/v$version"
-        if ($floor) { Stop-CfInstall $floor }
+        $said = Get-CfDocumentVersion (Read-CfDocument $document)
+        if (-not [string]::Equals($said, $version, [StringComparison]::Ordinal)) {
+            $named = if ($said) { $said } else { 'no version' }
+            Stop-CfInstall "$where names $named, not $version."
+        }
         $signed = "ConsensFlow_${version}_SHA256SUMS"
         $installer = "ConsensFlow_${version}_x64-setup.exe"
         $sums = Join-Path $tmp 'SHA256SUMS'
@@ -704,14 +696,24 @@ remove everything.
         try { Get-CfDownload "$release/SHA256SUMS.sig" "$sums.sig" } catch {
             Stop-CfInstall "ConsensFlow $version has no signed SHA256SUMS, so its files cannot be checked here: releases before 3.0.7-alpha.1 have none. Download it from $releases/tag/v$version; releases from 3.0.7-alpha.1 on install from here."
         }
-        # SHA256SUMS is read once: the hash of the installer comes from the very
-        # bytes whose signature was checked.
+        # SHA256SUMS is read once: the hashes of latest.json and of the installer come from the
+        # very bytes whose signature was checked.
         $sumsBytes = [IO.File]::ReadAllBytes($sums)
         $problem = Test-CfMinisign $key (Get-Content -Raw "$sums.sig") $sumsBytes $signed
         if ($problem) { Stop-CfInstall "the signature of $version's SHA256SUMS does not hold: $problem" }
         Write-Host "consensflow: SHA256SUMS is signed by ConsensFlow's update key, for $version"
+        $listedDocument = Get-CfListedHash $sumsBytes 'latest.json'
+        if (-not $listedDocument) { Stop-CfInstall "$version's SHA256SUMS lists no latest.json." }
+        $documentHash = -join ([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($document)) | ForEach-Object { $_.ToString('x2') })
+        if (-not [string]::Equals($documentHash, $listedDocument, [StringComparison]::Ordinal)) {
+            Stop-CfInstall "latest.json is not the file $version's SHA256SUMS lists: its SHA-256 is $documentHash, and the signed list says $listedDocument."
+        }
         $expected = Get-CfListedHash $sumsBytes $installer
         if (-not $expected) { Stop-CfInstall "$version's SHA256SUMS lists no $installer." }
+        # This PC's Windows version, as the app reads it: major.minor.build.
+        $running = try { [string](Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).Version } catch { '' }
+        $floor = Get-CfFloorProblem (Read-CfDocument $document) $version $where $running "$releases/tag/v$version"
+        if ($floor) { Stop-CfInstall $floor }
 
         Write-Host "consensflow: downloading $installer"
         $setup = Join-Path $tmp $installer
