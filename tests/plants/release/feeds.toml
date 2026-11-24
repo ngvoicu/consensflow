@@ -618,8 +618,8 @@ replace = '        if { let _ = (&after, &held); true } {'
 
 [[plant]]
 name = "feeds: a tag's publication does not prove its own archive"
-meant = "a_tags_publication_proves_its_own_archive_at_the_address_its_document_gives"
-runs = ["floor-proof"]
+meant = "a_publication_whose_archive_downloads_as_other_bytes_than_the_api_lists_fails_its_own_proof"
+runs = ["release-steps"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/cli.rs"

@@ -177,6 +177,27 @@ mod the_publish_job_run_as_written {
     }
 
     #[test]
+    fn a_publication_whose_archive_downloads_as_other_bytes_than_the_api_lists_fails_its_own_proof() {
+        let runner = Runner::new();
+        runner.world.init().expect("the feeds' branch is made");
+        let mut other = cf_publish::testing::archive_bytes(GUARD);
+        let last = other.len() - 1;
+        other[last] ^= 1;
+        runner.world.github.serve(
+            &format!("/v{GUARD}/{}", cf_publish::testing::archive_name(GUARD)),
+            cf_publish::testing::Served::Body(other),
+        );
+        let published = run(&runner, PUBLISH, GUARD, &[], &[]);
+        assert_ne!(published.status, 0, "{}", published.said());
+        assert!(
+            published.said().contains("its archive failed its proof")
+                && published.said().contains("downloads as"),
+            "{}",
+            published.said()
+        );
+    }
+
+    #[test]
     fn publishes_the_versioned_release_and_writes_no_feed() {
         let runner = Runner::new();
         runner.world.init().expect("the feeds' branch is made");
