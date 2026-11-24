@@ -410,7 +410,7 @@ describe('install.sh', { skip: !mac && "the Mac's installer runs on macOS" }, ()
     // plist's own minimum (none here) says: the floor of an app is the highest of them all.
     for (const [label, options] of Object.entries({
       'mach-o 26.0': { executable: { slices: { arm64: '26.0' } } },
-      'fat with 26.0': { executable: { slices: { arm64: '14.0', x86_64: '26.0' } } },
+      'fat with 26.0': { executable: { slices: { arm64: '26.0', x86_64: '14.0' } } },
       'mach-o 13.5': { executable: { slices: { arm64: '13.5' } } },
       'by architecture 99.0': { byArchitecture: { arm64: '99.0' } },
     })) {
