@@ -356,7 +356,7 @@ for (const [label, shell] of shells) {
     describe('on Windows', { skip: !windows && 'the rest runs on Windows' }, () => {
       /** The release a case downloaded, by what it asked the server for. */
       function downloaded(from) {
-        return server.asked.slice(from).filter((asked) => !asked.includes('/feed2-'))
+        return server.asked.slice(from).filter((asked) => !asked.includes('/feed-'))
       }
 
       test('an installer that cannot start reports the spawn error', async () => {
@@ -425,7 +425,7 @@ for (const [label, shell] of shells) {
               new RegExp(`${setupName(version).replaceAll('.', '\\.')} was changed`),
             )
             assert.equal(
-              server.asked.slice(from).some((asked) => asked.includes('/feed2-')),
+              server.asked.slice(from).some((asked) => asked.includes('/feed-')),
               feed,
               `${args} ${JSON.stringify(env)}: a feed read`,
             )
@@ -615,7 +615,7 @@ for (const [label, shell] of shells) {
             await install(at),
             /ConsensFlow 3\.0\.8 is installed, newer than 3\.0\.7, which the stable channel names\. To go back to 3\.0\.7, run this with --version 3\.0\.7/,
           )
-          assert.deepEqual(server.asked.slice(from), ['/releases/download/feed2-stable/latest.json'])
+          assert.deepEqual(server.asked.slice(from), ['/releases/download/feed-stable/latest.json'])
           stopAtHash('3.0.7')
           try {
             assertRefused(

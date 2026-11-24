@@ -114,7 +114,7 @@ describe('on Windows, outside GitHub Actions', {
     ]) {
       const ran = realInstall(['--dir', spelled], { windows: installed })
       assert.equal(ran.asked.length, 1, `${spelled}: ${ran.out}`)
-      assert.match(ran.asked[0], /feed2-alpha\/latest\.json$/)
+      assert.match(ran.asked[0], /feed-alpha\/latest\.json$/)
     }
   })
 

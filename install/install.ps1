@@ -2,8 +2,8 @@
 #
 #     irm https://consensflow.ngvoicu.dev/install.ps1 | iex
 #
-# It reads the release from the update feed the app reads (feed2-stable, or
-# feed2-alpha with $env:CONSENSFLOW_CHANNEL = 'alpha'), or takes the one
+# It reads the release from the update feed the app reads (feed-stable, or
+# feed-alpha with $env:CONSENSFLOW_CHANNEL = 'alpha'), or takes the one
 # $env:CONSENSFLOW_VERSION names, and installs nothing until every check below
 # has passed:
 #
@@ -583,7 +583,7 @@ remove everything.
             Stop-CfInstall "ConsensFlow $($machine.DisplayVersion) is installed for every user of this PC, in $where. This installer installs for your user only, and would put a second ConsensFlow beside it. Uninstall that one first (Settings > Apps > Installed apps > ConsensFlow), or keep updating it from the app."
         }
         if (-not $version) {
-            $feed = "$releases/download/feed2-$channel/latest.json"
+            $feed = "$releases/download/feed-$channel/latest.json"
             try { Get-CfDownload $feed (Join-Path $tmp 'latest.json') } catch { Stop-CfInstall "could not read the $channel update feed at ${feed}: $($_.Exception.Message)" }
             try { $version = [string](Get-Content -Raw (Join-Path $tmp 'latest.json') | ConvertFrom-Json).version } catch { $version = '' }
             if ($version -cnotmatch '\A[0-9][0-9A-Za-z.+-]*\z') { Stop-CfInstall "the $channel update feed at $feed names no version." }

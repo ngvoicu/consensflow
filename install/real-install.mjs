@@ -341,7 +341,7 @@ if (dir) mkdirSync(dir, { recursive: true })
 const installEnv = mac ? { CONSENSFLOW_INSTALL_DIR: dir } : {}
 
 const feed = JSON.parse(
-  (await download(`${GITHUB}/download/feed2-${options.channel}/latest.json`))?.toString('utf8') ??
+  (await download(`${GITHUB}/download/feed-${options.channel}/latest.json`))?.toString('utf8') ??
     'null',
 )
 if (!feed?.version) fail(`the ${options.channel} feed on GitHub names no version`)
