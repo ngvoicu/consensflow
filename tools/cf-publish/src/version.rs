@@ -71,7 +71,9 @@ impl Version {
     pub fn is_canonical(&self) -> bool {
         let plain = |digits: &str| digits == "0" || !digits.starts_with('0');
         let core = self.text.split('-').next().unwrap_or_default();
-        core.split('.').all(plain)
+        // The app's parser holds each number of the core to a u64.
+        core.split('.')
+            .all(|digits| plain(digits) && digits.parse::<u64>().is_ok())
             && self
                 .pre
                 .iter()

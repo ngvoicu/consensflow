@@ -109,7 +109,10 @@ impl App {
         let item = self.item(INFO_PLIST);
         let text = String::from_utf8(item.data.clone()).unwrap();
         item.data = text
-            .replace("<string>15.4</string></dict>", &format!("<string>{minimum}</string></dict>"))
+            .replace(
+                "<string>15.4</string></dict>",
+                &format!("<string>{minimum}</string></dict>"),
+            )
             .into_bytes();
         self
     }

@@ -22,6 +22,9 @@ use crate::manifest::numbers;
 use crate::sums::check_archive_signature;
 use crate::version::{Channel, Version};
 
+/// The most bytes of a feed the Windows page reads (`FEED_MAX_BYTES` of `update_page.rs`).
+pub const BODY_LIMIT: usize = 1024 * 1024;
+
 /// The most bytes of release notes the app takes.
 pub const NOTES_LIMIT: usize = 64 * 1024;
 
@@ -119,6 +122,54 @@ fn address_problems(url: &str, repo: &str, version: &Version) -> Option<String> 
     None
 }
 
+/// Whether `url` has a scheme, as an absolute URL does: a relative one is refused by the Mac
+/// updater, which reads the whole platform map of the document.
+fn is_absolute(url: &str) -> bool {
+    let Some((scheme, rest)) = url.split_once(':') else {
+        return false;
+    };
+    let mut letters = scheme.chars();
+    letters
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic())
+        && letters.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+        && (!matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https")
+            || rest
+                .strip_prefix("//")
+                .is_some_and(|host| !host.starts_with('/')))
+}
+
+/// What is wrong with the platform map as the Mac updater reads it: every entry, whatever
+/// platform it is for, is an object with an absolute `url` and a `signature`, or the updater
+/// refuses the whole document.
+fn platforms_problems(document: &Value) -> Vec<String> {
+    let Some(platforms) = document.get("platforms") else {
+        return Vec::new();
+    };
+    let Some(platforms) = platforms.as_object() else {
+        return vec!["its platforms are not a map".to_string()];
+    };
+    let mut problems = Vec::new();
+    for (name, entry) in platforms {
+        let url = entry.get("url").and_then(Value::as_str);
+        match url {
+            Some(url) if is_absolute(url) => {}
+            Some(url) => problems.push(format!(
+                "its {name} entry's address {url:?} is not an absolute URL: the updater refuses the whole map"
+            )),
+            None => problems.push(format!(
+                "its {name} entry has no address: the updater refuses the whole map"
+            )),
+        }
+        if entry.get("signature").and_then(Value::as_str).is_none() {
+            problems.push(format!(
+                "its {name} entry has no signature text: the updater refuses the whole map"
+            ));
+        }
+    }
+    problems
+}
+
 /// What is wrong with `latest` as a feed's document for `channel`, as the installed app reads it:
 /// every problem, as a sentence. `repo` is the repository the address must name; `claimed`, where
 /// given, the release the document must name.
@@ -128,6 +179,13 @@ pub fn document_problems(
     channel: Option<Channel>,
     claimed: Option<&Version>,
 ) -> Vec<String> {
+    // The Windows page reads the body whole and refuses one over this many bytes.
+    if latest.len() > BODY_LIMIT {
+        return vec![format!(
+            "it is {} bytes, over the {BODY_LIMIT} the Windows page reads",
+            latest.len()
+        )];
+    }
     let Ok(document) = serde_json::from_slice::<Value>(latest) else {
         return vec!["it is not JSON".to_string()];
     };
@@ -210,6 +268,7 @@ pub fn document_problems(
             }
         }
     }
+    problems.extend(platforms_problems(&document));
     for (pointer, what) in [
         ("/consensflow", "consensflow"),
         ("/consensflow/minimum_system", "consensflow.minimum_system"),
@@ -223,11 +282,14 @@ pub fn document_problems(
             ));
         }
     }
-    if let Some(declared) = document.pointer("/consensflow/minimum_system/macos") {
-        if declared.as_str().and_then(numbers).is_none() {
-            problems.push(format!(
-                "it declares a macOS minimum that cannot be read ({declared})"
-            ));
+    // Each platform's floor reads, as the app reads the one for its own system.
+    for key in ["macos", "windows"] {
+        if let Some(declared) = document.pointer(&format!("/consensflow/minimum_system/{key}")) {
+            if declared.as_str().and_then(numbers).is_none() {
+                problems.push(format!(
+                    "it declares a {key} minimum that cannot be read ({declared})"
+                ));
+            }
         }
     }
     problems

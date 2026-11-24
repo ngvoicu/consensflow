@@ -845,12 +845,20 @@ mod tests {
             if let Some(bytes) = case.get("notes_bytes") {
                 document["notes"] = "x".repeat(bytes.as_u64().unwrap() as usize).into();
             }
+            if let Some(bytes) = case.get("pad_bytes") {
+                document["pad"] = "x".repeat(bytes.as_u64().unwrap() as usize).into();
+            }
+            // The Mac's updater, and the floor it reads for its own system.
             let release = validate_release(installed, channel, &document, "darwin-aarch64");
-            // A minimum that reads refuses nothing on a system far above any.
             let minimum = floor::refusal(&document, floor::MACOS, Some("999.0"));
-            if (release.is_ok() && minimum.is_none()) != valid {
+            // The Windows page: the body it reads, the release it checks, the floor it reads.
+            let body = serde_json::to_vec(&document).unwrap();
+            let page = crate::update_page::within_feed_limit(body.len())
+                && crate::update_page::newer_release(installed, channel, &document).is_ok()
+                && floor::refusal(&document, floor::WINDOWS, Some("999.0")).is_none();
+            if (release.is_ok() && minimum.is_none() && page) != valid {
                 wrong.push(format!(
-                    "{name}: the case's verdict is {}; the release check says {:?}, the floor {minimum:?}",
+                    "{name}: the case's verdict is {}; the Mac's release check says {:?}, its floor {minimum:?}, the Windows page {page}",
                     if valid { "valid" } else { "not valid" },
                     release.map(|release| release.version),
                 ));

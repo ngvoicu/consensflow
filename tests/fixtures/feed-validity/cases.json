@@ -539,6 +539,127 @@
         "consensflow": "13.5"
       },
       "valid": false
+    },
+    {
+      "name": "a relative address in another platform's entry",
+      "channel": "alpha",
+      "installed": "3.0.7-alpha.15",
+      "document": {
+        "version": "3.0.7-alpha.17",
+        "notes": "What changed in this alpha.",
+        "pub_date": "2026-11-24T12:00:00Z",
+        "platforms": {
+          "darwin-aarch64": {
+            "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkK",
+            "url": "https://github.com/ngvoicu/consensflow/releases/download/v3.0.7-alpha.17/ConsensFlow_3.0.7-alpha.17_aarch64.app.tar.gz"
+          },
+          "windows-x86_64": {
+            "url": "releases/ConsensFlow_setup.exe",
+            "signature": "dW50cnVzdGVk"
+          }
+        },
+        "consensflow": {
+          "minimum_system": {
+            "macos": "13.5"
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "an unreadable Windows minimum",
+      "channel": "alpha",
+      "installed": "3.0.7-alpha.15",
+      "document": {
+        "version": "3.0.7-alpha.17",
+        "notes": "What changed in this alpha.",
+        "pub_date": "2026-11-24T12:00:00Z",
+        "platforms": {
+          "darwin-aarch64": {
+            "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkK",
+            "url": "https://github.com/ngvoicu/consensflow/releases/download/v3.0.7-alpha.17/ConsensFlow_3.0.7-alpha.17_aarch64.app.tar.gz"
+          }
+        },
+        "consensflow": {
+          "minimum_system": {
+            "macos": "13.5",
+            "windows": "10.x"
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a body over the Windows page's limit",
+      "channel": "alpha",
+      "installed": "3.0.7-alpha.15",
+      "document": {
+        "version": "3.0.7-alpha.17",
+        "notes": "What changed in this alpha.",
+        "pub_date": "2026-11-24T12:00:00Z",
+        "platforms": {
+          "darwin-aarch64": {
+            "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkK",
+            "url": "https://github.com/ngvoicu/consensflow/releases/download/v3.0.7-alpha.17/ConsensFlow_3.0.7-alpha.17_aarch64.app.tar.gz"
+          }
+        },
+        "consensflow": {
+          "minimum_system": {
+            "macos": "13.5"
+          }
+        }
+      },
+      "valid": false,
+      "pad_bytes": 1048576
+    },
+    {
+      "name": "a major version above u64::MAX",
+      "channel": "alpha",
+      "installed": "3.0.7-alpha.15",
+      "document": {
+        "version": "18446744073709551616.0.0-alpha.1",
+        "notes": "What changed in this alpha.",
+        "pub_date": "2026-11-24T12:00:00Z",
+        "platforms": {
+          "darwin-aarch64": {
+            "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkK",
+            "url": "https://github.com/ngvoicu/consensflow/releases/download/v18446744073709551616.0.0-alpha.1/ConsensFlow_18446744073709551616.0.0-alpha.1_aarch64.app.tar.gz"
+          }
+        },
+        "consensflow": {
+          "minimum_system": {
+            "macos": "13.5"
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a Windows minimum that reads, and an absolute address for Windows",
+      "channel": "alpha",
+      "installed": "3.0.7-alpha.15",
+      "document": {
+        "version": "3.0.7-alpha.17",
+        "notes": "What changed in this alpha.",
+        "pub_date": "2026-11-24T12:00:00Z",
+        "platforms": {
+          "darwin-aarch64": {
+            "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkK",
+            "url": "https://github.com/ngvoicu/consensflow/releases/download/v3.0.7-alpha.17/ConsensFlow_3.0.7-alpha.17_aarch64.app.tar.gz"
+          },
+          "windows-x86_64": {
+            "url": "https://github.com/ngvoicu/consensflow/releases/download/v3.0.7-alpha.17/ConsensFlow_3.0.7-alpha.17_x64-setup.exe",
+            "signature": "dW50cnVzdGVk"
+          }
+        },
+        "consensflow": {
+          "minimum_system": {
+            "macos": "13.5",
+            "windows": "10.0.19045"
+          }
+        }
+      },
+      "valid": true
     }
   ]
 }

@@ -410,7 +410,11 @@ fn reads_an_info_plist_as_large_as_an_app_has_one_and_no_larger() {
 
 /// The sources state `minimum`, as the configuration does.
 fn state_minimum(release: &Release, minimum: &str) {
-    let path = release.repo.join("app").join("src-tauri").join("tauri.conf.json");
+    let path = release
+        .repo
+        .join("app")
+        .join("src-tauri")
+        .join("tauri.conf.json");
     let text = fs::read_to_string(&path).unwrap();
     fs::write(&path, text.replace("\"15.4\"", &format!("\"{minimum}\""))).unwrap();
 }
