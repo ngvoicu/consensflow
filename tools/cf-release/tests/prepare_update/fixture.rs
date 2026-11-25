@@ -293,7 +293,7 @@ impl Release {
         }
         let bundle = app.write_folder(&staged);
 
-        let name = format!("ConsensFlow-{version}_aarch64.app.tar.gz");
+        let name = format!("ConsensFlow_{version}_aarch64.app.tar.gz");
         let mut archived = App::new(archived_version, archived_version);
         archived.items.extend(spec.extra.iter().cloned());
         if let Some(minimum) = spec.archive_minimum {

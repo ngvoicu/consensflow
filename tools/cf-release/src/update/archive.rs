@@ -36,6 +36,8 @@ pub enum ArchiveError {
     Unreadable(String),
     #[error("archive filename must be a safe, versioned .app.tar.gz asset")]
     Filename,
+    #[error("archive filename must be {0}: the feed's darwin-aarch64 entry names that file and no other")]
+    NotCanonical(String),
     #[error("archive safety/content check failed: {0}")]
     Check(#[from] Finding),
     #[error(transparent)]
@@ -228,7 +230,14 @@ fn asset_name(archive: &Path, version: &str) -> Result<String, ArchiveError> {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'));
     if safe && name.ends_with(".app.tar.gz") && name.contains(version) {
-        Ok(name.to_string())
+        // The one platform the feed holds is Apple silicon, and the tag's check takes the archive of
+        // a release by this name alone.
+        let canonical = format!("ConsensFlow_{version}_aarch64.app.tar.gz");
+        if name == canonical {
+            Ok(name.to_string())
+        } else {
+            Err(ArchiveError::NotCanonical(canonical))
+        }
     } else {
         Err(ArchiveError::Filename)
     }
@@ -418,7 +427,8 @@ mod tests {
     fn a_filename_is_a_safe_asset_name_that_ends_as_an_app_archive_and_names_the_version() {
         let accepted = |path: &str| asset_name(Path::new(path), "3.0.0-alpha.99").is_ok();
         assert!(accepted("ConsensFlow_3.0.0-alpha.99_aarch64.app.tar.gz"));
-        assert!(accepted("3.0.0-alpha.99.app.tar.gz"));
+        // The version's name is not the canonical one: said apart ([`ArchiveError::NotCanonical`]).
+        assert!(!accepted("3.0.0-alpha.99.app.tar.gz"));
         // The asset is the file's name, not the path to it.
         assert_eq!(
             asset_name(

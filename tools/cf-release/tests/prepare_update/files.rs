@@ -64,10 +64,9 @@ fn rejects_what_is_not_an_archive() {
 #[test]
 fn rejects_a_folder_for_an_archive() {
     let release = Release::new();
-    let folder = release
-        .dir
-        .path()
-        .join(format!("ConsensFlow-{VERSION}.app.tar.gz"));
+    let parent = release.dir.path().join("elsewhere");
+    fs::create_dir(&parent).unwrap();
+    let folder = parent.join(format!("ConsensFlow_{VERSION}_aarch64.app.tar.gz"));
     fs::create_dir(&folder).unwrap();
     release
         .run(&[("archive", folder.to_str().unwrap())])
@@ -98,14 +97,36 @@ fn rejects_archive_filenames_without_the_version_or_not_of_a_safe_asset() {
         .run(&[("archive", renamed.to_str().unwrap())])
         .refused("archive filename must be a safe, versioned .app.tar.gz asset\n");
 
-    // And a name that is right is taken wherever the file is.
-    let ok = release.dir.path().join("x-3.0.0-alpha.99.app.tar.gz");
+    // And the canonical name is taken wherever the file is.
+    let ok = release.dir.path().join("elsewhere");
+    fs::create_dir(&ok).unwrap();
+    let ok = ok.join("ConsensFlow_3.0.0-alpha.99_aarch64.app.tar.gz");
     fs::copy(&release.archive, &ok).unwrap();
     release.run(&[("archive", ok.to_str().unwrap())]).finished();
     assert_eq!(
         release.entry()["platforms"]["darwin-aarch64"]["url"],
-        "https://github.com/ngvoicu/consensflow/releases/download/v3.0.0-alpha.99/x-3.0.0-alpha.99.app.tar.gz"
+        "https://github.com/ngvoicu/consensflow/releases/download/v3.0.0-alpha.99/ConsensFlow_3.0.0-alpha.99_aarch64.app.tar.gz"
     );
+}
+
+/// T-2299's 60: the feed's one platform is darwin-aarch64, and the tag's check takes the archive
+/// of a release by its canonical name alone; preparation takes no other name for it.
+#[test]
+fn takes_no_name_but_the_canonical_one_for_the_apple_silicon_archive() {
+    let release = Release::new();
+    for name in [
+        "ConsensFlow_3.0.0-alpha.99_x86_64.app.tar.gz",
+        "ConsensFlow_3.0.0-alpha.99_x64.app.tar.gz",
+        "x-3.0.0-alpha.99.app.tar.gz",
+        "ConsensFlow-3.0.0-alpha.99_aarch64.app.tar.gz",
+    ] {
+        let renamed = release.dir.path().join(name);
+        fs::copy(&release.archive, &renamed).unwrap();
+        release.run(&[("archive", renamed.to_str().unwrap())]).refused(
+            "archive filename must be ConsensFlow_3.0.0-alpha.99_aarch64.app.tar.gz: the feed's darwin-aarch64 entry names that file and no other\n",
+        );
+        assert!(!release.output.exists(), "nothing is written for it");
+    }
 }
 
 /// Three folders of this many letters each, below `parent`.
