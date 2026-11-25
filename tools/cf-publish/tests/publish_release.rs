@@ -187,7 +187,7 @@ fn a_latest_json_that_names_another_release_is_refused() {
 #[test]
 fn the_archive_of_the_bridge_is_checked_as_the_native_bundle_an_installed_app_takes() {
     use cf_publish::testing::{archive_of, built_files, folder_of, latest_json, signed, signing};
-    // alpha.17's archive has no Node and no `cf.mjs`: the member list of the shipped alpha.15
+    // alpha.18's archive has no Node and no `cf.mjs`: the member list of the shipped alpha.15
     // archive (GitHub's asset 781962273) is the layout, and it is taken.
     let members: Vec<String> = fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),

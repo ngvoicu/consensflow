@@ -111,7 +111,7 @@ fn the_real_manifest_says_what_the_design_says() {
     assert_eq!(manifest.path(Channel::Stable), "stable/latest.json");
     assert_eq!(
         manifest.bridge(Channel::Alpha).version.as_str(),
-        "3.0.7-alpha.17"
+        "3.0.7-alpha.18"
     );
     assert_eq!(manifest.bridge(Channel::Stable).version.as_str(), "3.0.6");
     assert!(!manifest.bridge(Channel::Stable).signed_sums);
@@ -123,6 +123,6 @@ fn the_real_manifest_says_what_the_design_says() {
         .map(|feed| (feed.name.clone(), manifest.pin_of(feed).to_string()))
         .collect();
     assert!(pins.contains(&("update-alpha".to_string(), "3.0.0-alpha.81".to_string())));
-    assert!(pins.contains(&("feed-alpha".to_string(), "3.0.7-alpha.17".to_string())));
+    assert!(pins.contains(&("feed-alpha".to_string(), "3.0.7-alpha.18".to_string())));
     assert!(pins.contains(&("feed-stable".to_string(), "3.0.6".to_string())));
 }
