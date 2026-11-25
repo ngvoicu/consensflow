@@ -865,10 +865,10 @@ runs = ["record"]
 [[plant.edit]]
 file = "tools/cf-publish/src/api.rs"
 find = '''
-            for tag in &tags {
-                listing.of(tag)?;
-            }'''
-replace = '            let _ = &tags;'
+                    for tag in &tags {
+                        settle(Object::Release(tag.clone()), listing.of(tag).map(|_| ()))?;
+                    }'''
+replace = '                    let _ = &tags;'
 
 [[plant]]
 name = "feeds: the last read does not read a file with no listed digest again"
@@ -877,8 +877,8 @@ runs = ["record"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/api.rs"
-find = '                    if asset.listed_sha256().is_none() {'
-replace = '                    if false {'
+find = '                        if let Some(asset) = found.filter(|asset| asset.listed_sha256().is_none()) {'
+replace = '                        if let Some(asset) = found.filter(|_| false) {'
 
 [[plant]]
 name = "feeds: the last read skips the branch"
@@ -889,7 +889,10 @@ runs = ["record"]
 file = "tools/cf-publish/src/api.rs"
 find = '''
         for branch in &branches {
-            self.branch(branch)?;
+            settle(
+                Object::Branch(branch.clone()),
+                self.branch(branch).map(|_| ()),
+            )?;
         }'''
 replace = '        let _ = &branches;'
 
@@ -902,7 +905,10 @@ runs = ["record"]
 file = "tools/cf-publish/src/api.rs"
 find = '''
         for commit in &commits {
-            self.commit(commit)?;
+            settle(
+                Object::Commit(commit.clone()),
+                self.commit(commit).map(|_| ()),
+            )?;
         }'''
 replace = '        let _ = &commits;'
 
@@ -915,7 +921,7 @@ runs = ["record"]
 file = "tools/cf-publish/src/api.rs"
 find = '''
         for tree in &trees {
-            self.tree(tree)?;
+            settle(Object::Tree(tree.clone()), self.tree(tree).map(|_| ()))?;
         }'''
 replace = '        let _ = &trees;'
 
@@ -928,7 +934,10 @@ runs = ["record"]
 file = "tools/cf-publish/src/api.rs"
 find = '''
         for branch in &rules {
-            self.rules(branch)?;
+            settle(
+                Object::Rules(branch.clone()),
+                self.rules(branch).map(|_| ()),
+            )?;
         }'''
 replace = '        let _ = &rules;'
 
