@@ -22,6 +22,7 @@ floor-proof = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "floo
 proof = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "proof_expectations"]
 prepare-update = ["cargo", "test", "--offline", "-p", "cf-release", "--test", "prepare_update"]
 xtask-verify = ["cargo", "test", "--offline", "-p", "xtask", "--lib", "--", "release::tests::verify"]
+record = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "feeds_record"]
 
 [[plant]]
 name = "feeds: a digestless file is identified by its size, not by its bytes"
@@ -76,9 +77,11 @@ runs = ["state"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/prove.rs"
-find = '''    for want in &held.feeds {
+find = '''
+    for want in &wanted {
         for encoding in Encoding::ALL {'''
-replace = '''    for want in held.feeds.iter().filter(|want| !want.url.ends_with("stable/latest.json")) {
+replace = '''
+    for want in wanted.iter().filter(|want| !want.url.ends_with("stable/latest.json")) {
         for encoding in Encoding::ALL {'''
 
 [[plant]]
@@ -250,8 +253,12 @@ runs = ["validity"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/valid.rs"
-find = '''url.strip_prefix("https://github.com/")'''
-replace = '''url.strip_prefix("http://github.com/").or_else(|| url.strip_prefix("https://github.com/"))'''
+find = '''
+    (url != own)
+'''
+replace = '''
+    (url != own && url != own.replacen("https:", "http:", 1))
+'''
 
 [[plant]]
 name = "feeds: a public release that differs from the files built is kept"
@@ -366,16 +373,6 @@ find = '''        Encoding::Gzip => args.extend(["--header", "Accept-Encoding: g
 replace = '''        Encoding::Gzip => args.push("--compressed"),'''
 
 [[plant]]
-name = "feeds: the state is not read again after the proof's public reads"
-meant = "a_state_that_moves_during_the_proof_is_proved_again_and_not_certified_on_the_old_one"
-runs = ["state"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/prove.rs"
-find = "        if wrong.is_empty() && again == held {"
-replace = "        if after.branch.is_some() || held.feeds.is_empty() {"
-
-[[plant]]
 name = "feeds: a tag's publication ends without its proof"
 meant = "publishes_the_versioned_release_and_writes_no_feed"
 runs = ["release-steps"]
@@ -416,8 +413,8 @@ runs = ["retained"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/init.rs"
-find = '    for tag in &retained {'
-replace = '    for tag in &retained[..0] {'
+find = '    found.extend(more);'
+replace = '    let _ = more;'
 
 [[plant]]
 name = "feeds: a read comes between the freeze's two renames"
@@ -472,8 +469,8 @@ runs = ["floor-proof"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/floor.rs"
-find = 'Ok(Some(version)) => sources.push((name, version)),'
-replace = 'Ok(Some(_)) => {}'
+find = 'sources.push((name, version));'
+replace = 'let _ = (name, version);'
 
 [[plant]]
 name = "feeds: the architecture entries of the plist are not counted"
@@ -501,14 +498,9 @@ meant = "the_offer_refuses_a_published_release_whose_program_needs_more_than_its
 runs = ["floor-proof"]
 
 [[plant.edit]]
-file = "tools/cf-publish/src/offer.rs"
-find = '''    problems.extend(crate::floor::problems_of_bytes(
-        latest,
-        &archive_bytes,
-        api.runner().dir(),
-    ));
-'''
-replace = ''''''
+file = "tools/cf-publish/src/archive.rs"
+find = '            Ok(floor) => found.extend(floor::problems(latest, floor)),'
+replace = '            Ok(_) => {}'
 
 [[plant]]
 name = "feeds: a freeze does not check the bridge's files and sums again"
@@ -577,23 +569,13 @@ find = '[Encoding::Absent, Encoding::Plain, Encoding::Gzip];'
 replace = '[Encoding::Plain, Encoding::Plain, Encoding::Gzip];'
 
 [[plant]]
-name = "feeds: the proof does not read the identities again after the public reads"
-meant = "an_archive_that_changes_in_the_api_while_it_is_read_is_proved_again"
-runs = ["floor-proof"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/prove.rs"
-find = '        if wrong.is_empty() && again == held {'
-replace = '        if { let _ = (&after, &held); true } {'
-
-[[plant]]
 name = "feeds: a tag's publication does not prove its own archive"
 meant = "a_publication_whose_archive_downloads_as_other_bytes_than_the_api_lists_fails_its_own_proof"
 runs = ["release-steps"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/publish.rs"
-find = '    prove_built_archive(public, version, &sha256_hex(&built)).map_err(|failure| {'
+find = '    prove_built_archive(public, &built).map_err(|failure| {'
 replace = '    Ok::<(), Failure>(()).map_err(|failure| {'
 
 [[plant]]
@@ -602,9 +584,13 @@ meant = "a_retained_document_does_not_choose_which_file_of_its_release_is_verifi
 runs = ["proof"]
 
 [[plant.edit]]
-file = "tools/cf-publish/src/retained.rs"
-find = '        Some(url) if url != address => {'
-replace = '        Some(url) if url.is_empty() => {'
+file = "tools/cf-publish/src/valid.rs"
+find = '''
+    (url != own)
+'''
+replace = '''
+    (url.is_empty())
+'''
 
 [[plant]]
 name = "feeds: an empty download of a retained release passes"
@@ -687,7 +673,8 @@ runs = ["release-steps"]
 [[plant.edit]]
 file = "tools/cf-publish/src/cli.rs"
 find = '    prove_published(Path::new(dir), &api, &public, &done.version)?;'
-replace = '''    prove(&api, &manifest, &public, None, false)?;
+replace = '''
+    prove(&api, &manifest, &public, None, None)?;
     prove_published(Path::new(dir), &api, &public, &done.version)?;'''
 
 [[plant]]
@@ -775,42 +762,13 @@ meant = "an_archive_digest_that_changes_back_does_not_choose_what_the_tag_expect
 runs = ["release-steps"]
 
 [[plant.edit]]
-file = "tools/cf-publish/src/publish.rs"
-find = '    prove_built_archive(public, version, &sha256_hex(&built)).map_err(|failure| {'
-replace = '''    let listed = api
-        .releases()?
-        .of(&format!("v{version}"))?
-        .and_then(|release| release.asset(&crate::prove::archive_name(version)))
-        .map(|asset| api.identity(asset))
-        .transpose()?
-        .unwrap_or_default();
-    let _ = &built;
-    prove_built_archive(public, version, &listed).map_err(|failure| {'''
-
-[[plant]]
-name = "feeds: an operation's proof is not held to the documents it planned"
-meant = "a_freeze_holds_the_old_feed_to_the_bridge_it_planned_not_to_whatever_it_then_names"
-runs = ["proof"]
-
-[[plant.edit]]
 file = "tools/cf-publish/src/prove.rs"
-find = '            Some(want) if want.bytes == *planned => {}'
-replace = '            Some(want) if !want.bytes.is_empty() => {}'
-
-[[plant]]
-name = "feeds: an operation's proof takes the archive the API lists, not the one it verified"
-meant = "an_offer_holds_its_release_to_the_archive_its_plan_verified_not_to_what_is_listed_later"
-runs = ["proof"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/prove.rs"
-find = '        if let Some(verified) = pinned.archives.get(&tag).filter(|sha| **sha != held) {'
-replace = '        if let Some(verified) = pinned.archives.get(&tag).filter(|_| false) {'
-
-[[plant.edit]]
-file = "tools/cf-publish/src/prove.rs"
-find = '        let sha256 = pinned.archives.get(&tag).cloned().unwrap_or(held);'
-replace = '        let sha256 = held;'
+find = '''
+    let wanted = archive.sha256();
+'''
+replace = '''
+    let wanted = &sha256(&url, encoding).map_or_else(|_| archive.sha256().to_string(), |hash| hash);
+'''
 
 [[plant]]
 name = "feeds: a document may name another archive than its release's"
@@ -818,6 +776,303 @@ meant = "a_feeds_document_does_not_choose_the_archive_that_is_proved"
 runs = ["proof"]
 
 [[plant.edit]]
+file = "tools/cf-publish/src/valid.rs"
+find = '''
+    (url != own)
+'''
+replace = '''
+    (url.is_empty())
+'''
+
+[[plant]]
+name = "feeds: a later read of a release that disagrees does not end the run"
+meant = "a_versioned_latest_json_changed_at_the_last_read_fails_every_command"
+runs = ["record"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/record.rs"
+find = '                Err(self.move_off(&format!("the release {tag}"), &first, &now))'
+replace = '''
+                let _ = (first, now);
+                Ok(())'''
+
+[[plant]]
+name = "feeds: a later read of a file that disagrees does not end the run"
+meant = "the_last_read_reads_a_file_with_no_listed_digest_again"
+runs = ["record"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/record.rs"
+find = '                Err(self.move_off(&what, &first, &format!("sha256 {sha256}")))'
+replace = '''
+                let _ = (what, first);
+                Ok(())'''
+
+[[plant]]
+name = "feeds: a record that moved still answers"
+meant = "a_record_that_moved_answers_nothing_more"
+runs = ["record"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/record.rs"
+find = '''
+        match &self.moved {
+            None => Ok(()),
+            Some(first) => Err('''
+replace = '''
+        match &None::<String> {
+            None => Ok(()),
+            Some(first) => Err('''
+
+[[plant]]
+name = "feeds: a spent record refuses the closing rename of the window this run opened"
+meant = "a_spent_record_still_closes_a_window_this_run_opened"
+runs = ["record"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/api.rs"
+find = '        if !(to == LATEST && self.window.get()) {'
+replace = '        if true {'
+
+[[plant]]
+name = "feeds: a spent record lets any rename through"
+meant = "a_spent_record_still_closes_a_window_this_run_opened"
+runs = ["record"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/api.rs"
+find = '        if !(to == LATEST && self.window.get()) {'
+replace = '        if false {'
+
+[[plant]]
+name = "feeds: no last read ends the proof"
+meant = "a_versioned_latest_json_changed_at_the_last_read_fails_every_command"
+runs = ["record"]
+
+[[plant.edit]]
 file = "tools/cf-publish/src/prove.rs"
-find = '            Some(url) if url != address => wrong.push(format!('
-replace = '            Some(url) if url.is_empty() => wrong.push(format!('
+find = '''
+    api.last_read()?;
+    Ok(Proved { reads })'''
+replace = '    Ok(Proved { reads })'
+
+[[plant]]
+name = "feeds: the last read does not look the releases up again"
+meant = "the_last_read_looks_up_a_name_found_absent_again"
+runs = ["record"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/api.rs"
+find = '''
+            for tag in &tags {
+                listing.of(tag)?;
+            }'''
+replace = '            let _ = &tags;'
+
+[[plant]]
+name = "feeds: the last read does not read a file with no listed digest again"
+meant = "the_last_read_reads_a_file_with_no_listed_digest_again"
+runs = ["record"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/api.rs"
+find = '                    if asset.listed_sha256().is_none() {'
+replace = '                    if false {'
+
+[[plant]]
+name = "feeds: the last read skips the branch"
+meant = "the_last_read_reads_the_branch_again"
+runs = ["record"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/api.rs"
+find = '''
+        for branch in &branches {
+            self.branch(branch)?;
+        }'''
+replace = '        let _ = &branches;'
+
+[[plant]]
+name = "feeds: the last read skips the commits"
+meant = "the_last_read_reads_the_commit_again"
+runs = ["record"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/api.rs"
+find = '''
+        for commit in &commits {
+            self.commit(commit)?;
+        }'''
+replace = '        let _ = &commits;'
+
+[[plant]]
+name = "feeds: the last read skips the trees"
+meant = "the_last_read_reads_the_tree_again"
+runs = ["record"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/api.rs"
+find = '''
+        for tree in &trees {
+            self.tree(tree)?;
+        }'''
+replace = '        let _ = &trees;'
+
+[[plant]]
+name = "feeds: the last read skips the rules"
+meant = "the_last_read_reads_the_rules_again"
+runs = ["record"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/api.rs"
+find = '''
+        for branch in &rules {
+            self.rules(branch)?;
+        }'''
+replace = '        let _ = &rules;'
+
+[[plant]]
+name = "feeds: the command does not prove again where the record moved"
+meant = "the_command_proves_again_from_nothing_where_the_record_moved"
+runs = ["record"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/cli.rs"
+find = 'const TRIES: usize = 3;'
+replace = 'const TRIES: usize = 1;'
+
+[[plant]]
+name = "feeds: a proof does not verify the signature of what a feed names"
+meant = "a_release_a_feed_names_with_an_archive_its_signature_rejects_fails_every_command"
+runs = ["record"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/archive.rs"
+find = '        if let Err(why) = &self.signature {'
+replace = '        if let Err(why) = &Ok::<(), String>(()) {'
+
+[[plant]]
+name = "feeds: an offer does not judge the releases the feeds name before it writes"
+meant = "a_release_a_feed_names_with_an_archive_its_signature_rejects_fails_every_command"
+runs = ["record"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/offer.rs"
+find = '    found.extend(more);'
+replace = '    let _ = more;'
+
+[[plant]]
+name = "feeds: a freeze does not judge the releases the feeds name before it writes"
+meant = "a_release_a_feed_names_with_an_archive_its_signature_rejects_fails_every_command"
+runs = ["record"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/freeze.rs"
+find = '    found.extend(more);'
+replace = '    let _ = more;'
+
+[[plant]]
+name = "feeds: a Mach-O file with no arm64 slice passes the publisher"
+meant = "an_intel_build_under_the_arm64_name_is_not_published"
+runs = ["record"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/floor.rs"
+find = '                                if !found.arm64 {'
+replace = '                                if false {'
+
+[[plant]]
+name = "feeds: a Mach-O file with no arm64 slice writes an entry"
+meant = "refuses_a_program_with_no_arm64_slice"
+runs = ["prepare-update"]
+
+[[plant.edit]]
+file = "tools/cf-release/src/update/archive.rs"
+find = '    if let Some(name) = found.without_arm64.first() {'
+replace = '    if let Some(name) = found.without_arm64.first().filter(|_| false) {'
+
+[[plant]]
+name = "feeds: a dry run ends without the last read"
+meant = "a_dry_run_ends_with_the_last_read"
+runs = ["record"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/offer.rs"
+find = '''
+        means.api.last_read()?;
+        return Ok(Offered {'''
+replace = '        return Ok(Offered {'
+
+[[plant]]
+name = "feeds: a state that moves in the freeze's plan is dressed as a window"
+meant = "a_state_that_moves_in_the_freezes_plan_says_nothing_was_written"
+runs = ["record"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/freeze.rs"
+find = '''
+        if failure.is_moved() {
+            failure.after('''
+replace = '''
+        if false {
+            failure.after('''
+
+[[plant]]
+name = "feeds: a write is not closed as what the run wrote"
+meant = "the_freezes_title_edit_is_closed_as_the_same_release"
+runs = ["record"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/api.rs"
+find = '        if let Err(why) = held(&before, &now) {'
+replace = '        if let Err(why) = Ok::<(), String>(()).and_then(|()| { let _ = &held; Ok(()) }) {'
+
+[[plant]]
+name = "feeds: the close command ends without the last read"
+meant = "the_close_command_closes_its_rename_and_ends_with_the_last_read"
+runs = ["record"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/freeze.rs"
+find = '''
+    means.api.last_read()?;
+    Ok(done)
+}'''
+replace = '''
+    Ok(done)
+}'''
+
+[[plant]]
+name = "feeds: the freeze's closing read is not held to the bridge's bytes"
+meant = "a_freeze_holds_the_old_feed_to_the_bridge_it_planned_not_to_whatever_it_then_names"
+runs = ["proof"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/freeze.rs"
+find = '''
+    if held {
+        Ok(())'''
+replace = '''
+    if true {
+        let _ = held;
+        Ok(())'''
+
+[[plant]]
+name = "feeds: the proof does not hold the release to the list release verify checked"
+meant = "the_proof_holds_the_release_to_the_files_release_verify_checked"
+runs = ["record"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/prove.rs"
+find = '        if now != *wanted {'
+replace = '        if false {'
+
+[[plant]]
+name = "feeds: release verify hands the proof no list"
+meant = "the_feeds_are_the_provers_and_no_public_address_is_read_here"
+runs = ["xtask-verify"]
+
+[[plant.edit]]
+file = "tools/xtask/src/release/publisher.rs"
+find = '            words.extend(["--held", list.as_str()]);'
+replace = '            let _ = list;'

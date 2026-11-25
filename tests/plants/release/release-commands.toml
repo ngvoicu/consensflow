@@ -243,9 +243,9 @@ runs = ["release-commands"]
 [[plant.edit]]
 file = "tools/xtask/src/release/offer.rs"
 find = '''
-            .prove(Some(version))'''
+            .prove(Some(version), None)'''
 replace = '''
-            .prove(None)'''
+            .prove(None, None)'''
 
 [[plant]]
 name = "release: the tag's message is not the notes"
@@ -1201,8 +1201,13 @@ runs = ["release-commands"]
 
 [[plant.edit]]
 file = "tools/xtask/src/release/verify.rs"
-find = "        let _ = fs::remove_dir(&parent);"
-replace = "        let _ = &parent;"
+find = '''
+        // The folder that held it, once nothing else is in it.
+        let _ = fs::remove_dir(&parent);
+        let report = checked?;'''
+replace = '''
+        let _ = &parent;
+        let report = checked?;'''
 
 [[plant]]
 name = "release: a flag is taken for the version to verify"
@@ -1332,7 +1337,7 @@ runs = ["release-commands"]
 [[plant.edit]]
 file = "tools/xtask/src/release.rs"
 find = '''
-        match self.prove(None)? {'''
+        match self.prove(None, None)? {'''
 replace = '''
         match Ok::<Result<String, String>, Error>(Ok(String::new()))? {'''
 
@@ -1429,9 +1434,9 @@ runs = ["release-commands"]
 [[plant.edit]]
 file = "tools/xtask/src/release/verify.rs"
 find = '''
-    match release.prove(Some(version))? {'''
+    match release.prove_files(version, &report.files)? {'''
 replace = '''
-    match release.prove(None)? {'''
+    match release.prove(None, None)? {'''
 
 [[plant]]
 name = "release: release offer is not a command"

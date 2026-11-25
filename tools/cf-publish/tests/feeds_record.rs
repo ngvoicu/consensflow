@@ -413,14 +413,27 @@ fn the_last_read_reads_the_branch_again() {
 }
 
 #[test]
-fn the_last_read_reads_the_commit_and_the_tree_again() {
+fn the_last_read_reads_the_commit_again() {
     caught_by_the_last_read("the commit", false, |github| {
         let head = github.branch_at(BRANCH).expect("the branch");
         github.rewrite_commit(&head);
     });
+}
+
+#[test]
+fn the_last_read_reads_the_tree_again() {
     caught_by_the_last_read("the tree", false, |github| {
         let head = github.branch_at(BRANCH).expect("the branch");
         github.rewrite_tree_of(&head);
+    });
+}
+
+/// A name looked up and found absent is held as absent: no file of it was ever read, so nothing
+/// but the lookup can catch it.
+#[test]
+fn the_last_read_looks_up_a_name_found_absent_again() {
+    caught_by_the_last_read("the release update-stable", false, |github| {
+        github.release("update-stable", Spec::new());
     });
 }
 
@@ -722,4 +735,42 @@ fn the_proof_holds_the_release_to_the_files_release_verify_checked() {
         .expect_err("another archive")
         .to_string();
     assert!(said.contains(&name), "{said}");
+}
+
+// ---- the signature anchors every release a feed names --------------------------------------
+
+/// Finding 48's other half: the archive of a release the command is not about, already one its
+/// signature rejects, with the listing's digest and the public agreeing with it. Every command
+/// that meets it fails, before it writes anything.
+#[test]
+fn a_release_a_feed_names_with_an_archive_its_signature_rejects_fails_every_command() {
+    for op in [Op::Offer, Op::Freeze, Op::Prove, Op::ProveTag] {
+        let world = op.setup();
+        let name = archive_name(STABLE_BEFORE);
+        let other = other_archive(&world, STABLE_BEFORE);
+        world
+            .github
+            .set_asset(&format!("v{STABLE_BEFORE}"), &name, other);
+        let writes = world.github.mutation_count();
+        let said = op
+            .run(&world)
+            .expect_err("an archive its signature rejects");
+        assert!(said.contains(&name), "{op:?}: {said}");
+        assert_eq!(world.github.mutation_count(), writes, "{op:?} wrote");
+    }
+}
+
+// ---- who may try again ---------------------------------------------------------------------
+
+/// The command `feeds prove` makes its proof again, from nothing, where the record moved: the
+/// branch moved once to the same files, and the second try holds.
+#[test]
+fn the_command_proves_again_from_nothing_where_the_record_moved() {
+    let world = Op::Prove.setup();
+    world
+        .github
+        .arm("another run's commit", When::CallAfterReads(1), |github| {
+            github.other_writer(BRANCH, &[]);
+        });
+    world.prove(None).expect("the second try holds");
 }
