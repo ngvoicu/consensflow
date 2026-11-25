@@ -93,7 +93,7 @@ replace = '        Ok(served) if served == want.bytes || named(&served) > named(
 
 [[plant]]
 name = "feeds: the freeze deletes the staged file while the feed has no latest.json"
-meant = "a_feed_found_in_the_window_is_closed_by_the_same_command"
+meant = "a_closing_rename_that_never_holds_fails_with_the_close_command_in_the_first_line_and_close_restores_it"
 runs = ["freeze"]
 
 [[plant.edit]]
@@ -135,7 +135,7 @@ replace = '''                closing_asks += 1;
 
 [[plant]]
 name = "feeds: a staged file with other bytes is renamed into place in the window"
-meant = "a_staged_file_with_other_bytes_is_never_renamed_into_place_in_the_window"
+meant = "a_staged_file_replaced_while_the_run_has_the_window_open_is_not_renamed_into_place"
 runs = ["freeze"]
 
 [[plant.edit]]

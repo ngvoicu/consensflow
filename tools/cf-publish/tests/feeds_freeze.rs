@@ -185,6 +185,34 @@ fn a_staged_file_with_other_bytes_is_never_renamed_into_place_and_never_deleted_
     assert!(names(&world).contains(&NEXT.to_string()), "the stage stays");
 }
 
+/// The window this run opened, with the staged file replaced before it is closed: the run does
+/// not put those bytes in the feed's place.
+#[test]
+fn a_staged_file_replaced_while_the_run_has_the_window_open_is_not_renamed_into_place() {
+    let world = ready();
+    let handle = world.github.handle();
+    let mut failed = false;
+    world.github.fail(move |args, _| {
+        if !failed && rename_to_latest(args) {
+            failed = true;
+            handle.set_asset(FEED, NEXT, b"half an upload");
+            return Some("gh: Bad Gateway (HTTP 502)".to_string());
+        }
+        None
+    });
+    let said = world
+        .freeze(Channel::Alpha)
+        .expect_err("nothing else is installed")
+        .to_string();
+    world.github.clear_fail();
+    assert!(
+        said.starts_with("THE FEED feed-alpha HAS NO latest.json"),
+        "{said}"
+    );
+    assert_eq!(world.bytes(FEED), None, "the junk is not the feed");
+    assert!(names(&world).contains(&NEXT.to_string()), "the stage stays");
+}
+
 #[test]
 fn a_feed_with_no_latest_json_and_no_staged_file_gets_no_document_installed() {
     let world = ready();
