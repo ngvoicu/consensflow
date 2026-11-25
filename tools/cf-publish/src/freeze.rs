@@ -830,8 +830,14 @@ pub fn close(means: &Means, channel: Channel, dry_run: bool) -> Result<Closing, 
     // The window is closed (or, dry, would be): what is wrong elsewhere is looked at now, and
     // the last read is of everything read. A failure from here on says the window is closed.
     let closed = done.iter().any(|(_, did)| *did == Closed::Closed);
-    let looked = elsewhere(means, channel).and_then(|found| {
-        means.api.last_read()?;
+    // A read of anything that fails is said, at the last read as at the first: only a state that
+    // moved under what was read fails the command.
+    let looked = elsewhere(means, channel).and_then(|mut found| {
+        match means.api.last_read() {
+            Ok(()) => {}
+            Err(failure) if failure.is_moved() => return Err(failure),
+            Err(failure) => found.push(format!("what was read could not be read again: {failure}")),
+        }
         Ok(found)
     });
     match looked {

@@ -1034,3 +1034,33 @@ fn a_file_of_the_build_folder_survives_a_refused_tag() {
         b"somebody's file"
     );
 }
+
+// ---- finding 59: a failed re-read of what `close` does not serve is said, as its first read is ----
+
+/// The rules of the branch are no file `close` serves: whether their read fails the first time or the
+/// second (the last read's), the window is closed, the failure is said, and the command ends well.
+#[test]
+fn a_failed_second_read_of_what_close_does_not_serve_is_said_as_the_first_is() {
+    for failing in [1usize, 2] {
+        let world = windowed();
+        let mut asked = 0;
+        world.github.fail(move |args, _| {
+            if args.join(" ").contains("rules/branches") {
+                asked += 1;
+                if asked == failing {
+                    return Some("gh: Service Unavailable (HTTP 503)".to_string());
+                }
+            }
+            None
+        });
+        let closing = world
+            .close(Channel::Alpha)
+            .unwrap_or_else(|said| panic!("read {failing} of the rules failed: {said}"));
+        assert!(world.bytes("feed-alpha").is_some(), "{failing}");
+        assert!(
+            closing.elsewhere.iter().any(|said| said.contains("rules")),
+            "{failing}: {:?}",
+            closing.elsewhere
+        );
+    }
+}
