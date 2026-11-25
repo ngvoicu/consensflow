@@ -276,7 +276,7 @@ pub fn prove_published(
         .key
         .as_deref()
         .ok_or_else(|| Failure::new("a proof needs the update key"))?;
-    let inspected = Inspected::of(key, &signature, &bytes, dir);
+    let inspected = Inspected::of(key, &signature, &bytes);
     let file = name_of(&assets.archive);
     let built = inspected
         .verified(&latest, &format!("v{version}"), file)
@@ -308,8 +308,6 @@ pub struct Built<'a> {
     /// The `.sig` file built beside the archive.
     pub signature: &'a [u8],
     pub archive: &'a [u8],
-    /// A folder to put the archive in while its bundle is read.
-    pub scratch: &'a Path,
     /// The archive's members, as `tar -t` lists them.
     pub members: &'a [String],
 }
@@ -329,7 +327,6 @@ pub fn archive_problems(built: &Built) -> (Vec<String>, Option<Verified>) {
         latest,
         signature,
         archive,
-        scratch,
         members,
     } = *built;
     let assets = ReleaseAssets::of(version);
@@ -342,7 +339,7 @@ pub fn archive_problems(built: &Built) -> (Vec<String>, Option<Verified>) {
     {
         problems.push("this release's latest.json does not carry the signature built".to_string());
     }
-    let inspected = Inspected::of(key, signature, archive, scratch);
+    let inspected = Inspected::of(key, signature, archive);
     if let Some(why) = inspected.signature_refusal() {
         problems.push(format!(
             "the archive built does not verify under the update key: {why}"
@@ -387,7 +384,6 @@ fn plan_of(publication: &Publication, means: &Means, version: &Version) -> Resul
         latest: &latest,
         signature: &signature,
         archive: &archive,
-        scratch: dir,
         members: &members,
     });
     if problems.is_empty() {

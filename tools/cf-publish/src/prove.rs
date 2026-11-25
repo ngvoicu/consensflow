@@ -239,7 +239,7 @@ pub fn prove(
         .ok_or_else(|| Failure::new("a proof needs the update key"))?;
     let mut tags: BTreeSet<String> = world.named.keys().cloned().collect();
     tags.extend(release.map(|version| format!("v{version}")));
-    let (mut wrong, archives) = retained::all(api, &world.releases, &tags, key)?;
+    let (mut wrong, archives) = retained::all(api, &world.releases, &tags, key, manifest)?;
     if let (Some(version), Some(held)) = (release, held) {
         let tag = format!("v{version}");
         wrong.extend(held_problems(api, &world, &tag, held, archives.get(&tag))?);

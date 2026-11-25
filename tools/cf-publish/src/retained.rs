@@ -20,6 +20,8 @@ use crate::api::{Api, Release, Releases};
 use crate::archive::{Inspected, Verified};
 use crate::assets::{name_of, ReleaseAssets};
 use crate::failure::Failure;
+use crate::manifest::Manifest;
+use crate::rule::{minimum_problems, Offer};
 use crate::valid::{document_problems, release_problems};
 use crate::version::Version;
 
@@ -42,7 +44,7 @@ pub(crate) fn inspect(
         return Ok(Some((inspected, signature_bytes)));
     }
     let bytes = api.bytes(archive)?;
-    let inspected = Inspected::of(key, &signature_bytes, &bytes, api.dir());
+    let inspected = Inspected::of(key, &signature_bytes, &bytes);
     api.keep_inspected(archive.id, signature.id, &inspected);
     Ok(Some((inspected, signature_bytes)))
 }
@@ -54,6 +56,7 @@ pub fn problems(
     releases: &Releases,
     tag: &str,
     key: &str,
+    manifest: &Manifest,
 ) -> Result<(Vec<String>, Option<Verified>), Failure> {
     let Some(release) = releases.public(tag)? else {
         return Ok((
@@ -102,6 +105,13 @@ pub fn problems(
             .into_iter()
             .map(|problem| format!("{tag}'s latest.json: {problem}")),
     );
+    // The macOS minimum, by the rule every path asks: a release from its channel's bridge on carries
+    // it, and an older, retained release may lack it (`rule::minimum_problems`).
+    found.extend(
+        minimum_problems(&Offer::of(&version, manifest), manifest, &latest)
+            .into_iter()
+            .map(|problem| format!("{tag}'s latest.json: {problem}")),
+    );
     // The archive is the release's own, the file its version gives, whatever the document names.
     let file = name_of(&assets.archive).to_string();
     let Some((inspected, signature)) = inspect(api, release, key, &version)? else {
@@ -127,11 +137,12 @@ pub fn all(
     releases: &Releases,
     tags: &BTreeSet<String>,
     key: &str,
+    manifest: &Manifest,
 ) -> Result<(Vec<String>, BTreeMap<String, Verified>), Failure> {
     let mut found = Vec::new();
     let mut archives = BTreeMap::new();
     for tag in tags {
-        let (problems, verified) = problems(api, releases, tag, key)?;
+        let (problems, verified) = problems(api, releases, tag, key, manifest)?;
         found.extend(problems);
         if let Some(verified) = verified {
             archives.insert(tag.clone(), verified);

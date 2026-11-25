@@ -309,7 +309,7 @@ pub fn plan(means: &Means, tag: &str, source: &Source) -> Result<Plan, Failure> 
     }
     // Every release a feed names is judged as a feed serves it, before anything is written.
     let tags: BTreeSet<String> = world.named.keys().cloned().collect();
-    let (more, _) = retained::all(means.api, &world.releases, &tags, means.key)?;
+    let (more, _) = retained::all(means.api, &world.releases, &tags, means.key, manifest)?;
     found.extend(more);
     found.extend(frozen_problems(&world, &offer, manifest));
     let Some(branch) = &world.branch else {

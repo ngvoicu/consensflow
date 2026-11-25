@@ -611,7 +611,6 @@ fn check_archive(options: &Options, env: &Environment, out: &mut dyn Write) -> R
     let (latest, signature, bytes) = (read(latest)?, read(signature)?, read(archive)?);
     let members = members_of(Path::new(archive))?;
     let key = signing_key(env)?;
-    let scratch = Scratch::new(None)?;
     let (problems, _) = archive_problems(&Built {
         version: &version,
         repo,
@@ -619,7 +618,6 @@ fn check_archive(options: &Options, env: &Environment, out: &mut dyn Write) -> R
         latest: &latest,
         signature: &signature,
         archive: &bytes,
-        scratch: &scratch.0,
         members: &members,
     });
     if !problems.is_empty() {

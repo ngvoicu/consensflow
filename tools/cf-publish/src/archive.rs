@@ -5,6 +5,7 @@
 //! digest. No proof takes an archive's digest from a listing or from a second read of the bytes.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::digest::sha256_hex;
 use crate::floor::{self, Floor};
@@ -43,13 +44,15 @@ pub(crate) struct Inspected {
 
 impl Inspected {
     /// Reads `bytes` with the signature `signature` (the text of the `.sig` file) under `key`. The
-    /// archive is put in `scratch` while its bundle is read, and removed.
-    pub fn of(key: &str, signature: &[u8], bytes: &[u8], scratch: &Path) -> Self {
-        let file = scratch.join("archive-under-check.tar.gz");
-        let floor = std::fs::write(&file, bytes)
-            .map_err(|cause| format!("could not write {}: {cause}", file.display()))
-            .and_then(|()| floor::of_archive(&file).map_err(|failure| failure.to_string()));
-        let _ = std::fs::remove_file(&file);
+    /// archive is put in a folder of this call's own, made new under the system's temporary
+    /// folder, while its bundle is read; that folder and nothing else is removed.
+    pub fn of(key: &str, signature: &[u8], bytes: &[u8]) -> Self {
+        let floor = with_scratch(|dir| {
+            let file = dir.join("archive.tar.gz");
+            std::fs::write(&file, bytes)
+                .map_err(|cause| format!("could not write {}: {cause}", file.display()))?;
+            floor::of_archive(&file).map_err(|failure| failure.to_string())
+        });
         Self {
             sha256: sha256_hex(bytes),
             signature: check_archive_signature(key, signature, bytes),
@@ -93,4 +96,24 @@ impl Inspected {
             Err(why) => vec![format!("the macOS the archive needs cannot be read: {why}")],
         }
     }
+}
+
+/// Runs `read` with a folder made for it alone, new under the system's temporary folder, and
+/// removes that folder after: no file of anyone else's is where it writes.
+fn with_scratch<T>(read: impl FnOnce(&Path) -> Result<T, String>) -> Result<T, String> {
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let root = std::env::temp_dir();
+    let dir = (0..1000)
+        .find_map(|_| {
+            let path = root.join(format!(
+                "cf-publish-archive-{}-{}",
+                std::process::id(),
+                COUNT.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir(&path).ok().map(|()| path)
+        })
+        .ok_or_else(|| format!("could not make a scratch folder in {}", root.display()))?;
+    let read = read(&dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    read
 }

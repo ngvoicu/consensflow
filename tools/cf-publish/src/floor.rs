@@ -356,21 +356,6 @@ pub fn problems_of_archive(latest: &[u8], archive: &Path) -> Vec<String> {
     }
 }
 
-/// The same, for an archive held as bytes (as the API gives it): put into `scratch` while it is
-/// read, and removed.
-pub fn problems_of_bytes(latest: &[u8], bytes: &[u8], scratch: &Path) -> Vec<String> {
-    let file = scratch.join("archive-under-check.tar.gz");
-    if let Err(cause) = std::fs::write(&file, bytes) {
-        return vec![format!(
-            "the macOS the archive needs cannot be read: could not write {}: {cause}",
-            file.display()
-        )];
-    }
-    let found = problems_of_archive(latest, &file);
-    let _ = std::fs::remove_file(&file);
-    found
-}
-
 /// What is wrong with an archive of `floor` under the document `latest`.
 pub fn problems(latest: &[u8], floor: &Floor) -> Vec<String> {
     let mut found: Vec<String> = floor

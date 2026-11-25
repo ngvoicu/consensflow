@@ -11,7 +11,7 @@ use cf_publish::testing::bridges::{today, World, BRANCH};
 use cf_publish::testing::{
     archive_bytes, archive_name, built_files, intel_macho_needing, latest_json, published_assets,
     signing, with_archive_url, Handle, Spec, When, AFTER_GUARD, ALPHA_BEFORE, BRIDGE, DOWNLOADS,
-    GUARD, STABLE_BEFORE,
+    GUARD, STABLE_BEFORE, STABLE_GUARD,
 };
 use cf_publish::valid::signature_problems;
 use cf_publish::version::Channel;
@@ -908,4 +908,129 @@ fn close_ends_with_the_last_read_of_what_it_serves() {
     assert!(said.is_moved(), "{said}");
     assert!(said.message().starts_with("the window is closed"), "{said}");
     assert!(world.bytes("feed-alpha").is_some());
+}
+
+// ---- finding 55: a release past the floor carries its macOS minimum, whatever path asks -----
+
+/// The document of `version` as the build wrote it, with no `consensflow` extension at all.
+fn without_the_minimum(document: String) -> String {
+    let mut value: serde_json::Value = serde_json::from_str(&document).expect("JSON");
+    value
+        .as_object_mut()
+        .expect("an object")
+        .remove("consensflow");
+    format!("{}\n", serde_json::to_string(&value).expect("JSON"))
+}
+
+/// A world in which Alpha names `AFTER_GUARD`, a release past the bridge that declares 26.0 and
+/// whose published document (and the feed's copy of it) lacks that minimum where `stripped`.
+/// Stable's bridge is published beside it.
+fn past_the_floor(stripped: bool) -> World {
+    let world = today();
+    world.declares(AFTER_GUARD, "26.0");
+    if stripped {
+        world.tamper_latest(AFTER_GUARD, without_the_minimum);
+    }
+    world.init().expect("init");
+    world.publish(GUARD).expect("publish the bridge");
+    world.offer(GUARD).expect("offer the bridge");
+    world.freeze(Channel::Alpha).expect("freeze the bridge");
+    world.publish(AFTER_GUARD).expect("publish");
+    world
+        .publish(STABLE_GUARD)
+        .expect("publish Stable's bridge");
+    // Alpha names it, as a person's push (or an earlier build of the publisher) can leave it.
+    let path = world.manifest.path(Channel::Alpha).to_string();
+    let document = world.latest(AFTER_GUARD);
+    world
+        .github
+        .other_writer(BRANCH, &[(&path, document.as_bytes())]);
+    world
+}
+
+/// Every path that judges a document answers the same for the same document: the plain proof, the
+/// tagged proof, an offer of another release (which judges every release a feed names), the dry
+/// run of an offer of this release's document, an offer of it, and a freeze.
+#[test]
+fn every_path_gives_one_answer_for_a_release_past_the_floor() {
+    type Path = (&'static str, fn(&World) -> Result<(), Failure>);
+    let paths: [Path; 6] = [
+        ("prove", |world| world.prove(None).map(|_| ())),
+        ("prove --tag", |world| {
+            world.prove(Some(AFTER_GUARD)).map(|_| ())
+        }),
+        ("offer of another release", |world| {
+            world.offer(STABLE_GUARD).map(|_| ())
+        }),
+        ("offer", |world| world.offer(AFTER_GUARD).map(|_| ())),
+        ("offer, dry run", |world| {
+            world
+                .would_offer(AFTER_GUARD, world.latest(AFTER_GUARD).as_bytes())
+                .map(|_| ())
+        }),
+        ("freeze", |world| world.freeze(Channel::Alpha).map(|_| ())),
+    ];
+    let mut differ = Vec::new();
+    for (name, path) in paths {
+        let held = path(&past_the_floor(false));
+        let refused = path(&past_the_floor(true));
+        if let Err(said) = &held {
+            differ.push(format!("{name}: refused the intact document: {said}"));
+        }
+        match refused {
+            Err(said) if said.message().contains("declares no macOS minimum") => {}
+            Err(said) => differ.push(format!("{name}: refused for another reason: {said}")),
+            Ok(()) => differ.push(format!("{name}: took a document with no minimum")),
+        }
+    }
+    assert!(differ.is_empty(), "{differ:#?}");
+}
+
+/// And `close`, which serves the bridge: the bridge's document has no minimum.
+#[test]
+fn close_asks_for_the_bridges_minimum_too() {
+    let world = windowed();
+    let stripped = without_the_minimum(world.latest(GUARD));
+    world
+        .github
+        .set_asset(&format!("v{GUARD}"), "latest.json", &stripped);
+    world
+        .github
+        .set_asset("feed-alpha", "latest.next.json", &stripped);
+    let said = world.close(Channel::Alpha).expect_err("no minimum");
+    assert!(
+        said.message().contains("declares no macOS minimum"),
+        "{said}"
+    );
+}
+
+// ---- finding 56: no file of the caller's folder is touched ----------------------------------
+
+/// The name the inspector once wrote into the caller's folder.
+const SIDECAR: &str = "archive-under-check.tar.gz";
+
+#[test]
+fn a_file_of_the_build_folder_survives_a_published_tag() {
+    let world = today();
+    world.init().expect("init");
+    let dir = world.folder(GUARD);
+    std::fs::write(dir.join(SIDECAR), b"somebody's file").expect("a file");
+    world.publish(GUARD).expect("published");
+    assert_eq!(
+        std::fs::read(dir.join(SIDECAR)).expect("it is still there"),
+        b"somebody's file"
+    );
+}
+
+#[test]
+fn a_file_of_the_build_folder_survives_a_refused_tag() {
+    let world = today();
+    world.archive_is(GUARD, intel_archive(GUARD));
+    let dir = world.folder(GUARD);
+    std::fs::write(dir.join(SIDECAR), b"somebody's file").expect("a file");
+    world.publish(GUARD).expect_err("an Intel build");
+    assert_eq!(
+        std::fs::read(dir.join(SIDECAR)).expect("it is still there"),
+        b"somebody's file"
+    );
 }

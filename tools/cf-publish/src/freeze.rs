@@ -434,7 +434,7 @@ fn plan(means: &Means, channel: Channel) -> Result<Planned, Failure> {
     }
     // Every release a feed names is judged as a feed serves it, before anything is written.
     let tags: BTreeSet<String> = world.named.keys().cloned().collect();
-    let (more, _) = retained::all(means.api, &world.releases, &tags, means.key)?;
+    let (more, _) = retained::all(means.api, &world.releases, &tags, means.key, manifest)?;
     found.extend(more);
     match world
         .branch
@@ -729,7 +729,7 @@ fn elsewhere(means: &Means, channel: Channel) -> Result<Vec<String>, Failure> {
         ));
     }
     for tag in world.named.keys() {
-        match retained::problems(means.api, &world.releases, tag, means.key) {
+        match retained::problems(means.api, &world.releases, tag, means.key, manifest) {
             Ok((wrong, _)) => found.extend(wrong),
             Err(failure) => found.extend(unread(tag, failure)?),
         }

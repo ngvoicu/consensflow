@@ -104,7 +104,7 @@ pub fn init(
     // before anything is written.
     let mut retained: BTreeSet<String> = world.named.keys().cloned().collect();
     retained.extend([alpha_from.to_string(), stable_from.to_string()]);
-    let (more, _) = retained::all(api, &world.releases, &retained, means.key)?;
+    let (more, _) = retained::all(api, &world.releases, &retained, means.key, manifest)?;
     found.extend(more);
     if let Some(branch) = &world.branch {
         let same = Channel::ALL
