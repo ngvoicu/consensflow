@@ -1035,10 +1035,8 @@ runs = ["record"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/freeze.rs"
-find = '''
-        means.api.last_read()?;
-        Ok(found)'''
-replace = '        Ok(found)'
+find = '        match means.api.last_read() {'
+replace = '        match Ok::<(), Failure>(()) {'
 
 [[plant]]
 name = "feeds: the freeze's closing read is not held to the bridge's bytes"
@@ -1147,11 +1145,9 @@ runs = ["record"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/freeze.rs"
-find = '''
-            Err(failure) => found.push(format!(
-                "what was read could not be read again: {failure}"
-            )),'''
+find = '            Err(failure) => found.push(format!("what was read could not be read again: {failure}")),'
 replace = '            Err(failure) => return Err(failure),'
+
 
 [[plant]]
 name = "feeds: the generic release call makes a read"
