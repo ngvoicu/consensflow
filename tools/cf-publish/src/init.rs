@@ -6,12 +6,12 @@
 //! nothing to do. With other files: refused. Then prove. The ruleset on the branch is made first,
 //! by a repository admin: nothing here runs without it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::thread;
 
 use crate::failure::Failure;
 use crate::offer::Means;
-use crate::prove::{archive_name, prove_pinned, Pinned};
+use crate::prove::prove;
 use crate::retained;
 use crate::state::{old_problems, read, LATEST};
 use crate::valid::document_problems;
@@ -100,37 +100,12 @@ pub fn init(
         }
         documents.insert(channel, bytes);
     }
-    // Every release the clients still read is held to what they need of it before anything is
-    // written: the two sources, and the release each old feed names.
-    let mut retained: Vec<String> = vec![alpha_from.to_string(), stable_from.to_string()];
-    retained.extend(world.old.iter().filter_map(|old| {
-        old.latest
-            .as_deref()
-            .and_then(crate::state::named)
-            .map(|version| format!("v{version}"))
-    }));
-    retained.sort();
-    retained.dedup();
-    // What the proof after the write is held to: the old feeds as read, the new feeds the
-    // documents of the sources, and each retained release's archive as verified here.
-    let mut pinned = Pinned::of(&world, manifest);
-    for channel in Channel::ALL {
-        pinned.documents.insert(
-            manifest.path(channel).to_string(),
-            documents[&channel].clone(),
-        );
-    }
-    for tag in &retained {
-        found.extend(retained::problems(api, &world.releases, tag, means.key)?);
-        let version = tag
-            .strip_prefix('v')
-            .and_then(|text| Version::parse(text).ok());
-        if let (Some(version), Some(release)) = (version, world.releases.public(tag)?) {
-            if let Some(asset) = release.asset(&archive_name(&version)) {
-                pinned.archives.insert(tag.clone(), api.identity(asset)?);
-            }
-        }
-    }
+    // Every release the clients still read, and each a feed names, is judged as a feed serves it
+    // before anything is written.
+    let mut retained: BTreeSet<String> = world.named.keys().cloned().collect();
+    retained.extend([alpha_from.to_string(), stable_from.to_string()]);
+    let (more, _) = retained::all(api, &world.releases, &retained, means.key)?;
+    found.extend(more);
     if let Some(branch) = &world.branch {
         let same = Channel::ALL
             .into_iter()
@@ -151,10 +126,17 @@ pub fn init(
             found.join("\n- ")
         )));
     }
+    if dry_run {
+        // "Would be made" is said of a plan that still held.
+        api.last_read()?;
+        return Ok(if world.branch.is_some() {
+            Inited::Already
+        } else {
+            Inited::Made("(dry run)".to_string())
+        });
+    }
     let done = if world.branch.is_some() {
         Inited::Already
-    } else if dry_run {
-        return Ok(Inited::Made("(dry run)".to_string()));
     } else {
         let mut files = BTreeMap::new();
         for channel in Channel::ALL {
@@ -168,6 +150,8 @@ pub fn init(
             &tree,
             &[],
         )?;
+        api.made_commit(&commit, &tree, &[], &files)?;
+        api.open_branch(&manifest.branch);
         let mut asked = 0;
         loop {
             asked += 1;
@@ -196,11 +180,9 @@ pub fn init(
                 }
             }
         }
+        api.close_branch(&manifest.branch, &commit)?;
         Inited::Made(commit)
     };
-    if dry_run {
-        return Ok(done);
-    }
-    prove_pinned(api, manifest, means.public, None, false, &pinned)?;
+    prove(api, manifest, means.public, None, None)?;
     Ok(done)
 }

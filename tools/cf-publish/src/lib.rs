@@ -34,6 +34,7 @@
 #![forbid(unsafe_code)]
 
 pub mod api;
+pub mod archive;
 pub mod assets;
 pub mod cli;
 pub mod digest;
@@ -49,6 +50,7 @@ mod process;
 pub mod prove;
 pub mod publish;
 pub mod read;
+mod record;
 pub mod retained;
 pub mod rule;
 pub mod state;

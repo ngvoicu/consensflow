@@ -7,7 +7,7 @@
 
 use cf_publish::testing::bridges::{today, World, BRANCH};
 use cf_publish::testing::{
-    archive_bytes, archive_name, latest_json, with_archive_url, Served, ALPHA_BEFORE, BRIDGE,
+    archive_bytes, archive_name, latest_json, with_archive_url, Served, When, ALPHA_BEFORE, BRIDGE,
     DOWNLOADS, GUARD,
 };
 use cf_publish::version::Channel;
@@ -31,16 +31,14 @@ fn published() -> World {
     world
 }
 
-/// Makes `change` at the first call that has `trigger` in it, after its effect.
-fn after_the_call(world: &World, trigger: &'static str, change: impl Fn() + Send + 'static) {
-    let mut done = false;
-    world.github.fail_after(move |args, _| {
-        if !done && args.join(" ").contains(trigger) {
-            done = true;
-            change();
-        }
-        None
-    });
+/// Makes `change` after the first call that has `trigger` in it took effect; the test fails if
+/// that call is never made.
+fn after_the_call(world: &World, trigger: &str, change: impl FnOnce() + Send + 'static) {
+    world
+        .github
+        .arm(trigger, When::AfterCall(trigger.to_string()), move |_| {
+            change()
+        });
 }
 
 #[test]
@@ -72,14 +70,11 @@ fn an_offer_holds_the_feeds_it_wrote_to_the_document_it_planned() {
         .expect("publish");
     // While the proof reads the archive, after the feeds were read: another writer moves the
     // feed on to a later release.
-    let mut done = false;
-    world.github.fail_reads(move |path, _| {
-        if !done && path.ends_with(".app.tar.gz") {
-            done = true;
+    world
+        .github
+        .arm("the feed moved on", When::PublicRead(1), move |_| {
             handle.other_writer(BRANCH, &[("alpha/latest.json", later.as_slice())]);
-        }
-        None
-    });
+        });
     let said = refusal(world.offer(GUARD));
     assert!(said.contains("alpha/latest.json"), "{said}");
 }
@@ -193,16 +188,12 @@ fn an_archive_replaced_while_the_public_still_serves_the_verified_bytes_fails_th
         &format!("/{tag}/{name}"),
         Served::Body(archive_bytes(GUARD)),
     );
-    let handle = world.github.handle();
     let (moved_tag, moved_name) = (tag, name.clone());
-    let mut done = false;
-    world.github.fail_reads(move |path, _| {
-        if !done && path.ends_with(&moved_name) {
-            done = true;
-            handle.put(&moved_tag, &moved_name, other_bytes(GUARD));
-        }
-        None
-    });
+    world
+        .github
+        .arm("the archive replaced", When::PublicRead(1), move |github| {
+            github.put(&moved_tag, &moved_name, other_bytes(GUARD));
+        });
     let said = refusal(world.offer(GUARD));
     assert!(said.contains(&name), "{said}");
 }

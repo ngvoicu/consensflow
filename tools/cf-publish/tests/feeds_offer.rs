@@ -7,7 +7,8 @@ use cf_publish::init::{init, Inited};
 use cf_publish::offer::{offer, Action, Source};
 use cf_publish::testing::bridges::{today, World, BRANCH};
 use cf_publish::testing::{
-    latest_json, AFTER_GUARD, AFTER_STABLE_GUARD, ALPHA_BEFORE, GUARD, STABLE_BEFORE, STABLE_GUARD,
+    latest_json, When, AFTER_GUARD, AFTER_STABLE_GUARD, ALPHA_BEFORE, GUARD, STABLE_BEFORE,
+    STABLE_GUARD,
 };
 use cf_publish::version::Channel;
 
@@ -278,20 +279,16 @@ fn the_ruleset_is_asked_for_and_without_it_nothing_is_written() {
 fn another_writer_between_the_plan_and_the_write_stops_the_offer_and_the_branch_is_theirs() {
     let world = started();
     world.publish(GUARD).expect("publish");
-    let handle = world.github.handle();
     let doc = latest_json(ALPHA_BEFORE, "notes");
     // At the call that makes the commit, another run moves the branch first.
-    world.github.fail(move |args, _| {
-        if args
-            .join(" ")
-            .contains("--method POST repos/ngvoicu/consensflow/git/commits")
-        {
-            handle.other_writer(BRANCH, &[("README.md", doc.as_bytes())]);
-        }
-        None
-    });
+    world.github.arm(
+        "another run's commit",
+        When::Call("--method POST repos/ngvoicu/consensflow/git/commits".to_string()),
+        move |github| {
+            github.other_writer(BRANCH, &[("README.md", doc.as_bytes())]);
+        },
+    );
     let said = refusal(world.offer(GUARD));
-    world.github.clear_fail();
     assert!(said.contains("another run wrote"), "{said}");
     // Nothing of ours is on the branch, and its feeds are as they were.
     assert_eq!(
@@ -382,7 +379,6 @@ fn a_dry_run_with_a_built_latest_json_reads_only_and_refuses_what_a_tag_would_be
             &format!("v{GUARD}"),
             &Source::Built(built.as_bytes()),
             true,
-            false,
         )
     }));
     assert!(said.contains("above 13.5"), "{said}");
@@ -401,7 +397,6 @@ fn a_dry_run_with_a_built_latest_json_reads_only_and_refuses_what_a_tag_would_be
                 &format!("v{GUARD}"),
                 &Source::Built(good.as_bytes()),
                 true,
-                false,
             )
         })
         .expect("the plan");
@@ -413,21 +408,17 @@ fn a_dry_run_with_a_built_latest_json_reads_only_and_refuses_what_a_tag_would_be
 fn a_forced_update_is_never_asked_for_so_another_writers_commit_is_never_lost() {
     let world = started();
     world.publish(GUARD).expect("publish");
-    let handle = world.github.handle();
     // Another run writes between the plan and the write, and the ruleset is gone meanwhile: only
     // an update that is not forced still refuses to take their commit away.
-    world.github.fail(move |args, _| {
-        if args
-            .join(" ")
-            .contains("--method POST repos/ngvoicu/consensflow/git/commits")
-        {
-            handle.other_writer(BRANCH, &[("README.md", b"another run was here\n")]);
-            handle.protect(BRANCH, false);
-        }
-        None
-    });
+    world.github.arm(
+        "another run's commit and the ruleset gone",
+        When::Call("--method POST repos/ngvoicu/consensflow/git/commits".to_string()),
+        |github| {
+            github.other_writer(BRANCH, &[("README.md", b"another run was here\n")]);
+            github.protect(BRANCH, false);
+        },
+    );
     let said = refusal(world.offer(GUARD));
-    world.github.clear_fail();
     assert!(said.contains("another run wrote"), "{said}");
     let history = world.github.history(BRANCH);
     assert_eq!(
@@ -441,19 +432,15 @@ fn a_forced_update_is_never_asked_for_so_another_writers_commit_is_never_lost() 
 fn a_commit_is_made_on_the_commit_the_plan_read_not_on_what_the_branch_is_at_when_it_is_written() {
     let world = started();
     world.publish(GUARD).expect("publish");
-    let handle = world.github.handle();
     // Another run moves the branch while this one makes its tree, before it makes its commit.
-    world.github.fail(move |args, _| {
-        if args
-            .join(" ")
-            .contains("--method POST repos/ngvoicu/consensflow/git/trees")
-        {
-            handle.other_writer(BRANCH, &[("README.md", b"another run was here\n")]);
-        }
-        None
-    });
+    world.github.arm(
+        "another run's commit",
+        When::Call("--method POST repos/ngvoicu/consensflow/git/trees".to_string()),
+        |github| {
+            github.other_writer(BRANCH, &[("README.md", b"another run was here\n")]);
+        },
+    );
     let said = refusal(world.offer(GUARD));
-    world.github.clear_fail();
     assert!(said.contains("another run wrote"), "{said}");
     assert_eq!(
         world.served_new(Channel::Alpha).as_deref(),

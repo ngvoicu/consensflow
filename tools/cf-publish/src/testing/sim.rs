@@ -67,6 +67,40 @@ impl From<String> for Served {
     }
 }
 
+/// When an armed change is made: an event of the run, which the code under test still reaches
+/// whatever it makes of the change, never a count of the listings it makes.
+#[derive(Clone, Debug)]
+pub enum When {
+    /// Before the `nth` public read since it was armed is served (1 for the first). The reads of
+    /// an address are the fixed code's own: three ways to ask for it.
+    PublicRead(usize),
+    /// Before the call that follows public reads, the `nth` time one does: the last read of a
+    /// proof (the first, for a command that proves once; each in turn for one that proves twice).
+    CallAfterReads(usize),
+    /// Before the first call that has this text in it.
+    Call(String),
+    /// After the first call that has this text in it took effect.
+    AfterCall(String),
+}
+
+type Change = Box<dyn FnOnce(&Handle) + Send>;
+
+/// A change a test armed, and whether it has fired.
+struct Armed {
+    name: String,
+    when: When,
+    change: Option<Change>,
+    saw_read: bool,
+    turns: usize,
+}
+
+/// What the run does that an armed change waits on.
+enum Seen<'a> {
+    Read,
+    Call(&'a str),
+    Applied(&'a str),
+}
+
 /// The payload of the panic that stands for the process ending inside a call: a test catches it,
 /// and nothing of the publisher runs after.
 #[derive(Debug)]
@@ -303,6 +337,8 @@ struct Inner {
     repo: String,
     base: OnceLock<String>,
     state: Mutex<State>,
+    /// Apart from the data, so that no [`Handle::restore`] forgets one that has not fired.
+    armed: Mutex<Vec<Armed>>,
 }
 
 /// GitHub, to ask and to change: what a test and its closures hold.
@@ -342,6 +378,7 @@ impl Github {
             repo: "ngvoicu/consensflow".to_string(),
             base: OnceLock::new(),
             state: Mutex::new(State::new()),
+            armed: Mutex::default(),
         }));
         let serving = handle.clone();
         let server = Server::start(Arc::new(move |request| serving.answer(request)));
@@ -358,6 +395,17 @@ impl Github {
     }
 }
 
+/// A proof that can't fail is no proof, and a test whose change never happens is no test: an
+/// armed change that never fired fails the test as its GitHub goes.
+impl Drop for Github {
+    fn drop(&mut self) {
+        let unfired = self.handle.unfired();
+        if !unfired.is_empty() && !std::thread::panicking() {
+            panic!("armed and never fired: {}", unfired.join(", "));
+        }
+    }
+}
+
 fn respond(status: u16, body: Vec<u8>) -> Reply {
     Reply::Respond {
         status,
@@ -369,6 +417,71 @@ fn respond(status: u16, body: Vec<u8>) -> Reply {
 impl Handle {
     fn state(&self) -> MutexGuard<'_, State> {
         self.0.state.lock().expect("the simulator's state")
+    }
+
+    /// Arms the change `name`: it is made once, at `when`, and the test fails if it never is.
+    pub fn arm(&self, name: &str, when: When, change: impl FnOnce(&Handle) + Send + 'static) {
+        self.0.armed.lock().expect("the armed changes").push(Armed {
+            name: name.to_string(),
+            when,
+            change: Some(Box::new(change)),
+            saw_read: false,
+            turns: 0,
+        });
+    }
+
+    /// The armed changes that have not been made.
+    pub fn unfired(&self) -> Vec<String> {
+        self.0
+            .armed
+            .lock()
+            .expect("the armed changes")
+            .iter()
+            .filter(|armed| armed.change.is_some())
+            .map(|armed| armed.name.clone())
+            .collect()
+    }
+
+    /// Makes the armed changes whose event `seen` is.
+    fn due(&self, seen: Seen) {
+        let due: Vec<Change> = {
+            let mut armed = self.0.armed.lock().expect("the armed changes");
+            armed
+                .iter_mut()
+                .filter_map(|armed| {
+                    armed.change.as_ref()?;
+                    let now = match (&armed.when, &seen) {
+                        (When::PublicRead(nth), Seen::Read) => {
+                            armed.turns += 1;
+                            armed.turns == *nth
+                        }
+                        (When::CallAfterReads(_), Seen::Read) => {
+                            armed.saw_read = true;
+                            false
+                        }
+                        (When::CallAfterReads(nth), Seen::Call(_)) => {
+                            if std::mem::take(&mut armed.saw_read) {
+                                armed.turns += 1;
+                                armed.turns == *nth
+                            } else {
+                                false
+                            }
+                        }
+                        (When::Call(text), Seen::Call(call))
+                        | (When::AfterCall(text), Seen::Applied(call)) => call.contains(text),
+                        _ => false,
+                    };
+                    if now {
+                        armed.change.take()
+                    } else {
+                        None
+                    }
+                })
+                .collect()
+        };
+        for change in due {
+            change(self);
+        }
     }
 
     /// Where files are downloaded from: `<base>/<tag>/<name>`.
@@ -390,6 +503,8 @@ impl Handle {
     /// One `gh` call, in the folder `cwd`.
     pub fn gh(&self, args: &[String], cwd: &Path) -> Answer {
         let kind = mutation_kind(args);
+        let line = args.join(" ");
+        self.due(Seen::Call(&line));
         let (index, failing, failing_after, stop) = {
             let mut state = self.state();
             let index = state.calls;
@@ -435,6 +550,9 @@ impl Handle {
             }
         };
         let applied = answer.status == 0 && kind.is_some();
+        if answer.status == 0 {
+            self.due(Seen::Applied(&line));
+        }
         // A call GitHub carried out and whose reply was lost: it is applied, and fails.
         let answer = match (answer.status, failing_after) {
             (0, Some(failing)) => {
@@ -879,6 +997,27 @@ impl Handle {
         commit_id
     }
 
+    /// The commit `id` made to name another parent, which GitHub never does: for the test of
+    /// what reads it again.
+    pub fn rewrite_commit(&self, id: &str) {
+        if let Some(commit) = self.state().git.commits.get_mut(id) {
+            commit.parents.push(id.to_string());
+        }
+    }
+
+    /// The tree of the commit `id` made to hold one more file under the same tree id.
+    pub fn rewrite_tree_of(&self, id: &str) {
+        let mut state = self.state();
+        let Some(tree) = state.git.commits.get(id).map(|commit| commit.tree.clone()) else {
+            return;
+        };
+        let blob = crate::digest::git_blob_id(b"added");
+        state.git.blobs.insert(blob.clone(), b"added".to_vec());
+        if let Some(files) = state.git.trees.get_mut(&tree) {
+            files.insert("added".to_string(), blob);
+        }
+    }
+
     /// The blob `id` made to hold `bytes`, which are not the ones that hash to it.
     pub fn corrupt_blob(&self, id: &str, bytes: &[u8]) {
         self.state()
@@ -951,6 +1090,7 @@ impl Handle {
             let body = json!({"status": answer.status, "stdout": hex(&answer.stdout), "stderr": answer.stderr});
             return respond(200, body.to_string().into_bytes());
         }
+        self.due(Seen::Read);
         let encoding = if request
             .header("accept-encoding")
             .is_some_and(|value| value.contains("gzip"))

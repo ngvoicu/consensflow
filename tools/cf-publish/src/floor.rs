@@ -5,6 +5,8 @@
 //! the system refuses to open the app on an older macOS whatever the feed said, and an installed
 //! client that was told the app runs there would take it.
 //!
+//! Every Mach-O file must hold an arm64 slice too: the feeds hold one platform, `darwin-aarch64`.
+//!
 //! The archive is read as it streams out of `gzip -dc`, one tar entry at a time, and nothing of it
 //! is written to disk. Every regular file whose first bytes are a Mach-O magic is read whole (up
 //! to [`MACHO_LIMIT`]) and its slices read; everything else is skipped. An archive that cannot be
@@ -33,6 +35,8 @@ pub struct Floor {
     /// Where each part came from, as a sentence's words: `Info.plist LSMinimumSystemVersion 13.5`,
     /// `ConsensFlow.app/Contents/MacOS/app (arm64 slice) 26.0`.
     pub sources: Vec<(String, Version)>,
+    /// The Mach-O files that hold no arm64 slice.
+    pub without_arm64: Vec<String>,
 }
 
 impl Floor {
@@ -194,6 +198,7 @@ fn skip(reader: &mut impl Read, count: u64) -> io::Result<()> {
 fn read_tar(reader: &mut impl Read) -> Result<Floor, String> {
     let mut sources: Vec<(String, Version)> = Vec::new();
     let mut plist_seen = false;
+    let mut without_arm64: Vec<String> = Vec::new();
     let mut long_name: Option<String> = None;
     let ended = |cause: io::Error| format!("the archive could not be read: {cause}");
     loop {
@@ -257,7 +262,10 @@ fn read_tar(reader: &mut impl Read) -> Result<Floor, String> {
                 } else if size >= 4 {
                     let mut head = [0u8; 4];
                     reader.read_exact(&mut head).map_err(ended)?;
-                    if macho::looks_like_macho(&head) && size <= MACHO_LIMIT {
+                    if macho::looks_like_macho(&head) {
+                        if size > MACHO_LIMIT {
+                            return Err(format!("{name} is too large to read"));
+                        }
                         let mut data = Vec::with_capacity(usize::try_from(size).unwrap_or(0));
                         data.extend(head);
                         reader
@@ -269,8 +277,15 @@ fn read_tar(reader: &mut impl Read) -> Result<Floor, String> {
                             return Err("the archive ends inside a file".into());
                         }
                         skip(reader, padded - size).map_err(ended)?;
-                        match macho::minimum(&data) {
-                            Ok(Some(version)) => sources.push((name, version)),
+                        match macho::read(&data) {
+                            Ok(Some(found)) => {
+                                if !found.arm64 {
+                                    without_arm64.push(name.clone());
+                                }
+                                if let Some(version) = found.minimum {
+                                    sources.push((name, version));
+                                }
+                            }
                             Ok(None) => {}
                             Err(why) => return Err(format!("{name} cannot be read: {why}")),
                         }
@@ -295,7 +310,11 @@ fn read_tar(reader: &mut impl Read) -> Result<Floor, String> {
         .map(|(_, version)| *version)
         .max()
         .unwrap_or([0, 0, 0]);
-    Ok(Floor { highest, sources })
+    Ok(Floor {
+        highest,
+        sources,
+        without_arm64,
+    })
 }
 
 /// What the Mac archive at `archive` needs of macOS.
@@ -325,9 +344,9 @@ pub fn of_archive(archive: &Path) -> Result<Floor, Failure> {
     Ok(floor)
 }
 
-/// What is wrong with the document `latest` declaring less than the archive at `archive` needs:
-/// nothing where it declares none (the rule that a release declares one is [`crate::rule`]'s), and
-/// a sentence naming what raised the minimum where it declares less than the archive's own.
+/// What is wrong with the archive at `archive` under the document `latest`: a Mach-O file with
+/// no arm64 slice, and a document that declares less than the archive needs (one that declares
+/// none is [`crate::rule`]'s matter).
 pub fn problems_of_archive(latest: &[u8], archive: &Path) -> Vec<String> {
     match of_archive(archive) {
         Ok(floor) => problems(latest, &floor),
@@ -352,26 +371,36 @@ pub fn problems_of_bytes(latest: &[u8], bytes: &[u8], scratch: &Path) -> Vec<Str
     found
 }
 
-/// What is wrong with `latest` declaring less than `floor`.
+/// What is wrong with an archive of `floor` under the document `latest`.
 pub fn problems(latest: &[u8], floor: &Floor) -> Vec<String> {
+    let mut found: Vec<String> = floor
+        .without_arm64
+        .iter()
+        .map(|name| {
+            format!(
+                "{name} in the archive has no arm64 slice: the update is for Apple silicon (darwin-aarch64), and a Mac could not open it"
+            )
+        })
+        .collect();
     let document: serde_json::Value = serde_json::from_slice(latest).unwrap_or_default();
     let Some(declared) = document
         .pointer("/consensflow/minimum_system/macos")
         .and_then(serde_json::Value::as_str)
         .and_then(macho::parse)
     else {
-        return Vec::new();
+        return found;
     };
     if declared >= floor.highest {
-        return Vec::new();
+        return found;
     }
-    vec![format!(
+    found.push(format!(
         "the archive needs macOS {} ({}), and latest.json declares {}: a Mac below {} would be offered an app it cannot open",
         floor.text(),
         floor.because(),
         macho::text(declared),
         floor.text()
-    )]
+    ));
+    found
 }
 
 #[cfg(test)]

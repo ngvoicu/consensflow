@@ -50,6 +50,8 @@ pub enum ArchiveError {
     },
     #[error("the archive's macOS minimum cannot be read: {0}")]
     FloorUnreadable(String),
+    #[error("{0} has no arm64 slice: the feed's darwin-aarch64 entry is for Apple silicon, and a Mac could not open it")]
+    NotArm64(String),
     #[error("the {whose} Info.plist names macOS {found} (LSMinimumSystemVersion), and tauri.conf.json states {configured}: the feed would declare a floor the artifact does not have")]
     Floor {
         whose: &'static str,
@@ -99,8 +101,8 @@ pub enum Finding {
 /// its file name, the name of the asset the feed's URL ends with.
 ///
 /// The archive must not be empty, must be named for the bundle's version, must
-/// hold the bundle and nothing else, and must say in its own `Info.plist` the
-/// version of the bundle.
+/// hold the bundle and nothing else, must say in its own `Info.plist` the
+/// version of the bundle, and every Mach-O file in it must hold an arm64 slice.
 pub fn inspect(
     archive: &Path,
     bundle: &Bundle,
@@ -145,6 +147,10 @@ pub fn inspect(
                 })
             }
         }
+    }
+    // The feed holds one platform, darwin-aarch64: every program of the bundle must run on it.
+    if let Some(name) = found.without_arm64.first() {
+        return Err(ArchiveError::NotArm64(name.clone()));
     }
     needs(&info, &found.macho, configured_minimum)?;
     if let Some(difference) = tree::first_difference(&expected, &found.tree) {
@@ -234,6 +240,8 @@ struct Scan {
     info: Option<Vec<u8>>,
     /// The macOS minimum each Mach-O file of the archive declares.
     macho: Vec<(String, macho::Version)>,
+    /// The Mach-O files that hold no arm64 slice.
+    without_arm64: Vec<String>,
 }
 
 /// Reads the archive from its first entry to its last.
@@ -244,6 +252,7 @@ fn scan(path: &Path) -> Result<Scan, Finding> {
         tree: Tree::new(),
         info: None,
         macho: Vec::new(),
+        without_arm64: Vec::new(),
     };
     for entry in archive.entries()? {
         scan.add(&mut entry?)?;
@@ -298,17 +307,25 @@ impl Scan {
                 }
             }
             let mut rest = head[..filled].chain(&mut *entry);
-            if filled == 4 && macho::looks_like_macho(&head) && size <= MACHO_LIMIT {
-                let mut bytes = Vec::new();
-                rest.read_to_end(&mut bytes)?;
-                let minimum = macho::minimum(&bytes).map_err(|why| {
+            if filled == 4 && macho::looks_like_macho(&head) {
+                let unreadable = |why: String| {
                     Finding::Unreadable(io::Error::new(
                         io::ErrorKind::InvalidData,
                         format!("{name}: {why}"),
                     ))
-                })?;
-                if let Some(version) = minimum {
-                    self.macho.push((name.to_string(), version));
+                };
+                if size > MACHO_LIMIT {
+                    return Err(unreadable("it is too large to read".to_string()));
+                }
+                let mut bytes = Vec::new();
+                rest.read_to_end(&mut bytes)?;
+                if let Some(found) = macho::read(&bytes).map_err(unreadable)? {
+                    if !found.arm64 {
+                        self.without_arm64.push(name.to_string());
+                    }
+                    if let Some(version) = found.minimum {
+                        self.macho.push((name.to_string(), version));
+                    }
                 }
                 return Ok(tree::digest(&mut bytes.as_slice())?);
             }

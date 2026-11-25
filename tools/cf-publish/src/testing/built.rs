@@ -344,6 +344,13 @@ pub fn info_plist(minimum: &str, by_architecture: &[(&str, &str)]) -> Vec<u8> {
     text.into_bytes()
 }
 
+/// A thin x86_64 Mach-O (an Intel build) that needs macOS `minimum`.
+pub fn intel_macho_needing(minimum: &str) -> Vec<u8> {
+    let mut file = macho_needing(minimum);
+    file[4..8].copy_from_slice(&0x0100_0007_u32.to_le_bytes());
+    file
+}
+
 /// A thin arm64 Mach-O whose `LC_BUILD_VERSION` says it needs macOS `minimum` (`26.0`).
 pub fn macho_needing(minimum: &str) -> Vec<u8> {
     let mut parts = minimum

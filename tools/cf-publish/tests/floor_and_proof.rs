@@ -189,20 +189,14 @@ fn an_archive_that_changes_in_the_api_while_it_is_read_is_proved_again() {
     // public read of the archive: what was proved is not what is held now.
     let path = format!("/{tag}/{name}");
     world.github.serve(&path, Served::Body(old));
-    let handle = world.github.handle();
-    let moved = std::sync::atomic::AtomicBool::new(false);
-    let target = other.clone();
     let (moving_tag, moving_name) = (tag.clone(), name.clone());
-    let ending = name.clone();
-    world.github.fail_reads(move |read, _| {
-        if read.ends_with(&ending) && !moved.swap(true, std::sync::atomic::Ordering::SeqCst) {
-            handle.put(&moving_tag, &moving_name, &target);
-        }
-        None
-    });
+    world.github.arm(
+        "the archive replaced",
+        cf_publish::testing::When::PublicRead(1),
+        move |github| github.put(&moving_tag, &moving_name, &other),
+    );
     let said = refusal(world.prove(None));
     assert!(said.contains(&path) || said.contains(&name), "{said}");
-    let _ = other;
 }
 
 #[test]
@@ -299,7 +293,7 @@ fn a_zero_byte_download_of_a_retained_release_is_refused() {
     let fresh: World = today();
     fresh.init().expect("init");
     fresh.github.put(&tag, &installer_name(ALPHA_BEFORE), b"");
-    let said = refusal(fresh.prove_archives());
+    let said = refusal(fresh.prove(None));
     assert!(said.contains("is empty"), "{said}");
 }
 

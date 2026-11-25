@@ -1,40 +1,71 @@
-//! A release the clients still read, held to what they need of it. The old feeds name releases
+//! A release as a feed serves it, held to what a client needs of it: the one judge of every
+//! release a feed names or is about to name, in every command. The old feeds name releases
 //! made long ago, and `init` starts the new feeds from two of them: neither is ever published by
 //! this publisher, so nothing else would find that one cannot be installed. For each such release
 //! (public, as its feed names it):
 //!
 //! - its `latest.json` is a document the app takes ([`document_problems`]): a publication date,
 //!   an archive address of this repository, a signature;
-//! - it names the release's own archive, at its address, and the signature in it is the text of
-//!   that archive's `.sig` file;
+//! - it names the release's own archive, at its address ([`document_problems`], the one judge of
+//!   a document), and the signature in it is the text of that archive's `.sig` file;
 //! - the bytes of that archive, read by id from the API (held to the listed digest), verify under
-//!   the update key: a retained archive that was replaced by other bytes of the same size fails
-//!   here;
+//!   the update key, and its bundle is read: its minimum and that every Mach-O holds arm64
+//!   ([`crate::archive`]). A retained archive replaced by other bytes of the same size fails here;
 //! - every file a client downloads is there and is not empty: the Mac archive and its signature, the
 //!   DMG, and the Windows installer and portable exe the Windows page sends people to.
 
-use crate::api::{Api, Releases};
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::api::{Api, Release, Releases};
+use crate::archive::{Inspected, Verified};
 use crate::assets::{name_of, ReleaseAssets};
 use crate::failure::Failure;
-use crate::valid::{archive_url_of, document_problems, release_problems, signature_problems};
+use crate::valid::{document_problems, release_problems};
 use crate::version::Version;
 
-/// What is wrong with the public release `tag` as a retained release: every problem, as a
-/// sentence; none where clients can use it.
+/// What the bytes of the archive of `release` say, read by its id and its `.sig` by theirs, once a
+/// run: a later read of them is held by the record, so they are not read again.
+pub(crate) fn inspect(
+    api: &Api,
+    release: &Release,
+    key: &str,
+    version: &Version,
+) -> Result<Option<(Inspected, Vec<u8>)>, Failure> {
+    let file = name_of(&ReleaseAssets::of(version).archive).to_string();
+    let (Some(archive), Some(signature)) =
+        (release.asset(&file), release.asset(&format!("{file}.sig")))
+    else {
+        return Ok(None);
+    };
+    let signature_bytes = api.bytes(signature)?;
+    if let Some(inspected) = api.inspected(archive.id, signature.id) {
+        return Ok(Some((inspected, signature_bytes)));
+    }
+    let bytes = api.bytes(archive)?;
+    let inspected = Inspected::of(key, &signature_bytes, &bytes, api.dir());
+    api.keep_inspected(archive.id, signature.id, &inspected);
+    Ok(Some((inspected, signature_bytes)))
+}
+
+/// What is wrong with the public release `tag` as a feed serves it: every problem, as a sentence,
+/// and the archive where it verified.
 pub fn problems(
     api: &Api,
     releases: &Releases,
     tag: &str,
     key: &str,
-) -> Result<Vec<String>, Failure> {
+) -> Result<(Vec<String>, Option<Verified>), Failure> {
     let Some(release) = releases.public(tag)? else {
-        return Ok(vec![format!("the retained release {tag} is not public")]);
+        return Ok((
+            vec![format!("the retained release {tag} is not public")],
+            None,
+        ));
     };
     let version = tag
         .strip_prefix('v')
         .and_then(|text| Version::parse(text).ok());
     let Some(version) = version else {
-        return Ok(vec![format!("{tag} is not a version tag")]);
+        return Ok((vec![format!("{tag} is not a version tag")], None));
     };
     let assets = ReleaseAssets::of(&version);
     let mut found = Vec::new();
@@ -45,6 +76,13 @@ pub fn problems(
         match release.asset(name) {
             None => found.push(format!("the retained release {tag} holds no {name}")),
             Some(asset) => {
+                if asset
+                    .state
+                    .as_deref()
+                    .is_some_and(|state| state != "uploaded")
+                {
+                    found.push(format!("{name} of {tag} is not fully uploaded"));
+                }
                 let empty = match asset.size {
                     Some(size) => size == 0,
                     None => api.bytes(asset)?.is_empty(),
@@ -56,7 +94,7 @@ pub fn problems(
         }
     }
     let Some(latest) = release.asset(&assets.metadata) else {
-        return Ok(found);
+        return Ok((found, None));
     };
     let latest = api.bytes(latest)?;
     found.extend(
@@ -64,40 +102,40 @@ pub fn problems(
             .into_iter()
             .map(|problem| format!("{tag}'s latest.json: {problem}")),
     );
-    // The archive is the release's own, the file its version gives; the document names that
-    // address, the one the Mac downloads, and does not choose which file is verified.
-    let archive_file = crate::prove::archive_name(&version);
-    let address = format!(
-        "https://github.com/{}/releases/download/{tag}/{archive_file}",
-        api.repo()
-    );
-    match archive_url_of(&latest) {
-        None => {
-            found.push(format!("{tag}'s latest.json names no archive"));
-            return Ok(found);
-        }
-        Some(url) if url != address => {
-            found.push(format!(
-                "{tag}'s latest.json names {url}, which is not the archive of that release, {address}"
-            ));
-            return Ok(found);
-        }
-        Some(_) => {}
-    }
-    let (Some(archive), Some(signature)) = (
-        release.asset(&archive_file),
-        release.asset(&format!("{archive_file}.sig")),
-    ) else {
+    // The archive is the release's own, the file its version gives, whatever the document names.
+    let file = name_of(&assets.archive).to_string();
+    let Some((inspected, signature)) = inspect(api, release, key, &version)? else {
         // `release_problems` names what is missing.
         found.extend(release_problems(&latest, release, None));
-        return Ok(found);
+        return Ok((found, None));
     };
-    if archive.size == Some(0) {
-        found.push(format!("the archive {archive_file} of {tag} is empty"));
-    }
-    let signature = api.bytes(signature)?;
     found.extend(release_problems(&latest, release, Some(&signature)));
-    let bytes = api.bytes(archive)?;
-    found.extend(signature_problems(key, &signature, &bytes, &archive_file));
-    Ok(found)
+    found.extend(
+        inspected
+            .problems(&latest, &file)
+            .into_iter()
+            .map(|problem| format!("{tag}: {problem}")),
+    );
+    let verified = inspected.verified(&latest, tag, &file);
+    Ok((found, verified))
+}
+
+/// The judge over every release of `tags`: the problems of all of them, and the archives that
+/// verified, by tag.
+pub fn all(
+    api: &Api,
+    releases: &Releases,
+    tags: &BTreeSet<String>,
+    key: &str,
+) -> Result<(Vec<String>, BTreeMap<String, Verified>), Failure> {
+    let mut found = Vec::new();
+    let mut archives = BTreeMap::new();
+    for tag in tags {
+        let (problems, verified) = problems(api, releases, tag, key)?;
+        found.extend(problems);
+        if let Some(verified) = verified {
+            archives.insert(tag.clone(), verified);
+        }
+    }
+    Ok((found, archives))
 }

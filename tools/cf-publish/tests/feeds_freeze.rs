@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use cf_publish::freeze::{NEXT, PREVIOUS};
 use cf_publish::testing::bridges::{today, World};
-use cf_publish::testing::{Stopped, ALPHA_BEFORE, GUARD};
+use cf_publish::testing::{Stopped, When, ALPHA_BEFORE, GUARD};
 use cf_publish::version::Channel;
 
 const FEED: &str = "feed-alpha";
@@ -190,12 +190,15 @@ fn a_staged_file_with_other_bytes_is_never_renamed_into_place_and_never_deleted_
 #[test]
 fn a_staged_file_replaced_while_the_run_has_the_window_open_is_not_renamed_into_place() {
     let world = ready();
-    let handle = world.github.handle();
+    world.github.arm(
+        "the staged file replaced",
+        When::Call("-f name=latest.json".to_string()),
+        |github| github.set_asset(FEED, NEXT, b"half an upload"),
+    );
     let mut failed = false;
     world.github.fail(move |args, _| {
         if !failed && rename_to_latest(args) {
             failed = true;
-            handle.set_asset(FEED, NEXT, b"half an upload");
             return Some("gh: Bad Gateway (HTTP 502)".to_string());
         }
         None
@@ -400,12 +403,29 @@ fn a_feed_that_holds_something_no_freeze_made_is_not_changed() {
 }
 
 #[test]
-fn a_feed_serving_another_file_than_an_earlier_releases_is_not_frozen() {
+fn a_feed_naming_a_release_that_is_not_there_is_not_frozen() {
     let world = ready();
     world.github.set_asset(
         FEED,
         "latest.json",
         cf_publish::testing::latest_json("3.0.2-alpha.2", "invented"),
+    );
+    let writes = world.github.mutation_count();
+    let said = world
+        .freeze(Channel::Alpha)
+        .expect_err("no such release")
+        .to_string();
+    assert!(said.contains("v3.0.2-alpha.2 is not public"), "{said}");
+    assert_eq!(world.github.mutation_count(), writes);
+}
+
+#[test]
+fn a_feed_serving_another_file_than_an_earlier_releases_is_not_frozen() {
+    let world = ready();
+    world.github.set_asset(
+        FEED,
+        "latest.json",
+        cf_publish::testing::latest_json(ALPHA_BEFORE, "invented"),
     );
     let writes = world.github.mutation_count();
     let said = world

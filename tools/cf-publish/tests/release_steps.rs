@@ -199,38 +199,32 @@ mod the_publish_job_run_as_written {
     }
 
     /// Publishes `GUARD`, changing the release's own file `name` (removed where `with` is none)
-    /// during the third public read of its archive, which is the last: what the tag's closing line
-    /// claims must still be true after it.
+    /// as the third public read of its archive, which is the last, is served: what the tag's
+    /// closing line claims must still be true after it.
     fn published_while_a_file_changes(name: &str, change: fn(&World) -> Option<Vec<u8>>) -> Ran {
         let runner = Runner::new();
         let with = change(&runner.world);
         runner.world.init().expect("the feeds' branch is made");
-        let handle = runner.world.github.handle();
         let tag = format!("v{GUARD}");
-        let archive = cf_publish::testing::archive_name(GUARD);
-        let reads = std::sync::atomic::AtomicUsize::new(0);
         let name = name.to_string();
-        runner.world.github.fail_reads(move |path, _| {
-            if path.ends_with(&archive)
-                && reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 2
-            {
-                match &with {
-                    None => handle.remove(&tag, &name),
-                    Some(bytes) => handle.put(&tag, &name, bytes),
-                }
-            }
-            None
-        });
+        runner.world.github.arm(
+            "the file changed",
+            cf_publish::testing::When::PublicRead(3),
+            move |github| match with {
+                None => github.remove(&tag, &name),
+                Some(bytes) => github.put(&tag, &name, bytes),
+            },
+        );
         run(&runner, PUBLISH, GUARD, &[], &[])
     }
 
-    /// A publication of `GUARD` that is already public, run again: while its archive is proved
-    /// `swap` is made (at the second listing of the releases) and undone (at the fourth), so
-    /// that the release is whole at the run's last read. The public is served as `served` all
-    /// along.
+    /// A publication of `GUARD` that is already public, run again: `swap` is made as the first
+    /// public read of its archive is served and undone as the third (the last) is, so that the
+    /// release is whole at the run's last read. The public is served as `served` all along. Both
+    /// changes are armed: the test fails where either never happens (T-2256's 52).
     fn published_while_the_release_is_swapped(
         served: cf_publish::testing::Served,
-        swap: impl Fn(&cf_publish::testing::Handle, bool) + Send + 'static,
+        swap: impl Fn(&cf_publish::testing::Handle, bool) + Send + Sync + 'static,
     ) -> Ran {
         let runner = Runner::new();
         runner.world.init().expect("the feeds' branch is made");
@@ -239,22 +233,18 @@ mod the_publish_job_run_as_written {
             &format!("/v{GUARD}/{}", cf_publish::testing::archive_name(GUARD)),
             served,
         );
-        let handle = runner.world.github.handle();
-        let mut listings = 0;
-        runner.world.github.fail(move |args, _| {
-            if args
-                .iter()
-                .any(|a| a.ends_with("releases?per_page=100&page=1"))
-            {
-                listings += 1;
-                if listings == 2 {
-                    swap(&handle, true);
-                } else if listings == 4 {
-                    swap(&handle, false);
-                }
-            }
-            None
-        });
+        let swap = std::sync::Arc::new(swap);
+        let undo = swap.clone();
+        runner.world.github.arm(
+            "the swap",
+            cf_publish::testing::When::PublicRead(1),
+            move |github| swap(github, true),
+        );
+        runner.world.github.arm(
+            "the swap undone",
+            cf_publish::testing::When::PublicRead(3),
+            move |github| undo(github, false),
+        );
         run(&runner, PUBLISH, GUARD, &[], &[])
     }
 

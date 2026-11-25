@@ -15,6 +15,9 @@
 //! built, each at the identity of the file built. **A public release is never changed**: one that
 //! lacks a file or holds another is refused before any write.
 //!
+//! It keeps no record of reads (its own writes would move one): what it holds its release to is
+//! the folder it built, every file of it and no other.
+//!
 //! **Carrying it out.** None yet: a draft is made, filled, held file by file to the files built
 //! (by the identity the API gives, read through the API by the asset's id where the listing gives
 //! no digest), and published. A draft a run that died left is emptied and filled again, being
@@ -28,14 +31,15 @@ use std::path::Path;
 use serde_json::json;
 
 use crate::api::{Api, Release};
+use crate::archive::{Inspected, Verified};
 use crate::assets::{missing_from_bundle, name_of, on_disk, ReleaseAssets};
 use crate::digest::sha256_hex;
 use crate::failure::Failure;
 use crate::gh::{Gh, Runner};
 use crate::manifest::Manifest;
 use crate::prove::{prove_built_archive, Public};
-use crate::sums::{check_archive_signature, signed_sums, SIGNATURE, SUMS};
-use crate::valid::{archive_name_of, document_problems, signature_of};
+use crate::sums::{signed_sums, SIGNATURE, SUMS};
+use crate::valid::{document_problems, signature_of};
 use crate::version::Version;
 
 /// What was done to the versioned release.
@@ -183,7 +187,7 @@ fn differences(
                     .is_some_and(|state| state != "uploaded")
                 {
                     wrong.push(format!("{name} is not fully uploaded"));
-                } else if api.identity(asset)? != *wanted {
+                } else if api.digest_of(asset)? != *wanted {
                     wrong.push(format!("{name} is not the one built"));
                 }
             }
@@ -250,17 +254,39 @@ fn held_as_built(dir: &Path, api: &Api, version: &Version) -> Result<(), Failure
 /// A tag's own proof of its publication, after `publish_release`: the archive this run built
 /// downloads from its release's address, asked for three ways; then the release, read again from
 /// the API after that last public read, holds every file built. What is expected of both comes
-/// from the folder the run built and signed; nothing read over the network chooses it.
+/// from the folder the run built and signed, the archive verified under the update key; nothing
+/// read over the network chooses it.
 pub fn prove_published(
     dir: &Path,
     api: &Api,
     public: &Public,
     version: &Version,
 ) -> Result<(), Failure> {
-    let archive = ReleaseAssets::of(version).archive;
-    let built = fs::read(on_disk(dir, &archive))
-        .map_err(|cause| Failure::new(format!("could not read {archive}: {cause}")))?;
-    prove_built_archive(public, version, &sha256_hex(&built)).map_err(|failure| {
+    let assets = ReleaseAssets::of(version);
+    let read = |path: &str| {
+        fs::read(on_disk(dir, path))
+            .map_err(|cause| Failure::new(format!("could not read {path}: {cause}")))
+    };
+    let (latest, signature, bytes) = (
+        read(&assets.metadata)?,
+        read(&assets.signature)?,
+        read(&assets.archive)?,
+    );
+    let key = public
+        .key
+        .as_deref()
+        .ok_or_else(|| Failure::new("a proof needs the update key"))?;
+    let inspected = Inspected::of(key, &signature, &bytes, dir);
+    let file = name_of(&assets.archive);
+    let built = inspected
+        .verified(&latest, &format!("v{version}"), file)
+        .ok_or_else(|| {
+            Failure::new(format!(
+                "the archive built does not verify:\n- {}",
+                inspected.problems(&latest, file).join("\n- ")
+            ))
+        })?;
+    prove_built_archive(public, &built).map_err(|failure| {
         Failure::new(format!(
             "the release {version} was published, and its archive failed its proof: {failure}"
         ))
@@ -282,18 +308,20 @@ pub struct Built<'a> {
     /// The `.sig` file built beside the archive.
     pub signature: &'a [u8],
     pub archive: &'a [u8],
-    /// Where the archive is on disk: its own `Info.plist` and executables are read from it.
-    pub archive_path: &'a Path,
+    /// A folder to put the archive in while its bundle is read.
+    pub scratch: &'a Path,
     /// The archive's members, as `tar -t` lists them.
     pub members: &'a [String],
 }
 
 /// What is wrong with the Mac archive and the latest.json built for it: the document as the app
-/// requires it, naming this archive and carrying its signature, the signature verifying the
-/// archive's bytes under the update key, and the archive the native bundle an installed app takes.
-/// The tag's publisher makes this check, and so does the trial that builds the artifacts
-/// (`release check-archive`), so that a tag is not spent on an archive the plan would refuse.
-pub fn archive_problems(built: &Built) -> Vec<String> {
+/// requires it (naming this release's own archive), carrying its signature, the signature
+/// verifying the archive's bytes under the update key, the archive the native bundle an installed
+/// app takes, and the Mac it needs (arm64, and no later macOS than the document declares). The
+/// archive that verified comes with them where nothing is wrong with it. The tag's publisher makes
+/// this check, and so does the trial that builds the artifacts (`release check-archive`), so that
+/// a tag is not spent on an archive the plan would refuse.
+pub fn archive_problems(built: &Built) -> (Vec<String>, Option<Verified>) {
     let Built {
         version,
         repo,
@@ -301,7 +329,7 @@ pub fn archive_problems(built: &Built) -> Vec<String> {
         latest,
         signature,
         archive,
-        archive_path,
+        scratch,
         members,
     } = *built;
     let assets = ReleaseAssets::of(version);
@@ -309,16 +337,13 @@ pub fn archive_problems(built: &Built) -> Vec<String> {
         .into_iter()
         .map(|problem| format!("this release's latest.json: {problem}"))
         .collect();
-    let wanted = name_of(&assets.archive);
-    if archive_name_of(latest).as_deref() != Some(wanted) {
-        problems.push(format!("this release's latest.json does not name {wanted}"));
-    }
     if signature_of(latest).as_deref().map(str::trim)
         != Some(String::from_utf8_lossy(signature).trim())
     {
         problems.push("this release's latest.json does not carry the signature built".to_string());
     }
-    if let Err(why) = check_archive_signature(key, signature, archive) {
+    let inspected = Inspected::of(key, signature, archive, scratch);
+    if let Some(why) = inspected.signature_refusal() {
         problems.push(format!(
             "the archive built does not verify under the update key: {why}"
         ));
@@ -330,8 +355,12 @@ pub fn archive_problems(built: &Built) -> Vec<String> {
             missing.join(", ")
         ));
     }
-    problems.extend(crate::floor::problems_of_archive(latest, archive_path));
-    problems
+    problems.extend(inspected.bundle_problems(latest));
+    let verified = problems
+        .is_empty()
+        .then(|| inspected.verified(latest, &format!("v{version}"), name_of(&assets.archive)))
+        .flatten();
+    (problems, verified)
 }
 
 /// The release as the plan reads it: what is wrong with the files built, before anything is
@@ -351,15 +380,14 @@ fn plan_of(publication: &Publication, means: &Means, version: &Version) -> Resul
     let signature = fs::read(on_disk(dir, &assets.signature)).unwrap_or_default();
     let members = (means.members)(&on_disk(dir, &assets.archive))?;
     let archive = fs::read(on_disk(dir, &assets.archive)).unwrap_or_default();
-    let archive_path = on_disk(dir, &assets.archive);
-    let problems = archive_problems(&Built {
+    let (problems, _) = archive_problems(&Built {
         version,
         repo,
         key,
         latest: &latest,
         signature: &signature,
         archive: &archive,
-        archive_path: &archive_path,
+        scratch: dir,
         members: &members,
     });
     if problems.is_empty() {
@@ -387,7 +415,7 @@ pub fn publish_release(publication: &Publication, means: &Means) -> Result<Publi
     plan_of(publication, means, &version)?;
     let built = built_identities(dir, &writes)?;
     let runner = Runner::new(means.gh, dir, means.log);
-    let api = Api::new(runner, repo);
+    let api = Api::unrecorded(runner, repo);
     let existing = api.releases()?.of(tag)?.cloned();
     if let Some(release) = existing.as_ref().filter(|release| !release.draft) {
         let wrong = differences(&api, release, &built)?;

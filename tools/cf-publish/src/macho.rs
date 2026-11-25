@@ -1,4 +1,5 @@
-//! The oldest macOS a Mach-O file says it runs on, read from its own bytes. One reader, std only:
+//! The oldest macOS a Mach-O file says it runs on, and whether it holds an Apple silicon slice,
+//! read from its own bytes. One reader, std only:
 //! `cf-publish` (which holds a release's document to its archive) and `cf-release prepare-update`
 //! (which writes the document) both compile this file, so they cannot read one executable two
 //! ways. A bundle's effective minimum is the highest of its `Info.plist`'s keys and of what every
@@ -12,14 +13,28 @@
 //! of `LC_VERSION_MIN_MACOSX`; a slice that declares none, and a slice built for another platform,
 //! declares nothing about macOS. A file that starts as a Mach-O and is cut short or inconsistent
 //! is an error: it is not read as "no minimum".
+//!
+//! Each slice's CPU type is in the same header: a file holds an arm64 slice where it is a thin
+//! arm64 Mach-O, or a fat one with an arm64 slice among its slices. Headers are read; nothing is
+//! run, so this cannot tell that an arm64 build starts.
 
 /// A macOS version as its three numbers.
 pub type Version = [u64; 3];
+
+/// What a Mach-O file says of itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MachO {
+    /// The highest macOS minimum its slices declare: none where none declares one.
+    pub minimum: Option<Version>,
+    /// Whether a slice of it is for arm64.
+    pub arm64: bool,
+}
 
 const MAGIC_64: u32 = 0xfeed_facf;
 const MAGIC_32: u32 = 0xfeed_face;
 const FAT: u32 = 0xcafe_babe;
 const FAT_64: u32 = 0xcafe_babf;
+const CPU_ARM64: u32 = 0x0100_000c;
 const LC_VERSION_MIN_MACOSX: u32 = 0x24;
 const LC_BUILD_VERSION: u32 = 0x32;
 const PLATFORM_MACOS: u32 = 1;
@@ -60,31 +75,38 @@ pub fn looks_like_macho(head: &[u8]) -> bool {
         MAGIC_64 | MAGIC_32
     ) || matches!(
         u32::from_be_bytes([first[0], first[1], first[2], first[3]]),
-        FAT | FAT_64
+        FAT | FAT_64 | MAGIC_64 | MAGIC_32
     )
 }
 
-/// The highest macOS minimum that the Mach-O file `bytes` declares, over all its slices: none for
-/// a file that is no Mach-O, or declares none.
-pub fn minimum(bytes: &[u8]) -> Result<Option<Version>, String> {
+/// What the Mach-O file `bytes` says, over all its slices: none for a file that is no Mach-O.
+pub fn read(bytes: &[u8]) -> Result<Option<MachO>, String> {
     if bytes.len() < 4 {
         return Ok(None);
     }
     match (word(bytes, 0), big(bytes, 0)) {
-        (Some(MAGIC_64 | MAGIC_32), _) => slice(bytes),
+        (Some(MAGIC_64 | MAGIC_32), _) => slice(bytes).map(Some),
         (_, Some(kind @ (FAT | FAT_64))) => fat(bytes, kind == FAT_64),
+        // A big-endian Mach-O is a PowerPC one: no arm64 slice, and no macOS it declares here.
+        (_, Some(MAGIC_64 | MAGIC_32)) => Ok(Some(MachO {
+            minimum: None,
+            arm64: false,
+        })),
         _ => Ok(None),
     }
 }
 
-fn fat(bytes: &[u8], wide: bool) -> Result<Option<Version>, String> {
+fn fat(bytes: &[u8], wide: bool) -> Result<Option<MachO>, String> {
     let count = big(bytes, 4).ok_or("a fat header is cut short")?;
     if count == 0 || count > MOST_SLICES {
         // Not a fat file: the same bytes begin a Java class.
         return Ok(None);
     }
     let stride = if wide { 32 } else { 20 };
-    let mut highest: Option<Version> = None;
+    let mut found = MachO {
+        minimum: None,
+        arm64: false,
+    };
     for index in 0..count as usize {
         let at = 8 + index * stride;
         let (offset, size) = if wide {
@@ -107,20 +129,21 @@ fn fat(bytes: &[u8], wide: bool) -> Result<Option<Version>, String> {
         let part = bytes
             .get(start..end)
             .ok_or("a slice lies outside its file")?;
-        if let Some(found) = slice(part)? {
-            highest = highest.map_or(Some(found), |held| Some(held.max(found)));
-        }
+        let one = slice(part)?;
+        found.arm64 |= one.arm64;
+        found.minimum = found.minimum.max(one.minimum);
     }
-    Ok(highest)
+    Ok(Some(found))
 }
 
 /// One thin Mach-O (little-endian).
-fn slice(bytes: &[u8]) -> Result<Option<Version>, String> {
+fn slice(bytes: &[u8]) -> Result<MachO, String> {
     let header: usize = match word(bytes, 0) {
         Some(MAGIC_64) => 32,
         Some(MAGIC_32) => 28,
         _ => return Err("a slice is no Mach-O".into()),
     };
+    let cpu = word(bytes, 4).ok_or("a Mach-O header is cut short")?;
     let count = word(bytes, 16).ok_or("a Mach-O header is cut short")?;
     let total = word(bytes, 20).ok_or("a Mach-O header is cut short")? as usize;
     let commands = bytes
@@ -151,7 +174,10 @@ fn slice(bytes: &[u8]) -> Result<Option<Version>, String> {
         }
         at += size;
     }
-    Ok(highest)
+    Ok(MachO {
+        minimum: highest,
+        arm64: cpu == CPU_ARM64,
+    })
 }
 
 /// A system version as text (`26.0`, `13.5.1`) as its numbers: one to three parts of digits.
@@ -183,6 +209,45 @@ pub fn text(version: Version) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn minimum(bytes: &[u8]) -> Result<Option<Version>, String> {
+        read(bytes).map(|found| found.and_then(|found| found.minimum))
+    }
+
+    fn arm64(bytes: &[u8]) -> Result<Option<bool>, String> {
+        read(bytes).map(|found| found.map(|found| found.arm64))
+    }
+
+    #[test]
+    fn a_slice_is_arm64_by_its_own_header() {
+        let ours = thin(&[build(1, 13 << 16)]);
+        assert_eq!(arm64(&ours), Ok(Some(true)));
+        let mut intel = ours.clone();
+        intel[4..8].copy_from_slice(&0x0100_0007_u32.to_le_bytes());
+        assert_eq!(arm64(&intel), Ok(Some(false)));
+        // A fat file with an arm64 slice among its slices has one, whatever the first is.
+        let mut both = Vec::new();
+        both.extend(FAT.to_be_bytes());
+        both.extend(2u32.to_be_bytes());
+        let first = 8 + 2 * 20;
+        for (offset, part) in [(first, &intel), (first + intel.len(), &ours)] {
+            for word in [0, 0, offset as u32, part.len() as u32, 0] {
+                both.extend(word.to_be_bytes());
+            }
+        }
+        both.extend(&intel);
+        both.extend(&ours);
+        assert_eq!(arm64(&both), Ok(Some(true)));
+        // A big-endian Mach-O is no arm64 one; a Java class is no Mach-O.
+        assert_eq!(
+            arm64(&[0xfe, 0xed, 0xfa, 0xcf, 0, 0, 0, 18]),
+            Ok(Some(false))
+        );
+        assert_eq!(
+            arm64(&[0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 65, 1, 2]),
+            Ok(None)
+        );
+    }
 
     /// A thin arm64 Mach-O with the given commands (`(kind, body)`).
     fn thin(commands: &[(u32, Vec<u8>)]) -> Vec<u8> {

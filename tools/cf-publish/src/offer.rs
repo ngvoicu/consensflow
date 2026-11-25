@@ -14,25 +14,28 @@
 //! 3. **Read the outcome from the ref.** The new commit: done. The old one: not done, ask again a
 //!    bounded number of times. Another commit: someone else wrote, stop. No answer: stop, and say
 //!    the feed is the old or the new, both valid, and to run again.
-//! 4. **Confirm through the API,** then prove.
+//! 4. **Close the write** (the branch at exactly the commit this run made), then prove against the
+//!    same record, which ends with the last read.
 //!
 //! A rerun at any point plans again from the state as it is. It needs no file of the original
 //! build. Where there is nothing to write, no call that writes is made.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::thread;
 use std::time::Duration;
 
 use crate::api::{Api, Release};
+use crate::archive::Verified;
 use crate::assets::{name_of, ReleaseAssets};
 use crate::digest::{git_blob_id, sha256_hex};
 use crate::failure::Failure;
 use crate::manifest::Manifest;
-use crate::prove::{archive_name, prove_pinned, Pinned, Public};
+use crate::prove::{prove, Public};
+use crate::retained;
 use crate::rule::{minimum_problems, Offer};
 use crate::state::{self, named, problems, read, World, LATEST};
 use crate::sums::{check_signature, listed_in, signed_name, SIGNATURE, SUMS};
-use crate::valid::{document_problems, release_problems, signature_problems};
+use crate::valid::{document_problems, release_problems};
 use crate::version::{Channel, Version};
 
 /// How many times the branch's update is asked again after a call whose answer said it did not
@@ -80,9 +83,6 @@ pub struct Plan {
     pub commit: String,
     pub files: BTreeMap<String, String>,
     pub moves: Vec<(Channel, Action)>,
-    /// What the proof after the write is held to: every feed address as the plan read it, what it
-    /// writes put over it, and the release's archive as the plan verified it.
-    pub pinned: Pinned,
 }
 
 impl Plan {
@@ -186,26 +186,13 @@ pub(crate) fn release_checks(
     );
     let assets = ReleaseAssets::of(version);
     let archive_name = name_of(&assets.archive);
-    let signature_name = name_of(&assets.signature);
-    let (Some(archive), Some(signature)) =
-        (release.asset(archive_name), release.asset(signature_name))
+    let Some((inspected, signature_bytes)) = retained::inspect(api, release, means.key, version)?
     else {
         return Ok(problems);
     };
-    let signature_bytes = api.bytes(signature)?;
     problems.extend(release_problems(latest, release, Some(&signature_bytes)));
-    let archive_bytes = api.bytes(archive)?;
-    problems.extend(crate::floor::problems_of_bytes(
-        latest,
-        &archive_bytes,
-        api.runner().dir(),
-    ));
-    problems.extend(signature_problems(
-        means.key,
-        &signature_bytes,
-        &archive_bytes,
-        archive_name,
-    ));
+    problems.extend(inspected.problems(latest, archive_name));
+    let verified: Option<Verified> = inspected.verified(latest, &release.tag, archive_name);
     // The list of the files' hashes is held to the files for every release; its signature is
     // checked wherever the release has one to carry.
     let sums = api.bytes(release.asset(SUMS).ok_or_else(|| Failure::new("no sums"))?)?;
@@ -225,9 +212,15 @@ pub(crate) fn release_checks(
                 let Some(asset) = release.asset(name) else {
                     continue;
                 };
+                // The archive is held to the bytes that verified, never to a second read of
+                // its digest.
+                let held = match verified.as_ref().filter(|built| built.file() == *name) {
+                    Some(built) => built.sha256().to_string(),
+                    None => api.digest_of(asset)?,
+                };
                 match listed.get(*name) {
                     None => problems.push(format!("{SUMS} lists no {name}")),
-                    Some(hash) if *hash != api.identity(asset)? => {
+                    Some(hash) if *hash != held => {
                         problems.push(format!("{name} is not the file {SUMS} lists"))
                     }
                     Some(_) => {}
@@ -314,6 +307,10 @@ pub fn plan(means: &Means, tag: &str, source: &Source) -> Result<Plan, Failure> 
     if !latest.is_empty() {
         found.extend(minimum_problems(&offer, manifest, &latest));
     }
+    // Every release a feed names is judged as a feed serves it, before anything is written.
+    let tags: BTreeSet<String> = world.named.keys().cloned().collect();
+    let (more, _) = retained::all(means.api, &world.releases, &tags, means.key)?;
+    found.extend(more);
     found.extend(frozen_problems(&world, &offer, manifest));
     let Some(branch) = &world.branch else {
         found.push(format!(
@@ -348,32 +345,12 @@ pub fn plan(means: &Means, tag: &str, source: &Source) -> Result<Plan, Failure> 
     if !found.is_empty() {
         return Err(refused(&version, &found));
     }
-    let mut pinned = Pinned::of(&world, manifest);
-    for (channel, action) in &moves {
-        if matches!(action, Action::Write | Action::Keep) {
-            pinned
-                .documents
-                .insert(manifest.path(*channel).to_string(), latest.clone());
-        }
-    }
-    // The archive the checks above read and verified, by the identity the API gave it then.
-    if matches!(source, Source::Published) {
-        let tag = format!("v{version}");
-        if let Some(asset) = world
-            .releases
-            .public(&tag)?
-            .and_then(|release| release.asset(&archive_name(&version)))
-        {
-            pinned.archives.insert(tag, means.api.identity(asset)?);
-        }
-    }
     Ok(Plan {
         version,
         latest,
         commit: branch.commit.clone(),
         files: branch.files.clone(),
         moves,
-        pinned,
     })
 }
 
@@ -414,7 +391,12 @@ pub fn write(means: &Means, plan: &Plan) -> Result<String, Failure> {
     let names: Vec<&str> = plan.writes().into_iter().map(Channel::name).collect();
     let message = format!("Offer {} on {}", plan.version, names.join(" and "));
     let commit = api.create_commit(&message, &tree, std::slice::from_ref(&plan.commit))?;
-    move_branch_to(means, &commit, &plan.commit)
+    // What this write makes is put in the record as it is made; the branch is held to it after.
+    api.made_commit(&commit, &tree, std::slice::from_ref(&plan.commit), &files)?;
+    api.open_branch(&manifest.branch);
+    let moved = move_branch_to(means, &commit, &plan.commit)?;
+    api.close_branch(&manifest.branch, &moved)?;
+    Ok(moved)
 }
 
 /// Moves the branch from `from` to `to`, and reads the outcome from the ref where the call's
@@ -456,16 +438,12 @@ pub fn move_branch_to(means: &Means, to: &str, from: &str) -> Result<String, Fai
     }
 }
 
-/// Offers `tag`: plan, write, confirm, prove. With `dry_run` it stops after the plan.
-pub fn offer(
-    means: &Means,
-    tag: &str,
-    source: &Source,
-    dry_run: bool,
-    archives: bool,
-) -> Result<Offered, Failure> {
+/// Offers `tag`: plan, write, confirm, prove. With `dry_run` it stops after the plan and its last
+/// read: "would be offered" is said of a plan that still held.
+pub fn offer(means: &Means, tag: &str, source: &Source, dry_run: bool) -> Result<Offered, Failure> {
     let plan = plan(means, tag, source)?;
     if dry_run {
+        means.api.last_read()?;
         return Ok(Offered {
             plan,
             commit: None,
@@ -498,13 +476,12 @@ pub fn offer(
             }
         }
     }
-    let proved = prove_pinned(
+    let proved = prove(
         means.api,
         means.manifest,
         means.public,
         Some(&plan.version),
-        archives,
-        &plan.pinned,
+        None,
     )?;
     Ok(Offered {
         plan,

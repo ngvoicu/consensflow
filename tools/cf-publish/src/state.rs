@@ -77,6 +77,8 @@ pub struct World {
     /// The `latest.json` of each release a feed names, by tag; none where the release is not
     /// public or holds none.
     pub named: BTreeMap<String, Option<Vec<u8>>>,
+    /// The names that must never exist, each with whether a release of it, draft or public, does.
+    pub never: Vec<(String, bool)>,
 }
 
 /// The bytes of the `latest.json` of the public release `tag`, none where it is not there.
@@ -166,7 +168,13 @@ pub fn read(api: &Api, manifest: &Manifest) -> Result<World, Failure> {
         let latest = latest_of(api, &releases, &tag)?;
         named.insert(tag, latest);
     }
+    let mut never = Vec::new();
+    for name in &manifest.never {
+        let there = releases.of(name)?.is_some();
+        never.push((name.clone(), there));
+    }
     Ok(World {
+        never,
         releases,
         branch,
         protected,
@@ -320,13 +328,8 @@ pub fn old_problems(world: &World, manifest: &Manifest) -> Vec<String> {
             }
         }
     }
-    for never in &manifest.never {
-        if world
-            .releases
-            .all
-            .iter()
-            .any(|release| release.tag == *never)
-        {
+    for (never, there) in &world.never {
+        if *there {
             problems.push(format!("{never} exists, and no release of that name may"));
         }
     }

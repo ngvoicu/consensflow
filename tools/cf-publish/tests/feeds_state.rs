@@ -55,7 +55,7 @@ fn a_file_that_is_not_text_reads_byte_for_byte_by_its_id_with_or_without_a_liste
             assert_eq!(asset.digest.is_none(), hidden);
             assert_eq!(means.api.bytes(&asset).expect("read by id"), bytes);
             assert_eq!(
-                means.api.identity(&asset).expect("identity"),
+                means.api.digest_of(&asset).expect("digest"),
                 sha256_hex(&bytes)
             );
         });
@@ -105,7 +105,7 @@ fn the_plan_of_an_offer_that_goes_through_reads_the_api_alone() {
     let world = started();
     let (before_mutations, before_reads) = (world.github.mutation_count(), public_reads(&world));
     let planned = world
-        .with_means(|means| offer(means, &format!("v{GUARD}"), &Source::Published, true, false))
+        .with_means(|means| offer(means, &format!("v{GUARD}"), &Source::Published, true))
         .expect("a dry run");
     assert_eq!(planned.plan.writes(), [Channel::Alpha]);
     assert_eq!(world.github.mutation_count(), before_mutations);
@@ -241,7 +241,7 @@ fn the_listing_is_read_page_by_page_drafts_included() {
     world.github.page_size(2);
     world.with_means(|means| {
         let releases = means.api.releases().expect("every page");
-        assert!(releases.all.len() >= 8, "{}", releases.all.len());
+        assert!(releases.rows().len() >= 8, "{}", releases.rows().len());
         let draft = releases
             .of("v9.0.0")
             .unwrap()
@@ -271,10 +271,10 @@ fn two_releases_of_one_tag_in_the_listing_decide_nothing() {
     world.github.release(&bridge_tag, Spec::new().draft());
     world.with_means(|means| {
         let mut releases = means.api.releases().unwrap();
-        let twin = releases.all[0].clone();
+        let twin = releases.rows()[0].clone();
         let mut again = twin.clone();
         again.id += 1;
-        releases.all.push(again);
+        releases.add(again);
         assert!(releases.of(&twin.tag).is_err());
     });
     let _ = (v(GUARD), ALPHA_BEFORE, STABLE_BEFORE);
@@ -320,17 +320,14 @@ fn a_state_that_moves_during_the_proof_is_proved_again_and_not_certified_on_the_
     let next = world.latest(AFTER_GUARD);
     // The public address keeps serving the document it served, as a cache does.
     world.github.serve(&raw("alpha/latest.json"), old);
-    let handle = world.github.handle();
-    let moved = std::sync::atomic::AtomicBool::new(false);
-    world.github.fail_reads(move |path, _| {
-        if path.ends_with("alpha/latest.json")
-            && !moved.swap(true, std::sync::atomic::Ordering::SeqCst)
-        {
-            // Another run offers the next release, a valid fast-forward, during the first read.
-            handle.other_writer(BRANCH, &[("alpha/latest.json", next.as_bytes())]);
-        }
-        None
-    });
+    // Another run offers the next release, a valid fast-forward, during the first read.
+    world.github.arm(
+        "another run's offer",
+        cf_publish::testing::When::PublicRead(1),
+        move |github| {
+            github.other_writer(BRANCH, &[("alpha/latest.json", next.as_bytes())]);
+        },
+    );
     let said = world
         .prove(None)
         .expect_err("what the public serves is not what the API holds now");

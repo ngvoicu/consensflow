@@ -11,15 +11,18 @@
 //!     prints, as JSON, every remote object that publishing the tag can write
 //! cf-publish feeds init --alpha-from v<x> --stable-from v<y> [--dry-run]
 //!     once: makes the branch of the new feeds, both endpoints together
-//! cf-publish feeds offer --tag v<version> [--latest <file>] [--dry-run] [--archives]
+//! cf-publish feeds offer --tag v<version> [--latest <file>] [--dry-run]
 //!     offers a published release on the new feeds it serves, forward only
 //! cf-publish feeds freeze --channel alpha|stable [--dry-run]
 //!     once at each bridge: the old feed's last write
 //! cf-publish feeds close --channel alpha|stable [--dry-run]
 //!     closes the window a freeze left (the old feed with no latest.json), by one rename and
 //!     nothing else, after planning everything again
-//! cf-publish feeds prove [--tag v<version>] [--archives]
-//!     writes nothing: reads the five public addresses until each serves what the API holds
+//! cf-publish feeds prove [--tag v<version> [--held <file>]]
+//!     writes nothing: judges every release a feed names, reads the five public addresses until
+//!     each serves what the API holds, and reads everything again; with --held, holds the release
+//!     of --tag to the files listed there (`<sha256>  <name>`), file for file. Where the state
+//!     moved under it, it is made again from nothing, up to three times
 //! cf-publish sums --dir <dist> --version <v>
 //!     writes the SHA256SUMS of the release built in <dist>, and the copy of it the
 //!     signing job signs, whose name it prints
@@ -50,7 +53,7 @@ use crate::gh::{ProcessGh, Runner};
 use crate::init::{init, Inited};
 use crate::manifest::Manifest;
 use crate::offer::{offer, Means, Source};
-use crate::prove::{prove, Public};
+use crate::prove::{prove, Held, Proved, Public};
 use crate::publish::{
     archive_problems, prove_published, publish_release, Built, Means as PublishMeans, Publication,
     Writes,
@@ -258,7 +261,7 @@ fn repo_of<'a>(options: &'a Options, env: &'a Environment) -> Result<&'a str, Fa
         .ok_or_else(|| Failure::new("it needs the repository: --repo, or GH_REPO"))
 }
 
-const FEEDS_TAKES: [&str; 13] = [
+const FEEDS_TAKES: [&str; 14] = [
     "repo",
     "tag",
     "latest",
@@ -272,7 +275,61 @@ const FEEDS_TAKES: [&str; 13] = [
     "pause",
     "work",
     "dir",
+    "held",
 ];
+
+/// How many times `feeds prove` run by itself makes its proof against a state that moved.
+const TRIES: usize = 3;
+
+/// The proof of the command `feeds prove`, and the one loop there is: made, and made again only
+/// where the record moved, each time with a new [`Api`] and so an empty record. An operation is a
+/// library function that is handed its `Api` and can make no other, so it cannot reach this.
+pub(crate) fn prove_command<'a>(
+    new_api: impl Fn() -> Api<'a>,
+    manifest: &Manifest,
+    public: &Public,
+    release: Option<&Version>,
+    held: Option<&Held>,
+) -> Result<Proved, Failure> {
+    let mut moved = Failure::new("not proved");
+    for _ in 0..TRIES {
+        match prove(&new_api(), manifest, public, release, held) {
+            Err(failure) if failure.is_moved() => moved = failure,
+            other => return other,
+        }
+    }
+    Err(moved.after(&format!(
+        "the state moved while it was proved, {TRIES} times: another run writes the feeds; run this again when it has ended\n"
+    )))
+}
+
+/// The list `--held` names: the SHA-256 and name of each file of a release, a line each.
+fn held_of(path: &str) -> Result<Held, Failure> {
+    let text = fs::read_to_string(path)
+        .map_err(|cause| Failure::new(format!("could not read {path}: {cause}")))?;
+    let mut held = Held::new();
+    for line in text.lines() {
+        let row = line.split_once("  ").filter(|(sha256, name)| {
+            sha256.len() == 64
+                && sha256
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+                && !name.is_empty()
+        });
+        let Some((sha256, name)) = row else {
+            return Err(Failure::new(format!(
+                "{path}: {line:?} is not a SHA-256, two spaces and a file name"
+            )));
+        };
+        if held.insert(name.to_string(), sha256.to_string()).is_some() {
+            return Err(Failure::new(format!("{path}: {name} is listed twice")));
+        }
+    }
+    if held.is_empty() {
+        return Err(Failure::new(format!("{path} lists no file")));
+    }
+    Ok(held)
+}
 
 /// Where the public is read, and how long: the repository's, unless the options name other bases.
 fn public_of(
@@ -335,7 +392,10 @@ fn feeds_run(
     let (command, rest) = args.split_first().map_or((None, &[][..]), |(first, rest)| {
         (Some(first.as_str()), rest)
     });
-    let options = Options::parse(rest, &FEEDS_TAKES, &["dry-run", "archives"])?;
+    let options = Options::parse(rest, &FEEDS_TAKES, &["dry-run"])?;
+    if options.get("held").is_some() && command != Some("prove") {
+        return Err(Failure::new("--held is a word of `feeds prove`"));
+    }
     let manifest = manifest_of(env)?;
     let repo = repo_of(&options, env)?;
     let scratch = Scratch::new(options.get("work"))?;
@@ -394,7 +454,7 @@ fn feeds_run(
                 None => Source::Published,
             };
             let dry = dry || built.is_some();
-            let offered = offer(&means, tag, &source, dry, options.flag("archives"))?;
+            let offered = offer(&means, tag, &source, dry)?;
             for (channel, action) in &offered.plan.moves {
                 say(format!("{}: {action:?}", manifest.path(*channel)));
             }
@@ -450,12 +510,16 @@ fn feeds_run(
                 )?),
                 None => None,
             };
-            let proved = prove(
-                &api,
+            let held = options.get("held").map(held_of).transpose()?;
+            if held.is_some() && version.is_none() {
+                return Err(Failure::new("--held needs the --tag it lists the files of"));
+            }
+            let proved = prove_command(
+                || Api::new(Runner::new(&ProcessGh, &scratch.0, &log), repo),
                 &manifest,
                 &public,
                 version.as_ref(),
-                options.flag("archives"),
+                held.as_ref(),
             )?;
             say(format!(
                 "every public address serves what the API holds ({} reads)",
@@ -535,14 +599,15 @@ fn check_archive(options: &Options, env: &Environment, out: &mut dyn Write) -> R
     let (latest, signature, bytes) = (read(latest)?, read(signature)?, read(archive)?);
     let members = members_of(Path::new(archive))?;
     let key = signing_key(env)?;
-    let problems = archive_problems(&Built {
+    let scratch = Scratch::new(None)?;
+    let (problems, _) = archive_problems(&Built {
         version: &version,
         repo,
         key: &key,
         latest: &latest,
         signature: &signature,
         archive: &bytes,
-        archive_path: Path::new(archive),
+        scratch: &scratch.0,
         members: &members,
     });
     if !problems.is_empty() {
@@ -616,7 +681,7 @@ fn publish(options: &Options, env: &Environment, out: &mut dyn Write) -> Result<
     // `feeds prove`'s.
     let public = public_of(options, env, repo, &manifest)?;
     let runner = Runner::new(&ProcessGh, Path::new(dir), &log);
-    let api = Api::new(runner, repo);
+    let api = Api::unrecorded(runner, repo);
     prove_published(Path::new(dir), &api, &public, &done.version)?;
     writeln!(
         out.borrow_mut(),

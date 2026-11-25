@@ -16,6 +16,10 @@
 //! 5. Delete `latest.previous.json`. Confirm through the API. Prove. Title the feed "pinned".
 //!    Prove again.
 //!
+//! Everything read goes into the one record of the run ([`crate::record`]). The old feed's release
+//! is open while it is written and is closed with what it must now be; a record that moved is
+//! spent, and nothing writes after it.
+//!
 //! **Recovery writes nothing by itself.** A run that finds the feed with no `latest.json` that it
 //! did not itself open (a run stopped between the two renames, or one whose answer was lost) writes
 //! nothing: it prints the one closing command and stops. `feeds close --channel <c>` is that
@@ -35,11 +39,14 @@ use std::fs;
 use std::thread;
 use std::time::Duration;
 
-use crate::api::Asset;
+use std::collections::BTreeSet;
+
+use crate::api::{Asset, Release, ASIDE};
 use crate::failure::Failure;
 use crate::manifest::{Manifest, OldFeed};
 use crate::offer::{release_checks, Means};
-use crate::prove::{archive_name, prove_pinned, Pinned};
+use crate::prove::prove;
+use crate::retained;
 use crate::rule::{minimum_problems, Offer};
 use crate::state::{named, new_problems, old_problems, read, LATEST};
 use crate::valid::document_problems;
@@ -47,7 +54,7 @@ use crate::version::{Channel, Version};
 
 /// The staged file, and the file kept aside while the feed is in the window.
 pub const NEXT: &str = "latest.next.json";
-pub const PREVIOUS: &str = "latest.previous.json";
+pub const PREVIOUS: &str = ASIDE;
 
 /// How many times the closing rename is asked, and how long the longest wait between asks is.
 const CLOSE_ASKS: u32 = 20;
@@ -164,7 +171,7 @@ fn earlier(means: &Means, bytes: &[u8], bridge: &Version) -> Result<bool, Failur
 }
 
 fn upload(means: &Means, tag: &str, name: &str, bytes: &[u8]) -> Result<(), Failure> {
-    let dir = means.api.runner().dir();
+    let dir = means.api.dir();
     let target = dir.join(name);
     fs::write(&target, bytes)
         .map_err(|cause| Failure::new(format!("could not write {name}: {cause}")))?;
@@ -226,6 +233,7 @@ fn forward(
                 last = Some(seen.clone());
                 seen
             }
+            Err(moved) if moved.is_moved() && !means.api.window_open() => return Err(moved),
             Err(unread) => {
                 // The state cannot be read. With nothing sent that could open the window, ask
                 // again a few times, and stop.
@@ -354,10 +362,7 @@ fn forward(
                             _ => true,
                         };
                         if let Err(why) = aside {
-                            means
-                                .api
-                                .runner()
-                                .log(&format!("step 3 did not answer: {why}"));
+                            means.api.log(&format!("step 3 did not answer: {why}"));
                         }
                     }
                 }
@@ -375,9 +380,6 @@ struct Planned {
     bridge_version: Version,
     bridge: Bridged,
     feeds: Vec<OldFeed>,
-    /// What the proofs after the write are held to: every feed address as the plan read it, each
-    /// feed this freezes holding the bridge's document, and the bridge's archive as verified.
-    pinned: Pinned,
 }
 
 fn plan(means: &Means, channel: Channel) -> Result<Planned, Failure> {
@@ -426,6 +428,10 @@ fn plan(means: &Means, channel: Channel) -> Result<Planned, Failure> {
             }
         },
     }
+    // Every release a feed names is judged as a feed serves it, before anything is written.
+    let tags: BTreeSet<String> = world.named.keys().cloned().collect();
+    let (more, _) = retained::all(means.api, &world.releases, &tags, means.key)?;
+    found.extend(more);
     match world
         .branch
         .as_ref()
@@ -453,28 +459,16 @@ fn plan(means: &Means, channel: Channel) -> Result<Planned, Failure> {
             found.join("\n- ")
         )));
     }
-    let mut pinned = Pinned::of(&world, manifest);
-    for feed in &feeds {
-        pinned.documents.insert(feed.name.clone(), bytes.clone());
-    }
-    // The archive the checks above read and verified, by the identity the API gave it then.
-    if let Some(asset) = world
-        .releases
-        .public(&tag)?
-        .and_then(|release| release.asset(&archive_name(&bridge_version)))
-    {
-        pinned.archives.insert(tag, means.api.identity(asset)?);
-    }
     Ok(Planned {
         channel,
         bridge_version,
         bridge: Bridged { bytes },
         feeds,
-        pinned,
     })
 }
 
-/// The title and notes of a pinned feed, written once and only if not already right.
+/// The title and notes of a pinned feed, written once and only if not already right; the release
+/// is open meanwhile and closed as the same row with the pinned title and notes.
 fn mark_pinned(
     means: &Means,
     feed: &OldFeed,
@@ -490,11 +484,79 @@ fn mark_pinned(
     if right {
         return Ok(());
     }
+    means.api.open_release(&feed.name);
     means.api.release(
         &["edit", &feed.name, "--title", &title, "--notes", &notes],
         &format!("marking {} as pinned", feed.name),
     )?;
+    means.api.close_release(&feed.name, |before, now| {
+        let wanted = Release {
+            title: title.clone(),
+            body: now.body.clone(),
+            ..before.clone()
+        };
+        if now.body.trim() == notes.trim() && same_row(&wanted, now) {
+            Ok(())
+        } else {
+            Err(format!(
+                "it is not the same release with the pinned title and notes (title {:?}, files {})",
+                now.title,
+                names_of(now)
+            ))
+        }
+    })?;
     Ok(())
+}
+
+/// Whether two rows are the same release, whatever order its files are listed in.
+fn same_row(left: &Release, right: &Release) -> bool {
+    let sorted = |release: &Release| {
+        let mut release = release.clone();
+        release.assets.sort_by_key(|asset| asset.id);
+        release
+    };
+    sorted(left) == sorted(right)
+}
+
+fn names_of(release: &Release) -> String {
+    release
+        .assets
+        .iter()
+        .map(|asset| asset.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The freeze's own closing read of an old feed it wrote: the same release, its title and notes as
+/// they were, holding `latest.json` alone with the bridge's bytes.
+fn close_frozen(means: &Means, feed: &OldFeed, bridge: &Bridged) -> Result<(), Failure> {
+    let release = means.api.close_release(&feed.name, |before, now| {
+        let kept = Release {
+            assets: now.assets.clone(),
+            ..before.clone()
+        };
+        if kept == *now && now.assets.len() == 1 && now.assets[0].name == LATEST {
+            Ok(())
+        } else {
+            Err(format!(
+                "it is not the same release holding {LATEST} alone (title {:?}, files {})",
+                now.title,
+                names_of(now)
+            ))
+        }
+    })?;
+    let held = match release.asset(LATEST) {
+        Some(asset) => means.api.bytes(asset)? == bridge.bytes,
+        None => false,
+    };
+    if held {
+        Ok(())
+    } else {
+        Err(Failure::new(format!(
+            "the old feed {} was written and does not hold the bridge's {LATEST}: another run wrote it, or somebody did",
+            feed.name
+        )))
+    }
 }
 
 /// What a failure of the plan or of the steps says of the feeds: where the command could not read
@@ -502,7 +564,18 @@ fn mark_pinned(
 /// have left it there, and this one could not see), and the first line says so and gives the one
 /// command that closes it. A refusal made from a state that was read, and says it changed nothing
 /// or begins with the window's own words, is said as it is.
-fn windowed(failure: Failure, names: &[String], channel: Channel, repo: &str) -> Failure {
+fn windowed(
+    failure: Failure,
+    names: &[String],
+    channel: Channel,
+    repo: &str,
+    window_open: bool,
+) -> Failure {
+    // A record that moved while no window was open: nothing was moved aside, and nothing is
+    // said of a file the feed may lack.
+    if failure.is_moved() && !window_open {
+        return failure;
+    }
     let said = failure.message();
     if said.starts_with("THE FEED ")
         || said.contains("and nothing was written")
@@ -566,6 +639,7 @@ pub fn close(
         }
     }
     if open.is_empty() {
+        means.api.last_read()?;
         return Ok(done);
     }
     let still = |why: String| {
@@ -574,7 +648,14 @@ pub fn close(
             window(&open.join(" AND "), channel, means.api.repo())
         ))
     };
-    let planned = plan(means, channel).map_err(|failure| still(failure.to_string()))?;
+    let planned = plan(means, channel).map_err(|failure| {
+        let said = still(failure.to_string());
+        if failure.is_moved() {
+            Failure::moved(said.message())
+        } else {
+            said
+        }
+    })?;
     for feed in &planned.feeds {
         if !open.contains(&feed.name) {
             continue;
@@ -602,6 +683,7 @@ pub fn close(
             done.push((feed.name.clone(), Closed::Would));
             continue;
         }
+        means.api.open_release(&feed.name);
         means.api.rename(stage, LATEST).map_err(|why| {
             Failure::new(format!(
                 "{} the closing rename of {} was refused ({why})",
@@ -609,8 +691,27 @@ pub fn close(
                 feed.name
             ))
         })?;
+        // The closing read: the same release, its files as they were with the staged one now
+        // `latest.json`.
+        means.api.close_release(&feed.name, |before, now| {
+            let mut wanted = before.clone();
+            for asset in &mut wanted.assets {
+                if asset.id == stage.id {
+                    asset.name = LATEST.to_string();
+                }
+            }
+            if same_row(&wanted, now) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "it holds {} after the closing rename",
+                    names_of(now)
+                ))
+            }
+        })?;
         done.push((feed.name.clone(), Closed::Closed));
     }
+    means.api.last_read()?;
     Ok(done)
 }
 
@@ -629,18 +730,29 @@ pub fn freeze(
     let repo = means.api.repo();
     // A window that is open is read from the listing alone, before the plan reads anything, and
     // is not closed here.
-    let open =
-        open_windows(means, channel).map_err(|failure| windowed(failure, &names, channel, repo))?;
+    let dressed =
+        |failure: Failure| windowed(failure, &names, channel, repo, means.api.window_open());
+    let open = open_windows(means, channel).map_err(dressed)?;
     if !open.is_empty() {
         return Err(Failure::new(window(&open.join(" AND "), channel, repo)));
     }
-    let planned =
-        plan(means, channel).map_err(|failure| windowed(failure, &names, channel, repo))?;
+    let planned = plan(means, channel).map_err(|failure: Failure| {
+        if failure.is_moved() {
+            failure.after(&format!(
+                "the {} feed is not frozen, and nothing was written: ",
+                channel.name()
+            ))
+        } else {
+            dressed(failure)
+        }
+    })?;
     if dry_run {
+        means.api.last_read()?;
         return Ok(Vec::new());
     }
     let mut done = Vec::new();
     for feed in &planned.feeds {
+        means.api.open_release(&feed.name);
         let frozen = forward(
             means,
             feed,
@@ -648,7 +760,8 @@ pub fn freeze(
             &planned.bridge,
             &planned.bridge_version,
         )
-        .map_err(|failure| windowed(failure, &names, channel, repo))?;
+        .map_err(dressed)?;
+        close_frozen(means, feed, &planned.bridge).map_err(dressed)?;
         done.push((feed.name.clone(), frozen));
     }
     // Confirm through the API, prove, title, prove again.
@@ -660,16 +773,7 @@ pub fn freeze(
             wrong.join("\n- ")
         )));
     }
-    let proved = || {
-        prove_pinned(
-            means.api,
-            means.manifest,
-            means.public,
-            None,
-            false,
-            &planned.pinned,
-        )
-    };
+    let proved = || prove(means.api, means.manifest, means.public, None, None);
     proved()?;
     for feed in &planned.feeds {
         mark_pinned(means, feed, &planned, means.manifest)?;

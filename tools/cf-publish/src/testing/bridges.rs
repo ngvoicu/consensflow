@@ -23,7 +23,7 @@ use crate::gh::Runner;
 use crate::init::{init, Inited};
 use crate::manifest::{numbers, Manifest};
 use crate::offer::{offer, Means, Offered, Source};
-use crate::prove::{prove, Proved, Public};
+use crate::prove::{Held, Proved, Public};
 use crate::publish::{
     prove_published, publish_release, Means as PublishMeans, Publication, Published,
 };
@@ -189,18 +189,23 @@ impl World {
         self.with_means_under(&self.manifest, run)
     }
 
-    /// The same under another manifest.
-    pub fn with_means_under<R>(&self, manifest: &Manifest, run: impl FnOnce(&Means) -> R) -> R {
-        let log = |_: &str| {};
-        let runner = Runner::new(&self.github, self.scratch.path(), &log);
-        let api = Api::new(runner, self.github.repo());
-        let public = Public {
+    /// The public addresses of the simulator.
+    fn public(&self) -> Public {
+        Public {
             raw: self.github.raw_base(BRANCH),
             download: self.github.base().to_string(),
             raw_patience: self.patience.get(),
             download_patience: self.patience.get(),
             key: Some(signing::test_key().to_string()),
-        };
+        }
+    }
+
+    /// The same under another manifest.
+    pub fn with_means_under<R>(&self, manifest: &Manifest, run: impl FnOnce(&Means) -> R) -> R {
+        let log = |_: &str| {};
+        let runner = Runner::new(&self.github, self.scratch.path(), &log);
+        let api = Api::new(runner, self.github.repo());
+        let public = self.public();
         let means = Means {
             api: &api,
             manifest,
@@ -252,25 +257,26 @@ impl World {
         let done = self.publish(version)?;
         // A tag's publication proves its own release and archive, and no feed.
         let dir = self.folder(version);
-        self.with_means(|means| prove_published(&dir, means.api, means.public, &done.version))?;
+        let log = |_: &str| {};
+        let runner = Runner::new(&self.github, self.scratch.path(), &log);
+        let api = Api::unrecorded(runner, self.github.repo());
+        prove_published(&dir, &api, &self.public(), &done.version)?;
         Ok(done)
     }
 
     /// `feeds offer` of `version`. A green one is noted: the release is offered.
     pub fn offer(&self, version: &str) -> Result<Offered, Failure> {
-        let done = self.with_means(|means| {
-            offer(
-                means,
-                &format!("v{version}"),
-                &Source::Published,
-                false,
-                false,
-            )
-        });
+        let done = self
+            .with_means(|means| offer(means, &format!("v{version}"), &Source::Published, false));
         if done.is_ok() && !self.offered.borrow().iter().any(|held| held == version) {
             self.offered.borrow_mut().push(version.to_string());
         }
         done
+    }
+
+    /// `feeds offer --dry-run --latest` of `version`: the decision about the document `latest`.
+    pub fn would_offer(&self, version: &str, latest: &[u8]) -> Result<Offered, Failure> {
+        self.with_means(|means| offer(means, &format!("v{version}"), &Source::Built(latest), true))
     }
 
     /// `feeds freeze` of `channel`. A green one is noted: the channel's old feeds are frozen.
@@ -344,22 +350,28 @@ impl World {
             .collect()
     }
 
-    /// `feeds prove`, of `version` where one is given.
+    /// `feeds prove`, of `version` where one is given: the command's proof, with its one loop.
     pub fn prove(&self, version: Option<&str>) -> Result<Proved, Failure> {
-        self.with_means(|means| {
-            prove(
-                means.api,
-                means.manifest,
-                means.public,
-                version.map(v).as_ref(),
-                false,
-            )
-        })
+        self.prove_held(version, None)
     }
 
-    /// `feeds prove --archives`: the archives the old feeds name too, and each retained release.
-    pub fn prove_archives(&self) -> Result<Proved, Failure> {
-        self.with_means(|means| prove(means.api, means.manifest, means.public, None, true))
+    /// The same with the list of the release's files `release verify` checked.
+    pub fn prove_held(
+        &self,
+        version: Option<&str>,
+        held: Option<&Held>,
+    ) -> Result<Proved, Failure> {
+        let log = |_: &str| {};
+        crate::cli::prove_command(
+            || {
+                let runner = Runner::new(&self.github, self.scratch.path(), &log);
+                Api::new(runner, self.github.repo())
+            },
+            &self.manifest,
+            &self.public(),
+            version.map(v).as_ref(),
+            held,
+        )
     }
 
     /// What breaks the invariant now, read through the API as the publisher does.

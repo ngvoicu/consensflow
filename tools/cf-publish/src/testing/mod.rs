@@ -33,10 +33,10 @@ use crate::version::Version;
 pub use built::{
     archive_bytes, archive_name, archive_needing, archive_of, archive_signature, archive_with,
     built_files, built_files_declaring, built_files_of, download, folder_of, info_plist,
-    installer_name, latest_json, macho_needing, portable_name, published_assets, signed,
-    with_archive_url, Files, TempDir, DOWNLOADS,
+    installer_name, intel_macho_needing, latest_json, macho_needing, portable_name,
+    published_assets, signed, with_archive_url, Files, TempDir, DOWNLOADS,
 };
-pub use sim::{Call, Event, Github, Handle, Saved, Served, Snapshot, Spec, Stopped};
+pub use sim::{Call, Event, Github, Handle, Saved, Served, Snapshot, Spec, Stopped, When};
 
 /// The release the first bridge was cut for, which `update-alpha` is pinned to: an ordinary
 /// release made before the checking apps.

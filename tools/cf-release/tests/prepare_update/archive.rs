@@ -455,6 +455,21 @@ fn takes_a_program_that_needs_what_the_configuration_says_or_less() {
     }
 }
 
+/// T-2256's 54: the feed has one platform, darwin-aarch64, so an Intel build writes no entry.
+#[test]
+fn refuses_a_program_with_no_arm64_slice() {
+    let mut intel = macho_needing(15, 4);
+    intel[4..8].copy_from_slice(&0x0100_0007_u32.to_le_bytes());
+    let release = Release::of(&Spec {
+        executable: Some(intel),
+        ..Spec::default()
+    });
+    release.run(&[]).refused(
+        "ConsensFlow.app/Contents/MacOS/ConsensFlow has no arm64 slice: the feed's darwin-aarch64 entry is for Apple silicon, and a Mac could not open it\n",
+    );
+    assert!(!release.output.exists(), "nothing is written for it");
+}
+
 #[test]
 fn refuses_an_architecture_entry_of_the_plist_above_the_configuration() {
     let release = Release::of(&Spec {

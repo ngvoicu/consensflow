@@ -5,8 +5,9 @@
 //! The document, in one function ([`document_problems`]), is judged by what ConsensFlow's own
 //! tooling writes, and only that: a canonical semantic version that the channel accepts; notes of
 //! at most 64 KiB; a `pub_date` in RFC 3339; one `darwin-aarch64` entry with exactly a `url`, the
-//! release's own download address `https://github.com/<repo>/releases/download/v<version>/<file>`
-//! (no port, no user), and a base64 `signature`; a macOS minimum that reads, where one is
+//! address of the release's own archive and no other
+//! (`https://github.com/<repo>/releases/download/v<version>/ConsensFlow_<version>_aarch64.app.tar.gz`),
+//! and a base64 `signature`; a macOS minimum that reads, where one is
 //! declared; and no other field. It does not model every document the updater plugin would take:
 //! a document it refuses that the plugin takes only refuses a publication. The other direction is
 //! held by the app's differential test (`app/src-tauri/src/updates/differential.rs`): every
@@ -19,7 +20,7 @@
 use serde_json::Value;
 
 use crate::api::Release;
-use crate::assets::TARGET;
+use crate::assets::{name_of, ReleaseAssets, TARGET};
 use crate::manifest::numbers;
 use crate::sums::check_archive_signature;
 use crate::version::{Channel, Version};
@@ -107,32 +108,15 @@ pub fn is_base64(text: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/')
 }
 
-/// The archive address a latest.json names for the Mac, as the app requires it.
+/// The one address a document may give the Mac: its release's own archive in the repository
+/// being published, and no other file.
 fn address_problems(url: &str, repo: &str, version: &Version) -> Option<String> {
-    let wrong = |why: &str| {
-        Some(format!(
-            "its {TARGET} address {url} is not a ConsensFlow release file of {version}: {why}"
-        ))
-    };
-    let Some(rest) = url.strip_prefix("https://github.com/") else {
-        return wrong("it is not https://github.com/…");
-    };
-    if rest.contains(['?', '#', '@', '\\']) || url.chars().any(|c| c.is_control() || c == ' ') {
-        return wrong("it has a query, a fragment, a user or a stray character");
-    }
-    let prefix = format!("{repo}/releases/download/v{version}/");
-    let Some(file) = rest.strip_prefix(&prefix) else {
-        return wrong(&format!("it is not under {prefix}"));
-    };
-    if !file.ends_with(".app.tar.gz")
-        || !file.contains(version.as_str())
-        || !file
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-    {
-        return wrong("its file is not a versioned .app.tar.gz");
-    }
-    None
+    let own = format!(
+        "https://github.com/{repo}/releases/download/v{version}/{}",
+        name_of(&ReleaseAssets::of(version).archive)
+    );
+    (url != own)
+        .then(|| format!("its {TARGET} address {url} is not the archive of that release, {own}"))
 }
 
 /// What is wrong with `latest` as a feed's document for `channel`, as the installed app reads it:

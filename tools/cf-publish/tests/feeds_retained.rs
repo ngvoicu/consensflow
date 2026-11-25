@@ -66,10 +66,10 @@ fn a_retained_archive_replaced_by_other_bytes_and_missing_downloads_are_refused(
 fn the_proof_of_the_archives_holds_the_retained_releases_again() {
     let world = today();
     world.init().expect("init");
-    world.prove_archives().expect("healthy retained releases");
+    world.prove(None).expect("healthy retained releases");
     let tag = format!("v{STABLE_BEFORE}");
     world.github.remove(&tag, &installer_name(STABLE_BEFORE));
-    let said = world.prove_archives().expect_err("a download is gone");
+    let said = world.prove(None).expect_err("a download is gone");
     assert!(
         said.message().contains(&installer_name(STABLE_BEFORE)),
         "{said}"

@@ -1,0 +1,725 @@
+//! What a proof holds (T-2256's findings 47 to 54, and the amended rules): a command certifies
+//! only what it read, and holds everything it read to its last read. The changes are armed by name
+//! with an event the run reaches, and the kit fails a test whose change never fired.
+
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use cf_publish::digest::sha256_hex;
+use cf_publish::failure::Failure;
+use cf_publish::prove::{prove, Held};
+use cf_publish::testing::bridges::{today, World, BRANCH};
+use cf_publish::testing::{
+    archive_bytes, archive_name, built_files, intel_macho_needing, latest_json, published_assets,
+    signing, with_archive_url, Handle, Spec, When, AFTER_GUARD, ALPHA_BEFORE, BRIDGE, DOWNLOADS,
+    GUARD, STABLE_BEFORE,
+};
+use cf_publish::valid::signature_problems;
+use cf_publish::version::Channel;
+
+/// The commands that end in a proof. A freeze proves twice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Op {
+    Init,
+    Offer,
+    Freeze,
+    Prove,
+    ProveTag,
+}
+
+const ALL_OPS: [Op; 5] = [Op::Init, Op::Offer, Op::Freeze, Op::Prove, Op::ProveTag];
+
+impl Op {
+    /// How many proofs it ends in: each has its own last read.
+    fn proofs(self) -> usize {
+        if self == Op::Freeze {
+            2
+        } else {
+            1
+        }
+    }
+
+    /// The release the command is about.
+    fn own(self) -> &'static str {
+        if self == Op::Init {
+            ALPHA_BEFORE
+        } else {
+            GUARD
+        }
+    }
+
+    /// A world in which the command is the next thing to do.
+    fn setup(self) -> World {
+        let world = today();
+        if self != Op::Init {
+            world.init().expect("init");
+            world.publish(GUARD).expect("publish");
+        }
+        if matches!(self, Op::Freeze | Op::Prove | Op::ProveTag) {
+            world.offer(GUARD).expect("offer");
+        }
+        world
+    }
+
+    fn run(self, world: &World) -> Result<(), String> {
+        match self {
+            Op::Init => world.init().map(|_| ()),
+            Op::Offer => world.offer(GUARD).map(|_| ()),
+            Op::Freeze => world.freeze(Channel::Alpha).map(|_| ()),
+            Op::Prove => world.prove(None).map(|_| ()),
+            Op::ProveTag => world.prove(Some(GUARD)).map(|_| ()),
+        }
+        .map_err(|failure| failure.to_string())
+    }
+}
+
+/// Another document of `version`, valid for it: its notes say something else.
+fn other_document(world: &World, version: &str) -> Vec<u8> {
+    let held = world
+        .github
+        .asset(&format!("v{version}"), "latest.json")
+        .expect("a document");
+    let mut document: serde_json::Value = serde_json::from_slice(&held).expect("JSON");
+    document["notes"] = serde_json::json!("other release notes");
+    serde_json::to_vec(&document).expect("JSON")
+}
+
+/// The archive of `version` with one byte changed: its signature rejects it.
+fn other_archive(world: &World, version: &str) -> Vec<u8> {
+    let mut bytes = archive_bytes(version);
+    let last = bytes.len() - 1;
+    bytes[last] ^= 1;
+    let signature = world
+        .github
+        .asset(
+            &format!("v{version}"),
+            &format!("{}.sig", archive_name(version)),
+        )
+        .expect("a signature");
+    assert!(
+        !signature_problems(
+            signing::test_key(),
+            &signature,
+            &bytes,
+            &archive_name(version)
+        )
+        .is_empty(),
+        "the changed archive is one its signature rejects"
+    );
+    bytes
+}
+
+/// Replaces the file `name` of `version` (a new asset id), at the last read of every command
+/// listed, and expects each to fail, naming the file.
+fn each_last_read_fails(
+    ops: &[Op],
+    version: impl Fn(Op) -> &'static str,
+    name: impl Fn(&str) -> String,
+    with: impl Fn(&World, &str) -> Vec<u8>,
+) {
+    let mut held = Vec::new();
+    for &op in ops {
+        for nth in 1..=op.proofs() {
+            let world = op.setup();
+            let version = version(op);
+            let (tag, file) = (format!("v{version}"), name(version));
+            let bytes = with(&world, version);
+            world
+                .github
+                .arm("replaced at the last read", When::CallAfterReads(nth), {
+                    let (tag, file) = (tag.clone(), file.clone());
+                    move |github| github.set_asset(&tag, &file, bytes)
+                });
+            match op.run(&world) {
+                Ok(()) => held.push(format!("{op:?}, proof {nth}: certified")),
+                Err(said) if said.contains(&file) => {}
+                Err(said) => {
+                    held.push(format!("{op:?}, proof {nth}: does not name {file}: {said}"))
+                }
+            }
+        }
+    }
+    assert!(held.is_empty(), "{held:#?}");
+}
+
+/// Finding 47.
+#[test]
+fn a_versioned_latest_json_changed_at_the_last_read_fails_every_command() {
+    each_last_read_fails(
+        &ALL_OPS,
+        Op::own,
+        |_| "latest.json".to_string(),
+        other_document,
+    );
+}
+
+/// Finding 48: the Stable archive, which no Alpha command is about.
+#[test]
+fn an_unrelated_releases_archive_replaced_at_the_last_read_fails_every_command() {
+    each_last_read_fails(
+        &[Op::Offer, Op::Freeze, Op::Prove, Op::ProveTag],
+        |_| STABLE_BEFORE,
+        archive_name,
+        other_archive,
+    );
+}
+
+/// Finding 49: the archive a writing command verified, replaced and put back (a new asset id, the
+/// same bytes) before its next read.
+#[test]
+fn a_verified_archive_replaced_and_put_back_fails_the_command_at_once() {
+    let mut held = Vec::new();
+    for op in [Op::Init, Op::Offer, Op::Freeze] {
+        for nth in 1..=op.proofs() {
+            let world = op.setup();
+            let version = op.own();
+            let (tag, file) = (format!("v{version}"), archive_name(version));
+            let other = other_archive(&world, version);
+            let original = archive_bytes(version);
+            world
+                .github
+                .arm("replaced and put back", When::CallAfterReads(nth), {
+                    let (tag, file) = (tag.clone(), file.clone());
+                    move |github| {
+                        github.set_asset(&tag, &file, other);
+                        github.set_asset(&tag, &file, original);
+                    }
+                });
+            if op.run(&world).is_ok() {
+                held.push(format!("{op:?}, proof {nth}"));
+            }
+        }
+    }
+    assert!(held.is_empty(), "certified over a change: {held:?}");
+}
+
+/// Finding 47, the second way: an older tag offered again, its versioned document replaced after
+/// the plan verified it, before any address is read.
+#[test]
+fn an_older_tags_document_replaced_after_its_plan_fails_the_offer() {
+    const OLD: &str = "3.0.2-alpha.2";
+    let world = today();
+    world.init().expect("init");
+    for version in [OLD, GUARD] {
+        world.publish(version).expect("publish");
+        world.offer(version).expect("offer");
+    }
+    let tag = format!("v{OLD}");
+    let other = other_document(&world, OLD);
+    world
+        .github
+        .arm("the older document", When::PublicRead(1), {
+            let tag = tag.clone();
+            move |github| github.set_asset(&tag, "latest.json", other)
+        });
+    let said = world.offer(OLD).expect_err("a change").to_string();
+    assert!(
+        said.contains(&tag) && said.contains("latest.json"),
+        "{said}"
+    );
+}
+
+/// Finding 47, third: a retained signature replaced before the last read, by plain `feeds prove`.
+#[test]
+fn a_retained_signature_replaced_at_the_last_read_fails_the_plain_proof() {
+    let world = today();
+    world.init().expect("init");
+    let tag = format!("v{ALPHA_BEFORE}");
+    let file = format!("{}.sig", archive_name(ALPHA_BEFORE));
+    let older = world
+        .github
+        .asset(
+            &format!("v{BRIDGE}"),
+            &format!("{}.sig", archive_name(BRIDGE)),
+        )
+        .expect("a signature");
+    world.github.arm("the signature", When::CallAfterReads(1), {
+        let (tag, file) = (tag.clone(), file.clone());
+        move |github| github.set_asset(&tag, &file, older)
+    });
+    let said = world.prove(None).expect_err("a change").to_string();
+    assert!(said.contains(&file), "{said}");
+}
+
+/// Finding 53: the listing lists no digest, and the archive is replaced under the same asset id
+/// right after the command first read it (an event GitHub cannot produce; the record still ends a
+/// run that reads such bytes twice).
+#[test]
+fn an_archive_with_no_listed_digest_replaced_after_its_first_read_fails_every_command() {
+    let mut held = Vec::new();
+    for op in ALL_OPS {
+        let world = op.setup();
+        let version = op.own();
+        let (tag, file) = (format!("v{version}"), archive_name(version));
+        world.github.hide_all_digests(true);
+        let id = world.github.asset_id(&tag, &file).expect("an archive");
+        let other = other_archive(&world, version);
+        world.github.arm(
+            "the archive, under its id",
+            When::AfterCall(format!("releases/assets/{id}")),
+            {
+                let (tag, file) = (tag.clone(), file.clone());
+                move |github| github.put(&tag, &file, other)
+            },
+        );
+        match op.run(&world) {
+            Ok(()) => held.push(format!("{op:?}: certified")),
+            Err(said) if said.contains(&file) => {}
+            Err(said) => held.push(format!("{op:?}: does not name {file}: {said}")),
+        }
+    }
+    assert!(held.is_empty(), "{held:#?}");
+}
+
+/// What must not fail: another tag's Release run makes and fills its release while each command
+/// runs; nobody looked that release up.
+#[test]
+fn another_tags_publication_during_a_command_fails_nothing() {
+    let files = built_files(AFTER_GUARD);
+    let assets = published_assets(&files);
+    for op in [Op::Offer, Op::Freeze, Op::Prove, Op::ProveTag] {
+        let world = op.setup();
+        let assets = assets.clone();
+        world
+            .github
+            .arm("another tag", When::PublicRead(1), move |github| {
+                github.release(
+                    &format!("v{AFTER_GUARD}"),
+                    Spec::new().prerelease().assets(assets.iter()),
+                );
+            });
+        op.run(&world)
+            .unwrap_or_else(|said| panic!("{op:?}: a release nobody looked up failed it: {said}"));
+    }
+}
+
+/// Finding 51: the offer's dry run says "would be offered" of the document it was given, so it
+/// judges it by the one rule: the release's own archive and no other.
+#[test]
+fn the_dry_run_refuses_a_document_for_another_architectures_file() {
+    let world = today();
+    world.init().expect("init");
+    world.publish(GUARD).expect("publish");
+    let other = format!("{DOWNLOADS}/v{GUARD}/ConsensFlow_{GUARD}_x86_64.app.tar.gz");
+    let latest = with_archive_url(&world.latest(GUARD), &other);
+    let said = world
+        .would_offer(GUARD, latest.as_bytes())
+        .expect_err("a document the tag refuses")
+        .to_string();
+    assert!(said.contains(&other), "{said}");
+    // The control: the release's own document would be offered.
+    world
+        .would_offer(GUARD, world.latest(GUARD).as_bytes())
+        .expect("the release's own document");
+}
+
+/// The archive of `version` with an Intel program in it, under the name of the arm64 build.
+fn intel_archive(version: &str) -> Vec<u8> {
+    let layout = cf_publish::testing::bundle_layout();
+    let marker = format!("ConsensFlow.app/Contents/Resources/release-{version}");
+    let mut names: Vec<&str> = layout.iter().map(String::as_str).collect();
+    names.push(&marker);
+    cf_publish::testing::archive_with(
+        &names,
+        &[(
+            "ConsensFlow.app/Contents/MacOS/app",
+            intel_macho_needing("13.5"),
+        )],
+    )
+}
+
+/// Finding 54: an Intel build under the arm64 name is refused at the tag, before any write.
+#[test]
+fn an_intel_build_under_the_arm64_name_is_not_published() {
+    let world = today();
+    world.archive_is(GUARD, intel_archive(GUARD));
+    let writes = world.github.mutation_count();
+    let said = world
+        .publish(GUARD)
+        .expect_err("an Intel build")
+        .to_string();
+    assert!(
+        said.contains("MacOS/app") && said.contains("arm64"),
+        "{said}"
+    );
+    assert_eq!(world.github.mutation_count(), writes);
+}
+
+/// And by the proof of a release a feed names, whatever else holds: the one judge.
+#[test]
+fn an_intel_build_a_feed_names_fails_the_proof() {
+    let world = today();
+    world.init().expect("init");
+    let tag = format!("v{ALPHA_BEFORE}");
+    let name = archive_name(ALPHA_BEFORE);
+    let intel = intel_archive(ALPHA_BEFORE);
+    let signature = signing::sign(&intel, &name);
+    let latest = world
+        .github
+        .asset(&tag, "latest.json")
+        .map(|bytes| String::from_utf8(bytes).expect("text"))
+        .expect("a document")
+        .replace(
+            &cf_publish::testing::archive_signature(ALPHA_BEFORE),
+            &signature,
+        );
+    world.github.put(&tag, &name, &intel);
+    world
+        .github
+        .put(&tag, &format!("{name}.sig"), signature.as_bytes());
+    world.github.put(&tag, "latest.json", &latest);
+    world.github.put("feed-alpha", "latest.json", &latest);
+    let path = world.manifest.path(Channel::Alpha).to_string();
+    world.github.other_writer(
+        cf_publish::testing::bridges::BRANCH,
+        &[(&path, latest.as_bytes())],
+    );
+    let said = world.prove(None).expect_err("an Intel build").to_string();
+    assert!(
+        said.contains("MacOS/app") && said.contains("arm64"),
+        "{said}"
+    );
+}
+
+// ---- the last read, kind by kind -----------------------------------------------------------
+
+/// The library's proof, made once against one record: what the command's loop would try again,
+/// this fails.
+fn proved_once(world: &World) -> Result<(), Failure> {
+    world.with_means(|means| prove(means.api, means.manifest, means.public, None, None).map(|_| ()))
+}
+
+/// A change at the last read that only the read of one kind of entry can catch.
+fn caught_by_the_last_read(
+    what: &str,
+    hidden_digests: bool,
+    change: impl Fn(&Handle) + Send + 'static,
+) {
+    let world = Op::Prove.setup();
+    world.github.hide_all_digests(hidden_digests);
+    proved_once(&world).expect("the control holds");
+    world
+        .github
+        .arm(what, When::CallAfterReads(1), move |github| change(github));
+    let failure = proved_once(&world).expect_err("a change at the last read");
+    assert!(failure.is_moved(), "{what}: {failure}");
+    assert!(failure.message().contains(what), "{what}: {failure}");
+}
+
+#[test]
+fn the_last_read_reads_the_branch_again() {
+    caught_by_the_last_read("the branch feeds", false, |github| {
+        github.other_writer(BRANCH, &[]);
+    });
+}
+
+#[test]
+fn the_last_read_reads_the_commit_and_the_tree_again() {
+    caught_by_the_last_read("the commit", false, |github| {
+        let head = github.branch_at(BRANCH).expect("the branch");
+        github.rewrite_commit(&head);
+    });
+    caught_by_the_last_read("the tree", false, |github| {
+        let head = github.branch_at(BRANCH).expect("the branch");
+        github.rewrite_tree_of(&head);
+    });
+}
+
+#[test]
+fn the_last_read_reads_the_rules_again() {
+    caught_by_the_last_read("the rules of the branch", false, |github| {
+        github.protect(BRANCH, false)
+    });
+}
+
+#[test]
+fn the_last_read_looks_each_release_up_again() {
+    caught_by_the_last_read("the release v3.0.0", false, |github| {
+        github.set_asset("v3.0.0", "latest.json", latest_json(STABLE_BEFORE, "other"));
+    });
+}
+
+/// A file whose row lists no digest is held by nothing but its bytes: same id, same size.
+#[test]
+fn the_last_read_reads_a_file_with_no_listed_digest_again() {
+    let name = archive_name(STABLE_BEFORE);
+    let world = Op::Prove.setup();
+    let other = other_archive(&world, STABLE_BEFORE);
+    caught_by_the_last_read(
+        &format!("{name} of v{STABLE_BEFORE}"),
+        true,
+        move |github| {
+            github.put(&format!("v{STABLE_BEFORE}"), &name, other.clone());
+        },
+    );
+}
+
+// ---- a record that moved is spent ----------------------------------------------------------
+
+#[test]
+fn a_record_that_moved_answers_nothing_more() {
+    let world = Op::Offer.setup();
+    let tag = format!("v{GUARD}");
+    world.with_means(|means| {
+        let api = means.api;
+        let releases = api.releases().expect("a listing");
+        releases.of(&tag).expect("looked up");
+        world
+            .github
+            .set_asset(&tag, "latest.json", latest_json(GUARD, "other"));
+        let moved = api
+            .releases()
+            .expect("a listing")
+            .of(&tag)
+            .expect_err("it moved");
+        assert!(moved.is_moved(), "{moved}");
+        let calls = world.github.counts().0;
+        let spent = [
+            api.releases().expect_err("no listing").is_moved(),
+            api.branch(BRANCH).expect_err("no branch").is_moved(),
+            api.rules(BRANCH).expect_err("no rules").is_moved(),
+            api.create_blob(b"x").expect_err("no blob").is_moved(),
+            api.move_branch(BRANCH, "x")
+                .expect_err("no move")
+                .is_moved(),
+            api.release(&["edit", &tag, "--title", "x"], "editing")
+                .expect_err("no edit")
+                .is_moved(),
+            api.last_read().expect_err("no last read").is_moved(),
+        ];
+        assert_eq!(spent, [true; 7]);
+        assert_eq!(
+            world.github.counts().0,
+            calls,
+            "nothing was asked of GitHub"
+        );
+    });
+}
+
+/// The one call a spent record never refuses: the closing rename of a window this run opened.
+#[test]
+fn a_spent_record_still_closes_a_window_this_run_opened() {
+    let world = Op::Offer.setup();
+    let tag = format!("v{GUARD}");
+    world.with_means(|means| {
+        let api = means.api;
+        let releases = api.releases().expect("a listing");
+        releases.of(&tag).expect("looked up");
+        let feed = releases
+            .of("feed-alpha")
+            .expect("looked up")
+            .expect("there")
+            .clone();
+        let old = feed.asset("latest.json").expect("a file").clone();
+        // Not before the window: it is a write like any other.
+        world
+            .github
+            .set_asset(&tag, "latest.json", latest_json(GUARD, "other"));
+        api.releases()
+            .expect("a listing")
+            .of(&tag)
+            .expect_err("it moved");
+        assert!(api.rename(&old, "latest.json").is_err());
+        assert!(api.rename(&old, "latest.previous.json").is_err());
+    });
+    world.with_means(|means| {
+        let api = means.api;
+        let releases = api.releases().expect("a listing");
+        releases.of(&tag).expect("looked up");
+        let feed = releases
+            .of("feed-alpha")
+            .expect("looked up")
+            .expect("there")
+            .clone();
+        let old = feed.asset("latest.json").expect("a file").clone();
+        api.rename(&old, "latest.previous.json").expect("aside");
+        world
+            .github
+            .set_asset(&tag, "latest.json", latest_json(GUARD, "third"));
+        api.releases()
+            .expect("a listing")
+            .of(&tag)
+            .expect_err("it moved");
+        let aside = world
+            .github
+            .asset_id("feed-alpha", "latest.previous.json")
+            .expect("aside");
+        assert_eq!(aside, old.id);
+        api.rename(&old, "latest.json").expect("the window closes");
+        assert!(world.github.asset("feed-alpha", "latest.json").is_some());
+    });
+}
+
+// ---- dry runs and the writing commands' closing reads ---------------------------------------
+
+/// "Would be offered" is said of a plan that still held: the last read comes after it.
+#[test]
+fn a_dry_run_ends_with_the_last_read() {
+    let world = Op::Offer.setup();
+    let tag = format!("v{GUARD}");
+    let id = world
+        .github
+        .asset_id(&tag, &archive_name(GUARD))
+        .expect("an archive");
+    world.github.arm(
+        "a file replaced after the plan read it",
+        When::AfterCall(format!("releases/assets/{id}")),
+        {
+            let tag = tag.clone();
+            move |github| {
+                github.set_asset(
+                    &tag,
+                    &format!("ConsensFlow_{GUARD}_aarch64.dmg"),
+                    b"another",
+                )
+            }
+        },
+    );
+    let said = world
+        .would_offer(GUARD, world.latest(GUARD).as_bytes())
+        .map(|_| ())
+        .and_then(|()| {
+            world.with_means(|means| {
+                cf_publish::offer::offer(means, &tag, &cf_publish::offer::Source::Published, true)
+                    .map(|_| ())
+            })
+        })
+        .expect_err("a change");
+    assert!(said.is_moved(), "{said}");
+}
+
+/// A change the freeze's plan sees is no failure of the feed: nothing was written, and nothing is
+/// said of a feed that may lack its file.
+#[test]
+fn a_state_that_moves_in_the_freezes_plan_says_nothing_was_written() {
+    let world = Op::Freeze.setup();
+    let held = world
+        .github
+        .asset("feed-alpha", "latest.json")
+        .expect("a file");
+    let writes = world.github.mutation_count();
+    world.github.arm(
+        "the old feed's file replaced between the two listings",
+        When::AfterCall("releases?per_page=100&page=2".to_string()),
+        move |github| github.set_asset("feed-alpha", "latest.json", held),
+    );
+    let said = world.freeze(Channel::Alpha).expect_err("a change");
+    assert!(said.is_moved(), "{said}");
+    assert!(said.message().contains("nothing was written"), "{said}");
+    assert!(!said.message().contains("MAY HAVE NO"), "{said}");
+    assert_eq!(world.github.mutation_count(), writes);
+}
+
+#[test]
+fn the_freezes_title_edit_is_closed_as_the_same_release() {
+    let world = Op::Freeze.setup();
+    world.github.arm(
+        "a stray file beside the title edit",
+        When::AfterCall("release edit".to_string()),
+        |github| github.set_asset("feed-alpha", "notes.txt", b"somebody's"),
+    );
+    let said = world.freeze(Channel::Alpha).expect_err("a stray file");
+    assert!(said.message().contains("notes.txt"), "{said}");
+}
+
+#[test]
+fn the_close_command_closes_its_rename_and_ends_with_the_last_read() {
+    // A window: the old feed holds its staged file alone.
+    let windowed = || {
+        let world = Op::Freeze.setup();
+        let bridge = world.latest(GUARD).into_bytes();
+        world.github.remove("feed-alpha", "latest.json");
+        world
+            .github
+            .set_asset("feed-alpha", "latest.next.json", bridge);
+        world
+    };
+    let world = windowed();
+    world.close(Channel::Alpha).expect("closed");
+    for (name, change) in [
+        (
+            "a file added beside the rename",
+            Box::new(|github: &Handle| github.set_asset("feed-alpha", "notes.txt", b"x"))
+                as Box<dyn FnOnce(&Handle) + Send>,
+        ),
+        (
+            "an unrelated release changed after the rename",
+            Box::new(|github: &Handle| github.set_asset("v3.0.0", "extra", b"x")),
+        ),
+    ] {
+        let world = windowed();
+        world
+            .github
+            .arm(name, When::AfterCall("--method PATCH".to_string()), change);
+        let said = world.close(Channel::Alpha).expect_err(name);
+        assert!(said.is_moved(), "{name}: {said}");
+    }
+}
+
+// ---- the list `release verify` hands over --------------------------------------------------
+
+/// The name and SHA-256 of every file of `version`, as `release verify` writes them.
+fn held_files(world: &World, version: &str) -> Held {
+    let tag = format!("v{version}");
+    world
+        .github
+        .names(&tag)
+        .expect("the release")
+        .into_iter()
+        .map(|name| {
+            let bytes = world.github.asset(&tag, &name).expect("a file");
+            (name, sha256_hex(&bytes))
+        })
+        .collect()
+}
+
+/// Finding 50: the proof is held to the files verify checked, file for file. The release is made
+/// another consistent one, signed and all, which only the list can tell.
+#[test]
+fn the_proof_holds_the_release_to_the_files_release_verify_checked() {
+    let world = Op::Prove.setup();
+    let held = held_files(&world, GUARD);
+    world
+        .prove_held(Some(GUARD), Some(&held))
+        .expect("the files checked are the files held");
+    let tag = format!("v{GUARD}");
+    let name = archive_name(GUARD);
+    let mut extra = held.clone();
+    extra.remove(&format!("ConsensFlow_{GUARD}_aarch64.dmg"));
+    let mut more = held.clone();
+    more.insert("other".to_string(), sha256_hex(b"other"));
+    for (list, wanted) in [(&extra, "did not check"), (&more, "holds no other, which")] {
+        let said = world
+            .prove_held(Some(GUARD), Some(list))
+            .expect_err("a list that is not the release")
+            .to_string();
+        assert!(said.contains(wanted), "{said}");
+    }
+    // Another archive, signed, that the document and every file agree on.
+    let layout = cf_publish::testing::bundle_layout();
+    let mut names: Vec<&str> = layout.iter().map(String::as_str).collect();
+    names.push("ConsensFlow.app/Contents/Resources/another");
+    let other = cf_publish::testing::archive_of(&names);
+    let signature = signing::sign(&other, &name);
+    let latest = world
+        .github
+        .asset_text(&tag, "latest.json")
+        .replace(&cf_publish::testing::archive_signature(GUARD), &signature);
+    world.github.set_asset(&tag, &name, &other);
+    world
+        .github
+        .set_asset(&tag, &format!("{name}.sig"), signature.as_bytes());
+    world.github.set_asset(&tag, "latest.json", &latest);
+    world.github.put("feed-alpha", "latest.json", &latest);
+    let path = world.manifest.path(Channel::Alpha).to_string();
+    world
+        .github
+        .other_writer(BRANCH, &[(&path, latest.as_bytes())]);
+    world
+        .prove(Some(GUARD))
+        .expect("consistent without the list");
+    let said = world
+        .prove_held(Some(GUARD), Some(&held))
+        .expect_err("another archive")
+        .to_string();
+    assert!(said.contains(&name), "{said}");
+}
