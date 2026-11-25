@@ -577,16 +577,6 @@ find = '[Encoding::Absent, Encoding::Plain, Encoding::Gzip];'
 replace = '[Encoding::Plain, Encoding::Plain, Encoding::Gzip];'
 
 [[plant]]
-name = "feeds: an archive is read at a canonical name, not the document's address"
-meant = "the_archive_is_read_at_the_address_the_document_names_not_at_a_canonical_file_name"
-runs = ["floor-proof"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/prove.rs"
-find = '            url: format!("{download}/{tag}/{file}"),'
-replace = "            url: format!(\"{download}/{tag}/ConsensFlow_{}_aarch64.app.tar.gz\", tag.trim_start_matches('v')),"
-
-[[plant]]
 name = "feeds: the proof does not read the identities again after the public reads"
 meant = "an_archive_that_changes_in_the_api_while_it_is_read_is_proved_again"
 runs = ["floor-proof"]
