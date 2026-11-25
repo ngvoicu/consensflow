@@ -1183,3 +1183,29 @@ replace = '''
         minimum_problems(&Offer::of(version, manifest), manifest, latest)
             .into_iter()
             .filter(|_| false)'''
+
+[[plant]]
+name = "feeds: a failed read of what close serves is taken as advice"
+meant = "a_failed_read_of_the_bridges_file_at_the_last_read_fails_the_command"
+runs = ["record"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/freeze.rs"
+find = '            if serves(means.manifest, channel, &unread.object) {'
+replace = '            if false {'
+
+[[plant]]
+name = "feeds: close does not read the feeds it renamed again"
+meant = "a_failed_read_of_the_feed_close_renamed_fails_the_command_and_names_the_feed"
+runs = ["record"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/freeze.rs"
+find = '''
+    if closed {
+        served_feeds_hold_the_bridge(means, &planned)?;
+    }'''
+replace = '''
+    if closed && false {
+        served_feeds_hold_the_bridge(means, &planned)?;
+    }'''

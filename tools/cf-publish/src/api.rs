@@ -203,6 +203,35 @@ pub struct Blob {
     pub id: String,
 }
 
+/// What a read of the record was a read of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Object {
+    /// The listing of the releases, by which every release is looked up.
+    Listing,
+    /// A release, looked up by its tag.
+    Release(String),
+    /// A file of a release, read by its id.
+    File {
+        release: String,
+        name: String,
+    },
+    Branch(String),
+    Commit(String),
+    Tree(String),
+    /// The rules that bind a branch.
+    Rules(String),
+    /// The state of the feeds read as a whole (the branch, its rules, every release a feed names),
+    /// by a command that has read what it serves by itself before.
+    State,
+}
+
+/// A read of the last read that failed, and of what.
+#[derive(Clone, Debug)]
+pub struct Unread {
+    pub object: Object,
+    pub failure: Failure,
+}
+
 /// The publisher's reads and writes of GitHub, through `gh`, in the scratch folder of its runner.
 pub struct Api<'a> {
     runner: Runner<'a>,
@@ -841,10 +870,21 @@ impl<'a> Api<'a> {
     }
 
     /// The last read: everything in the record is read again, by the record's own entries. Nothing
-    /// in the run decides after it.
+    /// in the run decides after it. The first read that failed is its failure.
     pub fn last_read(&self) -> Result<(), Failure> {
+        match self.last_read_each()?.into_iter().next() {
+            None => Ok(()),
+            Some(unread) => Err(unread.failure),
+        }
+    }
+
+    /// The last read, saying which object each failed read was of. A state that moved under the
+    /// record ends it, as always; a read that fails for another reason (the object could not be
+    /// read again, as GitHub answers 404 or 503) is returned beside the others, by what it was a
+    /// read of, so that a command decides by what the object is and by nothing else.
+    pub fn last_read_each(&self) -> Result<Vec<Unread>, Failure> {
         let Some(record) = &self.record else {
-            return Ok(());
+            return Ok(Vec::new());
         };
         let (tags, assets, branches, commits, trees, rules) = {
             let record = record.borrow();
@@ -854,7 +894,7 @@ impl<'a> Api<'a> {
                 record
                     .assets
                     .iter()
-                    .map(|(id, read)| (*id, read.tag.clone()))
+                    .map(|(id, read)| (*id, read.tag.clone(), read.name.clone()))
                     .collect::<Vec<_>>(),
                 record.branches.keys().cloned().collect::<Vec<_>>(),
                 record.commits.keys().cloned().collect::<Vec<_>>(),
@@ -862,35 +902,68 @@ impl<'a> Api<'a> {
                 record.rules.keys().cloned().collect::<Vec<_>>(),
             )
         };
-        if !tags.is_empty() {
-            let listing = self.releases()?;
-            for tag in &tags {
-                listing.of(tag)?;
+        let mut unread = Vec::new();
+        // What a read said: a moved record ends the run; another failure is kept, by its object.
+        let mut settle = |object: Object, result: Result<(), Failure>| match result {
+            Err(failure) if failure.is_moved() => Err(failure),
+            Err(failure) => {
+                unread.push(Unread { object, failure });
+                Ok(())
             }
-            // A file whose row lists a digest is held by its row; one with none is read again.
-            for (id, tag) in &assets {
-                let found = listing
-                    .of(tag)?
-                    .and_then(|release| release.assets.iter().find(|asset| asset.id == *id));
-                if let Some(asset) = found {
-                    if asset.listed_sha256().is_none() {
-                        self.bytes(asset)?;
+            Ok(()) => Ok(()),
+        };
+        if !tags.is_empty() {
+            match self.releases() {
+                // Without the listing no release can be looked up again.
+                Err(failure) => settle(Object::Listing, Err(failure))?,
+                Ok(listing) => {
+                    for tag in &tags {
+                        settle(Object::Release(tag.clone()), listing.of(tag).map(|_| ()))?;
+                    }
+                    // A file whose row lists a digest is held by its row; one with none is read
+                    // again.
+                    for (id, tag, name) in &assets {
+                        let object = || Object::File {
+                            release: tag.clone(),
+                            name: name.clone(),
+                        };
+                        let found = match listing.of(tag) {
+                            Ok(release) => release.and_then(|release| {
+                                release.assets.iter().find(|asset| asset.id == *id)
+                            }),
+                            Err(failure) => {
+                                settle(object(), Err(failure))?;
+                                continue;
+                            }
+                        };
+                        if let Some(asset) = found.filter(|asset| asset.listed_sha256().is_none()) {
+                            settle(object(), self.bytes(asset).map(|_| ()))?;
+                        }
                     }
                 }
             }
         }
         for branch in &branches {
-            self.branch(branch)?;
+            settle(
+                Object::Branch(branch.clone()),
+                self.branch(branch).map(|_| ()),
+            )?;
         }
         for commit in &commits {
-            self.commit(commit)?;
+            settle(
+                Object::Commit(commit.clone()),
+                self.commit(commit).map(|_| ()),
+            )?;
         }
         for tree in &trees {
-            self.tree(tree)?;
+            settle(Object::Tree(tree.clone()), self.tree(tree).map(|_| ()))?;
         }
         for branch in &rules {
-            self.rules(branch)?;
+            settle(
+                Object::Rules(branch.clone()),
+                self.rules(branch).map(|_| ()),
+            )?;
         }
-        Ok(())
+        Ok(unread)
     }
 }

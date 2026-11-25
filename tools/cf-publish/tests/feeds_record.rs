@@ -1140,3 +1140,65 @@ fn a_failed_second_read_of_what_close_does_not_serve_is_said_as_the_first_is() {
         );
     }
 }
+
+// ---- finding 61: a failed read of what `close` serves is never said as advice ----------------
+
+/// T-2312's replay: with no digest listed, the read by id of the `latest.json` close has just
+/// renamed answers 404 at the last read (the file was deleted after the listing was read). Its feed
+/// is served, so the command fails, non-zero, with words that name the feed; it does not say
+/// "elsewhere" and end well.
+#[test]
+fn a_failed_read_of_the_feed_close_renamed_fails_the_command_and_names_the_feed() {
+    let world = windowed();
+    world.github.hide_all_digests(true);
+    let staged = world
+        .github
+        .asset_id("feed-alpha", "latest.next.json")
+        .expect("the staged file");
+    let mut reads = 0;
+    world.github.fail(move |args, _| {
+        let call = args.join(" ");
+        if call.contains(&format!("releases/assets/{staged}")) && !call.contains("PATCH") {
+            reads += 1;
+            // The first read is the plan's; the second is made after the rename.
+            if reads == 2 {
+                return Some("gh: Not Found (HTTP 404)".to_string());
+            }
+        }
+        None
+    });
+    let said = world
+        .close(Channel::Alpha)
+        .expect_err("a served file could not be read again");
+    assert!(said.message().contains("feed-alpha"), "{said}");
+    assert!(!said.message().contains("elsewhere"), "{said}");
+}
+
+/// The same for the others it serves: the bridge's own file, read again at the last read.
+#[test]
+fn a_failed_read_of_the_bridges_file_at_the_last_read_fails_the_command() {
+    let world = windowed();
+    world.github.hide_all_digests(true);
+    let archive = world
+        .github
+        .asset_id(&format!("v{GUARD}"), &archive_name(GUARD))
+        .expect("the bridge's archive");
+    let mut reads = 0;
+    world.github.fail(move |args, _| {
+        if args
+            .join(" ")
+            .contains(&format!("releases/assets/{archive}"))
+        {
+            reads += 1;
+            // The first read is the plan's; the one after the rename is the last read's.
+            if reads == 2 {
+                return Some("gh: Service Unavailable (HTTP 503)".to_string());
+            }
+        }
+        None
+    });
+    let said = world
+        .close(Channel::Alpha)
+        .expect_err("a served file could not be read again");
+    assert!(said.message().contains(&format!("v{GUARD}")), "{said}");
+}

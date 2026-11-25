@@ -44,7 +44,7 @@ use std::time::Duration;
 
 use std::collections::BTreeSet;
 
-use crate::api::{Asset, Release, ASIDE};
+use crate::api::{Asset, Object, Release, ASIDE};
 use crate::assets::{name_of, ReleaseAssets};
 use crate::failure::Failure;
 use crate::manifest::{Manifest, OldFeed};
@@ -694,13 +694,67 @@ fn close_plan(means: &Means, channel: Channel) -> Result<Planned, Failure> {
     })
 }
 
+/// What `close` serves, in one place: the bridge's release and its files, and the old feeds of the
+/// channel (the staged file and the `latest.json` it renames). The listing, by which each is looked
+/// up, is served too. The branch, its rules, another channel's releases and any other release a feed
+/// names are not.
+fn serves(manifest: &Manifest, channel: Channel, object: &Object) -> bool {
+    let bridge = format!("v{}", manifest.bridge(channel).version);
+    let ours = |tag: &str| {
+        tag == bridge
+            || manifest
+                .frozen_at_bridge(channel)
+                .iter()
+                .any(|feed| feed.name == tag)
+    };
+    match object {
+        Object::Listing => true,
+        Object::Release(tag) => ours(tag),
+        Object::File { release, .. } => ours(release),
+        Object::Branch(_)
+        | Object::Commit(_)
+        | Object::Tree(_)
+        | Object::Rules(_)
+        | Object::State => false,
+    }
+}
+
+/// Each old feed this run closed holds the bridge's bytes under `latest.json`, read again by its
+/// own id: a read that fails is the failure of the command, said with the feed's name.
+fn served_feeds_hold_the_bridge(means: &Means, planned: &Planned) -> Result<(), Failure> {
+    let listing = means.api.releases()?;
+    for feed in &planned.feeds {
+        let words = |why: String| {
+            Failure::new(format!(
+                "the window of {} was closed by this run's rename, and reading its {LATEST} again failed: {why}. The old feed may not hold its file: run `cf-publish feeds prove`",
+                feed.name
+            ))
+        };
+        let Some(asset) = listing
+            .public(&feed.name)?
+            .and_then(|release| release.asset(LATEST))
+        else {
+            return Err(words(format!("{} lists no {LATEST}", feed.name)));
+        };
+        match means.api.bytes(asset) {
+            Ok(bytes) if bytes == planned.bridge.bytes => {}
+            Ok(_) => return Err(words(format!("it is not the bridge's {LATEST}"))),
+            Err(failure) if failure.is_moved() => return Err(failure),
+            Err(failure) => return Err(words(failure.to_string())),
+        }
+    }
+    Ok(())
+}
+
 /// What is wrong with what `close` does not serve: the new feeds, the other old feeds and every
 /// release a feed names, judged as a feed serves it. A read that fails is said and stops nothing;
 /// a state that moved ends the run, as under every read.
 fn elsewhere(means: &Means, channel: Channel) -> Result<Vec<String>, Failure> {
     let manifest = means.manifest;
-    let unread = |what: &str, failure: Failure| {
-        if failure.is_moved() {
+    // A read that fails is said where the object is not one `close` serves; where it is, it is a
+    // failure of the command, and so is a state that moved.
+    let unread = |object: Object, what: &str, failure: Failure| {
+        if failure.is_moved() || serves(manifest, channel, &object) {
             Err(failure)
         } else {
             Ok(vec![format!("{what} could not be looked at: {failure}")])
@@ -708,7 +762,9 @@ fn elsewhere(means: &Means, channel: Channel) -> Result<Vec<String>, Failure> {
     };
     let world = match read(means.api, manifest) {
         Ok(world) => world,
-        Err(failure) => return unread("the feeds", failure),
+        // What `close` serves was read strictly before this (the plan, and the old feeds after
+        // the rename); the rest of the state is not served.
+        Err(failure) => return unread(Object::State, "the feeds", failure),
     };
     // The feeds this closes are the freeze's work until it ends.
     let ours = manifest.frozen_at_bridge(channel);
@@ -731,7 +787,7 @@ fn elsewhere(means: &Means, channel: Channel) -> Result<Vec<String>, Failure> {
     for tag in world.named.keys() {
         match retained::problems(means.api, &world.releases, tag, means.key, manifest) {
             Ok((wrong, _)) => found.extend(wrong),
-            Err(failure) => found.extend(unread(tag, failure)?),
+            Err(failure) => found.extend(unread(Object::Release(tag.clone()), tag, failure)?),
         }
     }
     Ok(found)
@@ -830,13 +886,24 @@ pub fn close(means: &Means, channel: Channel, dry_run: bool) -> Result<Closing, 
     // The window is closed (or, dry, would be): what is wrong elsewhere is looked at now, and
     // the last read is of everything read. A failure from here on says the window is closed.
     let closed = done.iter().any(|(_, did)| *did == Closed::Closed);
-    // A read of anything that fails is said, at the last read as at the first: only a state that
-    // moved under what was read fails the command.
+    // What it serves is read again, strictly: the feeds it renamed hold the bridge's bytes.
+    if closed {
+        served_feeds_hold_the_bridge(means, &planned)?;
+    }
+    // A read that fails is said where the object is not one `close` serves, at the last read as at
+    // the first; where it is, it fails the command. A state that moved fails it either way.
     let looked = elsewhere(means, channel).and_then(|mut found| {
-        match means.api.last_read() {
-            Ok(()) => {}
-            Err(failure) if failure.is_moved() => return Err(failure),
-            Err(failure) => found.push(format!("what was read could not be read again: {failure}")),
+        for unread in means.api.last_read_each()? {
+            if serves(means.manifest, channel, &unread.object) {
+                return Err(Failure::new(format!(
+                    "reading again what this close serves failed ({:?}): {}",
+                    unread.object, unread.failure
+                )));
+            }
+            found.push(format!(
+                "what was read could not be read again ({:?}): {}",
+                unread.object, unread.failure
+            ));
         }
         Ok(found)
     });
