@@ -1138,6 +1138,23 @@ fn a_failed_second_read_of_what_close_does_not_serve_is_said_as_the_first_is() {
             "{failing}: {:?}",
             closing.elsewhere
         );
+        if failing == 2 {
+            // The last read's: said in words, by what the object is.
+            assert!(
+                closing.elsewhere.iter().any(|said| said
+                    .starts_with("the rules of the branch feeds could not be read again: ")),
+                "{:?}",
+                closing.elsewhere
+            );
+            assert!(
+                closing
+                    .elsewhere
+                    .iter()
+                    .all(|said| !said.contains("Rules(")),
+                "{:?}",
+                closing.elsewhere
+            );
+        }
     }
 }
 
@@ -1201,4 +1218,13 @@ fn a_failed_read_of_the_bridges_file_at_the_last_read_fails_the_command() {
         .close(Channel::Alpha)
         .expect_err("a served file could not be read again");
     assert!(said.message().contains(&format!("v{GUARD}")), "{said}");
+    // The object is said in words, not as the program prints it.
+    assert!(
+        said.message().contains(&format!(
+            "reading the file {} of the release v{GUARD} again failed, and this close serves it: ",
+            archive_name(GUARD)
+        )),
+        "{said}"
+    );
+    assert!(!said.message().contains("File {"), "{said}");
 }

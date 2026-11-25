@@ -225,6 +225,24 @@ pub enum Object {
     State,
 }
 
+impl std::fmt::Display for Object {
+    /// The object in the words an operator reads.
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Object::Listing => write!(formatter, "the listing of the releases"),
+            Object::Release(tag) => write!(formatter, "the release {tag}"),
+            Object::File { release, name } => {
+                write!(formatter, "the file {name} of the release {release}")
+            }
+            Object::Branch(branch) => write!(formatter, "the branch {branch}"),
+            Object::Commit(commit) => write!(formatter, "the commit {commit}"),
+            Object::Tree(tree) => write!(formatter, "the tree {tree}"),
+            Object::Rules(branch) => write!(formatter, "the rules of the branch {branch}"),
+            Object::State => write!(formatter, "the state of the feeds"),
+        }
+    }
+}
+
 /// A read of the last read that failed, and of what.
 #[derive(Clone, Debug)]
 pub struct Unread {
@@ -965,5 +983,32 @@ impl<'a> Api<'a> {
             )?;
         }
         Ok(unread)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Object;
+
+    #[test]
+    fn an_object_is_said_in_words() {
+        let said = |object: Object| object.to_string();
+        assert_eq!(said(Object::Listing), "the listing of the releases");
+        assert_eq!(said(Object::Release("v3.0.7".into())), "the release v3.0.7");
+        assert_eq!(
+            said(Object::File {
+                release: "feed-alpha".into(),
+                name: "latest.json".into()
+            }),
+            "the file latest.json of the release feed-alpha"
+        );
+        assert_eq!(said(Object::Branch("feeds".into())), "the branch feeds");
+        assert_eq!(
+            said(Object::Rules("feeds".into())),
+            "the rules of the branch feeds"
+        );
+        assert_eq!(said(Object::Commit("abc".into())), "the commit abc");
+        assert_eq!(said(Object::Tree("def".into())), "the tree def");
+        assert_eq!(said(Object::State), "the state of the feeds");
     }
 }

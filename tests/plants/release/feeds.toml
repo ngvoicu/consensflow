@@ -1156,7 +1156,7 @@ runs = ["record"]
 file = "tools/cf-publish/src/freeze.rs"
 find = '''
             found.push(format!(
-                "what was read could not be read again ({:?}): {}",
+                "{} could not be read again: {}",
                 unread.object, unread.failure
             ));'''
 replace = '''

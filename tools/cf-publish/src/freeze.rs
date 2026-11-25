@@ -896,12 +896,12 @@ pub fn close(means: &Means, channel: Channel, dry_run: bool) -> Result<Closing, 
         for unread in means.api.last_read_each()? {
             if serves(means.manifest, channel, &unread.object) {
                 return Err(Failure::new(format!(
-                    "reading again what this close serves failed ({:?}): {}",
+                    "reading {} again failed, and this close serves it: {}",
                     unread.object, unread.failure
                 )));
             }
             found.push(format!(
-                "what was read could not be read again ({:?}): {}",
+                "{} could not be read again: {}",
                 unread.object, unread.failure
             ));
         }
