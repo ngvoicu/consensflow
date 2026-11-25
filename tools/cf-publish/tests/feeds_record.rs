@@ -638,16 +638,6 @@ fn the_freezes_title_edit_is_closed_as_the_same_release() {
 
 #[test]
 fn the_close_command_closes_its_rename_and_ends_with_the_last_read() {
-    // A window: the old feed holds its staged file alone.
-    let windowed = || {
-        let world = Op::Freeze.setup();
-        let bridge = world.latest(GUARD).into_bytes();
-        world.github.remove("feed-alpha", "latest.json");
-        world
-            .github
-            .set_asset("feed-alpha", "latest.next.json", bridge);
-        world
-    };
     let world = windowed();
     world.close(Channel::Alpha).expect("closed");
     for (name, change) in [
@@ -657,8 +647,8 @@ fn the_close_command_closes_its_rename_and_ends_with_the_last_read() {
                 as Box<dyn FnOnce(&Handle) + Send>,
         ),
         (
-            "an unrelated release changed after the rename",
-            Box::new(|github: &Handle| github.set_asset("v3.0.0", "extra", b"x")),
+            "the bridge changed after the rename",
+            Box::new(|github: &Handle| github.set_asset(&format!("v{GUARD}"), "extra", b"x")),
         ),
     ] {
         let world = windowed();
@@ -667,6 +657,7 @@ fn the_close_command_closes_its_rename_and_ends_with_the_last_read() {
             .arm(name, When::AfterCall("--method PATCH".to_string()), change);
         let said = world.close(Channel::Alpha).expect_err(name);
         assert!(said.is_moved(), "{name}: {said}");
+        assert!(world.bytes("feed-alpha").is_some(), "{name}: the window");
     }
 }
 
@@ -780,4 +771,141 @@ fn the_command_proves_again_from_nothing_where_the_record_moved() {
             github.other_writer(BRANCH, &[]);
         });
     world.prove(None).expect("the second try holds");
+}
+
+// ---- `close` judges only what it serves ----------------------------------------------------
+
+/// A window: the old feed holds its staged file, the bridge's own document, and no `latest.json`.
+fn windowed() -> World {
+    let world = Op::Freeze.setup();
+    let bridge = world.latest(GUARD).into_bytes();
+    world.github.remove("feed-alpha", "latest.json");
+    world
+        .github
+        .set_asset("feed-alpha", "latest.next.json", bridge);
+    world
+}
+
+/// A good bundle that nothing signed.
+fn unsigned_archive() -> Vec<u8> {
+    let layout = cf_publish::testing::bundle_layout();
+    let mut names: Vec<&str> = layout.iter().map(String::as_str).collect();
+    names.push("ConsensFlow.app/Contents/Resources/not-the-signed-one");
+    cf_publish::testing::archive_of(&names)
+}
+
+/// A window is open and a release `close` does not serve is broken: the window is ended all the
+/// same, since an old feed that answers 404 is worse than anything it could say of another one.
+#[test]
+fn a_release_close_does_not_serve_does_not_keep_the_window_open() {
+    let world = windowed();
+    world.github.set_asset(
+        &format!("v{STABLE_BEFORE}"),
+        &archive_name(STABLE_BEFORE),
+        unsigned_archive(),
+    );
+    let closing = world.close(Channel::Alpha).expect("the window is closed");
+    assert_eq!(
+        world.bytes("feed-alpha"),
+        Some(world.latest(GUARD).into_bytes())
+    );
+    // It says what it found there.
+    assert!(
+        closing
+            .elsewhere
+            .iter()
+            .any(|said| said.contains(&archive_name(STABLE_BEFORE))),
+        "{:?}",
+        closing.elsewhere
+    );
+}
+
+/// The files of the bridge that `close` does not serve are elsewhere too: the Windows installer is
+/// not what the old apps download.
+#[test]
+fn a_file_of_the_bridge_close_does_not_serve_does_not_keep_the_window_open() {
+    let world = windowed();
+    let setup = cf_publish::testing::installer_name(GUARD);
+    world.github.remove(&format!("v{GUARD}"), &setup);
+    let closing = world.close(Channel::Alpha).expect("the window is closed");
+    assert!(world.bytes("feed-alpha").is_some());
+    assert!(
+        closing.elsewhere.iter().any(|said| said.contains(&setup)),
+        "{:?}",
+        closing.elsewhere
+    );
+}
+
+/// What it does serve is judged: the bridge's archive, signature and document.
+#[test]
+fn close_refuses_a_bridge_it_could_not_serve() {
+    for (what, change) in [
+        (
+            "the archive",
+            Box::new(|world: &World| {
+                world.github.set_asset(
+                    &format!("v{GUARD}"),
+                    &archive_name(GUARD),
+                    unsigned_archive(),
+                )
+            }) as Box<dyn Fn(&World)>,
+        ),
+        (
+            "the signature",
+            Box::new(|world: &World| {
+                world.github.set_asset(
+                    &format!("v{GUARD}"),
+                    &format!("{}.sig", archive_name(GUARD)),
+                    signing::sign(b"other", "other"),
+                )
+            }),
+        ),
+        (
+            "the document",
+            Box::new(|world: &World| {
+                let other = world
+                    .latest(GUARD)
+                    .replace("\"macos\":\"13.5\"", "\"macos\":\"26.0\"");
+                world
+                    .github
+                    .set_asset(&format!("v{GUARD}"), "latest.json", &other);
+                world
+                    .github
+                    .set_asset("feed-alpha", "latest.next.json", &other);
+            }),
+        ),
+    ] {
+        let world = windowed();
+        change(&world);
+        let writes = world.github.mutation_count();
+        let said = world.close(Channel::Alpha).expect_err(what);
+        assert!(
+            said.message().starts_with("THE FEED feed-alpha"),
+            "{what}: {said}"
+        );
+        assert_eq!(world.github.mutation_count(), writes, "{what}: wrote");
+    }
+}
+
+/// `close` ends with the last read: a release it serves changed while it was looking elsewhere,
+/// where nothing lists it again, is caught by that read alone.
+#[test]
+fn close_ends_with_the_last_read_of_what_it_serves() {
+    let world = windowed();
+    let signature = world
+        .github
+        .asset_id(
+            &format!("v{STABLE_BEFORE}"),
+            &format!("{}.sig", archive_name(STABLE_BEFORE)),
+        )
+        .expect("a signature");
+    world.github.arm(
+        "the bridge retitled while close looks elsewhere",
+        When::AfterCall(format!("releases/assets/{signature}")),
+        |github| github.retitle(&format!("v{GUARD}"), "another title"),
+    );
+    let said = world.close(Channel::Alpha).expect_err("a change");
+    assert!(said.is_moved(), "{said}");
+    assert!(said.message().starts_with("the window is closed"), "{said}");
+    assert!(world.bytes("feed-alpha").is_some());
 }

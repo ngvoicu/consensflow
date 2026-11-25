@@ -23,11 +23,14 @@
 //! **Recovery writes nothing by itself.** A run that finds the feed with no `latest.json` that it
 //! did not itself open (a run stopped between the two renames, or one whose answer was lost) writes
 //! nothing: it prints the one closing command and stops. `feeds close --channel <c>` is that
-//! command, and it makes only the closing rename: it plans everything again (the bridge's release
-//! and files, its sums, the new feeds), holds the staged file's bytes to the bridge's own release,
-//! and only then renames the staged file to `latest.json`. It never deletes the staged file while
-//! the old address is empty, never uploads a document, and never installs any other file. A
-//! finished freeze (`feeds freeze`) then removes what is left, confirms and proves.
+//! command, and it makes only the closing rename. It judges what it serves and nothing else: the
+//! bridge's document (its minimum under the old feed's ceiling), its signature and its archive,
+//! and the staged file, held to the bridge's own `latest.json`. A command whose job is to end a
+//! window is not stopped by a release it does not touch: what is wrong elsewhere is looked at
+//! after the window is closed, said, and stops nothing; `feeds prove` judges it. It never deletes
+//! the staged file while the old address is empty, never uploads a document, and never installs
+//! any other file. A finished freeze (`feeds freeze`) then removes what is left, confirms and
+//! proves.
 //!
 //! What stays possible: if the process is stopped between steps 3 and 4, or step 4 keeps failing,
 //! the old feed answers 404 until the closing command is run. The apps that ask meanwhile say the
@@ -42,14 +45,15 @@ use std::time::Duration;
 use std::collections::BTreeSet;
 
 use crate::api::{Asset, Release, ASIDE};
+use crate::assets::{name_of, ReleaseAssets};
 use crate::failure::Failure;
 use crate::manifest::{Manifest, OldFeed};
 use crate::offer::{release_checks, Means};
 use crate::prove::prove;
 use crate::retained;
 use crate::rule::{minimum_problems, Offer};
-use crate::state::{named, new_problems, old_problems, read, LATEST};
-use crate::valid::document_problems;
+use crate::state::{named, new_problems, old_problems, problems, read, LATEST};
+use crate::valid::{document_problems, release_problems};
 use crate::version::{Channel, Version};
 
 /// The staged file, and the file kept aside while the feed is in the window.
@@ -620,17 +624,126 @@ pub enum Closed {
     Would,
 }
 
+/// What a `close` did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Closing {
+    /// What became of each old feed of the channel.
+    pub feeds: Vec<(String, Closed)>,
+    /// What is wrong with releases and feeds `close` does not serve: said, and stopping nothing.
+    pub elsewhere: Vec<String>,
+}
+
+/// What `close` serves, judged: the bridge's document, signature and archive. No other file of the
+/// bridge, no feed and no other release is judged here: a window is not left open over them.
+fn close_plan(means: &Means, channel: Channel) -> Result<Planned, Failure> {
+    let manifest = means.manifest;
+    let bridge_version = manifest.bridge(channel).version.clone();
+    let tag = format!("v{bridge_version}");
+    let releases = means.api.releases()?;
+    let mut found = Vec::new();
+    let mut bytes = Vec::new();
+    match releases.public(&tag)? {
+        None => found.push(format!("the bridge {tag} is not a public release")),
+        Some(release) => match release.asset(LATEST) {
+            None => found.push(format!("the bridge {tag} holds no {LATEST}")),
+            Some(asset) => {
+                bytes = means.api.bytes(asset)?;
+                found.extend(
+                    document_problems(
+                        &bytes,
+                        means.api.repo(),
+                        Some(channel),
+                        Some(&bridge_version),
+                    )
+                    .into_iter()
+                    .map(|problem| format!("{tag}'s latest.json: {problem}")),
+                );
+                found.extend(minimum_problems(
+                    &Offer::of(&bridge_version, manifest),
+                    manifest,
+                    &bytes,
+                ));
+                let file = name_of(&ReleaseAssets::of(&bridge_version).archive).to_string();
+                match retained::inspect(means.api, release, means.key, &bridge_version)? {
+                    None => found.push(format!(
+                        "the bridge {tag} does not hold {file} and {file}.sig"
+                    )),
+                    Some((inspected, signature)) => {
+                        found.extend(release_problems(&bytes, release, Some(&signature)));
+                        found.extend(inspected.problems(&bytes, &file));
+                    }
+                }
+            }
+        },
+    }
+    if !found.is_empty() {
+        return Err(Failure::new(format!(
+            "what would be served is not right:\n- {}",
+            found.join("\n- ")
+        )));
+    }
+    Ok(Planned {
+        channel,
+        bridge_version,
+        bridge: Bridged { bytes },
+        feeds: manifest
+            .frozen_at_bridge(channel)
+            .into_iter()
+            .cloned()
+            .collect(),
+    })
+}
+
+/// What is wrong with what `close` does not serve: the new feeds, the other old feeds and every
+/// release a feed names, judged as a feed serves it. A read that fails is said and stops nothing;
+/// a state that moved ends the run, as under every read.
+fn elsewhere(means: &Means, channel: Channel) -> Result<Vec<String>, Failure> {
+    let manifest = means.manifest;
+    let unread = |what: &str, failure: Failure| {
+        if failure.is_moved() {
+            Err(failure)
+        } else {
+            Ok(vec![format!("{what} could not be looked at: {failure}")])
+        }
+    };
+    let world = match read(means.api, manifest) {
+        Ok(world) => world,
+        Err(failure) => return unread("the feeds", failure),
+    };
+    // The feeds this closes are the freeze's work until it ends.
+    let ours = manifest.frozen_at_bridge(channel);
+    let mut found: Vec<String> = problems(&world, manifest, means.api.repo())
+        .into_iter()
+        .filter(|problem| !ours.iter().any(|feed| problem.contains(&feed.name)))
+        .collect();
+    let bridge = &manifest.bridge(channel).version;
+    let offered = world
+        .branch
+        .as_ref()
+        .and_then(|branch| branch.feed(channel))
+        .and_then(|held| named(&held.bytes));
+    if offered.as_ref().is_none_or(|offered| offered < bridge) {
+        found.push(format!(
+            "{} does not offer {bridge}",
+            manifest.path(channel)
+        ));
+    }
+    for tag in world.named.keys() {
+        match retained::problems(means.api, &world.releases, tag, means.key) {
+            Ok((wrong, _)) => found.extend(wrong),
+            Err(failure) => found.extend(unread(tag, failure)?),
+        }
+    }
+    Ok(found)
+}
+
 /// Closes a window, and does nothing else: the one command a freeze that left a feed with no
-/// `latest.json` prints. For each old feed of the channel that has no `latest.json`, everything is
-/// checked again (the plan of the freeze: the bridge's release, its files and sums, the new
-/// feeds), the staged file is read and held to the bridge's own bytes, and the staged file is
-/// renamed to `latest.json`: one call. The staged file is never deleted and no document is
-/// uploaded; where the staged file is missing or is not the bridge's, nothing is written.
-pub fn close(
-    means: &Means,
-    channel: Channel,
-    dry_run: bool,
-) -> Result<Vec<(String, Closed)>, Failure> {
+/// `latest.json` prints. For each old feed of the channel that has no `latest.json`, what it
+/// serves is judged again ([`close_plan`]), the staged file is read and held to the bridge's own
+/// bytes, and the staged file is renamed to `latest.json`: one call. The staged file is never
+/// deleted and no document is uploaded; where the staged file is missing or is not the bridge's,
+/// nothing is written. What is wrong elsewhere is looked at afterwards and stops nothing.
+pub fn close(means: &Means, channel: Channel, dry_run: bool) -> Result<Closing, Failure> {
     let open = open_windows(means, channel)?;
     let mut done: Vec<(String, Closed)> = Vec::new();
     for feed in means.manifest.frozen_at_bridge(channel) {
@@ -640,7 +753,10 @@ pub fn close(
     }
     if open.is_empty() {
         means.api.last_read()?;
-        return Ok(done);
+        return Ok(Closing {
+            feeds: done,
+            elsewhere: Vec::new(),
+        });
     }
     let still = |why: String| {
         Failure::new(format!(
@@ -648,7 +764,7 @@ pub fn close(
             window(&open.join(" AND "), channel, means.api.repo())
         ))
     };
-    let planned = plan(means, channel).map_err(|failure| {
+    let planned = close_plan(means, channel).map_err(|failure| {
         let said = still(failure.to_string());
         if failure.is_moved() {
             Failure::moved(said.message())
@@ -711,8 +827,22 @@ pub fn close(
         })?;
         done.push((feed.name.clone(), Closed::Closed));
     }
-    means.api.last_read()?;
-    Ok(done)
+    // The window is closed (or, dry, would be): what is wrong elsewhere is looked at now, and
+    // the last read is of everything read. A failure from here on says the window is closed.
+    let closed = done.iter().any(|(_, did)| *did == Closed::Closed);
+    let looked = elsewhere(means, channel).and_then(|found| {
+        means.api.last_read()?;
+        Ok(found)
+    });
+    match looked {
+        Ok(elsewhere) => Ok(Closing {
+            feeds: done,
+            elsewhere,
+        }),
+        Err(failure) if closed => Err(failure
+            .after("the window is closed: its staged file is now its latest.json. Then, though: ")),
+        Err(failure) => Err(failure),
+    }
 }
 
 /// Freezes the old feeds of `channel` at its bridge. With `dry_run` it plans and writes nothing.

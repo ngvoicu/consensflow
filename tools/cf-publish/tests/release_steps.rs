@@ -1111,3 +1111,57 @@ fn the_binary_holds_a_release_to_the_list_it_is_given() {
         ran.said()
     );
 }
+
+/// `feeds close`, the real command, over a release it does not serve and that is broken: it closes
+/// the window, says what it found, and says to run `feeds prove`.
+#[test]
+fn the_binary_closes_a_window_and_says_what_it_found_elsewhere() {
+    let world = today();
+    world.init().expect("init");
+    world.publish(GUARD).expect("publish");
+    world.offer(GUARD).expect("offer");
+    let bridge = world.latest(GUARD).into_bytes();
+    world.github.remove("feed-alpha", "latest.json");
+    world
+        .github
+        .set_asset("feed-alpha", "latest.next.json", bridge);
+    world.github.remove(
+        &format!("v{STABLE_BEFORE}"),
+        &cf_publish::testing::installer_name(STABLE_BEFORE),
+    );
+    let gh = gh_dir(Path::new(env!("CARGO_BIN_EXE_fake-gh")));
+    let (raw, download) = (
+        world.github.raw_base(BRANCH),
+        world.github.base().to_string(),
+    );
+    let ran = cf_publish::testing::run_binary(
+        Path::new(env!("CARGO_BIN_EXE_cf-publish")),
+        &[
+            "feeds",
+            "close",
+            "--repo",
+            "ngvoicu/consensflow",
+            "--channel",
+            "alpha",
+            "--raw-base",
+            &raw,
+            "--download-base",
+            &download,
+        ],
+        &[
+            ("GH_SIM", world.github.base()),
+            ("CF_PUBLISH_TEST_KEY", test_key()),
+            ("GH_TOKEN", "a-token"),
+            ("GH_REPO", world.github.repo()),
+        ],
+        Some(gh.path()),
+    );
+    assert_eq!(ran.status, 0, "{}", ran.said());
+    for wanted in [
+        "its staged file is now its latest.json",
+        "elsewhere, which does not stop the close: the retained release v3.0.0 holds no",
+        "run `cf-publish feeds prove`",
+    ] {
+        assert!(ran.stdout.contains(wanted), "{wanted}: {}", ran.said());
+    }
+}

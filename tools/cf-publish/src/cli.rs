@@ -17,7 +17,8 @@
 //!     once at each bridge: the old feed's last write
 //! cf-publish feeds close --channel alpha|stable [--dry-run]
 //!     closes the window a freeze left (the old feed with no latest.json), by one rename and
-//!     nothing else, after planning everything again
+//!     nothing else, after judging what it serves; what is wrong elsewhere it says, and it
+//!     stops nothing
 //! cf-publish feeds prove [--tag v<version> [--held <file>]]
 //!     writes nothing: judges every release a feed names, reads the five public addresses until
 //!     each serves what the API holds, and reads everything again; with --held, holds the release
@@ -483,7 +484,8 @@ fn feeds_run(
                 .and_then(Channel::from_name)
                 .ok_or_else(|| Failure::new("close needs --channel alpha or stable"))?;
             let mut closed = false;
-            for (feed, did) in close(&means, channel, dry)? {
+            let closing = close(&means, channel, dry)?;
+            for (feed, did) in closing.feeds {
                 closed |= did == Closed::Closed;
                 say(format!(
                     "{feed}: {}",
@@ -500,6 +502,16 @@ fn feeds_run(
                     "the window is closed: now run `cf-publish feeds freeze --channel {}` to finish the freeze",
                     channel.name()
                 ));
+            }
+            if !closing.elsewhere.is_empty() {
+                for problem in &closing.elsewhere {
+                    say(format!(
+                        "elsewhere, which does not stop the close: {problem}"
+                    ));
+                }
+                say(
+                    "run `cf-publish feeds prove`: not everything the feeds name holds".to_string(),
+                );
             }
         }
         Some("prove") => {

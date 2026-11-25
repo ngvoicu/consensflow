@@ -487,9 +487,9 @@ fn the_closing_rename_is_the_very_next_call_after_the_opening_one() {
 }
 
 #[test]
-fn close_plans_everything_again_so_an_unrelated_failing_read_stops_it_and_writes_nothing() {
-    // A run stopped at the opening rename. The branch's rules fail from then on: the command that
-    // closes the window checks everything again, so it stops, and nothing is written for it.
+fn close_is_stopped_by_a_failing_read_of_what_it_serves_and_by_no_other() {
+    // A run stopped at the opening rename. A read of what `close` serves that fails stops it, with
+    // nothing written; a read of anything else is said, and the window is closed.
     let probe = ready();
     let start = probe.github.calls().len();
     probe.freeze(Channel::Alpha).expect("clean");
@@ -507,20 +507,36 @@ fn close_plans_everything_again_so_an_unrelated_failing_read_stops_it_and_writes
     assert!(stopped.is_err_and(|payload| payload.is::<Stopped>()));
     world.github.clear_fail();
     assert_eq!(world.bytes(FEED), None, "stopped inside the window");
-    world
+    let archive = world
         .github
-        .fail_endpoint("rules/branches", "gh: Service Unavailable (HTTP 503)");
+        .asset_id(
+            &format!("v{GUARD}"),
+            &cf_publish::testing::archive_name(GUARD),
+        )
+        .expect("the bridge's archive");
+    world.github.fail_endpoint(
+        &format!("/releases/assets/{archive}"),
+        "gh: Service Unavailable (HTTP 503)",
+    );
     let writes = world.github.mutation_count();
     let said = world
         .close(Channel::Alpha)
-        .expect_err("it checks everything again");
+        .expect_err("what it serves cannot be read");
     assert!(said.message().starts_with("THE FEED feed-alpha"), "{said}");
     assert_eq!(world.github.mutation_count(), writes);
     world.github.clear_fail();
     world
+        .github
+        .fail_endpoint("rules/branches", "gh: Service Unavailable (HTTP 503)");
+    let closed = world
         .close(Channel::Alpha)
-        .expect("once the read answers it closes");
+        .expect("the rules are no file it serves");
     assert_eq!(world.bytes(FEED), Some(bridge_bytes(&world)));
+    assert!(
+        closed.elsewhere.iter().any(|said| said.contains("rules")),
+        "{:?}",
+        closed.elsewhere
+    );
 }
 
 #[test]

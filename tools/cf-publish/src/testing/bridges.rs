@@ -18,7 +18,7 @@ use super::{
 use crate::api::Api;
 use crate::assets::members_of;
 use crate::failure::Failure;
-use crate::freeze::{close, freeze, Closed, Frozen};
+use crate::freeze::{close, freeze, Closing, Frozen};
 use crate::gh::Runner;
 use crate::init::{init, Inited};
 use crate::manifest::{numbers, Manifest};
@@ -289,7 +289,7 @@ impl World {
     }
 
     /// `feeds close` of `channel`: the one rename that closes a freeze's window.
-    pub fn close(&self, channel: Channel) -> Result<Vec<(String, Closed)>, Failure> {
+    pub fn close(&self, channel: Channel) -> Result<Closing, Failure> {
         self.with_means(|means| close(means, channel, false))
     }
 

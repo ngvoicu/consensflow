@@ -1030,18 +1030,15 @@ replace = '        if let Err(why) = Ok::<(), String>(()).and_then(|()| { let _ 
 
 [[plant]]
 name = "feeds: the close command ends without the last read"
-meant = "the_close_command_closes_its_rename_and_ends_with_the_last_read"
+meant = "close_ends_with_the_last_read_of_what_it_serves"
 runs = ["record"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/freeze.rs"
 find = '''
-    means.api.last_read()?;
-    Ok(done)
-}'''
-replace = '''
-    Ok(done)
-}'''
+        means.api.last_read()?;
+        Ok(found)'''
+replace = '        Ok(found)'
 
 [[plant]]
 name = "feeds: the freeze's closing read is not held to the bridge's bytes"
@@ -1077,3 +1074,37 @@ runs = ["xtask-verify"]
 file = "tools/xtask/src/release/publisher.rs"
 find = '            words.extend(["--held", list.as_str()]);'
 replace = '            let _ = list;'
+
+[[plant]]
+name = "feeds: close is stopped by a release it does not serve"
+meant = "a_release_close_does_not_serve_does_not_keep_the_window_open"
+runs = ["record"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/freeze.rs"
+find = '    let planned = close_plan(means, channel).map_err('
+replace = '    let planned = plan(means, channel).map_err('
+
+[[plant]]
+name = "feeds: close serves an archive it does not verify"
+meant = "close_refuses_a_bridge_it_could_not_serve"
+runs = ["record"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/freeze.rs"
+find = '                        found.extend(inspected.problems(&bytes, &file));'
+replace = '                        let _ = inspected;'
+
+[[plant]]
+name = "feeds: close says nothing of a release it does not serve"
+meant = "a_release_close_does_not_serve_does_not_keep_the_window_open"
+runs = ["record"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/freeze.rs"
+find = '''
+    for tag in world.named.keys() {
+        match retained::problems('''
+replace = '''
+    for tag in world.named.keys().take(0) {
+        match retained::problems('''
