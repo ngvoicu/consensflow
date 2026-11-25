@@ -399,12 +399,8 @@ fn the_feeds_are_the_provers_and_no_public_address_is_read_here() {
         .iter()
         .filter(|line| line.contains("cf-publish"))
         .collect();
-    let held = world
-        .root
-        .join("app/src-tauri/target/verify")
-        .join(format!("{TAG}.held"));
-    let proof = format!("{} --held {}", prove_line(Some(TAG)), held.display());
-    assert_eq!(proofs, [&proof], "{lines:#?}");
+    let held = held_path(&world, &proofs);
+    assert_eq!(proofs.len(), 1, "{lines:#?}");
     let downloaded = fake.when(&format!("gh release download {TAG} ")).unwrap();
     assert!(downloaded < fake.when(&prove_line(Some(TAG))).unwrap());
     // The list is the name and SHA-256 of every file verify downloaded and checked, and the
@@ -431,6 +427,53 @@ fn the_feeds_are_the_provers_and_no_public_address_is_read_here() {
             .all(|line| !line.starts_with("curl") && !line.contains("/contents/")),
         "{lines:#?}"
     );
+}
+
+/// The list a proof line names: after `--held`, under the checkout's verify folder, and the proof's
+/// own words before it.
+fn held_path(world: &World, proofs: &[&String]) -> std::path::PathBuf {
+    let (words, list) = proofs[0]
+        .split_once(" --held ")
+        .expect("a proof with a list");
+    assert_eq!(words, prove_line(Some(TAG)));
+    let list = std::path::PathBuf::from(list);
+    assert_eq!(
+        list.parent().unwrap(),
+        world.root.join("app/src-tauri/target/verify")
+    );
+    list
+}
+
+/// T-2299's 58: two verifications in one checkout (two shells, two jobs) each hold their own list,
+/// so one can never be handed the other's, and one's removal never fails the other's.
+#[test]
+fn each_verification_has_a_list_of_its_own() {
+    let mut paths = Vec::new();
+    for _ in 0..2 {
+        let (world, mut fake) = published();
+        verified(&world, &mut fake, VERSION).0.unwrap();
+        let lines = fake.lines();
+        let proofs: Vec<_> = lines
+            .iter()
+            .filter(|line| line.contains("cf-publish"))
+            .collect();
+        paths.push(held_path(&world, &proofs));
+    }
+    // Two runs of one checkout: the second's world is another folder, so compare the names.
+    let names: Vec<_> = paths
+        .iter()
+        .map(|path| path.file_name().unwrap().to_owned())
+        .collect();
+    assert_ne!(names[0], names[1], "{names:?}");
+    for path in &paths {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(
+            name.starts_with(&format!("{TAG}."))
+                && name.ends_with(".held")
+                && name != format!("{TAG}.held"),
+            "{name}"
+        );
+    }
 }
 
 #[test]

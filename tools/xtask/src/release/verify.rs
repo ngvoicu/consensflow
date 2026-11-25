@@ -183,7 +183,14 @@ impl Release<'_> {
             .join("src-tauri")
             .join("target")
             .join("verify");
-        let list = parent.join(format!("v{version}.held"));
+        // One of this verification's own: another run in the same checkout has its own, so neither
+        // is handed the other's files nor fails at removing the other's.
+        static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let list = parent.join(format!(
+            "v{version}.{}.{}.held",
+            std::process::id(),
+            COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
         let text: String = files
             .iter()
             .map(|(name, hash)| format!("{hash}  {name}\n"))
