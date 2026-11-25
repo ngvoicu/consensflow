@@ -99,6 +99,8 @@ fn a_freeze_holds_the_old_feed_to_the_bridge_it_planned_not_to_whatever_it_then_
     );
     let said = refusal(world.freeze(Channel::Alpha));
     assert!(said.contains("feed-alpha"), "{said}");
+    // The feed has its file by then: the failure of the closing read does not say it may not.
+    assert!(!said.contains("MAY HAVE NO"), "{said}");
 }
 
 #[test]

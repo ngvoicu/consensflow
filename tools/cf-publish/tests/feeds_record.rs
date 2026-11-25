@@ -626,12 +626,14 @@ fn a_state_that_moves_in_the_freezes_plan_says_nothing_was_written() {
 fn the_freezes_title_edit_is_closed_as_the_same_release() {
     let world = Op::Freeze.setup();
     world.github.arm(
-        "a stray file beside the title edit",
+        "the title changed again right after the edit",
         When::AfterCall("release edit".to_string()),
-        |github| github.set_asset("feed-alpha", "notes.txt", b"somebody's"),
+        |github| github.retitle("feed-alpha", "somebody's title"),
     );
-    let said = world.freeze(Channel::Alpha).expect_err("a stray file");
-    assert!(said.message().contains("notes.txt"), "{said}");
+    let said = world
+        .freeze(Channel::Alpha)
+        .expect_err("not the title the run wrote");
+    assert!(said.message().contains("somebody's title"), "{said}");
 }
 
 #[test]
@@ -747,7 +749,12 @@ fn a_release_a_feed_names_with_an_archive_its_signature_rejects_fails_every_comm
     for op in [Op::Offer, Op::Freeze, Op::Prove, Op::ProveTag] {
         let world = op.setup();
         let name = archive_name(STABLE_BEFORE);
-        let other = other_archive(&world, STABLE_BEFORE);
+        // A good bundle, read as any other: only its signature can tell that it is not the one
+        // signed.
+        let layout = cf_publish::testing::bundle_layout();
+        let mut names: Vec<&str> = layout.iter().map(String::as_str).collect();
+        names.push("ConsensFlow.app/Contents/Resources/not-the-signed-one");
+        let other = cf_publish::testing::archive_of(&names);
         world
             .github
             .set_asset(&format!("v{STABLE_BEFORE}"), &name, other);

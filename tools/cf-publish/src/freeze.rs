@@ -761,7 +761,9 @@ pub fn freeze(
             &planned.bridge_version,
         )
         .map_err(dressed)?;
-        close_frozen(means, feed, &planned.bridge).map_err(dressed)?;
+        // The feed has its file by now (`forward` ended on it): what this read finds is said as
+        // it is, and nothing of a feed that may lack its file.
+        close_frozen(means, feed, &planned.bridge)?;
         done.push((feed.name.clone(), frozen));
     }
     // Confirm through the API, prove, title, prove again.

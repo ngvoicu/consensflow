@@ -1209,6 +1209,15 @@ replace = '''
         let _ = &parent;
         let report = checked?;'''
 
+[[plant.edit]]
+file = "tools/xtask/src/release/verify.rs"
+find = '''
+        let _ = fs::remove_dir(&parent);
+        let proved = proved?;'''
+replace = '''
+        let _ = &parent;
+        let proved = proved?;'''
+
 [[plant]]
 name = "release: a flag is taken for the version to verify"
 meant = "the_command_takes_the_version_alone"

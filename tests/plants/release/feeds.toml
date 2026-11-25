@@ -757,7 +757,7 @@ replace = '''    if encoding != Encoding::Absent {
 '''
 
 [[plant]]
-name = "feeds: a tag's expected archive is the identity the release lists, not the bytes built"
+name = "feeds: a tag's expected archive is what is read, not the bytes built"
 meant = "an_archive_digest_that_changes_back_does_not_choose_what_the_tag_expects"
 runs = ["release-steps"]
 
@@ -767,7 +767,8 @@ find = '''
     let wanted = archive.sha256();
 '''
 replace = '''
-    let wanted = &sha256(&url, encoding).map_or_else(|_| archive.sha256().to_string(), |hash| hash);
+    let taken = sha256(&url, encoding).map_or_else(|_| archive.sha256().to_string(), |hash| hash);
+    let wanted: &str = &taken;
 '''
 
 [[plant]]

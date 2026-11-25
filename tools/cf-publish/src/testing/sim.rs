@@ -718,6 +718,13 @@ impl Handle {
         self.state().releases[tag].prerelease
     }
 
+    /// A release's title changed where it is, as no `gh` call of the publisher does.
+    pub fn retitle(&self, tag: &str, title: &str) {
+        let mut state = self.state();
+        let one = state.releases.get_mut(tag).expect("the release is there");
+        one.title = title.to_string();
+    }
+
     pub fn title(&self, tag: &str) -> String {
         self.state().releases[tag].title.clone()
     }
