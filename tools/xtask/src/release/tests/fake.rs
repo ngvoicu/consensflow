@@ -451,6 +451,8 @@ pub struct Fake {
     /// What the prover says is wrong, beside what it finds of the feeds; none, and it holds
     /// where the feeds do.
     pub prove_fails: Option<&'static str>,
+    /// The list `--held` named, as the prover read it.
+    pub held: std::cell::RefCell<Option<String>>,
     /// How each run of a workflow by an event ends; `success` where none is named.
     pub conclusions: BTreeMap<(&'static str, &'static str), &'static str>,
     /// The job and the step that fail a run of a workflow by an event that does
@@ -525,6 +527,7 @@ impl Fake {
             keeps_plans: true,
             plan_with: None,
             prove_fails: None,
+            held: Default::default(),
             conclusions: BTreeMap::new(),
             failed_steps: BTreeMap::new(),
             ci_jobs: vec![
@@ -1057,6 +1060,11 @@ impl Fake {
         let tag = match rest.as_slice() {
             [] => None,
             ["--tag", tag] => Some(*tag),
+            ["--tag", tag, "--held", list] => {
+                let list = fs::read_to_string(list).expect("the list `--held` names is there");
+                *self.held.borrow_mut() = Some(list);
+                Some(*tag)
+            }
             _ => panic!("the prover is asked what it does not take: {words:?}"),
         };
         let manifest = test_manifest();

@@ -254,7 +254,7 @@ impl Release<'_> {
     /// Refuses to go on unless `cf-publish feeds prove` holds: every public address serves what
     /// the API holds, before anything of `version` is tagged or pushed.
     fn proved_before(&mut self, version: &str) -> Result<(), Error> {
-        match self.prove(None)? {
+        match self.prove(None, None)? {
             Ok(proved) => {
                 self.say(&format!("prove: {proved}"));
                 Ok(())

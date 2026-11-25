@@ -1023,3 +1023,91 @@ mod the_plan_ci_keeps_run_as_written {
         assert!(ran.stdout.contains(kept.trim()), "{}", ran.stdout);
     }
 }
+
+/// `feeds prove --tag vX --held <file>`, the real command: the file names the release's files by
+/// SHA-256 and the proof holds the release to them, and a word that cannot be held is refused.
+#[test]
+fn the_binary_holds_a_release_to_the_list_it_is_given() {
+    let world = today();
+    world.init().expect("init");
+    world.publish(GUARD).expect("publish");
+    world.offer(GUARD).expect("offer");
+    let tag = format!("v{GUARD}");
+    let dir = TempDir::new("held");
+    let gh = gh_dir(Path::new(env!("CARGO_BIN_EXE_fake-gh")));
+    let (raw, download) = (
+        world.github.raw_base(BRANCH),
+        world.github.base().to_string(),
+    );
+    let list = |edit: &dyn Fn(String) -> String| {
+        let text: String = world
+            .github
+            .names(&tag)
+            .expect("the release")
+            .iter()
+            .map(|name| {
+                let bytes = world.github.asset(&tag, name).expect("a file");
+                format!("{}  {name}\n", sha256_hex(&bytes))
+            })
+            .collect();
+        let path = dir.path().join("held");
+        fs::write(&path, edit(text)).unwrap();
+        path.to_string_lossy().into_owned()
+    };
+    let prove = |extra: &[&str]| {
+        let mut args = vec!["feeds", "prove", "--repo", "ngvoicu/consensflow"];
+        args.extend([
+            "--raw-base",
+            raw.as_str(),
+            "--download-base",
+            download.as_str(),
+        ]);
+        args.extend(["--attempts", "2", "--wait", "1", "--pause", "0"]);
+        args.extend(extra);
+        cf_publish::testing::run_binary(
+            Path::new(env!("CARGO_BIN_EXE_cf-publish")),
+            &args,
+            &[
+                ("GH_SIM", world.github.base()),
+                ("CF_PUBLISH_TEST_KEY", test_key()),
+                // The stand-in's own words, never a real token.
+                ("GH_TOKEN", "a-token"),
+                ("GH_REPO", world.github.repo()),
+            ],
+            Some(gh.path()),
+        )
+    };
+    let held = list(&|text| text);
+    let ran = prove(&["--tag", &tag, "--held", &held]);
+    assert_eq!(ran.status, 0, "{}", ran.said());
+    let held = list(&|text| {
+        let line = text.lines().next().unwrap().to_string();
+        text.replace(&line[..64], &"0".repeat(64))
+    });
+    let ran = prove(&["--tag", &tag, "--held", &held]);
+    assert_eq!(ran.status, 1, "{}", ran.said());
+    assert!(
+        ran.said().contains("release verify checked"),
+        "{}",
+        ran.said()
+    );
+    for (extra, wanted) in [
+        (vec!["--held", held.as_str()], "--held needs the --tag"),
+        (
+            vec!["--tag", tag.as_str(), "--held", "/nonexistent/held"],
+            "could not read",
+        ),
+    ] {
+        let ran = prove(&extra);
+        assert_eq!(ran.status, 1, "{}", ran.said());
+        assert!(ran.said().contains(wanted), "{}", ran.said());
+    }
+    let held = list(&|_| "not a list\n".to_string());
+    let ran = prove(&["--tag", &tag, "--held", &held]);
+    assert!(
+        ran.said()
+            .contains("is not a SHA-256, two spaces and a file name"),
+        "{}",
+        ran.said()
+    );
+}

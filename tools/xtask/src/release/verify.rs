@@ -26,7 +26,10 @@
 //! 4. the feeds, by the publisher's prover, `cf-publish feeds prove --tag
 //!    v<version>`: every public address serves what the API holds, each feed the
 //!    release is offered on names it or a later authentic release, and its archive
-//!    downloads to its listed hash. This command reads no feed of its own.
+//!    downloads as the bytes that verified. This command reads no feed of its own.
+//!    It hands the prover the name and SHA-256 of every file it checked
+//!    (`--held`), which holds the release to them file for file: the archive the
+//!    public serves is the one verified here, or the command fails.
 //!
 //! Every problem found is said, not the first alone: a release that does not verify
 //! is refused with all of them. A `SHA256SUMS` with rows that do not read is said
@@ -34,6 +37,7 @@
 //! that reads. A release that cannot be read at all (no such release, no
 //! `SHA256SUMS`, a tag nobody has) is refused as it is.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Read};
@@ -65,6 +69,8 @@ pub(super) struct Report {
     pub held: Vec<String>,
     /// What did not, as sentences.
     pub problems: Vec<String>,
+    /// Every file downloaded, by name, with the SHA-256 of its bytes as hashed here.
+    pub files: BTreeMap<String, String>,
 }
 
 /// The version `release <verb>` (`verify`, `offer`) was given: one, a canonical one.
@@ -98,7 +104,7 @@ pub(super) fn version_of(args: &[OsString], verb: &str) -> Result<String, Failur
 pub(super) fn release(release: &mut Release, version: &str) -> Result<String, Error> {
     let mut report = release.verify(version)?;
     let tag = format!("v{version}");
-    match release.prove(Some(version))? {
+    match release.prove_files(version, &report.files)? {
         Ok(proved) => report
             .held
             .push(format!("cf-publish feeds prove --tag {tag}: {proved}")),
@@ -164,6 +170,40 @@ impl Release<'_> {
         Ok(report)
     }
 
+    /// The proof of the feeds for `version`, with the list of the `files` verify checked: written
+    /// beside the folder they were downloaded into, given to the prover, and removed.
+    fn prove_files(
+        &mut self,
+        version: &str,
+        files: &BTreeMap<String, String>,
+    ) -> Result<Result<String, String>, Error> {
+        let parent = self
+            .root
+            .join("app")
+            .join("src-tauri")
+            .join("target")
+            .join("verify");
+        let list = parent.join(format!("v{version}.held"));
+        let text: String = files
+            .iter()
+            .map(|(name, hash)| format!("{hash}  {name}\n"))
+            .collect();
+        let failed = |action, source| Error::File {
+            action,
+            path: list.clone(),
+            source,
+        };
+        fs::create_dir_all(&parent).map_err(|source| failed("make", source))?;
+        fs::write(&list, text).map_err(|source| failed("write", source))?;
+        let proved = self.prove(Some(version), Some(&list));
+        let removed = fs::remove_file(&list);
+        // The folder that held it, once nothing else is in it.
+        let _ = fs::remove_dir(&parent);
+        let proved = proved?;
+        removed.map_err(|source| failed("remove", source))?;
+        Ok(proved)
+    }
+
     /// The same, with the release's files downloaded into `folder`.
     fn verify_in(&mut self, version: &str, tag: &str, folder: &Path) -> Result<Report, Error> {
         let in_folder = folder.to_string_lossy().into_owned();
@@ -186,6 +226,10 @@ impl Release<'_> {
             )));
         }
         let mut report = Report::default();
+        for name in &names {
+            let hash = sha256_of(&folder.join(name))?;
+            report.files.insert(name.clone(), hash);
+        }
         self.check_sums(folder, &names, &mut report)?;
         self.check_sums_signature(version, tag, folder, &names, &mut report)?;
 

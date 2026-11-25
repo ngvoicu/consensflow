@@ -399,9 +399,32 @@ fn the_feeds_are_the_provers_and_no_public_address_is_read_here() {
         .iter()
         .filter(|line| line.contains("cf-publish"))
         .collect();
-    assert_eq!(proofs, [&prove_line(Some(TAG))], "{lines:#?}");
+    let held = world
+        .root
+        .join("app/src-tauri/target/verify")
+        .join(format!("{TAG}.held"));
+    let proof = format!("{} --held {}", prove_line(Some(TAG)), held.display());
+    assert_eq!(proofs, [&proof], "{lines:#?}");
     let downloaded = fake.when(&format!("gh release download {TAG} ")).unwrap();
     assert!(downloaded < fake.when(&prove_line(Some(TAG))).unwrap());
+    // The list is the name and SHA-256 of every file verify downloaded and checked, and the
+    // folder it was in is gone afterwards.
+    let listed: String = fake.releases[TAG]
+        .iter()
+        .map(|(name, bytes)| format!("{}  {name}\n", super::fake::sha256(bytes)))
+        .collect();
+    let given = fake
+        .held
+        .borrow()
+        .clone()
+        .expect("the prover was given a list");
+    let sorted = |text: &str| {
+        let mut rows: Vec<&str> = text.lines().collect();
+        rows.sort_by_key(|row| row.split_once("  ").map(|(_, name)| name));
+        rows.join("\n")
+    };
+    assert_eq!(sorted(&given), sorted(&listed));
+    assert!(!held.exists(), "the list is removed with the proof");
     assert!(
         lines
             .iter()

@@ -60,7 +60,7 @@ impl Release<'_> {
             .feeds_run(&main, version)
             .map_err(|error| stopped(error, left))?;
         let proved = match self
-            .prove(Some(version))
+            .prove(Some(version), None)
             .map_err(|error| stopped(error, left))?
         {
             Ok(proved) => proved,

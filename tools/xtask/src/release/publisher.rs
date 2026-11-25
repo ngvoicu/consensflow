@@ -4,6 +4,8 @@
 //! state through the API, then every public address as an app does, until each serves exactly
 //! what the API holds, so it can take minutes. These commands read no feed of their own.
 
+use std::path::Path;
+
 use super::{Error, Release, REPOSITORY};
 use crate::process::Invocation;
 
@@ -20,13 +22,22 @@ pub(super) const PUBLISHER: [&str; 8] = [
 ];
 
 impl Release<'_> {
-    /// `cf-publish feeds prove`, with `--tag v<version>` where a release is named: what it
-    /// said of the proof when it holds, or why it does not.
-    pub(super) fn prove(&mut self, version: Option<&str>) -> Result<Result<String, String>, Error> {
+    /// `cf-publish feeds prove`, with `--tag v<version>` where a release is named, and
+    /// `--held <list>` where the files of it were checked: what it said of the proof when it
+    /// holds, or why it does not.
+    pub(super) fn prove(
+        &mut self,
+        version: Option<&str>,
+        held: Option<&Path>,
+    ) -> Result<Result<String, String>, Error> {
         let tag = version.map(|version| format!("v{version}"));
         let mut words = vec!["feeds", "prove", "--repo", REPOSITORY];
         if let Some(tag) = &tag {
             words.extend(["--tag", tag.as_str()]);
+        }
+        let list = held.map(|held| held.to_string_lossy().into_owned());
+        if let Some(list) = &list {
+            words.extend(["--held", list.as_str()]);
         }
         let invocation = Invocation::new("cargo", &self.root)
             .args(PUBLISHER)
