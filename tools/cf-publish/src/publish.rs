@@ -33,6 +33,7 @@ use crate::digest::sha256_hex;
 use crate::failure::Failure;
 use crate::gh::{Gh, Runner};
 use crate::manifest::Manifest;
+use crate::prove::{prove_built_archive, Public};
 use crate::sums::{check_archive_signature, signed_sums, SIGNATURE, SUMS};
 use crate::valid::{archive_name_of, document_problems, signature_of};
 use crate::version::Version;
@@ -200,7 +201,7 @@ fn differences(
 /// built under its name, of its size and its digest, `latest.json` with the very bytes built, and no
 /// other file. A tag's publication claims only what this read saw, so it is made after the last
 /// public read: a file removed or replaced meanwhile is named here.
-pub fn held_as_built(dir: &Path, api: &Api, version: &Version) -> Result<(), Failure> {
+fn held_as_built(dir: &Path, api: &Api, version: &Version) -> Result<(), Failure> {
     let writes = Writes::of(version);
     let built = built_identities(dir, &writes)?;
     let tag = writes.release.clone();
@@ -221,11 +222,16 @@ pub fn held_as_built(dir: &Path, api: &Api, version: &Version) -> Result<(), Fai
         };
         let bytes = fs::read(on_disk(dir, path))
             .map_err(|cause| Failure::new(format!("could not read {path}: {cause}")))?;
-        if let Some(size) = asset.size.filter(|size| *size != bytes.len() as u64) {
-            wrong.push(format!(
+        match asset.size {
+            None => wrong.push(format!(
+                "{name}: the API gives no size for it, so it cannot be held to the {} bytes built",
+                bytes.len()
+            )),
+            Some(size) if size != bytes.len() as u64 => wrong.push(format!(
                 "{name} is {size} bytes, not the {} built",
                 bytes.len()
-            ));
+            )),
+            Some(_) => {}
         }
         if name == metadata && api.bytes(asset)? != bytes {
             wrong.push(format!("{name} does not hold the bytes built"));
@@ -239,6 +245,31 @@ pub fn held_as_built(dir: &Path, api: &Api, version: &Version) -> Result<(), Fai
             wrong.join("\n- ")
         )))
     }
+}
+
+/// A tag's own proof of its publication, after `publish_release`: the archive this run built
+/// downloads from its release's address, asked for three ways; then the release, read again from
+/// the API after that last public read, holds every file built. What is expected of both comes
+/// from the folder the run built and signed; nothing read over the network chooses it.
+pub fn prove_published(
+    dir: &Path,
+    api: &Api,
+    public: &Public,
+    version: &Version,
+) -> Result<(), Failure> {
+    let archive = ReleaseAssets::of(version).archive;
+    let built = fs::read(on_disk(dir, &archive))
+        .map_err(|cause| Failure::new(format!("could not read {archive}: {cause}")))?;
+    prove_built_archive(public, version, &sha256_hex(&built)).map_err(|failure| {
+        Failure::new(format!(
+            "the release {version} was published, and its archive failed its proof: {failure}"
+        ))
+    })?;
+    held_as_built(dir, api, version).map_err(|failure| {
+        Failure::new(format!(
+            "the release {version} was published, and its last read failed: {failure}"
+        ))
+    })
 }
 
 /// The files of a release as built, for the check of its Mac archive and its document.

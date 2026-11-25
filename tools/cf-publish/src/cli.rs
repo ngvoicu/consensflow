@@ -50,9 +50,9 @@ use crate::gh::{ProcessGh, Runner};
 use crate::init::{init, Inited};
 use crate::manifest::Manifest;
 use crate::offer::{offer, Means, Source};
-use crate::prove::{prove, prove_release_archive, Public};
+use crate::prove::{prove, Public};
 use crate::publish::{
-    archive_problems, held_as_built, publish_release, Built, Means as PublishMeans, Publication,
+    archive_problems, prove_published, publish_release, Built, Means as PublishMeans, Publication,
     Writes,
 };
 use crate::read::Patience;
@@ -609,29 +609,18 @@ fn publish(options: &Options, env: &Environment, out: &mut dyn Write) -> Result<
         done.release,
         tally.said()
     )?;
-    // A tag's publication proves and states only its own release: the archive its document names
-    // downloads, at that address and asked for in each way, as the API lists it; and the release,
-    // read again from the API after that last public read, holds every file built. It claims only
-    // what that read saw. It reads no feed and says nothing of one: moving a feed, and proving it,
-    // is the offer's work and `feeds prove`'s.
+    // A tag's publication proves and states only its own release: the archive it built downloads
+    // from its release's address, asked for in each way; and the release, read again from the API
+    // after that last public read, holds every file built. It claims only what that read saw. It
+    // reads no feed and says nothing of one: moving a feed, and proving it, is the offer's work and
+    // `feeds prove`'s.
     let public = public_of(options, env, repo, &manifest)?;
     let runner = Runner::new(&ProcessGh, Path::new(dir), &log);
     let api = Api::new(runner, repo);
-    prove_release_archive(&api, &public, &done.version).map_err(|failure| {
-        Failure::new(format!(
-            "the release {} was published, and its archive failed its proof: {failure}",
-            done.version
-        ))
-    })?;
-    held_as_built(Path::new(dir), &api, &done.version).map_err(|failure| {
-        Failure::new(format!(
-            "the release {} was published, and its last read failed: {failure}",
-            done.version
-        ))
-    })?;
+    prove_published(Path::new(dir), &api, &public, &done.version)?;
     writeln!(
         out.borrow_mut(),
-        "release: {} is proved: its archive downloads as the API lists it, asked for three ways, and the release held every file built (name, size and digest, and latest.json's bytes) as of the read made after that; no feed was read or moved",
+        "release: {} is proved: its archive downloads as the bytes built, asked for three ways, and the release held every file built (name, size and digest, and latest.json's bytes) as of the read made after that; no feed was read or moved",
         done.version
     )?;
     Ok(0)

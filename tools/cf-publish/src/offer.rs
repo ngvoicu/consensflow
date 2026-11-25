@@ -28,7 +28,7 @@ use crate::assets::{name_of, ReleaseAssets};
 use crate::digest::{git_blob_id, sha256_hex};
 use crate::failure::Failure;
 use crate::manifest::Manifest;
-use crate::prove::{prove, Public};
+use crate::prove::{archive_name, prove_pinned, Pinned, Public};
 use crate::rule::{minimum_problems, Offer};
 use crate::state::{self, named, problems, read, World, LATEST};
 use crate::sums::{check_signature, listed_in, signed_name, SIGNATURE, SUMS};
@@ -80,6 +80,9 @@ pub struct Plan {
     pub commit: String,
     pub files: BTreeMap<String, String>,
     pub moves: Vec<(Channel, Action)>,
+    /// What the proof after the write is held to: every feed address as the plan read it, what it
+    /// writes put over it, and the release's archive as the plan verified it.
+    pub pinned: Pinned,
 }
 
 impl Plan {
@@ -345,12 +348,32 @@ pub fn plan(means: &Means, tag: &str, source: &Source) -> Result<Plan, Failure> 
     if !found.is_empty() {
         return Err(refused(&version, &found));
     }
+    let mut pinned = Pinned::of(&world, manifest);
+    for (channel, action) in &moves {
+        if matches!(action, Action::Write | Action::Keep) {
+            pinned
+                .documents
+                .insert(manifest.path(*channel).to_string(), latest.clone());
+        }
+    }
+    // The archive the checks above read and verified, by the identity the API gave it then.
+    if matches!(source, Source::Published) {
+        let tag = format!("v{version}");
+        if let Some(asset) = world
+            .releases
+            .public(&tag)?
+            .and_then(|release| release.asset(&archive_name(&version)))
+        {
+            pinned.archives.insert(tag, means.api.identity(asset)?);
+        }
+    }
     Ok(Plan {
         version,
         latest,
         commit: branch.commit.clone(),
         files: branch.files.clone(),
         moves,
+        pinned,
     })
 }
 
@@ -475,12 +498,13 @@ pub fn offer(
             }
         }
     }
-    let proved = prove(
+    let proved = prove_pinned(
         means.api,
         means.manifest,
         means.public,
         Some(&plan.version),
         archives,
+        &plan.pinned,
     )?;
     Ok(Offered {
         plan,

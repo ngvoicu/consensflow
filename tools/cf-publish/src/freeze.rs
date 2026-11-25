@@ -39,7 +39,7 @@ use crate::api::Asset;
 use crate::failure::Failure;
 use crate::manifest::{Manifest, OldFeed};
 use crate::offer::{release_checks, Means};
-use crate::prove::prove;
+use crate::prove::{archive_name, prove_pinned, Pinned};
 use crate::rule::{minimum_problems, Offer};
 use crate::state::{named, new_problems, old_problems, read, LATEST};
 use crate::valid::document_problems;
@@ -375,6 +375,9 @@ struct Planned {
     bridge_version: Version,
     bridge: Bridged,
     feeds: Vec<OldFeed>,
+    /// What the proofs after the write are held to: every feed address as the plan read it, each
+    /// feed this freezes holding the bridge's document, and the bridge's archive as verified.
+    pinned: Pinned,
 }
 
 fn plan(means: &Means, channel: Channel) -> Result<Planned, Failure> {
@@ -450,11 +453,24 @@ fn plan(means: &Means, channel: Channel) -> Result<Planned, Failure> {
             found.join("\n- ")
         )));
     }
+    let mut pinned = Pinned::of(&world, manifest);
+    for feed in &feeds {
+        pinned.documents.insert(feed.name.clone(), bytes.clone());
+    }
+    // The archive the checks above read and verified, by the identity the API gave it then.
+    if let Some(asset) = world
+        .releases
+        .public(&tag)?
+        .and_then(|release| release.asset(&archive_name(&bridge_version)))
+    {
+        pinned.archives.insert(tag, means.api.identity(asset)?);
+    }
     Ok(Planned {
         channel,
         bridge_version,
         bridge: Bridged { bytes },
         feeds,
+        pinned,
     })
 }
 
@@ -644,10 +660,20 @@ pub fn freeze(
             wrong.join("\n- ")
         )));
     }
-    prove(means.api, means.manifest, means.public, None, false)?;
+    let proved = || {
+        prove_pinned(
+            means.api,
+            means.manifest,
+            means.public,
+            None,
+            false,
+            &planned.pinned,
+        )
+    };
+    proved()?;
     for feed in &planned.feeds {
         mark_pinned(means, feed, &planned, means.manifest)?;
     }
-    prove(means.api, means.manifest, means.public, None, false)?;
+    proved()?;
     Ok(done)
 }

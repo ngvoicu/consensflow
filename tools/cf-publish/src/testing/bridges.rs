@@ -24,7 +24,9 @@ use crate::init::{init, Inited};
 use crate::manifest::{numbers, Manifest};
 use crate::offer::{offer, Means, Offered, Source};
 use crate::prove::{prove, Proved, Public};
-use crate::publish::{publish_release, Means as PublishMeans, Publication, Published};
+use crate::publish::{
+    prove_published, publish_release, Means as PublishMeans, Publication, Published,
+};
 use crate::state::{problems, read};
 use crate::version::{Channel, Version};
 
@@ -249,14 +251,8 @@ impl World {
     pub fn publish_and_prove(&self, version: &str) -> Result<Published, Failure> {
         let done = self.publish(version)?;
         // A tag's publication proves its own release and archive, and no feed.
-        self.with_means(|means| {
-            crate::prove::prove_release_archive(means.api, means.public, &done.version)
-        })
-        .map_err(|failure| {
-            Failure::new(format!(
-                "the release {version} was published, and its archive failed its proof: {failure}"
-            ))
-        })?;
+        let dir = self.folder(version);
+        self.with_means(|means| prove_published(&dir, means.api, means.public, &done.version))?;
         Ok(done)
     }
 

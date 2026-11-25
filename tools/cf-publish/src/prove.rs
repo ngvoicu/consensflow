@@ -9,15 +9,24 @@
 //! authentic release, and that its archive downloads to its listed hash; with `archives`, the
 //! archive each old feed names too. Nothing but this module reads a public address to prove, and
 //! nothing it reads decides anything.
+//!
+//! **What is expected is never chosen by what is read.** An operation that writes the feeds
+//! holds the proof to what it planned, built and verified ([`Pinned`]): a state that moved from
+//! that fails the proof. A tag's publication expects the archive it built ([`prove_built_archive`]).
+//! A document never says which file is downloaded: the archive of a release is the one its
+//! version gives (`ReleaseAssets`), and a document that names another address is a problem.
+
+use std::collections::BTreeMap;
 
 use crate::api::Api;
+use crate::assets::{name_of, ReleaseAssets};
 use crate::failure::Failure;
 use crate::manifest::Manifest;
 use crate::read::{body, sha256, until, Encoding, Patience};
 use crate::rule::Offer;
 use crate::state::{expected, named, problems, read, Expect, Wait, World, LATEST};
 use crate::valid::archive_url_of;
-use crate::version::{Channel, Version};
+use crate::version::{named_release, Channel, Version};
 
 /// Where the public is read, and how long each kind of address is waited on.
 #[derive(Clone, Debug)]
@@ -46,6 +55,46 @@ impl Public {
             key: None,
         }
     }
+}
+
+/// What an operation planned, built or verified before its proof, which the proof holds the
+/// API and the public to: the bytes each feed address serves, by the name the proof gives it (a
+/// path of the branch, or an old feed's release), and the SHA-256 of each archive the operation
+/// verified, by tag. Empty for a proof that follows no operation (`feeds prove`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Pinned {
+    pub documents: BTreeMap<String, Vec<u8>>,
+    pub archives: BTreeMap<String, String>,
+}
+
+impl Pinned {
+    /// Every feed address as `world` holds it, for an operation to put what it writes over.
+    pub fn of(world: &World, manifest: &Manifest) -> Self {
+        let mut documents = BTreeMap::new();
+        for channel in Channel::ALL {
+            if let Some(held) = world
+                .branch
+                .as_ref()
+                .and_then(|branch| branch.feed(channel))
+            {
+                documents.insert(manifest.path(channel).to_string(), held.bytes.clone());
+            }
+        }
+        for old in &world.old {
+            if let Some(bytes) = &old.latest {
+                documents.insert(old.feed.name.clone(), bytes.clone());
+            }
+        }
+        Self {
+            documents,
+            archives: BTreeMap::new(),
+        }
+    }
+}
+
+/// The name of the archive of the release `version`: from the version, never from a document.
+pub fn archive_name(version: &Version) -> String {
+    name_of(&ReleaseAssets::of(version).archive).to_string()
 }
 
 /// What a proof read: how many public reads it made.
@@ -101,9 +150,8 @@ fn prove_one(
     }
 }
 
-/// An archive a document names: where it is read (the address the document gives, under the base
-/// the public is read from), the release and file that address is, and the identity the API holds
-/// for that file.
+/// An archive a proof reads: where (under the base the public is read from), the release and file
+/// it is, and the SHA-256 expected of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArchiveWant {
     pub url: String,
@@ -112,47 +160,61 @@ pub struct ArchiveWant {
     pub sha256: String,
 }
 
-/// The release and file the address `url` of a document is, where it is a download of `repo`.
-fn split_address(url: &str, repo: &str) -> Option<(String, String)> {
-    let rest = url.strip_prefix(&format!("https://github.com/{repo}/releases/download/"))?;
-    let (tag, file) = rest.split_once('/')?;
-    (!tag.is_empty() && !file.is_empty() && !file.contains('/'))
-        .then(|| (tag.to_string(), file.to_string()))
+impl ArchiveWant {
+    /// The archive of `version`, read under `download`, expected to be `sha256`.
+    fn of(download: &str, version: &Version, sha256: String) -> Self {
+        let tag = format!("v{version}");
+        let file = archive_name(version);
+        Self {
+            url: format!("{download}/{tag}/{file}"),
+            tag,
+            file,
+            sha256,
+        }
+    }
 }
 
-/// The archives the documents `docs` (a name and the bytes of each) name: each at the address the
-/// document gives, never at a canonical file name, with the API's identity of the file that
-/// address is; and what cannot be read as one.
+/// A document a proof holds to its release: its name, its bytes, and the release it is the
+/// `latest.json` of, where the proof knows that (the release asked for) and the document does not
+/// say.
+type Document = (String, Vec<u8>, Option<Version>);
+
+/// The archives of the releases the documents `docs` are of, each the file the release's version
+/// gives, with the identity the API holds for it; and what is wrong: a document that names
+/// another address, an archive that is not there, or one that is not what this run verified.
 fn archive_wants(
     api: &Api,
     releases: &crate::api::Releases,
     download: &str,
-    docs: &[(String, Vec<u8>)],
+    docs: &[Document],
+    pinned: &Pinned,
 ) -> Result<(Vec<ArchiveWant>, Vec<String>), Failure> {
     let mut wants: Vec<ArchiveWant> = Vec::new();
     let mut wrong = Vec::new();
-    for (name, bytes) in docs {
-        let Some(url) = archive_url_of(bytes) else {
-            wrong.push(format!("{name} names no archive"));
+    for (name, bytes, of) in docs {
+        let Some(version) = of.clone().or_else(|| named_release(bytes)) else {
+            wrong.push(format!("{name} names no release"));
             continue;
         };
-        let Some((tag, file)) = split_address(&url, api.repo()) else {
-            wrong.push(format!(
-                "{name} names the archive {url}, which is no download of a release of {}",
-                api.repo()
-            ));
-            continue;
-        };
+        let tag = format!("v{version}");
+        let file = archive_name(&version);
+        let address = format!(
+            "https://github.com/{}/releases/download/{tag}/{file}",
+            api.repo()
+        );
+        match archive_url_of(bytes) {
+            None => wrong.push(format!("{name} names no archive")),
+            Some(url) if url != address => wrong.push(format!(
+                "{name} names the archive {url}, which is not the archive of that release, {address}"
+            )),
+            Some(_) => {}
+        }
         let Some(release) = releases.public(&tag)? else {
-            wrong.push(format!(
-                "{name} names the archive {url}, and {tag} is not a public release"
-            ));
+            wrong.push(format!("{name} is of {tag}, which is not a public release"));
             continue;
         };
         let Some(asset) = release.asset(&file) else {
-            wrong.push(format!(
-                "{name} names the archive {url}, and {tag} holds no {file}"
-            ));
+            wrong.push(format!("{name}: {tag} holds no {file}"));
             continue;
         };
         if asset
@@ -163,12 +225,14 @@ fn archive_wants(
             wrong.push(format!("{file} of {tag} is not fully uploaded"));
             continue;
         }
-        let want = ArchiveWant {
-            url: format!("{download}/{tag}/{file}"),
-            tag,
-            file,
-            sha256: api.identity(asset)?,
-        };
+        let held = api.identity(asset)?;
+        if let Some(verified) = pinned.archives.get(&tag).filter(|sha| **sha != held) {
+            wrong.push(format!(
+                "{file} of {tag} is {held} in the API, and this run verified {verified}: it was replaced meanwhile"
+            ));
+        }
+        let sha256 = pinned.archives.get(&tag).cloned().unwrap_or(held);
+        let want = ArchiveWant::of(download, &version, sha256);
         if !wants.contains(&want) {
             wants.push(want);
         }
@@ -176,9 +240,11 @@ fn archive_wants(
     Ok((wants, wrong))
 }
 
-/// Waits for one archive, asked for in one way, to download as the API lists it.
+/// Waits for one archive, asked for in one way, to download as expected; `holds` says whose the
+/// expectation is.
 fn prove_archive(
     want: &ArchiveWant,
+    holds: &str,
     encoding: Encoding,
     public: &Public,
     reads: &mut usize,
@@ -196,7 +262,7 @@ fn prove_archive(
     match found {
         Ok(hash) if hash == want.sha256 => Ok(()),
         Ok(hash) => Err(format!(
-            "{} ({}) downloads as {hash}, and the API lists {} for {} of {}",
+            "{} ({}) downloads as {hash}, and {holds} {} for {} of {}",
             want.url,
             encoding.name(),
             want.sha256,
@@ -212,9 +278,6 @@ fn prove_archive(
     }
 }
 
-/// A document's name and its bytes.
-type Documents = Vec<(String, Vec<u8>)>;
-
 /// The documents whose archives a proof reads: what each feed address serves, and the release's
 /// own where one is named.
 fn documents_of(
@@ -222,10 +285,10 @@ fn documents_of(
     world: &World,
     wanted: &[Expect],
     release: Option<&Version>,
-) -> Result<(Documents, Vec<String>), Failure> {
-    let mut docs: Vec<(String, Vec<u8>)> = wanted
+) -> Result<(Vec<Document>, Vec<String>), Failure> {
+    let mut docs: Vec<Document> = wanted
         .iter()
-        .map(|want| (want.name.clone(), want.bytes.clone()))
+        .map(|want| (want.name.clone(), want.bytes.clone(), None))
         .collect();
     let mut wrong = Vec::new();
     if let Some(version) = release {
@@ -235,7 +298,11 @@ fn documents_of(
             .public(&tag)?
             .and_then(|found| found.asset(LATEST))
         {
-            Some(asset) => docs.push((format!("{tag}'s latest.json"), api.bytes(asset)?)),
+            Some(asset) => docs.push((
+                format!("{tag}'s latest.json"),
+                api.bytes(asset)?,
+                Some(version.clone()),
+            )),
             None => wrong.push(format!("{tag} is not a public release with a {LATEST}")),
         }
     }
@@ -250,12 +317,13 @@ struct Held {
     archives: Vec<ArchiveWant>,
 }
 
-/// Proves the state: the invariant, then every public address, then every archive a document
-/// names. With `release`, that release is offered on each feed it serves and its own archive is
-/// read too; with `archives`, each release the old feeds name is held to what a client needs of it.
+/// Proves the state: the invariant, then every public address, then the archive of every release a
+/// document names. With `release`, that release is offered on each feed it serves and its own
+/// archive is read too; with `archives`, each release the old feeds name is held to what a client
+/// needs of it.
 ///
 /// Each address is read three ways (no `Accept-Encoding`, `identity` and `gzip`), and each archive
-/// at the address its document gives. What the public served is held to the state it was read
+/// at its release's address. What the public served is held to the state it was read
 /// against, and the state is read again after the public reads, the identities of the archives
 /// among it: a ref, an old feed's asset or an archive that moved meanwhile means the proof described
 /// bytes that are not the ones now held. It is made again against the new state, a bounded number
@@ -267,12 +335,26 @@ pub fn prove(
     release: Option<&Version>,
     archives: bool,
 ) -> Result<Proved, Failure> {
+    prove_pinned(api, manifest, public, release, archives, &Pinned::default())
+}
+
+/// [`prove`], held to what the run's operation planned, built and verified: a state that is not
+/// that, before the public reads or after them, fails the proof.
+pub fn prove_pinned(
+    api: &Api,
+    manifest: &Manifest,
+    public: &Public,
+    release: Option<&Version>,
+    archives: bool,
+    pinned: &Pinned,
+) -> Result<Proved, Failure> {
     let mut reads = 0;
     for _ in 0..AGAIN {
-        let (proved, held) = prove_once(api, manifest, public, release, archives)?;
+        let (proved, held) = prove_once(api, manifest, public, release, archives, pinned)?;
         reads += proved.reads;
         let after = read(api, manifest)?;
-        if held_of(api, &after, manifest, public, release)?.0 == held {
+        let (again, wrong) = held_of(api, &after, manifest, public, release, pinned)?;
+        if wrong.is_empty() && again == held {
             return Ok(Proved { reads });
         }
     }
@@ -291,10 +373,22 @@ fn held_of(
     manifest: &Manifest,
     public: &Public,
     release: Option<&Version>,
+    pinned: &Pinned,
 ) -> Result<(Held, Vec<String>), Failure> {
     let feeds = expected(world, manifest, &public.raw, &public.download)?;
     let (docs, mut wrong) = documents_of(api, world, &feeds, release)?;
-    let (archives, more) = archive_wants(api, &world.releases, &public.download, &docs)?;
+    for (name, planned) in &pinned.documents {
+        match feeds.iter().find(|want| want.name == *name) {
+            Some(want) if want.bytes == *planned => {}
+            Some(want) => wrong.push(format!(
+                "{name} holds {} in the API, and this run planned {}: another run wrote it, or somebody did",
+                describe(&want.bytes),
+                describe(planned)
+            )),
+            None => wrong.push(format!("{name} is not in the API, and this run planned it")),
+        }
+    }
+    let (archives, more) = archive_wants(api, &world.releases, &public.download, &docs, pinned)?;
     wrong.extend(more);
     Ok((Held { feeds, archives }, wrong))
 }
@@ -306,6 +400,7 @@ fn prove_once(
     public: &Public,
     release: Option<&Version>,
     archives: bool,
+    pinned: &Pinned,
 ) -> Result<(Proved, Held), Failure> {
     let world = read(api, manifest)?;
     let mut found = problems(&world, manifest, api.repo());
@@ -328,7 +423,14 @@ fn prove_once(
             found.join("\n- ")
         )));
     }
-    let (held, mut wrong) = held_of(api, &world, manifest, public, release)?;
+    let (held, mut wrong) = held_of(api, &world, manifest, public, release, pinned)?;
+    if !pinned.documents.is_empty() && !wrong.is_empty() {
+        // Nothing public is read against a state this run did not make.
+        return Err(Failure::new(format!(
+            "the API does not hold what this run planned: run it again\n- {}",
+            wrong.join("\n- ")
+        )));
+    }
     let mut reads = 0;
     for want in &held.feeds {
         for encoding in Encoding::ALL {
@@ -339,7 +441,8 @@ fn prove_once(
     }
     for want in &held.archives {
         for encoding in Encoding::ALL {
-            if let Err(problem) = prove_archive(want, encoding, public, &mut reads) {
+            if let Err(problem) = prove_archive(want, "the API lists", encoding, public, &mut reads)
+            {
                 wrong.push(problem);
             }
         }
@@ -375,53 +478,30 @@ fn prove_once(
     Ok((Proved { reads }, held))
 }
 
-/// A tag's own proof, after its publication: the archive its `latest.json` names downloads, at the
-/// address the document gives and asked for in each way, as the API lists it. It reads no feed and
-/// writes nothing, and reads the API's identities again afterwards: an archive that changed
-/// meanwhile is proved again, or the proof fails.
-pub fn prove_release_archive(
-    api: &Api,
+/// A tag's own proof of its archive, after its publication: the archive of `version`, at its
+/// release's address, downloads as `sha256`, the bytes this run built, asked for in each way. It
+/// reads no document, feed or listing: what is expected is what the run holds.
+pub fn prove_built_archive(
     public: &Public,
     version: &Version,
+    sha256: &str,
 ) -> Result<Proved, Failure> {
-    let tag = format!("v{version}");
-    let held_now = |api: &Api| -> Result<(Vec<ArchiveWant>, Vec<String>), Failure> {
-        let releases = api.releases()?;
-        let Some(asset) = releases
-            .public(&tag)?
-            .and_then(|release| release.asset(LATEST))
-        else {
-            return Ok((
-                Vec::new(),
-                vec![format!("{tag} is not a public release with a {LATEST}")],
-            ));
-        };
-        let docs = [(format!("{tag}'s latest.json"), api.bytes(asset)?)];
-        archive_wants(api, &releases, &public.download, &docs)
-    };
+    let want = ArchiveWant::of(&public.download, version, sha256.to_string());
     let mut reads = 0;
-    for _ in 0..AGAIN {
-        let (wants, mut wrong) = held_now(api)?;
-        for want in &wants {
-            for encoding in Encoding::ALL {
-                if let Err(problem) = prove_archive(want, encoding, public, &mut reads) {
-                    wrong.push(problem);
-                }
-            }
-        }
-        if !wrong.is_empty() {
-            return Err(Failure::new(format!(
-                "the archive does not download as the API lists it:\n- {}",
-                wrong.join("\n- ")
-            )));
-        }
-        if held_now(api)?.0 == wants {
-            return Ok(Proved { reads });
-        }
+    let wrong: Vec<String> = Encoding::ALL
+        .into_iter()
+        .filter_map(|encoding| {
+            prove_archive(&want, "the archive built is", encoding, public, &mut reads).err()
+        })
+        .collect();
+    if wrong.is_empty() {
+        Ok(Proved { reads })
+    } else {
+        Err(Failure::new(format!(
+            "the archive does not download as the one built:\n- {}",
+            wrong.join("\n- ")
+        )))
     }
-    Err(Failure::new(format!(
-        "the archive of {tag} changed in the API while it was proved, {AGAIN} times"
-    )))
 }
 
 /// The channels a release is offered on.

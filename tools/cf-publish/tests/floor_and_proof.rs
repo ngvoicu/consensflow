@@ -2,10 +2,10 @@
 //!
 //! - the macOS a Mac archive needs is read from its own bytes (the `Info.plist`'s keys and every
 //!   executable's own minimum), and a document that declares less is refused before any write;
-//! - the proof asks three ways (no `Accept-Encoding`, `identity`, `gzip`), reads each archive a
-//!   document names at the address the document gives, and reads the API's identities again;
-//! - a retained release is held to the archive its document names, and every download is there and
-//!   is not empty.
+//! - the proof asks three ways (no `Accept-Encoding`, `identity`, `gzip`), reads each release's
+//!   own archive, and reads the API's identities again; a document that names another address is
+//!   refused;
+//! - a retained release is held to the same, and every download is there and is not empty.
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::too_many_lines)]
 
@@ -226,7 +226,7 @@ fn a_tags_publication_proves_its_own_archive_at_the_address_its_document_gives()
 }
 
 #[test]
-fn the_archive_is_read_at_the_address_the_document_names_not_at_a_canonical_file_name() {
+fn a_document_that_names_another_file_of_its_release_is_refused_even_where_it_is_listed() {
     let world = today();
     world.init().expect("init");
     world.publish(GUARD).expect("publish");
@@ -238,30 +238,27 @@ fn the_archive_is_read_at_the_address_the_document_names_not_at_a_canonical_file
     world.github.set_asset(&tag, &other, &good);
     let latest = with_archive_url(&world.latest(GUARD), &format!("{DOWNLOADS}/{tag}/{other}"));
     // The release's document and the Alpha feed both name that archive (the feed is the release's
-    // file, whole): the public serves bytes for that address that differ from what the API holds.
+    // file, whole).
     world.github.set_asset(&tag, "latest.json", &latest);
     world
         .github
         .other_writer(BRANCH, &[("alpha/latest.json", latest.as_bytes())]);
-    let mut wrong = good.clone();
-    let last = wrong.len() - 1;
-    wrong[last] ^= 1;
-    world
-        .github
-        .serve(&format!("/{tag}/{other}"), Served::Body(wrong));
     let said = refusal(world.prove(None));
-    assert!(said.contains(&other), "{said}");
+    assert!(
+        said.contains(&other) && said.contains("not the archive of that release"),
+        "{said}"
+    );
 }
 
-// ---- finding 28: the retained release is held to the archive its document names ----
+// ---- finding 28: the retained release is held to its own archive, which its document names ----
 
 #[test]
-fn a_retained_document_that_names_another_archive_of_the_same_release_is_held_to_that_one() {
+fn a_retained_document_that_names_another_archive_of_the_same_release_is_refused() {
     let world = today();
     let tag = format!("v{ALPHA_BEFORE}");
     let other = format!("ConsensFlow_{ALPHA_BEFORE}_other.app.tar.gz");
     // The release holds a second archive whose bytes do not verify under the document's signature;
-    // the canonical one does. The document names the second.
+    // the release's own does. The document names the second.
     let mut wrong = archive_bytes(ALPHA_BEFORE);
     let last = wrong.len() - 1;
     wrong[last] ^= 1;
@@ -280,7 +277,7 @@ fn a_retained_document_that_names_another_archive_of_the_same_release_is_held_to
     let writes = world.github.mutation_count();
     let said = refusal(world.init());
     assert!(
-        said.contains(&other) && said.contains("does not verify its bytes under the update key"),
+        said.contains(&other) && said.contains("not the archive of that release"),
         "{said}"
     );
     assert_eq!(world.github.mutation_count(), writes);

@@ -202,6 +202,7 @@ struct State {
     failing_pages: BTreeSet<usize>,
     hidden_digests: BTreeSet<u64>,
     all_digests_hidden: bool,
+    hidden_sizes: BTreeSet<u64>,
     /// How many reads of a raw file still serve the previous commit's bytes after a move.
     raw_lag: usize,
     lagging: HashMap<(String, String), (Vec<u8>, usize)>,
@@ -235,6 +236,7 @@ impl State {
             failing_pages: BTreeSet::new(),
             hidden_digests: BTreeSet::new(),
             all_digests_hidden: false,
+            hidden_sizes: BTreeSet::new(),
             raw_lag: 0,
             lagging: HashMap::new(),
             overrides: HashMap::new(),
@@ -254,6 +256,10 @@ impl State {
             read_calls: 0,
             next_id: 1000,
         }
+    }
+
+    fn size_hidden(&self, id: u64) -> bool {
+        self.hidden_sizes.contains(&id)
     }
 
     fn digest_hidden(&self, id: u64) -> bool {
@@ -641,6 +647,12 @@ impl Handle {
         self.state().all_digests_hidden = hidden;
     }
 
+    /// The listing gives no size for the asset `name` of `tag` from now on.
+    pub fn hide_size(&self, tag: &str, name: &str) {
+        let id = self.asset_id(tag, name).expect("the asset is there");
+        self.state().hidden_sizes.insert(id);
+    }
+
     /// The listing holds at most `size` releases a page, whatever the caller asks.
     pub fn page_size(&self, size: usize) {
         self.state().page_size = size;
@@ -892,6 +904,7 @@ impl Handle {
         state.by_encoding.clear();
         state.failing_pages.clear();
         state.hidden_digests.clear();
+        state.hidden_sizes.clear();
         state.all_digests_hidden = false;
         state.page_size = 100;
         state.raw_lag = 0;

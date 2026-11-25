@@ -11,7 +11,7 @@ use std::thread;
 
 use crate::failure::Failure;
 use crate::offer::Means;
-use crate::prove::prove;
+use crate::prove::{archive_name, prove_pinned, Pinned};
 use crate::retained;
 use crate::state::{old_problems, read, LATEST};
 use crate::valid::document_problems;
@@ -111,8 +111,25 @@ pub fn init(
     }));
     retained.sort();
     retained.dedup();
+    // What the proof after the write is held to: the old feeds as read, the new feeds the
+    // documents of the sources, and each retained release's archive as verified here.
+    let mut pinned = Pinned::of(&world, manifest);
+    for channel in Channel::ALL {
+        pinned.documents.insert(
+            manifest.path(channel).to_string(),
+            documents[&channel].clone(),
+        );
+    }
     for tag in &retained {
         found.extend(retained::problems(api, &world.releases, tag, means.key)?);
+        let version = tag
+            .strip_prefix('v')
+            .and_then(|text| Version::parse(text).ok());
+        if let (Some(version), Some(release)) = (version, world.releases.public(tag)?) {
+            if let Some(asset) = release.asset(&archive_name(&version)) {
+                pinned.archives.insert(tag.clone(), api.identity(asset)?);
+            }
+        }
     }
     if let Some(branch) = &world.branch {
         let same = Channel::ALL
@@ -184,6 +201,6 @@ pub fn init(
     if dry_run {
         return Ok(done);
     }
-    prove(api, manifest, means.public, None, false)?;
+    prove_pinned(api, manifest, means.public, None, false, &pinned)?;
     Ok(done)
 }

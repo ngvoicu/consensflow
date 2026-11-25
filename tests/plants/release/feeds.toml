@@ -19,6 +19,7 @@ release-steps = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "re
 differential-app = ["cargo", "xtask", "app", "test", "updates::differential"]
 stale-archive = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "bridges_sweep", "stale_archive"]
 floor-proof = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "floor_and_proof"]
+proof = ["cargo", "test", "--offline", "-p", "cf-publish", "--test", "proof_expectations"]
 prepare-update = ["cargo", "test", "--offline", "-p", "cf-release", "--test", "prepare_update"]
 xtask-verify = ["cargo", "test", "--offline", "-p", "xtask", "--lib", "--", "release::tests::verify"]
 
@@ -371,7 +372,7 @@ runs = ["state"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/prove.rs"
-find = "        if held_of(api, &after, manifest, public, release)?.0 == held {"
+find = "        if wrong.is_empty() && again == held {"
 replace = "        if after.branch.is_some() || held.feeds.is_empty() {"
 
 [[plant]]
@@ -383,7 +384,7 @@ runs = ["release-steps"]
 file = "tools/cf-publish/src/cli.rs"
 find = '''    writeln!(
         out.borrow_mut(),
-        "release: {} is proved: its archive downloads as the API lists it, asked for three ways, and the release held every file built (name, size and digest, and latest.json's bytes) as of the read made after that; no feed was read or moved",
+        "release: {} is proved: its archive downloads as the bytes built, asked for three ways, and the release held every file built (name, size and digest, and latest.json's bytes) as of the read made after that; no feed was read or moved",
         done.version
     )?;'''
 replace = '    let _ = &api;'
@@ -592,7 +593,7 @@ runs = ["floor-proof"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/prove.rs"
-find = '        if held_of(api, &after, manifest, public, release)?.0 == held {'
+find = '        if wrong.is_empty() && again == held {'
 replace = '        if { let _ = (&after, &held); true } {'
 
 [[plant]]
@@ -601,19 +602,19 @@ meant = "a_publication_whose_archive_downloads_as_other_bytes_than_the_api_lists
 runs = ["release-steps"]
 
 [[plant.edit]]
-file = "tools/cf-publish/src/cli.rs"
-find = '    prove_release_archive(&api, &public, &done.version).map_err(|failure| {'
+file = "tools/cf-publish/src/publish.rs"
+find = '    prove_built_archive(public, version, &sha256_hex(&built)).map_err(|failure| {'
 replace = '    Ok::<(), Failure>(()).map_err(|failure| {'
 
 [[plant]]
-name = "feeds: a retained release is held to a canonical archive, not the document's"
-meant = "a_retained_document_that_names_another_archive_of_the_same_release_is_held_to_that_one"
-runs = ["floor-proof"]
+name = "feeds: a retained release's document may name another file than its archive"
+meant = "a_retained_document_does_not_choose_which_file_of_its_release_is_verified"
+runs = ["proof"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/retained.rs"
-find = '        release.asset(&archive_file),'
-replace = '        release.asset(name_of(&assets.archive)),'
+find = '        Some(url) if url != address => {'
+replace = '        Some(url) if url.is_empty() => {'
 
 [[plant]]
 name = "feeds: an empty download of a retained release passes"
@@ -695,9 +696,9 @@ runs = ["release-steps"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/cli.rs"
-find = '    prove_release_archive(&api, &public, &done.version).map_err(|failure| {'
+find = '    prove_published(Path::new(dir), &api, &public, &done.version)?;'
 replace = '''    prove(&api, &manifest, &public, None, false)?;
-    prove_release_archive(&api, &public, &done.version).map_err(|failure| {'''
+    prove_published(Path::new(dir), &api, &public, &done.version)?;'''
 
 [[plant]]
 name = "feeds: the stock alpha.81 has the native layout"
@@ -725,8 +726,8 @@ meant = "a_file_removed_while_the_archive_is_proved_fails_the_publication_and_is
 runs = ["release-steps"]
 
 [[plant.edit]]
-file = "tools/cf-publish/src/cli.rs"
-find = '    held_as_built(Path::new(dir), &api, &done.version).map_err(|failure| {'
+file = "tools/cf-publish/src/publish.rs"
+find = '    held_as_built(dir, api, version).map_err(|failure| {'
 replace = '    Ok::<(), Failure>(()).map_err(|failure| {'
 
 [[plant]]
@@ -777,3 +778,56 @@ replace = '''    if encoding != Encoding::Absent {
     let found = until(
         public.download_patience,
 '''
+
+[[plant]]
+name = "feeds: a tag's expected archive is the identity the release lists, not the bytes built"
+meant = "an_archive_digest_that_changes_back_does_not_choose_what_the_tag_expects"
+runs = ["release-steps"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/publish.rs"
+find = '    prove_built_archive(public, version, &sha256_hex(&built)).map_err(|failure| {'
+replace = '''    let listed = api
+        .releases()?
+        .of(&format!("v{version}"))?
+        .and_then(|release| release.asset(&crate::prove::archive_name(version)))
+        .map(|asset| api.identity(asset))
+        .transpose()?
+        .unwrap_or_default();
+    let _ = &built;
+    prove_built_archive(public, version, &listed).map_err(|failure| {'''
+
+[[plant]]
+name = "feeds: an operation's proof is not held to the documents it planned"
+meant = "a_freeze_holds_the_old_feed_to_the_bridge_it_planned_not_to_whatever_it_then_names"
+runs = ["proof"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/prove.rs"
+find = '            Some(want) if want.bytes == *planned => {}'
+replace = '            Some(want) if !want.bytes.is_empty() => {}'
+
+[[plant]]
+name = "feeds: an operation's proof takes the archive the API lists, not the one it verified"
+meant = "an_offer_holds_its_release_to_the_archive_its_plan_verified_not_to_what_is_listed_later"
+runs = ["proof"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/prove.rs"
+find = '        if let Some(verified) = pinned.archives.get(&tag).filter(|sha| **sha != held) {'
+replace = '        if let Some(verified) = pinned.archives.get(&tag).filter(|_| false) {'
+
+[[plant.edit]]
+file = "tools/cf-publish/src/prove.rs"
+find = '        let sha256 = pinned.archives.get(&tag).cloned().unwrap_or(held);'
+replace = '        let sha256 = held;'
+
+[[plant]]
+name = "feeds: a document may name another archive than its release's"
+meant = "a_feeds_document_does_not_choose_the_archive_that_is_proved"
+runs = ["proof"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/prove.rs"
+find = '            Some(url) if url != address => wrong.push(format!('
+replace = '            Some(url) if url.is_empty() => wrong.push(format!('

@@ -119,6 +119,11 @@ fn asset_json(state: &State, asset: &Asset, name: &str) -> Value {
         "size": asset.data.len(),
         "state": "uploaded",
     });
+    if state.size_hidden(asset.id) {
+        if let Some(fields) = listed.as_object_mut() {
+            fields.remove("size");
+        }
+    }
     if !state.digest_hidden(asset.id) {
         listed["digest"] = json!(format!("sha256:{}", crate::digest::sha256_hex(&asset.data)));
     }

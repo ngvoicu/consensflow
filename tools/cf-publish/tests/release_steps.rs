@@ -224,6 +224,116 @@ mod the_publish_job_run_as_written {
         run(&runner, PUBLISH, GUARD, &[], &[])
     }
 
+    /// A publication of `GUARD` that is already public, run again: while its archive is proved
+    /// `swap` is made (at the second listing of the releases) and undone (at the fourth), so
+    /// that the release is whole at the run's last read. The public is served as `served` all
+    /// along.
+    fn published_while_the_release_is_swapped(
+        served: cf_publish::testing::Served,
+        swap: impl Fn(&cf_publish::testing::Handle, bool) + Send + 'static,
+    ) -> Ran {
+        let runner = Runner::new();
+        runner.world.init().expect("the feeds' branch is made");
+        runner.world.publish(GUARD).expect("published");
+        runner.world.github.serve(
+            &format!("/v{GUARD}/{}", cf_publish::testing::archive_name(GUARD)),
+            served,
+        );
+        let handle = runner.world.github.handle();
+        let mut listings = 0;
+        runner.world.github.fail(move |args, _| {
+            if args
+                .iter()
+                .any(|a| a.ends_with("releases?per_page=100&page=1"))
+            {
+                listings += 1;
+                if listings == 2 {
+                    swap(&handle, true);
+                } else if listings == 4 {
+                    swap(&handle, false);
+                }
+            }
+            None
+        });
+        run(&runner, PUBLISH, GUARD, &[], &[])
+    }
+
+    /// T-2244's finding 43: the served latest.json swapped for one naming an older release while
+    /// the tag proved its archive, the release's own archive answering 503 all along.
+    #[test]
+    fn a_latest_json_swapped_for_an_older_releases_does_not_choose_the_archive_the_tag_proves() {
+        let tag = format!("v{GUARD}");
+        let older = format!("v{ALPHA_BEFORE}");
+        // The document the release holds before the swap, to be put back.
+        let own = std::sync::Mutex::new(None);
+        let published = published_while_the_release_is_swapped(
+            cf_publish::testing::Served::Status(503),
+            move |github, swapped| {
+                let bytes = if swapped {
+                    *own.lock().unwrap() = github.asset(&tag, "latest.json");
+                    github.asset(&older, "latest.json")
+                } else {
+                    own.lock().unwrap().take()
+                };
+                github.put(&tag, "latest.json", bytes.expect("a document"));
+            },
+        );
+        assert_ne!(published.status, 0, "{}", published.said());
+        assert!(
+            published
+                .said()
+                .contains(&cf_publish::testing::archive_name(GUARD))
+                && published.said().contains("503"),
+            "{}",
+            published.said()
+        );
+    }
+
+    /// The same address, an old digest: the archive replaced in the API while it is proved, the
+    /// public serving the older bytes all along.
+    #[test]
+    fn an_archive_digest_that_changes_back_does_not_choose_what_the_tag_expects() {
+        let tag = format!("v{GUARD}");
+        let name = cf_publish::testing::archive_name(GUARD);
+        let built = cf_publish::testing::archive_bytes(GUARD);
+        let mut older = built.clone();
+        let last = older.len() - 1;
+        older[last] ^= 1;
+        let (swapped_tag, swapped_name, swapped_older) = (tag.clone(), name.clone(), older.clone());
+        let published = published_while_the_release_is_swapped(
+            cf_publish::testing::Served::Body(older),
+            move |github, swapped| {
+                let bytes = if swapped { &swapped_older } else { &built };
+                github.put(&swapped_tag, &swapped_name, bytes);
+            },
+        );
+        assert_ne!(published.status, 0, "{}", published.said());
+        assert!(
+            published.said().contains("downloads as"),
+            "{}",
+            published.said()
+        );
+    }
+
+    /// T-2244's note 45: a file the API gives no size for is not passed by its digest alone.
+    #[test]
+    fn a_file_the_api_gives_no_size_for_fails_the_publication_and_is_named() {
+        let runner = Runner::new();
+        runner.world.init().expect("the feeds' branch is made");
+        runner.world.publish(GUARD).expect("published");
+        let setup = cf_publish::testing::installer_name(GUARD);
+        runner.world.github.hide_size(&format!("v{GUARD}"), &setup);
+        let published = run(&runner, PUBLISH, GUARD, &[], &[]);
+        assert_ne!(published.status, 0, "{}", published.said());
+        assert!(
+            published
+                .said()
+                .contains(&format!("{setup}: the API gives no size")),
+            "{}",
+            published.said()
+        );
+    }
+
     #[test]
     fn a_file_removed_while_the_archive_is_proved_fails_the_publication_and_is_named() {
         let setup = cf_publish::testing::installer_name(GUARD);
@@ -290,7 +400,7 @@ mod the_publish_job_run_as_written {
         // reads no feed and claims none (the offer's work and `feeds prove`'s).
         assert_eq!(
             published.stdout.lines().last(),
-            Some(&format!("release: {GUARD} is proved: its archive downloads as the API lists it, asked for three ways, and the release held every file built (name, size and digest, and latest.json's bytes) as of the read made after that; no feed was read or moved")[..]),
+            Some(&format!("release: {GUARD} is proved: its archive downloads as the bytes built, asked for three ways, and the release held every file built (name, size and digest, and latest.json's bytes) as of the read made after that; no feed was read or moved")[..]),
             "{}",
             published.stdout
         );

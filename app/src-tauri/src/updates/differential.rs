@@ -8,7 +8,8 @@
 //! found the publisher accepting and the plugin refusing (`differential-seeds.json`), and the
 //! families of that review's corpus (3,072 platform addresses, 810 dates, 98 field types, built
 //! from the two valid cases), then 3,000 seeded single-byte and single-field mutations of valid
-//! documents. About four thousand documents in all, a few seconds.
+//! documents; and the valid document padded with a megabyte of an unknown field, which the size
+//! case replaced. About four thousand documents in all, a few seconds.
 
 use serde_json::{json, Value};
 use tauri_plugin_updater::RemoteRelease;
@@ -61,6 +62,11 @@ fn corpus() -> Vec<(Value, &'static str)> {
         }
         docs.push((document, channel_of(case["channel"].as_str().unwrap())));
     }
+    // The one historical document the cases file no longer holds: the first valid document with
+    // an unknown field of a megabyte, which the size limit's own case replaced with whitespace.
+    let mut padded = cases[0]["document"].clone();
+    padded["pad"] = "x".repeat(1024 * 1024).into();
+    docs.push((padded, channel_of(cases[0]["channel"].as_str().unwrap())));
     let seeds: Value = serde_json::from_str(include_str!(
         "../../../../tests/fixtures/feed-validity/differential-seeds.json"
     ))

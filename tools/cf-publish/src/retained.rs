@@ -5,19 +5,18 @@
 //!
 //! - its `latest.json` is a document the app takes ([`document_problems`]): a publication date,
 //!   an archive address of this repository, a signature;
-//! - the signature in it is the text of the `.sig` file of the archive it names;
-//! - the bytes of the archive the document names (at the address it gives, not a file of the same
-//!   release by a canonical name), read by id from the API (held to the listed digest), verify under the
-//!   update key: a retained archive that was replaced by other bytes of the same size fails here;
+//! - it names the release's own archive, at its address, and the signature in it is the text of
+//!   that archive's `.sig` file;
+//! - the bytes of that archive, read by id from the API (held to the listed digest), verify under
+//!   the update key: a retained archive that was replaced by other bytes of the same size fails
+//!   here;
 //! - every file a client downloads is there and is not empty: the Mac archive and its signature, the
 //!   DMG, and the Windows installer and portable exe the Windows page sends people to.
 
 use crate::api::{Api, Releases};
 use crate::assets::{name_of, ReleaseAssets};
 use crate::failure::Failure;
-use crate::valid::{
-    archive_name_of, archive_url_of, document_problems, release_problems, signature_problems,
-};
+use crate::valid::{archive_url_of, document_problems, release_problems, signature_problems};
 use crate::version::Version;
 
 /// What is wrong with the public release `tag` as a retained release: every problem, as a
@@ -65,18 +64,25 @@ pub fn problems(
             .into_iter()
             .map(|problem| format!("{tag}'s latest.json: {problem}")),
     );
-    // The archive is the one the document names, at the address the document gives: the bytes the
-    // Mac downloads, whatever other archive the release holds.
-    let Some(archive_file) = archive_name_of(&latest) else {
-        found.push(format!("{tag}'s latest.json names no archive"));
-        return Ok(found);
-    };
-    let marker = format!("/download/{tag}/{archive_file}");
-    if !archive_url_of(&latest).is_some_and(|url| url.ends_with(&marker)) {
-        found.push(format!(
-            "{tag}'s latest.json names an archive that is not a file of {tag}"
-        ));
-        return Ok(found);
+    // The archive is the release's own, the file its version gives; the document names that
+    // address, the one the Mac downloads, and does not choose which file is verified.
+    let archive_file = crate::prove::archive_name(&version);
+    let address = format!(
+        "https://github.com/{}/releases/download/{tag}/{archive_file}",
+        api.repo()
+    );
+    match archive_url_of(&latest) {
+        None => {
+            found.push(format!("{tag}'s latest.json names no archive"));
+            return Ok(found);
+        }
+        Some(url) if url != address => {
+            found.push(format!(
+                "{tag}'s latest.json names {url}, which is not the archive of that release, {address}"
+            ));
+            return Ok(found);
+        }
+        Some(_) => {}
     }
     let (Some(archive), Some(signature)) = (
         release.asset(&archive_file),
