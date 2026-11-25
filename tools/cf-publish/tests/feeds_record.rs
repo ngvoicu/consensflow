@@ -928,14 +928,23 @@ fn without_the_minimum(document: String) -> String {
 fn past_the_floor(stripped: bool) -> World {
     let world = today();
     world.declares(AFTER_GUARD, "26.0");
-    if stripped {
-        world.tamper_latest(AFTER_GUARD, without_the_minimum);
-    }
     world.init().expect("init");
     world.publish(GUARD).expect("publish the bridge");
     world.offer(GUARD).expect("offer the bridge");
     world.freeze(Channel::Alpha).expect("freeze the bridge");
-    world.publish(AFTER_GUARD).expect("publish");
+    if stripped {
+        // The publisher refuses such a document: it is written as GitHub could hold it, by hand.
+        world.tamper_latest(AFTER_GUARD, without_the_minimum);
+        let files = cf_publish::testing::signed(
+            cf_publish::testing::built_files_declaring(AFTER_GUARD, Some("26.0")).with(
+                "latest.json",
+                without_the_minimum(world.latest(AFTER_GUARD)),
+            ),
+        );
+        cf_publish::testing::bridges::released(&world.github, AFTER_GUARD, &files);
+    } else {
+        world.publish(AFTER_GUARD).expect("publish");
+    }
     world
         .publish(STABLE_GUARD)
         .expect("publish Stable's bridge");
@@ -948,13 +957,49 @@ fn past_the_floor(stripped: bool) -> World {
     world
 }
 
+/// `release check-archive`, the real command, on the files of `AFTER_GUARD` the world built.
+fn check_archive(world: &World) -> Result<(), Failure> {
+    let dir = world.folder(AFTER_GUARD);
+    let name = archive_name(AFTER_GUARD);
+    let (archive, signature, latest) = (
+        dir.join(&name),
+        dir.join(format!("{name}.sig")),
+        dir.join("latest.json"),
+    );
+    let ran = cf_publish::testing::run_binary(
+        std::path::Path::new(env!("CARGO_BIN_EXE_cf-publish")),
+        &[
+            "release",
+            "check-archive",
+            "--repo",
+            "ngvoicu/consensflow",
+            "--tag",
+            &format!("v{AFTER_GUARD}"),
+            "--archive",
+            archive.to_str().expect("a path"),
+            "--signature",
+            signature.to_str().expect("a path"),
+            "--latest",
+            latest.to_str().expect("a path"),
+        ],
+        &[("CF_PUBLISH_TEST_KEY", signing::test_key())],
+        None,
+    );
+    if ran.status == 0 {
+        Ok(())
+    } else {
+        Err(Failure::new(ran.said()))
+    }
+}
+
 /// Every path that judges a document answers the same for the same document: the plain proof, the
 /// tagged proof, an offer of another release (which judges every release a feed names), the dry
-/// run of an offer of this release's document, an offer of it, and a freeze.
+/// run of an offer of this release's document, an offer of it, a freeze, and the two ways a tag's
+/// document enters: `release publish` and `release check-archive`.
 #[test]
 fn every_path_gives_one_answer_for_a_release_past_the_floor() {
     type Path = (&'static str, fn(&World) -> Result<(), Failure>);
-    let paths: [Path; 6] = [
+    let paths: [Path; 8] = [
         ("prove", |world| world.prove(None).map(|_| ())),
         ("prove --tag", |world| {
             world.prove(Some(AFTER_GUARD)).map(|_| ())
@@ -969,6 +1014,10 @@ fn every_path_gives_one_answer_for_a_release_past_the_floor() {
                 .map(|_| ())
         }),
         ("freeze", |world| world.freeze(Channel::Alpha).map(|_| ())),
+        ("release publish", |world| {
+            world.publish(AFTER_GUARD).map(|_| ())
+        }),
+        ("release check-archive", check_archive),
     ];
     let mut differ = Vec::new();
     for (name, path) in paths {

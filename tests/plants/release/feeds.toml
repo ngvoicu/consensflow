@@ -1168,3 +1168,18 @@ runs = ["prepare-update"]
 file = "tools/cf-release/src/update/archive.rs"
 find = '        if name == canonical {'
 replace = '        if name.starts_with("ConsensFlow") || name == canonical {'
+
+[[plant]]
+name = "feeds: the publisher takes a document past the floor without its minimum"
+meant = "every_path_gives_one_answer_for_a_release_past_the_floor"
+runs = ["record"]
+
+[[plant.edit]]
+file = "tools/cf-publish/src/publish.rs"
+find = '''
+        minimum_problems(&Offer::of(version, manifest), manifest, latest)
+            .into_iter()'''
+replace = '''
+        minimum_problems(&Offer::of(version, manifest), manifest, latest)
+            .into_iter()
+            .filter(|_| false)'''

@@ -38,6 +38,7 @@ use crate::failure::Failure;
 use crate::gh::{Gh, Runner};
 use crate::manifest::Manifest;
 use crate::prove::{prove_built_archive, Public};
+use crate::rule::{minimum_problems, Offer};
 use crate::sums::{signed_sums, SIGNATURE, SUMS};
 use crate::valid::{document_problems, signature_of};
 use crate::version::Version;
@@ -308,6 +309,8 @@ pub struct Built<'a> {
     /// The `.sig` file built beside the archive.
     pub signature: &'a [u8],
     pub archive: &'a [u8],
+    /// The manifest the macOS minimum the document declares is held to, as every path holds it.
+    pub manifest: &'a Manifest,
     /// The archive's members, as `tar -t` lists them.
     pub members: &'a [String],
 }
@@ -327,6 +330,7 @@ pub fn archive_problems(built: &Built) -> (Vec<String>, Option<Verified>) {
         latest,
         signature,
         archive,
+        manifest,
         members,
     } = *built;
     let assets = ReleaseAssets::of(version);
@@ -353,6 +357,13 @@ pub fn archive_problems(built: &Built) -> (Vec<String>, Option<Verified>) {
         ));
     }
     problems.extend(inspected.bundle_problems(latest));
+    // The minimum by the rule every path asks (`retained::problems`, the offer, the freeze): from
+    // its channel's bridge on a release declares it, and it is held to the bridges' ceiling.
+    problems.extend(
+        minimum_problems(&Offer::of(version, manifest), manifest, latest)
+            .into_iter()
+            .map(|problem| format!("this release's latest.json: {problem}")),
+    );
     let verified = problems
         .is_empty()
         .then(|| inspected.verified(latest, &format!("v{version}"), name_of(&assets.archive)))
@@ -384,6 +395,7 @@ fn plan_of(publication: &Publication, means: &Means, version: &Version) -> Resul
         latest: &latest,
         signature: &signature,
         archive: &archive,
+        manifest: publication.manifest,
         members: &members,
     });
     if problems.is_empty() {

@@ -222,20 +222,51 @@ fn an_offer_above_a_bridge_refuses_while_the_old_feed_is_not_frozen_and_goes_thr
 #[test]
 fn a_release_at_or_below_a_bridge_may_not_declare_more_than_13_5() {
     let world = today();
-    world.declares(GUARD, "15.4");
     world.init().expect("init");
-    world.publish(GUARD).expect("publish");
+    // The publisher refuses such a document (same judge); the release is written as GitHub could
+    // hold it, so that what the offer does with it is what is proved.
+    cf_publish::testing::bridges::released(
+        &world.github,
+        GUARD,
+        &cf_publish::testing::built_files_declaring(GUARD, Some("15.4")),
+    );
     let said = refusal(world.offer(GUARD));
     assert!(said.contains("above 13.5"), "{said}");
     assert_eq!(world.github.mutations().get("branch update"), None);
 }
 
 #[test]
+fn the_publisher_refuses_what_the_offer_refuses_about_the_minimum() {
+    for (what, minimum, said) in [
+        ("above the ceiling", Some("15.4"), "above 13.5"),
+        (
+            "none, from the bridge on",
+            None,
+            "declares no macOS minimum",
+        ),
+    ] {
+        let world = today();
+        world.init().expect("init");
+        match minimum {
+            Some(minimum) => world.declares(GUARD, minimum),
+            None => world.declares_nothing(GUARD),
+        }
+        let writes = world.github.mutation_count();
+        let refused = world.publish(GUARD).expect_err(what).to_string();
+        assert!(refused.contains(said), "{what}: {refused}");
+        assert_eq!(world.github.mutation_count(), writes, "{what}: wrote");
+    }
+}
+
+#[test]
 fn a_bridge_that_declares_nothing_is_refused_and_a_release_below_it_may() {
     let world = today();
-    world.declares_nothing(GUARD);
     world.init().expect("init");
-    world.publish(GUARD).expect("publish");
+    cf_publish::testing::bridges::released(
+        &world.github,
+        GUARD,
+        &cf_publish::testing::built_files_declaring(GUARD, None),
+    );
     let said = refusal(world.offer(GUARD));
     assert!(said.contains("declares no macOS minimum"), "{said}");
 }
