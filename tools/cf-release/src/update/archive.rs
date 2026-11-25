@@ -427,8 +427,25 @@ mod tests {
     fn a_filename_is_a_safe_asset_name_that_ends_as_an_app_archive_and_names_the_version() {
         let accepted = |path: &str| asset_name(Path::new(path), "3.0.0-alpha.99").is_ok();
         assert!(accepted("ConsensFlow_3.0.0-alpha.99_aarch64.app.tar.gz"));
-        // The version's name is not the canonical one: said apart ([`ArchiveError::NotCanonical`]).
+        // The version's name is not the canonical one: said apart ([`ArchiveError::NotCanonical`]),
+        // and a name without the version is no versioned asset at all.
         assert!(!accepted("3.0.0-alpha.99.app.tar.gz"));
+        for path in [
+            "ConsensFlow-latest.app.tar.gz",
+            "ConsensFlow_3.0.0-alpha.98_aarch64.app.tar.gz",
+        ] {
+            assert!(
+                matches!(
+                    asset_name(Path::new(path), "3.0.0-alpha.99"),
+                    Err(ArchiveError::Filename)
+                ),
+                "{path}"
+            );
+        }
+        assert!(matches!(
+            asset_name(Path::new("x-3.0.0-alpha.99.app.tar.gz"), "3.0.0-alpha.99"),
+            Err(ArchiveError::NotCanonical(_))
+        ));
         // The asset is the file's name, not the path to it.
         assert_eq!(
             asset_name(

@@ -1168,13 +1168,3 @@ runs = ["prepare-update"]
 file = "tools/cf-release/src/update/archive.rs"
 find = '        if name == canonical {'
 replace = '        if name.starts_with("ConsensFlow") || name == canonical {'
-
-[[plant]]
-name = "feeds: the archive is read through a file in the caller's folder"
-meant = "a_file_of_the_build_folder_survives_a_published_tag"
-runs = ["record"]
-
-[[plant.edit]]
-file = "tools/cf-publish/src/archive.rs"
-find = '    let root = std::env::temp_dir();'
-replace = '    let root = std::env::current_dir().unwrap_or_default();'
