@@ -148,12 +148,15 @@ pub struct Releases {
     record: Option<Rc<RefCell<Record>>>,
 }
 
+/// The whole-list comparison is for the tests that look at a listing; no decision is made by it.
+#[cfg(any(test, feature = "test-support"))]
 impl PartialEq for Releases {
     fn eq(&self, other: &Self) -> bool {
         self.all == other.all
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl Eq for Releases {}
 
 impl Releases {
@@ -714,6 +717,14 @@ impl<'a> Api<'a> {
     /// what follows it.
     pub fn release(&self, args: &[&str], what: &str) -> Result<String, Failure> {
         self.alive()?;
+        // Only what writes: a read made here would decide outside the record, which no last read
+        // holds (reads go through the typed lookups).
+        let verb = args.first().copied().unwrap_or_default();
+        if !["create", "upload", "delete-asset", "edit"].contains(&verb) {
+            return Err(Failure::new(format!(
+                "{what}: `gh release {verb}` is not a write, and this call makes writes only"
+            )));
+        }
         let mut call = vec!["release"];
         call.extend(args.first());
         call.extend(["--repo", self.repo]);

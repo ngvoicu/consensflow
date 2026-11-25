@@ -1035,6 +1035,33 @@ fn a_file_of_the_build_folder_survives_a_refused_tag() {
     );
 }
 
+// ---- finding 57: the generic call of `gh release` is for writes ----------------------------
+
+/// A read of a release by the generic call would decide outside the record, which the last read
+/// could not hold: only the verbs that write are made.
+#[test]
+fn the_generic_release_call_makes_writes_and_no_read() {
+    let world = Op::Offer.setup();
+    let tag = format!("v{GUARD}");
+    world.with_means(|means| {
+        for verb in ["view", "list", "download"] {
+            let said = means
+                .api
+                .release(&[verb, &tag], "reading")
+                .expect_err("a read outside the record");
+            assert!(said.message().contains("writes"), "{verb}: {said}");
+        }
+    });
+    assert!(
+        !world
+            .github
+            .calls()
+            .iter()
+            .any(|call| call.iter().any(|word| word == "view")),
+        "no call reached GitHub"
+    );
+}
+
 // ---- finding 59: a failed re-read of what `close` does not serve is said, as its first read is ----
 
 /// The rules of the branch are no file `close` serves: whether their read fails the first time or the
