@@ -1655,6 +1655,36 @@ impl Drop for Made {
     }
 }
 
+/// A folder a test made through the door and wrote in, then forgotten as the run's: it stands for
+/// a folder of the account's own (a decoy account, K4 section 9), which no writer of the door
+/// writes in and the path rule takes for the machine's. Taken away when dropped, by the folder's
+/// literal path.
+#[cfg(test)]
+pub(crate) struct Forgotten(PathBuf);
+
+#[cfg(test)]
+impl Forgotten {
+    /// `made`, written as the test wants it, forgotten as the run's.
+    pub(crate) fn of(mut made: Made) -> Forgotten {
+        let path = made.keep();
+        forget_made(&path);
+        Forgotten(path)
+    }
+
+    /// The folder.
+    pub(crate) fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+#[cfg(test)]
+impl Drop for Forgotten {
+    fn drop(&mut self) {
+        // The test's own decoy, by its literal path: no folder of the run's is below it.
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 /// The record a harness writes of the folder `own` in its records folder: Claude Code names it
 /// by the folder's real path, every character that is no letter or digit a dash
 /// ([`crate::rig::project_name`]), as it is told it, with Windows' `\\?\` taken off.

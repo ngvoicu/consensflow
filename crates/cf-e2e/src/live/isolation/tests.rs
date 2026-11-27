@@ -424,7 +424,8 @@ fn a_pi_run_is_given_a_folder_of_its_own_with_the_login_it_needs_and_nothing_els
                 "PI_CODING_AGENT_SESSION_DIR".to_owned(),
                 home.join("pi/agent/sessions").display().to_string()
             ),
-            ("PI_OFFLINE".to_owned(), "1".to_owned())
+            ("PI_OFFLINE".to_owned(), "1".to_owned()),
+            ("PI_TELEMETRY".to_owned(), "0".to_owned())
         ]
     );
     assert!(!vars[0].1.contains(&owner.home.path().display().to_string()));
@@ -474,8 +475,8 @@ fn a_login_that_is_too_short_is_refused_before_anything_is_made_and_one_that_fit
     // Two hours' run, and the margin, does not fit it.
     let longer = owner.pi("openai/gpt-6-luna", hours(2));
     let said = longer.made_at(at(NOW)).unwrap_err().to_string();
-    assert!(said.contains("`openai` expires in 2 h"), "{said}");
-    assert!(said.contains("at least 2 h 10 min more"), "{said}");
+    assert!(said.contains("has 2 h left"), "{said}");
+    assert!(said.contains("the run needs 2 h 10 min"), "{said}");
     assert!(!said_anywhere(&said), "{said}");
     // Only the home that fit is on disk.
     assert_eq!(owner.made(), 1);
@@ -1312,36 +1313,6 @@ fn every_store_a_plan_names_is_a_row_of_the_table() {
 
 // A Pi window's project folder has nothing of the owner's above it (T-2408): Pi reads the context
 // files and `.agents/skills` of every folder above its own, to the root.
-
-#[test]
-fn a_pi_runs_project_folders_are_made_below_the_runs_own_home_never_below_the_owners() {
-    let owner = Owner::new();
-    let isolation = owner.pi("openrouter/meta/muse-spark-1.3", hours(1));
-    let folder = HarnessHome::project_home(&isolation)
-        .unwrap()
-        .expect("a Pi run names the folder its project folders are made below");
-    let home = isolation.made_at(0).unwrap();
-    assert!(folder.starts_with(&home), "{folder:?} is not below {home:?}");
-    assert!(
-        !folder.starts_with(owner.home.path()),
-        "{folder:?} is below the owner's home"
-    );
-    assert!(folder.is_dir(), "the folder is made");
-}
-
-#[test]
-fn a_pi_run_whose_folders_would_have_the_owners_skills_above_them_is_refused_before_anything_opens() {
-    let owner = Owner::new();
-    // The folder the run's home is made in has a skill of a person's above it.
-    write(
-        &owner.parent.path().join(".agents/skills/decoy/SKILL.md"),
-        "a decoy skill",
-    );
-    let isolation = owner.pi("openrouter/meta/muse-spark-1.3", hours(1));
-    let said = HarnessHome::project_home(&isolation).unwrap_err().to_string();
-    assert!(said.contains(".agents"), "{said}");
-    assert!(said.contains("TMPDIR"), "{said}");
-}
 
 #[test]
 fn the_other_harnesses_name_no_such_folder() {

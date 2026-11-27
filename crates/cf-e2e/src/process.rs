@@ -397,6 +397,11 @@ impl Run {
         run
     }
 
+    /// The folder it is started in, where one is named.
+    pub fn working_folder(&self) -> Option<&Path> {
+        self.cwd.as_deref()
+    }
+
     /// With one more word.
     #[must_use]
     pub fn arg(mut self, arg: impl AsRef<OsStr>) -> Self {
@@ -667,8 +672,12 @@ impl Run {
                     self.program.to_string_lossy()
                 ))
             })?;
-        // A Pi that is not the run's is never started, by any door but [`Run::pi`] (K4).
-        if program == crate::door::spawn::Program::Harness("pi") {
+        // A Pi that is not the run's is never started, by any door but [`Run::pi`] (K4): neither
+        // a program that is Pi, nor a program given Pi's launcher or script by its whole path.
+        let starts_pi = args
+            .first()
+            .is_some_and(|first| crate::live::own_pi::is_a_copy(Path::new(first)));
+        if program == crate::door::spawn::Program::Harness("pi") || starts_pi {
             return Err(crate::live::pi_said::PiSaid::NotTheRunsPi.into());
         }
         match (&self.kind, &program) {

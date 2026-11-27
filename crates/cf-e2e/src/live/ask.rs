@@ -102,6 +102,12 @@ fn ask(program: &Path, name: &str, body: &Value) -> Result<Value> {
     answered(name, ran.code, &ran.stdout)
 }
 
+/// [`pi_helper`] of `run` for the question `body`, for a test of the helper's two environments.
+#[cfg(test)]
+pub(crate) fn pi_helper_for(run: Run, body: &Value) -> Result<Run> {
+    pi_helper(run, body, "pi")
+}
+
 /// Whether `body` is a question whose answer starts Pi or names its program (a model read, a
 /// window's launch): its kind is Pi's, or it is Pi's launch.
 fn pi_question(body: &Value) -> Option<&'static str> {

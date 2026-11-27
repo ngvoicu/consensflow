@@ -307,6 +307,13 @@ impl Root {
             }
         })?;
         let path = made.path().to_path_buf();
+        // For the account alone, whatever the account's file-creation mask gave it.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            crate::door::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
+                .map_err(|_| PiSaid::RootNotPrivate)?;
+        }
         let looks = Looks::door();
         let identity = (looks.identity)(&path).map_err(|_| PiSaid::RootNotPrivate)?;
         let root = Root(Arc::new(RootInner {
@@ -497,5 +504,5 @@ pub fn check(
     Ok(())
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests;

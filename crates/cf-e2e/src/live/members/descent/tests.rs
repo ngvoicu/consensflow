@@ -932,6 +932,7 @@ const WINDOWS_AWARE: &[(&str, &str)] = &[
     ("src/live/machine/wrapper.rs", "the shell wrappers of the Unix side (Windows has the .cmd ones)"),
     ("src/live/mcp_server.rs", "python3 where there are process groups, Node on Windows"),
     ("src/live/members/closing.rs", "`ps` on macOS and Linux, the process table on Windows"),
+    ("src/live/own_pi/tests.rs", "tests of the Unix side (`#![cfg(unix)]`): live Pi is refused on Windows (K4 section 10)"),
     ("src/live/members/command.rs", "tests of the Unix side beside the Windows ones"),
     ("src/live/members/descent.rs", "`ps` of the Unix side only (cfg(unix))"),
     ("src/live/members/descent/native/tests.rs", "a test with a Windows branch of its own"),

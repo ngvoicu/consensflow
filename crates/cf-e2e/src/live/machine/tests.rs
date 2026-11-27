@@ -200,14 +200,14 @@ fn a_harness_says_its_version_by_the_word_it_is_asked_with_and_unknown_when_it_s
     let folder = crate::door::made("cf-version-probe-").unwrap();
     let program = folder.path().join("probe");
     crate::door::write_executable(&program, "#!/bin/sh\nprintf '%s\\n' \"$1\"\n").unwrap();
-    let pi = Installed::at(Harness::Pi, &program, "home");
-    assert_eq!(pi.version(), "--version");
+    let codex = Installed::at(Harness::Codex, &program, "home");
+    assert_eq!(codex.version(), "--version");
     // Devin's is a command of its own, not a flag.
     let devin = Installed::at(Harness::Devin, &program, "home");
     assert_eq!(devin.version(), "version");
-    let failing = Installed::at(Harness::Pi, "/usr/bin/false", "home");
+    let failing = Installed::at(Harness::Codex, "/usr/bin/false", "home");
     assert_eq!(failing.version(), "unknown");
-    let gone = Installed::at(Harness::Pi, "/no/such/program", "home");
+    let gone = Installed::at(Harness::Codex, "/no/such/program", "home");
     assert_eq!(gone.version(), "unknown");
 }
 
@@ -218,11 +218,11 @@ fn a_harness_whose_version_leaves_a_process_holding_its_output_says_it_and_holds
     // A wrapper that says its version and leaves an updater in the background, which
     // holds its output for twenty seconds.
     let folder = crate::door::made("cf-test-").unwrap();
-    let wrapper = folder.path().join("pi");
+    let wrapper = folder.path().join("codex");
     crate::door::write(&wrapper, "#!/bin/sh\necho 0.71.2\nsleep 20 &\n").unwrap();
     crate::door::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
     let started = std::time::Instant::now();
-    let said = Installed::at(Harness::Pi, &wrapper, "home").version();
+    let said = Installed::at(Harness::Codex, &wrapper, "home").version();
     assert!(started.elapsed() < std::time::Duration::from_secs(15));
     assert_eq!(said, "0.71.2 (a process it left held its output open)");
 }
@@ -396,9 +396,11 @@ fn a_rig_given_a_claude_config_of_its_own_keeps_its_claude_windows_there() {
 
 #[test]
 fn every_harness_found_runs_on_a_home_of_the_runs_own_but_for_the_two_that_are_not_ours_to_give() {
-    // The windows of Codex, Pi and Devin (where it is known how) run on a home with a copy
-    // of the login: not a case's to remember to make.
-    let mut isolated = vec![Harness::Codex, Harness::Pi];
+    // The windows of Codex and Devin (where it is known how) run on a home with a copy of the
+    // login: not a case's to remember to make. Pi's is the run's own Pi's, made by
+    // `installed_pi` alone (K4): a home of the machine's Pi is refused.
+    assert!(with_homes(Installed::at(Harness::Pi, "/opt/bin/h", "/home/me"), PLANNED, true).is_err());
+    let mut isolated = vec![Harness::Codex];
     if cfg!(unix) {
         isolated.push(Harness::Devin);
     }
@@ -429,6 +431,8 @@ fn an_install_on_a_home_of_the_runs_own_is_given_the_persons_home_and_none_of_th
             Path::new("/home/me"),
             Path::new("/home/me/.codex"),
         )));
+    // A second rig of Pi's own home alone: the run's Pi is seated beside no other real harness
+    // (K4 section 5).
     let pi = Installed::at(Harness::Pi, "/opt/bin/pi", "/home/me").with_isolation(Arc::new(
         Isolation::pi(
             Path::new("/home/me"),
@@ -437,7 +441,8 @@ fn an_install_on_a_home_of_the_runs_own_is_given_the_persons_home_and_none_of_th
             Duration::from_secs(60),
         ),
     ));
-    let debug = format!("{:?}", rig(&[codex, pi], "/the/stand-in"));
+    let debug = format!("{:?}", rig(&[codex], "/the/stand-in"))
+        + &format!("{:?}", rig(&[pi], "/the/stand-in"));
     // None of the variables the person's login is read by: not Codex's, the XDG folder or Pi's.
     for owners in ["CODEX_HOME", "XDG_CONFIG_HOME", "PI_CODING_AGENT_DIR"] {
         assert!(
@@ -488,9 +493,10 @@ fn a_window_is_given_the_persons_home_only_as_where_its_project_is_never_as_its_
 #[test]
 fn a_rig_for_several_harnesses_has_each_ones_folders_once_and_claude_without_its_config_dir() {
     let claude = Installed::at(Harness::Claude, "/opt/bin/claude", "/machine");
-    let pi = Installed::at(Harness::Pi, "/opt/bin/pi", "/machine").with_node("/node/bin");
+    // Devin stands for a harness Node runs: the run's Pi is seated beside no other (K4).
+    let devin = Installed::at(Harness::Devin, "/opt/bin/devin", "/machine").with_node("/node/bin");
     let codex = Installed::at(Harness::Codex, "/codex/bin/codex", "/machine/.codex");
-    let debug = format!("{:?}", rig(&[claude, pi, codex], "/the/stand-in"));
+    let debug = format!("{:?}", rig(&[claude, devin, codex], "/the/stand-in"));
     // The folders the rig puts on the PATH, in order, none twice.
     let on_path = debug
         .split("path: [")

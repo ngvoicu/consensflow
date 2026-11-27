@@ -118,7 +118,9 @@ pub(crate) fn install(
 ) -> Result<Installed> {
     #[allow(clippy::disallowed_methods)]
     let machine = std::env::vars_os();
-    let ran = Run::operation("npm", node)
+    // A plain start, sealed as every start is: its homes are below the root, and the seal refuses
+    // any variable that configures npm or preloads into Node.
+    let ran = Run::new(node)
         .args(words(npm_cli, state))
         .vars(environment(machine, state))
         .cwd(program)

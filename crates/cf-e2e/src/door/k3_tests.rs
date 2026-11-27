@@ -959,9 +959,14 @@ fn a_program_is_known_by_each_way_the_door_knows_one() {
         plain("/h/.pi/agent/bin/helper", None, true, false),
         Program::Harness("a harness")
     );
-    // A file the run made is plain, whatever its name.
+    // A file the run made is plain, whatever its name, but Pi's: the run's own Pi is started only
+    // by its own door (K4), so a program named `pi` is Pi whoever made it.
+    assert_eq!(
+        plain("/run/bin/pi", None, false, true),
+        Program::Harness("pi")
+    );
     for name in [
-        "claude", "codex", "pi", "devin", "muse", "agy", "cargo", "security",
+        "claude", "codex", "devin", "muse", "agy", "cargo", "security",
     ] {
         assert_eq!(
             plain(&format!("/run/bin/{name}"), None, false, true),
@@ -1478,32 +1483,3 @@ fn a_shell_told_a_command_is_judged_by_its_program_and_an_unreadable_one_is_refu
     }
 }
 
-/// T-2408 round 2: a Pi window opens only where nothing is above its folder, whichever way it is
-/// asked for (the daemon's own `pane.open`, the rig's `open_pane`, a case's own project).
-#[test]
-fn a_pi_window_is_opened_only_where_nothing_is_above_its_folder() {
-    let root = made("k3-pi-above-").unwrap();
-    let host = window_host(&root.path().join("home"));
-    // Not a program the run made (that is its own stand-in): the name is the net.
-    let pi = std::path::PathBuf::from("/usr/local/bin/pi");
-    let clear = root.path().join("clear/project");
-    crate::door::make_dir(&clear).unwrap();
-    let held = root.path().join("held/project");
-    crate::door::make_dir(&held).unwrap();
-    crate::door::write(root.path().join("held/AGENTS.md"), "above").unwrap();
-    let ask = |cwd: Option<&std::path::Path>| {
-        let mut body = json!({ "id": "p-1", "argv": [pi], "env": switches_of("pi") });
-        if let Some(cwd) = cwd {
-            body["cwd"] = json!(cwd);
-        }
-        super::window_admitted(&host, &body)
-    };
-    assert_eq!(ask(Some(&clear)), Ok(()));
-    let refused = ask(Some(&held)).unwrap_err();
-    assert!(refused.contains("AGENTS.md"), "{refused}");
-    assert!(ask(None).is_err(), "a Pi window that names no folder is not opened");
-    // Another harness's window is not asked this.
-    let muse = root.path().join("opt").join("muse-bin-1.4.14");
-    let other = json!({ "id": "p-2", "argv": [muse], "env": switches_of("muse"), "cwd": held });
-    assert_eq!(super::window_admitted(&host, &other), Ok(()));
-}

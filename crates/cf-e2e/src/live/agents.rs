@@ -1115,10 +1115,11 @@ mod tests {
             efforts: vec![],
             disabled: true,
         }];
+        // A disabled Pi model is none the run's list offers: said by count (K4 section 6).
         assert!(validate_rows(&matching, |_| Ok(disabled.clone()))
             .unwrap_err()
             .to_string()
-            .contains("disabled"));
+            .contains("the model asked for is none of them"));
     }
 
     #[test]
@@ -1758,38 +1759,6 @@ mod tests {
         }
     }
 
-    /// The owner's Mac's Pi holds one login, `cliproxyapi` — the local CLIProxyAPI proxy's — and
-    /// none for the cheap model's provider, OpenRouter, so it runs on the model that login serves:
-    /// the proxy's free pool `swe-2` at `medium` effort, and the run says why (T-1172; the
-    /// owner, 2026-11-03: "Pi on this Mac can be used with the models pi has now"; the proxy's
-    /// free pool was named on 2026-11-09).
-    #[test]
-    fn the_owners_mac_whose_pi_has_a_cliproxyapi_login_runs_pi_on_the_model_it_serves_and_says_so()
-    {
-        let have = |providers: &[&str]| {
-            providers
-                .iter()
-                .map(|name| (*name).to_owned())
-                .collect::<Vec<_>>()
-        };
-        let models = parse(None, None)
-            .unwrap()
-            .on_machine(None, Some(&have(&["cliproxyapi"])));
-        let pi = models.of(Harness::Pi);
-        assert_eq!(pi.name, "cliproxyapi/devin/swe-2");
-        assert_eq!(pi.effort.as_deref(), Some("medium"));
-        let said = models.line();
-        assert!(
-            said.contains("pi cliproxyapi/devin/swe-2, effort medium"),
-            "{said}"
-        );
-        assert!(
-            said.contains("`cliproxyapi`") && said.contains("none for openrouter"),
-            "{said}"
-        );
-        assert!(said.contains("free pool"), "{said}");
-    }
-
     /// A test machine whose Pi has an `openai` login (a ChatGPT subscription's) and none for the
     /// cheap model's provider, OpenRouter, runs Pi on the model the kit names for that machine, and
     /// the run says which provider and model, and that it spends no usage credits (T-1136: zeewin2's
@@ -1847,7 +1816,9 @@ mod tests {
                 .name
                 .clone()
         };
-        assert_eq!(run(None, None, &["openai"]), cheap_pi, "the owner's Mac");
+        // K4: the Mac's Pi with an `openai` login and none for the cheap model's provider runs on
+        // Pi's own login, as the Windows machines do.
+        assert_eq!(run(None, None, &["openai"]), "openai/gpt-5.6-luna", "the owner's Mac");
         assert_eq!(
             run(Some("pi=openrouter/x/y"), Some("zeewin2"), &["openai"]),
             "openrouter/x/y",

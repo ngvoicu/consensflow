@@ -105,10 +105,11 @@ pub fn seed(
     let held: Value = serde_json::from_str(text).map_err(|_| PiSaid::LoginShape)?;
     let held = held.as_object().ok_or(PiSaid::LoginShape)?;
     let Some(entry) = held.get(provider) else {
-        let providers: Vec<&'static str> = held
+        let mut providers: Vec<&'static str> = held
             .keys()
             .filter_map(|name| catalog.provider(name))
             .collect();
+        providers.sort_unstable();
         return Err(PiSaid::NoLogin {
             others: held.len() - providers.len(),
             providers,
