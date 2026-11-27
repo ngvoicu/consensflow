@@ -44,8 +44,10 @@ pub fn stand_in_worker() -> Value {
 
 /// The work tier of the member of `harness`: its own, so that a task which names
 /// the tier lands on that harness. The daemon picks a member by tier alone, and a
-/// check that needs one harness's question tool must land on that harness. There are
-/// four tiers for five harnesses: Devin and Codex share one, and Pi and Muse another.
+/// check that needs one harness's question tool must land on that harness. A member
+/// is a worker, and the staff has one slot to a tier (every tier is offered): there are four
+/// tiers for five harnesses, so Devin and Codex share one, and Pi and Muse another, and no
+/// check seats two of a pair.
 const fn tier(harness: Harness) -> &'static str {
     match harness {
         Harness::Claude => "complex",
@@ -298,6 +300,21 @@ mod tests {
         );
     }
 
+    /// A member of a check is a worker, offered every tier; a Critical one's task names its
+    /// purpose, which `tier_flag` gives.
+    #[test]
+    fn each_harnesss_work_tier_is_a_slot_the_staff_offers_a_worker_and_asks_no_purpose() {
+        for harness in Harness::ALL {
+            let tier = tier(harness);
+            assert!(
+                cf_ledger::roles::offers("worker", tier),
+                "{} at {tier}: a worker is not offered it",
+                harness.name()
+            );
+            assert!(tier_flag(tier).starts_with(&["--tier".to_owned(), tier.to_owned()]));
+        }
+    }
+
     #[test]
     fn critical_work_names_a_purpose_and_other_work_only_its_tier() {
         assert_eq!(
@@ -328,8 +345,20 @@ mod tests {
         assert_eq!(harness_of(&stand_in_worker()), None);
         assert_eq!(harness_of(&member(Harness::Claude)), Some(Harness::Claude));
         assert_eq!(harness_of(&member(Harness::Pi)), Some(Harness::Pi));
-        // A Claude agent on a model that only starts with fake is the real Claude's.
-        let row = json!({ "id": "x", "kind": "claude-code", "model": "fake-2" });
+        // The stand-in's other models are its too, the ones the shim routes to it; a model that
+        // only starts with fake is the real Claude's.
+        for model in ["fake-2", "worker"] {
+            let row = json!({ "id": "x", "kind": "claude-code", "model": model });
+            assert_eq!(harness_of(&row), None, "{model}");
+            let mut asked = Vec::new();
+            agents::validate_rows(&[row], |harness| {
+                asked.push(harness);
+                Ok(Vec::new())
+            })
+            .unwrap();
+            assert!(asked.is_empty(), "{model}: the real catalogue was asked");
+        }
+        let row = json!({ "id": "x", "kind": "claude-code", "model": "fake-3" });
         assert_eq!(harness_of(&row), Some(Harness::Claude));
         assert_eq!(harness_of(&json!({ "id": "y", "kind": "nothing" })), None);
         // Devin's and Codex's shapes of the stand-in, on its fake model, are no install either

@@ -45,11 +45,26 @@ async fn two_workers_with_a_look_each(rig: &mut Rig) -> i64 {
     let project = rig.open_project(&["zeus", "hera"]).await;
     rig.give(project.id, "zeus", "Parser");
     rig.passes(2).await;
+    rig.until_working(project.id, 1).await;
     rig.give(project.id, "hera", "Lexer");
     rig.passes(1).await;
     assert_eq!(rig.task_state(project.id, 1), "working");
     assert_eq!(rig.task_state(project.id, 2), "queued");
     project.id
+}
+
+/// Lets the host go on, a turn of real time between the rounds, until hera's delivery is
+/// confirmed: a look's end is made on a thread of its own, so a slow machine has it a few
+/// rounds after the pass ended (hosted Windows: `queued` was read where `working` was asserted).
+/// Never more than ten seconds.
+async fn until_hera_works(rig: &mut Rig, project: i64) {
+    for _ in 0..400 {
+        if rig.task_state(project, 2) == "working" {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+        rig.quiet().await;
+    }
 }
 
 /// What the engine's two looks end in, in the order the kit ran them apart.
@@ -70,6 +85,9 @@ fn assert_ran_apart(rig: &Rig, project: i64) {
 
 #[tokio::test(start_paused = true)]
 async fn two_looks_whose_timers_elapse_together_are_two_callbacks_in_the_order_the_kit_ran_them() {
+    // Several members in one slot, as the update leaves it: the kit's staff stands them in
+    // for one another, and the slot is not what this test is about.
+    let _slots = cf_ledger::testing::slot_rule_off();
     scene(async {
         let clock: Rc<RefCell<Option<Rc<dyn Time>>>> = Rc::default();
         let waiting = Rc::clone(&clock);
@@ -98,6 +116,7 @@ async fn two_looks_whose_timers_elapse_together_are_two_callbacks_in_the_order_t
         tokio::time::advance(Duration::from_millis(20)).await;
         rig.serve_until(|| passing.ended()).await;
         rig.quiet().await;
+        until_hera_works(&mut rig, project).await;
         assert_ran_apart(&rig, project);
     })
     .await;
@@ -127,6 +146,9 @@ async fn records_looked_at() -> (Rig, Rc<Standing>, Rc<Looks>) {
 
 #[tokio::test]
 async fn two_looks_the_records_answer_together_are_two_callbacks_in_the_order_the_kit_ran_them() {
+    // Several members in one slot, as the update leaves it: the kit's staff stands them in
+    // for one another, and the slot is not what this test is about.
+    let _slots = cf_ledger::testing::slot_rule_off();
     scene(async {
         let (mut rig, standing, looks) = records_looked_at().await;
         let project = two_workers_with_a_look_each(&mut rig).await;
@@ -137,9 +159,11 @@ async fn two_looks_the_records_answer_together_are_two_callbacks_in_the_order_th
         settle().await;
         // Zeus's look was asked before hera's, and the worker answers both
         // before the engine's thread looks at either.
+        standing.asked(2).await;
         standing.answer(2);
         rig.serve_until(|| passing.ended()).await;
         rig.quiet().await;
+        until_hera_works(&mut rig, project).await;
         assert_ran_apart(&rig, project);
     })
     .await;
@@ -147,6 +171,9 @@ async fn two_looks_the_records_answer_together_are_two_callbacks_in_the_order_th
 
 #[tokio::test]
 async fn two_looks_answered_before_the_executors_first_poll_of_the_pass_are_two_callbacks_too() {
+    // Several members in one slot, as the update leaves it: the kit's staff stands them in
+    // for one another, and the slot is not what this test is about.
+    let _slots = cf_ledger::testing::slot_rule_off();
     scene(async {
         let (mut rig, standing, looks) = records_looked_at().await;
         let project = two_workers_with_a_look_each(&mut rig).await;
@@ -167,6 +194,7 @@ async fn two_looks_answered_before_the_executors_first_poll_of_the_pass_are_two_
         rig.pieces.spawn.drain();
         rig.serve_until(|| passing.ended()).await;
         rig.quiet().await;
+        until_hera_works(&mut rig, project).await;
         assert_ran_apart(&rig, project);
     })
     .await;

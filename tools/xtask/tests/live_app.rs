@@ -275,6 +275,7 @@ const STARTING_NO_BUILT_APP: [(&str, &str, &[&str]); 9] = [
             r#"spawnSync('reg', ['delete', installerTestKey(TEST_KEYS, work), '/f'])"#,
             r#""$run = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru","#,
             r#"const running = spawn(program(at, 'ConsensFlow.exe'), ['-n', '60', '127.0.0.1'], {"#,
+            r#"const other = spawn(program(at, 'helper.exe'), ['-n', '60', '127.0.0.1'], {"#,
             r#"reopened = spawn(ping, ['-n', '30', '127.0.0.1'], { stdio: 'ignore' })"#,
             r#"decoy = spawn(ping, ['-n', '30', '127.0.0.1'], { stdio: 'ignore' })"#,
             r#"const child = spawn(process.execPath, ['-e', ''])"#,
@@ -319,6 +320,7 @@ const STARTING_NO_BUILT_APP: [(&str, &str, &[&str]); 9] = [
             r#"spawnSync( '/usr/libexec/PlistBuddy',"#,
             r#"const child = spawn('/bin/sh', ['-c', 'exit 0'])"#,
             r#"const child = spawn('/bin/sh', [script], { detached: true, stdio: 'ignore' })"#,
+            r#"spawnSync('hdiutil', ['detach', '-quiet', '-force', mounted])"#,
         ],
     ),
     (
@@ -405,7 +407,7 @@ fn read_of<'a>(path: &str, text: &'a str) -> &'a str {
 /// The files of the tools and of the rig that start a program a caller names (std's
 /// `Command::new` of a value, not of a name written there), and what holds them to no app
 /// of the live app's identity: the gate each calls (`cf_base::bundle`), or what they start.
-const STARTERS: [(&str, &str); 5] = [
+const STARTERS: [(&str, &str); 6] = [
     (
         "tools/cf-publish/src/process.rs",
         "curl, gh and tar alone, which its callers name; it is built on serde_json and sha2 alone",
@@ -421,6 +423,10 @@ const STARTERS: [(&str, &str); 5] = [
     (
         "crates/cf-e2e/src/door/tests.rs",
         "the test's own program, started again as a child the door's cases end or leave",
+    ),
+    (
+        "crates/cf-e2e/src/door/identity_reds.rs",
+        "Windows' own cmd.exe, from SystemRoot, to make a junction in a folder of the test's",
     ),
     (
         "tools/cf-publish/tests/release_build.rs",

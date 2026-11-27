@@ -3,7 +3,7 @@
 use super::Ledger;
 use crate::{
     tasks, HeldTask, LedgerError, NewTask, PlanCreated, PlanTask, Stop, TaskCreated, TaskEdit,
-    TaskEdited, TaskMoved, TaskReleased, TaskRetiered, TaskThread, TaskView,
+    TaskEdited, TaskMoved, TaskPlaced, TaskReleased, TaskThread, TaskView,
 };
 
 impl Ledger {
@@ -25,6 +25,18 @@ impl Ledger {
         fingerprint: &str,
     ) -> Result<PlanCreated, LedgerError> {
         tasks::create_plan(&mut self.store, project, tasks, key, fingerprint)
+    }
+
+    /// The answer a plan's `key` holds, before any rule is checked: the same plan's saved
+    /// answer, `key-used` for a different one, none for a new key.
+    pub fn replayed_plan(
+        &self,
+        project: i64,
+        tasks: &[PlanTask],
+        key: &str,
+        fingerprint: &str,
+    ) -> Result<Option<PlanCreated>, LedgerError> {
+        tasks::replayed_plan(&self.store, project, tasks, key, fingerprint)
     }
 
     /// Accept or cancel all of the tasks, or change none.
@@ -49,14 +61,13 @@ impl Ledger {
         tasks::assign_task(&mut self.store, project_id, number, participant_id)
     }
 
-    /// An open task for a tier nobody on the staff holds any more goes to the nearest
-    /// one somebody does: which tier it was for, which it is for, and who holds it;
-    /// none when it stays as it is.
+    /// Where an open task stands at a pass (the placement): it stays in its slot, falls to
+    /// the nearest held one (which tier it was for, which it is for, who holds it), or waits.
     pub fn retier_open_task(
         &mut self,
         project_id: i64,
         number: i64,
-    ) -> Result<Option<TaskRetiered>, LedgerError> {
+    ) -> Result<TaskPlaced, LedgerError> {
         tasks::retier_open_task(&mut self.store, project_id, number)
     }
 
@@ -95,6 +106,17 @@ impl Ledger {
     /// Whether T-`number` was held once for the conversation it could not go on in.
     pub fn held_for_context(&self, project_id: i64, number: i64) -> Result<bool, LedgerError> {
         tasks::held_for_context(&self.store, project_id, number)
+    }
+
+    /// Whether `participant_id` may take task `number` (what an assignment asks of its
+    /// member, but not that the task is open); says why not.
+    pub fn check_taker(
+        &self,
+        project_id: i64,
+        number: i64,
+        participant_id: i64,
+    ) -> Result<(), LedgerError> {
+        tasks::check_taker(&self.store, project_id, number, participant_id)
     }
 
     /// Whether a task may go back to the board for its tier, without moving it; says why not.
@@ -259,6 +281,32 @@ impl Ledger {
         because: &str,
     ) -> Result<TaskView, LedgerError> {
         tasks::hold_task(&mut self.store, project_id, number, until, because)
+    }
+
+    /// The daemon holds a task whose turn failed until its next try goes in (the first after
+    /// `plan.unit_ms`, the second after `plan.second_units` of them), and keeps the fact of
+    /// that retry in the same write; where the two tries in a row are used, it holds nothing
+    /// (D3's N35).
+    pub fn hold_task_for_retry(
+        &mut self,
+        project_id: i64,
+        number: i64,
+        because: &str,
+        fact: &crate::RetryFact<'_>,
+        plan: crate::RetryPlan,
+    ) -> Result<crate::RetryHold, LedgerError> {
+        tasks::hold_task_for_retry(&mut self.store, project_id, number, because, fact, plan)
+    }
+
+    /// The daemon resumes a held task at its time: with the words that resume it, unless a
+    /// question of its window has no answer, which leaves it waiting with no words.
+    pub fn resume_held_task(
+        &mut self,
+        project_id: i64,
+        number: i64,
+        body: &str,
+    ) -> Result<TaskMoved, LedgerError> {
+        tasks::resume_held_task(&mut self.store, project_id, number, body)
     }
 
     /// The daemon ends a held task's hold without resuming it: the task stays paused.

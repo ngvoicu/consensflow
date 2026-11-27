@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use super::Rig;
 // The models a stand-in agent runs on (`fake`, `fake-2`, `fake-chief`), which a real
 // harness has none of: a member on one is asked for by its own name instead.
-use crate::stand_in_lists::STAND_IN_MODELS;
+use crate::stand_in_lists::{seat_of, Seat};
 use crate::{files, Error, Result};
 
 /// A project of the daemon's, by its id.
@@ -159,7 +159,8 @@ pub fn write_staff(rig: &Rig) -> Result<()> {
         "agents": [
             agent("chief", "fake-chief"),
             agent("worker", "fake"),
-            agent("worker2", "fake"),
+            // A role at a tier holds one member: the second worker is at another tier.
+            json!({ "id": "worker2", "kind": "claude-code", "model": "fake", "workTier": "light" }),
             agent("checker", "fake-2"),
         ],
     }))
@@ -229,7 +230,7 @@ fn body_of(row: &Value, agent: &str, roles: Option<Value>) -> Value {
     }
     let model = row["model"]
         .as_str()
-        .filter(|model| !STAND_IN_MODELS.contains(model))
+        .filter(|model| seat_of(row["kind"].as_str().unwrap_or_default(), model) == Seat::Harness)
         .unwrap_or(agent);
     let mut body = json!({
         "harness": row["kind"],
@@ -330,8 +331,8 @@ mod tests {
         );
     }
 
-    /// A member of roles with no tier (spec new-roles) is asked for with none, which the daemon
-    /// would refuse; one that holds a role with tiers beside them keeps its tier.
+    /// Only the image designer takes no tier (every other role has all four): its member is asked
+    /// for with none; one of any other role keeps its tier.
     #[test]
     fn a_member_of_roles_with_no_tier_is_asked_for_with_none() {
         let row =
@@ -340,15 +341,13 @@ mod tests {
             json!(["frontend"]),
             json!(["architect", "researcher"]),
             json!(["integrator"]),
+            json!(["worker", "integrator"]),
         ] {
-            assert_eq!(
-                body_of(&row, "iris", Some(roles.clone())),
-                json!({ "harness": "pi", "model": "gpt-6-astra", "roles": roles }),
-            );
+            assert_eq!(body_of(&row, "iris", Some(roles))["tier"], "standard");
         }
         assert_eq!(
-            body_of(&row, "iris", Some(json!(["worker", "integrator"])))["tier"],
-            "standard"
+            body_of(&row, "iris", Some(json!(["designer"]))),
+            json!({ "harness": "pi", "roles": ["designer"] }),
         );
     }
 }
