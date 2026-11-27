@@ -110,14 +110,28 @@ fn checks_of(harness: Harness, listed: &Value, log: &Log) -> Vec<Check> {
             None => live::text(&model["id"]),
         })
         .collect();
-    log.say(format!(
-        "{who}: {} models by {}, freshness {}, default {}; first: {}",
-        ids.len(),
-        live::text(&listing["how"]),
-        freshness,
-        listed["default"],
-        ids.iter().take(6).cloned().collect::<Vec<_>>().join(", ")
-    ));
+    if harness == Harness::Pi {
+        // K4 section 6: of Pi's list, a count, its state, and the names the pinned Pi's own
+        // catalog has; never the daemon's reason or a name the catalog does not have.
+        let catalog = &cf_e2e::live::own_pi::pin().catalog;
+        let shown = |id: &str| catalog.model(id).map_or("a model not in Pi's own catalog".to_owned(), |_| id.to_owned());
+        log.say(format!(
+            "{who}: {} models, freshness {}, default {}; first: {}",
+            ids.len(),
+            live::text(&freshness["state"]),
+            listed["default"].as_str().map_or("none".to_owned(), shown),
+            ids.iter().take(6).map(|id| shown(id)).collect::<Vec<_>>().join(", ")
+        ));
+    } else {
+        log.say(format!(
+            "{who}: {} models by {}, freshness {}, default {}; first: {}",
+            ids.len(),
+            live::text(&listing["how"]),
+            freshness,
+            listed["default"],
+            ids.iter().take(6).cloned().collect::<Vec<_>>().join(", ")
+        ));
+    }
     let contributors: Vec<&String> = models
         .iter()
         .zip(&ids)
@@ -142,7 +156,11 @@ fn checks_of(harness: Harness, listed: &Value, log: &Log) -> Vec<Check> {
             who,
             "the account's list, not stale",
             freshness["state"] == "fresh",
-            format!("{freshness}"),
+            if harness == Harness::Pi {
+                live::text(&freshness["state"])
+            } else {
+                format!("{freshness}")
+            },
         ),
         Check::new(
             who,
@@ -163,7 +181,16 @@ fn checks_of(harness: Harness, listed: &Value, log: &Log) -> Vec<Check> {
             "a default where one can be, never a contributor model",
             default.is_some() == usable
                 && default.is_none_or(|id| !contributors.iter().any(|c| *c == id)),
-            format!("default {}", default.unwrap_or("none")),
+            if harness == Harness::Pi {
+                format!(
+                    "default {}",
+                    default
+                        .and_then(|id| cf_e2e::live::own_pi::pin().catalog.model(id))
+                        .map_or("none of Pi's own catalog", |_| default.unwrap_or_default())
+                )
+            } else {
+                format!("default {}", default.unwrap_or("none"))
+            },
         ),
     ]
 }
@@ -178,27 +205,35 @@ fn each_harness_lists_its_models_with_no_model_turn_and_no_login_of_the_owner_s_
     let harnesses = named()?;
     let mut checks = Vec::new();
     for harness in harnesses {
-        let made = cf_e2e::door::made_in(
-            &machine::live_folder("models")?,
-            &format!("{}-", harness.name()),
-        )
-        .map_err(|source| Error::File {
-            action: "make a folder in",
-            path: machine::live_folder("models").unwrap_or_default(),
-            source,
-        })?;
-        let scratch = made.hand_on();
         let installed = machine::installed(harness)?;
+        // The run's Pi reads in its own root, where nothing Pi reads lies above (K4 section 4).
+        let place = match installed.own_pi() {
+            Some(own) => own.root().folder("models")?,
+            None => machine::live_folder("models")?,
+        };
+        let made = cf_e2e::door::made_in(&place, &format!("{}-", harness.name())).map_err(
+            |source| Error::File {
+                action: "make a folder in",
+                path: place.clone(),
+                source,
+            },
+        )?;
+        let scratch = made.hand_on();
         let listed = env(&installed, &scratch).and_then(|env| {
             ask::question(&json!({ "op": "models", "kind": harness.kind(), "env": env }))
         });
         let kept = installed.finish_homes();
         drop(installed);
         let removed = cf_e2e::door::Door::of_run().remove_made(&scratch);
+        // The run's Pi's folders are no path outside its root to say (K4 section 6).
         log.say(format!(
-            "{}: its throwaway {} removed: {}",
+            "{}: its throwaway{} removed: {}",
             harness.name(),
-            scratch.display(),
+            if harness == Harness::Pi {
+                String::new()
+            } else {
+                format!(" {}", scratch.display())
+            },
             removed.is_gone()
         ));
         checks.push(Check::new(
@@ -212,7 +247,15 @@ fn each_harness_lists_its_models_with_no_model_turn_and_no_login_of_the_owner_s_
             Err(failed) => checks.push(Check::failed(
                 harness.name(),
                 "lists models",
-                failed.to_string(),
+                // A failed Pi read is its fixed sentence, never what the helper said (K4).
+                if harness == Harness::Pi {
+                    cf_e2e::live::pi_said::PiSaid::ReadFailed {
+                        pin: cf_e2e::live::own_pi::pin().version.clone(),
+                    }
+                    .to_string()
+                } else {
+                    failed.to_string()
+                },
             )),
         }
     }

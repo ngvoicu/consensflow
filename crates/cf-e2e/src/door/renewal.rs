@@ -5,7 +5,8 @@
 //! - **[`start`]** runs the harness once, on the account's homes by name, in a folder this run
 //!   made. It takes the test machine's token, and refuses without one before anything is made or
 //!   started: a renewal writes the account's login and can rotate its refresh token, which on an
-//!   account that is its owner's own is theirs. Only Claude Code and Pi are renewed.
+//!   account that is its owner's own is theirs. Only Claude Code is renewed: the kit starts no Pi on
+//!   an account's own folder (K4 section 3).
 //! - **[`Listing`]** is the records folder as it is before the harness runs, read whole: a folder
 //!   or an entry that cannot be read gives no listing, so no renewal runs on a baseline that
 //!   would take a record that was the owner's for the harness's own (T-1997 finding 9). A name
@@ -34,9 +35,9 @@ pub fn start(
     limit: Duration,
 ) -> Result<Ran> {
     let _ = machine;
-    if !matches!(harness, Harness::Claude | Harness::Pi) {
+    if harness != Harness::Claude {
         return Err(Error::Daemon(format!(
-            "{harness:?} is not renewed by the kit: only Claude Code's and Pi's logins are"
+            "{harness:?} is not renewed by the kit: only Claude Code's login is"
         )));
     }
     if !crate::door::is_made_or_below(cwd) {
@@ -44,10 +45,6 @@ pub fn start(
             "the renewal runs in a folder this run made, and {} is none",
             cwd.display()
         )));
-    }
-    if harness == Harness::Pi {
-        // Pi reads what is above its folder (T-2408).
-        crate::live::above::refuse_if_held(cwd)?;
     }
     Run::operation("renewal", program)
         .args(words)
@@ -126,14 +123,11 @@ mod tests {
     use crate::live::renew::TestMachine;
     use crate::live::Harness;
 
-    /// T-2408 round 2: the one-shot Pi of a renewal reads what is above its folder like any Pi, so
-    /// it starts only where nothing is: a held ancestor refuses it before the program is started.
+    /// K4: Pi's renewal is gone. The kit starts no Pi on an account's own folder, on a marked test
+    /// machine either: the renewal's door refuses Pi before anything is started.
     #[test]
-    fn the_renewals_pi_is_not_started_where_something_is_above_its_folder() {
-        let top = crate::door::made("t-above-").unwrap();
-        crate::door::write(top.path().join("AGENTS.md"), "above").unwrap();
-        let cwd = top.path().join("run");
-        crate::door::make_dir(&cwd).unwrap();
+    fn the_renewals_door_starts_no_pi_on_a_test_machine_either() {
+        let made = crate::door::made("t-renewal-").unwrap();
         let machine = TestMachine::signalled(Some("zeewin2")).unwrap();
         let refused = super::start(
             &machine,
@@ -141,11 +135,11 @@ mod tests {
             Path::new("a-program-that-is-never-started"),
             &[],
             &[],
-            &cwd,
+            made.path(),
             Duration::from_secs(5),
         )
         .unwrap_err()
         .to_string();
-        assert!(refused.contains("AGENTS.md"), "{refused}");
+        assert!(refused.contains("only Claude Code's login is"), "{refused}");
     }
 }

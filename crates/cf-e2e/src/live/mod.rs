@@ -88,13 +88,13 @@
 //! long, and [`text`], [`cut`] and [`last_lines`] make what the product answered,
 //! or what a window showed, fit a line.
 
-pub mod above;
 pub mod agents;
 pub mod ask;
 pub mod calls;
 pub mod claude;
 pub mod codex;
 pub mod folders;
+pub mod ground;
 pub mod guard;
 pub mod human;
 pub mod isolation;
@@ -105,8 +105,11 @@ pub mod login;
 pub mod machine;
 pub mod mcp_server;
 pub mod members;
+pub mod own_pi;
+pub mod pi_said;
 pub mod renew;
 pub mod report;
+pub mod seats;
 pub mod stores;
 pub mod trace;
 pub mod tree;
@@ -494,6 +497,16 @@ fn said_version(found: Result<Installed>) -> String {
 /// says it is, and where its login is read from (Claude Code's, where its windows run
 /// on a config folder of the run's own: where it is copied from).
 fn found_line(install: &Installed, version: &str) -> String {
+    // The run's Pi says itself by its checked release file, and whether a newer one is published
+    // where the release service answers (K4 section 1): a fixed line, no path outside its root.
+    if let Some(own) = install.own_pi() {
+        let newer = match own_pi::newest_published() {
+            Some(newest) if newest == own.version() => "; it is the newest published",
+            Some(_) => "; a newer Pi is published",
+            None => "",
+        };
+        return format!("Pi {}, the kit's own{newer}", own.version());
+    }
     let login = match (install.claude_config(), install.isolation()) {
         (Some(config), _) => format!(
             "its login is copied from {} into a config folder of the run's own",

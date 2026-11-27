@@ -1,5 +1,8 @@
 {
   "context": ["AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"],
   "skills": [".agents/skills"],
-  "git": [".git"]
+  "git": [".git"],
+  "project": [".pi"],
+  "node": ["node_modules", "package.json"],
+  "others": ["CLAUDE.local.md", ".claude", ".codex", ".devin", ".cognition", ".muse"]
 }

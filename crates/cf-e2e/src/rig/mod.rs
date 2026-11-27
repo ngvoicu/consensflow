@@ -353,6 +353,13 @@ impl Config {
         self
     }
 
+    /// The folders of the machine's a case puts on its windows' search path ([`Config::first`],
+    /// [`Config::also_on_path`]), in order: where one is not the run's or the system's, a rig with
+    /// no Pi seat puts the kit's `pi` that only exits before them (K4).
+    pub(crate) fn search_folders(&self) -> Vec<PathBuf> {
+        self.first.iter().chain(self.path.iter()).cloned().collect()
+    }
+
     /// With the folder `dir` on the `PATH` of the daemon and so of every window,
     /// after the folder of the stand-in `claude` and before the system's: for a
     /// case that runs a real program of the machine (its own `codex`) beside the

@@ -29,7 +29,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use cf_e2e::daemon::{Daemon, Home};
+use cf_e2e::daemon::{AdminPi, Daemon, Home};
 use cf_e2e::http::{origin, Http};
 use cf_e2e::live::report::{self, Check};
 use cf_e2e::live::{self, launcher, Harness, Log};
@@ -78,14 +78,20 @@ struct Admin {
 }
 
 impl Admin {
-    /// Starts the daemon, with `first` first on its `PATH` where there is one.
-    fn start(first: Option<&Path>, patience: Duration) -> Result<Self> {
-        Self::start_in(Home::new()?, first, patience)
+    /// Starts the daemon, with `first` first on its `PATH` where there is one, held to the Pi
+    /// path rule `pi` (K4 row 2) before its first start.
+    fn start(first: Option<&Path>, pi: AdminPi<'_>, patience: Duration) -> Result<Self> {
+        Self::start_in(Home::new()?, first, pi, patience)
     }
 
     /// [`Admin::start`] on `home`, which the case has already put what it needs in.
-    fn start_in(home: Home, first: Option<&Path>, patience: Duration) -> Result<Self> {
-        let vars = daemon_vars(
+    fn start_in(
+        home: Home,
+        first: Option<&Path>,
+        pi: AdminPi<'_>,
+        patience: Duration,
+    ) -> Result<Self> {
+        let mut vars = daemon_vars(
             home.vars()
                 .into_iter()
                 .map(|(name, value)| (name.to_owned(), value.to_string_lossy().into_owned()))
@@ -93,7 +99,12 @@ impl Admin {
             &own_var,
             first,
         )?;
-        let mut daemon = home.daemon_with(vars)?;
+        // The run's Pi is looked at on a path of its own: its launcher's folder and the system's.
+        if let AdminPi::Own(own) = pi {
+            vars.retain(|(name, _)| name != "PATH");
+            vars.push(("PATH".to_owned(), own.search_path()));
+        }
+        let mut daemon = home.admin_daemon(vars, pi)?;
         let handle = daemon.handle(Duration::from_secs(60))?;
         Ok(Self {
             url: handle["url"].as_str().unwrap_or_default().to_owned(),
@@ -181,10 +192,15 @@ fn vouched_for(harness: Harness, installed: &Path, path: &str) -> std::result::R
 /// The look: a row for each harness, held to what its program says itself; unavailable where the
 /// kit cannot vouch for what the daemon would start ([`vouched_for`]), and then never asked. The
 /// owner's launchers of a harness looked at are compared before and after its look.
-fn look(admin: &Admin, harnesses: &[Harness], log: &Log, path: &str) -> Result<Vec<Check>> {
+fn look(
+    admin: &Admin,
+    harnesses: &[Harness],
+    path: &str,
+    find: &dyn Fn(Harness) -> Result<live::Installed>,
+) -> Result<Vec<Check>> {
     let mut checks = Vec::new();
     for &harness in harnesses {
-        let found = log.found(harness)?;
+        let found = find(harness)?;
         if let Err(why) = vouched_for(harness, found.command(), path) {
             checks.push(Check::unavailable(harness.name(), "the look", why));
             continue;
@@ -238,10 +254,38 @@ fn the_admin_page_looks_at_each_harness_as_its_program_says() -> Result {
     no_update_asked(&live::list("update"))?;
     let log = Log::begin("live harnesses")?;
     let harnesses = named()?;
-    let admin = Admin::start(None, LOOKS)?;
-    let path = own_var("PATH").unwrap_or_default();
-    let checks = look(&admin, &harnesses, &log, &path)?;
-    admin.stop()?;
+    let (pi, others): (Vec<Harness>, Vec<Harness>) =
+        harnesses.into_iter().partition(|harness| *harness == Harness::Pi);
+    let mut checks = Vec::new();
+    if !others.is_empty() {
+        // The machine's `pi` is never what a look at the others finds: the kit's `pi` that only
+        // exits is first on the Admin daemon's path (K4 section 2).
+        let folder = cf_e2e::door::made("consensflow-live-no-pi-")
+            .map_err(|source| Error::File {
+                action: "make a folder in",
+                path: std::env::temp_dir(),
+                source,
+            })?;
+        let sentinel = cf_e2e::live::own_pi::Sentinel::written_in(folder.path())?;
+        let admin = Admin::start(Some(folder.path()), AdminPi::NoSeat(Some(&sentinel)), LOOKS)?;
+        let path = std::env::join_paths(
+            std::iter::once(folder.path().to_path_buf())
+                .chain(std::env::split_paths(&own_var("PATH").unwrap_or_default())),
+        )
+        .map(|joined| joined.to_string_lossy().into_owned())
+        .unwrap_or_default();
+        checks.extend(look(&admin, &others, &path, &|harness| log.found(harness))?);
+        admin.stop()?;
+    }
+    if !pi.is_empty() {
+        let found = log.found(Harness::Pi)?;
+        let own = found
+            .own_pi()
+            .ok_or_else(|| Error::from(cf_e2e::live::pi_said::PiSaid::NoRunsPi))?;
+        let admin = Admin::start(None, AdminPi::Own(own), LOOKS)?;
+        checks.extend(look(&admin, &pi, &own.search_path(), &|_| Ok(found.clone()))?);
+        admin.stop()?;
+    }
     report::conclude(&log, "what each check came to", &checks)
 }
 

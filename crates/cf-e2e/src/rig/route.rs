@@ -285,6 +285,9 @@ pub(crate) struct Shared {
     /// Where the names the account's registry stores are read from: the door's own
     /// ([`crate::door::stored_names`]) but in a test, which says its own.
     names: Option<StoredNames>,
+    /// The run's own Pi this rig seats, which its Pi windows are held to (K4); none where it seats
+    /// none, and then no Pi window opens.
+    pi: Option<std::sync::Arc<crate::live::own_pi::OwnPi>>,
 }
 
 /// A read of the names the account's registry stores.
@@ -297,6 +300,11 @@ impl Shared {
             host_env: Some(host_env),
             ..Shared::default()
         }
+    }
+
+    /// These routers in a rig that seats the run's Pi `pi` (none where it seats none).
+    pub fn seating(self, pi: Option<std::sync::Arc<crate::live::own_pi::OwnPi>>) -> Shared {
+        Shared { pi, ..self }
     }
 
     /// These routers reading the registry's names from `names`, for a test of what a window is
@@ -337,7 +345,7 @@ impl Shared {
                     Some(read) => read()?,
                     None => crate::door::stored_names()?,
                 };
-                crate::door::window_to_send(host, body, &stored)
+                crate::door::window_to_send(host, body, &stored, self.pi.as_ref())
             }
             None => Ok(body.clone()),
         }
@@ -460,11 +468,40 @@ impl Shared {
         let Some((line, held)) = hold.frame.take() else {
             return false;
         };
+        drop(hold);
         match held {
-            Held::TheRequest => host.send(line),
+            // A held request is judged again at its release: what it names (its folder above all)
+            // may have changed while it was held (K4 section 2).
+            Held::TheRequest => match self.judged_at_release(&line) {
+                Ok(line) => host.send(line),
+                Err((id, why)) => {
+                    let refused = json!({ "ok": false, "error": format!("the rig refused the window: {why}") });
+                    daemon.send(wire::response(&id, "pane.open", &refused));
+                }
+            },
             Held::TheAnswer => daemon.send(line),
         }
         true
+    }
+
+    /// The held request `line` as it is sent at its release: judged again, and refused (its id and
+    /// why) where it may no longer open.
+    fn judged_at_release(&self, line: &str) -> std::result::Result<String, (String, String)> {
+        let Ok(mut frame) = serde_json::from_str::<Value>(line) else {
+            return Ok(line.to_owned());
+        };
+        let id = frame["id"].as_str().unwrap_or_default().to_owned();
+        match self.window_to_send(&frame["body"]) {
+            Ok(body) => {
+                frame["body"] = body;
+                Ok(format!("{frame}\n"))
+            }
+            Err(why) => {
+                let mut seen = self.seen();
+                seen.refused.push((frame["body"].clone(), why.clone()));
+                Err((id, why))
+            }
+        }
     }
 
     fn open_hold(&self) -> MutexGuard<'_, OpenHold> {

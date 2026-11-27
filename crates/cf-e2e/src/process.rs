@@ -208,7 +208,7 @@ pub struct Run {
 }
 
 /// Which door a program is started by.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub(crate) enum Kind {
     /// [`Run::new`]: any program but a harness's and one that needs a door of its own.
     Plain,
@@ -219,6 +219,25 @@ pub(crate) enum Kind {
     Operation(&'static str),
     /// [`Run::fixture_script`]: an offline fixture's own script, run by the shell.
     Script,
+    /// [`Run::pi`]: the run's own Pi, by its registered launcher, in a ground of its root (K4).
+    Pi(PiStart),
+}
+
+/// What a start of the run's Pi is bound to ([`Run::pi`]): the run's Pi, and the ground it runs
+/// in. Both are checked again where the process starts, not at a look before it.
+#[derive(Clone)]
+pub(crate) struct PiStart {
+    pub(crate) own: std::sync::Arc<crate::live::own_pi::OwnPi>,
+    pub(crate) ground: crate::live::ground::Ground,
+}
+
+impl fmt::Debug for PiStart {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.debug_struct("PiStart")
+            .field("launcher", &self.own.launcher())
+            .field("ground", &self.ground.path())
+            .finish()
+    }
 }
 
 /// Whether the variable `name` says what the machine is, and nothing of whose account runs on
@@ -359,6 +378,15 @@ impl Run {
     /// call it ([`crate::door::rule`]): a new caller fails it.
     pub fn fixture_script(script: impl AsRef<str>) -> Self {
         Self::script_in("/bin/sh", &["-c"], script)
+    }
+
+    /// A start of the run's own Pi ([`Run::pi`], in `door/spawn.rs`): the one constructor of
+    /// [`Kind::Pi`].
+    pub(crate) fn pi_start(program: impl AsRef<OsStr>, start: PiStart) -> Self {
+        let mut run = Self::new(program);
+        run.cwd = Some(start.ground.path().to_path_buf());
+        run.kind = Kind::Pi(start);
+        run
     }
 
     /// One of the door's own operations (`name`), on `program` with the environment it names: a
@@ -626,6 +654,12 @@ impl Run {
                 Arg::Raw(word) => word.to_string_lossy().into_owned(),
             })
             .collect();
+        if let Kind::Pi(start) = &self.kind {
+            return self.admitted_pi(start, env);
+        }
+        if let Kind::Harness("pi") = self.kind {
+            return Err(crate::live::pi_said::PiSaid::NotTheRunsPi.into());
+        }
         let program =
             crate::door::program_started(Path::new(&self.program), &args, env).map_err(|why| {
                 Error::LiveApp(format!(
@@ -633,6 +667,10 @@ impl Run {
                     self.program.to_string_lossy()
                 ))
             })?;
+        // A Pi that is not the run's is never started, by any door but [`Run::pi`] (K4).
+        if program == crate::door::spawn::Program::Harness("pi") {
+            return Err(crate::live::pi_said::PiSaid::NotTheRunsPi.into());
+        }
         match (&self.kind, &program) {
             (Kind::Plain, crate::door::spawn::Program::Plain) => Ok(()),
             (Kind::Harness(_), crate::door::spawn::Program::Harness(_)) => {
@@ -664,6 +702,25 @@ impl Run {
                 }
             ))),
         }
+    }
+
+    /// A start of the run's Pi, bound where it starts: the program is the registered launcher by
+    /// its whole path and its identity, its script and Node as registered; it runs in its ground,
+    /// checked again now; and it has the switch that keeps it from updating itself.
+    fn admitted_pi(&self, start: &PiStart, env: &[(OsString, OsString)]) -> Result<()> {
+        if Path::new(&self.program) != start.own.launcher() {
+            return Err(crate::live::pi_said::PiSaid::NotTheRunsPi.into());
+        }
+        start.own.is_its_launcher(Path::new(&self.program))?;
+        if self.cwd.as_deref() != Some(start.ground.path()) {
+            return Err(crate::live::pi_said::PiSaid::NotGround {
+                why: crate::live::pi_said::NotGround::Outside,
+            }
+            .into());
+        }
+        start.ground.again()?;
+        crate::door::spawn::has_update_switches(&crate::door::spawn::Program::Harness("pi"), env)
+            .map_err(Error::LiveApp)
     }
 
     /// The program's command, with everything but its streams, on its sealed environment.

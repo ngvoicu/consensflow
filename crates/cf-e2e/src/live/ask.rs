@@ -91,11 +91,68 @@ fn ask(program: &Path, name: &str, body: &Value) -> Result<Value> {
     // The helper starts programs on the environment its question carries: that environment
     // leaves the kit here, and is sealed as a window's is, made whole first.
     question_sealed(&mut body)?;
-    let ran = Run::new(executable)
+    let run = Run::new(executable)
         .args(prefix)
-        .input(format!("{body}\n"))
-        .run()?;
+        .input(format!("{body}\n"));
+    let run = match pi_question(&body) {
+        Some(asked) => pi_helper(run, &body, asked)?,
+        None => run,
+    };
+    let ran = run.run()?;
     answered(name, ran.code, &ran.stdout)
+}
+
+/// Whether `body` is a question whose answer starts Pi or names its program (a model read, a
+/// window's launch): its kind is Pi's, or it is Pi's launch.
+fn pi_question(body: &Value) -> Option<&'static str> {
+    (body["kind"] == "pi" || body["op"] == "pi_launch").then_some("pi")
+}
+
+/// The helper of a Pi question, bound to the run's Pi (K4 section 2): the question's own final
+/// environment finds no `pi` but the run's launcher, and so does the helper's own, built apart
+/// from it, and the helper runs in the run's Pi ground. Both are judged before the helper starts.
+fn pi_helper(run: Run, body: &Value, _asked: &'static str) -> Result<Run> {
+    use super::pi_said::{PathWhy, PiSaid, Starter};
+    let question: Vec<(String, String)> = body["env"]
+        .as_object()
+        .map(|env| {
+            env.iter()
+                .filter_map(|(name, value)| Some((name.clone(), value.as_str()?.to_owned())))
+                .collect()
+        })
+        .unwrap_or_default();
+    let path = question
+        .iter()
+        .find(|(name, _)| name == "PATH")
+        .map(|(_, value)| value.clone())
+        .unwrap_or_default();
+    let first = crate::process::first_on_path("pi", &path, ".COM;.EXE;.BAT;.CMD");
+    let own = first
+        .as_deref()
+        .and_then(super::own_pi::registered)
+        .ok_or(PiSaid::Path {
+            at: Starter::Question,
+            why: PathWhy::NotFirst,
+        })?;
+    super::own_pi::path_holds(&question, Some(&own), None, Starter::Question)?;
+    let ground = own.ground()?;
+    let root = own.root().path();
+    let run = run
+        .cwd(ground.path())
+        .var("PATH", own.search_path())
+        .var("HOME", root.join("home"));
+    let helper: Vec<(String, String)> = run
+        .environment()?
+        .into_iter()
+        .map(|(name, value)| {
+            (
+                name.to_string_lossy().into_owned(),
+                value.to_string_lossy().into_owned(),
+            )
+        })
+        .collect();
+    super::own_pi::path_holds(&helper, Some(&own), None, Starter::Helper)?;
+    Ok(run)
 }
 
 /// Seals the environment a question carries (`env`), which `harness-ask` starts the harness's

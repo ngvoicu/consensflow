@@ -69,6 +69,7 @@ pub mod cargo;
 pub mod database;
 pub mod identity;
 pub mod keychain;
+pub mod npm;
 pub mod place;
 pub mod reads;
 pub mod renewal;
@@ -1026,10 +1027,23 @@ pub fn sealed(
 /// open, on the host's own environment `host` (T-2000 finding 1, T-2002 correction 3): the
 /// environment it will really have holds the seal, and its program, by the file it resolves to on
 /// that environment's search path, is no program with a door of its own and, where it is a
-/// harness's, has the switches that keep it from updating itself. Why not, where it may not.
+/// harness's, has the switches that keep it from updating itself. Why not, where it may not. A rig
+/// that seats a Pi of the run's judges its windows by [`window_admitted_in`].
 pub fn window_admitted(
     host: &[(std::ffi::OsString, std::ffi::OsString)],
     body: &serde_json::Value,
+) -> Result<(), String> {
+    window_admitted_in(host, body, None)
+}
+
+/// [`window_admitted`] in a rig whose run's Pi is `pi` (none where it seated none): a Pi window
+/// opens only as that Pi's registered launcher, by its whole path and identity, in a ground of its
+/// root, with words its launch table knows; and no window of another real harness opens in a rig
+/// whose project base is Pi's ground (K4 sections 2 and 5).
+pub fn window_admitted_in(
+    host: &[(std::ffi::OsString, std::ffi::OsString)],
+    body: &serde_json::Value,
+    pi: Option<&std::sync::Arc<crate::live::own_pi::OwnPi>>,
 ) -> Result<(), String> {
     let windows = cfg!(windows);
     let env = spawn::pane_environment(host, body, windows)?;
@@ -1046,10 +1060,18 @@ pub fn window_admitted(
                 .ok_or_else(|| format!("a word of the window's command is no text: {word}"))
         })
         .collect::<Result<Vec<String>, String>>()?;
-    let (program, args) = words
+    let (program_word, args) = words
         .split_first()
         .ok_or_else(|| "the window names no program".to_owned())?;
-    let program = program_started(Path::new(program), args, &env)?;
+    let program = program_started(Path::new(program_word), args, &env)?;
+    // A program started on Pi's script by its whole path (`node <script>`, as an npm shim is
+    // opened) is Pi too.
+    let program = match (&program, args.first()) {
+        (spawn::Program::Plain, Some(first)) if crate::live::own_pi::is_a_copy(Path::new(first)) => {
+            spawn::Program::Harness("pi")
+        }
+        _ => program,
+    };
     match program {
         spawn::Program::Keychain => {
             Err("the window's program is the Keychain's utility, which only its door starts".into())
@@ -1057,21 +1079,91 @@ pub fn window_admitted(
         spawn::Program::Cargo => {
             Err("the window's program is cargo, which only its door starts".into())
         }
-        program => {
-            spawn::has_update_switches(&program, &env)?;
-            // Pi reads the context files and the skills of every folder above its own and sends
-            // them to its model (T-2408): a Pi window is opened only where nothing of the kind is
-            // above its folder, whoever asks (the daemon, the rig's `open_pane`, a case's project).
-            if program == spawn::Program::Harness("pi") {
-                let cwd = body["cwd"]
-                    .as_str()
-                    .ok_or_else(|| "a Pi window names no folder to open in".to_owned())?;
-                crate::live::above::refuse_if_held_above(Path::new(cwd))
-                    .map_err(|failed| failed.to_string())?;
+        spawn::Program::Harness("pi") => {
+            let said = |said: crate::live::pi_said::PiSaid| said.to_string();
+            let own = pi.ok_or_else(|| said(crate::live::pi_said::PiSaid::NoRunsPi))?;
+            if Path::new(program_word) != own.launcher()
+                || reads::is_symlink(Path::new(program_word))
+            {
+                return Err(said(crate::live::pi_said::PiSaid::NotTheRunsPi));
             }
+            own.is_its_launcher(Path::new(program_word)).map_err(said)?;
+            spawn::has_update_switches(&program, &env)?;
+            let cwd = body["cwd"]
+                .as_str()
+                .ok_or_else(|| "a Pi window names no folder to open in".to_owned())?;
+            own.root()
+                .ground_with(Path::new(cwd), &crate::live::ground::Looks::door())
+                .map_err(said)?;
+            pi_words(args, own, &env).map_err(said)
+        }
+        spawn::Program::Harness(other) if pi.is_some() => {
+            let harness = crate::live::Harness::from_name(other).unwrap_or(crate::live::Harness::Claude);
+            Err(crate::live::pi_said::PiSaid::MixedAtRelay { other: harness }.to_string())
+        }
+        program => spawn::has_update_switches(&program, &env),
+    }
+}
+
+/// The words a Pi window is given, read by the table of what the product's launch gives Pi
+/// (`cf-harness`'s Pi adapter): each file or folder named is a real one of the run's with no link
+/// leading out; the agent folder is the run's or absent; a word the table does not know refuses
+/// the window.
+pub fn pi_words(
+    args: &[String],
+    own: &crate::live::own_pi::OwnPi,
+    env: &[(std::ffi::OsString, std::ffi::OsString)],
+) -> Result<(), crate::live::pi_said::PiSaid> {
+    use crate::live::pi_said::PiSaid;
+    let file_of_the_runs = |flag: &'static str, value: &str| -> Result<(), PiSaid> {
+        let path = Path::new(value);
+        let real = reads::canonicalize(path).ok();
+        let held = path.is_absolute()
+            && !reads::is_symlink(path)
+            && reads::is_file(path)
+            && real.as_deref() == Some(path)
+            && is_made_or_below(path)
+            && !inside_protected(path);
+        if held {
             Ok(())
+        } else {
+            Err(PiSaid::WordFile { flag })
+        }
+    };
+    let agent = env
+        .iter()
+        .find(|(name, _)| name == "PI_CODING_AGENT_DIR")
+        .map(|(_, value)| PathBuf::from(value));
+    let mut words = args.iter();
+    while let Some(word) = words.next() {
+        let mut value = || words.next().ok_or(PiSaid::UnknownWord);
+        match word.as_str() {
+            "--extension" => file_of_the_runs("--extension", value()?)?,
+            "--skill" => file_of_the_runs("--skill", value()?)?,
+            "--append-system-prompt" => file_of_the_runs("--append-system-prompt", value()?)?,
+            "--session-id" => {
+                let id = value()?;
+                if id.is_empty() || id.contains(['/', '\\']) || id.starts_with('-') {
+                    return Err(PiSaid::UnknownWord);
+                }
+            }
+            "--model" | "--thinking" => {
+                if value()?.starts_with('-') {
+                    return Err(PiSaid::UnknownWord);
+                }
+            }
+            "--approve" => {}
+            "--agent-dir" => {
+                let given = PathBuf::from(value()?);
+                let runs = own.root().path().join("agent");
+                if given != runs || agent.as_ref().is_some_and(|agent| *agent != runs) {
+                    return Err(PiSaid::WordFile { flag: "--agent-dir" });
+                }
+            }
+            _ => return Err(PiSaid::UnknownWord),
         }
     }
+    Ok(())
 }
 
 /// The names of the variables the account's registry stores (Windows: the machine's
@@ -1103,8 +1195,9 @@ pub fn window_to_send(
     host: &[(std::ffi::OsString, std::ffi::OsString)],
     body: &serde_json::Value,
     stored: &[std::ffi::OsString],
+    pi: Option<&std::sync::Arc<crate::live::own_pi::OwnPi>>,
 ) -> Result<serde_json::Value, String> {
-    window_admitted(host, body)?;
+    window_admitted_in(host, body, pi)?;
     if stored.is_empty() {
         return Ok(body.clone());
     }
@@ -1313,6 +1406,10 @@ fn program_within(
             }
             None => {}
         }
+    }
+    // A copy of the run's Pi launcher or of Pi's script, under any name, is Pi (K4 section 2).
+    if crate::live::own_pi::is_a_copy(judged) {
+        return spawn::Program::Harness("pi");
     }
     let in_store = inside_protected(judged);
     let made_by_run = is_made_or_below(judged);

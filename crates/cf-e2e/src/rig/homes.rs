@@ -42,6 +42,12 @@ pub trait HarnessHome: std::fmt::Debug + Send + Sync {
         Ok(None)
     }
 
+    /// The run's own Pi this home's windows run, where it is Pi's (K4): the rig judges its Pi
+    /// windows by it, runs its daemon in its ground, and makes its own root below its Pi root.
+    fn own_pi(&self) -> Option<std::sync::Arc<crate::live::own_pi::OwnPi>> {
+        None
+    }
+
     /// Copies what the run's harness kept in the home that a kept home keeps
     /// (never a login) into `into`, the `.claude` of the home the rig made: asked
     /// when a rig whose home is kept ends, the windows gone, before
@@ -131,6 +137,11 @@ impl Homes {
             }
         }
         Ok(None)
+    }
+
+    /// The run's own Pi, where a home of the run is Pi's ([`HarnessHome::own_pi`]): the first.
+    pub(crate) fn own_pi(&self) -> Option<std::sync::Arc<crate::live::own_pi::OwnPi>> {
+        self.list.iter().find_map(|home| home.own_pi())
     }
 
     /// Asks each home what the run came to, once: the answer to the case that

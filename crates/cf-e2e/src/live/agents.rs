@@ -267,14 +267,11 @@ struct PiOn {
 /// What a machine's Pi runs on when the flags did not name it and the machine has no login
 /// for the cheap model's provider: zeewin2's and zeewin's Pi 1.4.0 hold a ChatGPT login
 /// under `openai` and no OpenRouter entry, and `openai/gpt-5.6-luna` is the cheap Codex
-/// model on that login and ran Pi 6 of 6 there (T-1136). The owner's Mac's Pi 1.5.0 holds
-/// one `cliproxyapi` login, the local CLIProxyAPI proxy's, and no other (T-1172; the owner,
-/// 2026-11-03: "Pi on this Mac can be used with the models pi has now"); its model is the proxy's
-/// `devin/swe-2`, a free pool, at `medium`, the lowest of the efforts Pi's own
-/// list in the kit's folder gives it (`medium`, `high`, `max`; T-1755). The contributor model the
-/// kit ran before is no longer served there. A machine
-/// this has no row for keeps the cheap model, and the kit's isolation refuses the run
-/// before anything is spent, naming the logins Pi has.
+/// model on that login and ran Pi 6 of 6 there (T-1136). The Mac's row is the same login and
+/// model (K4 section 3, the default the owner is asked to confirm): a kit run takes only a login Pi
+/// itself keeps, on a model of the pinned Pi's own catalog, so the provider package of a proxy
+/// (`cliproxyapi`) is no part of a run any more. A machine this has no row for keeps the cheap
+/// model, and the seed refuses the run before anything is installed, in its fixed sentence.
 const PI_ON: [PiOn; 3] = [
     PiOn {
         machine: Some("zeewin2"),
@@ -292,10 +289,10 @@ const PI_ON: [PiOn; 3] = [
     },
     PiOn {
         machine: None,
-        provider: "cliproxyapi",
-        model: "cliproxyapi/devin/swe-2",
-        effort: Some("medium"),
-        cheap: "the person's own CLIProxyAPI proxy's swe-2, a free pool, at the lowest effort Pi lists for it",
+        provider: "openai",
+        model: "openai/gpt-5.6-luna",
+        effort: None,
+        cheap: "a ChatGPT subscription's allowance, no usage credits",
     },
 ];
 
@@ -550,6 +547,11 @@ pub(crate) fn validate_rows(
         };
         if !lists.iter().any(|(harness, _)| *harness == model.harness) {
             let list = read(model.harness).map_err(|reason| {
+                // A Pi read's failure is its fixed sentence alone, and the model a caller named
+                // is never printed as it came (K4 section 6).
+                if model.harness == Harness::Pi {
+                    return Error::Daemon(reason);
+                }
                 Error::Daemon(format!(
                     "cannot check {} model {} against this run's list: {reason}",
                     model.harness.name(),
@@ -568,6 +570,9 @@ pub(crate) fn validate_rows(
             .any(|item| item.name == model.name && !item.disabled)
         {
             continue;
+        }
+        if model.harness == Harness::Pi {
+            return Err(pi_not_listed(&model.name, list).into());
         }
         let mut nearest: Vec<_> = list.iter().collect();
         nearest.sort_by_key(|item| (distance(&model.name, &item.name), item.name.as_str()));
@@ -591,6 +596,26 @@ pub(crate) fn validate_rows(
         )));
     }
     Ok(())
+}
+
+/// The fixed sentence of a Pi model the run's Pi does not list (K4 section 3's table): how many it
+/// lists for the model's provider, or that it lists none with the login copied.
+fn pi_not_listed(model: &str, list: &[Listed]) -> super::pi_said::PiSaid {
+    use super::pi_said::PiSaid;
+    let pin = super::own_pi::pin().version.clone();
+    let provider = model.split_once('/').map_or("", |(provider, _)| provider);
+    let count = list
+        .iter()
+        .filter(|item| item.name.split_once('/').is_some_and(|(of, _)| of == provider))
+        .count();
+    if count == 0 {
+        PiSaid::NoModels {
+            pin,
+            kind: super::isolation::seeded_kind().unwrap_or(super::pi_said::LoginKind::Key),
+        }
+    } else {
+        PiSaid::NotListed { pin, count }
+    }
 }
 
 /// Admit a directly opened window against the list its rig's daemon reads.
@@ -817,83 +842,17 @@ fn listed_by(rig: &Rig, harness: Harness) -> std::result::Result<Vec<Listed>, St
         .page("models.get", models_asked(harness))
         .map_err(|why| why.to_string())?;
     if answer["ok"] != true {
+        // What the daemon said of a failed Pi read is its own free reason: never printed (K4).
+        if harness == Harness::Pi {
+            return Err(super::pi_said::PiSaid::ReadFailed {
+                pin: super::own_pi::pin().version.clone(),
+            }
+            .to_string());
+        }
         let said = answer["error"].as_str().unwrap_or("no reason given");
         return Err(said.to_owned());
     }
     listing(&answer["listing"], harness)
-}
-
-/// The reason a read of a list failed, as the kit prints it (T-2408): what the daemon says in its
-/// own words before it quotes Pi's (`IT_SAID`), and nothing after. In those words every name that
-/// Pi's folder gave (custom providers, packages, extensions: a package can be a path or a
-/// repository of the person's, an extension a file in their home) is taken out and its kind
-/// stays with a count; any other word that holds a `/`, a `\\`, a `~` or a drive is a path and
-/// goes as `<path>` (but `/login`, which is the hint); the whole is cut at 400 characters. Pi's own
-/// words are never printed: an extension's error can hold a path of the person's, a login.
-/// The mark the daemon puts between its own words and the words of Pi it quotes.
-const IT_SAID: &str = "; it said:\n";
-
-fn kit_words(why: &str) -> String {
-    const CUT: usize = 400;
-    let (own, pi_said) = match why.split_once(IT_SAID) {
-        Some((own, _)) => (own, true),
-        None => (why, false),
-    };
-    let mut said = String::new();
-    let mut rest = own;
-    while let Some(open) = rest.find(" (") {
-        said.push_str(&rest[..open]);
-        let inside = &rest[open + 2..];
-        let Some(close) = inside.find(");").or_else(|| inside.find(')')) else {
-            rest = &inside[inside.len()..];
-            break;
-        };
-        let kinds: Vec<String> = ["custom providers", "packages", "extensions", "a key in the environment for"]
-            .iter()
-            .filter(|kind| inside[..close].contains(**kind))
-            .map(|kind| format!("{kind} ({} named)", names_after(&inside[..close], kind)))
-            .collect();
-        if kinds.is_empty() {
-            said.push_str(" (details not printed)");
-        } else {
-            said.push_str(&format!(" ({})", kinds.join("; ")));
-        }
-        rest = &inside[close + 1..];
-    }
-    said.push_str(rest);
-    let said = said
-        .split(' ')
-        .map(|word| {
-            let bare = word.trim_matches(|c: char| ",.;:()\"'".contains(c));
-            let path_like = bare.contains('/') || bare.contains('\\') || bare.starts_with('~');
-            if path_like && bare != "/login" {
-                word.replace(bare, "<path>")
-            } else {
-                word.to_owned()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
-    let mut said = said;
-    if pi_said {
-        said.push_str(" (Pi's own words are not printed)");
-    }
-    if said.chars().count() > CUT {
-        said = said.chars().take(CUT).collect();
-    }
-    said
-}
-
-/// How many names stand after `kind` in `inside`, up to the next kind or the end.
-fn names_after(inside: &str, kind: &str) -> usize {
-    let from = inside.find(kind).map_or(0, |at| at + kind.len());
-    let kinds = ["custom providers", "packages", "extensions", "a key in the environment for"];
-    let to = kinds
-        .iter()
-        .filter_map(|other| inside[from..].find(*other).map(|at| from + at))
-        .min()
-        .unwrap_or(inside.len());
-    inside[from..to].split(',').filter(|name| !name.trim().trim_matches(';').is_empty()).count()
 }
 
 fn listing(listing: &Value, harness: Harness) -> std::result::Result<Vec<Listed>, String> {
@@ -902,12 +861,15 @@ fn listing(listing: &Value, harness: Harness) -> std::result::Result<Vec<Listed>
     }
     let models = listing["models"].as_array();
     let Some(models) = models.filter(|models| !models.is_empty()) else {
-        // A read that failed lists no model and says why (`ModelListing::failed`): the reason is
-        // the daemon's own words, which a person reads to mend the run (T-2408).
-        return Err(match listing["freshness"]["why"].as_str().map(str::trim) {
-            Some(why) if !why.is_empty() => format!("it lists no model: {}", kit_words(why)),
-            _ => "it lists no model".to_owned(),
-        });
+        // The daemon's free reason (`freshness.why`) is never printed (K4 section 6): for Pi the
+        // fixed sentence of a read that gave no list.
+        if harness == Harness::Pi {
+            return Err(super::pi_said::PiSaid::ReadFailed {
+                pin: super::own_pi::pin().version.clone(),
+            }
+            .to_string());
+        }
+        return Err("it lists no model".to_owned());
     };
     Ok(models
         .iter()
@@ -1095,53 +1057,20 @@ mod tests {
         assert!(super::listing(&stale, Harness::Muse).is_err());
     }
 
-    /// T-2408: a read that failed lists no model and says why (`ModelListing::failed`); the kit
-    /// said only "it lists no model", so a Pi that did not start, one with no provider and one that
-    /// timed out looked the same, and a live Pi case could not be mended from its log.
-    #[test]
-    fn a_list_that_failed_says_why_it_lists_no_model() {
-        let failed = json!({
-            "freshness": {"state": "stale", "why": "Pi lists no model. Log in inside Pi with /login, or check Pi's settings."},
-            "models": []
-        });
-        let said = super::listing(&failed, Harness::Pi).unwrap_err();
-        assert!(said.starts_with("it lists no model"), "{said}");
-        assert!(said.contains("Log in inside Pi with /login"), "{said}");
-        // Where the daemon gave no reason, the old words stand.
-        let bare = json!({"freshness": {"state": "fresh"}, "models": []});
-        assert_eq!(super::listing(&bare, Harness::Pi).unwrap_err(), "it lists no model");
-    }
 
-    /// T-2408 round 2: what the kit prints of a failed list's reason is the daemon's own words
-    /// before Pi's, with every name and path in them taken out; Pi's words (an extension's error
-    /// can hold a path of the person's, a login) are never printed.
-    #[test]
-    fn what_is_printed_of_a_reason_holds_no_path_no_name_and_nothing_pi_said() {
-        let hint = "Pi lists no model. Log in inside Pi with /login, or check Pi's settings.";
-        assert_eq!(super::kit_words(hint), hint);
-        let said = super::kit_words(
-            "Pi lists no model (custom providers acme-llm; packages npm:@acme/pi-x, git:github.com/me/x; \
-             extensions /Users/review-person/.pi/agent/extensions/e.ts). Log in inside Pi with /login, or check Pi's settings.",
-        );
-        assert!(!said.contains("review-person") && !said.contains("acme"), "{said}");
-        assert!(said.contains("custom providers") && said.contains("extensions"), "{said}");
-        assert!(said.ends_with("Log in inside Pi with /login, or check Pi's settings."), "{said}");
-        let after = super::kit_words(
-            "Pi was still loading its models: it ended; it said:\nCannot load module /Users/review-person/Projects/loader.js sk-or-v1-abcdef",
-        );
-        assert!(!after.contains("review-person") && !after.contains("sk-or") && !after.contains("Cannot load"), "{after}");
-        assert!(after.contains("Pi's own words are not printed"), "{after}");
-        let bare = super::kit_words("pi did not answer within 20 s at C:\\Users\\person\\bin\\pi.exe");
-        assert!(!bare.contains("person"), "{bare}");
-        assert!(super::kit_words(&"x ".repeat(2000)).len() <= 400);
-    }
 
+    /// K4: the Mac's Pi with no login for the cheap model's provider runs on Pi's own `openai`
+    /// login, as the Windows machines do; a proxy's provider is no part of a kit run.
     #[test]
-    fn t1778_owner_proxy_uses_its_current_model_id() {
+    fn the_macs_pi_with_no_openrouter_login_runs_on_pis_own_openai_login() {
         let models = parse(None, None)
             .unwrap()
+            .on_machine(None, Some(&["openai".to_owned()]));
+        assert_eq!(models.of(Harness::Pi).name, "openai/gpt-5.6-luna");
+        let proxy = parse(None, None)
+            .unwrap()
             .on_machine(None, Some(&["cliproxyapi".to_owned()]));
-        assert_eq!(models.of(Harness::Pi).name, "cliproxyapi/devin/swe-2");
+        assert_eq!(proxy.of(Harness::Pi), &Model::cheap(Harness::Pi));
     }
 
     #[test]
@@ -1162,8 +1091,11 @@ mod tests {
         })
         .unwrap_err()
         .to_string();
-        assert!(error.contains("cliproxyapi/swe-2"), "{error}");
-        assert!(error.contains("cliproxyapi/devin/swe-2"), "{error}");
+        // K4 section 6: a Pi model the run's list does not have is said by count, and the model
+        // a caller named is never printed as it came.
+        assert!(error.contains("lists 1 models for that provider"), "{error}");
+        assert!(error.contains("the model asked for is none of them"), "{error}");
+        assert!(!error.contains("swe-2"), "{error}");
         assert!(validate_rows(&rows, |_| Err("not available".to_owned())).is_err());
         let matching = [row_on(
             &Model {

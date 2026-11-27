@@ -186,6 +186,9 @@ impl Members {
     /// stand-in agent's program.
     pub fn start(plan: &Plan, stand_in: &Path, log: &Log) -> Result<Self> {
         let harnesses = plan.harnesses();
+        // The seats are judged before any install, seed, version or model read (K4 section 5):
+        // a real Pi beside another real harness, the chief's among them, starts nothing.
+        super::seats::seated(&harnesses)?;
         let installs = harnesses
             .iter()
             .map(|harness| {

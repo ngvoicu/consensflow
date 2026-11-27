@@ -93,6 +93,56 @@ impl Home {
     }
 }
 
+/// What the Admin page's daemon is held to of Pi (K4 section 2, row 2): the run's own Pi, or, where
+/// the look seats none, the kit's `pi` that only exits.
+#[derive(Clone, Copy)]
+pub enum AdminPi<'a> {
+    /// The run's own Pi: the daemon runs in its ground and finds no other `pi`.
+    Own(&'a std::sync::Arc<crate::live::own_pi::OwnPi>),
+    /// No Pi: the sentinel is the first `pi` wherever the path holds a folder of the machine's.
+    NoSeat(Option<&'a crate::live::own_pi::Sentinel>),
+}
+
+/// The Admin daemon's own final environment, as the spawn door would give it from `vars`, held to
+/// the path rule for `pi`: refused before the daemon's first start where it could find a `pi`
+/// that is not the run's (or, with no Pi, the sentinel).
+pub fn admin_holds<K: AsRef<OsStr>, V: AsRef<OsStr>>(
+    vars: &[(K, V)],
+    pi: AdminPi<'_>,
+) -> Result<()> {
+    let run = Run::new("cf").vars(vars.iter().map(|(name, value)| (name, value)));
+    let env: Vec<(String, String)> = run
+        .environment()?
+        .into_iter()
+        .map(|(name, value)| {
+            (
+                name.to_string_lossy().into_owned(),
+                value.to_string_lossy().into_owned(),
+            )
+        })
+        .collect();
+    let (own, sentinel) = match pi {
+        AdminPi::Own(own) => (Some(&**own), None),
+        AdminPi::NoSeat(sentinel) => (None, sentinel),
+    };
+    crate::live::own_pi::path_holds(&env, own, sentinel, crate::live::pi_said::Starter::Admin)?;
+    Ok(())
+}
+
+impl Home {
+    /// The Admin page's daemon on this home with `vars`, held to [`admin_holds`] first, and run in
+    /// the run's Pi ground where the look seats the run's Pi.
+    pub fn admin_daemon(&self, vars: Vec<(String, String)>, pi: AdminPi<'_>) -> Result<Daemon> {
+        admin_holds(&vars, pi)?;
+        let cwd = match pi {
+            AdminPi::Own(own) => own.ground()?.path().to_path_buf(),
+            AdminPi::NoSeat(_) => checkout::root(),
+        };
+        let own = bundle::copy_of(cf::binary()?, &bundle::folder(self.scratch.root()))?;
+        Daemon::run_in(own, ["ui", "--json", "--no-open"], vars, cwd)
+    }
+}
+
 impl Deref for Home {
     type Target = ScratchHome;
 

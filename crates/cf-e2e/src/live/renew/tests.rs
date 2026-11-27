@@ -198,24 +198,6 @@ fn claude_code_is_asked_for_one_word_in_its_print_mode_on_the_runs_model_and_not
     assert_nothing_that_logs_in_or_changes_the_owners_choices(&words);
 }
 
-#[test]
-fn pi_is_asked_for_one_word_in_its_print_mode_on_the_runs_model_and_nothing_else() {
-    let words = pi_words("openai/gpt-6-luna");
-    assert_eq!(&words[..4], ["-p", PROMPT, "--model", "openai/gpt-6-luna"]);
-    for flag in [
-        "--no-session",
-        "--no-tools",
-        "--no-extensions",
-        "--no-mcp",
-        "--no-skills",
-        "--no-context-files",
-        "--no-prompt-templates",
-    ] {
-        assert!(words.iter().any(|word| word == flag), "{flag}: {words:?}");
-    }
-    assert_nothing_that_logs_in_or_changes_the_owners_choices(&words);
-}
-
 /// A renewal never logs in or out, never changes the model or its effort as the owner chose them,
 /// and never spends anything but the call (no API key, no credits).
 fn assert_nothing_that_logs_in_or_changes_the_owners_choices(words: &[String]) {

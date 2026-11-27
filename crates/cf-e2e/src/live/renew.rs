@@ -541,27 +541,5 @@ pub fn claude_words(model: &str) -> Vec<String> {
     .into()
 }
 
-/// The words Pi is started with: the print mode on the model of the run, with no session saved
-/// and no tools, extensions, MCP servers, skills, context files or templates.
-pub fn pi_words(model: &str) -> Vec<String> {
-    [
-        "-p",
-        PROMPT,
-        "--model",
-        model,
-        "--thinking",
-        "off",
-        "--no-session",
-        "--no-tools",
-        "--no-extensions",
-        "--no-mcp",
-        "--no-skills",
-        "--no-context-files",
-        "--no-prompt-templates",
-    ]
-    .map(str::to_owned)
-    .into()
-}
-
 #[cfg(test)]
 pub(super) mod tests;

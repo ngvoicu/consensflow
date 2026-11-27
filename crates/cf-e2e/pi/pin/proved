@@ -1,0 +1,2 @@
+# The platforms the offline proof (`cargo xtask live pi-pin`) passed on for this version, one a
+# line: macos, linux, windows. A live run starts this Pi only on a platform named here.
