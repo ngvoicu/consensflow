@@ -111,7 +111,7 @@ fn the_real_manifest_says_what_the_design_says() {
     assert_eq!(manifest.path(Channel::Stable), "stable/latest.json");
     assert_eq!(
         manifest.bridge(Channel::Alpha).version.as_str(),
-        "3.0.7-alpha.18"
+        "3.0.7-alpha.19"
     );
     assert_eq!(manifest.bridge(Channel::Stable).version.as_str(), "3.0.6");
     assert!(!manifest.bridge(Channel::Stable).signed_sums);
@@ -123,6 +123,51 @@ fn the_real_manifest_says_what_the_design_says() {
         .map(|feed| (feed.name.clone(), manifest.pin_of(feed).to_string()))
         .collect();
     assert!(pins.contains(&("update-alpha".to_string(), "3.0.0-alpha.81".to_string())));
-    assert!(pins.contains(&("feed-alpha".to_string(), "3.0.7-alpha.18".to_string())));
+    assert!(pins.contains(&("feed-alpha".to_string(), "3.0.7-alpha.19".to_string())));
     assert!(pins.contains(&("feed-stable".to_string(), "3.0.6".to_string())));
+}
+
+/// The real manifest's Alpha bridge is the first release the new updater is in: alpha.18 was cut
+/// on the old publisher as alpha.17 was, so it is below the bridge, and alpha.20 is the first
+/// release above it.
+#[test]
+fn the_real_alpha_bridge_is_alpha_19_and_the_releases_around_it_are_ruled_by_it() {
+    let manifest = Manifest::embedded().expect("app/feeds.json");
+    let rule_of = |version: &str| {
+        let offer = Offer::of(&v(version), &manifest);
+        assert_eq!(offer.served(), [Channel::Alpha], "{version}");
+        offer.channels[0].clone()
+    };
+    for below in ["3.0.7-alpha.17", "3.0.7-alpha.18"] {
+        let rule = rule_of(below);
+        assert!(rule.at_or_below_bridge, "{below} is below the bridge");
+        assert!(!rule.needs_frozen, "{below}: the old feeds still serve it");
+        assert!(!rule.must_declare, "{below}: it declares no minimum");
+        let offer = Offer::of(&v(below), &manifest);
+        assert!(
+            minimum_problems(&offer, &manifest, &with_minimum(None)).is_empty(),
+            "{below}"
+        );
+    }
+    let bridge = rule_of("3.0.7-alpha.19");
+    assert!(bridge.at_or_below_bridge, "the bridge is at the bridge");
+    assert!(!bridge.needs_frozen, "the old feeds still serve the bridge");
+    assert!(bridge.must_declare, "the bridge declares a minimum");
+    let offer = Offer::of(&v("3.0.7-alpha.19"), &manifest);
+    assert_eq!(
+        minimum_problems(&offer, &manifest, &with_minimum(None)).len(),
+        1
+    );
+    assert!(minimum_problems(&offer, &manifest, &with_minimum(Some("13.5"))).is_empty());
+    assert_eq!(
+        minimum_problems(&offer, &manifest, &with_minimum(Some("26.0"))).len(),
+        1,
+        "the bridge stays at 13.5"
+    );
+    let above = rule_of("3.0.7-alpha.20");
+    assert!(!above.at_or_below_bridge, "alpha.20 is above the bridge");
+    assert!(above.needs_frozen, "the old Alpha feed must be frozen first");
+    assert!(above.must_declare, "alpha.20 declares a minimum");
+    let offer = Offer::of(&v("3.0.7-alpha.20"), &manifest);
+    assert!(minimum_problems(&offer, &manifest, &with_minimum(Some("26.0"))).is_empty());
 }
