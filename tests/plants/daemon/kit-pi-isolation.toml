@@ -89,7 +89,9 @@ runs = ["kpi-test-rig-homes"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/rig/launch.rs"
-find = '''        let project_home = homes.project_home()?.or_else(|| config.project_home.clone());'''
+find = '''        let project_home = project_home_of_homes
+            .clone()
+            .or_else(|| config.project_home.clone());'''
 replace = '''        let project_home = config.project_home.clone();'''
 
 [[plant]]
@@ -99,7 +101,7 @@ runs = ["kpi-lib-agents"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/live/agents.rs"
-find = '''            Some(why) if !why.is_empty() => format!("it lists no model: {why}"),'''
+find = '''            Some(why) if !why.is_empty() => format!("it lists no model: {}", kit_words(why)),'''
 replace = '''            Some(why) if !why.is_empty() => "it lists no model".to_owned(),'''
 
 # Round 2 (T-2413's seven findings).
@@ -176,9 +178,11 @@ runs = ["kpi-lib-rule"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/door/rule.rs"
-find = '''    "src/live/above.rs",
+find = '''    "src/live/isolation",
+    "src/live/above.rs",
 '''
-replace = ''
+replace = '''    "src/live/isolation",
+'''
 
 [[plant]]
 name = "kit pi isolation: the renewal's Pi is started wherever its folder is"
