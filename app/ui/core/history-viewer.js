@@ -1,5 +1,6 @@
 import { button, element } from '../dom.js'
 import { itemLabel } from './board.js'
+import { coordinates } from './leads.js'
 import { render } from './markdown.js'
 
 /** The most characters a search holds: the daemon refuses more. */
@@ -461,12 +462,14 @@ function clock(iso) {
 /**
  * The names a member, or a window of one, went by before it was named by its model's id
  * (harness-models), the oldest first: the ready-made agent its row still names, where its
- * handle is no longer that name (none for the chief, whose agent was only what it ran on),
+ * handle is no longer that name (none for the chief, whose agent was only what it ran on, nor
+ * for a lead),
  * then each name it left (`formerHandles`). A window's own are its member's names with its
  * two words after, which it leaves out.
  */
 function formerly(participant) {
-  if (participant.role === 'chief') return []
+  // A coordinator, the chief or a lead, was never named for a model: it has no such names.
+  if (coordinates(participant)) return []
   const session = participant.session ? `-${participant.session}` : null
   const left = (participant.formerHandles ?? []).map((handle) =>
     session !== null && handle.endsWith(session) ? handle.slice(0, -session.length) : handle,

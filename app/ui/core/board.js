@@ -1,5 +1,6 @@
 import { button, element, icon, iconButton, redraw } from '../dom.js'
 import { notePanes } from './computer-use.js'
+import { coordinates, hueOf, isLead, leadName, ownerOf, ownersShown, scopeOf } from './leads.js'
 import { preview, render } from './markdown.js'
 import { aPool, roleIds, roleLabel, takesNoTier } from './roles.js'
 
@@ -195,12 +196,13 @@ function stateAge(iso, now = Date.now()) {
 
 /**
  * A member of the staff, as the ledger counts one: a participant on a harness,
- * neither one of a member's sessions, nor the chief, nor the human.
+ * neither one of a member's sessions, nor the chief, nor a lead, nor the human.
  */
 export const isMember = (participant) =>
   participant.harness !== null &&
   participant.member === null &&
   participant.role !== 'chief' &&
+  participant.role !== 'lead' &&
   participant.role !== 'human'
 
 /** The role a member's task is for: its pool's. */
@@ -267,7 +269,7 @@ function boardRows(board) {
   const ordered = laneOrder(board.lanes).filter(
     (lane) =>
       lane.participant.role !== 'human' &&
-      (lane.participant.role !== 'chief' || rowTasks(lane, board).length > 0),
+      (!coordinates(lane.participant) || rowTasks(lane, board).length > 0),
   )
   const members = new Set(
     ordered.filter((lane) => isMember(lane.participant)).map((lane) => lane.participant.handle),
@@ -497,12 +499,13 @@ function boardGroups(board) {
   const groups = new Map()
   for (const row of rows) {
     const { role } = row.participant
-    if (role === 'chief') continue
+    if (coordinates(row.participant)) continue
     if (!groups.has(role)) groups.set(role, [])
     groups.get(role).push(row)
   }
   return {
-    chief: rows.filter((row) => row.participant.role === 'chief'),
+    // The chief's row, then each lead's, the oldest first: the coordinators, in the dock's order.
+    chief: rows.filter((row) => coordinates(row.participant)),
     groups: [...groups]
       .sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b))
       .map(([role, members]) => ({ role, rows: members })),
@@ -599,10 +602,13 @@ function groupMarks(rows, board, now) {
   ])
 }
 
-/** The human and the chief first, then each member with its sessions right under it. */
+/**
+ * The human and the chief first, then each lead, the oldest first, then each member with its
+ * sessions right under it.
+ */
 export function laneOrder(lanes) {
   const rank = ({ participant }) => [
-    participant.role === 'chief' ? 0 : 1,
+    participant.role === 'chief' ? 0 : isLead(participant) ? 1 : 2,
     participant.memberId ?? participant.id,
     participant.memberId === null ? 0 : participant.id,
   ]
@@ -646,11 +652,13 @@ const NEEDS_EDIT =
   'Needs an edit: the update could not tell what it ran on. Edit it under Project settings, or remove it'
 const unavailable = (participant) => participant.outUntil?.startsWith('9999-') === true
 const modelMoved = (participant) => participant.outUntil === MODEL_MOVED
-/** "@zeus · amber-pine" for a session; the member's own name otherwise. */
+/** "@zeus · amber-pine" for a session; "Lead 2" for a lead; the member's own name otherwise. */
 export const laneName = (participant) =>
   participant.member
     ? `@${participant.member} · ${participant.session}`
-    : ({ human: 'You', chief: 'Chief of Staff' }[participant.handle] ?? `@${participant.handle}`)
+    : isLead(participant)
+      ? leadName(participant)
+      : ({ human: 'You', chief: 'Chief of Staff' }[participant.handle] ?? `@${participant.handle}`)
 
 /** "1 note", "3 notes": how many of something. */
 const plural = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`
@@ -795,7 +803,7 @@ const identityParts = (participant, inLane = false) => {
         part('harness', harnessLabel(participant)),
         ...runs,
       ]
-    : participant.role === 'chief'
+    : coordinates(participant)
       ? [
           part('harness', HARNESS_NAMES[participant.harness] ?? participant.harness),
           part('model', chiefModel(participant)),
@@ -868,9 +876,12 @@ export function laneStatus(lane, board, now) {
   const { participant, activity } = lane
   if (lane.switching) {
     const { harness, model } = lane.switching
+    const on = `${HARNESS_NAMES[harness] ?? harness} (${model})`
     return [
       'switching',
-      `Switching the chief to ${HARNESS_NAMES[harness] ?? harness} (${model}) after this turn`,
+      isLead(participant)
+        ? `Starting afresh on ${on}`
+        : `Switching the chief to ${on} after this turn`,
     ]
   }
   if (
@@ -904,6 +915,10 @@ export function laneStatus(lane, board, now) {
       "Needs a model: ConsensFlow couldn't tell which model this chief used before the update. Pick one with Switch chief; what was written to the chief waits until then",
     ]
   }
+  // A lead whose model is gone starts on its harness's default: the person edits that lead.
+  if (participant.needsEdit && isLead(participant)) {
+    return ['missing', `Needs a model: pick one with Edit ${leadName(participant)}`]
+  }
   // A member the update could not run on what it ran on (T-1202) runs nothing until edited.
   if (participant.needsEdit && participant.role !== 'chief') return ['missing', NEEDS_EDIT]
   const out = outWords(lane, now)
@@ -923,6 +938,8 @@ export function laneStatus(lane, board, now) {
   }
   // A closed session's row says nothing: its lamp and its Show terminal say it.
   if (participant.member !== null && state === 'closed') return null
+  // A lead's window that ended: its card says the rest, and opens it again.
+  if (isLead(participant) && state === 'closed') return ['closed', 'Window closed']
   return [state, ACTIVITY_LABEL[state] ?? 'No window']
 }
 
@@ -1024,6 +1041,11 @@ export class BoardView {
   #vacationErrors = new Map()
   /** What the board was drawn from last, to draw it again when a row folds. */
   #drawn = null
+  /**
+   * Whether the cards say whose each task is, by the colour of its coordinator: only where the
+   * board has a lead, or a task a lead added (`ownersShown`); with neither, a card is today's.
+   */
+  #owners = false
 
   constructor(root, stack, actions) {
     this.#root = root
@@ -1044,6 +1066,7 @@ export class BoardView {
     this.#drawn = { board, inbox, shows }
     this.#board = board
     this.#shows = shows
+    this.#owners = ownersShown(board)
     redraw(this.#root, [
       ...(acts(board) ? [] : [this.#closed(board.resume)]),
       this.#forYou(inbox, board, now),
@@ -1092,11 +1115,15 @@ export class BoardView {
     // What the human's meeting with the chief holds for it, in the order it will go: the
     // human reads it here, and it goes to the chief after the Stop.
     const held = board.held ?? []
-    // The chief waits for the human only in its terminal: its own question,
-    // or a prompt. Messages for the chief stay its own, however long it waits.
-    const chief = board.lanes.find((lane) => lane.participant.role === 'chief')
-    const asking = acts(board) && chief?.activity?.state === 'waiting' ? chief : null
-    const count = waiting.length + (asking === null ? 0 : 1)
+    // The chief and each lead wait for the human only in their terminals: their own question,
+    // or a prompt. Messages for them stay their own, however long they wait. Every one that
+    // waits is counted, a lead's as the chief's (LEAD-02).
+    const asking = acts(board)
+      ? laneOrder(board.lanes).filter(
+          (lane) => coordinates(lane.participant) && lane.activity?.state === 'waiting',
+        )
+      : []
+    const count = waiting.length + asking.length
     // The human's notes not yet read: each reads and is marked read, in its
     // own list. The daemon reads the newest one frame holds, and says how many
     // there are.
@@ -1124,7 +1151,7 @@ export class BoardView {
     section.append(head)
     const strips = element('ol', 'strips')
     strips.setAttribute('aria-label', 'Waiting for you')
-    if (asking !== null) strips.append(this.#chiefAsks(asking))
+    for (const lane of asking) strips.append(this.#asks(lane, board))
     for (const message of waiting) strips.append(this.#messageStrip(message, board, now))
     // A gated project says what will wait here; otherwise the head's "Nothing waiting" says it all.
     if (waiting.length === 0 && board.project?.gate) {
@@ -1163,14 +1190,29 @@ export class BoardView {
     return section
   }
 
-  /** The chief waits for the human in its terminal: the way there, where it is answered. */
-  #chiefAsks(lane) {
+  /**
+   * The chief, or a lead, waits for the human in its terminal: the way there, where it is
+   * answered. A lead's says which lead, in its colour, and what it leads.
+   */
+  #asks(lane, board) {
+    const { participant } = lane
+    const lead = isLead(participant)
     const item = element('li', 'strip strip-chief')
-    item.dataset.testid = 'chief-asks'
+    item.dataset.testid = lead ? 'lead-asks' : 'chief-asks'
+    if (lead) {
+      item.dataset.handle = participant.handle
+      item.dataset.hue = String(hueOf(participant.handle, board))
+    }
     const line = element('div', 'strip-line')
     line.append(
-      element('span', 'strip-number', 'chief'),
-      element('span', 'strip-title', 'The chief is asking you something in its terminal'),
+      element('span', 'strip-number', lead ? leadName(participant).toLowerCase() : 'chief'),
+      element(
+        'span',
+        'strip-title',
+        lead
+          ? `${leadName(participant)} is asking you something in its terminal: ${scopeOf(participant)}`
+          : 'The chief is asking you something in its terminal',
+      ),
       element(
         'span',
         'strip-route',
@@ -1440,6 +1482,7 @@ export class BoardView {
     const row = element('tr')
     row.dataset.handle = participant.handle
     row.dataset.role = participant.role
+    if (isLead(participant)) row.dataset.hue = String(hueOf(participant.handle, board))
     if (participant.member) row.dataset.session = participant.member
     if (folded !== null) row.dataset.folded = String(folded)
     // A member's second role has its row too: the name is the same member's.
@@ -1482,8 +1525,12 @@ export class BoardView {
     )
     head.append(title)
     // The chief's row only holds its tasks: what it is doing, what it runs on
-    // and Switch chief are on its card in the dock.
+    // and Switch chief are on its card in the dock. A lead's the same, with what it leads.
     if (participant.role === 'chief') return head
+    if (isLead(participant)) {
+      head.append(element('span', 'row-scope', scopeOf(participant)))
+      return head
+    }
     const meta = identityLine(participant, 'row-meta')
     // A backup's session is marked as the team's backup is (T-1847), not named after it again.
     if (participant.ofBackup) meta.prepend(element('span', 'team-kind', 'backup'))
@@ -1768,9 +1815,13 @@ export class BoardView {
     if (task.questionPending) card.dataset.pending = 'question'
     if (task.held) card.dataset.pending = 'background'
     if (task.retry) card.dataset.pending = 'retry'
+    // Whose it is, where the board has leads: its coordinator's colour, and its name said.
+    // A lead's is drawn in its colour; the chief's, most of the board, stays as it was.
+    const owner = this.#owners ? ownerOf(task, this.#board) : null
+    if (owner?.lead) card.dataset.owner = String(hueOf(owner.handle, this.#board))
     card.setAttribute(
       'aria-label',
-      `T-${task.number}, ${task.title}, ${stateLabel(task)}${task.resumeWait ? `, resume waits: ${task.resumeWait.reason}` : ''}, from ${who(task.requester)}`,
+      `T-${task.number}, ${task.title}, ${stateLabel(task)}${task.resumeWait ? `, resume waits: ${task.resumeWait.reason}` : ''}, from ${who(task.requester)}${owner === null ? '' : `, ${owner.lead ? `${leadName(owner.lead.participant)}'s` : "the chief's"}`}`,
     )
     const elapsed = stateAge(task.stateSince)
     const status = element('span', 'card-status')
@@ -1783,7 +1834,19 @@ export class BoardView {
       task.questionPending ? ' · Waiting ' : ' · ',
       elapsedNode,
     )
-    const where = element('span', 'card-route', route(task, busy))
+    const where = element('span', 'card-route')
+    // A lead's task names its lead in the lead's colour, where its route says who gave it.
+    const routed = route(task, busy)
+    const named = owner?.lead ? `@${owner.handle}` : null
+    const at = named === null ? -1 : routed.lastIndexOf(named)
+    if (at < 0) where.textContent = routed
+    else {
+      where.append(
+        routed.slice(0, at),
+        element('span', 'card-owner', named),
+        routed.slice(at + named.length),
+      )
+    }
     // What it waits on is said on the card itself: the window's lamp says it rests.
     if (task.held) {
       where.append(' · ', element('span', 'card-held', `waiting on ${heldWords(task.held)}`))
@@ -1849,6 +1912,8 @@ export class TaskDrawer {
   #terminal = null
   /** The member whose availability may be holding this task. */
   #waitingMember = null
+  /** Whether the task's assignee coordinates: the chief's or a lead's own work. */
+  #coordinated = false
   /**
    * What the task is, how it stands and what the human may do with it, at the drawer's
    * top however long its story: acting on a task never takes reading down it.
@@ -1885,6 +1950,12 @@ export class TaskDrawer {
    * (`{jobs, agents}`), or null when it waits on nothing: the drawer says it.
    * `backupOf`: the member whose backup runs the task, or null: the board draws a member and
    * its backup as one, so this is where it says which of the two has it.
+   * `owner`: whose the task is, where the board says so (it has a lead, or the task was a
+   * lead's): `{ name, hue, scope, addedBy, doneBy }`, the chief's or a lead's by name, what the
+   * lead leads, the lead that added it where its requester changed, and the lead that does it
+   * where it is a lead's feature; null where the board does not say it.
+   * `coordinated`: the task's assignee is the chief or a lead: its own work, which is neither
+   * paused, finished nor reassigned from here.
    */
   show(
     task,
@@ -1897,6 +1968,8 @@ export class TaskDrawer {
       resumeWait = null,
       backupOf = null,
       waitingMember = null,
+      owner = null,
+      coordinated = task.assignee === 'chief',
     },
   ) {
     const same = this.#drawn(task)
@@ -1919,7 +1992,9 @@ export class TaskDrawer {
       `${who(task.requester)} asked ${task.assignee === null ? `for ${aPool(task)}` : who(task.assignee)}${backupOf === null ? '' : `, the backup of @${backupOf}`} · ${stateLabel({ ...task, held })}${task.retry ? ` · ${retryWords(task.retry, true, now, retryWaitsFor(closed, waitingMember?.participant, now))}` : ''}${resumeWait === null ? '' : ` · resume waits: ${resumeWait.reason}`}${wait === null ? '' : ` · ${wait.words}`}${task.deletedAt ? ' · deleted from the board' : ''} · updated ${ago(task.updatedAt, now)}${task.needs.length === 0 ? '' : ` · needs ${task.needs.map((need) => `T-${need.number} (${need.state})`).join(', ')}`}`,
     )
     this.#terminal = terminal
+    this.#coordinated = coordinated
     const top = [head, meta]
+    if (owner !== null) top.push(ownerLine(owner))
     const actions = element('div', 'drawer-actions')
     if (!closed) actions.append(...this.#taskActions(task, wait))
     if (actions.childElementCount > 0) top.push(actions)
@@ -2068,7 +2143,7 @@ export class TaskDrawer {
         ),
       )
     }
-    if (PAUSABLE.includes(task.state) && task.assignee !== 'chief') {
+    if (PAUSABLE.includes(task.state) && !this.#coordinated) {
       actions.push(button('Pause', 'quiet-button', on(this.#actions.onPause)))
     }
     if (task.state === 'paused') {
@@ -2083,7 +2158,12 @@ export class TaskDrawer {
     }
     // Taken from its member and back on the board for its tier; the chief's
     // own work and work given by name have no tier to go back to.
-    if (REASSIGNABLE.includes(task.state) && task.pool !== null && task.assignee !== null) {
+    if (
+      REASSIGNABLE.includes(task.state) &&
+      task.pool !== null &&
+      task.assignee !== null &&
+      !this.#coordinated
+    ) {
       actions.push(
         button(
           'Reassign',
@@ -2100,7 +2180,7 @@ export class TaskDrawer {
     // ConsensFlow raised as the question it waits on (T-1119); the question is withdrawn. It ends nothing the turn left running, which ends with
     // its window, or outlives it where the host cannot tell what is the window's: the
     // button promises no end of it.
-    if (FINISHABLE.includes(task.state) && task.assignee !== null && task.assignee !== 'chief') {
+    if (FINISHABLE.includes(task.state) && task.assignee !== null && !this.#coordinated) {
       actions.push(
         button(
           'Finish',
@@ -2125,10 +2205,30 @@ export class TaskDrawer {
     this.#fold = null
     this.#terminal = null
     this.#waitingMember = null
+    this.#coordinated = false
     this.#root.hidden = true
     this.#top.replaceChildren()
     this.#body.replaceChildren()
   }
+}
+
+/**
+ * Whose a task is, under its drawer's head, where the board has leads: the chief's or a lead's
+ * by name in its colour, what the lead leads, who added it where its requester changed, and the
+ * lead that does it where it is a lead's feature.
+ */
+function ownerLine({ name, hue, scope, addedBy, doneBy }) {
+  const line = element('p', 'drawer-owner')
+  const mark = element('span', 'owner-mark', `${name}'s task`)
+  mark.dataset.hue = String(hue)
+  line.append(mark)
+  const said = [
+    scope ? `it leads ${scope}` : null,
+    doneBy ? `${doneBy} does it` : null,
+    addedBy ? `added by @${addedBy}, which was removed` : null,
+  ].filter(Boolean)
+  if (said.length > 0) line.append(element('span', 'drawer-owner-about', said.join(' · ')))
+  return line
 }
 
 /** A drawer section's heading: what it is, and how many when that says something. */

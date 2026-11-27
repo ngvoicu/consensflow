@@ -543,6 +543,7 @@ test.describe('the History button', () => {
   }) => {
     await open(page)
     await expect(chiefCard(page).locator('.terminal-head button')).toHaveText([
+      'Add lead',
       'Do with your own hands',
       'History',
       'Switch chief',
@@ -562,6 +563,7 @@ test.describe('the History button', () => {
     await changed(page)
     await expect(chiefCard(page).locator('.terminal-host')).toHaveCount(0)
     await expect(chiefCard(page).locator('.terminal-head button')).toHaveText([
+      'Add lead',
       'Do with your own hands',
       'History',
       'Switch chief',

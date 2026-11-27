@@ -291,6 +291,54 @@
     </form>
   </dialog>
 
+  <!-- A lead's dialog (core/lead-dialog.js, LEAD-02): everything a lead has, to make one or to
+       change one, from the chief's card, a lead's card, New project and Project settings. -->
+  <dialog id="lead-dialog" class="settings" aria-labelledby="lead-title">
+    <form class="dialog-form" novalidate>
+      <h2 id="lead-title">Add a lead</h2>
+      <p class="dialog-help" data-help="lead"></p>
+      <label>What it leads
+        <input name="leadScope" maxlength="120" autocomplete="off" spellcheck="false" placeholder="A few words: the checkout, the docs site, the release">
+      </label>
+      <fieldset class="chief-pick lead-pick">
+        <legend>What it runs on</legend>
+        <label>Harness
+          <select name="leadHarness" required></select>
+        </label>
+        <label>Model
+          <select name="leadModel" required disabled></select>
+        </label>
+        <label>Effort
+          <select name="leadEffort" disabled></select>
+        </label>
+        <button class="quiet-button" type="button" name="leadRefresh">Refresh models</button>
+        <p class="dialog-help lead-help" role="status" hidden></p>
+      </fieldset>
+      <label class="check"><input type="checkbox" name="leadOwnHands">Do with your own hands: it does the work itself and uses the board only when you ask</label>
+      <p class="dialog-note lead-afresh" role="status" hidden>Another harness, model or effort starts it afresh: its window closes and a new conversation opens on what you picked. Its tasks and what waits for it stay its own, and its first message says where they are. The old conversation stays in History.</p>
+      <p class="dialog-refusal" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button class="danger-button" type="button" name="leadRemove" hidden>Remove lead…</button>
+        <span class="spacer"></span>
+        <button class="quiet-button" type="button" value="cancel">Cancel</button>
+        <button class="primary-button" type="submit">Add lead</button>
+      </div>
+    </form>
+  </dialog>
+  <!-- Removing a lead (core/lead-dialog.js): what becomes of it, before the person confirms. -->
+  <dialog id="remove-lead-dialog" class="settings" aria-labelledby="remove-lead-title">
+    <form class="dialog-form" method="dialog">
+      <h2 id="remove-lead-title">Remove the lead?</h2>
+      <p class="dialog-help remove-lead-about"></p>
+      <ul class="dialog-note remove-lead-what" aria-label="What removing it does"></ul>
+      <p class="dialog-refusal" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button class="quiet-button" type="submit" value="keep">Keep</button>
+        <button class="danger-button" type="button" name="remove">Remove lead</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="stack-dialog" aria-labelledby="stack-title">
     <form class="dialog-form" method="dialog">
       <h2 id="stack-title"></h2>
@@ -344,6 +392,17 @@
        nowhere (T-1268). What only a saved project has (a Save, and when a change reaches the chief)
        is marked data-live: New project does not show it. -->
   <template id="project-sections">
+    <!-- The leads (core/leads-section.js, LEAD-02): each a second chief for one part of the work,
+         its terminal to the right of the chief's; made, changed and removed in the lead's own
+         dialog, the one the chief's card opens. New project holds its first ones until it starts. -->
+    <fieldset class="project-section leads-section">
+      <legend>Leads</legend>
+      <p class="dialog-help">A lead is a second chief for one part of the work. You talk to it in its own terminal, to the right of the chief's; it gives tasks to the same staff, and their results come back to it. The chief keeps the staff, these settings, the specs and the landings. A project has at most 3 leads. <span data-live>Removing one gives its tasks to the chief.</span></p>
+      <ul class="leads-list" aria-label="Leads" hidden></ul>
+      <p class="leads-none">No lead: the chief leads all the work.</p>
+      <p class="staff-hint leads-hint" role="status" hidden></p>
+      <div class="dialog-actions"><button class="quiet-button" type="button" name="lead-add">Add lead</button></div>
+    </fieldset>
     <!-- The rules for the staff (core/staff-rules.js): the human's own text, which every window
          of the project is given after its role; written here only. -->
     <fieldset class="project-section staff-rules">

@@ -6,6 +6,8 @@ import { NewProjectDialog, ProjectSettingsDialog, SwitchChiefDialog } from './di
 import { listenForFileDrops } from './file-drop.js'
 import { HistoryViewer } from './history-viewer.js'
 import { Layout } from './layout.js'
+import { LeadDialog, RemoveLeadDialog } from './lead-dialog.js'
+import { coordinates, hueOf, isLead, leadName, ownerOf, ownersShown, scopeOf } from './leads.js'
 import { ProjectMenu } from './project-menu.js'
 import { poolName, readRoles } from './roles.js'
 import { SpecsSettings } from './specs-settings.js'
@@ -354,6 +356,11 @@ function showSession(participant, { closed, hidden }) {
     showTerminal(participant)
     return
   }
+  // A lead's window that ended opens again on its conversation (LEAD-02, section 6).
+  if (isLead(participant)) {
+    reopenLead(participant)
+    return
+  }
   void act(async () => {
     await daemon('session.open', { project: participant.projectId, handle: participant.handle })
     showTerminal(participant)
@@ -370,6 +377,14 @@ function hideSession(participant) {
   void act(() =>
     daemon('session.hide', { project: participant.projectId, handle: participant.handle }),
   )
+}
+
+/** A lead's window that ended, opened again at the person's word: its card is in front. */
+function reopenLead(lead) {
+  void act(async () => {
+    await daemon('lead.reopen', { project: lead.projectId, lead: lead.id })
+    showTerminal(lead)
+  })
 }
 
 /** A session's terminal the human asked to see: in the dock, unfolded, in front. */
@@ -414,6 +429,19 @@ const terminals = new TerminalsView(stage, {
   onMeeting: (chief, on) => act(() => daemon('project.meeting', { project: chief.projectId, on })),
   onOwnHands: (chief, ownHands) =>
     act(() => daemon('project.own_hands', { project: chief.projectId, ownHands })),
+  // A lead is made from the chief's card, changed from its own, and its own hands are its own.
+  onAddLead: (chief) => act(() => leadDialog.add(chief.projectId)),
+  onEditLead: (lead) => act(() => leadDialog.edit(lead)),
+  onLeadOwnHands: (lead, ownHands) =>
+    act(async () => {
+      await daemon('lead.change', { project: lead.projectId, lead: lead.id, ownHands })
+      note(
+        ownHands
+          ? `${leadName(lead)} does the work itself and uses the board only when you ask.`
+          : `${leadName(lead)} works through the staff again.`,
+      )
+    }),
+  onReopenLead: (lead) => reopenLead(lead),
   onTryAgain: (chief) => tryAgain(chief),
   // A session's terminal is hidden from its card as from its lane.
   onHideTerminal: (participant) => hideSession(participant),
@@ -473,7 +501,8 @@ function waitingMemberOf(task) {
   if (assignee === undefined) return null
   const handle = assignee.participant.member ?? assignee.participant.handle
   const owner = lanes.find((lane) => lane.participant.handle === handle)
-  if (owner === undefined || ['chief', 'human'].includes(owner.participant.role)) return null
+  if (owner === undefined || ['chief', 'lead', 'human'].includes(owner.participant.role))
+    return null
   return { participant: owner.participant, busy: owner.busy ?? null }
 }
 
@@ -493,14 +522,37 @@ function backupOf(task) {
 
 /**
  * The window that works on `task`, on the board shown, and whether it is
- * closed: a session's, or the chief's own; a member itself has none.
+ * closed: a session's, or the chief's or a lead's own; a member itself has none.
  */
 function terminalOf(task) {
   const lane = state.board?.lanes.find((l) => l.participant.handle === task.assignee)
   if (lane === undefined) return null
   const { participant } = lane
-  if (participant.member === null && participant.role !== 'chief') return null
+  if (participant.member === null && !coordinates(participant)) return null
   return { participant, closed: lane.pane === null, hidden: lane.hidden === true }
+}
+
+/**
+ * Whose `task` is, for its drawer, where the board shown has leads (LEAD-02): the chief's or a
+ * lead's by name, what the lead leads, who added it where its requester changed, and the lead
+ * that does it where it is a lead's feature; and whether its assignee is the chief or a lead,
+ * whose own work is neither paused, finished nor reassigned from the drawer.
+ */
+function whoseTask(task) {
+  const board = state.board
+  const assignee = board?.lanes.find((l) => l.participant.handle === task.assignee)?.participant
+  const said = { coordinated: coordinates(assignee) || task.assignee === 'chief' }
+  if (!ownersShown(board) && typeof task.addedBy !== 'string') return said
+  const { lead } = ownerOf(task, board)
+  const doer = isLead(assignee) && assignee.handle !== lead?.participant.handle ? assignee : null
+  said.owner = {
+    name: lead ? leadName(lead.participant) : 'The chief',
+    hue: lead ? hueOf(lead.participant.handle, board) : 'chief',
+    scope: lead ? scopeOf(lead.participant) : null,
+    addedBy: typeof task.addedBy === 'string' ? task.addedBy : null,
+    doneBy: doer ? leadName(doer) : null,
+  }
+  return said
 }
 
 function closeTask() {
@@ -535,6 +587,7 @@ async function rereadTask() {
       resumeWait: resumeWaitOf(task),
       backupOf: backupOf(task),
       waitingMember: waitingMemberOf(task),
+      ...whoseTask(task),
     })
   } catch (cause) {
     closeTask()
@@ -897,6 +950,29 @@ inboxButton.addEventListener('click', () => {
   boardRoot.querySelector('.foryou')?.scrollIntoView({ block: 'start' })
 })
 
+// A lead's dialog (LEAD-02): made from the chief's card or the Leads section, changed from its
+// own card or the section, and removed after the person has read what that does.
+const removeLead = new RemoveLeadDialog($('#remove-lead-dialog'), {
+  board: () => state.board,
+  daemon,
+  act,
+  note,
+})
+const leadDialog = new LeadDialog($('#lead-dialog'), {
+  board: () => state.board,
+  daemon,
+  act,
+  note,
+  onRemove: (lead) => removeLead.open(lead),
+})
+/** The lead's dialogs, as the project dialogs' Leads section opens them. */
+const leads = {
+  add: (project) => leadDialog.add(project),
+  edit: (lead) => leadDialog.edit(lead),
+  remove: (lead) => removeLead.open(lead),
+  draft: (opened) => leadDialog.draft(opened),
+}
+
 // Project settings (the staff, human approval, wake-up calls and specs), for the project
 // asked for: drawn from its board while the board shown is its; opening it reads again which
 // harnesses are installed. The button asks for the project the board shows.
@@ -910,6 +986,7 @@ const projectSettings = new ProjectSettingsDialog($('#project-settings-dialog'),
   act,
   note,
   report,
+  leads,
 })
 projectSettingsButton.addEventListener('click', () =>
   act(() => openSettings(state.board.project.id)),
@@ -934,6 +1011,7 @@ const newProject = new NewProjectDialog($('#new-project-dialog'), {
   readSpecs,
   daemon,
   act,
+  leads,
   onStart: (project) => {
     state.selected = project.id
     state.focus = 'chief'

@@ -23,6 +23,12 @@
   --amber: #fcd34d;
   --danger: #f87171;
   --sky: #93c5fd;
+  /* The leads' colours (LEAD-02), one a lead, beside the chief's violet: neon on the night as
+     the states are, and none of them a state's (violet works, amber waits, mint is done, red
+     failed), for a lamp says what a seat does and its colour whose it is. */
+  --lead-1: #67e8f9;
+  --lead-2: #f9a8d4;
+  --lead-3: #bef264;
   --slate: #3f3f46;
   --strip: #111114;
   --strip-hover: #18181c;
@@ -1833,3 +1839,93 @@ dialog.history-viewer[open] { grid-template-rows: auto minmax(0, 1fr); }
   .lamp { animation: none !important; }
   .dock-chip::after { transition: none; }
 }
+
+/* Leads (LEAD-02): the chief and each lead are seats, the conversations the person talks to.
+   Only where a project has a lead is a seat drawn in its colour (`--seat`): its card's top edge
+   and name, its chip in the dock's map, its row on the board, the cards of its tasks, its strip
+   in For you. With no lead nothing here applies, and the page is as it was. */
+:is([data-hue="chief"], [data-seat="chief"], [data-owner="chief"]) { --seat: var(--violet); }
+:is([data-hue="1"], [data-seat="1"], [data-owner="1"]) { --seat: var(--lead-1); }
+:is([data-hue="2"], [data-seat="2"], [data-owner="2"]) { --seat: var(--lead-2); }
+:is([data-hue="3"], [data-seat="3"], [data-owner="3"]) { --seat: var(--lead-3); }
+
+/* A lead's card is drawn as the chief's: its name and what it leads, its tools at the head's
+   end, then what it does and runs on, wrapping on a narrow card. */
+.terminal-card[data-role="lead"] { grid-template-rows: auto minmax(0, 1fr); }
+.terminal-card[data-role="lead"] .terminal-head { flex-wrap: wrap; row-gap: 3px; padding: 6px 10px; }
+.terminal-scope { flex: 1 1 8ch; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px var(--ui); color: var(--text); }
+.terminal-card[data-seat] .terminal-tools > .own-hands[aria-checked="true"] { background: var(--seat); border-color: var(--seat); }
+.terminal-card[data-seat] { border-top: 2px solid var(--seat); }
+.terminal-card[data-seat] .terminal-name { color: var(--seat); }
+.terminal-card[data-seat][data-focused="true"] { border-top-color: var(--seat); }
+/* The chief's Add lead with three leads: it makes none, and says why when pressed. */
+.terminal-head > .add-lead[aria-disabled="true"] { opacity: .5; cursor: default; }
+/* Beside the chief's name: its words and its sign; on a chief's card too narrow for its words
+   beside the chief's other tools (a laptop's dock beside the board, a small window), its sign
+   alone, named on its tip, so the head keeps the lines it had before leads. */
+.terminal-card[data-role="chief"] { container: chief-card / inline-size; }
+.terminal-head > .add-lead { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; }
+.add-lead .icon { width: 13px; height: 13px; }
+@container chief-card (max-width: 759px) {
+  .terminal-head > .add-lead { height: 18px; padding: 0 5px; }
+  .add-lead-words { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
+/* A lead's card while its window is down: where its terminal was, that its window has closed,
+   that it opens again by itself, and the way to open it now. */
+.seat-closed { display: grid; align-content: center; justify-items: center; gap: 10px; min-height: 0; padding: 24px 20px; text-align: center; background: var(--term-background); }
+.seat-closed-words { margin: 0; font-size: 14px; font-weight: 600; color: var(--text); }
+.seat-closed-about { margin: 0; max-width: 46ch; font-size: 12px; line-height: 1.5; color: var(--muted); }
+.dock-chip[data-hue] { box-shadow: inset 2px 0 0 var(--seat); }
+.dock-chip[data-hue] .dock-chip-name { color: var(--seat); }
+
+/* How the seats share the dock (beside the board, or the whole row with the board folded): each
+   is at least 480px wide, about 64 columns of a terminal; as many as fit side by side take equal
+   shares of the row, one alone where two do not fit, and the rest are along the row. So a seat's
+   width follows only the dock's width and how many seats there are: a member's window coming in
+   or going, after them at its own size, never resizes one. A narrow window shows one card at a
+   time, as it always did. */
+.dock:has(> .stage[data-seats]) { container: dock / inline-size; }
+.stage[data-seats] { --fit: 1; }
+.stage[data-seats="2"] { --seats: 2; }
+.stage[data-seats="3"] { --seats: 3; }
+.stage[data-seats="4"] { --seats: 4; }
+@container dock (min-width: 984px) { .stage[data-seats] { --fit: 2; } }
+@container dock (min-width: 1472px) { .stage[data-seats] { --fit: 3; } }
+@container dock (min-width: 1960px) { .stage[data-seats] { --fit: 4; } }
+@media (min-width: 761px) {
+  .main .stage[data-seats] > .terminal-card[data-seat] {
+    --in-view: min(var(--seats), var(--fit));
+    flex-basis: calc((100% - (var(--in-view) - 1) * 8px) / var(--in-view));
+  }
+}
+
+/* The board: a lead's row, after the chief's, says what it leads. */
+tr[data-role="lead"] .row-name { font: 700 11px/1.35 var(--mono); letter-spacing: .16em; text-transform: uppercase; }
+tr[data-hue] .row-name { color: var(--seat); }
+.row-scope { display: block; margin: 4px 0 0 18px; font-size: 12px; line-height: 1.4; color: var(--text); overflow-wrap: anywhere; }
+/* Whose a task is, where the board has a lead: its card's top edge in its coordinator's colour. */
+.card[data-owner] { border-top: 2px solid var(--seat); }
+.card-owner { color: var(--seat); font-weight: 600; }
+/* And in its drawer, by name. */
+.drawer-owner { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin: 6px 0 0; font: 11px var(--mono); color: var(--muted); }
+.owner-mark { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; color: var(--seat, var(--text)); }
+.owner-mark::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--seat, var(--line)); }
+/* A lead asking the person in its terminal: the strip in its colour. */
+.strip-chief[data-hue] { --state: var(--seat); }
+.strip-chief[data-hue] .strip-number { padding: 0 6px; white-space: nowrap; }
+/* The Leads section: a lead a row, its name in its colour, what it leads and runs on, its Edit
+   and its Remove; with three, Add lead makes none, and says why. */
+.leads-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line-soft); border-radius: 8px; overflow: hidden; }
+.lead-item { display: flex; align-items: center; gap: 12px; padding: 9px 12px; border-left: 3px solid var(--seat); }
+.lead-item + .lead-item { border-top: 1px solid var(--line-soft); }
+.lead-item-said { flex: 1; min-width: 0; display: grid; grid-template-columns: 8ch minmax(0, 1fr); gap: 2px 12px; }
+.lead-item-name { grid-row: span 2; padding-top: 2px; font: 700 11px/1.35 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--seat); }
+.lead-item-scope { font-size: 13px; color: var(--text); overflow-wrap: anywhere; }
+.lead-item-runs { font: 11px/1.45 var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+.lead-item-tools { display: flex; flex: none; gap: 6px; }
+.leads-none { margin: 0; font-size: 12px; color: var(--muted); }
+.leads-section [name="lead-add"][aria-disabled="true"] { opacity: .5; cursor: default; }
+/* The lead's dialog: Remove apart, at the start of its buttons. */
+#lead-dialog .dialog-actions .danger-button { margin-right: auto; }
+#lead-dialog .dialog-actions .spacer { display: none; }
+.remove-lead-what { display: grid; gap: 6px; padding-left: 18px; line-height: 1.45; }
