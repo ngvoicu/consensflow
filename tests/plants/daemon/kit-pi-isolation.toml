@@ -1,0 +1,98 @@
+# What a live Pi window reads from above its folder, and what the kit says of a list that came
+# empty (T-2408). Pi's resource loader walks up from its folder and reads the context files and
+# `.agents/skills` of every folder above, and a live run sends them to a real model: so a Pi run's
+# project folders are made below the run's own home, and the folders above that are looked at before
+# a window opens. A wrong result there is silent and sends a person's skills to a model.
+
+[run]
+kpi-lib-isolation = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::isolation::tests::a_pi_run"]
+kpi-lib-homes = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "rig::homes"]
+kpi-lib-agents = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::agents::tests::a_list_that_failed"]
+kpi-lib-above = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::above"]
+kpi-test-rig-homes = ["cargo", "test", "--offline", "-p", "cf-e2e", "--test", "rig", "a_rig_that_clears_the_environment"]
+
+[[plant]]
+name = "kit pi isolation: a Pi window's project folders are below the person's home again"
+meant = "a_pi_runs_project_folders_are_made_below_the_runs_own_home_never_below_the_owners"
+runs = ["kpi-lib-isolation"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/isolation.rs"
+find = '''        if self.harness != Harness::Pi {
+            return Ok(None);
+        }
+        let home = self.made_at(jiff::Timestamp::now().as_millisecond())?;
+        let folder = home.join("project-home");'''
+replace = '''        if self.harness == self.harness {
+            return Ok(None);
+        }
+        let home = self.made_at(jiff::Timestamp::now().as_millisecond())?;
+        let folder = home.join("project-home");'''
+
+[[plant]]
+name = "kit pi isolation: the folders above a Pi run's are not looked at"
+meant = "a_pi_run_whose_folders_would_have_the_owners_skills_above_them_is_refused_before_anything_opens"
+runs = ["kpi-lib-isolation"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/isolation.rs"
+find = '''        super::above::refuse_if_held(&folder)?;'''
+replace = '''        let _ = &folder;'''
+
+[[plant]]
+name = "kit pi isolation: the probe of what is above a folder finds no skills folder"
+meant = "a_skills_folder_above_the_run_folder_is_found_with_where_it_is"
+runs = ["kpi-lib-above"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/above.rs"
+find = '''    ".agents",
+    ".pi",'''
+replace = '''    ".agents-none",
+    ".pi",'''
+
+[[plant]]
+name = "kit pi isolation: the probe of what is above a folder finds no context file"
+meant = "a_context_file_above_the_run_folder_is_found"
+runs = ["kpi-lib-above"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/above.rs"
+find = '''    "AGENTS.md",
+    "AGENTS.MD",'''
+replace = '''    "AGENTS-none.md",
+    "AGENTS.MD",'''
+
+[[plant]]
+name = "kit pi isolation: the rig asks no home where the project folders go"
+meant = "a_home_that_names_the_project_folders_place_wins_over_the_persons_home"
+runs = ["kpi-lib-homes"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/rig/homes.rs"
+find = '''            if let Some(folder) = home.project_home()? {
+                return Ok(Some(folder));
+            }'''
+replace = '''            if let Some(folder) = home.project_home()? {
+                let _ = folder;
+            }'''
+
+[[plant]]
+name = "kit pi isolation: the rig makes the project folders below the person's home whatever a home says"
+meant = "a_rig_that_clears_the_environment_still_runs_each_harness_on_a_home_of_the_runs_own"
+runs = ["kpi-test-rig-homes"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/rig/launch.rs"
+find = '''        let project_home = homes.project_home()?.or_else(|| config.project_home.clone());'''
+replace = '''        let project_home = config.project_home.clone();'''
+
+[[plant]]
+name = "kit pi isolation: a list that came empty is said without why"
+meant = "a_list_that_failed_says_why_it_lists_no_model"
+runs = ["kpi-lib-agents"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/agents.rs"
+find = '''            Some(why) if !why.is_empty() => format!("it lists no model: {why}"),'''
+replace = '''            Some(why) if !why.is_empty() => "it lists no model".to_owned(),'''

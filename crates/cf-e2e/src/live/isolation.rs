@@ -1289,6 +1289,22 @@ impl HarnessHome for Isolation {
         self.plan.described.clone()
     }
 
+    /// A Pi window's folder is made below the run's own home, not the person's: Pi reads the
+    /// context files and the `.agents/skills` of every folder above its own and sends them to its
+    /// model (T-2408), and above the person's home's live folder are the person's own
+    /// (`~/.agents/skills`, `~/AGENTS.md`). The folder the run's home was made in must have none of
+    /// them above it either, or the run is refused here, before a window opens.
+    fn project_home(&self) -> Result<Option<PathBuf>> {
+        if self.harness != Harness::Pi {
+            return Ok(None);
+        }
+        let home = self.made_at(jiff::Timestamp::now().as_millisecond())?;
+        let folder = home.join("project-home");
+        crate::door::make_dir(&folder)?;
+        super::above::refuse_if_held(&folder)?;
+        Ok(Some(folder))
+    }
+
     fn finish(&self) -> Result {
         if let Some(renewal) = &self.renewal {
             for renewed in self

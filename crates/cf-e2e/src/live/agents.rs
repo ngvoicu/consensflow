@@ -829,7 +829,12 @@ fn listing(listing: &Value, harness: Harness) -> std::result::Result<Vec<Listed>
     }
     let models = listing["models"].as_array();
     let Some(models) = models.filter(|models| !models.is_empty()) else {
-        return Err("it lists no model".to_owned());
+        // A read that failed lists no model and says why (`ModelListing::failed`): the reason is
+        // the daemon's own words, which a person reads to mend the run (T-2408).
+        return Err(match listing["freshness"]["why"].as_str().map(str::trim) {
+            Some(why) if !why.is_empty() => format!("it lists no model: {why}"),
+            _ => "it lists no model".to_owned(),
+        });
     };
     Ok(models
         .iter()
@@ -1015,6 +1020,23 @@ mod tests {
         let mut stale = supplied;
         stale["freshness"]["state"] = json!("stale");
         assert!(super::listing(&stale, Harness::Muse).is_err());
+    }
+
+    /// T-2408: a read that failed lists no model and says why (`ModelListing::failed`); the kit
+    /// said only "it lists no model", so a Pi that did not start, one with no provider and one that
+    /// timed out looked the same, and a live Pi case could not be mended from its log.
+    #[test]
+    fn a_list_that_failed_says_why_it_lists_no_model() {
+        let failed = json!({
+            "freshness": {"state": "stale", "why": "Pi lists no model. Log in inside Pi with /login, or check Pi's settings."},
+            "models": []
+        });
+        let said = super::listing(&failed, Harness::Pi).unwrap_err();
+        assert!(said.starts_with("it lists no model"), "{said}");
+        assert!(said.contains("Log in inside Pi with /login"), "{said}");
+        // Where the daemon gave no reason, the old words stand.
+        let bare = json!({"freshness": {"state": "fresh"}, "models": []});
+        assert_eq!(super::listing(&bare, Harness::Pi).unwrap_err(), "it lists no model");
     }
 
     #[test]

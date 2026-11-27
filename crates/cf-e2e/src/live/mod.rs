@@ -88,6 +88,7 @@
 //! long, and [`text`], [`cut`] and [`last_lines`] make what the product answered,
 //! or what a window showed, fit a line.
 
+pub mod above;
 pub mod agents;
 pub mod ask;
 pub mod calls;

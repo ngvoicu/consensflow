@@ -60,6 +60,9 @@ impl Rig {
         // Pi's, a Codex's) are made (or refused) before anything else is: nothing is spent
         // on a login that cannot be used.
         let (homes, home_vars) = Homes::start(&config)?;
+        // Where a harness that reads what is above its folder says the project folders are made,
+        // that, and not the person's home.
+        let project_home = homes.project_home()?.or_else(|| config.project_home.clone());
         // A home of its own, which goes if the rig never starts; or the one it is
         // to resume on. In the machine's temp folder, whatever the rig is built for: the
         // real harnesses' windows open in no git repository there, where a home under the
@@ -139,7 +142,7 @@ impl Rig {
             stranger,
             homes,
             reports: config.reports,
-            project_home: config.project_home,
+            project_home,
             case,
             judged,
             keep_root: false,

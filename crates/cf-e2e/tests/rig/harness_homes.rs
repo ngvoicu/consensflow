@@ -173,14 +173,23 @@ fn a_rig_that_clears_the_environment_still_runs_each_harness_on_a_home_of_the_ru
         assert!(!at.starts_with(home), "{name} is {}", at.display());
         assert!(at.is_dir(), "{name} is {}", at.display());
     }
-    // The owner's home is where the windows' project folders are below, and no variable a program
-    // finds a home by names it: the windows' own `HOME` is the rig's (K3 review T-1978, 2).
-    assert_eq!(rig.project_home().map(PathBuf::from).as_deref(), Some(home));
+    // No variable a program finds a home by names the owner's: the windows' own `HOME` is the
+    // rig's (K3 review T-1978, 2).
     let own = named(&rig, "HOME");
     assert!(!own.starts_with(home), "HOME is {}", own.display());
     assert!(own.is_dir(), "HOME is {}", own.display());
     // The homes hold the logins (a key, a Codex login) and nothing else of the owner's.
     let pi = named(&rig, "PI_CODING_AGENT_DIR");
+    // The windows' project folders are below a folder of the run's own, with Pi's home, and not
+    // below the owner's home: Pi reads the context files and `.agents/skills` of every folder above
+    // its own (T-2408). The run's Pi home holds it, beside the agent folder's parent.
+    let projects = PathBuf::from(rig.project_home().expect("the rig has a project home"));
+    assert!(!projects.starts_with(home), "{}", projects.display());
+    assert!(projects.is_dir(), "{}", projects.display());
+    assert_eq!(
+        Some(projects.as_path()),
+        pi.parent().and_then(Path::parent).map(|made| made.join("project-home")).as_deref()
+    );
     assert!(fs::read_to_string(pi.join("auth.json"))?.contains("sk-or-OWNERS"));
     assert!(!pi.join("settings.json").exists() && !pi.join("models.json").exists());
     let codex = named(&rig, "CODEX_HOME");
