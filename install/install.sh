@@ -648,7 +648,7 @@ main() {
         esac
         [ "${#hash}" -eq 64 ] || refuse "$version's SHA256SUMS lists no $dmg."
     done
-    got=$(shasum -a 256 "$tmp/release.json" | awk '{ print $1 }')
+    got=$("$shasum" -a 256 "$tmp/release.json" | "$awk" '{ print $1 }')
     [ "$got" = "$listed_document" ] || refuse "latest.json is not the file $version's SHA256SUMS lists: its SHA-256 is $got, and the signed list says $listed_document."
     host=$("$sw_vers" -productVersion 2>/dev/null || true)
     minimum=$(declared_minimum "$tmp/release.json")
@@ -723,7 +723,7 @@ main() {
 # one word "unreadable" where it is one and cannot be read (a load-command area past 256 KiB, a
 # 64-bit fat header, a slice that is not a Mach-O).
 macho_targets() {
-    magic=$(od -An -v -tx1 -N4 "$1" 2>/dev/null | tr -d ' \n')
+    magic=$("$od" -An -v -tx1 -N4 "$1" 2>/dev/null | "$tr" -d ' \n')
     case "$magic" in
         feedface | feedfacf | cefaedfe | cffaedfe | cafebabe | bebafeca | cafebabf) ;;
         *) return 0 ;;
@@ -733,7 +733,7 @@ macho_targets() {
 
 # The same for the slice of $1 at byte $2 ($3 is 1 inside a fat file: no fat file within one).
 slice_targets() {
-    od -An -v -tu4 -j "$2" -N 262144 "$1" 2>/dev/null | LC_ALL=C awk -v inside="$3" '
+    "$od" -An -v -tu4 -j "$2" -N 262144 "$1" 2>/dev/null | LC_ALL=C "$awk" -v inside="$3" '
         function swap(x) {
             return (x % 256) * 16777216 + (int(x / 256) % 256) * 65536 + (int(x / 65536) % 256) * 256 + int(x / 16777216) % 256
         }
@@ -802,7 +802,7 @@ hold_bundle_to_its_minimum() {
         printf '%s its LSMinimumSystemVersion\n' "${bundled:-?}" >> "$list"
     fi
     if architectures=$("$plistbuddy" -c 'Print :LSMinimumSystemVersionByArchitecture' "$plist" 2>/dev/null); then
-        printf '%s\n' "$architectures" | awk -F' = ' '/ = / { gsub(/^ +/, "", $1); print ($2 == "" ? "?" : $2) " its LSMinimumSystemVersionByArchitecture (" $1 ")" }' >> "$list"
+        printf '%s\n' "$architectures" | "$awk" -F' = ' '/ = / { gsub(/^ +/, "", $1); print ($2 == "" ? "?" : $2) " its LSMinimumSystemVersionByArchitecture (" $1 ")" }' >> "$list"
     fi
     find "$1" -type f > "$tmp/bundle-files"
     while IFS= read -r file; do
