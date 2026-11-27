@@ -24734,3 +24734,143 @@ test('T-2405 a daemon that says nothing of a suggested staff offers nothing: the
   await expect(fresh.locator('table.slots')).toBeVisible()
   await expect(suggestion(fresh)).toBeHidden()
 })
+
+// ─── Leads (LEAD-02, T-2416) ─────────────────────────────────────────────────────────────────
+//
+// A lead is a chief with a scope beside the chief (`architecture/leads.md`): the person makes
+// it, talks to it in its own terminal, and it gives tasks to the same staff. The engine is built
+// in steps; these are the page's screens, against the leads' stand-in in this suite's model of
+// the daemon: lanes whose participant has `role: 'lead'` and `lead: { scope, ownHands }`,
+// tasks with `addedBy`, and the operations `lead.add`, `lead.change`, `lead.switch`,
+// `lead.remove` and `lead.reopen` (`architecture/leads-contracts.md`, sections 2 and 4).
+
+/**
+ * What a person sees of the part of the page at `selector`, as an outline of its elements, one a
+ * line: each one's tag, its id, classes, role, names, states and data, and its own words; a
+ * terminal's well and an icon as one line each, and the clocks that tick left out. `leave` is
+ * what the outline skips, whole.
+ */
+const outline = (page, selector, leave = []) =>
+  page.evaluate(
+    ([selector, leave]) => {
+      const SAID = [
+        'id',
+        'class',
+        'role',
+        'aria-label',
+        'aria-checked',
+        'aria-pressed',
+        'aria-expanded',
+        'aria-disabled',
+        'aria-labelledby',
+        'title',
+        'type',
+        'name',
+        'hidden',
+        'disabled',
+        'colspan',
+        'placeholder',
+      ]
+      const lines = []
+      const walk = (node, depth) => {
+        if (leave.some((skipped) => node.matches(skipped))) return
+        const ticking =
+          node.tagName === 'TIME' ||
+          ['card-age', 'strip-age'].some((name) => node.classList.contains(name))
+        const said = SAID.filter(
+          (name) => node.hasAttribute(name) && !(ticking && name === 'title'),
+        ).map((name) => `${name}=${node.getAttribute(name)}`)
+        for (const [key, value] of Object.entries(node.dataset ?? {})) {
+          if (key !== 'since') said.push(`data-${key}=${value}`)
+        }
+        if ('value' in node && node.tagName !== 'BUTTON' && node.tagName !== 'LI') {
+          said.push(`value=${node.value}`)
+        }
+        const words = [...node.childNodes]
+          .filter((child) => child.nodeType === Node.TEXT_NODE)
+          .map((child) => child.textContent.trim())
+          .filter(Boolean)
+          .join(' ')
+        const text = ticking ? '(clock)' : words
+        lines.push(
+          `${'  '.repeat(depth)}${node.tagName.toLowerCase()} ${said.join(' ')}${text ? ` "${text}"` : ''}`,
+        )
+        if (node.classList.contains('terminal-host') || node.tagName.toLowerCase() === 'svg') return
+        for (const child of node.children) walk(child, depth + 1)
+      }
+      walk(document.querySelector(selector), 0)
+      return lines
+    },
+    [selector, leave],
+  )
+
+/** Where each card of the dock sits in its row, in whole pixels: its place, width and height. */
+const dockBoxes = (page) =>
+  page.locator('#stage > .terminal-card').evaluateAll((cards) =>
+    cards.map((card) => {
+      const row = card.parentElement.getBoundingClientRect()
+      const box = card.getBoundingClientRect()
+      return [
+        card.dataset.handle ?? '',
+        Math.round(box.left - row.left + card.parentElement.scrollLeft),
+        Math.round(box.width),
+        Math.round(box.height),
+      ]
+    }),
+  )
+
+/** What the page adds with no lead (the spec asks for both): the chief's Add lead, the Leads section. */
+const NO_LEAD_ADDITIONS = ['.add-lead', 'fieldset.leads-section']
+
+/**
+ * Today's page, as a person sees it with the default model at a laptop's size: the command bar,
+ * the board, the dock beside the board and with the board folded, a task's drawer, New project
+ * and Project settings. Written from the page the leads' screens were built on (the suggested
+ * staff's head, `1b45dbc25`) with `CF_WRITE_NO_LEAD=1`.
+ */
+async function todaysPage(page) {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await open(page)
+  await expect(page.locator('#stage .terminal-card[data-handle="chief"]')).toBeVisible()
+  // The dock's map is drawn once the row has its size.
+  await expect(page.locator('#dock-map .dock-chip').last()).toHaveAttribute('data-view', /./)
+  const seen = {}
+  seen.bar = await outline(page, '.command-bar', NO_LEAD_ADDITIONS)
+  seen.board = await outline(page, '#board', NO_LEAD_ADDITIONS)
+  seen.dock = await outline(page, '#dock', NO_LEAD_ADDITIONS)
+  seen.beside = await dockBoxes(page)
+  await page.locator('#toggle-board').click()
+  await expect(page.locator('.main')).toHaveAttribute('data-board', 'hidden')
+  seen.folded = await dockBoxes(page)
+  await page.locator('#toggle-board').click()
+  await page.locator('.card[data-task="2"]').click()
+  await expect(page.locator('#task-drawer')).toBeVisible()
+  seen.drawer = await outline(page, '#task-drawer', NO_LEAD_ADDITIONS)
+  await page.getByRole('button', { name: 'Close the task' }).click()
+  const fresh = await newProject(page)
+  await expect(fresh.dialog).toBeVisible()
+  await expect(fresh.chief.harness.locator('option')).not.toHaveCount(0)
+  seen.newProject = await outline(page, '#new-project-dialog', NO_LEAD_ADDITIONS)
+  await fresh.dialog.getByRole('button', { name: 'Cancel' }).click()
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  await expect(settings).toBeVisible()
+  seen.settings = await outline(page, '#project-settings-dialog', NO_LEAD_ADDITIONS)
+  return seen
+}
+
+const NO_LEAD_PAGE = new URL('./fixtures/no-lead-page.json', import.meta.url)
+
+test("LEAD-02 a project with no lead is today's page, but for the chief's Add lead and the Leads section", async ({
+  page,
+}) => {
+  const seen = await todaysPage(page)
+  if (process.env.CF_WRITE_NO_LEAD) {
+    writeFileSync(NO_LEAD_PAGE, `${JSON.stringify(seen, null, 1)}\n`)
+    return
+  }
+  const today = JSON.parse(readFileSync(NO_LEAD_PAGE, 'utf8'))
+  for (const part of Object.keys(today)) {
+    expect(seen[part], `${part}: as it was before the leads' screens`).toEqual(today[part])
+  }
+})
