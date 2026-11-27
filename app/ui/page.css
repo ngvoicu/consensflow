@@ -1875,6 +1875,11 @@ dialog.history-viewer[open] { grid-template-rows: auto minmax(0, 1fr); }
 .seat-closed { display: grid; align-content: center; justify-items: center; gap: 10px; min-height: 0; padding: 24px 20px; text-align: center; background: var(--term-background); }
 .seat-closed-words { margin: 0; font-size: 14px; font-weight: 600; color: var(--text); }
 .seat-closed-about { margin: 0; max-width: 46ch; font-size: 12px; line-height: 1.5; color: var(--muted); }
+/* A closed lead that is out: why, as the chief's card says it, in the colour of being out. */
+.seat-closed-why { margin: 0; max-width: 52ch; font: 600 12px/1.5 var(--mono); color: var(--danger); }
+.seat-closed .try-again { margin-top: 0; }
+/* A removed lead's History, where the drawer says the task was its. */
+.drawer-owner-history { padding: 1px 8px; font: 12px var(--ui); }
 .dock-chip[data-hue] { box-shadow: inset 2px 0 0 var(--seat); }
 .dock-chip[data-hue] .dock-chip-name { color: var(--seat); }
 

@@ -689,9 +689,8 @@ async function open(page, given = model(), { ready = true } = {}) {
         const lane = data.boards[project].lanes.find((one) => one.participant.id === lead)
         Object.assign(lane.participant, { harness, model, modelName: model, effort: effort ?? null })
         delete lane.participant.ranOn
-        const was = lane.pane
-        lane.pane = { id: was?.id ?? `p${project}-${lane.participant.handle}`, generation: (was?.generation ?? 0) + 1 }
-        lane.activity = { state: 'starting' }
+        // Its lane shows the pending switch, as the chief's lane does (contracts, section 2).
+        lane.switching = { harness, model }
         return answer({ lead: lane.participant })
       },
       // One retirement, as the ledger's (design section 7): the tasks it gave become the chief's
@@ -25443,6 +25442,14 @@ test('LEAD-02 each seat says whose it is at a glance: its name, what it leads an
   await expect
     .poll(() => named(leadCard(page, 1).locator('button')))
     .toEqual(['Do with your own hands', 'History', 'Edit lead'])
+  // Its History reads its conversations by its handle, the existing read (contracts, section 2).
+  await leadCard(page, 1)
+    .getByRole('button', { name: "Read everything kept of Lead 1's conversations" })
+    .click()
+  await expect
+    .poll(() => calls(page, 'history.get'))
+    .toEqual([{ project: 1, handle: 'lead-1', tools: true }])
+  await page.getByRole('dialog', { name: 'History', exact: true }).getByRole('button', { name: 'Close' }).click()
   // On the board, a lead's row comes after the chief's while a task is on it, its name in its
   // colour and what it leads under it, with no member's action; Lead 3 has none and no row.
   const rows = page.locator('tbody.chief-rows > tr')
@@ -25549,6 +25556,11 @@ test('LEAD-02 a lead is changed in the same dialog: what it leads in its open wi
     'Lead 1 starts afresh on Codex · gpt-6-astra: its tasks are still its own, and its first message says where they are.',
   )
   await expect(leadCard(page, 1).locator('.terminal-about .terminal-meta')).toHaveText('Codex · gpt-6-astra')
+  // Its lane's pending switch, the chief's own field, says so on its card while it is under way.
+  await expect(leadCard(page, 1).locator('.terminal-status')).toHaveText(
+    'Starting afresh on Codex (gpt-6-astra)',
+  )
+  await expect(leadCard(page, 1).locator('.terminal-status')).toHaveAttribute('data-state', 'switching')
   // A refusal is said in the dialog, which stays as the person left it.
   await page.evaluate(() => {
     window.__model.leadRefusals = { 'lead.change': 'no lead @lead-1 in this project' }
@@ -25860,15 +25872,10 @@ test('LEAD-02 a closed lead keeps a card of its own with the way to open it agai
   await expect(closed.locator('.seat-closed')).toHaveText(
     "Lead 2's window has closed.It opens again by itself when a message is due to it, or now, on its own conversation.Open terminal",
   )
+  // Out as well: what it says then is its own case's (`a closed lead that is out says why`).
   const out = leadCard(page, 3)
   await expect(out.locator('.seat-closed-words')).toHaveText("Lead 3's window has closed.")
-  await expect(out.locator('.seat-closed-about')).toHaveText(
-    /^Out of quota until .+; renewed early\? Try again now\. Nothing opens it before then\.$/,
-  )
   await expect(out.getByRole('button', { name: "Open Lead 3's terminal again" })).toHaveCount(0)
-  await expect(
-    out.getByRole('button', { name: 'Try Lead 3 again now, before its quota resets' }),
-  ).toBeVisible()
   await closed.getByRole('button', { name: "Open Lead 2's terminal again" }).click()
   await expect.poll(() => calls(page, 'lead.reopen')).toEqual([{ project: 1, lead: 21 }])
   await expect(closed.locator('.terminal-host')).toHaveCount(1)
@@ -25887,4 +25894,154 @@ test('LEAD-02 a closed lead keeps a card of its own with the way to open it agai
   await expect(page.locator('#status')).toHaveText('A project has at most 3 leads: remove one first.')
   await expect(page.getByRole('dialog', { name: 'Add a lead' })).toBeHidden()
   expect(await calls(page, 'harnesses.missing')).toHaveLength(1)
+})
+
+/**
+ * Harbour after Lead 1 was removed (design section 7): no lead on the board, T-12 it gave zeus
+ * now the chief's with `addedBy`, T-9 the feature it was handed failed with it its assignee, and
+ * T-15 its own step cancelled.
+ */
+function removedLeadModel() {
+  const data = model()
+  const board = data.boards[1]
+  const zeus = board.lanes.find((lane) => lane.participant.handle === 'zeus')
+  const given = task(12, 'Rebuild the cart page', 'working', 'chief', 'zeus', 4, {
+    pool: 'worker',
+    addedBy: 'lead-1',
+  })
+  zeus.tasks.push(given)
+  const feature = task(9, 'Lead the checkout redesign', 'failed', 'chief', 'lead-1', 3)
+  const step = task(15, 'Read the cart code', 'cancelled', 'lead-1', 'lead-1', 3)
+  board.open.push(feature, step)
+  data.tasks['1:12'] = { ...given, messages: [message(40, 'task', 'lead-1', 'zeus', 'Rebuild the cart page', 4)] }
+  data.tasks['1:9'] = { ...feature, messages: [message(41, 'task', 'chief', 'lead-1', 'Lead the checkout redesign', 30)] }
+  data.tasks['1:15'] = { ...step, messages: [] }
+  return data
+}
+
+test("LEAD-02 a removed lead's history opens from a task's drawer, where it says whose the task was", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  await open(page, removedLeadModel())
+  const drawer = page.locator('#task-drawer')
+  const history = drawer.getByRole('button', { name: "Read everything kept of Lead 1's conversations" })
+  const viewer = page.getByRole('dialog', { name: 'History', exact: true })
+  // Its own step, whose requester left the board, is on its heir's row, the chief's; the failed
+  // feature is there as any laneless task of the chief's.
+  for (const number of [15, 9]) {
+    await expect(page.locator(`tr[data-handle="chief"] .card[data-task="${number}"]`)).toBeVisible()
+  }
+  for (const [number, said] of [
+    [12, 'added by @lead-1, which was removed'],
+    [9, 'done by @lead-1, which was removed'],
+    [15, 'added by @lead-1, which was removed'],
+  ]) {
+    await page.locator(`.card[data-task="${number}"]`).click()
+    await expect(drawer.locator('.owner-mark')).toHaveText("The chief's task")
+    await expect(drawer.locator('.drawer-owner-about')).toHaveText(said)
+    await expect(history).toHaveText('History')
+    await drawer.getByRole('button', { name: 'Close the task' }).click()
+  }
+  await page.locator('.card[data-task="12"]').click()
+  await history.click()
+  await expect(viewer).toBeVisible()
+  await expect
+    .poll(() => calls(page, 'history.get'))
+    .toEqual([{ project: 1, handle: 'lead-1', tools: true }])
+  // A task of no lead's says nothing of one, and offers no history.
+  await viewer.getByRole('button', { name: 'Close' }).click()
+  await drawer.getByRole('button', { name: 'Close the task' }).click()
+  await page.locator('.card[data-task="4"]').click()
+  await expect(drawer.locator('.drawer-owner')).toHaveCount(0)
+  await expect(history).toHaveCount(0)
+})
+
+test("LEAD-02 a closed lead that is out says why in its card's closed form, with Try again now, as the chief's card, and no Open terminal", async ({
+  page,
+}) => {
+  const data = leadsModel()
+  const lead = data.boards[1].lanes.find((lane) => lane.participant.handle === 'lead-3')
+  Object.assign(lead, { pane: null, activity: { state: 'closed' } })
+  lead.participant.outUntil = at(-90)
+  await page.setViewportSize({ width: 2560, height: 1440 })
+  await open(page, data)
+  await page.locator('#toggle-board').click()
+  const card = leadCard(page, 3)
+  const closed = card.locator('.seat-closed')
+  const again = (label) => closed.getByRole('button', { name: label })
+  // Out of quota: the reason as the chief's card says it, its Try again now, and what holds it.
+  await expect(closed.locator('.seat-closed-words')).toHaveText("Lead 3's window has closed.")
+  await expect(closed.locator('.seat-closed-why')).toHaveText(
+    /^Out of quota until [^;]+; renewed early\? Try again now$/,
+  )
+  await expect(closed.locator('.seat-closed-about')).toHaveText('Nothing opens it while it is out.')
+  await expect(closed.getByRole('button', { name: "Open Lead 3's terminal again" })).toHaveCount(0)
+  // Said once: the head says it short, with no second button.
+  await expect(card.locator('.terminal-status')).toHaveText(/^Out of quota until [^;]+$/)
+  await expect(card.locator('.terminal-head').getByRole('button', { name: /^Try / })).toHaveCount(0)
+  await again('Try Lead 3 again now, before its quota resets').click()
+  await expect
+    .poll(() => calls(page, 'member.back'))
+    .toEqual([{ project: 1, participant: 'lead-3' }])
+  // Its account refused: no time, the way back is the person's.
+  await changed(page, () => {
+    const out = window.__model.boards[1].lanes.find((lane) => lane.participant.handle === 'lead-3')
+    out.participant.outUntil = '9999-12-31T23:59:59.000Z'
+    out.participant.outForm = { kind: 'login', status: 401 }
+  })
+  await expect(closed.locator('.seat-closed-why')).toHaveText(
+    'Unavailable: its login was refused (401). Log in again in its harness, then press Try again now',
+  )
+  await expect(again('Try Lead 3 again now, once its account works')).toBeVisible()
+  await expect(closed.getByRole('button', { name: "Open Lead 3's terminal again" })).toHaveCount(0)
+  // Its model busy: ConsensFlow tries it again by itself, and no press shortens that.
+  await changed(page, () => {
+    const out = window.__model.boards[1].lanes.find((lane) => lane.participant.handle === 'lead-3')
+    const soon = new Date(Date.now() + 5 * 60_000).toISOString()
+    out.participant.outUntil = soon
+    delete out.participant.outForm
+    out.busy = soon
+  })
+  await expect(closed.locator('.seat-closed-why')).toHaveText(
+    /^Its model is busy: ConsensFlow tries it again at .+$/,
+  )
+  await expect(card.getByRole('button', { name: /^Try / })).toHaveCount(0)
+  await expect(closed.getByRole('button', { name: "Open Lead 3's terminal again" })).toHaveCount(0)
+  // Back: the way to open it again, as for any closed lead.
+  await changed(page, () => {
+    const out = window.__model.boards[1].lanes.find((lane) => lane.participant.handle === 'lead-3')
+    out.participant.outUntil = null
+    delete out.busy
+  })
+  await expect(closed.getByRole('button', { name: "Open Lead 3's terminal again" })).toBeVisible()
+  await expect(closed.locator('.seat-closed-why')).toHaveCount(0)
+})
+
+/**
+ * T-2424's two screens, shot (`CF_LEADS_SHOTS=<folder>`): a removed lead's task's drawer, and a
+ * closed lead that is out, beside a closed one that is not. Shot on a head before them too.
+ */
+test('LEAD-02 a removed lead and a closed lead that is out, shot', async ({ page }) => {
+  test.skip(LEAD_SHOTS === null, 'shots are taken only where CF_LEADS_SHOTS names a folder')
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  await open(page, removedLeadModel())
+  await page.locator('.card[data-task="12"]').click()
+  await expect(page.locator('#task-drawer')).toBeVisible()
+  await leadShot(page.locator('#task-drawer .drawer-top'), 'removed-lead-history')
+  const data = leadsModel()
+  for (const handle of ['lead-2', 'lead-3']) {
+    Object.assign(
+      data.boards[1].lanes.find((lane) => lane.participant.handle === handle),
+      { pane: null, activity: { state: 'closed' } },
+    )
+  }
+  data.boards[1].lanes.find((lane) => lane.participant.handle === 'lead-3').participant.outUntil =
+    at(-90)
+  await page.setViewportSize({ width: 2560, height: 1000 })
+  await open(page, { ...data, realTerminals: true })
+  await printSeats(page, data)
+  await page.locator('#toggle-board').click()
+  await page.waitForTimeout(300)
+  await leadShot(page.locator('#dock'), 'closed-lead-out')
 })

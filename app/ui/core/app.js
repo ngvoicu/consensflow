@@ -7,7 +7,16 @@ import { listenForFileDrops } from './file-drop.js'
 import { HistoryViewer } from './history-viewer.js'
 import { Layout } from './layout.js'
 import { LeadDialog, RemoveLeadDialog } from './lead-dialog.js'
-import { coordinates, hueOf, isLead, leadName, ownerOf, ownersShown, scopeOf } from './leads.js'
+import {
+  coordinates,
+  hueOf,
+  isLead,
+  isLeadHandle,
+  leadName,
+  ownerOf,
+  ownersShown,
+  scopeOf,
+} from './leads.js'
 import { ProjectMenu } from './project-menu.js'
 import { poolName, readRoles } from './roles.js'
 import { SpecsSettings } from './specs-settings.js'
@@ -293,6 +302,8 @@ const drawer = new TaskDrawer($('#task-drawer'), {
       note(`T-${task.number} is back on the board for another ${poolName(task)}.`)
     }),
   onTryAgain: (participant) => tryAgain(participant),
+  // A removed lead's history, from the drawer of a task that was its.
+  onHistory: (participant) => void historyViewer.open(participant),
   onFinish: (task) =>
     act(async () => {
       const { jobs = 0, agents = 0 } = await daemon('task.finish', {
@@ -533,24 +544,42 @@ function terminalOf(task) {
 }
 
 /**
- * Whose `task` is, for its drawer, where the board shown has leads (LEAD-02): the chief's or a
- * lead's by name, what the lead leads, who added it where its requester changed, and the lead
- * that does it where it is a lead's feature; and whether its assignee is the chief or a lead,
- * whose own work is neither paused, finished nor reassigned from the drawer.
+ * The lead `task` names that is no longer on the board, which was removed: `{ handle, how }`,
+ * `added` where it gave the task (its `addedBy` once its requester changed, or its own step's
+ * requester) and `done` where it held it (a feature that failed with it); else null.
+ */
+function removedLeadOf(task, board) {
+  const on = (handle) => (board?.lanes ?? []).some((lane) => lane.participant.handle === handle)
+  const gone = (handle) => isLeadHandle(handle) && !on(handle)
+  if (typeof task.addedBy === 'string' && !on(task.addedBy)) {
+    return { handle: task.addedBy, how: 'added' }
+  }
+  if (gone(task.requester)) return { handle: task.requester, how: 'added' }
+  if (gone(task.assignee)) return { handle: task.assignee, how: 'done' }
+  return null
+}
+
+/**
+ * Whose `task` is, for its drawer, where the board shown has leads or the task was a lead's
+ * (LEAD-02): the chief's or a lead's by name, what the lead leads, the lead that does it where it
+ * is a lead's feature, and a lead that was removed, whose history opens from there; and whether
+ * its assignee is the chief or a lead, whose own work is neither paused, finished nor
+ * reassigned from the drawer.
  */
 function whoseTask(task) {
   const board = state.board
   const assignee = board?.lanes.find((l) => l.participant.handle === task.assignee)?.participant
   const said = { coordinated: coordinates(assignee) || task.assignee === 'chief' }
-  if (!ownersShown(board) && typeof task.addedBy !== 'string') return said
+  const removed = removedLeadOf(task, board)
+  if (!ownersShown(board) && removed === null) return said
   const { lead } = ownerOf(task, board)
   const doer = isLead(assignee) && assignee.handle !== lead?.participant.handle ? assignee : null
   said.owner = {
     name: lead ? leadName(lead.participant) : 'The chief',
     hue: lead ? hueOf(lead.participant.handle, board) : 'chief',
     scope: lead ? scopeOf(lead.participant) : null,
-    addedBy: typeof task.addedBy === 'string' ? task.addedBy : null,
     doneBy: doer ? leadName(doer) : null,
+    removed,
   }
   return said
 }

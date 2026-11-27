@@ -212,7 +212,8 @@ const roleOf = (task, roles) => task.pool ?? roles[0]
  * A row's tasks, the newest first: its own, and those it asked for that no
  * lane has (`board.open`: waiting for a member, paused, called off or failed
  * before one had it, or of a member who left the staff), each `laneless` and
- * in the column of its state. A task of its own that waits while its window
+ * in the column of its state; the chief's row also those whose requester has left the board
+ * (a removed lead's own steps), for the chief is its heir. A task of its own that waits while its window
  * is at work has a question pending, and says so: the board keeps it
  * `waiting`, and the window's activity is what tells the two apart. A working
  * task that its lane says is held (its worker ended its turn with a job or an
@@ -233,7 +234,13 @@ export const rowTasks = (lane, board) =>
       return shown
     }),
     ...board.open
-      .filter((task) => task.requester === lane.participant.handle)
+      .filter(
+        (task) =>
+          task.requester === lane.participant.handle ||
+          // One whose requester left the board (a removed lead's own step) is its heir's, the chief's.
+          (lane.participant.role === 'chief' &&
+            !board.lanes.some((other) => other.participant.handle === task.requester)),
+      )
       .map((task) => ({ ...task, laneless: true })),
   ].sort((a, b) => b.number - a.number)
 
@@ -476,7 +483,7 @@ export function accountHold(participant) {
  * Why a part of a team cannot run work, short: its words in full are `outWords`, which a lane
  * of its own says; in a team the way back is the button beside them.
  */
-function outShort({ participant, activity, busy }, now) {
+export function outShort({ participant, activity, busy }, now) {
   if (typeof busy === 'string') return `Model busy: tried again at ${backAt(busy, now)}`
   const said = (prefix) =>
     activity?.reason?.startsWith(prefix) ? activity.reason.slice(prefix.length) : null
@@ -1951,9 +1958,10 @@ export class TaskDrawer {
    * `backupOf`: the member whose backup runs the task, or null: the board draws a member and
    * its backup as one, so this is where it says which of the two has it.
    * `owner`: whose the task is, where the board says so (it has a lead, or the task was a
-   * lead's): `{ name, hue, scope, addedBy, doneBy }`, the chief's or a lead's by name, what the
-   * lead leads, the lead that added it where its requester changed, and the lead that does it
-   * where it is a lead's feature; null where the board does not say it.
+   * lead's): `{ name, hue, scope, doneBy, removed }`, the chief's or a lead's by name, what the
+   * lead leads, the lead that does it where it is a lead's feature, and a lead that was removed
+   * (`{ handle, how }`: it added the task, or did it), whose history opens from here; null where
+   * the board does not say it.
    * `coordinated`: the task's assignee is the chief or a lead: its own work, which is neither
    * paused, finished nor reassigned from here.
    */
@@ -1994,7 +2002,13 @@ export class TaskDrawer {
     this.#terminal = terminal
     this.#coordinated = coordinated
     const top = [head, meta]
-    if (owner !== null) top.push(ownerLine(owner))
+    if (owner !== null) {
+      top.push(
+        ownerLine(owner, ({ handle }) =>
+          this.#actions.onHistory({ projectId: task.projectId, handle, role: 'lead' }),
+        ),
+      )
+    }
     const actions = element('div', 'drawer-actions')
     if (!closed) actions.append(...this.#taskActions(task, wait))
     if (actions.childElementCount > 0) top.push(actions)
@@ -2214,10 +2228,11 @@ export class TaskDrawer {
 
 /**
  * Whose a task is, under its drawer's head, where the board has leads: the chief's or a lead's
- * by name in its colour, what the lead leads, who added it where its requester changed, and the
- * lead that does it where it is a lead's feature.
+ * by name in its colour, what the lead leads, the lead that does it where it is a lead's
+ * feature, and a lead that was removed, which added the task or did it: the board has no card of
+ * it any more, so its History is here (`onHistory`), where the person reads that it was its.
  */
-function ownerLine({ name, hue, scope, addedBy, doneBy }) {
+function ownerLine({ name, hue, scope, doneBy, removed }, onHistory) {
   const line = element('p', 'drawer-owner')
   const mark = element('span', 'owner-mark', `${name}'s task`)
   mark.dataset.hue = String(hue)
@@ -2225,9 +2240,18 @@ function ownerLine({ name, hue, scope, addedBy, doneBy }) {
   const said = [
     scope ? `it leads ${scope}` : null,
     doneBy ? `${doneBy} does it` : null,
-    addedBy ? `added by @${addedBy}, which was removed` : null,
+    removed ? `${removed.how} by @${removed.handle}, which was removed` : null,
   ].filter(Boolean)
   if (said.length > 0) line.append(element('span', 'drawer-owner-about', said.join(' · ')))
+  if (removed) {
+    const history = button(
+      'History',
+      'quiet-button drawer-owner-history',
+      () => onHistory(removed),
+      `Read everything kept of ${leadName({ handle: removed.handle })}'s conversations`,
+    )
+    line.append(history)
+  }
   return line
 }
 

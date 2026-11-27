@@ -24,6 +24,9 @@ export const isLead = (participant) => participant?.role === 'lead'
 export const coordinates = (participant) =>
   participant?.role === 'chief' || participant?.role === 'lead'
 
+/** Whether `handle` is a lead's: `lead-N`, a handle no member is ever given (design section 2). */
+export const isLeadHandle = (handle) => /^lead-[1-9][0-9]*$/.test(handle ?? '')
+
 /** A lead's number, from its handle: `lead-2` is 2. */
 export const leadNumber = (participant) =>
   Number(/^lead-([1-9][0-9]*)$/.exec(participant?.handle ?? '')?.[1] ?? 0)

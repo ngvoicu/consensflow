@@ -1,7 +1,16 @@
 import { button, element, icon, iconButton, redraw } from '../dom.js'
 import { EmulatorRegistry, paneKey } from '../term.js'
 import { TerminalLink } from '../terminal-link.js'
-import { ICONS, identity, lamp, laneName, laneOrder, laneStatus, tryAgain } from './board.js'
+import {
+  ICONS,
+  identity,
+  lamp,
+  laneName,
+  laneOrder,
+  laneStatus,
+  outShort,
+  tryAgain,
+} from './board.js'
 import { DockStrip } from './dock-strip.js'
 import {
   coordinates,
@@ -42,16 +51,19 @@ const chipLabel = (participant) =>
 
 /**
  * What the chief is doing, then what it runs on: the line under its name on
- * its card; out of quota, with the human's way to try it again now.
+ * its card; out of quota, with the human's way to try it again now. A closed lead's card
+ * (`closed`) says why it is out, and its Try again now, in its closed form: its head says it
+ * short, once.
  */
-function about(lane, board, now, onTryAgain) {
+function about(lane, board, now, onTryAgain, { closed = false } = {}) {
   const [state, text] = laneStatus(lane, board, now)
-  const status = element('span', 'terminal-status', text)
+  const short = closed && state === 'out'
+  const status = element('span', 'terminal-status', short ? outShort(lane, now) : text)
   status.dataset.state = state
   const line = element('div', 'terminal-about')
   line.append(status, element('span', 'terminal-meta', identity(lane.participant)))
   // A busy model is tried again after a back-off no press shortens (T-1357).
-  if (state === 'out' && !lane.busy) {
+  if (state === 'out' && !lane.busy && !short) {
     line.append(tryAgain(lane.participant, () => onTryAgain(lane.participant)))
   }
   return line
@@ -784,9 +796,10 @@ export class TerminalsView {
   }
 
   /**
-   * What a lead's card says while its window is down: that it opens (being launched), that it
-   * waits for its quota or its account and nothing opens it before then, or that its window
-   * ended, and the way to open it again on its conversation.
+   * What a lead's card says while its window is down: that it opens (being launched); that it
+   * is out, why, as the chief's card says it, and its Try again now, for nothing opens it while
+   * it is out (design section 6), so it has no Open terminal; or that its window ended, and the
+   * way to open it again on its conversation.
    */
   #closedWords(lane, board) {
     const name = laneName(lane.participant)
@@ -797,7 +810,16 @@ export class TerminalsView {
     if (state === 'out') {
       return [
         element('p', 'seat-closed-words', `${name}'s window has closed.`),
-        element('p', 'seat-closed-about', `${said}. Nothing opens it before then.`),
+        element('p', 'seat-closed-why', said),
+        // A busy model is tried again after a back-off no press shortens (T-1357).
+        ...(lane.busy
+          ? []
+          : [tryAgain(lane.participant, () => this.#onTryAgain(lane.participant))]),
+        element(
+          'p',
+          'seat-closed-about',
+          lane.busy ? 'Nothing opens it before then.' : 'Nothing opens it while it is out.',
+        ),
       ]
     }
     return [
@@ -901,7 +923,8 @@ export class TerminalsView {
           ? [
               element('span', 'terminal-scope', scopeOf(participant)),
               leadTools(),
-              about(lane, board, now, this.#onTryAgain),
+              // A seat's card with no window has no pane: its closed form says the rest.
+              about(lane, board, now, this.#onTryAgain, { closed: entry.pane === undefined }),
             ]
           : [
               element('span', 'terminal-meta', participant.harness ?? ''),
