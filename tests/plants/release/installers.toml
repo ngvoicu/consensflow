@@ -2220,3 +2220,14 @@ platforms = ["macos"]
 file = "install/install.sh"
 find = '''"$sw_vers" "$find" "$tr"; do'''
 replace = '''"$sw_vers" "$find"; do'''
+
+[[plant]]
+name = "installers: install.sh asks the host's macOS version by a bare sw_vers, whose failure it tolerates"
+meant = "no system tool is called by a bare name, whether the script declares it or not"
+runs = [["node", "--test", "--test-name-pattern", "no system tool is called by a bare name", "tests/install-sh.test.mjs"]]
+platforms = ["macos"]
+
+[[plant.edit]]
+file = "install/install.sh"
+find = '''    host=$("$sw_vers" -productVersion 2>/dev/null || true)'''
+replace = '''    host=$(sw_vers -productVersion 2>/dev/null || true)'''

@@ -2295,24 +2295,34 @@ describe('install.sh', { skip: !mac && "the Mac's installer runs on macOS" }, ()
     })
 
     test('no system tool is called by a bare name, whether the script declares it or not', async () => {
-      const at = freshCase(undefined, { fullPaths: true })
-      fakeApp(at.apps, '3.0.7-alpha.1')
-      // A stand-in that fails, under the name of every program the system's folders hold, is the
-      // only thing on PATH: a call by a bare name, of any program, is the stand-in's.
-      const bin = path.join(at.dir, 'every-name')
-      mkdirSync(bin)
-      const failing = path.join(bin, '.fails')
-      writeFileSync(failing, '#!/bin/sh\necho "${0##*/} was run by a bare name" >&2\nexit 99\n', {
-        mode: 0o755,
-      })
-      for (const folder of ['/usr/bin', '/bin', '/usr/sbin', '/sbin', '/usr/libexec']) {
-        for (const name of readdirSync(folder)) {
-          if (!existsSync(path.join(bin, name))) symlinkSync(failing, path.join(bin, name))
+      // On each route: the closed release named by --version, and the one the stand-in feed picks.
+      for (const args of [['--version', '3.0.7'], []]) {
+        const at = freshCase(undefined, { fullPaths: true })
+        fakeApp(at.apps, '3.0.7-alpha.1')
+        // A stand-in under the name of every program the system's folders hold is the only thing
+        // on PATH. It does not speak through the script (which may discard what it hears): it
+        // appends its own name to a file the test owns, and the file must be empty at the end.
+        const bin = path.join(at.dir, 'every-name')
+        const called = path.join(at.dir, 'bare-calls')
+        mkdirSync(bin)
+        writeFileSync(called, '')
+        const stand = path.join(bin, '.stand-in')
+        writeFileSync(stand, '#!/bin/sh\necho "${0##*/}" >> "$CF_BARE_CALLS"\nexit 99\n', {
+          mode: 0o755,
+        })
+        for (const folder of ['/usr/bin', '/bin', '/usr/sbin', '/sbin', '/usr/libexec']) {
+          for (const name of readdirSync(folder)) {
+            if (!existsSync(path.join(bin, name))) symlinkSync(stand, path.join(bin, name))
+          }
         }
+        const ran = await install(at, args, { env: { PATH: bin, CF_BARE_CALLS: called } })
+        assert.equal(
+          readFileSync(called, 'utf8'),
+          '',
+          `tools called by a bare name (${args.join(' ') || 'the feed'}): ${ran.out}`,
+        )
+        assertInstalled(at, ran, '3.0.7')
       }
-      const ran = await install(at, ['--version', '3.0.7'], { env: { PATH: bin } })
-      assert.doesNotMatch(ran.out, /was run by a bare name/, ran.out)
-      assertInstalled(at, ran, '3.0.7')
     })
 
     test('a system tool the install needs that this Mac lacks is named, and the installed app is left as it was', async () => {
