@@ -710,10 +710,8 @@ impl Isolation {
                     .own_pi
                     .as_ref()
                     .map_or_else(|| super::own_pi::pin().catalog.clone(), |own| own.catalog().clone());
-                let provider = provider
-                    .as_deref()
-                    .and_then(|provider| catalog.provider(provider))
-                    .ok_or(PiSaid::ModelNotInCatalog)?;
+                let provider = provider.as_deref().ok_or(PiSaid::OneProvider)?;
+                let provider = catalog.provider(provider).ok_or(PiSaid::ModelNotInCatalog)?;
                 // The by-design read: the owner's file, held in memory only while its one entry
                 // is taken.
                 let text = from.read_to_string().map_err(|_| PiSaid::NoLogin {

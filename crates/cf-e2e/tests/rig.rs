@@ -118,6 +118,9 @@ mod devin_stamped;
 #[path = "rig/harness_homes.rs"]
 #[cfg(unix)]
 mod harness_homes;
+#[path = "rig/own_pi.rs"]
+#[cfg(unix)]
+mod own_pi;
 #[path = "rig/help.rs"]
 mod help;
 #[path = "rig/homes.rs"]

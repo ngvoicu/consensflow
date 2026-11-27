@@ -268,6 +268,8 @@ pub enum PiSaid {
     LoginShape,
     /// The model names no provider of Pi's own catalog.
     ModelNotInCatalog,
+    /// The run's Pi models are not all on one provider.
+    OneProvider,
     /// The run's Pi lists no model for the provider.
     NoModels { pin: String, kind: LoginKind },
     /// The run's Pi lists models for the provider, not the one asked.
@@ -420,6 +422,10 @@ impl fmt::Display for PiSaid {
             Self::LoginShape => write!(
                 out,
                 "Pi's stored login for that provider is of a shape the kit does not take"
+            ),
+            Self::OneProvider => write!(
+                out,
+                "A kit run's Pi windows are on the models of one provider, and the models asked for are not"
             ),
             Self::ModelNotInCatalog => write!(
                 out,

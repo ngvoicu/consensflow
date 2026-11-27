@@ -29,6 +29,29 @@ use crate::process::Run;
 
 const WHY: &str = "the offline proof of the kit's Pi: it installs published Pi from the npm registry; cargo xtask live pi-pin";
 
+/// A candidate pin `cargo xtask live pi-pin` asks the proof of: the three files of a version it
+/// fetched, in the folder `CF_PI_PROOF_CANDIDATE` names. The kit's pin is then the version before.
+fn candidate() -> Option<Pin> {
+    let folder = PathBuf::from(crate::process::own_var("CF_PI_PROOF_CANDIDATE")?);
+    let read = |name: &str| crate::door::reads::read_to_string(folder.join(name)).unwrap();
+    Some(Pin::of(
+        &read("release.json"),
+        &read("package.json"),
+        &read("package-lock.json"),
+        "",
+        include_str!("../pi/pin/catalog.json"),
+    ))
+}
+
+/// The two versions the proof runs on: the one proved (a candidate, or the pin) and the one
+/// before it.
+fn versions() -> [Pin; 2] {
+    match candidate() {
+        Some(candidate) => [candidate, pin().clone()],
+        None => [pin().clone(), before().clone()],
+    }
+}
+
 /// Node and npm as a run finds them.
 fn tools(pin: &Pin) -> Tools {
     let engines = serde_json::from_str::<Value>(&pin.package).unwrap()["engines"]["node"]
@@ -95,7 +118,7 @@ fn node_fixture(own: &OwnPi, tools: &Tools, name: &str, words: &[&str]) -> crate
 #[ignore = "the offline proof of the kit's Pi: it installs published Pi from the npm registry; cargo xtask live pi-pin"]
 fn each_proved_version_installs_checked_and_says_its_version() {
     let _ = WHY;
-    for pin in [pin(), before()] {
+    for pin in &versions() {
         let (_made, own) = installed(pin);
         let ground = own.ground().unwrap();
         let ran = Run::pi(&own, &ground).arg("--version").run().unwrap();
@@ -109,7 +132,8 @@ fn each_proved_version_installs_checked_and_says_its_version() {
 #[test]
 #[ignore = "the offline proof of the kit's Pi: it installs published Pi from the npm registry; cargo xtask live pi-pin"]
 fn the_pins_catalog_is_the_installed_pis_packaged_catalog() {
-    let pin = pin();
+    let [proved, _] = versions();
+    let pin = &proved;
     let (_made, own) = installed(pin);
     let models = program(&own).join("node_modules/@earendil-works/pi-ai/dist/models.generated.js");
     let script = format!(
@@ -122,6 +146,17 @@ fn the_pins_catalog_is_the_installed_pis_packaged_catalog() {
         .run()
         .unwrap();
     let installed: Value = serde_json::from_str(&ran.stdout).unwrap();
+    // A candidate's catalog is written beside its files, for the pin to take; the pin's is held to
+    // the installed Pi's.
+    if let Some(folder) = crate::process::own_var("CF_PI_PROOF_CANDIDATE") {
+        let folder = PathBuf::from(folder);
+        // A file the caller named for the run to write, made new and written by the door.
+        let catalog = folder.join("catalog.json");
+        drop(crate::door::made_file(&catalog).unwrap());
+        crate::door::write(&catalog, serde_json::to_string_pretty(&installed).unwrap() + "\n")
+            .unwrap();
+        return;
+    }
     let held: Value = serde_json::from_str(include_str!("../pi/pin/catalog.json")).unwrap();
     assert_eq!(installed, held, "pi/pin/catalog.json is not the installed Pi's catalog");
 }
@@ -135,7 +170,7 @@ fn url_of(path: &Path) -> String {
 #[test]
 #[ignore = "the offline proof of the kit's Pi: it installs published Pi from the npm registry; cargo xtask live pi-pin"]
 fn pi_leaves_a_managed_install_not_its_own_and_cleans_its_own() {
-    for pin in [pin(), before()] {
+    for pin in &versions() {
         let (_made, own) = installed(pin);
         let ran = node_fixture(&own, &tools(pin), "managed.mjs", &[]);
         assert_eq!(ran.code, Some(0), "{}: {}", pin.version, ran.output());
@@ -147,7 +182,7 @@ fn pi_leaves_a_managed_install_not_its_own_and_cleans_its_own() {
 #[test]
 #[ignore = "the offline proof of the kit's Pi: it installs published Pi from the npm registry; cargo xtask live pi-pin"]
 fn the_loaders_table_is_the_installed_loaders_and_each_rule_out_fails_on_its_own() {
-    for pin in [pin(), before()] {
+    for pin in &versions() {
         let (_made, own) = installed(pin);
         let ran = node_fixture(&own, &tools(pin), "above.mjs", &["--prove"]);
         assert_eq!(ran.code, Some(0), "{}: {}", pin.version, ran.output());
@@ -158,7 +193,8 @@ fn the_loaders_table_is_the_installed_loaders_and_each_rule_out_fails_on_its_own
 #[test]
 #[ignore = "the offline proof of the kit's Pi: it installs published Pi from the npm registry; cargo xtask live pi-pin"]
 fn a_changed_family_hash_fails_the_install_cold_and_warm() {
-    let good = pin();
+    let [proved, _] = versions();
+    let good = &proved;
     let mut release: Value = serde_json::from_str(&good.release).unwrap();
     for package in release["packages"].as_array_mut().unwrap() {
         if package["name"] == "@earendil-works/pi-tui" {
@@ -192,7 +228,8 @@ fn a_changed_family_hash_fails_the_install_cold_and_warm() {
 #[test]
 #[ignore = "the offline proof of the kit's Pi: it installs published Pi from the npm registry; cargo xtask live pi-pin"]
 fn a_decoy_npm_configuration_of_the_callers_changes_no_setting_npm_reports() {
-    let pin = pin();
+    let [proved, _] = versions();
+    let pin = &proved;
     let (_made, base) = base();
     let root = Root::made_in(&base, "t-pi-npm").unwrap();
     let decoy = crate::door::made("t-npm-decoy-").unwrap();
@@ -216,7 +253,7 @@ fn a_decoy_npm_configuration_of_the_callers_changes_no_setting_npm_reports() {
 #[test]
 #[ignore = "the offline proof of the kit's Pi: it installs published Pi from the npm registry; cargo xtask live pi-pin"]
 fn a_session_in_the_ground_holds_no_marker_and_the_model_list_is_read_apart() {
-    for pin in [pin(), before()] {
+    for pin in &versions() {
         let (_made, own) = installed(pin);
         let ground = own.ground().unwrap();
         let agent = own.root().path().join("agent");

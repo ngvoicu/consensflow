@@ -208,7 +208,7 @@ pub struct Run {
 }
 
 /// Which door a program is started by.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Kind {
     /// [`Run::new`]: any program but a harness's and one that needs a door of its own.
     Plain,
@@ -230,6 +230,15 @@ pub(crate) struct PiStart {
     pub(crate) own: std::sync::Arc<crate::live::own_pi::OwnPi>,
     pub(crate) ground: crate::live::ground::Ground,
 }
+
+/// Two starts of Pi are the same start where they are of the same launcher in the same ground.
+impl PartialEq for PiStart {
+    fn eq(&self, other: &Self) -> bool {
+        self.own.launcher() == other.own.launcher() && self.ground.path() == other.ground.path()
+    }
+}
+
+impl Eq for PiStart {}
 
 impl fmt::Debug for PiStart {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {

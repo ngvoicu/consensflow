@@ -403,8 +403,6 @@ fn a_pi_model_is_on_the_provider_before_its_first_slash() {
     assert_eq!(pi::provider_of("/gpt-6-luna"), None);
 }
 
-const LEFT_2H: Duration = Duration::from_secs(2 * 3600);
-
 #[test]
 fn a_pi_run_is_given_a_folder_of_its_own_with_the_login_it_needs_and_nothing_else_of_the_owners() {
     let owner = Owner::new();
@@ -1071,6 +1069,47 @@ fn a_login_must_last_the_cases_planned_length_and_the_margin_whatever_the_harnes
         lasting(Duration::from_secs(90 * 60)),
         Duration::from_secs(100 * 60)
     );
+}
+
+/// K4 section 3: the seed is of one provider: a run whose Pi models are on two, or on one Pi's
+/// own catalog does not have, is refused before anything is made, in fixed words.
+#[test]
+fn a_pi_run_on_two_providers_or_one_not_in_the_catalog_is_refused_before_anything_is_made() {
+    let owner = Owner::new();
+    write(&owner.path(".pi/agent/auth.json"), &auth(hours(2)));
+    let two = owner.pi_on(&["openrouter/meta/muse-spark-1.3", "openai/gpt-6-luna"], hours(1));
+    assert_eq!(
+        two.made_at(at(NOW)).unwrap_err().to_string(),
+        PiSaid::OneProvider.to_string()
+    );
+    let stranger = owner.pi("someones-own/model", hours(1));
+    let said = stranger.made_at(at(NOW)).unwrap_err().to_string();
+    assert_eq!(said, PiSaid::ModelNotInCatalog.to_string());
+    assert!(!said.contains("someones-own"), "{said}");
+}
+
+/// K4 row 8: a login that runs short is refused in the fixed words, on any machine (the kit renews
+/// no Pi login, on a marked test machine either): no Pi starts, no home is made, and a `commands`
+/// file a start of Pi's migrations would move is where it was.
+#[test]
+fn a_short_pi_login_is_refused_in_the_fixed_words_and_no_pi_starts() {
+    let owner = Owner::new();
+    write(&owner.path(".pi/agent/auth.json"), &auth_ending(ends(Duration::from_secs(30 * 60)), ACCESS));
+    let legacy = owner.path(".pi/agent/commands/legacy.md");
+    write(&legacy, "a prompt a migration would move");
+    let log = owner.path("pi-started.log");
+    let pi = owner.path(".local/bin/pi");
+    write(&pi, &format!("#!/bin/sh\necho started >> '{}'\n", log.display()));
+    crate::door::set_permissions(&pi, fs::Permissions::from_mode(0o755)).unwrap();
+    let said = owner
+        .pi("openai/gpt-6-luna", hours(1))
+        .made_at(at(NOW))
+        .unwrap_err()
+        .to_string();
+    assert!(said.contains("has 30 min left") && said.contains("renew it by running pi once"), "{said}");
+    assert!(!log.exists(), "a Pi was started");
+    assert_eq!(fs::read_to_string(&legacy).unwrap(), "a prompt a migration would move");
+    assert!(!owner.path(".pi/agent/prompts").exists());
 }
 
 /// The owner's `auth.json` with an `openai` entry (`access`) that ends at `expires`.
