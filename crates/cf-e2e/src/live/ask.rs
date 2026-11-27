@@ -106,10 +106,30 @@ pub(crate) fn pi_helper_for(run: Run, body: &Value) -> Result<Run> {
     pi_helper(run, body, "pi")
 }
 
+/// The product's own lookup of `pi` for `env` ([`super::own_pi::found_by_the_product`]); in a unit
+/// test of the helper, the kit's own first `pi` on the path, the product's being a program only
+/// the rig's builds give.
+fn found_of(env: &[(String, String)]) -> Result<Option<PathBuf>> {
+    #[cfg(test)]
+    {
+        let path = env
+            .iter()
+            .find(|(name, _)| name == "PATH")
+            .map(|(_, value)| value.clone())
+            .unwrap_or_default();
+        Ok(crate::process::first_on_path("pi", &path, ".EXE"))
+    }
+    #[cfg(not(test))]
+    {
+        super::own_pi::found_by_the_product(env)
+    }
+}
+
 /// Whether `body` is a question whose answer starts Pi or names its program (a model read, a
 /// window's launch): its kind is Pi's, or it is Pi's launch.
 fn pi_question(body: &Value) -> Option<&'static str> {
-    (body["kind"] == "pi" || body["op"] == "pi_launch").then_some("pi")
+    // `found` is the lookup itself: it starts nothing, and is asked of no lookup first.
+    (body["op"] != "found" && (body["kind"] == "pi" || body["op"] == "pi_launch")).then_some("pi")
 }
 
 /// The helper of a Pi question, bound to the run's Pi (K4 section 2): the question's own final
@@ -139,6 +159,7 @@ fn pi_helper(run: Run, body: &Value, _asked: &'static str) -> Result<Run> {
             why: PathWhy::NotFirst,
         })?;
     super::own_pi::path_holds(&question, Some(&own), None, Starter::Question)?;
+    super::own_pi::found_holds(&question, &own, Starter::Question, &|env| found_of(env))?;
     let ground = own.ground()?;
     let root = own.root().path();
     let run = run
@@ -156,6 +177,7 @@ fn pi_helper(run: Run, body: &Value, _asked: &'static str) -> Result<Run> {
         })
         .collect();
     super::own_pi::path_holds(&helper, Some(&own), None, Starter::Helper)?;
+    super::own_pi::found_holds(&helper, &own, Starter::Helper, &|env| found_of(env))?;
     Ok(run)
 }
 

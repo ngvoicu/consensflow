@@ -1155,10 +1155,11 @@ pub fn pi_words(
                 }
             }
             "--approve" => {}
+            // The agent folder a window names is the one its environment gives it, a folder of the
+            // run's (the seal holds that), and inside the run's Pi root.
             "--agent-dir" => {
                 let given = PathBuf::from(value()?);
-                let runs = own.root().path().join("agent");
-                if given != runs || agent.as_ref().is_some_and(|agent| *agent != runs) {
+                if agent.as_ref() != Some(&given) || !given.starts_with(own.root().path()) {
                     return Err(PiSaid::WordFile {
                         flag: "--agent-dir",
                     });

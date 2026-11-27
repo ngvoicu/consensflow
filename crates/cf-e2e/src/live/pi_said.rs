@@ -159,6 +159,8 @@ pub enum PathWhy {
     Sentinel,
     /// A home or tool folder the product looks in after the path is not the run's.
     Homes,
+    /// The product's own lookup (`found`) finds another `pi` than the run's.
+    Found,
 }
 
 impl PathWhy {
@@ -171,6 +173,7 @@ impl PathWhy {
             Self::NotFirst => "the first `pi` it finds is not the run's",
             Self::Sentinel => "the kit's `pi` that only exits is missing or changed",
             Self::Homes => "a home or a tool folder the product looks for Pi in is not the run's",
+            Self::Found => "the product's own lookup finds another `pi` than the run's",
         }
     }
 }
@@ -207,6 +210,9 @@ impl Starter {
 pub enum PiSaid {
     /// A version that is not the kit's pin was asked for (`--pi <version>`, `--pi newest`).
     NotThePin { pin: String },
+    /// A release's check, on a pin that is behind the newest published Pi (or a release service
+    /// that did not answer).
+    PinBehind { pin: String },
     /// The pin is not proved on this platform.
     NotProvedHere { pin: String, platform: &'static str },
     /// A program the install needs is not on the run's first search path.
@@ -292,6 +298,10 @@ impl fmt::Display for PiSaid {
                 out,
                 "The live kit starts only a Pi its offline proof passed on, Pi {pin} (the kit's own); \
                  the version asked for is not it. `cargo xtask live pi-pin <version>` proves another"
+            ),
+            Self::PinBehind { pin } => write!(
+                out,
+                "A release's check runs the newest published Pi, and the kit's pin, Pi {pin}, is not it (or Pi's release service did not say): `cargo xtask live pi-pin newest` proves and pins the newest"
             ),
             Self::NotProvedHere { pin, platform } => write!(
                 out,

@@ -15,6 +15,7 @@ k4-npm = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "door::npm"]
 k4-rule = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "door::rule::the_rule_finds_a_read_in_the_ground"]
 k4-agents = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::agents::tests::t1778_a_named_effort"]
 k4-rig = ["cargo", "test", "--offline", "-p", "cf-e2e", "--test", "rig", "own_pi::"]
+k4-found = ["cargo", "test", "--offline", "-p", "cf-harness", "--features", "test-support", "--lib", "tooling::tests::found"]
 
 [[plant]]
 name = "kit pi own, row 1: the seal lets PI_MANAGED_INSTALL_ROOT through"
@@ -91,6 +92,27 @@ runs = ["k4-own-pi"]
 file = "crates/cf-e2e/src/live/own_pi.rs"
 find = '''                (Some(sentinel), Some(first)) if sentinel.is(&first) => Ok(()),'''
 replace = '''                _ if true => Ok(()),'''
+
+[[plant]]
+name = "kit pi own, row 2: the product's own lookup is not held to the run's launcher"
+meant = "the_admin_daemon_is_refused_where_the_products_own_lookup_finds_another_pi"
+runs = ["k4-own-pi"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/own_pi.rs"
+find = '''        Some(path) if path == own.launcher() => Ok(()),'''
+replace = '''        _ if true => Ok(()),'''
+
+[[plant]]
+name = "kit pi own, row 2: harness-ask's found answers no lookup of the product's"
+meant = "found_answers_the_products_own_lookup_and_starts_nothing"
+runs = ["k4-found"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/tooling.rs"
+find = '''    Ok(match crate::detect::harness_path(harness, &env) {'''
+replace = '''    let _ = (harness, &env);
+    Ok(match None::<std::path::PathBuf> {'''
 
 [[plant]]
 name = "kit pi own, row 3: a case's daemon folder in a Pi rig is taken unchecked"

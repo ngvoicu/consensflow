@@ -926,11 +926,15 @@ pub fn installed_pi(seated: &super::seats::Seated, planned: Duration) -> Result<
     let pin = pin();
     pin.proved_here()?;
     let asked = super::option("pi");
-    let newest = match asked.as_deref() {
-        Some("newest") => super::own_pi::newest_published(),
-        _ => None,
+    // A release's check (`--release-check`) refuses a pin that is behind the newest published.
+    let release_check = super::option("release-check").is_some();
+    let newest = if asked.as_deref() == Some("newest") || release_check {
+        super::own_pi::newest_published()
+    } else {
+        None
     };
     pin.asked(asked.as_deref(), newest.as_deref())?;
+    pin.current(release_check, newest.as_deref())?;
     let home = home_of(
         Harness::Pi,
         None,

@@ -33,6 +33,7 @@
 //! | `muse_usage` | `env`: what `muse usage --json` says of the account (no model turn), as the daemon reads it | the quota as the engine is told it (`{state, ...}`), or null where it says nothing known |
 //! | `input_box` | `kind`, `screen` (a window's last lines as drawn, the pane host's `bottom`): what the adapter reads of the window's input box there | `"empty"`, `"holds"`, or null where it reads no box |
 //! | `codex_agent_types` | nothing: Codex's own agent types, whose sub-agents a Codex window starts from its own file with Codex's words for each (`cf_proto::codex::agent_types`), which the live sub-agent suite holds to the Codex the machine runs | `{codex, types: [{name, description}]}`: the Codex they are of, and each type with its words |
+//! | `found` | `kind`, `env`: the program the harness's CLI is found as for that environment, by the product's own lookup (`detect::harness_path`), which starts, writes and asks nothing | `{"path": …}`, or null where it finds none |
 //! | `models` | `kind`, `env`, `fetch`: the models the harness lists, read as the daemon reads them (no model turn), `fetch` being the human's Refresh | `{models, stale, how, default, warnings}`: each model as the home keeps it, whether the list is stale, how it was read, the model a harness is started on where nothing names one, and the warning of each contributor model by its `--model` |
 //!
 //! The last nine are the live tests' own: the program a window
@@ -103,10 +104,23 @@ pub fn answer(question: &Value) -> Result<Value, String> {
         "codex_agent_types" => Ok(codex_agent_types()),
         "models" => models::models(question),
         "last_used" => models::last_used(question),
+        "found" => found(question),
         other => Err(format!(
-            "the question asks for {other}, which is none of records, turn_cut, start, window_text, console_text, claude_settings, interrupt, input, silent_paste, program, newest_session, specmint, devin_launch, pi_launch, devin_ready, devin_took, devin_readiness, devin_hooks, devin_config, trust, muse_models, muse_usage, input_box, unsent, codex_agent_types, models and last_used"
+            "the question asks for {other}, which is none of records, turn_cut, start, window_text, console_text, claude_settings, interrupt, input, silent_paste, program, newest_session, specmint, devin_launch, pi_launch, devin_ready, devin_took, devin_readiness, devin_hooks, devin_config, trust, muse_models, muse_usage, input_box, unsent, codex_agent_types, models, last_used and found"
         )),
     }
+}
+
+/// `found`: the absolute path the harness `kind`'s CLI resolves to on the environment `env`, as
+/// every start of it the product makes asks (`detect::harness_path`), or null. Nothing is started,
+/// written or asked further: the live kit holds the run's own Pi to this answer (K4).
+fn found(question: &Value) -> Result<Value, String> {
+    let harness = harness(text(question, "kind")?)?;
+    let env = env(question)?;
+    Ok(match crate::detect::harness_path(harness, &env) {
+        Some(path) => json!({ "path": path.to_string_lossy() }),
+        None => Value::Null,
+    })
 }
 
 /// A text field of `object`: how a question is read.

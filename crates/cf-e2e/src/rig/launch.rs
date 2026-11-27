@@ -147,6 +147,14 @@ impl Rig {
             sentinel.as_ref(),
             crate::live::pi_said::Starter::Daemon,
         )?;
+        if let Some(own) = &own_pi {
+            crate::live::own_pi::found_holds(
+                &daemon_env,
+                own,
+                crate::live::pi_said::Starter::Daemon,
+                &|env| crate::live::own_pi::found_by_the_product(env),
+            )?;
+        }
         let (mut daemon, start_line) = start_daemon(&config, &cf, &env, &root, &daemon_in)?;
         let (mut host, host_output, host_env) = start_host(&pane_host, &env)?;
         let shared = route(

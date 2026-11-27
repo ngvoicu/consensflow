@@ -110,6 +110,18 @@ pub fn admin_holds<K: AsRef<OsStr>, V: AsRef<OsStr>>(
     vars: &[(K, V)],
     pi: AdminPi<'_>,
 ) -> Result<()> {
+    admin_holds_with(vars, pi, &|env| {
+        crate::live::own_pi::found_by_the_product(env)
+    })
+}
+
+/// [`admin_holds`], the product's own lookup of `pi` (`found`) asked of `found`: the product's in
+/// a run, a test's own where it needs one that disagrees with the kit's.
+pub fn admin_holds_with<K: AsRef<OsStr>, V: AsRef<OsStr>>(
+    vars: &[(K, V)],
+    pi: AdminPi<'_>,
+    found: crate::live::own_pi::Lookup<'_, String, String>,
+) -> Result<()> {
     let run = Run::new("cf").vars(vars.iter().map(|(name, value)| (name, value)));
     let env: Vec<(String, String)> = run
         .environment()?
@@ -126,6 +138,9 @@ pub fn admin_holds<K: AsRef<OsStr>, V: AsRef<OsStr>>(
         AdminPi::NoSeat(sentinel) => (None, sentinel),
     };
     crate::live::own_pi::path_holds(&env, own, sentinel, crate::live::pi_said::Starter::Admin)?;
+    if let Some(own) = own {
+        crate::live::own_pi::found_holds(&env, own, crate::live::pi_said::Starter::Admin, found)?;
+    }
     Ok(())
 }
 

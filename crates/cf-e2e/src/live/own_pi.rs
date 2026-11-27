@@ -163,6 +163,21 @@ impl Pin {
         }
     }
 
+    /// Whether this pin may run in a release's check (`release_check`): only where the release
+    /// service said `newest` is this pin's version.
+    pub fn current(
+        &self,
+        release_check: bool,
+        newest: Option<&str>,
+    ) -> std::result::Result<(), PiSaid> {
+        if release_check && newest != Some(self.version.as_str()) {
+            return Err(PiSaid::PinBehind {
+                pin: self.version.clone(),
+            });
+        }
+        Ok(())
+    }
+
     /// The version `asked` (`--pi`), held to this pin: `newest` is the pin where the release
     /// service says the pin is the newest, and any other word must be the pin's version.
     pub fn asked(
@@ -845,6 +860,44 @@ impl crate::rig::HarnessHome for OwnPiHome {
 
     fn finish(&self) -> Result {
         Ok(())
+    }
+}
+
+/// A lookup of where `pi` is for an environment: the product's own ([`found_by_the_product`]), or
+/// a test's.
+pub type Lookup<'a, K, V> = &'a dyn Fn(&[(K, V)]) -> Result<Option<PathBuf>>;
+
+/// The product's own answer to where `pi` is for an environment: `harness-ask`'s `found`, which
+/// asks `cf_harness::detect::harness_path` and starts, writes and asks nothing else.
+pub fn found_by_the_product<K: AsRef<str>, V: AsRef<str>>(
+    env: &[(K, V)],
+) -> Result<Option<PathBuf>> {
+    let env: serde_json::Map<String, Value> = env
+        .iter()
+        .map(|(name, value)| (name.as_ref().to_owned(), Value::from(value.as_ref())))
+        .collect();
+    let answer =
+        super::ask::question(&serde_json::json!({ "op": "found", "kind": "pi", "env": env }))?;
+    Ok(answer["path"].as_str().map(PathBuf::from))
+}
+
+/// The early refusal (K4 section 2): where the product's own lookup `found` gives for the final
+/// environment `env` of a start at `at` is not the run's launcher `own`, the start is refused,
+/// before the daemon or the helper starts anything. The binding is the path rule and the gate;
+/// this is the product's own answer held to them.
+pub fn found_holds<K: AsRef<str>, V: AsRef<str>>(
+    env: &[(K, V)],
+    own: &OwnPi,
+    at: super::pi_said::Starter,
+    found: Lookup<'_, K, V>,
+) -> Result<()> {
+    let refused = || PiSaid::Path {
+        at,
+        why: super::pi_said::PathWhy::Found,
+    };
+    match found(env)? {
+        Some(path) if path == own.launcher() => Ok(()),
+        _ => Err(refused().into()),
     }
 }
 

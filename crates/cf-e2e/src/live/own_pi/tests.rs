@@ -601,6 +601,72 @@ fn no_sentence_carries_a_word_it_was_not_built_to_hold() {
 
 // ----------------------------------------------------- row 2: the Admin daemon's path
 
+/// The first `pi` of an environment's search path, as the kit finds it.
+fn kits_lookup(env: &[(String, String)]) -> crate::Result<Option<PathBuf>> {
+    let path = env
+        .iter()
+        .find(|(name, _)| name == "PATH")
+        .map(|(_, value)| value.clone())
+        .unwrap_or_default();
+    Ok(crate::process::first_on_path("pi", &path, ".EXE"))
+}
+
+/// The product's lookup as `cf_harness::detect::harness_path` makes it, for a test: the first
+/// `pi` on the path that the system would start (an executable file), else one in a tool folder.
+fn products_lookup(env: &[(String, String)]) -> crate::Result<Option<PathBuf>> {
+    let get = |wanted: &str| {
+        env.iter()
+            .find(|(name, _)| name == wanted)
+            .map(|(_, value)| value.clone())
+            .unwrap_or_default()
+    };
+    let started = |file: &Path| {
+        std::fs::metadata(file).is_ok_and(|meta| meta.is_file() && meta.mode() & 0o111 != 0)
+    };
+    let folders = std::env::split_paths(&get("PATH"))
+        .chain(std::env::split_paths(&get("CONSENSFLOW_TOOL_FOLDERS")))
+        .collect::<Vec<_>>();
+    Ok(folders
+        .into_iter()
+        .map(|folder| folder.join("pi"))
+        .find(|file| started(file)))
+}
+
+/// Row 2: where the product's own lookup disagrees with the path rule (the launcher no program
+/// the system starts, a `pi` in a tool folder of the run's), `found` refuses the Admin daemon
+/// before its first start; the path rule alone lets it through.
+#[test]
+fn the_admin_daemon_is_refused_where_the_products_own_lookup_finds_another_pi() {
+    let pi = Recording::new();
+    let home = pi.own.root().folder("admin-home").unwrap();
+    let tools = pi.own.root().folder("tool-folder").unwrap();
+    crate::door::write_executable(tools.join("pi"), "#!/bin/sh\nexit 0\n").unwrap();
+    crate::door::set_permissions(pi.own.launcher(), std::fs::Permissions::from_mode(0o644))
+        .unwrap();
+    let mut vars = admin_vars(&pi.own.search_path(), &home);
+    vars.push((
+        "CONSENSFLOW_TOOL_FOLDERS".into(),
+        tools.to_string_lossy().into_owned(),
+    ));
+    crate::daemon::admin_holds_with(&vars, crate::daemon::AdminPi::Own(&pi.own), &kits_lookup)
+        .unwrap();
+    let refused = crate::daemon::admin_holds_with(
+        &vars,
+        crate::daemon::AdminPi::Own(&pi.own),
+        &products_lookup,
+    )
+    .unwrap_err()
+    .to_string();
+    assert_eq!(
+        refused,
+        PiSaid::Path {
+            at: Starter::Admin,
+            why: PathWhy::Found
+        }
+        .to_string()
+    );
+}
+
 fn admin_vars(path: &str, home: &Path) -> Vec<(String, String)> {
     let mut vars: Vec<(String, String)> = crate::standin_process::home_vars(home)
         .into_iter()
@@ -622,9 +688,10 @@ fn the_admin_daemons_path_with_a_decoy_pi_ahead_or_later_is_refused_before_it_st
     let ahead = format!("{}:{ours}", decoy.local_bin.display());
     let later = format!("{ours}:{}", decoy.node_bin.display());
     for (path, why) in [(&ahead, PathWhy::NotRuns), (&later, PathWhy::NotRuns)] {
-        let refused = crate::daemon::admin_holds(
+        let refused = crate::daemon::admin_holds_with(
             &admin_vars(path, &home),
             crate::daemon::AdminPi::Own(&pi.own),
+            &kits_lookup,
         )
         .unwrap_err()
         .to_string();
@@ -641,9 +708,10 @@ fn the_admin_daemons_path_with_a_decoy_pi_ahead_or_later_is_refused_before_it_st
     // A decoy in a folder of the run's own is still another `pi`.
     let runs = pi.own.root().folder("decoy-bin").unwrap();
     crate::door::copy(decoy.node_bin.join("pi"), runs.join("pi")).unwrap();
-    let refused = crate::daemon::admin_holds(
+    let refused = crate::daemon::admin_holds_with(
         &admin_vars(&format!("{}:{ours}", runs.display()), &home),
         crate::daemon::AdminPi::Own(&pi.own),
+        &kits_lookup,
     )
     .unwrap_err()
     .to_string();
@@ -655,9 +723,10 @@ fn the_admin_daemons_path_with_a_decoy_pi_ahead_or_later_is_refused_before_it_st
         }
         .to_string()
     );
-    crate::daemon::admin_holds(
+    crate::daemon::admin_holds_with(
         &admin_vars(&ours, &home),
         crate::daemon::AdminPi::Own(&pi.own),
+        &kits_lookup,
     )
     .unwrap();
     assert_eq!(pi.lines(), Vec::<String>::new());
@@ -897,6 +966,19 @@ fn a_pi_window_with_a_word_outside_the_table_or_a_file_outside_the_run_is_refuse
         }
         .to_string())
     );
+    // An agent folder that is not the window's own is refused.
+    let mut agent = member(file("ext.mjs"));
+    agent.extend([
+        "--agent-dir".into(),
+        decoy.home.join(".pi/agent").to_string_lossy().into_owned(),
+    ]);
+    assert_eq!(
+        admitted(&pi, &agent, ground.path()),
+        Err(PiSaid::WordFile {
+            flag: "--agent-dir"
+        }
+        .to_string())
+    );
     let mut unknown = member(file("ext.mjs"));
     unknown.extend(["--session-dir".into(), "/tmp".into()]);
     assert_eq!(
@@ -1104,7 +1186,11 @@ fn a_pi_question_with_a_decoy_later_on_its_path_is_refused_before_the_helper_sta
     }
     env.insert(
         "PATH".into(),
-        json!(format!("{}:{}", pi.own.search_path(), decoy.node_bin.display())),
+        json!(format!(
+            "{}:{}",
+            pi.own.search_path(),
+            decoy.node_bin.display()
+        )),
     );
     let body = json!({ "op": "models", "kind": "pi", "env": env });
     let helper = Run::new(pi.own.root().path().join("helper-that-is-never-started"));
@@ -1120,4 +1206,54 @@ fn a_pi_question_with_a_decoy_later_on_its_path_is_refused_before_the_helper_sta
         .to_string()
     );
     decoy.unchanged();
+}
+
+// --------------------------------------------------------------- section 1: the pin's rules
+
+/// Section 1: `--pi` names the pin or `newest` where the newest is the pin; any other version is
+/// refused in fixed words; a release's check refuses a pin behind the newest, or one the service
+/// did not answer for; and the pin runs only on a platform `proved` names.
+#[test]
+fn the_pin_is_asked_by_its_version_or_newest_and_a_release_check_refuses_one_behind() {
+    let pin = Pin {
+        version: "1.7.0".into(),
+        proved: vec![platform().to_owned()],
+        ..pin().clone()
+    };
+    assert_eq!(pin.asked(None, None), Ok(()));
+    assert_eq!(pin.asked(Some("1.7.0"), None), Ok(()));
+    assert_eq!(pin.asked(Some("newest"), Some("1.7.0")), Ok(()));
+    for (asked, newest) in [
+        (Some("1.8.0"), None),
+        (Some("newest"), Some("1.8.0")),
+        (Some("newest"), None),
+    ] {
+        let said = pin.asked(asked, newest).unwrap_err();
+        assert_eq!(
+            said,
+            PiSaid::NotThePin {
+                pin: "1.7.0".into()
+            }
+        );
+        assert!(!said.to_string().contains("1.8.0"), "{said}");
+    }
+    assert_eq!(pin.current(false, None), Ok(()));
+    assert_eq!(pin.current(true, Some("1.7.0")), Ok(()));
+    for newest in [Some("1.8.0"), None] {
+        assert_eq!(
+            pin.current(true, newest),
+            Err(PiSaid::PinBehind {
+                pin: "1.7.0".into()
+            })
+        );
+    }
+    pin.proved_here().unwrap();
+    let unproved = Pin {
+        proved: Vec::new(),
+        ..pin.clone()
+    };
+    assert!(matches!(
+        unproved.proved_here(),
+        Err(PiSaid::NotProvedHere { .. })
+    ));
 }
