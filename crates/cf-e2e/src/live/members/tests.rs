@@ -229,7 +229,8 @@ fn the_stand_in_seats_are_the_claude_rows_on_a_fake_model_by_their_names() {
 /// A stand-in chief beside a real Pi, and two real Pis, are seated.
 #[test]
 fn a_real_pi_beside_another_real_harness_is_refused_before_anything_is_installed() {
-    let real = |id: &str, kind: &str, model: &str| json!({ "id": id, "kind": kind, "model": model });
+    let real =
+        |id: &str, kind: &str, model: &str| json!({ "id": id, "kind": kind, "model": model });
     let pi = real("w-pi", "pi", "openai/gpt-5.6-luna");
     for (kind, model) in [
         ("claude-code", "claude-haiku-5-5"),
@@ -250,8 +251,15 @@ fn a_real_pi_beside_another_real_harness_is_refused_before_anything_is_installed
             })
             .unwrap_err()
             .to_string();
-            assert!(refused.contains("A real Pi is not seated beside"), "{kind}: {refused}");
-            assert_eq!(asked.get(), 0, "{kind}: the machine was asked before the seats were judged");
+            assert!(
+                refused.contains("A real Pi is not seated beside"),
+                "{kind}: {refused}"
+            );
+            assert_eq!(
+                asked.get(),
+                0,
+                "{kind}: the machine was asked before the seats were judged"
+            );
         }
     }
     for plan in [
@@ -263,6 +271,10 @@ fn a_real_pi_beside_another_real_harness_is_refused_before_anything_is_installed
             asked.set(asked.get() + 1);
             Err(Error::Daemon("stops after the seats were judged".into()))
         });
-        assert_eq!(asked.get(), 1, "the seats were judged and the first install asked");
+        assert_eq!(
+            asked.get(),
+            1,
+            "the seats were judged and the first install asked"
+        );
     }
 }

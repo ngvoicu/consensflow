@@ -138,7 +138,7 @@ enum Seed {
     },
     /// The seed of the run's own Pi (K4 section 3): of the owner's `auth.json`, the entry of the
     /// one provider of the run's model, with only the fields of a table, that lasts `left`.
-    PiSeed {
+    PiLogin {
         from: Owned,
         to: PathBuf,
         provider: Option<String>,
@@ -197,7 +197,7 @@ impl Plan {
     /// sessions are still compared before and after, as the guards always did.
     fn pi(owner: impl Into<Owned>, provider: Option<String>, left: Duration) -> Self {
         let owner = &owner.into();
-        let seeds = vec![Seed::PiSeed {
+        let seeds = vec![Seed::PiLogin {
             from: owner.join("auth.json").for_why(Purpose::Seed),
             to: "pi/agent/auth.json".into(),
             provider,
@@ -473,11 +473,7 @@ impl Isolation {
     /// Whether the seed of a run on the Pi models `models` that takes `run` can be taken from the
     /// owner's Pi folder (the owner's home is `home`): read in memory and judged, nothing made. The
     /// kit asks this before anything is installed (K4 section 3).
-    pub fn seed_holds(
-        home: impl Into<Owned>,
-        models: &[String],
-        run: Duration,
-    ) -> Result<()> {
+    pub fn seed_holds(home: impl Into<Owned>, models: &[String], run: Duration) -> Result<()> {
         let home = home.into();
         let agent = Account::this()
             .variable("PI_CODING_AGENT_DIR", Purpose::Guard)
@@ -542,7 +538,8 @@ impl Isolation {
         let (home, agent) = (home.into(), agent.into());
         // The one provider of the run's models: none where a model names none, or two name
         // different ones, which the seed refuses.
-        let providers: Vec<Option<String>> = models.iter().map(|model| pi::provider_of(model)).collect();
+        let providers: Vec<Option<String>> =
+            models.iter().map(|model| pi::provider_of(model)).collect();
         let provider = match providers.first() {
             Some(Some(first)) if providers.iter().all(|other| other.as_ref() == Some(first)) => {
                 Some(first.clone())
@@ -657,7 +654,7 @@ impl Isolation {
     /// to put.
     fn read(&self, seed: &Seed, now: i64) -> Result<Vec<Placed>> {
         let source = match seed {
-            Seed::Copy { from, .. } | Seed::PiSeed { from, .. } => Some(from),
+            Seed::Copy { from, .. } | Seed::PiLogin { from, .. } => Some(from),
             Seed::Fixed { .. } => None,
         };
         if let Some(source) = source {
@@ -700,18 +697,20 @@ impl Isolation {
                     self.harness.log_in()
                 ))),
             },
-            Seed::PiSeed {
+            Seed::PiLogin {
                 from,
                 to,
                 provider,
                 left,
             } => {
-                let catalog = self
-                    .own_pi
-                    .as_ref()
-                    .map_or_else(|| super::own_pi::pin().catalog.clone(), |own| own.catalog().clone());
+                let catalog = self.own_pi.as_ref().map_or_else(
+                    || super::own_pi::pin().catalog.clone(),
+                    |own| own.catalog().clone(),
+                );
                 let provider = provider.as_deref().ok_or(PiSaid::OneProvider)?;
-                let provider = catalog.provider(provider).ok_or(PiSaid::ModelNotInCatalog)?;
+                let provider = catalog
+                    .provider(provider)
+                    .ok_or(PiSaid::ModelNotInCatalog)?;
                 // The by-design read: the owner's file, held in memory only while its one entry
                 // is taken.
                 let text = from.read_to_string().map_err(|_| PiSaid::NoLogin {
@@ -847,9 +846,12 @@ pub fn seeded_kind() -> Option<super::pi_said::LoginKind> {
 pub(super) fn pi_provider_names(from: impl Into<Owned>) -> Result<Vec<String>> {
     let from = from.into();
     from.require_home("Pi provider names");
-    let text = from
-        .read_to_string()
-        .map_err(|_| Error::from(PiSaid::NoLogin { providers: Vec::new(), others: 0 }))?;
+    let text = from.read_to_string().map_err(|_| {
+        Error::from(PiSaid::NoLogin {
+            providers: Vec::new(),
+            others: 0,
+        })
+    })?;
     let held: Value = serde_json::from_str(&text).map_err(|_| Error::from(PiSaid::LoginShape))?;
     Ok(held
         .as_object()

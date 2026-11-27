@@ -941,10 +941,13 @@ pub fn installed_pi(seated: &super::seats::Seated, planned: Duration) -> Result<
         others: 0,
     })?;
     let owner = Account::this().named(&home, Purpose::Guard);
-    let model = super::agents::asked_for(Harness::Pi)?.of(Harness::Pi).name.clone();
+    let model = super::agents::asked_for(Harness::Pi)?
+        .of(Harness::Pi)
+        .name
+        .clone();
     // The seed, before anything is installed: a login that is missing, of a shape the kit does
     // not take, or that runs short refuses the run here.
-    Isolation::seed_holds(&owner, &[model.clone()], planned)?;
+    Isolation::seed_holds(&owner, std::slice::from_ref(&model), planned)?;
     let base = super::ground::Base::of_run()?;
     let root = super::ground::Root::made_in(&base, "consensflow-pi")?;
     let engines = serde_json::from_str::<serde_json::Value>(&pin.package)
@@ -954,8 +957,8 @@ pub fn installed_pi(seated: &super::seats::Seated, planned: Duration) -> Result<
     let tools = Tools::found(&own_var("PATH").unwrap_or_default(), &engines, &pin.version)?;
     let own = OwnPi::install(pin, root, &tools)?;
     let isolation = Isolation::of_own_pi(Arc::clone(&own), owner, &[model], planned);
-    let mut installed = Installed::at(Harness::Pi, own.launcher(), &home)
-        .with_isolation(Arc::new(isolation));
+    let mut installed =
+        Installed::at(Harness::Pi, own.launcher(), &home).with_isolation(Arc::new(isolation));
     installed.own_pi = Some(own);
     Ok(installed)
 }

@@ -140,7 +140,6 @@ impl Owner {
         made
     }
 
-
     /// Pi's, on the models `models`, for a run of `run`.
     fn pi_on(&self, models: &[&str], run: Duration) -> Isolation {
         let models: Vec<String> = models.iter().map(|model| (*model).to_owned()).collect();
@@ -353,7 +352,6 @@ fn kit_round3_devin_does_not_carry_git_credentials() {
         "the owner's git credentials were copied"
     );
 }
-
 
 #[test]
 fn kit_disclosure_valid_devin_login_is_not_refused() {
@@ -1077,7 +1075,10 @@ fn a_login_must_last_the_cases_planned_length_and_the_margin_whatever_the_harnes
 fn a_pi_run_on_two_providers_or_one_not_in_the_catalog_is_refused_before_anything_is_made() {
     let owner = Owner::new();
     write(&owner.path(".pi/agent/auth.json"), &auth(hours(2)));
-    let two = owner.pi_on(&["openrouter/meta/muse-spark-1.3", "openai/gpt-6-luna"], hours(1));
+    let two = owner.pi_on(
+        &["openrouter/meta/muse-spark-1.3", "openai/gpt-6-luna"],
+        hours(1),
+    );
     assert_eq!(
         two.made_at(at(NOW)).unwrap_err().to_string(),
         PiSaid::OneProvider.to_string()
@@ -1094,21 +1095,33 @@ fn a_pi_run_on_two_providers_or_one_not_in_the_catalog_is_refused_before_anythin
 #[test]
 fn a_short_pi_login_is_refused_in_the_fixed_words_and_no_pi_starts() {
     let owner = Owner::new();
-    write(&owner.path(".pi/agent/auth.json"), &auth_ending(ends(Duration::from_secs(30 * 60)), ACCESS));
+    write(
+        &owner.path(".pi/agent/auth.json"),
+        &auth_ending(ends(Duration::from_secs(30 * 60)), ACCESS),
+    );
     let legacy = owner.path(".pi/agent/commands/legacy.md");
     write(&legacy, "a prompt a migration would move");
     let log = owner.path("pi-started.log");
     let pi = owner.path(".local/bin/pi");
-    write(&pi, &format!("#!/bin/sh\necho started >> '{}'\n", log.display()));
+    write(
+        &pi,
+        &format!("#!/bin/sh\necho started >> '{}'\n", log.display()),
+    );
     crate::door::set_permissions(&pi, fs::Permissions::from_mode(0o755)).unwrap();
     let said = owner
         .pi("openai/gpt-6-luna", hours(1))
         .made_at(at(NOW))
         .unwrap_err()
         .to_string();
-    assert!(said.contains("has 30 min left") && said.contains("renew it by running pi once"), "{said}");
+    assert!(
+        said.contains("has 30 min left") && said.contains("renew it by running pi once"),
+        "{said}"
+    );
     assert!(!log.exists(), "a Pi was started");
-    assert_eq!(fs::read_to_string(&legacy).unwrap(), "a prompt a migration would move");
+    assert_eq!(
+        fs::read_to_string(&legacy).unwrap(),
+        "a prompt a migration would move"
+    );
     assert!(!owner.path(".pi/agent/prompts").exists());
 }
 
@@ -1325,7 +1338,7 @@ fn every_store_a_plan_names_is_a_row_of_the_table() {
         let mut named: Vec<PathBuf> = Vec::new();
         for seed in &plan.seeds {
             match seed {
-                Seed::Copy { from, .. } | Seed::PiSeed { from, .. } => {
+                Seed::Copy { from, .. } | Seed::PiLogin { from, .. } => {
                     named.push(PathBuf::from(from.to_argument()))
                 }
                 Seed::Fixed { .. } => {}

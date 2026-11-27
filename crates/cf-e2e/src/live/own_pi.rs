@@ -165,7 +165,11 @@ impl Pin {
 
     /// The version `asked` (`--pi`), held to this pin: `newest` is the pin where the release
     /// service says the pin is the newest, and any other word must be the pin's version.
-    pub fn asked(&self, asked: Option<&str>, newest: Option<&str>) -> std::result::Result<(), PiSaid> {
+    pub fn asked(
+        &self,
+        asked: Option<&str>,
+        newest: Option<&str>,
+    ) -> std::result::Result<(), PiSaid> {
         match asked {
             None => Ok(()),
             Some(word) if word == self.version => Ok(()),
@@ -212,7 +216,12 @@ pub fn newest_published() -> Option<String> {
     let path = crate::process::own_var("PATH").unwrap_or_default();
     let curl = crate::process::first_on_path("curl", &path, ".EXE")?;
     let ran = Run::new(curl)
-        .args(["-fsS", "--max-time", "5", "https://pi.dev/api/installer/releases/latest"])
+        .args([
+            "-fsS",
+            "--max-time",
+            "5",
+            "https://pi.dev/api/installer/releases/latest",
+        ])
         .closed_input()
         .run()
         .ok()?;
@@ -509,7 +518,8 @@ impl OwnPi {
             }
             .into());
         }
-        let script = program.join("node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js");
+        let script =
+            program.join("node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js");
         let own = Self::with_launcher(pin, root, &tools.node, &script)?;
         Self::say_its_version(&own)?;
         Ok(own)
@@ -526,7 +536,13 @@ impl OwnPi {
         let text = launcher_text(node, script).ok_or_else(failed)?;
         // The folders every start of the run's Pi is given: its home, its agent folder and its
         // sessions, its temp folder, and the ground it runs in.
-        for folder in ["home", "agent/sessions", "agent/extensions", "tmp", "ground"] {
+        for folder in [
+            "home",
+            "agent/sessions",
+            "agent/extensions",
+            "tmp",
+            "ground",
+        ] {
             root.folder(folder).map_err(|_| failed())?;
         }
         let bin = root.folder("bin").map_err(|_| failed())?;
@@ -593,11 +609,8 @@ impl OwnPi {
     /// launcher's folder, then the system's fixed folders.
     pub fn search_path(&self) -> String {
         std::env::join_paths(
-            std::iter::once(self.bin()).chain(
-                crate::door::spawn::SYSTEM_FOLDERS
-                    .iter()
-                    .map(PathBuf::from),
-            ),
+            std::iter::once(self.bin())
+                .chain(crate::door::spawn::SYSTEM_FOLDERS.iter().map(PathBuf::from)),
         )
         .map(|joined| joined.to_string_lossy().into_owned())
         .unwrap_or_default()
@@ -650,7 +663,10 @@ pub struct Sentinel {
 const SENTINEL: (&str, &str) = if cfg!(windows) {
     ("pi.cmd", "@exit /b 127\r\n")
 } else {
-    ("pi", "#!/bin/sh\n# The live kit's pi that only exits: this rig seats no Pi.\nexit 127\n")
+    (
+        "pi",
+        "#!/bin/sh\n# The live kit's pi that only exits: this rig seats no Pi.\nexit 127\n",
+    )
 };
 
 impl Sentinel {
@@ -658,11 +674,12 @@ impl Sentinel {
     pub fn written_in(folder: &Path) -> Result<Sentinel> {
         let file = folder.join(SENTINEL.0);
         crate::door::write_executable(&file, SENTINEL.1)?;
-        let mark = Mark::of(&file, true)
-            .map_err(|_| crate::Error::from(PiSaid::Path {
+        let mark = Mark::of(&file, true).map_err(|_| {
+            crate::Error::from(PiSaid::Path {
                 at: super::pi_said::Starter::Daemon,
                 why: super::pi_said::PathWhy::Sentinel,
-            }))?;
+            })
+        })?;
         Ok(Sentinel {
             folder: folder.to_path_buf(),
             mark,
@@ -780,7 +797,10 @@ pub fn path_holds<K: AsRef<str>, V: AsRef<str>>(
             let homes = crate::door::spawn::HOME_VARS
                 .iter()
                 .filter_map(|name| get(name))
-                .chain(std::env::split_paths(&tools).map(|folder| folder.to_string_lossy().into_owned()))
+                .chain(
+                    std::env::split_paths(&tools)
+                        .map(|folder| folder.to_string_lossy().into_owned()),
+                )
                 .filter(|value| !value.is_empty());
             for value in homes {
                 if !crate::door::is_made_or_below(Path::new(&value)) {

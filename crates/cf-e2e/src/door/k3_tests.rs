@@ -422,7 +422,10 @@ fn a_window_is_sent_so_that_no_stored_variable_of_the_account_reaches_it() {
     let built = as_the_host_builds_it(&host, &stored, &sent);
     assert!(!built.iter().any(|(name, _)| name == "temp"), "{built:?}");
     // With nothing stored, the request is sent as it was asked.
-    assert_eq!(super::window_to_send(&host, &body, &[], None).unwrap(), body);
+    assert_eq!(
+        super::window_to_send(&host, &body, &[], None).unwrap(),
+        body
+    );
 }
 
 #[cfg(unix)]
@@ -1482,4 +1485,3 @@ fn a_shell_told_a_command_is_judged_by_its_program_and_an_unreadable_one_is_refu
         assert!(refused.contains("cannot be read"), "{command}: {refused}");
     }
 }
-

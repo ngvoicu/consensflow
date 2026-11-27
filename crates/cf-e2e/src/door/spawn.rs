@@ -302,7 +302,10 @@ pub fn refused_variable(name: &str) -> Option<&'static str> {
 /// launcher, Pi's script and Node are compared with their registered identities where it starts,
 /// and the ground is checked again there ([`crate::process::Run`]).
 impl crate::process::Run {
-    pub fn pi(own: &std::sync::Arc<crate::live::own_pi::OwnPi>, ground: &crate::live::ground::Ground) -> Self {
+    pub fn pi(
+        own: &std::sync::Arc<crate::live::own_pi::OwnPi>,
+        ground: &crate::live::ground::Ground,
+    ) -> Self {
         let root = own.root().path();
         let text = |path: &Path| path.to_string_lossy().into_owned();
         let path = own.search_path();
@@ -316,7 +319,10 @@ impl crate::process::Run {
         .var("PATH", path)
         .var("HOME", text(&root.join("home")))
         .var("PI_CODING_AGENT_DIR", text(&root.join("agent")))
-        .var("PI_CODING_AGENT_SESSION_DIR", text(&root.join("agent/sessions")))
+        .var(
+            "PI_CODING_AGENT_SESSION_DIR",
+            text(&root.join("agent/sessions")),
+        )
         .var("TMPDIR", text(&root.join("tmp")));
         for (name, value) in update_switches("pi") {
             run = run.var(name, value);
@@ -453,7 +459,10 @@ pub fn program_of(
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default()
     };
-    for (candidate, file) in [(name.as_str(), whole(file)), (given.as_str(), whole(program))] {
+    for (candidate, file) in [
+        (name.as_str(), whole(file)),
+        (given.as_str(), whole(program)),
+    ] {
         // Pi is its program only by its own spellings: `pi.helper` is a plain program (K4).
         if candidate == "pi" && !names_pi(&file) {
             continue;

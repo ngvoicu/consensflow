@@ -114,13 +114,23 @@ fn checks_of(harness: Harness, listed: &Value, log: &Log) -> Vec<Check> {
         // K4 section 6: of Pi's list, a count, its state, and the names the pinned Pi's own
         // catalog has; never the daemon's reason or a name the catalog does not have.
         let catalog = &cf_e2e::live::own_pi::pin().catalog;
-        let shown = |id: &str| catalog.model(id).map_or("a model not in Pi's own catalog".to_owned(), |_| id.to_owned());
+        let shown = |id: &str| {
+            catalog
+                .model(id)
+                .map_or("a model not in Pi's own catalog".to_owned(), |_| {
+                    id.to_owned()
+                })
+        };
         log.say(format!(
             "{who}: {} models, freshness {}, default {}; first: {}",
             ids.len(),
             live::text(&freshness["state"]),
             listed["default"].as_str().map_or("none".to_owned(), shown),
-            ids.iter().take(6).map(|id| shown(id)).collect::<Vec<_>>().join(", ")
+            ids.iter()
+                .take(6)
+                .map(|id| shown(id))
+                .collect::<Vec<_>>()
+                .join(", ")
         ));
     } else {
         log.say(format!(
@@ -211,13 +221,14 @@ fn each_harness_lists_its_models_with_no_model_turn_and_no_login_of_the_owner_s_
             Some(own) => own.root().folder("models")?,
             None => machine::live_folder("models")?,
         };
-        let made = cf_e2e::door::made_in(&place, &format!("{}-", harness.name())).map_err(
-            |source| Error::File {
-                action: "make a folder in",
-                path: place.clone(),
-                source,
-            },
-        )?;
+        let made =
+            cf_e2e::door::made_in(&place, &format!("{}-", harness.name())).map_err(|source| {
+                Error::File {
+                    action: "make a folder in",
+                    path: place.clone(),
+                    source,
+                }
+            })?;
         let scratch = made.hand_on();
         let listed = env(&installed, &scratch).and_then(|env| {
             ask::question(&json!({ "op": "models", "kind": harness.kind(), "env": env }))

@@ -15,7 +15,7 @@
 //! - **Row 15**, the loader's table (`tests/pi-above/above.mjs --prove`).
 //! - The packaged catalog the pin's `catalog.json` holds is the installed Pi's.
 
-#![cfg(all(test, unix))]
+#![cfg(unix)]
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -136,11 +136,9 @@ fn the_pins_catalog_is_the_installed_pis_packaged_catalog() {
     let pin = &proved;
     let (_made, own) = installed(pin);
     let models = program(&own).join("node_modules/@earendil-works/pi-ai/dist/models.generated.js");
-    let script = format!(
-        "import(process.argv[1]).then((m) => {{ const M = m.MODELS; const out = {{}}; for (const p of Object.keys(M).sort()) out[p] = Object.keys(M[p]).sort(); process.stdout.write(JSON.stringify(out)) }})"
-    );
+    let script = "import(process.argv[1]).then((m) => { const M = m.MODELS; const out = {}; for (const p of Object.keys(M).sort()) out[p] = Object.keys(M[p]).sort(); process.stdout.write(JSON.stringify(out)) })";
     let ran = Run::new(&tools(pin).node)
-        .args(["-e", &script])
+        .args(["-e", script])
         .arg(url_of(&models))
         .cwd(own.root().path().join("ground"))
         .run()
@@ -153,12 +151,18 @@ fn the_pins_catalog_is_the_installed_pis_packaged_catalog() {
         // A file the caller named for the run to write, made new and written by the door.
         let catalog = folder.join("catalog.json");
         drop(crate::door::made_file(&catalog).unwrap());
-        crate::door::write(&catalog, serde_json::to_string_pretty(&installed).unwrap() + "\n")
-            .unwrap();
+        crate::door::write(
+            &catalog,
+            serde_json::to_string_pretty(&installed).unwrap() + "\n",
+        )
+        .unwrap();
         return;
     }
     let held: Value = serde_json::from_str(include_str!("../pi/pin/catalog.json")).unwrap();
-    assert_eq!(installed, held, "pi/pin/catalog.json is not the installed Pi's catalog");
+    assert_eq!(
+        installed, held,
+        "pi/pin/catalog.json is not the installed Pi's catalog"
+    );
 }
 
 fn url_of(path: &Path) -> String {
@@ -238,13 +242,19 @@ fn a_decoy_npm_configuration_of_the_callers_changes_no_setting_npm_reports() {
     let state = crate::door::npm::State::made_in(&root.folder("npm").unwrap()).unwrap();
     let caller = [
         ("HOME", decoy.path().to_path_buf()),
-        ("PATH", PathBuf::from(crate::process::own_var("PATH").unwrap_or_default())),
+        (
+            "PATH",
+            PathBuf::from(crate::process::own_var("PATH").unwrap_or_default()),
+        ),
         ("npm_config_prefix", decoy.path().join("prefix")),
     ]
     .map(|(name, value)| (name.into(), value.into_os_string()));
     let said = crate::door::npm::config_get(&tools(pin), &state, caller, "fetch-retries").unwrap();
     assert_eq!(said.trim(), "2", "npm reports a setting of the caller's");
-    assert!(!decoy.path().join(".npm").exists(), "npm wrote in the caller's home");
+    assert!(
+        !decoy.path().join(".npm").exists(),
+        "npm wrote in the caller's home"
+    );
 }
 
 /// Row 3, with the real Pi: in the ground, a session's context (read by an extension of the run's
@@ -274,7 +284,10 @@ fn a_session_in_the_ground_holds_no_marker_and_the_model_list_is_read_apart() {
             .filter_map(|line| serde_json::from_str::<Value>(line).ok())
             .find(|line| line["id"] == "m")
             .unwrap_or_else(|| panic!("{}: no model list", pin.version));
-        let models = answer["data"]["models"].as_array().cloned().unwrap_or_default();
+        let models = answer["data"]["models"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
         assert!(!models.is_empty(), "{}: {answer}", pin.version);
         let probe = crate::checkout::path("crates/cf-e2e/tests/pi-extensions/context-probe.js");
         let extension = agent.join("extensions/context-probe.js");
@@ -287,22 +300,32 @@ fn a_session_in_the_ground_holds_no_marker_and_the_model_list_is_read_apart() {
             .limit(std::time::Duration::from_secs(60))
             .run()
             .unwrap();
-        let seen: Value = serde_json::from_slice(&crate::door::reads::read(&out).unwrap_or_else(|_| {
-            panic!("{}: the probe wrote nothing: {}", pin.version, ran.output())
-        }))
-        .unwrap();
+        let seen: Value =
+            serde_json::from_slice(&crate::door::reads::read(&out).unwrap_or_else(|_| {
+                panic!("{}: the probe wrote nothing: {}", pin.version, ran.output())
+            }))
+            .unwrap();
         let prompt = seen["prompt"].as_str().unwrap_or_default();
         assert_eq!(
             seen["cwd"].as_str().map(PathBuf::from),
             Some(std::fs::canonicalize(ground.path()).unwrap())
         );
-        assert!(!prompt.contains("DECOY"), "{}: the context holds a decoy's marker", pin.version);
+        assert!(
+            !prompt.contains("DECOY"),
+            "{}: the context holds a decoy's marker",
+            pin.version
+        );
         // The checkout's own context file, whose words a daemon run in the checkout would give Pi.
         for name in ["AGENTS.md", "CLAUDE.md"] {
-            let text = crate::door::reads::read_to_string(crate::checkout::path(name)).unwrap_or_default();
+            let text =
+                crate::door::reads::read_to_string(crate::checkout::path(name)).unwrap_or_default();
             let marker = text.lines().map(str::trim).find(|line| line.len() > 24);
             if let Some(marker) = marker {
-                assert!(!prompt.contains(marker), "{}: the context holds the checkout's {name}", pin.version);
+                assert!(
+                    !prompt.contains(marker),
+                    "{}: the context holds the checkout's {name}",
+                    pin.version
+                );
             }
         }
     }

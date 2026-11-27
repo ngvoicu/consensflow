@@ -606,7 +606,11 @@ fn pi_not_listed(model: &str, list: &[Listed]) -> super::pi_said::PiSaid {
     let provider = model.split_once('/').map_or("", |(provider, _)| provider);
     let count = list
         .iter()
-        .filter(|item| item.name.split_once('/').is_some_and(|(of, _)| of == provider))
+        .filter(|item| {
+            item.name
+                .split_once('/')
+                .is_some_and(|(of, _)| of == provider)
+        })
         .count();
     if count == 0 {
         PiSaid::NoModels {
@@ -1057,8 +1061,6 @@ mod tests {
         assert!(super::listing(&stale, Harness::Muse).is_err());
     }
 
-
-
     /// K4: the Mac's Pi with no login for the cheap model's provider runs on Pi's own `openai`
     /// login, as the Windows machines do; a proxy's provider is no part of a kit run.
     #[test]
@@ -1093,8 +1095,14 @@ mod tests {
         .to_string();
         // K4 section 6: a Pi model the run's list does not have is said by count, and the model
         // a caller named is never printed as it came.
-        assert!(error.contains("lists 1 models for that provider"), "{error}");
-        assert!(error.contains("the model asked for is none of them"), "{error}");
+        assert!(
+            error.contains("lists 1 models for that provider"),
+            "{error}"
+        );
+        assert!(
+            error.contains("the model asked for is none of them"),
+            "{error}"
+        );
         assert!(!error.contains("swe-2"), "{error}");
         assert!(validate_rows(&rows, |_| Err("not available".to_owned())).is_err());
         let matching = [row_on(
@@ -1818,7 +1826,11 @@ mod tests {
         };
         // K4: the Mac's Pi with an `openai` login and none for the cheap model's provider runs on
         // Pi's own login, as the Windows machines do.
-        assert_eq!(run(None, None, &["openai"]), "openai/gpt-5.6-luna", "the owner's Mac");
+        assert_eq!(
+            run(None, None, &["openai"]),
+            "openai/gpt-5.6-luna",
+            "the owner's Mac"
+        );
         assert_eq!(
             run(Some("pi=openrouter/x/y"), Some("zeewin2"), &["openai"]),
             "openrouter/x/y",

@@ -190,7 +190,10 @@ fn a_rig_that_clears_the_environment_still_runs_each_harness_on_a_home_of_the_ru
     assert_eq!(rig.daemon_cwd(), projects.as_path());
     assert_eq!(
         Some(projects.as_path()),
-        pi.parent().and_then(Path::parent).map(|made| made.join("project-home")).as_deref()
+        pi.parent()
+            .and_then(Path::parent)
+            .map(|made| made.join("project-home"))
+            .as_deref()
     );
     assert!(fs::read_to_string(pi.join("auth.json"))?.contains("sk-or-OWNERS"));
     assert!(!pi.join("settings.json").exists() && !pi.join("models.json").exists());

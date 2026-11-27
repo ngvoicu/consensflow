@@ -24,21 +24,21 @@ fn recording(log: &Path) -> String {
 
 /// The run's Pi of the case's own: a root in a base of its own, whose launcher starts the shell on
 /// a recording script.
-fn run_pi() -> (cf_e2e::door::Made, Arc<OwnPi>, PathBuf) {
-    let made = cf_e2e::door::made("t-rig-pi-").unwrap();
+fn run_pi() -> cf_e2e::Result<(cf_e2e::door::Made, Arc<OwnPi>, PathBuf)> {
+    let made = cf_e2e::door::made("t-rig-pi-")
+        .map_err(|failed| cf_e2e::Error::Daemon(failed.to_string()))?;
     let base = Base::chosen(
         Some(made.path()),
         &std::env::temp_dir(),
         Path::new("/no-such-home-of-the-case"),
         &Looks::door(),
-    )
-    .unwrap();
-    let root = Root::made_in(&base, "t-rig-pi").unwrap();
+    )?;
+    let root = Root::made_in(&base, "t-rig-pi")?;
     let log = root.path().join("recorded.log");
-    let script = root.folder("program").unwrap().join("recording.sh");
-    cf_e2e::door::write(&script, recording(&log)).unwrap();
-    let own = OwnPi::with_launcher(pin(), root, Path::new("/bin/sh"), &script).unwrap();
-    (made, own, log)
+    let script = root.folder("program")?.join("recording.sh");
+    cf_e2e::door::write(&script, recording(&log))?;
+    let own = OwnPi::with_launcher(pin(), root, Path::new("/bin/sh"), &script)?;
+    Ok((made, own, log))
 }
 
 fn lines(log: &Path) -> Vec<String> {
@@ -54,58 +54,77 @@ fn lines(log: &Path) -> Vec<String> {
 /// it with 64 before any Pi code (no line), then the model read (one line); the refresh asked is
 /// counted, and the rig's close says a kit run asked one.
 #[test]
-fn the_daemons_model_read_and_its_refresh_start_the_runs_pi_in_its_ground() {
-    let (_made, own, log) = run_pi();
+fn the_daemons_model_read_and_its_refresh_start_the_runs_pi_in_its_ground() -> cf_e2e::Result {
+    let (_made, own, log) = run_pi()?;
     let rig = Rig::start(
         config()
             .isolated(Arc::new(OwnPiHome(Arc::clone(&own))))
             .also_on_path(own.bin())
             .var("PI_OFFLINE", "1"),
-    )
-    .unwrap();
-    let ground = std::fs::canonicalize(own.ground().unwrap().path()).unwrap();
-    assert_eq!(std::fs::canonicalize(rig.daemon_cwd()).unwrap(), ground);
+    )?;
+    let real = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let ground = real(own.ground()?.path());
+    assert_eq!(real(rig.daemon_cwd()), ground);
     let _ = rig.page("models.get", json!({ "harness": "pi" }));
     let read = lines(&log);
     assert!(!read.is_empty(), "the daemon started no Pi for its read");
     for line in &read {
-        let (folder, words) = line.split_once('|').unwrap();
+        let (folder, words) = line.split_once('|').unwrap_or_default();
         assert_eq!(Path::new(folder), ground.as_path(), "{line}");
         assert!(words.contains("--mode rpc"), "{line}");
     }
     let _ = rig.page("models.get", json!({ "harness": "pi", "refresh": true }));
     let after = lines(&log);
-    assert!(after.len() > read.len(), "the refresh's model read started no Pi");
+    assert!(
+        after.len() > read.len(),
+        "the refresh's model read started no Pi"
+    );
     assert!(
         after.iter().all(|line| !line.contains("|update")),
         "Pi's code was started on an update: {after:?}"
     );
-    let closed = rig.close().unwrap_err().to_string();
-    assert!(closed.contains("A refresh of Pi's catalogs was asked in a kit run"), "{closed}");
+    let closed = rig
+        .close()
+        .err()
+        .map(|said| said.to_string())
+        .unwrap_or_default();
+    assert!(
+        closed.contains("A refresh of Pi's catalogs was asked in a kit run"),
+        "{closed}"
+    );
+    Ok(())
 }
 
 /// Row 9: a stand-in rig whose search path holds a decoy `.local/bin` of the machine's (with a
 /// `pi` that records): the daemon's start of `pi` reaches the kit's `pi` that only exits, and no
 /// decoy runs.
 #[test]
-fn a_rig_with_no_pi_seat_answers_the_daemons_pi_with_the_kits_pi_that_only_exits() {
+fn a_rig_with_no_pi_seat_answers_the_daemons_pi_with_the_kits_pi_that_only_exits() -> cf_e2e::Result
+{
     // The decoy is written through the door, then forgotten as the run's: a folder of the
     // machine's, as the account's `.local/bin` is.
     let beside = std::env::temp_dir()
         .parent()
         .map_or_else(std::env::temp_dir, Path::to_path_buf);
-    let made = cf_e2e::door::made_in(&beside, "t-rig-decoy-").unwrap();
+    let made = cf_e2e::door::made_in(&beside, "t-rig-decoy-")
+        .map_err(|failed| cf_e2e::Error::Daemon(failed.to_string()))?;
     let local_bin = made.path().join(".local/bin");
     let log = made.path().join("decoy-pi.log");
-    cf_e2e::door::write_executable(local_bin.join("pi"), format!("#!/bin/sh\n{}", recording(&log)))
-        .unwrap();
+    cf_e2e::door::write_executable(
+        local_bin.join("pi"),
+        format!("#!/bin/sh\n{}", recording(&log)),
+    )?;
     let decoy = cf_e2e::door::Forgotten::of(made);
     assert!(!cf_e2e::door::is_made_or_below(decoy.path()));
-    let rig = Rig::start(config().also_on_path(&local_bin)).unwrap();
+    let rig = Rig::start(config().also_on_path(&local_bin))?;
     let path = rig.var("PATH").unwrap_or_default();
     let first = path.split(':').next().unwrap_or_default().to_owned();
-    assert!(first.ends_with("no-pi"), "the kit's pi is not first: {path}");
+    assert!(
+        first.ends_with("no-pi"),
+        "the kit's pi is not first: {path}"
+    );
     let _ = rig.page("models.get", json!({ "harness": "pi" }));
-    rig.close().unwrap();
+    rig.close()?;
     assert!(!log.exists(), "a decoy pi was started");
+    Ok(())
 }

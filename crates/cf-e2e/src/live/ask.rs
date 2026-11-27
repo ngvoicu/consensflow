@@ -91,9 +91,7 @@ fn ask(program: &Path, name: &str, body: &Value) -> Result<Value> {
     // The helper starts programs on the environment its question carries: that environment
     // leaves the kit here, and is sealed as a window's is, made whole first.
     question_sealed(&mut body)?;
-    let run = Run::new(executable)
-        .args(prefix)
-        .input(format!("{body}\n"));
+    let run = Run::new(executable).args(prefix).input(format!("{body}\n"));
     let run = match pi_question(&body) {
         Some(asked) => pi_helper(run, &body, asked)?,
         None => run,

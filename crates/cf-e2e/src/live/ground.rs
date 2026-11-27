@@ -29,18 +29,23 @@ const READS: &str = include_str!("../../tests/pi-above/reads.json");
 pub fn names() -> &'static [&'static str] {
     static NAMES: OnceLock<Vec<&'static str>> = OnceLock::new();
     NAMES.get_or_init(|| {
-        let table: serde_json::Value =
-            serde_json::from_str(READS).expect("tests/pi-above/reads.json is JSON");
+        // The table is the crate's own file, read at its build: one that is not a table of lists of
+        // text names nothing, and the rule test of the table fails on it.
+        let table: serde_json::Value = serde_json::from_str(READS).unwrap_or_default();
         let mut names: Vec<&'static str> = Vec::new();
-        for group in table.as_object().expect("reads.json is a table").values() {
-            for name in group.as_array().expect("each group is a list") {
-                let first = name
-                    .as_str()
-                    .expect("each name is text")
-                    .split('/')
-                    .next()
-                    .unwrap_or_default();
-                if !names.contains(&first) {
+        let groups: Vec<&serde_json::Value> = table
+            .as_object()
+            .map(|table| table.values().collect())
+            .unwrap_or_default();
+        for group in groups {
+            for name in group
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|name| name.as_str())
+            {
+                let first = name.split('/').next().unwrap_or_default();
+                if !first.is_empty() && !names.contains(&first) {
                     names.push(Box::leak(first.to_owned().into_boxed_str()));
                 }
             }
@@ -159,7 +164,7 @@ fn system_link(prefix: &Path, target: &Path) -> Option<PathBuf> {
     }
     for (name, inside) in [("/var", "private/var"), ("/tmp", "private/tmp")] {
         let written = [Path::new(inside), &Path::new("/").join(inside)];
-        if prefix == Path::new(name) && written.iter().any(|spelled| target == *spelled) {
+        if prefix == Path::new(name) && written.contains(&target) {
             return Some(Path::new("/").join(inside));
         }
     }
@@ -255,8 +260,7 @@ impl Base {
         if let Some(named) = named {
             return judge(named).map_err(|why| PiSaid::NoBase { why });
         }
-        let temp_in_home = in_home(temp)
-            || resolved(temp, looks).is_ok_and(|real| in_home(&real));
+        let temp_in_home = in_home(temp) || resolved(temp, looks).is_ok_and(|real| in_home(&real));
         let mut last = NoBase::NoneClear;
         let candidates: Vec<&Path> = if temp_in_home {
             vec![Path::new("/tmp")]
@@ -301,11 +305,10 @@ impl Root {
     /// A new root in `base`, its name begun with `name`: refused where it is not the account's
     /// alone, or where anything of the table lies above it.
     pub fn made_in(base: &Base, name: &str) -> Result<Root> {
-        let made = crate::door::made_in(base.path(), &format!("{name}-")).map_err(|_| {
-            PiSaid::NoBase {
+        let made =
+            crate::door::made_in(base.path(), &format!("{name}-")).map_err(|_| PiSaid::NoBase {
                 why: NoBase::Unreadable,
-            }
-        })?;
+            })?;
         let path = made.path().to_path_buf();
         // For the account alone, whatever the account's file-creation mask gave it.
         #[cfg(unix)]
@@ -371,11 +374,7 @@ impl Root {
     }
 
     /// [`Root::ground`], on `looks`.
-    pub fn ground_with(
-        &self,
-        below: &Path,
-        looks: &Looks,
-    ) -> std::result::Result<Ground, PiSaid> {
+    pub fn ground_with(&self, below: &Path, looks: &Looks) -> std::result::Result<Ground, PiSaid> {
         check(self.path(), self.0.identity, below, looks)?;
         Ok(Ground {
             root: self.clone(),
@@ -463,7 +462,8 @@ pub fn check(
         return Err(not(NotGround::Outside));
     };
     above_clear(base, looks)?;
-    if (looks.identity)(root).ok() != Some(identity) || (looks.lstat)(root).ok() != Some(Found::Folder)
+    if (looks.identity)(root).ok() != Some(identity)
+        || (looks.lstat)(root).ok() != Some(Found::Folder)
     {
         return Err(not(NotGround::RootChanged));
     }

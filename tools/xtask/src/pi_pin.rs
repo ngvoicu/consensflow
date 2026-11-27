@@ -54,7 +54,10 @@ fn is_version(word: &str) -> bool {
 /// The version a release file says.
 fn version_of(release: &str) -> Option<String> {
     let release: serde_json::Value = serde_json::from_str(release).ok()?;
-    release["version"].as_str().map(str::to_owned).filter(|v| is_version(v))
+    release["version"]
+        .as_str()
+        .map(str::to_owned)
+        .filter(|v| is_version(v))
 }
 
 /// `url`, as `curl` fetches it.
@@ -128,7 +131,16 @@ pub fn run(context: &Context, args: &[OsString], console: &mut Console) -> Resul
         }
     )?;
     let mut proof = process::cargo(root).args([
-        "test", "-p", "cf-e2e", "--lib", "-j", "4", "--", "--ignored", "--test-threads", "1",
+        "test",
+        "-p",
+        "cf-e2e",
+        "--lib",
+        "-j",
+        "4",
+        "--",
+        "--ignored",
+        "--test-threads",
+        "1",
         "pi_proof",
     ]);
     if let Some(folder) = &candidate {
@@ -207,7 +219,10 @@ mod tests {
 
     #[test]
     fn a_release_file_says_its_version_only_where_it_is_one() {
-        assert_eq!(version_of(r#"{"version":"1.7.0"}"#).as_deref(), Some("1.7.0"));
+        assert_eq!(
+            version_of(r#"{"version":"1.7.0"}"#).as_deref(),
+            Some("1.7.0")
+        );
         assert_eq!(version_of(r#"{"version":"1.7.0; rm"}"#), None);
         assert_eq!(version_of("not json"), None);
     }

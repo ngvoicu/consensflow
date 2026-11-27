@@ -143,7 +143,18 @@ pub(crate) fn config_get(
 ) -> Result<String> {
     let mut words = words(&tools.npm_cli, state);
     // `ci` and its switches out, `config get` in: npm's state is named as for the install.
-    words.retain(|word| !matches!(word.to_str(), Some("ci" | "--ignore-scripts" | "--omit=dev" | "--include=optional" | "--no-audit" | "--no-fund")));
+    words.retain(|word| {
+        !matches!(
+            word.to_str(),
+            Some(
+                "ci" | "--ignore-scripts"
+                    | "--omit=dev"
+                    | "--include=optional"
+                    | "--no-audit"
+                    | "--no-fund"
+            )
+        )
+    });
     words.insert(1, "config".into());
     words.insert(2, "get".into());
     words.insert(3, key.into());
@@ -228,7 +239,12 @@ mod tests {
         assert_eq!(get("HOME").as_deref(), Some("/r/npm/home"));
         assert_eq!(get("TMPDIR").as_deref(), Some("/r/npm/tmp"));
         assert_eq!(get("PATH").as_deref(), Some("/usr/bin"));
-        for name in ["npm_config_cache", "NPM_CONFIG_PREFIX", "NODE_OPTIONS", "NODE_PATH"] {
+        for name in [
+            "npm_config_cache",
+            "NPM_CONFIG_PREFIX",
+            "NODE_OPTIONS",
+            "NODE_PATH",
+        ] {
             assert_eq!(get(name), None, "{name}");
         }
         assert_eq!(env.iter().filter(|(name, _)| name == "HOME").count(), 1);

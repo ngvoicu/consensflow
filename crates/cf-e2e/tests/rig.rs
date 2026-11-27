@@ -118,9 +118,6 @@ mod devin_stamped;
 #[path = "rig/harness_homes.rs"]
 #[cfg(unix)]
 mod harness_homes;
-#[path = "rig/own_pi.rs"]
-#[cfg(unix)]
-mod own_pi;
 #[path = "rig/help.rs"]
 mod help;
 #[path = "rig/homes.rs"]
@@ -148,6 +145,9 @@ mod members_compaction;
 mod muse_role;
 #[path = "rig/muse_window.rs"]
 mod muse_window;
+#[path = "rig/own_pi.rs"]
+#[cfg(unix)]
+mod own_pi;
 #[path = "rig/owner_launchers.rs"]
 mod owner_launchers;
 #[path = "rig/pacing.rs"]

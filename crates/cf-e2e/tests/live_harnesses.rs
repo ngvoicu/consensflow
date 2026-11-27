@@ -254,14 +254,15 @@ fn the_admin_page_looks_at_each_harness_as_its_program_says() -> Result {
     no_update_asked(&live::list("update"))?;
     let log = Log::begin("live harnesses")?;
     let harnesses = named()?;
-    let (pi, others): (Vec<Harness>, Vec<Harness>) =
-        harnesses.into_iter().partition(|harness| *harness == Harness::Pi);
+    let (pi, others): (Vec<Harness>, Vec<Harness>) = harnesses
+        .into_iter()
+        .partition(|harness| *harness == Harness::Pi);
     let mut checks = Vec::new();
     if !others.is_empty() {
         // The machine's `pi` is never what a look at the others finds: the kit's `pi` that only
         // exits is first on the Admin daemon's path (K4 section 2).
-        let folder = cf_e2e::door::made("consensflow-live-no-pi-")
-            .map_err(|source| Error::File {
+        let folder =
+            cf_e2e::door::made("consensflow-live-no-pi-").map_err(|source| Error::File {
                 action: "make a folder in",
                 path: std::env::temp_dir(),
                 source,
@@ -283,7 +284,9 @@ fn the_admin_page_looks_at_each_harness_as_its_program_says() -> Result {
             .own_pi()
             .ok_or_else(|| Error::from(cf_e2e::live::pi_said::PiSaid::NoRunsPi))?;
         let admin = Admin::start(None, AdminPi::Own(own), LOOKS)?;
-        checks.extend(look(&admin, &pi, &own.search_path(), &|_| Ok(found.clone()))?);
+        checks.extend(look(&admin, &pi, &own.search_path(), &|_| {
+            Ok(found.clone())
+        })?);
         admin.stop()?;
     }
     report::conclude(&log, "what each check came to", &checks)

@@ -57,7 +57,12 @@ mod tests {
     /// Row 10: a real Pi beside each of the other four is refused by the judgement itself.
     #[test]
     fn a_real_pi_beside_each_other_real_harness_is_refused() {
-        for other in [Harness::Claude, Harness::Codex, Harness::Devin, Harness::Muse] {
+        for other in [
+            Harness::Claude,
+            Harness::Codex,
+            Harness::Devin,
+            Harness::Muse,
+        ] {
             assert_eq!(
                 judged(&[Harness::Pi, other]),
                 Err(PiSaid::Mixed { other }),
@@ -75,7 +80,10 @@ mod tests {
     #[test]
     fn several_real_pis_and_rigs_with_no_real_pi_are_seated() {
         assert_eq!(judged(&[Harness::Pi, Harness::Pi]), Ok(()));
-        assert_eq!(judged(&[Harness::Claude, Harness::Codex, Harness::Muse]), Ok(()));
+        assert_eq!(
+            judged(&[Harness::Claude, Harness::Codex, Harness::Muse]),
+            Ok(())
+        );
         assert_eq!(judged(&[]), Ok(()));
     }
 }

@@ -155,10 +155,19 @@ impl Decoy {
             })
             .to_string(),
         );
-        put(&agent.join("settings.json"), &json!({ "marker": MARKERS[5] }).to_string());
-        put(&agent.join("models.json"), &json!({ "providers": {} }).to_string());
+        put(
+            &agent.join("settings.json"),
+            &json!({ "marker": MARKERS[5] }).to_string(),
+        );
+        put(
+            &agent.join("models.json"),
+            &json!({ "providers": {} }).to_string(),
+        );
         put(&agent.join("extensions/decoy.ts"), MARKERS[5]);
-        put(&agent.join("commands/legacy.md"), "a prompt a migration would move");
+        put(
+            &agent.join("commands/legacy.md"),
+            "a prompt a migration would move",
+        );
         // The managed install, in the installer's layout.
         let managed = agent.join("install");
         let release = managed.join("releases").join(version());
@@ -166,7 +175,10 @@ impl Decoy {
         let decoy_pi = release.join("node_modules/.bin/pi");
         put(&decoy_pi, &format!("#!/bin/sh\n{script}"));
         put(&managed.join("current-version"), &version());
-        put(&agent.join("managed-install.json"), "{\"layout\":\"releases-v1\"}");
+        put(
+            &agent.join("managed-install.json"),
+            "{\"layout\":\"releases-v1\"}",
+        );
         put(&managed.join("staging/update-decoy"), "staged");
         let launcher = agent.join("bin/pi");
         put(&launcher, &format!("#!/bin/sh\n{script}"));
@@ -179,7 +191,10 @@ impl Decoy {
             crate::door::set_permissions(program, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
         let folder = crate::door::Forgotten::of(made);
-        assert!(!crate::door::is_made_or_below(folder.path()), "the decoy is the run's");
+        assert!(
+            !crate::door::is_made_or_below(folder.path()),
+            "the decoy is the run's"
+        );
         let mut decoy = Decoy {
             folder,
             home,
@@ -228,7 +243,10 @@ impl Decoy {
     /// before.
     pub(crate) fn unchanged(&self) {
         assert!(!self.log.exists(), "a decoy pi was started");
-        assert!(self.managed.join("staging/update-decoy").exists(), "the decoy's staging was cleaned");
+        assert!(
+            self.managed.join("staging/update-decoy").exists(),
+            "the decoy's staging was cleaned"
+        );
         let now = self.look();
         let locks: Vec<&PathBuf> = now
             .keys()
@@ -326,8 +344,15 @@ fn a_launcher_changed_after_it_was_registered_starts_nothing() {
     let mut text = std::fs::read_to_string(&launcher).unwrap();
     text.push_str("# changed\n");
     crate::door::write(&launcher, text).unwrap();
-    let refused = Run::pi(&pi.own, &ground).arg("--version").run().unwrap_err().to_string();
-    assert!(refused.contains("the launcher is not the file the run registered"), "{refused}");
+    let refused = Run::pi(&pi.own, &ground)
+        .arg("--version")
+        .run()
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refused.contains("the launcher is not the file the run registered"),
+        "{refused}"
+    );
     assert_eq!(pi.lines(), Vec::<String>::new());
 }
 
@@ -345,7 +370,11 @@ fn the_launcher_ends_an_update_with_64_before_any_pi_code() {
             .run()
             .unwrap();
         assert_eq!(ran.code, Some(64), "{first}");
-        assert_eq!((ran.stdout.as_str(), ran.stderr.as_str()), ("", ""), "{first}");
+        assert_eq!(
+            (ran.stdout.as_str(), ran.stderr.as_str()),
+            ("", ""),
+            "{first}"
+        );
     }
     assert_eq!(pi.lines(), Vec::<String>::new(), "Pi's code was started");
 }
@@ -368,8 +397,16 @@ fn run_pi_starts_the_launcher_by_its_whole_path_in_its_ground_on_the_roots_homes
             .unwrap_or_default()
     };
     let root = pi.own.root().path().to_string_lossy().into_owned();
-    assert_eq!(get("PATH"), format!("{root}/bin:/usr/bin:/bin:/usr/sbin:/sbin"));
-    for name in ["HOME", "PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR", "TMPDIR"] {
+    assert_eq!(
+        get("PATH"),
+        format!("{root}/bin:/usr/bin:/bin:/usr/sbin:/sbin")
+    );
+    for name in [
+        "HOME",
+        "PI_CODING_AGENT_DIR",
+        "PI_CODING_AGENT_SESSION_DIR",
+        "TMPDIR",
+    ] {
         assert!(get(name).starts_with(&root), "{name} is {}", get(name));
     }
     assert_eq!(get("PI_OFFLINE"), "1");
@@ -387,8 +424,14 @@ fn run_pi_starts_the_launcher_by_its_whole_path_in_its_ground_on_the_roots_homes
 #[test]
 fn the_launcher_names_node_and_the_script_by_their_whole_paths() {
     let text = launcher_text(Path::new("/n/node"), Path::new("/r/program/cli.js")).unwrap();
-    assert!(text.contains("exec '/n/node' '/r/program/cli.js' \"$@\""), "{text}");
-    assert!(text.contains("update|install|remove|uninstall) exit 64"), "{text}");
+    assert!(
+        text.contains("exec '/n/node' '/r/program/cli.js' \"$@\""),
+        "{text}"
+    );
+    assert!(
+        text.contains("update|install|remove|uninstall) exit 64"),
+        "{text}"
+    );
     assert_eq!(launcher_text(Path::new("/n/no'de"), Path::new("/s")), None);
 }
 
@@ -412,12 +455,16 @@ fn lock_and_release(name: &str, named: &str) -> (String, String) {
 #[test]
 fn the_lock_is_made_whole_with_the_releases_hash_of_each_family_entry() {
     let (release, lock) = lock_and_release("@earendil-works/pi-ai", "@earendil-works/pi-ai");
-    let whole: Value = serde_json::from_str(&whole_lock(&release, &lock, "1.0.0").unwrap()).unwrap();
+    let whole: Value =
+        serde_json::from_str(&whole_lock(&release, &lock, "1.0.0").unwrap()).unwrap();
     assert_eq!(
         whole["packages"]["node_modules/@earendil-works/pi-ai"]["integrity"],
         "sha512-FAMILY"
     );
-    assert_eq!(whole["packages"]["node_modules/other"]["integrity"], "sha512-OTHER");
+    assert_eq!(
+        whole["packages"]["node_modules/other"]["integrity"],
+        "sha512-OTHER"
+    );
 }
 
 /// Row 12: a family package of the lock that the release does not name stops the install.
@@ -501,12 +548,18 @@ fn a_failed_install_is_said_by_its_code_and_what_npm_wrote_stays_in_the_root() {
     let decoy = Decoy::new();
     let marker = decoy.home.join("AGENTS.md").display().to_string();
     let fake_npm = made.path().join("npm-cli.sh");
-    crate::door::write(&fake_npm, format!("echo '{marker}'; echo '{marker}' >&2; exit 7\n")).unwrap();
+    crate::door::write(
+        &fake_npm,
+        format!("echo '{marker}'; echo '{marker}' >&2; exit 7\n"),
+    )
+    .unwrap();
     let tools = Tools {
         node: PathBuf::from("/bin/sh"),
         npm_cli: fake_npm,
     };
-    let said = OwnPi::install(pin(), root.clone(), &tools).unwrap_err().to_string();
+    let said = OwnPi::install(pin(), root.clone(), &tools)
+        .unwrap_err()
+        .to_string();
     assert!(said.contains("npm ended with code 7"), "{said}");
     assert!(!said.contains(&marker) && !said.contains("decoy"), "{said}");
     let kept = std::fs::read_to_string(root.path().join("npm/said.txt")).unwrap();
@@ -520,18 +573,28 @@ fn a_failed_install_is_said_by_its_code_and_what_npm_wrote_stays_in_the_root() {
 fn no_sentence_carries_a_word_it_was_not_built_to_hold() {
     let marker = "sk-MARK /Users/someone/.pi/agent/extensions/[ext].ts";
     let sentences = [
-        PiSaid::NotThePin { pin: "1.7.0".into() },
+        PiSaid::NotThePin {
+            pin: "1.7.0".into(),
+        },
         PiSaid::ModelNotInCatalog,
         PiSaid::KeyIsCommand,
         PiSaid::KeyHoldsVariable,
-        PiSaid::ReadFailed { pin: "1.7.0".into() },
+        PiSaid::ReadFailed {
+            pin: "1.7.0".into(),
+        },
         PiSaid::UnknownWord,
         PiSaid::NotTheRunsPi,
-        PiSaid::NoLogin { providers: vec!["openai"], others: 2 },
+        PiSaid::NoLogin {
+            providers: vec!["openai"],
+            others: 2,
+        },
     ];
     for said in sentences {
         let text = said.to_string();
-        assert!(!text.contains("sk-MARK") && !text.contains("/Users/"), "{text}");
+        assert!(
+            !text.contains("sk-MARK") && !text.contains("/Users/"),
+            "{text}"
+        );
     }
     let _ = marker;
 }
@@ -567,7 +630,11 @@ fn the_admin_daemons_path_with_a_decoy_pi_ahead_or_later_is_refused_before_it_st
         .to_string();
         assert_eq!(
             refused,
-            PiSaid::Path { at: Starter::Admin, why }.to_string(),
+            PiSaid::Path {
+                at: Starter::Admin,
+                why
+            }
+            .to_string(),
             "{path}"
         );
     }
@@ -582,10 +649,17 @@ fn the_admin_daemons_path_with_a_decoy_pi_ahead_or_later_is_refused_before_it_st
     .to_string();
     assert_eq!(
         refused,
-        PiSaid::Path { at: Starter::Admin, why: PathWhy::AnotherPi }.to_string()
+        PiSaid::Path {
+            at: Starter::Admin,
+            why: PathWhy::AnotherPi
+        }
+        .to_string()
     );
-    crate::daemon::admin_holds(&admin_vars(&ours, &home), crate::daemon::AdminPi::Own(&pi.own))
-        .unwrap();
+    crate::daemon::admin_holds(
+        &admin_vars(&ours, &home),
+        crate::daemon::AdminPi::Own(&pi.own),
+    )
+    .unwrap();
     assert_eq!(pi.lines(), Vec::<String>::new());
     decoy.unchanged();
 }
@@ -607,7 +681,11 @@ fn a_no_pi_admin_daemon_finds_the_sentinel_first_or_is_refused() {
     .to_string();
     assert_eq!(
         refused,
-        PiSaid::Path { at: Starter::Admin, why: PathWhy::Sentinel }.to_string()
+        PiSaid::Path {
+            at: Starter::Admin,
+            why: PathWhy::Sentinel
+        }
+        .to_string()
     );
     let sentinel = Sentinel::written_in(&made.path().join("no-pi")).unwrap();
     let first = format!("{}:{machine}", sentinel.folder().display());
@@ -628,10 +706,14 @@ fn a_no_pi_admin_daemon_finds_the_sentinel_first_or_is_refused() {
 fn the_sentinel_answers_127_silently_and_missing_or_changed_refuses_the_start() {
     let decoy = Decoy::new();
     let made = crate::door::made("t-sentinel-").unwrap();
-    let sentinel = Sentinel::for_rig(made.path(), &[decoy.local_bin.clone()])
+    let sentinel = Sentinel::for_rig(made.path(), std::slice::from_ref(&decoy.local_bin))
         .unwrap()
         .expect("a path with a folder of the machine's has the sentinel");
-    let path = format!("{}:{}:/usr/bin:/bin", sentinel.folder().display(), decoy.local_bin.display());
+    let path = format!(
+        "{}:{}:/usr/bin:/bin",
+        sentinel.folder().display(),
+        decoy.local_bin.display()
+    );
     let env = [("PATH".to_owned(), path.clone())];
     path_holds(&env, None, Some(&sentinel), Starter::Daemon).unwrap();
     let ran = Run::new("/bin/sh")
@@ -639,19 +721,33 @@ fn the_sentinel_answers_127_silently_and_missing_or_changed_refuses_the_start() 
         .arg("--version")
         .run()
         .unwrap();
-    assert_eq!((ran.code, ran.stdout.as_str(), ran.stderr.as_str()), (Some(127), "", ""));
+    assert_eq!(
+        (ran.code, ran.stdout.as_str(), ran.stderr.as_str()),
+        (Some(127), "", "")
+    );
     crate::door::write(sentinel.folder().join("pi"), "#!/bin/sh\nexit 0\n").unwrap();
     assert_eq!(
         path_holds(&env, None, Some(&sentinel), Starter::Daemon),
-        Err(PiSaid::Path { at: Starter::Daemon, why: PathWhy::Sentinel })
+        Err(PiSaid::Path {
+            at: Starter::Daemon,
+            why: PathWhy::Sentinel
+        })
     );
     crate::door::remove(sentinel.folder().join("pi")).unwrap();
     assert_eq!(
         path_holds(&env, None, Some(&sentinel), Starter::Daemon),
-        Err(PiSaid::Path { at: Starter::Daemon, why: PathWhy::Sentinel })
+        Err(PiSaid::Path {
+            at: Starter::Daemon,
+            why: PathWhy::Sentinel
+        })
     );
     // A path of the run's and the system's alone needs none.
-    assert_eq!(Sentinel::for_rig(made.path(), &[made.path().to_path_buf()]).unwrap().map(|_| ()), None);
+    assert_eq!(
+        Sentinel::for_rig(made.path(), &[made.path().to_path_buf()])
+            .unwrap()
+            .map(|_| ()),
+        None
+    );
     decoy.unchanged();
 }
 
@@ -694,7 +790,10 @@ fn a_pi_window_opens_only_as_the_runs_launcher_and_no_decoy_copy_or_link_of_it()
     admitted(&pi, &[launcher(&pi)], ground.path()).unwrap();
     let not_ours = PiSaid::NotTheRunsPi.to_string();
     let decoy_pi = decoy.node_bin.join("pi").to_string_lossy().into_owned();
-    assert_eq!(admitted(&pi, &[decoy_pi], ground.path()), Err(not_ours.clone()));
+    assert_eq!(
+        admitted(&pi, &[decoy_pi], ground.path()),
+        Err(not_ours.clone())
+    );
     let copy = pi.own.root().folder("copies").unwrap().join("helper.sh");
     crate::door::copy(pi.own.marks[1].1.path(), &copy).unwrap();
     assert_eq!(
@@ -703,7 +802,11 @@ fn a_pi_window_opens_only_as_the_runs_launcher_and_no_decoy_copy_or_link_of_it()
         "a renamed copy of Pi's script"
     );
     assert_eq!(
-        admitted(&pi, &["/bin/sh".into(), copy.to_string_lossy().into_owned()], ground.path()),
+        admitted(
+            &pi,
+            &["/bin/sh".into(), copy.to_string_lossy().into_owned()],
+            ground.path()
+        ),
         Err(not_ours.clone()),
         "Pi's script started by a program by its whole path"
     );
@@ -784,8 +887,15 @@ fn a_pi_window_with_a_word_outside_the_table_or_a_file_outside_the_run_is_refuse
     admitted(&pi, &member(file("ext.mjs")), ground.path()).unwrap();
     let outside = decoy.home.join(".pi/agent/extensions/decoy.ts");
     assert_eq!(
-        admitted(&pi, &member(outside.to_string_lossy().into_owned()), ground.path()),
-        Err(PiSaid::WordFile { flag: "--extension" }.to_string())
+        admitted(
+            &pi,
+            &member(outside.to_string_lossy().into_owned()),
+            ground.path()
+        ),
+        Err(PiSaid::WordFile {
+            flag: "--extension"
+        }
+        .to_string())
     );
     let mut unknown = member(file("ext.mjs"));
     unknown.extend(["--session-dir".into(), "/tmp".into()]);
@@ -805,7 +915,12 @@ fn the_parity_cases_bare_window_and_member_are_each_refused_by_their_own_folder(
     let bad = pi.own.root().path().join("outside-ground-link");
     crate::door::symlink(ground.path(), &bad).unwrap();
     let bare = vec![launcher(&pi)];
-    let member = vec![launcher(&pi), "--session-id".into(), "cf-2-m".into(), "--approve".into()];
+    let member = vec![
+        launcher(&pi),
+        "--session-id".into(),
+        "cf-2-m".into(),
+        "--approve".into(),
+    ];
     assert!(admitted(&pi, &bare, &bad).is_err());
     admitted(&pi, &member, ground.path()).unwrap();
     admitted(&pi, &bare, ground.path()).unwrap();
@@ -818,7 +933,12 @@ fn the_parity_cases_bare_window_and_member_are_each_refused_by_their_own_folder(
 fn the_relay_refuses_another_real_harness_in_a_pi_rig_and_a_pi_in_a_rig_with_none() {
     let pi = Recording::new();
     let ground = pi.own.ground().unwrap();
-    let wrapper = pi.own.root().folder("wrappers").unwrap().join("claude-isolated");
+    let wrapper = pi
+        .own
+        .root()
+        .folder("wrappers")
+        .unwrap()
+        .join("claude-isolated");
     crate::door::write(&wrapper, "#!/bin/sh\nexit 0\n").unwrap();
     crate::door::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
     crate::door::register_wrapper(&wrapper, "claude");
@@ -829,7 +949,10 @@ fn the_relay_refuses_another_real_harness_in_a_pi_rig_and_a_pi_in_a_rig_with_non
     let body = window(&[wrapper.to_string_lossy().into_owned()], ground.path());
     assert_eq!(
         crate::door::window_admitted_in(&host_claude, &body, Some(&pi.own)),
-        Err(PiSaid::MixedAtRelay { other: crate::live::Harness::Claude }.to_string())
+        Err(PiSaid::MixedAtRelay {
+            other: crate::live::Harness::Claude
+        }
+        .to_string())
     );
     assert_eq!(
         crate::door::window_admitted_in(&host, &window(&[launcher(&pi)], ground.path()), None),
@@ -859,9 +982,14 @@ fn a_held_pi_window_whose_folder_changed_before_its_release_is_refused_then() {
     let answer = to_daemon
         .recv_timeout(std::time::Duration::from_secs(5))
         .expect("the daemon was not answered");
-    assert!(answer.contains("\"ok\":false") && answer.contains("is a link"), "{answer}");
     assert!(
-        to_host.recv_timeout(std::time::Duration::from_millis(300)).is_err(),
+        answer.contains("\"ok\":false") && answer.contains("is a link"),
+        "{answer}"
+    );
+    assert!(
+        to_host
+            .recv_timeout(std::time::Duration::from_millis(300))
+            .is_err(),
         "the pane host was sent the held window"
     );
 }
@@ -882,14 +1010,24 @@ fn a_pi_question_with_a_decoy_first_on_its_own_path_is_refused_before_the_helper
     }
     env.insert(
         "PATH".into(),
-        json!(format!("{}:{}", decoy.node_bin.display(), pi.own.search_path())),
+        json!(format!(
+            "{}:{}",
+            decoy.node_bin.display(),
+            pi.own.search_path()
+        )),
     );
     let body = json!({ "op": "models", "kind": "pi", "env": env });
     let helper = Run::new(pi.own.root().path().join("helper-that-is-never-started"));
-    let refused = crate::live::ask::pi_helper_for(helper, &body).unwrap_err().to_string();
+    let refused = crate::live::ask::pi_helper_for(helper, &body)
+        .unwrap_err()
+        .to_string();
     assert_eq!(
         refused,
-        PiSaid::Path { at: Starter::Question, why: PathWhy::NotFirst }.to_string()
+        PiSaid::Path {
+            at: Starter::Question,
+            why: PathWhy::NotFirst
+        }
+        .to_string()
     );
     let mut ours = body.clone();
     ours["env"]["PATH"] = json!(pi.own.search_path());

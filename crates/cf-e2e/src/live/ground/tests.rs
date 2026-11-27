@@ -49,7 +49,9 @@ fn a_named_base_in_the_home_is_refused() {
     let home = made();
     assert_eq!(
         Base::chosen(Some(home.path()), home.path(), home.path(), &Looks::door()),
-        Err(PiSaid::NoBase { why: NoBase::InHome })
+        Err(PiSaid::NoBase {
+            why: NoBase::InHome
+        })
     );
 }
 
@@ -62,15 +64,25 @@ fn a_base_that_lets_others_write_is_refused() {
     crate::door::make_dir(&open).unwrap();
     crate::door::set_permissions(&open, std::fs::Permissions::from_mode(0o777)).unwrap();
     assert_eq!(
-        Base::chosen(Some(&open), &std::env::temp_dir(), Path::new("/no-such-home"), &Looks::door()),
-        Err(PiSaid::NoBase { why: NoBase::OthersWrite })
+        Base::chosen(
+            Some(&open),
+            &std::env::temp_dir(),
+            Path::new("/no-such-home"),
+            &Looks::door()
+        ),
+        Err(PiSaid::NoBase {
+            why: NoBase::OthersWrite
+        })
     );
     // The same with the sticky bit, as the system's shared place is kept, owned by the account.
     crate::door::set_permissions(&open, std::fs::Permissions::from_mode(0o1777)).unwrap();
-    assert!(
-        Base::chosen(Some(&open), &std::env::temp_dir(), Path::new("/no-such-home"), &Looks::door())
-            .is_ok()
-    );
+    assert!(Base::chosen(
+        Some(&open),
+        &std::env::temp_dir(),
+        Path::new("/no-such-home"),
+        &Looks::door()
+    )
+    .is_ok());
 }
 
 /// Row 13: a base whose rights cannot be read is refused.
@@ -85,8 +97,15 @@ fn a_base_whose_rights_cannot_be_read_is_refused() {
         ..Looks::door()
     };
     assert_eq!(
-        Base::chosen(Some(folder.path()), &std::env::temp_dir(), Path::new("/no-home"), &looks),
-        Err(PiSaid::NoBase { why: NoBase::Unreadable })
+        Base::chosen(
+            Some(folder.path()),
+            &std::env::temp_dir(),
+            Path::new("/no-home"),
+            &looks
+        ),
+        Err(PiSaid::NoBase {
+            why: NoBase::Unreadable
+        })
     );
 }
 
@@ -100,12 +119,22 @@ fn a_callers_base_reached_through_a_link_is_refused() {
     let link = folder.path().join("link");
     crate::door::symlink(&good, &link).unwrap();
     assert_eq!(
-        Base::chosen(Some(&link), &std::env::temp_dir(), Path::new("/no-home"), &Looks::door()),
+        Base::chosen(
+            Some(&link),
+            &std::env::temp_dir(),
+            Path::new("/no-home"),
+            &Looks::door()
+        ),
         Err(PiSaid::NoBase { why: NoBase::Link })
     );
     if cfg!(target_os = "macos") {
-        let base = Base::chosen(Some(Path::new("/tmp")), Path::new("/tmp"), Path::new("/no-home"), &Looks::door())
-            .unwrap();
+        let base = Base::chosen(
+            Some(Path::new("/tmp")),
+            Path::new("/tmp"),
+            Path::new("/no-home"),
+            &Looks::door(),
+        )
+        .unwrap();
         assert_eq!(base.path(), Path::new("/private/tmp"));
     }
 }
@@ -118,7 +147,10 @@ fn a_root_is_the_accounts_alone_and_one_opened_after_is_refused() {
     let root = Root::made_in(&base_of(folder.path()), "t-root").unwrap();
     root.check_private(&Looks::door()).unwrap();
     crate::door::set_permissions(root.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
-    assert_eq!(root.check_private(&Looks::door()), Err(PiSaid::RootNotPrivate));
+    assert_eq!(
+        root.check_private(&Looks::door()),
+        Err(PiSaid::RootNotPrivate)
+    );
 }
 
 /// Rule 1: each name of the table, in the base or a folder above it, is found and refuses the
@@ -132,16 +164,26 @@ fn each_name_of_the_table_above_the_root_is_found() {
         crate::door::write(folder.path().join(name), "").unwrap();
         let said = above_clear(&real(&base), &Looks::door()).unwrap_err();
         // A file system that ignores case finds the first spelling of the table that is there.
-        let PiSaid::Above { name: found, folders } = said else {
+        let PiSaid::Above {
+            name: found,
+            folders,
+        } = said
+        else {
             panic!("{name}: {said:?}");
         };
-        assert!(found.eq_ignore_ascii_case(name) && folders == 1, "{name}: {found} {folders}");
+        assert!(
+            found.eq_ignore_ascii_case(name) && folders == 1,
+            "{name}: {found} {folders}"
+        );
     }
     let folder = made();
     crate::door::symlink("/no/such/target", folder.path().join(".git")).unwrap();
     assert_eq!(
         above_clear(&real(folder.path()), &Looks::door()),
-        Err(PiSaid::Above { name: ".git", folders: 0 })
+        Err(PiSaid::Above {
+            name: ".git",
+            folders: 0
+        })
     );
 }
 
@@ -150,7 +192,8 @@ fn each_name_of_the_table_above_the_root_is_found() {
 #[test]
 fn a_lookup_above_that_fails_and_a_folder_that_cannot_be_resolved_are_refusals() {
     let folder = made();
-    let denied = |_: &Path| -> io::Result<Found> { Err(io::Error::from(io::ErrorKind::PermissionDenied)) };
+    let denied =
+        |_: &Path| -> io::Result<Found> { Err(io::Error::from(io::ErrorKind::PermissionDenied)) };
     let looks = Looks {
         lstat: &denied,
         ..Looks::door()
@@ -189,14 +232,18 @@ fn a_ground_is_a_real_folder_of_the_root_and_nothing_else_is() {
     let looks = Looks::door();
     let link = root.path().join("link");
     crate::door::symlink(&ground, &link).unwrap();
-    assert_eq!(root.ground_with(&link, &looks).map(drop), not(NotGround::Link));
+    assert_eq!(
+        root.ground_with(&link, &looks).map(drop),
+        not(NotGround::Link)
+    );
     assert_eq!(
         root.ground_with(&ground.join("missing"), &looks).map(drop),
         not(NotGround::Missing)
     );
     crate::door::write(root.path().join("a-file"), "").unwrap();
     assert_eq!(
-        root.ground_with(&root.path().join("a-file"), &looks).map(drop),
+        root.ground_with(&root.path().join("a-file"), &looks)
+            .map(drop),
         not(NotGround::NotFolder)
     );
     assert_eq!(
@@ -209,7 +256,10 @@ fn a_ground_is_a_real_folder_of_the_root_and_nothing_else_is() {
         not(NotGround::Outside)
     );
     let moved = Root::at(root.path(), Identity(0, 0));
-    assert_eq!(moved.ground_with(&ground, &looks).map(drop), not(NotGround::RootChanged));
+    assert_eq!(
+        moved.ground_with(&ground, &looks).map(drop),
+        not(NotGround::RootChanged)
+    );
 }
 
 /// Rule 3: a `.git` between a window's folder and the root is a real folder with no `commondir`,
@@ -225,14 +275,23 @@ fn a_git_between_the_folder_and_the_root_is_a_real_folder_with_no_commondir() {
     crate::door::make_dir(&git).unwrap();
     root.ground_with(&project, &looks).unwrap();
     crate::door::write(git.join("commondir"), "../../elsewhere").unwrap();
-    assert_eq!(root.ground_with(&project, &looks).map(drop), not(NotGround::GitCommondir));
+    assert_eq!(
+        root.ground_with(&project, &looks).map(drop),
+        not(NotGround::GitCommondir)
+    );
     crate::door::remove(git.join("commondir")).unwrap();
     crate::door::remove(&git).unwrap();
     crate::door::write(&git, "gitdir: /elsewhere").unwrap();
-    assert_eq!(root.ground_with(&project, &looks).map(drop), not(NotGround::GitFile));
+    assert_eq!(
+        root.ground_with(&project, &looks).map(drop),
+        not(NotGround::GitFile)
+    );
     crate::door::remove(&git).unwrap();
     crate::door::symlink(folder.path(), &git).unwrap();
-    assert_eq!(root.ground_with(&project, &looks).map(drop), not(NotGround::GitLink));
+    assert_eq!(
+        root.ground_with(&project, &looks).map(drop),
+        not(NotGround::GitLink)
+    );
 }
 
 /// The one table: every name of `reads.json` is looked for, Node's and the other harnesses'

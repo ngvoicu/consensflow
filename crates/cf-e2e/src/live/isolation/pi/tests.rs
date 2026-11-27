@@ -63,7 +63,10 @@ fn an_oauth_seed_holds_the_access_token_and_its_expiry_and_no_refresh_token() {
 #[test]
 fn a_command_key_and_a_key_holding_a_variable_are_refused_saying_neither() {
     for (key, refused) in [
-        ("!security find-generic-password -w DECOY-CMD-MARK", PiSaid::KeyIsCommand),
+        (
+            "!security find-generic-password -w DECOY-CMD-MARK",
+            PiSaid::KeyIsCommand,
+        ),
         ("sk-DECOY-${DECOY_VAR}-tail", PiSaid::KeyHoldsVariable),
         ("prefix$DECOY_VAR", PiSaid::KeyHoldsVariable),
     ] {
@@ -71,7 +74,10 @@ fn a_command_key_and_a_key_holding_a_variable_are_refused_saying_neither() {
         let said = seed(&text, "openrouter", NOW, hours(1), &pin().catalog).unwrap_err();
         assert_eq!(said, refused, "{key}");
         let words = said.to_string();
-        assert!(!words.contains("DECOY") && !words.contains("security"), "{words}");
+        assert!(
+            !words.contains("DECOY") && !words.contains("security"),
+            "{words}"
+        );
     }
 }
 
@@ -106,7 +112,10 @@ fn no_login_for_the_provider_names_only_catalog_providers_and_counts_the_others(
             others: 1
         }
     );
-    assert!(!said.to_string().contains("someones-own-provider"), "{said}");
+    assert!(
+        !said.to_string().contains("someones-own-provider"),
+        "{said}"
+    );
 }
 
 /// Row 8: a login that runs short is refused in the fixed words: how long it has left, how long the
@@ -122,7 +131,10 @@ fn a_login_that_runs_short_is_refused_in_the_fixed_words() {
         }
     );
     let words = said.to_string();
-    assert!(words.contains("has 3 h left") && words.contains("needs 4 h"), "{words}");
+    assert!(
+        words.contains("has 3 h left") && words.contains("needs 4 h"),
+        "{words}"
+    );
     assert!(words.contains("renew it by running pi once"), "{words}");
     assert!(!words.contains("DECOY"), "{words}");
 }
@@ -130,6 +142,9 @@ fn a_login_that_runs_short_is_refused_in_the_fixed_words() {
 /// The provider of a Pi model is what comes before its first `/`.
 #[test]
 fn a_pi_model_is_on_the_provider_before_its_first_slash() {
-    assert_eq!(provider_of("openrouter/meta/muse-spark-1.3").as_deref(), Some("openrouter"));
+    assert_eq!(
+        provider_of("openrouter/meta/muse-spark-1.3").as_deref(),
+        Some("openrouter")
+    );
     assert_eq!(provider_of("gpt"), None);
 }

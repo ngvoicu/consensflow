@@ -1066,7 +1066,9 @@ pub fn window_admitted_in(
     // A program started on Pi's script by its whole path (`node <script>`, as an npm shim is
     // opened) is Pi too.
     let program = match (&program, args.first()) {
-        (spawn::Program::Plain, Some(first)) if crate::live::own_pi::is_a_copy(Path::new(first)) => {
+        (spawn::Program::Plain, Some(first))
+            if crate::live::own_pi::is_a_copy(Path::new(first)) =>
+        {
             spawn::Program::Harness("pi")
         }
         _ => program,
@@ -1097,7 +1099,8 @@ pub fn window_admitted_in(
             pi_words(args, own, &env).map_err(said)
         }
         spawn::Program::Harness(other) if pi.is_some() => {
-            let harness = crate::live::Harness::from_name(other).unwrap_or(crate::live::Harness::Claude);
+            let harness =
+                crate::live::Harness::from_name(other).unwrap_or(crate::live::Harness::Claude);
             Err(crate::live::pi_said::PiSaid::MixedAtRelay { other: harness }.to_string())
         }
         program => spawn::has_update_switches(&program, &env),
@@ -1156,7 +1159,9 @@ pub fn pi_words(
                 let given = PathBuf::from(value()?);
                 let runs = own.root().path().join("agent");
                 if given != runs || agent.as_ref().is_some_and(|agent| *agent != runs) {
-                    return Err(PiSaid::WordFile { flag: "--agent-dir" });
+                    return Err(PiSaid::WordFile {
+                        flag: "--agent-dir",
+                    });
                 }
             }
             _ => return Err(PiSaid::UnknownWord),

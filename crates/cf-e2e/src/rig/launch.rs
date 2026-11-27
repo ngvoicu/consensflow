@@ -149,7 +149,13 @@ impl Rig {
         )?;
         let (mut daemon, start_line) = start_daemon(&config, &cf, &env, &root, &daemon_in)?;
         let (mut host, host_output, host_env) = start_host(&pane_host, &env)?;
-        let shared = route(&mut daemon, &mut host, host_output, host_env, own_pi.clone())?;
+        let shared = route(
+            &mut daemon,
+            &mut host,
+            host_output,
+            host_env,
+            own_pi.clone(),
+        )?;
 
         // The rig owns its home from here on: it goes with it.
         if let Some(scratch) = scratch {
@@ -361,7 +367,10 @@ mod tests {
             super::daemon_cwd(None, Some(Path::new("/case/folder"))).unwrap(),
             PathBuf::from("/case/folder")
         );
-        assert_eq!(super::daemon_cwd(None, None).unwrap(), crate::checkout::root());
+        assert_eq!(
+            super::daemon_cwd(None, None).unwrap(),
+            crate::checkout::root()
+        );
     }
     use super::*;
 

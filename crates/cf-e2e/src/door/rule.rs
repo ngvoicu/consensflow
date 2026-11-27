@@ -2089,8 +2089,11 @@ fn the_rule_finds_a_read_in_the_ground_a_pi_start_outside_run_pi_and_npm_outside
             .collect()
     };
     assert!(
-        classes("src/live/ground.rs", "fn f() { let _ = std::fs::symlink_metadata(p); }")
-            .contains(&Class::Read),
+        classes(
+            "src/live/ground.rs",
+            "fn f() { let _ = std::fs::symlink_metadata(p); }"
+        )
+        .contains(&Class::Read),
         "a raw read in the ground's check"
     );
     for start in [
@@ -2104,17 +2107,27 @@ fn the_rule_finds_a_read_in_the_ground_a_pi_start_outside_run_pi_and_npm_outside
         );
     }
     assert!(
-        classes("src/live/machine.rs", "fn f() { let _ = Run::harness(\"claude\", program); }")
-            .is_empty(),
+        classes(
+            "src/live/machine.rs",
+            "fn f() { let _ = Run::harness(\"claude\", program); }"
+        )
+        .is_empty(),
         "a start of another harness by its own door"
     );
     assert!(
-        classes("src/live/machine.rs", "fn f() { let _ = Run::pi(&own, &ground); }").is_empty(),
+        classes(
+            "src/live/machine.rs",
+            "fn f() { let _ = Run::pi(&own, &ground); }"
+        )
+        .is_empty(),
         "Run::pi is the one door"
     );
     let npm = "fn f() { let _ = crate::door::npm::install(a, b, c, d, e); }";
     assert!(classes("src/live/machine.rs", npm).contains(&Class::Operation));
-    assert!(classes("src/live/own_pi.rs", npm).is_empty(), "the npm door's one caller");
+    assert!(
+        classes("src/live/own_pi.rs", npm).is_empty(),
+        "the npm door's one caller"
+    );
 }
 
 #[test]

@@ -399,7 +399,12 @@ fn every_harness_found_runs_on_a_home_of_the_runs_own_but_for_the_two_that_are_n
     // The windows of Codex and Devin (where it is known how) run on a home with a copy of the
     // login: not a case's to remember to make. Pi's is the run's own Pi's, made by
     // `installed_pi` alone (K4): a home of the machine's Pi is refused.
-    assert!(with_homes(Installed::at(Harness::Pi, "/opt/bin/h", "/home/me"), PLANNED, true).is_err());
+    assert!(with_homes(
+        Installed::at(Harness::Pi, "/opt/bin/h", "/home/me"),
+        PLANNED,
+        true
+    )
+    .is_err());
     let mut isolated = vec![Harness::Codex];
     if cfg!(unix) {
         isolated.push(Harness::Devin);
