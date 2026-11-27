@@ -45,6 +45,10 @@ pub fn start(
             cwd.display()
         )));
     }
+    if harness == Harness::Pi {
+        // Pi reads what is above its folder (T-2408).
+        crate::live::above::refuse_if_held(cwd)?;
+    }
     Run::operation("renewal", program)
         .args(words)
         .vars(account.iter().cloned())
@@ -112,4 +116,36 @@ pub fn is_link(path: &Path) -> bool {
     }
     #[cfg(not(windows))]
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::time::Duration;
+
+    use crate::live::renew::TestMachine;
+    use crate::live::Harness;
+
+    /// T-2408 round 2: the one-shot Pi of a renewal reads what is above its folder like any Pi, so
+    /// it starts only where nothing is: a held ancestor refuses it before the program is started.
+    #[test]
+    fn the_renewals_pi_is_not_started_where_something_is_above_its_folder() {
+        let top = crate::door::made("t-above-").unwrap();
+        crate::door::write(top.path().join("AGENTS.md"), "above").unwrap();
+        let cwd = top.path().join("run");
+        crate::door::make_dir(&cwd).unwrap();
+        let machine = TestMachine::signalled(Some("zeewin2")).unwrap();
+        let refused = super::start(
+            &machine,
+            Harness::Pi,
+            Path::new("a-program-that-is-never-started"),
+            &[],
+            &[],
+            &cwd,
+            Duration::from_secs(5),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(refused.contains("AGENTS.md"), "{refused}");
+    }
 }

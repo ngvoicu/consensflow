@@ -186,6 +186,8 @@ fn a_rig_that_clears_the_environment_still_runs_each_harness_on_a_home_of_the_ru
     let projects = PathBuf::from(rig.project_home().expect("the rig has a project home"));
     assert!(!projects.starts_with(home), "{}", projects.display());
     assert!(projects.is_dir(), "{}", projects.display());
+    // The daemon's first read of Pi's models starts Pi where the daemon runs: the same folder.
+    assert_eq!(rig.daemon_cwd(), projects.as_path());
     assert_eq!(
         Some(projects.as_path()),
         pi.parent().and_then(Path::parent).map(|made| made.join("project-home")).as_deref()

@@ -304,14 +304,22 @@ fn a_pi_members_window_has_everything_bare_pi_has_in_the_same_folder() -> Result
     })?;
     let home = users.path().join("home");
     user_config(&home)?;
+    // The project folders are below a folder of the case's own, with nothing above it that Pi
+    // reads (its own user configuration is in `home`, which is a folder above nothing here): the
+    // bare window and the member open in the same folder, and the daemon reads Pi's models there
+    // (T-2408: the kit's one checked base).
+    let projects = users.path().join("projects");
+    cf_e2e::door::make_dir(&projects)?;
     let config = live::rig(std::slice::from_ref(&install), FAKE_AGENT)
+        .project_home(&projects)
+        .daemon_cwd(&projects)
         .var("HOME", home.to_string_lossy())
         .var("USERPROFILE", home.to_string_lossy())
         .var("PI_OFFLINE", "1")
         .var("PI_TELEMETRY", "0")
         .var("OPENROUTER_API_KEY", "not-a-key");
     let rig = Rig::start(config)?;
-    let folder = live_folder_in(&home, FOLDER)?;
+    let folder = live_folder_in(&projects, FOLDER)?;
     let mut checks = Vec::new();
     for (at, case) in CASES.iter().enumerate() {
         project_config(&folder, &home.join("mcp-server.mjs"), case.project_append)?;

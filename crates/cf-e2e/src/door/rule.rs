@@ -138,6 +138,7 @@ const PATH_READS: &[&str] = &[
 /// programs, which read the folders they made; the unit tests of a held file are not read.
 const READS_HELD: &[&str] = &[
     "src/live/isolation",
+    "src/live/above.rs",
     "src/live/login",
     "src/live/launcher",
     "src/live/layout.rs",
@@ -2034,6 +2035,19 @@ fn xtasks_live_run_names_no_program_of_its_own_and_the_door_holds_what_it_is_mad
 fn the_rule_finds_a_read_outside_the_readers_and_an_account_asked_for_outside_its_files() {
     let held = |text: &str| read_as("src/live/isolation.rs", text, false, &[], false);
     let elsewhere = |text: &str| read_as("src/live/members.rs", text, false, &[], false);
+    // The module that looks above a Pi window's folder (T-2408) is a held file: a raw read there
+    // is found.
+    let above = read_as(
+        "src/live/above.rs",
+        "fn f() { let _ = std::fs::symlink_metadata(p); }",
+        false,
+        &[],
+        false,
+    );
+    assert!(
+        above.iter().any(|found| found.class == Class::Read),
+        "a raw read in src/live/above.rs is not found: {above:?}"
+    );
     for text in [
         "fn f() { let _ = std::fs::read(p); }",
         "fn f() { let _ = fs::read_to_string(p); }",

@@ -9,6 +9,11 @@ kpi-lib-isolation = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "liv
 kpi-lib-homes = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "rig::homes"]
 kpi-lib-agents = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::agents::tests::a_list_that_failed"]
 kpi-lib-above = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::above"]
+kpi-lib-launch = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "rig::launch"]
+kpi-lib-door = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "door::k3_tests::a_pi_window"]
+kpi-lib-agents-words = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::agents::tests::what_is_printed"]
+kpi-lib-rule = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "door::rule::the_rule_finds_a_read"]
+kpi-lib-renew = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "door::renewal::tests::the_renewals_pi"]
 kpi-test-rig-homes = ["cargo", "test", "--offline", "-p", "cf-e2e", "--test", "rig", "a_rig_that_clears_the_environment"]
 
 [[plant]]
@@ -96,3 +101,93 @@ runs = ["kpi-lib-agents"]
 file = "crates/cf-e2e/src/live/agents.rs"
 find = '''            Some(why) if !why.is_empty() => format!("it lists no model: {why}"),'''
 replace = '''            Some(why) if !why.is_empty() => "it lists no model".to_owned(),'''
+
+# Round 2 (T-2413's seven findings).
+
+[[plant]]
+name = "kit pi isolation: the daemon runs in the checkout whatever folder a home names"
+meant = "the_daemon_runs_in_the_folder_a_home_names_over_the_checkout_and_in_the_checkout_else"
+runs = ["kpi-lib-launch"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/rig/launch.rs"
+find = '''    home.or(case)
+        .map_or_else(crate::checkout::root, Path::to_path_buf)'''
+replace = '''    let _ = (home, case);
+    crate::checkout::root()'''
+
+[[plant]]
+name = "kit pi isolation: a Pi window is opened wherever its folder is"
+meant = "a_pi_window_is_opened_only_where_nothing_is_above_its_folder"
+runs = ["kpi-lib-door"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/door.rs"
+find = '''            if program == spawn::Program::Harness("pi") {'''
+replace = '''            if false && program == spawn::Program::Harness("pi") {'''
+
+[[plant]]
+name = "kit pi isolation: a lookup that cannot be made is a clear"
+meant = "a_lookup_that_cannot_be_made_is_a_refusal_naming_the_folder_never_a_clear"
+runs = ["kpi-lib-above"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/above.rs"
+find = '''            let found = look(&place).map_err(|failed| {'''
+replace = '''            let found = look(&place).or(Ok::<bool, String>(false)).map_err(|failed| {'''
+
+[[plant]]
+name = "kit pi isolation: a folder that cannot be resolved is looked at as spelled"
+meant = "a_folder_that_cannot_be_resolved_is_a_refusal_naming_it"
+runs = ["kpi-lib-above"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/above.rs"
+find = '''    let real = canonical(start)
+        .map_err(|failed| format!("{} cannot be resolved ({failed})", start.display()))?;'''
+replace = '''    let real = canonical(start).unwrap_or_else(|_| start.to_path_buf());'''
+
+[[plant]]
+name = "kit pi isolation: Git metadata above the run folder is not looked for"
+meant = "git_metadata_above_the_run_folder_is_refused_as_the_loader_reads_it"
+runs = ["kpi-lib-above"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/above.rs"
+find = '''    ".git",
+    ".cognition",'''
+replace = '''    ".cognition",
+    ".cognition2",'''
+
+[[plant]]
+name = "kit pi isolation: Pi's own words are printed with the reason a list came empty"
+meant = "what_is_printed_of_a_reason_holds_no_path_no_name_and_nothing_pi_said"
+runs = ["kpi-lib-agents-words"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/agents.rs"
+find = '''        Some((own, _)) => (own, true),'''
+replace = '''        Some(_) => (why, true),'''
+
+[[plant]]
+name = "kit pi isolation: the door audit does not read the module that looks above a folder"
+meant = "the_rule_finds_a_read_outside_the_readers_and_an_account_asked_for_outside_its_files"
+runs = ["kpi-lib-rule"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/door/rule.rs"
+find = '''    "src/live/above.rs",
+'''
+replace = ''
+
+[[plant]]
+name = "kit pi isolation: the renewal's Pi is started wherever its folder is"
+meant = "the_renewals_pi_is_not_started_where_something_is_above_its_folder"
+runs = ["kpi-lib-renew"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/door/renewal.rs"
+find = '''    if harness == Harness::Pi {
+        // Pi reads what is above its folder (T-2408).'''
+replace = '''    if false && harness == Harness::Pi {
+        // Pi reads what is above its folder (T-2408).'''

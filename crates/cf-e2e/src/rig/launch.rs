@@ -2,7 +2,7 @@
 //! by the start line in its log), the pane host, and the routers between them.
 
 use std::io::BufReader;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ChildStdout;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, OnceLock};
@@ -62,7 +62,10 @@ impl Rig {
         let (homes, home_vars) = Homes::start(&config)?;
         // Where a harness that reads what is above its folder says the project folders are made,
         // that, and not the person's home.
-        let project_home = homes.project_home()?.or_else(|| config.project_home.clone());
+        let project_home_of_homes = homes.project_home()?;
+        let project_home = project_home_of_homes
+            .clone()
+            .or_else(|| config.project_home.clone());
         // A home of its own, which goes if the rig never starts; or the one it is
         // to resume on. In the machine's temp folder, whatever the rig is built for: the
         // real harnesses' windows open in no git repository there, where a home under the
@@ -120,7 +123,8 @@ impl Rig {
             &copies,
         )?;
         let pane_host = bundle::copy_of(cf::pane_host()?, &copies)?;
-        let (mut daemon, start_line) = start_daemon(&config, &cf, &env, &root)?;
+        let daemon_in = daemon_cwd(project_home_of_homes.as_deref(), config.daemon_cwd.as_deref());
+        let (mut daemon, start_line) = start_daemon(&config, &cf, &env, &root, &daemon_in)?;
         let (mut host, host_output, host_env) = start_host(&pane_host, &env)?;
         let shared = route(&mut daemon, &mut host, host_output, host_env)?;
 
@@ -143,6 +147,7 @@ impl Rig {
             homes,
             reports: config.reports,
             project_home,
+            daemon_in,
             case,
             judged,
             keep_root: false,
@@ -157,17 +162,31 @@ impl Rig {
 
 /// The daemon under test, started and held to being the native one: its handle
 /// line read, and its start line in its log, which says what runtime it is.
+/// The folder the daemon runs in: the checkout, as it always did, unless a home of the run names
+/// the folder its windows' projects are made below (a Pi run's own) or the case names one
+/// ([`Config::daemon_cwd`]). The daemon's first read of Pi's models starts Pi in this folder, and
+/// Pi reads the context files and skills of every folder above its own (T-2408): so that folder
+/// must have nothing of the person's above it, and a folder given here is looked at first.
+fn daemon_cwd(home: Option<&Path>, case: Option<&Path>) -> PathBuf {
+    home.or(case)
+        .map_or_else(crate::checkout::root, Path::to_path_buf)
+}
+
 fn start_daemon(
     config: &Config,
     cf: &Path,
     env: &[(String, String)],
     root: &Path,
+    cwd: &Path,
 ) -> Result<(Daemon, StartLine)> {
     let env = daemon_environment(config, env, root);
     let env = env.as_slice();
+    if cwd != crate::checkout::root() {
+        crate::live::above::refuse_if_held(cwd)?;
+    }
     let mut daemon = match &config.daemon {
-        Some(program) => Daemon::run(program, [] as [&str; 0], env.iter().cloned())?,
-        None => Daemon::run(cf, ["ui", "--json", "--no-open"], env.iter().cloned())?,
+        Some(program) => Daemon::run_in(program, [] as [&str; 0], env.iter().cloned(), cwd)?,
+        None => Daemon::run_in(cf, ["ui", "--json", "--no-open"], env.iter().cloned(), cwd)?,
     };
     let log = Path::new(var(env, "CONSENSFLOW_HOME")).join("daemon.log");
     let handle = daemon.handle(READY).map_err(|failed| {
@@ -305,6 +324,18 @@ fn route(
 
 #[cfg(test)]
 mod tests {
+
+    /// T-2408 round 2: the daemon's first Pi read runs in the checkout unless a folder is given.
+    #[test]
+    fn the_daemon_runs_in_the_folder_a_home_names_over_the_checkout_and_in_the_checkout_else() {
+        let folder = PathBuf::from("/run/project-home");
+        assert_eq!(super::daemon_cwd(Some(&folder), None), folder);
+        assert_eq!(
+            super::daemon_cwd(None, Some(Path::new("/case/folder"))),
+            PathBuf::from("/case/folder")
+        );
+        assert_eq!(super::daemon_cwd(None, None), crate::checkout::root());
+    }
     use super::*;
 
     #[test]

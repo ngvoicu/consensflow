@@ -150,10 +150,27 @@ impl Daemon {
         A: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
+        Self::run_in(program, args, vars, checkout::root())
+    }
+
+    /// [`Daemon::run`] in the folder `cwd`.
+    pub fn run_in<I, K, V, A, S>(
+        program: impl AsRef<OsStr>,
+        args: A,
+        vars: I,
+        cwd: impl AsRef<std::path::Path>,
+    ) -> Result<Self>
+    where
+        I: IntoIterator<Item = (K, V)>,
+        K: AsRef<OsStr>,
+        V: AsRef<OsStr>,
+        A: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
         let mut process = Run::new(program)
             .args(args)
             .vars(vars)
-            .cwd(checkout::root())
+            .cwd(cwd.as_ref())
             .spawn()?;
         let output = process.take_output();
         Ok(Self { process, output })

@@ -1057,7 +1057,20 @@ pub fn window_admitted(
         spawn::Program::Cargo => {
             Err("the window's program is cargo, which only its door starts".into())
         }
-        program => spawn::has_update_switches(&program, &env),
+        program => {
+            spawn::has_update_switches(&program, &env)?;
+            // Pi reads the context files and the skills of every folder above its own and sends
+            // them to its model (T-2408): a Pi window is opened only where nothing of the kind is
+            // above its folder, whoever asks (the daemon, the rig's `open_pane`, a case's project).
+            if program == spawn::Program::Harness("pi") {
+                let cwd = body["cwd"]
+                    .as_str()
+                    .ok_or_else(|| "a Pi window names no folder to open in".to_owned())?;
+                crate::live::above::refuse_if_held_above(Path::new(cwd))
+                    .map_err(|failed| failed.to_string())?;
+            }
+            Ok(())
+        }
     }
 }
 

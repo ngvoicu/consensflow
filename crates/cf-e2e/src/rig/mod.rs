@@ -154,9 +154,20 @@ pub struct Config {
     /// The person's home, where a live case makes its project folders below: a field of the
     /// rig's, in no environment ([`Config::project_home`]).
     project_home: Option<PathBuf>,
+    /// A folder the daemon runs in instead of the checkout (looked at before it starts): a live
+    /// case that reads Pi's models on its own home ([`Config::daemon_cwd`]).
+    daemon_cwd: Option<PathBuf>,
 }
 
 impl Config {
+    /// With the daemon run in `folder`, not the checkout: Pi's first read of its models starts
+    /// there, so nothing of the person's may be above it. The rig looks before it starts.
+    #[must_use]
+    pub fn daemon_cwd(mut self, folder: impl Into<PathBuf>) -> Self {
+        self.daemon_cwd = Some(folder.into());
+        self
+    }
+
     /// With the project folders of a live case made below `home`, the person's: the rig keeps it
     /// as a field, and no program of the rig is told it (T-2000 finding 1).
     #[must_use]
@@ -189,6 +200,7 @@ impl Config {
             case: None,
             judged: false,
             project_home: None,
+            daemon_cwd: None,
         }
     }
 
@@ -478,6 +490,8 @@ pub struct Rig {
     reports: Option<PathBuf>,
     /// The person's home a live case's project folders are made below ([`Config::project_home`]).
     project_home: Option<PathBuf>,
+    /// The folder the daemon was started in.
+    daemon_in: PathBuf,
     /// The case that started it, as its report names it ([`Config::case`]).
     case: String,
     /// Whether its case is judged by what it returns, and whether it has failed
@@ -535,6 +549,12 @@ impl Rig {
     /// The folder a live case makes its project folders below: the person's home, which the
     /// kit names for that and for nothing else ([`Config::project_home`]); the rig's own `HOME`
     /// where none is named. It is in no environment, and a window's `HOME` is never the person's.
+    pub fn daemon_cwd(&self) -> &Path {
+        &self.daemon_in
+    }
+
+    /// The folder a live case makes its project folders below (see [`Rig::daemon_cwd`] for
+    /// where the daemon runs).
     pub fn project_home(&self) -> Option<&str> {
         self.project_home
             .as_deref()

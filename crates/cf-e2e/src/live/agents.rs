@@ -823,6 +823,79 @@ fn listed_by(rig: &Rig, harness: Harness) -> std::result::Result<Vec<Listed>, St
     listing(&answer["listing"], harness)
 }
 
+/// The reason a read of a list failed, as the kit prints it (T-2408): what the daemon says in its
+/// own words before it quotes Pi's (`IT_SAID`), and nothing after. In those words every name that
+/// Pi's folder gave (custom providers, packages, extensions: a package can be a path or a
+/// repository of the person's, an extension a file in their home) is taken out and its kind
+/// stays with a count; any other word that holds a `/`, a `\\`, a `~` or a drive is a path and
+/// goes as `<path>` (but `/login`, which is the hint); the whole is cut at 400 characters. Pi's own
+/// words are never printed: an extension's error can hold a path of the person's, a login.
+/// The mark the daemon puts between its own words and the words of Pi it quotes.
+const IT_SAID: &str = "; it said:\n";
+
+fn kit_words(why: &str) -> String {
+    const CUT: usize = 400;
+    let (own, pi_said) = match why.split_once(IT_SAID) {
+        Some((own, _)) => (own, true),
+        None => (why, false),
+    };
+    let mut said = String::new();
+    let mut rest = own;
+    while let Some(open) = rest.find(" (") {
+        said.push_str(&rest[..open]);
+        let inside = &rest[open + 2..];
+        let Some(close) = inside.find(");").or_else(|| inside.find(')')) else {
+            rest = &inside[inside.len()..];
+            break;
+        };
+        let kinds: Vec<String> = ["custom providers", "packages", "extensions", "a key in the environment for"]
+            .iter()
+            .filter(|kind| inside[..close].contains(**kind))
+            .map(|kind| format!("{kind} ({} named)", names_after(&inside[..close], kind)))
+            .collect();
+        if kinds.is_empty() {
+            said.push_str(" (details not printed)");
+        } else {
+            said.push_str(&format!(" ({})", kinds.join("; ")));
+        }
+        rest = &inside[close + 1..];
+    }
+    said.push_str(rest);
+    let said = said
+        .split(' ')
+        .map(|word| {
+            let bare = word.trim_matches(|c: char| ",.;:()\"'".contains(c));
+            let path_like = bare.contains('/') || bare.contains('\\') || bare.starts_with('~');
+            if path_like && bare != "/login" {
+                word.replace(bare, "<path>")
+            } else {
+                word.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut said = said;
+    if pi_said {
+        said.push_str(" (Pi's own words are not printed)");
+    }
+    if said.chars().count() > CUT {
+        said = said.chars().take(CUT).collect();
+    }
+    said
+}
+
+/// How many names stand after `kind` in `inside`, up to the next kind or the end.
+fn names_after(inside: &str, kind: &str) -> usize {
+    let from = inside.find(kind).map_or(0, |at| at + kind.len());
+    let kinds = ["custom providers", "packages", "extensions", "a key in the environment for"];
+    let to = kinds
+        .iter()
+        .filter_map(|other| inside[from..].find(*other).map(|at| from + at))
+        .min()
+        .unwrap_or(inside.len());
+    inside[from..to].split(',').filter(|name| !name.trim().trim_matches(';').is_empty()).count()
+}
+
 fn listing(listing: &Value, harness: Harness) -> std::result::Result<Vec<Listed>, String> {
     if harness == Harness::Muse && listing["freshness"]["state"] != "fresh" {
         return Err("Muse did not return a fresh account model list".to_owned());
@@ -832,7 +905,7 @@ fn listing(listing: &Value, harness: Harness) -> std::result::Result<Vec<Listed>
         // A read that failed lists no model and says why (`ModelListing::failed`): the reason is
         // the daemon's own words, which a person reads to mend the run (T-2408).
         return Err(match listing["freshness"]["why"].as_str().map(str::trim) {
-            Some(why) if !why.is_empty() => format!("it lists no model: {why}"),
+            Some(why) if !why.is_empty() => format!("it lists no model: {}", kit_words(why)),
             _ => "it lists no model".to_owned(),
         });
     };
@@ -1037,6 +1110,30 @@ mod tests {
         // Where the daemon gave no reason, the old words stand.
         let bare = json!({"freshness": {"state": "fresh"}, "models": []});
         assert_eq!(super::listing(&bare, Harness::Pi).unwrap_err(), "it lists no model");
+    }
+
+    /// T-2408 round 2: what the kit prints of a failed list's reason is the daemon's own words
+    /// before Pi's, with every name and path in them taken out; Pi's words (an extension's error
+    /// can hold a path of the person's, a login) are never printed.
+    #[test]
+    fn what_is_printed_of_a_reason_holds_no_path_no_name_and_nothing_pi_said() {
+        let hint = "Pi lists no model. Log in inside Pi with /login, or check Pi's settings.";
+        assert_eq!(super::kit_words(hint), hint);
+        let said = super::kit_words(
+            "Pi lists no model (custom providers acme-llm; packages npm:@acme/pi-x, git:github.com/me/x; \
+             extensions /Users/review-person/.pi/agent/extensions/e.ts). Log in inside Pi with /login, or check Pi's settings.",
+        );
+        assert!(!said.contains("review-person") && !said.contains("acme"), "{said}");
+        assert!(said.contains("custom providers") && said.contains("extensions"), "{said}");
+        assert!(said.ends_with("Log in inside Pi with /login, or check Pi's settings."), "{said}");
+        let after = super::kit_words(
+            "Pi was still loading its models: it ended; it said:\nCannot load module /Users/review-person/Projects/loader.js sk-or-v1-abcdef",
+        );
+        assert!(!after.contains("review-person") && !after.contains("sk-or") && !after.contains("Cannot load"), "{after}");
+        assert!(after.contains("Pi's own words are not printed"), "{after}");
+        let bare = super::kit_words("pi did not answer within 20 s at C:\\Users\\person\\bin\\pi.exe");
+        assert!(!bare.contains("person"), "{bare}");
+        assert!(super::kit_words(&"x ".repeat(2000)).len() <= 400);
     }
 
     #[test]
