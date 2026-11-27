@@ -24771,6 +24771,12 @@ const outline = (page, selector, leave = []) =>
         'colspan',
         'placeholder',
       ]
+      // A time of day said in words ("until 18:30", "Tue 11:00", "Nov 30, 11:00") is the clock's.
+      const timeless = (words) =>
+        words.replace(
+          /(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) |[A-Z][a-z]{2} [0-9]{1,2}, )?[0-9]{2}:[0-9]{2}/g,
+          '(time)',
+        )
       const lines = []
       const walk = (node, depth) => {
         if (leave.some((skipped) => node.matches(skipped))) return
@@ -24793,7 +24799,9 @@ const outline = (page, selector, leave = []) =>
           .join(' ')
         const text = ticking ? '(clock)' : words
         lines.push(
-          `${'  '.repeat(depth)}${node.tagName.toLowerCase()} ${said.join(' ')}${text ? ` "${text}"` : ''}`,
+          timeless(
+            `${'  '.repeat(depth)}${node.tagName.toLowerCase()} ${said.join(' ')}${text ? ` "${text}"` : ''}`,
+          ),
         )
         if (node.classList.contains('terminal-host') || node.tagName.toLowerCase() === 'svg') return
         for (const child of node.children) walk(child, depth + 1)
