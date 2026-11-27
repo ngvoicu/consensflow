@@ -2198,3 +2198,25 @@ platforms = ["windows"]
 file = "install/install.ps1"
 find = '''        if (-not [string]::Equals($documentHash, $listedDocument, [StringComparison]::Ordinal)) {'''
 replace = '''        if ($false) {'''
+
+[[plant]]
+name = "installers: install.sh lists the bundle's files with a bare find"
+meant = "no system tool is called by a bare name, whether the script declares it or not"
+runs = [["node", "--test", "--test-name-pattern", "no system tool is called by a bare name", "tests/install-sh.test.mjs"]]
+platforms = ["macos"]
+
+[[plant.edit]]
+file = "install/install.sh"
+find = '''    "$find" "$1" -type f > "$tmp/bundle-files"'''
+replace = '''    find "$1" -type f > "$tmp/bundle-files"'''
+
+[[plant]]
+name = "installers: install.sh does not look for tr among the tools it needs up front"
+meant = "a system tool the install needs that this Mac lacks is named, and the installed app is left as it was"
+runs = [["node", "--test", "--test-name-pattern", "this Mac lacks is named", "tests/install-sh.test.mjs"]]
+platforms = ["macos"]
+
+[[plant.edit]]
+file = "install/install.sh"
+find = '''"$sw_vers" "$find" "$tr"; do'''
+replace = '''"$sw_vers" "$find"; do'''

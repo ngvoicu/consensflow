@@ -216,6 +216,13 @@ const SYSTEM_TOOLS = [
   .filter(([, name]) => name !== 'spctl' && name !== 'plistbuddy')
   .map(([whole, name]) => [whole, `${name}=${name}`])
 
+const SYSTEM_TOOLS_WITH_PATHS = [
+  ...readFileSync(INSTALL_SH, 'utf8')
+    .split('# system tools: begin\n')[1]
+    .split('# system tools: end')[0]
+    .matchAll(/\b(\w+)=(\/\S+)/g),
+].map(([, name, where]) => [name, where])
+
 function freshCase(
   replacements = [
     [REQUIREMENT, AD_HOC],
@@ -2285,6 +2292,49 @@ describe('install.sh', { skip: !mac && "the Mac's installer runs on macOS" }, ()
       )
       const PATH = standIns(at, broken)
       assertInstalled(at, await install(at, ['--version', '3.0.7'], { env: { PATH } }), '3.0.7')
+    })
+
+    test('no system tool is called by a bare name, whether the script declares it or not', async () => {
+      const at = freshCase(undefined, { fullPaths: true })
+      fakeApp(at.apps, '3.0.7-alpha.1')
+      // A stand-in that fails, under the name of every program the system's folders hold, is the
+      // only thing on PATH: a call by a bare name, of any program, is the stand-in's.
+      const bin = path.join(at.dir, 'every-name')
+      mkdirSync(bin)
+      const failing = path.join(bin, '.fails')
+      writeFileSync(failing, '#!/bin/sh\necho "${0##*/} was run by a bare name" >&2\nexit 99\n', {
+        mode: 0o755,
+      })
+      for (const folder of ['/usr/bin', '/bin', '/usr/sbin', '/sbin', '/usr/libexec']) {
+        for (const name of readdirSync(folder)) {
+          if (!existsSync(path.join(bin, name))) symlinkSync(failing, path.join(bin, name))
+        }
+      }
+      const ran = await install(at, ['--version', '3.0.7'], { env: { PATH: bin } })
+      assert.doesNotMatch(ran.out, /was run by a bare name/, ran.out)
+      assertInstalled(at, ran, '3.0.7')
+    })
+
+    test('a system tool the install needs that this Mac lacks is named, and the installed app is left as it was', async () => {
+      const missing = []
+      for (const tool of ['tr', 'find', 'awk', 'od', 'shasum']) {
+        const at = freshCase(undefined, { fullPaths: true })
+        const declared = SYSTEM_TOOLS_WITH_PATHS.find(([name]) => name === tool)
+        assert.ok(declared, `${tool} is declared among the system tools`)
+        const text = readFileSync(at.script, 'utf8').replace(
+          `${tool}=${declared[1]}`,
+          `${tool}=${path.join(at.dir, 'absent', tool)}`,
+        )
+        writeFileSync(at.script, text)
+        fakeApp(at.apps, '3.0.7-alpha.1')
+        const ran = await install(at, ['--version', '3.0.7'])
+        try {
+          assertKept(at, ran, new RegExp(`this Mac has no ${tool}\\b`), '3.0.7-alpha.1')
+        } catch (error) {
+          missing.push(`${tool}: ${error.message.split('\n')[0]}`)
+        }
+      }
+      assert.deepEqual(missing, [])
     })
 
     test('a host that quits under the install, with no marker to tell, ends it before the swap and leaves the installed app as it was', async () => {

@@ -498,7 +498,7 @@ main() {
     readlink=/usr/bin/readlink sed=/usr/bin/sed shasum=/usr/bin/shasum
     stat=/usr/bin/stat tr=/usr/bin/tr uname=/usr/bin/uname
     mount=/sbin/mount sysctl=/usr/sbin/sysctl spctl=/usr/sbin/spctl
-    plistbuddy=/usr/libexec/PlistBuddy plutil=/usr/bin/plutil sw_vers=/usr/bin/sw_vers
+    plistbuddy=/usr/libexec/PlistBuddy plutil=/usr/bin/plutil sw_vers=/usr/bin/sw_vers find=/usr/bin/find
     # system tools: end
     quit_wait=120
     inside="This shell runs inside ConsensFlow, and quitting ConsensFlow would end the install too. Run this from Terminal or another terminal app."
@@ -553,7 +553,7 @@ main() {
     if [ "$("$sysctl" -n hw.optional.arm64 2>/dev/null || echo 0)" != 1 ]; then
         refuse "ConsensFlow for Mac is made for Apple silicon (M1 and later); this Mac has an Intel processor."
     fi
-    for tool in "$curl" "$shasum" "$od" "$osascript" "$hdiutil" "$codesign" "$ditto" "$awk" "$stat" "$mount" "$plutil" "$sw_vers"; do
+    for tool in "$curl" "$shasum" "$od" "$osascript" "$hdiutil" "$codesign" "$ditto" "$awk" "$stat" "$mount" "$plutil" "$sw_vers" "$find" "$tr"; do
         command -v "$tool" >/dev/null 2>&1 || refuse "this Mac has no ${tool##*/}, which the install needs."
     done
 
@@ -804,7 +804,7 @@ hold_bundle_to_its_minimum() {
     if architectures=$("$plistbuddy" -c 'Print :LSMinimumSystemVersionByArchitecture' "$plist" 2>/dev/null); then
         printf '%s\n' "$architectures" | "$awk" -F' = ' '/ = / { gsub(/^ +/, "", $1); print ($2 == "" ? "?" : $2) " its LSMinimumSystemVersionByArchitecture (" $1 ")" }' >> "$list"
     fi
-    find "$1" -type f > "$tmp/bundle-files"
+    "$find" "$1" -type f > "$tmp/bundle-files"
     while IFS= read -r file; do
         macho_targets "$file" > "$tmp/targets" || true
         while IFS= read -r line; do
