@@ -879,4 +879,4 @@ pub fn links_leading_out(program: &Path) -> usize {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

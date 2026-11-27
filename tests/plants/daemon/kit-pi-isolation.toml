@@ -1,197 +1,580 @@
-# What a live Pi window reads from above its folder, and what the kit says of a list that came
-# empty (T-2408). Pi's resource loader walks up from its folder and reads the context files and
-# `.agents/skills` of every folder above, and a live run sends them to a real model: so a Pi run's
-# project folders are made below the run's own home, and the folders above that are looked at before
-# a window opens. A wrong result there is silent and sends a person's skills to a model.
+# The live kit's own Pi (K4, `live-kit-pi-of-its-own.md` section 9): each plant takes out one rule
+# of the proof table and names the test of that row that must fail. A wrong result there is silent
+# and costly: the account's Pi started, or its install locked or cleaned, or its files read into a
+# model's context, or a login of the account's copied beyond the one entry a run needs.
 
 [run]
-kpi-lib-isolation = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::isolation::tests::a_pi_run"]
-kpi-lib-homes = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "rig::homes"]
-kpi-lib-agents = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::agents::tests::a_list_that_failed"]
-kpi-lib-above = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::above"]
-kpi-lib-launch = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "rig::launch"]
-kpi-lib-door = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "door::k3_tests::a_pi_window"]
-kpi-lib-agents-words = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::agents::tests::what_is_printed"]
-kpi-lib-rule = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "door::rule::the_rule_finds_a_read"]
-kpi-lib-renew = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "door::renewal::tests::the_renewals_pi"]
-kpi-test-rig-homes = ["cargo", "test", "--offline", "-p", "cf-e2e", "--test", "rig", "a_rig_that_clears_the_environment"]
+k4-own-pi = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::own_pi::tests"]
+k4-ground = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::ground::tests"]
+k4-seed = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::isolation::pi::tests"]
+k4-isolation = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::isolation::tests::a_"]
+k4-seats = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::seats"]
+k4-members = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::members::tests::a_real_pi_beside"]
+k4-launch = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "rig::launch::tests"]
+k4-npm = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "door::npm"]
+k4-rule = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "door::rule::the_rule_finds_a_read_in_the_ground"]
+k4-agents = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::agents::tests::t1778_a_named_effort"]
+k4-rig = ["cargo", "test", "--offline", "-p", "cf-e2e", "--test", "rig", "own_pi::"]
 
 [[plant]]
-name = "kit pi isolation: a Pi window's project folders are below the person's home again"
-meant = "a_pi_runs_project_folders_are_made_below_the_runs_own_home_never_below_the_owners"
-runs = ["kpi-lib-isolation"]
+name = "kit pi own, row 1: the seal lets PI_MANAGED_INSTALL_ROOT through"
+meant = "a_version_read_given_pi_managed_install_root_is_refused_with_no_launch"
+runs = ["k4-own-pi"]
 
 [[plant.edit]]
-file = "crates/cf-e2e/src/live/isolation.rs"
-find = '''        if self.harness != Harness::Pi {
-            return Ok(None);
+file = "crates/cf-e2e/src/door/spawn.rs"
+find = '''        "PI_MANAGED_INSTALL_ROOT" => Some('''
+replace = '''        "PI_MANAGED_INSTALL_ROOT-PLANTED" => Some('''
+
+[[plant]]
+name = "kit pi own, row 1: the seal lets PI_PACKAGE_DIR through"
+meant = "a_version_read_given_pi_package_dir_is_refused_with_no_launch"
+runs = ["k4-own-pi"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/door/spawn.rs"
+find = '''        "PI_PACKAGE_DIR" => Some('''
+replace = '''        "PI_PACKAGE_DIR-PLANTED" => Some('''
+
+[[plant]]
+name = "kit pi own, row 1: a start of the run's Pi does not check its ground again"
+meant = "a_version_read_in_a_folder_that_is_no_ground_is_refused_with_no_launch"
+runs = ["k4-own-pi"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/process.rs"
+find = '''        start.ground.again()?;'''
+replace = '''        let _ = start.ground.again();'''
+
+[[plant]]
+name = "kit pi own, row 1: the registered files are not compared at the start"
+meant = "a_launcher_changed_after_it_was_registered_starts_nothing"
+runs = ["k4-own-pi"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/own_pi.rs"
+find = '''        if real != self.marks[0].1.path {
+            return Err(PiSaid::NotTheRunsPi);
         }
-        let home = self.made_at(jiff::Timestamp::now().as_millisecond())?;
-        let folder = home.join("project-home");'''
-replace = '''        if self.harness == self.harness {
-            return Ok(None);
+        self.verify()'''
+replace = '''        if real != self.marks[0].1.path {
+            return Err(PiSaid::NotTheRunsPi);
         }
-        let home = self.made_at(jiff::Timestamp::now().as_millisecond())?;
-        let folder = home.join("project-home");'''
+        Ok(())'''
 
 [[plant]]
-name = "kit pi isolation: the folders above a Pi run's are not looked at"
-meant = "a_pi_run_whose_folders_would_have_the_owners_skills_above_them_is_refused_before_anything_opens"
-runs = ["kpi-lib-isolation"]
+name = "kit pi own, row 2: the path rule takes a folder of the machine's"
+meant = "the_admin_daemons_path_with_a_decoy_pi_ahead_or_later_is_refused_before_it_starts"
+runs = ["k4-own-pi"]
 
 [[plant.edit]]
-file = "crates/cf-e2e/src/live/isolation.rs"
-find = '''        super::above::refuse_if_held(&folder)?;'''
-replace = '''        let _ = &folder;'''
+file = "crates/cf-e2e/src/live/own_pi.rs"
+find = '''                if !runs && !is_system_folder(folder) {'''
+replace = '''                if false && !runs && !is_system_folder(folder) {'''
 
 [[plant]]
-name = "kit pi isolation: the probe of what is above a folder finds no skills folder"
-meant = "a_skills_folder_above_the_run_folder_is_found_with_where_it_is"
-runs = ["kpi-lib-above"]
+name = "kit pi own, row 2: the path rule takes another pi in a folder of the run's"
+meant = "the_admin_daemons_path_with_a_decoy_pi_ahead_or_later_is_refused_before_it_starts"
+runs = ["k4-own-pi"]
 
 [[plant.edit]]
-file = "crates/cf-e2e/src/live/above.rs"
-find = '''    ".agents",
-    ".pi",'''
-replace = '''    ".agents-none",
-    ".pi",'''
+file = "crates/cf-e2e/src/live/own_pi.rs"
+find = '''                if *folder != bin && holds_a_pi(folder).unwrap_or(true) {'''
+replace = '''                if false && *folder != bin && holds_a_pi(folder).unwrap_or(true) {'''
 
 [[plant]]
-name = "kit pi isolation: the probe of what is above a folder finds no context file"
-meant = "a_context_file_above_the_run_folder_is_found"
-runs = ["kpi-lib-above"]
+name = "kit pi own, row 2: a no-Pi path of the machine's needs no sentinel"
+meant = "a_no_pi_admin_daemon_finds_the_sentinel_first_or_is_refused"
+runs = ["k4-own-pi"]
 
 [[plant.edit]]
-file = "crates/cf-e2e/src/live/above.rs"
-find = '''    "AGENTS.md",
-    "AGENTS.MD",'''
-replace = '''    "AGENTS-none.md",
-    "AGENTS.MD",'''
+file = "crates/cf-e2e/src/live/own_pi.rs"
+find = '''                (Some(sentinel), Some(first)) if sentinel.is(&first) => Ok(()),'''
+replace = '''                _ if true => Ok(()),'''
 
 [[plant]]
-name = "kit pi isolation: the rig asks no home where the project folders go"
-meant = "a_home_that_names_the_project_folders_place_wins_over_the_persons_home"
-runs = ["kpi-lib-homes"]
-
-[[plant.edit]]
-file = "crates/cf-e2e/src/rig/homes.rs"
-find = '''            if let Some(folder) = home.project_home()? {
-                return Ok(Some(folder));
-            }'''
-replace = '''            if let Some(folder) = home.project_home()? {
-                let _ = folder;
-            }'''
-
-[[plant]]
-name = "kit pi isolation: the rig makes the project folders below the person's home whatever a home says"
-meant = "a_rig_that_clears_the_environment_still_runs_each_harness_on_a_home_of_the_runs_own"
-runs = ["kpi-test-rig-homes"]
+name = "kit pi own, row 3: a case's daemon folder in a Pi rig is taken unchecked"
+meant = "a_cases_daemon_folder_in_a_pi_rig_is_checked_and_the_checkout_refused"
+runs = ["k4-launch"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/rig/launch.rs"
-find = '''        let project_home = project_home_of_homes
-            .clone()
-            .or_else(|| config.project_home.clone());'''
-replace = '''        let project_home = config.project_home.clone();'''
+find = '''        (Some(own), Some(case)) => Ok(own.root().ground(case)?.path().to_path_buf()),'''
+replace = '''        (Some(_), Some(case)) => Ok(case.to_path_buf()),'''
 
 [[plant]]
-name = "kit pi isolation: a list that came empty is said without why"
-meant = "a_list_that_failed_says_why_it_lists_no_model"
-runs = ["kpi-lib-agents"]
-
-[[plant.edit]]
-file = "crates/cf-e2e/src/live/agents.rs"
-find = '''            Some(why) if !why.is_empty() => format!("it lists no model: {}", kit_words(why)),'''
-replace = '''            Some(why) if !why.is_empty() => "it lists no model".to_owned(),'''
-
-# Round 2 (T-2413's seven findings).
-
-[[plant]]
-name = "kit pi isolation: the daemon runs in the checkout whatever folder a home names"
-meant = "the_daemon_runs_in_the_folder_a_home_names_over_the_checkout_and_in_the_checkout_else"
-runs = ["kpi-lib-launch"]
+name = "kit pi own, row 3: the daemon of a Pi rig runs in the checkout"
+meant = "the_daemon_of_a_pi_rig_runs_in_its_ground"
+runs = ["k4-launch"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/rig/launch.rs"
-find = '''    home.or(case)
-        .map_or_else(crate::checkout::root, Path::to_path_buf)'''
-replace = '''    let _ = (home, case);
-    crate::checkout::root()'''
+find = '''        (Some(own), None) => Ok(own.ground()?.path().to_path_buf()),'''
+replace = '''        (Some(_), None) => Ok(crate::checkout::root()),'''
 
 [[plant]]
-name = "kit pi isolation: a Pi window is opened wherever its folder is"
-meant = "a_pi_window_is_opened_only_where_nothing_is_above_its_folder"
-runs = ["kpi-lib-door"]
+name = "kit pi own, row 4: the launcher starts Pi's code on an update"
+meant = "the_launcher_ends_an_update_with_64_before_any_pi_code"
+runs = ["k4-own-pi"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/own_pi.rs"
+find = ''') exit 64 ;; esac'''
+replace = ''') ;; esac'''
+
+[[plant]]
+name = "kit pi own, row 4: a refresh of Pi's catalogs is not counted"
+meant = "the_daemons_model_read_and_its_refresh_start_the_runs_pi_in_its_ground"
+runs = ["k4-rig"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/rig/mod.rs"
+find = '''            self.shared.asked_pi_refresh();'''
+replace = '''            let _ = &self.shared;'''
+
+[[plant]]
+name = "kit pi own, row 5: a Pi window is taken by the file it resolves to, a link to the launcher among them"
+meant = "a_pi_window_opens_only_as_the_runs_launcher_and_no_decoy_copy_or_link_of_it"
+runs = ["k4-own-pi"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/door.rs"
-find = '''            if program == spawn::Program::Harness("pi") {'''
-replace = '''            if false && program == spawn::Program::Harness("pi") {'''
+find = '''            if Path::new(program_word) != own.launcher()
+                || reads::is_symlink(Path::new(program_word))
+            {'''
+replace = '''            if false {'''
 
 [[plant]]
-name = "kit pi isolation: a lookup that cannot be made is a clear"
-meant = "a_lookup_that_cannot_be_made_is_a_refusal_naming_the_folder_never_a_clear"
-runs = ["kpi-lib-above"]
+name = "kit pi own, row 5: a renamed copy of the run's Pi is no Pi"
+meant = "a_pi_window_opens_only_as_the_runs_launcher_and_no_decoy_copy_or_link_of_it"
+runs = ["k4-own-pi"]
 
 [[plant.edit]]
-file = "crates/cf-e2e/src/live/above.rs"
-find = '''            let found = look(&place).map_err(|failed| {'''
-replace = '''            let found = look(&place).or(Ok::<bool, String>(false)).map_err(|failed| {'''
+file = "crates/cf-e2e/src/live/own_pi.rs"
+find = '''pub fn is_a_copy(file: &Path) -> bool {
+'''
+replace = '''pub fn is_a_copy(file: &Path) -> bool {
+    if true {
+        return false;
+    }
+'''
 
 [[plant]]
-name = "kit pi isolation: a folder that cannot be resolved is looked at as spelled"
-meant = "a_folder_that_cannot_be_resolved_is_a_refusal_naming_it"
-runs = ["kpi-lib-above"]
+name = "kit pi own, row 5: a Pi window's folder is not checked as a ground"
+meant = "a_pi_window_in_a_linked_missing_or_unreadable_folder_is_refused"
+runs = ["k4-own-pi"]
 
 [[plant.edit]]
-file = "crates/cf-e2e/src/live/above.rs"
-find = '''    let real = canonical(start)
-        .map_err(|failed| format!("{} cannot be resolved ({failed})", start.display()))?;'''
-replace = '''    let real = canonical(start).unwrap_or_else(|_| start.to_path_buf());'''
+file = "crates/cf-e2e/src/door.rs"
+find = '''                .ground_with(Path::new(cwd), &crate::live::ground::Looks::door())
+                .map_err(said)?;'''
+replace = '''                .ground_with(Path::new(cwd), &crate::live::ground::Looks::door())
+                .ok();'''
 
 [[plant]]
-name = "kit pi isolation: Git metadata above the run folder is not looked for"
-meant = "git_metadata_above_the_run_folder_is_refused_as_the_loader_reads_it"
-runs = ["kpi-lib-above"]
+name = "kit pi own, row 5: a word outside the launch's table is admitted"
+meant = "a_pi_window_with_a_word_outside_the_table_or_a_file_outside_the_run_is_refused"
+runs = ["k4-own-pi"]
 
 [[plant.edit]]
-file = "crates/cf-e2e/src/live/above.rs"
-find = '''    ".git",
-    ".cognition",'''
-replace = '''    ".cognition",
-    ".cognition2",'''
+file = "crates/cf-e2e/src/door.rs"
+find = '''            _ => return Err(PiSaid::UnknownWord),'''
+replace = '''            _ => {}'''
 
 [[plant]]
-name = "kit pi isolation: Pi's own words are printed with the reason a list came empty"
-meant = "what_is_printed_of_a_reason_holds_no_path_no_name_and_nothing_pi_said"
-runs = ["kpi-lib-agents-words"]
+name = "kit pi own, row 5: a file a window's word names is not held to the run's"
+meant = "a_pi_window_with_a_word_outside_the_table_or_a_file_outside_the_run_is_refused"
+runs = ["k4-own-pi"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/door.rs"
+find = '''            && is_made_or_below(path)
+'''
+replace = '''            && true
+'''
+
+[[plant]]
+name = "kit pi own, row 5: pi.helper is taken for Pi"
+meant = "a_program_called_pi_helper_opens_as_a_plain_program"
+runs = ["k4-own-pi"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/door/spawn.rs"
+find = '''    lower == "pi"
+'''
+replace = '''    lower.starts_with("pi")
+'''
+
+[[plant]]
+name = "kit pi own, row 5: a held window is not judged again at its release"
+meant = "a_held_pi_window_whose_folder_changed_before_its_release_is_refused_then"
+runs = ["k4-own-pi"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/rig/route.rs"
+find = '''            Held::TheRequest => match self.judged_at_release(&line) {'''
+replace = '''            Held::TheRequest => match Ok::<String, (String, String)>(line.clone()) {'''
+
+[[plant]]
+name = "kit pi own, row 6: a Pi question's own path is not held to the rule"
+meant = "a_pi_question_with_a_decoy_later_on_its_path_is_refused_before_the_helper_starts"
+runs = ["k4-own-pi"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/ask.rs"
+find = '''    super::own_pi::path_holds(&question, Some(&own), None, Starter::Question)?;'''
+replace = '''    let _ = &question;'''
+
+[[plant]]
+name = "kit pi own, row 6: the helper runs where the test process does"
+meant = "a_pi_question_with_a_decoy_first_on_its_own_path_is_refused_before_the_helper_starts"
+runs = ["k4-own-pi"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/ask.rs"
+find = '''        .cwd(ground.path())
+'''
+replace = '''
+'''
+
+[[plant]]
+name = "kit pi own, row 7: the parity windows' folders are not checked"
+meant = "the_parity_cases_bare_window_and_member_are_each_refused_by_their_own_folder"
+runs = ["k4-own-pi"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/door.rs"
+find = '''                .ground_with(Path::new(cwd), &crate::live::ground::Looks::door())
+                .map_err(said)?;'''
+replace = '''                .ground_with(Path::new(cwd), &crate::live::ground::Looks::door())
+                .ok();'''
+
+[[plant]]
+name = "kit pi own, row 8: a login that runs short is copied"
+meant = "a_login_that_runs_short_is_refused_in_the_fixed_words"
+runs = ["k4-seed"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/isolation/pi.rs"
+find = '''            if remaining < left {'''
+replace = '''            if false && remaining < left {'''
+
+[[plant]]
+name = "kit pi own, row 8: a short login of the owner's reaches a run's home"
+meant = "a_short_pi_login_is_refused_in_the_fixed_words_and_no_pi_starts"
+runs = ["k4-isolation"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/isolation/pi.rs"
+find = '''            if remaining < left {'''
+replace = '''            if false && remaining < left {'''
+
+[[plant]]
+name = "kit pi own, row 9: a rig with no Pi seat gets no sentinel"
+meant = "the_sentinel_answers_127_silently_and_missing_or_changed_refuses_the_start"
+runs = ["k4-own-pi"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/own_pi.rs"
+find = '''        if !folders.iter().any(|folder| is_machines(folder)) {
+            return Ok(None);
+        }'''
+replace = '''        if true {
+            let _ = folders;
+            return Ok(None);
+        }'''
+
+[[plant]]
+name = "kit pi own, row 9: a changed sentinel still stands"
+meant = "the_sentinel_answers_127_silently_and_missing_or_changed_refuses_the_start"
+runs = ["k4-own-pi"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/own_pi.rs"
+find = '''            && self.mark.holds()
+'''
+replace = '''
+'''
+
+[[plant]]
+name = "kit pi own, row 10: a real Pi beside another real harness is seated"
+meant = "a_real_pi_beside_each_other_real_harness_is_refused"
+runs = ["k4-seats"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/seats.rs"
+find = '''        Some(other) => Err(PiSaid::Mixed { other: *other }),'''
+replace = '''        Some(_) => Ok(()),'''
+
+[[plant]]
+name = "kit pi own, row 10: the seats are judged after the installs"
+meant = "a_real_pi_beside_another_real_harness_is_refused_before_anything_is_installed"
+runs = ["k4-members"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/members.rs"
+find = '''    super::seats::seated(&harnesses)?;
+    harnesses.into_iter().map(find).collect()'''
+replace = '''    let installs = harnesses.iter().copied().map(find).collect::<Result<Vec<_>>>()?;
+    super::seats::seated(&harnesses)?;
+    Ok(installs)'''
+
+[[plant]]
+name = "kit pi own, row 10: the relay opens another real harness in a Pi rig"
+meant = "the_relay_refuses_another_real_harness_in_a_pi_rig_and_a_pi_in_a_rig_with_none"
+runs = ["k4-own-pi"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/door.rs"
+find = '''        spawn::Program::Harness(other) if pi.is_some() => {'''
+replace = '''        spawn::Program::Harness(other) if pi.is_some() && false => {'''
+
+[[plant]]
+name = "kit pi own, row 11: the seed copies the provider's entry whole"
+meant = "a_keys_seed_holds_its_kind_and_key_of_the_one_provider_and_nothing_else"
+runs = ["k4-seed"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/isolation/pi.rs"
+find = '''    seed.insert(provider.to_owned(), Value::Object(copied));'''
+replace = '''    let _ = copied;
+    seed.insert(provider.to_owned(), entry.clone());'''
+
+[[plant]]
+name = "kit pi own, row 11: a key that is a command is copied"
+meant = "a_command_key_and_a_key_holding_a_variable_are_refused_saying_neither"
+runs = ["k4-seed"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/isolation/pi.rs"
+find = '''                Shape::Command => return Err(PiSaid::KeyIsCommand),'''
+replace = '''                Shape::Command => {}'''
+
+[[plant]]
+name = "kit pi own, row 11: a variable between other characters is not found"
+meant = "a_keys_shape_is_read_with_pis_own_rule"
+runs = ["k4-seed"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/isolation/pi.rs"
+find = '''            Some(&c) if begins_name(c) => return Shape::Variable,'''
+replace = '''            Some(&c) if begins_name(c) => at += 1,'''
+
+[[plant]]
+name = "kit pi own, row 12: the lock's family entries keep no hash"
+meant = "the_pins_lock_is_made_whole_and_every_entry_is_covered"
+runs = ["k4-own-pi"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/own_pi.rs"
+find = '''                entry["integrity"] = Value::from(integrity);'''
+replace = '''                let _ = integrity;'''
+
+[[plant]]
+name = "kit pi own, row 12: a family package the release does not name passes"
+meant = "a_family_package_the_release_does_not_name_stops_the_install"
+runs = ["k4-own-pi"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/own_pi.rs"
+find = '''            _ => strangers += 1,'''
+replace = '''            _ => {}'''
+
+[[plant]]
+name = "kit pi own, row 12: a link that leads outside the program is not counted"
+meant = "a_link_in_the_program_that_leads_outside_it_is_counted"
+runs = ["k4-own-pi"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/own_pi.rs"
+find = '''                    Ok(target) if target.starts_with(&real_program) => {}
+                    _ => outside += 1,'''
+replace = '''                    Ok(target) if target.starts_with(&real_program) => {}
+                    _ => {}'''
+
+[[plant]]
+name = "kit pi own, row 12: npm is given the caller's environment"
+meant = "npm_gets_no_npm_config_and_no_node_preload_of_the_callers"
+runs = ["k4-npm"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/door/npm.rs"
+find = '''    let mut env: Vec<_> = machine_vars(machine)'''
+replace = '''    let mut env: Vec<_> = machine.into_iter().collect::<Vec<_>>()'''
+
+[[plant]]
+name = "kit pi own, row 12: the seal lets npm's configuration and Node's preloads through"
+meant = "a_pi_start_given_npm_config_or_a_node_preload_is_refused_with_no_launch"
+runs = ["k4-own-pi"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/door/spawn.rs"
+find = '''        _ if upper.starts_with("NPM_CONFIG_") => Some("a variable that configures npm is given"),'''
+replace = '''        _ if upper.starts_with("NPM_CONFIG_PLANTED") => Some("a variable that configures npm is given"),'''
+
+[[plant]]
+name = "kit pi own, row 13: a temp folder below the home is the base"
+meant = "a_temp_folder_below_the_home_gives_the_shared_place"
+runs = ["k4-ground"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/ground.rs"
+find = '''            vec![Path::new("/tmp")]'''
+replace = '''            vec![temp]'''
+
+[[plant]]
+name = "kit pi own, row 13: a base other accounts may write is taken"
+meant = "a_base_that_lets_others_write_is_refused"
+runs = ["k4-ground"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/ground.rs"
+find = '''            if mode & OTHERS_WRITE != 0 && mode & STICKY == 0 {'''
+replace = '''            if false && mode & OTHERS_WRITE != 0 && mode & STICKY == 0 {'''
+
+[[plant]]
+name = "kit pi own, row 13: a base whose rights cannot be read is taken"
+meant = "a_base_whose_rights_cannot_be_read_is_refused"
+runs = ["k4-ground"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/ground.rs"
+find = '''            let (owner, mode) = (looks.rights)(&real).map_err(|_| NoBase::Unreadable)?;'''
+replace = '''            let (owner, mode) = (looks.rights)(&real).unwrap_or((looks.account, 0o700));'''
+
+[[plant]]
+name = "kit pi own, row 13: a caller's base reached through a link is taken"
+meant = "a_callers_base_reached_through_a_link_is_refused"
+runs = ["k4-ground"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/ground.rs"
+find = '''                        at = system_link(&at, &target).ok_or(NoBase::Link)?;'''
+replace = '''                        at = system_link(&at, &target).unwrap_or(target);'''
+
+[[plant]]
+name = "kit pi own, row 13: a root others can read is taken"
+meant = "a_root_is_the_accounts_alone_and_one_opened_after_is_refused"
+runs = ["k4-ground"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/ground.rs"
+find = '''        if owner != looks.account || mode & GROUP_OR_OTHERS != 0 {'''
+replace = '''        if owner != looks.account {'''
+
+[[plant]]
+name = "kit pi own, row 13: a name of the table above the root is not found"
+meant = "each_name_of_the_table_above_the_root_is_found"
+runs = ["k4-ground"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/ground.rs"
+find = '''                Ok(_) => return Err(PiSaid::Above { name, folders }),'''
+replace = '''                Ok(_) => {}'''
+
+[[plant]]
+name = "kit pi own, row 13: a lookup above that fails is taken for an absence"
+meant = "a_lookup_above_that_fails_and_a_folder_that_cannot_be_resolved_are_refusals"
+runs = ["k4-ground"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/ground.rs"
+find = '''                Err(_) => return Err(PiSaid::AboveUnreadable { folders }),'''
+replace = '''                Err(_) => {}'''
+
+[[plant]]
+name = "kit pi own, row 13: a ground that is a link is taken"
+meant = "a_ground_is_a_real_folder_of_the_root_and_nothing_else_is"
+runs = ["k4-ground"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/ground.rs"
+find = '''        Ok(Found::Link) => return Err(not(NotGround::Link)),'''
+replace = '''        Ok(Found::Link) => {}'''
+
+[[plant]]
+name = "kit pi own, row 13: a .git with a commondir below the root is taken"
+meant = "a_git_between_the_folder_and_the_root_is_a_real_folder_with_no_commondir"
+runs = ["k4-ground"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/ground.rs"
+find = '''                Ok(_) => return Err(not(NotGround::GitCommondir)),'''
+replace = '''                Ok(_) => {}'''
+
+[[plant]]
+name = "kit pi own, row 14: a failed npm install says what npm wrote"
+meant = "a_failed_install_is_said_by_its_code_and_what_npm_wrote_stays_in_the_root"
+runs = ["k4-own-pi"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/door/npm.rs"
+find = '''    Ok(Installed { code: ran.code })'''
+replace = '''    Err(crate::Error::Daemon(format!("{}{}", ran.stdout, ran.stderr)))'''
+
+[[plant]]
+name = "kit pi own, row 14: a Pi model the list lacks is said by its name and the closest names"
+meant = "t1778_a_named_effort_does_not_hide_an_unlisted_model"
+runs = ["k4-agents"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/live/agents.rs"
-find = '''        Some((own, _)) => (own, true),'''
-replace = '''        Some(_) => (why, true),'''
+find = '''        if model.harness == Harness::Pi {
+            return Err(pi_not_listed(&model.name, list).into());
+        }'''
+replace = '''        if model.harness == Harness::Pi && false {
+            return Err(pi_not_listed(&model.name, list).into());
+        }'''
 
 [[plant]]
-name = "kit pi isolation: the door audit does not read the module that looks above a folder"
-meant = "the_rule_finds_a_read_outside_the_readers_and_an_account_asked_for_outside_its_files"
-runs = ["kpi-lib-rule"]
+name = "kit pi own, row 15: the table loses one of Pi's project names"
+meant = "the_table_is_reads_json_whole"
+runs = ["k4-ground"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/tests/pi-above/reads.json"
+find = '''  "project": [".pi"],'''
+replace = '''  "project": [],'''
+
+[[plant]]
+name = "kit pi own, row 16: a raw read in the ground's check is not found"
+meant = "the_rule_finds_a_read_in_the_ground_a_pi_start_outside_run_pi_and_npm_outside_its_caller"
+runs = ["k4-rule"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/door/rule.rs"
 find = '''    "src/live/isolation",
-    "src/live/above.rs",
+    "src/live/ground.rs",
 '''
 replace = '''    "src/live/isolation",
 '''
 
 [[plant]]
-name = "kit pi isolation: the renewal's Pi is started wherever its folder is"
-meant = "the_renewals_pi_is_not_started_where_something_is_above_its_folder"
-runs = ["kpi-lib-renew"]
+name = "kit pi own, row 16: a start of Pi outside Run::pi is not found"
+meant = "the_rule_finds_a_read_in_the_ground_a_pi_start_outside_run_pi_and_npm_outside_its_caller"
+runs = ["k4-rule"]
 
 [[plant.edit]]
-file = "crates/cf-e2e/src/door/renewal.rs"
-find = '''    if harness == Harness::Pi {
-        // Pi reads what is above its folder (T-2408).'''
-replace = '''    if false && harness == Harness::Pi {
-        // Pi reads what is above its folder (T-2408).'''
+file = "crates/cf-e2e/src/door/rule.rs"
+find = '''    if before == Some("Run") && last == "pi_start" {'''
+replace = '''    if false && before == Some("Run") && last == "pi_start" {'''
+
+[[plant]]
+name = "kit pi own, row 16: the npm door outside its caller is not found"
+meant = "the_rule_finds_a_read_in_the_ground_a_pi_start_outside_run_pi_and_npm_outside_its_caller"
+runs = ["k4-rule"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/door/rule.rs"
+find = '''    if before == Some("npm") && last == "install" && file != "src/live/own_pi.rs" {'''
+replace = '''    if false && before == Some("npm") && last == "install" && file != "src/live/own_pi.rs" {'''
+
+[[plant]]
+name = "kit pi own, row 16: a plain start of a Pi is not refused as no Pi of the run's"
+meant = "a_plain_start_of_a_pi_or_of_pis_script_is_refused_as_no_pi_of_the_runs"
+runs = ["k4-own-pi"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/process.rs"
+find = '''        if program == crate::door::spawn::Program::Harness("pi") || starts_pi {'''
+replace = '''        if false && (program == crate::door::spawn::Program::Harness("pi") || starts_pi) {'''

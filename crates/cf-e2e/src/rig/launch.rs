@@ -359,6 +359,31 @@ fn route(
 #[cfg(test)]
 mod tests {
 
+    /// K4 row 3: in a rig of the run's Pi, the daemon runs in that Pi's ground by default.
+    #[cfg(unix)]
+    #[test]
+    fn the_daemon_of_a_pi_rig_runs_in_its_ground() {
+        let pi = crate::live::own_pi::tests::Recording::new();
+        assert_eq!(
+            super::daemon_cwd(Some(&pi.own), None).unwrap(),
+            pi.own.ground().unwrap().path()
+        );
+    }
+
+    /// K4 row 3: a case's own folder for the daemon of a rig of the run's Pi is checked like the
+    /// default: the checkout is refused, and a ground of the root is taken.
+    #[cfg(unix)]
+    #[test]
+    fn a_cases_daemon_folder_in_a_pi_rig_is_checked_and_the_checkout_refused() {
+        let pi = crate::live::own_pi::tests::Recording::new();
+        let refused = super::daemon_cwd(Some(&pi.own), Some(&crate::checkout::root()))
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("The run's Pi is not started"), "{refused}");
+        let own = pi.own.root().folder("ground/case").unwrap();
+        assert_eq!(super::daemon_cwd(Some(&pi.own), Some(&own)).unwrap(), own);
+    }
+
     /// In a rig that seats no Pi of the run's, the daemon runs in the checkout unless a case
     /// names a folder (K4: with a Pi it runs in a ground, `live::own_pi::tests`).
     #[test]

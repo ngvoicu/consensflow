@@ -1037,3 +1037,87 @@ fn a_pi_question_with_a_decoy_first_on_its_own_path_is_refused_before_the_helper
     assert_eq!(pi.lines(), Vec::<String>::new());
     decoy.unchanged();
 }
+
+// ------------------------------------------------- rows 12 and 16: the seal and the plain start
+
+/// Row 12: a start of the run's Pi given a variable that configures npm, or one that preloads code
+/// into Node, is refused with no launch.
+#[test]
+fn a_pi_start_given_npm_config_or_a_node_preload_is_refused_with_no_launch() {
+    let pi = Recording::new();
+    let ground = pi.own.ground().unwrap();
+    for (name, value) in [
+        ("npm_config_cache", "/somewhere"),
+        ("NPM_CONFIG_PREFIX", "/somewhere"),
+        ("NODE_OPTIONS", "--require /somewhere/x.js"),
+        ("NODE_PATH", "/somewhere"),
+    ] {
+        let refused = Run::pi(&pi.own, &ground)
+            .var(name, value)
+            .arg("--version")
+            .run()
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("configures npm") || refused.contains("preloads code into Node"),
+            "{name}: {refused}"
+        );
+        assert!(!refused.contains("somewhere"), "{refused}");
+    }
+    assert_eq!(pi.lines(), Vec::<String>::new());
+}
+
+/// Row 16: a plain start of a decoy `pi`, and of the run's Pi's script by the shell, is refused as
+/// no Pi of the run's, and nothing starts.
+#[test]
+fn a_plain_start_of_a_pi_or_of_pis_script_is_refused_as_no_pi_of_the_runs() {
+    let pi = Recording::new();
+    let decoy = Decoy::new();
+    let said = PiSaid::NotTheRunsPi.to_string();
+    let refused = Run::new(decoy.node_bin.join("pi"))
+        .arg("--version")
+        .run()
+        .unwrap_err()
+        .to_string();
+    assert_eq!(refused, said);
+    let refused = Run::new("/bin/sh")
+        .arg(pi.own.marks[1].1.path())
+        .arg("--version")
+        .run()
+        .unwrap_err()
+        .to_string();
+    assert_eq!(refused, said);
+    assert_eq!(pi.lines(), Vec::<String>::new());
+    decoy.unchanged();
+}
+
+/// Row 6: a question whose path finds the run's launcher first and a decoy later is refused by the
+/// path rule before the helper starts.
+#[test]
+fn a_pi_question_with_a_decoy_later_on_its_path_is_refused_before_the_helper_starts() {
+    let pi = Recording::new();
+    let decoy = Decoy::new();
+    let home = pi.own.root().folder("question-home").unwrap();
+    let mut env = serde_json::Map::new();
+    for (name, value) in crate::standin_process::home_vars(&home) {
+        env.insert(name.to_owned(), json!(value));
+    }
+    env.insert(
+        "PATH".into(),
+        json!(format!("{}:{}", pi.own.search_path(), decoy.node_bin.display())),
+    );
+    let body = json!({ "op": "models", "kind": "pi", "env": env });
+    let helper = Run::new(pi.own.root().path().join("helper-that-is-never-started"));
+    let refused = crate::live::ask::pi_helper_for(helper, &body)
+        .unwrap_err()
+        .to_string();
+    assert_eq!(
+        refused,
+        PiSaid::Path {
+            at: Starter::Question,
+            why: PathWhy::NotRuns
+        }
+        .to_string()
+    );
+    decoy.unchanged();
+}
