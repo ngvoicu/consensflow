@@ -227,9 +227,9 @@ impl Installed {
     }
 
     /// This Pi, whose agent folder is given the case's own extension `source`, a file of the
-    /// checkout (`crates/cf-e2e/tests/pi-extensions/<name>.mjs`), copied through the write door
-    /// into `<agent>/extensions/`, where Pi finds extensions of its folder by itself (K4 section
-    /// 7). A source that resolves outside the checkout, or inside a store, is refused. The name it
+    /// checkout (`crates/cf-e2e/tests/pi-extensions/<name>.js`, or `.ts`: Pi 1.7.0 finds only those
+    /// two in the folder, `core/extensions/loader.js`), copied through the write door into
+    /// `<agent>/extensions/`, where Pi finds extensions of its folder by itself (K4 section 7). A source that resolves outside the checkout, or inside a store, is refused. The name it
     /// is copied by is its file's name in the repository.
     pub fn with_pi_extension(self, source: &str) -> Result<Self> {
         use super::pi_said::PiSaid;
@@ -245,7 +245,7 @@ impl Installed {
         let name = real
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
-            .filter(|name| name.ends_with(".mjs") || name.ends_with(".js") || name.ends_with(".ts"))
+            .filter(|name| name.ends_with(".js") || name.ends_with(".ts"))
             .ok_or(PiSaid::ExtensionOutside)?;
         if !real.starts_with(&checkout)
             || crate::door::inside_protected(&real)

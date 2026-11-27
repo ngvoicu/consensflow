@@ -288,6 +288,8 @@ pub(crate) struct Shared {
     /// The run's own Pi this rig seats, which its Pi windows are held to (K4); none where it seats
     /// none, and then no Pi window opens.
     pi: Option<std::sync::Arc<crate::live::own_pi::OwnPi>>,
+    /// How many refreshes of Pi's catalogs a case asked of a rig of the run's Pi.
+    pi_refreshes: AtomicU64,
 }
 
 /// A read of the names the account's registry stores.
@@ -300,6 +302,16 @@ impl Shared {
             host_env: Some(host_env),
             ..Shared::default()
         }
+    }
+
+    /// One more refresh of Pi's catalogs asked ([`crate::rig::Rig::page`]).
+    pub fn asked_pi_refresh(&self) {
+        self.pi_refreshes.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// How many refreshes of Pi's catalogs were asked.
+    pub fn pi_refreshes(&self) -> u64 {
+        self.pi_refreshes.load(Ordering::Relaxed)
     }
 
     /// These routers in a rig that seats the run's Pi `pi` (none where it seats none).

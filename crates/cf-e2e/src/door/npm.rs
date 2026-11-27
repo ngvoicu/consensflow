@@ -131,6 +131,30 @@ pub(crate) fn install(
     Ok(Installed { code: ran.code })
 }
 
+/// What npm reports of the setting `key`, run as the install is (the checked Node on the checked
+/// npm, npm's state the run's), on the environment a caller holding `caller` would give it: the
+/// offline proof's look that a configuration of the caller's changes nothing (K4 row 12).
+#[cfg(test)]
+pub(crate) fn config_get(
+    tools: &crate::live::own_pi::Tools,
+    state: &State,
+    caller: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+    key: &str,
+) -> Result<String> {
+    let mut words = words(&tools.npm_cli, state);
+    // `ci` and its switches out, `config get` in: npm's state is named as for the install.
+    words.retain(|word| !matches!(word.to_str(), Some("ci" | "--ignore-scripts" | "--omit=dev" | "--include=optional" | "--no-audit" | "--no-fund")));
+    words.insert(1, "config".into());
+    words.insert(2, "get".into());
+    words.insert(3, key.into());
+    let ran = Run::new(&tools.node)
+        .args(words)
+        .vars(environment(caller, state))
+        .closed_input()
+        .run()?;
+    Ok(ran.stdout)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -612,6 +612,15 @@ impl Rig {
     /// What the page asks the daemon: `op` with `body`, answered by the body of
     /// the response. The page's requests are `r-test-N` on the daemon's input.
     pub fn page(&self, op: &str, body: Value) -> Result<Value> {
+        // A refresh of Pi's catalogs in a rig of the run's Pi is counted: a kit run uses the pinned
+        // Pi's packaged catalog, and the rig's close says a refresh was asked (K4 section 3).
+        if op == "models.get"
+            && body["refresh"] == true
+            && body["harness"] == "pi"
+            && self.homes.own_pi().is_some()
+        {
+            self.shared.asked_pi_refresh();
+        }
         let id = self.shared.next_page_id();
         self.ask(&id, op, &body, self.daemon.sink(), "the daemon")
     }
@@ -975,7 +984,12 @@ impl Rig {
         } else {
             self.close_failed = true;
         }
-        ended
+        ended?;
+        // A kit run asked no refresh of Pi's catalogs (K4 section 3).
+        if self.shared.pi_refreshes() > 0 {
+            return Err(crate::live::pi_said::PiSaid::RefreshAsked.into());
+        }
+        Ok(())
     }
 
     fn end(&mut self, exit: Duration) -> Result<()> {
