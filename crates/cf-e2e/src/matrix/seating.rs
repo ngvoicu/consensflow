@@ -42,19 +42,9 @@ pub enum Role {
 }
 
 /// The pools whose tasks and members take no tier, as the product's roles' table has them
-/// (`cf_ledger::roles`; a test of this crate holds the two together): a member of these alone
-/// is added with none, and the daemon refuses one.
-pub const POOLS_WITHOUT_TIER: [&str; 5] = [
-    "frontend",
-    "architect",
-    "researcher",
-    "integrator",
-    "designer",
-];
-
-/// The tier the daemon keeps a member of roles with no tier in: the lowest, which decides
-/// nothing.
-pub const NO_TIER: &str = "light";
+/// (`cf_ledger::roles`; a test of this crate holds the two together): the image designer's
+/// alone. Every other role has tiers, and each extra seat is added at [`TIER`].
+pub const POOLS_WITHOUT_TIER: [&str; 1] = ["designer"];
 
 impl Role {
     /// Every position, in the order the design's table has them.
@@ -94,13 +84,9 @@ impl Role {
             .is_some_and(|pool| !POOLS_WITHOUT_TIER.contains(&pool))
     }
 
-    /// The tier its member is staff at: [`TIER`], or [`NO_TIER`] for a role with none.
+    /// The tier its member is staff at: [`TIER`], which every seat's role has a slot at.
     pub fn tier(self) -> &'static str {
-        if self.tiered() {
-            TIER
-        } else {
-            NO_TIER
-        }
+        TIER
     }
 
     /// Its name, as the evidence says it (and as the ledger names a member's role).
@@ -545,6 +531,26 @@ impl Seating {
         self.seats.iter().find(|seat| seat.agent() == agent)
     }
 
+    /// The seat of the member `member`, the id its sessions carry: the handle its agent joined
+    /// under (`joined` gives it: the daemon names a member by its model, `swe-2-medium`), or,
+    /// where none was recorded, the seat's own agent id (a stand-in is called by it). None for
+    /// a member no seat of this board is (B27, CLN-16: the exporter and the turn count took the
+    /// old role alias and fell back to Claude's reader for every other).
+    pub fn of_member(
+        &self,
+        member: &str,
+        joined: &dyn Fn(&str) -> Option<String>,
+    ) -> Option<&Seat> {
+        self.seats
+            .iter()
+            .find(|seat| joined(&seat.agent()).as_deref() == Some(member))
+            .or_else(|| {
+                self.seats
+                    .iter()
+                    .find(|seat| joined(&seat.agent()).is_none() && seat.agent() == member)
+            })
+    }
+
     /// Whether the chief is the stand-in, which is told what to do in its own words.
     pub fn chief_is_stand_in(&self) -> bool {
         self.seat(Role::Chief).harness.is_none()
@@ -633,6 +639,33 @@ impl Seating {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// CLN-16: a session of a member that joined under its model's name is that seat's, by the
+    /// handle the daemon gave it; one no seat joined as is nobody's, never the first reader's.
+    #[test]
+    fn a_member_that_joined_under_a_model_name_is_its_seat_and_a_stranger_is_none() {
+        let board = Seating::board(0).unwrap();
+        let handles = |agent: &str| match agent {
+            "matrix-advisor" => Some("swe-2-medium".to_owned()),
+            "matrix-worker" => Some("gpt-6-1-luna".to_owned()),
+            _ => None,
+        };
+        let advisor = board.of_member("swe-2-medium", &handles).unwrap();
+        assert_eq!(advisor.who(), "devin");
+        assert_eq!(
+            board.of_member("gpt-6-1-luna", &handles).unwrap().who(),
+            "codex"
+        );
+        // The old role alias is no longer the member's name once it joined under another.
+        assert!(board.of_member("matrix-advisor", &handles).is_none());
+        // A member of no seat, and one that never joined and has another's name: none.
+        assert!(board.of_member("somebody-else", &handles).is_none());
+        // Where no handle was recorded (a stand-in), the seat's own agent id is its name.
+        assert_eq!(
+            board.of_member("matrix-reviewer", &handles).unwrap().who(),
+            "pi"
+        );
+    }
 
     #[test]
     fn board_0_is_the_designs_first_row_and_every_other_board_is_refused() {
@@ -758,11 +791,11 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("besides the five twice"));
-        // Never in the square, and staff with no tier.
+        // Never in the square, and staff at a tier.
         for role in Role::EXTRA {
             assert!(!Role::ALL.contains(&role));
-            assert!(role.is_extra() && !role.tiered(), "{}", role.name());
-            assert_eq!(role.tier(), NO_TIER);
+            assert!(role.is_extra() && role.tiered(), "{}", role.name());
+            assert_eq!(role.tier(), TIER);
             assert_eq!(Role::named(role.name()), Some(role));
         }
         assert!(Role::ALL.iter().all(|role| !role.is_extra()));
@@ -786,7 +819,7 @@ mod tests {
         assert_eq!(ours, table);
         let mut untiered: Vec<&str> = cf_ledger::roles::all()
             .iter()
-            .filter(|role| !role.tiered)
+            .filter(|role| !role.tiered())
             .map(|role| role.id)
             .collect();
         untiered.sort_unstable();

@@ -39,6 +39,12 @@ pub(crate) fn relaunch(
     windows: usize,
 ) -> Result<Value, cf_e2e::Error> {
     let id = project.id();
+    // The windows there are to be before the Close: `Project::open` returns before the chief's
+    // first window exists, and a Close that comes first calls its launch off, so that the Resume
+    // opens the only window there is.
+    rig.wait_for("the chief's window before the Close", secs(60), || {
+        Ok(chief_windows(rig, project).len() >= windows - 1)
+    })?;
     let closed = rig.page("project.close", json!({ "project": id }))?;
     assert_eq!(closed["ok"], true, "{closed}");
     let resumed = rig.page("project.resume", json!({ "project": id }))?;
@@ -531,8 +537,8 @@ fn a_variant_claude_has_installed_itself_is_the_one_the_chief_is_told_of_and_not
     let installed = Path::new(rig.var("CLAUDE_CONFIG_DIR").unwrap_or_default())
         .join("skills")
         .join("specmint-core-html");
-    fs::create_dir_all(&installed)?;
-    fs::write(
+    cf_e2e::door::make_dir(&installed)?;
+    cf_e2e::door::write(
         installed.join("SKILL.md"),
         "---\nname: specmint-core-html\n---\nthe human's own copy\n",
     )?;
