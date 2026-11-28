@@ -25,7 +25,8 @@ replace = '''
             .map(|message| message.id)
             .collect();
         let mut ledger = context.ledger.borrow_mut();
-        ledger.receive_read(caller.participant.id, &ids, cf_ledger::Read::Task)?;
+        let cf = (context.cf)(&caller.participant);
+        ledger.receive_read(caller.participant.id, &ids, cf_ledger::Read::Task, &cf)?;
         drop(ledger);
         return Ok(Answer::ok(json!({ "task": shown })));'''
 
