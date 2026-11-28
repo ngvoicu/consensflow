@@ -132,7 +132,12 @@ fn pause_task_inner(
             .transpose()?;
         let task = store.task_row(project_id, number)?;
         // ConsensFlow's own (`by` none) is never refused, as the person's is not.
-        let actor = author.as_ref().map_or(Actor::ConsensFlow, Actor::of);
+        // A member's pause is its urgent question's own (`ask`), not a decision on the task:
+        // only a coordinator is held to be the task's decider (the routes refuse a member).
+        let actor = match &author {
+            Some(author) if author.seat().coordinates() => Actor::of(author),
+            _ => Actor::ConsensFlow,
+        };
         require_decider(store, &task, actor, "pause")?;
         // A pause of the chief's or the human's that lands on a task its project's
         // suspension paused (sent as the Close began) takes that pause over.

@@ -386,6 +386,9 @@ fn decide(
                 ),
             ));
         }
+        // The first of them that is not the caller's to decide refuses the whole decision; the
+        // write says it again, with nothing written.
+        ledger.check_decider(caller.project.id, number, by, action)?;
         let running = if action == "accept" {
             Some(ledger.left_running(caller.project.id, number)?)
         } else {

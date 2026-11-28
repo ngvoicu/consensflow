@@ -131,3 +131,31 @@ async fn a_member_is_still_refused_in_main_s_words_and_a_lead_may_not_finish_wha
         "the pane was not looked at"
     );
 }
+
+#[tokio::test]
+async fn a_bulk_decision_with_a_task_that_is_not_the_caller_s_is_refused_whole() {
+    let scene = scene();
+    let (lead, _token) = lead_with_a_window(&scene);
+    let mine = open_for(&scene, "chief");
+    let theirs = open_for(&scene, &lead);
+    let said = api(
+        &scene,
+        Method::POST,
+        "/api/tasks",
+        &scene.chief,
+        &format!(r#"{{"action":"cancel","tasks":[{mine},{theirs}]}}"#),
+    )
+    .await;
+    assert_eq!(
+        refused(&said),
+        (
+            403,
+            "not-yours-to-decide",
+            format!("T-{theirs} was added by @{lead}: only @{lead} may cancel it").as_str()
+        )
+    );
+    assert_eq!(
+        (state_of(&scene, mine), state_of(&scene, theirs)),
+        ("open".to_owned(), "open".to_owned())
+    );
+}
