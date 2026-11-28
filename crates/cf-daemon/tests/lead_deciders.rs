@@ -2,6 +2,7 @@
 //! the route reads the task before the request's body comes, and the window's removal can land
 //! meanwhile; the write refuses it then, and nothing moves.
 
+#![allow(dead_code)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 #[path = "../../cf-ledger/tests/receipt/fixture.rs"]
 mod fixture;
