@@ -120,7 +120,7 @@ fn kept_if_a_pi_question_failed(
 }
 
 /// [`pi_helper`] of `run` for the question `body`, for a test of the helper's two environments.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn pi_helper_for(run: Run, body: &Value) -> Result<Run> {
     pi_helper(run, body, "pi")
 }

@@ -392,7 +392,7 @@ impl Root {
     }
 
     /// A root at `path` the caller made itself, of `identity`: a test's.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn at(path: &Path, identity: Identity) -> Root {
         Root(Arc::new(RootInner {
             path: path.to_path_buf(),

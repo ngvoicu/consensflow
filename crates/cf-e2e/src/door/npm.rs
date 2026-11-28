@@ -141,7 +141,7 @@ pub(crate) fn install(
 /// What npm reports of the setting `key`, run as the install is (the checked Node on the checked
 /// npm, npm's state the run's), on the environment a caller holding `caller` would give it: the
 /// offline proof's look that a configuration of the caller's changes nothing (K4 row 12).
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn config_get(
     tools: &crate::live::own_pi::Tools,
     state: &State,
