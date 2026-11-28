@@ -24,14 +24,16 @@ use std::path::{Path, PathBuf};
 const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("crates/cf-daemon/src/api/routes/notes.rs", ".map_or(\"chief\", |thread| thread.task.requester.as_str())", 1, "address: the chief as a note or question's recipient"),
     ("crates/cf-daemon/src/api/routes/questions.rs", "to: \"chief\".to_owned(),", 1, "address: the chief as a note or question's recipient"),
-    ("crates/cf-daemon/src/page/projects.rs", "\"chief\".to_owned(),", 1, "address: the chief as a note or question's recipient"),
+    ("crates/cf-daemon/src/page/projects.rs", "\"chief\".to_owned(),", 1, "creation: the request's key for the chief's pick"),
     ("crates/cf-engine/src/arrival.rs", ".unwrap_or_else(|| \"chief\".to_owned());", 1, "address: the chief as a note or question's recipient"),
     ("crates/cf-engine/src/chief_switch.rs", "to: \"chief\".to_owned(),", 2, "address: the chief as a note or question's recipient"),
+    ("crates/cf-engine/src/dispatcher.rs", "if let (Some(Unwell::Account(because)), true) = (unwell, participant.role != \"chief\") {", 1, "step 8: the account hold (main's login refusal, 1323a8b1a), still a role comparison"),
     ("crates/cf-engine/src/resume_wait.rs", ".find(|member| member.role == \"chief\")", 1, "step 5: the task's decider"),
     ("crates/cf-engine/src/roles/news.rs", "with_staff_rules(String::new(), \"chief\", Some(now))", 1, "argument: the role word handed to a text helper"),
     ("crates/cf-engine/src/roles.rs", "Ok(with_staff_rules(guide + &specs, \"chief\", rules))", 1, "argument: the role word handed to a text helper"),
     ("crates/cf-engine/src/roles.rs", "\"chief\",", 1, "argument: the role word handed to a text helper"),
     ("crates/cf-engine/src/stalls.rs", ".find(|p| p.role == \"chief\" && task.requester != p.handle)", 1, "step 5: the task's decider"),
+    ("crates/cf-engine/src/turn_retry.rs", "if participant.role == \"chief\" || !login_refused(because) {", 1, "step 8: the login-refusal retry (main's, 1323a8b1a), still a role comparison"),
     ("crates/cf-engine/src/turn_end.rs", "to: \"chief\".to_owned(),", 1, "address: the chief as a note or question's recipient"),
     ("crates/cf-ledger/src/conversations/chief.rs", "let chief = store.participant_by_handle(project_id, \"chief\")?;", 4, "lookup: the chief by its reserved handle"),
     ("crates/cf-ledger/src/handles.rs", "WHERE member_id IS NULL AND role NOT IN ('human', 'chief') AND agent IS NOT NULL", 1, "frozen: a migration's helper"),
@@ -39,6 +41,8 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("crates/cf-ledger/src/holding.rs", "if recipient.role == \"chief\" && recipient.left_at.is_some() {", 1, "step 10: the heir"),
     ("crates/cf-ledger/src/holding.rs", "\"SELECT id FROM participant WHERE project_id = ? AND role = 'chief' AND left_at IS NULL ORDER BY id DESC LIMIT 1\",", 1, "step 10: the heir"),
     ("crates/cf-ledger/src/holding.rs", "\"SELECT id FROM participant WHERE project_id=? AND role='chief' AND left_at IS NULL ORDER BY id DESC LIMIT 1\",", 1, "step 10: the heir"),
+    ("crates/cf-ledger/src/leads.rs", "\"SELECT COUNT(*) FROM participant WHERE project_id = ? AND role = 'lead' AND left_at IS NULL\",", 1, "own: the lead's module counts the leads present against the limit"),
+    ("crates/cf-ledger/src/leads.rs", "role: Some(\"lead\"),", 1, "own: the lead's module makes the role"),
     ("crates/cf-ledger/src/meeting.rs", "WHERE seat.id = {alias}.recipient_id AND seat.role = 'chief')", 1, "own: the chief's meeting and wake-up, in SQL"),
     ("crates/cf-ledger/src/model.rs", "pub const COORDINATOR_HANDLES: [&str; 2] = [\"human\", \"chief\"];", 1, "names: the reserved handles"),
     ("crates/cf-ledger/src/projects.rs", "let chief = value.get(\"chief\");", 1, "creation: the chief made, or the request's key"),
@@ -61,12 +65,38 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("app/ui/core/board.js", "element('span', 'strip-number', 'chief'),", 1, "page: a handle or a label, no role"),
 ];
 
+/// The folders and files the scan skips by name's convention (`tests`, `migrations`, `target`,
+/// `cf-e2e`, `node_modules`, `tests.rs`, `*_tests.rs`, `selftest.js`) and, listed exactly as
+/// they are today, those whose names a product folder could take later: a new folder or file
+/// of these names is read until it is listed here.
+const SKIPPED: &[&str] = &[
+    "app/src-tauri/src/testing",
+    "app/src-tauri/src/testing.rs",
+    "app/ui/vendor",
+    "crates/cf-daemon/src/contract",
+    "crates/cf-daemon/src/screens/testing.rs",
+    "crates/cf-daemon/src/testing.rs",
+    "crates/cf-engine/src/testing",
+    "crates/cf-harness/src/contract",
+    "crates/cf-harness/src/shared/specmint/testing.rs",
+    "crates/cf-harness/src/testing",
+    "crates/cf-ledger/src/testing",
+    "crates/cf-ledger/src/testing.rs",
+    "crates/cf-panes/src/process_tree/testing.rs",
+    "crates/cf-panes/src/testing.rs",
+    "crates/cf-process/src/testing.rs",
+    "tools/cf-publish/src/testing",
+    "tools/xtask/src/sidecar/testing.rs",
+    "tools/xtask/src/updater_smoke/testing.rs",
+    "tools/xtask/src/windows/testing.rs",
+];
+
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
 /// The product's sources: not tests, test support, the end-to-end crate or migrations.
-fn sources(dir: &Path, found: &mut Vec<PathBuf>) {
+fn sources(root: &Path, dir: &Path, found: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -74,23 +104,24 @@ fn sources(dir: &Path, found: &mut Vec<PathBuf>) {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
         let in_the_page = path.to_string_lossy().contains("app/ui");
+        let relative = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if SKIPPED.contains(&relative.as_str()) {
+            continue;
+        }
         if path.is_dir() {
             let skipped = matches!(
                 name.as_str(),
-                "tests"
-                    | "testing"
-                    | "migrations"
-                    | "target"
-                    | "cf-e2e"
-                    | "node_modules"
-                    | "vendor"
-                    | "contract"
+                "tests" | "migrations" | "target" | "cf-e2e" | "node_modules"
             );
             if !skipped {
-                sources(&path, found);
+                sources(root, &path, found);
             }
         } else if (name.ends_with(".rs")
-            && !matches!(name.as_str(), "tests.rs" | "testing.rs")
+            && name != "tests.rs"
             && !name.ends_with("_tests.rs")
             && !path.ends_with("cf-proto/src/seat.rs"))
             || (name.ends_with(".js")
@@ -128,6 +159,19 @@ fn without_tests(text: &str) -> Vec<&str> {
     kept
 }
 
+/// Whether a line (its words in single spaces) is a comment. A leading `*` is a comment's
+/// continuation in the page's JS files; in Rust it is one only as `* ` or `*/`, for a line that
+/// begins with a dereference (`*role == "chief"`) is code.
+fn is_comment(in_js: bool, words: &str) -> bool {
+    words.starts_with("//")
+        || words.starts_with("/*")
+        || if in_js {
+            words.starts_with('*')
+        } else {
+            words == "*" || words.starts_with("* ") || words.starts_with("*/")
+        }
+}
+
 /// Every place: (file, the line's words) and how many times the file holds that line with a
 /// literal, counting each literal.
 fn places() -> BTreeMap<(String, String), usize> {
@@ -135,7 +179,7 @@ fn places() -> BTreeMap<(String, String), usize> {
     let root = root().canonicalize().unwrap();
     let mut files = Vec::new();
     for dir in ["crates", "app/src-tauri/src", "tools", "app/ui"] {
-        sources(&root.join(dir), &mut files);
+        sources(&root, &root.join(dir), &mut files);
     }
     let mut found = BTreeMap::new();
     for file in files {
@@ -149,7 +193,7 @@ fn places() -> BTreeMap<(String, String), usize> {
         let text = fs::read_to_string(&file).unwrap();
         for line in without_tests(&text) {
             let words = line.split_whitespace().collect::<Vec<_>>().join(" ");
-            if words.starts_with("//") || words.starts_with('*') || words.starts_with("/*") {
+            if is_comment(relative.ends_with(".js"), &words) {
                 continue;
             }
             let count = literal.find_iter(line).count();
@@ -195,4 +239,25 @@ fn every_chief_and_lead_word_of_the_product_is_a_place_that_compares_nothing_or_
 fn what_is_allowed_is_counted_by_place() {
     let total: usize = ALLOWED.iter().map(|(_, _, count, _)| count).sum();
     assert_eq!(total, places().values().sum::<usize>());
+}
+
+#[test]
+fn a_rust_line_that_begins_with_a_dereference_is_not_a_comment() {
+    assert!(!is_comment(false, "*role == \"chief\" {"));
+    assert!(!is_comment(false, "*role"));
+    assert!(is_comment(false, "* a comment's continuation"));
+    assert!(is_comment(false, "*/"));
+    assert!(is_comment(false, "//"));
+    assert!(is_comment(false, "/* a block */"));
+    assert!(is_comment(true, "* a comment's continuation"));
+    assert!(is_comment(true, "*/"));
+}
+
+#[test]
+fn every_skipped_path_is_there() {
+    let gone: Vec<_> = SKIPPED
+        .iter()
+        .filter(|path| !root().join(path).exists())
+        .collect();
+    assert!(gone.is_empty(), "take out of SKIPPED: {gone:?}");
 }
