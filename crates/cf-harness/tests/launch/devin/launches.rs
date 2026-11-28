@@ -533,13 +533,21 @@ fn a_chief_whose_window_is_open_is_given_the_skill_for_its_folder_where_a_launch
 
 #[test]
 fn a_leads_devin_window_is_opened_as_the_chiefs_and_never_as_a_members() {
+    // Each seat with a handle of its own, as every real one has, so that nothing a window is
+    // opened with can be read off the chief's.
     // Each on a home of its own, so that what a launch draws is the same.
+    let handle_of = |role: &str| match role {
+        "lead" => "lead-1",
+        "worker" => "worker-1",
+        _ => "chief",
+    };
     let shape = |role: &'static str| {
         let home = Home::new();
         let plan = prepare(
             &home.adapter(),
             &Request {
                 role,
+                handle: handle_of(role),
                 ..Request::chief()
             },
         )

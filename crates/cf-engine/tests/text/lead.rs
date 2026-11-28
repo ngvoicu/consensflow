@@ -152,3 +152,121 @@ fn a_lead_on_each_harness_is_given_the_commands_of_its_harness_shell() {
         }
     }
 }
+
+/// Every slot a lead's template has, and the chief's own.
+const SLOTS: [&str; 9] = [
+    "{{role_commands}}",
+    "{{role_work}}",
+    "{{chief_input}}",
+    "{{tiers}}",
+    "{{staff}}",
+    "{{cf}}",
+    "{{cf_note}}",
+    "{{scope}}",
+    "{{others}}",
+];
+
+#[test]
+fn a_scope_holding_any_slot_is_the_person_s_words_alone_and_beside_others() {
+    for slot in SLOTS {
+        let scope = format!("documentation for {slot} and on");
+        let theirs = format!("the app, not {slot}");
+        let alone =
+            lead_instructions_holding(&staff(), &held(), &CfWord::bare(), &scope, &[]).unwrap();
+        assert!(
+            alone.contains(&format!("for the human: {scope}. ")),
+            "{slot}, alone: {alone}"
+        );
+        let beside = lead_instructions_holding(
+            &staff(),
+            &held(),
+            &CfWord::bare(),
+            &scope,
+            &[("lead-2", &theirs)],
+        )
+        .unwrap();
+        assert!(
+            beside.contains(&format!("for the human: {scope}. ")),
+            "{slot}, own: {beside}"
+        );
+        assert!(
+            beside.contains(&format!(
+                "The other leads, each with what it leads: @lead-2 ({theirs})."
+            )),
+            "{slot}, theirs: {beside}"
+        );
+    }
+}
+
+/// The lead's text with a staff that holds `roles`.
+fn with_roles(roles: &[&str]) -> String {
+    let staff: Vec<StaffRow> = roles
+        .iter()
+        .map(|role| StaffRow {
+            name: format!("{role}-one"),
+            model: None,
+            roles: vec![(*role).to_owned()],
+            work_tier: (*role != "designer").then_some(WorkTier::Standard),
+        })
+        .collect();
+    lead_instructions_holding(&staff, roles, &CfWord::bare(), "the billing service", &[]).unwrap()
+}
+
+#[test]
+fn a_lead_s_text_says_one_thing_of_who_gives_it_work_whom_it_asks_and_specs() {
+    let every: Vec<&str> = cf_ledger::roles::ids().into_iter().collect();
+    for roles in [every.as_slice(), &["worker"], &[]] {
+        let text = with_roles(roles);
+        for chief_only in [
+            "only the human gives you work",
+            "Nobody is asked on the board",
+            "Where you write a spec",
+            "ask the human for a member",
+            "Ask them here in your terminal for the members",
+            "did not come from the human)",
+        ] {
+            assert!(
+                !text.contains(chief_only),
+                "{roles:?}: {chief_only}: {text}"
+            );
+        }
+        // Nothing of specs but whose they are: the sentence of what the chief runs.
+        let rest = text.replacen(
+            "The chief runs the project: its staff, settings, specs, landings and releases.",
+            "",
+            1,
+        );
+        assert!(
+            !rest
+                .to_lowercase()
+                .split(|c: char| !c.is_alphabetic())
+                .any(|word| word == "spec" || word == "specs"),
+            "{roles:?}: a lead is told nothing of specs: {text}"
+        );
+        for lead_form in [
+            "No member is asked on the board; the chief is, with `cf ask @chief \"…\"`.",
+            "Your work comes from the human, here in your terminal, and from the chief as a task.",
+            "Tasks from the human and the chief reach you",
+            "did not come from the human or ConsensFlow)",
+        ] {
+            assert!(text.contains(lead_form), "{roles:?}: {lead_form}: {text}");
+        }
+        // The human is still asked in the terminal, and what the architect does is still said.
+        assert!(text.contains("Ask them here too, every"), "{text}");
+        assert_eq!(
+            text.contains("It\nalso reviews a change against its design."),
+            roles.contains(&"architect"),
+            "{roles:?}: {text}"
+        );
+    }
+    let short = with_roles(&["worker"]);
+    assert!(
+        short.contains("ask the chief for a member first (`cf ask @chief \"…\"`)"),
+        "{short}"
+    );
+    let nobody = with_roles(&[]);
+    assert!(
+        nobody.contains("Ask the chief for the members your work needs (`cf ask @chief \"…\"`)"),
+        "{nobody}"
+    );
+}

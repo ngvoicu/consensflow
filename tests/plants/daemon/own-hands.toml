@@ -18,12 +18,8 @@ runs = ["own-news"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/role_news.rs"
-find = '''            specs: self.specs_setting(project, participant),
-            rules: rules_told(project),
-            own_hands: project.own_hands,'''
-replace = '''            specs: self.specs_setting(project, participant),
-            rules: rules_told(project),
-            own_hands: false,'''
+find = "            rules: rules_told(project, participant),\n            own_hands: works_with_own_hands(project, participant),"
+replace = "            rules: rules_told(project, participant),\n            own_hands: false,"
 
 [[plant]]
 name = "own hands: the chief is always given the ordinary text"
@@ -54,8 +50,8 @@ runs = ["own-rules"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/specs.rs"
-find = '''            .filter(|_| !(participant.seat().coordinates() && project.own_hands));'''
-replace = '''            .filter(|_| true);'''
+find = ".filter(|_| !works_with_own_hands(project, participant));"
+replace = ".filter(|_| true);"
 
 [[plant]]
 name = "own hands: the board's guide leaves out the project's rules for its staff"

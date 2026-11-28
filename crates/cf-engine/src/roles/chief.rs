@@ -39,7 +39,7 @@ pub(super) fn role_part(role: &str, slot: &str) -> Option<&'static str> {
 }
 
 /// A part's name and the markers around the ordinary wording in `chief.md`.
-const PARTS: [(&str, &str, &str); 7] = [
+const PARTS: [(&str, &str, &str); 10] = [
     (
         "description",
         "# own_hands: description\n",
@@ -60,9 +60,11 @@ const PARTS: [(&str, &str, &str); 7] = [
         "<!-- own_hands: never -->\n",
         "<!-- own_hands: end_never -->\n",
     ),
-    // The three a lead's text says another way: the line for a window its agent started, the
-    // chief's `cf history` line, and what is kept after a resume and of the model's switch
-    // (`lead.md`). The chief's text and the guide keep them as `chief.md` has them.
+    // What a lead's text says another way (`lead.md`): the line for a window its agent
+    // started, the chief's `cf history` line, what is kept after a resume and of the model's
+    // switch, who is asked on the board, whose tasks arrive as messages, and whom to ask for
+    // a member nobody is. With `never` above. The chief's text and the guide keep them as
+    // `chief.md` has them.
     (
         "child",
         "<!-- lead: child -->\n",
@@ -74,6 +76,21 @@ const PARTS: [(&str, &str, &str); 7] = [
         "<!-- lead: end_history -->\n",
     ),
     ("keep", "<!-- lead: keep -->\n", "<!-- lead: end_keep -->\n"),
+    (
+        "asked",
+        "<!-- lead: asked -->\n",
+        "<!-- lead: end_asked -->\n",
+    ),
+    (
+        "own_tasks",
+        "<!-- lead: own_tasks -->\n",
+        "<!-- lead: end_own_tasks -->\n",
+    ),
+    (
+        "shortage",
+        "<!-- lead: shortage -->\n",
+        "<!-- lead: end_shortage -->\n",
+    ),
 ];
 
 /// The chief's text with its slots (`{{cf}}` and the rest) still in it: the ordinary one,
@@ -91,7 +108,9 @@ pub(super) fn text(own_hands: bool) -> Result<String, RoleError> {
 /// leads, whose line the text then has.
 pub(super) fn lead(others: bool) -> Result<String, RoleError> {
     let text = assembled(|name| match name {
-        "description" | "child" | "keep" => lead_part(name).map(|part| Some(part.to_owned())),
+        "description" | "child" | "keep" | "asked" | "own_tasks" | "never" | "shortage" => {
+            lead_part(name).map(|part| Some(part.to_owned()))
+        }
         "opening" => {
             let mut opening = lead_part("opening")?.to_owned();
             if others {
@@ -150,7 +169,7 @@ fn assembled(
 }
 
 /// One part of `lead.md`: its text, the end of its last line not included.
-fn lead_part(slot: &str) -> Result<&'static str, RoleError> {
+pub(super) fn lead_part(slot: &str) -> Result<&'static str, RoleError> {
     marked_part(LEAD, "lead", slot)
 }
 

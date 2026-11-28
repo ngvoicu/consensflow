@@ -727,7 +727,11 @@ fn a_leads_muse_window_is_opened_as_the_chiefs_and_never_as_a_members() {
         let id = LaunchId::new(LAUNCH).unwrap();
         let mut launch = launch(&id, None);
         launch.role = role;
-        launch.handle = "muse-1";
+        launch.handle = match role {
+            "lead" => "lead-1",
+            "worker" => "worker-1",
+            _ => "chief",
+        };
         launch.agent = None;
         launch.message = None;
         let plan = finished(adapter(&env).prepare(&launch)).unwrap();

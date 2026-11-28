@@ -775,6 +775,34 @@ fn a_leads_model_and_its_name_are_held_to_what_a_chiefs_are() {
 }
 
 #[test]
+fn a_scope_is_at_most_300_characters_counted_after_trimming() {
+    let (_home, mut ledger, project) = ledger_with_a_project();
+    // Characters, not bytes: 300 of four bytes each is a scope.
+    let most = "\u{1f41d}".repeat(300);
+    let added = ledger
+        .add_lead(project.id, &lead(&format!("  \n {most} \n  ")))
+        .expect("300 characters once trimmed");
+    assert_eq!(
+        added.lead.expect("a lead").scope,
+        most,
+        "what is stored is the scope, with no padding to grow a text with"
+    );
+    let long = ledger
+        .add_lead(project.id, &lead(&"a".repeat(301)))
+        .expect_err("301 characters");
+    assert_eq!(long.code(), Some("scope-too-long"));
+    assert_eq!(
+        long.to_string(),
+        "a lead's scope is at most 300 characters: say what it leads in fewer"
+    );
+    let read = ledger
+        .project(project.id)
+        .expect("read")
+        .expect("a project");
+    assert_eq!(read.participants.len(), 3, "the refused one wrote nothing");
+}
+
+#[test]
 fn a_blank_scope_or_an_unknown_harness_is_refused_and_nothing_is_written() {
     let (_home, mut ledger, project) = ledger_with_a_project();
     let blank = ledger

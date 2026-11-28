@@ -18,6 +18,11 @@ use crate::views::participant_view;
 /// How many leads a project has at once.
 pub const MOST_LEADS: i64 = 3;
 
+/// The most characters of what a lead leads, counted once trimmed. Every lead's text names
+/// what every other leads, so one long scope grows all their texts, and a Muse Code window is
+/// given no more of a text than its hooks can say.
+pub const MOST_SCOPE_CHARS: usize = 300;
+
 /// A lead to add: the harness, model and effort it runs on, as a chief's are, what it leads and
 /// whether it works with its own hands.
 #[derive(Debug, Clone, PartialEq)]
@@ -64,10 +69,19 @@ pub(crate) fn add_lead(
         model::require_model_id(model)?;
     }
     model::parse_model_name(lead.model_name.as_ref().map(|name| json!(name)).as_ref())?;
-    if lead.scope.trim().is_empty() {
+    let scope = lead.scope.trim();
+    if scope.is_empty() {
         return Err(LedgerError::refused(
             "blank-scope",
             "a lead needs its scope: what it leads",
+        ));
+    }
+    if scope.chars().count() > MOST_SCOPE_CHARS {
+        return Err(LedgerError::refused(
+            "scope-too-long",
+            format!(
+                "a lead's scope is at most {MOST_SCOPE_CHARS} characters: say what it leads in fewer"
+            ),
         ));
     }
     store.write(|store| {
@@ -104,7 +118,7 @@ pub(crate) fn add_lead(
         )?;
         store.db.execute(
             "INSERT INTO lead (participant_id, scope, own_hands) VALUES (?, ?, ?)",
-            params![added.id, lead.scope, i64::from(lead.own_hands)],
+            params![added.id, scope, i64::from(lead.own_hands)],
         )?;
         store.log(
             project,
@@ -112,7 +126,7 @@ pub(crate) fn add_lead(
             json!({
                 "handle": handle,
                 "harness": harness,
-                "scope": lead.scope,
+                "scope": scope,
                 "ownHands": lead.own_hands,
             }),
         )?;

@@ -212,11 +212,12 @@ const NOT_A_LEADS: [&str; 1] = ["integrator"];
 
 /// The text a lead's window starts with, as `role_instructions_holding` gives the chief's: the
 /// chief's from the same `chief.md`, less what is the chief's alone (its opening, the landing,
-/// the specs, the words on Switch chief), plus what the lead leads (`scope`) and the other
-/// leads with what each leads (`others`: handle and scope). A lead has no specs section, and a
-/// lead that works with its own hands is given the ordinary text for now: its own-hands texts
-/// are the late step's. `role_instructions_on` still refuses the word `lead`: a lead's text is
-/// a branch of its own, never the chief's whole.
+/// the specs, the words on Switch chief), with what a lead says another way (`lead.md`: whose
+/// work it takes, whom it asks), plus what the lead leads (`scope`) and the other leads with
+/// what each leads (`others`: handle and scope). A lead has no specs section, and a lead that
+/// works with its own hands is given the ordinary text for now: its own-hands texts are the
+/// late step's. `role_instructions_on` still refuses the word `lead`: a lead's text is a branch
+/// of its own, never the chief's whole.
 pub fn lead_instructions_holding(
     staff: &[StaffRow],
     held: &[&str],
@@ -224,23 +225,68 @@ pub fn lead_instructions_holding(
     scope: &str,
     others: &[(&str, &str)],
 ) -> Result<String, RoleError> {
-    let text = filled_without(
-        chief::lead(!others.is_empty())?,
-        staff,
-        held,
-        &NOT_A_LEADS,
-        cf,
-    )?;
-    // The lead's own words go in last: a scope or a name may say anything, and nothing in it
-    // is read as a slot.
+    // ConsensFlow's own texts go in first. They hold `{{cf}}` themselves.
+    let template = chief::lead(!others.is_empty())?
+        .replacen(
+            "{{role_commands}}\n",
+            &skill::role_commands_without(held, &NOT_A_LEADS)?,
+            1,
+        )
+        .replacen("{{role_work}}", &lead_work(held)?, 1)
+        .replacen(
+            "{{chief_input}}",
+            shells::paragraph(cf.shell(), "chief_input")?,
+            1,
+        )
+        .replacen("{{tiers}}", &work_tier_list(), 1);
+    let word = cf_in_text(cf);
+    let note = cf_note(cf);
+    let nobody = chief::lead_part("nobody")?.replace("{{cf}}", word);
+    let table = skill::team_table_or(staff, &nobody)?;
     let others = others
         .iter()
         .map(|(handle, scope)| format!("@{handle} ({scope})"))
         .collect::<Vec<_>>()
         .join(", ");
-    Ok(text
-        .replacen("{{scope}}", scope, 1)
-        .replacen("{{others}}", &others, 1))
+    // The rest goes in by one pass over the template: a model's name, a scope or a path may
+    // say anything, and nothing in it is read as a slot.
+    member::fill(&template, |slot| match slot {
+        "cf" => Ok(word),
+        "cf_note" => Ok(&note),
+        "staff" => Ok(&table),
+        "scope" => Ok(scope),
+        "others" => Ok(&others),
+        _ => Err(RoleError::MissingChiefPart(format!("lead: {slot}"))),
+    })
+}
+
+/// What a lead's text says of the roles `held` under "Choose the role, not the member", with its
+/// `{{cf}}` still in it: the chief's, without the integrator, without the architect's words on
+/// the chief's specs, and asking the chief for a member where nobody holds a role.
+fn lead_work(held: &[&str]) -> Result<String, RoleError> {
+    let work = skill::role_work_without(held, &NOT_A_LEADS, chief::lead_part("unheld")?)?;
+    if !held.contains(&"architect") {
+        return Ok(work);
+    }
+    let specs = format!(" {}", chief::lead_part("specs")?);
+    if !work.contains(&specs) {
+        return Err(RoleError::MissingChiefPart(
+            "architect: the words on specs".to_owned(),
+        ));
+    }
+    Ok(work.replacen(&specs, "", 1))
+}
+
+/// The roles of `held` that `participant`'s text speaks of: all of them, but for a lead, whose
+/// text says nothing of the roles `NOT_A_LEADS` names.
+pub(crate) fn roles_said_to(
+    participant: &ParticipantView,
+    mut held: Vec<&'static str>,
+) -> Vec<&'static str> {
+    if participant.lead.is_some() {
+        held.retain(|role| !NOT_A_LEADS.contains(role));
+    }
+    held
 }
 
 /// The leads of `project` in it now besides `lead`, as handle and what each leads: the lines of
@@ -327,24 +373,9 @@ fn filled(
     held: &[&str],
     cf: &CfWord,
 ) -> Result<String, RoleError> {
-    filled_without(text, staff, held, &[], cf)
-}
-
-/// [`filled`] with nothing said of the roles `skip` names.
-fn filled_without(
-    text: String,
-    staff: &[StaffRow],
-    held: &[&str],
-    skip: &[&str],
-    cf: &CfWord,
-) -> Result<String, RoleError> {
     let text = text
-        .replacen(
-            "{{role_commands}}\n",
-            &skill::role_commands_without(held, skip)?,
-            1,
-        )
-        .replacen("{{role_work}}", &skill::role_work_without(held, skip)?, 1)
+        .replacen("{{role_commands}}\n", &skill::role_commands(held)?, 1)
+        .replacen("{{role_work}}", &skill::role_work(held)?, 1)
         .replacen(
             "{{chief_input}}",
             shells::paragraph(cf.shell(), "chief_input")?,
@@ -360,14 +391,26 @@ fn filled_without(
 /// of the roles `held`, then their paragraphs, what is said of the roles nobody holds, with the
 /// window's `cf` in them. The card lines are none where nobody holds a role.
 pub(crate) fn role_section(held: &[&str], cf: &CfWord) -> Result<String, RoleError> {
-    let commands = skill::role_commands(held)?;
-    let work = skill::role_work(held)?;
+    Ok(section_of(
+        skill::role_commands(held)?,
+        skill::role_work(held)?,
+        cf,
+    ))
+}
+
+/// [`role_section`] for a lead, said as its launch text says it.
+pub(crate) fn lead_role_section(held: &[&str], cf: &CfWord) -> Result<String, RoleError> {
+    let commands = skill::role_commands_without(held, &NOT_A_LEADS)?;
+    Ok(section_of(commands, lead_work(held)?, cf))
+}
+
+fn section_of(commands: String, work: String, cf: &CfWord) -> String {
     let section = if commands.is_empty() {
         work
     } else {
         format!("{commands}\n{work}")
     };
-    Ok(section.replace("{{cf}}", cf_in_text(cf)))
+    section.replace("{{cf}}", cf_in_text(cf))
 }
 
 /// The heading of the project's rules for its staff, in every text that has them.

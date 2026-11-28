@@ -57,12 +57,13 @@ replace = "other.id != lead.id"
 
 [[plant]]
 name = "leads text: a lead's scope is read as a slot"
-meant = "a_lead_s_words_are_put_in_last_and_never_read_as_a_slot"
+meant = "a_scope_holding_any_slot_is_the_person_s_words_alone_and_beside_others"
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "text", "lead::"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/roles.rs"
-find = "    let text = filled_without(\n        chief::lead(!others.is_empty())?,\n        staff,\n        held,\n        &NOT_A_LEADS,\n        cf,\n    )?;"
-replace = "    let text = chief::lead(!others.is_empty())?.replacen(\"{{scope}}\", scope, 1);\n    let text = filled_without(text, staff, held, &NOT_A_LEADS, cf)?;"
+find = "    member::fill(&template, |slot| match slot {"
+replace = "    let template = template\n        .replacen(\"{{scope}}\", scope, 1)\n        .replacen(\"{{others}}\", &others, 1);\n    member::fill(&template, |slot| match slot {"
+
 [[plant]]
 name = "leads text: claude opens a lead's window as a member's"
 meant = "a_leads_claude_window_is_opened_as_the_chiefs_and_never_as_a_members"
@@ -99,3 +100,94 @@ file = "crates/cf-harness/src/muse/adapter.rs"
 find = "            if launch.seat().is_member() {"
 replace = "            if !launch.seat().is_chief() {"
 
+# The fix round after step 7's review (T-2458).
+
+[[plant]]
+name = "leads text: the chief's own-hands switch reaches a lead"
+meant = "a_lead_s_own_switch_decides_its_text_and_the_chief_s_switch_never_does"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_texts::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/projects/own_hands.rs"
+find = "        Some(lead) => lead.own_hands,"
+replace = "        Some(_) => project.own_hands,"
+
+[[plant]]
+name = "leads text: a lead's rules follow the chief's switch"
+meant = "a_lead_s_own_switch_decides_its_text_and_the_chief_s_switch_never_does"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_texts::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/specs.rs"
+find = ".filter(|_| !works_with_own_hands(project, participant));"
+replace = ".filter(|_| !(participant.seat().coordinates() && project.own_hands));"
+
+[[plant]]
+name = "leads text: a lead's role news is the chief's section"
+meant = "a_lead_s_role_news_leaves_the_integrator_out_and_keeps_its_own_words"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_texts::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/role_news.rs"
+find = "let section = if participant.lead.is_some() {"
+replace = "let section = if participant.lead.is_some() && participant.lead.is_none() {"
+
+[[plant]]
+name = "leads text: a lead is told of the integrator as a role gained"
+meant = "a_lead_s_role_news_leaves_the_integrator_out_and_keeps_its_own_words"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_texts::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/roles.rs"
+find = "        held.retain(|role| !NOT_A_LEADS.contains(role));"
+replace = "        held.retain(|_| true);"
+
+[[plant]]
+name = "leads text: a lead's scope has no limit"
+meant = "a_scope_is_at_most_300_characters_counted_after_trimming"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "leads_ledger", "a_scope_is_at_most"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/leads.rs"
+find = "if scope.chars().count() > MOST_SCOPE_CHARS {"
+replace = "if scope.chars().count() > MOST_SCOPE_CHARS * 1000 {"
+
+[[plant]]
+name = "leads text: a lead's scope is stored with its padding"
+meant = "a_scope_is_at_most_300_characters_counted_after_trimming"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "leads_ledger", "a_scope_is_at_most"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/leads.rs"
+find = "params![added.id, scope, i64::from(lead.own_hands)],"
+replace = "params![added.id, lead.scope, i64::from(lead.own_hands)],"
+
+[[plant]]
+name = "leads text: claude gives every handle but the chief's a member's hooks"
+meant = "a_leads_claude_window_is_opened_as_the_chiefs_and_never_as_a_members"
+runs = [["cargo", "test", "--offline", "-p", "cf-harness", "--test", "launch", "claude::a_leads_claude"]]
+[[plant.edit]]
+file = "crates/cf-harness/src/claude/adapter.rs"
+find = "                        launch.seat().is_member(),"
+replace = "                        launch.seat().is_member() || launch.handle != \"chief\","
+
+[[plant]]
+name = "leads text: codex gives every handle but the chief's a member's settings"
+meant = "a_leads_codex_window_is_opened_as_the_chiefs_and_never_as_a_members"
+runs = [["cargo", "test", "--offline", "-p", "cf-harness", "--test", "launch", "codex::a_leads_codex"]]
+[[plant.edit]]
+file = "crates/cf-harness/src/codex/adapter.rs"
+find = "            if launch.seat().is_member() {"
+replace = "            if launch.seat().is_member() || launch.handle != \"chief\" {"
+
+[[plant]]
+name = "leads text: devin gives every handle but the chief's a member's hooks"
+meant = "a_leads_devin_window_is_opened_as_the_chiefs_and_never_as_a_members"
+runs = [["cargo", "test", "--offline", "-p", "cf-harness", "--test", "launch", "devin::launches::a_leads_devin"]]
+[[plant.edit]]
+file = "crates/cf-harness/src/devin/adapter.rs"
+find = "                launch.seat().is_member(),"
+replace = "                launch.seat().is_member() || launch.handle != \"chief\","
+
+[[plant]]
+name = "leads text: muse gives every handle but the chief's a member's settings"
+meant = "a_leads_muse_window_is_opened_as_the_chiefs_and_never_as_a_members"
+runs = [["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "muse::adapter::tests::a_leads_muse"]]
+[[plant.edit]]
+file = "crates/cf-harness/src/muse/adapter.rs"
+find = "            if launch.seat().is_member() {"
+replace = "            if launch.seat().is_member() || launch.handle != \"chief\" {"

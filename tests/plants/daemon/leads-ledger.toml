@@ -52,8 +52,8 @@ meant = "a_lead_is_made_with_its_handle_what_it_leads_and_its_own_hands"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "leads_ledger", "a_lead_is_made_with_its_handle_what_it_leads_and_its_own_hands"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/leads.rs"
-find = "params![added.id, lead.scope, i64::from(lead.own_hands)]"
-replace = "params![added.id, lead.scope, 0]"
+find = "params![added.id, scope, i64::from(lead.own_hands)]"
+replace = "params![added.id, scope, 0]"
 
 [[plant]]
 name = "leads ledger: a model's name is kept without its model"
@@ -70,7 +70,7 @@ meant = "a_blank_scope_or_an_unknown_harness_is_refused_and_nothing_is_written"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "leads_ledger", "a_blank_scope_or_an_unknown_harness_is_refused_and_nothing_is_written"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/leads.rs"
-find = "if lead.scope.trim().is_empty() {"
+find = "if scope.is_empty() {"
 replace = "if false {"
 
 [[plant]]
