@@ -530,3 +530,27 @@ fn a_chief_whose_window_is_open_is_given_the_skill_for_its_folder_where_a_launch
     adapter.place_specmint(&specs, &id).unwrap();
     assert_eq!(fs::read(&file).unwrap(), first);
 }
+
+#[test]
+fn a_leads_devin_window_is_opened_as_the_chiefs_and_never_as_a_members() {
+    // Each on a home of its own, so that what a launch draws is the same.
+    let shape = |role: &'static str| {
+        let home = Home::new();
+        let plan = prepare(
+            &home.adapter(),
+            &Request {
+                role,
+                ..Request::chief()
+            },
+        )
+        .unwrap();
+        cf_harness::testing::shape_of(&plan, role, &home.root)
+    };
+    let chief = shape("chief");
+    cf_harness::testing::assert_same_shape(&shape("lead"), &chief);
+    assert_ne!(
+        shape("worker"),
+        chief,
+        "a member's settings differ from a coordinator's, so the likeness above says something"
+    );
+}

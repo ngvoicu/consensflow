@@ -678,3 +678,111 @@ fn a_window_is_told_how_a_command_starts_in_it_for_its_harness_and_the_platform(
         .iter()
         .all(|(name, _)| name != "CONSENSFLOW_CF"));
 }
+
+/// A lead of `scene`'s project: the chief's row made a lead's, as a ledger's read says one
+/// (`lead` only on a lead).
+fn lead_of(scene: &crate::testing::Scene, id: i64, handle: &str, scope: &str) -> ParticipantView {
+    let mut lead = participant(&scene.project, "chief").clone();
+    lead.id = id;
+    lead.handle = handle.to_owned();
+    lead.role = "lead".to_owned();
+    lead.lead = Some(cf_proto::ledger::LeadView {
+        scope: scope.to_owned(),
+        own_hands: false,
+    });
+    lead
+}
+
+#[test]
+fn a_lead_is_given_its_own_text_with_its_scope_and_the_leads_beside_it_and_never_the_chiefs() {
+    let scene = scene();
+    let texts = RoleTexts::new(Env::default(), "/bundle/bin/cf".to_owned());
+    let mut project = scene.project.clone();
+    let first = lead_of(&scene, 91, "lead-1", "the billing service");
+    let second = lead_of(&scene, 92, "lead-2", "the mobile app");
+    let mut gone = lead_of(&scene, 93, "lead-3", "the docs");
+    gone.left_at = Some("2026-11-27T10:00:00.000Z".to_owned());
+    project.participants.extend([first.clone(), second, gone]);
+    let chief = texts
+        .instructions(
+            participant(&project, "chief"),
+            &project,
+            &held(&project),
+            None,
+        )
+        .unwrap();
+    let text = texts
+        .instructions(&first, &project, &held(&project), None)
+        .unwrap();
+    assert!(text.contains("name: consensflow-lead\n"), "{text}");
+    assert!(
+        text.contains("You lead one part of this project for the human: the billing service."),
+        "{text}"
+    );
+    assert!(text.contains("@lead-2 (the mobile app)"), "{text}");
+    assert!(
+        !text.contains("@lead-1 ("),
+        "it names no other than the others: {text}"
+    );
+    assert!(
+        !text.contains("the docs"),
+        "a lead that left is no lead beside it: {text}"
+    );
+    assert!(
+        text.contains("/bundle/bin/cf task done") || cf_engine::roles::PATH_ONCE,
+        "{text}"
+    );
+    assert_ne!(text, chief);
+    // The chief's text is what it is with leads in the project.
+    assert_eq!(
+        chief,
+        texts
+            .instructions(
+                participant(&scene.project, "chief"),
+                &scene.project,
+                &held(&scene.project),
+                None
+            )
+            .unwrap()
+    );
+}
+
+#[test]
+fn a_lead_is_given_no_specs_and_no_own_hands_text_whatever_the_project_says() {
+    let scene = scene();
+    let texts = RoleTexts::new(Env::default(), "/bundle/bin/cf".to_owned());
+    let mut project = scene.project.clone();
+    let lead = lead_of(&scene, 91, "lead-1", "the billing service");
+    project.participants.push(lead.clone());
+    let plain = texts
+        .instructions(&lead, &project, &held(&project), None)
+        .unwrap();
+    let specs = cf_engine::roles::ProjectSpecs {
+        variant: cf_proto::specs::Variant::Core,
+        folder: "plans",
+        skill: "/skills/specmint/SKILL.md",
+    };
+    project.own_hands = true;
+    assert_eq!(
+        texts
+            .instructions(&lead, &project, &held(&project), Some(&specs))
+            .unwrap(),
+        plain
+    );
+}
+
+#[test]
+fn a_row_with_the_role_lead_and_nothing_a_lead_has_is_given_no_text() {
+    let scene = scene();
+    let texts = RoleTexts::new(Env::default(), "/bundle/bin/cf".to_owned());
+    let mut project = scene.project.clone();
+    let mut lead = lead_of(&scene, 91, "lead-1", "x");
+    lead.lead = None;
+    project.participants.push(lead.clone());
+    assert_eq!(
+        texts
+            .instructions(&lead, &project, &held(&project), None)
+            .unwrap_err(),
+        "no role instructions for lead"
+    );
+}

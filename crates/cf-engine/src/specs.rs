@@ -121,7 +121,8 @@ impl Dispatcher {
         project: &ProjectView,
         participant: &ParticipantView,
     ) -> Option<SpecsSetting> {
-        if !participant.seat().coordinates() {
+        // Specs stay the chief's: no lead has a section of them (design §9).
+        if !participant.seat().is_chief() {
             return None;
         }
         let says_off = project.specs.as_ref().and_then(|specs| specs.on) == Some(false);

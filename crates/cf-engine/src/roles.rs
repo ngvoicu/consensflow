@@ -24,7 +24,7 @@ mod specs;
 use cf_base::env::Env;
 use cf_proto::agents::{WorkTier, WORK_TIERS};
 use cf_proto::cf_word::{CfWord, CF_STANDS_FOR};
-use cf_proto::ledger::ProjectView;
+use cf_proto::ledger::{ParticipantView, ProjectView};
 
 pub use skill::{held_roles, team_table, work_tier_list};
 pub use specs::ProjectSpecs;
@@ -206,6 +206,57 @@ pub fn role_instructions_holding(
     built(role, staff, held, cf, specs, own_hands, on_a_mac())
 }
 
+/// The roles a lead's text says nothing of: landing is the chief's, so the integrator's line
+/// and paragraph are not in it.
+const NOT_A_LEADS: [&str; 1] = ["integrator"];
+
+/// The text a lead's window starts with, as `role_instructions_holding` gives the chief's: the
+/// chief's from the same `chief.md`, less what is the chief's alone (its opening, the landing,
+/// the specs, the words on Switch chief), plus what the lead leads (`scope`) and the other
+/// leads with what each leads (`others`: handle and scope). A lead has no specs section, and a
+/// lead that works with its own hands is given the ordinary text for now: its own-hands texts
+/// are the late step's. `role_instructions_on` still refuses the word `lead`: a lead's text is
+/// a branch of its own, never the chief's whole.
+pub fn lead_instructions_holding(
+    staff: &[StaffRow],
+    held: &[&str],
+    cf: &CfWord,
+    scope: &str,
+    others: &[(&str, &str)],
+) -> Result<String, RoleError> {
+    let text = filled_without(
+        chief::lead(!others.is_empty())?,
+        staff,
+        held,
+        &NOT_A_LEADS,
+        cf,
+    )?;
+    // The lead's own words go in last: a scope or a name may say anything, and nothing in it
+    // is read as a slot.
+    let others = others
+        .iter()
+        .map(|(handle, scope)| format!("@{handle} ({scope})"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Ok(text
+        .replacen("{{scope}}", scope, 1)
+        .replacen("{{others}}", &others, 1))
+}
+
+/// The leads of `project` in it now besides `lead`, as handle and what each leads: the lines of
+/// a lead's text that name the others.
+pub fn leads_beside<'a>(
+    project: &'a ProjectView,
+    lead: &ParticipantView,
+) -> Vec<(&'a str, &'a str)> {
+    project
+        .participants
+        .iter()
+        .filter(|other| other.left_at.is_none() && other.id != lead.id)
+        .filter_map(|other| Some((other.handle.as_str(), other.lead.as_ref()?.scope.as_str())))
+        .collect()
+}
+
 fn built(
     role: &str,
     staff: &[StaffRow],
@@ -276,9 +327,24 @@ fn filled(
     held: &[&str],
     cf: &CfWord,
 ) -> Result<String, RoleError> {
+    filled_without(text, staff, held, &[], cf)
+}
+
+/// [`filled`] with nothing said of the roles `skip` names.
+fn filled_without(
+    text: String,
+    staff: &[StaffRow],
+    held: &[&str],
+    skip: &[&str],
+    cf: &CfWord,
+) -> Result<String, RoleError> {
     let text = text
-        .replacen("{{role_commands}}\n", &skill::role_commands(held)?, 1)
-        .replacen("{{role_work}}", &skill::role_work(held)?, 1)
+        .replacen(
+            "{{role_commands}}\n",
+            &skill::role_commands_without(held, skip)?,
+            1,
+        )
+        .replacen("{{role_work}}", &skill::role_work_without(held, skip)?, 1)
         .replacen(
             "{{chief_input}}",
             shells::paragraph(cf.shell(), "chief_input")?,

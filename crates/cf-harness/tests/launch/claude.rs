@@ -993,3 +993,27 @@ fn reports_a_refused_request_as_exhausted_quota_with_the_reset_its_text_names() 
     );
     assert_eq!(finished(window.observe()).unwrap().quota, None);
 }
+
+#[test]
+fn a_leads_claude_window_is_opened_as_the_chiefs_and_never_as_a_members() {
+    // Each on a home of its own, so that what a launch draws (a session, a port) is the same.
+    let shape = |role: &'static str| {
+        let home = Home::new();
+        let plan = prepare(
+            &home.adapter(),
+            &Request {
+                role,
+                ..Request::chief()
+            },
+        )
+        .unwrap();
+        cf_harness::testing::shape_of(&plan, role, &home.root)
+    };
+    let chief = shape("chief");
+    cf_harness::testing::assert_same_shape(&shape("lead"), &chief);
+    assert_ne!(
+        shape("worker"),
+        chief,
+        "a member's settings differ from a coordinator's, so the likeness above says something"
+    );
+}

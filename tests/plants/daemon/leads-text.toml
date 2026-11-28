@@ -1,0 +1,102 @@
+# Leads step 7 (T-2439): a lead's least text and its adapters' settings, so a fixture's window
+# is a lead's and never a chief's. Each plant is a bug the test it names was written for.
+
+[[plant]]
+name = "leads text: the daemon gives a lead the chief's text"
+meant = "a_lead_is_given_its_own_text_with_its_scope_and_the_leads_beside_it_and_never_the_chiefs"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "seams::tests::a_lead_is_given"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/seams.rs"
+find = "if let Some(lead) = &participant.lead {"
+replace = "if let Some(lead) = &participant.lead.clone().filter(|_| false) {"
+
+[[plant]]
+name = "leads text: a lead is given the chief's specs"
+meant = "a_lead_is_never_given_specs_whatever_the_project_says_and_the_chief_still_is"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_lead_is_never_given_specs"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/specs.rs"
+find = "if !participant.seat().is_chief() {"
+replace = "if !participant.seat().coordinates() {"
+
+[[plant]]
+name = "leads text: a lead is given the integrator's line and paragraph"
+meant = "a_lead_is_given_less_than_the_chief_and_nothing_the_chief_alone_says"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "text", "lead::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/roles.rs"
+find = "const NOT_A_LEADS: [&str; 1] = [\"integrator\"];"
+replace = "const NOT_A_LEADS: [&str; 1] = [\"nobody\"];"
+
+[[plant]]
+name = "leads text: a lead is given the chief's history line"
+meant = "a_lead_is_given_less_than_the_chief_and_nothing_the_chief_alone_says"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "text", "lead::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/roles/chief.rs"
+find = "\"history\" => Ok(Some(String::new())),"
+replace = "\"history\" => Ok(None),"
+
+[[plant]]
+name = "leads text: a lead is named among the leads beside it"
+meant = "a_lead_is_given_its_own_text_with_its_scope_and_the_leads_beside_it_and_never_the_chiefs"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "seams::tests::a_lead_is_given_its_own_text"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/roles.rs"
+find = "other.left_at.is_none() && other.id != lead.id"
+replace = "other.left_at.is_none()"
+
+[[plant]]
+name = "leads text: a lead that left is named among the leads beside"
+meant = "a_lead_is_given_its_own_text_with_its_scope_and_the_leads_beside_it_and_never_the_chiefs"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "seams::tests::a_lead_is_given_its_own_text"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/roles.rs"
+find = "other.left_at.is_none() && other.id != lead.id"
+replace = "other.id != lead.id"
+
+[[plant]]
+name = "leads text: a lead's scope is read as a slot"
+meant = "a_lead_s_words_are_put_in_last_and_never_read_as_a_slot"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "text", "lead::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/roles.rs"
+find = "    let text = filled_without(chief::lead(!others.is_empty())?, staff, held, &NOT_A_LEADS, cf)?;"
+replace = "    let text = chief::lead(!others.is_empty())?.replacen(\"{{scope}}\", scope, 1);\n    let text = filled_without(text, staff, held, &NOT_A_LEADS, cf)?;"
+
+[[plant]]
+name = "leads text: claude opens a lead's window as a member's"
+meant = "a_leads_claude_window_is_opened_as_the_chiefs_and_never_as_a_members"
+runs = [["cargo", "test", "--offline", "-p", "cf-harness", "--test", "launch", "claude::a_leads_claude"]]
+[[plant.edit]]
+file = "crates/cf-harness/src/claude/adapter.rs"
+find = "                        launch.seat().is_member(),"
+replace = "                        !launch.seat().is_chief(),"
+
+[[plant]]
+name = "leads text: codex opens a lead's window as a member's"
+meant = "a_leads_codex_window_is_opened_as_the_chiefs_and_never_as_a_members"
+runs = [["cargo", "test", "--offline", "-p", "cf-harness", "--test", "launch", "codex::a_leads_codex"]]
+[[plant.edit]]
+file = "crates/cf-harness/src/codex/adapter.rs"
+find = "            if launch.seat().is_member() {"
+replace = "            if !launch.seat().is_chief() {"
+
+[[plant]]
+name = "leads text: devin opens a lead's window as a member's"
+meant = "a_leads_devin_window_is_opened_as_the_chiefs_and_never_as_a_members"
+runs = [["cargo", "test", "--offline", "-p", "cf-harness", "--test", "launch", "devin::launches::a_leads_devin"]]
+[[plant.edit]]
+file = "crates/cf-harness/src/devin/adapter.rs"
+find = "                launch.seat().is_member(),"
+replace = "                !launch.seat().is_chief(),"
+
+[[plant]]
+name = "leads text: muse opens a lead's window as a member's"
+meant = "a_leads_muse_window_is_opened_as_the_chiefs_and_never_as_a_members"
+runs = [["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "muse::adapter::tests::a_leads_muse"]]
+[[plant.edit]]
+file = "crates/cf-harness/src/muse/adapter.rs"
+find = "            if launch.seat().is_member() {"
+replace = "            if !launch.seat().is_chief() {"
+

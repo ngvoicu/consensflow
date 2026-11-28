@@ -68,9 +68,14 @@ pub fn held_roles(members: &[StaffRow]) -> Vec<&'static str> {
 /// The card lines of the roles `held`, a line break after each, in the registry's order:
 /// nothing where nobody holds a role.
 pub(super) fn role_commands(held: &[&str]) -> Result<String, RoleError> {
+    role_commands_without(held, &[])
+}
+
+/// [`role_commands`] with no line for the roles `skip` names, held or not.
+pub(super) fn role_commands_without(held: &[&str], skip: &[&str]) -> Result<String, RoleError> {
     let mut lines = String::new();
     for (role, command, _) in parts_of_every_role()? {
-        if held.contains(&role.id) {
+        if held.contains(&role.id) && !skip.contains(&role.id) {
             lines.push_str(command);
             lines.push('\n');
         }
@@ -82,7 +87,16 @@ pub(super) fn role_commands(held: &[&str]) -> Result<String, RoleError> {
 /// the registry's order, then what is said of each role nobody holds that has something to say
 /// of it, then the line that names the roles nobody holds, where there is one.
 pub(super) fn role_work(held: &[&str]) -> Result<String, RoleError> {
-    let every = parts_of_every_role()?;
+    role_work_without(held, &[])
+}
+
+/// [`role_work`] saying nothing of the roles `skip` names: not their paragraphs, and not that
+/// nobody holds them.
+pub(super) fn role_work_without(held: &[&str], skip: &[&str]) -> Result<String, RoleError> {
+    let every: Vec<_> = parts_of_every_role()?
+        .into_iter()
+        .filter(|(role, ..)| !skip.contains(&role.id))
+        .collect();
     let mut paragraphs: Vec<String> = every
         .iter()
         .filter(|(role, ..)| held.contains(&role.id))

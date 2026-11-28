@@ -765,3 +765,25 @@ mod failed;
 mod install;
 mod resumed;
 mod roles;
+
+#[test]
+fn a_leads_pi_window_is_opened_as_the_chiefs() {
+    // Pi's window is told its role by its role text alone: a lead's and the chief's launches
+    // are the same but for the role's name in the path of its file. Each on a home of its
+    // own, so that what a launch draws (a session) is the same.
+    let shape = |role: &'static str| {
+        let home = Home::new();
+        let (adapter, _fakes) = adapter(&home);
+        let plan = prepare(
+            &adapter,
+            &Request {
+                role,
+                message: None,
+                ..Request::default()
+            },
+        )
+        .unwrap();
+        cf_harness::testing::shape_of(&plan, role, &home.root)
+    };
+    cf_harness::testing::assert_same_shape(&shape("lead"), &shape("chief"));
+}

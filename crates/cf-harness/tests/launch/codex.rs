@@ -678,3 +678,28 @@ fn refuses_to_open_a_codex_without_the_native_queue_naming_its_version() {
         Some("Codex 0.150.0 has no native queue, which ConsensFlow needs to reach its window: update Codex.")
     );
 }
+
+#[test]
+fn a_leads_codex_window_is_opened_as_the_chiefs_and_never_as_a_members() {
+    // Each on a home of its own, so that what a launch draws (a session, a port) is the same.
+    let shape = |role: &'static str| {
+        let home = Home::new();
+        let (adapter, _fakes) = adapter(&home);
+        let plan = prepare(
+            &adapter,
+            &Request {
+                role,
+                ..Request::chief()
+            },
+        )
+        .unwrap();
+        cf_harness::testing::shape_of(&plan, role, &home.root)
+    };
+    let chief = shape("chief");
+    cf_harness::testing::assert_same_shape(&shape("lead"), &chief);
+    assert_ne!(
+        shape("worker"),
+        chief,
+        "a member's settings differ from a coordinator's, so the likeness above says something"
+    );
+}

@@ -15,6 +15,7 @@ use super::{member, RoleError};
 
 const CHIEF: &str = include_str!("../../../../skill/core/chief.md");
 const OWN_HANDS: &str = include_str!("../../../../skill/core/chief-own-hands.md");
+const LEAD: &str = include_str!("../../../../skill/core/lead.md");
 
 /// Where the body ends and the roles' parts begin: the comment that opens them.
 const ROLE_PARTS: &str = "\n<!-- Each role's own lines";
@@ -38,7 +39,7 @@ pub(super) fn role_part(role: &str, slot: &str) -> Option<&'static str> {
 }
 
 /// A part's name and the markers around the ordinary wording in `chief.md`.
-const PARTS: [(&str, &str, &str); 4] = [
+const PARTS: [(&str, &str, &str); 7] = [
     (
         "description",
         "# own_hands: description\n",
@@ -59,6 +60,20 @@ const PARTS: [(&str, &str, &str); 4] = [
         "<!-- own_hands: never -->\n",
         "<!-- own_hands: end_never -->\n",
     ),
+    // The three a lead's text says another way: the line for a window its agent started, the
+    // chief's `cf history` line, and what is kept after a resume and of the model's switch
+    // (`lead.md`). The chief's text and the guide keep them as `chief.md` has them.
+    (
+        "child",
+        "<!-- lead: child -->\n",
+        "<!-- lead: end_child -->\n",
+    ),
+    (
+        "history",
+        "<!-- lead: history -->\n",
+        "<!-- lead: end_history -->\n",
+    ),
+    ("keep", "<!-- lead: keep -->\n", "<!-- lead: end_keep -->\n"),
 ];
 
 /// The chief's text with its slots (`{{cf}}` and the rest) still in it: the ordinary one,
@@ -67,14 +82,42 @@ pub(super) fn text(own_hands: bool) -> Result<String, RoleError> {
     if own_hands {
         return Ok(format!("{}\n", own_part("own_hands", "text")?));
     }
-    assembled(|_| None)
+    assembled(|_| Ok(None))
+}
+
+/// A lead's text, with its slots still in it, `{{scope}}` and `{{others}}` too: the chief's,
+/// from the same `chief.md`, with the parts a lead says another way taken from `lead.md`
+/// and the chief's `cf history` line left out. `others` is whether the project has other
+/// leads, whose line the text then has.
+pub(super) fn lead(others: bool) -> Result<String, RoleError> {
+    let text = assembled(|name| match name {
+        "description" | "child" | "keep" => lead_part(name).map(|part| Some(part.to_owned())),
+        "opening" => {
+            let mut opening = lead_part("opening")?.to_owned();
+            if others {
+                opening.push_str("\n\n");
+                opening.push_str(lead_part("others")?);
+            }
+            Ok(Some(opening))
+        }
+        "history" => Ok(Some(String::new())),
+        _ => Ok(None),
+    })?;
+    // Its own name and heading, in place of the Chief of Staff's.
+    Ok(text
+        .replacen("name: consensflow-chief\n", "name: consensflow-lead\n", 1)
+        .replacen("# ConsensFlow Chief of Staff\n", "# ConsensFlow lead\n", 1))
 }
 
 /// The board's guide, with its slots still in it: the ordinary text with its four marked
 /// parts said for a chief that uses the board when the human asks, and no frontmatter
 /// (it is read by a command, not loaded as a skill).
 pub(super) fn guide(own_hands: bool) -> Result<String, RoleError> {
-    let whole = assembled(|name| (own_hands && name != "description").then_some(name))?;
+    let whole = assembled(|name| {
+        (own_hands && matches!(name, "opening" | "duty" | "never"))
+            .then(|| own_part("guide", name).map(str::to_owned))
+            .transpose()
+    })?;
     let missing = || RoleError::MissingChiefPart("frontmatter".to_owned());
     let (_, body) = whole
         .strip_prefix("---\n")
@@ -83,21 +126,37 @@ pub(super) fn guide(own_hands: bool) -> Result<String, RoleError> {
     Ok(body.to_owned())
 }
 
-/// `chief.md` with its marked parts replaced: each part `guided` names comes from the
-/// guide's own, the others stay as `chief.md` has them.
-fn assembled(guided: impl Fn(&str) -> Option<&str>) -> Result<String, RoleError> {
+/// `chief.md` with its marked parts replaced: each part `chosen` gives a text for comes from
+/// there, the others stay as `chief.md` has them. A part chosen empty leaves its lines out.
+fn assembled(
+    chosen: impl Fn(&str) -> Result<Option<String>, RoleError>,
+) -> Result<String, RoleError> {
     let mut chief = body()?.to_owned();
     for (name, start, end) in PARTS {
         let missing = || RoleError::MissingChiefPart(name.to_owned());
         let (before, marked) = chief.split_once(start).ok_or_else(missing)?;
         let (ordinary, after) = marked.split_once(end).ok_or_else(missing)?;
-        let chosen = match guided(name) {
-            Some(name) => own_part("guide", name)?.to_owned(),
+        let part = match chosen(name)? {
+            Some(part) => part,
             None => ordinary.trim_end_matches('\n').to_owned(),
         };
-        chief = format!("{before}{chosen}\n{after}");
+        chief = if part.is_empty() {
+            format!("{before}{after}")
+        } else {
+            format!("{before}{part}\n{after}")
+        };
     }
     Ok(chief)
+}
+
+/// One part of `lead.md`: its text, the end of its last line not included.
+fn lead_part(slot: &str) -> Result<&'static str, RoleError> {
+    let (_, parts) = member::split(LEAD);
+    parts
+        .into_iter()
+        .find(|(role, part_slot, _)| *role == "lead" && *part_slot == slot)
+        .map(|(_, _, part)| part.trim_end_matches('\n'))
+        .ok_or_else(|| RoleError::MissingChiefPart(format!("lead: {slot}")))
 }
 
 /// One part of `chief-own-hands.md`: its text, the end of its last line not included.

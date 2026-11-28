@@ -1066,6 +1066,79 @@ pub async fn look_of_scripted(
     crate::Look::of(&snapshot)
 }
 
+/// What a prepared launch is to the window it opens, as one line each: its arguments, what its
+/// environment adds and drops, the conversation it opens on, and the whole of each file those
+/// name. A launch of `role` and one of another have the role's name in a path
+/// (`consensflow-<role>`) and nowhere else where they are the same window, so the name is
+/// said as `ROLE` and the home it is made in `HOME`, and two launches that differ in nothing else read the same: the proof that
+/// a harness's adapter opens a lead's window as the chief's and never as a member's.
+pub fn shape_of(plan: &crate::contract::Prepared, role: &str, home: &str) -> Vec<String> {
+    // The role's name in a path and in the sentence a sub-agent is told (`ConsensFlow <role>`),
+    // and a session's token, which each launch draws anew.
+    let said = |text: &str| {
+        let canonical = fs::canonicalize(home).map_or_else(
+            |_| home.to_owned(),
+            |home| home.to_string_lossy().into_owned(),
+        );
+        let text = text
+            .replace(&canonical, "HOME")
+            .replace(home, "HOME")
+            .replace(&format!("consensflow-{role}"), "consensflow-ROLE")
+            .replace(&format!("ConsensFlow {role};"), "ConsensFlow ROLE;");
+        let mut said = String::new();
+        let mut rest = text.as_str();
+        while let Some(at) = rest.find("\"token\":\"") {
+            let from = at + "\"token\":\"".len();
+            said.push_str(&rest[..from]);
+            said.push('…');
+            rest = &rest[from..];
+            rest = rest.find('"').map_or("", |end| &rest[end..]);
+        }
+        said + rest
+    };
+    let mut shape = Vec::new();
+    let files = |value: &str, shape: &mut Vec<String>| {
+        let path = Path::new(value);
+        if path.is_file() {
+            if let Ok(content) = fs::read_to_string(path) {
+                shape.push(format!("file {}: {}", said(value), said(&content)));
+            }
+        }
+    };
+    for word in &plan.argv {
+        shape.push(format!("arg {}", said(word)));
+        files(word, &mut shape);
+    }
+    for (name, value) in &plan.env {
+        shape.push(format!("env {name}={}", said(value)));
+        files(value, &mut shape);
+    }
+    for name in &plan.drop_env {
+        shape.push(format!("drop {name}"));
+    }
+    shape.push(format!("session {:?}", plan.native_session));
+    shape
+}
+
+/// Panics naming each line of `shape` that `other` lacks and the reverse, where the two differ.
+#[track_caller]
+pub fn assert_same_shape(shape: &[String], other: &[String]) {
+    if shape == other {
+        return;
+    }
+    let lacks = |from: &[String], to: &[String]| {
+        from.iter()
+            .filter(|line| !to.contains(line))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    panic!(
+        "the two launches differ:\n only in the first: {:#?}\n only in the second: {:#?}",
+        lacks(shape, other),
+        lacks(other, shape)
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
