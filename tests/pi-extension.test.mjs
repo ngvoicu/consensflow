@@ -1674,7 +1674,12 @@ for (const source of ['ours', "Pi's own"]) {
       try {
         let compaction
         if (source === 'ours') {
+          // Pi is not idle while its run is on, and is idle again when it says the run settled. An
+          // idle Pi in the middle of a run would let a timer pass (every 10 ms here) end the run as
+          // dropped, and the settle then counts a second run, which asks for a second compaction.
+          s.setIdle(false)
           await s.pi.handlers.get('agent_start')({}, s.ctx)
+          s.setIdle(true)
           await s.pi.handlers.get('agent_settled')({}, s.ctx)
           await s.extension.pass()
           compaction = s.compactions[0]
