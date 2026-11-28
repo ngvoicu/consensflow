@@ -151,17 +151,17 @@ fn assembled(
 
 /// One part of `lead.md`: its text, the end of its last line not included.
 fn lead_part(slot: &str) -> Result<&'static str, RoleError> {
-    let (_, parts) = member::split(LEAD);
-    parts
-        .into_iter()
-        .find(|(role, part_slot, _)| *role == "lead" && *part_slot == slot)
-        .map(|(_, _, part)| part.trim_end_matches('\n'))
-        .ok_or_else(|| RoleError::MissingChiefPart(format!("lead: {slot}")))
+    marked_part(LEAD, "lead", slot)
 }
 
 /// One part of `chief-own-hands.md`: its text, the end of its last line not included.
 fn own_part(role: &str, slot: &str) -> Result<&'static str, RoleError> {
-    let (_, parts) = member::split(OWN_HANDS);
+    marked_part(OWN_HANDS, role, slot)
+}
+
+/// The part `slot` of `role` in `file`, the end of its last line not included.
+fn marked_part(file: &'static str, role: &str, slot: &str) -> Result<&'static str, RoleError> {
+    let (_, parts) = member::split(file);
     parts
         .into_iter()
         .find(|(part_role, part_slot, _)| *part_role == role && *part_slot == slot)
