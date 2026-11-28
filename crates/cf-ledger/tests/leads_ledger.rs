@@ -49,6 +49,7 @@ fn ledger_at_the_predecessor() -> Connection {
            VALUES (10, 1, 'opus-high-amber-pine', 'worker', '[\"worker\"]', 3, '2026-11-01T10:06:00.000Z');
          UPDATE participant SET backup_of = 3 WHERE id = 5;
          UPDATE participant SET backup_of = 3 WHERE id = 6;
+         UPDATE participant SET designer = 1 WHERE id = 5;
          UPDATE participant SET
              agent = 'agent-of-3', switched_from_harness = 'switched-from-harness-of-3',
              switched_from_agent = 'switched-from-agent-of-3', switched_from_cut = 7, designer = 1,
@@ -119,6 +120,7 @@ fn every_column_of_participant_is_seeded(db: &Connection) {
         29,
         "participant's columns at the predecessor"
     );
+    let mut names = Vec::new();
     for (column, default) in columns {
         let default = default.unwrap_or_else(|| "NULL".into());
         let seeded: i64 = db
@@ -142,6 +144,26 @@ fn every_column_of_participant_is_seeded(db: &Connection) {
             )
             .expect("the SQL of a test reads the ledger");
         assert!(distinct > 1, "`{column}` holds one value in every row");
+        names.push(column);
+    }
+    // And no two columns hold the same value in every row: a copy that exchanges two of them
+    // would pass a comparison of the rows otherwise.
+    for (at, first) in names.iter().enumerate() {
+        for second in &names[at + 1..] {
+            let apart: i64 = db
+                .query_row(
+                    &format!(
+                        "SELECT COUNT(*) FROM participant WHERE quote(\"{first}\") IS NOT quote(\"{second}\")"
+                    ),
+                    [],
+                    |row| row.get(0),
+                )
+                .expect("the SQL of a test reads the ledger");
+            assert!(
+                apart > 0,
+                "`{first}` and `{second}` hold the same value in every row of `participant`"
+            );
+        }
     }
 }
 

@@ -364,3 +364,16 @@ runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "leads_ledge
 file = "tools/xtask/src/plants.rs"
 find = "//! `cargo xtask plants <family> [words…] [--check]`: the repository's mutation"
 replace = "//! `cargo xtask plants <family> [words…] [--check]`: NewLead the repository's mutation"
+
+[[plant]]
+name = "leads ledger: the migration's copy exchanges designer and needs_edit"
+meant = "the_migration_keeps_every_row_every_id_and_every_sequence_of_a_populated_ledger"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "leads_ledger", "the_migration_keeps_every_row_every_id_and_every_sequence_of_a_populated_ledger"]]
+[[plant.edit]]
+file = "crates/cf-ledger/migrations/0049.sql"
+find = "  SELECT id, project_id, handle, role, roles, agent, harness, tier, member_id, out_until, out_since, created_at, left_at, switched_from_harness, switched_from_agent, switched_from_cut, designer,"
+replace = "  SELECT id, project_id, handle, role, roles, agent, harness, tier, member_id, out_until, out_since, created_at, left_at, switched_from_harness, switched_from_agent, switched_from_cut, needs_edit,"
+[[plant.edit]]
+file = "crates/cf-ledger/migrations/0049.sql"
+find = "model_name, needs_edit, former_handles, backup_of, vacation_since, out_kind, out_form\n  FROM"
+replace = "model_name, designer, former_handles, backup_of, vacation_since, out_kind, out_form\n  FROM"
