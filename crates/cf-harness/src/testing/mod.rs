@@ -1080,9 +1080,19 @@ pub fn shape_of(plan: &crate::contract::Prepared, role: &str, home: &str) -> Vec
             |_| home.to_owned(),
             |home| home.to_string_lossy().into_owned(),
         );
+        // A Windows home is also written with forward slashes, and inside JSON with its
+        // backslashes doubled.
+        let mut text = text.to_owned();
+        for spelled in [canonical.as_str(), home] {
+            for form in [
+                spelled.to_owned(),
+                spelled.replace('\\', "/"),
+                spelled.replace('\\', "\\\\"),
+            ] {
+                text = text.replace(&form, "HOME");
+            }
+        }
         let text = text
-            .replace(&canonical, "HOME")
-            .replace(home, "HOME")
             .replace(&format!("consensflow-{role}"), "consensflow-ROLE")
             .replace(&format!("ConsensFlow {role};"), "ConsensFlow ROLE;");
         let mut said = String::new();
