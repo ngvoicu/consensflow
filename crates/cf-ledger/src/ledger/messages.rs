@@ -603,7 +603,7 @@ impl Ledger {
     /// project, else the chief.
     pub fn task_decider(&self, project: i64, number: i64) -> Result<String, LedgerError> {
         let task = self.store.task_row(project, number)?;
-        Ok(crate::deciders::decider_of(&self.store, &task)?.handle)
+        Ok(crate::actor::decider_of(&self.store, &task)?.handle)
     }
 
     /// [`Ledger::ask`] put to `to`: with [`crate::QuestionTo::TaskGiver`], a member's question

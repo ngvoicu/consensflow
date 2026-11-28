@@ -265,7 +265,7 @@ pub(crate) fn ask_placed(
                 } else {
                     None
                 };
-                crate::deciders::question_recipient(store, project_id, held)?
+                crate::actor::question_recipient(store, project_id, held)?
             }
         };
         let question_to = recipient.as_str();

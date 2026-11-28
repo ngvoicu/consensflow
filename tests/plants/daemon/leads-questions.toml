@@ -11,18 +11,18 @@ name = "leads questions: the chief decides every task"
 meant = "a_members_question_on_a_leads_task_by_cf_ask_and_by_its_question_tool_is_the_leads"
 runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--test", "lead_questions"], ["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_questions::"]]
 [[plant.edit]]
-file = "crates/cf-ledger/src/deciders.rs"
-find = " && requester.left_at.is_none()\n"
-replace = " && requester.left_at.is_none() && false\n"
+file = "crates/cf-ledger/src/actor.rs"
+find = "    if requester.seat().coordinates() && requester.left_at.is_none() {\n"
+replace = "    if requester.seat().coordinates() && requester.left_at.is_none() && requester.seat().is_chief() {\n"
 
 [[plant]]
 name = "leads questions: the chief is not the human's task's decider"
 meant = "a_members_question_on_the_chiefs_or_the_humans_task_is_the_chiefs_with_a_lead_there"
 runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--test", "lead_questions"]]
 [[plant.edit]]
-file = "crates/cf-ledger/src/deciders.rs"
-find = "    if requester.seat().coordinates() && !requester.seat().is_chief()"
-replace = "    if (requester.seat().coordinates() || requester.handle == \"human\") && !requester.seat().is_chief()"
+file = "crates/cf-ledger/src/actor.rs"
+find = "    if requester.seat().coordinates() && requester.left_at.is_none() {\n        Ok(requester)"
+replace = "    if (requester.seat().coordinates() || requester.handle == \"human\") && requester.left_at.is_none() {\n        Ok(requester)"
 
 [[plant]]
 name = "leads questions: the recipient is the window's holding of the arrival, not the bound one"

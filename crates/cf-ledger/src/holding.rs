@@ -623,7 +623,7 @@ fn follow_its_decider(
     let Some(asked) = store.message(question)? else {
         return Ok(());
     };
-    let decider = crate::deciders::question_recipient(store, asked.project_id, task)?;
+    let decider = crate::actor::question_recipient(store, asked.project_id, task)?;
     let decider = store.participant_by_handle(asked.project_id, &decider)?;
     if decider.id == asked.recipient_id {
         return Ok(());

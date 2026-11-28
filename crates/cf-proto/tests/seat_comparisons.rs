@@ -34,7 +34,6 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("crates/cf-engine/src/stalls.rs", ".find(|p| p.role == \"chief\" && task.requester != p.handle)", 1, "step 5: the task's decider"),
     ("crates/cf-engine/src/turn_retry.rs", "if participant.role == \"chief\" || !login_refused(because) {", 1, "step 8: the login-refusal retry (main's, 1323a8b1a), still a role comparison"),
     ("crates/cf-ledger/src/conversations/chief.rs", "let chief = store.participant_by_handle(project_id, \"chief\")?;", 4, "lookup: the chief by its reserved handle"),
-    ("crates/cf-ledger/src/deciders.rs", "const CHIEF: &str = \"chief\";", 1, "lookup: the chief by its reserved handle"),
     ("crates/cf-ledger/src/handles.rs", "WHERE member_id IS NULL AND role NOT IN ('human', 'chief') AND agent IS NOT NULL", 1, "frozen: a migration's helper"),
     ("crates/cf-ledger/src/handles.rs", "\"SELECT id, project_id, handle, harness, model, effort, model_name, role = 'chief'", 1, "frozen: a migration's helper"),
     ("crates/cf-ledger/src/holding.rs", "if recipient.role == \"chief\" && recipient.left_at.is_some() {", 1, "step 10: the heir"),

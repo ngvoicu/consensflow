@@ -55,6 +55,10 @@ fn chief_of(store: &Store, project: i64) -> Result<ParticipantRow, LedgerError> 
 
 /// `who` while it is in the project; the chief once a coordinator has left. Whoever is no
 /// coordinator (the person, a member) is answered for by the chief.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the heir's deliveries (leads step 10) are built on it")
+)]
 pub(crate) fn heir_of(store: &Store, who: &ParticipantRow) -> Result<ParticipantRow, LedgerError> {
     if who.seat().coordinates() && who.left_at.is_none() {
         store.participant_row(who.id)
@@ -67,7 +71,34 @@ pub(crate) fn heir_of(store: &Store, who: &ParticipantRow) -> Result<Participant
 /// otherwise the chief. *Why:* the human gives tasks from the page and never decides them on
 /// the board, so the chief decides those; and a lead that left has nobody else.
 pub(crate) fn decider_of(store: &Store, task: &TaskRow) -> Result<ParticipantRow, LedgerError> {
-    heir_of(store, &store.participant_row(task.requester_id)?)
+    let requester = store.participant_row(task.requester_id)?;
+    if requester.seat().coordinates() && requester.left_at.is_none() {
+        Ok(requester)
+    } else {
+        chief_of(store, task.project_id)
+    }
+}
+
+/// The handle a question bound to `task` is put to: the task's decider, or the chief for a
+/// question bound to none.
+pub(crate) fn question_recipient(
+    store: &Store,
+    project_id: i64,
+    task: Option<i64>,
+) -> Result<String, LedgerError> {
+    match task {
+        Some(task) => {
+            let number: i64 =
+                store
+                    .db
+                    .query_row("SELECT number FROM task WHERE id = ?", [task], |row| {
+                        row.get(0)
+                    })?;
+            let row = store.task_row(project_id, number)?;
+            Ok(decider_of(store, &row)?.handle)
+        }
+        None => Ok(chief_of(store, project_id)?.handle),
+    }
 }
 
 /// Who wrote a task's brief: `added_by` where the requester changed, else the requester.

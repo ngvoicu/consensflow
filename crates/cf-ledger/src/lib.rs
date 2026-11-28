@@ -18,7 +18,6 @@
 mod actor;
 mod board;
 mod conversations;
-mod deciders;
 pub mod handles;
 mod holding;
 #[cfg(feature = "test-support")]
