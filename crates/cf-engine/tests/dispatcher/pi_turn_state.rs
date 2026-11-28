@@ -52,7 +52,6 @@ fn newest(text: &str) -> i64 {
 struct Window {
     context: Context,
     project: i64,
-    dir: tempfile::TempDir,
     reader: Box<dyn Look + Send>,
     options: Options,
     /// The clock the reader is told.
@@ -60,6 +59,8 @@ struct Window {
     /// What the fake window's record held once T-1 was delivered (the brief): it stands for the
     /// recorded session's first user message, which is that brief in its own words.
     delivered: Vec<cf_harness::records::Item>,
+    /// The session's folder: last, so the reader closes its files before it goes.
+    dir: tempfile::TempDir,
 }
 
 impl Window {
