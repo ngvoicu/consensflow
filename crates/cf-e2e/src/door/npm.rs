@@ -8,8 +8,9 @@
 //! an empty user and an empty global configuration, the cache, the logs and the temp folder are all
 //! below `<Pi root>/npm`, named to npm by its own switches. The environment is the machine's fixed
 //! list ([`crate::process::machine_vars`]) and those: no `npm_config_*` variable of the caller's, no
-//! `NODE_OPTIONS`, `NODE_PATH` or other Node preload. What npm writes on its streams stays in the
-//! root (`npm/said.txt`) and goes with it; the kit says only its code.
+//! `NODE_OPTIONS`, `NODE_PATH` or other Node preload. What npm writes on its streams is handed back
+//! and never printed: the kit says only its code, and a failed install keeps those words, masked,
+//! in the run's report folder ([`crate::live::pi_kept`]).
 
 use std::path::{Path, PathBuf};
 
@@ -100,21 +101,24 @@ pub fn environment(
     env
 }
 
-/// What `npm ci` came to: its code, and its words kept in the root.
+/// What `npm ci` came to: its code, and what it wrote on its two streams.
 #[derive(Debug)]
 pub struct Installed {
     /// npm's code.
     pub code: Option<i32>,
+    /// What npm wrote on its output.
+    pub stdout: String,
+    /// What npm wrote on its error stream.
+    pub stderr: String,
 }
 
 /// Runs `npm ci` by `node` on `npm_cli` in `program`, on npm's `state`: the one start of npm the
-/// kit makes. What npm said is written to `said`, a file of the root, and never printed.
+/// kit makes. What npm said is handed back, and never printed.
 pub(crate) fn install(
     node: &Path,
     npm_cli: &Path,
     program: &Path,
     state: &State,
-    said: &Path,
 ) -> Result<Installed> {
     #[allow(clippy::disallowed_methods)]
     let machine = std::env::vars_os();
@@ -127,8 +131,11 @@ pub(crate) fn install(
         .limit(std::time::Duration::from_secs(600))
         .closed_input()
         .run()?;
-    super::write(said, format!("{}\n{}", ran.stdout, ran.stderr))?;
-    Ok(Installed { code: ran.code })
+    Ok(Installed {
+        code: ran.code,
+        stdout: ran.stdout,
+        stderr: ran.stderr,
+    })
 }
 
 /// What npm reports of the setting `key`, run as the install is (the checked Node on the checked

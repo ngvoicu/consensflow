@@ -547,10 +547,24 @@ fn a_link_in_the_program_that_leads_outside_it_is_counted() {
 
 // ---------------------------------------------------------------- row 14: what is printed
 
-/// Row 14: a failed npm install whose output holds a marker path is said by its code alone; what
-/// npm wrote stays in the root.
+/// A token-shaped marker of a failed step's words, which no kept file may hold.
+const TOKEN_MARK: &str = "sk-T2459MARKabcdefghij0123";
+
+/// The one folder a failed step kept its words in, below `reports`, and its one file's text.
+fn kept_below(reports: &Path) -> (PathBuf, String) {
+    let folders = crate::door::reads::read_dir(reports).unwrap();
+    assert_eq!(folders.len(), 1, "{folders:?}");
+    let files = crate::door::reads::read_dir(&folders[0]).unwrap();
+    assert_eq!(files.len(), 1, "{files:?}");
+    let text = std::fs::read_to_string(&files[0]).unwrap();
+    (files[0].clone(), text)
+}
+
+/// Row 14, and T-2455 finding 14: a failed npm install is said by its code alone; what npm wrote
+/// on its two streams, with its code, is kept masked in the run's report folder (never in the
+/// root, which goes with the run), a token-shaped marker taken out, and the run names that folder.
 #[test]
-fn a_failed_install_is_said_by_its_code_and_what_npm_wrote_stays_in_the_root() {
+fn a_failed_install_is_said_by_its_code_and_keeps_what_npm_wrote_masked_in_the_report_folder() {
     let (made, base) = test_base();
     let root = Root::made_in(&base, "t-pi-root").unwrap();
     let decoy = Decoy::new();
@@ -558,22 +572,88 @@ fn a_failed_install_is_said_by_its_code_and_what_npm_wrote_stays_in_the_root() {
     let fake_npm = made.path().join("npm-cli.sh");
     crate::door::write(
         &fake_npm,
-        format!("echo '{marker}'; echo '{marker}' >&2; exit 7\n"),
+        format!("echo '{marker} npm ERR! 404'; echo 'token {TOKEN_MARK}' >&2; exit 7\n"),
     )
     .unwrap();
     let tools = Tools {
         node: PathBuf::from("/bin/sh"),
         npm_cli: fake_npm,
     };
-    let said = OwnPi::install(pin(), root.clone(), &tools)
-        .unwrap_err()
-        .to_string();
+    let reports = made.path().join("reports");
+    let (said, lines) = crate::live::capturing(|| {
+        crate::live::pi_kept::keeping_in(&reports, || {
+            OwnPi::install(pin(), root.clone(), &tools)
+                .unwrap_err()
+                .to_string()
+        })
+    });
     // Nothing npm wrote is said: the marker path first, then the fixed sentence.
     assert!(!said.contains(&marker) && !said.contains("decoy"), "{said}");
     assert!(said.contains("npm ended with code 7"), "{said}");
-    let kept = std::fs::read_to_string(root.path().join("npm/said.txt")).unwrap();
-    assert!(kept.contains(&marker), "{kept}");
+    let (file, kept) = kept_below(&reports);
+    assert!(file.ends_with("install-npm.txt"), "{}", file.display());
+    assert!(
+        kept.contains("exit code: 7") && kept.contains("npm ERR! 404"),
+        "{kept}"
+    );
+    assert!(!kept.contains("T2459MARK"), "{kept}");
+    assert_eq!(lines, [crate::live::pi_kept::line(file.parent().unwrap())]);
+    assert!(!root.path().join("npm/said.txt").exists());
     decoy.unchanged();
+}
+
+/// T-2455 finding 14: a version read that fails keeps Pi's exit code and both its streams,
+/// masked, in the report folder.
+#[test]
+fn a_failed_version_read_keeps_pis_code_and_streams_masked_in_the_report_folder() {
+    let (made, base) = test_base();
+    let root = Root::made_in(&base, "t-pi-root").unwrap();
+    let script = made.path().join("cli.sh");
+    crate::door::write(
+        &script,
+        format!("echo 0.0.1; echo 'Pi failed: key {TOKEN_MARK} refused' >&2; exit 3\n"),
+    )
+    .unwrap();
+    let own = OwnPi::with_launcher(pin(), root, Path::new("/bin/sh"), &script).unwrap();
+    let reports = made.path().join("reports");
+    let said = crate::live::pi_kept::keeping_in(&reports, || {
+        OwnPi::say_its_version(&own).unwrap_err().to_string()
+    });
+    assert!(!said.contains("T2459MARK"), "{said}");
+    let (file, kept) = kept_below(&reports);
+    assert!(file.ends_with("version-pi.txt"), "{}", file.display());
+    assert!(
+        kept.contains("exit code: 3") && kept.contains("Pi failed"),
+        "{kept}"
+    );
+    assert!(!kept.contains("T2459MARK"), "{kept}");
+}
+
+/// T-2455 finding 14: with `--keep` the run's Pi root stays, marked kept so that no sweep takes it,
+/// and no copy of a login is left in it: the windows' home and the install's own login are gone.
+#[test]
+fn a_kept_pi_root_is_marked_kept_and_holds_no_copy_of_a_login() {
+    let (_made, base) = test_base();
+    let root = Root::made_in(&base, crate::live::ground::PREFIX).unwrap();
+    let home = crate::door::made_in(root.path(), crate::live::isolation::PREFIX).unwrap();
+    crate::door::write(home.path().join("pi/agent/auth.json"), "{\"openai\":{}}").unwrap();
+    crate::door::write(root.path().join("agent/auth.json"), "{}").unwrap();
+    crate::door::write(root.path().join("program/release.json"), "{}").unwrap();
+    let home = home.hand_on();
+    let kept = root.keep_without_logins().unwrap();
+    assert_eq!(kept, root.path());
+    assert!(!home.exists(), "the windows' home is still there");
+    assert!(!root.path().join("agent/auth.json").exists());
+    assert!(root.path().join("program/release.json").is_file());
+    assert!(root.path().join(crate::door::KEPT).is_file());
+    drop(root);
+    assert!(
+        kept.join("program/release.json").is_file(),
+        "the kept root went with the run"
+    );
+    crate::door::Door::of_run().remove_left_pi_root(&kept, true);
+    assert!(kept.is_dir(), "the sweep took a kept root");
+    assert!(crate::door::Door::of_run().remove_made(&kept).is_gone());
 }
 
 // ----------------------------------------------------- row 2: the Admin daemon's path

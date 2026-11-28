@@ -510,15 +510,23 @@ impl OwnPi {
         }
         let npm = root.folder("npm").map_err(|_| step(Step::Install))?;
         let state = crate::door::npm::State::made_in(&npm).map_err(|_| step(Step::Install))?;
-        let installed = crate::door::npm::install(
-            &tools.node,
-            &tools.npm_cli,
-            &program,
-            &state,
-            &npm.join("said.txt"),
-        )
-        .map_err(|_| step(Step::Install))?;
+        let installed =
+            match crate::door::npm::install(&tools.node, &tools.npm_cli, &program, &state) {
+                Ok(installed) => installed,
+                Err(failed) => {
+                    super::pi_kept::keep("install", &[("npm", &failed.to_string())]);
+                    return Err(step(Step::Install).into());
+                }
+            };
         if installed.code != Some(0) {
+            // What npm said, masked, in the run's report folder: the root goes with the run.
+            super::pi_kept::keep(
+                "install",
+                &[(
+                    "npm",
+                    &super::pi_kept::ended(installed.code, &installed.stdout, &installed.stderr),
+                )],
+            );
             return Err(PiSaid::NpmEnded {
                 pin: pin.version.clone(),
                 code: installed.code,
@@ -587,6 +595,13 @@ impl OwnPi {
         let ran = Run::pi(own, &ground).arg("--version").run()?;
         let said = ran.stdout.lines().next().unwrap_or_default().trim();
         if ran.code != Some(0) || said != own.version {
+            super::pi_kept::keep(
+                "version",
+                &[(
+                    "pi",
+                    &super::pi_kept::ended(ran.code, &ran.stdout, &ran.stderr),
+                )],
+            );
             return Err(PiSaid::VersionSaid {
                 pin: own.version.clone(),
             }
@@ -660,6 +675,21 @@ impl OwnPi {
             return Err(PiSaid::NotTheRunsPi);
         }
         self.verify()
+    }
+}
+
+impl Drop for OwnPi {
+    /// With `--keep`, the root stays for a person to look at, marked kept and with no copy of a
+    /// login in it, and the run says where; else it goes with the last holder of the root.
+    fn drop(&mut self) {
+        if super::keep_requested() {
+            if let Some(kept) = self.root.keep_without_logins() {
+                super::said(&format!(
+                    "pi: --keep kept the run's Pi root, marked kept and without the login's copy, in {}",
+                    kept.display()
+                ));
+            }
+        }
     }
 }
 

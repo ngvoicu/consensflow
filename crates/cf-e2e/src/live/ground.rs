@@ -444,6 +444,33 @@ impl Root {
         })
     }
 
+    /// Keeps the root for a person to look at (`--keep`), marked kept ([`crate::door::KEPT`]) so
+    /// that no sweep takes it, with no copy of a login in it: every harness home of the run's below
+    /// it (`consensflow-live-home-…`, which holds the windows' copy) and the install's own
+    /// `agent/auth.json` are taken away first. Where it is, or none where it was taken already or
+    /// a copy could not be taken (then it goes as it would have).
+    pub fn keep_without_logins(&self) -> Option<PathBuf> {
+        let mut made = self.0.made.lock().unwrap_or_else(PoisonError::into_inner);
+        made.as_ref()?;
+        let door = crate::door::Door::of_run();
+        let mut copies: Vec<PathBuf> = crate::door::reads::read_dir(self.path())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with(crate::live::isolation::PREFIX))
+            })
+            .collect();
+        copies.push(self.path().join("agent/auth.json"));
+        for copy in copies {
+            if !door.remove_in_made(&copy).is_gone() {
+                return None;
+            }
+        }
+        made.take().map(|mut made| made.keep())
+    }
+
     /// Takes the root away through the door, now.
     pub fn remove(&self) {
         let made = self

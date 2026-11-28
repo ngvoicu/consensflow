@@ -97,7 +97,26 @@ fn ask(program: &Path, name: &str, body: &Value) -> Result<Value> {
         None => run,
     };
     let ran = run.run()?;
-    answered(name, ran.code, &ran.stdout)
+    kept_if_a_pi_question_failed(&body, &ran, answered(name, ran.code, &ran.stdout))
+}
+
+/// `answer`, the helper's to `body` that ran as `ran`: a failed question to the run's Pi keeps what
+/// the helper said, masked, in the run's report folder (K4 section 6); its words are never printed.
+fn kept_if_a_pi_question_failed(
+    body: &Value,
+    ran: &crate::process::Ran,
+    answer: Result<Value>,
+) -> Result<Value> {
+    if answer.is_err() && pi_question(body).is_some() {
+        super::pi_kept::keep(
+            "question",
+            &[(
+                "helper",
+                &super::pi_kept::ended(ran.code, &ran.stdout, &ran.stderr),
+            )],
+        );
+    }
+    answer
 }
 
 /// [`pi_helper`] of `run` for the question `body`, for a test of the helper's two environments.
@@ -758,6 +777,45 @@ fn specmint_of(answer: &Value) -> SpecmintSkill {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// T-2455 finding 14: a failed question to the run's Pi keeps what the helper said (its exit
+    /// code, its answer and its error stream) masked in the run's report folder; a question of
+    /// another harness keeps nothing.
+    #[test]
+    fn a_failed_pi_question_keeps_the_helpers_words_masked_and_another_harnesss_keeps_none() {
+        const MARK: &str = "sk-T2459MARKabcdefghij0123";
+        let reports = crate::door::made("t-").unwrap();
+        let ran = crate::process::Ran {
+            code: Some(1),
+            stdout: format!("{{\"threw\":\"pi ended with 1; it said:\\nbearer {MARK}\"}}\n"),
+            stderr: format!("Pi: refused {MARK}\n"),
+            timed_out: false,
+            held: false,
+        };
+        let asked = |kind: &str| {
+            let body = json!({ "op": "models", "kind": kind, "env": {} });
+            crate::live::pi_kept::keeping_in(reports.path(), || {
+                kept_if_a_pi_question_failed(
+                    &body,
+                    &ran,
+                    answered("harness-ask", ran.code, &ran.stdout),
+                )
+            })
+        };
+        assert!(asked("codex").is_err());
+        assert!(crate::door::reads::read_dir(reports.path())
+            .unwrap()
+            .is_empty());
+        assert!(asked("pi").is_err());
+        let folders = crate::door::reads::read_dir(reports.path()).unwrap();
+        assert_eq!(folders.len(), 1, "{folders:?}");
+        let kept = std::fs::read_to_string(folders[0].join("question-helper.txt")).unwrap();
+        assert!(
+            kept.contains("exit code: 1") && kept.contains("Pi: refused"),
+            "{kept}"
+        );
+        assert!(!kept.contains("T2459MARK"), "{kept}");
+    }
 
     #[cfg(target_os = "macos")]
     #[test]

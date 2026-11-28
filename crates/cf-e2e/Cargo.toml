@@ -107,14 +107,16 @@ portable-pty.workspace = true
 tungstenite.workspace = true
 # The conversation id a live test opens a Claude Code or Pi window on.
 uuid.workspace = true
+# The product's own masker of a harness's words, which a failed step of the run's Pi passes what
+# it keeps through (`live/pi_kept.rs`); the release-engine contract runs against the engine as a
+# dependency too, without its test-support.
+cf-engine.workspace = true
 
 [dev-dependencies]
 serde.workspace = true
 cf-e2e = { path = ".", features = ["test-support"] }
 # A test process gives itself its homes before libtest starts any threads.
 ctor = { version = "1.0.13", default-features = false }
-# The release-engine contract runs against the engine as a dependency, without its test-support.
-cf-engine.workspace = true
 # The rule that the kit ends and removes only through its door reads the kit's Rust as syntax
 # (`src/door/rule.rs`).
 syn = { version = "2", features = ["full", "visit"] }

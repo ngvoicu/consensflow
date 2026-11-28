@@ -551,6 +551,16 @@ impl Isolation {
         }
         let seed = seed.ok_or(PiSaid::LoginShape)?;
         let kind = seeded_kind().ok_or(PiSaid::LoginShape)?;
+        // Its values are taken out of every text a failed step keeps (K4 section 6).
+        if let Ok(Value::Object(held)) = serde_json::from_str::<Value>(&seed) {
+            for entry in held.values() {
+                for field in ["key", "access"] {
+                    if let Some(value) = entry[field].as_str() {
+                        super::pi_kept::hold(value);
+                    }
+                }
+            }
+        }
         Ok(PiBefore {
             owner,
             independent,

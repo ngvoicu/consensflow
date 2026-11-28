@@ -9,7 +9,7 @@
 //!   staging, and given a throwaway one that is its own it removes the staging
 //!   (`tests/pi-above/managed.mjs`).
 //! - **Row 3**, with the real Pi: the context a session in the ground holds is read apart from the
-//!   model list's answer, and holds no marker.
+//!   model list's answer, and holds no context file at all, while a control's holds its own.
 //! - **Row 12**, the install: a lock with one family hash changed fails from an empty cache and a
 //!   filled one; a decoy npm configuration changes no setting npm reports.
 //! - **Row 15**, the loader's table (`tests/pi-above/above.mjs --prove`).
@@ -258,7 +258,9 @@ fn a_decoy_npm_configuration_of_the_callers_changes_no_setting_npm_reports() {
 }
 
 /// Row 3, with the real Pi: in the ground, a session's context (read by an extension of the run's
-/// own, `tests/pi-extensions/context-probe.js`) holds no marker of the checkout's or the decoy's,
+/// own, `tests/pi-extensions/context-probe.js`) holds no context file at all, of anyone's (Pi
+/// 1.6.1 and 1.7.0 put each it read in a `<project_instructions path="…">` element), while a
+/// control's, below a folder of the ground that holds one, holds that one file with its marker;
 /// and the model list is read apart from it, over Pi's RPC.
 #[test]
 #[ignore = "the offline proof of the kit's Pi: it installs published Pi from the npm registry; cargo xtask live pi-pin"]
@@ -314,21 +316,35 @@ fn a_session_in_the_ground_holds_no_marker_and_the_model_list_is_read_apart() {
             seen["prompt"].as_str().unwrap_or_default().to_owned()
         };
         // The control: a context file inside the root, above a folder of the ground, is in the
-        // session's context there, so the probe can see a marker where one is to be seen.
+        // session's context there, as the one file Pi read, so the probe sees a context file where
+        // one is to be seen.
         let marker = "K4-ROW3-CONTEXT-MARK";
         let control = own.root().folder("ground/control/sub").unwrap();
-        crate::door::write(own.root().path().join("ground/control/AGENTS.md"), marker).unwrap();
+        let file = own.root().path().join("ground/control/AGENTS.md");
+        crate::door::write(&file, marker).unwrap();
         let control = own.root().ground(&control).unwrap();
-        assert!(
-            prompt_in(&control, "control").contains(marker),
-            "{}: the control's context does not hold its marker",
+        let shown = prompt_in(&control, "control");
+        let read = std::fs::canonicalize(&file).unwrap();
+        assert_eq!(
+            shown.matches("<project_instructions").count(),
+            1,
+            "{}: the control's context does not hold its one file: {shown}",
             pin.version
         );
-        // The ground itself: nothing of the kind is above it, and its session holds no marker.
+        assert!(
+            shown.contains(&format!(
+                "<project_instructions path=\"{}\">",
+                read.display()
+            )) && shown.contains(marker),
+            "{}: the control's context does not hold its file and marker",
+            pin.version
+        );
+        // The ground itself: nothing of the kind is above it, and its session holds no context
+        // file of anyone's.
         let prompt = prompt_in(&ground, "ground");
         assert!(
-            !prompt.contains(marker),
-            "{}: the ground's context holds the marker",
+            !prompt.contains("<project_instructions") && !prompt.contains(marker),
+            "{}: the ground's context holds a context file: {prompt}",
             pin.version
         );
     }

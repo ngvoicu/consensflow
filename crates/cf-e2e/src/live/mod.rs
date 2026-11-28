@@ -106,6 +106,7 @@ pub mod machine;
 pub mod mcp_server;
 pub mod members;
 pub mod own_pi;
+pub mod pi_kept;
 pub mod pi_said;
 pub mod renew;
 pub mod report;

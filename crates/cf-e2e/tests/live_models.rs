@@ -226,7 +226,20 @@ fn each_harness_lists_its_models_with_no_model_turn_and_no_login_of_the_owner_s_
     let harnesses = named()?;
     let mut checks = Vec::new();
     for harness in harnesses {
-        let installed = machine::installed(harness)?;
+        // A Pi that could not be installed is its check's failure, said in the kit's own sentence,
+        // so that the run still ends on what it kept to explain it (K4 section 6).
+        let installed = match machine::installed(harness) {
+            Ok(installed) => installed,
+            Err(failed) if harness == Harness::Pi => {
+                checks.push(Check::failed(
+                    harness.name(),
+                    "lists models",
+                    pi_failure(harness, &failed),
+                ));
+                continue;
+            }
+            Err(failed) => return Err(failed),
+        };
         // The run's Pi reads in its own root, where nothing Pi reads lies above (K4 section 4).
         let place = match installed.own_pi() {
             Some(own) => own.root().folder("models")?,
@@ -273,7 +286,12 @@ fn each_harness_lists_its_models_with_no_model_turn_and_no_login_of_the_owner_s_
             )),
         }
     }
-    report::conclude(&log, "what each harness's list came to", &checks)
+    let concluded = report::conclude(&log, "what each harness's list came to", &checks);
+    // The last line names where a failed Pi step's words are kept, masked.
+    for folder in cf_e2e::live::pi_kept::kept() {
+        log.say(cf_e2e::live::pi_kept::line(&folder));
+    }
+    concluded
 }
 
 /// What the run says of a read of `harness` that failed with `failed`: for Pi, a refusal of the
