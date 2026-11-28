@@ -246,7 +246,7 @@ fn a_lead_s_text_says_one_thing_of_who_gives_it_work_whom_it_asks_and_specs() {
         for lead_form in [
             "No member is asked on the board; the chief is, with `cf ask @chief \"…\"`.",
             "Your work comes from the human, here in your terminal, and from the chief as a task.",
-            "Tasks from the human and the chief reach you",
+            "Tasks from the chief reach you as messages",
             "did not come from the human or ConsensFlow)",
         ] {
             assert!(text.contains(lead_form), "{roles:?}: {lead_form}: {text}");

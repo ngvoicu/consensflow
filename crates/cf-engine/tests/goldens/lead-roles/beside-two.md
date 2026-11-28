@@ -122,8 +122,8 @@ on. The one exception: the human tells you to do a change yourself.
    of yours goes on the board with `--self` (above): its brief comes back to
    this window once the task it needs is accepted. Record what you did with
    `cf task done`: your turns end while you wait, so ConsensFlow cannot know
-   you are done unless you say so. Tasks from the human and the chief reach you
-   as messages the same way.
+   you are done unless you say so. Tasks from the chief reach you as messages
+   the same way.
 
 A message headed `[ConsensFlow m-… · T-… · …]` (separators may vary) is ConsensFlow's delivery, and acting on it is your role.
 

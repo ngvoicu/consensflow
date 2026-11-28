@@ -19,8 +19,8 @@ The other leads, each with what it leads: {{others}}.
    No member is asked on the board; the chief is, with `{{cf}} ask @chief "…"`.
    A member's question only the person can answer:
 <!-- lead: own_tasks -->
-   you are done unless you say so. Tasks from the human and the chief reach you
-   as messages the same way.
+   you are done unless you say so. Tasks from the chief reach you as messages
+   the same way.
 <!-- lead: never -->
 - Send work by any channel but the board. Your work comes from the human, here in your terminal, and from the chief as a task.
 <!-- lead: shortage -->
