@@ -1311,7 +1311,11 @@ fn a_run_s_child_that_makes_a_pi_root() {
 /// Round 2, finding 8: a run killed after its seed leaves its Pi root, with the login copy in
 /// it; `live sweep` lists that root, named for the run's process, and once the process is gone
 /// and nothing uses it, takes it through the door and says so.
+///
+/// On the Mac alone: the kit's Pi is proved there, and the sweep reads the processes of a Mac and
+/// of Windows only, so elsewhere it rightly leaves a root it cannot see is unused.
 #[test]
+#[cfg(target_os = "macos")]
 #[allow(clippy::disallowed_methods)] // The sweep reads a folder's age against the files' clock.
 fn a_pi_root_a_killed_run_left_is_listed_by_the_sweep_and_taken() {
     let (made, base) = test_base();
@@ -1361,7 +1365,9 @@ fn a_pi_root_a_killed_run_left_is_listed_by_the_sweep_and_taken() {
         .unwrap_or_else(|| panic!("the sweep does not list the root: {found:?}"));
     assert_eq!(left.kind, crate::rig::sweep::Kind::PiRoot);
     assert!(matches!(left.run, Some((_, false))), "{:?}", left.run);
-    let taken = crate::rig::sweep::take_pi_roots(&found);
+    // Only this case's root: a sweep in a test takes nothing of another run's.
+    let mine: Vec<_> = found.into_iter().filter(|left| left.path == root).collect();
+    let taken = crate::rig::sweep::take_pi_roots(&mine);
     assert_eq!(taken.len(), 1, "{taken:?}");
     assert!(taken[0].1.is_gone(), "{:?}", taken[0].1);
     assert!(!root.exists(), "the root is still there");

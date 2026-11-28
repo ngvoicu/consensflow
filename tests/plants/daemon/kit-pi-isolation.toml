@@ -13,11 +13,12 @@ k4-members = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::memb
 k4-launch = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "rig::launch::tests"]
 k4-npm = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "door::npm"]
 k4-rule = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "door::rule::the_rule_finds_a_read_in_the_ground"]
-k4-agents = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::agents::tests::t1778_a_named_effort"]
+k4-agents = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::agents::tests::a_pi_answer_and_a_daemon_reason"]
 k4-rig = ["cargo", "test", "--offline", "-p", "cf-e2e", "--test", "rig", "own_pi::"]
 k4-machine = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::machine::tests::a_pi_key"]
 k4-models = ["cargo", "test", "--offline", "-p", "cf-e2e", "--test", "live_models", "tests::"]
 k4-sinks = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::tests::a_runs_first_line"]
+k4-sweep = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "rig::sweep::tests::a_dead_runs_pi_root"]
 k4-found = ["cargo", "test", "--offline", "-p", "cf-harness", "--features", "test-support", "--lib", "tooling::tests::found"]
 
 [[plant]]
@@ -590,8 +591,8 @@ replace = '''    if false && kind == LoginKind::Key && !named {'''
 
 [[plant]]
 name = "kit pi own, section 4: the sweep does not know a run's Pi root"
-meant = "a_pi_root_a_killed_run_left_is_listed_by_the_sweep_and_taken"
-runs = ["k4-own-pi"]
+meant = "a_dead_runs_pi_root_is_listed_and_taken_and_a_live_runs_is_left"
+runs = ["k4-sweep"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/rig/sweep.rs"
@@ -602,8 +603,8 @@ replace = '''            } else if false {
 
 [[plant]]
 name = "kit pi own, section 4: the sweep lists a dead run's Pi root and leaves it"
-meant = "a_pi_root_a_killed_run_left_is_listed_by_the_sweep_and_taken"
-runs = ["k4-own-pi"]
+meant = "a_dead_runs_pi_root_is_listed_and_taken_and_a_live_runs_is_left"
+runs = ["k4-sweep"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/rig/sweep.rs"

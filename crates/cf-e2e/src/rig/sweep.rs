@@ -349,6 +349,44 @@ mod tests {
 
     const DAY: Duration = OLDER;
 
+    /// K4 round 2: a Pi root named for a process that is gone is listed as one, its run gone,
+    /// and once no process uses it, taken through the door; a root of a live process is left.
+    #[cfg(unix)]
+    #[test]
+    fn a_dead_runs_pi_root_is_listed_and_taken_and_a_live_runs_is_left() {
+        let folder = crate::door::made("t-").unwrap();
+        let mut ended = crate::process::Run::new("/bin/sh")
+            .args(["-c", "exit 0"])
+            .closed_input()
+            .spawn()
+            .unwrap();
+        let gone = ended.id();
+        ended.wait(Duration::from_secs(30)).unwrap();
+        let dead = folder
+            .path()
+            .join(format!("{}{gone}-a", crate::live::ground::PREFIX));
+        let live = folder.path().join(format!(
+            "{}{}-b",
+            crate::live::ground::PREFIX,
+            std::process::id()
+        ));
+        for root in [&dead, &live] {
+            crate::door::write(root.join("agent/auth.json"), "{}").unwrap();
+        }
+        let mut found = in_temp(folder.path(), SystemTime::now(), Duration::ZERO, true);
+        found.retain(|left| left.path == dead || left.path == live);
+        assert_eq!(found.len(), 2, "{found:?}");
+        for left in &mut found {
+            assert_eq!(left.kind, Kind::PiRoot, "{left:?}");
+            left.used = Used::No;
+        }
+        let taken = take_pi_roots(&found);
+        assert_eq!(taken.len(), 1, "{taken:?}");
+        assert_eq!(taken[0].0, dead);
+        assert!(taken[0].1.is_gone(), "{:?}", taken[0].1);
+        assert!(!dead.exists() && live.exists());
+    }
+
     /// Stamps the folder `folder` as last changed `ago` ago. Windows opens a folder only with
     /// the flag that asks for it (`FILE_FLAG_BACKUP_SEMANTICS`).
     fn aged(folder: &Path, ago: Duration) {
