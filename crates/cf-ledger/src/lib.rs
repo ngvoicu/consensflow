@@ -15,6 +15,7 @@
 
 #![forbid(unsafe_code)]
 
+mod actor;
 mod board;
 mod conversations;
 pub mod handles;

@@ -134,6 +134,33 @@ impl Ledger {
         tasks::record_result(&mut self.store, project_id, number, body)
     }
 
+    /// Whether `by`, a handle, may decide task `number` with the verb `action` (`accept`,
+    /// `pause`…): the person's own handle always may, a window must be its decider. The
+    /// routes ask it before the work, and the write asks it again.
+    pub fn check_decider(
+        &self,
+        project_id: i64,
+        number: i64,
+        by: &str,
+        action: &str,
+    ) -> Result<(), LedgerError> {
+        let task = self.store.task_row(project_id, number)?;
+        crate::actor::require_decider_by(&self.store, project_id, &task, by, action)
+    }
+
+    /// `cf task done`: the answer of `by`, the window (a participant's id) that was given the
+    /// task, finishes it. Checked in the write: `by` must be in the project and the task's
+    /// assignee.
+    pub fn record_result_by(
+        &mut self,
+        project_id: i64,
+        number: i64,
+        by: i64,
+        body: &str,
+    ) -> Result<TaskMoved, LedgerError> {
+        tasks::record_result_by(&mut self.store, project_id, number, by, body)
+    }
+
     /// The chief or the human takes what the worker said last as the task's result: of a
     /// task at work, or of a paused one. `left` is how many background jobs and agents its
     /// window was counted running ([`Ledger::left_running`]).
@@ -145,6 +172,19 @@ impl Ledger {
         left: (usize, usize),
     ) -> Result<TaskMoved, LedgerError> {
         tasks::record_finished(&mut self.store, project_id, number, body, left)
+    }
+
+    /// [`Ledger::record_finished`] by `by`, a handle: the person's is never refused, a
+    /// window must be the task's decider, checked in the write.
+    pub fn record_finished_by(
+        &mut self,
+        project_id: i64,
+        number: i64,
+        by: &str,
+        body: &str,
+        left: (usize, usize),
+    ) -> Result<TaskMoved, LedgerError> {
+        tasks::record_finished_by(&mut self.store, project_id, number, by, body, left)
     }
 
     /// The jobs and agents the window of a task finished by the chief or the human was counted

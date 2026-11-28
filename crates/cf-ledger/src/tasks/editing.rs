@@ -19,6 +19,7 @@ use super::{
     brief_before_slots, delivery_body, release_inside, release_ready, require_on_board,
     require_task_state, task_by_id, task_row_by_id,
 };
+use crate::actor::require_decider_by;
 use crate::model::{self, title_of, LedgerError, MAX_BODY, PURPOSES};
 use crate::roles;
 use crate::staff::{holders_of_tier, may_take_slot, place, Placed};
@@ -87,6 +88,7 @@ pub(crate) fn edit_task_with(
     store.write(|store| {
         store.participant_by_handle(project_id, by)?;
         let task = store.task_row(project_id, number)?;
+        require_decider_by(store, project_id, &task, by, "edit")?;
         require_on_board(&task, "edit")?;
         require_not_given(store, &task, routes_only)?;
         // The tier is checked before anything is written: a refusal changes nothing.
@@ -489,6 +491,7 @@ pub(crate) fn retitle_task(
     store.write(|store| {
         store.participant_by_handle(project_id, by)?;
         let task = store.task_row(project_id, number)?;
+        require_decider_by(store, project_id, &task, by, "edit")?;
         if task.title != title {
             let at = store.at();
             store.db.execute(
@@ -530,6 +533,7 @@ pub(crate) fn tell_open(
     store.write(|store| {
         store.participant_by_handle(project_id, from)?;
         let task = store.task_row(project_id, number)?;
+        require_decider_by(store, project_id, &task, from, "tell")?;
         require_task_state(&task, &["open"], "tell the window of")?;
         if is_own_step(store, &task)? {
             return Err(LedgerError::refused_with(

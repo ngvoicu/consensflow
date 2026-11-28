@@ -34,6 +34,7 @@ use super::{
     carrier_body, delivery_body, own_steps, require_on_board, require_task_state, resume_words,
     task_by_id,
 };
+use crate::actor::{require_assignee, require_decider_by, Actor};
 use crate::messages::{
     close_by_the_result, drop_queued_but_told, fold, leave_pause_notes, notes_waiting,
     open_questions, put_back_paused_answers, queued_paused_answers, recover_after_lost_answer,
@@ -66,6 +67,30 @@ pub(crate) fn record_result(
     record(store, project_id, number, body, &ACTIVE_TASK_STATES, false)
 }
 
+/// `cf task done`: [`record_result`] by the window `by` (a participant id), which must be in the
+/// project and the task's assignee, checked in the write: a removal that landed while its
+/// request was on its way refuses it.
+pub(crate) fn record_result_by(
+    store: &mut Store,
+    project_id: i64,
+    number: i64,
+    by: i64,
+    body: &str,
+) -> Result<TaskMoved, LedgerError> {
+    record_counted(
+        store,
+        project_id,
+        number,
+        body,
+        &ACTIVE_TASK_STATES,
+        Taken {
+            by_word: false,
+            left: (0, 0),
+            checked: Some(Checked::Assignee(by)),
+        },
+    )
+}
+
 /// The chief or the human takes what the worker said last as the result (Finish):
 /// of a task at work, or of a paused one, whose worker's turn ended with its
 /// answer after the tell that paused it (`turn_end`'s paused answer). The pause
@@ -86,8 +111,37 @@ pub(crate) fn record_finished(
         number,
         body,
         &FINISHABLE_TASK_STATES,
-        true,
-        left,
+        Taken {
+            by_word: true,
+            left,
+            checked: None,
+        },
+    )
+}
+
+/// [`record_finished`] by `by`, a handle: the person's own is never refused; a window must
+/// be in the project and the task's decider, checked in the write (the engine looked at the
+/// pane first, and a removal or a transfer can land meanwhile).
+pub(crate) fn record_finished_by(
+    store: &mut Store,
+    project_id: i64,
+    number: i64,
+    by: &str,
+    body: &str,
+    left: (usize, usize),
+) -> Result<TaskMoved, LedgerError> {
+    let decider = by.to_owned();
+    record_counted(
+        store,
+        project_id,
+        number,
+        body,
+        &FINISHABLE_TASK_STATES,
+        Taken {
+            by_word: true,
+            left,
+            checked: Some(Checked::Decider(decider)),
+        },
     )
 }
 
@@ -121,6 +175,21 @@ pub(crate) fn left_running(
 /// The states a task can be finished at the word of the chief or the human.
 const FINISHABLE_TASK_STATES: [&str; 3] = ["working", "waiting", "paused"];
 
+/// Who a result is checked against in the write: the window of `cf task done` is the task's
+/// assignee, the one that finishes at a word is its decider (the person's own handle passes).
+enum Checked {
+    Assignee(i64),
+    Decider(String),
+}
+
+/// How a result is taken: at the finisher's word or the window's own, with the jobs and agents
+/// its window was counted running, and who the write checks.
+struct Taken {
+    by_word: bool,
+    left: (usize, usize),
+    checked: Option<Checked>,
+}
+
 /// `finished_by_word`: the chief or the human finishes the task, rather than the window.
 fn record(
     store: &mut Store,
@@ -136,8 +205,11 @@ fn record(
         number,
         body,
         states,
-        finished_by_word,
-        (0, 0),
+        Taken {
+            by_word: finished_by_word,
+            left: (0, 0),
+            checked: None,
+        },
     )
 }
 
@@ -149,12 +221,26 @@ fn record_counted(
     number: i64,
     body: &str,
     states: &[&str],
-    finished_by_word: bool,
-    left: (usize, usize),
+    taken: Taken,
 ) -> Result<TaskMoved, LedgerError> {
+    let Taken {
+        by_word: finished_by_word,
+        left,
+        checked,
+    } = taken;
     model::require_text(body, "body", MAX_BODY)?;
     store.write(|store| {
         let task = store.task_row(project_id, number)?;
+        match &checked {
+            Some(Checked::Assignee(window)) => {
+                let window = store.participant_row(*window)?;
+                require_assignee(store, &task, Actor::of(&window))?;
+            }
+            Some(Checked::Decider(by)) => {
+                require_decider_by(store, project_id, &task, by, "finish")?;
+            }
+            None => {}
+        }
         if own_steps::is_own_step(store, &task)? {
             return own_steps::finish(store, project_id, &task, body);
         }
@@ -277,6 +363,7 @@ pub(crate) fn accept_task(
     store.write(|store| {
         store.participant_by_handle(project_id, by)?;
         let task = store.task_row(project_id, number)?;
+        require_decider_by(store, project_id, &task, by, "accept")?;
         require_task_state(&task, &["done"], "accept")?;
         accepted(store, project_id, &task, by, None)
     })
@@ -298,6 +385,7 @@ pub(crate) fn accept_failed_task(
     store.write(|store| {
         let author = store.participant_by_handle(project_id, by)?;
         let task = store.task_row(project_id, number)?;
+        require_decider_by(store, project_id, &task, by, "accept")?;
         require_task_state(&task, &["failed"], "accept")?;
         if js::trim(checked).is_empty() {
             return Err(LedgerError::refused(
@@ -555,6 +643,7 @@ pub(crate) fn reopen_task(
     store.write(|store| {
         let author = store.participant_by_handle(project_id, by)?;
         let task = store.task_row(project_id, number)?;
+        require_decider_by(store, project_id, &task, by, "reopen")?;
         require_task_state(&task, &["done", "failed"], "reopen")?;
         require_result_received(store, &task, by)?;
         let found = store.participant_of(task.assignee_id)?;
@@ -626,6 +715,9 @@ pub(crate) fn cancel_task(
     by: &str,
 ) -> Result<TaskView, LedgerError> {
     store.write(|store| {
+        // The gate's decline (`call_off` too) is the person's own and checks no decider.
+        let asked = store.task_row(project_id, number)?;
+        require_decider_by(store, project_id, &asked, by, "cancel")?;
         let off = call_off(store, project_id, number, by, Ending::Cancelled)?;
         let task = &off.task;
         let requester = store.participant_row(task.requester_id)?;

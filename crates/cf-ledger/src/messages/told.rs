@@ -142,6 +142,7 @@ pub(crate) fn tell_queued(
     store.write(|store| {
         store.participant_by_handle(project_id, from)?;
         let task = store.task_row(project_id, number)?;
+        crate::actor::require_decider_by(store, project_id, &task, from, "tell")?;
         require_task_state(
             &task,
             &["queued", "working", "waiting", "paused"],
