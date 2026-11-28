@@ -158,7 +158,7 @@ runs = ["rn-dispatcher"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/role_news.rs"
-find = "            specs: self.specs_setting(project, participant),\n            rules: rules_told(project),"
+find = "            specs: self.specs_setting(project, participant),\n            rules: rules_told(project, participant),"
 replace = "            specs: self.specs_setting(project, participant),\n            rules: None,"
 
 [[plant]]
@@ -168,8 +168,8 @@ runs = ["rn-dispatcher"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/role_news.rs"
-find = "            specs: self.specs_setting(project, participant),\n            rules: rules_told(project),"
-replace = "            specs: None,\n            rules: rules_told(project),"
+find = "            specs: self.specs_setting(project, participant),\n            rules: rules_told(project, participant),"
+replace = "            specs: None,\n            rules: rules_told(project, participant),"
 
 [[plant]]
 name = "role news: a member is launched as a chief is, to be told"
@@ -178,8 +178,8 @@ runs = ["rn-dispatcher"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/windows.rs"
-find = "        let told = (participant.seat().coordinates())\n            .then(|| Told::of(project, specs.as_ref().map(ChiefSpecs::setting)));"
-replace = "        let told = true.then(|| Told::of(project, specs.as_ref().map(ChiefSpecs::setting)));"
+find = "        let told = (participant.seat().coordinates()).then(|| {\n            Told::of(\n                project,\n                participant,\n                specs.as_ref().map(ChiefSpecs::setting),\n            )\n        });"
+replace = "        let told = true.then(|| {\n            Told::of(\n                project,\n                participant,\n                specs.as_ref().map(ChiefSpecs::setting),\n            )\n        });"
 
 [[plant]]
 name = "role news: the roles the staff holds are left out of what a change is told by"

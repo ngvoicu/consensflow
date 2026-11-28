@@ -29,8 +29,8 @@ pub use compaction::{
 pub(crate) use compaction::{parse_new_compaction, set_compaction};
 pub use describing::parse_description;
 pub(crate) use describing::{describe_project, rename_project};
-pub use own_hands::parse_own_hands;
 pub(crate) use own_hands::set_own_hands;
+pub use own_hands::{parse_own_hands, works_with_own_hands};
 pub use prompt_suggestion::parse_prompt_suggestion;
 pub(crate) use prompt_suggestion::set_prompt_suggestion;
 pub(crate) use staff_copy::create_project_with_staff;

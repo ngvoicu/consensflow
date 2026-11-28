@@ -66,13 +66,13 @@
 //! and recorded all the same, with the specs it was told before.
 
 use cf_harness::contract::Adapter;
-use cf_ledger::{NewNote, ParticipantView, ProjectView};
+use cf_ledger::{works_with_own_hands, NewNote, ParticipantView, ProjectView};
 use cf_proto::specs::SpecsSetting;
 
 use crate::dispatcher::Dispatcher;
 use crate::record::Record;
 use crate::roles::news::Change;
-use crate::roles::{held_roles, role_section, staff_of};
+use crate::roles::{held_roles, lead_role_section, role_section, roles_said_to, staff_of};
 use crate::seams::EngineError;
 use crate::specs::{ChiefSpecs, RoleText};
 
@@ -138,32 +138,40 @@ impl NewsPart {
     }
 }
 
-/// The roles the chief's text says the staff of `project` holds: none for a chief that
-/// works with its own hands, whose text names no role.
-fn held_told(project: &ProjectView) -> Vec<&'static str> {
-    if project.own_hands {
+/// The roles `participant`'s text says the staff of `project` holds: none for a coordinator
+/// that works with its own hands, whose text names no role, and a lead's without the roles its
+/// text says nothing of.
+fn held_told(project: &ProjectView, participant: &ParticipantView) -> Vec<&'static str> {
+    if works_with_own_hands(project, participant) {
         return Vec::new();
     }
-    held_roles(&staff_of(project))
+    roles_said_to(participant, held_roles(&staff_of(project)))
 }
 
-/// The project's rules for its staff as the chief's role says them: a chief that does the
-/// work with its own hands has no rules in its role (they are in the board's guide, as they
-/// are now), so a change to them is no change to tell it.
-fn rules_told(project: &ProjectView) -> Option<String> {
-    project.staff_rules.clone().filter(|_| !project.own_hands)
+/// The project's rules for its staff as `participant`'s role says them: a coordinator that does
+/// the work with its own hands has no rules in its role (the chief's are in the board's guide,
+/// as they are now), so a change to them is no change to tell it.
+fn rules_told(project: &ProjectView, participant: &ParticipantView) -> Option<String> {
+    project
+        .staff_rules
+        .clone()
+        .filter(|_| !works_with_own_hands(project, participant))
 }
 
 impl Told {
     /// What a window given `specs` as its role's section of them is told of, in
     /// `project`.
-    pub(crate) fn of(project: &ProjectView, specs: Option<&SpecsSetting>) -> Self {
+    pub(crate) fn of(
+        project: &ProjectView,
+        participant: &ParticipantView,
+        specs: Option<&SpecsSetting>,
+    ) -> Self {
         Self {
             parts: Parts {
-                held: held_told(project),
+                held: held_told(project, participant),
                 specs: specs.cloned(),
-                rules: rules_told(project),
-                own_hands: project.own_hands,
+                rules: rules_told(project, participant),
+                own_hands: works_with_own_hands(project, participant),
             },
             staff: project.participants.clone(),
         }
@@ -175,10 +183,10 @@ impl Dispatcher {
     /// changes.
     fn parts_of(&self, project: &ProjectView, participant: &ParticipantView) -> Parts {
         Parts {
-            held: held_told(project),
+            held: held_told(project, participant),
             specs: self.specs_setting(project, participant),
-            rules: rules_told(project),
-            own_hands: project.own_hands,
+            rules: rules_told(project, participant),
+            own_hands: works_with_own_hands(project, participant),
         }
     }
 
@@ -198,6 +206,7 @@ impl Dispatcher {
         if part.news.told.is_some() {
             part.news.told = Some(Told::of(
                 project,
+                participant,
                 role.specs.as_ref().map(ChiefSpecs::setting),
             ));
         }
@@ -372,7 +381,12 @@ impl Dispatcher {
         let roles = if told.parts.held == wanted.held || wanted.own_hands {
             None
         } else {
-            match role_section(&wanted.held, &cf) {
+            let section = if participant.lead.is_some() {
+                lead_role_section
+            } else {
+                role_section
+            };
+            match section(&wanted.held, &cf) {
                 Ok(section) => Some(section),
                 Err(cause) => {
                     let cause = EngineError::said("no-role-text", cause.to_string());

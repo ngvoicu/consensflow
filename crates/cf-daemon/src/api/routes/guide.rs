@@ -19,6 +19,14 @@ pub(super) async fn handle(
             "the board's guide is the chief's to read",
         ));
     }
+    // A lead's guide is not written yet, and no lead's window is shown the chief's.
+    if !caller.participant.seat().is_chief() {
+        return Err(Failure::refuse(
+            403,
+            "lead-has-no-guide",
+            "a lead has no guide yet: your instructions hold your commands",
+        ));
+    }
     let cf = (context.cf)(&caller.participant);
     let staff = cf_engine::roles::staff_of(&caller.project);
     let text = if caller.project.own_hands {

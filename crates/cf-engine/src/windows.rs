@@ -1492,8 +1492,13 @@ impl Dispatcher {
         };
         // What a chief is told of its role by this launch, which a note tells it the change of
         // when the human changes it while the window is open (`role_news`).
-        let told = (participant.seat().coordinates())
-            .then(|| Told::of(project, specs.as_ref().map(ChiefSpecs::setting)));
+        let told = (participant.seat().coordinates()).then(|| {
+            Told::of(
+                project,
+                participant,
+                specs.as_ref().map(ChiefSpecs::setting),
+            )
+        });
         // The folder the window works in, as the system names it.
         let directory = workspace(project);
         // The program of the last window on its conversation was proven gone: nothing

@@ -121,8 +121,9 @@ fn is_word(text: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
-/// `text` with each `{{word}}` replaced by what `slot` says of the word.
-fn fill<'a>(
+/// `text` with each `{{word}}` replaced by what `slot` says of the word: one pass over `text`,
+/// so nothing that goes in is read for slots again.
+pub(super) fn fill<'a>(
     text: &str,
     slot: impl Fn(&str) -> Result<&'a str, RoleError>,
 ) -> Result<String, RoleError> {

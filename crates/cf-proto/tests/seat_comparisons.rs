@@ -27,6 +27,7 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("crates/cf-engine/src/arrival.rs", ".unwrap_or_else(|| \"chief\".to_owned());", 1, "step 5: the unproven arrival's first notice, the requester else a coordinator's own window else the chief (design section 3)"),
     ("crates/cf-engine/src/chief_switch.rs", "to: \"chief\".to_owned(),", 2, "address: the chief as a note or question's recipient"),
     ("crates/cf-engine/src/dispatcher.rs", "if let (Some(Unwell::Account(because)), true) = (unwell, participant.role != \"chief\") {", 1, "step 8: the account hold (main's login refusal, 1323a8b1a), still a role comparison"),
+    ("crates/cf-engine/src/roles/chief.rs", "marked_part(LEAD, \"lead\", slot)", 1, "argument: the marker's role word handed to a text helper"),
     ("crates/cf-engine/src/resume_wait.rs", ".find(|member| member.role == \"chief\")", 1, "step 5: the task's decider"),
     ("crates/cf-engine/src/roles/news.rs", "with_staff_rules(String::new(), \"chief\", Some(now))", 1, "argument: the role word handed to a text helper"),
     ("crates/cf-engine/src/roles.rs", "Ok(with_staff_rules(guide + &specs, \"chief\", rules))", 1, "argument: the role word handed to a text helper"),
