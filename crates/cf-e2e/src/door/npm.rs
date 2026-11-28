@@ -197,14 +197,14 @@ mod tests {
         ] {
             assert!(words.iter().any(|given| given == word), "{word}: {words:?}");
         }
-        for (switch, path) in [
-            ("--cache", "/r/npm/cache"),
-            ("--logs-dir", "/r/npm/logs"),
-            ("--userconfig", "/r/npm/userconfig"),
-            ("--globalconfig", "/r/npm/globalconfig"),
+        for (switch, name) in [
+            ("--cache", "cache"),
+            ("--logs-dir", "logs"),
+            ("--userconfig", "userconfig"),
+            ("--globalconfig", "globalconfig"),
         ] {
             let at = words.iter().position(|given| given == switch).unwrap();
-            assert_eq!(words[at + 1], path);
+            assert_eq!(Path::new(&words[at + 1]), npm.join(name));
         }
     }
 
