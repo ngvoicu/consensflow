@@ -272,9 +272,18 @@ fn a_run_that_changes_the_owners_files_fails_the_rig_that_ends_and_names_every_f
         "[\"/run\"]",
     )?;
     let failed = format!("{}\n{pi_failed}", rig.close().unwrap_err());
+    // Pi's are said by their roles, never a path or a session's name (K4 sections 3 and 6).
+    assert!(
+        !pi_failed.to_string().contains(".pi/agent")
+            && !pi_failed
+                .to_string()
+                .contains("consensflow-candidate-live-pi"),
+        "{pi_failed}"
+    );
     for named in [
-        "~/.pi/agent/auth.json is not as it was",
-        "~/.pi/agent/sessions gained --Users-me-.consensflow-candidate-live-pi--",
+        "the login file (auth.json) is not as it was",
+        // The owner in this test had no sessions folder before the run.
+        "the sessions folder was made",
         "~/.codex/config.toml is not as it was",
         "~/.local/share/devin/cli/trusted_workspaces.json is not as it was",
     ] {
