@@ -21,8 +21,56 @@ use super::pi_said::{NoBase, NotGround, PiSaid};
 use crate::Result;
 
 /// What the name of a run's Pi root begins with, its process's id after it: `live sweep` finds a
-/// root a killed run left by it, and takes it once that process is gone (it holds a login copy).
+/// root a killed run left by it, and takes it only where the root holds the run's mark ([`MARK`]).
 pub const PREFIX: &str = "consensflow-live-pi-root-";
+
+/// The file a run writes in its Pi root as it makes it, beside the door's mark of a kept folder
+/// ([`crate::door::KEPT`]): the kit's words, the run's id (its process and the moment it made the
+/// root), its process, and the identity of the folder it was written in. `live sweep` takes a root
+/// only where this reads as a kit run's for that very folder ([`reads_as_a_kit_runs`]): a folder
+/// that only has the name holds none, and a copy of a root holds one that names another folder.
+pub const MARK: &str = "consensflow-live-pi-root.txt";
+
+/// The first line of [`MARK`].
+const MARK_WORDS: &str = "the Pi root of a live kit run";
+
+/// What [`MARK`] holds for the root of the process `pid`, made at `made` (milliseconds since the
+/// epoch), whose folder is `identity`.
+pub fn mark_text(pid: u32, made: i64, identity: Identity) -> String {
+    format!(
+        "{MARK_WORDS}\nrun {pid}-{made}\npid {pid}\nfolder {} {}\n",
+        identity.0, identity.1
+    )
+}
+
+/// Whether `text`, a root's [`MARK`], is a kit run's mark for the root named for the process
+/// `pid` whose folder is now `identity`: the kit's words, a run's id of that process, that
+/// process, and that folder.
+pub fn reads_as_a_kit_runs(text: &str, pid: u32, identity: Identity) -> bool {
+    let mut lines = text.lines();
+    let (Some(words), Some(run), Some(said_pid), Some(folder), None) = (
+        lines.next(),
+        lines.next(),
+        lines.next(),
+        lines.next(),
+        lines.next(),
+    ) else {
+        return false;
+    };
+    let run_of = run
+        .strip_prefix("run ")
+        .and_then(|run| run.split_once('-'))
+        .is_some_and(|(of, made)| of == pid.to_string() && made.parse::<i64>().is_ok());
+    words == MARK_WORDS
+        && run_of
+        && said_pid == format!("pid {pid}")
+        && folder == format!("folder {} {}", identity.0, identity.1)
+}
+
+/// The identity of the folder `path` (following no link), as the root's mark names it.
+pub fn identity_of(path: &Path) -> io::Result<Identity> {
+    door_identity(path)
+}
 
 /// The table of what Pi's loader, Node and the other harnesses read from a folder above their
 /// own, by group, as `tests/pi-above/reads.json` holds it.
@@ -323,6 +371,16 @@ impl Root {
         }
         let looks = Looks::door();
         let identity = (looks.identity)(&path).map_err(|_| PiSaid::RootNotPrivate)?;
+        // The run's mark, before anything else is in it: what `live sweep` knows the root by.
+        crate::door::write(
+            path.join(MARK),
+            mark_text(
+                std::process::id(),
+                jiff::Timestamp::now().as_millisecond(),
+                identity,
+            ),
+        )
+        .map_err(|_| PiSaid::RootNotPrivate)?;
         let root = Root(Arc::new(RootInner {
             path,
             identity,

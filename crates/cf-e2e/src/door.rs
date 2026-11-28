@@ -606,11 +606,16 @@ impl Door {
         removed
     }
 
-    /// Takes away `path`, the root of a run's own Pi that an earlier run left (`live sweep`, K4): a
-    /// folder itself, no link, owned by the account, named for that run's process
-    /// ([`crate::live::ground::PREFIX`]), whose process is gone, and that no process uses
-    /// (`used_by_none`, the sweep's reading of the machine's processes). It holds a copy of one Pi
-    /// login, so it is not left for a person to find. A say-only run says so and takes nothing.
+    /// Takes away `path`, the root of a run's own Pi that an earlier run left (`live sweep`, K4), only
+    /// where all of these hold: it is a folder itself, no link, owned by the account, named for a
+    /// run's process ([`crate::live::ground::PREFIX`]); it holds the mark a kit run writes as it
+    /// makes its root, and that mark names that run and this very folder
+    /// ([`crate::live::ground::MARK`]: a folder that only has the name holds none, a copy of a root
+    /// names another folder); it is not marked kept ([`KEPT`]: a say-only run's, or a person's);
+    /// the protected roots allow its removal, as every removal of the door is judged; its process
+    /// is gone; and no process uses it (`used_by_none`, the sweep's reading of the machine's
+    /// processes). It holds a copy of one Pi login, so such a root is not left for a person to
+    /// find. Anything else is left, and why is said. A say-only run says so and takes nothing.
     pub fn remove_left_pi_root(&self, path: &Path, used_by_none: bool) -> Removed {
         let left = |why: &str| Removed::Left(path.to_path_buf(), why.to_owned());
         let Some(pid) = path
@@ -622,12 +627,6 @@ impl Door {
         else {
             return left("it is named as no run's Pi root");
         };
-        if crate::process::is_alive(pid) {
-            return left("the run that made it is still there");
-        }
-        if !used_by_none {
-            return left("a process may use it");
-        }
         match fs::symlink_metadata(path) {
             Ok(found) if found.is_dir() && !found.file_type().is_symlink() => {
                 #[cfg(unix)]
@@ -639,6 +638,30 @@ impl Door {
                 }
             }
             _ => return left("it is no folder"),
+        }
+        let marked = crate::live::ground::identity_of(path).is_ok_and(|identity| {
+            fs::read_to_string(path.join(crate::live::ground::MARK))
+                .is_ok_and(|text| crate::live::ground::reads_as_a_kit_runs(&text, pid, identity))
+        });
+        if !marked {
+            return left("it holds no mark of a kit run's for this folder, so no kit run is known to have made it");
+        }
+        if fs::symlink_metadata(path.join(KEPT)).is_ok() {
+            return left("it is marked kept");
+        }
+        if let Err(refused) = place::judge_with(
+            path,
+            place::Act::Remove,
+            &account::protected(),
+            &place::Grounded,
+        ) {
+            return left(&refused.to_string());
+        }
+        if crate::process::is_alive(pid) {
+            return left("the run that made it is still there");
+        }
+        if !used_by_none {
+            return left("a process may use it");
         }
         if self.says_only() {
             self.say(

@@ -370,8 +370,8 @@ mod tests {
             crate::live::ground::PREFIX,
             std::process::id()
         ));
-        for root in [&dead, &live] {
-            crate::door::write(root.join("agent/auth.json"), "{}").unwrap();
+        for (root, pid) in [(&dead, gone), (&live, std::process::id())] {
+            marked_root(root, pid);
         }
         let mut found = in_temp(folder.path(), SystemTime::now(), Duration::ZERO, true);
         found.retain(|left| left.path == dead || left.path == live);
@@ -385,6 +385,177 @@ mod tests {
         assert_eq!(taken[0].0, dead);
         assert!(taken[0].1.is_gone(), "{:?}", taken[0].1);
         assert!(!dead.exists() && live.exists());
+    }
+
+    /// A dead process's number: one this test started and saw end.
+    #[cfg(unix)]
+    fn gone_pid() -> u32 {
+        let mut ended = crate::process::Run::new("/bin/sh")
+            .args(["-c", "exit 0"])
+            .closed_input()
+            .spawn()
+            .unwrap();
+        let gone = ended.id();
+        ended.wait(Duration::from_secs(30)).unwrap();
+        gone
+    }
+
+    /// `root` made as a kit run of the process `pid` makes its Pi root: the folder, a login copy's
+    /// stand-in, and the run's mark naming that folder.
+    #[cfg(unix)]
+    fn marked_root(root: &Path, pid: u32) {
+        crate::door::write(root.join("agent/auth.json"), "{}").unwrap();
+        let identity = crate::live::ground::identity_of(root).unwrap();
+        crate::door::write(
+            root.join(crate::live::ground::MARK),
+            crate::live::ground::mark_text(pid, 1, identity),
+        )
+        .unwrap();
+    }
+
+    /// What the sweep made of `root`, of the roots it was given.
+    #[cfg(unix)]
+    fn came_of(taken: &[(PathBuf, crate::door::Removed)], root: &Path) -> crate::door::Removed {
+        taken
+            .iter()
+            .find(|(path, _)| path == root)
+            .map(|(_, removed)| removed.clone())
+            .unwrap_or_else(|| panic!("the sweep was not asked of {}: {taken:?}", root.display()))
+    }
+
+    /// K4 round 3 (T-2455 finding 10): the sweep knows a run's Pi root by the mark the run wrote in
+    /// it, not by its name. A folder of the account's that only has the name, and a copy of a real
+    /// root (its mark names another folder), are listed and left, and the sweep says why.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_with_a_pi_roots_name_and_no_mark_of_its_own_is_left_and_said_why() {
+        let folder = crate::door::made("t-").unwrap();
+        let gone = gone_pid();
+        let named = |tag: &str| {
+            folder
+                .path()
+                .join(format!("{}{gone}-{tag}", crate::live::ground::PREFIX))
+        };
+        let (bare, real, copy) = (named("bare"), named("real"), named("copy"));
+        crate::door::write(bare.join("agent/auth.json"), "{}").unwrap();
+        marked_root(&real, gone);
+        // A person's copy of the root: the same files, the mark among them, in another folder.
+        crate::door::write(copy.join("agent/auth.json"), "{}").unwrap();
+        crate::door::write(
+            copy.join(crate::live::ground::MARK),
+            std::fs::read_to_string(real.join(crate::live::ground::MARK)).unwrap(),
+        )
+        .unwrap();
+        let mut found = in_temp(folder.path(), SystemTime::now(), Duration::ZERO, true);
+        for left in &mut found {
+            left.used = Used::No;
+        }
+        let taken = take_pi_roots(&found);
+        for stranger in [&bare, &copy] {
+            let came = came_of(&taken, stranger);
+            assert_eq!(
+                came.said(),
+                "left: it holds no mark of a kit run's for this folder, so no kit run is known to have made it",
+                "{}",
+                stranger.display()
+            );
+            assert!(
+                stranger.join("agent/auth.json").is_file(),
+                "{}",
+                stranger.display()
+            );
+        }
+        assert!(came_of(&taken, &real).is_gone(), "the control: {taken:?}");
+        assert!(!real.exists());
+    }
+
+    /// T-2455 finding 10: a root marked kept (a say-only run's, `--keep`'s, a person's) is listed
+    /// and left, whatever else holds.
+    #[cfg(unix)]
+    #[test]
+    fn a_pi_root_marked_kept_is_listed_and_left() {
+        let folder = crate::door::made("t-").unwrap();
+        let gone = gone_pid();
+        let kept = folder
+            .path()
+            .join(format!("{}{gone}-kept", crate::live::ground::PREFIX));
+        marked_root(&kept, gone);
+        crate::door::write(kept.join(KEPT), "kept by a say-only run\n").unwrap();
+        let mut found = in_temp(folder.path(), SystemTime::now(), Duration::ZERO, true);
+        for left in &mut found {
+            left.used = Used::No;
+        }
+        let taken = take_pi_roots(&found);
+        assert_eq!(came_of(&taken, &kept).said(), "left: it is marked kept");
+        assert!(kept.join("agent/auth.json").is_file());
+    }
+
+    /// The door's protected roots hold for the sweep as for every removal: a marked root that holds
+    /// one is left.
+    #[cfg(unix)]
+    #[test]
+    fn a_pi_root_that_holds_a_protected_root_is_left() {
+        let folder = crate::door::made("t-").unwrap();
+        let gone = gone_pid();
+        let root = folder
+            .path()
+            .join(format!("{}{gone}-holds", crate::live::ground::PREFIX));
+        marked_root(&root, gone);
+        let store = root.join("store");
+        crate::door::make_dir(&store).unwrap();
+        let _protected = crate::door::account::TestRoot::add(&store);
+        let mut found = in_temp(folder.path(), SystemTime::now(), Duration::ZERO, true);
+        for left in &mut found {
+            left.used = Used::No;
+        }
+        let taken = take_pi_roots(&found);
+        let came = came_of(&taken, &root);
+        assert!(
+            matches!(&came, crate::door::Removed::Left(_, why) if why.contains("a store of a harness or of the account")),
+            "{came:?}"
+        );
+        assert!(store.is_dir());
+    }
+
+    /// T-2455 finding 9: a dead run's marked root that a process still works in (a Pi that outlived
+    /// its run) is listed and left, by the machine's own reading of its processes: on a Mac the
+    /// process is seen in it, and where the processes cannot be read (Linux) no root is taken.
+    #[cfg(unix)]
+    #[test]
+    fn a_dead_runs_pi_root_a_process_works_in_is_listed_and_left() {
+        let folder = crate::door::made("t-").unwrap();
+        let gone = gone_pid();
+        let root = folder
+            .path()
+            .join(format!("{}{gone}-used", crate::live::ground::PREFIX));
+        marked_root(&root, gone);
+        // A process of the dead run's that outlived it, working in its root, ended when its input is
+        // closed. Its working folder is set before its program starts, and the start has returned
+        // only once the program is there: it is in the root when the machine is read.
+        let mut worker = crate::process::Run::new("/bin/sh")
+            .args(["-c", "read held"])
+            .cwd(&root)
+            .unlimited()
+            .spawn()
+            .unwrap();
+        let found: Vec<Left> = listing(
+            folder.path(),
+            Path::new("/no-such-live-folder"),
+            SystemTime::now(),
+            Duration::ZERO,
+        )
+        .into_iter()
+        .filter(|left| left.path == root)
+        .collect();
+        let taken = take_pi_roots(&found);
+        let came = came_of(&taken, &root);
+        worker.end_input();
+        worker.wait(Duration::from_secs(30)).unwrap();
+        assert_eq!(came.said(), "left: a process may use it");
+        assert!(root.join("agent/auth.json").is_file());
+        if cfg!(target_os = "macos") {
+            assert_eq!(found[0].used, Used::Yes);
+        }
     }
 
     /// Stamps the folder `folder` as last changed `ago` ago. Windows opens a folder only with
