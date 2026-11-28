@@ -77,7 +77,7 @@ fn main() -> ExitCode {
     let live = live_root(&asked.home);
     let found = sweep::listing(&asked.folder, &live, SystemTime::now(), asked.older);
     println!(
-        "{} folder{} earlier runs left, in {} and {}; nothing is taken, a person removes what they choose",
+        "{} folder{} earlier runs left, in {} and {}; nothing is taken but a dead run's Pi root, a person removes what they choose",
         found.len(),
         if found.len() == 1 { "" } else { "s" },
         asked.folder.display(),
@@ -85,6 +85,11 @@ fn main() -> ExitCode {
     );
     for left in &found {
         println!("{}", left.says());
+    }
+    // A run's Pi root holds a login copy: once its run is gone and nothing uses it, it is taken
+    // through the door, and said (K4).
+    for (path, removed) in sweep::take_pi_roots(&found) {
+        println!("{}: {}", path.display(), removed.said());
     }
     if cf_e2e::door::Door::audit_asked() {
         // Sweep lists and takes nothing in any mode, so a say-only switch changes nothing in it;

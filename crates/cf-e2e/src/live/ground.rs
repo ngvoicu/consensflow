@@ -20,6 +20,10 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use super::pi_said::{NoBase, NotGround, PiSaid};
 use crate::Result;
 
+/// What the name of a run's Pi root begins with, its process's id after it: `live sweep` finds a
+/// root a killed run left by it, and takes it once that process is gone (it holds a login copy).
+pub const PREFIX: &str = "consensflow-live-pi-root-";
+
 /// The table of what Pi's loader, Node and the other harnesses read from a folder above their
 /// own, by group, as `tests/pi-above/reads.json` holds it.
 const READS: &str = include_str!("../../tests/pi-above/reads.json");

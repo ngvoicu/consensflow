@@ -114,7 +114,9 @@ pub fn id(harness: Harness) -> String {
 fn cheap(harness: Harness) -> (&'static str, Option<&'static str>) {
     match harness {
         Harness::Claude => ("claude-sonnet-5-5", None),
-        Harness::Pi => ("openrouter/meta/muse-spark-1.3", None),
+        // Pi's own `openai` login, a ChatGPT subscription's: no kit run falls to a provider charged
+        // by use by itself (K4 section 3); a run names another with --models pi=….
+        Harness::Pi => ("openai/gpt-5.6-luna", None),
         Harness::Devin => ("swe-2", Some("medium")),
         Harness::Codex => ("gpt-5.6-luna", None),
         // A preferred inexpensive non-contributor model. The roster picks it (or the older
@@ -157,9 +159,19 @@ impl Model {
 }
 
 impl fmt::Display for Model {
-    /// `codex gpt-6.1-sol, effort high`; `pi openai/gpt-6-luna`.
+    /// `codex gpt-6.1-sol, effort high`; `pi openai/gpt-6-luna`. A Pi model is named only where
+    /// the pinned Pi's own catalog lists it, and is "the model asked for" else: a word of the
+    /// caller's is never printed as it came (K4 section 6).
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(out, "{} {}", self.harness.name(), self.name)?;
+        let name = if self.harness == Harness::Pi {
+            super::own_pi::pin()
+                .catalog
+                .model(&self.name)
+                .map_or("the model asked for", |_| self.name.as_str())
+        } else {
+            self.name.as_str()
+        };
+        write!(out, "{} {name}", self.harness.name())?;
         match &self.effort {
             Some(effort) => write!(out, ", effort {effort}"),
             None => Ok(()),
@@ -416,7 +428,7 @@ pub fn asked_for(harness: Harness) -> Result<Models> {
         pi_providers,
     )?;
     if harness == Harness::Pi && !models.notes.is_empty() {
-        eprintln!("{}", models.line());
+        super::said(&models.line());
     }
     Ok(models)
 }
@@ -550,7 +562,11 @@ pub(crate) fn validate_rows(
                 // A Pi read's failure is its fixed sentence alone, and the model a caller named
                 // is never printed as it came (K4 section 6).
                 if model.harness == Harness::Pi {
-                    return Error::Daemon(reason);
+                    return Error::Daemon(if super::pi_said::PiSaid::was_rendered(&reason) {
+                        reason
+                    } else {
+                        super::pi_said::PiSaid::of_read(&Error::Daemon(String::new()))
+                    });
                 }
                 Error::Daemon(format!(
                     "cannot check {} model {} against this run's list: {reason}",
@@ -572,7 +588,7 @@ pub(crate) fn validate_rows(
             continue;
         }
         if model.harness == Harness::Pi {
-            return Err(pi_not_listed(&model.name, list).into());
+            return Err(Error::Daemon(pi_not_listed(&model.name, list).render()));
         }
         let mut nearest: Vec<_> = list.iter().collect();
         nearest.sort_by_key(|item| (distance(&model.name, &item.name), item.name.as_str()));
@@ -645,7 +661,13 @@ fn listed_in_env(
     let answer = super::ask::question(&json!({
         "op": "models", "kind": harness.kind(), "env": env,
     }))
-    .map_err(|why| why.to_string())?;
+    .map_err(|why| {
+        if harness == Harness::Pi {
+            super::pi_said::PiSaid::of_read(&why)
+        } else {
+            why.to_string()
+        }
+    })?;
     listing(&answer["listing"], harness)
 }
 
@@ -844,14 +866,19 @@ fn listed_by(rig: &Rig, harness: Harness) -> std::result::Result<Vec<Listed>, St
     }
     let answer = rig
         .page("models.get", models_asked(harness))
-        .map_err(|why| why.to_string())?;
+        .map_err(|why| {
+            if harness == Harness::Pi {
+                super::pi_said::PiSaid::of_read(&why)
+            } else {
+                why.to_string()
+            }
+        })?;
     if answer["ok"] != true {
         // What the daemon said of a failed Pi read is its own free reason: never printed (K4).
         if harness == Harness::Pi {
-            return Err(super::pi_said::PiSaid::ReadFailed {
-                pin: super::own_pi::pin().version.clone(),
-            }
-            .to_string());
+            return Err(super::pi_said::PiSaid::of_read(&Error::Daemon(
+                String::new(),
+            )));
         }
         let said = answer["error"].as_str().unwrap_or("no reason given");
         return Err(said.to_owned());
@@ -868,10 +895,9 @@ fn listing(listing: &Value, harness: Harness) -> std::result::Result<Vec<Listed>
         // The daemon's free reason (`freshness.why`) is never printed (K4 section 6): for Pi the
         // fixed sentence of a read that gave no list.
         if harness == Harness::Pi {
-            return Err(super::pi_said::PiSaid::ReadFailed {
-                pin: super::own_pi::pin().version.clone(),
-            }
-            .to_string());
+            return Err(super::pi_said::PiSaid::of_read(&Error::Daemon(
+                String::new(),
+            )));
         }
         return Err("it lists no model".to_owned());
     };
@@ -1073,6 +1099,36 @@ mod tests {
             .unwrap()
             .on_machine(None, Some(&["cliproxyapi".to_owned()]));
         assert_eq!(proxy.of(Harness::Pi), &Model::cheap(Harness::Pi));
+    }
+
+    /// K4 row 14: what is said of a failed Pi read, the daemon's free reason with a key and a
+    /// bracketed extension name in it, and of a Pi model the run's list lacks, a model named with
+    /// markers, holds none of either: only fixed sentences.
+    #[test]
+    fn a_pi_answer_and_a_daemon_reason_full_of_markers_say_none_of_them() {
+        let reason = json!({
+            "freshness": { "state": "stale", "why": "Pi said: sk-MARK-KEY in [/Users/MARK/.pi/agent/extensions/mark.ts]" },
+            "models": []
+        });
+        let said = super::listing(&reason, Harness::Pi).unwrap_err();
+        assert!(!said.contains("MARK"), "{said}");
+        let rows = [row_on(
+            &Model {
+                harness: Harness::Pi,
+                name: "MARK-PROVIDER/MARK-MODEL".to_owned(),
+                effort: None,
+            },
+            "standard",
+        )];
+        for listed in [
+            Ok(listing(&[("MARK-PROVIDER/other-MARK", &["low"])])),
+            Err("the helper said sk-MARK-KEY".to_owned()),
+        ] {
+            let said = validate_rows(&rows, |_| listed.clone())
+                .unwrap_err()
+                .to_string();
+            assert!(!said.contains("MARK"), "{said}");
+        }
     }
 
     #[test]
@@ -1277,7 +1333,7 @@ mod tests {
             models,
             [
                 "claude-sonnet-5-5",
-                "openrouter/meta/muse-spark-1.3",
+                "openai/gpt-5.6-luna",
                 "swe-2",
                 "gpt-5.6-luna",
                 "muse-spark-1.3"
@@ -1780,18 +1836,23 @@ mod tests {
                 .map(|name| (*name).to_owned())
                 .collect::<Vec<_>>()
         };
+        // K4: Pi's default is Pi's own `openai` login on every machine, an OpenRouter login (charged
+        // by use) beside it or not: no kit run falls to a provider charged by use by itself.
+        for logins in [&["openai"][..], &["openai", "openrouter"]] {
+            let models = parse(None, None)
+                .unwrap()
+                .on_machine(Some("zeewin2"), Some(&have(logins)));
+            assert_eq!(
+                models.of(Harness::Pi).name,
+                "openai/gpt-5.6-luna",
+                "{logins:?}"
+            );
+            let said = models.line();
+            assert!(said.contains("pi openai/gpt-5.6-luna"), "{said}");
+        }
         let models = parse(None, None)
             .unwrap()
             .on_machine(Some("zeewin2"), Some(&have(&["openai"])));
-        let pi = models.of(Harness::Pi);
-        assert_eq!(pi.name, "openai/gpt-5.6-luna");
-        let said = models.line();
-        assert!(said.contains("pi openai/gpt-5.6-luna"), "{said}");
-        assert!(
-            said.contains("`openai`") && said.contains("none for openrouter"),
-            "{said}"
-        );
-        assert!(said.contains("no usage credits"), "{said}");
         // The other harnesses keep their cheap models.
         for harness in [
             Harness::Claude,

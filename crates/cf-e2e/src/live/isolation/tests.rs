@@ -1114,7 +1114,8 @@ fn a_short_pi_login_is_refused_in_the_fixed_words_and_no_pi_starts() {
         .unwrap_err()
         .to_string();
     assert!(
-        said.contains("has 30 min left") && said.contains("renew it by running pi once"),
+        said.contains("has 30 min left")
+            && said.contains("send one message on that provider in pi"),
         "{said}"
     );
     assert!(!log.exists(), "a Pi was started");
@@ -1149,10 +1150,13 @@ fn a_pi_login_with_forty_two_minutes_left_runs_a_case_of_ten_minutes_and_not_one
     let longer = owner.pi("openai/gpt-6-luna", hours(1));
     let said = longer.made_at(at(NOW)).unwrap_err().to_string();
     // K4: the fixed sentence of a login that runs short, and that the person renews it by
-    // running pi once (the kit renews no Pi login).
+    // sending one message on that provider in pi (the kit renews no Pi login).
     assert!(said.contains("has 42 min left"), "{said}");
     assert!(said.contains("the run needs 1 h 10 min"), "{said}");
-    assert!(said.contains("renew it by running pi once"), "{said}");
+    assert!(
+        said.contains("send one message on that provider in pi"),
+        "{said}"
+    );
     assert!(!said_anywhere(&said), "{said}");
 }
 

@@ -135,7 +135,10 @@ fn a_login_that_runs_short_is_refused_in_the_fixed_words() {
         words.contains("has 3 h left") && words.contains("needs 4 h"),
         "{words}"
     );
-    assert!(words.contains("renew it by running pi once"), "{words}");
+    assert!(
+        words.contains("send one message on that provider in pi"),
+        "{words}"
+    );
     assert!(!words.contains("DECOY"), "{words}");
 }
 

@@ -312,7 +312,10 @@ fn a_pi_login_that_will_not_last_the_run_stops_the_rig_before_anything_starts() 
         failed.contains("min left, and the run needs 1 h 10 min"),
         "{failed}"
     );
-    assert!(failed.contains("renew it by running pi once"), "{failed}");
+    assert!(
+        failed.contains("send one message on that provider in pi"),
+        "{failed}"
+    );
     assert!(
         !failed.contains("\"A\"") && !failed.contains("refresh\":"),
         "{failed}"

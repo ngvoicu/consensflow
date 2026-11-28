@@ -606,6 +606,51 @@ impl Door {
         removed
     }
 
+    /// Takes away `path`, the root of a run's own Pi that an earlier run left (`live sweep`, K4): a
+    /// folder itself, no link, owned by the account, named for that run's process
+    /// ([`crate::live::ground::PREFIX`]), whose process is gone, and that no process uses
+    /// (`used_by_none`, the sweep's reading of the machine's processes). It holds a copy of one Pi
+    /// login, so it is not left for a person to find. A say-only run says so and takes nothing.
+    pub fn remove_left_pi_root(&self, path: &Path, used_by_none: bool) -> Removed {
+        let left = |why: &str| Removed::Left(path.to_path_buf(), why.to_owned());
+        let Some(pid) = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_prefix(crate::live::ground::PREFIX))
+            .and_then(|rest| rest.split('-').next())
+            .and_then(|pid| pid.parse::<u32>().ok())
+        else {
+            return left("it is named as no run's Pi root");
+        };
+        if crate::process::is_alive(pid) {
+            return left("the run that made it is still there");
+        }
+        if !used_by_none {
+            return left("a process may use it");
+        }
+        match fs::symlink_metadata(path) {
+            Ok(found) if found.is_dir() && !found.file_type().is_symlink() => {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt as _;
+                    if found.uid() != nix::unistd::geteuid().as_raw() {
+                        return left("it is not the account's");
+                    }
+                }
+            }
+            _ => return left("it is no folder"),
+        }
+        if self.says_only() {
+            self.say(
+                "remove",
+                &said_path(path),
+                "a Pi root an earlier run left (kept)",
+            );
+            return Removed::Said(path.to_path_buf());
+        }
+        remove_whole(path)
+    }
+
     /// Marks `path`, a folder this process made through the door ([`made_in`]), kept for a person
     /// to look at ([`KEPT`]): no sweep takes it. Whether it is one, and was marked.
     pub fn keep_made(&self, path: &Path) -> bool {
@@ -782,6 +827,16 @@ pub enum Removed {
 }
 
 impl Removed {
+    /// What came of it, in words.
+    pub fn said(&self) -> String {
+        match self {
+            Removed::Removed(_) => "taken away".to_owned(),
+            Removed::Said(_) => "said and kept (a say-only run)".to_owned(),
+            Removed::Left(_, why) => format!("left: {why}"),
+            Removed::Absent(_) => "not there".to_owned(),
+        }
+    }
+
     /// Whether it is gone, or was not there.
     pub fn is_gone(&self) -> bool {
         matches!(self, Removed::Removed(_) | Removed::Absent(_))

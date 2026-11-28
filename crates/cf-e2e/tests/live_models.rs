@@ -258,19 +258,26 @@ fn each_harness_lists_its_models_with_no_model_turn_and_no_login_of_the_owner_s_
             Err(failed) => checks.push(Check::failed(
                 harness.name(),
                 "lists models",
-                // A failed Pi read is its fixed sentence, never what the helper said (K4).
-                if harness == Harness::Pi {
-                    cf_e2e::live::pi_said::PiSaid::ReadFailed {
-                        pin: cf_e2e::live::own_pi::pin().version.clone(),
-                    }
-                    .to_string()
-                } else {
-                    failed.to_string()
-                },
+                pi_failure(harness, &failed),
             )),
         }
     }
     report::conclude(&log, "what each harness's list came to", &checks)
+}
+
+/// What the run says of a read of `harness` that failed with `failed`: for Pi, a refusal of the
+/// kit's own is its own fixed sentence, which says which gate stopped the run, and any other
+/// failure (what the helper or Pi said) is the fixed sentence of a read that gave no list, never
+/// its words (K4 section 6); for the others, what failed.
+fn pi_failure(harness: Harness, failed: &Error) -> String {
+    match (harness, failed) {
+        (Harness::Pi, Error::Pi(said)) => said.to_string(),
+        (Harness::Pi, _) => cf_e2e::live::pi_said::PiSaid::ReadFailed {
+            pin: cf_e2e::live::own_pi::pin().version.clone(),
+        }
+        .to_string(),
+        _ => failed.to_string(),
+    }
 }
 
 #[cfg(test)]

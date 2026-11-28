@@ -945,21 +945,51 @@ pub fn installed_pi(seated: &super::seats::Seated, planned: Duration) -> Result<
         others: 0,
     })?;
     let owner = Account::this().named(&home, Purpose::Guard);
-    let model = super::agents::asked_for(Harness::Pi)?
-        .of(Harness::Pi)
-        .name
-        .clone();
+    let models = super::agents::asked_for(Harness::Pi)?;
+    let model = models.of(Harness::Pi).name.clone();
     // The seed, before anything is installed: a login that is missing, of a shape the kit does
     // not take, or that runs short refuses the run here.
-    Isolation::seed_holds(&owner, std::slice::from_ref(&model), planned)?;
-    let base = super::ground::Base::of_run()?;
-    let root = super::ground::Root::made_in(&base, "consensflow-pi")?;
-    let engines = serde_json::from_str::<serde_json::Value>(&pin.package)
-        .ok()
-        .and_then(|package| package["engines"]["node"].as_str().map(str::to_owned))
-        .unwrap_or_else(|| ">=22.19.0".to_owned());
-    let tools = Tools::found(&own_var("PATH").unwrap_or_default(), &engines, &pin.version)?;
-    let own = OwnPi::install(pin, root, &tools)?;
+    let kind = Isolation::seed_holds(&owner, std::slice::from_ref(&model), planned)?;
+    let provider = super::isolation::provider_of(&model)
+        .as_deref()
+        .and_then(|provider| pin.catalog.provider(provider))
+        .ok_or(PiSaid::ModelNotInCatalog)?;
+    // A login charged by use is taken only where the case names its model; the run says which
+    // login it is on before anything is installed (K4 section 3).
+    if kind == super::pi_said::LoginKind::Key && !models.named().contains(&Harness::Pi) {
+        return Err(PiSaid::ChargedNotNamed { provider }.into());
+    }
+    super::said(&PiSaid::RunsOn { provider, kind }.to_string());
+    // One install a run: while the run holds its Pi, a later ask takes the same one, its three
+    // files compared again (K4 section 1; a version question reads the release file and installs
+    // nothing). Held weakly, so the root still goes with the last case that holds it.
+    static INSTALLED: std::sync::Mutex<std::sync::Weak<OwnPi>> =
+        std::sync::Mutex::new(std::sync::Weak::new());
+    let mut held = INSTALLED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let reused = held
+        .upgrade()
+        .filter(|own| own.version() == pin.version && own.verify().is_ok());
+    let own = match reused {
+        Some(own) => own,
+        None => {
+            let base = super::ground::Base::of_run()?;
+            let root = super::ground::Root::made_in(
+                &base,
+                &format!("{}{}", super::ground::PREFIX, std::process::id()),
+            )?;
+            let engines = serde_json::from_str::<serde_json::Value>(&pin.package)
+                .ok()
+                .and_then(|package| package["engines"]["node"].as_str().map(str::to_owned))
+                .unwrap_or_else(|| ">=22.19.0".to_owned());
+            let tools = Tools::found(&own_var("PATH").unwrap_or_default(), &engines, &pin.version)?;
+            let own = OwnPi::install(pin, root, &tools)?;
+            *held = Arc::downgrade(&own);
+            own
+        }
+    };
+    drop(held);
     let isolation = Isolation::of_own_pi(Arc::clone(&own), owner, &[model], planned);
     let mut installed =
         Installed::at(Harness::Pi, own.launcher(), &home).with_isolation(Arc::new(isolation));

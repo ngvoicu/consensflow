@@ -78,6 +78,7 @@
 
 mod attribution;
 mod pi;
+pub use pi::provider_of;
 mod watch;
 
 #[cfg(test)]
@@ -473,7 +474,11 @@ impl Isolation {
     /// Whether the seed of a run on the Pi models `models` that takes `run` can be taken from the
     /// owner's Pi folder (the owner's home is `home`): read in memory and judged, nothing made. The
     /// kit asks this before anything is installed (K4 section 3).
-    pub fn seed_holds(home: impl Into<Owned>, models: &[String], run: Duration) -> Result<()> {
+    pub fn seed_holds(
+        home: impl Into<Owned>,
+        models: &[String],
+        run: Duration,
+    ) -> Result<super::pi_said::LoginKind> {
         let home = home.into();
         let agent = Account::this()
             .variable("PI_CODING_AGENT_DIR", Purpose::Guard)
@@ -483,7 +488,7 @@ impl Isolation {
         for seed in &made.plan.seeds {
             made.read(seed, now)?;
         }
-        Ok(())
+        seeded_kind().ok_or_else(|| PiSaid::LoginShape.into())
     }
 
     /// The home of the run's own Pi `own`, in its root, seeded from the owner's Pi folder

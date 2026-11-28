@@ -185,15 +185,16 @@ fn a_run_of_agents_of_its_own_given_models_says_it_reads_none_and_what_to_ask_in
         ),
         Err(
             "live agent runs agents of its own, each on the model and effort it has, and reads \
-             no --models or --claude-model: --models claude=claude-opus-5-5 would be run on \
-             nothing; use --agent"
+             no --models or --claude-model: --models was given and would be run on nothing; \
+             use --agent"
                 .to_owned()
         )
     );
     let claude = not_asked_for_models("live designer", "it runs pygmalion", None, Some("x"));
     assert!(
         claude.as_ref().is_err_and(|refused| refused
-            .contains("--claude-model x would be run on nothing; it runs pygmalion")),
+            .contains("--claude-model was given and would be run on nothing; it runs pygmalion")
+            && !refused.contains(" x ")),
         "{claude:?}"
     );
     // The run that is given neither begins.
@@ -515,4 +516,36 @@ fn what_a_caller_names_for_an_export_gets_a_new_folder_of_the_runs_own_and_is_ne
     assert!(export_folder(Some(&file.display().to_string()), "x").is_err());
     layout.untouched().unwrap();
     crate::door::again_under_audit("live::tests::what_a_caller_names_for_an_export_gets_a_new_folder_of_the_runs_own_and_is_never_written_into").unwrap();
+}
+
+/// K4 row 14, the run's own sink: what a run says in its first line of the models `--models`
+/// gives (every `Log::begin` run) and in its report of what its windows ran on holds a Pi model
+/// only where the pinned Pi's own catalog lists it; a word of the caller's is never said as it
+/// came.
+#[test]
+fn a_runs_first_line_and_report_name_a_pi_model_only_where_the_pins_catalog_has_it() {
+    let marked = "MARK-PROVIDER/MARK-MODEL-sk-MARK";
+    let models = agents::parse(Some(&format!("pi={marked}")), None).map_err(Error::Daemon);
+    let (log, said) = capturing(|| Log::begun("live k4", models));
+    let log = log.unwrap();
+    log.launched(&json!({ "kind": "pi", "model": marked }));
+    let (_, reported) = capturing(|| {
+        log.report("what each check came to", "| a | b |");
+    });
+    let all = [said, reported].concat().join("\n");
+    assert!(!all.is_empty(), "the run said nothing");
+    assert!(!all.contains("MARK"), "the caller's word was said: {all}");
+    assert!(all.contains("pi the model asked for"), "{all}");
+    // A model of the catalog is named as it is.
+    let (_, named) = capturing(|| {
+        Log::begun(
+            "live k4",
+            agents::parse(Some("pi=openai/gpt-5.6-luna"), None).map_err(Error::Daemon),
+        )
+        .unwrap();
+    });
+    assert!(
+        named.join("\n").contains("pi openai/gpt-5.6-luna"),
+        "{named:?}"
+    );
 }

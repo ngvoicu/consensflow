@@ -272,6 +272,13 @@ pub enum PiSaid {
     Short { left: Duration, needs: Duration },
     /// The stored login is of a shape the kit does not take.
     LoginShape,
+    /// The login a run is on, said before anything is installed.
+    RunsOn {
+        provider: &'static str,
+        kind: LoginKind,
+    },
+    /// A login charged by use, for a model the case did not name.
+    ChargedNotNamed { provider: &'static str },
     /// The model names no provider of Pi's own catalog.
     ModelNotInCatalog,
     /// The run's Pi models are not all on one provider.
@@ -412,7 +419,7 @@ impl fmt::Display for PiSaid {
                 };
                 write!(
                     out,
-                    "Pi keeps no login for that provider; it keeps logins for {kept} and {others} others. A kit run uses a login Pi itself keeps, on a model of Pi's own catalog; name one with --models pi=…"
+                    "Pi keeps no login for that provider; it keeps logins for {kept} and {others} others. A kit run uses a login Pi itself keeps: log in to that provider in pi with /login, or name a model of a provider it keeps with --models pi=…"
                 )
             }
             Self::KeyIsCommand => write!(
@@ -425,9 +432,21 @@ impl fmt::Display for PiSaid {
             ),
             Self::Short { left, needs } => write!(
                 out,
-                "Pi's login for that provider has {} left, and the run needs {}: renew it by running pi once, then run again",
+                "Pi's login for that provider has {} left, and the run needs {}: send one message on that provider in pi (Pi renews a login when it uses it), then run again",
                 span(*left),
                 span(*needs)
+            ),
+            Self::RunsOn { provider, kind } => write!(
+                out,
+                "The kit's Pi runs on Pi's own `{provider}` login, {}",
+                match kind {
+                    LoginKind::Key => "an API key, charged by use",
+                    LoginKind::OAuth => "an OAuth login",
+                }
+            ),
+            Self::ChargedNotNamed { provider } => write!(
+                out,
+                "Pi's `{provider}` login is an API key, charged by use: a kit run takes it only where --models pi=… names a model of it"
             ),
             Self::LoginShape => write!(
                 out,
@@ -495,8 +514,48 @@ const fn proper(harness: Harness) -> &'static str {
     }
 }
 
+/// Every sentence of the closed list a reader of Pi rendered as text for a sink that carries
+/// text ([`PiSaid::render`]): a text that is none of them is not printed where a sentence of the
+/// list goes (`agents::validate_rows`).
+static RENDERED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+impl PiSaid {
+    /// The sentence as text, kept as one the closed list made.
+    pub fn render(&self) -> String {
+        let text = self.to_string();
+        let mut held = RENDERED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !held.contains(&text) {
+            held.push(text.clone());
+        }
+        text
+    }
+
+    /// Whether `text` is a sentence the closed list rendered ([`PiSaid::render`]).
+    pub fn was_rendered(text: &str) -> bool {
+        RENDERED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .any(|held| held == text)
+    }
+
+    /// What a failed read of Pi says: a refusal of the kit's own is its own sentence; anything
+    /// else (what a helper, the daemon or Pi said) is the sentence of a read that gave no list.
+    pub fn of_read(failed: &crate::Error) -> String {
+        match failed {
+            crate::Error::Pi(said) => said.render(),
+            _ => PiSaid::ReadFailed {
+                pin: super::own_pi::pin().version.clone(),
+            }
+            .render(),
+        }
+    }
+}
+
 impl From<PiSaid> for crate::Error {
     fn from(said: PiSaid) -> Self {
-        crate::Error::Daemon(said.to_string())
+        crate::Error::Pi(said)
     }
 }

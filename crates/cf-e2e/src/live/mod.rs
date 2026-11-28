@@ -383,7 +383,7 @@ impl Log {
     /// Says `text`, with the seconds since the run began.
     pub fn say(&self, text: impl Display) {
         let seconds = self.started.elapsed().as_secs_f64();
-        let _ = writeln!(io::stderr(), "[{seconds:>6.1} s] {}: {text}", self.name);
+        said(&format!("[{seconds:>6.1} s] {}: {text}", self.name));
     }
 
     /// The time since the run began, which a check notes what it saw at.
@@ -457,6 +457,35 @@ impl Log {
     }
 }
 
+/// Writes `line` on the error output, where a live run says what it does; a test that captures
+/// the run's sink ([`capturing`]) holds it too.
+pub fn said(line: &str) {
+    #[cfg(any(test, feature = "test-support"))]
+    CAPTURED.with(|held| {
+        if let Some(lines) = held.borrow_mut().as_mut() {
+            lines.push(line.to_owned());
+        }
+    });
+    let _ = writeln!(io::stderr(), "{line}");
+}
+
+#[cfg(any(test, feature = "test-support"))]
+std::thread_local! {
+    static CAPTURED: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// What `run` makes the kit say ([`said`]) on this thread, besides its result: how a test reads
+/// a run's real sink.
+#[cfg(any(test, feature = "test-support"))]
+pub fn capturing<R>(run: impl FnOnce() -> R) -> (R, Vec<String>) {
+    CAPTURED.with(|held| *held.borrow_mut() = Some(Vec::new()));
+    let result = run();
+    let lines = CAPTURED
+        .with(|held| held.borrow_mut().take())
+        .unwrap_or_default();
+    (result, lines)
+}
+
 /// Why the run `name`, which runs agents of its own, is not run where it was
 /// given `--models` (`models`) or `--claude-model` (`claude`): `instead` says
 /// how it is asked for another agent.
@@ -466,9 +495,10 @@ fn not_asked_for_models(
     models: Option<&str>,
     claude: Option<&str>,
 ) -> std::result::Result<(), String> {
+    // The flag is named, never its value: a caller's word is not printed as it came (K4 section 6).
     let given = [("--models", models), ("--claude-model", claude)]
         .into_iter()
-        .find_map(|(flag, value)| value.map(|value| format!("{flag} {value}")));
+        .find_map(|(flag, value)| value.map(|_| format!("{flag} was given and")));
     match given {
         None => Ok(()),
         Some(given) => Err(format!(
@@ -482,6 +512,11 @@ fn not_asked_for_models(
 /// and why where it cannot be found or run. A harness may update itself while a
 /// run goes, so a report names the version before and after.
 pub fn version_of(harness: Harness) -> String {
+    // The run's Pi says its version by its checked release file: no Pi is installed or started
+    // to read it (K4 sections 1 and 8).
+    if harness == Harness::Pi {
+        return own_pi::pin().version.clone();
+    }
     said_version(installed(harness))
 }
 

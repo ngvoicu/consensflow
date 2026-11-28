@@ -73,6 +73,8 @@ pub enum Kind {
     HarnessHome,
     /// A project folder of a live case, below `~/.consensflow-candidate/live`.
     Project,
+    /// The root of a run's own Pi: its program, and a copy of one Pi login (K4).
+    PiRoot,
 }
 
 impl Kind {
@@ -83,6 +85,7 @@ impl Kind {
             Kind::LoginCopy => "a copy of Claude Code's login, made for a run's windows: it holds a login",
             Kind::HarnessHome => "a home a run made for a harness's windows: it holds a copy of that harness's login",
             Kind::Project => "the project folder of a live case: the brief it was given and what the case wrote there",
+            Kind::PiRoot => "the root of a run's own Pi: its program, and a copy of one Pi login (taken once its run is gone and nothing uses it)",
         }
     }
 }
@@ -164,6 +167,19 @@ impl Left {
 /// before `now`, with what the machine says of the processes that use them. Nothing is changed.
 pub fn listing(temp: &Path, live: &Path, now: SystemTime, older: Duration) -> Vec<Left> {
     let mut found = in_temp(temp, now, older, true);
+    // A run's Pi root may be in the system's shared place, where the temp folder is below the
+    // home (K4 section 4).
+    let shared = Path::new("/tmp");
+    if cfg!(unix)
+        && temp != shared
+        && std::fs::canonicalize(temp).ok() != std::fs::canonicalize(shared).ok()
+    {
+        found.extend(
+            in_temp(shared, now, older, false)
+                .into_iter()
+                .filter(|left| left.kind == Kind::PiRoot),
+        );
+    }
     found.extend(in_live(live, now, older));
     let table = Table::read();
     for left in &mut found {
@@ -174,6 +190,20 @@ pub fn listing(temp: &Path, live: &Path, now: SystemTime, older: Duration) -> Ve
         };
     }
     found
+}
+
+/// Takes each Pi root of `found` whose run is gone and that no process uses, through the door: it
+/// holds a copy of a login, and no person is asked to find it (K4). What came of each.
+pub fn take_pi_roots(found: &[Left]) -> Vec<(PathBuf, crate::door::Removed)> {
+    found
+        .iter()
+        .filter(|left| left.kind == Kind::PiRoot && matches!(left.run, Some((_, false))))
+        .map(|left| {
+            let removed =
+                crate::door::Door::of_run().remove_left_pi_root(&left.path, left.used == Used::No);
+            (left.path.clone(), removed)
+        })
+        .collect()
 }
 
 /// What names in `temp` are an earlier run's: by the name a rig, a login copy or a harness home
@@ -193,12 +223,15 @@ fn in_temp(temp: &Path, now: SystemTime, older: Duration, with_rigs: bool) -> Ve
                 Kind::LoginCopy
             } else if name.starts_with(crate::live::isolation::PREFIX) {
                 Kind::HarnessHome
+            } else if name.starts_with(crate::live::ground::PREFIX) {
+                Kind::PiRoot
             } else {
                 return None;
             };
             let run = match kind {
                 Kind::LoginCopy => Some(crate::live::login::PREFIX),
                 Kind::HarnessHome => Some(crate::live::isolation::PREFIX),
+                Kind::PiRoot => Some(crate::live::ground::PREFIX),
                 _ => None,
             }
             .and_then(|prefix| name.strip_prefix(prefix))
