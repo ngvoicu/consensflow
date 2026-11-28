@@ -1,14 +1,15 @@
 //! The source test of the seat: no place of the product compares a participant's role with
 //! the chief's (or a lead's) word. A place asks `Seat`'s questions (`cf_proto::seat`): is it
-//! the chief, does it coordinate, is it a member, does it give tasks. A new comparison fails
-//! this test, so the next person asks a question instead of adding a literal.
+//! the chief, does it coordinate, is it a member, does it give tasks.
 //!
-//! What it reads: the product's Rust sources, with test modules, test support, the
-//! end-to-end crate, frozen migrations and `Seat` itself left out, and for each file the count of its
-//! comparisons, in Rust (`role == "chief"`, `matches!(role, "chief" | "human")`) and in SQL
-//! (`role = 'chief'`, `role NOT IN ('human', 'chief')`) and in the page's `app/ui/core`
-//! (`role === 'chief'`; `seat.js` holds its questions). A file whose count differs from its
-//! entry below fails: a new comparison, or one converted whose entry is still here.
+//! It does not look for shapes of comparison; it counts words. Every `"chief"` and `"lead"`
+//! literal of the product (Rust, SQL and the page's JavaScript, in double, single, back-tick
+//! and escaped quotes; comments, test items, test support, the end-to-end crate, frozen
+//! migrations and `Seat` itself left out) is a place, named by its file and its line's text.
+//! `ALLOWED` holds each place that compares no role (an address, a lookup by the reserved
+//! handle, a word a message says) and each that a later step of the leads build owns, with
+//! its reason. A place not in the list fails, so does a new one beside an allowed one in the
+//! same file (its line's text is not the allowed one), and so does an entry whose place is gone.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -17,58 +18,49 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// File (from the repository's root), the comparisons it holds, and why it still has them.
-/// "step 5" and "step 10" are the steps of the leads build that convert them (the leads
-/// contracts' section 6); "own" is the chief's seat itself, asked in SQL.
-const ALLOWED: &[(&str, usize, &str)] = &[
-    // 905: the held answer's recipient that left; 907 and 1169: the chief that is current.
-    ("crates/cf-ledger/src/holding.rs", 3, "step 10: the heir"),
-    // The reminder's wait: the coordinator that acted, not any coordinator.
-    (
-        "crates/cf-ledger/src/waiting_questions.rs",
-        1,
-        "step 10: the heir",
-    ),
-    // The stranded task's decider, and the decider told of a resume that failed.
-    (
-        "crates/cf-ledger/src/tasks/finishing.rs",
-        1,
-        "step 5: the decider",
-    ),
-    (
-        "crates/cf-engine/src/resume_wait.rs",
-        1,
-        "step 5: the decider",
-    ),
-    ("crates/cf-engine/src/stalls.rs", 1, "step 5: the decider"),
-    // `add_lead` writes the role it makes and counts the leads present against the limit.
-    (
-        "crates/cf-ledger/src/leads.rs",
-        2,
-        "own: the lead's own module makes and counts the role",
-    ),
-    // The meeting and the wake-up calls are the chief's alone.
-    (
-        "crates/cf-ledger/src/meeting.rs",
-        1,
-        "own: the meeting is the chief's",
-    ),
-    (
-        "crates/cf-ledger/src/wake_ups/waiting.rs",
-        1,
-        "own: the wake-up is the chief's",
-    ),
-    (
-        "crates/cf-ledger/src/wake_ups/due.rs",
-        1,
-        "own: the wake-up is the chief's",
-    ),
-    // The helpers of migrations 0031 and 0033, which read the table as it was.
-    (
-        "crates/cf-ledger/src/handles.rs",
-        2,
-        "frozen: a migration's helper",
-    ),
+/// File (from the repository's root), the line's text (its words in single spaces), how many
+/// times that line is found in the file, and why it stays. "step 5" and "step 10" are the
+/// steps of the leads build that convert them (the leads contracts' section 6).
+const ALLOWED: &[(&str, &str, usize, &str)] = &[
+    ("crates/cf-daemon/src/api/routes/notes.rs", ".map_or(\"chief\", |thread| thread.task.requester.as_str())", 1, "address: the chief as a note or question's recipient"),
+    ("crates/cf-daemon/src/api/routes/questions.rs", "to: \"chief\".to_owned(),", 1, "address: the chief as a note or question's recipient"),
+    ("crates/cf-daemon/src/page/projects.rs", "\"chief\".to_owned(),", 1, "address: the chief as a note or question's recipient"),
+    ("crates/cf-engine/src/arrival.rs", ".unwrap_or_else(|| \"chief\".to_owned());", 1, "address: the chief as a note or question's recipient"),
+    ("crates/cf-engine/src/chief_switch.rs", "to: \"chief\".to_owned(),", 2, "address: the chief as a note or question's recipient"),
+    ("crates/cf-engine/src/resume_wait.rs", ".find(|member| member.role == \"chief\")", 1, "step 5: the task's decider"),
+    ("crates/cf-engine/src/roles/news.rs", "with_staff_rules(String::new(), \"chief\", Some(now))", 1, "argument: the role word handed to a text helper"),
+    ("crates/cf-engine/src/roles.rs", "Ok(with_staff_rules(guide + &specs, \"chief\", rules))", 1, "argument: the role word handed to a text helper"),
+    ("crates/cf-engine/src/roles.rs", "\"chief\",", 1, "argument: the role word handed to a text helper"),
+    ("crates/cf-engine/src/stalls.rs", ".find(|p| p.role == \"chief\" && task.requester != p.handle)", 1, "step 5: the task's decider"),
+    ("crates/cf-engine/src/turn_end.rs", "to: \"chief\".to_owned(),", 1, "address: the chief as a note or question's recipient"),
+    ("crates/cf-ledger/src/conversations/chief.rs", "let chief = store.participant_by_handle(project_id, \"chief\")?;", 4, "lookup: the chief by its reserved handle"),
+    ("crates/cf-ledger/src/handles.rs", "WHERE member_id IS NULL AND role NOT IN ('human', 'chief') AND agent IS NOT NULL", 1, "frozen: a migration's helper"),
+    ("crates/cf-ledger/src/handles.rs", "\"SELECT id, project_id, handle, harness, model, effort, model_name, role = 'chief'", 1, "frozen: a migration's helper"),
+    ("crates/cf-ledger/src/holding.rs", "if recipient.role == \"chief\" && recipient.left_at.is_some() {", 1, "step 10: the heir"),
+    ("crates/cf-ledger/src/holding.rs", "\"SELECT id FROM participant WHERE project_id = ? AND role = 'chief' AND left_at IS NULL ORDER BY id DESC LIMIT 1\",", 1, "step 10: the heir"),
+    ("crates/cf-ledger/src/holding.rs", "\"SELECT id FROM participant WHERE project_id=? AND role='chief' AND left_at IS NULL ORDER BY id DESC LIMIT 1\",", 1, "step 10: the heir"),
+    ("crates/cf-ledger/src/leads.rs", "\"SELECT COUNT(*) FROM participant WHERE project_id = ? AND role = 'lead' AND left_at IS NULL\",", 1, "own: the lead's own module counts the leads against the limit"),
+    ("crates/cf-ledger/src/leads.rs", "role: Some(\"lead\"),", 1, "own: the lead's own module writes the role it makes"),
+    ("crates/cf-ledger/src/meeting.rs", "WHERE seat.id = {alias}.recipient_id AND seat.role = 'chief')", 1, "own: the chief's meeting and wake-up, in SQL"),
+    ("crates/cf-ledger/src/model.rs", "pub const COORDINATOR_HANDLES: [&str; 2] = [\"human\", \"chief\"];", 1, "names: the reserved handles"),
+    ("crates/cf-ledger/src/projects.rs", "let chief = value.get(\"chief\");", 1, "creation: the chief made, or the request's key"),
+    ("crates/cf-ledger/src/projects.rs", "NewParticipant::coordinator(\"chief\", Some(chief_harness)),", 1, "creation: the chief made, or the request's key"),
+    ("crates/cf-ledger/src/tasks/finishing.rs", "WHERE project_id = ? AND role = 'chief' AND left_at IS NULL ORDER BY id DESC\",", 1, "step 5: the stranded task's decider"),
+    ("crates/cf-ledger/src/waiting_questions.rs", "WHERE c.role='chief' AND a.recipient_id=b.participant_id AND a.task_id=t.id", 1, "step 10: the heir"),
+    ("crates/cf-ledger/src/wake_ups/due.rs", "WHERE c.id = t.assignee_id AND c.role = 'chief')", 1, "own: the chief's meeting and wake-up, in SQL"),
+    ("crates/cf-ledger/src/wake_ups/due.rs", "AND json_extract(data, '$.from') IS NOT 'chief'))\",", 1, "words: what a message or an event says"),
+    ("crates/cf-ledger/src/wake_ups/due.rs", "let chief = store.participant_by_handle(project_id, \"chief\")?;", 2, "lookup: the chief by its reserved handle"),
+    ("crates/cf-ledger/src/wake_ups/due.rs", "to: \"chief\",", 1, "address: the chief as a note or question's recipient"),
+    ("crates/cf-ledger/src/wake_ups/waiting.rs", "WHERE m.project_id = ?1 AND sender.role = 'chief' AND reader.role = 'human'", 1, "own: the chief's meeting and wake-up, in SQL"),
+    ("crates/cf-ledger/src/wake_ups/waiting.rs", "let chief = store.participant_by_handle(project_id, \"chief\")?;", 1, "lookup: the chief by its reserved handle"),
+    ("crates/cf-ledger/src/wake_ups/waiting.rs", "AND kind = 'message.sent' AND json_extract(data, '$.from') = 'chief'", 1, "words: what a message or an event says"),
+    ("crates/cf-ledger/src/wake_ups/waiting.rs", "AND ((kind = 'message.sent' AND json_extract(data, '$.from') = 'chief'", 1, "words: what a message or an event says"),
+    ("crates/cf-ledger/src/wake_ups/waiting.rs", "AND json_extract(data, '$.from') = 'chief')", 1, "words: what a message or an event says"),
+    ("crates/cf-ledger/src/wake_ups/waiting.rs", "OR (kind = 'task.state' AND json_extract(data, '$.by') = 'chief')))\",", 1, "words: what a message or an event says"),
+    ("app/ui/core/app.js", "focus: 'chief',", 1, "page: a handle or a label, no role"),
+    ("app/ui/core/app.js", "state.focus = 'chief'", 4, "page: a handle or a label, no role"),
+    ("app/ui/core/app.js", "if (!lanes.some((lane) => lane.participant.handle === state.focus)) state.focus = 'chief'", 1, "page: a handle or a label, no role"),
+    ("app/ui/core/board.js", "element('span', 'strip-number', 'chief'),", 1, "page: a handle or a label, no role"),
 ];
 
 fn root() -> PathBuf {
@@ -83,36 +75,46 @@ fn sources(dir: &Path, found: &mut Vec<PathBuf>) {
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
+        let in_the_page = path.to_string_lossy().contains("app/ui");
         if path.is_dir() {
             let skipped = matches!(
                 name.as_str(),
-                "tests" | "testing" | "migrations" | "target" | "cf-e2e" | "node_modules"
+                "tests"
+                    | "testing"
+                    | "migrations"
+                    | "target"
+                    | "cf-e2e"
+                    | "node_modules"
+                    | "vendor"
+                    | "contract"
             );
             if !skipped {
                 sources(&path, found);
             }
-        } else if name.ends_with(".rs")
-            && name != "tests.rs"
+        } else if (name.ends_with(".rs")
+            && !matches!(name.as_str(), "tests.rs" | "testing.rs")
             && !name.ends_with("_tests.rs")
-            && !path.ends_with("cf-proto/src/seat.rs")
+            && !path.ends_with("cf-proto/src/seat.rs"))
+            || (name.ends_with(".js")
+                && in_the_page
+                && !name.ends_with("selftest.js")
+                && name != "seat.js")
         {
             found.push(path);
         }
     }
 }
 
-/// The file's text without its test-only items: a `#[cfg(test)]` at the margin and the item
+/// The file's lines without its test-only items: a `#[cfg(test)]` at the margin and the item
 /// after it, to its closing brace at the margin or its semicolon.
-fn without_tests(text: &str) -> String {
-    let mut kept = String::new();
+fn without_tests(text: &str) -> Vec<&str> {
+    let mut kept = Vec::new();
     let mut lines = text.lines();
     while let Some(line) = lines.next() {
         if line.trim_end() != "#[cfg(test)]" {
-            kept.push_str(line);
-            kept.push('\n');
+            kept.push(line);
             continue;
         }
-        // The item it marks: one line ending in a semicolon, or up to its closing brace.
         let mut item = lines.next().unwrap_or_default();
         while item.starts_with("#[") {
             item = lines.next().unwrap_or_default();
@@ -128,92 +130,71 @@ fn without_tests(text: &str) -> String {
     kept
 }
 
-/// The page's comparisons: `role === 'chief'`, `['chief', 'human'].includes(...)`, and a
-/// task's assignee compared with the chief's handle.
-fn page_comparisons(found: &mut BTreeMap<String, usize>) {
-    let page = Regex::new(concat!(
-        r"\brole\s*[!=]==\s*'(?:chief|lead)'",
-        r"|\['chief',\s*'human'\]|\['human',\s*'chief'\]",
-        r"|\bassignee\s*[!=]==\s*'chief'",
-    ))
-    .unwrap();
-    let root = root();
-    let Ok(entries) = fs::read_dir(root.join("app/ui/core")) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if !name.ends_with(".js") || name == "seat.js" {
-            continue;
-        }
-        let count = page
-            .find_iter(&fs::read_to_string(entry.path()).unwrap())
-            .count();
-        if count > 0 {
-            found.insert(format!("app/ui/core/{name}"), count);
-        }
-    }
-}
-
-fn comparisons() -> BTreeMap<String, usize> {
-    let rust = Regex::new(concat!(
-        r#"(?s)\brole(?:\(\))?(?:\.as_str\(\))?\s*[!=]=\s*"(?:chief|lead)""#,
-        r#"|"chief"\s*\|\s*"human"|"human"\s*\|\s*"chief""#,
-        r#"|\bhandle\s*[!=]=\s*"chief""#,
-    ))
-    .unwrap();
-    let sql = Regex::new(concat!(
-        r"(?i)\brole\s*(?:=|<>|!=)\s*'(?:chief|lead)'",
-        r"|\brole\s+(?:NOT\s+)?IN\s*\([^)]*'(?:chief|lead)'",
-    ))
-    .unwrap();
+/// Every place: (file, the line's words) and how many times the file holds that line with a
+/// literal, counting each literal.
+fn places() -> BTreeMap<(String, String), usize> {
+    let literal = Regex::new(r#"[\\"'`](?:chief|lead)[\\"'`]"#).unwrap();
+    let root = root().canonicalize().unwrap();
     let mut files = Vec::new();
-    let root = root();
-    for dir in ["crates", "app/src-tauri/src", "tools"] {
+    for dir in ["crates", "app/src-tauri/src", "tools", "app/ui"] {
         sources(&root.join(dir), &mut files);
     }
     let mut found = BTreeMap::new();
     for file in files {
-        let text = without_tests(&fs::read_to_string(&file).unwrap());
-        let count = rust.find_iter(&text).count() + sql.find_iter(&text).count();
-        if count > 0 {
-            let path = file.canonicalize().unwrap();
-            let relative = path
-                .strip_prefix(root.canonicalize().unwrap())
-                .unwrap()
-                .to_string_lossy()
-                .replace('\\', "/");
-            found.insert(relative, count);
+        let relative = file
+            .canonicalize()
+            .unwrap()
+            .strip_prefix(&root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        let text = fs::read_to_string(&file).unwrap();
+        for line in without_tests(&text) {
+            let words = line.split_whitespace().collect::<Vec<_>>().join(" ");
+            if words.starts_with("//") || words.starts_with('*') || words.starts_with("/*") {
+                continue;
+            }
+            let count = literal.find_iter(line).count();
+            if count > 0 {
+                *found.entry((relative.clone(), words)).or_insert(0) += count;
+            }
         }
     }
-    page_comparisons(&mut found);
     found
 }
 
 #[test]
-fn no_place_compares_a_role_with_the_chiefs_but_the_ones_named() {
-    let found = comparisons();
+fn every_chief_and_lead_word_of_the_product_is_a_place_that_compares_nothing_or_is_owned_by_a_step()
+{
+    let found = places();
     let mut told = Vec::new();
-    for (file, count) in &found {
+    for ((file, words), count) in &found {
         let allowed = ALLOWED
             .iter()
-            .find(|(name, _, _)| name == file)
-            .map_or(0, |(_, count, _)| *count);
+            .find(|(name, line, _, _)| name == file && line == words)
+            .map_or(0, |(_, _, count, _)| *count);
         if *count != allowed {
-            told.push(format!("{file}: {count} comparisons, {allowed} allowed"));
+            told.push(format!("{file}: {count} of `{words}`, {allowed} allowed"));
         }
     }
-    for (file, count, _) in ALLOWED {
-        if !found.contains_key(*file) {
+    for (file, words, count, _) in ALLOWED {
+        if !found.contains_key(&((*file).to_owned(), (*words).to_owned())) {
             told.push(format!(
-                "{file}: none left, {count} allowed: take its entry out"
+                "{file}: `{words}` is gone, {count} allowed: take its entry out"
             ));
         }
     }
     assert!(
         told.is_empty(),
         "ask a question of `cf_proto::seat::Seat` (is_chief, coordinates, is_member, \
-         gives_tasks) instead of comparing a role with a word:\n{}",
+         gives_tasks) instead of comparing a role with a word; a word that compares nothing \
+         goes in ALLOWED with its reason:\n{}",
         told.join("\n")
     );
+}
+
+#[test]
+fn what_is_allowed_is_counted_by_place() {
+    let total: usize = ALLOWED.iter().map(|(_, _, count, _)| count).sum();
+    assert_eq!(total, places().values().sum::<usize>());
 }
