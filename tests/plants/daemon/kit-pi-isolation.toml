@@ -15,6 +15,9 @@ k4-npm = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "door::npm"]
 k4-rule = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "door::rule::the_rule_finds_a_read_in_the_ground"]
 k4-agents = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::agents::tests::t1778_a_named_effort"]
 k4-rig = ["cargo", "test", "--offline", "-p", "cf-e2e", "--test", "rig", "own_pi::"]
+k4-machine = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::machine::tests::a_pi_key"]
+k4-models = ["cargo", "test", "--offline", "-p", "cf-e2e", "--test", "live_models", "tests::"]
+k4-sinks = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::tests::a_runs_first_line"]
 k4-found = ["cargo", "test", "--offline", "-p", "cf-harness", "--features", "test-support", "--lib", "tooling::tests::found"]
 
 [[plant]]
@@ -155,15 +158,13 @@ find = '''            self.shared.asked_pi_refresh();'''
 replace = '''            let _ = &self.shared;'''
 
 [[plant]]
-name = "kit pi own, row 5: a Pi window is taken by the file it resolves to, a link to the launcher among them"
-meant = "a_pi_window_opens_only_as_the_runs_launcher_and_no_decoy_copy_or_link_of_it"
+name = "kit pi own, row 5: a Pi window naming the launcher by another spelling is taken"
+meant = "a_pi_window_naming_the_launcher_by_another_spelling_is_refused"
 runs = ["k4-own-pi"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/door.rs"
-find = '''            if Path::new(program_word) != own.launcher()
-                || reads::is_symlink(Path::new(program_word))
-            {'''
+find = '''            if Path::new(program_word) != own.launcher() {'''
 replace = '''            if false {'''
 
 [[plant]]
@@ -258,18 +259,6 @@ find = '''        .cwd(ground.path())
 '''
 replace = '''
 '''
-
-[[plant]]
-name = "kit pi own, row 7: the parity windows' folders are not checked"
-meant = "the_parity_cases_bare_window_and_member_are_each_refused_by_their_own_folder"
-runs = ["k4-own-pi"]
-
-[[plant.edit]]
-file = "crates/cf-e2e/src/door.rs"
-find = '''                .ground_with(Path::new(cwd), &crate::live::ground::Looks::door())
-                .map_err(said)?;'''
-replace = '''                .ground_with(Path::new(cwd), &crate::live::ground::Looks::door())
-                .ok();'''
 
 [[plant]]
 name = "kit pi own, row 8: a login that runs short is copied"
@@ -384,7 +373,7 @@ replace = '''            Some(&c) if begins_name(c) => at += 1,'''
 
 [[plant]]
 name = "kit pi own, row 12: the lock's family entries keep no hash"
-meant = "the_pins_lock_is_made_whole_and_every_entry_is_covered"
+meant = "the_lock_is_made_whole_with_the_releases_hash_of_each_family_entry"
 runs = ["k4-own-pi"]
 
 [[plant.edit]]
@@ -535,18 +524,91 @@ find = '''    Ok(Installed { code: ran.code })'''
 replace = '''    Err(crate::Error::Daemon(format!("{}{}", ran.stdout, ran.stderr)))'''
 
 [[plant]]
+name = "kit pi own, row 14: a Pi model of the caller's is said as it came"
+meant = "a_runs_first_line_and_report_name_a_pi_model_only_where_the_pins_catalog_has_it"
+runs = ["k4-sinks"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/agents.rs"
+find = '''                .map_or("the model asked for", |_| self.name.as_str())'''
+replace = '''                .map_or(self.name.as_str(), |_| self.name.as_str())'''
+
+[[plant]]
 name = "kit pi own, row 14: a Pi model the list lacks is said by its name and the closest names"
-meant = "t1778_a_named_effort_does_not_hide_an_unlisted_model"
+meant = "a_pi_answer_and_a_daemon_reason_full_of_markers_say_none_of_them"
 runs = ["k4-agents"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/live/agents.rs"
-find = '''        if model.harness == Harness::Pi {
-            return Err(pi_not_listed(&model.name, list).into());
-        }'''
-replace = '''        if model.harness == Harness::Pi && false {
-            return Err(pi_not_listed(&model.name, list).into());
-        }'''
+find = '''            return Err(Error::Daemon(pi_not_listed(&model.name, list).render()));'''
+replace = '''            return Err(Error::Daemon(format!("{} is not listed: {list:?}", model.name)));'''
+
+[[plant]]
+name = "kit pi own, row 14: a Pi read's failure is said as the helper said it"
+meant = "a_pi_answer_and_a_daemon_reason_full_of_markers_say_none_of_them"
+runs = ["k4-agents"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/agents.rs"
+find = '''                    return Error::Daemon(if super::pi_said::PiSaid::was_rendered(&reason) {'''
+replace = '''                    return Error::Daemon(if true {'''
+
+[[plant]]
+name = "kit pi own, row 14: the models suite says what Pi or the helper said"
+meant = "the_suites_pi_lines_say_nothing_pi_answered_that_the_catalog_lacks"
+runs = ["k4-models"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/tests/live_models.rs"
+find = '''        (Harness::Pi, _) => cf_e2e::live::pi_said::PiSaid::ReadFailed {
+            pin: cf_e2e::live::own_pi::pin().version.clone(),
+        }
+        .to_string(),'''
+replace = '''        (Harness::Pi, _) => failed.to_string(),'''
+
+[[plant]]
+name = "kit pi own, row 14: a refusal of the kit's own is said as a failed read"
+meant = "the_suites_pi_lines_say_nothing_pi_answered_that_the_catalog_lacks"
+runs = ["k4-models"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/tests/live_models.rs"
+find = '''        (Harness::Pi, Error::Pi(said)) => said.to_string(),
+'''
+replace = '''
+'''
+
+[[plant]]
+name = "kit pi own, section 3: a Pi key charged by use is taken where no model was named"
+meant = "a_pi_key_charged_by_use_is_taken_only_where_the_case_named_its_model"
+runs = ["k4-machine"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/machine.rs"
+find = '''    if kind == LoginKind::Key && !named {'''
+replace = '''    if false && kind == LoginKind::Key && !named {'''
+
+[[plant]]
+name = "kit pi own, section 4: the sweep does not know a run's Pi root"
+meant = "a_pi_root_a_killed_run_left_is_listed_by_the_sweep_and_taken"
+runs = ["k4-own-pi"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/rig/sweep.rs"
+find = '''            } else if name.starts_with(crate::live::ground::PREFIX) {
+                Kind::PiRoot'''
+replace = '''            } else if false {
+                Kind::PiRoot'''
+
+[[plant]]
+name = "kit pi own, section 4: the sweep lists a dead run's Pi root and leaves it"
+meant = "a_pi_root_a_killed_run_left_is_listed_by_the_sweep_and_taken"
+runs = ["k4-own-pi"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/rig/sweep.rs"
+find = '''        .filter(|left| left.kind == Kind::PiRoot && matches!(left.run, Some((_, false))))'''
+replace = '''        .filter(|left| left.kind == Kind::PiRoot && false)'''
 
 [[plant]]
 name = "kit pi own, row 15: the table loses one of Pi's project names"

@@ -111,7 +111,7 @@ pub const STILL_ACTS: &[&str] = &[
     "the product's own clean-up of files goes on: a Codex session removes the private socket folder it made, and the daemon takes the files it wrote",
     "keys the run types into the rig's own panes (an Escape, a Ctrl-C, /exit, a dialog's answer, a paste) are typed",
     "a terminal the run opened itself (a pane of its own test, Muse's window) is hung up by the system when the run's process ends, with what runs in it",
-    "the programs the run starts (a harness's window and what it runs, its tools, git, a stand-in) run, and what they do or end is theirs, not the kit's door; among them the machine's own program of each harness the run seats, asked for its version, and on a Mac `security`, which reads the Keychain item of Claude Code's login (the first read asks the person once to allow it) and lists the names of its items",
+    "the programs the run starts (a harness's window and what it runs, its tools, git, a stand-in) run, and what they do or end is theirs, not the kit's door; among them the machine's own program of each harness the run seats but Pi, asked for its version (the kit's Pi says its version by its pinned release file, and no Pi of the machine's is started), and on a Mac `security`, which reads the Keychain item of Claude Code's login (the first read asks the person once to allow it) and lists the names of its items",
     "the files and folders the run writes below its own folders (its rig's folder in the temp folder, a project folder of its own in the live folder, the config folder of its login copy, its wrappers, what it exports into a new folder of its own in a folder a caller names) are written; besides them the run makes new files of its own outside its folders and never writes over one that is there (the audit file, a fixture or a report file a caller names, a failure report), and makes a folder that is missing on the way to them",
     "an acting run on a test machine (CONSENSFLOW_TEST_MACHINE, which the Windows runner sets on a machine whose account is a test account of its own, and not on zeewin2, whose account is its owner's) may renew that machine's own Claude Code login by running Claude Code itself, which writes that login (no kit run renews a Pi login); a say-only run never starts that renewal: where a login would need it, the rig that needed it does not start and the run ends with one line that says so, which is in the audit file too; what was done by then stays done: the builds, the questions to the installed harnesses for their versions, the reads of the logins, and the run's first folders (the folder of its shims in the temp folder)",
     "a say-only run uses the real model's quota, and keeps what it made for reading until a person removes it: its folders, its transcripts, the whole command lines in the audit file, and its copies of the logins",
@@ -1138,9 +1138,9 @@ pub fn window_admitted_in(
         spawn::Program::Harness("pi") => {
             let said = |said: crate::live::pi_said::PiSaid| said.to_string();
             let own = pi.ok_or_else(|| said(crate::live::pi_said::PiSaid::NoRunsPi))?;
-            if Path::new(program_word) != own.launcher()
-                || reads::is_symlink(Path::new(program_word))
-            {
+            // The launcher by its whole path as registered; a link put at that path resolves
+            // elsewhere, and `is_its_launcher` refuses it.
+            if Path::new(program_word) != own.launcher() {
                 return Err(said(crate::live::pi_said::PiSaid::NotTheRunsPi));
             }
             own.is_its_launcher(Path::new(program_word)).map_err(said)?;

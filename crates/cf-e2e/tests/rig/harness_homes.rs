@@ -195,6 +195,9 @@ fn a_rig_that_clears_the_environment_still_runs_each_harness_on_a_home_of_the_ru
     }
     // No variable a program finds a home by names the owner's: the windows' own `HOME` is the
     // rig's (K3 review T-1978, 2).
+    // The person's home is where the other harnesses' windows' project folders are below, as
+    // before (K3 review T-1978, 2), and no variable a program finds a home by names it.
+    assert_eq!(rig.project_home().map(PathBuf::from).as_deref(), Some(home));
     let own = named(&rig, "HOME");
     assert!(!own.starts_with(home), "HOME is {}", own.display());
     assert!(own.is_dir(), "HOME is {}", own.display());

@@ -292,41 +292,44 @@ fn a_session_in_the_ground_holds_no_marker_and_the_model_list_is_read_apart() {
         let probe = crate::checkout::path("crates/cf-e2e/tests/pi-extensions/context-probe.js");
         let extension = agent.join("extensions/context-probe.js");
         crate::door::write(&extension, crate::door::reads::read(&probe).unwrap()).unwrap();
-        let out = own.root().path().join("probe-out.json");
-        let ran = Run::pi(&own, &ground)
-            .args(["--mode", "rpc", "--no-session", "--no-mcp", "--offline"])
-            .var("PROBE_OUT", &out)
-            .input("")
-            .limit(std::time::Duration::from_secs(60))
-            .run()
-            .unwrap();
-        let seen: Value =
-            serde_json::from_slice(&crate::door::reads::read(&out).unwrap_or_else(|_| {
-                panic!("{}: the probe wrote nothing: {}", pin.version, ran.output())
-            }))
-            .unwrap();
-        let prompt = seen["prompt"].as_str().unwrap_or_default();
-        assert_eq!(
-            seen["cwd"].as_str().map(PathBuf::from),
-            Some(std::fs::canonicalize(ground.path()).unwrap())
-        );
+        // The probe in a folder `at` of the ground: the system prompt Pi's session holds there.
+        let prompt_in = |at: &crate::live::ground::Ground, name: &str| -> String {
+            let out = own.root().path().join(format!("probe-{name}.json"));
+            let ran = Run::pi(&own, at)
+                .args(["--mode", "rpc", "--no-session", "--no-mcp", "--offline"])
+                .var("PROBE_OUT", &out)
+                .input("")
+                .limit(std::time::Duration::from_secs(60))
+                .run()
+                .unwrap();
+            let seen: Value =
+                serde_json::from_slice(&crate::door::reads::read(&out).unwrap_or_else(|_| {
+                    panic!("{}: the probe wrote nothing: {}", pin.version, ran.output())
+                }))
+                .unwrap();
+            assert_eq!(
+                seen["cwd"].as_str().map(PathBuf::from),
+                Some(std::fs::canonicalize(at.path()).unwrap())
+            );
+            seen["prompt"].as_str().unwrap_or_default().to_owned()
+        };
+        // The control: a context file inside the root, above a folder of the ground, is in the
+        // session's context there, so the probe can see a marker where one is to be seen.
+        let marker = "K4-ROW3-CONTEXT-MARK";
+        let control = own.root().folder("ground/control/sub").unwrap();
+        crate::door::write(own.root().path().join("ground/control/AGENTS.md"), marker).unwrap();
+        let control = own.root().ground(&control).unwrap();
         assert!(
-            !prompt.contains("DECOY"),
-            "{}: the context holds a decoy's marker",
+            prompt_in(&control, "control").contains(marker),
+            "{}: the control's context does not hold its marker",
             pin.version
         );
-        // The checkout's own context file, whose words a daemon run in the checkout would give Pi.
-        for name in ["AGENTS.md", "CLAUDE.md"] {
-            let text =
-                crate::door::reads::read_to_string(crate::checkout::path(name)).unwrap_or_default();
-            let marker = text.lines().map(str::trim).find(|line| line.len() > 24);
-            if let Some(marker) = marker {
-                assert!(
-                    !prompt.contains(marker),
-                    "{}: the context holds the checkout's {name}",
-                    pin.version
-                );
-            }
-        }
+        // The ground itself: nothing of the kind is above it, and its session holds no marker.
+        let prompt = prompt_in(&ground, "ground");
+        assert!(
+            !prompt.contains(marker),
+            "{}: the ground's context holds the marker",
+            pin.version
+        );
     }
 }

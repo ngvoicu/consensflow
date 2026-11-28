@@ -954,12 +954,7 @@ pub fn installed_pi(seated: &super::seats::Seated, planned: Duration) -> Result<
         .as_deref()
         .and_then(|provider| pin.catalog.provider(provider))
         .ok_or(PiSaid::ModelNotInCatalog)?;
-    // A login charged by use is taken only where the case names its model; the run says which
-    // login it is on before anything is installed (K4 section 3).
-    if kind == super::pi_said::LoginKind::Key && !models.named().contains(&Harness::Pi) {
-        return Err(PiSaid::ChargedNotNamed { provider }.into());
-    }
-    super::said(&PiSaid::RunsOn { provider, kind }.to_string());
+    super::said(&login_of_the_run(provider, kind, models.named().contains(&Harness::Pi))?.render());
     // One install a run: while the run holds its Pi, a later ask takes the same one, its three
     // files compared again (K4 section 1; a version question reads the release file and installs
     // nothing). Held weakly, so the root still goes with the last case that holds it.
@@ -995,6 +990,21 @@ pub fn installed_pi(seated: &super::seats::Seated, planned: Duration) -> Result<
         Installed::at(Harness::Pi, own.launcher(), &home).with_isolation(Arc::new(isolation));
     installed.own_pi = Some(own);
     Ok(installed)
+}
+
+/// The sentence that says which of Pi's logins a run is on (`provider`'s, of `kind`), said
+/// before anything is installed: a login charged by use (an API key) is taken only where the case
+/// `named` the run's Pi model (`--models pi=…`), and is refused else (K4 section 3).
+pub fn login_of_the_run(
+    provider: &'static str,
+    kind: super::pi_said::LoginKind,
+    named: bool,
+) -> std::result::Result<super::pi_said::PiSaid, super::pi_said::PiSaid> {
+    use super::pi_said::{LoginKind, PiSaid};
+    if kind == LoginKind::Key && !named {
+        return Err(PiSaid::ChargedNotNamed { provider });
+    }
+    Ok(PiSaid::RunsOn { provider, kind })
 }
 
 /// Why this machine cannot run `harness`'s windows, in words: its program is in no

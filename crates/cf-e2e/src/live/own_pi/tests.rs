@@ -128,9 +128,12 @@ impl Decoy {
         // Beside the test process's own temp folder, which is a folder the run made: the decoy is
         // made through the door, written, then forgotten as the run's, as the account's own
         // folders are none of the run's.
+        // By its resolved spelling: a rule that refuses a path by how it is spelled (a `/var`
+        // link on a Mac) is no rule of the decoy's.
         let beside = std::env::temp_dir()
             .parent()
             .map_or_else(std::env::temp_dir, Path::to_path_buf);
+        let beside = std::fs::canonicalize(&beside).unwrap_or(beside);
         let made = crate::door::made_in(&beside, "t-pi-decoy-").unwrap();
         let folder = made.path().to_path_buf();
         let home = folder.join("home");
@@ -455,15 +458,20 @@ fn lock_and_release(name: &str, named: &str) -> (String, String) {
 #[test]
 fn the_lock_is_made_whole_with_the_releases_hash_of_each_family_entry() {
     let (release, lock) = lock_and_release("@earendil-works/pi-ai", "@earendil-works/pi-ai");
-    let whole: Value =
-        serde_json::from_str(&whole_lock(&release, &lock, "1.0.0").unwrap()).unwrap();
+    let integrity = |name: &str| {
+        whole_lock(&release, &lock, "1.0.0").map(|whole| {
+            serde_json::from_str::<Value>(&whole).unwrap()["packages"][name]["integrity"]
+                .as_str()
+                .map(str::to_owned)
+        })
+    };
     assert_eq!(
-        whole["packages"]["node_modules/@earendil-works/pi-ai"]["integrity"],
-        "sha512-FAMILY"
+        integrity("node_modules/@earendil-works/pi-ai"),
+        Ok(Some("sha512-FAMILY".to_owned()))
     );
     assert_eq!(
-        whole["packages"]["node_modules/other"]["integrity"],
-        "sha512-OTHER"
+        integrity("node_modules/other"),
+        Ok(Some("sha512-OTHER".to_owned()))
     );
 }
 
@@ -560,43 +568,12 @@ fn a_failed_install_is_said_by_its_code_and_what_npm_wrote_stays_in_the_root() {
     let said = OwnPi::install(pin(), root.clone(), &tools)
         .unwrap_err()
         .to_string();
-    assert!(said.contains("npm ended with code 7"), "{said}");
+    // Nothing npm wrote is said: the marker path first, then the fixed sentence.
     assert!(!said.contains(&marker) && !said.contains("decoy"), "{said}");
+    assert!(said.contains("npm ended with code 7"), "{said}");
     let kept = std::fs::read_to_string(root.path().join("npm/said.txt")).unwrap();
     assert!(kept.contains(&marker), "{kept}");
     decoy.unchanged();
-}
-
-/// Row 14: every sentence of the closed list is built from its fixed words and the fills it
-/// allows: a caller's word given where a fill could carry it is never in it.
-#[test]
-fn no_sentence_carries_a_word_it_was_not_built_to_hold() {
-    let marker = "sk-MARK /Users/someone/.pi/agent/extensions/[ext].ts";
-    let sentences = [
-        PiSaid::NotThePin {
-            pin: "1.7.0".into(),
-        },
-        PiSaid::ModelNotInCatalog,
-        PiSaid::KeyIsCommand,
-        PiSaid::KeyHoldsVariable,
-        PiSaid::ReadFailed {
-            pin: "1.7.0".into(),
-        },
-        PiSaid::UnknownWord,
-        PiSaid::NotTheRunsPi,
-        PiSaid::NoLogin {
-            providers: vec!["openai"],
-            others: 2,
-        },
-    ];
-    for said in sentences {
-        let text = said.to_string();
-        assert!(
-            !text.contains("sk-MARK") && !text.contains("/Users/"),
-            "{text}"
-        );
-    }
-    let _ = marker;
 }
 
 // ----------------------------------------------------- row 2: the Admin daemon's path
@@ -889,6 +866,30 @@ fn a_pi_window_opens_only_as_the_runs_launcher_and_no_decoy_copy_or_link_of_it()
     decoy.unchanged();
 }
 
+/// Row 5: the launcher named by another spelling of its own path (through a linked folder, the
+/// file itself no link) is refused: the window names the registered launcher by its whole path,
+/// as it was registered, or it is no Pi of the run's.
+#[test]
+fn a_pi_window_naming_the_launcher_by_another_spelling_is_refused() {
+    let pi = Recording::new();
+    let ground = pi.own.ground().unwrap();
+    let alias = pi.own.root().path().join("alias");
+    crate::door::symlink(pi.own.root().path(), &alias).unwrap();
+    let spelled = alias.join("bin/pi");
+    assert_eq!(
+        std::fs::canonicalize(&spelled).unwrap(),
+        std::fs::canonicalize(pi.own.launcher()).unwrap()
+    );
+    assert_eq!(
+        admitted(
+            &pi,
+            &[spelled.to_string_lossy().into_owned()],
+            ground.path()
+        ),
+        Err(PiSaid::NotTheRunsPi.to_string())
+    );
+}
+
 /// Row 5: a folder that is a link to a good folder, one that is not there, and one whose lookup
 /// fails are each refused.
 #[test]
@@ -1003,10 +1004,14 @@ fn the_parity_cases_bare_window_and_member_are_each_refused_by_their_own_folder(
         "cf-2-m".into(),
         "--approve".into(),
     ];
-    assert!(admitted(&pi, &bare, &bad).is_err());
+    let link = Err(PiSaid::NotGround {
+        why: NotGround::Link,
+    }
+    .to_string());
+    assert_eq!(admitted(&pi, &bare, &bad), link);
     admitted(&pi, &member, ground.path()).unwrap();
     admitted(&pi, &bare, ground.path()).unwrap();
-    assert!(admitted(&pi, &member, &bad).is_err());
+    assert_eq!(admitted(&pi, &member, &bad), link);
 }
 
 /// Row 10, at the relay: a legal rig of the run's Pi refuses a window of another real harness
@@ -1256,4 +1261,108 @@ fn the_pin_is_asked_by_its_version_or_newest_and_a_release_check_refuses_one_beh
         unproved.proved_here(),
         Err(PiSaid::NotProvedHere { .. })
     ));
+}
+
+// ------------------------------------------- a root a killed run leaves (the sweep, round 2)
+
+/// The variable that makes [`a_run_s_child_that_makes_a_pi_root`] a run that makes a root and
+/// its seed and then waits to be killed.
+const ROOT_CHILD: &str = "CF_K4_PI_ROOT_CHILD";
+
+/// The file the child says its root in.
+const ROOT_SAID: &str = "CF_K4_PI_ROOT_SAID";
+
+/// Not a case by itself: started by the test below as its own child, with [`ROOT_CHILD`] naming
+/// a base, it makes a Pi root there named for its process, writes a seed in the root's agent
+/// folder, says the root on its output, and waits on its input until it is killed.
+#[test]
+fn a_run_s_child_that_makes_a_pi_root() {
+    let Some(base) = crate::process::own_var(ROOT_CHILD) else {
+        return;
+    };
+    let base = Base::chosen(
+        Some(Path::new(&base)),
+        &std::env::temp_dir(),
+        Path::new("/no-such-home-of-the-test"),
+        &Looks::door(),
+    )
+    .unwrap();
+    let root = Root::made_in(
+        &base,
+        &format!("{}{}", crate::live::ground::PREFIX, std::process::id()),
+    )
+    .unwrap();
+    crate::door::write(
+        root.path().join("agent/auth.json"),
+        r#"{"openai":{"type":"oauth","access":"a-copied-access","expires":1}}"#,
+    )
+    .unwrap();
+    // Said in a file the parent named, beside the base: what the parent waits on.
+    let said = Path::new(&crate::process::own_var(ROOT_SAID).unwrap()).to_path_buf();
+    // A file the caller named, made new by the door: the child's own folders are its root alone.
+    let mut file = crate::door::made_file(&said).unwrap();
+    std::io::Write::write_all(&mut file, root.path().to_string_lossy().as_bytes()).unwrap();
+    drop(file);
+    let mut held = String::new();
+    let _ = std::io::stdin().read_line(&mut held);
+    std::mem::forget(root);
+}
+
+/// Round 2, finding 8: a run killed after its seed leaves its Pi root, with the login copy in
+/// it; `live sweep` lists that root, named for the run's process, and once the process is gone
+/// and nothing uses it, takes it through the door and says so.
+#[test]
+#[allow(clippy::disallowed_methods)] // The sweep reads a folder's age against the files' clock.
+fn a_pi_root_a_killed_run_left_is_listed_by_the_sweep_and_taken() {
+    let (made, base) = test_base();
+    let said = made.path().join("root-said.txt");
+    let mut child = Run::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "live::own_pi::tests::a_run_s_child_that_makes_a_pi_root",
+            "--test-threads=1",
+        ])
+        .var(ROOT_CHILD, base.path())
+        .var(ROOT_SAID, &said)
+        .unlimited()
+        .spawn()
+        .unwrap();
+    // What the child says: its root, once its seed is written; a child that ends first says none.
+    let mut root = None;
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while root.is_none() && std::time::Instant::now() < until && !child.has_exited() {
+        root = std::fs::read_to_string(&said)
+            .ok()
+            .filter(|text| !text.is_empty())
+            .map(PathBuf::from);
+        std::thread::yield_now();
+    }
+    let root = root.unwrap_or_else(|| {
+        let mut out = String::new();
+        if let Some(mut output) = child.take_output() {
+            let _ = std::io::Read::read_to_string(&mut output, &mut out);
+        }
+        panic!("the child said no root: {out} {}", child.errors())
+    });
+    assert!(
+        root.join("agent/auth.json").is_file(),
+        "the seed is not there"
+    );
+    child.kill();
+    let found = crate::rig::sweep::listing(
+        base.path(),
+        Path::new("/no-such-live-folder"),
+        std::time::SystemTime::now(),
+        std::time::Duration::ZERO,
+    );
+    let left = found
+        .iter()
+        .find(|left| left.path == root)
+        .unwrap_or_else(|| panic!("the sweep does not list the root: {found:?}"));
+    assert_eq!(left.kind, crate::rig::sweep::Kind::PiRoot);
+    assert!(matches!(left.run, Some((_, false))), "{:?}", left.run);
+    let taken = crate::rig::sweep::take_pi_roots(&found);
+    assert_eq!(taken.len(), 1, "{taken:?}");
+    assert!(taken[0].1.is_gone(), "{:?}", taken[0].1);
+    assert!(!root.exists(), "the root is still there");
 }

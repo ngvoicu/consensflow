@@ -19,7 +19,7 @@
 // above, not found with Pi's own discovery switched off, and the list of names it reads equal to
 // the installed loader's own (`reads.json`).
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -68,11 +68,15 @@ if (existsSync(work)) refuse('the work folder is not fresh')
 for (const start of [workParent, dirname(piRoot)]) {
   for (let dir = start; ; dir = dirname(dir)) {
     for (const name of NAMES) {
+      // A lookup that follows no link (a link, whole or broken, is there); any failure but a
+      // plain absence is a refusal, as the kit's own check has it.
       let there
       try {
-        there = existsSync(join(dir, name))
-      } catch {
-        refuse('a folder above could not be looked at')
+        lstatSync(join(dir, name))
+        there = true
+      } catch (failed) {
+        if (failed?.code === 'ENOENT' || failed?.code === 'ENOTDIR') there = false
+        else refuse('a folder above could not be looked at')
       }
       if (there) refuse(`something Pi reads from above lies above ${start === workParent ? 'the work folder' : 'the Pi folder'}`)
     }

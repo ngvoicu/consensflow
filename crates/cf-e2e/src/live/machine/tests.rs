@@ -1124,3 +1124,26 @@ fn a_version_read_is_given_the_kits_folders_and_never_the_machines_homes() {
         .iter()
         .any(|(k, v)| k == "CLAUDE_CONFIG_DIR" && Path::new(v) == own));
 }
+
+/// K4 round 2: no kit run falls to a login charged by use by itself: an API key is taken only
+/// where the case named the run's Pi model, and the run says which login it is on.
+#[test]
+fn a_pi_key_charged_by_use_is_taken_only_where_the_case_named_its_model() {
+    use crate::live::pi_said::{LoginKind, PiSaid};
+    assert_eq!(
+        login_of_the_run("openrouter", LoginKind::Key, false),
+        Err(PiSaid::ChargedNotNamed {
+            provider: "openrouter"
+        })
+    );
+    let named = login_of_the_run("openrouter", LoginKind::Key, true).unwrap();
+    assert_eq!(
+        named.to_string(),
+        "The kit's Pi runs on Pi's own `openrouter` login, an API key, charged by use"
+    );
+    let own = login_of_the_run("openai", LoginKind::OAuth, false).unwrap();
+    assert_eq!(
+        own.to_string(),
+        "The kit's Pi runs on Pi's own `openai` login, an OAuth login"
+    );
+}

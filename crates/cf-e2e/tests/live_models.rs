@@ -332,4 +332,47 @@ mod tests {
             "a variable the machine lacks is not made up"
         );
     }
+
+    /// K4 row 14: the models suite's own lines and checks of a Pi list whose ids and default
+    /// Pi's own catalog lacks, and the line of a failed read, hold none of what Pi answered: a
+    /// count, a state, and a name only where the pinned catalog has it.
+    #[test]
+    fn the_suites_pi_lines_say_nothing_pi_answered_that_the_catalog_lacks() {
+        let listed = json!({
+            "listing": {
+                "how": "MARK-how",
+                "freshness": { "state": "stale", "why": "sk-MARK-KEY in /Users/MARK/.pi" },
+                "models": [
+                    { "provider": "MARK-PROVIDER", "id": "MARK-ID", "label": "x" },
+                    { "provider": "openai", "id": "gpt-5.6-luna", "label": "y" },
+                ],
+            },
+            "default": "MARK-PROVIDER/MARK-DEFAULT",
+            "warnings": {},
+        });
+        let log = Log::new("live models");
+        let (checks, said) = cf_e2e::live::capturing(|| checks_of(Harness::Pi, &listed, &log));
+        let table = checks
+            .iter()
+            .map(|check| format!("{check:?}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let all = format!("{}\n{table}", said.join("\n"));
+        assert!(!said.is_empty(), "the suite said nothing");
+        assert!(
+            !all.contains("MARK"),
+            "the suite said what Pi answered: {all}"
+        );
+        assert!(all.contains("openai/gpt-5.6-luna"), "{all}");
+        let failed = pi_failure(
+            Harness::Pi,
+            &Error::Daemon("the helper said sk-MARK".into()),
+        );
+        assert!(!failed.contains("MARK"), "{failed}");
+        let refused = pi_failure(
+            Harness::Pi,
+            &Error::Pi(cf_e2e::live::pi_said::PiSaid::NoRunsPi),
+        );
+        assert_eq!(refused, cf_e2e::live::pi_said::PiSaid::NoRunsPi.to_string());
+    }
 }
