@@ -21,6 +21,7 @@ use super::{
     carrier_body, delivery_body, m_list, require_task_state, task, task_by_id, task_found,
     RESUME_WORDS,
 };
+use crate::actor::{require_decider, Actor};
 use crate::messages::{
     cancel_message, fold, join_pause_note, leave_pause_notes, note_held_for_context, note_pause,
     reconcile, release_carried, take_back, tell_goes_on, transfer, withdraw_stale, Afterwards,
@@ -130,6 +131,14 @@ fn pause_task_inner(
             .map(|by| store.participant_by_handle(project_id, by))
             .transpose()?;
         let task = store.task_row(project_id, number)?;
+        // ConsensFlow's own (`by` none) is never refused, as the person's is not.
+        // A member's pause is its urgent question's own (`ask`), not a decision on the task:
+        // only a coordinator is held to be the task's decider (the routes refuse a member).
+        let actor = match &author {
+            Some(author) if author.seat().coordinates() => Actor::of(author),
+            _ => Actor::ConsensFlow,
+        };
+        require_decider(store, &task, actor, "pause")?;
         // A pause of the chief's or the human's that lands on a task its project's
         // suspension paused (sent as the Close began) takes that pause over.
         let taken = match &author {
@@ -1286,6 +1295,9 @@ pub(crate) fn resume_task(
             .map(|by| store.participant_by_handle(project_id, by))
             .transpose()?;
         let task = store.task_row(project_id, number)?;
+        // ConsensFlow's own (`by` none) is never refused, as the person's is not.
+        let actor = author.as_ref().map_or(Actor::ConsensFlow, Actor::of);
+        require_decider(store, &task, actor, "resume")?;
         require_task_state(&task, &["paused"], "resume")?;
         // A person's or the chief's Resume starts the failed turns' tries again, whichever way
         // it goes on from here (D3's N35); a refusal below writes nothing.

@@ -246,6 +246,8 @@ pub(crate) struct TaskRow {
     pub(crate) title: String,
     pub(crate) body: String,
     pub(crate) requester_id: i64,
+    /// Who added the task, where its requester has changed since; none where it never did.
+    pub(crate) added_by_id: Option<i64>,
     pub(crate) assignee_id: Option<i64>,
     pub(crate) state: String,
     pub(crate) pool: Option<String>,
@@ -267,6 +269,7 @@ impl TaskRow {
             title: row.get("title")?,
             body: row.get("body")?,
             requester_id: row.get("requester_id")?,
+            added_by_id: row.get("added_by_id")?,
             assignee_id: row.get("assignee_id")?,
             state: row.get("state")?,
             pool: row.get("pool")?,
