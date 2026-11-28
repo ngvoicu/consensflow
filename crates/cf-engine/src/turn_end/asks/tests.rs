@@ -357,3 +357,23 @@ fn on_the_chiefs_or_the_humans_task_a_wait_for_a_lead_by_name_is_no_question() {
         assert!(!asks_the_chief(words), "taken for a question: {words:?}");
     }
 }
+
+/// A lead's bare handle that starts a path or a file's name is part of a word, not the lead
+/// waited for (T-2452's finding 2): `/`, `_` and a `.` followed by a letter continue the word.
+#[test]
+fn on_a_leads_task_its_handle_inside_a_path_or_a_files_name_is_no_question() {
+    for words in [
+        "Waiting for lead-1/parser to build.",
+        "Waiting for @lead-1/parser to build.",
+        "Waiting for lead-1.md to render.",
+        "Waiting for lead-1_notes to sync.",
+    ] {
+        assert!(!asks_lead(words), "taken for a question: {words:?}");
+    }
+    for words in [
+        "Waiting for lead-1. The tests pass.",
+        "Waiting on lead-1, then the grammar.",
+    ] {
+        assert!(asks_lead(words), "taken for a result: {words:?}");
+    }
+}

@@ -376,3 +376,311 @@ fn the_human_or_a_coordinator_gives_a_task_and_a_member_does_not() {
     ));
     assert_eq!(code, "not-a-coordinator");
 }
+
+/// What a refused move must leave as it was: the task's thread, and how many messages and events
+/// the ledger holds.
+fn as_it_was(w: &mut World, task: i64) -> (String, i64, i64) {
+    let thread = format!("{:?}", w.ledger.task(w.project, task).expect("a read"));
+    let counts = std::cell::Cell::new((0, 0));
+    w.edit(|db| {
+        let count = |table: &str| {
+            db.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get(0))
+                .expect("a count")
+        };
+        counts.set((count("message"), count("event")));
+    });
+    let (messages, events) = counts.get();
+    (thread, messages, events)
+}
+
+/// The words of a refused decision on `task`, which `author` added and `decider` decides.
+fn not_yours(task: i64, author: &str, decider: &str, verb: &str) -> (String, String) {
+    (
+        NOT_YOURS.to_owned(),
+        format!("T-{task} was added by @{author}: only @{decider} may {verb} it"),
+    )
+}
+
+/// The session a task was given to.
+fn session_of(w: &World, task: i64) -> String {
+    w.ledger
+        .task(w.project, task)
+        .expect("a read")
+        .expect("the task")
+        .task
+        .assignee
+        .expect("a session")
+}
+
+/// A window's urgent question (a pause with words) to `task`'s window.
+fn pauses_with_words(
+    w: &mut World,
+    from: &str,
+    task: i64,
+) -> Result<cf_ledger::MessageView, LedgerError> {
+    let window = session_of(w, task);
+    w.ledger.ask(
+        w.project,
+        &cf_ledger::NewQuestion {
+            from: Some(from.into()),
+            to: window,
+            body: Some("Stop: the grammar changed".into()),
+            task: Some(task),
+            urgent: true,
+            ..cf_ledger::NewQuestion::default()
+        },
+    )
+}
+
+/// Each decision of the leads contracts' §5 Decide row, by a sibling lead and by the chief on a
+/// lead's task: refused in the exact words, the task, its messages and the events as they were.
+#[test]
+fn a_sibling_lead_and_the_chief_are_refused_every_decision_on_a_lead_s_task_and_nothing_is_written(
+) {
+    let mut w = world();
+    let lead = a_lead(&mut w);
+    let sibling = a_lead(&mut w);
+    let project = w.project;
+    for other in [sibling.as_str(), "chief"] {
+        let open = open_for(&mut w, &lead);
+        let working = at_work(&mut w, &lead);
+        let paused = at_work(&mut w, &lead);
+        w.ledger
+            .pause_task(project, paused, Some(&lead), None)
+            .expect("its lead pauses it");
+        let finished = done(&mut w, &lead);
+        let failed = at_work(&mut w, &lead);
+        w.ledger
+            .fail_task(project, failed, "its window went")
+            .expect("it fails");
+        let edit = TaskEdit {
+            body: Some("Other words".into()),
+            ..TaskEdit::default()
+        };
+        type Move<'a> = Box<dyn Fn(&mut World) -> Result<(), LedgerError> + 'a>;
+        let moves: Vec<(i64, &str, Move)> = vec![
+            (open, "edit", Box::new(|w: &mut World| w.ledger.edit_task_with(project, open, other, &edit).map(drop))),
+            (open, "edit", Box::new(|w: &mut World| w.ledger.retitle_task(project, open, other, "New").map(drop))),
+            (open, "tell", Box::new(|w: &mut World| w.ledger.tell_open(project, open, other, "Also this").map(drop))),
+            (open, "cancel", Box::new(|w: &mut World| w.ledger.cancel_task(project, open, other).map(drop))),
+            (open, "cancel", Box::new(|w: &mut World| w.ledger.decide_tasks(project, &[open], other, "cancel", "").map(drop))),
+            (working, "pause", Box::new(|w: &mut World| w.ledger.pause_task(project, working, Some(other), None).map(drop))),
+            (working, "pause", Box::new(|w: &mut World| pauses_with_words(w, other, working).map(drop))),
+            (working, "tell", Box::new(|w: &mut World| w.ledger.tell_queued(project, working, other, "Careful").map(drop))),
+            (working, "finish", Box::new(|w: &mut World| w.ledger.record_finished_by(project, working, other, "What it said", (0, 0)).map(drop))),
+            (paused, "resume", Box::new(|w: &mut World| w.ledger.resume_task(project, paused, Some(other), "Go on").map(drop))),
+            (paused, "pause", Box::new(|w: &mut World| pauses_with_words(w, other, paused).map(drop))),
+            (finished, "accept", Box::new(|w: &mut World| w.ledger.accept_task(project, finished, other).map(drop))),
+            (finished, "accept", Box::new(|w: &mut World| w.ledger.decide_tasks(project, &[finished], other, "accept", "").map(drop))),
+            (finished, "reopen", Box::new(|w: &mut World| w.ledger.reopen_task(project, finished, other, "Again").map(drop))),
+            (failed, "accept", Box::new(|w: &mut World| w.ledger.accept_failed_task(project, failed, other, "I checked the files").map(drop))),
+            (failed, "accept", Box::new(|w: &mut World| w.ledger.decide_tasks(project, &[failed], other, "accept", "I checked the files").map(drop))),
+        ];
+        for (task, verb, decide) in &moves {
+            let before = as_it_was(&mut w, *task);
+            assert_eq!(
+                refused(decide(&mut w)),
+                not_yours(*task, &lead, &lead, verb),
+                "{other} {verb}s T-{task}"
+            );
+            assert_eq!(as_it_was(&mut w, *task), before, "{other} {verb}s T-{task}: nothing written");
+        }
+    }
+}
+
+/// A pause with words on a task paused already takes its pause over without a pause's own
+/// check: the check holds on that branch too (T-2451's finding 2), so a project-close pause is
+/// never taken from its Resume by a coordinator that does not decide the task.
+#[test]
+fn a_pause_with_words_on_a_paused_task_is_the_decider_s_alone_and_a_close_s_pause_stays_the_resume_s(
+) {
+    let mut w = world();
+    let lead = a_lead(&mut w);
+    let project = w.project;
+    let task = at_work(&mut w, &lead);
+    w.ledger
+        .set_project_state(project, "suspended")
+        .expect("closed");
+    w.ledger
+        .pause_with_project(project, task, "ConsensFlow closed")
+        .expect("paused with the project");
+    let before = as_it_was(&mut w, task);
+    assert_eq!(
+        refused(pauses_with_words(&mut w, "chief", task)),
+        not_yours(task, &lead, &lead, "pause")
+    );
+    assert_eq!(as_it_was(&mut w, task), before, "no question, the pause still the Resume's");
+    pauses_with_words(&mut w, &lead, task).expect("its lead's words take its pause over");
+}
+
+/// A member's pause and its tell are its own only for the task its window holds (T-2451's
+/// finding 1): never an unassigned task, nor another member's.
+#[test]
+fn a_member_pauses_and_tells_only_the_task_its_own_window_holds() {
+    let mut w = world();
+    let project = w.project;
+    let unassigned = open_for(&mut w, "chief");
+    let others = at_work(&mut w, "chief");
+    let others_window = session_of(&w, others);
+    let mine = w.give("diana", "Lexer").task.number;
+    for (task, by) in [(unassigned, "diana"), (others, "diana"), (mine, others_window.as_str())] {
+        let before = as_it_was(&mut w, task);
+        let (code, _) = refused(w.ledger.pause_task(project, task, Some(by), None));
+        assert_eq!(code, "not-yours", "{by} pauses T-{task}");
+        let (code, _) = refused(w.ledger.tell_queued(project, task, by, "Keep the old tests"));
+        assert_eq!(code, "not-yours", "{by} tells T-{task}");
+        assert_eq!(as_it_was(&mut w, task), before, "{by} on T-{task}");
+    }
+    w.ledger
+        .tell_queued(project, others, &others_window, "Keep the old tests")
+        .expect("its own window's words");
+    w.ledger
+        .tell_queued(project, others, "zeus", "And the new ones")
+        .expect("its member's words to its own session's window");
+}
+
+/// The window entry of `cf task done` takes a window's id alone: the person's row is no window
+/// and no assignee (T-2451's finding 3).
+#[test]
+fn cf_task_done_by_the_person_s_row_is_refused_in_the_write() {
+    let mut w = world();
+    let lead = a_lead(&mut w);
+    let task = at_work(&mut w, &lead);
+    let human = w.id("human");
+    let before = as_it_was(&mut w, task);
+    let (code, words) = refused(w.ledger.record_result_by(w.project, task, human, "Done"));
+    assert_eq!(code, "not-yours");
+    assert_eq!(words, format!("T-{task} is assigned to @{}", session_of(&w, task)));
+    assert_eq!(as_it_was(&mut w, task), before);
+}
+
+/// A decision a lead sent before its removal landed is refused `lead-removed` in the write, as
+/// its `cf task done` is (T-2451's finding 4; the contracts, section 3).
+#[test]
+fn a_removed_lead_s_decision_on_its_way_is_refused_as_removed() {
+    let mut w = world();
+    let lead = a_lead(&mut w);
+    let project = w.project;
+    let open = open_for(&mut w, &lead);
+    let working = at_work(&mut w, &lead);
+    let finished = done(&mut w, &lead);
+    let gone = w.id(&lead);
+    w.edit(|db| {
+        db.execute(
+            "UPDATE participant SET left_at = '2026-11-28T09:00:00.000Z' WHERE id = ?",
+            [gone],
+        )
+        .expect("the lead is removed");
+    });
+    let removed = ("lead-removed".to_owned(), format!("@{lead} was removed"));
+    let results: Vec<(&str, Result<(), LedgerError>)> = vec![
+        ("accept", w.ledger.accept_task(project, finished, &lead).map(drop)),
+        ("reopen", w.ledger.reopen_task(project, finished, &lead, "Again").map(drop)),
+        ("cancel", w.ledger.cancel_task(project, open, &lead).map(drop)),
+        ("edit", w.ledger.retitle_task(project, open, &lead, "New").map(drop)),
+        ("pause", w.ledger.pause_task(project, working, Some(&lead), None).map(drop)),
+        ("tell", w.ledger.tell_queued(project, working, &lead, "Careful").map(drop)),
+        ("finish", w.ledger.record_finished_by(project, working, &lead, "Said", (0, 0)).map(drop)),
+        ("bulk", w.ledger.decide_tasks(project, &[finished], &lead, "accept", "").map(drop)),
+        ("done", w.ledger.record_result_by(project, working, gone, "Done").map(drop)),
+    ];
+    for (verb, result) in results {
+        assert_eq!(refused(result), removed, "{verb}");
+    }
+}
+
+/// A refused bulk decision names the first foreign task as it was named, in the ordinary
+/// words, whatever order the batch would cancel in (T-2451's finding 5).
+#[test]
+fn a_refused_bulk_decision_names_the_first_foreign_task_as_named_in_the_ordinary_words() {
+    let mut w = world();
+    let lead = a_lead(&mut w);
+    let project = w.project;
+    let blocker = open_for(&mut w, &lead);
+    let waiter = w
+        .ledger
+        .create_task(
+            project,
+            &NewTask {
+                from: lead.clone(),
+                pool: Some("worker".into()),
+                tier: Some("standard".into()),
+                body: "After the parser".into(),
+                needs: vec![u64::try_from(blocker).expect("a number")],
+                ..NewTask::default()
+            },
+        )
+        .expect("a waiter")
+        .task
+        .number;
+    let mine = open_for(&mut w, "chief");
+    for (numbers, first) in [
+        (vec![blocker, waiter], blocker),
+        (vec![mine, waiter, blocker], waiter),
+    ] {
+        assert_eq!(
+            refused(w.ledger.decide_tasks(project, &numbers, "chief", "cancel", "")),
+            not_yours(first, &lead, &lead, "cancel"),
+            "{numbers:?}"
+        );
+    }
+    assert_eq!(
+        (w.state(blocker), w.state(waiter), w.state(mine)),
+        ("open".to_owned(), "open".to_owned(), "open".to_owned())
+    );
+}
+
+/// A task whose requester moved to the chief keeps its author for the refusal's words: the
+/// lead that added it no longer decides it, nor does a sibling; the chief does.
+#[test]
+fn a_task_moved_to_the_chief_names_its_author_and_is_the_chief_s_to_decide() {
+    let mut w = world();
+    let lead = a_lead(&mut w);
+    let sibling = a_lead(&mut w);
+    let task = done(&mut w, &lead);
+    let (author, chief) = (w.id(&lead), w.id("chief"));
+    w.edit(|db| {
+        db.execute(
+            "UPDATE task SET requester_id = ?, added_by_id = ? WHERE number = ?",
+            [chief, author, task],
+        )
+        .expect("the task moves to the chief");
+    });
+    for other in [lead.as_str(), sibling.as_str()] {
+        assert_eq!(
+            refused(w.ledger.accept_task(w.project, task, other)),
+            not_yours(task, &lead, "chief", "accept"),
+            "{other}"
+        );
+    }
+    w.ledger
+        .accept_task(w.project, task, "chief")
+        .expect("the chief decides it now");
+    assert_eq!(w.state(task), "accepted");
+}
+
+/// The gate's decline is the person's: a lead's brief held at the gate and declined cancels the
+/// lead's task, as the chief's does (the leads design, section 1, point 2).
+#[test]
+fn the_person_s_decline_at_the_gate_cancels_a_lead_s_task() {
+    let mut w = super::fixture::gated_world();
+    let lead = a_lead(&mut w);
+    let created = w
+        .ledger
+        .create_task(
+            w.project,
+            &NewTask {
+                from: lead.clone(),
+                to: Some("zeus".into()),
+                body: "Parser".into(),
+                ..NewTask::default()
+            },
+        )
+        .expect("a task");
+    let (task, brief) = (created.task.number, created.message.expect("a brief").id);
+    assert_eq!(w.message(brief).state, "gated");
+    w.ledger
+        .decline_message(brief, "human")
+        .expect("the person declines it");
+    assert_eq!(w.state(task), "cancelled");
+}

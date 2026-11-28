@@ -434,6 +434,7 @@ mod history;
 mod meeting;
 mod members;
 mod models;
+mod lead_tasks;
 mod no_lead;
 mod opening;
 mod prompt_suggestion;

@@ -129,3 +129,54 @@ fn a_named_question_keeps_its_name_whoever_gave_the_task() {
     let question = w.ask(&session, task, "Which grammar?");
     assert_eq!(question.recipient, "chief");
 }
+
+/// A member's own question bound to no task (its window holds none) is the chief's, with a lead
+/// in the project (the leads design, section 3).
+#[test]
+fn a_members_question_bound_to_no_task_is_the_chiefs_with_a_lead_there() {
+    let mut w = world();
+    let lead = with_a_lead(&mut w);
+    let question = w
+        .ledger
+        .ask_to(
+            w.project,
+            &NewQuestion {
+                from: Some("zeus".into()),
+                body: Some("Which grammar?".into()),
+                ..NewQuestion::default()
+            },
+            &QuestionTo::TaskGiver,
+        )
+        .expect("a question");
+    assert_eq!(
+        (question.recipient.as_str(), question.task_number),
+        ("chief", None)
+    );
+    assert!(w
+        .ledger
+        .inbox(w.id(&lead), 100)
+        .unwrap()
+        .iter()
+        .all(|m| m.kind != "question"));
+}
+
+/// A member's own question is put to its task's giver: a `to` given with it is read by nothing,
+/// and a debug build says so (T-2452's finding 5).
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "a question put to its task's giver names no recipient")]
+fn a_question_put_to_its_task_s_giver_names_no_recipient_of_its_own() {
+    let mut w = world();
+    let (task, session) = at_work(&mut w, "chief");
+    let _ = w.ledger.ask_to(
+        w.project,
+        &NewQuestion {
+            from: Some(session),
+            to: "chief".into(),
+            body: Some("Which grammar?".into()),
+            task: Some(task),
+            ..NewQuestion::default()
+        },
+        &QuestionTo::TaskGiver,
+    );
+}

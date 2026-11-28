@@ -188,3 +188,44 @@ fn a_member_s_question_is_the_chief_s_whoever_gave_its_task() {
         assert!(of_kind(&w, "human", "question").is_empty(), "{requester}");
     }
 }
+
+/// The same through the entry a window's own question takes (`cf ask`, a question tool, last
+/// words that ask): put to its task's giver, which is the chief whoever gave it, and with no
+/// task the chief too.
+#[test]
+fn a_member_s_own_question_put_to_its_task_s_giver_is_the_chief_s_whoever_gave_it() {
+    for requester in ["chief", "human"] {
+        let mut w = world();
+        let (task, session) = at_work(&mut w, requester);
+        let question = w
+            .ledger
+            .ask_to(
+                w.project,
+                &cf_ledger::NewQuestion {
+                    from: Some(session.clone()),
+                    body: Some("Which branch?".into()),
+                    task: Some(task),
+                    ..cf_ledger::NewQuestion::default()
+                },
+                &cf_ledger::QuestionTo::TaskGiver,
+            )
+            .expect("a question");
+        assert_eq!(question.recipient, "chief", "{requester}");
+        assert_eq!(question.task_number, Some(task));
+        assert!(of_kind(&w, "human", "question").is_empty(), "{requester}");
+    }
+    let mut w = world();
+    let taskless = w
+        .ledger
+        .ask_to(
+            w.project,
+            &cf_ledger::NewQuestion {
+                from: Some("zeus".into()),
+                body: Some("Which branch?".into()),
+                ..cf_ledger::NewQuestion::default()
+            },
+            &cf_ledger::QuestionTo::TaskGiver,
+        )
+        .expect("a question");
+    assert_eq!((taskless.recipient.as_str(), taskless.task_number), ("chief", None));
+}

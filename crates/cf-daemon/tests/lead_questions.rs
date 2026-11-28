@@ -570,3 +570,170 @@ async fn a_late_note_across_a_hand_over_between_two_deciders_is_filed_on_the_tas
         }
     }
 }
+
+/// A question the chief read and answered while the hand-over that would have made it the
+/// chief's was on its way; the hand-over is called off, and the question's task is the lead's
+/// again: the lead is told the chief answered it, not that it will (T-2452's finding 3).
+#[tokio::test]
+async fn a_read_question_already_answered_tells_the_new_decider_it_was_answered() {
+    let (c, _dir, auth, _old, _next, brief, lead, _worker) =
+        moving_from_a_leads_task_to_the_chiefs().await;
+    let id_of = |handle: &str| -> i64 {
+        c.ledger
+            .borrow()
+            .sqlite()
+            .query_row(
+                "SELECT id FROM participant WHERE project_id = ? AND handle = ?",
+                rusqlite::params![c_project(&c), handle],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    let (chief, lead_id) = (id_of("chief"), id_of(&lead));
+    {
+        let mut l = c.ledger.borrow_mut();
+        l.begin_delivery(brief).unwrap();
+        assert_eq!(l.admit(brief, &[]).unwrap(), HandOver::Admitted);
+        l.question_brief_handed_over(brief).unwrap();
+    }
+    let (code, body) = post(&c, asked(&auth, "Asked and answered during the send", None)).await;
+    assert_eq!(code, 201, "{body}");
+    let q = body["message"]["id"].as_i64().unwrap();
+    {
+        let mut l = c.ledger.borrow_mut();
+        l.begin_delivery(q).unwrap();
+        l.confirm_delivery(q, Some(&json!({"test":"received"})))
+            .unwrap();
+        l.answer(q, chief, Some(&json!("Use PEG")), None)
+            .expect("the chief answers it");
+        l.question_brief_refused(brief).unwrap();
+    }
+    let told: Vec<String> = c
+        .ledger
+        .borrow()
+        .inbox(lead_id, 100)
+        .unwrap()
+        .into_iter()
+        .filter(|m| m.kind == "note" && m.body.contains("Asked and answered during the send"))
+        .map(|m| m.body)
+        .collect();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("@chief answered it."), "{told:?}");
+    assert!(!told[0].contains("answers it"), "{told:?}");
+}
+
+/// The task a window held when its note's request arrived ended before the body came, and no
+/// task is in hand: the note goes to the decider of the task held at arrival, filed on it, where
+/// that is a lead (the chief's ruling on T-2452's finding 6); with one decider, as today.
+#[tokio::test]
+async fn a_late_note_whose_task_ended_before_its_body_goes_to_the_decider_of_the_task_held_at_arrival(
+) {
+    for first_giver in ["lead", "chief"] {
+        let mut w = world();
+        let lead = with_a_lead(&mut w);
+        let giver = if first_giver == "lead" {
+            lead.clone()
+        } else {
+            "chief".to_owned()
+        };
+        let (old, session, b) = given_by(&mut w, &giver, false);
+        w.deliver(b);
+        let (p, worker) = (w.project, w.id(&session));
+        let (c, _dir) = into_context(w);
+        let auth = issued(&c, p, worker);
+        let (send, words) = tokio::sync::oneshot::channel::<bytes::Bytes>();
+        let request = Request::new(
+            Method::POST,
+            "/api/notes",
+            Some(format!("Bearer {auth}")),
+            Body::new(futures_util::stream::once(async move {
+                Ok(words.await.expect("the body"))
+            })),
+        )
+        .unwrap();
+        let caller = caller_of(&c, &request).unwrap();
+        let route = recognize(&request.method, &request.path).unwrap();
+        let noted = dispatch(&c, &caller, route, request);
+        let ended = async {
+            {
+                let mut l = c.ledger.borrow_mut();
+                l.record_result(p, old, "Result").unwrap();
+                l.accept_task(p, old, &giver).unwrap();
+            }
+            assert!(c.ledger.borrow().task_in_hand(worker).unwrap().is_none());
+            send.send(bytes::Bytes::from(
+                json!({ "body": "Late words" }).to_string(),
+            ))
+            .unwrap();
+        };
+        let (answered, ()) = tokio::join!(noted, ended);
+        let answered = answered.unwrap_or_else(|e| e.answer());
+        let Content::Json(body) = answered.content else {
+            panic!("expected JSON")
+        };
+        assert_eq!(answered.status, 201, "{first_giver}: {body}");
+        let id = body["message"]["id"].as_i64().unwrap();
+        let filed = c.ledger.borrow().message(id).unwrap().unwrap();
+        if first_giver == "lead" {
+            assert_eq!(
+                (filed.recipient.as_str(), filed.task_number),
+                (lead.as_str(), Some(old)),
+                "the decider of the task held at arrival"
+            );
+        } else {
+            assert_eq!(
+                (filed.recipient.as_str(), filed.task_number),
+                ("chief", None),
+                "one decider: as today"
+            );
+        }
+    }
+}
+
+/// A question its window asked with a stamp of a holding that has ended is refused, and its
+/// retry is placed by the window's holding now (§5's "a retried one"): the lead's task's.
+#[tokio::test]
+async fn a_retried_question_goes_by_its_own_holding_to_the_lead() {
+    let mut w = world();
+    let lead = with_a_lead(&mut w);
+    let (old, session, b) = given_by(&mut w, "chief", false);
+    w.deliver(b);
+    w.ledger.record_result(w.project, old, "Result").unwrap();
+    let asking = {
+        let at: String = w
+            .ledger
+            .sqlite()
+            .query_row("SELECT at FROM event ORDER BY id DESC LIMIT 1", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        cf_base::time::parse(&at).unwrap()
+    };
+    let next = w
+        .ledger
+        .create_task(
+            w.project,
+            &NewTask {
+                from: lead.clone(),
+                to: Some(session.clone()),
+                body: "The lead's next task".into(),
+                ..NewTask::default()
+            },
+        )
+        .unwrap();
+    let brief = next.message.unwrap().id;
+    let (p, worker) = (w.project, w.id(&session));
+    let (c, _dir) = into_context(w);
+    take(&c, brief);
+    let auth = issued(&c, p, worker);
+    let (code, body) = post(&c, asked(&auth, "Which grammar?", Some(asking))).await;
+    assert_eq!(code, 409, "the stamped holding ended: {body}");
+    let (code, body) = post(&c, asked(&auth, "Which grammar?", None)).await;
+    assert_eq!(
+        (code, stored(&body)),
+        (201, Some(next.task.number)),
+        "{body}"
+    );
+    let q = body["message"]["id"].as_i64().unwrap();
+    assert_eq!(recipient(&c, q), lead);
+}
