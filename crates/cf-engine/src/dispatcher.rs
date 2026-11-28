@@ -1358,7 +1358,7 @@ impl Dispatcher {
                 self.launch_failed(&record, &project, &participant, None, &cause)?;
                 return Ok(());
             }
-            if project.state == "open" && !own && !launch_owed {
+            if project.state == "open" && !own && !launch_owed && participant.seat().is_chief() {
                 self.seams
                     .ledger
                     .borrow_mut()
