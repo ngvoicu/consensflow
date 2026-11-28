@@ -1,11 +1,14 @@
-//! What earlier runs left, listed and never taken (T-1557, T-1592). A run's own folders go with the
-//! run, but a run that was killed, or one asked to keep its folders (`CONSENSFLOW_LIVE_KEEP`),
-//! leaves them, and a folder that looks left may be another run's at work or its evidence. So
-//! nothing of the kit takes one: a rig's start counts the rig folders older than a day in the
-//! folder it makes its own in ([`homes`]), a login copy's or a harness home's start counts the
-//! copies of earlier runs and says so once ([`say_copies`]), and `cargo xtask live sweep`
-//! ([`listing`]) says of every folder there is what it is, how old, and why a person might keep
-//! it. A person removes what they choose.
+//! What earlier runs left, listed, and of it one kind taken (T-1557, T-1592, K4). A run's own
+//! folders go with the run, but a run that was killed, or one asked to keep its folders
+//! (`CONSENSFLOW_LIVE_KEEP`), leaves them, and a folder that looks left may be another run's at work
+//! or its evidence. So a rig's start counts the rig folders older than a day in the folder it makes
+//! its own in ([`homes`]), a login copy's or a harness home's start counts the copies of earlier
+//! runs and says so once ([`say_copies`]), and `cargo xtask live sweep` ([`listing`]) says of every
+//! folder there is what it is, how old, and why a person might keep it; a person removes what they
+//! choose. The one kind the sweep takes is a dead run's Pi root ([`take_pi_roots`]), which holds a
+//! copy of a Pi login: only where it holds that run's own mark for that very folder, is not marked
+//! kept, the protected roots allow it, its run is gone and no process uses it; any other is left,
+//! and why is said.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -85,7 +88,7 @@ impl Kind {
             Kind::LoginCopy => "a copy of Claude Code's login, made for a run's windows: it holds a login",
             Kind::HarnessHome => "a home a run made for a harness's windows: it holds a copy of that harness's login",
             Kind::Project => "the project folder of a live case: the brief it was given and what the case wrote there",
-            Kind::PiRoot => "the root of a run's own Pi: its program, and a copy of one Pi login (taken once its run is gone and nothing uses it)",
+            Kind::PiRoot => "the root of a run's own Pi: its program, and a copy of one Pi login (taken only where it holds its run's own mark, is not marked kept, its run is gone and nothing uses it)",
         }
     }
 }
@@ -291,11 +294,12 @@ fn left(
 /// The parents [`say_copies`] has said for, in this process.
 static SAID: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
-/// Says, once for this process and `parent`, how many login copies and harness homes of earlier
-/// runs stand in `parent` (the temp folder a run makes its own in), and that none is taken: a
-/// copy of a run that is gone may be in use by a harness that run detached, or be its evidence,
-/// and holds a login, so a person removes it (`cargo xtask live sweep` lists them). Said in a
-/// line, and answers how many it said. The processes of the machine are not read.
+/// Says, once for this process and `parent`, how many login copies, harness homes and Pi roots of
+/// earlier runs stand in `parent` (the temp folder a run makes its own in), and that this run takes
+/// none: a copy of a run that is gone may be in use by a harness that run detached, or be its
+/// evidence, and holds a login (`cargo xtask live sweep` lists them, and takes a dead run's marked
+/// Pi root). Said in a line, and answers how many it said. The processes of the machine are not
+/// read.
 #[allow(clippy::disallowed_methods, clippy::print_stderr)] // Said in the output of the run.
 pub fn say_copies(parent: &Path) -> usize {
     let first = SAID
@@ -324,8 +328,8 @@ pub fn say_copies(parent: &Path) -> usize {
         .map(|name| name.to_string_lossy().into_owned())
         .collect();
     eprintln!(
-        "{} login cop{} of earlier runs stand{} in {} ({gone} of runs that are gone): {}{}; none is \
-         taken, and `cargo xtask live sweep` says what each is",
+        "{} login cop{} of earlier runs stand{} in {} ({gone} of runs that are gone): {}{}; this run \
+         takes none, and `cargo xtask live sweep` says what each is",
         found.len(),
         if found.len() == 1 { "y" } else { "ies" },
         if found.len() == 1 { "s" } else { "" },

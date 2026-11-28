@@ -971,25 +971,6 @@ pub fn seeded_kind() -> Option<super::pi_said::LoginKind> {
     *SEEDED.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The names of the providers the owner's Pi keeps a login for, read from `from` (the owner's
-/// `auth.json`) in memory: names alone, never a copy of the file, never a value. What a Pi run
-/// on a machine with no login for the cheap model's provider is put on ([`super::agents`]).
-pub(super) fn pi_provider_names(from: impl Into<Owned>) -> Result<Vec<String>> {
-    let from = from.into();
-    from.require_home("Pi provider names");
-    let text = from.read_to_string().map_err(|_| {
-        Error::from(PiSaid::NoLogin {
-            providers: Vec::new(),
-            others: 0,
-        })
-    })?;
-    let held: Value = serde_json::from_str(&text).map_err(|_| Error::from(PiSaid::LoginShape))?;
-    Ok(held
-        .as_object()
-        .map(|held| held.keys().cloned().collect())
-        .unwrap_or_default())
-}
-
 /// What a seed puts in the home.
 enum Placed {
     File {

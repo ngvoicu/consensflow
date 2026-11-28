@@ -3,9 +3,11 @@
 //! folders, login copies and harness homes of runs are looked for in `folder` (the temp folder
 //! unless named), and the project folders of live cases in the live folder of `home`
 //! (`.consensflow-candidate/live` in the person's home unless named), each last changed at
-//! least `days` ago (any age unless given). It takes nothing: a folder that looks left may be
-//! another run's at work, or its evidence kept to be looked at, and a person removes what they
-//! choose (T-1557, T-1592).
+//! least `days` ago (any age unless given). It takes one kind alone, through the door: a dead
+//! run's Pi root, which holds a copy of a Pi login, where it holds that run's own mark for that
+//! folder, is not marked kept, the protected roots allow it and no process uses it (K4). Anything
+//! else that looks left may be another run's at work, or its evidence kept to be looked at: it is
+//! listed and left, and a person removes what they choose (T-1557, T-1592).
 
 // A command a person runs answers on its own output.
 #![allow(clippy::print_stdout, clippy::print_stderr)]
@@ -54,8 +56,9 @@ fn asked(args: &[String]) -> Result<Asked, String> {
             }
             other => {
                 return Err(format!(
-                    "{other} is no word of sweep, which lists and takes nothing: \
-                     [--in <folder>] [--home <folder>] [--older-than <days>]"
+                    "{other} is no word of sweep, which lists what earlier runs left and takes \
+                     only a dead run's marked Pi root: [--in <folder>] [--home <folder>] \
+                     [--older-than <days>]"
                 ))
             }
         }
@@ -92,10 +95,10 @@ fn main() -> ExitCode {
         println!("{}: {}", path.display(), removed.said());
     }
     if cf_e2e::door::Door::audit_asked() {
-        // Sweep lists and takes nothing in any mode, so a say-only switch changes nothing in it;
-        // the exit is what a say-only run's is, never a pass.
+        // A say-only sweep takes nothing, the Pi roots it would take said above; the exit is what
+        // a say-only run's is, never a pass.
         eprintln!(
-            "{} is set: sweep lists and takes nothing in any mode, so there is nothing for it to say only; a say-only run is no pass",
+            "{} is set: sweep took nothing, and said each Pi root it would have taken; a say-only run is no pass",
             cf_e2e::door::AUDIT
         );
         return ExitCode::FAILURE;

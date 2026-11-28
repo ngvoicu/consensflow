@@ -97,6 +97,16 @@ fn env_with(
     Value::Object(vars)
 }
 
+/// The state of a list (`freshness.state`) from a closed list: the product's two words, or that
+/// it is none of them; never a word as it came (K4 section 6).
+fn state_of(freshness: &Value) -> &'static str {
+    match freshness["state"].as_str() {
+        Some("fresh") => "fresh",
+        Some("stale") => "stale",
+        _ => "a state the kit does not know",
+    }
+}
+
 /// What one harness's list came to.
 fn checks_of(harness: Harness, listed: &Value, log: &Log) -> Vec<Check> {
     let who = harness.name();
@@ -124,7 +134,7 @@ fn checks_of(harness: Harness, listed: &Value, log: &Log) -> Vec<Check> {
         log.say(format!(
             "{who}: {} models, freshness {}, default {}; first: {}",
             ids.len(),
-            live::text(&freshness["state"]),
+            state_of(freshness),
             listed["default"].as_str().map_or("none".to_owned(), shown),
             ids.iter()
                 .take(6)
@@ -167,7 +177,7 @@ fn checks_of(harness: Harness, listed: &Value, log: &Log) -> Vec<Check> {
             "the account's list, not stale",
             freshness["state"] == "fresh",
             if harness == Harness::Pi {
-                live::text(&freshness["state"])
+                state_of(freshness).to_owned()
             } else {
                 format!("{freshness}")
             },
@@ -209,8 +219,9 @@ fn checks_of(harness: Harness, listed: &Value, log: &Log) -> Vec<Check> {
 #[ignore = "opt-in: reads each harness's model list as the daemon does, no model turn; cargo xtask live models (npm run live:models)"]
 fn each_harness_lists_its_models_with_no_model_turn_and_no_login_of_the_owner_s_changed() -> Result
 {
-    // No window runs here, and no model: a `--models` would be read by nothing.
-    let log = Log::own_agents("live models", "it reads what each harness lists")?;
+    // No window runs here, and no model: a `--models` is read for Pi's alone, whose model chooses
+    // the login its read runs on (K4 section 3).
+    let log = Log::models_read("live models", "it reads what each harness lists")?;
     ask::prepare()?;
     let harnesses = named()?;
     let mut checks = Vec::new();
@@ -374,5 +385,41 @@ mod tests {
             &Error::Pi(cf_e2e::live::pi_said::PiSaid::NoRunsPi),
         );
         assert_eq!(refused, cf_e2e::live::pi_said::PiSaid::NoRunsPi.to_string());
+    }
+
+    /// T-2455 finding 8: the state of Pi's list is said from a closed list (fresh, stale, or a
+    /// state the kit does not know), in the suite's line and in its check, never as it came.
+    #[test]
+    fn the_suite_says_pis_list_state_from_a_closed_list() {
+        let log = Log::new("live models");
+        for (state, said_as) in [
+            (json!("fresh"), "fresh"),
+            (json!("stale"), "stale"),
+            (
+                json!("sk-T2459MARKabcdefghij0123-STATE"),
+                "a state the kit does not know",
+            ),
+            (json!({ "MARK": 1 }), "a state the kit does not know"),
+            (Value::Null, "a state the kit does not know"),
+        ] {
+            let listed = json!({
+                "listing": {
+                    "freshness": { "state": state },
+                    "models": [{ "provider": "openai", "id": "gpt-5.6-luna", "label": "y" }],
+                },
+                "default": "openai/gpt-5.6-luna",
+                "warnings": {},
+            });
+            let (checks, said) = cf_e2e::live::capturing(|| checks_of(Harness::Pi, &listed, &log));
+            let table = format!("{checks:?}");
+            assert!(
+                said[0].contains(&format!(", freshness {said_as}, ")),
+                "{state}: {said:?}"
+            );
+            assert!(
+                !said[0].contains("MARK") && !table.contains("MARK"),
+                "{said:?} {table}"
+            );
+        }
     }
 }

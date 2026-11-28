@@ -185,9 +185,6 @@ pub struct Models {
     models: [Model; 5],
     /// The harnesses the flags named, in the order they did.
     named: Vec<Harness>,
-    /// What the run says besides, of a model it chose for a harness the flags did not name
-    /// ([`Models::on_machine`]).
-    notes: Vec<String>,
 }
 
 impl Models {
@@ -206,107 +203,12 @@ impl Models {
     /// says what each window was launched on: [`super::Log::launched`]).
     pub fn line(&self) -> String {
         let each: Vec<String> = self.models.iter().map(Model::to_string).collect();
-        let mut line = format!(
+        format!(
             "the models --models and the cheap ones give: {}",
             each.join("; ")
-        );
-        for note in &self.notes {
-            line.push_str(&format!(". {note}"));
-        }
-        line
-    }
-
-    /// These models on the machine `machine` (none on the owner's Mac, which the runner
-    /// signals no test machine for), whose Pi has the logins `pi_providers` (their names;
-    /// none where the file could not be read): a Pi the flags did not name, on a machine
-    /// that has no login for the cheap model's provider (OpenRouter) and has one the kit
-    /// knows a model for ([`PI_ON`]), runs on that model and its effort, and the run says
-    /// which provider and model, and why. Nothing else is chosen: not for a login the kit
-    /// has no model for, not for a machine it has no row for, not where Pi's logins are not
-    /// known. Those runs keep the cheap model, which the kit's isolation then refuses
-    /// before anything is spent, naming the logins Pi has.
-    #[must_use]
-    pub fn on_machine(mut self, machine: Option<&str>, pi_providers: Option<&[String]>) -> Self {
-        let Some(providers) = pi_providers else {
-            return self;
-        };
-        let cheap_provider = cheap(Harness::Pi).0.split('/').next().unwrap_or_default();
-        if self.named.contains(&Harness::Pi) || providers.iter().any(|name| name == cheap_provider)
-        {
-            return self;
-        }
-        let Some(row) = PI_ON.iter().find(|row| {
-            row.machine == machine && providers.iter().any(|name| name == row.provider)
-        }) else {
-            return self;
-        };
-        let pi = &mut self.models[slot(Harness::Pi)];
-        pi.name = row.model.to_owned();
-        pi.effort = row.effort.map(str::to_owned);
-        let effort = row
-            .effort
-            .map(|effort| format!(", effort {effort}"))
-            .unwrap_or_default();
-        self.notes.push(format!(
-            "pi runs on {}{effort} because {}'s Pi has a `{}` login ({}) and none for {cheap_provider}, the cheap model's provider; --models pi=… names another",
-            row.model,
-            machine.unwrap_or("the owner's Mac"),
-            row.provider,
-            row.cheap,
-        ));
-        self
+        )
     }
 }
-
-/// The model of Pi that a machine gets when its Pi has no login for the cheap model's
-/// provider: the machine (`None` is the owner's Mac, which the runner signals no test
-/// machine for), the provider of the login it has, the model the kit names for it, its
-/// effort, and why it is cheap — a subscription's allowance or the person's own proxy,
-/// never a key that is charged by use.
-struct PiOn {
-    /// The test machine's name; none for the owner's Mac.
-    machine: Option<&'static str>,
-    /// The provider the machine's Pi has a login for.
-    provider: &'static str,
-    /// The model the kit names for it.
-    model: &'static str,
-    /// The effort it runs at, where Pi takes one.
-    effort: Option<&'static str>,
-    /// Why the model is cheap, said in the run's log.
-    cheap: &'static str,
-}
-
-/// What a machine's Pi runs on when the flags did not name it and the machine has no login
-/// for the cheap model's provider: zeewin2's and zeewin's Pi 1.4.0 hold a ChatGPT login
-/// under `openai` and no OpenRouter entry, and `openai/gpt-5.6-luna` is the cheap Codex
-/// model on that login and ran Pi 6 of 6 there (T-1136). The Mac's row is the same login and
-/// model (K4 section 3, the default the owner is asked to confirm): a kit run takes only a login Pi
-/// itself keeps, on a model of the pinned Pi's own catalog, so the provider package of a proxy
-/// (`cliproxyapi`) is no part of a run any more. A machine this has no row for keeps the cheap
-/// model, and the seed refuses the run before anything is installed, in its fixed sentence.
-const PI_ON: [PiOn; 3] = [
-    PiOn {
-        machine: Some("zeewin2"),
-        provider: "openai",
-        model: "openai/gpt-5.6-luna",
-        effort: None,
-        cheap: "a ChatGPT subscription's allowance, no usage credits",
-    },
-    PiOn {
-        machine: Some("zeewin"),
-        provider: "openai",
-        model: "openai/gpt-5.6-luna",
-        effort: None,
-        cheap: "a ChatGPT subscription's allowance, no usage credits",
-    },
-    PiOn {
-        machine: None,
-        provider: "openai",
-        model: "openai/gpt-5.6-luna",
-        effort: None,
-        cheap: "a ChatGPT subscription's allowance, no usage credits",
-    },
-];
 
 /// What `--models` and `--claude-model` say (the variables' values, none where
 /// they are not set): the model of each harness, its cheap one where neither
@@ -327,7 +229,15 @@ pub fn parse(
 ) -> std::result::Result<Models, String> {
     let mut chosen = Harness::ALL.map(Model::cheap);
     let mut named: Vec<Harness> = Vec::new();
-    for piece in models.unwrap_or_default().split(',').map(str::trim) {
+    // A piece is said by its place, never by its words: a caller's word is not printed as it came
+    // (K4 section 6).
+    for (place, piece) in models
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .enumerate()
+    {
+        let place = place + 1;
         if piece.is_empty() {
             continue;
         }
@@ -336,13 +246,13 @@ pub fn parse(
             .map(|(harness, model)| (harness.trim(), model));
         let Some((harness, model)) = split.filter(|(harness, _)| !harness.is_empty()) else {
             return Err(format!(
-                "--models takes harness=model or harness=model:effort, not {piece}"
+                "--models takes harness=model or harness=model:effort, and its piece {place} is not one"
             ));
         };
         let Some(harness) = Harness::from_name(harness) else {
             let names: Vec<&str> = Harness::ALL.into_iter().map(Harness::name).collect();
             return Err(format!(
-                "--models names no harness called {harness} ({}): {piece}",
+                "--models names a harness in its piece {place} that is none of the five ({})",
                 names.join(", ")
             ));
         };
@@ -362,7 +272,6 @@ pub fn parse(
     Ok(Models {
         models: chosen,
         named,
-        notes: Vec::new(),
     })
 }
 
@@ -399,10 +308,7 @@ fn model_of(harness: Harness, given: &str, flag: &str) -> std::result::Result<Mo
         _ => (given, None),
     };
     if name.is_empty() {
-        return Err(format!(
-            "{flag} names no model for {}: {given:?}",
-            harness.name()
-        ));
+        return Err(format!("{flag} names no model for {}", harness.name()));
     }
     Ok(Model {
         harness,
@@ -415,63 +321,15 @@ fn model_of(harness: Harness, given: &str, flag: &str) -> std::result::Result<Mo
 /// `--claude-model` set), or why no window could be asked for them, before
 /// anything is spent.
 pub fn asked() -> Result<Models> {
-    asked_with(requested, None, super::keychain::live_case(), pi_providers)
+    asked_of(requested)
 }
 
-/// Resolve Pi's machine-specific model only when a case is seating Pi.
-#[allow(clippy::print_stderr)] // The selected provider and model are part of the run's report.
+/// The models of a run that seats `harness`: what the flags and the cheap ones give, on every
+/// machine alike. Pi's is Pi's own `openai` login's model unless `--models pi=…` names another
+/// (K4 section 3), so nothing of the owner's Pi folder is read to choose it.
 pub fn asked_for(harness: Harness) -> Result<Models> {
-    let models = asked_with(
-        requested,
-        Some(harness),
-        super::keychain::live_case(),
-        pi_providers,
-    )?;
-    if harness == Harness::Pi && !models.notes.is_empty() {
-        super::said(&models.line());
-    }
-    Ok(models)
-}
-
-fn asked_with(
-    read: impl Fn(&str) -> Option<String>,
-    seated: Option<Harness>,
-    live: bool,
-    providers: impl FnOnce() -> Option<Vec<String>>,
-) -> Result<Models> {
-    let models = asked_of(read)?;
-    if !live || seated != Some(Harness::Pi) || models.named.contains(&Harness::Pi) {
-        return Ok(models);
-    }
-    let machine = super::renew::TestMachine::detect();
-    Ok(models.on_machine(
-        machine.as_ref().map(super::renew::TestMachine::name),
-        providers().as_deref(),
-    ))
-}
-
-/// A count of provider lookups by a unit test, never their contents.
-#[cfg(test)]
-static PI_PROVIDER_READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-fn pi_providers() -> Option<Vec<String>> {
-    assert!(
-        super::keychain::live_case(),
-        "stand-in run attempted Pi provider lookup"
-    );
-    let folder = crate::door::source::Account::this()
-        .variable("PI_CODING_AGENT_DIR", crate::door::source::Purpose::Seed)
-        .or_else(|| {
-            super::machine::owner_home()
-                .ok()
-                .map(|home| home.join(".pi/agent"))
-        })?;
-    #[cfg(test)]
-    PI_PROVIDER_READS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    static NAMES: std::sync::OnceLock<Option<Vec<String>>> = std::sync::OnceLock::new();
-    NAMES
-        .get_or_init(|| super::isolation::pi_provider_names(folder.join("auth.json")).ok())
-        .clone()
+    let _ = harness;
+    asked_of(requested)
 }
 
 /// [`asked`], of the variables as `read` has them.
@@ -1087,20 +945,6 @@ mod tests {
         assert!(super::listing(&stale, Harness::Muse).is_err());
     }
 
-    /// K4: the Mac's Pi with no login for the cheap model's provider runs on Pi's own `openai`
-    /// login, as the Windows machines do; a proxy's provider is no part of a kit run.
-    #[test]
-    fn the_macs_pi_with_no_openrouter_login_runs_on_pis_own_openai_login() {
-        let models = parse(None, None)
-            .unwrap()
-            .on_machine(None, Some(&["openai".to_owned()]));
-        assert_eq!(models.of(Harness::Pi).name, "openai/gpt-5.6-luna");
-        let proxy = parse(None, None)
-            .unwrap()
-            .on_machine(None, Some(&["cliproxyapi".to_owned()]));
-        assert_eq!(proxy.of(Harness::Pi), &Model::cheap(Harness::Pi));
-    }
-
     /// K4 row 14: what is said of a failed Pi read, the daemon's free reason with a key and a
     /// bracketed extension name in it, and of a Pi model the run's list lacks, a model named with
     /// markers, holds none of either: only fixed sentences.
@@ -1186,90 +1030,18 @@ mod tests {
             .contains("the model asked for is none of them"));
     }
 
+    /// T-2455 finding 11: a run that seats Pi gets the models the flags and the cheap ones give,
+    /// on every machine alike: nothing of the owner's Pi folder is read to choose Pi's.
     #[test]
-    fn t1744_reading_the_models_for_a_non_pi_live_run_never_reads_pi_providers() {
-        let read = std::cell::Cell::new(false);
-        let models = asked_with(
-            |_| None,
-            None,
-            true,
-            || {
-                read.set(true);
-                Some(vec!["openai".to_owned()])
-            },
-        )
-        .unwrap();
-        assert_eq!(models.of(Harness::Codex).name, cheap(Harness::Codex).0);
-        assert!(
-            !read.get(),
-            "asking for the run's models read Pi's providers"
+    fn seating_pi_reads_nothing_to_choose_its_model() {
+        assert_eq!(asked_for(Harness::Pi).unwrap(), asked().unwrap());
+        assert_eq!(
+            asked_of(|key| (key == MODELS).then(|| "pi=openai/example".to_owned()))
+                .unwrap()
+                .of(Harness::Pi)
+                .name,
+            "openai/example"
         );
-    }
-
-    #[test]
-    fn t1744_pi_seating_selects_from_provider_names_and_an_explicit_model_needs_no_lookup() {
-        let read = std::cell::Cell::new(0);
-        let lookup = || {
-            read.set(read.get() + 1);
-            Some(vec!["openai".to_owned()])
-        };
-        let models = asked_with(|_| None, Some(Harness::Pi), true, lookup).unwrap();
-        assert_eq!(read.get(), 1);
-        assert_eq!(models.of(Harness::Codex).name, cheap(Harness::Codex).0);
-        let explicit = asked_with(
-            |key| (key == MODELS).then(|| "pi=openai/example".to_owned()),
-            Some(Harness::Pi),
-            true,
-            lookup,
-        )
-        .unwrap();
-        assert_eq!(explicit.of(Harness::Pi).name, "openai/example");
-        assert_eq!(read.get(), 1);
-    }
-
-    #[test]
-    fn standin_isolation_log_begin_never_reads_a_decoy_pi_auth() {
-        const CHILD: &str = "CF_T1647_PI_CHILD";
-        const OUTSIDE: &str = "CF_T1647_PI_OUTSIDE";
-        if crate::process::own_var(CHILD).is_some() {
-            let decoy =
-                std::path::PathBuf::from(crate::process::own_var("PI_CODING_AGENT_DIR").unwrap());
-            let inherited = std::path::PathBuf::from(crate::process::own_var(OUTSIDE).unwrap());
-            assert_ne!(decoy, inherited.join(".pi/agent"));
-            crate::door::make_dir(&decoy).unwrap();
-            crate::door::write(decoy.join("auth.json"), "{\"cliproxyapi\":{}}\n").unwrap();
-            super::super::Log::begin("stand-in decoy").unwrap();
-            assert_eq!(
-                PI_PROVIDER_READS.load(std::sync::atomic::Ordering::SeqCst),
-                0,
-                "Log::begin read the decoy Pi auth file"
-            );
-            return;
-        }
-        // This is the child's inherited decoy home, outside the home that its
-        // own bootstrap makes. With no PI_CODING_AGENT_DIR, the old lookup
-        // would have read this file through HOME.
-        let inherited = crate::door::made("pi-inherited-home-").unwrap();
-        let agent = inherited.path().join(".pi/agent");
-        crate::door::make_dir(&agent).unwrap();
-        crate::door::write(agent.join("auth.json"), "{\"outside-provider\":{}}\n").unwrap();
-        let output = crate::process::case_of(
-            std::env::current_exe().unwrap(),
-            "live::agents::tests::standin_isolation_log_begin_never_reads_a_decoy_pi_auth",
-            std::time::Duration::from_secs(120),
-        )
-        .arg("--nocapture")
-        .var(CHILD, "1")
-        .var(OUTSIDE, inherited.path())
-        .var("HOME", inherited.path())
-        .var("USERPROFILE", inherited.path())
-        .var("CF_E2E_STAND_IN", "1")
-        .without("PI_CODING_AGENT_DIR")
-        .without("PI_CODING_AGENT_SESSION_DIR")
-        .without("CONSENSFLOW_TEST_MACHINE")
-        .run()
-        .unwrap();
-        assert!(output.code == Some(0), "{}{}", output.stdout, output.stderr);
     }
 
     /// K3 review T-1978, 2: the roster preflight's environment names `WINDIR` beside `SystemRoot`
@@ -1395,17 +1167,10 @@ mod tests {
         assert_eq!(given(Some(""), None), cheap_ones());
         assert_eq!(given(Some(" , ,"), None), cheap_ones());
         // The run that sets no variable has them too, and its agents are on them.
-        // Where it runs: on this machine, a test machine's Pi may be on the model the kit names
-        // for it ([`Models::on_machine`]), which the gate's own run on zeewin2 is.
         let here = parse(None, None).unwrap();
         assert_eq!(asked().unwrap(), here);
         for harness in Harness::ALL {
-            let model = model(harness);
-            if harness == Harness::Pi && here.of(harness) != &Model::cheap(harness) {
-                assert!(PI_ON.iter().any(|row| row.model == model.name), "{model}");
-            } else {
-                assert_eq!(model, Model::cheap(harness), "{harness:?}");
-            }
+            assert_eq!(model(harness), Model::cheap(harness), "{harness:?}");
         }
         let mut pi_only = cheap_ones();
         pi_only[1] = on("openai/gpt-6-luna", None);
@@ -1463,20 +1228,20 @@ mod tests {
     fn a_flag_no_window_could_be_asked_for_is_refused_in_words_naming_the_harness_and_the_model() {
         assert_eq!(
             refused("gemini=gemini-3", None),
-            "--models names no harness called gemini (claude, pi, devin, codex, muse): gemini=gemini-3"
+            "--models names a harness in its piece 1 that is none of the five (claude, pi, devin, codex, muse)"
         );
         assert_eq!(
             refused("=gpt-6", None),
-            "--models takes harness=model or harness=model:effort, not =gpt-6"
+            "--models takes harness=model or harness=model:effort, and its piece 1 is not one"
         );
         assert_eq!(
-            refused("pi", None),
-            "--models takes harness=model or harness=model:effort, not pi"
+            refused("codex=gpt-6.1-sol,pi", None),
+            "--models takes harness=model or harness=model:effort, and its piece 2 is not one"
         );
-        assert_eq!(refused("pi=", None), "--models names no model for pi: \"\"");
+        assert_eq!(refused("pi=", None), "--models names no model for pi");
         assert_eq!(
             refused("codex=gpt-6.1-sol,pi= :high", None),
-            "--models names no model for pi: \":high\""
+            "--models names no model for pi"
         );
         assert_eq!(
             refused(
@@ -1526,8 +1291,30 @@ mod tests {
         );
         assert_eq!(
             parse(None, Some(":max")).unwrap_err(),
-            "--claude-model names no model for claude: \":max\""
+            "--claude-model names no model for claude"
         );
+    }
+
+    /// T-2455 finding 8: a malformed `--models` piece is said by its place, never by its words: a
+    /// token-shaped marker in any part of a refused piece reaches no refusal.
+    #[test]
+    fn a_refused_models_piece_is_said_by_its_place_and_never_by_its_words() {
+        const MARK: &str = "sk-T2459MARKabcdefghij0123";
+        for models in [
+            format!("pi:{MARK}"),
+            MARK.to_owned(),
+            format!("{MARK}=openai/x"),
+            format!("pi=openai/x,{MARK}"),
+            format!("pi={MARK}:"),
+            format!("pi= :high,{MARK}"),
+            format!("pi=:high{MARK}"),
+        ] {
+            let said = parse(Some(&models), None).map_or_else(|why| why, |_| String::new());
+            assert!(!said.contains("T2459MARK"), "{models}: {said}");
+        }
+        let said =
+            parse(None, Some(&format!("{MARK}:max"))).map_or_else(|why| why, |_| String::new());
+        assert!(!said.contains("T2459MARK"), "{said}");
     }
 
     #[test]
@@ -1821,103 +1608,6 @@ mod tests {
                 "{harness:?}"
             );
         }
-    }
-
-    /// A test machine whose Pi has an `openai` login (a ChatGPT subscription's) and none for the
-    /// cheap model's provider, OpenRouter, runs Pi on the model the kit names for that machine, and
-    /// the run says which provider and model, and that it spends no usage credits (T-1136: zeewin2's
-    /// Pi has no OpenRouter entry).
-    #[test]
-    fn a_test_machine_whose_pi_has_no_openrouter_login_runs_pi_on_the_model_the_kit_names_for_it_and_says_so(
-    ) {
-        let have = |providers: &[&str]| {
-            providers
-                .iter()
-                .map(|name| (*name).to_owned())
-                .collect::<Vec<_>>()
-        };
-        // K4: Pi's default is Pi's own `openai` login on every machine, an OpenRouter login (charged
-        // by use) beside it or not: no kit run falls to a provider charged by use by itself.
-        for logins in [&["openai"][..], &["openai", "openrouter"]] {
-            let models = parse(None, None)
-                .unwrap()
-                .on_machine(Some("zeewin2"), Some(&have(logins)));
-            assert_eq!(
-                models.of(Harness::Pi).name,
-                "openai/gpt-5.6-luna",
-                "{logins:?}"
-            );
-            let said = models.line();
-            assert!(said.contains("pi openai/gpt-5.6-luna"), "{said}");
-        }
-        let models = parse(None, None)
-            .unwrap()
-            .on_machine(Some("zeewin2"), Some(&have(&["openai"])));
-        // The other harnesses keep their cheap models.
-        for harness in [
-            Harness::Claude,
-            Harness::Codex,
-            Harness::Devin,
-            Harness::Muse,
-        ] {
-            let (name, _) = cheap(harness);
-            assert_eq!(models.of(harness).name, name);
-        }
-    }
-
-    /// Nothing else is chosen for Pi: not on the owner's Mac (no test machine), not where a flag
-    /// named a model, not where an OpenRouter login is there, not on a machine the kit has no
-    /// entry for, and not for a login the kit has no model for.
-    #[test]
-    fn pi_is_never_given_another_model_than_the_cheap_one_or_the_named_one_by_chance() {
-        let have = |providers: &[&str]| {
-            providers
-                .iter()
-                .map(|name| (*name).to_owned())
-                .collect::<Vec<_>>()
-        };
-        let cheap_pi = cheap(Harness::Pi).0;
-        let run = |models: Option<&str>, machine: Option<&str>, providers: &[&str]| {
-            parse(models, None)
-                .unwrap()
-                .on_machine(machine, Some(&have(providers)))
-                .of(Harness::Pi)
-                .name
-                .clone()
-        };
-        // K4: the Mac's Pi with an `openai` login and none for the cheap model's provider runs on
-        // Pi's own login, as the Windows machines do.
-        assert_eq!(
-            run(None, None, &["openai"]),
-            "openai/gpt-5.6-luna",
-            "the owner's Mac"
-        );
-        assert_eq!(
-            run(Some("pi=openrouter/x/y"), Some("zeewin2"), &["openai"]),
-            "openrouter/x/y",
-            "a model the run named"
-        );
-        assert_eq!(
-            run(Some("pi=openrouter/x/y"), None, &["cliproxyapi"]),
-            "openrouter/x/y",
-            "a model the run named, on the owner's Mac too"
-        );
-        assert_eq!(
-            run(None, None, &["cliproxyapi", "openrouter"]),
-            cheap_pi,
-            "the cheap provider's login wins over a machine's entry"
-        );
-        assert_eq!(
-            run(None, Some("zeewin2"), &["openai", "openrouter"]),
-            cheap_pi
-        );
-        assert_eq!(run(None, Some("elsewhere"), &["openai"]), cheap_pi);
-        assert_eq!(run(None, Some("zeewin2"), &["cliproxyapi"]), cheap_pi);
-        assert_eq!(run(None, Some("zeewin2"), &[]), cheap_pi);
-        // An unreadable login file is no reason to choose.
-        let unread = parse(None, None).unwrap().on_machine(Some("zeewin2"), None);
-        assert_eq!(unread.of(Harness::Pi).name, cheap_pi);
-        assert!(!unread.line().contains("usage credits"));
     }
 
     /// T-1997 finding 6: every model the stand-ins play is the stand-in's, of every kind, to every

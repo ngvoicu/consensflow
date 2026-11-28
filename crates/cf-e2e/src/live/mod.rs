@@ -327,6 +327,21 @@ impl Log {
         Ok(Self::new(name))
     }
 
+    /// The run `name` that reads each harness's list of models (`live models`): it runs no turn,
+    /// so `--models` and `--claude-model` would be read by nothing but Pi's, whose model chooses
+    /// the login its read runs on (K4 section 3): `--models pi=<provider>/<model>` is taken, as the
+    /// other live commands take it, and anything else is the error, before anything is spent.
+    pub fn models_read(name: &str, instead: &str) -> Result<Self> {
+        only_pi_models(
+            name,
+            instead,
+            requested(MODELS).as_deref(),
+            requested(CLAUDE_MODEL).as_deref(),
+        )
+        .map_err(Error::Daemon)?;
+        Ok(Self::new(name))
+    }
+
     /// [`Log::begin`], with the models the run was `asked` for.
     fn begun(name: &str, asked: Result<agents::Models>) -> Result<Self> {
         let given = asked?.line();
@@ -506,6 +521,31 @@ fn not_asked_for_models(
              --models or --claude-model: {given} would be run on nothing; {instead}"
         )),
     }
+}
+
+/// Why the run `name`, which reads the harnesses' lists, is not run with what `--models`
+/// (`models`) and `--claude-model` (`claude`) say: it takes a `--models` that names Pi's model
+/// alone.
+fn only_pi_models(
+    name: &str,
+    instead: &str,
+    models: Option<&str>,
+    claude: Option<&str>,
+) -> std::result::Result<(), String> {
+    not_asked_for_models(name, instead, None, claude)?;
+    let Some(models) = models else {
+        return Ok(());
+    };
+    // The piece is never echoed: `parse` says a malformed one by its place (K4 section 6).
+    let parsed = agents::parse(Some(models), None).map_err(|why| format!("{name}: {why}"))?;
+    if parsed.named() != [Harness::Pi] {
+        return Err(format!(
+            "{name} reads each harness's list whatever its model, and takes --models only for Pi's \
+             (pi=<provider>/<model>), whose login its read runs on: --models named another \
+             harness, which would be run on nothing; {instead}"
+        ));
+    }
+    Ok(())
 }
 
 /// The version of `harness` as its program on this machine says it, or `unknown`

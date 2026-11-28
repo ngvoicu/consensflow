@@ -151,9 +151,15 @@ fn every_live_run_on_the_shared_models_begins_by_reading_them_and_the_others_do_
                 !live.contains("Log::begin("),
                 "{name} runs agents of its own"
             );
+            // `live models` reads Pi's `--models` alone (T-2455 finding 11).
+            let refuses = if name == "live_models.rs" {
+                "Log::models_read("
+            } else {
+                "Log::own_agents("
+            };
             assert!(
-                live.contains("Log::own_agents(") && !live.contains("Log::new("),
-                "{name}: its run does not begin with Log::own_agents, which refuses --models"
+                live.contains(refuses) && !live.contains("Log::new("),
+                "{name}: its run does not begin with {refuses}, which refuses --models"
             );
             continue;
         }
@@ -199,6 +205,34 @@ fn a_run_of_agents_of_its_own_given_models_says_it_reads_none_and_what_to_ask_in
     );
     // The run that is given neither begins.
     assert!(Log::own_agents("live agent", "use --agent").is_ok());
+}
+
+/// T-2455 finding 11: `live models` can follow its own advice: it takes `--models pi=…`, which
+/// its Pi refusals name, and refuses another harness's model or `--claude-model`, which nothing
+/// reads there, in fixed words that hold no word of the caller's.
+#[test]
+fn live_models_takes_a_models_flag_that_names_pis_model_alone() {
+    let read = |models: Option<&str>, claude: Option<&str>| {
+        only_pi_models(
+            "live models",
+            "it reads what each harness lists",
+            models,
+            claude,
+        )
+    };
+    assert_eq!(read(None, None), Ok(()));
+    assert_eq!(read(Some("pi=openai/gpt-5.6-luna"), None), Ok(()));
+    assert_eq!(read(Some(" pi = openrouter/x:high "), None), Ok(()));
+    for (models, claude) in [
+        (Some("codex=MARK-T2459-sk-abcdefghijklmnop"), None),
+        (Some("pi=openai/x,claude=MARK-T2459"), None),
+        (None, Some("MARK-T2459")),
+        (Some("MARK-T2459"), None),
+    ] {
+        let refused = read(models, claude).unwrap_err();
+        assert!(refused.starts_with("live models"), "{refused}");
+        assert!(!refused.contains("MARK"), "{refused}");
+    }
 }
 
 #[test]

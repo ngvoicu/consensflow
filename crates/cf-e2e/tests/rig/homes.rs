@@ -9,7 +9,8 @@
 //! A run that was killed leaves its rigs' homes, and so does `CONSENSFLOW_LIVE_KEEP`. A
 //! rig that starts takes none of them, for they may be another run's (T-1557, finding 3a):
 //! `cargo xtask live sweep` lists the ones older than a day, and says of each whether a person
-//! kept it and whether a process works in or names it, and takes none (T-1592).
+//! kept it and whether a process works in or names it, and takes none of them (T-1592; the one
+//! kind it takes is a dead run's Pi root that holds that run's own mark, K4).
 
 use std::fs;
 use std::path::Path;
