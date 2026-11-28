@@ -389,6 +389,10 @@ mod tests {
         assert_eq!(taken[0].0, dead);
         assert!(taken[0].1.is_gone(), "{:?}", taken[0].1);
         assert!(!dead.exists() && live.exists());
+        // The door holds it too, asked of the live run's marked root directly.
+        let direct = crate::door::Door::of_run().remove_left_pi_root(&live, true);
+        assert_eq!(direct.said(), "left: the run that made it is still there");
+        assert!(live.join("agent/auth.json").is_file());
     }
 
     /// A dead process's number: one this test started and saw end.

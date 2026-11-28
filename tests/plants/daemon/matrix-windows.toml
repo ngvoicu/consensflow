@@ -17,102 +17,15 @@
 # Every name holds `matrix`.
 
 [run]
-agents-lib = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::agents::"]
 homes-lib = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "rig::homes::"]
 isolation-windows-lib = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::isolation::windows::"]
 descent-lib = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::members::descent::"]
 seat-offline = ["cargo", "test", "--offline", "-p", "cf-e2e", "--test", "live_seat"]
 login-lib = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::login::"]
-pi-lib = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::isolation::tests::"]
 window-golden = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "shared::window_args::tests::every_window_opens_and_resumes_as_node_built_it"]
 launch-lib = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "tooling::launch::tests::a_members_pi_window_is_the_adapters_whole"]
 
 # ---------------------------------------------------------------------------- Pi on a test machine
-
-[[plant]]
-name = "matrix: a Pi model the run named is replaced on a test machine"
-meant = "pi_is_never_given_another_model_than_the_cheap_one_or_the_named_one_by_chance"
-runs = ["agents-lib"]
-
-[[plant.edit]]
-file = "crates/cf-e2e/src/live/agents.rs"
-find = '''        if self.named.contains(&Harness::Pi) || providers.iter().any(|name| name == cheap_provider)'''
-replace = '''        if providers.iter().any(|name| name == cheap_provider)'''
-
-[[plant]]
-name = "matrix: an OpenRouter login on a test machine is passed over for the machine's model"
-meant = "pi_is_never_given_another_model_than_the_cheap_one_or_the_named_one_by_chance"
-runs = ["agents-lib"]
-
-[[plant.edit]]
-file = "crates/cf-e2e/src/live/agents.rs"
-find = ''' || providers.iter().any(|name| name == cheap_provider)'''
-replace = ''''''
-
-[[plant]]
-name = "matrix: a machine the kit has no entry for gets a test machine's Pi model"
-meant = "pi_is_never_given_another_model_than_the_cheap_one_or_the_named_one_by_chance"
-runs = ["agents-lib"]
-
-[[plant.edit]]
-file = "crates/cf-e2e/src/live/agents.rs"
-find = '''            row.machine == machine && providers.iter().any(|name| name == row.provider)'''
-replace = '''            providers.iter().any(|name| name == row.provider)'''
-
-[[plant]]
-name = "matrix: any login on a test machine gets its Pi model, whatever the login is"
-meant = "pi_is_never_given_another_model_than_the_cheap_one_or_the_named_one_by_chance"
-runs = ["agents-lib"]
-
-[[plant.edit]]
-file = "crates/cf-e2e/src/live/agents.rs"
-find = '''            row.machine == machine && providers.iter().any(|name| name == row.provider)'''
-replace = '''            row.machine == machine'''
-
-[[plant]]
-name = "matrix: the owner's Mac gets a test machine's Pi model"
-meant = "pi_is_never_given_another_model_than_the_cheap_one_or_the_named_one_by_chance"
-runs = ["agents-lib"]
-
-[[plant.edit]]
-file = "crates/cf-e2e/src/live/agents.rs"
-find = '''        let Some(providers) = pi_providers else {
-            return self;
-        };'''
-replace = '''        let machine = machine.or(Some("zeewin2"));
-        let Some(providers) = pi_providers else {
-            return self;
-        };'''
-
-[[plant]]
-name = "matrix: the run does not say which model Pi runs on, or why"
-meant = "a_test_machine_whose_pi_has_no_openrouter_login_runs_pi_on_the_model_the_kit_names_for_it_and_says_so"
-runs = ["agents-lib"]
-
-[[plant.edit]]
-file = "crates/cf-e2e/src/live/agents.rs"
-find = '''        self.notes.push(format!('''
-replace = '''        let _ = (format!('''
-
-[[plant]]
-name = "matrix: the note on Pi's model leaves out that it spends no usage credits"
-meant = "a_test_machine_whose_pi_has_no_openrouter_login_runs_pi_on_the_model_the_kit_names_for_it_and_says_so"
-runs = ["agents-lib"]
-
-[[plant.edit]]
-file = "crates/cf-e2e/src/live/agents.rs"
-find = '''        machine: Some("zeewin2"),
-        provider: "openai",
-        model: "openai/gpt-5.6-luna",
-        effort: None,
-        cheap: "a ChatGPT subscription's allowance, no usage credits",'''
-replace = '''        machine: Some("zeewin2"),
-        provider: "openai",
-        model: "openai/gpt-5.6-luna",
-        effort: None,
-        cheap: "a ChatGPT subscription's allowance",'''
-
-# ----------------------------------------------------------- Pi on the owner's Mac (T-1172)
 
 [[plant]]
 name = "matrix: a person's Pi window drops the proxy's variables"

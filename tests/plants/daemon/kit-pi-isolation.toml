@@ -20,6 +20,15 @@ k4-models = ["cargo", "test", "--offline", "-p", "cf-e2e", "--test", "live_model
 k4-sinks = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::tests::a_runs_first_line"]
 k4-sweep = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "rig::sweep::tests::a_dead_runs_pi_root"]
 k4-found = ["cargo", "test", "--offline", "-p", "cf-harness", "--features", "test-support", "--lib", "tooling::tests::found"]
+k4-sweep-r3 = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "rig::sweep::tests::a_"]
+k4-guard = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::isolation::tests::the_pi_guard"]
+k4-kept-install = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::own_pi::tests::a_failed_install"]
+k4-kept-version = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::own_pi::tests::a_failed_version_read"]
+k4-kept-question = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::ask::tests::a_failed_pi_question"]
+k4-kept-mask = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::pi_kept::tests"]
+k4-kept-root = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::own_pi::tests::a_kept_pi_root"]
+k4-parse = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::agents::tests::a_refused_models_piece"]
+k4-models-flag = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::tests::live_models_takes"]
 
 [[plant]]
 name = "kit pi own, row 1: the seal lets PI_MANAGED_INSTALL_ROOT through"
@@ -516,13 +525,17 @@ replace = '''                Ok(_) => {}'''
 
 [[plant]]
 name = "kit pi own, row 14: a failed npm install says what npm wrote"
-meant = "a_failed_install_is_said_by_its_code_and_what_npm_wrote_stays_in_the_root"
+meant = "a_failed_install_is_said_by_its_code_and_keeps_what_npm_wrote_masked_in_the_report_folder"
 runs = ["k4-own-pi"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/door/npm.rs"
-find = '''    Ok(Installed { code: ran.code })'''
-replace = '''    Err(crate::Error::Daemon(format!("{}{}", ran.stdout, ran.stderr)))'''
+find = '''    Ok(Installed {
+        code: ran.code,'''
+replace = '''    return Err(crate::Error::Daemon(format!("{}{}", ran.stdout, ran.stderr)));
+    #[allow(unreachable_code)]
+    Ok(Installed {
+        code: ran.code,'''
 
 [[plant]]
 name = "kit pi own, row 14: a Pi model of the caller's is said as it came"
@@ -663,3 +676,245 @@ runs = ["k4-own-pi"]
 file = "crates/cf-e2e/src/process.rs"
 find = '''        if program == crate::door::spawn::Program::Harness("pi") || starts_pi {'''
 replace = '''        if false && (program == crate::door::spawn::Program::Harness("pi") || starts_pi) {'''
+
+[[plant]]
+name = "kit pi own, round 3: the guard reads settings.json's bytes"
+meant = "the_pi_guard_reads_no_file_and_lists_no_folder_of_the_owners_pi_folder"
+runs = ["k4-guard"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/isolation.rs"
+find = '''            login_watched: watched.clone(),'''
+replace = '''            login_watched: watched
+                .iter()
+                .filter(|file| !file.name().ends_with("settings.json"))
+                .cloned()
+                .collect(),'''
+
+[[plant]]
+name = "kit pi own, round 3: the guard does not watch the sessions folder"
+meant = "the_pi_guard_reads_no_file_and_lists_no_folder_of_the_owners_pi_folder"
+runs = ["k4-guard"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/isolation.rs"
+find = '''const PI_WATCHED: [(&str, &str); 5] = ['''
+replace = '''const PI_WATCHED: [(&str, &str); 4] = ['''
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/isolation.rs"
+find = '''    ("sessions", "the sessions folder"),
+'''
+replace = ''''''
+
+[[plant]]
+name = "kit pi own, round 3: the guard's first look is taken when the home is made, after the install"
+meant = "the_pi_guards_first_look_is_before_the_install_and_the_login_file_is_opened_once"
+runs = ["k4-guard"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/isolation.rs"
+find = '''            .take()
+            .unwrap_or_else(|| {'''
+replace = '''            .take()
+            .filter(|_| false)
+            .unwrap_or_else(|| {'''
+
+[[plant]]
+name = "kit pi own, round 3: the windows' home opens the login file again"
+meant = "the_pi_guards_first_look_is_before_the_install_and_the_login_file_is_opened_once"
+runs = ["k4-guard"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/isolation.rs"
+find = '''                let text = match &self.held_seed {'''
+replace = '''                let text = match &None::<String> {'''
+
+[[plant]]
+name = "kit pi own, round 3: the guard's line bypasses the run's captured output"
+meant = "the_pi_guard_reads_no_file_and_lists_no_folder_of_the_owners_pi_folder"
+runs = ["k4-guard"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/isolation.rs"
+find = '''            if let Some(evidence) = self.evidence() {
+                super::said(&evidence);
+            }'''
+replace = '''            if let Some(evidence) = self.evidence() {
+                eprintln!("{evidence}");
+            }'''
+
+[[plant]]
+name = "kit pi own, round 3: the sweep takes a root that holds no mark of its run"
+meant = "a_folder_with_a_pi_roots_name_and_no_mark_of_its_own_is_left_and_said_why"
+runs = ["k4-sweep-r3"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/door.rs"
+find = '''        if !marked {'''
+replace = '''        if false && !marked {'''
+
+[[plant]]
+name = "kit pi own, round 3: the mark does not name its folder"
+meant = "a_folder_with_a_pi_roots_name_and_no_mark_of_its_own_is_left_and_said_why"
+runs = ["k4-sweep-r3"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/ground.rs"
+find = '''        && folder == format!("folder {} {}", identity.0, identity.1)'''
+replace = '''        && folder.starts_with("folder ")'''
+
+[[plant]]
+name = "kit pi own, round 3: the sweep takes a root marked kept"
+meant = "a_pi_root_marked_kept_is_listed_and_left"
+runs = ["k4-sweep-r3"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/door.rs"
+find = '''        if fs::symlink_metadata(path.join(KEPT)).is_ok() {'''
+replace = '''        if false && fs::symlink_metadata(path.join(KEPT)).is_ok() {'''
+
+[[plant]]
+name = "kit pi own, round 3: the sweep skips the protected roots"
+meant = "a_pi_root_that_holds_a_protected_root_is_left"
+runs = ["k4-sweep-r3"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/door.rs"
+find = '''            &account::protected(),
+            &place::Grounded,'''
+replace = '''            &[],
+            &place::Grounded,'''
+
+[[plant]]
+name = "kit pi own, round 3: the door takes a live run's root"
+meant = "a_dead_runs_pi_root_is_listed_and_taken_and_a_live_runs_is_left"
+runs = ["k4-sweep-r3"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/door.rs"
+find = '''        if crate::process::is_alive(pid) {
+            return left("the run that made it is still there");'''
+replace = '''        if false && crate::process::is_alive(pid) {
+            return left("the run that made it is still there");'''
+
+[[plant]]
+name = "kit pi own, round 3: the sweep takes a root a process uses"
+meant = "a_dead_runs_pi_root_a_process_works_in_is_listed_and_left"
+runs = ["k4-sweep-r3"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/door.rs"
+find = '''        if !used_by_none {
+            return left("a process may use it");'''
+replace = '''        if false && !used_by_none {
+            return left("a process may use it");'''
+
+[[plant]]
+name = "kit pi own, round 3: a failed install keeps nothing"
+meant = "a_failed_install_is_said_by_its_code_and_keeps_what_npm_wrote_masked_in_the_report_folder"
+runs = ["k4-kept-install"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/own_pi.rs"
+find = '''        if installed.code != Some(0) {
+            // What npm said'''
+replace = '''        if installed.code != Some(0) && false {
+            // What npm said'''
+
+[[plant]]
+name = "kit pi own, round 3: a failed version read keeps nothing"
+meant = "a_failed_version_read_keeps_pis_code_and_streams_masked_in_the_report_folder"
+runs = ["k4-kept-version"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/own_pi.rs"
+find = '''        if ran.code != Some(0) || said != own.version {
+            super::pi_kept::keep('''
+replace = '''        if ran.code != Some(0) || said != own.version {
+            #[cfg(any())]
+            super::pi_kept::keep('''
+
+[[plant]]
+name = "kit pi own, round 3: a failed question to Pi keeps nothing"
+meant = "a_failed_pi_question_keeps_the_helpers_words_masked_and_another_harnesss_keeps_none"
+runs = ["k4-kept-question"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/ask.rs"
+find = '''    if answer.is_err() && pi_question(body).is_some() {'''
+replace = '''    if answer.is_err() && pi_question(body).is_some() && false {'''
+
+[[plant]]
+name = "kit pi own, round 3: what a failed step keeps is not masked"
+meant = "a_failed_install_is_said_by_its_code_and_keeps_what_npm_wrote_masked_in_the_report_folder"
+runs = ["k4-kept-install"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/pi_kept.rs"
+find = '''    cf_engine::quotable(&text)'''
+replace = '''    text'''
+
+[[plant]]
+name = "kit pi own, round 3: the run's login values stay in what a failed step keeps"
+meant = "what_a_failed_step_keeps_holds_no_token_and_no_value_of_the_runs_login"
+runs = ["k4-kept-mask"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/pi_kept.rs"
+find = '''        text = text.replace(value.as_str(), HIDDEN);'''
+replace = '''        let _ = (value, HIDDEN);'''
+
+[[plant]]
+name = "kit pi own, round 3: a kept root keeps the install's login"
+meant = "a_kept_pi_root_is_marked_kept_and_holds_no_copy_of_a_login"
+runs = ["k4-kept-root"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/ground.rs"
+find = '''        copies.push(self.path().join("agent/auth.json"));
+'''
+replace = ''''''
+
+[[plant]]
+name = "kit pi own, round 3: a kept root keeps the windows' home"
+meant = "a_kept_pi_root_is_marked_kept_and_holds_no_copy_of_a_login"
+runs = ["k4-kept-root"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/ground.rs"
+find = '''                    .is_some_and(|name| name.starts_with(crate::live::isolation::PREFIX))'''
+replace = '''                    .is_some_and(|name| name.starts_with("no-such-prefix"))'''
+
+[[plant]]
+name = "kit pi own, round 3: the models suite says Pi's list state as it came"
+meant = "the_suite_says_pis_list_state_from_a_closed_list"
+runs = ["k4-models"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/tests/live_models.rs"
+find = '''    match freshness["state"].as_str() {
+        Some("fresh") => "fresh",'''
+replace = '''    match freshness["state"].as_str() {
+        Some(word) if word.contains("MARK") => Box::leak(word.to_owned().into_boxed_str()),
+        Some("fresh") => "fresh",'''
+
+[[plant]]
+name = "kit pi own, round 3: a refused --models piece is echoed"
+meant = "a_refused_models_piece_is_said_by_its_place_and_never_by_its_words"
+runs = ["k4-parse"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/agents.rs"
+find = '''"--models takes harness=model or harness=model:effort, and its piece {place} is not one"'''
+replace = '''"--models takes harness=model or harness=model:effort, and its piece {place} ({piece}) is not one"'''
+
+[[plant]]
+name = "kit pi own, round 3: live models takes another harness's --models"
+meant = "live_models_takes_a_models_flag_that_names_pis_model_alone"
+runs = ["k4-models-flag"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/mod.rs"
+find = '''    if parsed.named() != [Harness::Pi] {'''
+replace = '''    if parsed.named().is_empty() {'''
