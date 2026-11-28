@@ -1207,11 +1207,7 @@ runs = ["engine-role-change"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/dispatcher.rs"
-find = '''            if project.state == "open"
-                && !own
-                && !launch_owed
-                && participant.seat().is_chief()
-            {'''
+find = '''            if project.state == "open" && !own && !launch_owed && participant.seat().is_chief() {'''
 replace = '''            if project.state == "open" && !own && participant.seat().is_chief() {'''
 
 [[plant]]
