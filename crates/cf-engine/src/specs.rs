@@ -103,7 +103,7 @@ impl Dispatcher {
         let rules = project
             .staff_rules
             .as_deref()
-            .filter(|_| !(participant.seat().is_chief() && project.own_hands));
+            .filter(|_| !(participant.seat().coordinates() && project.own_hands));
         let instructions = with_staff_rules(instructions, &participant.role, rules);
         Ok(RoleText {
             specs,
@@ -121,7 +121,6 @@ impl Dispatcher {
         project: &ProjectView,
         participant: &ParticipantView,
     ) -> Option<SpecsSetting> {
-        // Specs stay the chief's: no lead has a section of them (design §9).
         if !participant.seat().is_chief() {
             return None;
         }
