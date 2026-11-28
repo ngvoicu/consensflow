@@ -234,8 +234,8 @@ runs = ["pts-extension"]
 
 [[plant.edit]]
 file = "hosts/pi-extension/consensflow-delivery.mjs"
-find = "        return PI_PACKAGES.has(found.name) && typeof found.version === 'string' ? found.version : null\n"
-replace = "        return typeof found.version === 'string' ? found.version : null\n"
+find = "        return PI_PACKAGES.has(found.name) && typeof found.version === 'string'\n"
+replace = "        return typeof found.version === 'string'\n"
 
 [[plant]]
 name = "pi turn state: a new instance inside a run says busy"
@@ -314,7 +314,7 @@ runs = ["pts-extension"]
 
 [[plant.edit]]
 file = "hosts/pi-extension/consensflow-delivery.mjs"
-find = "    return branch.slice(from).some((entry) => entry?.type === 'message' && entry.message?.role === 'assistant')\n"
+find = "    return branch\n      .slice(from)\n      .some((entry) => entry?.type === 'message' && entry.message?.role === 'assistant')\n"
 replace = "    return branch.slice(from).length > 0\n"
 
 # --- the reader ---

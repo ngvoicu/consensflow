@@ -1,5 +1,14 @@
 import { watch } from 'node:fs'
-import { access, mkdir, readdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises'
+import {
+  access,
+  mkdir,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  unlink,
+  writeFile,
+} from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 const MESSAGE_ID = /^m-[a-f0-9]{32}$/
@@ -120,7 +129,9 @@ export async function piVersionOf(script = process.argv[1]) {
         found = null
       }
       if (typeof found?.name === 'string') {
-        return PI_PACKAGES.has(found.name) && typeof found.version === 'string' ? found.version : null
+        return PI_PACKAGES.has(found.name) && typeof found.version === 'string'
+          ? found.version
+          : null
       }
       const parent = dirname(folder)
       if (parent === folder) break
@@ -627,7 +638,8 @@ export function createDeliveryExtension(
     } catch {
       return
     }
-    if (record?.id !== id || typeof record.text !== 'string' || !validExpiry(record.expiresAt)) return
+    if (record?.id !== id || typeof record.text !== 'string' || !validExpiry(record.expiresAt))
+      return
     const entry = { path, file, text: record.text, timer: null, done: false }
     pending.set(id, entry)
     sentId = id
@@ -654,9 +666,12 @@ export function createDeliveryExtension(
       return false
     }
     if (!Array.isArray(branch)) return false
-    const from = leaf === null || leaf === undefined ? 0 : branch.findIndex((entry) => entry?.id === leaf) + 1
+    const from =
+      leaf === null || leaf === undefined ? 0 : branch.findIndex((entry) => entry?.id === leaf) + 1
     if (from === 0 && leaf !== null && leaf !== undefined) return false
-    return branch.slice(from).some((entry) => entry?.type === 'message' && entry.message?.role === 'assistant')
+    return branch
+      .slice(from)
+      .some((entry) => entry?.type === 'message' && entry.message?.role === 'assistant')
   }
 
   pi.on('session_start', async (_event, ctx) => {

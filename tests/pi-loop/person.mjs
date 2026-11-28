@@ -26,7 +26,12 @@ export default function person(pi) {
       try {
         word = JSON.parse(readFileSync(loop.wordFile, 'utf8'))
       } catch {}
-      loop.seen.push({ event, idle: ctx.isIdle(), state: word?.state ?? null, ended: word?.ended ?? null })
+      loop.seen.push({
+        event,
+        idle: ctx.isIdle(),
+        state: word?.state ?? null,
+        ended: word?.ended ?? null,
+      })
       // A person's own entries first (the case's second form), then what the case asks.
       await loop.extras?.[event]?.(payload, ctx, pi)
       const act = loop.person?.[event]

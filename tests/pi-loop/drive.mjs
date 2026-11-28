@@ -18,7 +18,7 @@
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { userInfo } from 'node:os'
-import { join, resolve, dirname } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -26,7 +26,8 @@ const args = process.argv.slice(2)
 const recordAt = args.includes('--record') ? resolve(args[args.indexOf('--record') + 1]) : null
 const plain = args.filter((arg, at) => arg !== '--record' && args[at - 1] !== '--record')
 const [piRoot, outRoot, ...only] = plain.map((arg, at) => (at < 2 ? resolve(arg) : arg))
-if (!piRoot || !outRoot) throw new Error('usage: drive.mjs <pi folder> <fresh output folder> [case …]')
+if (!piRoot || !outRoot)
+  throw new Error('usage: drive.mjs <pi folder> <fresh output folder> [case …]')
 // Pi reads its own folder under HOME (~/.pi) for what a session is not given, and walks up from
 // a session's folder for a project's resources: never the person's. HOME is the run's, and the
 // run's folders lie outside the account's home (TMPDIR's), with Pi's discovery of skills,
@@ -73,7 +74,13 @@ const gate = () => {
 const POLL_MS = 40
 /** How long one case may take before it is given up as failed. */
 const CASE_LIMIT_MS = 60_000
-const RUN_EVENTS = new Set(['before_agent_start', 'agent_start', 'turn_start', 'agent_end', 'agent_before_settle'])
+const RUN_EVENTS = new Set([
+  'before_agent_start',
+  'agent_start',
+  'turn_start',
+  'agent_end',
+  'agent_before_settle',
+])
 
 /** A person's extension's own entries, inside the open turn and after its end: the second form. */
 const EXTRAS = {
@@ -91,7 +98,10 @@ const LAUNCH = 'launch-loop'
  */
 // Each case runs in two forms: plain, and with a person's extension's own entries.
 let form = 'plain'
-async function open(base, { person = {}, ours = {}, retry = true, tokensPerSecond, resume, manager, start } = {}) {
+async function open(
+  base,
+  { person = {}, ours = {}, retry = true, tokensPerSecond, resume, manager, start } = {},
+) {
   const name = `${base}-${form}`
   const extras = form === 'extras'
   const dir = join(outRoot, name)
@@ -148,10 +158,15 @@ async function open(base, { person = {}, ours = {}, retry = true, tokensPerSecon
     settingsManager,
     resourceLoader: loader,
     ...(start ? { sessionStartEvent: start } : {}),
-    sessionManager: manager ?? (resume ? pc.SessionManager.open(resume, sessions) : pc.SessionManager.create(dir, sessions)),
+    sessionManager:
+      manager ??
+      (resume ? pc.SessionManager.open(resume, sessions) : pc.SessionManager.create(dir, sessions)),
   })
   // The TUI's mode, with a screen that draws nothing: ConsensFlow's consumer sends only there.
-  const ui = new Proxy({}, { get: (_target, key) => (key === 'then' ? undefined : () => undefined) })
+  const ui = new Proxy(
+    {},
+    { get: (_target, key) => (key === 'then' ? undefined : () => undefined) },
+  )
   await session.bindExtensions({ mode: 'tui', uiContext: ui })
   session.agent.streamFunction = faux.provider.streamSimple
   // A login is Pi's own business: the stand-in needs none.
@@ -174,12 +189,18 @@ async function open(base, { person = {}, ours = {}, retry = true, tokensPerSecon
   }
   const rows = () => {
     const at = file()
-    return at === null ? [] : readFileSync(at, 'utf8').trim().split('\n').map((row) => JSON.parse(row))
+    return at === null
+      ? []
+      : readFileSync(at, 'utf8')
+          .trim()
+          .split('\n')
+          .map((row) => JSON.parse(row))
   }
   const until = async (what, limit = 5_000) => {
     const deadline = Date.now() + limit
     while (!what()) {
-      if (Date.now() > deadline) throw new Error(`${name}: timed out; word ${JSON.stringify(word())}`)
+      if (Date.now() > deadline)
+        throw new Error(`${name}: timed out; word ${JSON.stringify(word())}`)
       await wait(5)
     }
   }
@@ -192,28 +213,44 @@ async function open(base, { person = {}, ours = {}, retry = true, tokensPerSecon
     // Whatever the case: at every hook of a run in the person's extension, the word says
     // `working` from the line on; before it there is never a word.
     for (const seen of loop.seen) {
-      if (worded && RUN_EVENTS.has(seen.event)) assert.equal(seen.state, 'working', `${name}: ${seen.event} read ${seen.state}`)
+      if (worded && RUN_EVENTS.has(seen.event))
+        assert.equal(seen.state, 'working', `${name}: ${seen.event} read ${seen.state}`)
     }
     if (!worded) {
       // A Pi before the line: no word is ever written, from the session's start on.
       assert.equal(word(), null, `${name}: no word`)
-      assert.ok(states.every((state) => state === null), `${name}: a word was written: ${states}`)
+      assert.ok(
+        states.every((state) => state === null),
+        `${name}: a word was written: ${states}`,
+      )
     }
     if (recordAt !== null && moments.length > 0) {
       for (const [at, kept] of moments.entries()) {
         const folder = join(recordAt, name, `${String(at + 1).padStart(2, '0')}-${kept.label}`)
         mkdirSync(folder, { recursive: true })
         // Kept with no path of this machine's: Pi's folder and the run's are named, not spelled.
-        const scrub = (text) => text.replaceAll(packageDir, '<pi>').replaceAll(piRoot, '<pi>').replaceAll(outRoot, '<run>')
+        const scrub = (text) =>
+          text
+            .replaceAll(packageDir, '<pi>')
+            .replaceAll(piRoot, '<pi>')
+            .replaceAll(outRoot, '<run>')
         if (kept.rows.length > 0) {
           // Pi's system message (its prompt and tools, kilobytes each) kept in shape only: the
           // reader reads it as an entry a request can follow, and nothing of what it says.
           const short = (row) =>
             row.message?.role === 'system'
-              ? { ...row, message: { ...row.message, sections: {}, toolsAdded: (row.message.toolsAdded ?? []).map((t) => ({ name: t.name })) } }
+              ? {
+                  ...row,
+                  message: {
+                    ...row.message,
+                    sections: {},
+                    toolsAdded: (row.message.toolsAdded ?? []).map((t) => ({ name: t.name })),
+                  },
+                }
               : row
           const text = scrub(kept.rows.map((r) => `${JSON.stringify(short(r))}\n`).join(''))
-          if (text.includes(userInfo().username)) throw new Error(`${name}: a path of this machine's is left in the record`)
+          if (text.includes(userInfo().username))
+            throw new Error(`${name}: a path of this machine's is left in the record`)
           writeFileSync(join(folder, 'hazy-ridge.jsonl'), text)
         }
         // The word as written, but its process's number, which names a process of this machine's.
@@ -261,7 +298,10 @@ const CASES = {
     // Finding 16: the moment inside `agent_settled`, after this extension's handler, kept for a
     // window that goes away before the next pass.
     const at = await open('stop', {
-      person: { agent_settled: () => void at.moment('settling', { at: 'neither', gone: 'stop', words: 'Done.' }) },
+      person: {
+        agent_settled: () =>
+          void at.moment('settling', { at: 'neither', gone: 'stop', words: 'Done.' }),
+      },
     })
     await settles(at)
     at.moment('new-session', { at: 'rest', items: 0 })
@@ -275,7 +315,10 @@ const CASES = {
       assert.equal(settledSeen.ended, 1)
       // The end's leaf is the one Pi was at in our handler, before a person's entries after it.
       assert.equal(at.word().last.aborted, flag(false))
-      assert.ok(at.rows().some((row) => row.id === at.word().last.leaf), 'the last end names a leaf of the file')
+      assert.ok(
+        at.rows().some((row) => row.id === at.word().last.leaf),
+        'the last end names a leaf of the file',
+      )
       assert.equal(at.word().pid, process.pid)
     }
     await settles(at)
@@ -283,7 +326,9 @@ const CASES = {
     at.moment('answered', { at: 'rest', ended: 'stop' })
     if (worded) {
       assert.deepEqual(at.states.filter((s) => s !== null).slice(-2), ['working', 'rest'])
-      assert.ok(!at.states.includes('busy') || at.states.indexOf('busy') < at.states.indexOf('working'))
+      assert.ok(
+        !at.states.includes('busy') || at.states.indexOf('busy') < at.states.indexOf('working'),
+      )
     }
     await at.close()
   },
@@ -300,11 +345,17 @@ const CASES = {
           ? ai.fauxAssistantMessage(long)
           : ai.fauxAssistantMessage([
               ai.fauxText('Running the script now.'),
-              ai.fauxToolCall('bash', { command: `python3 - <<'PY'\n${'x = 1\n'.repeat(200)}` }, { id: 'c1' }),
+              ai.fauxToolCall(
+                'bash',
+                { command: `python3 - <<'PY'\n${'x = 1\n'.repeat(200)}` },
+                { id: 'c1' },
+              ),
             ]),
       ])
       const run = at.session.prompt('Run the long script')
-      await at.until(() => (worded ? at.word()?.state === 'working' : at.faux.state.callCount === 1))
+      await at.until(() =>
+        worded ? at.word()?.state === 'working' : at.faux.state.callCount === 1,
+      )
       await wait(150)
       await at.session.abort()
       await run
@@ -323,10 +374,16 @@ const CASES = {
     await settles(at)
     const held = gate()
     at.faux.setResponses([
-      ai.fauxAssistantMessage([ai.fauxText('Running the script now.'), ai.fauxToolCall('bash', { command: 'ls' }, { id: 'c1' })], {
-        stopReason: 'error',
-        errorMessage: '503 Service Unavailable: overloaded',
-      }),
+      ai.fauxAssistantMessage(
+        [
+          ai.fauxText('Running the script now.'),
+          ai.fauxToolCall('bash', { command: 'ls' }, { id: 'c1' }),
+        ],
+        {
+          stopReason: 'error',
+          errorMessage: '503 Service Unavailable: overloaded',
+        },
+      ),
       async () => {
         await held.shut
         return ai.fauxAssistantMessage('Retry finished.')
@@ -347,24 +404,44 @@ const CASES = {
     const cancel = await open('cancel-backoff', {})
     await settles(cancel)
     cancel.faux.setResponses([
-      ai.fauxAssistantMessage('Partial text', { stopReason: 'error', errorMessage: '503 Service Unavailable: overloaded' }),
+      ai.fauxAssistantMessage('Partial text', {
+        stopReason: 'error',
+        errorMessage: '503 Service Unavailable: overloaded',
+      }),
       ai.fauxAssistantMessage('never'),
     ])
-    cancel.session.settingsManager.getRetrySettings = () => ({ enabled: true, maxRetries: 2, baseDelayMs: 2_000, maxAgentDelayMs: 60_000 })
+    cancel.session.settingsManager.getRetrySettings = () => ({
+      enabled: true,
+      maxRetries: 2,
+      baseDelayMs: 2_000,
+      maxAgentDelayMs: 60_000,
+    })
     const cancelled = cancel.session.prompt('Run the long script')
-    await cancel.until(() => cancel.rows().some((row) => row.type === 'context_edit') || cancel.session.isRetrying)
+    await cancel.until(
+      () => cancel.rows().some((row) => row.type === 'context_edit') || cancel.session.isRetrying,
+    )
     await wait(3 * POLL_MS)
     if (worded) assert.equal(cancel.word().state, 'working', 'working in the backoff')
     cancel.session.abortRetry()
     await cancelled
     await settles(cancel)
     cancel.moment('cancelled', { at: 'rest', ended: 'aborted' })
-    if (worded) assert.equal(cancel.word().last.aborted, flag(false), "Pi's flag is false for a cancelled backoff")
+    if (worded)
+      assert.equal(
+        cancel.word().last.aborted,
+        flag(false),
+        "Pi's flag is false for a cancelled backoff",
+      )
     await cancel.close()
 
     const final = await open('final-error', { retry: false })
     await settles(final)
-    final.faux.setResponses([ai.fauxAssistantMessage('Partial text', { stopReason: 'error', errorMessage: '400 Invalid request.' })])
+    final.faux.setResponses([
+      ai.fauxAssistantMessage('Partial text', {
+        stopReason: 'error',
+        errorMessage: '400 Invalid request.',
+      }),
+    ])
     await final.session.prompt('Run the long script')
     await settles(final)
     final.moment('failed', { at: 'rest', ended: 'failed', failure: '400 Invalid request.' })
@@ -380,19 +457,30 @@ const CASES = {
       ours: { inHandMs: 400 },
     })
     await settles(at)
-    at.faux.setResponses([ai.fauxAssistantMessage('Answered the human.'), ai.fauxAssistantMessage('Answered ConsensFlow.')])
+    at.faux.setResponses([
+      ai.fauxAssistantMessage('Answered the human.'),
+      ai.fauxAssistantMessage('Answered ConsensFlow.'),
+    ])
     const human = at.session.prompt('The human typed this')
-    await at.until(() => (worded ? at.word()?.state === 'busy' : at.loop.seen.some((s) => s.event === 'input')))
+    await at.until(() =>
+      worded ? at.word()?.state === 'busy' : at.loop.seen.some((s) => s.event === 'input'),
+    )
     const sessionId = at.session.sessionManager.getSessionId()
     const id = envelope(at, sessionId, 'ConsensFlow words')
     await at.until(() => acked(at, id) !== null)
     assert.equal(acked(at, id).admitted, false, 'refused before send while a prompt is in hand')
     assert.equal(acked(at, id).reason, 'chief busy')
-    assert.ok(!at.states.slice(at.states.indexOf('busy')).includes('rest'), 'never rest while it is held')
+    assert.ok(
+      !at.states.slice(at.states.indexOf('busy')).includes('rest'),
+      'never rest while it is held',
+    )
     hold.open()
     await human
     await settles(at)
-    const users = at.rows().filter((r) => r.message?.role === 'user').map((r) => r.message.content[0].text)
+    const users = at
+      .rows()
+      .filter((r) => r.message?.role === 'user')
+      .map((r) => r.message.content[0].text)
     assert.deepEqual(users, ['The human typed this'])
 
     // A prompt another extension handled: no run begins; let go after the hold.
@@ -421,10 +509,12 @@ const CASES = {
     await settles(at)
     const states = at.states.length
     const compaction = at.session.compact().catch((cause) => cause)
-    await at.until(() => (worded ? at.word()?.state === 'busy' : !at.session.isIdle), 2_000).catch(async (cause) => {
-      console.error('compaction:', await compaction, JSON.stringify(at.loop.seen.slice(-4)))
-      throw cause
-    })
+    await at
+      .until(() => (worded ? at.word()?.state === 'busy' : !at.session.isIdle), 2_000)
+      .catch(async (cause) => {
+        console.error('compaction:', await compaction, JSON.stringify(at.loop.seen.slice(-4)))
+        throw cause
+      })
     await wait(5 * POLL_MS)
     assert.ok(!at.states.slice(states).includes('working'), 'a compaction is no run')
     at.moment('compaction-held', { at: 'neither' })
@@ -445,20 +535,29 @@ const CASES = {
         agent_settled: async (_e, _ctx, pi) => {
           if (once) return
           once = true
-          pi.sendMessage({ customType: 'keeper', content: 'Continue automatically', display: false }, { triggerTurn: true })
+          pi.sendMessage(
+            { customType: 'keeper', content: 'Continue automatically', display: false },
+            { triggerTurn: true },
+          )
         },
       },
       ours: { pollMs: 60_000 },
     })
     await settles(at).catch(() => {})
-    at.faux.setResponses([ai.fauxAssistantMessage('First answer done.'), ai.fauxAssistantMessage('Automatically continued.')])
+    at.faux.setResponses([
+      ai.fauxAssistantMessage('First answer done.'),
+      ai.fauxAssistantMessage('Automatically continued.'),
+    ])
     await at.session.prompt('Run the long script')
     await at.until(() => at.loop.seen.filter((s) => s.event === 'agent_settled').length === 2)
     await wait(2 * POLL_MS)
     if (worded) {
       const word = at.word()
       assert.equal(word.ended, 2)
-      const answers = at.rows().filter((row) => row.message?.role === 'assistant').map((row) => row.id)
+      const answers = at
+        .rows()
+        .filter((row) => row.message?.role === 'assistant')
+        .map((row) => row.id)
       assert.equal(word.last.leaf, answers.at(-1), "the last end is the second run's answer")
     }
     // The second run's first hook in the person's extension (before 1.2.0 a triggered run has no
@@ -481,13 +580,16 @@ const CASES = {
    * where Pi sets its run flag early. */
   async slow_start() {
     const at = await open('slow-start', {
-      person: { before_agent_start: async () => (await wait(2 * POLL_MS + POLL_MS / 2), undefined) },
+      person: {
+        before_agent_start: async () => (await wait(2 * POLL_MS + POLL_MS / 2), undefined),
+      },
     })
     await settles(at)
     at.faux.setResponses([ai.fauxAssistantMessage('Done.')])
     await at.session.prompt('Run the long script')
     await settles(at)
-    if (worded) assert.equal(at.word().ended, 1, `one run on ${VERSION}: ${JSON.stringify(at.word())}`)
+    if (worded)
+      assert.equal(at.word().ended, 1, `one run on ${VERSION}: ${JSON.stringify(at.word())}`)
     const slower = await open('slower-start', {
       person: { before_agent_start: async () => (await wait(6 * POLL_MS), undefined) },
     })
@@ -503,7 +605,6 @@ const CASES = {
     await slower.close()
   },
 
-
   /** Finding 7: a provider's own `aborted` (the local signal clear) with a queued follow-up, and
    * with an omission-only continuation from a person's `agent_before_settle`: one run, `working`
    * through the second request. */
@@ -518,7 +619,13 @@ const CASES = {
                   if (asked) return undefined
                   asked = true
                   return {
-                    entries: [{ type: 'context_edit', targetId: ctx.sessionManager.getLeafId(), replacement: null }],
+                    entries: [
+                      {
+                        type: 'context_edit',
+                        targetId: ctx.sessionManager.getLeafId(),
+                        replacement: null,
+                      },
+                    ],
                     continue: true,
                   }
                 },
@@ -529,8 +636,12 @@ const CASES = {
       const held = gate()
       at.faux.setResponses([
         async () => {
-          if (how === 'follow-up') await at.session.prompt('Previously queued words', { streamingBehavior: 'followUp' })
-          return ai.fauxAssistantMessage('The current answer', { stopReason: 'aborted', errorMessage: 'Remote request cancelled.' })
+          if (how === 'follow-up')
+            await at.session.prompt('Previously queued words', { streamingBehavior: 'followUp' })
+          return ai.fauxAssistantMessage('The current answer', {
+            stopReason: 'aborted',
+            errorMessage: 'Remote request cancelled.',
+          })
         },
         async () => {
           await held.shut
@@ -571,24 +682,37 @@ const CASES = {
         agent_settled: (_e, _ctx, pi) => {
           if (once) return
           once = true
-          pi.sendMessage({ customType: 'keeper', content: 'Continue automatically', display: false }, { triggerTurn: true })
+          pi.sendMessage(
+            { customType: 'keeper', content: 'Continue automatically', display: false },
+            { triggerTurn: true },
+          )
         },
       },
     })
     await settles(at)
     const held = gate()
     at.faux.setResponses([
-      ai.fauxAssistantMessage('Partial text', { stopReason: 'error', errorMessage: '503 Service Unavailable: overloaded' }),
+      ai.fauxAssistantMessage('Partial text', {
+        stopReason: 'error',
+        errorMessage: '503 Service Unavailable: overloaded',
+      }),
       async () => {
         await held.shut
         return ai.fauxAssistantMessage('Automatically continued.')
       },
     ])
-    at.session.settingsManager.getRetrySettings = () => ({ enabled: true, maxRetries: 2, baseDelayMs: 2_000, maxAgentDelayMs: 60_000 })
+    at.session.settingsManager.getRetrySettings = () => ({
+      enabled: true,
+      maxRetries: 2,
+      baseDelayMs: 2_000,
+      maxAgentDelayMs: 60_000,
+    })
     const run = at.session.prompt('Run the long script')
     await at.until(() => at.session.isRetrying)
     at.session.abortRetry()
-    await at.until(() => at.loop.seen.some((s) => s.event === 'agent_settled') && at.faux.state.callCount === 2)
+    await at.until(
+      () => at.loop.seen.some((s) => s.event === 'agent_settled') && at.faux.state.callCount === 2,
+    )
     await wait(2 * POLL_MS)
     if (worded) assert.deepEqual([at.word().state, at.word().ended], ['working', 1])
     at.moment('triggered-after-cancel', { at: 'work' })
@@ -614,7 +738,9 @@ const CASES = {
     // such as a title): each request is answered by what it asks for.
     const summaries = { asked: 0 }
     const answer = async (context) => {
-      const asked = JSON.stringify(context?.systemPrompt ?? '') + JSON.stringify(context?.messages?.at(-1) ?? '')
+      const asked =
+        JSON.stringify(context?.systemPrompt ?? '') +
+        JSON.stringify(context?.messages?.at(-1) ?? '')
       if (/summar/i.test(asked)) {
         summaries.asked += 1
         if (summaries.asked > 2) await summary.shut
@@ -641,11 +767,16 @@ const CASES = {
     clearInterval(sampler)
     // Between the run's end and the compaction, the word said `rest` only with the compaction's
     // word already written (the unit test holds the order exactly).
-    const ended = seenWithWord.findIndex((s, i) => i > 0 && !s.startsWith('working') && seenWithWord[i - 1].startsWith('working'))
+    const ended = seenWithWord.findIndex(
+      (s, i) => i > 0 && !s.startsWith('working') && seenWithWord[i - 1].startsWith('working'),
+    )
     const before = seenWithWord.slice(ended, seenWithWord.indexOf('busy+compacting', ended))
     if (worded) {
       assert.ok(!before.includes('rest'), JSON.stringify(seenWithWord))
-      assert.ok(!seenWithWord.slice(ended).some((s) => s.startsWith('working')), JSON.stringify(seenWithWord))
+      assert.ok(
+        !seenWithWord.slice(ended).some((s) => s.startsWith('working')),
+        JSON.stringify(seenWithWord),
+      )
     }
     await at.close()
   },
@@ -655,7 +786,10 @@ const CASES = {
   async resume() {
     const at = await open('resume-source', { tokensPerSecond: 40 })
     await settles(at)
-    at.faux.setResponses([ai.fauxAssistantMessage('Done.'), ai.fauxAssistantMessage('long words '.repeat(200))])
+    at.faux.setResponses([
+      ai.fauxAssistantMessage('Done.'),
+      ai.fauxAssistantMessage('long words '.repeat(200)),
+    ])
     await at.session.prompt('First')
     const run = at.session.prompt('Second')
     await at.until(() => at.faux.state.callCount === 2)
@@ -670,7 +804,10 @@ const CASES = {
       stop: text.split('\n').filter(Boolean).slice(0, -2).join('\n') + '\n',
       aborted: text,
     }
-    const rows = text.trim().split('\n').map((row) => JSON.parse(row))
+    const rows = text
+      .trim()
+      .split('\n')
+      .map((row) => JSON.parse(row))
     const last = rows.at(-1)
     leaves.user =
       text +
@@ -691,13 +828,15 @@ const CASES = {
     }
   },
 
-
   /** R3: Pi's own `/reload`, a new session and a switch back, each a new instance of the extension
    * in the same launch: the counts go on from the launch's, never back down. */
   async reload() {
     const at = await open('reload')
     await settles(at)
-    at.faux.setResponses([ai.fauxAssistantMessage('First run'), ai.fauxAssistantMessage('Second run')])
+    at.faux.setResponses([
+      ai.fauxAssistantMessage('First run'),
+      ai.fauxAssistantMessage('Second run'),
+    ])
     await at.session.prompt('First')
     await settles(at)
     const before = at.word()
@@ -705,13 +844,18 @@ const CASES = {
     if (worded) await at.until(() => at.word() !== null)
     else await wait(4 * POLL_MS)
     const after = at.word()
-    notes.push(`reload (${form}): events ${JSON.stringify(at.loop.seen.map((s) => s.event).slice(-4))}, ended ${before?.ended} → ${after?.ended}`)
+    notes.push(
+      `reload (${form}): events ${JSON.stringify(at.loop.seen.map((s) => s.event).slice(-4))}, ended ${before?.ended} → ${after?.ended}`,
+    )
     if (worded) {
       assert.equal(after.launchId, before.launchId)
       assert.equal(after.sessionId, before.sessionId)
     }
     if (worded) {
-      assert.ok(after.ended >= before.ended, `the count went down across /reload: ${before.ended} → ${after.ended}`)
+      assert.ok(
+        after.ended >= before.ended,
+        `the count went down across /reload: ${before.ended} → ${after.ended}`,
+      )
       assert.deepEqual(after.last, before.last, 'the last end of the same session stays')
     } else assert.deepEqual([before, after], [LATE, LATE], 'no word before or after')
     at.faux.setResponses([ai.fauxAssistantMessage('Second run')])
@@ -728,7 +872,10 @@ const CASES = {
     await first.session.prompt('first run')
     await settles(first)
     const original = first.word()
-    const services = { cwd: first.session.sessionManager.getCwd(), agentDir: join(outRoot, `runtime-agent-${form}`) }
+    const services = {
+      cwd: first.session.sessionManager.getCwd(),
+      agentDir: join(outRoot, `runtime-agent-${form}`),
+    }
     let serial = 0
     let active
     const runtime = new pc.AgentSessionRuntime(first.session, services, async (options) => {
@@ -758,10 +905,19 @@ const CASES = {
     await runtime.switchSession(previous)
     await first.until(() => first.word()?.sessionId === original.sessionId)
     const back = first.word()
-    notes.push(`switch (${form}): ended ${original.ended} → new session ${fresh.ended} → back ${back.ended}`)
-    assert.ok(fresh.ended >= original.ended && back.ended >= original.ended, `counts went down: ${original.ended}, ${fresh.ended}, ${back.ended}`)
+    notes.push(
+      `switch (${form}): ended ${original.ended} → new session ${fresh.ended} → back ${back.ended}`,
+    )
+    assert.ok(
+      fresh.ended >= original.ended && back.ended >= original.ended,
+      `counts went down: ${original.ended}, ${fresh.ended}, ${back.ended}`,
+    )
     assert.equal(fresh.last, null, 'a new session has no last end of its own')
-    assert.equal(back.last, null, 'nor the session switched back to: its end was in another instance')
+    assert.equal(
+      back.last,
+      null,
+      'nor the session switched back to: its end was in another instance',
+    )
     await active?.close()
     await first.close()
   },
@@ -774,10 +930,20 @@ const CASES = {
     let entered = false
     const at = await open('watcher-events', {
       ours: { pollMs: 1000 },
-      person: { before_agent_start: async () => { if (!entered) { entered = true; await release.shut } } },
+      person: {
+        before_agent_start: async () => {
+          if (!entered) {
+            entered = true
+            await release.shut
+          }
+        },
+      },
     })
     await settles(at)
-    at.faux.setResponses([ai.fauxAssistantMessage('Answer one'), ai.fauxAssistantMessage('Answer two')])
+    at.faux.setResponses([
+      ai.fauxAssistantMessage('Answer one'),
+      ai.fauxAssistantMessage('Answer two'),
+    ])
     const pending = at.session.prompt('human request')
     await at.until(() => entered)
     for (let i = 0; i < 6; i += 1) {
@@ -788,7 +954,11 @@ const CASES = {
     await wait(900)
     const during = acked(at, id)
     if (worded) {
-      assert.equal(at.word().state, 'working', `a run held in its start for under a second: ${JSON.stringify(at.word())}`)
+      assert.equal(
+        at.word().state,
+        'working',
+        `a run held in its start for under a second: ${JSON.stringify(at.word())}`,
+      )
       assert.equal(at.word().ended, 0)
       assert.equal(during, null, 'no board message goes in while the run is held')
     }
@@ -797,9 +967,15 @@ const CASES = {
     await settles(at)
     await wait(1_500)
     await settles(at)
-    const users = at.rows().filter((r) => r.message?.role === 'user').map((r) => JSON.stringify(r.message.content))
+    const users = at
+      .rows()
+      .filter((r) => r.message?.role === 'user')
+      .map((r) => JSON.stringify(r.message.content))
     if (worded) assert.ok(users[0].includes('human request'), `the person's prompt first: ${users}`)
-    else notes.push(`no word, start held 0.9 s (${form}): board message during the hold ${JSON.stringify(during)}; user messages in order ${users.join(' | ')}`)
+    else
+      notes.push(
+        `no word, start held 0.9 s (${form}): board message during the hold ${JSON.stringify(during)}; user messages in order ${users.join(' | ')}`,
+      )
     await at.close()
   },
 
@@ -810,7 +986,10 @@ const CASES = {
     await settles(b)
     b.faux.setResponses([
       ai.fauxAssistantMessage('First answer'),
-      ai.fauxAssistantMessage('Partial answer', { stopReason: 'error', errorMessage: 'Final provider error' }),
+      ai.fauxAssistantMessage('Partial answer', {
+        stopReason: 'error',
+        errorMessage: 'Final provider error',
+      }),
     ])
     await b.session.prompt('First prompt')
     await settles(b)
@@ -828,7 +1007,10 @@ const CASES = {
     const f = await open('tree-abort', { retry: false, tokensPerSecond: 40 })
     await settles(f)
     f.faux.setResponses([
-      ai.fauxAssistantMessage('Partial answer', { stopReason: 'error', errorMessage: '400 Invalid request.' }),
+      ai.fauxAssistantMessage('Partial answer', {
+        stopReason: 'error',
+        errorMessage: '400 Invalid request.',
+      }),
       ai.fauxAssistantMessage('long words '.repeat(200)),
     ])
     await f.session.prompt('First prompt')
@@ -865,19 +1047,32 @@ const CASES = {
         await at.until(() => at.loop.seen.some((s) => s.event === 'agent_settled'))
       },
       'user-message': async (at) => {
-        at.loop.api.sendUserMessage('From a person\'s extension')
+        at.loop.api.sendUserMessage("From a person's extension")
         await at.until(() => at.loop.seen.some((s) => s.event === 'agent_settled'))
       },
       triggered: async (at) => {
-        at.loop.api.sendMessage({ customType: 'keeper', content: 'Go on', display: false }, { triggerTurn: true })
+        at.loop.api.sendMessage(
+          { customType: 'keeper', content: 'Go on', display: false },
+          { triggerTurn: true },
+        )
         await at.until(() => at.loop.seen.some((s) => s.event === 'agent_settled'))
       },
-      'follow-up': (at) => at.session.prompt('A follow-up at rest', { streamingBehavior: 'followUp' }),
+      'follow-up': (at) =>
+        at.session.prompt('A follow-up at rest', { streamingBehavior: 'followUp' }),
     }
     for (const [way, start] of Object.entries(ways)) {
-      const at = await open(`begins-${way}`, { person: { session_start: (_e, _ctx, pi) => void (globalThis.__piLoop.api = pi) } })
+      const at = await open(`begins-${way}`, {
+        person: {
+          session_start: (_e, _ctx, pi) => {
+            globalThis.__piLoop.api = pi
+          },
+        },
+      })
       await settles(at)
-      at.faux.setResponses([ai.fauxAssistantMessage('Done.'), ai.fauxAssistantMessage('Done again.')])
+      at.faux.setResponses([
+        ai.fauxAssistantMessage('Done.'),
+        ai.fauxAssistantMessage('Done again.'),
+      ])
       await start(at)
       await settles(at)
       const hadStart = at.loop.seen.some((s) => s.event === 'before_agent_start')
@@ -889,7 +1084,9 @@ const CASES = {
       await settles(at)
       if (worded) assert.deepEqual([at.word().state, at.word().ended >= 2], ['rest', true], way)
       else assert.deepEqual(at.word(), LATE, `${way}, then typed`)
-      notes.push(`begins ${way} (${form}): before_agent_start ${hadStart ? 'seen' : 'not seen'}; Pi idle there: ${JSON.stringify(at.loop.seen.filter((s) => s.event === 'before_agent_start').map((s) => s.idle))}; word after ${JSON.stringify(after?.state ?? after)}`)
+      notes.push(
+        `begins ${way} (${form}): before_agent_start ${hadStart ? 'seen' : 'not seen'}; Pi idle there: ${JSON.stringify(at.loop.seen.filter((s) => s.event === 'before_agent_start').map((s) => s.idle))}; word after ${JSON.stringify(after?.state ?? after)}`,
+      )
       await at.close()
     }
   },
@@ -910,10 +1107,18 @@ const CASES = {
       ours: { inHandMs: 5_000 },
     })
     await settles(at)
-    at.faux.setResponses([ai.fauxAssistantMessage('Answered the human.'), ai.fauxAssistantMessage('Answered ConsensFlow.')])
+    at.faux.setResponses([
+      ai.fauxAssistantMessage('Answered the human.'),
+      ai.fauxAssistantMessage('Answered ConsensFlow.'),
+    ])
     const human = at.session.prompt('The human typed this')
-    await at.until(() => (worded ? at.word()?.held != null : at.loop.seen.some((s) => s.event === 'input')))
-    reloading = at.session.reload().then(() => 'reloaded', (cause) => `refused: ${cause?.message ?? cause}`)
+    await at.until(() =>
+      worded ? at.word()?.held != null : at.loop.seen.some((s) => s.event === 'input'),
+    )
+    reloading = at.session.reload().then(
+      () => 'reloaded',
+      (cause) => `refused: ${cause?.message ?? cause}`,
+    )
     const reloaded = await reloading
     if (!worded) {
       // No word, nothing of the held prompt reaches the new instance: Pi's idleness gates, as on
@@ -930,12 +1135,19 @@ const CASES = {
     await at.until(() => acked(at, id) !== null)
     const during = { word: at.word()?.state, ack: acked(at, id) }
     notes.push(`reload while held (${form}): ${reloaded}; then ${JSON.stringify(during)}`)
-    assert.equal(during.ack.admitted, false, `refused while the prompt is held: ${JSON.stringify(during)}`)
+    assert.equal(
+      during.ack.admitted,
+      false,
+      `refused while the prompt is held: ${JSON.stringify(during)}`,
+    )
     assert.equal(during.ack.reason, 'chief busy')
     hold.open()
     await human
     await settles(at)
-    const users = at.rows().filter((r) => r.message?.role === 'user').map((r) => r.message.content[0].text)
+    const users = at
+      .rows()
+      .filter((r) => r.message?.role === 'user')
+      .map((r) => r.message.content[0].text)
     assert.deepEqual(users, ['The human typed this'])
     await at.close()
   },
@@ -954,7 +1166,9 @@ const CASES = {
     const at = await open('tree-while-busy', {
       ours: { pollMs: 200 },
       person: {
-        session_start: (_e, _ctx, pi) => void (globalThis.__piLoop.api = pi),
+        session_start: (_e, _ctx, pi) => {
+          globalThis.__piLoop.api = pi
+        },
         session_before_tree: async () => {
           entered = true
           await leave.shut
@@ -969,9 +1183,14 @@ const CASES = {
       },
     })
     await settles(at)
-    at.faux.setResponses(Array.from({ length: 7 }, (_, i) => ai.fauxAssistantMessage(`Answer ${i}`)))
+    at.faux.setResponses(
+      Array.from({ length: 7 }, (_, i) => ai.fauxAssistantMessage(`Answer ${i}`)),
+    )
     for (let i = 1; i <= 2; i += 1) {
-      at.loop.api.sendMessage({ customType: 'seed', content: `Start ${i}`, display: true }, { triggerTurn: true })
+      at.loop.api.sendMessage(
+        { customType: 'seed', content: `Start ${i}`, display: true },
+        { triggerTurn: true },
+      )
       await at.until(() => at.loop.seen.filter((s) => s.event === 'agent_settled').length === i)
       await settles(at)
     }
@@ -981,11 +1200,15 @@ const CASES = {
     const idleInTree = at.session.isIdle
     at.loop.api.sendUserMessage('Prompt during navigation')
     // The person's message runs during the navigation on some Pis, after it on others.
-    await at.until(() => at.loop.seen.filter((s) => s.event === 'agent_settled').length >= 3, 3_000).catch(() => {})
+    await at
+      .until(() => at.loop.seen.filter((s) => s.event === 'agent_settled').length >= 3, 3_000)
+      .catch(() => {})
     leave.open()
     await navigating
     // Some Pis drop a message sent while the tree is busy.
-    await at.until(() => at.loop.seen.filter((s) => s.event === 'agent_settled').length >= 3, 2_000).catch(() => {})
+    await at
+      .until(() => at.loop.seen.filter((s) => s.event === 'agent_settled').length >= 3, 2_000)
+      .catch(() => {})
     await settles(at)
     slowNow = true
     const prompt = at.session.prompt('Held subsequent prompt')
@@ -996,13 +1219,19 @@ const CASES = {
     await wait(600)
     const ack = acked(at, id)
     if (worded) {
-      assert.deepEqual([during.state, during.begun > during.ended], ['working', true], `a run held in its start: ${JSON.stringify(during)}`)
+      assert.deepEqual(
+        [during.state, during.begun > during.ended],
+        ['working', true],
+        `a run held in its start: ${JSON.stringify(during)}`,
+      )
       assert.equal(ack, null, 'no board message goes in while the run is held')
     }
     slow.open()
     await prompt
     await settles(at)
-    notes.push(`tree while busy (${form}): Pi idle in the tree ${idleInTree}; first before_agent_start idle ${JSON.stringify(at.loop.seen.find((x) => x.event === 'before_agent_start')?.idle)}; during ${JSON.stringify(during)}; board message ${JSON.stringify(ack)}`)
+    notes.push(
+      `tree while busy (${form}): Pi idle in the tree ${idleInTree}; first before_agent_start idle ${JSON.stringify(at.loop.seen.find((x) => x.event === 'before_agent_start')?.idle)}; during ${JSON.stringify(during)}; board message ${JSON.stringify(ack)}`,
+    )
     await at.close()
   },
 
@@ -1050,7 +1279,10 @@ const CASES = {
       ])
       const prompt = at.session.prompt('Run the long script').catch((cause) => String(cause))
       await at.until(() => inputHeld)
-      const reloading = at.session.reload().then(() => 'reloaded', (cause) => `refused: ${cause}`)
+      const reloading = at.session.reload().then(
+        () => 'reloaded',
+        (cause) => `refused: ${cause}`,
+      )
       await at.until(() => shutting)
       if (order === 'during-shutdown') {
         const from = at.loop.seen.length
@@ -1061,7 +1293,9 @@ const CASES = {
         // The run's hooks that came while the old instance had shut down and before the new one
         // began read the old instance's last word: no instance of ours was there to write.
         const to = at.loop.seen.findIndex((s, i) => i >= from && s.event === 'session_start')
-        notes.push(`reload overlap (${form}): hooks between the two instances ${JSON.stringify(at.loop.seen.slice(from, to).map((s) => [s.event, s.state]))}`)
+        notes.push(
+          `reload overlap (${form}): hooks between the two instances ${JSON.stringify(at.loop.seen.slice(from, to).map((s) => [s.event, s.state]))}`,
+        )
         at.loop.seen.splice(from, Math.max(0, to - from))
       } else {
         await reloading
@@ -1072,7 +1306,12 @@ const CASES = {
       }
       await wait(5 * 200)
       const streaming = at.word()
-      if (worded) assert.deepEqual([streaming?.state, streaming?.begun > streaming?.ended], ['working', true], `${order}: ${JSON.stringify(streaming)}`)
+      if (worded)
+        assert.deepEqual(
+          [streaming?.state, streaming?.begun > streaming?.ended],
+          ['working', true],
+          `${order}: ${JSON.stringify(streaming)}`,
+        )
       model.open()
       await prompt
       await settles(at)
@@ -1098,7 +1337,12 @@ const CASES = {
       },
     })
     await settles(at)
-    at.faux.setResponses([ai.fauxAssistantMessage('Partial answer', { stopReason: 'error', errorMessage: '503 Service Unavailable: overloaded' })])
+    at.faux.setResponses([
+      ai.fauxAssistantMessage('Partial answer', {
+        stopReason: 'error',
+        errorMessage: '503 Service Unavailable: overloaded',
+      }),
+    ])
     const prompt = at.session.prompt('Run the long script')
     await at.until(() => ended)
     const cancel = at.session.abort()
@@ -1106,7 +1350,12 @@ const CASES = {
     await Promise.all([prompt, cancel])
     await settles(at)
     if (worded) assert.equal(at.word().last.aborted, true, "Pi's flag says aborted")
-    at.moment('refused', { at: 'rest', ended: 'failed', failure: '503 Service Unavailable: overloaded', quota: true })
+    at.moment('refused', {
+      at: 'rest',
+      ended: 'failed',
+      failure: '503 Service Unavailable: overloaded',
+      quota: true,
+    })
     await at.close()
   },
 
@@ -1128,7 +1377,10 @@ const CASES = {
       },
     })
     await settles(at)
-    at.faux.setResponses([ai.fauxAssistantMessage('Original response'), ai.fauxAssistantMessage('Retry response')])
+    at.faux.setResponses([
+      ai.fauxAssistantMessage('Original response'),
+      ai.fauxAssistantMessage('Retry response'),
+    ])
     const id = envelope(at, at.session.sessionManager.getSessionId(), 'Run the long script')
     await at.until(() => held)
     await at.session.reload()
@@ -1176,12 +1428,20 @@ const CASES = {
       },
     })
     await settles(at)
-    at.session.settingsManager.getRetrySettings = () => ({ enabled: true, maxRetries: 2, baseDelayMs: 4_000, maxAgentDelayMs: 60_000 })
+    at.session.settingsManager.getRetrySettings = () => ({
+      enabled: true,
+      maxRetries: 2,
+      baseDelayMs: 4_000,
+      maxAgentDelayMs: 60_000,
+    })
     at.session.subscribe((event) => {
       if (event.type === 'auto_retry_start') backoff = true
     })
     at.faux.setResponses([
-      ai.fauxAssistantMessage('', { stopReason: 'error', errorMessage: '503 Service Unavailable: overloaded' }),
+      ai.fauxAssistantMessage('', {
+        stopReason: 'error',
+        errorMessage: '503 Service Unavailable: overloaded',
+      }),
       ai.fauxAssistantMessage('Retry done'),
     ])
     const prompt = at.session.prompt('Run the long script')
@@ -1199,7 +1459,11 @@ const CASES = {
     await wait(5 * 200)
     const during = at.word()
     if (worded) {
-      assert.deepEqual([during?.state, during?.begun > during?.ended], ['working', true], `in the back-off: ${JSON.stringify(during)}`)
+      assert.deepEqual(
+        [during?.state, during?.begun > during?.ended],
+        ['working', true],
+        `in the back-off: ${JSON.stringify(during)}`,
+      )
       at.moment('backoff', { at: 'work' })
     }
     // The stop's Escape in the back-off: Pi cancels the retry.
@@ -1235,7 +1499,9 @@ const CASES = {
             await shutdown.shut
           }
         },
-        agent_settled: () => void (answered = true),
+        agent_settled: () => {
+          answered = true
+        },
       },
     })
     await settles(at)
@@ -1257,7 +1523,11 @@ const CASES = {
     await wait(5 * 200)
     const after = at.word()
     if (worded) {
-      assert.deepEqual([after?.state, after?.begun, after?.ended, after?.held], ['rest', 1, 1, null], `after the reload: ${JSON.stringify(after)}`)
+      assert.deepEqual(
+        [after?.state, after?.begun, after?.ended, after?.held],
+        ['rest', 1, 1, null],
+        `after the reload: ${JSON.stringify(after)}`,
+      )
       at.moment('answered', { at: 'rest', ended: 'stop', words: 'Done.' })
     }
     notes.push(`run inside the shutdown (${form}): ${JSON.stringify(after)}`)
@@ -1292,7 +1562,10 @@ for (const name of chosen) {
       await Promise.race([
         CASES[name](),
         new Promise((_, fail) => {
-          limit = setTimeout(() => fail(new Error(`${name} ${form}: no end in ${CASE_LIMIT_MS} ms`)), CASE_LIMIT_MS)
+          limit = setTimeout(
+            () => fail(new Error(`${name} ${form}: no end in ${CASE_LIMIT_MS} ms`)),
+            CASE_LIMIT_MS,
+          )
         }),
       ]).finally(() => clearTimeout(limit))
       results.push({ case: name, form, ok: true, ms: Date.now() - started })
