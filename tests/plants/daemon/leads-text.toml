@@ -61,9 +61,8 @@ meant = "a_lead_s_words_are_put_in_last_and_never_read_as_a_slot"
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "text", "lead::"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/roles.rs"
-find = "    let text = filled_without(chief::lead(!others.is_empty())?, staff, held, &NOT_A_LEADS, cf)?;"
+find = "    let text = filled_without(\n        chief::lead(!others.is_empty())?,\n        staff,\n        held,\n        &NOT_A_LEADS,\n        cf,\n    )?;"
 replace = "    let text = chief::lead(!others.is_empty())?.replacen(\"{{scope}}\", scope, 1);\n    let text = filled_without(text, staff, held, &NOT_A_LEADS, cf)?;"
-
 [[plant]]
 name = "leads text: claude opens a lead's window as a member's"
 meant = "a_leads_claude_window_is_opened_as_the_chiefs_and_never_as_a_members"
