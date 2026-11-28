@@ -947,9 +947,11 @@ pub fn installed_pi(seated: &super::seats::Seated, planned: Duration) -> Result<
     let owner = Account::this().named(&home, Purpose::Guard);
     let models = super::agents::asked_for(Harness::Pi)?;
     let model = models.of(Harness::Pi).name.clone();
-    // The seed, before anything is installed: a login that is missing, of a shape the kit does
-    // not take, or that runs short refuses the run here.
-    let kind = Isolation::seed_holds(&owner, std::slice::from_ref(&model), planned)?;
+    // Before anything of Pi is installed or started: the guard's first look at the owner's Pi
+    // folder, by metadata alone, and the seed, from the one read of the login file. A login that
+    // is missing, of a shape the kit does not take, or that runs short refuses the run here.
+    let before = Isolation::pi_before(&owner, std::slice::from_ref(&model), planned)?;
+    let kind = before.kind();
     let provider = super::isolation::provider_of(&model)
         .as_deref()
         .and_then(|provider| pin.catalog.provider(provider))
@@ -985,7 +987,7 @@ pub fn installed_pi(seated: &super::seats::Seated, planned: Duration) -> Result<
         }
     };
     drop(held);
-    let isolation = Isolation::of_own_pi(Arc::clone(&own), owner, &[model], planned);
+    let isolation = Isolation::of_own_pi(Arc::clone(&own), owner, before, &[model], planned);
     let mut installed =
         Installed::at(Harness::Pi, own.launcher(), &home).with_isolation(Arc::new(isolation));
     installed.own_pi = Some(own);

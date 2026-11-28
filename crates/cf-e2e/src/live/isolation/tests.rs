@@ -140,6 +140,30 @@ impl Owner {
         made
     }
 
+    /// What a run on `model` for `run` takes of the owner's Pi folder before the install.
+    fn pi_before(&self, model: &str, run: Duration) -> PiBefore {
+        Isolation::pi_before_on(
+            self.home.path(),
+            self.path(".pi/agent"),
+            &[model.to_owned()],
+            run,
+        )
+        .unwrap()
+    }
+
+    /// Pi's home given what was taken `before` the install, on `model` for `run`.
+    fn pi_seen(&self, before: PiBefore, model: &str, run: Duration) -> Isolation {
+        let mut made = Isolation::pi_seen(
+            self.home.path(),
+            self.path(".pi/agent"),
+            before,
+            &[model.to_owned()],
+            run,
+        );
+        made.parent = self.parent.path().to_path_buf();
+        made
+    }
+
     /// Pi's, on the models `models`, for a run of `run`.
     fn pi_on(&self, models: &[&str], run: Duration) -> Isolation {
         let models: Vec<String> = models.iter().map(|model| (*model).to_owned()).collect();
@@ -765,6 +789,16 @@ fn isolation_of(owner: &Owner, which: &str) -> Isolation {
     }
 }
 
+/// What a Pi run calls a watched file of the owner's: its role, never its path (K4 section 6).
+fn role_of(owner: &Owner, file: &Path) -> String {
+    let below = file.strip_prefix(owner.path(".pi/agent")).unwrap();
+    PI_WATCHED
+        .iter()
+        .find(|(name, _)| Path::new(name) == below)
+        .map(|(_, role)| (*role).to_owned())
+        .unwrap()
+}
+
 #[test]
 fn a_run_that_changes_a_file_of_the_owners_fails_naming_it_and_saying_none_of_what_it_holds() {
     for which in ["pi", "codex", "devin", "muse"] {
@@ -777,10 +811,14 @@ fn a_run_that_changes_a_file_of_the_owners_fails_naming_it_and_saying_none_of_wh
                 "{which}: nothing happened to the owner's"
             );
             let before = fs::read(&file).unwrap();
-            let shown = format!(
-                "~/{}",
-                file.strip_prefix(owner.home.path()).unwrap().display()
-            );
+            let shown = if which == "pi" {
+                role_of(&owner, &file)
+            } else {
+                format!(
+                    "~/{}",
+                    file.strip_prefix(owner.home.path()).unwrap().display()
+                )
+            };
             // The file written (a refresh, a trust table, a setting).
             crate::door::write(&file, format!("{SENTINEL}-written-by-the-run")).unwrap();
             let said = isolation.finish().unwrap_err().to_string();
@@ -788,20 +826,35 @@ fn a_run_that_changes_a_file_of_the_owners_fails_naming_it_and_saying_none_of_wh
                 said.contains(&format!("{shown} is not as it was")),
                 "{which}: {said}"
             );
-            assert!(
-                said.contains("THE OWNER'S") && said.contains("CHANGED DURING THE RUN"),
-                "{said}"
-            );
-            assert!(
-                said.contains(
-                    "Login files were compared by size, modification time and file identity only"
-                ),
-                "{said}"
-            );
-            assert!(
-                said.contains("the owner's own") && said.contains("could also have changed it"),
-                "the owner's own harness could have: {said}"
-            );
+            if which == "pi" {
+                assert!(
+                    said.starts_with("pi: THE GUARD FOUND THE OWNER'S PI FOLDER CHANGED DURING THE RUN, by the metadata alone of its files (none read): "),
+                    "{said}"
+                );
+                assert!(
+                    said.contains("the owner's own Pi could also have changed it"),
+                    "{said}"
+                );
+                assert!(
+                    !said.contains(".pi/agent") && !said.contains('\n'),
+                    "{said}"
+                );
+            } else {
+                assert!(
+                    said.contains("THE OWNER'S") && said.contains("CHANGED DURING THE RUN"),
+                    "{said}"
+                );
+                assert!(
+                    said.contains(
+                        "Login files were compared by size, modification time and file identity only"
+                    ),
+                    "{said}"
+                );
+                assert!(
+                    said.contains("the owner's own") && said.contains("could also have changed it"),
+                    "the owner's own harness could have: {said}"
+                );
+            }
             assert!(!said.contains(SENTINEL) && !said_anywhere(&said), "{said}");
             // The file gone.
             crate::door::remove(&file).unwrap();
@@ -820,6 +873,84 @@ fn a_run_that_changes_a_file_of_the_owners_fails_naming_it_and_saying_none_of_wh
             }
         }
     }
+}
+
+/// K4 round 3 (T-2455's first decision): the guard reads no file and lists no folder of the
+/// owner's Pi folder. With every watched file but the login unreadable and the sessions folder
+/// unlistable, a run that touched nothing is said as it was, in one fixed line through the run's
+/// captured output; a session written meanwhile, under any name, is seen by the folder's own
+/// metadata.
+#[test]
+fn the_pi_guard_reads_no_file_and_lists_no_folder_of_the_owners_pi_folder() {
+    let owner = Owner::new();
+    let sessions = owner.path(".pi/agent/sessions");
+    write(&sessions.join("--Users-me-Projects-app--/s.jsonl"), "{}");
+    let shut: Vec<PathBuf> = ["settings.json", "models.json", "mcp-auth.json", "sessions"]
+        .iter()
+        .map(|name| owner.path(".pi/agent").join(name))
+        .collect();
+    let mode_of = |path: &Path, mode: u32| {
+        crate::door::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    for path in &shut {
+        mode_of(path, 0o000);
+    }
+    let isolation = owner.pi("openrouter/x", hours(1));
+    isolation.made_at(at(NOW)).unwrap();
+    let (kept, said) = crate::live::capturing(|| isolation.finish());
+    for path in &shut {
+        let mode = if path.ends_with("sessions") {
+            0o700
+        } else {
+            0o600
+        };
+        mode_of(path, mode);
+    }
+    assert!(kept.is_ok(), "{kept:?}");
+    assert_eq!(said, [PI_AS_IT_WAS]);
+    // The owner's own Pi, or the run's, writes a session: the folder is not as it was.
+    write(&sessions.join("--Users-me-elsewhere--/s.jsonl"), "{}");
+    let said = isolation.finish().unwrap_err().to_string();
+    assert!(
+        said.contains("the sessions folder is not as it was"),
+        "{said}"
+    );
+    assert!(
+        !said.contains("elsewhere") && !said.contains(".pi/agent"),
+        "{said}"
+    );
+}
+
+/// K4 round 3: the guard's first look is taken before anything of Pi is installed or started, so a
+/// write by the install's own first start of Pi (its version read) is seen; and the owner's login
+/// file is opened once in the run, for the seed, which the windows' home is given from memory.
+#[test]
+fn the_pi_guards_first_look_is_before_the_install_and_the_login_file_is_opened_once() {
+    let owner = Owner::new();
+    LOGIN_OPENS.with(|opens| opens.set(0));
+    let before = owner.pi_before("openrouter/x", hours(1));
+    // The install's first start of Pi writes the owner's settings.
+    crate::door::write(
+        owner.path(".pi/agent/settings.json"),
+        "written at the install",
+    )
+    .unwrap();
+    let isolation = owner.pi_seen(before, "openrouter/x", hours(1));
+    let home = isolation.made_at(at(NOW)).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(
+            &fs::read_to_string(home.join("pi/agent/auth.json")).unwrap()
+        )
+        .unwrap(),
+        json!({ "openrouter": { "type": "api_key", "key": KEY } })
+    );
+    let said = isolation.finish().unwrap_err().to_string();
+    assert!(said.contains("settings.json is not as it was"), "{said}");
+    assert_eq!(
+        LOGIN_OPENS.with(std::cell::Cell::get),
+        1,
+        "the login file's opens"
+    );
 }
 
 #[test]
@@ -875,33 +1006,8 @@ fn a_file_the_run_makes_in_the_owners_folder_is_named_too() {
     isolation.made_at(at(NOW)).unwrap();
     write(&owner.path(".pi/agent/models.json"), "{}");
     let said = isolation.finish().unwrap_err().to_string();
-    assert!(said.contains("~/.pi/agent/models.json was made"), "{said}");
-}
-
-#[test]
-fn a_session_the_run_leaves_in_the_owners_pi_folder_is_the_runs_and_the_owners_own_is_not() {
-    let owner = Owner::new();
-    let isolation = owner.pi("openrouter/x", hours(1));
-    isolation.made_at(at(NOW)).unwrap();
-    let sessions = owner.path(".pi/agent/sessions");
-    // The owner's own Pi writes all day.
-    for own in ["--Users-me-Projects-app--", "--Users-me-.consensflow--"] {
-        write(&sessions.join(own).join("s.jsonl"), "{}");
-    }
-    assert!(isolation.finish().is_ok());
-    for run in [
-        "--Users-me-.consensflow-candidate-live-pi-parity--",
-        "--var-folders-ab-T-consensflow-integration-AbC-workspace--",
-    ] {
-        write(&sessions.join(run).join("s.jsonl"), "{}");
-        let said = isolation.finish().unwrap_err().to_string();
-        assert!(
-            said.contains(&format!("~/.pi/agent/sessions gained {run}")),
-            "{said}"
-        );
-        crate::door::remove(sessions.join(run)).unwrap();
-        assert!(isolation.finish().is_ok());
-    }
+    assert!(said.contains("models.json was made"), "{said}");
+    assert!(!said.contains(".pi/agent"), "{said}");
 }
 
 #[test]
@@ -922,11 +1028,7 @@ fn a_login_the_run_wrote_again_is_said_and_one_written_the_same_is_not() {
     .unwrap();
     let said = isolation.finish().unwrap_err().to_string();
     assert!(
-        said.contains("THE RUN'S PI WROTE ITS COPY OF THE LOGIN AGAIN"),
-        "{said}"
-    );
-    assert!(
-        said.contains("the run's Pi wrote a different login in the home's pi/agent/auth.json"),
+        said.contains("THE RUN'S PI WROTE ITS COPY OF THE LOGIN AGAIN in its home"),
         "{said}"
     );
     assert!(
@@ -938,43 +1040,41 @@ fn a_login_the_run_wrote_again_is_said_and_one_written_the_same_is_not() {
     assert!(isolation.finish().is_err());
     crate::door::remove(&login).unwrap();
     let said = isolation.finish().unwrap_err().to_string();
-    assert!(said.contains("pi/agent/auth.json"), "{said}");
+    assert!(said.contains("WROTE ITS COPY OF THE LOGIN AGAIN"), "{said}");
 }
 
 #[test]
 fn a_run_that_left_the_owners_setup_as_it_was_says_which_files_it_checked_by_a_hash_and_none_of_what_they_hold(
 ) {
     let owner = Owner::new();
-    let isolation = owner.pi("openrouter/x", hours(1));
+    let isolation = owner.codex();
     assert_eq!(isolation.evidence(), None, "no run used it");
     isolation.made_at(at(NOW)).unwrap();
     let said = isolation.evidence().unwrap();
-    assert!(said.contains("the owner's Pi setup is as it was"), "{said}");
-    for file in ["auth.json", "settings.json", "models.json", "mcp-auth.json"] {
-        assert!(
-            said.contains(&format!("~/.pi/agent/{file} ")),
-            "{file}: {said}"
-        );
-    }
-    // Twelve digits of a hash after each name: the same one for the same file, another once it changed.
-    let hash = |said: &str, file: &str| {
-        let after = said.split(&format!("~/.pi/agent/{file} ")).nth(1).unwrap();
+    assert!(
+        said.contains("the owner's Codex setup is as it was"),
+        "{said}"
+    );
+    assert!(said.contains("~/.codex/auth.json metadata"), "{said}");
+    // Twelve digits of a hash after the config's name: another once it changed.
+    let hash = |said: &str| {
+        let after = said.split("~/.codex/config.toml ").nth(1).unwrap();
         after.chars().take(12).collect::<String>()
     };
-    let before = hash(&said, "settings.json");
+    let before = hash(&said);
     assert!(
         before.chars().all(|digit| digit.is_ascii_hexdigit()),
         "{said}"
     );
-    crate::door::write(owner.path(".pi/agent/settings.json"), "changed").unwrap();
-    // Evidence is of a run that passed: a changed file is a failure's, not evidence's.
-    assert_ne!(
-        hash(&isolation.evidence().unwrap(), "settings.json"),
-        before
-    );
+    crate::door::write(owner.path(".codex/config.toml"), "changed").unwrap();
+    assert_ne!(hash(&isolation.evidence().unwrap()), before);
     for secret in [ACCESS, REFRESH, KEY, OTHER, SENTINEL] {
         assert!(!said.contains(secret), "{said}");
     }
+    // Pi's is the one fixed line, which names no file's path and no hash.
+    let pi = owner.pi("openrouter/x", hours(1));
+    pi.made_at(at(NOW)).unwrap();
+    assert_eq!(pi.evidence().as_deref(), Some(PI_AS_IT_WAS));
 }
 
 #[test]
@@ -1348,12 +1448,7 @@ fn every_store_a_plan_names_is_a_row_of_the_table() {
                 Seed::Fixed { .. } => {}
             }
         }
-        for held in plan
-            .watched
-            .iter()
-            .chain(&plan.login_watched)
-            .chain(&plan.records)
-        {
+        for held in plan.watched.iter().chain(&plan.login_watched) {
             named.push(PathBuf::from(held.to_argument()));
         }
         for path in named {

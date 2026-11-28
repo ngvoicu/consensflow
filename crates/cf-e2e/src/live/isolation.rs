@@ -87,7 +87,6 @@ mod tests;
 mod windows;
 
 use std::fmt;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
@@ -161,13 +160,25 @@ struct Plan {
     seeds: Vec<Seed>,
     /// The owner's files compared before and after.
     watched: Vec<Owned>,
-    /// Watched login-bearing files, compared by metadata and never read by the guard.
+    /// Watched files and folders compared by their metadata alone (size, modification time and
+    /// identity), never read or listed by the guard: the login-bearing ones, and all of Pi's.
     login_watched: Vec<Owned>,
-    /// The owner's folders of records, in which no entry may name a folder of the run.
-    records: Vec<Owned>,
+    /// What a run says each watched file is, where it says no path of the owner's (Pi's, K4
+    /// section 6): a closed list of names.
+    roles: Vec<(Owned, &'static str)>,
     /// Where the login is copied from, as a run says it.
     described: String,
 }
+
+/// What the guard watches of the owner's Pi folder, each by its metadata alone, and what a run
+/// calls it (K4 sections 3 and 6: a run names none of the owner's paths).
+const PI_WATCHED: [(&str, &str); 5] = [
+    ("auth.json", "the login file (auth.json)"),
+    ("settings.json", "settings.json"),
+    ("models.json", "models.json"),
+    ("mcp-auth.json", "mcp-auth.json"),
+    ("sessions", "the sessions folder"),
+];
 
 impl Plan {
     /// Codex: `CODEX_HOME`, holding a copy of `auth.json` and nothing else of the owner's,
@@ -186,7 +197,7 @@ impl Plan {
             }],
             watched: vec![owner.join("auth.json"), owner.join("config.toml")],
             login_watched: vec![owner.join("auth.json")],
-            records: Vec::new(),
+            roles: Vec::new(),
             described: owner.join("auth.json").name(),
         }
     }
@@ -194,8 +205,10 @@ impl Plan {
     /// Pi: `PI_CODING_AGENT_DIR`, holding the seed of the one provider of the run's model
     /// (`provider`; none where the models name no one provider, which is refused) that lasts
     /// `left`, and nothing else of the owner's. Pi writes its sessions, its settings and its MCP
-    /// logins there. The owner's `auth.json`, `settings.json`, `models.json`, `mcp-auth.json` and
-    /// sessions are still compared before and after, as the guards always did.
+    /// logins there. The guard looks at the owner's `auth.json`, `settings.json`, `models.json`,
+    /// `mcp-auth.json` and the `sessions` folder itself by their metadata alone (K4 section 3): it
+    /// reads no file's bytes and lists no folder, so the one read of the owner's Pi folder is the
+    /// seed's.
     fn pi(owner: impl Into<Owned>, provider: Option<String>, left: Duration) -> Self {
         let owner = &owner.into();
         let seeds = vec![Seed::PiLogin {
@@ -204,13 +217,11 @@ impl Plan {
             provider,
             left,
         }];
-        let watched: Vec<Owned> = ["auth.json", "settings.json", "models.json", "mcp-auth.json"]
-            .map(|name| owner.join(name))
-            .into();
-        // models.json may hold provider keys.
-        let login_watched: Vec<Owned> = ["auth.json", "models.json", "mcp-auth.json"]
-            .map(|name| owner.join(name))
-            .into();
+        let roles: Vec<(Owned, &'static str)> = PI_WATCHED
+            .iter()
+            .map(|(name, role)| (owner.join(name), *role))
+            .collect();
+        let watched: Vec<Owned> = roles.iter().map(|(file, _)| file.clone()).collect();
         Self {
             folders: vec!["pi/agent/sessions".into(), "pi/agent/extensions".into()],
             vars: vec![
@@ -223,10 +234,10 @@ impl Plan {
             // of them, so a kit run uses the pinned Pi's packaged catalog.
             set: vec![("PI_OFFLINE", "1"), ("PI_TELEMETRY", "0")],
             seeds,
+            login_watched: watched.clone(),
             watched,
-            login_watched,
-            records: vec![owner.join("sessions")],
-            described: owner.join("auth.json").name(),
+            roles,
+            described: "Pi's login file".to_owned(),
         }
     }
 
@@ -281,7 +292,7 @@ impl Plan {
                 owner.join("cli/trusted_workspaces.json"),
             ],
             login_watched: vec![owner.join("credentials.toml")],
-            records: Vec::new(),
+            roles: Vec::new(),
             described: owner.join("credentials.toml").name(),
         }
     }
@@ -304,7 +315,7 @@ impl Plan {
                 data.join("muse/session-index.db"),
             ],
             login_watched: vec![config.join("auth.json")],
-            records: Vec::new(),
+            roles: Vec::new(),
             described: config.join("auth.json").name(),
         }
     }
@@ -349,7 +360,7 @@ impl Plan {
                 data.join("devin/cli/trusted_workspaces.json"),
             ],
             login_watched: vec![data.join("devin/credentials.toml")],
-            records: Vec::new(),
+            roles: Vec::new(),
             described: data.join("devin/credentials.toml").name(),
         }
     }
@@ -415,6 +426,40 @@ pub struct Isolation {
     made: Mutex<Option<Made>>,
     /// What making the home said of what it copied ([`Isolation::said`]).
     said: Mutex<Vec<String>>,
+    /// The guard's first look and the processes of the harness outside the run, where they were
+    /// taken before anything of the harness was installed or started ([`PiBefore`]); else they
+    /// are taken when the home is made.
+    first_look: Mutex<Option<(Seen, Vec<super::members::Identity>)>>,
+    /// The seed as it was read and judged before the install, held in memory ([`PiBefore`]):
+    /// the home is given it, judged again, and the owner's login file is not opened again.
+    held_seed: Option<String>,
+}
+
+/// What a run takes of the account's Pi before anything of Pi is installed or started (K4
+/// section 3): the guard's first look at the account's Pi folder, by metadata alone; the Pi
+/// processes outside the run; and the seed, from the one read of the login file, held in memory.
+pub struct PiBefore {
+    owner: Seen,
+    independent: Vec<super::members::Identity>,
+    seed: String,
+    kind: super::pi_said::LoginKind,
+}
+
+impl PiBefore {
+    /// The kind of the login the seed is.
+    pub fn kind(&self) -> super::pi_said::LoginKind {
+        self.kind
+    }
+}
+
+impl fmt::Debug for PiBefore {
+    /// Its kind, never what the seed holds.
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("PiBefore")
+            .field("kind", &self.kind)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Isolation {
@@ -471,33 +516,57 @@ impl Isolation {
         })
     }
 
-    /// Whether the seed of a run on the Pi models `models` that takes `run` can be taken from the
-    /// owner's Pi folder (the owner's home is `home`): read in memory and judged, nothing made. The
-    /// kit asks this before anything is installed (K4 section 3).
-    pub fn seed_holds(
-        home: impl Into<Owned>,
-        models: &[String],
-        run: Duration,
-    ) -> Result<super::pi_said::LoginKind> {
+    /// What a run on the Pi models `models` that takes `run` takes of the owner's Pi folder (the
+    /// owner's home is `home`) before anything of Pi is installed or started: the guard's first look,
+    /// then the seed, read once in memory and judged, nothing made (K4 section 3). A login that is
+    /// missing, of a shape the kit does not take, or that runs short refuses the run here.
+    pub fn pi_before(home: impl Into<Owned>, models: &[String], run: Duration) -> Result<PiBefore> {
         let home = home.into();
         let agent = Account::this()
             .variable("PI_CODING_AGENT_DIR", Purpose::Guard)
             .unwrap_or_else(|| home.join(".pi/agent"));
-        let made = Self::pi_on(&home, &agent, models, run);
-        let now = jiff::Timestamp::now().as_millisecond();
-        for seed in &made.plan.seeds {
-            made.read(seed, now)?;
-        }
-        seeded_kind().ok_or_else(|| PiSaid::LoginShape.into())
+        Self::pi_before_on(&home, &agent, models, run)
     }
 
-    /// The home of the run's own Pi `own`, in its root, seeded from the owner's Pi folder
-    /// `agent` (in the home `home`) with the login the Pi models `models` need, if it lasts a run
-    /// of `run` and [`MARGIN`]: the owner's folder is `PI_CODING_AGENT_DIR`, else `.pi/agent`
-    /// below the home.
+    /// [`Isolation::pi_before`], of the owner's Pi folder `agent`.
+    pub fn pi_before_on(
+        home: impl Into<Owned>,
+        agent: impl Into<Owned>,
+        models: &[String],
+        run: Duration,
+    ) -> Result<PiBefore> {
+        let made = Self::pi_on(home, agent, models, run);
+        // The first look, before the read: nothing of Pi has been installed or started yet.
+        let owner = made.look();
+        let independent = attribution::now(&super::members::ThisMachine, Harness::Pi.name());
+        let now = jiff::Timestamp::now().as_millisecond();
+        let mut seed = None;
+        for each in &made.plan.seeds {
+            for placed in made.read(each, now)? {
+                let Placed::File { bytes, login, .. } = placed;
+                if login {
+                    seed = String::from_utf8(bytes).ok();
+                }
+            }
+        }
+        let seed = seed.ok_or(PiSaid::LoginShape)?;
+        let kind = seeded_kind().ok_or(PiSaid::LoginShape)?;
+        Ok(PiBefore {
+            owner,
+            independent,
+            seed,
+            kind,
+        })
+    }
+
+    /// The home of the run's own Pi `own`, in its root, given what the run took of the owner's Pi
+    /// folder before the install (`before`, [`Isolation::pi_before`]) for the Pi models `models`
+    /// and a run of `run`: the owner's folder is `PI_CODING_AGENT_DIR`, else `.pi/agent` below
+    /// the home.
     pub fn of_own_pi(
         own: std::sync::Arc<OwnPi>,
         home: impl Into<Owned>,
+        before: PiBefore,
         models: &[String],
         run: Duration,
     ) -> Self {
@@ -505,9 +574,28 @@ impl Isolation {
         let agent = Account::this()
             .variable("PI_CODING_AGENT_DIR", Purpose::Guard)
             .unwrap_or_else(|| home.join(".pi/agent"));
-        let mut made = Self::pi_on(&home, &agent, models, run);
+        let mut made = Self::pi_seen(&home, &agent, before, models, run);
         made.parent = own.root().path().to_path_buf();
         made.own_pi = Some(own);
+        made
+    }
+
+    /// [`Isolation::pi_on`], given what the run took of the owner's Pi folder `agent` before the
+    /// install (`before`): the guard compares the end with that first look, and the home is given
+    /// the seed held from it, the owner's login file not opened again.
+    pub fn pi_seen(
+        home: impl Into<Owned>,
+        agent: impl Into<Owned>,
+        before: PiBefore,
+        models: &[String],
+        run: Duration,
+    ) -> Self {
+        let mut made = Self::pi_on(home, agent, models, run);
+        *made
+            .first_look
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some((before.owner, before.independent));
+        made.held_seed = Some(before.seed);
         made
     }
 
@@ -576,6 +664,8 @@ impl Isolation {
             own_pi: None,
             made: Mutex::new(None),
             said: Mutex::new(Vec::new()),
+            first_look: Mutex::new(None),
+            held_seed: None,
         }
     }
 
@@ -646,11 +736,23 @@ impl Isolation {
             }
         }
         let path = folder.path().to_path_buf();
+        // The first look taken before the install, where it was; else now.
+        let (owner, independent) = self
+            .first_look
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+            .unwrap_or_else(|| {
+                (
+                    self.look(),
+                    attribution::now(&super::members::ThisMachine, self.harness.name()),
+                )
+            });
         *made = Some(Made {
             folder,
             copied,
-            owner: self.look(),
-            independent: attribution::now(&super::members::ThisMachine, self.harness.name()),
+            owner,
+            independent,
         });
         Ok(path)
     }
@@ -717,11 +819,18 @@ impl Isolation {
                     .provider(provider)
                     .ok_or(PiSaid::ModelNotInCatalog)?;
                 // The by-design read: the owner's file, held in memory only while its one entry
-                // is taken.
-                let text = from.read_to_string().map_err(|_| PiSaid::NoLogin {
-                    providers: Vec::new(),
-                    others: 0,
-                })?;
+                // is taken; once, where the seed was taken before the install and is held.
+                let text = match &self.held_seed {
+                    Some(held) => held.clone(),
+                    None => {
+                        #[cfg(test)]
+                        LOGIN_OPENS.with(|opens| opens.set(opens.get() + 1));
+                        from.read_to_string().map_err(|_| PiSaid::NoLogin {
+                            providers: Vec::new(),
+                            others: 0,
+                        })?
+                    }
+                };
                 let seed = pi::seed(&text, provider, now, *left, &catalog)?;
                 let kind = if seed[provider]["type"] == "oauth" {
                     super::pi_said::LoginKind::OAuth
@@ -769,6 +878,9 @@ impl Isolation {
     fn evidence(&self) -> Option<String> {
         let made = self.made.lock().unwrap_or_else(PoisonError::into_inner);
         made.as_ref()?;
+        if self.harness == Harness::Pi {
+            return Some(PI_AS_IT_WAS.to_owned());
+        }
         let now = self.look();
         Some(format!(
             "the owner's {} setup is as it was: {}; the copy of the login in the run's home is as it was copied",
@@ -784,7 +896,7 @@ impl Isolation {
             return (Vec::new(), Vec::new());
         };
         let now = self.look();
-        let mut touched = made.owner.changes_to(&now, &self.owner_home);
+        let mut touched = made.owner.changes_named(&now, &|file| self.named(file));
         if self.harness == Harness::Codex {
             if let Some(config) = self.plan.watched.get(1) {
                 if let Some(tables) = made.owner.codex_tables_to(
@@ -823,17 +935,31 @@ impl Isolation {
         (touched, refreshed)
     }
 
+    /// What a run calls the watched `file`: its role where the plan names one (Pi's), else its
+    /// path below `~`.
+    fn named(&self, file: &Owned) -> String {
+        self.plan
+            .roles
+            .iter()
+            .find(|(watched, _)| watched == file)
+            .map_or_else(
+                || watch::shown(file, &self.owner_home),
+                |(_, role)| (*role).to_owned(),
+            )
+    }
+
     fn look(&self) -> Seen {
         let codex_config = (self.harness == Harness::Codex)
             .then(|| self.plan.watched.get(1))
             .flatten();
-        Seen::look(
-            &self.plan.watched,
-            &self.plan.records,
-            codex_config,
-            &self.plan.login_watched,
-        )
+        Seen::look(&self.plan.watched, codex_config, &self.plan.login_watched)
     }
+}
+
+// How many times this thread opened an owner's Pi login file for a seed, for a test's count.
+#[cfg(test)]
+std::thread_local! {
+    pub(crate) static LOGIN_OPENS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The kind of the login the last Pi seed of this process copied, for the fixed sentence of a list
@@ -988,13 +1114,17 @@ impl HarnessHome for Isolation {
         let (touched, refreshed) = self.findings();
         if touched.is_empty() && refreshed.is_empty() {
             if let Some(evidence) = self.evidence() {
-                let _ = writeln!(std::io::stderr(), "{evidence}");
+                super::said(&evidence);
             }
             return Ok(());
         }
-        let said = said(self.harness, &touched, &refreshed);
+        let said = if self.harness == Harness::Pi {
+            pi_changed(&touched, &refreshed)
+        } else {
+            said(self.harness, &touched, &refreshed)
+        };
         // The error is the case's to fail with; the banner is for whoever reads the output.
-        let _ = writeln!(std::io::stderr(), "{said}");
+        super::said(&said);
         Err(Error::Daemon(said))
     }
 }
@@ -1008,6 +1138,28 @@ const fn proper(harness: Harness) -> &'static str {
         Harness::Codex => "Codex",
         Harness::Muse => "Muse Code",
     }
+}
+
+/// The guard's one line of a run that left the owner's Pi folder as it was (K4 sections 3 and 6):
+/// fixed words, naming no path.
+pub const PI_AS_IT_WAS: &str = "pi: the guard found the owner's Pi folder as it was from before the install to the end, by the metadata alone of its login file (auth.json), settings.json, models.json, mcp-auth.json and the sessions folder, none of them read or listed; the copy of the login in the run's home is as it was copied";
+
+/// The guard's one line of a run that changed the owner's Pi folder, or whose Pi wrote its copy of
+/// the login again: fixed words, each change a role of the closed list ([`PI_WATCHED`]) with how
+/// it changed, and the processes' count; no path.
+fn pi_changed(touched: &[String], refreshed: &[String]) -> String {
+    let mut said = if touched.is_empty() {
+        "pi: the guard found the owner's Pi folder as it was, by the metadata alone of its files (none read)".to_owned()
+    } else {
+        format!(
+            "pi: THE GUARD FOUND THE OWNER'S PI FOLDER CHANGED DURING THE RUN, by the metadata alone of its files (none read): {}; a live run on its own login is never to touch it, and the owner's own Pi could also have changed it",
+            touched.join("; ")
+        )
+    };
+    if !refreshed.is_empty() {
+        said.push_str("; THE RUN'S PI WROTE ITS COPY OF THE LOGIN AGAIN in its home. The copy holds no refresh token, so it cannot have used up the owner's");
+    }
+    said
 }
 
 /// What `finish` says when the run touched the owner's setup (`touched`) or its copy of the
