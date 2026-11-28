@@ -12,7 +12,7 @@ use cf_e2e::live::own_pi::{pin, OwnPi, OwnPiHome};
 use cf_e2e::rig::Rig;
 use serde_json::json;
 
-use crate::config;
+use crate::{config, Outcome};
 
 /// A recording program's script: its folder and its words, a line each, in `log`.
 fn recording(log: &Path) -> String {
@@ -54,7 +54,7 @@ fn lines(log: &Path) -> Vec<String> {
 /// it with 64 before any Pi code (no line), then the model read (one line); the refresh asked is
 /// counted, and the rig's close says a kit run asked one.
 #[test]
-fn the_daemons_model_read_and_its_refresh_start_the_runs_pi_in_its_ground() -> cf_e2e::Result {
+fn the_daemons_model_read_and_its_refresh_start_the_runs_pi_in_its_ground() -> Outcome {
     let (_made, own, log) = run_pi()?;
     let rig = Rig::start(
         config()
@@ -99,8 +99,7 @@ fn the_daemons_model_read_and_its_refresh_start_the_runs_pi_in_its_ground() -> c
 /// `pi` that records): the daemon's start of `pi` reaches the kit's `pi` that only exits, and no
 /// decoy runs.
 #[test]
-fn a_rig_with_no_pi_seat_answers_the_daemons_pi_with_the_kits_pi_that_only_exits() -> cf_e2e::Result
-{
+fn a_rig_with_no_pi_seat_answers_the_daemons_pi_with_the_kits_pi_that_only_exits() -> Outcome {
     // The decoy is written through the door, then forgotten as the run's: a folder of the
     // machine's, as the account's `.local/bin` is.
     let beside = std::env::temp_dir()

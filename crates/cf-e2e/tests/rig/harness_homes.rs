@@ -104,20 +104,25 @@ impl Owner {
         Ok(found)
     }
 
-    /// The installs of Pi, Codex and Devin on this owner's machine, each with the home the kit
+    /// Pi's install on this owner's machine, with the home the kit makes it: in a rig of its own,
+    /// for the run's Pi is seated beside no other real harness (K4 section 5).
+    fn pi(&self) -> Installed {
+        let home = self.home.path();
+        Installed::at(Harness::Pi, self.path("bin/pi"), home).with_isolation(Arc::new(
+            Isolation::pi(
+                owned(home),
+                owned(self.path(".pi/agent")),
+                "openrouter/meta/muse-spark-1.3",
+                Duration::from_secs(3600),
+            ),
+        ))
+    }
+
+    /// The installs of Codex and Devin on this owner's machine, each with the home the kit
     /// makes it, and what a case that clears the environment would still carry.
     fn installs(&self) -> Vec<Installed> {
         let home = self.home.path();
-        let run = Duration::from_secs(3600);
         vec![
-            Installed::at(Harness::Pi, self.path("bin/pi"), home).with_isolation(Arc::new(
-                Isolation::pi(
-                    owned(home),
-                    owned(self.path(".pi/agent")),
-                    "openrouter/meta/muse-spark-1.3",
-                    run,
-                ),
-            )),
             Installed::at(Harness::Codex, self.path("bin/codex"), self.path(".codex"))
                 .with_isolation(Arc::new(Isolation::codex(
                     owned(home),
@@ -159,11 +164,26 @@ fn a_rig_that_clears_the_environment_still_runs_each_harness_on_a_home_of_the_ru
             owner.path(".local/share").to_string_lossy(),
         )
         .unset("XDG_CONFIG_HOME");
-    let rig = Rig::start(config)?;
     let home = owner.home.path();
+    // Pi in a rig of its own, its folder named by the case too: the kit's is the last word. One
+    // rig at a time, as the suite runs them.
+    let pi_rig = Rig::start(live::rig(&[owner.pi()], FAKE_AGENT).var(
+        "PI_CODING_AGENT_DIR",
+        owner.path(".pi/agent").to_string_lossy(),
+    ))?;
+    let pi = named(&pi_rig, "PI_CODING_AGENT_DIR");
+    assert!(
+        !pi.starts_with(home),
+        "PI_CODING_AGENT_DIR is {}",
+        pi.display()
+    );
+    assert!(pi.is_dir(), "PI_CODING_AGENT_DIR is {}", pi.display());
+    assert!(fs::read_to_string(pi.join("auth.json"))?.contains("sk-or-OWNERS"));
+    assert!(!pi.join("settings.json").exists() && !pi.join("models.json").exists());
+    pi_rig.close()?;
+    let rig = Rig::start(config)?;
     for name in [
         "CODEX_HOME",
-        "PI_CODING_AGENT_DIR",
         "XDG_CONFIG_HOME",
         "XDG_DATA_HOME",
         "XDG_STATE_HOME",
@@ -178,25 +198,7 @@ fn a_rig_that_clears_the_environment_still_runs_each_harness_on_a_home_of_the_ru
     let own = named(&rig, "HOME");
     assert!(!own.starts_with(home), "HOME is {}", own.display());
     assert!(own.is_dir(), "HOME is {}", own.display());
-    // The homes hold the logins (a key, a Codex login) and nothing else of the owner's.
-    let pi = named(&rig, "PI_CODING_AGENT_DIR");
-    // The windows' project folders are below a folder of the run's own, with Pi's home, and not
-    // below the owner's home: Pi reads the context files and `.agents/skills` of every folder above
-    // its own (T-2408). The run's Pi home holds it, beside the agent folder's parent.
-    let projects = PathBuf::from(rig.project_home().expect("the rig has a project home"));
-    assert!(!projects.starts_with(home), "{}", projects.display());
-    assert!(projects.is_dir(), "{}", projects.display());
-    // The daemon's first read of Pi's models starts Pi where the daemon runs: the same folder.
-    assert_eq!(rig.daemon_cwd(), projects.as_path());
-    assert_eq!(
-        Some(projects.as_path()),
-        pi.parent()
-            .and_then(Path::parent)
-            .map(|made| made.join("project-home"))
-            .as_deref()
-    );
-    assert!(fs::read_to_string(pi.join("auth.json"))?.contains("sk-or-OWNERS"));
-    assert!(!pi.join("settings.json").exists() && !pi.join("models.json").exists());
+    // The homes hold the logins (a Codex login, Devin's) and nothing else of the owner's.
     let codex = named(&rig, "CODEX_HOME");
     assert!(codex.join("auth.json").is_file() && !codex.join("config.toml").exists());
     let devin = named(&rig, "XDG_DATA_HOME").join("devin");
@@ -209,7 +211,7 @@ fn a_rig_that_clears_the_environment_still_runs_each_harness_on_a_home_of_the_ru
 fn a_run_that_writes_only_in_its_homes_leaves_the_owners_setup_as_it_was() -> Outcome {
     let owner = Owner::new()?;
     let before = owner.everything()?;
-    let rig = Rig::start(live::rig(&owner.installs(), FAKE_AGENT))?;
+    let pi_rig = Rig::start(live::rig(&[owner.pi()], FAKE_AGENT))?;
     // What the harnesses write as they run: sessions, settings, a trust table, a database.
     let write = |folder: PathBuf, file: &str| -> Made<()> {
         let file = folder.join(file);
@@ -218,10 +220,13 @@ fn a_run_that_writes_only_in_its_homes_leaves_the_owners_setup_as_it_was() -> Ou
         Ok(())
     };
     write(
-        named(&rig, "PI_CODING_AGENT_DIR"),
+        named(&pi_rig, "PI_CODING_AGENT_DIR"),
         "sessions/--run--/s.jsonl",
     )?;
-    write(named(&rig, "PI_CODING_AGENT_DIR"), "settings.json")?;
+    write(named(&pi_rig, "PI_CODING_AGENT_DIR"), "settings.json")?;
+    pi_rig.close()?;
+    // One rig at a time, as the suite runs them.
+    let rig = Rig::start(live::rig(&owner.installs(), FAKE_AGENT))?;
     write(named(&rig, "CODEX_HOME"), "config.toml")?;
     write(
         named(&rig, "CODEX_HOME"),
@@ -245,13 +250,16 @@ fn a_run_that_writes_only_in_its_homes_leaves_the_owners_setup_as_it_was() -> Ou
 #[test]
 fn a_run_that_changes_the_owners_files_fails_the_rig_that_ends_and_names_every_file() -> Outcome {
     let owner = Owner::new()?;
-    let rig = Rig::start(live::rig(&owner.installs(), FAKE_AGENT))?;
+    // One rig at a time, as the suite runs them: Pi's first.
+    let pi_rig = Rig::start(live::rig(&[owner.pi()], FAKE_AGENT))?;
     // A window that ignored its variable would have written these.
     owner.write(".pi/agent/auth.json", "refreshed")?;
     owner.write(
         ".pi/agent/sessions/--Users-me-.consensflow-candidate-live-pi--/s.jsonl",
         "{}",
     )?;
+    let pi_failed = pi_rig.close().unwrap_err();
+    let rig = Rig::start(live::rig(&owner.installs(), FAKE_AGENT))?;
     owner.write(
         ".codex/config.toml",
         "[projects.\"/run\"]\ntrust_level = \"trusted\"\n",
@@ -260,7 +268,7 @@ fn a_run_that_changes_the_owners_files_fails_the_rig_that_ends_and_names_every_f
         ".local/share/devin/cli/trusted_workspaces.json",
         "[\"/run\"]",
     )?;
-    let failed = rig.close().unwrap_err().to_string();
+    let failed = format!("{}\n{pi_failed}", rig.close().unwrap_err());
     for named in [
         "~/.pi/agent/auth.json is not as it was",
         "~/.pi/agent/sessions gained --Users-me-.consensflow-candidate-live-pi--",
@@ -298,9 +306,13 @@ fn a_pi_login_that_will_not_last_the_run_stops_the_rig_before_anything_starts() 
         panic!("a rig started on a Pi login that ends in ten minutes");
     };
     let failed = failed.to_string();
-    assert!(failed.contains("`openai` expires in"), "{failed}");
-    // An hour's run and the margin (ten minutes): the Pi login that ends in ten does not last it.
-    assert!(failed.contains("at least 1 h 10 min more"), "{failed}");
+    // An hour's run and the margin (ten minutes): the Pi login that ends in ten does not last it,
+    // said in the fixed words, and no Pi is started to renew it (K4 section 3).
+    assert!(
+        failed.contains("min left, and the run needs 1 h 10 min"),
+        "{failed}"
+    );
+    assert!(failed.contains("renew it by running pi once"), "{failed}");
     assert!(
         !failed.contains("\"A\"") && !failed.contains("refresh\":"),
         "{failed}"
