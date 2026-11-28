@@ -142,10 +142,12 @@ pub(crate) fn tell_queued(
     store.write(|store| {
         let teller = store.participant_by_handle(project_id, from)?;
         let task = store.task_row(project_id, number)?;
-        // A member that tells its own session's window keeps the words for it: only a
-        // coordinator's `cf tell T-n` is a decision on the task.
-        if teller.seat().coordinates() {
-            crate::actor::require_decider_by(store, project_id, &task, from, "tell")?;
+        // A member that tells its own session's window keeps the words for it, and only for
+        // a task it holds; a coordinator's `cf tell T-n` is a decision on the task.
+        if teller.seat().is_member() {
+            crate::actor::require_holder(store, &task, &teller)?;
+        } else {
+            crate::actor::require_decider(store, &task, crate::actor::Actor::of(&teller), "tell")?;
         }
         require_task_state(
             &task,

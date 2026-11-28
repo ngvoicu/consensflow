@@ -384,8 +384,10 @@ fn as_it_was(w: &mut World, task: i64) -> (String, i64, i64) {
     let counts = std::cell::Cell::new((0, 0));
     w.edit(|db| {
         let count = |table: &str| {
-            db.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get(0))
-                .expect("a count")
+            db.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+            .expect("a count")
         };
         counts.set((count("message"), count("event")));
     });
@@ -435,8 +437,8 @@ fn pauses_with_words(
 /// Each decision of the leads contracts' §5 Decide row, by a sibling lead and by the chief on a
 /// lead's task: refused in the exact words, the task, its messages and the events as they were.
 #[test]
-fn a_sibling_lead_and_the_chief_are_refused_every_decision_on_a_lead_s_task_and_nothing_is_written(
-) {
+fn a_sibling_lead_and_the_chief_are_refused_every_decision_on_a_lead_s_task_and_nothing_is_written()
+{
     let mut w = world();
     let lead = a_lead(&mut w);
     let sibling = a_lead(&mut w);
@@ -459,22 +461,132 @@ fn a_sibling_lead_and_the_chief_are_refused_every_decision_on_a_lead_s_task_and_
         };
         type Move<'a> = Box<dyn Fn(&mut World) -> Result<(), LedgerError> + 'a>;
         let moves: Vec<(i64, &str, Move)> = vec![
-            (open, "edit", Box::new(|w: &mut World| w.ledger.edit_task_with(project, open, other, &edit).map(drop))),
-            (open, "edit", Box::new(|w: &mut World| w.ledger.retitle_task(project, open, other, "New").map(drop))),
-            (open, "tell", Box::new(|w: &mut World| w.ledger.tell_open(project, open, other, "Also this").map(drop))),
-            (open, "cancel", Box::new(|w: &mut World| w.ledger.cancel_task(project, open, other).map(drop))),
-            (open, "cancel", Box::new(|w: &mut World| w.ledger.decide_tasks(project, &[open], other, "cancel", "").map(drop))),
-            (working, "pause", Box::new(|w: &mut World| w.ledger.pause_task(project, working, Some(other), None).map(drop))),
-            (working, "pause", Box::new(|w: &mut World| pauses_with_words(w, other, working).map(drop))),
-            (working, "tell", Box::new(|w: &mut World| w.ledger.tell_queued(project, working, other, "Careful").map(drop))),
-            (working, "finish", Box::new(|w: &mut World| w.ledger.record_finished_by(project, working, other, "What it said", (0, 0)).map(drop))),
-            (paused, "resume", Box::new(|w: &mut World| w.ledger.resume_task(project, paused, Some(other), "Go on").map(drop))),
-            (paused, "pause", Box::new(|w: &mut World| pauses_with_words(w, other, paused).map(drop))),
-            (finished, "accept", Box::new(|w: &mut World| w.ledger.accept_task(project, finished, other).map(drop))),
-            (finished, "accept", Box::new(|w: &mut World| w.ledger.decide_tasks(project, &[finished], other, "accept", "").map(drop))),
-            (finished, "reopen", Box::new(|w: &mut World| w.ledger.reopen_task(project, finished, other, "Again").map(drop))),
-            (failed, "accept", Box::new(|w: &mut World| w.ledger.accept_failed_task(project, failed, other, "I checked the files").map(drop))),
-            (failed, "accept", Box::new(|w: &mut World| w.ledger.decide_tasks(project, &[failed], other, "accept", "I checked the files").map(drop))),
+            (
+                open,
+                "edit",
+                Box::new(|w: &mut World| {
+                    w.ledger
+                        .edit_task_with(project, open, other, &edit)
+                        .map(drop)
+                }),
+            ),
+            (
+                open,
+                "edit",
+                Box::new(|w: &mut World| {
+                    w.ledger.retitle_task(project, open, other, "New").map(drop)
+                }),
+            ),
+            (
+                open,
+                "tell",
+                Box::new(|w: &mut World| {
+                    w.ledger
+                        .tell_open(project, open, other, "Also this")
+                        .map(drop)
+                }),
+            ),
+            (
+                open,
+                "cancel",
+                Box::new(|w: &mut World| w.ledger.cancel_task(project, open, other).map(drop)),
+            ),
+            (
+                open,
+                "cancel",
+                Box::new(|w: &mut World| {
+                    w.ledger
+                        .decide_tasks(project, &[open], other, "cancel", "")
+                        .map(drop)
+                }),
+            ),
+            (
+                working,
+                "pause",
+                Box::new(|w: &mut World| {
+                    w.ledger
+                        .pause_task(project, working, Some(other), None)
+                        .map(drop)
+                }),
+            ),
+            (
+                working,
+                "pause",
+                Box::new(|w: &mut World| pauses_with_words(w, other, working).map(drop)),
+            ),
+            (
+                working,
+                "tell",
+                Box::new(|w: &mut World| {
+                    w.ledger
+                        .tell_queued(project, working, other, "Careful")
+                        .map(drop)
+                }),
+            ),
+            (
+                working,
+                "finish",
+                Box::new(|w: &mut World| {
+                    w.ledger
+                        .record_finished_by(project, working, other, "What it said", (0, 0))
+                        .map(drop)
+                }),
+            ),
+            (
+                paused,
+                "resume",
+                Box::new(|w: &mut World| {
+                    w.ledger
+                        .resume_task(project, paused, Some(other), "Go on")
+                        .map(drop)
+                }),
+            ),
+            (
+                paused,
+                "pause",
+                Box::new(|w: &mut World| pauses_with_words(w, other, paused).map(drop)),
+            ),
+            (
+                finished,
+                "accept",
+                Box::new(|w: &mut World| w.ledger.accept_task(project, finished, other).map(drop)),
+            ),
+            (
+                finished,
+                "accept",
+                Box::new(|w: &mut World| {
+                    w.ledger
+                        .decide_tasks(project, &[finished], other, "accept", "")
+                        .map(drop)
+                }),
+            ),
+            (
+                finished,
+                "reopen",
+                Box::new(|w: &mut World| {
+                    w.ledger
+                        .reopen_task(project, finished, other, "Again")
+                        .map(drop)
+                }),
+            ),
+            (
+                failed,
+                "accept",
+                Box::new(|w: &mut World| {
+                    w.ledger
+                        .accept_failed_task(project, failed, other, "I checked the files")
+                        .map(drop)
+                }),
+            ),
+            (
+                failed,
+                "accept",
+                Box::new(|w: &mut World| {
+                    w.ledger
+                        .decide_tasks(project, &[failed], other, "accept", "I checked the files")
+                        .map(drop)
+                }),
+            ),
         ];
         for (task, verb, decide) in &moves {
             let before = as_it_was(&mut w, *task);
@@ -483,7 +595,11 @@ fn a_sibling_lead_and_the_chief_are_refused_every_decision_on_a_lead_s_task_and_
                 not_yours(*task, &lead, &lead, verb),
                 "{other} {verb}s T-{task}"
             );
-            assert_eq!(as_it_was(&mut w, *task), before, "{other} {verb}s T-{task}: nothing written");
+            assert_eq!(
+                as_it_was(&mut w, *task),
+                before,
+                "{other} {verb}s T-{task}: nothing written"
+            );
         }
     }
 }
@@ -509,7 +625,11 @@ fn a_pause_with_words_on_a_paused_task_is_the_decider_s_alone_and_a_close_s_paus
         refused(pauses_with_words(&mut w, "chief", task)),
         not_yours(task, &lead, &lead, "pause")
     );
-    assert_eq!(as_it_was(&mut w, task), before, "no question, the pause still the Resume's");
+    assert_eq!(
+        as_it_was(&mut w, task),
+        before,
+        "no question, the pause still the Resume's"
+    );
     pauses_with_words(&mut w, &lead, task).expect("its lead's words take its pause over");
 }
 
@@ -523,11 +643,18 @@ fn a_member_pauses_and_tells_only_the_task_its_own_window_holds() {
     let others = at_work(&mut w, "chief");
     let others_window = session_of(&w, others);
     let mine = w.give("diana", "Lexer").task.number;
-    for (task, by) in [(unassigned, "diana"), (others, "diana"), (mine, others_window.as_str())] {
+    for (task, by) in [
+        (unassigned, "diana"),
+        (others, "diana"),
+        (mine, others_window.as_str()),
+    ] {
         let before = as_it_was(&mut w, task);
         let (code, _) = refused(w.ledger.pause_task(project, task, Some(by), None));
         assert_eq!(code, "not-yours", "{by} pauses T-{task}");
-        let (code, _) = refused(w.ledger.tell_queued(project, task, by, "Keep the old tests"));
+        let (code, _) = refused(
+            w.ledger
+                .tell_queued(project, task, by, "Keep the old tests"),
+        );
         assert_eq!(code, "not-yours", "{by} tells T-{task}");
         assert_eq!(as_it_was(&mut w, task), before, "{by} on T-{task}");
     }
@@ -550,7 +677,10 @@ fn cf_task_done_by_the_person_s_row_is_refused_in_the_write() {
     let before = as_it_was(&mut w, task);
     let (code, words) = refused(w.ledger.record_result_by(w.project, task, human, "Done"));
     assert_eq!(code, "not-yours");
-    assert_eq!(words, format!("T-{task} is assigned to @{}", session_of(&w, task)));
+    assert_eq!(
+        words,
+        format!("T-{task} is assigned to @{}", session_of(&w, task))
+    );
     assert_eq!(as_it_was(&mut w, task), before);
 }
 
@@ -574,15 +704,54 @@ fn a_removed_lead_s_decision_on_its_way_is_refused_as_removed() {
     });
     let removed = ("lead-removed".to_owned(), format!("@{lead} was removed"));
     let results: Vec<(&str, Result<(), LedgerError>)> = vec![
-        ("accept", w.ledger.accept_task(project, finished, &lead).map(drop)),
-        ("reopen", w.ledger.reopen_task(project, finished, &lead, "Again").map(drop)),
-        ("cancel", w.ledger.cancel_task(project, open, &lead).map(drop)),
-        ("edit", w.ledger.retitle_task(project, open, &lead, "New").map(drop)),
-        ("pause", w.ledger.pause_task(project, working, Some(&lead), None).map(drop)),
-        ("tell", w.ledger.tell_queued(project, working, &lead, "Careful").map(drop)),
-        ("finish", w.ledger.record_finished_by(project, working, &lead, "Said", (0, 0)).map(drop)),
-        ("bulk", w.ledger.decide_tasks(project, &[finished], &lead, "accept", "").map(drop)),
-        ("done", w.ledger.record_result_by(project, working, gone, "Done").map(drop)),
+        (
+            "accept",
+            w.ledger.accept_task(project, finished, &lead).map(drop),
+        ),
+        (
+            "reopen",
+            w.ledger
+                .reopen_task(project, finished, &lead, "Again")
+                .map(drop),
+        ),
+        (
+            "cancel",
+            w.ledger.cancel_task(project, open, &lead).map(drop),
+        ),
+        (
+            "edit",
+            w.ledger.retitle_task(project, open, &lead, "New").map(drop),
+        ),
+        (
+            "pause",
+            w.ledger
+                .pause_task(project, working, Some(&lead), None)
+                .map(drop),
+        ),
+        (
+            "tell",
+            w.ledger
+                .tell_queued(project, working, &lead, "Careful")
+                .map(drop),
+        ),
+        (
+            "finish",
+            w.ledger
+                .record_finished_by(project, working, &lead, "Said", (0, 0))
+                .map(drop),
+        ),
+        (
+            "bulk",
+            w.ledger
+                .decide_tasks(project, &[finished], &lead, "accept", "")
+                .map(drop),
+        ),
+        (
+            "done",
+            w.ledger
+                .record_result_by(project, working, gone, "Done")
+                .map(drop),
+        ),
     ];
     for (verb, result) in results {
         assert_eq!(refused(result), removed, "{verb}");
@@ -619,7 +788,10 @@ fn a_refused_bulk_decision_names_the_first_foreign_task_as_named_in_the_ordinary
         (vec![mine, waiter, blocker], waiter),
     ] {
         assert_eq!(
-            refused(w.ledger.decide_tasks(project, &numbers, "chief", "cancel", "")),
+            refused(
+                w.ledger
+                    .decide_tasks(project, &numbers, "chief", "cancel", "")
+            ),
             not_yours(first, &lead, &lead, "cancel"),
             "{numbers:?}"
         );

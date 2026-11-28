@@ -254,6 +254,10 @@ pub(crate) fn ask_placed(
         let recipient = match to {
             QuestionTo::Named(handle) => handle.clone(),
             QuestionTo::TaskGiver => {
+                debug_assert!(
+                    question.to.is_empty(),
+                    "a question put to its task's giver names no recipient: `to` is read by nothing"
+                );
                 let asker = store.participant_by_handle(project_id, from)?;
                 let held = if !question.urgent && asker.seat().is_member() {
                     let held = match bound {
@@ -292,6 +296,10 @@ pub(crate) fn ask_placed(
             // A task ConsensFlow paused on its own (held, stalled) is the teller's now: its
             // stop is asked, and it goes on only by a resume (T-1220's P1-1).
             let task = store.task_row(project_id, number)?;
+            // Who may pause it is asked before its state is: a task paused already is taken
+            // over below, and only by one that may pause it.
+            let asker = store.participant_by_handle(project_id, from)?;
+            crate::actor::require_pauser(store, &task, Some(&asker))?;
             if task.state == "paused" && !paused_by_consensflow(store, &task)? {
                 take_over_pause(store, &task, from)?;
             } else {

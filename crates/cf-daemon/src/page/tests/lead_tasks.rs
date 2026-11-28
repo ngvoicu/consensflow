@@ -68,7 +68,11 @@ async fn the_human_pauses_resumes_and_cancels_a_lead_s_task_from_the_page() {
             let (project, lead) = at_work(context);
             let task = json!({ "project": project, "task": 1 });
             let paused = asked(&app, context, "task.pause", task.clone()).await;
-            assert_eq!((paused["ok"].clone(), paused["task"]["state"].clone()), (json!(true), json!("paused")), "{paused}");
+            assert_eq!(
+                (paused["ok"].clone(), paused["task"]["state"].clone()),
+                (json!(true), json!("paused")),
+                "{paused}"
+            );
             let resumed = asked(&app, context, "task.resume", task.clone()).await;
             assert_eq!(resumed["ok"], true, "{resumed}");
             assert_eq!(resumed["task"]["requester"], lead.as_str());

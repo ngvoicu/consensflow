@@ -227,5 +227,8 @@ fn a_member_s_own_question_put_to_its_task_s_giver_is_the_chief_s_whoever_gave_i
             &cf_ledger::QuestionTo::TaskGiver,
         )
         .expect("a question");
-    assert_eq!((taskless.recipient.as_str(), taskless.task_number), ("chief", None));
+    assert_eq!(
+        (taskless.recipient.as_str(), taskless.task_number),
+        ("chief", None)
+    );
 }

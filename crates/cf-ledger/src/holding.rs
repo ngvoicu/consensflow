@@ -658,8 +658,21 @@ fn follow_its_decider(
         None => None,
     };
     let about = number.map_or_else(|| "no task".to_owned(), |number| format!("T-{number}"));
+    let answered: bool = store.db.query_row(
+        &format!(
+            "SELECT {} FROM message q WHERE q.id = ?",
+            crate::messages::has_standing_answer("q")
+        ),
+        [question],
+        |row| row.get(0),
+    )?;
+    let reader = if answered {
+        "answered it"
+    } else {
+        "has it and answers it"
+    };
     let body = format!(
-        "@{}'s question m-{question} is about {about} now, which is yours to decide; @{} has it and answers it. Its words:\n{}",
+        "@{}'s question m-{question} is about {about} now, which is yours to decide; @{} {reader}. Its words:\n{}",
         asked.sender.as_deref().unwrap_or("ConsensFlow"),
         asked.recipient,
         asked.body

@@ -233,8 +233,9 @@ fn record_counted(
         let task = store.task_row(project_id, number)?;
         match &checked {
             Some(Checked::Assignee(window)) => {
+                // Always a window: the person's row is no assignee, and passes nothing here.
                 let window = store.participant_row(*window)?;
-                require_assignee(store, &task, Actor::of(&window))?;
+                require_assignee(store, &task, Actor::Window(&window))?;
             }
             Some(Checked::Decider(by)) => {
                 require_decider_by(store, project_id, &task, by, "finish")?;

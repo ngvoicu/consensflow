@@ -315,9 +315,13 @@ fn waits_for_giver(after: &str, giver: &str) -> bool {
     let Some(rest) = after.strip_prefix(giver) else {
         return false;
     };
-    match rest.chars().next() {
+    let mut chars = rest.chars();
+    match chars.next() {
         Some('\'') => rest.strip_prefix("'s").is_some_and(gives),
-        Some(next) => !(next.is_alphanumeric() || next == '-'),
+        // A path or a file's name the handle starts ("lead-1/parser", "lead-1.md") is a word
+        // of its own, not the lead waited for.
+        Some('.') => !chars.next().is_some_and(char::is_alphabetic),
+        Some(next) => !(next.is_alphanumeric() || matches!(next, '-' | '/' | '_')),
         None => true,
     }
 }

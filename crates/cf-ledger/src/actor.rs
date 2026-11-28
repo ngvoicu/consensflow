@@ -53,17 +53,23 @@ fn chief_of(store: &Store, project: i64) -> Result<ParticipantRow, LedgerError> 
     })
 }
 
-/// `who` while it is in the project; the chief once a coordinator has left. Whoever is no
-/// coordinator (the person, a member) is answered for by the chief.
+/// `who` while it is in the project, whatever its seat; the chief once a coordinator has left.
+/// The row is read again by its id, so a removal that landed after the caller read it is seen.
+/// A participant that is no coordinator and has left has no heir: it is returned as it is now,
+/// and its caller does what it does today for a departed member.
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "the heir's deliveries (leads step 10) are built on it")
+    expect(
+        dead_code,
+        reason = "the heir's deliveries (leads step 10) are built on it"
+    )
 )]
 pub(crate) fn heir_of(store: &Store, who: &ParticipantRow) -> Result<ParticipantRow, LedgerError> {
-    if who.seat().coordinates() && who.left_at.is_none() {
-        store.participant_row(who.id)
+    let now = store.participant_row(who.id)?;
+    if now.left_at.is_some() && now.seat().coordinates() {
+        chief_of(store, now.project_id)
     } else {
-        chief_of(store, who.project_id)
+        Ok(now)
     }
 }
 
@@ -163,6 +169,43 @@ pub(crate) fn require_assignee(
     ))
 }
 
+/// A member's own move on a task (its urgent question's pause, its own `tell_queued`): the
+/// member must be in the project and hold the task, its own window or its own session being
+/// the task's assignee. *Why:* such a move is no decision on the task, and a member has no
+/// other task to move.
+pub(crate) fn require_holder(
+    store: &Store,
+    task: &TaskRow,
+    member: &ParticipantRow,
+) -> Result<(), LedgerError> {
+    crate::model::require_active(member)?;
+    if let Some(assignee) = task.assignee_id {
+        if assignee == member.id || store.participant_row(assignee)?.member_id == Some(member.id) {
+            return Ok(());
+        }
+    }
+    Err(LedgerError::refused_with(
+        "not-yours",
+        format!("T-{} is not in @{}'s hands", task.number, member.handle),
+        403,
+    ))
+}
+
+/// Who may pause `task` (a pause, a pause with words, an urgent question): ConsensFlow (none)
+/// and the person always; a member only the task it holds ([`require_holder`]); a coordinator
+/// only a task it decides.
+pub(crate) fn require_pauser(
+    store: &Store,
+    task: &TaskRow,
+    author: Option<&ParticipantRow>,
+) -> Result<(), LedgerError> {
+    match author {
+        None => Ok(()),
+        Some(author) if author.seat().is_member() => require_holder(store, task, author),
+        Some(author) => require_decider(store, task, Actor::of(author), "pause"),
+    }
+}
+
 /// The handle `by` names, as the actor it is, and the check of a decider on it: what an entry
 /// that takes a handle asks inside its write.
 pub(crate) fn require_decider_by(
@@ -184,7 +227,8 @@ mod tests {
 
     fn a_project() -> (tempfile::TempDir, Ledger, i64) {
         let dir = tempfile::tempdir().unwrap();
-        let mut ledger = open_ledger(&dir.path().join("consensflow.db"), Options::default()).unwrap();
+        let mut ledger =
+            open_ledger(&dir.path().join("consensflow.db"), Options::default()).unwrap();
         let project = ledger
             .create_project(&NewProject {
                 directory: "/work/app".to_owned(),
@@ -219,8 +263,13 @@ mod tests {
     }
 
     fn heir(ledger: &Ledger, project: i64, handle: &str) -> String {
-        let who = ledger.store_for_tests().participant_by_handle(project, handle).unwrap();
-        super::heir_of(ledger.store_for_tests(), &who).unwrap().handle
+        let who = ledger
+            .store_for_tests()
+            .participant_by_handle(project, handle)
+            .unwrap();
+        super::heir_of(ledger.store_for_tests(), &who)
+            .unwrap()
+            .handle
     }
 
     /// The heir of a participant still in the project is itself, whatever its seat; a lead that
@@ -246,7 +295,10 @@ mod tests {
             assert_eq!(heir(&ledger, project, handle), handle, "{handle}");
         }
         // A row read before the lead's removal: the heir is asked of the row as it is now.
-        let read = ledger.store_for_tests().participant_by_handle(project, &lead).unwrap();
+        let read = ledger
+            .store_for_tests()
+            .participant_by_handle(project, &lead)
+            .unwrap();
         ledger
             .store_for_tests()
             .db
@@ -255,6 +307,11 @@ mod tests {
                 [read.id],
             )
             .unwrap();
-        assert_eq!(super::heir_of(ledger.store_for_tests(), &read).unwrap().handle, "chief");
+        assert_eq!(
+            super::heir_of(ledger.store_for_tests(), &read)
+                .unwrap()
+                .handle,
+            "chief"
+        );
     }
 }

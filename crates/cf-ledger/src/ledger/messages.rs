@@ -599,11 +599,13 @@ impl Ledger {
         messages::ask(&mut self.store, project_id, question)
     }
 
-    /// The handle of T-`number`'s decider: its requester while that is a lead still in the
-    /// project, else the chief.
-    pub fn task_decider(&self, project: i64, number: i64) -> Result<String, LedgerError> {
-        let task = self.store.task_row(project, number)?;
-        Ok(crate::actor::decider_of(&self.store, &task)?.handle)
+    /// The handle of T-`number`'s decider: its requester while that is a coordinator still in
+    /// the project, else the chief; with no task, the chief.
+    pub fn task_decider(&self, project: i64, number: Option<i64>) -> Result<String, LedgerError> {
+        let task = number
+            .map(|number| self.store.task_row(project, number))
+            .transpose()?;
+        crate::actor::question_recipient(&self.store, project, task.map(|task| task.id))
     }
 
     /// [`Ledger::ask`] put to `to`: with [`crate::QuestionTo::TaskGiver`], a member's question

@@ -50,7 +50,9 @@ fn at_work(context: &Context, project: i64, lead: &str) -> i64 {
         .number;
     context.pass().unwrap();
     context.pass().unwrap();
-    context.adapter.answer_leaving("zeus", "Half of the parser", A_JOB);
+    context
+        .adapter
+        .answer_leaving("zeus", "Half of the parser", A_JOB);
     context.pass().unwrap();
     assert_eq!(context.task(project, number).task.state, "working");
     number

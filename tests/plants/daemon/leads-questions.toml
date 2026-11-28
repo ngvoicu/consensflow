@@ -94,7 +94,7 @@ runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--test", "lead_questi
 [[plant.edit]]
 file = "crates/cf-daemon/src/api/routes/notes.rs"
 find = "            Some(arrived)\n        }\n"
-replace = "            Some(now)\n        }\n"
+replace = "            now\n        }\n"
 
 [[plant]]
 name = "leads questions: a late note is refiled across two tasks of one decider"
@@ -102,5 +102,5 @@ meant = "a_late_note_across_a_hand_over_between_two_deciders_is_filed_on_the_tas
 runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--test", "lead_questions"]]
 [[plant.edit]]
 file = "crates/cf-daemon/src/api/routes/notes.rs"
-find = "                && deciders_differ(context, caller.project.id, &arrived, &now)? =>\n"
-replace = "                && (deciders_differ(context, caller.project.id, &arrived, &now)? || true) =>\n"
+find = "                && deciders_differ(context, caller.project.id, &arrived, now.as_ref())? =>\n"
+replace = "                && (deciders_differ(context, caller.project.id, &arrived, now.as_ref())? || true) =>\n"

@@ -16,22 +16,21 @@ pub(super) async fn handle(
     mut request: Request,
 ) -> Result<Answer, Failure> {
     // The task in hand when the request arrived: a note whose body comes after its window
-    // was handed another task is filed on this one where the two have different deciders.
+    // was handed another task, or after that task ended, is filed on this one where the two
+    // have different deciders (with no task in hand, the chief decides).
     let arrived = context
         .ledger
         .borrow()
-        .task_in_hand(caller.participant.id)
-        .ok()
-        .flatten();
+        .task_in_hand(caller.participant.id)?;
     let body = request.json().await?;
     let active = context
         .ledger
         .borrow()
         .task_in_hand(caller.participant.id)?;
     let active = match (arrived, active) {
-        (Some(arrived), Some(now))
-            if arrived.task.id != now.task.id
-                && deciders_differ(context, caller.project.id, &arrived, &now)? =>
+        (Some(arrived), now)
+            if now.as_ref().map(|now| now.task.id) != Some(arrived.task.id)
+                && deciders_differ(context, caller.project.id, &arrived, now.as_ref())? =>
         {
             Some(arrived)
         }
@@ -77,16 +76,17 @@ pub(super) async fn handle(
     ))
 }
 
-/// Whether two tasks have different deciders: with one chief every decider is the chief.
+/// Whether a task and another (or none) have different deciders: with one chief every decider
+/// is the chief.
 fn deciders_differ(
     context: &Context,
     project: i64,
     one: &cf_ledger::TaskThread,
-    other: &cf_ledger::TaskThread,
+    other: Option<&cf_ledger::TaskThread>,
 ) -> Result<bool, Failure> {
     let ledger = context.ledger.borrow();
-    Ok(ledger.task_decider(project, one.task.number)?
-        != ledger.task_decider(project, other.task.number)?)
+    Ok(ledger.task_decider(project, Some(one.task.number))?
+        != ledger.task_decider(project, other.map(|other| other.task.number))?)
 }
 
 #[cfg(test)]
