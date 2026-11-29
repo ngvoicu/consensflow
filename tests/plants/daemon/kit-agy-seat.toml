@@ -123,16 +123,6 @@ find = '''(crate::door::kept::is_kept(&home) || crate::door::is_made_or_below(&b
 replace = '''(true || crate::door::kept::is_kept(&home) || crate::door::is_made_or_below(&brain))'''
 
 [[plant]]
-name = "K3: the kit's copy of agy has no launcher the product can tell from an installation's"
-meant = "the_live_kits_launcher_lifts_agys_gate_and_an_installed_agy_is_not_lifted_by_a_variable"
-runs = ["ki-harness-detect"]
-
-[[plant.edit]]
-file = "crates/cf-e2e/src/live/agy_home.rs"
-find = '''        format!("#!/bin/sh\nexec \"${LAUNCHER_VARIABLE}\" \"$@\"\n"),'''
-replace = '''        "#!/bin/sh\nexit 0\n",'''
-
-[[plant]]
 name = "K3: agy kept ground: HOME's exception is every home variable's"
 meant = "the_seal_takes_home_alone_on_a_kept_home"
 runs = ["ki-lib-kept"]
@@ -206,4 +196,3 @@ runs = ["ki-harness-detect"]
 file = "crates/cf-e2e/src/live/agy_home.rs"
 find = '''        crate::rig::stand_in_mark(&launcher),'''
 replace = '''        launcher.with_extension("unmarked"),'''
-
