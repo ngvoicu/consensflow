@@ -104,6 +104,21 @@ mod tests {
         assert!(register(Path::new("relative")).is_err());
     }
 
+    /// A folder inside a protected root, and one that holds a root, is no kept home.
+    #[test]
+    fn a_folder_in_a_store_or_holding_one_is_no_kept_home() {
+        let around = crate::door::made("cf-kept-store-").unwrap();
+        let store = around.path().join("store");
+        let inside = store.join("inside");
+        crate::door::make_dir(&inside).unwrap();
+        let _root = crate::door::account::TestRoot::add(&store);
+        for refused in [store.as_path(), inside.as_path(), around.path()] {
+            let said = register(refused).unwrap_err().to_string();
+            assert!(said.contains("is no kept home"), "{said}");
+            assert!(!is_kept(refused));
+        }
+    }
+
     /// The seal takes `HOME` naming a kept home, and no other home variable naming it.
     #[test]
     fn the_seal_takes_home_alone_on_a_kept_home() {

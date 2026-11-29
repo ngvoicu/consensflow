@@ -119,8 +119,8 @@ runs = ["ki-lib-window"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/live/window.rs"
-find = '''(kept == Some(home.as_path()) || crate::door::is_made_or_below(&brain))'''
-replace = '''(true || kept == Some(home.as_path()) || crate::door::is_made_or_below(&brain))'''
+find = '''(crate::door::kept::is_kept(&home) || crate::door::is_made_or_below(&brain))'''
+replace = '''(true || crate::door::kept::is_kept(&home) || crate::door::is_made_or_below(&brain))'''
 
 [[plant]]
 name = "K3: the kit's copy of agy has no launcher the product can tell from an installation's"
@@ -131,3 +131,68 @@ runs = ["ki-harness-detect"]
 file = "crates/cf-e2e/src/live/agy_home.rs"
 find = '''        format!("#!/bin/sh\nexec \"${LAUNCHER_VARIABLE}\" \"$@\"\n"),'''
 replace = '''        "#!/bin/sh\nexit 0\n",'''
+
+[[plant]]
+name = "K3: agy kept ground: HOME's exception is every home variable's"
+meant = "the_seal_takes_home_alone_on_a_kept_home"
+runs = ["ki-lib-kept"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/door/spawn.rs"
+find = '''        if !(judges.is_runs)(path) && !(name == "HOME" && (judges.is_kept)(path)) {'''
+replace = '''        if !(judges.is_runs)(path) && !(judges.is_kept)(path) {'''
+
+[[plant]]
+name = "K3: agy kept ground: a folder in a store is registered as a kept home"
+meant = "a_folder_in_a_store_or_holding_one_is_no_kept_home"
+runs = ["ki-lib-kept"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/door/kept.rs"
+find = '''    if super::inside_protected(folder) {'''
+replace = '''    if false {'''
+
+[[plant]]
+name = "K3: agy kept ground: a folder that holds a store is registered as a kept home"
+meant = "a_folder_in_a_store_or_holding_one_is_no_kept_home"
+runs = ["ki-lib-kept"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/door/kept.rs"
+find = '''    place::tree_holds_no_root(&real, &account::protected())
+        .map_err(|why| refused(&why.to_string()))?;'''
+replace = '''    let _ = account::protected;'''
+
+[[plant]]
+name = "K3: agy kept ground: a conversation is removed in a home never registered"
+meant = "nothing_is_taken_or_removed_outside_a_registered_kept_home"
+runs = ["ki-lib-agy-doors"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/door.rs"
+find = '''        if !kept::is_kept(kept) {
+            return Removed::Left(path, "its home is no kept home of this run".into());
+        }'''
+replace = ''''''
+
+[[plant]]
+name = "K3: agy kept ground: a conversation folder linked out of the home is cleared"
+meant = "nothing_is_taken_or_removed_outside_a_registered_kept_home"
+runs = ["ki-lib-agy-doors"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/door.rs"
+find = '''        if !inside {
+            return Removed::Left(path, "its folder is not the kept home's own".into());
+        }'''
+replace = '''        let _ = inside;'''
+
+[[plant]]
+name = "K3: agy kept ground: a lock that is a link is followed"
+meant = "nothing_is_taken_or_removed_outside_a_registered_kept_home"
+runs = ["ki-lib-agy-doors"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/door.rs"
+find = '''        if fs::symlink_metadata(&path).is_ok_and(|found| found.file_type().is_symlink()) {'''
+replace = '''        if false {'''

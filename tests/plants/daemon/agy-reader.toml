@@ -237,9 +237,8 @@ runs = ["agy-window"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/window.rs"
-find = '''                || js::truthy(snapshot.get("pasteInFlight"))
-'''
-replace = ''''''
+find = '''            if look.paste_in_flight() {'''
+replace = '''            if false {'''
 
 [[plant]]
 name = "agy reader: a window on another conversation than its hook names is ready"
@@ -736,10 +735,8 @@ runs = ["agy-dispatcher"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/arrival.rs"
-find = '''if message.recipient_role == "chief" {
-                    "human".to_owned()'''
-replace = '''if false {
-                    "human".to_owned()'''
+find = '''if to == message.recipient && message.recipient_seat().is_chief() {'''
+replace = '''if false {'''
 
 [[plant]]
 name = "agy reader: a person's answered line is told to the chief twice"

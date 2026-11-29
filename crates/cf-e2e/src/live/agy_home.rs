@@ -446,4 +446,41 @@ pub(crate) mod tests {
         assert!(cleared.is_empty(), "{cleared:?}");
         assert!(app.join("conversations/unlisted.db").is_file());
     }
+
+    /// The doors take the lock and the removals in a registered kept home alone, by where each
+    /// conversation folder really is: a home never registered loses nothing, a folder linked out
+    /// of it loses nothing, and a lock that is a link is not followed.
+    #[cfg(unix)]
+    #[test]
+    fn nothing_is_taken_or_removed_outside_a_registered_kept_home() {
+        let since = std::time::SystemTime::now() - Duration::from_secs(60);
+        let entry_in = |home: &Path| {
+            let file = home.join(".gemini/antigravity-cli/conversations/new.db");
+            crate::door::write(&file, "new").unwrap();
+            file
+        };
+        // A home never registered.
+        let unknown = crate::door::made("cf-agy-unknown-").unwrap();
+        let file = entry_in(unknown.path());
+        let cleared = clear_since(unknown.path(), &BTreeSet::new(), since).unwrap();
+        assert!(cleared.is_empty() && file.is_file(), "{cleared:?}");
+        assert!(crate::door::Door::of_run()
+            .agy_run_lock(unknown.path())
+            .is_err());
+        // A registered home whose conversation folder leads out of it.
+        let kept = crate::door::made("cf-agy-linked-").unwrap();
+        let elsewhere = crate::door::made("cf-agy-elsewhere-").unwrap();
+        let outside = elsewhere.path().join("new.db");
+        crate::door::write(&outside, "theirs").unwrap();
+        let app = kept.path().join(".gemini/antigravity-cli");
+        crate::door::make_dir(&app).unwrap();
+        crate::door::symlink(elsewhere.path(), app.join("conversations")).unwrap();
+        crate::door::kept::register(kept.path()).unwrap();
+        let cleared = clear_since(kept.path(), &BTreeSet::new(), since).unwrap();
+        assert!(cleared.is_empty() && outside.is_file(), "{cleared:?}");
+        // A lock that is a link.
+        let linked = crate::door::made("cf-agy-lock-").unwrap();
+        crate::door::symlink(&outside, linked.path().join(crate::door::AGY_RUN_LOCK)).unwrap();
+        assert!(hold(linked.path()).is_err());
+    }
 }
