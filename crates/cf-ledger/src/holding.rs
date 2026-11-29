@@ -1040,7 +1040,7 @@ pub(crate) fn return_answer(
         };
         recipient = store.participant_row(current)?;
     }
-    let way_on = question_way_on(store, question, place)?
+    let way_on = question_way_on(store, question, place, recipient.id)?
         .map(|way| format!(" {way}"))
         .unwrap_or_default();
     let body = format!("Your answer m-{answer} to m-{question} did not reach its window. {place}{way_on}\n\nYour words:\n{words}");
@@ -1063,9 +1063,67 @@ pub(crate) fn return_answer(
     if let Some(task) = task {
         event["task"] = json!(task);
     }
-    crate::waiting_questions::link_note(store, question, notice)?;
+    let passed = pass_the_wait_on(store, question, recipient.id, place)?;
+    crate::waiting_questions::link_note(store, question, passed.unwrap_or(notice))?;
     store.log(project, "message.returned", event)?;
     Ok(true)
+}
+
+/// An answer that did not reach its window leaves its question's wait with the task's
+/// decider of the day. Where that is not the answer's author, a coordinator, the decider is
+/// told once what was asked and that it is now its to settle: the wait is timed from that
+/// note's receipt. The note, if one was written.
+fn pass_the_wait_on(
+    store: &mut Store,
+    question: i64,
+    author: i64,
+    place: &str,
+) -> Result<Option<i64>, LedgerError> {
+    type Wait = (i64, i64, String, String, String);
+    let wait: Option<Wait> = store
+        .db
+        .query_row(
+            "SELECT q.project_id, t.number, sender.handle, q.body, q.reason
+             FROM question_wait w
+             JOIN question_binding b ON b.question_id=w.question_id
+             JOIN message q ON q.id=w.question_id
+             JOIN task t ON t.id=b.task_id AND t.project_id=q.project_id
+             JOIN participant sender ON sender.id=q.sender_id
+             WHERE w.question_id=?1 AND w.note_id IS NULL AND q.reason IN (?2, ?3)",
+            params![
+                question,
+                crate::messages::RESTARTED_QUESTION,
+                crate::messages::CLOSED_PROJECT_QUESTION
+            ],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .optional()?;
+    let Some((project, number, handle, words, reason)) = wait else {
+        return Ok(None);
+    };
+    let author = store.participant_row(author)?;
+    let decider = crate::actor::decider_of(store, &store.task_row(project, number)?)?;
+    if !author.seat().coordinates() || author.id == decider.id {
+        return Ok(None);
+    }
+    let way_on = question_way_on(store, question, place, decider.id)?
+        .map(|way| format!("\n{way}"))
+        .unwrap_or_default();
+    let body = format!(
+        "@{handle}'s question m-{question} on T-{number} closed when {reason}.\nIt was put to @{}, whose answer did not reach the window; T-{number} is yours to decide, so it is yours to settle.\nQuestion: {words}{way_on}",
+        author.handle
+    );
+    queue(
+        store,
+        project,
+        &Queued {
+            to: decider.id,
+            kind: "note",
+            body: &body,
+            ..Queued::default()
+        },
+    )
+    .map(Some)
 }
 
 pub(crate) fn task_place(store: &Store, task: Option<i64>) -> Result<String, LedgerError> {
@@ -1086,11 +1144,13 @@ pub(crate) fn task_place(store: &Store, task: Option<i64>) -> Result<String, Led
 
 /// Advice is for the same task and window, at its present location. A task's
 /// ending closes its holding before its row changes, so a different supplied
-/// destination must not inherit commands for the old state.
+/// destination must not inherit commands for the old state. A coordinator that does
+/// not decide the task is offered no move on it, and told who does.
 fn question_way_on(
     store: &Store,
     question: i64,
     place: &str,
+    reader: i64,
 ) -> Result<Option<String>, LedgerError> {
     let task: Option<(i64, i64, String)> = store
         .db
@@ -1110,6 +1170,27 @@ fn question_way_on(
     };
     if place != task_place(store, Some(task_id))? {
         return Ok(None);
+    }
+    let reader = store.participant_row(reader)?;
+    if reader.seat().coordinates()
+        && matches!(
+            state.as_str(),
+            "working" | "waiting" | "paused" | "done" | "failed"
+        )
+    {
+        let project: i64 =
+            store
+                .db
+                .query_row("SELECT project_id FROM task WHERE id = ?", [task_id], |r| {
+                    r.get(0)
+                })?;
+        let decider = crate::actor::decider_of(store, &store.task_row(project, number)?)?;
+        if decider.id != reader.id {
+            return Ok(Some(format!(
+                "T-{number} is @{0}'s to decide: only @{0} may tell it, resume it or decide it.",
+                decider.handle
+            )));
+        }
     }
     Ok(match state.as_str() {
         "working" | "waiting" => Some(format!(
@@ -1267,11 +1348,23 @@ pub(crate) fn close_project_question(
                 AND (a.state IN ('delivered','read') OR COALESCE(json_extract(a.receipt, '$.readEarly'), '') != ''))",
         [question], |r| r.get(0),
     ).optional()?;
-    type Notice = (i64, i64, i64, String, i64, String, String, bool);
+    type Notice = (
+        i64,
+        i64,
+        i64,
+        String,
+        i64,
+        String,
+        String,
+        bool,
+        String,
+        bool,
+    );
     let notice: Option<Notice> = store.db.query_row(
         concat!("SELECT q.project_id, q.sender_id, q.recipient_id, sender.handle, t.number, q.body, q.state,
                 (q.delivered_at IS NOT NULL OR EXISTS (SELECT 1 FROM question_reminder r
-                   WHERE r.question_id=q.id AND r.first_read_at IS NOT NULL))
+                   WHERE r.question_id=q.id AND r.first_read_at IS NOT NULL)),
+                recipient.handle, recipient.left_at IS NULL
          FROM message q JOIN question_binding b ON b.question_id=q.id
          JOIN task t ON t.id=b.task_id AND t.project_id=q.project_id
          JOIN participant sender ON sender.id=q.sender_id AND sender.project_id=q.project_id
@@ -1281,33 +1374,40 @@ pub(crate) fn close_project_question(
            AND sender.role NOT IN ", cf_proto::non_member_roles_sql!(), " AND recipient.role IN ", cf_proto::coordinator_roles_sql!(), "
            AND NOT EXISTS (SELECT 1 FROM message a WHERE a.reply_to=q.id AND a.kind='answer'
                            AND a.state NOT IN ('cancelled','failed'))"),
-        [question], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?)),
+        [question], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?,r.get(9)?)),
     ).optional()?;
     if wait.is_some() {
         crate::waiting_questions::begin_wait(store, question)?;
     }
     let deferred = close_question_deferring(store, question, location, in_flight, end.reason())?;
-    if let Some((project, sender, asked_of, handle, number, words, state, received)) = notice {
-        // The recipient's heir: itself while it is in the project, the chief once a
-        // coordinator has left.
-        let heir = crate::actor::heir_of(store, &store.participant_row(asked_of)?)?;
-        let detail = if received && heir.id == asked_of {
+    if let Some((project, sender, asked_of, handle, number, words, state, received, asked, here)) =
+        notice
+    {
+        // Whose it is to settle now: the task's decider of the day, the one asked while
+        // it still decides it.
+        let decider = crate::actor::decider_of(store, &store.task_row(project, number)?)?;
+        let detail = if received && decider.id == asked_of {
             String::new()
         } else {
             format!("\nQuestion: {words}")
         };
-        let way_on = question_way_on(store, question, location)?
+        let passed = if here && decider.id != asked_of {
+            format!("\nIt was put to @{asked}; T-{number} is yours to decide, so it is yours to settle.")
+        } else {
+            String::new()
+        };
+        let way_on = question_way_on(store, question, location, decider.id)?
             .map(|way| format!("\n{way}"))
             .unwrap_or_default();
         let body = format!(
-            "@{handle}'s question m-{question} on T-{number} closed when {}.{detail}{way_on}",
+            "@{handle}'s question m-{question} on T-{number} closed when {}.{passed}{detail}{way_on}",
             end.reason()
         );
         let note = queue(
             store,
             project,
             &Queued {
-                to: heir.id,
+                to: decider.id,
                 from: (state == "gated").then_some(sender),
                 kind: "note",
                 body: &body,
@@ -1334,11 +1434,11 @@ pub(crate) fn close_project_question(
 /// A new message reached the same task's window. A paste establishes a new
 /// turn; an inbox read (`closed = 3`) still needs an answer after that read in
 /// the harness record. A queued tell or a late confirmation of the old brief is
-/// not enough.
+/// not enough. The question's own wait, its reminders, may go on all the same
+/// (`waiting_questions::reached`).
 pub(crate) fn clear_project_wait(store: &Store, message: i64) -> Result<(), LedgerError> {
-    store.db.execute(
-        "UPDATE question_binding SET closed = CASE WHEN (SELECT state FROM message WHERE id = ?1) = 'read' THEN 3 ELSE 1 END
-         WHERE closed IN (2,3) AND EXISTS (
+    // Message ?1 as new words that reached the window of a binding's question.
+    const NEW_WORDS: &str = "EXISTS (
            SELECT 1 FROM message m JOIN task t ON t.id = question_binding.task_id
            WHERE m.id = ?1 AND m.id > question_binding.question_id
              AND m.task_id = t.id AND m.recipient_id = question_binding.participant_id
@@ -1347,7 +1447,16 @@ pub(crate) fn clear_project_wait(store: &Store, message: i64) -> Result<(), Ledg
              AND (m.state = 'read' OR (m.kind = 'answer' AND m.reply_to = question_binding.question_id)
                OR EXISTS (SELECT 1 FROM event e WHERE e.project_id=m.project_id AND e.kind='delivery.begun'
                  AND e.id > question_binding.wait_event_id
-                 AND json_extract(e.data, '$.message') IN (m.id, m.carried_by))))",
+                 AND json_extract(e.data, '$.message') IN (m.id, m.carried_by))))";
+    let selected = |holding: &str| {
+        format!("SELECT question_id FROM question_binding WHERE {holding}{NEW_WORDS}")
+    };
+    crate::waiting_questions::reached(store, message, &selected("closed = 2 AND "), &selected(""))?;
+    store.db.execute(
+        &format!(
+            "UPDATE question_binding SET closed = CASE WHEN (SELECT state FROM message WHERE id = ?1) = 'read' THEN 3 ELSE 1 END
+         WHERE closed IN (2,3) AND {NEW_WORDS}"
+        ),
         [message],
     )?;
     Ok(())
@@ -1418,6 +1527,7 @@ pub(crate) fn close_task(
     where_now: Option<&str>,
 ) -> Result<(), LedgerError> {
     if let Some(window) = task.assignee_id {
+        crate::waiting_questions::let_go(store, window, task.id)?;
         store.db.execute(
             "UPDATE question_binding SET closed = 1 WHERE participant_id = ?1 AND task_id = ?2 AND closed IN (2,3)",
             params![window, task.id],

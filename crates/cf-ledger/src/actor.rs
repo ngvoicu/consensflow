@@ -57,6 +57,13 @@ fn chief_of(store: &Store, project: i64) -> Result<ParticipantRow, LedgerError> 
 /// The row is read again by its id, so a removal that landed after the caller read it is seen.
 /// A participant that is no coordinator and has left has no heir: it is returned as it is now,
 /// and its caller does what it does today for a departed member.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the heir's deliveries (leads step 10) are built on it"
+    )
+)]
 pub(crate) fn heir_of(store: &Store, who: &ParticipantRow) -> Result<ParticipantRow, LedgerError> {
     let now = store.participant_row(who.id)?;
     if now.left_at.is_some() && now.seat().coordinates() {
@@ -77,6 +84,23 @@ pub(crate) fn decider_of(store: &Store, task: &TaskRow) -> Result<ParticipantRow
         chief_of(store, task.project_id)
     }
 }
+
+/// [`decider_of`] as SQL, the decider's id, for a query that reads task `t` and asks who
+/// decides it row by row (a closed question's wait, `waiting_questions.rs`).
+macro_rules! decider_sql {
+    () => {
+        concat!(
+            "COALESCE((SELECT d.id FROM participant d WHERE d.id=t.requester_id
+                 AND d.left_at IS NULL AND d.role IN ",
+            cf_proto::coordinator_roles_sql!(),
+            "), (SELECT d.id FROM participant d WHERE d.project_id=t.project_id
+                 AND d.left_at IS NULL AND d.role IN ",
+            cf_proto::chief_roles_sql!(),
+            " ORDER BY d.id DESC LIMIT 1))"
+        )
+    };
+}
+pub(crate) use decider_sql;
 
 /// The handle a question bound to `task` is put to: the task's decider, or the chief for a
 /// question bound to none.

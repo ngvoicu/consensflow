@@ -83,6 +83,15 @@ macro_rules! coordinator_roles_sql {
     };
 }
 
+/// The project's one chief, as the list of an SQL `IN`: for a `participant.role` the SQL
+/// asks `is_chief()` of.
+#[macro_export]
+macro_rules! chief_roles_sql {
+    () => {
+        "('chief')"
+    };
+}
+
 /// The seats that are no member, as the list of an SQL `NOT IN`: for a `participant.role`
 /// the SQL asks `is_member()` of.
 #[macro_export]

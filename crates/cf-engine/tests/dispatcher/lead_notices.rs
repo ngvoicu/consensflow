@@ -368,3 +368,78 @@ fn a_leads_failed_turn_tells_the_human() {
     let said = told(&context, project, "human", &lead);
     assert_eq!(said.len(), 1, "{said:?}");
 }
+
+/// T-n, the lead's, becomes the chief's, as a transfer or a hand-over called off leaves it.
+/// Written through the open ledger: its run, and so its windows' questions, stay as they are.
+fn is_the_chiefs_now(context: &Context) {
+    context
+        .ledger
+        .borrow()
+        .sqlite()
+        .execute(
+            "UPDATE task SET requester_id = (SELECT id FROM participant WHERE handle = 'chief')",
+            [],
+        )
+        .expect("the chief's now");
+}
+
+/// An open question the lead holds stays its to answer, though the task is no longer its to
+/// decide: its reminder offers no move on it.
+#[test]
+fn a_reminder_to_a_lead_that_no_longer_decides_the_task_offers_no_move_on_it() {
+    let context = Context::new();
+    let project = context.with_staff(&["zeus"]).id;
+    let lead = with_a_lead(&context, project);
+    let number = gives(&context, project, &lead, "zeus", "Parser");
+    context.pass().unwrap();
+    context.pass().unwrap();
+    context.adapter.answer("zeus", "Should I stop here?");
+    for _ in 0..3 {
+        context.pass().unwrap();
+    }
+    is_the_chiefs_now(&context);
+    context.advance(30 * 60_000);
+    context.pass().unwrap();
+    let said = told(&context, project, &lead, "has waited");
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].contains(&format!("T-{number} is @chief's to decide")),
+        "{}",
+        said[0]
+    );
+    for offered in ["cf tell", "cf task finish"] {
+        assert!(!said[0].contains(offered), "{offered}: {}", said[0]);
+    }
+}
+
+/// A closed question's reminders go to the task's decider of the day, never to the lead that
+/// can act on it no more.
+#[test]
+fn a_closed_questions_reminder_goes_to_the_tasks_decider_of_the_day() {
+    let context = Context::new();
+    let project = context.with_staff(&["zeus"]).id;
+    let lead = with_a_lead(&context, project);
+    let number = gives(&context, project, &lead, "zeus", "Parser");
+    context.pass().unwrap();
+    context.pass().unwrap();
+    context.adapter.answer("zeus", "Should I stop here?");
+    for _ in 0..3 {
+        context.pass().unwrap();
+    }
+    is_the_chiefs_now(&context);
+    context.close_project(project).unwrap();
+    context.resume_project(project).unwrap();
+    for _ in 0..3 {
+        context.pass().unwrap();
+    }
+    context.advance(30 * 60_000);
+    context.pass().unwrap();
+    let said = told(&context, project, "chief", "has waited");
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].contains(&format!("cf tell T-{number}")),
+        "{}",
+        said[0]
+    );
+    assert!(told(&context, project, &lead, "has waited").is_empty());
+}

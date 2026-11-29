@@ -108,6 +108,12 @@ pub use slots::{
 };
 pub use staff_rules::undo_migration_0026;
 
+/// Remove the closed-question waits' own going-on when a fixture reconstructs a ledger before
+/// 0050.
+pub fn undo_migration_0050(db: &rusqlite::Connection) -> rusqlite::Result<()> {
+    db.execute_batch("ALTER TABLE question_wait DROP COLUMN goes_on")
+}
+
 /// Put back the ledger before 0049, the leads' migration, when a fixture reconstructs one: the
 /// `lead` table and a task's `added_by_id` go, and `participant` is rebuilt as 0049 rebuilt it
 /// without `'lead'` in its role check, every row, index and trigger kept. A lead's row stops it

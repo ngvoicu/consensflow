@@ -113,35 +113,84 @@ pub(crate) fn waiting(store: &Store, project: i64) -> Result<Vec<QuestionWait>, 
 }
 
 /// The closed waits (Q2) that are eligible, from `question_wait w`: the question's
-/// binding still holds T-1869's wait (`closed = 2`), its task is still the asking
+/// binding still holds T-1869's wait (`closed = 2`), or only another coordinator's
+/// words released that hold (`w.goes_on`, [`reached`]); its task is still the asking
 /// member's, waiting or working, not deleted, in an open project; the member is on
-/// the staff and the question was put to a coordinator in it; and that coordinator
-/// has not acted since the close: no message of its own to that member on that task
-/// holds a higher id than the close's place (a queued or gated one counts, one
-/// that failed or was taken back does not). Another coordinator's message ends
-/// nothing. Read, never kept, so each end of the wait ends the reminders with no
+/// the staff and the question was put to a coordinator in it. The wait is that of the
+/// task's decider of the day (`r`: the coordinator asked while it decides the task, and
+/// whoever does once the task has moved), and the decider has not acted since the close:
+/// no message of its own to that member on that task holds a higher id than the close's
+/// place (a queued or gated one counts, one that failed or was taken back does not).
+/// Another coordinator's message ends nothing. Read, never kept, so each end of the wait ends the reminders with no
 /// step of its own. The clock is not part of it.
 const CLOSED_FROM: &str = concat!(
     "FROM question_wait w
-    JOIN question_binding b ON b.question_id=w.question_id AND b.closed=2
+    JOIN question_binding b ON b.question_id=w.question_id AND (b.closed=2 OR w.goes_on=1)
     JOIN message q ON q.id=w.question_id AND q.kind='question'
     JOIN task t ON t.id=b.task_id AND t.project_id=q.project_id AND t.assignee_id=b.participant_id
     JOIN project pr ON pr.id=q.project_id AND pr.state='open'
     JOIN participant s ON s.id=q.sender_id AND s.project_id=q.project_id
-    JOIN participant r ON r.id=q.recipient_id AND r.project_id=q.project_id
+    JOIN participant asked ON asked.id=q.recipient_id AND asked.project_id=q.project_id
+    JOIN participant r ON r.id=",
+    crate::actor::decider_sql!(),
+    "
     LEFT JOIN message n ON n.id=w.note_id
     WHERE t.deleted_at IS NULL AND t.state IN ('waiting','working')
       AND s.left_at IS NULL AND s.role NOT IN ",
     cf_proto::non_member_roles_sql!(),
     "
-      AND r.role IN ",
+      AND asked.role IN ",
     cf_proto::coordinator_roles_sql!(),
-    " AND r.left_at IS NULL
+    " AND asked.left_at IS NULL
       AND NOT EXISTS (SELECT 1 FROM message a
-            WHERE a.sender_id=q.recipient_id AND a.recipient_id=b.participant_id AND a.task_id=t.id
+            WHERE a.sender_id=r.id AND a.recipient_id=b.participant_id AND a.task_id=t.id
               AND a.kind IN ('task','note') AND a.id > w.after_id
               AND a.state IN ('queued','gated','delivering','delivered','read'))"
 );
+
+/// Message ?1 reached a window with a closed-question wait. Another coordinator's words
+/// (a sender that is a coordinator and not the task's decider, whose wait it is) end no
+/// wait: they release the task's hold on new words, and the wait keeps that it goes on.
+/// The decider's, the person's and ConsensFlow's end it as they always have. Called before
+/// the bindings move: `waits` selects the bindings whose hold this message releases,
+/// `ends` those it reaches whatever their hold.
+pub(crate) fn reached(
+    store: &Store,
+    message: i64,
+    waits: &str,
+    ends: &str,
+) -> Result<(), LedgerError> {
+    let another: bool = store.db.query_row(
+        concat!(
+            "SELECT EXISTS (SELECT 1 FROM message m JOIN participant c ON c.id=m.sender_id
+              JOIN question_binding b ON b.participant_id=m.recipient_id AND b.task_id=m.task_id
+              JOIN task t ON t.id=b.task_id
+              WHERE m.id=?1 AND c.role IN ",
+            cf_proto::coordinator_roles_sql!(),
+            " AND c.id != ",
+            crate::actor::decider_sql!(),
+            ")"
+        ),
+        [message],
+        |row| row.get(0),
+    )?;
+    let (value, selected) = if another { (1, waits) } else { (0, ends) };
+    store.db.execute(
+        &format!("UPDATE question_wait SET goes_on={value} WHERE question_id IN ({selected})"),
+        [message],
+    )?;
+    Ok(())
+}
+
+/// The task of `window` ended or left it: no wait of its questions goes on.
+pub(crate) fn let_go(store: &Store, window: i64, task: i64) -> Result<(), LedgerError> {
+    store.db.execute(
+        "UPDATE question_wait SET goes_on=0 WHERE question_id IN
+           (SELECT question_id FROM question_binding WHERE participant_id=?1 AND task_id=?2)",
+        params![window, task],
+    )?;
+    Ok(())
+}
 
 /// When a closed question's reminders are counted from: the update, for a wait
 /// an earlier build left with no note the ledger names; else when the chief first
@@ -154,7 +203,7 @@ fn closed_waiting(store: &Store, project: i64) -> Result<Vec<QuestionWait>, Ledg
     let rows: Vec<(QuestionWait, Option<i64>)> = store
         .db
         .prepare(&format!(
-            "SELECT q.id, t.number, s.handle, r.handle, q.recipient_id, {CLOSED_CLOCK}, w.reminder_id, q.reason
+            "SELECT q.id, t.number, s.handle, r.handle, r.id, {CLOSED_CLOCK}, w.reminder_id, q.reason
              {CLOSED_FROM} AND q.project_id=? AND {CLOSED_CLOCK} IS NOT NULL
              ORDER BY {CLOSED_CLOCK}, q.id"
         ))?

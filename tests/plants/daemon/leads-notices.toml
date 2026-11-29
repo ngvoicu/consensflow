@@ -1,9 +1,10 @@
 # Leads step 5 (T-2476): the other notices follow a task's decider. A stranded task tells its own
-# decider; a question a restart or a Close closed is told to its recipient's heir, with its words
-# left out only where that recipient read them, and its wait ends on that recipient's own act; an
-# arrival no one else can be told of goes to a coordinator's own window; a failed resume and
-# resume words that wait are told to the decider. Each plant is a bug the test it names was
-# written for.
+# decider; a question a restart or a Close closed is told to its task's decider of the day, with
+# its words left out only where that decider read them, and its wait ends on that decider's own
+# act; an arrival no one else can be told of goes to a coordinator's own window; a failed resume
+# and resume words that wait are told to the decider. After the review (T-2483): another
+# coordinator's words end no wait, and a notice offers a coordinator only what it may do. Each
+# plant is a bug the test it names was written for.
 #
 # Every name holds `leads notices`, so `cargo xtask plants daemon "leads notices"` runs them.
 
@@ -24,51 +25,6 @@ runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "
 file = "crates/cf-ledger/src/tasks/finishing.rs"
 find = "        Ok(decider) => decider.handle,\n        Err(refused)"
 replace = "        Ok(_) => store.participant_row(task.requester_id)?.handle,\n        Err(refused)"
-
-[[plant]]
-name = "leads notices: a closed question is told to the chief, not its recipient"
-meant = "a_leads_closed_question_is_told_to_the_lead_and_the_chief_hears_nothing"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_notices::"]]
-[[plant.edit]]
-file = "crates/cf-ledger/src/holding.rs"
-find = "        let heir = crate::actor::heir_of(store, &store.participant_row(asked_of)?)?;\n"
-replace = "        let heir = store.participant_by_handle(project, \"chief\")?;\n"
-
-[[plant]]
-name = "leads notices: a closed question's words are told to the recipient that read them"
-meant = "a_leads_closed_question_is_told_to_the_lead_and_the_chief_hears_nothing"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_notices::"]]
-[[plant.edit]]
-file = "crates/cf-ledger/src/holding.rs"
-find = "        let detail = if received && heir.id == asked_of {\n"
-replace = "        let detail = if received && heir.id != asked_of {\n"
-
-[[plant]]
-name = "leads notices: a closed question's words are left out for a recipient that never read them"
-meant = "a_leads_closed_question_is_told_to_the_lead_and_the_chief_hears_nothing"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_notices::"]]
-[[plant.edit]]
-file = "crates/cf-ledger/src/holding.rs"
-find = "        let detail = if received && heir.id == asked_of {\n"
-replace = "        let detail = if heir.id == asked_of {\n"
-
-[[plant]]
-name = "leads notices: only the chief's word ends a closed question's wait"
-meant = "a_leads_closed_question_waits_until_the_lead_itself_acts_on_the_task"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_notices::"]]
-[[plant.edit]]
-file = "crates/cf-ledger/src/waiting_questions.rs"
-find = "            WHERE a.sender_id=q.recipient_id AND a.recipient_id=b.participant_id AND a.task_id=t.id\n"
-replace = "            JOIN participant c ON c.id=a.sender_id\n            WHERE c.role='chief' AND a.recipient_id=b.participant_id AND a.task_id=t.id\n"
-
-[[plant]]
-name = "leads notices: any coordinator's word ends a closed question's wait"
-meant = "a_chiefs_closed_question_still_waits_for_the_chiefs_act_alone_with_a_lead_there"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_notices::"]]
-[[plant.edit]]
-file = "crates/cf-ledger/src/waiting_questions.rs"
-find = "            WHERE a.sender_id=q.recipient_id AND a.recipient_id=b.participant_id AND a.task_id=t.id\n"
-replace = "            WHERE a.sender_id IS NOT NULL AND a.recipient_id=b.participant_id AND a.task_id=t.id\n"
 
 [[plant]]
 name = "leads notices: an unproven arrival for a lead's own window is told to the chief"
@@ -105,3 +61,165 @@ runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher"
 file = "crates/cf-engine/src/resume_wait.rs"
 find = "                to: decider.handle.clone(),\n"
 replace = "                to: \"chief\".to_owned(),\n"
+
+[[plant]]
+name = "leads notices: another coordinator's words that reach the member end the wait"
+meant = "another_coordinators_words_that_reach_the_member_end_no_closed_question_wait"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_notices::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/waiting_questions.rs"
+find = "    let (value, selected) = if another { (1, waits) } else { (0, ends) };\n"
+replace = "    let (value, selected) = if another { (0, waits) } else { (0, ends) };\n"
+
+[[plant]]
+name = "leads notices: a wait left going on is not read as one"
+meant = "another_coordinators_words_that_reach_the_member_end_no_closed_question_wait"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_notices::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/waiting_questions.rs"
+find = "AND (b.closed=2 OR w.goes_on=1)\n"
+replace = "AND b.closed=2\n"
+
+[[plant]]
+name = "leads notices: the person's words end no wait another coordinator left going on"
+meant = "the_persons_words_and_the_recipients_answer_end_a_wait_the_other_could_not"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_notices::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/waiting_questions.rs"
+find = "    let (value, selected) = if another { (1, waits) } else { (0, ends) };\n"
+replace = "    let (value, selected) = if another { (1, waits) } else { (1, waits) };\n"
+
+[[plant]]
+name = "leads notices: the task's end leaves the wait going on"
+meant = "a_wait_another_coordinator_left_running_ends_with_the_task_for_good"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_notices::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/holding.rs"
+find = "        crate::waiting_questions::let_go(store, window, task.id)?;\n"
+replace = ""
+
+[[plant]]
+name = "leads notices: another coordinator's words keep the task held on new words"
+meant = "another_coordinators_words_release_the_tasks_hold_on_new_words_all_the_same"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_notices::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/holding.rs"
+find = "         WHERE closed IN (2,3) AND {NEW_WORDS}\"\n"
+replace = "         WHERE closed IN (2,3) AND (SELECT sender_id FROM message WHERE id = ?1) IS NULL AND {NEW_WORDS}\"\n"
+
+[[plant]]
+name = "leads notices: a notice offers its moves to a recipient that does not decide"
+meant = "a_closed_question_of_a_task_the_recipient_no_longer_decides_names_who_does"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_notices::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/holding.rs"
+find = "        if decider.id != reader.id {\n"
+replace = "        if decider.id == reader.id {\n"
+
+[[plant]]
+name = "leads notices: a reminder offers its moves to a recipient that does not decide"
+meant = "a_reminder_to_a_lead_that_no_longer_decides_the_task_offers_no_move_on_it"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_notices::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/waiting_questions.rs"
+find = "                    .filter(|decider| *decider != wait.recipient)\n"
+replace = "                    .filter(|decider| *decider == wait.recipient)\n"
+
+[[plant]]
+name = "leads notices: a closed question's note goes to who was asked, not who decides"
+meant = "a_closed_questions_wait_passes_to_the_tasks_decider_of_the_day"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_notices::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/holding.rs"
+find = "                to: decider.id,\n                from: (state == \"gated\")"
+replace = "                to: asked_of,\n                from: (state == \"gated\")"
+
+[[plant]]
+name = "leads notices: a closed question's words are told to the decider that read them"
+meant = "a_leads_closed_question_is_told_to_the_lead_and_the_chief_hears_nothing"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_notices::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/holding.rs"
+find = "        let detail = if received && decider.id == asked_of {\n"
+replace = "        let detail = if received && decider.id != asked_of {\n"
+
+[[plant]]
+name = "leads notices: a closed question's words are left out for a decider that never read them"
+meant = "a_closed_questions_wait_passes_to_the_tasks_decider_of_the_day"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_notices::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/holding.rs"
+find = "        let detail = if received && decider.id == asked_of {\n"
+replace = "        let detail = if received {\n"
+
+[[plant]]
+name = "leads notices: the new decider is not told the question is its to settle"
+meant = "a_closed_questions_wait_passes_to_the_tasks_decider_of_the_day"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_notices::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/holding.rs"
+find = "        let passed = if here && decider.id != asked_of {\n"
+replace = "        let passed = if here && decider.id == asked_of {\n"
+
+[[plant]]
+name = "leads notices: a closed question's wait stays with who was asked"
+meant = "a_closed_questions_wait_passes_to_the_tasks_decider_of_the_day"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_notices::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/waiting_questions.rs"
+find = "    JOIN participant r ON r.id=\",\n    crate::actor::decider_sql!(),\n    \"\n"
+replace = "    JOIN participant r ON r.id=q.recipient_id\",\n    \"\n"
+
+[[plant]]
+name = "leads notices: the waits' decider of every task is the chief"
+meant = "a_leads_closed_question_waits_until_the_lead_itself_acts_on_the_task"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_notices::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/actor.rs"
+find = "            \"COALESCE((SELECT d.id FROM participant d WHERE d.id=t.requester_id\n"
+replace = "            \"COALESCE((SELECT d.id FROM participant d WHERE d.id=-1\n"
+
+[[plant]]
+name = "leads notices: only the chief's word ends a closed question's wait"
+meant = "a_leads_closed_question_waits_until_the_lead_itself_acts_on_the_task"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_notices::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/waiting_questions.rs"
+find = "            WHERE a.sender_id=r.id AND a.recipient_id=b.participant_id AND a.task_id=t.id\n"
+replace = "            JOIN participant c ON c.id=a.sender_id\n            WHERE c.role='chief' AND a.recipient_id=b.participant_id AND a.task_id=t.id\n"
+
+[[plant]]
+name = "leads notices: any coordinator's word ends a closed question's wait"
+meant = "a_chiefs_closed_question_still_waits_for_the_chiefs_act_alone_with_a_lead_there"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_notices::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/waiting_questions.rs"
+find = "            WHERE a.sender_id=r.id AND a.recipient_id=b.participant_id AND a.task_id=t.id\n"
+replace = "            WHERE a.sender_id IS NOT NULL AND a.recipient_id=b.participant_id AND a.task_id=t.id\n"
+
+[[plant]]
+name = "leads notices: the words of who was asked still end a wait that passed on"
+meant = "a_closed_questions_wait_passes_to_the_tasks_decider_of_the_day"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_notices::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/waiting_questions.rs"
+find = "            \" AND c.id != \",\n            crate::actor::decider_sql!(),\n            \")\"\n"
+replace = "            \" AND c.id != (SELECT recipient_id FROM message WHERE id=b.question_id))\"\n"
+
+[[plant]]
+name = "leads notices: an answer that did not arrive leaves the decider untold"
+meant = "an_answer_that_did_not_arrive_passes_the_wait_to_the_decider_too"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_notices::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/holding.rs"
+find = "    if !author.seat().coordinates() || author.id == decider.id {\n"
+replace = "    if !author.seat().coordinates() || author.id != decider.id {\n"
+
+[[plant]]
+name = "leads notices: an answer that did not arrive times the wait from its author's note"
+meant = "an_answer_that_did_not_arrive_passes_the_wait_to_the_decider_too"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_notices::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/holding.rs"
+find = "    crate::waiting_questions::link_note(store, question, passed.unwrap_or(notice))?;\n"
+replace = "    crate::waiting_questions::link_note(store, question, passed.map_or(notice, |_| notice))?;\n"

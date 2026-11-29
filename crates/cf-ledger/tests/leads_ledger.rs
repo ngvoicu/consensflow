@@ -484,6 +484,7 @@ fn the_undo_of_the_last_migration_is_the_predecessors_schema_and_the_migration_r
     let tables = tables_of(&predecessor);
     let rows = every_row(&predecessor, &tables);
     migrate(&predecessor, &MIGRATIONS).expect("migrated");
+    cf_ledger::testing::undo_migration_0050(&predecessor).expect("undone");
     undo_migration_0049(&predecessor).expect("undone");
     predecessor
         .execute_batch(&format!("PRAGMA user_version = {}", LEADS - 1))
