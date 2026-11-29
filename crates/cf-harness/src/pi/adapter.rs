@@ -28,17 +28,18 @@ use cf_proto::specs::Variant;
 use super::channel::{hex, launch_configuration, send, Channel};
 use super::install::prepare_extension;
 use super::paths;
-use super::record::evidence::working;
+use super::record::evidence::word;
 use crate::contract::{
     Adapter, Admission, CompactionWord, FirstMessage, Held, Launch, LaunchId, NoDefault, Observed,
-    Pane, PaneHost, Prepared, Readiness, Records, Skill, Specs, Used, Window, Work,
+    Over, Pane, PaneHost, Prepared, Readiness, Records, Skill, Specs, Used, Window, Work,
 };
 use crate::detect::executable;
-use crate::records::{Options, PiSettlement};
+use crate::records::{Options, PiSettlement, Reading};
 use crate::seams::processes::Processes;
 use crate::seams::{Entropy, Services, Time};
 use crate::shared::admission::admission;
 use crate::shared::left_open::LeftOpen;
+use crate::shared::look::{Look, PasteLicence};
 use crate::shared::record_state::{record_state, switched_to, unnamed};
 use crate::shared::role::write_role;
 use crate::shared::{compacting, specmint, window_args};
@@ -128,17 +129,36 @@ impl Adapter for PiAdapter {
     }
     fn prepare<'a>(&'a self, launch: &'a Launch<'a>) -> Work<'a, Result<Prepared, String>> {
         Box::pin(async move {
-            let executable = executable(Harness::Pi, &self.env)?;
-            let extension = prepare_extension(&self.env).into_path()?;
-            let configuration =
-                launch_configuration(&self.env, launch.id, launch.directory, &extension)?;
-            let role = write_role(
-                Harness::Pi,
-                launch.role,
-                &self.env,
-                launch.id,
-                launch.instructions,
-            )?;
+            // The program, the launch's files and the folders Pi reads are found and written
+            // on the plan's own thread: each can wait, and the engine's thread must not
+            // (T-2203).
+            let (executable, configuration, role, specmint, appended) =
+                crate::shared::off_thread::plan(
+                    &self.env,
+                    launch,
+                    crate::shared::off_thread::step::FILES,
+                    |env, launch| {
+                        let executable = executable(Harness::Pi, env)?;
+                        let extension = prepare_extension(env).into_path()?;
+                        let configuration =
+                            launch_configuration(env, launch.id, launch.directory, &extension)?;
+                        let role = write_role(
+                            Harness::Pi,
+                            launch.role,
+                            env,
+                            launch.id,
+                            launch.instructions,
+                        )?;
+                        // A chief given specs has ConsensFlow's own copy of its Specmint
+                        // skill written where it is kept for every launch, and Pi is given
+                        // it as a second skill; where Pi has the variant installed itself
+                        // it finds it.
+                        let specmint = specmint::write_own(Harness::Pi, env, launch)?;
+                        let appended = paths::append_system_prompt(env, launch.directory);
+                        Ok::<_, String>((executable, configuration, role, specmint, appended))
+                    },
+                )
+                .await??;
             let session = match launch.resume {
                 Some(resume) => resume.to_owned(),
                 None => {
@@ -172,11 +192,6 @@ impl Adapter for PiAdapter {
             } else {
                 None
             };
-            // A chief given specs has ConsensFlow's own copy of its Specmint
-            // skill written where it is kept for every launch, and Pi is given
-            // it as a second skill; where Pi has the variant installed itself
-            // it finds it.
-            let specmint = specmint::write_own(Harness::Pi, &self.env, launch)?;
             let mut argv = vec![executable];
             argv.extend(configuration.args);
             argv.extend(["--skill".to_owned(), role.file.clone()]);
@@ -189,7 +204,6 @@ impl Adapter for PiAdapter {
             // user's own: the one it would have is given first. The role's text by its
             // file, which Pi reads where the path names one (`resolvePromptInput`, pi
             // 1.4.0): no role text is an argument, which every process on the machine reads.
-            let appended = paths::append_system_prompt(&self.env, launch.directory);
             argv.extend(
                 appended
                     .into_iter()
@@ -311,10 +325,15 @@ impl Window for PiWindow {
 
     /// A message waits until the extension has said which conversation the
     /// window shows, and it is the window's own.
-    fn ready<'a>(
+    fn harness(&self) -> Harness {
+        Harness::Pi
+    }
+
+    fn ready_on<'a>(
         &'a self,
         _host: &'a dyn PaneHost,
         _pane: &'a Pane,
+        _look: Option<&'a Look>,
     ) -> Work<'a, Result<Readiness, String>> {
         Box::pin(async move {
             Ok(match self.channel.shown_session()? {
@@ -325,11 +344,12 @@ impl Window for PiWindow {
         })
     }
 
-    fn deliver<'a>(
+    fn deliver_on<'a>(
         &'a self,
         host: &'a dyn PaneHost,
         pane: &'a Pane,
         text: &'a str,
+        _licence: Option<&'a PasteLicence>,
     ) -> Work<'a, Result<Admission, String>> {
         Box::pin(async move {
             let session = self.session.borrow().clone();
@@ -363,20 +383,22 @@ impl Window for PiWindow {
             // its look had read before the file came back could be older.
             let shown = self.channel.shown_session()?;
             let reading = self.records.look(Harness::Pi, &session, &options).await;
-            let mut observed = record_state(Arc::clone(&reading));
-            // A turn the quit cut is over, though no record says so: the
-            // extension, which names the conversation, has seen no turn of this
-            // window begin, and the window has begun none of its own.
+            let mut observed = look_of(Arc::clone(&reading));
+            // A turn the quit cut is over, though no record says so: with no word of the
+            // extension's (which says Pi's own run state), the extension names the conversation
+            // and the window has begun no turn of its own.
             if !observed.settled
+                && observed.over == Over::No
                 && shown.as_deref() == Some(session.as_str())
                 && self
                     .left_open
                     .borrow()
                     .as_ref()
                     .is_some_and(|open| open.still(&reading))
-                && !working(&session, &self.env, &options)?
+                && word(&session, &self.env, &options)?.is_none()
             {
                 observed.settled = true;
+                observed.takes_words = true;
             }
             Ok(match shown {
                 None => unnamed(observed, HOLD),
@@ -385,6 +407,29 @@ impl Window for PiWindow {
             })
         })
     }
+}
+
+/// The look a Pi record says of its window, now: a record that is neither at rest nor at work (Pi's
+/// extension says `busy`, or a run's end is being written, or with no word a turn the file ended
+/// waits out its quiet) is the look that is neither ([`Over::Pending`]): no key, no note, no stop
+/// paid, no result, no delivery. A record at rest by Pi's word whose file as read lacks the leaf
+/// the word names (`rested`) is over ([`Over::Held`]): the stop is paid with no key, and the result
+/// and the next message wait for the leaf.
+pub fn look_of(reading: Arc<Reading>) -> Observed {
+    let mut observed = record_state(Arc::clone(&reading));
+    let Reading::Known(record) = &*reading else {
+        return observed;
+    };
+    if record.lines.rested {
+        observed.settled = false;
+        observed.takes_words = false;
+        observed.over = Over::Held;
+    } else if record.neither() {
+        observed.settled = false;
+        observed.takes_words = false;
+        observed.over = Over::Pending;
+    }
+    observed
 }
 
 /// The size the project chose for its members to compact at, as ConsensFlow's own extension

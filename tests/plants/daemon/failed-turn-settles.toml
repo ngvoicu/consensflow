@@ -17,6 +17,17 @@
 failed-turn-pi = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "pi::record"]
 failed-turn-goldens = ["cargo", "test", "--offline", "-p", "cf-harness", "--test", "records"]
 failed-turn-window = ["cargo", "test", "--offline", "-p", "cf-harness", "--test", "launch", "pi::failed"]
+failed-turn-pi-retry = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "t1958_pis_first_refused_error_is_a_turn_at_work"]
+
+[[plant]]
+name = "failed turn: Pi says failed during its own retry"
+meant = "t1958_pis_first_refused_error_is_a_turn_at_work"
+runs = ["failed-turn-pi-retry"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/pi/record.rs"
+find = "        Turn::Quiet { settles_at } => {\n            record.in_flight = true;\n"
+replace = "        Turn::Quiet { settles_at } => {\n            record.in_flight = true;\n            record.failed = step.is_some_and(|step| step.stop.as_deref() == Some(\"error\"));\n"
 
 [[plant]]
 name = "failed turn: Pi's output-limit and deferred replies never end"
@@ -25,8 +36,8 @@ runs = ["failed-turn-pi"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/pi/record.rs"
-find = '''            Some(reason @ ("length" | "deferred")) => {'''
-replace = '''            Some(reason @ ("missing-length" | "missing-deferred")) => {'''
+find = "                Some((step, Some(\"length\" | \"deferred\"))) => {"
+replace = "                Some((step, Some(\"never-length\" | \"never-deferred\"))) => {"
 
 [[plant]]
 name = "failed turn: Pi's reader never settles a failed step by the file's quiet (the field's)"
@@ -35,8 +46,8 @@ runs = ["failed-turn-pi", "failed-turn-goldens"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/pi/record.rs"
-find = "        let can_settle = self.terminal.is_some() && quiet && !open;\n"
-replace = "        let can_settle = self.terminal.is_some() && quiet && !open && !self.failed;\n"
+find = "                _ => ended,\n"
+replace = "                _ if self.step.as_ref().is_some_and(|step| step.stop.as_deref() == Some(\"error\")) => Turn::Open,\n                _ => ended,\n"
 
 [[plant]]
 name = "failed turn: Pi's reader takes a failure just written, which Pi may retry, for a turn at rest"
@@ -45,8 +56,8 @@ runs = ["failed-turn-pi"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/pi/record.rs"
-find = "                Some(_) => !(quiet || native_settled),\n"
-replace = "                Some(_) => !(quiet || native_settled || self.failed),\n"
+find = "                Some(since) if now_ms < since + QUIET_MS => Turn::Quiet {\n"
+replace = "                Some(since) if now_ms < since + QUIET_MS && self.step.as_ref().is_none_or(|step| step.stop.as_deref() != Some(\"error\")) => Turn::Quiet {\n"
 
 [[plant]]
 name = "failed turn: a Pi window whose turn failed and whose extension said nothing of its end reads at work for good (the field's)"
@@ -55,5 +66,6 @@ runs = ["failed-turn-window"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/pi/record.rs"
-find = "        let can_settle = self.terminal.is_some() && quiet && !open;\n"
-replace = "        let can_settle = self.terminal.is_some() && quiet && !open && !self.failed;\n"
+find = "                _ => ended,\n"
+replace = "                _ if self.step.as_ref().is_some_and(|step| step.stop.as_deref() == Some(\"error\")) => Turn::Open,\n                _ => ended,\n"
+

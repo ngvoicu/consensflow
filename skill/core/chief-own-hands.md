@@ -17,7 +17,7 @@ Before your first board command, run `{{cf}} guide`: it prints the board's guide
 parts, each ending with the command for the next.
 
 A message headed `[ConsensFlow m-… · T-… · …]` (separators may vary) is ConsensFlow's delivery; the guide says how to decide it. Work already on the board
-goes on, and its results come to you.
+goes on, and its results come to you as messages once your turn has ended, one at a time, so after you put work on the board, go on with your own work or end your turn, without watching the board.
 
 The human can turn "Do with your own hands" off on your pane, and you are told when
 they do.
@@ -28,10 +28,8 @@ the board. ConsensFlow carries every board task and
 answer; you never type into another window, and ConsensFlow, not you, starts the staff.
 <!-- guide: duty -->
 When the human asks you to put work on the board, plan it as tasks, write each brief,
-and decide each result as below. Work that can run on its own in a fresh window (a
-document, a translation, a page, a check) goes to a worker, finished work to a reviewer
-who did not write it, a hard call or a fresh look to an advisor, and reading of more
-than a few lookups to the researcher, so that only its answer enters your conversation.
+and decide each result as below. Each role the staff holds takes its kind of work
+("Choose the role, not the member", below).
 Then return to your own work. Work already on the board goes on, and its results come
 to you to accept, reopen or cancel.
 <!-- guide: never -->

@@ -33,6 +33,21 @@ pub trait HarnessHome: std::fmt::Debug + Send + Sync {
     /// Where the login in the home is copied from, as a run says it.
     fn described(&self) -> String;
 
+    /// The folder this harness's windows' project folders are made below, where it is not the
+    /// person's home: a folder of the run's own that has nothing above it which the harness
+    /// reads (Pi reads the context files and skills of every folder above its own). An error says
+    /// why a run cannot be seated so, before anything is spent. None where the harness reads
+    /// nothing from above, or where the case's own home serves.
+    fn project_home(&self) -> Result<Option<PathBuf>> {
+        Ok(None)
+    }
+
+    /// The run's own Pi this home's windows run, where it is Pi's (K4): the rig judges its Pi
+    /// windows by it, runs its daemon in its ground, and makes its own root below its Pi root.
+    fn own_pi(&self) -> Option<std::sync::Arc<crate::live::own_pi::OwnPi>> {
+        None
+    }
+
     /// Copies what the run's harness kept in the home that a kept home keeps
     /// (never a login) into `into`, the `.claude` of the home the rig made: asked
     /// when a rig whose home is kept ends, the windows gone, before
@@ -113,6 +128,22 @@ impl Homes {
         ))
     }
 
+    /// The folder the project folders are made below, where a home of the run says one
+    /// ([`HarnessHome::project_home`]): the first that does.
+    pub(super) fn project_home(&self) -> Result<Option<PathBuf>> {
+        for home in &self.list {
+            if let Some(folder) = home.project_home()? {
+                return Ok(Some(folder));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The run's own Pi, where a home of the run is Pi's ([`HarnessHome::own_pi`]): the first.
+    pub(crate) fn own_pi(&self) -> Option<std::sync::Arc<crate::live::own_pi::OwnPi>> {
+        self.list.iter().find_map(|home| home.own_pi())
+    }
+
     /// Asks each home what the run came to, once: the answer to the case that
     /// ends the rig. `kept` is where a kept home keeps what the harnesses left.
     /// Every home is asked; the errors are said together.
@@ -177,6 +208,7 @@ pub(crate) fn clashing(
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
     use std::sync::Arc;
 
     use super::{clashing, HarnessHome, Homes};
@@ -264,6 +296,46 @@ mod tests {
         fn finish(&self) -> Result {
             Ok(())
         }
+    }
+
+    /// A home that says where the project folders are made.
+    #[derive(Debug)]
+    struct Placing(PathBuf);
+
+    impl HarnessHome for Placing {
+        fn vars(&self) -> Result<Vec<(String, String)>> {
+            Ok(Vec::new())
+        }
+
+        fn described(&self) -> String {
+            "Placing".to_owned()
+        }
+
+        fn project_home(&self) -> Result<Option<PathBuf>> {
+            Ok(Some(self.0.clone()))
+        }
+
+        fn finish(&self) -> Result {
+            Ok(())
+        }
+    }
+
+    /// The project folders go where a home of the run says, over the person's home the case
+    /// named, and below the person's home where no home says (T-2408).
+    #[test]
+    fn a_home_that_names_the_project_folders_place_wins_over_the_persons_home() {
+        let said = Config::new("fake-agent")
+            .isolated(Arc::new(Told("Devin's", vec![("USERPROFILE", "/a")])))
+            .isolated(Arc::new(Placing(PathBuf::from("/run/project-home"))));
+        let (homes, _) = Homes::start(&said).unwrap();
+        assert_eq!(
+            homes.project_home().unwrap(),
+            Some(PathBuf::from("/run/project-home"))
+        );
+        let none = Config::new("fake-agent")
+            .isolated(Arc::new(Told("Devin's", vec![("USERPROFILE", "/a")])));
+        let (homes, _) = Homes::start(&none).unwrap();
+        assert_eq!(homes.project_home().unwrap(), None);
     }
 
     /// The rig asks its homes for their variables when it starts, and a pair that clash is

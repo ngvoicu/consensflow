@@ -161,6 +161,10 @@ pub trait Engine {
     /// participant's window (`holding`).
     fn holding(&self, participant: i64) -> Result<bool, EngineError>;
 
+    /// Whether that wait is for keys nothing shows are gone (`holdingUnproven`): the page
+    /// says to press Ctrl+U.
+    fn holding_unproven(&self, participant: i64) -> Result<bool, EngineError>;
+
     /// Whether the human hid the window and it has not closed yet (`hidden`).
     fn hidden(&self, participant: i64) -> bool;
 
@@ -183,6 +187,11 @@ pub trait Engine {
     /// `{task, jobs, agents}`, none when it waits on nothing, which is nearly
     /// always. A lane says it only then, as it says an ignored stop.
     fn held(&self, participant: i64) -> Option<Value>;
+
+    /// A task whose resume words wait for its window, and why.
+    fn resume_wait(&self, _participant: i64) -> Result<Option<Value>, EngineError> {
+        Ok(None)
+    }
 
     /// Until when `member` is out because its model is busy for a moment, while it is
     /// (`model_busy_until`, T-1357): none when it is not out, or out for anything else.
@@ -364,6 +373,10 @@ impl Engine for Rc<Dispatcher> {
         Dispatcher::holding(self, participant)
     }
 
+    fn holding_unproven(&self, participant: i64) -> Result<bool, EngineError> {
+        Dispatcher::holding_unproven(self, participant)
+    }
+
     fn hidden(&self, participant: i64) -> bool {
         Dispatcher::hidden(self, participant)
     }
@@ -389,6 +402,10 @@ impl Engine for Rc<Dispatcher> {
     fn held(&self, participant: i64) -> Option<Value> {
         Dispatcher::held_for(self, participant)
             .map(|hold| json!({ "task": hold.task, "jobs": hold.jobs, "agents": hold.agents }))
+    }
+
+    fn resume_wait(&self, participant: i64) -> Result<Option<Value>, EngineError> {
+        Dispatcher::resume_wait(self, participant)
     }
 
     fn model_busy_until(&self, member: &ParticipantView) -> Option<String> {

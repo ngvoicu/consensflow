@@ -185,3 +185,40 @@ async fn a_member_is_told_the_guide_is_the_chief_s() {
     assert_eq!(status, 403);
     assert_eq!(said["error"], "not-the-chief");
 }
+
+#[tokio::test]
+async fn a_lead_is_refused_the_guide_so_no_lead_is_ever_shown_the_chief_s() {
+    for own_hands in [false, true] {
+        let scene = scene();
+        let lead = scene
+            .context
+            .ledger
+            .borrow_mut()
+            .add_lead(
+                scene.project.id,
+                &cf_ledger::NewLead {
+                    harness: "claude-code".to_owned(),
+                    model: Some("claude-opus-5".to_owned()),
+                    effort: None,
+                    model_name: None,
+                    scope: "the billing service".to_owned(),
+                    own_hands,
+                },
+            )
+            .unwrap();
+        let token = scene
+            .context
+            .credentials
+            .issue(scene.project.id, lead.id)
+            .unwrap();
+        let (status, said) = guide(&scene.context, &token).await;
+        assert_eq!(status, 403, "{said}");
+        assert_eq!(
+            said,
+            serde_json::json!({
+                "error": "lead-has-no-guide",
+                "message": "a lead has no guide yet: your instructions hold your commands",
+            })
+        );
+    }
+}

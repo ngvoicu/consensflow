@@ -10,9 +10,32 @@ import {
   vacationButton,
 } from './board.js'
 import { harnessesOf } from './computer-use.js'
-import { modelOptionText } from './model-option.js'
+import { harnessOf, modelOf, modelOptionText } from './model-option.js'
 import { holdEnter, ProjectSections } from './project-sections.js'
-import { isImageAgentRole, readRoles, roleIds, roleLabel, takesNoTier, untiered } from './roles.js'
+import {
+  isImageAgentRole,
+  readRoles,
+  roleIds,
+  roleLabel,
+  takesNoTier,
+  tierColumns,
+  tiersOf,
+} from './roles.js'
+import { isChief } from './seat.js'
+import {
+  anchorOf,
+  crowded,
+  goneRoles,
+  holdersOf,
+  inTheWay,
+  NO_SLOT,
+  slotHead,
+  slotName,
+  slotRows,
+  takenWords,
+  together,
+} from './slots.js'
+import { leftWords, readSuggestion, SuggestedStaff, stillOffered } from './suggested-staff.js'
 
 /**
  * The dialogs that say who works on a project and how: New project (its
@@ -26,24 +49,18 @@ import { isImageAgentRole, readRoles, roleIds, roleLabel, takesNoTier, untiered 
  * throwing, as the daemon's refusals do.
  */
 
-/** The work tiers, most critical first. */
-const TIER_LABEL = {
-  critical: 'Critical work',
-  complex: 'Complex work',
-  standard: 'Standard work',
-  light: 'Light work',
-}
-const TIERS = Object.keys(TIER_LABEL)
+/** How a picker says a tier, one of the daemon's: "Critical work". */
+const tierLabel = (tier) => `${tier.charAt(0).toUpperCase()}${tier.slice(1)} work`
 const rank = (list, value) => (list.includes(value) ? list.indexOf(value) : list.length)
-/** A staff reads by role, in the order the picker offers them, then by tier, the most critical first, then by name. */
-const byRoleAndTier = (a, b) =>
-  rank(roleIds(), a.role) - rank(roleIds(), b.role) ||
-  rank(TIERS, a.tier) - rank(TIERS, b.tier) ||
-  a.name.localeCompare(b.name)
+/** The tiers a member of `roles` can be in: each tier every one of its roles with tiers has a slot at. */
+const tiersFor = (roles) =>
+  tierColumns().filter((tier) =>
+    roles.every((role) => tiersOf(role).length === 0 || tiersOf(role).includes(tier)),
+  )
 /**
- * What a staff table says under a member's name: its tier and its harness, and what it runs on
- * (its model's id and its effort) only where its name does not say it (HMD-12); a pick of New
- * project has no name made yet, and says its harness, its effort and its tier.
+ * What a member's part says under its name: its tier and its harness, and what it runs on (its
+ * model's id and its effort) only where its name does not say it (HMD-12); a pick of New project
+ * has no name made yet, and says its harness, its effort and its tier.
  */
 const runsLabel = (member, named = true) => {
   // A member whose roles have no tier is said to have none (an image designer's: a design task
@@ -65,74 +82,93 @@ const runsLabel = (member, named = true) => {
 /** A member's roles in the order the picker offers them. */
 const inRoleOrder = (roles) => [...roles].sort((a, b) => rank(roleIds(), a) - rank(roleIds(), b))
 
-/** A staff table's last cell: the actions of the member or backup its row is for. */
-function toolsCell(tools) {
-  const cell = element('td', 'staff-tools')
-  const actions = element('div', 'staff-actions')
-  actions.append(...tools)
-  cell.append(actions)
-  return cell
-}
-
 /**
- * A member's rows in a staff table, the same in both staff dialogs: one a role, each with that
- * role's Remove beside it, and the member's cell and its own tools once, beside them all. The
- * member's backup slot follows them (`backupSlot`): together they are the member's group, as the
- * board draws a member and its backup as one team (the owner, 2026-11-19).
+ * What a member's own part holds, in words, as its slot's card is named by them (T-2341): its
+ * Edit where it has one, its Vacation where it has one to change, and its backup where it may
+ * have one or has one. An image designer has no Edit, and is offered no backup.
  */
-function memberGroup(who, roles, tools) {
-  return roles.map(({ role, remove }, at) => {
-    const row = element('tr', at === 0 ? 'staff-group' : 'staff-group-more')
-    row.dataset.role = role
-    const removing = element('td', 'staff-role-remove')
-    removing.append(remove)
-    if (at === 0) who.rowSpan = roles.length
-    if (at === 0) row.append(who)
-    row.append(element('td', null, roleLabel(role)), removing)
-    if (at === 0) {
-      const cell = toolsCell(tools)
-      cell.rowSpan = roles.length
-      row.append(cell)
-    }
-    return row
-  })
-}
-
-/**
- * A staff's groups, one a member, shaded odd and even in turn (the owner, 2026-11-20: "lets make
- * each row a different color/shade like odd/even"): a member's rows and its backup slot take
- * one shade, so one member is told from the next and never split from its backup.
- */
-const shaded = (groups) =>
-  groups.flatMap((rows, at) => {
-    for (const row of rows) row.dataset.shade = at % 2 === 0 ? 'odd' : 'even'
-    return rows
-  })
-
-/**
- * The last row of a member's group, alike under every member that may have a backup, in both
- * staff dialogs: its backup (`who`, a staff cell, with Change backup, its Vacation and Remove
- * backup) or none (null, with Add backup). An image designer has no slot: it has no backup.
- */
-function backupSlot(owner, who, tools) {
-  const row = element('tr', 'staff-group-more backup-slot')
-  row.dataset.backupOf = owner
-  const cell = element('td')
-  cell.colSpan = 3
-  const part = element('div', who === null ? 'backup-part backup-none' : 'backup-part')
-  // Said to a screen reader as "backup of @zeus …", or "backup for @zeus: none".
-  part.append(
-    element('span', 'team-kind', 'backup'),
-    element('span', 'visually-hidden', who === null ? ` for ${owner}: ` : ` of ${owner} `),
+const opensSaid = ({ edit, vacation, backup, remove }) =>
+  together(
+    [edit && 'Edit', vacation && 'Vacation', backup && 'backup', remove && 'Remove'].filter(
+      Boolean,
+    ),
   )
-  if (who === null) part.append(element('span', 'member-meta', 'none'))
-  else part.append(...who.childNodes)
-  cell.append(part)
-  row.append(cell, toolsCell(tools))
-  return { row, part }
+
+/**
+ * A member's Remove in its part, where no slot's cross reaches it (its role is gone): asked first
+ * in its card, as a last role's Remove is.
+ */
+const removeMember = (name, action) =>
+  button('Remove from the staff', 'quiet-button', action, `Remove ${name} from the staff`)
+
+/**
+ * The first lines of a member's part, or of its backup's, under its name: what it runs on, its
+ * model marked where its harness lists it no more (T-1143) with what to do in words, or what to
+ * do where the update could not tell what it ran on (T-1202), and on Vacation where it rests.
+ */
+function aboutLines(
+  runs,
+  { gone = null, harness = null, needsEdit = false, agent = null, resting = false },
+) {
+  const about = element('div', 'slot-part-about')
+  const meta = element('span', 'member-meta')
+  if (gone) meta.append(element('mark', 'model-gone', gone), ` · ${runs}`)
+  else meta.textContent = runs
+  about.append(meta)
+  if (gone) {
+    about.append(
+      element(
+        'span',
+        'member-gone',
+        `${harness} no longer lists ${gone}: edit it to a model it lists.`,
+      ),
+    )
+  }
+  if (needsEdit) {
+    about.append(
+      element(
+        'span',
+        'member-gone',
+        `The update could not tell what ${agent ?? 'its agent'} ran on: edit it to a model its harness lists, or remove it.`,
+      ),
+    )
+  }
+  if (resting) {
+    const mark = element('span', 'slot-mark', 'on Vacation')
+    mark.dataset.tone = 'rest'
+    about.append(mark)
+  }
+  return about
 }
 
-/** A backup slot's actions, the same in both staff dialogs: named for the member they are for. */
+/** A part's acts, in one row that wraps where the dialog is narrow. */
+function actsOf(acts) {
+  const row = element('div', 'slot-part-acts')
+  row.append(...acts)
+  return row
+}
+
+/**
+ * A member's backup in its part, the same in both staff dialogs: the backup (`about`, its name's
+ * lines, and `acts`: Change backup, its Vacation and Remove backup), or none (null, with Add
+ * backup). An image designer is offered no backup, and shows the one it has (an earlier
+ * version's) with its Vacation and Remove backup.
+ */
+function backupPart(owner, backup, about, acts) {
+  const part = element('div', backup === null ? 'backup-part backup-none' : 'backup-part')
+  const who = element('div', 'backup-who')
+  // Said to a screen reader as "backup of @zeus …", or "backup for @zeus: none".
+  who.append(
+    element('span', 'team-kind', 'backup'),
+    element('span', 'visually-hidden', backup === null ? ` for ${owner}: ` : ` of ${owner} `),
+  )
+  if (backup === null) who.append(element('span', 'member-meta', 'none'))
+  else who.append(element('span', 'member-name', backup), about)
+  part.append(who, actsOf(acts))
+  return part
+}
+
+/** A backup's acts, the same in both staff dialogs: named for the member they are for. */
 const addBackup = (owner, action) =>
   button('Add backup', 'quiet-button', action, `Add backup for ${owner}`)
 const changeBackup = (owner, action) =>
@@ -140,67 +176,96 @@ const changeBackup = (owner, action) =>
 const removeBackup = (owner, action) =>
   button('Remove backup', 'quiet-button', action, `Remove backup for ${owner}`)
 
-/** A staff table's first cell: who, and what it runs. */
-function whoCell(name, runs) {
-  const cell = element('td')
-  cell.append(
-    element('span', 'member-name', name),
-    element('br'),
-    element('span', 'member-meta', runs),
-  )
-  return cell
+/**
+ * Why the member form is to be shut, as a staff dialog's staff is now (T-2341, rounds 2 and 3), or
+ * none where what it was opened for is as it was: the empty slot of its Add is held, the member
+ * its Edit or its backup's form is for left or is called otherwise now, or that member's backup is
+ * another (or none, or one now) than the form was opened on. The member is the one the form
+ * opened on, by its id: one that took its name meanwhile is not it. `look` reads the staff:
+ * `holder(role, tier)`, `now(id)` (what the member of that id is called now, or null where it
+ * left), `backup(id)` (the key of its backup, or null) and `backupName(key)`.
+ */
+function formGoneWords(form, look) {
+  if (form.slot !== null) {
+    const held = look.holder(form.slot.role, form.slot.tier)
+    return held
+      ? `The ${slotName(form.slot.role, form.slot.tier)} slot is ${held.name}'s now, so its Add was closed. Nothing was added.`
+      : null
+  }
+  /** Where the member of `id`, called `name` as the form opened, left or is called otherwise. */
+  const gone = (id, name, what) => {
+    const now = look.now(id)
+    if (now === null) return `${name} left the staff, so ${what} was closed. Nothing was saved.`
+    return now === name ? null : `${name} is ${now} now, so ${what} was closed. Nothing was saved.`
+  }
+  if (form.backup !== null) {
+    const { owner, changing, of, ofName } = form.backup
+    const what = changing ? 'Change backup' : 'Add backup'
+    const left = gone(owner.id, owner.label, what)
+    if (left !== null) return left
+    const now = look.backup(owner.id)
+    if (now === of) return null
+    if (now === null)
+      return `${owner.label} has no backup now, so ${what} was closed. Nothing was saved.`
+    return of === null
+      ? `${owner.label} has a backup now, ${look.backupName(now)}, so Add backup was closed. Nothing was saved.`
+      : `${owner.label}'s backup is ${look.backupName(now)} now, not ${ofName}, so Change backup was closed. Nothing was saved.`
+  }
+  if (form.editing !== null) return gone(form.editingId, form.editingName, 'its Edit')
+  return null
 }
 
 /**
- * A staff table's first cell for a member whose harness no longer lists its model (T-1143):
- * the model marked, and what is wrong in words.
+ * Draws a staff dialog's slots, the member form in the place a slot's row has for it (T-2341):
+ * under an empty slot its Add opened, or in the part of the member whose Edit or backup opened
+ * it. A redraw leaves the form where it is while its place stays; a form whose place goes is
+ * put back under the slots first, so a redraw never takes it out of the dialog. The keyboard
+ * stays in the form wherever it goes.
  */
-function goneCell(name, model, runs, harness) {
-  const cell = element('td')
-  const meta = element('span', 'member-meta')
-  meta.append(element('mark', 'model-gone', model), ` · ${runs}`)
-  cell.append(
-    element('span', 'member-name', name),
-    element('br'),
-    meta,
-    element('br'),
-    element(
-      'span',
-      'member-gone',
-      `${harness} no longer lists ${model}: edit it to a model it lists.`,
-    ),
-  )
-  return cell
+function drawSlots(body, rows, form) {
+  const table = body.closest('table')
+  const had = form.contains(document.activeElement) ? document.activeElement : null
+  const wanted = rows.flatMap((row) => [...row.querySelectorAll('.slot-form-place')])[0]
+  const held = form.parentElement
+  if (body.contains(form) && held.dataset.keep !== wanted?.dataset.keep) table.after(form)
+  redraw(body, rows)
+  const place = body.querySelector('.slot-form-place')
+  if (place !== null && form.parentElement !== place) place.append(form)
+  if (place === null && body.contains(form)) table.after(form)
+  if (had?.isConnected && document.activeElement !== had) {
+    had.focus({ preventScroll: true })
+  }
 }
 
 /**
- * A staff table's first cell for a member the update could not run on what it ran on
- * (T-1202): no model, and what to do in words.
+ * The member's part, once a slot's card opened it: in sight with the slot it came from, the
+ * keyboard on its first act.
  */
-function needsEditCell(name, runs, agent) {
-  const cell = whoCell(name, runs)
-  cell.append(
-    element('br'),
-    element(
-      'span',
-      'member-gone',
-      `The update could not tell what ${agent ?? 'its agent'} ran on: edit it to a model its harness lists, or remove it.`,
-    ),
-  )
-  return cell
+function showPart(body) {
+  const row = body.querySelector('tr.slot-open-row')
+  if (row === null) return
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+  row.scrollIntoView({ block: 'nearest', behavior: still ? 'auto' : 'smooth' })
+  const first = row.querySelector('.slot-part-acts button, .slot-part button:not(.slot-part-close)')
+  ;(first ?? row.querySelector('.slot-part-close'))?.focus({ preventScroll: true })
 }
 
-/** A staff table with nobody in it says so, and what to do, across its four columns. */
-function nobodyRow(text) {
-  const row = element('tr', 'staff-empty')
-  const cell = element('td', null, text)
-  cell.colSpan = 4
-  row.append(cell)
-  return row
+/**
+ * Where the keyboard goes once a member's part is shut: back to the card it was opened from, as
+ * the slots are drawn again. Read before they are.
+ */
+function backToCard(body) {
+  const card = body.querySelector('.slot-holder[data-lit="open"]')
+  if (card === null) return () => {}
+  const slot = card.closest('[data-slot]').dataset.slot
+  const member = card.dataset.member
+  return () =>
+    body
+      .querySelector(
+        `[data-slot="${slot}"] .slot-holder[data-member="${CSS.escape(member)}"] .slot-open`,
+      )
+      ?.focus()
 }
-
-/** The name a harness's program goes by, which `models.get` and `missing` say: Claude Code's is `claude`. */
-const harnessOf = (kind) => (kind === 'claude-code' ? 'claude' : kind)
 
 const NO_HARNESS = 'No harness is installed here: install one from Agents, Harnesses.'
 
@@ -217,9 +282,6 @@ function readEveryHarness(lists, missing) {
   lists.clear()
   lists.start(installedKinds(missing))
 }
-
-/** What `--model` takes for a listed model: Pi's provider and id joined, the id else. */
-const modelOf = (model) => (model.provider ? `${model.provider}/${model.id}` : model.id)
 
 /**
  * The models each harness lists of itself (`models.get`, CHF-03), read as a dialog opens
@@ -239,6 +301,13 @@ export class ModelLists {
   #came = new Map()
   /** Who is told of a Refresh, with the harness and the picker that asked it. */
   #listeners = new Set()
+  /** Who is told a Refresh began, and that one failed (`onRefreshTrouble`). */
+  #troubles = new Set()
+  /** Why no Refresh may be asked now (a fill of the suggested staff is under way), else none. */
+  #held = null
+  /** The opening of the dialog whose fill holds it. */
+  #heldBy = null
+  #holders = new Set()
 
   constructor(daemon) {
     this.#daemon = daemon
@@ -261,6 +330,14 @@ export class ModelLists {
   }
 
   /**
+   * `started(harness)` is told when a Refresh of `harness` is asked, and `failed(harness, cause)`
+   * when it came to nothing: what was read before is then no read of the harness's list now.
+   */
+  onRefreshTrouble(started, failed) {
+    this.#troubles.add({ started, failed })
+  }
+
+  /**
    * Asks each of `kinds` (by kind, `claude-code`) that this dialog has no read of, all at
    * once: the reads of the harnesses run side by side, each under its own bound, and a pick
    * of one of them finds its read made or on its way.
@@ -274,14 +351,47 @@ export class ModelLists {
     return this.#answers.get(harness) ?? this.#ask(harness, false)
   }
 
+  /**
+   * No Refresh while `why` holds (`release` lets go): a fill of the suggested staff writes from
+   * the lists it was offered, so none is read again under it. `listener(why)` is told at once and
+   * at each change, `why` null where none holds.
+   */
+  hold(why, owner = null) {
+    this.#heldBy = why === null ? null : owner
+    if (why === this.#held) return
+    this.#held = why
+    for (const listener of this.#holders) listener(why)
+  }
+
+  /** Lets go of the hold of `owner`'s opening: one that another opening holds is not its to release. */
+  release(owner = null) {
+    if (owner !== null && owner !== this.#heldBy) return
+    this.hold(null)
+  }
+
+  /** Keeps `button` off while a hold lasts, with the word why on it. */
+  keepOff(button) {
+    if (!button) return
+    const label = button.textContent
+    this.#holders.add((why) => {
+      button.disabled = why !== null
+      button.textContent = why === null ? label : 'Filling…'
+      button.title = why ?? ''
+    })
+  }
+
   /** The human's Refresh: `harness`'s list read again from the harness itself, for every picker of it. */
   refresh(harness, source = null) {
+    if (this.#held !== null) return Promise.reject(new Error(this.#held))
+    for (const { started } of this.#troubles) started(harness)
     const asked = this.#ask(harness, true)
     asked.then(
       () => {
         for (const listener of this.#listeners) listener(harness, source)
       },
-      () => {},
+      (cause) => {
+        for (const { failed } of this.#troubles) failed(harness, cause)
+      },
     )
     return asked
   }
@@ -610,6 +720,7 @@ class ChiefPicker {
       takenOff: (kind, id) => this.#current?.harness === kind && this.#current?.model === id,
       switchHelp: true,
     })
+    lists.keepOff(form.elements.chiefRefresh)
     form.elements.chiefRefresh?.addEventListener('click', () => {
       if (this.#picker.kind !== '') void this.#picker.show(this.#picker.kind, { refresh: true })
     })
@@ -659,18 +770,15 @@ class ChiefPicker {
   }
 }
 
-/** The tiers a member's tier select offers, the most critical first, as the page names them. */
-const TIER_PICK = Object.entries(TIER_LABEL)
-
 /**
- * Add member and Edit member (T-1143): a role, a harness installed here, a model that
- * harness lists of itself, an effort it lists for that model and the tier the human
- * chooses, on the [`ModelPicker`] the chief's picker shares. The tier starts empty: the
- * human picks it, and nothing is saved without one (no bundled list says one,
- * harness-models). An image designer draws on Codex. Edit member moves a member to another harness,
- * model, effort or tier from its next window; its handle and roles stay. Refresh reads the
- * picked harness's models again, and says what the staff's members run that it no longer
- * lists.
+ * Add member and Edit member (T-1143), on the [`ModelPicker`] the chief's picker shares: a
+ * harness installed here, a model that harness lists of itself and an effort it lists for that
+ * model. The form is shut until a slot's Add, an Edit or a backup opens it, in sight, its harness
+ * picked first; its dialog puts it in the slot's row it was opened from (`placed`, T-2341). A slot's Add adds a member in that slot: its role and tier are the slot's, shown
+ * in the form's name and not asked (D8), and an image designer draws on Codex. Edit member moves
+ * a member to another harness, model, effort or tier from its next window; its handle and roles
+ * stay, and its tier picker says of each tier whose slot is in the way. Refresh reads the picked
+ * harness's models again, and says what the staff's members run that it no longer lists.
  */
 class MemberPicker {
   #fieldset
@@ -687,12 +795,33 @@ class MemberPicker {
   #lists
   /** The member being edited, by handle: none while the form adds one. */
   editing = null
-  /** The owner and whether this form is replacing its backup; null for a member. */
+  /** What the member being edited is called, as the form's name says it. */
+  editingName = null
+  /**
+   * The member being edited, by the id it had as the form opened (a draft's number): a member
+   * that takes its name meanwhile is another (T-2341, round 3).
+   */
+  editingId = null
+  /**
+   * The owner, whether this form is replacing its backup, and the backup it was opened on (`of`,
+   * its handle, or none for an Add backup); null for a member.
+   */
   backup = null
+  /**
+   * Which opening of the form this is: each opening and each reset makes a new one, so that an
+   * answer to a save the person left behind acts on the form no more (T-2341, round 2).
+   */
+  generation = 0
+  /** The slot the form adds a member in, `{ role, tier }`: none while it edits or is shut. */
+  slot = null
+  /** The name of the button that opened the form with the keyboard on it: it has the keyboard back at a Cancel. */
+  #opener = null
   /** The harnesses installed here, as `harnesses.missing` said them last. */
   #missing = []
   /** Told of a refresh of `harness` (its kind): the staff's marks of gone models are drawn again. */
   #refreshed
+  /** Told the form opened, before it comes into sight: its dialog puts it where it was opened from. */
+  #placed
 
   /** What the add button says while the form adds a member. */
   #adds
@@ -726,8 +855,9 @@ class MemberPicker {
     return this.backup !== null || takesNoTier(this.#editedRoles ?? [this.#role.value])
   }
 
-  constructor(form, lists, refreshed) {
+  constructor(form, lists, refreshed, placed) {
     this.#fieldset = form.querySelector('.staff-add')
+    this.#placed = placed
     this.#legend = this.#fieldset.querySelector('legend')
     this.#role = form.elements.role
     this.#harness = form.elements.memberHarness
@@ -748,11 +878,6 @@ class MemberPicker {
     this.#refreshed = refreshed
     this.#lists = lists
     this.#adds = this.#submit.textContent
-    if (this.#tier.options.length === 0) {
-      const ask = new Option('Pick a tier', '')
-      ask.disabled = true
-      this.#tier.append(ask, ...TIER_PICK.map(([tier, label]) => new Option(label, tier)))
-    }
     this.#picker = new ModelPicker({
       harness: form.elements.memberHarness,
       model: form.elements.memberModel,
@@ -761,6 +886,7 @@ class MemberPicker {
       changed: () => fillEfforts(this.#effort, this.#picker?.model()),
     })
     this.#role.addEventListener('change', () => this.#fillHarnesses())
+    lists.keepOff(this.#refresh)
     this.#refresh.addEventListener('click', () => void this.refresh())
   }
 
@@ -777,37 +903,105 @@ class MemberPicker {
     }
   }
 
-  /** The form as it adds a member: the harnesses installed here, nothing picked. */
+  /** Whether a slot's Add, an Edit or a backup has the form open. */
+  get open() {
+    return !this.#fieldset.hidden
+  }
+
+  /** The form itself, which its dialog places in the slot's row it was opened from. */
+  get fieldset() {
+    return this.#fieldset
+  }
+
+  /**
+   * After a Cancel, the form shut: the keyboard back on the button that opened it, as the
+   * dialog draws it now, where it had the keyboard when it did.
+   */
+  refocus(root) {
+    const name = this.#opener
+    this.#opener = null
+    if (name === null) return
+    const again = [...root.querySelectorAll('button')].find(
+      (node) => (node.getAttribute('aria-label') ?? node.textContent) === name,
+    )
+    again?.focus()
+  }
+
+  /** The form's name, its legend. */
+  #name(words) {
+    this.#legend.textContent = words
+  }
+
+  /** The form shut, as it is until a slot's Add, an Edit or a backup opens it: nothing picked. */
   reset(missing) {
+    this.generation += 1
     this.#fillRoles()
     this.#missing = missing
     this.editing = null
     this.backup = null
+    this.slot = null
     this.#editedRoles = null
-    this.#legend.textContent = 'Add a member'
+    this.#name('Add a member')
     this.#role.disabled = false
-    this.#role.closest('label').hidden = false
     this.#submit.textContent = this.#adds
-    this.#cancel.hidden = true
-    this.#tier.value = ''
+    this.#fillTiers([])
     this.#current = null
     this.#origin = null
     this.say('')
     this.#fillHarnesses()
+    this.#fieldset.hidden = true
+  }
+
+  /**
+   * The form as a slot's Add opens it (D8): a new member in that slot, its role and tier the
+   * slot's, shown in the form's name and not asked.
+   */
+  forSlot(role, tier) {
+    this.reset(this.#missing)
+    this.slot = { role, tier }
+    this.#role.value = role
+    this.#fillTiers(tier === null ? [] : [tier])
+    this.#tier.value = tier ?? ''
+    this.#name(`Add the ${slotName(role, tier)}`)
+    this.#fillHarnesses()
+    this.#reveal()
+  }
+
+  /**
+   * The tiers the tier select offers, as the daemon's roles say them, most critical first; each
+   * `blocked` names whose slot is in its way, and cannot be picked.
+   */
+  #fillTiers(tiers, blocked = new Map()) {
+    const ask = new Option('Pick a tier', '')
+    ask.disabled = true
+    this.#tier.replaceChildren(
+      ask,
+      ...tiers.map((tier) => {
+        const words = blocked.get(tier)
+        const option = new Option(words ? `${tierLabel(tier)}: ${words}` : tierLabel(tier), tier)
+        option.disabled = Boolean(words)
+        return option
+      }),
+    )
+    this.#tier.value = ''
   }
 
   /** Reuse the member's harness, model and effort picker for its backup. */
   async backupFor(owner, current = null) {
     this.reset(this.#missing)
-    this.backup = { owner, changing: current !== null }
+    this.backup = {
+      owner,
+      changing: current !== null,
+      of: current?.handle ?? null,
+      ofName: current && (current.label ?? `@${current.handle}`),
+    }
     if (current !== null) {
       await this.edit({ ...current, roles: ['worker'] })
       if (this.backup?.owner !== owner) return
     } else {
       this.#fillHarnesses(null)
     }
-    this.#legend.textContent = `${current ? 'Change' : 'Add'} backup for ${owner.label}`
-    this.#role.closest('label').hidden = true
+    this.#name(`${current ? 'Change' : 'Add'} backup for ${owner.label}`)
     this.#tier.closest('label').hidden = true
     this.#submit.textContent = current ? 'Save backup' : 'Add backup'
     this.#cancel.hidden = false
@@ -815,26 +1009,42 @@ class MemberPicker {
   }
 
   /**
-   * Brings the form into sight, its harness picked first, once a staff row's action fills it:
-   * the staff above it can be longer than the dialog, and the form below would change unseen.
+   * Brings the form into sight, its harness picked first, once a slot's Add or a member's part
+   * fills it: placed first in the slot's row it was opened from, in a grid that can be longer
+   * than the dialog.
    */
   #reveal() {
+    // What opened the form, by its name: a redraw may draw it anew while the form is open.
+    const by = document.activeElement
+    if (by instanceof HTMLButtonElement && !this.#fieldset.contains(by)) {
+      this.#opener = by.getAttribute('aria-label') ?? by.textContent
+    }
+    this.#fieldset.hidden = false
+    this.#cancel.hidden = false
+    this.#placed()
     const still = matchMedia('(prefers-reduced-motion: reduce)').matches
     this.#fieldset.scrollIntoView({ block: 'nearest', behavior: still ? 'auto' : 'smooth' })
     this.#harness.focus({ preventScroll: true })
   }
 
   /**
-   * The form as it edits `member` (a lane's participant): its harness's models read, its
-   * model, effort and tier picked where its harness still lists them.
+   * The form as it edits `member` (a lane's participant, or a draft's member named by `label`):
+   * its harness's models read, its model, effort and tier picked where its harness still lists
+   * them. The tiers `blocked` names are offered with whose slot is in their way, and cannot be
+   * picked.
    */
-  async edit(member) {
+  async edit(member, blocked = new Map()) {
+    this.generation += 1
     this.#fillRoles()
     this.editing = member.handle
+    this.editingName = member.label ?? `@${member.handle}`
+    this.editingId = member.id ?? member._id ?? null
+    this.slot = null
     this.#editedRoles = member.roles
     this.#current = member.model ? { model: member.model, effort: member.effort ?? null } : null
     this.#origin = null
-    this.#legend.textContent = `Edit @${member.handle}`
+    this.#fillTiers(tiersFor(member.roles), blocked)
+    this.#name(`Edit ${member.label ?? `@${member.handle}`}`)
     this.#role.disabled = true
     this.#submit.textContent = 'Save member'
     this.#cancel.hidden = false
@@ -975,8 +1185,8 @@ class MemberPicker {
   #fillHarnesses(only = isImageAgentRole(this.#role.value) ? ['codex'] : null) {
     const designer = this.#designer
     for (const control of this.#modelControls) control.hidden = designer
-    // A member whose roles have no tier is asked none.
-    this.#tier.closest('label').hidden = designer || this.#untiered
+    // A member whose roles have no tier is asked none, and a slot's Add none: its tier is the slot's.
+    this.#tier.closest('label').hidden = designer || this.#untiered || this.slot !== null
     this.#picker.reads = !designer
     try {
       this.#picker.fill(this.#missing, only)
@@ -1008,14 +1218,17 @@ class MemberPicker {
  * New project, on the folder the human picked: its chief's harness, model and effort, and
  * the project's settings, the sections Project settings has (`ProjectSections`): the staff
  * (the last project's members, on the harnesses installed here, to start with), human
- * approval, wake-up calls and specs. A member of the staff is picked as Add member picks one
- * (`MemberPicker`): a role, a harness, a model it lists, an effort and a tier. The project
- * starts with them all, in one request.
+ * approval, wake-up calls and specs. The staff is drawn as Project settings draws it (D8):
+ * every slot, from the draft, again after each Add, slot given, Remove or Edit, and a member's
+ * own things in its part, opened from any of its slots (T-2341). A slot's Add picks a new member as Add member picks one
+ * (`MemberPicker`): a harness, a model it lists and an effort, in the slot's role and tier. The
+ * project starts with them all, in one request, once no slot holds several.
  */
 export class NewProjectDialog {
   #dialog
   #form
-  #staff
+  #slots
+  #slotHead
   #refusal
   #sections
   #page
@@ -1026,13 +1239,25 @@ export class NewProjectDialog {
   /** The harnesses not installed here, as the dialog last read them. */
   #missing = []
   /**
-   * The members picked for the new project, one row per role: each `{harness, model, effort,
-   * tier, modelName, role}`, the last staff's to start with.
+   * The draft: the members the new project starts with, the last staff's to start with, in the
+   * order they came. Each is `{ _id, harness, model, effort, modelName, tier, roles, read,
+   * designer, backupOf, vacationSince }`; a backup names its member's `_id` in `backupOf`, and
+   * holds no slot: it takes its member's roles and tier.
    */
-  #picked = []
+  #draft = []
   #nextId = 1
   /** Whether a start is on its way: a second ask waits for its answer, as the daemon's. */
   #starting = false
+  /** The draft's member whose last role is asked about before it goes: `{ key, role }`, or none. */
+  #removing = null
+  /** Whether the words beside Start are a crowded slot's: they follow the slot as it is mended. */
+  #crowdSaid = false
+  /** The draft's member whose part is open, by its number, and the role of the slot it was opened from. */
+  #opened = null
+  /** Why a form was closed under the person, under the row it was open in: `{ role, words }`. */
+  #closedWhy = null
+  /** The suggested staff, offered above the slots (T-2404). */
+  #suggest
 
   /**
    * `page.onStart(project)` is told of the project the daemon opened. `page.daemon` asks the
@@ -1045,7 +1270,8 @@ export class NewProjectDialog {
     this.#form = dialog.querySelector('form')
     // Start is the button's: Enter in no field of the dialog starts the project.
     holdEnter(this.#form)
-    this.#staff = dialog.querySelector('#new-project-staff')
+    this.#slots = dialog.querySelector('#new-project-slots')
+    this.#slotHead = dialog.querySelector('table.slots thead')
     this.#refusal = dialog.querySelector('.dialog-refusal')
     this.#sections = new ProjectSections(
       dialog.querySelector('[data-project-sections]'),
@@ -1064,59 +1290,32 @@ export class NewProjectDialog {
     const lists = new ModelLists(page.daemon)
     this.#lists = lists
     this.#chief = new ChiefPicker(this.#form, lists)
-    this.#member = new MemberPicker(this.#form, lists, () => {})
+    this.#member = new MemberPicker(
+      this.#form,
+      lists,
+      () => {},
+      () => {
+        this.#closedWhy = null
+        this.#draw()
+      },
+    )
+    this.#suggest = new SuggestedStaff(dialog.querySelector('.suggest'), {
+      id: 'new-project',
+      lists,
+      changed: () => {
+        if (dialog.open) this.#draw()
+      },
+      fill: (plan) => this.#fillSuggested(plan),
+      open: () => dialog.open,
+    })
     // Computer use is shown for the harnesses the chief and the staff run on, as they are picked.
     this.#form.elements.chiefHarness.addEventListener('change', () => this.#drawComputerUse())
-    this.#form.elements.memberAdd.addEventListener('click', () => {
-      const picked = this.#member.values()
-      if (picked === null) return
-      const backup = this.#member.backup
-      if (backup !== null) {
-        const ownerRows = this.#picked.filter(
-          (pick) => pick._id === backup.owner.key && pick.backupOf == null,
-        )
-        // A tierless role may be first; use the owner's tiered row when it has one.
-        const owner = ownerRows.find((pick) => pick.tier !== undefined) ?? ownerRows[0]
-        if (!owner) return
-        const old = this.#picked.find((pick) => pick.backupOf === owner._id)
-        this.#picked = this.#picked.filter((pick) => pick.backupOf !== owner._id)
-        this.#picked.push({
-          ...picked,
-          _id: old?._id ?? this.#nextId++,
-          backupOf: owner._id,
-          role: owner.role,
-          tier: owner.tier,
-        })
-        this.#member.reset(this.#missing)
-        this.#draw()
-        return
-      }
-      const role = this.#member.role
-      const same = (pick) =>
-        pick.backupOf == null &&
-        pick.harness === picked.harness &&
-        pick.model === picked.model &&
-        pick.effort === picked.effort
-      if (this.#picked.some((pick) => same(pick) && pick.role === role)) {
-        this.#member.say(`${modelShown(picked)} is on the staff as ${roleLabel(role)} already.`)
-        return
-      }
-      // One member holds each of its roles in one tier: the tier picked now is the member's. A
-      // role with no tier is picked with none, and leaves the member's as it is.
-      if (picked.tier !== undefined) {
-        const owners = new Set(this.#picked.filter(same).map((pick) => pick._id))
-        for (const pick of this.#picked) {
-          if (same(pick) || owners.has(pick.backupOf)) pick.tier = picked.tier
-        }
-      }
-      const existing = this.#picked.find(same)
-      this.#picked.push({ ...picked, role, _id: existing?._id ?? this.#nextId++ })
+    this.#form.elements.memberAdd.addEventListener('click', () => this.#picked())
+    this.#form.elements.memberCancel.addEventListener('click', () => {
       this.#member.reset(this.#missing)
       this.#draw()
+      this.#member.refocus(dialog)
     })
-    this.#form.elements.memberCancel.addEventListener('click', () =>
-      this.#member.reset(this.#missing),
-    )
     this.#form.addEventListener('submit', (event) => {
       event.preventDefault()
       void this.#start()
@@ -1126,7 +1325,7 @@ export class NewProjectDialog {
 
   /** Opens on `directory`; with no harness installed here it refuses, and says where to get one. */
   async open(directory) {
-    const [{ missing = [], roles }, { staff }, , screen] = await Promise.all([
+    const [{ missing = [], roles, suggestedStaff }, { staff }, , screen] = await Promise.all([
       this.#page.daemon('harnesses.missing'),
       this.#page.daemon('staff.last'),
       this.#page.readSpecs(),
@@ -1134,10 +1333,15 @@ export class NewProjectDialog {
     ])
     this.#missing = missing
     readRoles(roles)
+    readSuggestion(suggestedStaff)
     this.#sections.computerUse.show(screen)
     readEveryHarness(this.#lists, missing)
+    this.#suggest.start(missing)
     this.#chief.fill(missing)
     this.#member.reset(missing)
+    this.#removing = null
+    this.#opened = null
+    this.#closedWhy = null
     this.#pickLast(staff)
     this.#sections.reset()
     this.#say('')
@@ -1150,27 +1354,38 @@ export class NewProjectDialog {
   #drawComputerUse() {
     const kinds = [
       this.#form.elements.chiefHarness.value,
-      ...this.#picked.map((pick) => pick.harness),
+      ...this.#draft.map((member) => member.harness),
     ]
     this.#sections.computerUse.draw(new Set(kinds.filter(Boolean)))
   }
 
-  /** What is said above the buttons: the daemon's refusal of the start, until the next try or the next opening. */
+  /**
+   * What is said above the buttons: the daemon's refusal of the start, until the next try or the
+   * next opening; a crowded slot's words, until the slot is mended (`#draw`).
+   */
   #say(words) {
     this.#refusal.textContent = words
     this.#refusal.hidden = words === ''
+    this.#crowdSaid = false
   }
 
   /**
    * Starts the project as the dialog says it, in one request: its chief, staff
    * and approval, and the calls and specs unless they are as the dialog opened.
-   * The dialog stays until the daemon has opened the project. One it refuses (a
+   * The dialog stays until the daemon has opened the project. A slot the draft names
+   * several members for holds the start back, in its words (D8). One the daemon refuses (a
    * specs folder outside the project, an interval under a minute) is said here
    * in the daemon's own words, as the settings of a project say them, with
    * what the human chose still in the dialog, and no project is made.
    */
   async #start() {
     if (this.#starting || !this.#chief.picked()) return
+    const crowd = this.#crowded()
+    if (crowd !== null) {
+      this.#say(crowd)
+      this.#crowdSaid = true
+      return
+    }
     // A section holding what no project can start with says so, as its Save does in Project settings.
     const blocked = this.#sections.blocked()
     if (blocked !== null) {
@@ -1219,9 +1434,28 @@ export class NewProjectDialog {
   }
 
   /**
-   * The last project's staff, picked: its members on a harness installed here, in their
-   * roles; an image designer runs on its harness's own model at no effort and in no tier,
-   * and is picked as it is.
+   * The words of what holds the start back, or none: the slots the draft names several members
+   * for, and each member that holds only roles ConsensFlow no longer has, which the ledger would
+   * refuse (T-2341, round 3).
+   */
+  #crowded() {
+    const members = this.#members()
+    const words = crowded(members, true).map((slot) => slot.words)
+    for (const member of members) {
+      const gone = goneRoles(member)
+      if (gone.length === 0) continue
+      words.push(
+        `${member.name} holds only ${gone.length > 1 ? 'roles' : 'a role'} ConsensFlow no longer has (${together(gone)}): remove it, under No slot, and the project can start.`,
+      )
+    }
+    return words.length === 0 ? null : words.join(' ')
+  }
+
+  /**
+   * The last project's staff, as the draft: its members on a harness installed here, each with
+   * its roles, and its backup with its own id, its link and its Vacation; an image designer runs
+   * on its harness's own model at no effort and in no tier, and is picked as it is, its backup
+   * too.
    */
   #pickLast(lastStaff) {
     this.#nextId = Math.max(0, ...lastStaff.map((member) => member.id ?? 0)) + 1
@@ -1232,159 +1466,424 @@ export class NewProjectDialog {
     const owners = new Set(
       available.filter((member) => member.backupOf == null).map((member) => member.id),
     )
-    this.#picked = available
+    this.#draft = available
       .filter((member) => member.backupOf == null || owners.has(member.backupOf))
-      .flatMap((member) => {
-        const id = member.id ?? this.#nextId++
-        const roles = member.backupOf == null ? member.roles : member.roles.slice(0, 1)
-        return roles.map((role) =>
-          member.designer
-            ? // An image designer runs on its harness's own model, at no effort and in no tier.
-              { harness: member.harness, role, _id: id, vacationSince: member.vacationSince }
-            : {
-                harness: member.harness,
-                // The model as its harness's list names it (`modelName`): what the daemon takes for
-                // a pick. Devin's `model` is the launch id for the effort, which no list holds.
-                model: member.modelName || member.model,
-                effort: member.effort,
-                // A role with no tier is picked with none: the member's tier is its work's.
-                ...(untiered(role) ? {} : { tier: member.tier }),
-                modelName: member.modelName,
-                role,
-                _id: id,
-                backupOf: member.backupOf,
-                vacationSince: member.vacationSince,
-              },
-        )
+      .map((member) => {
+        const drawn = {
+          _id: member.id ?? this.#nextId++,
+          harness: member.harness,
+          roles: member.backupOf == null ? [...member.roles] : member.roles.slice(0, 1),
+          designer: Boolean(member.designer),
+          backupOf: member.backupOf,
+          vacationSince: member.vacationSince,
+        }
+        // An image designer runs on its harness's own model, at no effort and in no tier.
+        if (member.designer) return drawn
+        return {
+          ...drawn,
+          // The model as its harness's list names it (`modelName`): what the daemon takes for
+          // a pick. Devin's `model` is the launch id for the effort, which no list holds.
+          model: member.modelName || member.model,
+          effort: member.effort,
+          // A member whose roles have no tier is picked with none.
+          ...(takesNoTier(member.roles) ? {} : { tier: member.tier }),
+          modelName: member.modelName,
+        }
       })
     this.#draw()
   }
 
-  #draw() {
-    const backups = new Map(
-      this.#picked.filter((pick) => pick.backupOf != null).map((pick) => [pick.backupOf, pick]),
-    )
-    // A member is its picks, one a role, under one id: drawn as one group.
-    const members = new Map()
-    for (const pick of this.#picked) {
-      if (pick.backupOf != null) continue
-      if (!members.has(pick._id)) members.set(pick._id, [])
-      members.get(pick._id).push(pick)
-    }
-    const groups = [...members.values()]
-      .map((picks) => {
-        const roles = inRoleOrder(picks.map((pick) => pick.role))
-        // The member's tier is its tiered picks' (a role with no tier is picked with none).
-        const lead = picks.find((pick) => pick.tier !== undefined) ?? picks[0]
-        return { picks, roles, lead, role: roles[0], tier: lead.tier, name: modelShown(lead) }
+  /** The draft's member of number `id` that is no backup. */
+  #memberOf(id) {
+    return this.#draft.find((member) => member._id === id && member.backupOf == null)
+  }
+
+  /** The draft's members that hold slots, as the slots read them, each with its backup's name. */
+  #members() {
+    return this.#draft
+      .filter((member) => member.backupOf == null)
+      .map((member) => {
+        const designer = member.designer || member.roles.some(isImageAgentRole)
+        const backup = this.#backupOf(member._id)
+        // A member whose role ConsensFlow no longer has is removed, not edited (T-2341, round 3).
+        const gone = goneRoles(member).length > 0
+        return {
+          key: member._id,
+          name: modelShown(member),
+          runs: [member.harness && harnessLabel(member), member.effort].filter(Boolean).join(' · '),
+          roles: member.roles,
+          tier: member.tier ?? null,
+          designer,
+          marks: member.vacationSince ? [{ text: 'on Vacation', tone: 'rest' }] : [],
+          backup: backup ? modelShown(backup) : null,
+          // A draft's member can only be brought back from a Vacation it was copied with.
+          opens: opensSaid({
+            edit: !designer && !gone,
+            vacation: Boolean(member.vacationSince),
+            backup: (!designer && !gone) || Boolean(backup),
+            remove: gone,
+          }),
+        }
       })
-      .sort(byRoleAndTier)
-    const rows = shaded(groups.map((group) => this.#group(group, backups.get(group.lead._id))))
-    if (rows.length === 0) {
-      rows.push(nobodyRow('Nobody yet: pick a role, a harness, a model and a tier, then Add.'))
+  }
+
+  /** The draft's backup of its member numbered `id`, or none. */
+  #backupOf(id) {
+    return this.#draft.find((member) => member.backupOf === id)
+  }
+
+  /**
+   * What the form picked, put in the draft: a backup for its member, a member's own edit, or a
+   * new member in the slot the form is for, refused in the ledger's words where the draft holds
+   * that slot by now.
+   */
+  #picked() {
+    const picked = this.#member.values()
+    if (picked === null) return
+    const { backup, editing, slot } = this.#member
+    if (backup !== null) {
+      const owner = this.#memberOf(backup.owner.key)
+      if (owner) {
+        const old = this.#draft.find((member) => member.backupOf === owner._id)
+        this.#draft = this.#draft.filter((member) => member.backupOf !== owner._id)
+        this.#draft.push({
+          ...picked,
+          _id: old?._id ?? this.#nextId++,
+          backupOf: owner._id,
+          roles: owner.roles.slice(0, 1),
+          designer: false,
+        })
+      }
+    } else if (editing !== null) {
+      const member = this.#memberOf(Number(editing))
+      if (member) {
+        const { tier, unchanged, ...runs } = picked
+        Object.assign(member, runs)
+        if (tier !== undefined) member.tier = tier
+      }
+    } else if (slot !== null) {
+      const holder = holdersOf(this.#members(), slot.role, slot.tier)[0]
+      if (holder) {
+        this.#member.say(takenWords(slot.role, slot.tier, holder.name))
+        return
+      }
+      const designer = isImageAgentRole(slot.role)
+      this.#draft.push(
+        designer
+          ? { harness: picked.harness, _id: this.#nextId++, roles: [slot.role], designer }
+          : { ...picked, _id: this.#nextId++, roles: [slot.role], designer },
+      )
     }
-    this.#staff.replaceChildren(...rows)
+    this.#member.reset(this.#missing)
+    // A refusal of the start goes with the change; a crowded slot's words follow the slot (`#draw`).
+    if (!this.#crowdSaid) this.#say('')
+    this.#draw()
+    this.#member.refocus(this.#dialog)
+  }
+
+  /**
+   * The suggested staff taken into the draft (T-2404): a new member for each of its members with
+   * an empty slot here, in those slots, or those slots given to the draft's member that runs as it.
+   */
+  #fillSuggested(plan) {
+    for (const make of plan.makes) {
+      if (make.kind === 'give') {
+        const member = this.#memberOf(make.to)
+        if (member) member.roles = inRoleOrder([...new Set([...member.roles, ...make.roles])])
+        continue
+      }
+      const designer = Boolean(make.entry.designer)
+      const { tier, ...runs } = make.picked
+      this.#draft.push({
+        ...runs,
+        ...(designer ? {} : { tier }),
+        _id: this.#nextId++,
+        roles: inRoleOrder(make.roles),
+        designer,
+      })
+    }
+    this.#suggest.filled(this.#suggest.opening, plan.fills)
+    // A refusal of the start goes with the change; a crowded slot's words follow the slot (`#draw`).
+    if (!this.#crowdSaid) this.#say('')
+    this.#draw()
+  }
+
+  /** Takes `role` from the draft's member `key`; with none left it goes, its backup with it. */
+  #removeRole(key, role) {
+    const member = this.#memberOf(key)
+    if (!member) return
+    // Its last role takes the member and its backup out of the draft: asked first, in the slot,
+    // as Project settings asks.
+    if (member.roles.length === 1 && member.roles[0] === role) {
+      this.#removing = { key, role }
+      this.#draw()
+      return
+    }
+    member.roles = member.roles.filter((held) => held !== role)
+    this.#draw()
+  }
+
+  /** The draft's member `key` out, its backup with it, once the person said so. */
+  #removeMember(key) {
+    this.#removing = null
+    this.#draft = this.#draft.filter((kept) => kept._id !== key && kept.backupOf !== key)
+    this.#draw()
+  }
+
+  /** What the ask before a draft member's last role says: that its backup goes with it, where it has one. */
+  #removeWords(holder) {
+    const backup = this.#draft.some((member) => member.backupOf === holder.key)
+    return backup
+      ? `Remove ${holder.name} and its backup from the new project's staff?`
+      : `Remove ${holder.name} from the new project's staff?`
+  }
+
+  #draw() {
+    const members = this.#members()
+    const closing = this.#formGone(members)
+    const slot = this.#member.slot
+    // A part whose member left the draft is shut; one whose slot went is drawn, and shut, at the
+    // slot it is drawn under.
+    const anchor = anchorOf(members, this.#opened)
+    this.#opened = anchor && { key: anchor.member.key, role: anchor.role }
+    this.#slotHead.replaceChildren(slotHead())
+    drawSlots(
+      this.#slots,
+      slotRows(members, {
+        draft: true,
+        id: 'new-project',
+        picking:
+          slot === null ? null : slot.tier === null ? slot.role : `${slot.role}:${slot.tier}`,
+        add: (role, tier) => {
+          this.#opened = null
+          this.#member.forSlot(role, tier)
+          this.#draw()
+        },
+        give: (role, holder) => {
+          const member = this.#memberOf(holder.key)
+          if (member && !member.roles.includes(role)) member.roles.push(role)
+          this.#draw()
+        },
+        remove: (role, holder) => this.#removeRole(holder.key, role),
+        confirming: this.#removing,
+        keep: () => {
+          this.#removing = null
+          this.#draw()
+        },
+        confirm: (holder) => this.#removeMember(holder.key),
+        confirmWords: (holder) => this.#removeWords(holder),
+        opened: this.#opened,
+        gone: this.#closedWhy,
+        formHere: this.#member.open && slot === null,
+        open: (role, holder) => this.#open(role, holder.key),
+        shut: () => this.#shut(),
+        part: (holder) => this.#part(holder, members),
+      }),
+      this.#member.fieldset,
+    )
+    if (closing) this.#slots.querySelector('tr.slot-form-gone td')?.focus()
+    this.#suggest.draw(
+      this.#draft
+        .filter((member) => member.backupOf == null)
+        .map((member) => ({
+          key: member._id,
+          name: modelShown(member),
+          roles: member.roles,
+          tier: member.tier ?? null,
+          designer: member.designer || member.roles.some(isImageAgentRole),
+          harness: member.harness,
+          model: member.model ?? null,
+          effort: member.effort ?? null,
+        })),
+    )
+    // A crowded slot's words beside Start follow the slot: the slot as it is now, or none.
+    if (this.#crowdSaid) {
+      const crowd = this.#crowded()
+      this.#say(crowd ?? '')
+      this.#crowdSaid = crowd !== null
+    }
     this.#drawComputerUse()
   }
 
-  /** A member's group: its rows, one a role, and its backup slot. */
-  #group({ roles, lead, name }, backup) {
-    const id = lead._id
-    const who = whoCell(name, runsLabel({ ...lead, roles }, false))
-    const tools = []
-    if (lead.vacationSince) {
-      who.append(element('br'), element('span', 'member-meta', 'on Vacation'))
-      tools.push(
+  /**
+   * The form shut where what it was opened for is gone or changed (T-2341, round 2): the member
+   * its Edit is for left the draft, the empty slot of its Add is held, or the backup its Change
+   * was opened on is not its member's now. The line under the row it was open in says why, and
+   * nothing was saved. Says whether the form had the keyboard, which the line takes.
+   */
+  #formGone(members) {
+    const form = this.#member
+    if (!form.open) return false
+    const why = formGoneWords(form, {
+      holder: (role, tier) => holdersOf(members, role, tier)[0],
+      // A draft's member is its number, called otherwise only by the person's own Edit, which
+      // shuts the form first.
+      now: (id) =>
+        members.some((one) => one.key === id)
+          ? (form.backup?.owner.label ?? form.editingName)
+          : null,
+      backup: (id) => {
+        const backup = this.#backupOf(id)
+        return backup ? String(backup._id) : null
+      },
+      backupName: (key) => modelShown(this.#draft.find((one) => String(one._id) === key) ?? {}),
+    })
+    if (why === null) return false
+    const had = form.fieldset.contains(document.activeElement)
+    this.#closedWhy = { role: form.slot?.role ?? this.#opened?.role ?? NO_SLOT, words: why }
+    form.reset(this.#missing)
+    return had
+  }
+
+  /** The part of the draft's member `key`, opened from its slot of `role`; open there already, it shuts. */
+  #open(role, key) {
+    if (this.#opened?.key === key && this.#opened.role === role) {
+      this.#shut()
+      return
+    }
+    // The form open for another member, or for a slot's Add, is left as a Cancel leaves it.
+    if (this.#member.open) this.#member.reset(this.#missing)
+    this.#opened = { key, role }
+    this.#draw()
+    showPart(this.#slots)
+  }
+
+  /** The open part shut, the form in it with it, and the keyboard back on its card. */
+  #shut() {
+    const back = backToCard(this.#slots)
+    if (this.#member.open && this.#member.slot === null) this.#member.reset(this.#missing)
+    this.#opened = null
+    this.#draw()
+    back()
+  }
+
+  /**
+   * A draft member's own part: what it runs on and its state, its Edit and the end of a Vacation
+   * it was copied with, and its backup, with that backup's own.
+   */
+  #part(holder, members) {
+    const member = this.#memberOf(holder.key)
+    const id = member._id
+    const name = holder.name
+    const designer = holder.designer
+    // What it keeps, with no Edit and no backup to add or change: an image designer's, and one's
+    // whose role ConsensFlow no longer has, which its Remove takes out of the draft.
+    const gone = goneRoles(member).length > 0
+    const kept = designer || gone
+    const acts = []
+    if (!kept) {
+      acts.push(
+        button(
+          'Edit',
+          'quiet-button',
+          () => {
+            const shown = members.find((one) => one.key === id)
+            void this.#member.edit(
+              { ...member, handle: String(id), label: name },
+              shown ? inTheWay(members, shown) : new Map(),
+            )
+            this.#draw()
+          },
+          `Edit ${name}`,
+        ),
+      )
+    }
+    if (member.vacationSince) {
+      acts.push(
         vacationButton(name, true, () => {
-          for (const chosen of this.#picked) if (chosen._id === id) chosen.vacationSince = null
+          member.vacationSince = null
           this.#draw()
         }),
       )
     }
-    const removes = roles.map((role) => ({
-      role,
-      remove: button(
-        'Remove',
-        'quiet-button',
-        () => {
-          this.#picked = this.#picked.filter((kept) => !(kept._id === id && kept.role === role))
-          if (!this.#picked.some((kept) => kept._id === id)) {
-            this.#picked = this.#picked.filter((kept) => kept.backupOf !== id)
-          }
+    if (gone) {
+      acts.push(
+        removeMember(name, () => {
+          this.#removing = { key: id, role: NO_SLOT }
           this.#draw()
-        },
-        `Remove ${roleLabel(role)} ${name}`,
-      ),
-    }))
-    const rows = memberGroup(who, removes, tools)
-    for (const row of rows) row.dataset.model = lead.model ?? ''
-    if (roles.includes('designer')) return rows
-    const owner = { key: id, label: name }
-    if (!backup) {
-      const { row } = backupSlot(name, null, [
-        addBackup(name, () => void this.#member.backupFor(owner)),
-      ])
-      return [...rows, row]
+        }),
+      )
     }
-    const said = whoCell(
-      modelShown(backup),
-      runsLabel({ ...backup, roles, tier: lead.tier }, false),
-    )
-    const actions = [
-      changeBackup(
-        name,
-        () => void this.#member.backupFor(owner, { ...backup, handle: String(backup._id) }),
-      ),
-    ]
+    const nodes = [aboutLines(runsLabel(member, false), { resting: Boolean(member.vacationSince) })]
+    if (acts.length > 0) nodes.push(actsOf(acts))
+    const backup = this.#backupOf(id)
+    // An image designer is offered no backup: one it has from before is shown, to keep or remove.
+    if (kept && !backup) return nodes
+    const owner = { key: id, label: name, id }
+    if (!backup) {
+      nodes.push(
+        backupPart(name, null, null, [
+          addBackup(name, () => {
+            void this.#member.backupFor(owner)
+            this.#draw()
+          }),
+        ]),
+      )
+      return nodes
+    }
+    const shown = modelShown(backup)
+    const backupActs = kept
+      ? []
+      : [
+          changeBackup(name, () => {
+            void this.#member.backupFor(owner, {
+              ...backup,
+              handle: String(backup._id),
+              label: modelShown(backup),
+            })
+            this.#draw()
+          }),
+        ]
     if (backup.vacationSince) {
-      said.append(element('br'), element('span', 'member-meta', 'on Vacation'))
-      actions.push(
-        vacationButton(backup.model, true, () => {
+      backupActs.push(
+        // Said as the backup's: its member may run on the same model, and its Bring back is apart.
+        vacationButton(`backup ${shown}`, true, () => {
           backup.vacationSince = null
           this.#draw()
         }),
       )
     }
-    actions.push(
+    backupActs.push(
       removeBackup(name, () => {
-        this.#picked = this.#picked.filter((kept) => kept.backupOf !== id)
+        this.#draft = this.#draft.filter((kept) => kept.backupOf !== id)
         this.#draw()
       }),
     )
-    const { row } = backupSlot(name, said, actions)
-    row.dataset.model = backup.model ?? ''
-    return [...rows, row]
+    const about = aboutLines(
+      runsLabel({ ...backup, roles: member.roles, tier: member.tier }, false),
+      { resting: Boolean(backup.vacationSince) },
+    )
+    const part = backupPart(name, shown, about, backupActs)
+    part.dataset.model = backup.model ?? ''
+    nodes.push(part)
+    return nodes
   }
 
-  /** The picked rows as the daemon takes a staff: each member once, with its roles. */
+  /** The draft as the daemon takes a staff: each member once, with its roles, its backups after their link. */
   #pickedStaff() {
-    const staff = new Map()
     const owners = new Set(
-      this.#picked.filter((pick) => pick.backupOf != null).map((pick) => pick.backupOf),
+      this.#draft.filter((member) => member.backupOf != null).map((member) => member.backupOf),
     )
-    for (const { harness, model, effort, tier, role, read, _id, backupOf, vacationSince } of this
-      .#picked) {
-      if (!staff.has(_id))
-        staff.set(_id, {
-          harness,
-          model,
-          effort,
-          tier,
-          roles: [],
-          ...(owners.has(_id) || backupOf != null ? { id: _id } : {}),
-          ...(backupOf != null ? { backupOf } : {}),
-          ...(vacationSince ? { vacationSince } : {}),
-        })
-      const member = staff.get(_id)
-      member.roles.push(role)
-      // A member that holds a role with no tier first has the tier of the one it holds with one.
-      if (member.tier === undefined && tier !== undefined) member.tier = tier
+    return this.#draft.map((member) => {
+      const { harness, model, effort, read, _id, backupOf, vacationSince } = member
+      // A backup takes its member's tier.
+      const tier = backupOf == null ? member.tier : this.#memberOf(backupOf)?.tier
+      const entry = {
+        harness,
+        model,
+        effort,
+        ...(tier !== undefined ? { tier } : {}),
+        roles: [...member.roles],
+        ...(owners.has(_id) || backupOf != null ? { id: _id } : {}),
+        ...(backupOf != null ? { backupOf } : {}),
+        ...(vacationSince ? { vacationSince } : {}),
+      }
       // The read the pick was made from (a pick copied from the last staff was made from none:
       // it is checked against the read the dialog shows of its harness, else the daemon reads).
       const named = read ?? (model ? this.#lists.readOf(harnessOf(harness)) : null)
-      if (named !== null && member.read === undefined) member.read = named
-    }
-    return [...staff.values()]
+      if (named !== null) entry.read = named
+      return entry
+    })
   }
 }
 
@@ -1471,7 +1970,8 @@ export class SwitchChiefDialog {
 export class ProjectSettingsDialog {
   #dialog
   #form
-  #members
+  #slots
+  #slotHead
   #gate
   #page
   /** The project's wake-up calls, read when the dialog opens and saved as a whole. */
@@ -1491,14 +1991,39 @@ export class ProjectSettingsDialog {
   #project = null
   /** The board of that project, as the dialog last drew it. */
   #board = null
-  /** The member whose removal waits for the human's yes, kept across redraws. */
+  /**
+   * The removal that waits for the human's yes, kept across redraws: a member's last role, by
+   * its handle and that role's slot (`{ key, role }`).
+   */
   #removing = null
+  /**
+   * The member whose part is open, by its id (an Edit may rename it), and the role of the slot it
+   * was opened from (T-2341).
+   */
+  #opened = null
+  /** Why a form was closed under the person, under the row it was open in: `{ role, words }`. */
+  #closedWhy = null
+  /**
+   * The opening of the member form whose save is on its way (its `generation`): a redraw before
+   * its answer is the person's own change, which shuts no form.
+   */
+  #saving = null
+  /**
+   * What the daemon refused of a slot the person changed (a give, a Remove), said under its
+   * role's row until the next change of a slot (`{ role, words }`): the status line is behind
+   * the dialog.
+   */
+  #slotRefusal = null
   /** Refusals beside the member whose Vacation button was pressed. */
   #vacationErrors = new Map()
+  /** Refusals of a Remove backup, by the member it was pressed for: said beside it, in its part. */
+  #backupErrors = new Map()
   /** Each harness's models, read once while the dialog is open (T-1143). */
   #lists
   /** Add member and Edit member. */
   #member
+  /** The suggested staff, offered above the slots (T-2404). */
+  #suggest
   /** The harnesses not installed here, as the dialog last read them. */
   #missing = []
   /**
@@ -1519,7 +2044,8 @@ export class ProjectSettingsDialog {
   constructor(dialog, page) {
     this.#dialog = dialog
     this.#form = dialog.querySelector('form')
-    this.#members = dialog.querySelector('#staff-members')
+    this.#slots = dialog.querySelector('#staff-slots')
+    this.#slotHead = dialog.querySelector('table.slots thead')
     this.#page = page
     // The sections save for the project the dialog is for, not for the one the page shows, and a
     // dialog that is shut is for none: what is answered after it is the status line's.
@@ -1563,14 +2089,35 @@ export class ProjectSettingsDialog {
       })
     })
     this.#lists = new ModelLists(page.daemon)
-    this.#member = new MemberPicker(this.#form, this.#lists, (kind) => {
-      void this.#markGone([kind])
+    this.#member = new MemberPicker(
+      this.#form,
+      this.#lists,
+      (kind) => {
+        void this.#markGone([kind])
+      },
+      () => {
+        this.#closedWhy = null
+        this.#draw()
+      },
+    )
+    this.#suggest = new SuggestedStaff(dialog.querySelector('.suggest'), {
+      id: 'staff',
+      lists: this.#lists,
+      changed: () => {
+        if (dialog.open) this.#draw()
+      },
+      fill: (plan) => this.#fillSuggested(plan),
+      open: () => dialog.open,
     })
     this.#form.elements.memberCancel.addEventListener('click', () => {
       this.#member.reset(this.#missing)
+      this.#draw()
+      this.#member.refocus(dialog)
     })
     this.#form.addEventListener('submit', (event) => {
       event.preventDefault()
+      // Enter in a field of another section adds nobody: the form is shut until a slot opens it.
+      if (!this.#member.open) return
       const values = this.#member.values()
       if (values === null) return
       // The name the harness gives the model is the daemon's to read from its listing.
@@ -1578,8 +2125,13 @@ export class ProjectSettingsDialog {
       const project = this.#project
       const editing = this.#member.editing
       const backup = this.#member.backup
-      const role = this.#member.role
-      void page.act(async () => {
+      const slot = this.#member.slot
+      // Its answer is this opening's: one that comes once the person has left the form, or opened
+      // it for another, shuts nothing and says nothing there (the status line says a refusal).
+      const asked = this.#member.generation
+      const mine = () => this.#member.generation === asked
+      this.#saving = asked
+      const after = page.act(async () => {
         try {
           if (backup !== null) {
             const { member } = await page.daemon(backup.changing ? 'backup.change' : 'backup.add', {
@@ -1588,7 +2140,7 @@ export class ProjectSettingsDialog {
               ...picked,
             })
             page.note(`${backup.owner.label}'s backup is @${member.handle}.`)
-            this.#member.reset(this.#missing)
+            if (mine()) this.#member.reset(this.#missing)
             return
           }
           if (editing !== null) {
@@ -1603,24 +2155,32 @@ export class ProjectSettingsDialog {
                 ? `@${editing} runs ${modelName} from its next window.`
                 : `@${editing} is @${member.handle} now, and runs ${modelName} from its next window.`,
             )
-            this.#member.reset(this.#missing)
+            if (mine()) this.#member.reset(this.#missing)
             return
           }
-          const held = this.#board.lanes
-            .map((lane) => lane.participant)
-            .filter(isMember)
-            .map((member) => member.handle)
-          const { member } = await page.daemon('member.add', { project, ...picked, roles: [role] })
-          page.note(
-            held.includes(member.handle)
-              ? `@${member.handle} is ${roleLabel(role)} now too.`
-              : `@${member.handle} joined the staff as ${roleLabel(role)}.`,
-          )
+          if (slot === null) return
+          // A slot's Add always makes a new member (D8): the same model at a second tier is a
+          // second member, and a member is given a role by its slot's give, never by an Add.
+          const { member } = await page.daemon('member.add', {
+            project,
+            ...picked,
+            roles: [slot.role],
+          })
+          page.note(`@${member.handle} joined the staff as ${roleLabel(slot.role)}.`)
+          if (mine()) this.#member.reset(this.#missing)
         } catch (refused) {
           // The daemon's words go where the human picked, as well as on the status line.
-          this.#member.say(refused instanceof Error ? refused.message : String(refused))
+          if (mine()) this.#member.say(refused instanceof Error ? refused.message : String(refused))
           throw refused
+        } finally {
+          // Answered, refused or not: the redraw that follows judges the form against the staff
+          // as it is then, as any redraw does (T-2341, round 3).
+          if (this.#saving === asked) this.#saving = null
         }
+      })
+      // Saved, the keyboard is back on what opened the form, in the member's part.
+      void Promise.resolve(after).finally(() => {
+        if (dialog.open && !this.#member.open) this.#member.refocus(dialog)
       })
     })
     dialog.querySelector('[value="cancel"]').addEventListener('click', () => dialog.close())
@@ -1636,9 +2196,7 @@ export class ProjectSettingsDialog {
   #chiefRunning() {
     const shown = this.#page.board()
     const board = shown?.project.id === this.#project ? shown : this.#board
-    return (board?.lanes ?? []).some(
-      (lane) => lane.participant.role === 'chief' && lane.pane !== null,
-    )
+    return (board?.lanes ?? []).some((lane) => isChief(lane.participant) && lane.pane !== null)
   }
 
   /**
@@ -1662,9 +2220,15 @@ export class ProjectSettingsDialog {
     this.#project = project
     this.#board = board
     this.#removing = null
+    this.#opened = null
+    this.#closedWhy = null
+    this.#saving = null
+    this.#slotRefusal = null
     this.#vacationErrors.clear()
+    this.#backupErrors.clear()
     this.#missing = missing
     readEveryHarness(this.#lists, missing)
+    this.#suggest.start(missing)
     this.#gone = new Map()
     this.#member.reset(missing)
     this.#wakeUp.show(calls)
@@ -1735,7 +2299,10 @@ export class ProjectSettingsDialog {
     this.#draw()
   }
 
-  /** Draws the staff from the project's board, in place. */
+  /**
+   * Draws the staff from the project's board, in place: every slot, and the part of the member
+   * opened from one of them (T-2341).
+   */
   #draw() {
     const board = this.#board
     // The members only: a member's sessions are lanes too, named after it.
@@ -1746,36 +2313,283 @@ export class ProjectSettingsDialog {
         .filter((member) => member.backupOf != null)
         .map((member) => [member.backupOf, member]),
     )
-    const rows = shaded(
-      primaries
-        .map((member) => ({
-          member,
-          role: inRoleOrder(member.roles)[0],
-          tier: member.tier,
-          name: member.handle,
-        }))
-        .sort(byRoleAndTier)
-        .map(({ member }) => {
-          const rows = this.#memberRows(member)
-          if (member.designer || this.#removing === member.handle) return rows
-          const backup = backups.get(member.id)
-          return [...rows, backup ? this.#backupRow(member, backup) : this.#noBackupRow(member)]
-        }),
+    const holders = primaries.map((member) => this.#slotMember(member, backups.get(member.id)))
+    const closing = this.#formGone(primaries, backups, holders)
+    // A part whose member left the staff is shut; one renamed by an Edit stays open, and one whose
+    // slot went is drawn, and shut, at the slot it is drawn under.
+    const opened = primaries.find((member) => member.id === this.#opened?.id)
+    const anchor = opened && anchorOf(holders, { key: opened.handle, role: this.#opened.role })
+    this.#opened = anchor ? { id: opened.id, role: anchor.role } : null
+    const slot = this.#member.slot
+    this.#slotHead.replaceChildren(slotHead())
+    drawSlots(
+      this.#slots,
+      slotRows(holders, {
+        draft: false,
+        id: 'staff',
+        picking:
+          slot === null ? null : slot.tier === null ? slot.role : `${slot.role}:${slot.tier}`,
+        confirming: this.#removing,
+        refusal: this.#slotRefusal,
+        add: (role, tier) => {
+          this.#opened = null
+          this.#member.forSlot(role, tier)
+          this.#draw()
+        },
+        give: (role, holder) => this.#give(role, holder.key),
+        remove: (role, holder) => this.#removeRole(role, holder.key),
+        keep: () => {
+          this.#removing = null
+          this.#draw()
+        },
+        confirm: (holder) => this.#removeMember(holder.key, this.#removing?.role),
+        opened: this.#opened && { key: opened.handle, role: this.#opened.role },
+        gone: this.#closedWhy,
+        formHere: this.#member.open && slot === null,
+        open: (role, holder) => this.#open(role, holder.key),
+        shut: () => this.#shut(),
+        part: (holder) => {
+          const member = primaries.find((one) => one.handle === holder.key)
+          return this.#part(member, backups.get(member.id))
+        },
+      }),
+      this.#member.fieldset,
     )
-    if (rows.length === 0) rows.push(nobodyRow('Nobody yet: add the members this project may use.'))
-    redraw(this.#members, rows)
+    if (closing) this.#slots.querySelector('tr.slot-form-gone td')?.focus()
+    this.#suggest.draw(
+      primaries.map((member) => ({
+        key: member.handle,
+        name: `@${member.handle}`,
+        roles: member.roles,
+        tier: takesNoTier(member.roles) ? null : member.tier,
+        designer: Boolean(member.designer),
+        harness: member.harness,
+        // As its harness's list names it: Devin's `model` is its launch id for the effort.
+        model: member.modelName || member.model || null,
+        effort: member.effort ?? null,
+      })),
+    )
     this.#gate.checked = board.project.gate ?? false
     this.#specs.draw(board.project)
     this.#computerUse.draw(harnessesOf(board))
   }
 
   /**
-   * A member out of quota says so in its staff row, with the human's way to try it again now:
-   * the quota may have been renewed early, by hand (T-1357). A member not out says nothing.
+   * The form shut where what it was opened for is gone or changed, by another window (T-2341,
+   * round 2): the member its Edit is for left the staff or was renamed, the empty slot of its Add
+   * is held, or the backup its Change was opened on is not its member's now. The line under the
+   * row it was open in says why, and nothing was saved. The person's own save on its way shuts
+   * nothing: what it changed is theirs. Says whether the form had the keyboard, which the line takes.
    */
-  #sayOut(cell, member) {
-    if (member.vacationSince)
-      cell.append(element('br'), element('span', 'member-meta', 'on Vacation'))
+  #formGone(primaries, backups, holders) {
+    const form = this.#member
+    if (!form.open || form.generation === this.#saving) return false
+    const why = formGoneWords(form, {
+      holder: (role, tier) => holdersOf(holders, role, tier)[0],
+      now: (id) => {
+        const member = primaries.find((one) => one.id === id)
+        return member ? `@${member.handle}` : null
+      },
+      backup: (id) => backups.get(id)?.handle ?? null,
+      backupName: (handle) => `@${handle}`,
+    })
+    if (why === null) return false
+    const had = form.fieldset.contains(document.activeElement)
+    this.#closedWhy = { role: form.slot?.role ?? this.#opened?.role ?? NO_SLOT, words: why }
+    form.reset(this.#missing)
+    return had
+  }
+
+  /** The part of the member `handle`, opened from its slot of `role`; open there already, it shuts. */
+  #open(role, handle) {
+    const { id } = this.#memberNow({ handle })
+    if (this.#opened?.id === id && this.#opened.role === role) {
+      this.#shut()
+      return
+    }
+    // The form open for another member, or for a slot's Add, is left as a Cancel leaves it.
+    if (this.#member.open) this.#member.reset(this.#missing)
+    this.#opened = { id, role }
+    this.#draw()
+    showPart(this.#slots)
+  }
+
+  /** The open part shut, the form in it with it, and the keyboard back on its card. */
+  #shut() {
+    const back = backToCard(this.#slots)
+    if (this.#member.open && this.#member.slot === null) this.#member.reset(this.#missing)
+    this.#opened = null
+    this.#draw()
+    back()
+  }
+
+  /**
+   * A member as its slots show it: its name, what it runs on where its name does not say, its
+   * state in a few words (on Vacation, out, needs an edit), its backup's name, and what its part
+   * holds.
+   */
+  #slotMember(member, backup) {
+    const marks = []
+    if (member.needsEdit) marks.push({ text: 'needs an edit', tone: 'out' })
+    else if (this.#modelGone(member)) marks.push({ text: 'model no longer listed', tone: 'out' })
+    if (member.vacationSince) marks.push({ text: 'on Vacation', tone: 'rest' })
+    const lane = this.#board.lanes.find(
+      (found) => found.participant.handle === member.handle && isMember(found.participant),
+    )
+    const out = lane ? outWords(lane, Date.now()) : null
+    if (out !== null) marks.push({ text: out.split(/; |: /)[0], tone: 'out' })
+    const designer = Boolean(member.designer)
+    const gone = goneRoles(member).length > 0
+    return {
+      key: member.handle,
+      name: `@${member.handle}`,
+      runs: [
+        ...(nameApart(member) ? [modelShown(member), member.effort] : []),
+        harnessLabel(member),
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      roles: member.roles,
+      tier: takesNoTier(member.roles) ? null : member.tier,
+      designer,
+      marks,
+      backup: backup ? `@${backup.handle}` : null,
+      opens: opensSaid({
+        edit: !designer && !gone,
+        vacation: true,
+        backup: (!designer && !gone) || Boolean(backup),
+        remove: gone,
+      }),
+    }
+  }
+
+  /**
+   * The suggested staff taken (T-2404): each of its members with an empty slot here added in those
+   * slots, or those slots given to the member that runs as it, one after another as the person
+   * would. A refusal (another window took a slot meanwhile) leaves the rest to go on, and is said
+   * in the panel, in the daemon's words, as well as on the status line.
+   */
+  async #fillSuggested(plan) {
+    const project = this.#project
+    const page = this.#page
+    // A Fill is its opening's: it writes only while that opening is the one open.
+    const opening = this.#suggest.filling()
+    this.#draw()
+    await page.act(async () => {
+      let filled = 0
+      const refused = []
+      for (const [at, make] of plan.makes.entries()) {
+        if (!this.#suggest.owns(opening)) break
+        // Each write stands on the read that offered it: where the dialog's read of that harness
+        // is no longer it, nothing more is written, and the slots left are said.
+        if (!stillOffered(make, (kind) => this.#lists.readOf(harnessOf(kind)))) {
+          refused.push(leftWords(plan.makes.slice(at)))
+          break
+        }
+        try {
+          if (make.kind === 'give') {
+            const { roles } = this.#memberNow({ handle: make.to })
+            await page.daemon('member.roles', {
+              project,
+              agent: make.to,
+              roles: inRoleOrder([...new Set([...roles, ...make.roles])]),
+              // What this dialog last read of the member: the daemon holds the write to it.
+              expected: roles,
+            })
+          } else {
+            // The name the harness gives the model is the daemon's to read from its listing.
+            const { modelName, ...picked } = make.picked
+            await page.daemon('member.add', { project, ...picked, roles: inRoleOrder(make.roles) })
+          }
+          filled += make.roles.length
+        } catch (cause) {
+          refused.push({
+            slots: make.roles.length,
+            words: cause instanceof Error ? cause.message : String(cause),
+          })
+        }
+      }
+      this.#suggest.filled(opening, filled, refused)
+      // A dialog closed or opened again since says nothing of this fill: it shows what it reads.
+      if (!this.#suggest.owns(opening)) return
+      page.note(
+        refused.length === 0
+          ? `Filled ${filled} ${filled === 1 ? 'slot' : 'slots'} from the suggested staff.`
+          : `Filled ${filled} of ${plan.fills} slots from the suggested staff: ${refused.map((one) => one.words).join('; ')}`,
+      )
+    })
+  }
+
+  /** Gives the empty slot of `role` at its tier to the member `handle` (`member.roles`). */
+  #give(role, handle) {
+    const page = this.#page
+    const { roles } = this.#memberNow({ handle })
+    void this.#slotAct(role, async () => {
+      await page.daemon('member.roles', {
+        project: this.#project,
+        agent: handle,
+        roles: inRoleOrder([...roles, role]),
+        expected: roles,
+      })
+      page.note(`@${handle} is ${roleLabel(role)} now too.`)
+    })
+  }
+
+  /** The role's Remove in its slot: the member keeps its other roles; its last asks first. */
+  #removeRole(role, handle) {
+    const page = this.#page
+    const { roles } = this.#memberNow({ handle })
+    if (roles.length === 1) {
+      this.#removing = { key: handle, role }
+      this.#draw()
+      return
+    }
+    void this.#slotAct(role, async () => {
+      await page.daemon('member.roles', {
+        project: this.#project,
+        agent: handle,
+        roles: roles.filter((held) => held !== role),
+        expected: roles,
+      })
+    })
+  }
+
+  /** The member off the staff, once the human said yes: its open tasks are cancelled. */
+  #removeMember(handle, role) {
+    const page = this.#page
+    return this.#slotAct(role, async () => {
+      await page.daemon('member.remove', { project: this.#project, agent: handle })
+      this.#removing = null
+      page.note(`@${handle} left the staff.`)
+    })
+  }
+
+  /**
+   * A change of a slot (a give, a Remove), run as `page.act` runs it, the status line saying a
+   * refusal; the dialog says it too, under the role's row, where the person acted, while it is
+   * still open for the same project.
+   */
+  #slotAct(role, work) {
+    const project = this.#project
+    this.#slotRefusal = null
+    return this.#page.act(async () => {
+      try {
+        await work()
+      } catch (refused) {
+        if (this.#dialog.open && this.#project === project) {
+          const words = refused instanceof Error ? refused.message : String(refused)
+          this.#slotRefusal = { role, words }
+        }
+        throw refused
+      }
+    })
+  }
+
+  /**
+   * A member out of quota says so in its part, with the human's way to try it again now: the
+   * quota may have been renewed early, by hand (T-1357). A member not out says nothing.
+   */
+  #sayOut(about, member) {
     const lane = this.#board.lanes.find(
       (found) => found.participant.handle === member.handle && isMember(found.participant),
     )
@@ -1783,20 +2597,23 @@ export class ProjectSettingsDialog {
     if (words === null) return
     const page = this.#page
     const { participant } = lane
-    cell.append(element('br'), element('span', 'member-out', words))
+    const out = element('span', 'member-out-line')
+    out.append(element('span', 'member-out', words))
     // A busy model is tried again after a back-off no press shortens (T-1357).
-    if (lane.busy) return
-    cell.append(
-      tryAgain(participant, () =>
-        page.act(async () => {
-          await page.daemon('member.back', {
-            project: this.#project,
-            participant: participant.handle,
-          })
-          page.note(`Trying @${participant.handle} again: what waited for it goes on.`)
-        }),
-      ),
-    )
+    if (!lane.busy) {
+      out.append(
+        tryAgain(participant, () =>
+          page.act(async () => {
+            await page.daemon('member.back', {
+              project: this.#project,
+              participant: participant.handle,
+            })
+            page.note(`Trying @${participant.handle} again: what waited for it goes on.`)
+          }),
+        ),
+      )
+    }
+    about.append(out)
   }
 
   #vacation(member) {
@@ -1846,139 +2663,118 @@ export class ProjectSettingsDialog {
     )
   }
 
-  /** A backup has its own identity but takes its member's roles and tier. */
-  #backupRow(owner, backup) {
-    const name = `@${backup.handle}`
-    const of = `@${owner.handle}`
-    const runs = runsLabel(backup)
-    const who = backup.needsEdit
-      ? needsEditCell(name, runs, backup.agent)
-      : this.#modelGone(backup)
-        ? goneCell(name, modelShown(backup), runs, HARNESS_NAMES[backup.harness])
-        : whoCell(name, runs)
-    const { row, part } = backupSlot(of, who, [
-      changeBackup(
-        of,
-        () =>
-          void this.#member.backupFor({ key: owner.handle, label: of }, this.#memberNow(backup)),
-      ),
-      this.#vacation(backup),
-      removeBackup(
-        of,
-        () =>
-          void this.#page.act(async () => {
-            try {
-              await this.#page.daemon('backup.remove', {
-                project: this.#project,
-                member: owner.handle,
-              })
-              this.#page.note(`${of}'s backup left the staff.`)
-            } catch (refused) {
-              this.#member.say(refused instanceof Error ? refused.message : String(refused))
-              throw refused
-            }
-          }),
-      ),
-    ])
-    row.dataset.handle = backup.handle
-    this.#sayOut(part, backup)
-    return row
-  }
-
-  /** The slot of a member with no backup: the same place, with Add backup. */
-  #noBackupRow(owner) {
-    const of = `@${owner.handle}`
-    return backupSlot(of, null, [
-      addBackup(of, () => void this.#member.backupFor({ key: owner.handle, label: of })),
-    ]).row
+  /** What a member's part, or its backup's, says under its name: what it runs on and its state. */
+  #about(member) {
+    const gone = this.#modelGone(member)
+    const about = aboutLines(runsLabel(member), {
+      gone: !member.needsEdit && gone ? modelShown(member) : null,
+      harness: HARNESS_NAMES[member.harness],
+      needsEdit: Boolean(member.needsEdit),
+      agent: member.agent,
+      resting: Boolean(member.vacationSince),
+    })
+    this.#sayOut(about, member)
+    return about
   }
 
   /**
-   * A member's rows, one per role, each with the role it stands for and its Remove: Remove
-   * drops that role, or, for its last role, asks first and takes the member off the staff. Its
-   * name and its own tools (Edit, its Vacation) are once, beside all of them.
+   * A member's own part (T-2341), the same whichever of its slots opened it: what it runs on and
+   * its state, Edit and its Vacation, and its backup with that backup's own. Each slot's Remove
+   * is the slot's.
    */
-  #memberRows(member) {
-    const page = this.#page
+  #part(member, backup) {
     const name = `@${member.handle}`
-    // A model its harness no longer lists is marked, and said (T-1143); ending its shift
-    // and its replacement are the staff chains' (CHN-11).
-    const gone = this.#modelGone(member)
-    // What the member runs on, its own (harness-models), and its tier: none where none of its
-    // roles has a tier.
-    const runs = runsLabel(member)
-    const who = member.needsEdit
-      ? needsEditCell(name, runs, member.agent)
-      : gone
-        ? goneCell(name, modelShown(member), runs, HARNESS_NAMES[member.harness])
-        : whoCell(name, runs)
-    if (this.#removing === member.handle) {
-      const row = element('tr', 'staff-group')
-      row.dataset.handle = member.handle
-      row.append(who)
-      // The ask takes the role's column, its Remove's and the tools'.
-      const cell = element('td')
-      cell.colSpan = 3
-      const keep = button(`Keep ${name}`, 'quiet-button', () => {
-        this.#removing = null
-        this.#draw()
-      })
-      const yes = button(`Remove ${name}`, 'danger-button', () =>
-        page.act(async () => {
-          const { handle } = this.#memberNow(member)
-          await page.daemon('member.remove', { project: this.#project, agent: handle })
-          this.#removing = null
-          page.note(`${name} left the staff.`)
-        }),
-      )
-      cell.append(
-        element('span', 'member-confirm', `Remove ${name}? Its open tasks are cancelled. `),
-        keep,
-        yes,
-      )
-      row.append(cell)
-      return [row]
-    }
-    const removes = inRoleOrder(member.roles).map((role) => ({
-      role,
-      remove: button(
-        'Remove',
-        'quiet-button',
-        () => {
-          const { handle, roles } = this.#memberNow(member)
-          if (roles.length === 1) {
-            this.#removing = handle
-            this.#draw()
-            return
-          }
-          void page.act(async () => {
-            await page.daemon('member.roles', {
-              project: this.#project,
-              agent: handle,
-              roles: roles.filter((held) => held !== role),
-            })
-          })
-        },
-        `Remove ${roleLabel(role)} ${name}`,
-      ),
-    }))
-    // An image designer has nothing to edit: Codex's own model, no effort, no tier.
-    const edit = member.designer
+    // An image designer has nothing to edit: Codex's own model, no effort, no tier. A member whose
+    // role ConsensFlow no longer has can take no slot: it is removed, not edited (T-2341, round 3).
+    // Neither is given a backup to add or change.
+    const gone = goneRoles(member).length > 0
+    const kept = Boolean(member.designer) || gone
+    const edit = kept
       ? []
       : [
           button(
             'Edit',
             'quiet-button',
-            () => void this.#member.edit(this.#memberNow(member)),
+            () => {
+              const now = this.#memberNow(member)
+              const members = this.#board.lanes
+                .map((lane) => lane.participant)
+                .filter((one) => isMember(one) && one.backupOf == null)
+                .map((one) => this.#slotMember(one))
+              const shown = members.find((one) => one.key === now.handle)
+              void this.#member.edit(now, shown ? inTheWay(members, shown) : new Map())
+              this.#draw()
+            },
             `Edit ${name}`,
           ),
         ]
-    this.#sayOut(who, member)
-    const rows = memberGroup(who, removes, [...edit, this.#vacation(member)])
-    for (const row of rows) {
-      row.dataset.handle = member.handle
-      if (gone) row.dataset.modelGone = member.model
+    const about = this.#about(member)
+    if (this.#modelGone(member)) about.dataset.modelGone = member.model
+    const remove = gone
+      ? [
+          removeMember(name, () => {
+            this.#removing = { key: member.handle, role: NO_SLOT }
+            this.#draw()
+          }),
+        ]
+      : []
+    const nodes = [about, actsOf([...edit, this.#vacation(member), ...remove])]
+    // An image designer is offered no backup: one it has from before is shown, to keep or remove.
+    if (kept && !backup) return nodes
+    const owner = { key: member.handle, label: name, id: member.id }
+    if (!backup) {
+      nodes.push(
+        backupPart(name, null, null, [
+          addBackup(name, () => {
+            void this.#member.backupFor(owner)
+            this.#draw()
+          }),
+        ]),
+      )
+      return nodes
     }
-    return rows
+    // An image designer's backup (an earlier version's) has nothing to change: it is kept or removed.
+    const change = kept
+      ? []
+      : [
+          changeBackup(name, () => {
+            void this.#member.backupFor(owner, this.#memberNow(backup))
+            this.#draw()
+          }),
+        ]
+    const project = this.#project
+    const acts = [
+      ...change,
+      this.#vacation(backup),
+      removeBackup(
+        name,
+        () =>
+          void this.#page.act(async () => {
+            try {
+              await this.#page.daemon('backup.remove', { project, member: member.handle })
+              this.#backupErrors.delete(member.handle)
+              this.#page.note(`${name}'s backup left the staff.`)
+            } catch (refused) {
+              // Said beside it, in the dialog: the status line is behind it.
+              if (this.#dialog.open && this.#project === project)
+                this.#backupErrors.set(
+                  member.handle,
+                  refused instanceof Error ? refused.message : String(refused),
+                )
+              throw refused
+            }
+          }),
+      ),
+    ]
+    const refused = this.#backupErrors.get(member.handle)
+    if (refused) {
+      const hint = element('span', 'staff-hint', refused)
+      hint.setAttribute('role', 'alert')
+      acts.push(hint)
+    }
+    const part = backupPart(name, `@${backup.handle}`, this.#about(backup), acts)
+    part.dataset.handle = backup.handle
+    nodes.push(part)
+    return nodes
   }
 }

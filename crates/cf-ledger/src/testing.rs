@@ -76,6 +76,7 @@ mod program_gone;
 mod prompt_suggestion;
 mod role_note;
 mod role_text;
+mod slots;
 mod specs;
 mod staff_rules;
 
@@ -101,7 +102,83 @@ pub use pasted_into::undo_migration_0023;
 pub use paused_with_project::undo_migration_0021;
 pub use program_gone::undo_migration_0024;
 pub use prompt_suggestion::undo_migration_0036;
+pub use slots::{
+    open_ledger_without_the_slots_update, seat_in_slot, slot_rule_off, without_the_slot_rule,
+    SlotRuleOff,
+};
 pub use staff_rules::undo_migration_0026;
+
+/// Put back the ledger before 0049, the leads' migration, when a fixture reconstructs one: the
+/// `lead` table and a task's `added_by_id` go, and `participant` is rebuilt as 0049 rebuilt it
+/// without `'lead'` in its role check, every row, index and trigger kept. A lead's row stops it
+/// (its role no longer passes the check), as it should: no ledger from before has one.
+pub fn undo_migration_0049(db: &rusqlite::Connection) -> rusqlite::Result<()> {
+    let migration = crate::MIGRATIONS
+        .iter()
+        .find(|sql| sql.contains("CREATE TABLE lead ("))
+        .copied()
+        .unwrap_or_default();
+    let rebuild = migration
+        .split("CREATE TABLE lead")
+        .next()
+        .unwrap_or(migration);
+    // The role check and the two words the backup triggers refuse go back to the predecessor's.
+    let narrow = rebuild
+        .replace("'integrator', 'lead')", "'integrator')")
+        .replace("('human', 'chief', 'lead')", "('human', 'chief')");
+    assert_ne!(narrow, rebuild, "0049 widens the role check");
+    db.execute_batch("PRAGMA foreign_keys = OFF")?;
+    let undone = db.execute_batch(&format!(
+        "BEGIN IMMEDIATE;
+         DROP TABLE lead;
+         ALTER TABLE task DROP COLUMN added_by_id;
+         {narrow}
+         DELETE FROM sqlite_sequence;
+         INSERT INTO sqlite_sequence (name, seq) SELECT name, seq FROM sequence_rows ORDER BY at;
+         DROP TABLE sequence_rows;
+         COMMIT;"
+    ));
+    if undone.is_err() {
+        let _ = db.execute_batch("ROLLBACK");
+    }
+    db.execute_batch("PRAGMA foreign_keys = ON")?;
+    undone
+}
+
+/// Remove an account hold's closed form when a fixture reconstructs a ledger before 0048.
+pub fn undo_migration_0048(db: &rusqlite::Connection) -> rusqlite::Result<()> {
+    db.execute_batch("ALTER TABLE participant DROP COLUMN out_form")
+}
+
+/// Remove the turn-retry table and the task's count of tries when a fixture reconstructs a ledger before 0047.
+pub fn undo_migration_0047(db: &rusqlite::Connection) -> rusqlite::Result<()> {
+    db.execute_batch(
+        "DROP INDEX event_confirmed_index;
+         DROP TRIGGER turn_retry_message_moved;
+         ALTER TABLE task DROP COLUMN turn_retry_at;
+         ALTER TABLE task DROP COLUMN retry_hold;
+         ALTER TABLE task DROP COLUMN turn_retries;
+         DROP INDEX turn_retry_by_message; DROP INDEX turn_retry_by_task; DROP TABLE turn_retry",
+    )
+}
+
+/// Remove the closed questions' waits when a fixture reconstructs a ledger before 0046.
+pub fn undo_migration_0046(db: &rusqlite::Connection) -> rusqlite::Result<()> {
+    db.execute_batch("DROP TABLE question_wait; DROP TABLE question_reminder_sent")
+}
+
+/// Remove the holdings' bounds when a fixture reconstructs a ledger before 0044.
+pub fn undo_migration_0044(db: &rusqlite::Connection) -> rusqlite::Result<()> {
+    db.execute_batch(
+        "ALTER TABLE question_handover DROP COLUMN previous_span;
+         ALTER TABLE question_holding DROP COLUMN earlier;
+         ALTER TABLE question_holding DROP COLUMN prior_ended_at;
+         ALTER TABLE question_holding DROP COLUMN prior_began_at;
+         ALTER TABLE question_holding DROP COLUMN prior_task_id;
+         ALTER TABLE question_holding DROP COLUMN ended_at;
+         ALTER TABLE question_holding DROP COLUMN began_at;",
+    )
+}
 
 /// Remove the wait boundary when a fixture reconstructs a ledger before 0043.
 pub fn undo_migration_0043(db: &rusqlite::Connection) -> rusqlite::Result<()> {
@@ -219,6 +296,11 @@ pub fn hold_apart_what_node_never_writes(tables: &mut Map<String, Value>) {
             ("participant", "backup_of"),
             ("participant", "vacation_since"),
             ("participant", "out_kind"),
+            ("participant", "out_form"),
+            ("task", "turn_retries"),
+            ("task", "retry_hold"),
+            ("task", "turn_retry_at"),
+            ("task", "added_by_id"),
         ])
     {
         take_column_out(tables, table, column);
@@ -237,6 +319,10 @@ pub fn hold_apart_what_node_never_writes(tables: &mut Map<String, Value>) {
             "question_binding",
             "question_handover",
             "question_reminder",
+            "question_wait",
+            "question_reminder_sent",
+            "turn_retry",
+            "lead",
         ])
         .collect();
     tables.retain(|table, _| !made.contains(&table.as_str()));
@@ -307,7 +393,17 @@ pub fn hold_apart_what_node_never_had_in_its_schema(dump: &mut Value) {
             && entry["name"] != "question_binding_wait"
             && entry["name"] != "question_handover"
             && entry["name"] != "question_reminder"
+            && entry["name"] != "question_wait"
+            && entry["name"] != "question_wait_note"
+            && entry["name"] != "question_wait_reminder"
+            && entry["name"] != "question_reminder_sent"
             && entry["name"] != "question_reminder_by_message"
+            && entry["name"] != "turn_retry"
+            && entry["name"] != "lead"
+            && entry["name"] != "turn_retry_by_task"
+            && entry["name"] != "turn_retry_by_message"
+            && entry["name"] != "turn_retry_message_moved"
+            && entry["name"] != "event_confirmed_index"
             && entry["name"] != "message_questions_for_chief"
             && entry["name"] != "message_answers_by_question"
             && entry["name"] != "participant_one_live_backup"
@@ -323,6 +419,7 @@ pub fn hold_apart_what_node_never_had_in_its_schema(dump: &mut Value) {
         match name.as_deref() {
             Some("participant") => {
                 *sql = sql
+                    .replace(", 'lead'", "")
                     .replace(new_roles::IN_THE_CHECKS.0, new_roles::IN_THE_CHECKS.1)
                     .replace(TESTER_IN_THE_CHECKS.0, TESTER_IN_THE_CHECKS.1)
                     .replace(harness_models::COLUMN_LINES, "")
@@ -330,13 +427,24 @@ pub fn hold_apart_what_node_never_had_in_its_schema(dump: &mut Value) {
                     .replace(former_handles::COLUMN_LINES, "")
                     .replace(", backup_of INTEGER REFERENCES participant(id)", "")
                     .replace(", vacation_since TEXT", "")
+                    .replace(", out_form TEXT", "")
                     .replace(", out_kind TEXT\n  CHECK (out_kind IS NULL OR out_kind IN ('quota', 'account', 'busy', 'moved'))", "");
             }
             Some("task") => {
                 *sql = sql
+                    .replace(
+                        ", added_by_id INTEGER\n  CONSTRAINT task_added_by_fk REFERENCES participant (id) ON DELETE SET NULL",
+                        "",
+                    )
                     .replace(new_roles::IN_THE_CHECKS.0, new_roles::IN_THE_CHECKS.1)
                     .replace(TESTER_IN_THE_CHECKS.0, TESTER_IN_THE_CHECKS.1)
-                    .replace(paused_with_project::COLUMN_LINES, "");
+                    .replace(paused_with_project::COLUMN_LINES, "")
+                    .replace(
+                        ", turn_retries INTEGER NOT NULL DEFAULT 0 CHECK (turn_retries BETWEEN 0 AND 2)",
+                        "",
+                    )
+                    .replace(", retry_hold INTEGER", "")
+                    .replace(", turn_retry_at TEXT", "");
             }
             Some("project") => {
                 // SQLite wrote each column after the last one, as a comma and the
@@ -561,7 +669,7 @@ mod tests {
             .unwrap()["sql"]
             .as_str()
             .unwrap();
-        for name in ["backup_of", "vacation_since", "out_kind"] {
+        for name in ["backup_of", "vacation_since", "out_kind", "out_form"] {
             assert!(
                 !participant.contains(name),
                 "{name} remained in {participant}"

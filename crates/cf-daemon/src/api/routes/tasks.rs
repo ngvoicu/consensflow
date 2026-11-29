@@ -34,6 +34,11 @@ pub(super) async fn list(
     let waits = Waits::now(context, caller)?;
     // Nothing waits where nothing is held at the gate and the project is open.
     let held = !board.gated.is_empty() || waits.closed();
+    // The results still queued for the caller.
+    let queued = context
+        .ledger
+        .borrow()
+        .results_queued_for(caller.project.id, &caller.participant.handle)?;
     let summary = |card: &TaskCard| -> Result<Value, Failure> {
         let mut summary = TaskSummary::from(card);
         if held && GIVEN.contains(&card.state.as_str()) && !may_move(caller, &card.requester) {
@@ -45,7 +50,11 @@ pub(super) async fn list(
                 waiting.clone_into(&mut summary.title);
             }
         }
-        value(&summary)
+        let mut summary = value(&summary)?;
+        if queued.contains(&card.number) {
+            summary["resultQueued"] = json!(true);
+        }
+        Ok(summary)
     };
     let open = board
         .open
@@ -67,7 +76,8 @@ pub(super) async fn list(
         let participant = &lane.participant;
         // A name that holds the model and effort says them already (HMD-12); the chief's
         // name is its role, and never does.
-        if participant.harness.is_some() && (participant.role == "chief" || participant.name_apart)
+        if participant.harness.is_some()
+            && (participant.seat().coordinates() || participant.name_apart)
         {
             entry["runsOn"] = json!(cf_ledger::handles::runs_on(participant));
         }
@@ -87,7 +97,7 @@ pub(super) async fn create(
     caller: &Caller,
     mut request: Request,
 ) -> Result<Answer, Failure> {
-    if caller.participant.role != "chief" {
+    if !caller.participant.seat().coordinates() {
         return Err(Failure::refuse(
             403,
             "not-a-coordinator",
@@ -203,7 +213,7 @@ fn create_plan(
             Failure::refuse(400, "invalid-plan", "each section must be an object")
         })?;
         let name = part.get("name").and_then(Value::as_str).unwrap_or("");
-        let parse = || -> Result<PlanTask, Failure> {
+        let parse = || -> Result<(PlanTask, Value), Failure> {
             let mut part = part.clone();
             part.remove("name");
             let mut named = [Vec::new(), Vec::new()];
@@ -244,7 +254,8 @@ fn create_plan(
                     format!("no task T-{} in this project", js::number_text(number)),
                 ));
             }
-            let task = NewTask::from_json(&given(caller, &part, after)?)?;
+            let asked = given(caller, &part, after)?;
+            let task = NewTask::from_json_for_plan(&asked)?;
             if part.get("self") == Some(&Value::Bool(true))
                 && task.needs.is_empty()
                 && task.before.is_empty()
@@ -256,25 +267,48 @@ fn create_plan(
                     "you are already at it: do it now, or give it --needs",
                 ));
             }
-            Ok(PlanTask {
-                name: name.to_owned(),
-                task,
-                needs: std::mem::take(&mut named[0]),
-                before: std::mem::take(&mut named[1]),
-            })
+            Ok((
+                PlanTask {
+                    name: name.to_owned(),
+                    task,
+                    needs: std::mem::take(&mut named[0]),
+                    before: std::mem::take(&mut named[1]),
+                },
+                asked,
+            ))
         };
         plan.push(parse().map_err(|error| in_section(name, error))?);
     }
+    let (plan, asked): (Vec<PlanTask>, Vec<Value>) = plan.into_iter().unzip();
     // Hash both what the server will create and the optional fingerprint of the
     // source file, so a key cannot silently substitute different task fields.
     let encoded = serde_json::to_vec(&json!({ "plan": sections, "source": body.get("source") }))
         .map_err(|error| Failure::Internal(error.to_string()))?;
     let fingerprint = format!("{:x}", Sha256::digest(encoded));
-    let created =
-        context
-            .ledger
-            .borrow_mut()
-            .create_plan(caller.project.id, &plan, key, &fingerprint)?;
+    // A key already used answers before any rule of now is checked: the same plan replays its
+    // saved tasks (an earlier version's included), a different one is `key-used`.
+    let replayed = match key {
+        Some(key) => {
+            context
+                .ledger
+                .borrow()
+                .replayed_plan(caller.project.id, &plan, key, &fingerprint)?
+        }
+        None => None,
+    };
+    let created = match replayed {
+        Some(replayed) => replayed,
+        None => {
+            for (section, asked) in plan.iter().zip(&asked) {
+                NewTask::check_plan_section(asked)
+                    .map_err(|error| in_section(&section.name, error.into()))?;
+            }
+            context
+                .ledger
+                .borrow_mut()
+                .create_plan(caller.project.id, &plan, key, &fingerprint)?
+        }
+    };
     if !created.repeated {
         (context.kick)();
     }
@@ -286,7 +320,19 @@ fn create_plan(
     let tasks: Vec<Value> = created
         .tasks
         .iter()
-        .map(|(name, number)| json!({ "name": name, "task": { "number": number } }))
+        .map(|section| {
+            let mut one = json!({ "name": section.name, "task": { "number": section.number } });
+            // The tier it went to, kept with the key; where it fell, the tier asked and who
+            // holds the one it went to (a replay says the same).
+            if let Some(tier) = &section.tier {
+                one["tier"] = json!(tier);
+            }
+            if let Some(asked) = &section.asked {
+                one["asked"] = json!(asked);
+                one["heldBy"] = json!(section.held_by);
+            }
+            one
+        })
         .collect();
     let answer = json!({ "tasks": tasks, "gated": gated });
     Ok(if created.repeated {
@@ -349,6 +395,9 @@ fn decide(
                 ),
             ));
         }
+        // The first of them that is not the caller's to decide refuses the whole decision; the
+        // write says it again, with nothing written.
+        ledger.check_decider(caller.project.id, number, by, action)?;
         let running = if action == "accept" {
             Some(ledger.left_running(caller.project.id, number)?)
         } else {
@@ -364,17 +413,21 @@ fn decide(
         } else {
             Vec::new()
         };
-        warnings.push((running, dropped));
+        let result_queued = ledger.result_queued_for(caller.project.id, number, by)?;
+        warnings.push((running, dropped, result_queued));
     }
     let moved = ledger.decide_tasks(caller.project.id, &numbers, by, action, words)?;
     drop(ledger);
     (context.kick)();
     let mut tasks = Vec::new();
-    for (task, (running, dropped)) in moved.iter().zip(warnings) {
+    for (task, (running, dropped, result_queued)) in moved.iter().zip(warnings) {
         let mut result = Map::new();
         result.insert("task".into(), value(&TaskSummary::from(task))?);
         if let Some((jobs, agents)) = running.filter(|count| *count != (0, 0)) {
             result.insert("running".into(), json!({"jobs":jobs,"agents":agents}));
+        }
+        if result_queued {
+            result.insert("resultQueued".into(), json!(true));
         }
         if !dropped.is_empty() {
             result.insert("dropped".into(), json!(dropped));

@@ -313,3 +313,112 @@ fn no_words_and_the_words_of_no_answer_are_no_question() {
     does_not_ask("(the agent ended its turn without a written answer)");
     does_not_ask("```\nonly code\n```");
 }
+
+/// The words of a lead's task, read for its giver `lead-1` (the leads design, section 3).
+fn asks_lead(words: &str) -> bool {
+    super::asks_the_giver(words, Some("lead-1"))
+}
+
+#[test]
+fn on_a_leads_task_a_wait_for_the_lead_by_its_handle_is_a_question() {
+    for words in [
+        "The parser is half done. Waiting for @lead-1's decision to go on.",
+        "Waiting for @lead-1.",
+        "I'm waiting on lead-1 before I touch the grammar.",
+        "Awaiting @lead-1's go.",
+        "Waiting for the @lead-1's answer.",
+        // Today's words stand on a lead's task too.
+        "Waiting for your go.",
+        "Should I continue with the live runs, or stop here?",
+    ] {
+        assert!(asks_lead(words), "taken for a result: {words:?}");
+    }
+}
+
+#[test]
+fn on_a_leads_task_what_names_another_or_takes_the_wait_back_is_no_question() {
+    for words in [
+        "Waiting for @lead-10's go.",
+        "Waiting for @lead-2's go.",
+        "Nothing is waiting for @lead-1's answer.",
+        "Waiting for @lead-1's review of the parser.",
+        "The parser is done; `waiting for @lead-1` is what the old text said.",
+    ] {
+        assert!(!asks_lead(words), "taken for a question: {words:?}");
+    }
+}
+
+#[test]
+fn on_the_chiefs_or_the_humans_task_a_wait_for_a_lead_by_name_is_no_question() {
+    for words in [
+        "The parser is half done. Waiting for @lead-1's decision to go on.",
+        "Waiting for @lead-1.",
+    ] {
+        assert!(!asks_the_chief(words), "taken for a question: {words:?}");
+    }
+}
+
+/// A lead's bare handle that starts a path or a file's name is part of a word, not the lead
+/// waited for (T-2452's finding 2): `/`, `_` and a `.` followed by a letter continue the word.
+#[test]
+fn on_a_leads_task_its_handle_inside_a_path_or_a_files_name_is_no_question() {
+    for words in [
+        "Waiting for lead-1/parser to build.",
+        "Waiting for @lead-1/parser to build.",
+        "Waiting for lead-1.md to render.",
+        "Waiting for lead-1_notes to sync.",
+    ] {
+        assert!(!asks_lead(words), "taken for a question: {words:?}");
+    }
+    for words in [
+        "Waiting for lead-1. The tests pass.",
+        "Waiting on lead-1, then the grammar.",
+    ] {
+        assert!(asks_lead(words), "taken for a result: {words:?}");
+    }
+}
+
+/// A handle mention ends only at whitespace, at the end, or at punctuation followed by
+/// whitespace or the end; anything else after it continues the word (T-2465: a Windows path
+/// and a file whose extension starts with a digit were read as waits for the lead).
+#[test]
+fn on_a_leads_task_its_handle_followed_by_anything_but_a_word_s_end_is_no_question() {
+    for words in [
+        r"Waiting for lead-1\parser to build.",
+        "Waiting for lead-1.7z to finish uploading.",
+        "Waiting for lead-1:8080 to answer.",
+        "Waiting for lead-1+2 to merge.",
+    ] {
+        assert!(!asks_lead(words), "taken for a question: {words:?}");
+    }
+    for words in [
+        "Waiting for lead-1.",
+        "Waiting for lead-1",
+        "Waiting for lead-1, then the grammar.",
+        "Waiting for lead-1: the grammar is open.",
+        "Waiting for @lead-1's go.",
+    ] {
+        assert!(asks_lead(words), "taken for a result: {words:?}");
+    }
+}
+
+/// The chief's form is read by the same rule (the open issue of T-2460's round): "the chief/…"
+/// as a path is part of a word.
+#[test]
+fn the_chief_followed_by_anything_but_a_word_s_end_is_no_question() {
+    for words in [
+        "Waiting for the chief/parser branch to build.",
+        "Waiting for the chief_notes file to sync.",
+        "Waiting for the chief.md to render.",
+        r"Waiting for the chief\parser to build.",
+    ] {
+        assert!(!asks_the_chief(words), "taken for a question: {words:?}");
+    }
+    for words in [
+        "Waiting for the chief.",
+        "Waiting for the chief, then the grammar.",
+        "Waiting for the chief's go.",
+    ] {
+        assert!(asks_the_chief(words), "taken for a result: {words:?}");
+    }
+}

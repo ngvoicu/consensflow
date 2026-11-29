@@ -227,11 +227,8 @@ runs = ["failure-reason-pi"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/pi/record.rs"
-find = '''
-        record.failure = self.failure.clone().filter(|said| !said.trim().is_empty());
-'''
-replace = '''
-'''
+find = "                    record.failure = step.failure.clone().filter(|said| !said.trim().is_empty());\n"
+replace = ""
 
 [[plant]]
 name = "failure reason: Pi's placeholder for no words is taken for its words"
@@ -240,31 +237,18 @@ runs = ["failure-reason-pi"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/pi/record.rs"
-find = '''
-                let said = !matches!(field("errorMessage"), None | Some(Value::Null));
-                self.failure = said.then(|| failure.clone());
-'''
-replace = '''
-                let said = true;
-                self.failure = said.then(|| failure.clone());
-'''
+find = "                let said = !matches!(field(\"errorMessage\"), None | Some(Value::Null));\n                step.failure = said.then(|| failure.clone());\n"
+replace = "                let said = true;\n                step.failure = said.then(|| failure.clone());\n"
 
 [[plant]]
 name = "failure reason: the next message keeps Pi's last failure's words"
-meant = "a_failed_step_keeps_pis_words_for_it_and_the_next_message_drops_them"
+meant = "a_refusal_names_its_quota_and_a_genuine_user_turn_or_the_next_step_clears_it"
 runs = ["failure-reason-pi"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/pi/record.rs"
-find = '''
-                self.open_tools.clear();
-                self.failed = false;
-                self.failure = None;
-'''
-replace = '''
-                self.open_tools.clear();
-                self.failed = false;
-'''
+find = "                        step: self.step.take(),"
+replace = "                        step: self.step.clone(),"
 
 [[plant]]
 name = "failure reason: Devin's turn that ended in an error keeps none of its words"
@@ -1120,10 +1104,10 @@ runs = ["failure-reason-live-homes"]
 file = "crates/cf-e2e/src/live/isolation.rs"
 find = '''            Harness::Muse => Some(Self::muse(
                 home,
-                &xdg(home, "XDG_CONFIG_HOME", &[".config"]),
-                &xdg(home, "XDG_DATA_HOME", &[".local", "share"]),
+                xdg(home, "XDG_CONFIG_HOME", &[".config"]),
+                xdg(home, "XDG_DATA_HOME", &[".local", "share"]),
             )),'''
-replace = '''            Harness::Muse => None.filter(|_: &Self| xdg(home, "", &[]).exists()),'''
+replace = '''            Harness::Muse => None.filter(|_: &Self| xdg(home, "", &[]).present()),'''
 
 [[plant]]
 name = "failure reason: a rig that seats Muse runs it on the person's own folders"
@@ -1232,8 +1216,8 @@ runs = ["failure-reason-pi"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/pi/record.rs"
-find = '''                        self.last_call = Some(line);'''
-replace = '''                        let _ = line;'''
+find = '''                            self.last_call = Some(Arc::clone(&line));'''
+replace = '''                            let _ = &line;'''
 
 [[plant]]
 name = "failure reason: Pi's reader does not say its last tool call"
@@ -1242,8 +1226,13 @@ runs = ["failure-reason-pi"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/pi/record.rs"
-find = '''        record.last_call.clone_from(&self.last_call);'''
-replace = '''        let _ = &self.last_call;'''
+find = "        record.last_call.clone_from(last_call);"
+replace = "        let _ = last_call;"
+
+[[plant.edit]]
+file = "crates/cf-harness/src/pi/record.rs"
+find = "        record.last_call.clone_from(&self.last_call);"
+replace = "        let _ = &self.last_call;"
 
 [[plant]]
 name = "failure reason: Devin's reader does not say its last tool call"

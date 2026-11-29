@@ -320,7 +320,10 @@ runs = ["lm-start"]
 
 [[plant.edit]]
 file = "crates/cf-daemon/src/start.rs"
-find = "    ledger.borrow_mut().forget_model_listings()?;"
+find = """    ledger
+        .borrow_mut()
+        .forget_model_listings()
+        .map_err(|failed| at_start(&ledger_file, failed))?;"""
 replace = "    let _ = &ledger;"
 
 [[plant]]
@@ -516,19 +519,29 @@ runs = ["lm-page"]
 
 [[plant.edit]]
 file = "app/ui/core/dialogs.js"
-find = "    this.#member = new MemberPicker(this.#form, lists, () => {})"
-replace = "    this.#member = new MemberPicker(this.#form, new ModelLists(page.daemon), () => {})"
+find = '''    this.#member = new MemberPicker(
+      this.#form,
+      lists,
+      () => {},
+'''
+replace = '''    this.#member = new MemberPicker(
+      this.#form,
+      new ModelLists(page.daemon),
+      () => {},
+'''
 
 [[plant]]
-name = "live models: Settings reads only what its form was left on"
-meant = "Settings reads every installed harness as it opens again, whatever role was left picked (A4-28, review 4)"
+name = "live models: Settings reads only what its form was left open for"
+meant = "Settings reads every installed harness as it opens again, whatever slot the form was left open for (A4-28, review 4)"
 runs = ["lm-page"]
 
 [[plant.edit]]
 file = "app/ui/core/dialogs.js"
 find = '''    readEveryHarness(this.#lists, missing)
+    this.#suggest.start(missing)
     this.#gone = new Map()'''
 replace = '''    this.#lists.clear()
+    this.#suggest.start(missing)
     this.#gone = new Map()'''
 
 [[plant]]
@@ -568,8 +581,8 @@ runs = ["lm-page"]
 
 [[plant.edit]]
 file = "app/ui/core/dialogs.js"
-find = "      if (named !== null && member.read === undefined) member.read = named"
-replace = "      void named"
+find = '''      if (named !== null) entry.read = named'''
+replace = '''      void named'''
 
 [[plant]]
 name = "live models: an edit that changes nothing says nothing"

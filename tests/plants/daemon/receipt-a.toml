@@ -15,7 +15,7 @@ runs = ["daemon-lib-routes-task"]
 
 [[plant.edit]]
 file = "crates/cf-daemon/src/api/routes/task.rs"
-find = '        return Ok(Answer::ok(json!({ "task": value(&task)? })));'
+find = '        return Ok(Answer::ok(json!({ "task": shown })));'
 replace = '''
         let ids: Vec<i64> = task
             .messages
@@ -25,9 +25,10 @@ replace = '''
             .map(|message| message.id)
             .collect();
         let mut ledger = context.ledger.borrow_mut();
-        ledger.receive_read(caller.participant.id, &ids, cf_ledger::Read::Task)?;
+        let cf = (context.cf)(&caller.participant);
+        ledger.receive_read(caller.participant.id, &ids, cf_ledger::Read::Task, &cf)?;
         drop(ledger);
-        return Ok(Answer::ok(json!({ "task": value(&task)? })));'''
+        return Ok(Answer::ok(json!({ "task": shown })));'''
 
 [[plant]]
 name = "read: a list receives the answers it shows"
@@ -233,14 +234,15 @@ runs = ["codex-session-lib-broker-tests-handoff"]
 [[plant.edit]]
 file = "crates/cf-codex-session/src/broker/pair.rs"
 find = '''
-        // A task of the broker's, not the pair's: a pair that ends while the
-        // board is still polled for the question has its poll end at the next
-        // request, and an answer the board claimed meanwhile is still given back.
+        // Each receipt is its own asking, stamped as the request arrives: a request
+        // Codex replays to a reconnected pair is asked, and stamped, anew.
+        let begun = Asking::now();
         self.shared.spawn(async move {
-            let (asking, polling, raised) ='''
+            let (putting, polling, raised) ='''
 replace = '''
+        let begun = Asking::now();
         self.spawn(async move {
-            let (asking, polling, raised) ='''
+            let (putting, polling, raised) ='''
 
 [[plant]]
 name = "claim: a window at its own dialog keeps the claim on its answer"

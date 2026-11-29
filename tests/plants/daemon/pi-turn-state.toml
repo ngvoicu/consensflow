@@ -1,0 +1,543 @@
+# Who says that a Pi window is at work (the brain's `architecture/pi-turn-state.md`): Pi's own run
+# state, which ConsensFlow's extension writes as one word (`working`, `busy`, `rest`) with the runs
+# begun and ended, the last end in the session (its leaf and Pi's flag), the prompt in hand and its
+# process's number; the session file says how a run ended, never whether one runs; with no word
+# (a window opened before this extension, a Pi that sets its run flag late), the file decides by
+# its entries' own times. It answers two field pauses of 2026-11-26: a Pi window stopped at its
+# empty prompt read "working", was pressed three times, and its chief was told it "may be hung".
+#
+# Each plant puts back one guard the page names, and its case fails: the extension's
+# (`tests/pi-extension.test.mjs`), the reader's (`crates/cf-harness/src/pi/record/tests/`,
+# `turn_state` over what Pi 0.87.0's, 1.1.0's, 1.6.0's and 1.6.1's own loops wrote,
+# `evidence_files`, `looks`), and the dispatcher's (`crates/cf-engine/tests/dispatcher/
+# pi_turn_state.rs`). The extension's cases against each published Pi's loop
+# (`tests/pi-loop/drive.mjs`) need Pi installed and run apart.
+#
+# Every name holds `pi turn state`, so `cargo xtask plants daemon "pi turn state"` runs them all.
+
+[run]
+pts-extension = ["node", "--test", "--test-reporter=tap", "--test-force-exit", "tests/pi-extension.test.mjs"]
+pts-reader = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "pi::record::tests::"]
+pts-window = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "pi_turn_state"]
+
+# --- the extension ---
+
+[[plant]]
+name = "pi turn state: rest is written inside a handler"
+meant = "writes a run's end at agent_settled with its leaf and Pi's flag, and rest only at the next pass"
+runs = ["pts-extension"]
+
+[[plant.edit]]
+file = "hosts/pi-extension/consensflow-delivery.mjs"
+find = "    if (next === 'rest' && !inPoll) next = state ?? 'busy'\n"
+replace = "    // rest from a handler too\n"
+
+[[plant]]
+name = "pi turn state: no begin at before_agent_start"
+meant = "says working first thing at before_agent_start, before a later extension's handler"
+runs = ["pts-extension"]
+
+[[plant.edit]]
+file = "hosts/pi-extension/consensflow-delivery.mjs"
+find = "    await begin(ctx)\n    return undefined\n"
+replace = "    return undefined\n"
+
+[[plant]]
+name = "pi turn state: ended is not written at agent_settled"
+meant = "writes a run's end at agent_settled with its leaf and Pi's flag, and rest only at the next pass"
+runs = ["pts-extension"]
+
+[[plant.edit]]
+file = "hosts/pi-extension/consensflow-delivery.mjs"
+find = "    end(typeof event?.aborted === 'boolean' ? event.aborted : null)\n"
+replace = "    // no end\n"
+
+[[plant]]
+name = "pi turn state: a timer pass begins a run"
+meant = "begins no run at a timer pass that finds Pi busy with no run: a compaction at rest"
+runs = ["pts-extension"]
+
+[[plant.edit]]
+file = "hosts/pi-extension/consensflow-delivery.mjs"
+find = "      if (fromTimer && !late && runOn() && idle()) end(null)\n"
+replace = "      if (fromTimer && !late && runOn() && idle()) end(null)\n      if (fromTimer && !late && !runOn() && !idle()) begun += 1\n"
+
+[[plant]]
+name = "pi turn state: no prompt in hand at input"
+meant = "holds a submitted prompt in hand from its input hook: busy, and no message goes in ahead of it"
+runs = ["pts-extension"]
+
+[[plant.edit]]
+file = "hosts/pi-extension/consensflow-delivery.mjs"
+find = "    inHand = now()\n    return say(false).then(() => undefined)\n"
+replace = "    return undefined\n"
+
+[[plant]]
+name = "pi turn state: the consumer sends on isIdle() alone"
+meant = "holds a submitted prompt in hand from its input hook: busy, and no message goes in ahead of it"
+runs = ["pts-extension"]
+
+[[plant.edit]]
+file = "hosts/pi-extension/consensflow-delivery.mjs"
+find = "        if (now_ === 'busy') {\n"
+replace = "        if (false) {\n"
+
+[[plant.edit]]
+file = "hosts/pi-extension/consensflow-delivery.mjs"
+find = "        if (now_ !== 'rest' || state !== 'rest') break\n"
+replace = "        if (context?.isIdle?.() !== true) break\n"
+
+[[plant]]
+name = "pi turn state: the word at session_start only for a stop leaf"
+meant = "says rest at the session's start for an idle Pi on a user message"
+runs = ["pts-extension"]
+
+[[plant.edit]]
+file = "hosts/pi-extension/consensflow-delivery.mjs"
+find = "    // The word at once; the timer's first pass reads the inbox: nothing is sent from a handler.\n    await say(true)\n"
+replace = "    // The word at once; the timer's first pass reads the inbox: nothing is sent from a handler.\n    if (ctx.sessionManager?.getLeafEntry?.()?.message?.stopReason === 'stop') await say(true)\n"
+
+[[plant]]
+name = "pi turn state: session_start sends a waiting message"
+meant = "sends nothing from session_start: a message waiting then goes at the timer pass after it"
+runs = ["pts-extension"]
+
+[[plant.edit]]
+file = "hosts/pi-extension/consensflow-delivery.mjs"
+find = "    poller.unref?.()\n"
+replace = "    poller.unref?.()\n    await pass()\n"
+
+[[plant]]
+name = "pi turn state: a new instance in the launch counts from nought"
+meant = "keeps the counts and the last end through an instance Pi starts again in the session, and only the counts in another"
+runs = ["pts-extension"]
+
+[[plant.edit]]
+file = "hosts/pi-extension/consensflow-delivery.mjs"
+find = "    if (before !== null && before.ended > ended) ended = before.ended\n"
+replace = ""
+
+[[plant]]
+name = "pi turn state: a reload loses the last end"
+meant = "keeps the counts and the last end through an instance Pi starts again in the session, and only the counts in another"
+runs = ["pts-extension"]
+
+[[plant.edit]]
+file = "hosts/pi-extension/consensflow-delivery.mjs"
+find = "    last = same ? lastOf(before) : null\n"
+replace = "    last = null\n"
+
+[[plant]]
+name = "pi turn state: a new session keeps the last end of the one before"
+meant = "keeps the counts and the last end through an instance Pi starts again in the session, and only the counts in another"
+runs = ["pts-extension"]
+
+[[plant.edit]]
+file = "hosts/pi-extension/consensflow-delivery.mjs"
+find = "    last = same ? lastOf(before) : null\n"
+replace = "    last = lastOf(before)\n"
+
+[[plant]]
+name = "pi turn state: an inbox event's pass ends a dropped run"
+meant = "ends a run Pi dropped at the first timer pass that finds Pi idle, never at an inbox pass"
+runs = ["pts-extension"]
+
+[[plant.edit]]
+file = "hosts/pi-extension/consensflow-delivery.mjs"
+find = "      if (fromTimer && !late && runOn() && idle()) end(null)\n"
+replace = "      if (!late && runOn() && idle()) end(null)\n"
+
+[[plant]]
+name = "pi turn state: a reload lets the prompt in hand go"
+meant = "keeps a prompt in hand through a /reload of the same session, until its run begins or its first hold has passed"
+runs = ["pts-extension"]
+
+[[plant.edit]]
+file = "hosts/pi-extension/consensflow-delivery.mjs"
+find = "      inHand =\n        same && Number.isFinite(before.held) && now() - before.held < inHandMs ? before.held : null\n"
+replace = "      inHand = null\n"
+
+[[plant]]
+name = "pi turn state: a reload holds the prompt in hand anew"
+meant = "keeps a prompt in hand through a /reload of the same session, until its run begins or its first hold has passed"
+runs = ["pts-extension"]
+
+[[plant.edit]]
+file = "hosts/pi-extension/consensflow-delivery.mjs"
+find = "      inHand =\n        same && Number.isFinite(before.held) && now() - before.held < inHandMs ? before.held : null\n"
+replace = "      inHand = same && Number.isFinite(before.held) ? now() : null\n"
+
+[[plant]]
+name = "pi turn state: the prompt in hand is not in the word"
+meant = "keeps a prompt in hand through a /reload of the same session, until its run begins or its first hold has passed"
+runs = ["pts-extension"]
+
+[[plant.edit]]
+file = "hosts/pi-extension/consensflow-delivery.mjs"
+find = "      held: inHand,\n"
+replace = "      held: null,\n"
+
+[[plant]]
+name = "pi turn state: with no word a run Pi dropped holds the inbox"
+meant = "writes no word, ever, on 0.87.0, and gates the inbox by Pi alone"
+runs = ["pts-extension"]
+
+[[plant.edit]]
+file = "hosts/pi-extension/consensflow-delivery.mjs"
+find = "    if (late) {\n      if (inHand !== null || compacting) return 'busy'\n      return idle() ? 'rest' : 'working'\n    }\n"
+replace = ""
+
+[[plant]]
+name = "pi turn state: a new launch goes on from another launch's word"
+meant = "starts a new launch from nought, whatever an earlier launch left in the folder"
+runs = ["pts-extension"]
+
+[[plant.edit]]
+file = "hosts/pi-extension/consensflow-delivery.mjs"
+find = "      return word?.launchId === launchId && Number.isSafeInteger(word.ended) ? word : null\n"
+replace = "      return Number.isSafeInteger(word?.ended) ? word : null\n"
+
+[[plant]]
+name = "pi turn state: the version is compared as text"
+meant = "writes the word only on a Pi from 1.2.0, its version compared part by part"
+runs = ["pts-extension"]
+
+[[plant.edit]]
+file = "hosts/pi-extension/consensflow-delivery.mjs"
+find = "    if (part !== line) return part > line\n"
+replace = "    if (part !== line) return String(part) > String(line)\n"
+
+[[plant]]
+name = "pi turn state: a Pi below the line gets the word"
+meant = "writes no word, ever, on 1.1.0, and gates the inbox by Pi alone"
+runs = ["pts-extension"]
+
+[[plant.edit]]
+file = "hosts/pi-extension/consensflow-delivery.mjs"
+find = "    if (part !== line) return part > line\n"
+replace = "    if (part !== line) return true\n"
+
+[[plant]]
+name = "pi turn state: a Pi that says no version gets the word"
+meant = "writes no word, ever, on a Pi that says no version, and gates the inbox by Pi alone"
+runs = ["pts-extension"]
+
+[[plant.edit]]
+file = "hosts/pi-extension/consensflow-delivery.mjs"
+find = "  if (parts === null) return false\n"
+replace = "  if (parts === null) return true\n"
+
+[[plant]]
+name = "pi turn state: the version is read from another package"
+meant = "reads the version of the Pi it runs in from Pi's own package above the script Node runs"
+runs = ["pts-extension"]
+
+[[plant.edit]]
+file = "hosts/pi-extension/consensflow-delivery.mjs"
+find = "        return PI_PACKAGES.has(found.name) && typeof found.version === 'string'\n"
+replace = "        return typeof found.version === 'string'\n"
+
+[[plant]]
+name = "pi turn state: a new instance inside a run says busy"
+meant = "starts working, one run more begun than ended, where a new instance finds Pi at work (a reload with a prompt let go)"
+runs = ["pts-extension"]
+
+[[plant.edit]]
+file = "hosts/pi-extension/consensflow-delivery.mjs"
+find = "    if (!late && !idle() && !compactingThen) {\n"
+replace = "    if (false) {\n"
+
+[[plant]]
+name = "pi turn state: a new instance in a compaction says working"
+meant = "starts working where Pi is not idle at a session's start, busy where Pi said it compacts"
+runs = ["pts-extension"]
+
+[[plant.edit]]
+file = "hosts/pi-extension/consensflow-delivery.mjs"
+find = "    const compactingThen = before?.compacting === true\n"
+replace = "    const compactingThen = false\n"
+
+[[plant]]
+name = "pi turn state: a reload sends its sent message again"
+meant = "keeps a message it sent through a /reload: never sent again, admitted once it runs"
+runs = ["pts-extension"]
+
+[[plant.edit]]
+file = "hosts/pi-extension/consensflow-delivery.mjs"
+find = "    if (same) await adopt(before.sent)\n"
+replace = ""
+
+[[plant]]
+name = "pi turn state: the message sent is not in the word"
+meant = "keeps a message it sent through a /reload: never sent again, admitted once it runs"
+runs = ["pts-extension"]
+
+[[plant.edit]]
+file = "hosts/pi-extension/consensflow-delivery.mjs"
+find = "      sent: sentId,\n"
+replace = "      sent: null,\n"
+
+[[plant]]
+name = "pi turn state: a new instance reads the request on the wire, not Pi's run flag"
+meant = "starts working where Pi is not idle at a session's start, busy where Pi said it compacts"
+runs = ["pts-extension"]
+
+[[plant.edit]]
+file = "hosts/pi-extension/consensflow-delivery.mjs"
+find = "    if (!late && !idle() && !compactingThen) {\n"
+replace = "    if (!late && !idle() && ctx?.signal !== undefined) {\n"
+
+[[plant]]
+name = "pi turn state: Pi's compaction is not in the word"
+meant = "starts working where Pi is not idle at a session's start, busy where Pi said it compacts"
+runs = ["pts-extension"]
+
+[[plant.edit]]
+file = "hosts/pi-extension/consensflow-delivery.mjs"
+find = "      compacting: piCompacts,\n"
+replace = "      compacting: false,\n"
+
+[[plant]]
+name = "pi turn state: a run ended inside the shutdown is not counted"
+meant = "counts a run that began and ended while no instance was there (inside the old one's shutdown)"
+runs = ["pts-extension"]
+
+[[plant.edit]]
+file = "hosts/pi-extension/consensflow-delivery.mjs"
+find = "    } else if (!late && awaited && idle() && answeredSince(ctx, before.leaf)) {\n"
+replace = "    } else if (false) {\n"
+
+[[plant]]
+name = "pi turn state: any entry after the word's leaf counts as a run's end"
+meant = "counts a run that began and ended while no instance was there (inside the old one's shutdown)"
+runs = ["pts-extension"]
+
+[[plant.edit]]
+file = "hosts/pi-extension/consensflow-delivery.mjs"
+find = "    return branch\n      .slice(from)\n      .some((entry) => entry?.type === 'message' && entry.message?.role === 'assistant')\n"
+replace = "    return branch.slice(from).length > 0\n"
+
+# --- the reader ---
+
+[[plant]]
+name = "pi turn state: Pi's abort unmakes a refusal that ended the run"
+meant = "every_recorded_moment_reads_with_the_word_as_pi_said_and_without_it_by_the_clock"
+runs = ["pts-reader"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/pi/record.rs"
+find = "                Some((step, Some(\"error\")))\n                    if (*flag != Some(true) || step.quota.is_some()) && !step.omitted =>\n"
+replace = "                Some((step, Some(\"error\")))\n                    if *flag != Some(true) && !step.omitted =>\n"
+
+
+[[plant]]
+name = "pi turn state: a working word with as many ends as runs is at work"
+meant = "a_run_begun_before_a_look_goes_on_with_the_turn_and_an_end_being_written_is_neither"
+runs = ["pts-reader"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/pi/record.rs"
+find = "        State::Working if word.begun > word.ended => Turn::AtWork,\n"
+replace = "        State::Working if word.begun >= word.ended => Turn::AtWork,\n"
+
+[[plant]]
+name = "pi turn state: the file overrules a working word"
+meant = "every_recorded_moment_reads_with_the_word_as_pi_said_and_without_it_by_the_clock"
+runs = ["pts-reader"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/pi/record.rs"
+find = "        State::Working if word.begun > word.ended => Turn::AtWork,\n"
+replace = "        State::Working if word.begun > word.ended && session.is_none() => Turn::AtWork,\n"
+
+[[plant]]
+name = "pi turn state: a rest is read in the file's order, not along its leaf's parents"
+meant = "a_rest_after_a_persons_tree_navigation_is_read_along_its_branch"
+runs = ["pts-reader"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/pi/record.rs"
+find = "        if self.linear {\n            return Some((0..=last).collect());\n"
+replace = "        if self.linear || !self.linear {\n            return Some((0..=last).collect());\n"
+
+[[plant]]
+name = "pi turn state: an omission off the selected chain changes the rest"
+meant = "an_omission_is_read_along_the_selected_leaf_only"
+runs = ["pts-reader"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/pi/record.rs"
+find = "        leave_out(&mut record.items, &omitted);\n"
+replace = "        leave_out(&mut record.items, &self.omitted);\n"
+
+[[plant]]
+name = "pi turn state: a rest with an end and no file yet is over"
+meant = "a_rest_whose_leaf_the_file_lacks_is_paid_and_takes_nothing_until_it_has_it"
+runs = ["pts-reader"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/pi/record.rs"
+find = "        return Session::nothing(&if end_leaf.is_some() {\n"
+replace = "        return Session::nothing(&if false {\n"
+
+[[plant]]
+name = "pi turn state: a rest whose end's leaf the file lacks is over"
+meant = "a_refusal_is_published_only_at_rest_with_its_failure_and_never_inside_a_run"
+runs = ["pts-reader"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/pi/record.rs"
+find = "    if !holds(Some(session), end_leaf) || !holds(Some(session), word.leaf.as_ref()) {\n"
+replace = "    if !holds(Some(session), word.leaf.as_ref()) {\n"
+
+[[plant]]
+name = "pi turn state: the last end's abort counts on any selected step"
+meant = "the_last_ends_abort_counts_only_where_its_step_is_the_selected_one"
+runs = ["pts-reader", "pts-window"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/pi/record.rs"
+find = "        .filter(|last| session.terminal(last.leaf.as_deref()) == session.terminal(selected))\n"
+replace = "        .filter(|_| true)\n"
+
+[[plant]]
+name = "pi turn state: a refusal inside a run that is on is published"
+meant = "a_refusal_is_published_only_at_rest_with_its_failure_and_never_inside_a_run"
+runs = ["pts-reader", "pts-window"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/pi/record.rs"
+find = "        if !matches!(turn, Turn::AtWork | Turn::Busy | Turn::Rested) {\n"
+replace = "        if !matches!(turn, Turn::Busy | Turn::Rested) {\n"
+
+[[plant]]
+name = "pi turn state: a refusal is published before its turn is over"
+meant = "a_refusal_is_published_only_at_rest_with_its_failure_and_never_inside_a_run"
+runs = ["pts-reader"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/pi/record.rs"
+find = "        if matches!(turn, Turn::Ended { .. }) {\n"
+replace = "        if true {\n"
+
+[[plant]]
+name = "pi turn state: a refusal Pi omitted is published"
+meant = "a_refusal_is_published_only_at_rest_with_its_failure_and_never_inside_a_run"
+runs = ["pts-reader"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/pi/record.rs"
+find = "                .filter(|step| !step.omitted)\n                .and_then(|step| step.quota.clone());\n        }\n"
+replace = "                .and_then(|step| step.quota.clone());\n        }\n"
+
+[[plant]]
+name = "pi turn state: a word whose process is gone still holds an end being written"
+meant = "a_word_whose_process_is_gone_says_nothing_of_the_present"
+runs = ["pts-reader", "pts-window"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/pi/record.rs"
+find = "        State::Working if gone => return rest(word, session),\n"
+replace = ""
+
+[[plant]]
+name = "pi turn state: a word whose process is gone ends a run still on"
+meant = "a_word_whose_process_is_gone_says_nothing_of_the_present"
+runs = ["pts-reader"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/pi/record.rs"
+find = "        State::Working if word.begun > word.ended => Turn::AtWork,\n        State::Working if gone => return rest(word, session),\n"
+replace = "        State::Working if gone => return rest(word, session),\n        State::Working if word.begun > word.ended => Turn::AtWork,\n"
+
+[[plant]]
+name = "pi turn state: any context_edit is read as a cancelled retry"
+meant = "only_pis_own_omission_of_the_failed_step_makes_a_failure_an_interrupt"
+runs = ["pts-reader"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/pi/record.rs"
+find = "                    if let Some(step) = step.as_mut().filter(|step| step.id == *target) {\n"
+replace = "                    if let Some(step) = step.as_mut().filter(|_| !target.is_empty()) {\n"
+
+[[plant]]
+name = "pi turn state: a call of an aborted or error step opens"
+meant = "a_turn_interrupted_at_any_point_is_over_and_its_abandoned_call_holds_nothing_open"
+runs = ["pts-reader", "pts-window"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/pi/record.rs"
+find = "        let abandoned = matches!(stop, Some(\"aborted\" | \"error\"));\n"
+replace = "        let abandoned = matches!(stop, Some(\"never\"));\n"
+
+[[plant]]
+name = "pi turn state: the fallback's quiet is counted from the file's time"
+meant = "with_no_word_a_turn_that_ended_is_settled_a_hundred_and_twenty_seconds_after_its_last_entry"
+runs = ["pts-reader"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/pi/record.rs"
+find = "                Some(Some(at)) => Some(at),\n"
+replace = "                Some(Some(_)) => Some(stat(file).map_err(|error| format!(\"{}: {error}\", file.display()))?.mtime_ms as i64),\n"
+
+[[plant]]
+name = "pi turn state: the words of a step Pi omitted reach the result"
+meant = "a_task_pi_recovered_by_its_own_retry_keeps_it_and_returns_only_the_retrys_words"
+runs = ["pts-window"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/pi/record.rs"
+find = "            item.commentary = true;\n            item.synthetic = true;\n"
+replace = "            item.synthetic = true;\n"
+
+[[plant]]
+name = "pi turn state: the stop presses a key or is paid at busy"
+meant = "a_compaction_at_rest_presses_no_key_and_pays_no_stop_until_pi_rests"
+runs = ["pts-window"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/stops.rs"
+find = "        } else if observed.over == Over::Pending {\n"
+replace = "        } else if false && observed.over == Over::Pending {\n"
+
+[[plant]]
+name = "pi turn state: the stop notes before settles_at"
+meant = "without_the_word_nothing_is_pressed_or_said_before_the_quiet_has_passed"
+runs = ["pts-window"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/shared/record/reading.rs"
+find = "        self.lines.busy || self.lines.settles_at.is_some()\n"
+replace = "        self.lines.busy\n"
+
+# --- the look and the stop ---
+
+[[plant]]
+name = "pi turn state: a rest the file is behind takes the keys"
+meant = "a_rest_whose_leaf_the_file_lacks_takes_no_key_is_paid_and_sends_nothing_until_the_leaf"
+runs = ["pts-window"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/pi/adapter.rs"
+find = "        observed.over = Over::Held;\n"
+replace = "        observed.over = Over::No;\n"
+
+[[plant]]
+name = "pi turn state: a rest the file is behind takes the next message"
+meant = "a_rest_whose_leaf_the_file_lacks_takes_no_key_is_paid_and_sends_nothing_until_the_leaf"
+runs = ["pts-window"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/pi/adapter.rs"
+find = "    if record.lines.rested {\n        observed.settled = false;\n        observed.takes_words = false;\n"
+replace = "    if record.lines.rested {\n        observed.settled = false;\n        observed.takes_words = true;\n"
+
+[[plant]]
+name = "pi turn state: a run Pi says is on is noted as unseen"
+meant = "a_run_pi_itself_says_is_on_after_every_round_is_kept_and_said_so"
+runs = ["pts-window"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/stops.rs"
+find = "            Self::AtWork\n        } else {\n"
+replace = "            Self::Nothing\n        } else {\n"

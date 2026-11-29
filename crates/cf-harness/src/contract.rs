@@ -20,12 +20,14 @@ use cf_proto::panes::{HumanInput, Servers, SilentPaste};
 use cf_proto::specs::Variant;
 use serde_json::Value;
 
+/// What an input box on the screen holds ([`Window::input_box`]).
+pub use crate::claude::Status as ProcessStatus;
 use crate::records::{
     Boundary, Item, LastCall, Monitor, Options, Pending, Quota, Reading, Record, Role, Settlement,
     Timeline,
 };
-/// What an input box on the screen holds ([`Window::input_box`]).
 pub use crate::shared::input_box::InputBox;
+use crate::shared::look::{Look, PasteLicence};
 
 /// What waits, on the engine's one thread.
 pub type Work<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
@@ -377,6 +379,13 @@ pub struct Launch<'a> {
     pub starts_given_up: u32,
 }
 
+impl Launch<'_> {
+    /// The seat its window is for.
+    pub fn seat(&self) -> cf_proto::seat::Seat {
+        cf_proto::seat::Seat::of(self.role)
+    }
+}
+
 /// What a harness's record says a conversation ran on last ([`Adapter::last_used`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Used {
@@ -647,15 +656,6 @@ pub trait Window {
     fn shows_prompt(&self, _screen: &[String]) -> bool {
         false
     }
-    /// Whether `snapshot` (the pane host's of the window: its last lines and its cursor)
-    /// shows the window's input box empty, as its harness's own reader reads it: the box
-    /// holds nothing a key would have to empty, and the key that empties one does harm in
-    /// an empty box (Control-C there arms the quit of Claude Code and Muse Code, which a
-    /// second one ends, and stops a turn at work). False where the harness reads no box,
-    /// or reads it holding anything.
-    fn box_read_empty(&self, _snapshot: &Value) -> bool {
-        false
-    }
     /// The servers its harness's dialog of new servers on `screen` (the window's last
     /// lines) would use, as its lines name them; none where they show none.
     fn trust_servers(&self, _screen: &[String]) -> Vec<String> {
@@ -664,8 +664,11 @@ pub trait Window {
     /// The servers the settings of the window's folder say it uses and leaves out,
     /// which its harness writes when its dialog of new servers is answered; none where
     /// it keeps no such settings.
-    fn servers_chosen(&self) -> ServersChosen {
-        ServersChosen::default()
+    ///
+    /// A read of the project's folder, which can wait with no limit: made off the engine's
+    /// thread, and none where it gave no answer in its time (T-2232).
+    fn servers_chosen(&self) -> Work<'_, Option<ServersChosen>> {
+        Box::pin(async { Some(ServersChosen::default()) })
     }
     /// Whether `screen` (the window's last lines) names that question's choices, as
     /// the question does and a conversation that quotes it may: a screen at its
@@ -738,11 +741,28 @@ pub trait Window {
     fn safe_decline(&self, _dialog: &Dialog) -> Option<Decline> {
         None
     }
-    /// Whether a delivery may go in now, or why that could not be told.
-    fn ready<'a>(
+    /// The harness this window is of: the reader of its input box.
+    fn harness(&self) -> Harness;
+    /// Whether the window's input box may hold a message of ours that did not go: one an
+    /// interrupt of ours put back, or a `/compact` the human's cancel left, which the next
+    /// paste empties first. What no screen says ([`BoxState`]).
+    fn stale_paste(&self) -> bool {
+        false
+    }
+    /// Whether the words stale in the box are a message our own stop put back (an interrupt of
+    /// ours took it back out of the conversation), which the paste may clear blind where the
+    /// box cannot be read and no key of the person's was counted (N6).
+    fn put_back_by_our_stop(&self) -> bool {
+        false
+    }
+    /// Whether a delivery may go in now, or why that could not be told, on `look` where the
+    /// window takes pastes ([`Input::Pasted`]): the one observation it reads, which the engine
+    /// took. A window whose harness takes its messages through a channel is given none.
+    fn ready_on<'a>(
         &'a self,
         host: &'a dyn PaneHost,
         pane: &'a Pane,
+        look: Option<&'a Look>,
     ) -> Work<'a, Result<Readiness, String>>;
     /// What the window's input box shows, for the human told of a delivery held for
     /// words typed there and not sent ([`Held::Unsent`]): its words, empty where it
@@ -773,12 +793,95 @@ pub trait Window {
     /// failed before the hand-over, which the engine says the delivery
     /// failed for. A failure after the hand-over is uncertain, never an
     /// error.
+    /// A paste goes in as the licence of a look says, which the host checks again where it
+    /// writes; a window with a channel is given none.
+    fn deliver_on<'a>(
+        &'a self,
+        host: &'a dyn PaneHost,
+        pane: &'a Pane,
+        text: &'a str,
+        licence: Option<&'a PasteLicence>,
+    ) -> Work<'a, Result<Admission, String>>;
+
+    /// A test's readiness: [`Window::ready_on`] of a look taken here from the host's snapshot
+    /// as it stands (a host a test scripts that names no `seen`, no `typed` or no lines is
+    /// given them), where the window takes pastes. The engine never calls it.
+    #[cfg(any(test, feature = "test-support"))]
+    fn ready<'a>(
+        &'a self,
+        host: &'a dyn PaneHost,
+        pane: &'a Pane,
+    ) -> Work<'a, Result<Readiness, String>> {
+        Box::pin(async move {
+            // What needs no look is said without taking one.
+            let first = self.ready_on(host, pane, None).await?;
+            let needs_a_look = matches!(
+                &first,
+                Readiness::Held(Held::Because(why)) if why == crate::shared::look::NO_LOOK
+            );
+            if !needs_a_look {
+                return Ok(first);
+            }
+            let look = crate::testing::look_of_scripted(host, pane).await;
+            let ready = self.ready_on(host, pane, look.as_ref().ok()).await?;
+            // The engine asks the look's licence after the readiness: a test's readiness is both.
+            let pasted = matches!(
+                self.harness(),
+                Harness::Claude | Harness::Devin | Harness::Muse
+            );
+            let (Readiness::Ready, Ok(look), true) = (&ready, &look, pasted) else {
+                return Ok(ready);
+            };
+            let state = crate::BoxState {
+                stale_paste: self.stale_paste(),
+                put_back_by_our_stop: self.put_back_by_our_stop(),
+                typed_at_put_back: None,
+            };
+            Ok(
+                match crate::licence_paste(look, self.harness(), state, &[3]) {
+                    crate::PasteLicence::Wait(held) => Readiness::Held(held),
+                    crate::PasteLicence::Go { .. } => ready,
+                },
+            )
+        })
+    }
+
+    /// A test's hand-over: [`Window::deliver_on`] with the licence of a look taken here
+    /// ([`Window::ready`]). The engine never calls it.
+    #[cfg(any(test, feature = "test-support"))]
     fn deliver<'a>(
         &'a self,
         host: &'a dyn PaneHost,
         pane: &'a Pane,
         text: &'a str,
-    ) -> Work<'a, Result<Admission, String>>;
+    ) -> Work<'a, Result<Admission, String>> {
+        Box::pin(async move {
+            // A window whose harness takes its messages through a channel has no look.
+            if !matches!(
+                self.harness(),
+                Harness::Claude | Harness::Devin | Harness::Muse
+            ) {
+                return self.deliver_on(host, pane, text, None).await;
+            }
+            let look = crate::testing::look_of_scripted(host, pane).await;
+            let licence = match &look {
+                Ok(look) => crate::licence_paste(
+                    look,
+                    self.harness(),
+                    crate::BoxState {
+                        stale_paste: self.stale_paste(),
+                        put_back_by_our_stop: self.put_back_by_our_stop(),
+                        typed_at_put_back: None,
+                    },
+                    &[3],
+                ),
+                Err(no_look) => {
+                    crate::PasteLicence::Wait(Held::Because(no_look.words().to_owned()))
+                }
+            };
+            self.deliver_on(host, pane, text, Some(&licence)).await
+        })
+    }
     /// What the window's harness says of it now.
     fn observe(&self) -> Work<'_, Result<Observed, String>>;
     /// Whether the harness says, after the hand-over, that it put the message last
@@ -851,17 +954,6 @@ pub trait Window {
     fn kept_commands(&self) -> Work<'_, Option<Vec<String>>> {
         Box::pin(async { Some(Vec::new()) })
     }
-    /// What the window's input box holds on its screen now, where its harness takes a
-    /// message pasted into that box (Claude Code, Devin): a paste whose Enter did not take
-    /// still sits there (3.0.7 chief-meeting, CMT-24). None where the screen shows no box
-    /// its reader knows, or the harness takes its messages through a channel of its own.
-    fn input_box<'a>(
-        &'a self,
-        _host: &'a dyn PaneHost,
-        _pane: &'a Pane,
-    ) -> Work<'a, Option<InputBox>> {
-        Box::pin(async { None })
-    }
 }
 
 /// A window's pane, by the pane host's id and the generation it opened in.
@@ -916,14 +1008,6 @@ pub trait PaneHost {
     /// A native transport reported that this window took its message.
     /// A queue admission without that report must not call this.
     fn delivery_reported(&self, _pane: &Pane) {}
-
-    /// Whether the engine emptied the window's input box just before this
-    /// hand-over, with the keys of its [`Input::Pasted`]: an adapter that would
-    /// empty it itself presses nothing more (a second Control-C in a row ends
-    /// Claude Code). A host that says nothing emptied nothing.
-    fn cleared(&self) -> bool {
-        false
-    }
 }
 
 /// The heading the engine gives the project's rules for its staff in a window's role
@@ -978,11 +1062,24 @@ pub enum Over {
     Held,
 }
 
+/// How long a wait for a still screen ([`Held::Settling`]) has lasted before the board says what
+/// to press: a screen that never holds still (a clock the person configured) keeps the message
+/// until Ctrl+U, and says so. A clock on words only; nothing goes or holds by it.
+pub const SETTLING_WORDS_MS: i64 = 5_000;
+
 /// Why a delivery waits.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Held {
     /// The human typed into the window and has not sent it: the board says so.
     Unsent,
+    /// The box reads empty, the host counts keys of the person's as left unsent, and nothing
+    /// shows where they went ([`crate::Look::evidence`]): the board says so, and what to do.
+    Unproven,
+    /// The box reads empty over the host's count, with evidence, and the screen changed within
+    /// the last second: a window draws a dialog's end and the keys typed ahead of it in two
+    /// frames. The board says what any wait for the person's typing says, and only a wait that
+    /// lasts ([`SETTLING_WORDS_MS`]) says what to press (N4).
+    Settling,
     /// The window shows another conversation than its launch's.
     ShowsAnother,
     /// A harness that said no more than "not yet" (Devin's `false`).
@@ -996,10 +1093,20 @@ pub enum Held {
 }
 
 impl Held {
+    /// Whether what holds the delivery is what the person typed in the window: the engine
+    /// spends no launch's time waiting for it, and the board says so.
+    pub fn for_typing(&self) -> bool {
+        matches!(self, Held::Unsent | Held::Unproven | Held::Settling)
+    }
+
     /// The sentence the engine says it in.
     pub fn sentence(&self) -> &str {
         match self {
             Held::Unsent => "you have typed in this window and not sent it",
+            Held::Unproven => "ConsensFlow can't tell that what you typed in this window is gone",
+            Held::Settling => {
+                "its screen changed a moment ago and the keys you typed may not be drawn yet"
+            }
             Held::ShowsAnother => "the window shows another conversation",
             Held::Unsaid => "a paste is on its way",
             Held::Because(reason) | Held::ForHuman(reason) => reason,
@@ -1025,6 +1132,12 @@ pub enum Admission {
     Busy {
         reason: String,
     },
+    /// Refused because the look that licensed the paste is no longer true of the window: its
+    /// box changed, output is pending, or the human typed since. Nothing went in; the
+    /// message waits for the next look, with no attempt spent.
+    LookAgain {
+        reason: String,
+    },
     Uncertain {
         reason: String,
     },
@@ -1037,6 +1150,13 @@ pub struct Observed {
     /// None where the window has not named a conversation to read yet.
     pub reading: Option<Arc<Reading>>,
     pub settled: bool,
+    /// The window's prompt takes words now: what every delivery gate reads in place of
+    /// `settled`. It equals `settled` for every harness and platform but one case of
+    /// Claude Code on the Mac, a turn an interrupt for a tool use ended while its
+    /// background work runs: the status says busy, the record says over, and the
+    /// prompt takes a typed line (`claude::adapter`). Results, stops and the rest of the
+    /// engine keep `settled`.
+    pub takes_words: bool,
     /// Whether the turn the window was last in is over by its harness's own
     /// record, though its live status kept the look from reading it `settled`
     /// ([`Over`]). A harness whose `settled` is its record's word says no.
@@ -1376,6 +1496,26 @@ pub trait Records {
         _at_ms: i64,
     ) -> Work<'a, Option<bool>> {
         Box::pin(async { None })
+    }
+
+    /// Claude Code's own status of each of its processes in `folder` (its `sessions`
+    /// folder), by process id: read off the engine's thread, where a scan opens a file for
+    /// each process that ever ran and, on Windows, the process each names (P22-1, T-2029: a
+    /// look took 40 ms of the one thread once the files of ended windows piled up). A look
+    /// opens no file whose name's process is not alive and keeps nothing of a file for the
+    /// next. The default reads them here, as a fake that has no worker does.
+    fn claude_statuses<'a>(&'a self, folder: &'a str) -> Work<'a, Vec<(u32, ProcessStatus)>> {
+        Box::pin(async move { crate::claude::scan_statuses(folder) })
+    }
+
+    /// The Claudes in `folder` that show the conversation `session`, by process id: none
+    /// where the folder cannot be read ([`Records::claude_statuses`]).
+    fn claude_holders<'a>(
+        &'a self,
+        folder: &'a str,
+        session: &'a str,
+    ) -> Work<'a, Option<Vec<u32>>> {
+        Box::pin(async move { crate::claude::scan_holders(folder, session) })
     }
 
     /// Whether `harness`'s record of `session`, read with no window open, ends in

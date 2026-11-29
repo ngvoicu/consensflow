@@ -2,6 +2,7 @@ import { button, element, icon, iconButton, redraw } from '../dom.js'
 import { notePanes } from './computer-use.js'
 import { preview, render } from './markdown.js'
 import { aPool, roleIds, roleLabel, takesNoTier } from './roles.js'
+import { coordinates, holdsMemberSeat, isChief } from './seat.js'
 
 /**
  * The board: a kanban of the project's tasks. One row per participant, one
@@ -122,6 +123,39 @@ const ACTIVITY_LABEL = {
   unknown: 'Unknown',
   out: 'Out of quota',
 }
+/**
+ * What a task waiting to be tried again says (D3's N35): its turn failed, and ConsensFlow's own
+ * Resume tries it again in its window. Held, it names the time and the try ("Trying again at
+ * 14:02:31 (1 of 2)"; the drawer says "its turn failed: tries again at ..."); from that time
+ * until its window has the words, that it waits for its window. `drawer` is the drawer's line.
+ */
+const retryWords = (retry, drawer = false, now = Date.now(), why = null) => {
+  const count = ` (${retry.which} of ${retry.of})`
+  const due = retry.dueAt ? new Date(retry.dueAt).getTime() : null
+  if (due !== null && due > now) {
+    const at = new Date(due).toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    })
+    return drawer
+      ? `its turn failed: tries again at ${at}${count}`
+      : `Trying again at ${at}${count}`
+  }
+  // From its time on, what it waits for is the real state: the window, or the project's
+  // resume, or its member's return from quota.
+  const waits = why ?? 'its window'
+  return drawer
+    ? `its turn failed: trying again, waiting for ${waits}${count}`
+    : `Trying again, waiting for ${waits}${count}`
+}
+/** What a retry past its time waits for, from the board's own state: null where it is its window. */
+const retryWaitsFor = (closed, participant, now = Date.now()) => {
+  if (closed) return "the project's resume"
+  if (participant && outOfQuota(participant, now)) return 'its member to be back'
+  return null
+}
 /** How a message's kind reads. */
 const KIND_LABEL = {
   task: 'Task',
@@ -165,10 +199,7 @@ function stateAge(iso, now = Date.now()) {
  * neither one of a member's sessions, nor the chief, nor the human.
  */
 export const isMember = (participant) =>
-  participant.harness !== null &&
-  participant.member === null &&
-  participant.role !== 'chief' &&
-  participant.role !== 'human'
+  participant.harness !== null && participant.member === null && holdsMemberSeat(participant)
 
 /** The role a member's task is for: its pool's. */
 const roleOf = (task, roles) => task.pool ?? roles[0]
@@ -186,12 +217,16 @@ const roleOf = (task, roles) => task.pool ?? roles[0]
 export const rowTasks = (lane, board) =>
   [
     ...lane.tasks.map((task) => {
+      let shown = task
       if (task.state === 'waiting' && lane.activity?.state === 'working') {
-        return { ...task, questionPending: true }
+        shown = { ...shown, questionPending: true }
+      } else if (task.state === 'working' && lane.held?.task === task.number) {
+        shown = { ...shown, held: lane.held }
       }
-      return task.state === 'working' && lane.held?.task === task.number
-        ? { ...task, held: lane.held }
-        : task
+      if (lane.resumeWait?.task === task.number) {
+        shown = { ...shown, resumeWait: lane.resumeWait }
+      }
+      return shown
     }),
     ...board.open
       .filter((task) => task.requester === lane.participant.handle)
@@ -230,7 +265,7 @@ function boardRows(board) {
   const ordered = laneOrder(board.lanes).filter(
     (lane) =>
       lane.participant.role !== 'human' &&
-      (lane.participant.role !== 'chief' || rowTasks(lane, board).length > 0),
+      (!coordinates(lane.participant) || rowTasks(lane, board).length > 0),
   )
   const members = new Set(
     ordered.filter((lane) => isMember(lane.participant)).map((lane) => lane.participant.handle),
@@ -366,7 +401,7 @@ function teamStatus(row, board, now) {
   const words = Number.isFinite(back)
     ? `Neither can take a task until ${backAt(lead.participant.outUntil, now)}`
     : 'Neither can take a task now'
-  return ['out', lead.holding ? `${words}. ${HOLDING}` : words]
+  return ['out', lead.holding ? `${words}. ${holdingWords(lead)}` : words]
 }
 
 /**
@@ -377,7 +412,7 @@ function teamStatus(row, board, now) {
 function soloStatus(lane, board, now) {
   const said = besideWords(laneStatus(lane, board, now), partState(lane, lane, now))
   if (said?.[0] !== 'out') return said
-  return lane.holding ? ['holding', HOLDING] : null
+  return lane.holding ? ['holding', holdingWords(lane)] : null
 }
 
 /**
@@ -410,6 +445,30 @@ function partState(part, row, now) {
 }
 
 /**
+ * A hold for an account's refusal in words: the one place it is said, for the row, the chief's
+ * card, the held task's drawer and the staff list. It reads the hold's own closed form
+ * (`outForm`: which was refused, billing or login, and the status and the provider's error
+ * type where the refusal carried one, each a literal of the engine's lists) and no word of the
+ * harness's: a hold without a form (an older build's) says the generic sentence (T-2353).
+ * `said` is what happened; `way` is what the person does.
+ */
+export function accountHold(participant) {
+  const form = participant.outForm
+  const kind = form?.kind === 'login' || form?.kind === 'billing' ? form.kind : null
+  if (kind === null) {
+    return {
+      said: 'its account was refused for billing or login',
+      way: 'Logged in again, or paid? Press Try again now',
+    }
+  }
+  const detail = [form.status, form.code].filter((part) => part !== undefined && part !== null)
+  const said = `its ${kind} was refused${detail.length > 0 ? ` (${detail.join(', ')})` : ''}`
+  return kind === 'login'
+    ? { said, way: 'Log in again in its harness, then press Try again now' }
+    : { said, way: 'Once it is paid, press Try again now' }
+}
+
+/**
  * Why a part of a team cannot run work, short: its words in full are `outWords`, which a lane
  * of its own says; in a team the way back is the button beside them.
  */
@@ -418,9 +477,7 @@ function outShort({ participant, activity, busy }, now) {
   const said = (prefix) =>
     activity?.reason?.startsWith(prefix) ? activity.reason.slice(prefix.length) : null
   if (modelMoved(participant)) return `Held: ${said('moved: ') ?? 'its model moved on its own'}`
-  if (unavailable(participant)) {
-    return `Unavailable: ${said('unavailable: ') ?? 'its account was refused for billing or login'}`
-  }
+  if (unavailable(participant)) return `Unavailable: ${accountHold(participant).said}`
   return `Out of quota until ${backAt(participant.outUntil, now)}`
 }
 
@@ -438,12 +495,12 @@ function boardGroups(board) {
   const groups = new Map()
   for (const row of rows) {
     const { role } = row.participant
-    if (role === 'chief') continue
+    if (coordinates(row.participant)) continue
     if (!groups.has(role)) groups.set(role, [])
     groups.get(role).push(row)
   }
   return {
-    chief: rows.filter((row) => row.participant.role === 'chief'),
+    chief: rows.filter((row) => coordinates(row.participant)),
     groups: [...groups]
       .sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b))
       .map(([role, members]) => ({ role, rows: members })),
@@ -543,7 +600,7 @@ function groupMarks(rows, board, now) {
 /** The human and the chief first, then each member with its sessions right under it. */
 export function laneOrder(lanes) {
   const rank = ({ participant }) => [
-    participant.role === 'chief' ? 0 : 1,
+    coordinates(participant) ? 0 : 1,
     participant.memberId ?? participant.id,
     participant.memberId === null ? 0 : participant.id,
   ]
@@ -647,6 +704,13 @@ function route(task, busy = null) {
 /** What a lane says while what the human typed and did not send holds a message (T-288). */
 const HOLDING = 'A message waits until you send or erase what you typed here'
 
+/** What it says where the box reads empty and nothing shows where those keys went (N17). */
+const UNPROVEN =
+  "A message waits: ConsensFlow can't tell that what you typed here is gone. Press Ctrl+U in this window."
+
+/** What a lane that is `holding` says. */
+const holdingWords = (lane) => (lane.holdingUnproven ? UNPROVEN : HOLDING)
+
 /** A member between tasks: its work runs in sessions, so it has no window of its own. */
 const resting = (participant, activity) =>
   isMember(participant) && (activity?.state ?? 'closed') === 'closed'
@@ -730,7 +794,7 @@ const identityParts = (participant, inLane = false) => {
         part('harness', harnessLabel(participant)),
         ...runs,
       ]
-    : participant.role === 'chief'
+    : coordinates(participant)
       ? [
           part('harness', HARNESS_NAMES[participant.harness] ?? participant.harness),
           part('model', chiefModel(participant)),
@@ -787,7 +851,8 @@ export function outWords({ participant, activity, busy }, now) {
     return `Held: ${said('moved: ') ?? 'its model moved on its own'}. Press Try again now once it is on the model you chose`
   }
   if (unavailable(participant)) {
-    return `Unavailable: ${said('unavailable: ') ?? 'its account was refused for billing or login'}. Logged in again, or paid? Press Try again now`
+    const { said: what, way } = accountHold(participant)
+    return `Unavailable: ${what}. ${way}`
   }
   return `Out of quota until ${backAt(participant.outUntil, now)}; renewed early? Try again now`
 }
@@ -808,7 +873,7 @@ export function laneStatus(lane, board, now) {
     ]
   }
   if (
-    participant.role === 'chief' &&
+    coordinates(participant) &&
     activity?.state === 'closed' &&
     activity.reason?.startsWith("The chief's window could not be opened: ")
   ) {
@@ -816,7 +881,7 @@ export function laneStatus(lane, board, now) {
     return ['closed', `${reason} Close then Resume the project to try again.`]
   }
   // A meeting with the human: what comes for the chief waits until its Stop.
-  if (participant.role === 'chief' && board.project?.meeting) {
+  if (isChief(participant) && board.project?.meeting) {
     const held = board.held?.length ?? 0
     return [
       'meeting',
@@ -829,17 +894,17 @@ export function laneStatus(lane, board, now) {
   }
   // What the human typed and did not send holds a message whether or not the window
   // is out of quota: the lane says both, or the hold hides behind the wait (T-288).
-  const holding = HOLDING
+  const holding = holdingWords(lane)
   // A chief the update could not tell the model of (T-1202), whose harness's record named
   // none: its window stays closed until a model is picked for it, and nothing is lost.
-  if (participant.needsEdit && participant.role === 'chief') {
+  if (participant.needsEdit && coordinates(participant)) {
     return [
       'missing',
       "Needs a model: ConsensFlow couldn't tell which model this chief used before the update. Pick one with Switch chief; what was written to the chief waits until then",
     ]
   }
   // A member the update could not run on what it ran on (T-1202) runs nothing until edited.
-  if (participant.needsEdit && participant.role !== 'chief') return ['missing', NEEDS_EDIT]
+  if (participant.needsEdit && !coordinates(participant)) return ['missing', NEEDS_EDIT]
   const out = outWords(lane, now)
   if (out !== null) {
     const backup = lane.backupReady?.[participant.role]
@@ -1028,7 +1093,7 @@ export class BoardView {
     const held = board.held ?? []
     // The chief waits for the human only in its terminal: its own question,
     // or a prompt. Messages for the chief stay its own, however long it waits.
-    const chief = board.lanes.find((lane) => lane.participant.role === 'chief')
+    const chief = board.lanes.find((lane) => coordinates(lane.participant))
     const asking = acts(board) && chief?.activity?.state === 'waiting' ? chief : null
     const count = waiting.length + (asking === null ? 0 : 1)
     // The human's notes not yet read: each reads and is marked read, in its
@@ -1417,7 +1482,7 @@ export class BoardView {
     head.append(title)
     // The chief's row only holds its tasks: what it is doing, what it runs on
     // and Switch chief are on its card in the dock.
-    if (participant.role === 'chief') return head
+    if (coordinates(participant)) return head
     const meta = identityLine(participant, 'row-meta')
     // A backup's session is marked as the team's backup is (T-1847), not named after it again.
     if (participant.ofBackup) meta.prepend(element('span', 'team-kind', 'backup'))
@@ -1663,6 +1728,17 @@ export class BoardView {
     )
   }
 
+  /** What a retry past its time waits for, as the drawer says it: from the board's state at `now`. */
+  #retryWhy(assigneeHandle, now) {
+    // The member whose task it is: a backup's task waits on the backup, folded or not.
+    const lanes = this.#board.lanes
+    const assignee = lanes.find((lane) => lane.participant.handle === assigneeHandle)?.participant
+    const owner =
+      lanes.find((lane) => lane.participant.handle === (assignee?.member ?? assignee?.handle))
+        ?.participant ?? null
+    return retryWaitsFor(this.#board.project.state !== 'open', owner, now)
+  }
+
   #tick() {
     const now = Date.now()
     for (const root of [this.#root, this.#stackCards]) {
@@ -1674,6 +1750,12 @@ export class BoardView {
           card.setAttribute('aria-description', `${STATE_LABEL[card.dataset.state]} for ${text}`)
         }
       }
+      for (const held of root.querySelectorAll('.card-held[data-retry]')) {
+        // What it waits for follows the clock too: its member's quota may return meanwhile.
+        const why = this.#retryWhy(held.dataset.assignee || null, now)
+        const text = retryWords(JSON.parse(held.dataset.retry), false, now, why)
+        if (held.textContent !== text) held.textContent = text
+      }
     }
   }
 
@@ -1684,9 +1766,10 @@ export class BoardView {
     card.dataset.state = task.state
     if (task.questionPending) card.dataset.pending = 'question'
     if (task.held) card.dataset.pending = 'background'
+    if (task.retry) card.dataset.pending = 'retry'
     card.setAttribute(
       'aria-label',
-      `T-${task.number}, ${task.title}, ${stateLabel(task)}, from ${who(task.requester)}`,
+      `T-${task.number}, ${task.title}, ${stateLabel(task)}${task.resumeWait ? `, resume waits: ${task.resumeWait.reason}` : ''}, from ${who(task.requester)}`,
     )
     const elapsed = stateAge(task.stateSince)
     const status = element('span', 'card-status')
@@ -1703,6 +1786,21 @@ export class BoardView {
     // What it waits on is said on the card itself: the window's lamp says it rests.
     if (task.held) {
       where.append(' · ', element('span', 'card-held', `waiting on ${heldWords(task.held)}`))
+    }
+    if (task.retry) {
+      const now = Date.now()
+      const held = element(
+        'span',
+        'card-held',
+        retryWords(task.retry, false, now, this.#retryWhy(task.assignee, now)),
+      )
+      // The card left open past its time follows the clock (`#tick`), its reason too.
+      held.dataset.retry = JSON.stringify(task.retry)
+      held.dataset.assignee = task.assignee ?? ''
+      where.append(' · ', held)
+    }
+    if (task.resumeWait) {
+      where.append(' · ', element('span', 'card-held', `resume waits: ${task.resumeWait.reason}`))
     }
     card.append(
       element('span', 'card-number', `T-${task.number}`),
@@ -1795,6 +1893,7 @@ export class TaskDrawer {
       now = Date.now(),
       terminal = null,
       held = null,
+      resumeWait = null,
       backupOf = null,
       waitingMember = null,
     },
@@ -1816,7 +1915,7 @@ export class TaskDrawer {
     const meta = element(
       'p',
       'drawer-meta',
-      `${who(task.requester)} asked ${task.assignee === null ? `for ${aPool(task)}` : who(task.assignee)}${backupOf === null ? '' : `, the backup of @${backupOf}`} · ${stateLabel({ ...task, held })}${wait === null ? '' : ` · ${wait.words}`}${task.deletedAt ? ' · deleted from the board' : ''} · updated ${ago(task.updatedAt, now)}${task.needs.length === 0 ? '' : ` · needs ${task.needs.map((need) => `T-${need.number} (${need.state})`).join(', ')}`}`,
+      `${who(task.requester)} asked ${task.assignee === null ? `for ${aPool(task)}` : who(task.assignee)}${backupOf === null ? '' : `, the backup of @${backupOf}`} · ${stateLabel({ ...task, held })}${task.retry ? ` · ${retryWords(task.retry, true, now, retryWaitsFor(closed, waitingMember?.participant, now))}` : ''}${resumeWait === null ? '' : ` · resume waits: ${resumeWait.reason}`}${wait === null ? '' : ` · ${wait.words}`}${task.deletedAt ? ' · deleted from the board' : ''} · updated ${ago(task.updatedAt, now)}${task.needs.length === 0 ? '' : ` · needs ${task.needs.map((need) => `T-${need.number} (${need.state})`).join(', ')}`}`,
     )
     this.#terminal = terminal
     const top = [head, meta]
@@ -1856,7 +1955,10 @@ export class TaskDrawer {
     if (busy) return { words: `its member's model is busy until ${backAt(busy, now)}` }
     if (modelMoved(participant)) return { words: "its member's model moved", retry: true }
     if (unavailable(participant)) {
-      return { words: "its member's account is unavailable (login or billing)", retry: true }
+      return {
+        words: `its member's account is unavailable: ${accountHold(participant).said}`,
+        retry: true,
+      }
     }
     return {
       words: `its member is out of quota until ${backAt(participant.outUntil, now)}`,
@@ -1965,7 +2067,9 @@ export class TaskDrawer {
         ),
       )
     }
-    if (PAUSABLE.includes(task.state) && task.assignee !== 'chief') {
+    // A coordinator's own task shows its terminal and none of the member's controls.
+    const coordinators = this.#terminal !== null && coordinates(this.#terminal.participant)
+    if (PAUSABLE.includes(task.state) && !coordinators) {
       actions.push(button('Pause', 'quiet-button', on(this.#actions.onPause)))
     }
     if (task.state === 'paused') {
@@ -1997,7 +2101,7 @@ export class TaskDrawer {
     // ConsensFlow raised as the question it waits on (T-1119); the question is withdrawn. It ends nothing the turn left running, which ends with
     // its window, or outlives it where the host cannot tell what is the window's: the
     // button promises no end of it.
-    if (FINISHABLE.includes(task.state) && task.assignee !== null && task.assignee !== 'chief') {
+    if (FINISHABLE.includes(task.state) && task.assignee !== null && !coordinators) {
       actions.push(
         button(
           'Finish',

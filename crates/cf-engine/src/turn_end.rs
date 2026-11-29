@@ -84,7 +84,10 @@ use std::sync::Arc;
 use cf_base::{js, time};
 use cf_harness::contract::Observed;
 use cf_harness::records::{Command, Item, Monitor, Pending, Reading, Role, Source};
-use cf_ledger::{NewNote, NewQuestion, ParticipantView, ProjectView, TaskThread};
+use cf_ledger::{
+    NewNote, NewQuestion, ParticipantView, ProjectView, QuestionTo, TaskThread,
+    TURN_ON_OPEN_QUESTION,
+};
 use cf_proto::ledger::MessageView;
 use serde_json::Value;
 
@@ -95,8 +98,9 @@ use crate::record::Record;
 use crate::role_change::{answers_to_the_task, Run};
 use crate::seams::{CommandsSeen, EngineError};
 
-use self::asks::asks_the_chief;
+use self::asks::asks_the_giver;
 use self::earlier_turns::with_earlier;
+use self::waits::{ends_to_wait, go_on_note, go_on_told};
 
 /// What a result says above the words the never-empty rule took (T-262): its turn wrote none
 /// after its last tool call, and these are the last it wrote before it, which may be a line of
@@ -407,6 +411,84 @@ impl Dispatcher {
         Ok(released)
     }
 
+    /// A waiting task's window ended a turn with words while a question of its task is open:
+    /// the requester is told those words once, with how to take them as the result if they are
+    /// (T-2197). The engine never takes them as the result itself. Whether the turn is one to
+    /// tell is the ledger's alone (`questions_to_report`): a message of the task was pasted
+    /// after the newest open question, and no such note was sent since.
+    fn report_turn_on_open_question(
+        &self,
+        project: &ProjectView,
+        participant: &ParticipantView,
+        thread: &TaskThread,
+        observed: &Observed,
+        watching: Watching,
+    ) -> Result<(), EngineError> {
+        let items = observed.items();
+        let from = items
+            .iter()
+            .rposition(|item| item.role == Role::User && !item.compaction)
+            .map_or(0, |at| at + 1);
+        let replacements = self.seams.ledger.borrow().role_notes_to(participant.id)?;
+        let Some(answers) = answers_to_the_task(&items[from..], &replacements)
+            .filter(|answers| answers.last.is_some_and(|last| last.complete))
+        else {
+            return Ok(());
+        };
+        if !has_words(&answers.final_run) || pending_after_look(observed, watching).total() > 0 {
+            return Ok(());
+        }
+        // The turn is the one that ended with this last complete item: the ledger knows it was
+        // told by the item's identity written into the note's own event.
+        let Some(turn) = answers.last.map(|last| Arc::clone(&last.id)) else {
+            return Ok(());
+        };
+        let open = self.seams.ledger.borrow().questions_to_report(
+            participant.id,
+            thread.task.id,
+            &turn,
+        )?;
+        let Some((last, rest)) = open.split_last() else {
+            return Ok(());
+        };
+        let names = if rest.is_empty() {
+            format!(" m-{last}")
+        } else {
+            let rest: Vec<String> = rest.iter().map(|id| format!("m-{id}")).collect();
+            format!("s {} and m-{last}", rest.join(", "))
+        };
+        let number = thread.task.number;
+        let handle = &participant.handle;
+        // Finish takes words the window's record shows came after a paste of its task's
+        // messages; in another conversation of the window it cannot (`no-delivery`).
+        let finishable = self
+            .latest_message_at(thread, participant, items, &replacements)?
+            .is_some();
+        let how = if finishable {
+            format!("If they are its result: `cf task finish T-{number}`.")
+        } else {
+            format!(
+                "These words came from another conversation of its window, so `cf task finish T-{number}` cannot take them: `cf tell T-{number} \"…\"` reaches the window."
+            )
+        };
+        let body = format!(
+            "{}\n\n(ConsensFlow: @{handle}'s {TURN_ON_OPEN_QUESTION}{names} still open. {how})",
+            words_of(&answers.final_run),
+        );
+        self.seams.ledger.borrow_mut().report_note(
+            project.id,
+            &NewNote {
+                from: Some(participant.handle.clone()),
+                to: thread.task.requester.clone(),
+                task: Some(number),
+                body,
+            },
+            &turn,
+        )?;
+        self.changed();
+        Ok(())
+    }
+
     /// A worker's turn, looked at: whether it is over with an answer to its task's latest
     /// message, and what that comes to ([`Turn`]). A turn that failed is its task's
     /// failure, whatever it left running, with why ([`Dispatcher::why_it_failed`]); one
@@ -460,6 +542,16 @@ impl Dispatcher {
             }
             _ => false,
         };
+        // A waiting task's turn that ended with words past an open question is told to the
+        // requester, never taken as the result (T-2197).
+        if let Some(thread) = task.as_ref().filter(|thread| {
+            thread.task.state == "waiting"
+                && observed.settled
+                && !observed.failed
+                && !observed.shared
+        }) {
+            self.report_turn_on_open_question(project, participant, thread, observed, watching)?;
+        }
         let Some(thread) = task.filter(|thread| thread.task.state == "working" && !waiting) else {
             record.held.borrow_mut().drop_hold();
             if observed.failed {
@@ -483,6 +575,11 @@ impl Dispatcher {
         if observed.failed {
             // A failed turn holds its task for nothing it left (T-532's P3-3).
             record.held.borrow_mut().reset();
+            // A turn its harness still works on (Codex's parent turn errored with a child
+            // agent at work) is not over: nothing is tried or failed until its end settles.
+            if crate::turn_retry::turn_at_work(observed) {
+                return Ok(Turn::Open);
+            }
             let why = self.why_it_failed(participant, record, observed).await?;
             // The task may have moved on while the window was looked at.
             let still = self
@@ -492,7 +589,14 @@ impl Dispatcher {
                 .active_task(participant.id, false)?
                 .is_some_and(|now| now.task.id == thread.task.id && now.task.state == "working");
             if still && !self.forgotten(record) {
-                self.fail_task(project, participant.id, &thread.task, &why.said, &why.key)?;
+                // Two tries, each a hold of the task and main's own Resume, before it fails
+                // (`turn_retry`).
+                match self.failed_end(project, participant, &thread.task, &why.said, &why.key)? {
+                    crate::turn_retry::Tried::Held => {}
+                    crate::turn_retry::Tried::Fails(said) => {
+                        self.fail_task(project, participant.id, &thread.task, &said, &why.key)?;
+                    }
+                }
             }
             return Ok(Turn::Open);
         }
@@ -659,21 +763,51 @@ impl Dispatcher {
         record.held.borrow_mut().reset();
         // Its last words ask the chief, or wait for its answer: they are a question, not
         // the work done. The task waits for the chief's `cf answer`, as for any question
-        // its window asks; its window stays (T-1119).
-        if asks_the_chief(&words_of(&answers.final_run)) {
+        // its window asks; its window stays (T-1119). A lead's task is asked of the lead by
+        // its handle too; the question goes to the decider of the task its window holds.
+        let giver = project
+            .participants
+            .iter()
+            .find(|giver| giver.handle == thread.task.requester)
+            .filter(|giver| giver.seat().coordinates() && !giver.seat().is_chief())
+            .map(|giver| giver.handle.as_str());
+        if asks_the_giver(&words_of(&answers.final_run), giver) {
             let body = with_finish_line(words, &participant.handle, thread.task.number);
-            self.seams.ledger.borrow_mut().ask(
+            self.seams.ledger.borrow_mut().ask_to(
                 project.id,
                 &NewQuestion {
                     from: Some(participant.handle.clone()),
-                    to: "chief".to_owned(),
+                    // Not read: the question goes to its bound task's decider.
+                    to: String::new(),
                     body: Some(body),
                     task: Some(thread.task.number),
                     ..NewQuestion::default()
                 },
+                &QuestionTo::TaskGiver,
             )?;
             self.changed();
             return Ok(Turn::Asked);
+        }
+        // Its last words say it ends its turn to wait for its own work, which nothing here is
+        // pending for and nothing wakes it from: no result. It is told once, as the window
+        // rests, to go on and wait inside its turn; the requester is told nothing, and a
+        // second such end is the result (T-1923). Work its harness named as retired by a
+        // close is the Resume's (T-405): the old answer is the result, with that said.
+        if pending.retired == 0
+            && ends_to_wait(&words_of(&answers.final_run))
+            && !go_on_told(&thread, participant)
+        {
+            self.seams.ledger.borrow_mut().note(
+                project.id,
+                &NewNote {
+                    from: None,
+                    to: participant.handle.clone(),
+                    task: Some(thread.task.number),
+                    body: go_on_note(thread.task.number),
+                },
+            )?;
+            self.changed();
+            return Ok(Turn::Open);
         }
         // The turns that ended with a question of the worker's out, whose words no result
         // took (T-1204): the result begins with them.
@@ -1700,6 +1834,14 @@ impl Words for Run<'_> {
     }
 }
 
+/// Whether the turn wrote any words of its own (what [`words_of`] would put in place of).
+fn has_words(final_run: &(impl Words + ?Sized)) -> bool {
+    final_run
+        .items()
+        .iter()
+        .any(|item| !item.commentary && !js::trim(&item.text).is_empty())
+}
+
 /// The words of a final answer, in the items it was written in: each trimmed, a blank
 /// line between, what a harness marks as its progress left out, and [`LAST_WORDS`] above
 /// them where they are its turn's last words. Where the member wrote none, what says so.
@@ -1750,6 +1892,7 @@ mod asks;
 mod earlier_turns;
 mod finish;
 mod paused;
+mod waits;
 
 pub use finish::Finished;
 

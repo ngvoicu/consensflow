@@ -20,7 +20,8 @@ pub(crate) const MESSAGE_SELECT: &str = "
 
 /// A task with its requester's and assignee's handles, the assignee's member
 /// when it is a session, and the tasks it needs with their states.
-pub(crate) const TASK_SELECT: &str = "
+pub(crate) const TASK_SELECT: &str = concat!(
+    "
   SELECT t.*, q.handle AS requester, a.handle AS assignee,
          am.handle AS assignee_member, a.left_at AS assignee_left_at,
          (SELECT json_group_array(json_object('number', d.number, 'state', d.state))
@@ -32,18 +33,34 @@ pub(crate) const TASK_SELECT: &str = "
              AND json_extract(s.receipt, '$.shown') IS NOT NULL
              AND json_extract(s.receipt, '$.over') IS NULL
            ORDER BY s.id DESC LIMIT 1) AS aside,
+         (SELECT json_object('kind', r.kind,
+                  'which', CASE WHEN t.state = 'paused' THEN t.turn_retries + 1
+                                ELSE max(t.turn_retries, 1) END,
+                  'of', 2,
+                  'dueAt', CASE WHEN t.state = 'paused' THEN t.held_until END)
+            FROM turn_retry r
+           WHERE r.task_id = t.id
+             AND ((t.state = 'paused' AND t.held_until IS NOT NULL AND r.id = t.retry_hold)
+               OR (r.message_id IS NOT NULL AND t.state IN ('queued', 'working', 'waiting')
+                   AND EXISTS (SELECT 1 FROM message w WHERE w.id = r.message_id
+                                AND w.state IN ('queued', 'delivering'))))
+           ORDER BY r.id DESC LIMIT 1) AS retry,
          (SELECT h.body FROM message h JOIN participant hp ON hp.id = h.recipient_id
            WHERE t.held_until IS NOT NULL AND h.task_id = t.id AND h.sender_id IS NULL
-             AND h.kind = 'note' AND hp.role = 'chief'
+             AND h.kind = 'note' AND hp.role IN ",
+    cf_proto::coordinator_roles_sql!(),
+    "
              AND h.state IN ('queued', 'delivering', 'delivered', 'read')
              AND NOT (json_valid(h.receipt) AND json_extract(h.receipt, '$.shown') IS NOT NULL)
              AND h.body LIKE 'T-' || t.number || ' waits with @%'
+             AND t.retry_hold IS NULL
              AND h.id > coalesce((SELECT max(s.id) FROM message s
                    WHERE s.task_id = t.id AND s.state = 'read' AND s.sender_id IS NULL
                      AND s.kind = 'note' AND json_valid(s.receipt)
                      AND json_extract(s.receipt, '$.shown') IS NOT NULL
                      AND json_extract(s.receipt, '$.over') IS NULL), 0)
            ORDER BY h.id DESC LIMIT 1) AS hold_typed,
+         ab.handle AS added_by,
          CASE WHEN t.state = 'paused'
                AND coalesce(am.left_at, CASE WHEN a.member_id IS NULL THEN a.left_at END)
                    IS NOT NULL
@@ -51,13 +68,16 @@ pub(crate) const TASK_SELECT: &str = "
   FROM task t
   JOIN participant q ON q.id = t.requester_id
   LEFT JOIN participant a ON a.id = t.assignee_id
-  LEFT JOIN participant am ON am.id = a.member_id";
+  LEFT JOIN participant am ON am.id = a.member_id
+  LEFT JOIN participant ab ON ab.id = t.added_by_id"
+);
 
 /// A participant with its member's handle, when it is a member's session.
 pub(crate) const PARTICIPANT_SELECT: &str = "
-  SELECT p.*, m.handle AS member_handle
+  SELECT p.*, m.handle AS member_handle, l.scope AS lead_scope, l.own_hands AS lead_own_hands
   FROM participant p
-  LEFT JOIN participant m ON m.id = p.member_id";
+  LEFT JOIN participant m ON m.id = p.member_id
+  LEFT JOIN lead l ON l.participant_id = p.id";
 
 /// A participant's row, as `PARTICIPANT_SELECT` reads it.
 pub(crate) struct ParticipantRow {
@@ -93,6 +113,16 @@ pub(crate) struct ParticipantRow {
     pub(crate) gone_model: Option<String>,
     pub(crate) designer: i64,
     pub(crate) member_handle: Option<String>,
+    /// What a lead leads and its own-hands flag; none for every other participant.
+    pub(crate) lead_scope: Option<String>,
+    pub(crate) lead_own_hands: Option<i64>,
+}
+
+impl ParticipantRow {
+    /// The seat it holds on the board.
+    pub(crate) fn seat(&self) -> cf_proto::seat::Seat {
+        cf_proto::seat::Seat::of(&self.role)
+    }
 }
 
 impl ParticipantRow {
@@ -127,6 +157,8 @@ impl ParticipantRow {
             gone_model: row.get("gone_model")?,
             designer: row.get("designer")?,
             member_handle: row.get("member_handle")?,
+            lead_scope: row.get("lead_scope")?,
+            lead_own_hands: row.get("lead_own_hands")?,
         })
     }
 }
@@ -166,8 +198,7 @@ pub(crate) fn participant_view(row: &ParticipantRow) -> Result<ParticipantView, 
         agent: row.agent.clone(),
         harness: row.harness.clone(),
         // A member's name, or a window's, that holds its model: the card says no more of it.
-        name_apart: row.role != "human"
-            && row.role != "chief"
+        name_apart: row.seat().is_member()
             && !crate::handles::names_its_model(
                 &row.handle,
                 model_name.as_deref(),
@@ -197,6 +228,13 @@ pub(crate) fn participant_view(row: &ParticipantRow) -> Result<ParticipantView, 
         member_id: row.member_id,
         member: row.member_handle.clone(),
         session,
+        lead: row
+            .lead_scope
+            .clone()
+            .map(|scope| cf_proto::ledger::LeadView {
+                scope,
+                own_hands: row.lead_own_hands == Some(1),
+            }),
     })
 }
 
@@ -208,6 +246,8 @@ pub(crate) struct TaskRow {
     pub(crate) title: String,
     pub(crate) body: String,
     pub(crate) requester_id: i64,
+    /// Who added the task, where its requester has changed since; none where it never did.
+    pub(crate) added_by_id: Option<i64>,
     pub(crate) assignee_id: Option<i64>,
     pub(crate) state: String,
     pub(crate) pool: Option<String>,
@@ -229,6 +269,7 @@ impl TaskRow {
             title: row.get("title")?,
             body: row.get("body")?,
             requester_id: row.get("requester_id")?,
+            added_by_id: row.get("added_by_id")?,
             assignee_id: row.get("assignee_id")?,
             state: row.get("state")?,
             pool: row.get("pool")?,
@@ -287,10 +328,25 @@ pub(crate) fn task_view(row: &Row<'_>) -> rusqlite::Result<TaskView> {
         deleted_at: row.get("deleted_at")?,
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
+        added_by: row.get("added_by")?,
         // A paused task whose member left the staff says so, as a new chief's handoff does,
         // never a hold with that member, though its hold is kept to its end (T-1517's note).
         // A hold's first note is typed to the chief, not shown: its line says the hold all
         // the same while the task is held, unless a newer note is shown (RS-25).
+        retry: row
+            .get::<_, Option<String>>("retry")?
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+            .and_then(|retry| {
+                Some(cf_proto::ledger::TaskRetry {
+                    kind: retry.get("kind")?.as_str()?.to_owned(),
+                    which: retry.get("which")?.as_i64()?,
+                    of: retry.get("of")?.as_i64()?,
+                    due_at: retry
+                        .get("dueAt")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_owned),
+                })
+            }),
         aside: match row.get::<_, Option<String>>("member_left")? {
             Some(member) => Some(format!("its member @{member} has left the staff")),
             None => row

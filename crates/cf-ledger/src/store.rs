@@ -4,7 +4,6 @@
 //! it privately; nothing outside the crate reaches the connection.
 
 use std::panic::{self, AssertUnwindSafe};
-use std::{cell::RefCell, rc::Rc};
 
 use cf_base::time::{iso, Clock};
 use cf_proto::ledger::MessageView;
@@ -18,13 +17,39 @@ use crate::tasks::{no_longer_failed, no_longer_waiting};
 use crate::views::{message_view, ParticipantRow, TaskRow, MESSAGE_SELECT, PARTICIPANT_SELECT};
 use crate::Event;
 
+/// What a holding's end says between its closing and the reading of the clock that
+/// dates it, within one write.
+pub(crate) const ENDING: i64 = -1;
+
+/// Told the cause when the ledger breaks.
+type BrokenHook = Box<dyn FnMut(&str)>;
+
 pub(crate) struct Store {
     pub(crate) db: Connection,
     pub(crate) question_run: String,
     clock: Box<dyn Clock>,
+    /// What the clock last said, in ms: the time a holding's bounds are kept at
+    /// without a reading of their own.
+    last_ms: Option<i64>,
+    /// A holding ended in this operation and waits for the operation's next
+    /// reading of the clock to say when ([`ENDING`]).
+    ending: bool,
+    /// The write that dated a holding's end failed: the operation's commit fails with it.
+    end_failed: Option<rusqlite::Error>,
     names: Box<dyn FnMut() -> String>,
-    /// Told every event as it is logged.
+    /// Told each event once it is committed, in the order it was logged.
     trace: Box<dyn FnMut(&Event)>,
+    /// Events of the open transaction, discarded if it does not commit.
+    logged: Vec<Event>,
+    /// An operation's write is open: what it logs waits for its commit, even where SQLite
+    /// has ended the transaction under it (a full disk rolls it back).
+    open: bool,
+    /// Why the ledger can go on no more: a rollback did not take and a
+    /// transaction is open still, so whatever is done now would join it and
+    /// never be committed. Every write after it is refused.
+    broken: Option<String>,
+    /// Told once, the moment the ledger breaks.
+    on_broken: Option<BrokenHook>,
 }
 
 impl Store {
@@ -38,9 +63,33 @@ impl Store {
             db,
             question_run: crate::holding::initial_run(),
             clock,
+            last_ms: None,
+            ending: false,
+            end_failed: None,
             names,
             trace,
+            logged: Vec::new(),
+            open: false,
+            broken: None,
+            on_broken: None,
         }
+    }
+
+    /// Whether the connection is in a transaction that was never rolled back (a
+    /// test's look).
+    #[cfg(test)]
+    pub(crate) fn left_open(&self) -> bool {
+        !self.db.is_autocommit()
+    }
+
+    /// Why the ledger is broken, if it is.
+    pub(crate) fn broken(&self) -> Option<&str> {
+        self.broken.as_deref()
+    }
+
+    /// Who is told, once, when the ledger breaks.
+    pub(crate) fn on_broken(&mut self, hook: Box<dyn FnMut(&str)>) {
+        self.on_broken = Some(hook);
     }
 
     /// A fresh session name: two words.
@@ -50,75 +99,204 @@ impl Store {
 
     /// One transaction around `work`; an operation called inside another
     /// joins it. A panic in `work` rolls it back too: a transaction left open
-    /// would take every later operation in, and none would commit.
+    /// would take every later operation in, and none would commit. The trace
+    /// is told the transaction's events only after its commit returns.
     pub(crate) fn write<T>(
         &mut self,
         work: impl FnOnce(&mut Self) -> Result<T, LedgerError>,
     ) -> Result<T, LedgerError> {
+        self.refuse_if_broken()?;
+        if self.open {
+            self.lost()?;
+            return work(self);
+        }
         if !self.db.is_autocommit() {
             return work(self);
         }
         self.db.execute_batch("BEGIN IMMEDIATE")?;
+        self.open = true;
         match panic::catch_unwind(AssertUnwindSafe(|| work(self))) {
-            Ok(Ok(value)) => match self.db.execute_batch("COMMIT") {
-                Ok(()) => Ok(value),
-                Err(cause) => {
-                    let _ = self.db.execute_batch("ROLLBACK");
-                    Err(cause.into())
+            Ok(Ok(value)) => match self
+                .settle_retry_marks()
+                .and_then(|()| self.settle_ends_unread())
+                .and_then(|()| self.end_failed.take().map_or(Ok(()), Err))
+                .and_then(|()| self.db.execute_batch("COMMIT"))
+            {
+                Ok(()) => {
+                    self.open = false;
+                    for event in std::mem::take(&mut self.logged) {
+                        (self.trace)(&event);
+                    }
+                    Ok(value)
                 }
+                Err(cause) => Err(self.roll_back(cause.into())),
             },
-            Ok(Err(cause)) => {
-                let _ = self.db.execute_batch("ROLLBACK");
-                Err(cause)
-            }
+            Ok(Err(cause)) => Err(self.roll_back(cause)),
             Err(unwound) => {
-                let _ = self.db.execute_batch("ROLLBACK");
-                panic::resume_unwind(unwound)
+                // The panic goes on whatever the rollback did, as it was; a rollback
+                // that failed is said after its words, and the ledger refuses
+                // everything after it if the transaction is open still.
+                let rolled = self.roll_back(LedgerError::refused("panicked", "a panic"));
+                match (rolled, crate::rollback::words_of(&unwound)) {
+                    (LedgerError::Unrolled { rollback, .. }, Some(words)) => panic::resume_unwind(
+                        Box::new(format!("{words}; its rollback failed too: {rollback}")),
+                    ),
+                    _ => panic::resume_unwind(unwound),
+                }
             }
         }
     }
 
-    /// A batch is one visible operation: do not send its tentative events to
-    /// the external trace unless the enclosing transaction actually commits.
+    /// A numbered retry's message that was delivered or withdrawn in this write left an empty
+    /// mark on its task's `turn_retry_at` (a trigger); the write's own last reading is its time.
+    fn settle_retry_marks(&mut self) -> rusqlite::Result<()> {
+        let marked: bool = self.db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM task WHERE turn_retry_at = '')",
+            [],
+            |row| row.get(0),
+        )?;
+        if marked {
+            let at = iso(self.recent_ms());
+            self.db.execute(
+                "UPDATE task SET turn_retry_at = ?1 WHERE turn_retry_at = ''",
+                [at],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// A broken ledger refuses whatever is asked of it, a read as a write.
+    pub(crate) fn refuse_if_broken(&self) -> Result<(), LedgerError> {
+        match &self.broken {
+            Some(cause) => Err(LedgerError::refused_with(
+                "ledger-broken",
+                format!("the ledger cannot save any more: {cause}"),
+                500,
+            )),
+            None => Ok(()),
+        }
+    }
+
+    /// An operation that never read the clock after a holding ended dates its end by
+    /// the reading before it.
+    fn settle_ends_unread(&mut self) -> rusqlite::Result<()> {
+        if self.ending {
+            let at = self.last_ms.unwrap_or_default();
+            self.settle_ends(at);
+        }
+        Ok(())
+    }
+
+    /// Rolls back the transaction and drops everything it logged. `first`,
+    /// what the operation failed with, comes back as it was, or with a
+    /// rollback that failed added to it; a transaction still open after that
+    /// breaks the ledger. Where SQLite ended the transaction itself there is
+    /// nothing to roll back.
+    fn roll_back(&mut self, first: LedgerError) -> LedgerError {
+        self.open = false;
+        self.ending = false;
+        self.end_failed = None;
+        self.logged.clear();
+        let rolled = crate::rollback::roll_back(&self.db);
+        if let Err(cause) = &rolled {
+            if !self.db.is_autocommit() {
+                self.break_with(&format!("a rollback did not take: {cause}"));
+            }
+        }
+        crate::rollback::said(first, rolled)
+    }
+
+    /// The ledger can go on no more; whoever asked is told once. The one broken
+    /// state is set first, and the connection is shut by SQLite itself: its
+    /// authorizer denies every statement from now on, so that a read or a write by
+    /// any path that does not look at the flag fails too, and nothing of the open
+    /// transaction (never committed) can be read. Nothing here allocates or opens
+    /// anything that can fail, so the break cannot be half made. The connection is
+    /// kept, so that its lock holds while the process ends.
+    fn break_with(&mut self, cause: &str) {
+        if self.broken.is_some() {
+            return;
+        }
+        self.broken = Some(cause.to_owned());
+        let _ = self
+            .db
+            .authorizer(Some(|_: rusqlite::hooks::AuthContext<'_>| {
+                rusqlite::hooks::Authorization::Deny
+            }));
+        if let Some(hook) = self.on_broken.as_mut() {
+            hook(cause);
+        }
+    }
+
+    /// The operation stops where SQLite ended its transaction (a settlement that failed
+    /// and rolled it back): the saved error is the operation's.
+    fn lost(&mut self) -> Result<(), LedgerError> {
+        match self.end_failed.take() {
+            Some(cause) => Err(cause.into()),
+            None => Ok(()),
+        }
+    }
+
+    /// A batch is one visible operation and needs a transaction of its own.
     pub(crate) fn write_batch<T>(
         &mut self,
         work: impl FnOnce(&mut Self) -> Result<T, LedgerError>,
     ) -> Result<T, LedgerError> {
-        if !self.db.is_autocommit() {
+        self.refuse_if_broken()?;
+        if self.open || !self.db.is_autocommit() {
             return Err(LedgerError::refused(
                 "nested-batch",
                 "a batch needs its own transaction",
             ));
         }
-        let events = Rc::new(RefCell::new(Vec::<Event>::new()));
-        let pending = Rc::clone(&events);
-        let trace = std::mem::replace(
-            &mut self.trace,
-            Box::new(move |event| {
-                pending.borrow_mut().push(event.clone());
-            }),
-        );
-        let result = panic::catch_unwind(AssertUnwindSafe(|| self.write(work)));
-        self.trace = trace;
-        match result {
-            Ok(Ok(value)) => {
-                for event in events.borrow().iter() {
-                    (self.trace)(event);
-                }
-                Ok(value)
-            }
-            Ok(Err(cause)) => Err(cause),
-            Err(unwound) => panic::resume_unwind(unwound),
-        }
+        self.write(work)
     }
 
     /// The time now, as the ledger writes it: one reading of the clock.
     pub(crate) fn at(&mut self) -> String {
-        iso(self.clock.now_ms())
+        iso(self.now_ms())
+    }
+
+    /// The time now in milliseconds: one reading of the clock.
+    pub(crate) fn now_ms(&mut self) -> i64 {
+        let now = self.clock.now_ms();
+        self.last_ms = Some(now);
+        self.settle_ends(now);
+        now
+    }
+
+    /// A holding that ended in this operation has the operation's next reading
+    /// of the clock for its end, which an event of the same operation makes: the
+    /// ledger reads the clock no more often for it.
+    pub(crate) fn end_with_next_reading(&mut self) {
+        self.ending = true;
+    }
+
+    fn settle_ends(&mut self, at: i64) {
+        if std::mem::take(&mut self.ending) {
+            // A failed write fails the operation: its commit reads the error.
+            if let Err(cause) = self.db.execute(
+                "UPDATE question_holding SET ended_at = ?1 WHERE ended_at = ?2",
+                rusqlite::params![at, ENDING],
+            ) {
+                self.end_failed.get_or_insert(cause);
+            }
+        }
+    }
+
+    /// The time the clock last said, in milliseconds, with no reading of its own:
+    /// the operation that sets a holding's bounds has read the clock for its events
+    /// already, and a ledger's replay counts its readings. A clock not yet read is read.
+    pub(crate) fn recent_ms(&mut self) -> i64 {
+        match self.last_ms {
+            Some(at) => at,
+            None => self.now_ms(),
+        }
     }
 
     /// A project's row, or a refusal naming the id.
     pub(crate) fn project_row(&self, id: i64) -> Result<ProjectRow, LedgerError> {
+        self.refuse_if_broken()?;
         self.db
             .query_row("SELECT * FROM project WHERE id = ?", [id], ProjectRow::read)
             .optional()?
@@ -129,6 +307,7 @@ impl Store {
 
     /// A participant's row, its member's handle with it, or a refusal naming the id.
     pub(crate) fn participant_row(&self, id: i64) -> Result<ParticipantRow, LedgerError> {
+        self.refuse_if_broken()?;
         self.db
             .query_row(
                 &format!("{PARTICIPANT_SELECT} WHERE p.id = ?"),
@@ -185,6 +364,7 @@ impl Store {
 
     /// A task of the project by its number, or a refusal naming it.
     pub(crate) fn task_row(&self, project_id: i64, number: i64) -> Result<TaskRow, LedgerError> {
+        self.refuse_if_broken()?;
         self.db
             .query_row(
                 "SELECT * FROM task WHERE project_id = ? AND number = ?",
@@ -203,6 +383,7 @@ impl Store {
 
     /// One message, or none.
     pub(crate) fn message(&self, id: i64) -> Result<Option<MessageView>, LedgerError> {
+        self.refuse_if_broken()?;
         Ok(self
             .db
             .query_row(
@@ -241,10 +422,15 @@ impl Store {
     ) -> Result<(), LedgerError> {
         let at = self.at();
         self.db.execute(
-            "UPDATE task SET state = ?, updated_at = ?, held_until = NULL, paused_with_project = 0
-             WHERE id = ?",
+            "UPDATE task SET state = ?, updated_at = ?, held_until = NULL, paused_with_project = 0,
+             retry_hold = NULL WHERE id = ?",
             params![to, at, task.id],
         )?;
+        // A result starts the task's failed turns' tries again (D3's N35); a reopen does so
+        // by the message it queues (`queue`).
+        if to == "done" {
+            crate::tasks::start_tries_again(self, task.id)?;
+        }
         if matches!(to, "accepted" | "cancelled" | "failed") {
             crate::holding::close_task(self, task, None)?;
         }
@@ -275,7 +461,7 @@ impl Store {
         Ok(())
     }
 
-    /// Logs an event of the project, and tells the trace.
+    /// Logs an event of the project, telling the trace after it commits.
     pub(crate) fn log(
         &mut self,
         project_id: i64,
@@ -283,17 +469,23 @@ impl Store {
         data: Value,
     ) -> Result<(), LedgerError> {
         let at = self.at();
+        self.lost()?;
         let data = cf_base::json::js_order(data);
         self.db.execute(
             "INSERT INTO event (project_id, at, kind, data) VALUES (?, ?, ?, ?)",
             rusqlite::params![project_id, at, kind, data.to_string()],
         )?;
-        (self.trace)(&Event {
+        let event = Event {
             at,
             project: project_id,
             kind: kind.to_string(),
             data,
-        });
+        };
+        if self.open || !self.db.is_autocommit() {
+            self.logged.push(event);
+        } else {
+            (self.trace)(&event);
+        }
         Ok(())
     }
 }
@@ -315,7 +507,7 @@ mod tests {
 
     fn store() -> (Store, Rc<RefCell<Vec<Event>>>) {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch("CREATE TABLE event (id INTEGER PRIMARY KEY, project_id INTEGER, at TEXT, kind TEXT, data TEXT)")
+        db.execute_batch("CREATE TABLE event (id INTEGER PRIMARY KEY, project_id INTEGER, at TEXT, kind TEXT, data TEXT); CREATE TABLE task (id INTEGER PRIMARY KEY, turn_retry_at TEXT)")
             .unwrap();
         let events = Rc::new(RefCell::new(Vec::new()));
         let told = Rc::clone(&events);
@@ -411,5 +603,269 @@ mod tests {
             (at.as_str(), 7, "task.state")
         );
         assert_eq!(store.at(), "1970-01-01T00:00:02.000Z", "the next reading");
+    }
+
+    fn kinds(events: &Rc<RefCell<Vec<Event>>>) -> Vec<String> {
+        events
+            .borrow()
+            .iter()
+            .map(|event| event.kind.clone())
+            .collect()
+    }
+
+    #[test]
+    fn a_refused_operation_tells_the_trace_nothing() {
+        let (mut store, events) = store();
+        let refused = store.write(|store| {
+            store.log(1, "refused", json!({}))?;
+            Err::<(), _>(LedgerError::refused("no", "no"))
+        });
+        assert!(refused.is_err());
+        assert_eq!(logged(&store), 0);
+        assert!(kinds(&events).is_empty());
+        store
+            .write(|store| store.log(1, "after", json!({})))
+            .unwrap();
+        assert_eq!(kinds(&events), ["after"]);
+    }
+
+    #[test]
+    fn an_inner_operation_goes_untold_with_the_outer_that_failed() {
+        let (mut store, events) = store();
+        let refused = store.write(|store| {
+            store.log(1, "outer", json!({}))?;
+            store.write(|store| store.log(1, "inner", json!({})))?;
+            Err::<(), _>(LedgerError::refused("no", "no"))
+        });
+        assert!(refused.is_err());
+        assert_eq!(logged(&store), 0);
+        assert!(kinds(&events).is_empty());
+        store
+            .write(|store| store.log(1, "after", json!({})))
+            .unwrap();
+        assert_eq!(kinds(&events), ["after"]);
+    }
+
+    #[test]
+    fn a_commit_that_fails_tells_nothing() {
+        let (mut store, events) = store();
+        // The insert succeeds; the deferred key is checked by COMMIT itself.
+        store.db.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             CREATE TABLE parent (id INTEGER PRIMARY KEY);
+             CREATE TABLE child (parent INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED);",
+        ).unwrap();
+        let failed = store.write(|store| {
+            store.log(1, "uncommitted", json!({}))?;
+            store.db.execute("INSERT INTO child VALUES (99)", [])?;
+            Ok(())
+        });
+        assert!(failed.is_err(), "COMMIT must fail on the deferred key");
+        assert!(store.db.is_autocommit());
+        assert_eq!(logged(&store), 0);
+        assert!(kinds(&events).is_empty());
+        store
+            .write(|store| store.log(1, "after", json!({})))
+            .unwrap();
+        assert_eq!(kinds(&events), ["after"]);
+    }
+
+    #[test]
+    fn an_operation_that_panics_tells_nothing() {
+        let (mut store, events) = store();
+        let unwound = panic::catch_unwind(AssertUnwindSafe(|| {
+            let _ = store.write(|store| -> Result<(), LedgerError> {
+                store.log(1, "lost", json!({}))?;
+                panic!("in the middle of an operation");
+            });
+        }));
+        assert!(unwound.is_err());
+        assert!(store.db.is_autocommit());
+        assert_eq!(logged(&store), 0);
+        assert!(kinds(&events).is_empty());
+        store
+            .write(|store| store.log(1, "after", json!({})))
+            .unwrap();
+        assert_eq!(kinds(&events), ["after"]);
+    }
+
+    #[test]
+    fn what_committed_is_told_in_the_order_it_was_logged() {
+        let (mut store, events) = store();
+        store
+            .write(|store| {
+                store.log(1, "first", json!({}))?;
+                store.write(|store| store.log(1, "inner", json!({})))?;
+                store.log(1, "last", json!({}))?;
+                assert!(kinds(&events).is_empty(), "nothing is told before COMMIT");
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(kinds(&events), ["first", "inner", "last"]);
+        store
+            .write_batch(|store| {
+                store.log(1, "batch-one", json!({}))?;
+                store.log(1, "batch-two", json!({}))?;
+                assert_eq!(kinds(&events), ["first", "inner", "last"]);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(
+            kinds(&events),
+            ["first", "inner", "last", "batch-one", "batch-two"]
+        );
+    }
+
+    #[test]
+    fn an_event_logged_outside_an_operation_is_told_at_once() {
+        let (mut store, events) = store();
+        store.log(1, "alone", json!({})).unwrap();
+        assert_eq!(logged(&store), 1);
+        assert_eq!(kinds(&events), ["alone"]);
+    }
+
+    #[test]
+    fn a_batch_inside_an_operation_is_still_refused() {
+        let (mut store, events) = store();
+        store
+            .write(|store| {
+                let refused = store.write_batch(|store| store.log(1, "batch", json!({})));
+                assert_eq!(refused.unwrap_err().code(), Some("nested-batch"));
+                store.log(1, "outer", json!({}))
+            })
+            .unwrap();
+        assert_eq!(kinds(&events), ["outer"]);
+    }
+
+    fn broken_refusal(attempt: Result<(), LedgerError>) -> bool {
+        matches!(attempt, Err(ref cause) if cause.code() == Some("ledger-broken"))
+    }
+
+    #[test]
+    fn a_rollback_that_fails_is_said_after_the_failure_that_asked_for_it_and_breaks_the_ledger() {
+        let (mut store, _) = store();
+        let told = Rc::new(RefCell::new(Vec::new()));
+        let hook = Rc::clone(&told);
+        store.on_broken(Box::new(move |cause| {
+            hook.borrow_mut().push(cause.to_owned())
+        }));
+        crate::rollback::refuse_next_rollback();
+        let failed = store.write(|store| {
+            store.log(1, "lost", serde_json::json!({}))?;
+            Err::<(), _>(LedgerError::refused("no", "no way"))
+        });
+        let said = failed.unwrap_err().to_string();
+        assert!(
+            said.starts_with("no way; its rollback failed too: "),
+            "{said}"
+        );
+        assert!(store.left_open(), "the refused rollback left it open");
+        assert!(
+            store.message(1).is_err(),
+            "a read after the break shows nothing of what was not committed"
+        );
+        assert_eq!(told.borrow().len(), 1, "told once");
+        assert!(store.broken().is_some());
+        // A later operation is refused, and nothing is written.
+        assert!(broken_refusal(store.write(|store| store.log(
+            1,
+            "later",
+            serde_json::json!({})
+        ))));
+        assert!(broken_refusal(store.write_batch(|store| store.log(
+            1,
+            "later",
+            serde_json::json!({})
+        ))));
+        assert_eq!(told.borrow().len(), 1, "told once, however often asked");
+    }
+
+    #[test]
+    fn a_read_that_looks_at_no_flag_is_refused_by_sqlite_itself_once_the_ledger_broke() {
+        let (mut store, _) = store();
+        crate::rollback::refuse_next_rollback();
+        let _ = store.write(|store| {
+            store.log(1, "dirty", serde_json::json!({}))?;
+            Err::<(), _>(LedgerError::refused("no", "no way"))
+        });
+        assert!(
+            store.left_open(),
+            "the uncommitted row is in the open transaction"
+        );
+        // Straight through the connection, as a path that forgot the flag would read.
+        assert!(store
+            .db
+            .query_row("SELECT COUNT(*) FROM event", [], |row| row.get::<_, i64>(0))
+            .is_err());
+        assert!(store
+            .db
+            .execute(
+                "INSERT INTO event (project_id, at, kind, data) VALUES (1, 'x', 'y', 'z')",
+                []
+            )
+            .is_err());
+    }
+
+    #[test]
+    fn a_commit_that_fails_and_a_rollback_that_fails_break_the_ledger() {
+        let (mut store, _) = store();
+        store
+            .db
+            .execute_batch(
+                "PRAGMA foreign_keys = ON;
+                 CREATE TABLE parent (id INTEGER PRIMARY KEY);
+                 CREATE TABLE child (parent INTEGER REFERENCES parent(id))",
+            )
+            .unwrap();
+        crate::rollback::refuse_next_rollback();
+        let failed = store.write(|store| {
+            store
+                .db
+                .execute_batch("PRAGMA defer_foreign_keys = ON; INSERT INTO child VALUES (7)")?;
+            Ok(())
+        });
+        let said = failed.unwrap_err().to_string();
+        assert!(said.contains("FOREIGN KEY"), "{said}");
+        assert!(said.contains("its rollback failed too"), "{said}");
+        assert!(store.broken().is_some());
+        assert!(broken_refusal(store.write(|store| store.log(
+            1,
+            "later",
+            serde_json::json!({})
+        ))));
+    }
+
+    #[test]
+    fn a_panic_whose_rollback_fails_breaks_the_ledger_and_the_panic_goes_on() {
+        let (mut store, _) = store();
+        crate::rollback::refuse_next_rollback();
+        let unwound = panic::catch_unwind(AssertUnwindSafe(|| {
+            let _ = store.write(|store| -> Result<(), LedgerError> {
+                store.log(1, "lost", serde_json::json!({}))?;
+                panic!("in the middle of an operation");
+            });
+        }));
+        let said = crate::rollback::words_of(&unwound.unwrap_err()).unwrap();
+        assert!(
+            said.starts_with("in the middle of an operation; its rollback failed too: "),
+            "the panic's words come first: {said}"
+        );
+        assert!(store.broken().is_some());
+        assert!(broken_refusal(store.write(|store| store.log(
+            1,
+            "later",
+            serde_json::json!({})
+        ))));
+    }
+
+    #[test]
+    fn a_rollback_that_takes_leaves_the_ledger_usable_and_the_failure_as_it_was() {
+        let (mut store, _) = store();
+        let failed = store.write(|_| Err::<(), _>(LedgerError::refused("no", "no way")));
+        assert_eq!(failed.unwrap_err().code(), Some("no"));
+        assert!(store.broken().is_none());
+        store
+            .write(|store| store.log(1, "after", serde_json::json!({})))
+            .unwrap();
     }
 }

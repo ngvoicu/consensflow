@@ -42,7 +42,7 @@ use crate::background::leaving;
 use crate::chief_model::held_for_no_default;
 use crate::chief_switch::SwitchTo;
 use crate::computer_use::ComputerUseState;
-use crate::pacing;
+use crate::pacing::{self, Frontier};
 use crate::privacy::PrivacyState;
 use crate::record::Record;
 use crate::resume::{Closing, Closings, Coming, ResumeState};
@@ -53,7 +53,7 @@ use crate::shown::{Part, Shown};
 use crate::stalls::StallsState;
 use crate::steps::{Step, StepsState};
 use crate::trust::{self, TrustState, Trusting};
-use crate::turn_end::{last_paste, lost_in_turn, Turn};
+use crate::turn_end::{last_paste, lost_in_turn, Turn, Watching};
 use crate::windows::{Activity, ActivityState, WindowsState};
 
 /// When a Switch chief goes: now, or once the chief's turn ends.
@@ -61,6 +61,16 @@ use crate::windows::{Activity, ActivityState, WindowsState};
 pub enum SwitchWhen {
     Now,
     Turn,
+}
+
+/// A move of a task that waits for its holder's step: counted for as long as it does.
+struct Moved(Rc<Record>);
+
+impl Drop for Moved {
+    fn drop(&mut self) {
+        let mut window = self.0.window.borrow_mut();
+        window.moving = window.moving.saturating_sub(1);
+    }
 }
 
 /// A closed project starts and changes no work, whatever asks: it is resumed first.
@@ -185,6 +195,15 @@ impl Dispatcher {
                 .is_some())
     }
 
+    /// Whether that wait is for keys of theirs that nothing shows are gone
+    /// ([`Held::Unproven`]): the board says to press Ctrl+U.
+    pub fn holding_unproven(&self, participant: i64) -> Result<bool, EngineError> {
+        Ok(self
+            .record(participant)
+            .is_some_and(|record| record.delivery.borrow().unproven)
+            && self.holding(participant)?)
+    }
+
     /// Whether the human hid this window and it has not closed yet: Show
     /// makes it theirs again.
     pub fn hidden(&self, participant: i64) -> bool {
@@ -261,7 +280,7 @@ impl Dispatcher {
             self.require_adapter(&member.harness)?;
         }
         let project = self.seams.ledger.borrow_mut().create_project(&request)?;
-        if let Some(chief) = project.participants.iter().find(|p| p.handle == "chief") {
+        if let Some(chief) = project.participants.iter().find(|p| p.seat().is_chief()) {
             self.open_soon(chief.id, None).await;
         }
         self.project_now(project.id)
@@ -282,7 +301,7 @@ impl Dispatcher {
             .ledger
             .borrow_mut()
             .create_project_with_staff(&source)?;
-        if let Some(chief) = project.participants.iter().find(|p| p.handle == "chief") {
+        if let Some(chief) = project.participants.iter().find(|p| p.seat().is_chief()) {
             self.open_soon(chief.id, None).await;
         }
         self.project_now(project.id)
@@ -340,13 +359,6 @@ impl Dispatcher {
         because: Option<&str>,
     ) -> Result<Vec<String>, EngineError> {
         let _burst = self.stalls.begin_burst();
-        // A box the engine emptied counts as empty no more: what the human types into
-        // a window the close could not close goes unseen until the Resume, and an
-        // interrupt of ours may put a prompt back there. The human's Close and the
-        // chief's own exit alike (Calliope's reviews of 2026-10-21, rounds 13 and 14).
-        for participant in participants {
-            self.record_of(participant.id).delivery.borrow_mut().emptied = None;
-        }
         let parts: Vec<Closing> = participants
             .iter()
             .map(|_| self.closings.begin(project))
@@ -490,7 +502,7 @@ impl Dispatcher {
             self.seams
                 .ledger
                 .borrow_mut()
-                .mark_back(member.id, "by @human")?
+                .mark_back_by_person(member.id, "by @human")?
         };
         // The quota the human renewed is the account's: every project's members on the
         // harness's one login are back (T-1357), this project's first.
@@ -700,8 +712,13 @@ impl Dispatcher {
             return self.release(project, number);
         };
         let record = self.record_of(holder.id);
+        // The move is asked for now: a launch of the holder's that is under way is called off
+        // by it, and a window it opened meanwhile ends with nothing failed (T-2307).
+        record.window.borrow_mut().moving += 1;
+        let asked = Moved(Rc::clone(&record));
         let (this, held) = (Rc::clone(self), Rc::clone(&record));
         let work = async move {
+            let _asked = asked;
             let pinned = std::mem::replace(&mut held.window.borrow_mut().pinned, false);
             let open = held.window.borrow().pane.is_some();
             if open && !this.retire(&held).await? {
@@ -796,23 +813,27 @@ impl Dispatcher {
         let deleted = self.seams.ledger.borrow_mut().delete_project(project)?;
         // What is remembered of its tasks and participants goes now, and so do its own lines in the trace.
         self.forget_project(deleted.id);
+        // The trace is asked here, where the ledger has just committed the delete, and awaited
+        // after the windows are closed: the thread is free meanwhile. The line that says the
+        // project was deleted is in the same job, so a stop that comes after this call cannot lose
+        // it: a deleted project leaves no trace but that line.
+        let notice = TraceLine {
+            at: iso(self.now()),
+            what: Traced::ProjectDeleted(deleted.clone()),
+        };
+        let forgetting = self.seams.trace.forget(project, notice);
+        let ids: Vec<i64> = found
+            .map(|found| found.participants.iter().map(|p| p.id).collect())
+            .unwrap_or_default();
+        self.forget(&ids).await?;
         // The project is gone from the ledger already: a trace that kept some of its
         // lines is said in the log, where the person who reads the trace looks.
-        if let Err(cause) = self.seams.trace.forget(project) {
+        if let Err(cause) = forgetting.await {
             self.seams.log.error(
                 "a deleted project's lines could not be removed from the trace",
                 &cause,
             );
         }
-        let ids: Vec<i64> = found
-            .map(|found| found.participants.iter().map(|p| p.id).collect())
-            .unwrap_or_default();
-        self.forget(&ids).await?;
-        // A deleted project leaves no trace but the line that says it was.
-        self.seams.trace.line(TraceLine {
-            at: iso(self.now()),
-            what: Traced::ProjectDeleted(deleted.clone()),
-        });
         self.changed();
         Ok(deleted)
     }
@@ -951,6 +972,121 @@ impl Dispatcher {
         }
     }
 
+    /// A worker's window that exits right after its harness wrote the final answer to its
+    /// working task, before the pass that would take it: the answer is collected first, by
+    /// the collector a pass uses, so the exit finds the task done and not working. Only a
+    /// turn a pass would take as an answer is collected here: settled, not failed, not
+    /// another program's, nothing left running. Everything else an exit settles is as it
+    /// was: a window that ended mid-turn, a crash, a task not working (paused, waiting), a
+    /// turn that left work running, a close the engine made itself.
+    async fn collect_at_exit(self: &Rc<Self>, record: &Rc<Record>, pane: &Pane) {
+        if let Err(cause) = self.try_collect_at_exit(record, pane).await {
+            self.write_down(&cause);
+        }
+    }
+
+    async fn try_collect_at_exit(
+        self: &Rc<Self>,
+        record: &Rc<Record>,
+        pane: &Pane,
+    ) -> Result<(), EngineError> {
+        if record.window.borrow().own_exit_of(pane).is_some() {
+            return Ok(());
+        }
+        // A working task's answer is collected; a held or queued task's window may have gone
+        // on by itself, and what is on its way to it may have been received.
+        let in_hand = self.seams.ledger.borrow().task_in_hand(record.id)?;
+        let Some(in_hand) = in_hand.filter(|thread| {
+            matches!(thread.task.state.as_str(), "working" | "queued")
+                || (thread.task.state == "paused" && thread.task.held_until.is_some())
+        }) else {
+            return Ok(());
+        };
+        // A queued or held task's window the engine began to close in this step is not looked
+        // at, as a pass does not (`retiring`): its launch's first message was given up, or it
+        // is closing for a reassignment, a compaction or a Switch. A working task's is, as it
+        // always was.
+        if in_hand.task.state != "working" && record.window.borrow().retiring {
+            return Ok(());
+        }
+        // The window's own look at its harness's record, which asks no one else.
+        let Some(window) = record.window.borrow().window.clone() else {
+            return Ok(());
+        };
+        let Ok(observed) = returning(window.observe()).await else {
+            return Ok(());
+        };
+        // Only a turn a pass would take as an answer is looked into here: settled, not failed,
+        // not another program's, nothing left running.
+        if self.forgotten(record)
+            || !observed.settled
+            || observed.failed
+            || observed.shared
+            || observed.switched.is_some()
+            || observed.pending().total() > 0
+        {
+            return Ok(());
+        }
+        let Some(project) = self.project_of(record.id)? else {
+            return Ok(());
+        };
+        let Some(participant) = project.participants.iter().find(|p| p.id == record.id) else {
+            return Ok(());
+        };
+        // The exit's look does what a pass's look does before a result is taken: what is on its
+        // way to the window (a brief's or a Resume's receipt first seen now) is confirmed, and a
+        // held or queued task whose window went on by itself goes on with it.
+        if record.delivery.borrow().delivering.is_some() {
+            self.confirm_arrival(record, &observed)?;
+        }
+        // A member held for its quota is settled as it was: its windows' turns are the hold's, and
+        // a held task of its window stays held to the reset, as on main (T-2131). A pass moves
+        // such a task on only where the turn that got through marks the member back first; the
+        // exit does not.
+        let owner = self.member_of(&project, participant);
+        if self.is_out(&owner) {
+            return Ok(());
+        }
+        if participant.seat().is_member() {
+            self.went_on_by_itself(&project, participant, &observed)?;
+        }
+        let working = self
+            .seams
+            .ledger
+            .borrow()
+            .active_task(record.id, false)?
+            .is_some_and(|thread| {
+                thread.task.id == in_hand.task.id && thread.task.state == "working"
+            });
+        if !working {
+            return Ok(());
+        }
+        // A refusal a pass would act on is the quota's to settle, not a result: the look
+        // reads it as the pass does (`refused_here`, and `refused_unhandled` for a member already out) and leaves what it recorded as it was.
+        let before = record.quota.borrow().reported.clone();
+        self.record_quota(record, observed.quota.clone());
+        let refused = self.refused_here(record, &owner) || self.refused_unhandled(record);
+        // A count at its limit is no refusal of a turn: a proven answer is collected.
+        let counted = matches!(
+            observed.quota.as_deref(),
+            Some(cf_harness::records::Quota::Usage { .. })
+        );
+        self.record_quota(record, before);
+        // A member held for its quota is settled as it was: its windows' turns are the hold's.
+        if refused && !counted {
+            return Ok(());
+        }
+        self.collect(
+            &project,
+            participant,
+            record,
+            &observed,
+            Watching::Undecided,
+        )
+        .await?;
+        Ok(())
+    }
+
     /// What a window's exit settles: the engine's own close of a window
     /// awaits it and fails with it; the host's event (`pane_exited`) tells it
     /// to the log. `shown` is what the host said of the window's end, which a
@@ -987,6 +1123,9 @@ impl Dispatcher {
             }
             return Ok(());
         }
+        // An answer its harness wrote before the window went is collected before the exit
+        // settles anything, as the pass the exit beat would have (`collect_at_exit`).
+        self.collect_at_exit(&record, pane).await;
         // The conversation the window ran in: the id its harness may have printed as it quit is
         // no secret in the window's own note (`Shown::with_own_session`).
         let shown = shown.with_own_session(self.native_session_of(record.id));
@@ -1121,7 +1260,11 @@ impl Dispatcher {
                 // T-523 left out: the alpha.1 release check T-1068 saw its brief and task
                 // fail at a Close, T-1076). One whose window ended by itself in an open
                 // project fails, as a launch that did not come up does.
-                let closed_with_project = project.state != "open" || resume_member_failed;
+                // A move of its task to another member ends the window the same way: the
+                // task goes on with the new member, and fails nothing (T-2307).
+                let closed_with_project = project.state != "open"
+                    || resume_member_failed
+                    || record.window.borrow().moving > 0;
                 // A paste its harness's record shows it took is confirmed (`in_flight`).
                 let (this, told) = (Rc::clone(self), because.clone());
                 let settled = self
@@ -1166,7 +1309,7 @@ impl Dispatcher {
             let own = record.window.borrow().own_exit_of(pane).is_some();
             self.settle_exited_launch(&record, &project, &participant, &prelude, &because, own)?;
         }
-        if participant.role == "chief" {
+        if participant.seat().coordinates() {
             // What the chief's window left running is the human's to know: no task's giver
             // is there to tell.
             self.tell_human_left_running(
@@ -1215,7 +1358,7 @@ impl Dispatcher {
                 self.launch_failed(&record, &project, &participant, None, &cause)?;
                 return Ok(());
             }
-            if project.state == "open" && !own && !launch_owed {
+            if project.state == "open" && !own && !launch_owed && participant.seat().is_chief() {
                 self.seams
                     .ledger
                     .borrow_mut()
@@ -1468,7 +1611,7 @@ impl Dispatcher {
         // to nothing: what waits for it stays queued for the chief the human switches in,
         // and no delivery is begun to be given back, nor its harness read, pass after pass
         // (Calliope's P2a, T-994). The launch's own hold stays behind it.
-        if participant.role == "chief" && held_for_no_default(participant) {
+        if participant.seat().coordinates() && held_for_no_default(participant) {
             return Ok(());
         }
         // A chief whose window keeps failing to start is tried again ever more slowly.
@@ -1483,7 +1626,7 @@ impl Dispatcher {
         // queued stayed closed (Sol and Astra on round 2 of the chief's restart). A turn
         // its record holds with no end is told as cut, once, as the human's Resume tells
         // one the app's quit cut, and the chief goes on from it.
-        let reopens = participant.role == "chief"
+        let reopens = participant.seat().coordinates()
             && record
                 .window
                 .borrow()
@@ -1509,7 +1652,7 @@ impl Dispatcher {
             .await;
             return Ok(());
         }
-        if participant.role == "chief" {
+        if participant.seat().coordinates() {
             return Ok(());
         }
         // A member's session is its task's: with the window gone and nothing due to it, nobody is doing the work.
@@ -1644,7 +1787,7 @@ impl Dispatcher {
                     }
                     // A chief read at work while a message has waited ten minutes for it: its
                     // lane says so, as the human is told (`held_not_at_rest`, T-958).
-                    None if state == ActivityState::Working && participant.role == "chief" => {
+                    None if state == ActivityState::Working && participant.seat().coordinates() => {
                         match self.held_long(record) {
                             Some(message) => Activity::because(
                                 state,
@@ -1684,8 +1827,20 @@ impl Dispatcher {
         self.tell_drift(project, participant, record, &observed)?;
         // A chief's turn its busy model refused is the human's to hear, as before (T-1112): the
         // chief has no task to hold and try again, and a hold would lose its turn unheard.
-        let chief_busy = participant.role == "chief" && busy_turn(&observed);
+        let chief_busy = participant.seat().coordinates() && busy_turn(&observed);
         if !chief_busy && self.refused_here(record, &owner) {
+            // A login refused is a failed turn first: tried again as any failed turn is, and the
+            // member held for its account only when the last try is refused too (`turn_retry`).
+            if self
+                .login_tried_again(project, participant, record, &observed)
+                .await?
+            {
+                return Ok(());
+            }
+            // A count at its limit with the turn's proven answer: the answer is collected
+            // first, then main's hold (`turn_retry`).
+            self.keep_proven_answer(project, participant, record, &observed)
+                .await?;
             return self
                 .out_of_quota(project, participant, record, &owner, &observed)
                 .await;
@@ -1742,7 +1897,7 @@ impl Dispatcher {
         }
         // A turn that ended with the window's answer ends the outage its last failure told of.
         self.answered_again(record, &observed);
-        if participant.role != "chief" {
+        if participant.seat().is_member() {
             returning(self.settle_stop(project, participant, record, &observed, starting)).await?;
             if self.forgotten(record) {
                 return Ok(());
@@ -1752,6 +1907,8 @@ impl Dispatcher {
             // A resumed task whose window is at work on it reads working while its words
             // wait for the window's rest.
             self.show_resumed_at_work(project, participant, record, &observed)?;
+            // A resume still waiting well after its stop was paid is told to the chief.
+            self.tell_resume_wait(project, participant, record)?;
             // A task the daemon resumed whose turn got through: its requester hears it goes on.
             self.tell_it_went_on(project, participant, record, &observed)?;
             // A turn a refusal cut short, its member past it now, failed nothing: its task goes on.
@@ -1797,16 +1954,25 @@ impl Dispatcher {
             .as_ref()
             .is_some_and(|delivering| delivering.owed.is_some());
         if owed {
+            // A stale "at work" word of the harness's is asked again for a first message too.
+            self.recheck_if_due(record, &observed, !drawing).await;
+            // A launch's first message keeps `settled`: a window opened again on a record that
+            // ends in the old process's interrupt has a new Claude whose busy status says
+            // nothing of its prompt (T-1985).
             if !drawing && observed.settled && observed.waiting.is_none() && project.state == "open"
             {
                 let (this, held) = (Rc::clone(self), Rc::clone(record));
-                self.act(record, async move { this.hand_first(&held).await })
-                    .await;
+                let frontier = Frontier::of(&observed);
+                self.act(
+                    record,
+                    async move { this.hand_first(&held, &frontier).await },
+                )
+                .await;
             }
             return Ok(());
         }
         let free = record.delivery.borrow().delivering.is_none()
-            && observed.settled
+            && observed.takes_words
             && observed.waiting.is_none();
         let idle = free && !drawing;
         self.note_rest(record, &observed, idle, looked);
@@ -1834,7 +2000,7 @@ impl Dispatcher {
         if idle && project.state == "open" {
             // A chief at rest may be due a wake-up: queued here, it is the next
             // message of its queue, delivered by the rules of every message.
-            if participant.role == "chief" {
+            if participant.seat().is_chief() {
                 self.queue_wake_up_if_due(project, participant)?;
             }
             let next = self.next_in_line(record)?;
@@ -1856,6 +2022,8 @@ impl Dispatcher {
                     part.held = None;
                     part.for_human = None;
                     part.unsent = false;
+                    part.unproven = false;
+                    part.settling_since = None;
                 }
             }
             if let Some(next) = next {
@@ -1882,7 +2050,7 @@ impl Dispatcher {
         } else {
             // A chief's window not at rest holds its queue: from ten minutes on, the human
             // is told what waits and why, and its lane says it (`held_not_at_rest`, T-958).
-            if participant.role == "chief" && project.state == "open" {
+            if participant.seat().coordinates() && project.state == "open" {
                 self.held_not_at_rest(record, &observed, drawing).await?;
             }
             if free && self.ready_while_drawing(record) {
@@ -1936,7 +2104,7 @@ impl Dispatcher {
         self.set_activity(record, Activity::because(ActivityState::Out, words))?;
         // A refusal of its own, dated before its member was marked out, holds the
         // window's work as the first did, with no note of its own.
-        if participant.role != "chief" && self.refused_unhandled(record) {
+        if participant.seat().is_member() && self.refused_unhandled(record) {
             self.handled(record);
             self.hold_work(project, participant, owner, &until, None, unwell)?;
             self.changed();
@@ -1947,9 +2115,10 @@ impl Dispatcher {
         if let Some(prelude) = record.delivery.borrow_mut().prelude.as_mut() {
             prelude.since = self.now();
         }
-        if participant.role != "chief" {
+        if participant.seat().is_member() {
             returning(self.settle_stop(project, participant, record, observed, starting)).await?;
             if !self.forgotten(record) {
+                self.tell_resume_wait(project, participant, record)?;
                 self.close_if_free(record).await?;
             }
         }
@@ -1970,7 +2139,7 @@ impl Dispatcher {
         let chief = found
             .participants
             .iter()
-            .find(|p| p.role == "chief")
+            .find(|p| p.seat().is_chief())
             .cloned()
             .ok_or_else(|| {
                 EngineError::said("no-chief", format!("no chief in project {project}"))
@@ -2037,12 +2206,23 @@ impl Dispatcher {
             Some(Unwell::Busy(_)) => HoldKind::Busy,
             None => HoldKind::Quota,
         };
-        let marked = self.seams.ledger.borrow_mut().mark_out_with_kind(
-            owner.id,
-            &reset,
-            unwell.map_or("out of quota", Unwell::hold),
-            kind,
-        )?;
+        let hold = unwell.map_or("out of quota", Unwell::hold);
+        // An account's refusal keeps the closed form of what it was with the hold (which, its
+        // status and its provider's error type, each a literal of the lists); no word of the
+        // harness's is kept anywhere new (T-2353).
+        let marked = match unwell {
+            Some(Unwell::Account(because)) => self.seams.ledger.borrow_mut().mark_out_with_form(
+                owner.id,
+                &reset,
+                hold,
+                cf_harness::records::hold_form(because),
+            )?,
+            _ => self
+                .seams
+                .ledger
+                .borrow_mut()
+                .mark_out_with_kind(owner.id, &reset, hold, kind)?,
+        };
         let until = marked.out_until.clone().unwrap_or_default();
         self.set_activity(
             record,
@@ -2070,10 +2250,30 @@ impl Dispatcher {
             Some(refused_at),
             unwell,
         )?;
+        // A task of the member still waiting in a retry hold when its account is held: no try
+        // is coming, it waits for the login, and its requester is told so once, in the hold's
+        // own words (its retry chip and its line of a try go).
+        if let (Some(Unwell::Account(because)), true) = (unwell, !participant.seat().coordinates())
+        {
+            let waiting = self
+                .seams
+                .ledger
+                .borrow_mut()
+                .end_retry_holds_for_account(owner.id, &until)?;
+            for (number, requester, handle) in waiting {
+                self.seams.ledger.borrow_mut().note_hold_unavailable(
+                    project.id,
+                    &requester,
+                    number,
+                    &handle,
+                    cf_harness::records::hold_form(because),
+                )?;
+            }
+        }
         if let Some(unwell) = unwell {
             self.tell_unwell(project, participant, &marked, unwell)?;
         }
-        if participant.role != "chief" {
+        if participant.seat().is_member() {
             self.close_if_free(record).await?;
         }
         self.changed();

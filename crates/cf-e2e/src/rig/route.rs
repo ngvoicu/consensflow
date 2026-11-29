@@ -39,13 +39,11 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use super::cursor::CursorQueries;
 use super::report::plain;
 use crate::live::members::{Identity, Machine, ThisMachine};
 use crate::process::Sink;
 use crate::wire::{self, Pending};
-
-/// Where a terminal asks for the cursor's place.
-const CURSOR_QUERY: [u8; 4] = [0x1b, b'[', b'6', b'n'];
 
 /// How much of what a window printed is kept: its last 8 MiB, give or take a line.
 pub(super) const KEPT: usize = 8 * 1024 * 1024;
@@ -160,6 +158,9 @@ pub(super) struct Seen {
     /// The `pane.open` requests the pane host has not answered yet, by the
     /// request's id: the window each is for.
     opening: HashMap<String, Value>,
+    /// The key a `pane.write_paste` asks the host to press first (`clearFirst`), by the request's
+    /// id, until the host answers: it is pressed once the host admits the paste (N10).
+    clears: HashMap<String, (String, Vec<u8>)>,
     /// The process each window was opened on, as the pane host answered its
     /// `pane.open`: `{ id, generation, pid }`, in the order they were answered.
     pub pids: Vec<Value>,
@@ -173,6 +174,8 @@ pub(super) struct Seen {
     pub moves: Vec<i64>,
     /// What each pane printed, the end of it ([`Printed`]), by the pane's id.
     pub printed: HashMap<String, Printed>,
+    /// Unfinished cursor queries, isolated by window and generation.
+    cursor_queries: HashMap<(String, u64), CursorQueries>,
     /// The body of each `pane.exit` the pane host told.
     pub exits: Vec<Value>,
     /// When the rig saw each of `exits`, in milliseconds since the epoch: a
@@ -182,6 +185,9 @@ pub(super) struct Seen {
     pub roots: Vec<Root>,
     /// Lines a program wrote that are no frame, which a failure shows.
     pub stray: Vec<String>,
+    /// Each window the rig refused to open, by the daemon's request or the case's, and why: its
+    /// environment broke the seal, or its program needs a door of its own.
+    pub refused: Vec<(Value, String)>,
 }
 
 /// Where the paste a case catches goes ([`crate::rig::Rig::catch_paste`]).
@@ -264,7 +270,7 @@ pub(super) struct OpenHold {
 
 /// What the routers share with the case.
 #[derive(Debug, Default)]
-pub(super) struct Shared {
+pub(crate) struct Shared {
     seen: Mutex<Seen>,
     pub pending: Pending,
     /// The numbers of the requests made of the daemon and of the pane host.
@@ -275,10 +281,92 @@ pub(super) struct Shared {
     /// The daemon's looks at a window's screen are refused here while it is set.
     refusing_snapshots: AtomicBool,
     open_hold: Mutex<OpenHold>,
+    /// The pane host's whole environment, as the door gave it: every window it opens is judged
+    /// over it before the host is asked ([`crate::door::window_admitted`]). None for routers a
+    /// test makes without a host, which judge nothing.
+    host_env: Option<Vec<(std::ffi::OsString, std::ffi::OsString)>>,
+    /// Where the names the account's registry stores are read from: the door's own
+    /// ([`crate::door::stored_names`]) but in a test, which says its own.
+    names: Option<StoredNames>,
+    /// The run's own Pi this rig seats, which its Pi windows are held to (K4); none where it seats
+    /// none, and then no Pi window opens.
+    pi: Option<std::sync::Arc<crate::live::own_pi::OwnPi>>,
+    /// How many refreshes of Pi's catalogs a case asked of a rig of the run's Pi.
+    pi_refreshes: AtomicU64,
 }
 
+/// A read of the names the account's registry stores.
+pub(crate) type StoredNames = fn() -> std::result::Result<Vec<std::ffi::OsString>, String>;
+
 impl Shared {
-    pub fn seen(&self) -> MutexGuard<'_, Seen> {
+    /// The routers of a rig whose pane host has `host_env`.
+    pub fn over(host_env: Vec<(std::ffi::OsString, std::ffi::OsString)>) -> Shared {
+        Shared {
+            host_env: Some(host_env),
+            ..Shared::default()
+        }
+    }
+
+    /// One more refresh of Pi's catalogs asked ([`crate::rig::Rig::page`]).
+    pub fn asked_pi_refresh(&self) {
+        self.pi_refreshes.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// How many refreshes of Pi's catalogs were asked.
+    pub fn pi_refreshes(&self) -> u64 {
+        self.pi_refreshes.load(Ordering::Relaxed)
+    }
+
+    /// These routers in a rig that seats the run's Pi `pi` (none where it seats none).
+    pub fn seating(self, pi: Option<std::sync::Arc<crate::live::own_pi::OwnPi>>) -> Shared {
+        Shared { pi, ..self }
+    }
+
+    /// These routers reading the registry's names from `names`, for a test of what a window is
+    /// sent (T-2119 B1-b: the Mac's registry stores none).
+    #[cfg(all(test, unix))]
+    pub(crate) fn naming(self, names: StoredNames) -> Shared {
+        Shared {
+            names: Some(names),
+            ..self
+        }
+    }
+
+    /// How many windows the rig refused to open.
+    #[cfg(all(test, unix))]
+    pub(crate) fn refused_count(&self) -> usize {
+        self.seen().refused.len()
+    }
+
+    /// The environment the window `body` asks for is judged on: the pane host's, the request's
+    /// `env` over it, its `dropEnv` out ([`crate::door::spawn::pane_environment`]). None for
+    /// routers a test makes without a host.
+    pub fn judged_environment(
+        &self,
+        body: &Value,
+    ) -> Option<std::result::Result<Vec<(std::ffi::OsString, std::ffi::OsString)>, String>> {
+        self.host_env
+            .as_ref()
+            .map(|host| crate::door::spawn::pane_environment(host, body, cfg!(windows)))
+    }
+
+    /// The window `body` asks for, as this rig's pane host is sent it, where it may open: why not,
+    /// where not ([`crate::door::window_to_send`], over the names the account's registry stores
+    /// now, [`crate::door::stored_names`]).
+    pub fn window_to_send(&self, body: &Value) -> std::result::Result<Value, String> {
+        match &self.host_env {
+            Some(host) => {
+                let stored = match self.names {
+                    Some(read) => read()?,
+                    None => crate::door::stored_names()?,
+                };
+                crate::door::window_to_send(host, body, &stored, self.pi.as_ref())
+            }
+            None => Ok(body.clone()),
+        }
+    }
+
+    pub(super) fn seen(&self) -> MutexGuard<'_, Seen> {
         self.seen.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -395,11 +483,40 @@ impl Shared {
         let Some((line, held)) = hold.frame.take() else {
             return false;
         };
+        drop(hold);
         match held {
-            Held::TheRequest => host.send(line),
+            // A held request is judged again at its release: what it names (its folder above all)
+            // may have changed while it was held (K4 section 2).
+            Held::TheRequest => match self.judged_at_release(&line) {
+                Ok(line) => host.send(line),
+                Err((id, why)) => {
+                    let refused = json!({ "ok": false, "error": format!("the rig refused the window: {why}") });
+                    daemon.send(wire::response(&id, "pane.open", &refused));
+                }
+            },
             Held::TheAnswer => daemon.send(line),
         }
         true
+    }
+
+    /// The held request `line` as it is sent at its release: judged again, and refused (its id and
+    /// why) where it may no longer open.
+    fn judged_at_release(&self, line: &str) -> std::result::Result<String, (String, String)> {
+        let Ok(mut frame) = serde_json::from_str::<Value>(line) else {
+            return Ok(line.to_owned());
+        };
+        let id = frame["id"].as_str().unwrap_or_default().to_owned();
+        match self.window_to_send(&frame["body"]) {
+            Ok(body) => {
+                frame["body"] = body;
+                Ok(format!("{frame}\n"))
+            }
+            Err(why) => {
+                let mut seen = self.seen();
+                seen.refused.push((frame["body"].clone(), why.clone()));
+                Err((id, why))
+            }
+        }
     }
 
     fn open_hold(&self) -> MutexGuard<'_, OpenHold> {
@@ -503,6 +620,30 @@ impl Shared {
             return;
         };
         let id = frame["id"].as_str().unwrap_or_default();
+        // The daemon's windows are judged as the case's are, before the pane host has them: one
+        // that breaks the seal is not opened, and the daemon is answered as refused.
+        let mut sent: Option<String> = None;
+        if frame["kind"] == "req" && frame["op"] == "pane.open" {
+            match self.window_to_send(&frame["body"]) {
+                Err(why) => {
+                    let mut seen = self.seen();
+                    seen.daemon += 1;
+                    seen.refused.push((frame["body"].clone(), why.clone()));
+                    drop(seen);
+                    let refused = json!({ "ok": false, "error": format!("the rig refused the window: {why}") });
+                    daemon.send(wire::response(id, "pane.open", &refused));
+                    return;
+                }
+                // The host is sent the window as the door made it, not as the daemon asked it.
+                Ok(body) if body != frame["body"] => {
+                    let mut rewritten = frame.clone();
+                    rewritten["body"] = body;
+                    sent = Some(rewritten.to_string());
+                }
+                Ok(_) => {}
+            }
+        }
+        let line = sent.as_deref().unwrap_or(line);
         {
             let mut seen = self.seen();
             seen.daemon += 1;
@@ -530,6 +671,24 @@ impl Shared {
                         at_ms: jiff::Timestamp::now().as_millisecond(),
                     });
                 }
+            }
+            // The key that empties the box a stale paste is in goes with the paste, as its
+            // `clearFirst` (N17), and is a press as `pane.input`'s are (N5).
+            if frame["kind"] == "req" && frame["op"] == "pane.write_paste" {
+                if let Some(keys) = frame["body"]["clearFirst"].as_str() {
+                    let pane = frame["body"]["id"].as_str().unwrap_or_default().to_owned();
+                    seen.clears
+                        .insert(id.to_owned(), (pane, keys.as_bytes().to_vec()));
+                }
+            }
+            // An Enter of a delivery that is not a paste's first goes as `pane.enter` (N17): the
+            // key it presses, once the host has checked the look it was licensed by.
+            if frame["kind"] == "req" && frame["op"] == "pane.enter" {
+                seen.presses.push(Press {
+                    pane: frame["body"]["id"].as_str().unwrap_or_default().to_owned(),
+                    bytes: vec![13],
+                    at_ms: jiff::Timestamp::now().as_millisecond(),
+                });
             }
         }
         if frame["kind"] == "res"
@@ -578,6 +737,17 @@ impl Shared {
                 seen.roots.push(root);
             }
             if frame["kind"] == "res" {
+                // The paste's clearing key is pressed once the host has admitted the paste, not
+                // when the daemon asks (N10): one it refused pressed nothing.
+                if let Some((pane, bytes)) = seen.clears.remove(id) {
+                    if frame["body"]["ok"] == true {
+                        seen.presses.push(Press {
+                            pane,
+                            bytes,
+                            at_ms: jiff::Timestamp::now().as_millisecond(),
+                        });
+                    }
+                }
                 if let Some(mut window) = seen.opening.remove(id) {
                     if let Some(pid) = frame["body"]["pid"].as_u64() {
                         window["pid"] = json!(pid);
@@ -588,15 +758,23 @@ impl Shared {
             if frame["op"] == "pane.output" {
                 if let Some(bytes) = bytes_of(&frame["body"]["bytes"]) {
                     let pane = frame["body"]["id"].as_str().unwrap_or_default().to_owned();
-                    if bytes
-                        .windows(CURSOR_QUERY.len())
-                        .any(|at| at == CURSOR_QUERY)
-                    {
-                        reply = Some(json!({
-                            "id": frame["body"]["id"],
-                            "generation": frame["body"]["generation"],
-                            "bytes": CURSOR_REPLY,
-                        }));
+                    if let Some(generation) = frame["body"]["generation"].as_u64() {
+                        let key = (pane.clone(), generation);
+                        let mut queries = seen.cursor_queries.remove(&key).unwrap_or_default();
+                        let count = queries.take(&bytes);
+                        if queries.unfinished() {
+                            seen.cursor_queries.insert(key, queries);
+                        }
+                        if count > 0 {
+                            reply = Some((
+                                count,
+                                json!({
+                                    "id": frame["body"]["id"],
+                                    "generation": frame["body"]["generation"],
+                                    "bytes": CURSOR_REPLY,
+                                }),
+                            ));
+                        }
                     }
                     let printed = seen.printed.entry(pane).or_default();
                     printed.push(&bytes, KEPT, SLACK);
@@ -614,14 +792,23 @@ impl Shared {
                 }
             }
             if frame["op"] == "pane.exit" {
+                if let (Some(id), Some(generation)) = (
+                    frame["body"]["id"].as_str(),
+                    frame["body"]["generation"].as_u64(),
+                ) {
+                    seen.cursor_queries.remove(&(id.to_owned(), generation));
+                }
                 seen.exits.push(frame["body"].clone());
                 seen.exit_times
                     .push(jiff::Timestamp::now().as_millisecond());
             }
         }
-        if let Some(body) = reply {
-            // Nobody waits for the answer, which stops at the next frame's check.
-            host.send(wire::request(&self.next_host_id(), "pane.reply", &body));
+        if let Some((count, body)) = reply {
+            // Each query gets a reply. Nobody waits for the answers, which stop
+            // at the next frames' checks.
+            for _ in 0..count {
+                host.send(wire::request(&self.next_host_id(), "pane.reply", &body));
+            }
         }
         if let Some(body) = taken {
             // The frame is taken, as the page says once it drew it; nor is this answer waited for.
@@ -655,6 +842,28 @@ fn bytes_of(list: &Value) -> Option<Vec<u8>> {
 }
 
 /// The tests start `cat` for the programs on the other side of the rig.
+/// Routers over a pane host whose environment is `host_env`, with the two sinks of
+/// `tests::sinks` and what each was sent: for the door's tests of the relay's seal.
+#[cfg(all(test, unix))]
+pub(crate) fn sinks_over(
+    host_env: Vec<(std::ffi::OsString, std::ffi::OsString)>,
+) -> (
+    Shared,
+    Sink,
+    std::sync::mpsc::Receiver<String>,
+    Sink,
+    std::sync::mpsc::Receiver<String>,
+) {
+    let (host, host_lines, daemon, daemon_lines) = tests::sinks();
+    (
+        Shared::over(host_env),
+        host,
+        host_lines,
+        daemon,
+        daemon_lines,
+    )
+}
+
 #[cfg(test)]
 #[cfg(unix)]
 mod tests {
@@ -665,7 +874,7 @@ mod tests {
     use crate::process::Run;
 
     /// Two sinks whose lines come out of a `cat` each, which the test reads.
-    fn sinks() -> (Sink, mpsc::Receiver<String>, Sink, mpsc::Receiver<String>) {
+    pub(super) fn sinks() -> (Sink, mpsc::Receiver<String>, Sink, mpsc::Receiver<String>) {
         fn cat() -> (Sink, mpsc::Receiver<String>, crate::process::Spawned) {
             let mut process = Run::new("/bin/cat").spawn().unwrap();
             let sink = process.sink().unwrap();
@@ -854,6 +1063,56 @@ mod tests {
         assert!(seen.presses[0].at_ms <= seen.presses[2].at_ms);
     }
 
+    /// N5: the key that empties a box a stale paste is in goes with the paste, as its
+    /// `clearFirst`; the rig counts it as the key it presses, as it does `pane.input`'s.
+    #[test]
+    fn the_key_that_goes_with_a_paste_as_its_clear_first_is_kept_as_a_press_once_the_host_admits_it(
+    ) {
+        let shared = Shared::default();
+        let (host, host_lines, daemon, _daemon_lines) = sinks();
+        for (id, body) in [
+            (
+                "n-3",
+                json!({"id":"p1-zeus","generation":1,"body":"words","clearFirst":"\u{3}"}),
+            ),
+            (
+                "n-4",
+                json!({"id":"p1-zeus","generation":1,"body":"words","clearFirst":"\u{3}"}),
+            ),
+            ("n-5", json!({"id":"p1-zeus","generation":1,"body":"words"})),
+        ] {
+            let line =
+                json!({"v":1,"id":id,"kind":"req","op":"pane.write_paste","body":body}).to_string();
+            shared.route_daemon(&line, &host, &daemon);
+            assert_eq!(
+                host_lines.recv_timeout(Duration::from_secs(10)).unwrap(),
+                line
+            );
+        }
+        assert!(
+            shared.seen().presses.is_empty(),
+            "nothing is pressed until the host admits the paste"
+        );
+        // The host admits the first and refuses the second; the third had no key.
+        for (id, ok) in [("n-3", true), ("n-4", false), ("n-5", true)] {
+            let answer =
+                json!({"v":1,"id":id,"kind":"res","op":"pane.write_paste","body":{"ok":ok}})
+                    .to_string();
+            shared.route_host(&answer, &host, &daemon);
+        }
+        let seen = shared.seen();
+        let kept: Vec<(&str, &[u8])> = seen
+            .presses
+            .iter()
+            .map(|press| (press.pane.as_str(), press.bytes.as_slice()))
+            .collect();
+        assert_eq!(
+            kept,
+            [("p1-zeus", &[3][..])],
+            "one press, of the paste the host admitted"
+        );
+    }
+
     #[test]
     fn the_answer_to_a_request_of_the_cases_stops_where_it_is_read() {
         let shared = Shared::default();
@@ -1028,6 +1287,72 @@ mod tests {
         assert_eq!(
             passed,
             [printed.to_string(), more.to_string(), exit.to_string()]
+        );
+    }
+
+    #[test]
+    fn every_cursor_query_in_a_joined_frame_gets_a_reply() {
+        let shared = Shared::default();
+        let (host, host_lines, daemon, _) = sinks();
+        let printed = json!({
+            "v": 1, "id": "e-1", "kind": "evt", "op": "pane.output",
+            "body": {"id": "p1-chief", "generation": 5, "bytes": [27, 91, 54, 110, 27, 91, 54, 110]},
+        });
+        shared.route_host(&printed.to_string(), &host, &daemon);
+        for _ in 0..2 {
+            let line = host_lines
+                .recv_timeout(Duration::from_secs(2))
+                .expect("one reply per query");
+            let reply: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(reply["op"], "pane.reply");
+            assert_eq!(
+                reply["body"],
+                json!({"id": "p1-chief", "generation": 5, "bytes": [27, 91, 49, 59, 49, 82]})
+            );
+        }
+        assert!(host_lines.recv_timeout(Duration::from_millis(100)).is_err());
+    }
+
+    #[test]
+    fn a_split_cursor_query_is_kept_for_its_own_window_and_generation() {
+        let shared = Shared::default();
+        let (host, host_lines, daemon, _) = sinks();
+        let printed = |id: &str, generation: u64, bytes: &[u8]| {
+            json!({
+                "v": 1, "id": "e-1", "kind": "evt", "op": "pane.output",
+                "body": {"id": id, "generation": generation, "bytes": bytes},
+            })
+        };
+        for frame in [
+            printed("p1-chief", 5, b"\x1b["),
+            printed("p1-other", 5, b"6n"),
+            printed("p1-chief", 6, b"6n"),
+            printed("p1-chief", 5, b"6n"),
+        ] {
+            shared.route_host(&frame.to_string(), &host, &daemon);
+        }
+        let line = host_lines
+            .recv_timeout(Duration::from_secs(2))
+            .expect("reply to split query");
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(reply["op"], "pane.reply");
+        assert_eq!(
+            reply["body"],
+            json!({"id": "p1-chief", "generation": 5, "bytes": [27, 91, 49, 59, 49, 82]})
+        );
+        assert!(host_lines.recv_timeout(Duration::from_millis(100)).is_err());
+
+        shared.route_host(
+            &printed("p1-chief", 5, b"\x1b[").to_string(),
+            &host,
+            &daemon,
+        );
+        let exit = json!({"v": 1, "id": "e-2", "kind": "evt", "op": "pane.exit", "body": {"id": "p1-chief", "generation": 5}});
+        shared.route_host(&exit.to_string(), &host, &daemon);
+        shared.route_host(&printed("p1-chief", 5, b"6n").to_string(), &host, &daemon);
+        assert!(
+            host_lines.recv_timeout(Duration::from_millis(100)).is_err(),
+            "a retired prefix was reused"
         );
     }
 

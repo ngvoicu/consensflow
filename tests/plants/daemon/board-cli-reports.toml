@@ -223,11 +223,13 @@ file = "crates/cf-ledger/src/tasks/editing.rs"
 find = '''
         store.participant_by_handle(project_id, by)?;
         let task = store.task_row(project_id, number)?;
+        require_decider_by(store, project_id, &task, by, "edit")?;
         if task.title != title {
 '''
 replace = '''
         store.participant_by_handle(project_id, by)?;
         let task = store.task_row(project_id, number)?;
+        require_decider_by(store, project_id, &task, by, "edit")?;
         require_task_state(&task, &["open", "queued", "paused"], "retitle")?;
         if task.title != title {
 '''
@@ -270,8 +272,8 @@ runs = ["bcr-daemon-verbs"]
 
 [[plant.edit]]
 file = "crates/cf-daemon/src/api/routes/task.rs"
-find = "        no_words && edit.tier.is_none() && edit.needs.is_none() && edit.before.is_none()\n"
-replace = "        false && no_words && edit.tier.is_none() && edit.needs.is_none() && edit.before.is_none()\n"
+find = "        no_words\n            && edit.tier.is_none()\n            && edit.purpose.is_none()\n            && edit.needs.is_none()\n            && edit.before.is_none()\n"
+replace = "        false && no_words\n            && edit.tier.is_none()\n            && edit.purpose.is_none()\n            && edit.needs.is_none()\n            && edit.before.is_none()\n"
 
 [[plant]]
 name = "cli reports 1118 title: the API gives no title with the words of a reopen or a resume"

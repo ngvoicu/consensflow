@@ -63,19 +63,16 @@
 //!   switches none off. ConsensFlow's own hooks come from `--settings`, not
 //!   from MCP.
 
-use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use cf_base::env::Env;
-use cf_base::js;
 use cf_base::text::window_text;
 use cf_proto::agents::Harness;
 use cf_proto::models::ModelListing;
 use cf_proto::panes::{HumanInput, Servers};
 use cf_proto::specs::Variant;
-use serde_json::Value;
 
 use super::status::{self, State, Status};
 use super::stopped::{self, Pressed};
@@ -90,12 +87,17 @@ use crate::records::{Boundary, Options, Reading, Settlement};
 use crate::seams::processes::Processes;
 use crate::seams::{self, Entropy, Services, Time};
 use crate::shared::admission::admission;
-use crate::shared::input_box::{self, InputBox, Unsent};
+use crate::shared::input_box;
 use crate::shared::left_open::LeftOpen;
+use crate::shared::look::{Look, PasteLicence, NO_LOOK};
 use crate::shared::record_state::{observed_from, switched_to};
 use crate::shared::resumable::transcript_kept;
 use crate::shared::trust;
 use crate::shared::{compacting, pane, specmint, window_args};
+
+/// What a look says when a follow overtook it: the window shows another conversation than the
+/// one its answers were asked for, and the pass that asked takes no answer.
+const OVERTAKEN: &str = "the window followed another conversation while it was looked at";
 
 /// What every window's Claude Code is started with in its environment, for its launch alone:
 /// no survey of its own (Claude Code 2.1.317's session survey "How is Claude doing this
@@ -242,30 +244,49 @@ impl Adapter for ClaudeAdapter {
     }
     fn prepare<'a>(&'a self, launch: &'a Launch<'a>) -> Work<'a, Result<Prepared, String>> {
         Box::pin(async move {
-            let executable = executable(Harness::Claude, &self.env)?;
-            let settings = install::settings(
+            // The program, the launch's files and what Claude Code will ask of the project's
+            // folder are found and written on the plan's own thread: each can wait, and the
+            // engine's thread must not (T-2203).
+            let pane_cf = self.pane_cf.clone();
+            let (executable, settings, role, added, trusts) = crate::shared::off_thread::plan(
                 &self.env,
-                launch.id,
-                launch.role != "chief",
-                launch.compaction,
-                launch.advisor_off,
-                launch.suggestion_off,
-                &self.pane_cf,
-                Some(launch.directory),
-            )?;
-            let role = install::role(&self.env, launch)?;
-            // Only the directories made by this launch's role writer and Specmint
-            // writer can be approved in Claude's added-directory dialog.
-            let mut added: Vec<String> = role
-                .windows(2)
-                .filter(|pair| pair[0] == "--add-dir")
-                .map(|pair| pair[1].clone())
-                .collect();
-            let real: Vec<String> = added
-                .iter()
-                .filter_map(|folder| crate::shared::directory::real_path(folder).ok())
-                .collect();
-            added.extend(real);
+                launch,
+                crate::shared::off_thread::step::CLAUDE,
+                move |env, launch| {
+                    let executable = executable(Harness::Claude, env)?;
+                    let settings = install::settings(
+                        env,
+                        launch.id,
+                        launch.seat().is_member(),
+                        launch.compaction,
+                        launch.advisor_off,
+                        launch.suggestion_off,
+                        &pane_cf,
+                        Some(launch.directory),
+                    )?;
+                    let role = install::role(env, launch)?;
+                    // Only the directories made by this launch's role writer and Specmint
+                    // writer can be approved in Claude's added-directory dialog.
+                    let mut added: Vec<String> = role
+                        .windows(2)
+                        .filter(|pair| pair[0] == "--add-dir")
+                        .map(|pair| pair[1].clone())
+                        .collect();
+                    let real: Vec<String> = added
+                        .iter()
+                        .filter_map(|folder| crate::shared::directory::real_path(folder).ok())
+                        .collect();
+                    added.extend(real);
+                    Ok::<_, String>((
+                        executable,
+                        settings,
+                        role,
+                        added,
+                        trust::trusts(launch.directory),
+                    ))
+                },
+            )
+            .await??;
             // Claude keeps a conversation only once something was said in
             // it, and what it kept can be gone since: the engine asks
             // `resumable` first, but a transcript that is not there has
@@ -286,7 +307,7 @@ impl Adapter for ClaudeAdapter {
             // The Claudes that show the conversation before this window exists:
             // none of them is the window's.
             let holders = if resumable {
-                status::holders(&statuses, &session)
+                self.records.claude_holders(&statuses, &session).await
             } else {
                 Some(Vec::new())
             };
@@ -354,15 +375,15 @@ impl Adapter for ClaudeAdapter {
                     records: Rc::clone(&self.records),
                     time: Rc::clone(&self.time),
                     statuses,
+                    env: self.env.clone(),
                     session: RefCell::new(session),
+                    generation: Cell::new(0),
                     pid: Cell::new(None),
                     claude_pid: Cell::new(None),
                     asked: RefCell::new(None),
                     pressed: RefCell::new(None),
                     restored: Cell::new(false),
                     put_back: Cell::new(false),
-                    clear_first: Cell::new(false),
-                    read_empty: Cell::new(None),
                     input: RefCell::new(None),
                     left_open: RefCell::new(left_open),
                     over_since: RefCell::new(None),
@@ -374,7 +395,7 @@ impl Adapter for ClaudeAdapter {
                         .and_then(|agent| agent.model)
                         .filter(|model| !model.is_empty())
                         .map(str::to_owned),
-                    trusts: trust::trusts(launch.directory),
+                    trusts,
                     added,
                     directory: launch.directory.to_owned(),
                     hook_ask_ms: self
@@ -461,9 +482,16 @@ struct ClaudeWindow {
     records: Rc<dyn Records>,
     time: Rc<dyn Time>,
     statuses: String,
+    /// The environment the window was launched with, which says how long a read of the
+    /// project's folder is waited for.
+    env: Env,
     /// The conversation the window shows: its launch's, or the one it was
     /// followed to.
     session: RefCell<String>,
+    /// How many times the window has followed a conversation: what a look's answers were asked
+    /// for, and are used only while it stands (P22-1, T-2052 and T-2081: a worker's reply for the
+    /// conversation the window left must not mark the one it shows now, nor give its transcript).
+    generation: Cell<u64>,
     /// The pane's own child, once the host named it.
     pid: Cell<Option<u32>>,
     /// The Claude whose status first named the window's conversation.
@@ -479,13 +507,6 @@ struct ClaudeWindow {
     /// The latest look read the window at rest after a command Claude put back in
     /// its input box (a compaction cancelled with Escape, `Lines::put_back`).
     put_back: Cell<bool>,
-    /// The latest readiness read that command still in the box on the screen, with
-    /// no key of the human's since: the delivery's paste clears it first.
-    clear_first: Cell<bool>,
-    /// The human's keys left something unsent by the pane host's count, and the
-    /// latest readiness read the input box empty on the screen, at this count of
-    /// their keys: the delivery's paste says so ([`Unsent::ReadEmpty`]).
-    read_empty: Cell<Option<u64>>,
     /// What the pane host said of the human's input at the latest readiness, where it
     /// read a snapshot of the pane ([`Window::human_input`]).
     input: RefCell<Option<HumanInput>>,
@@ -556,14 +577,13 @@ impl ClaudeWindow {
         }
     }
 
-    /// Claude's status of the window's process: the pane's own child's,
-    /// when the host named it and Claude keeps one, else the status of the
+    /// Claude's status of the window's process, from the statuses of every Claude: the pane's
+    /// own child's, when the host named it and Claude keeps one, else the status of the
     /// process that first named the window's conversation, but one that showed
     /// it before the window opened (`before`): that Claude is another's, the
     /// human's outside ConsensFlow or the program before the window's, however
     /// Claude's statuses are listed (T-800).
-    fn status(&self) -> Option<Status> {
-        let statuses = status::statuses(&self.statuses);
+    fn status_of(&self, statuses: &[(u32, Status)]) -> Option<Status> {
         let of = |pid: u32| {
             statuses
                 .iter()
@@ -584,12 +604,22 @@ impl ClaudeWindow {
         self.claude_pid.get().and_then(of)
     }
 
-    /// Whether another Claude than the window's shows its conversation now: one
-    /// that showed it before the window was opened, or a second beside the
-    /// window's own. Which of two is the window's need not be known.
-    fn shares(&self) -> bool {
-        let session = self.session.borrow();
-        status::holders(&self.statuses, &session).is_some_and(|holders| {
+    /// Claude's status of the window's process, asked of the worker once: none to tell where a
+    /// follow overtook the ask ([`OVERTAKEN`]), as it does a look's.
+    async fn status(&self) -> Result<Option<Status>, String> {
+        let generation = self.generation.get();
+        let statuses = self.records.claude_statuses(&self.statuses).await;
+        if generation != self.generation.get() {
+            return Err(OVERTAKEN.to_owned());
+        }
+        Ok(self.status_of(&statuses))
+    }
+
+    /// Whether another Claude than the window's shows its conversation, from the holders of it:
+    /// one that showed it before the window was opened, or a second beside the window's own.
+    /// Which of two is the window's need not be known.
+    fn shares_of(&self, holders: Option<Vec<u32>>) -> bool {
+        holders.is_some_and(|holders| {
             let before = self.before.borrow();
             holders.len() > 1 || holders.iter().any(|pid| before.contains(pid))
         })
@@ -611,24 +641,6 @@ impl ClaudeWindow {
             .as_ref()
             .is_some_and(|pressed| pressed.stopped(record, self.time.wall_ms()))
     }
-
-    /// Whether a paste may go in after a compaction the human cancelled, the
-    /// human's keys having left nothing unsent: the box on the screen empty, or
-    /// holding what Claude put back, which the paste clears first (one Ctrl+C,
-    /// only where the box shows text: at an empty box a second one in a row ends
-    /// Claude). A box the screen does not show holds the paste as the human's own
-    /// words do, for the `/compact` they typed may be there unsent, and the board
-    /// tells them so (`holding`).
-    async fn put_back_cleared(&self, host: &dyn PaneHost, pane: &Pane) -> Readiness {
-        match input_box::on_screen(host, pane, Harness::Claude).await {
-            Some(InputBox::Empty) => Readiness::Ready,
-            Some(InputBox::Holds) => {
-                self.clear_first.set(true);
-                Readiness::Ready
-            }
-            None => Readiness::Held(Held::Unsent),
-        }
-    }
 }
 
 impl Window for ClaudeWindow {
@@ -640,6 +652,7 @@ impl Window for ClaudeWindow {
 
     fn follow(&self, session: &str) {
         session.clone_into(&mut self.session.borrow_mut());
+        self.generation.set(self.generation.get() + 1);
         // What was pressed for was a turn of the conversation the window left,
         // and so was the turn its record had open.
         *self.asked.borrow_mut() = None;
@@ -676,6 +689,9 @@ impl Window for ClaudeWindow {
         super::trust::shows_prompt(screen)
     }
 
+    /// Claude Code's offers to install a plugin close by themselves after 30 s, answered
+    /// "timeout" (an LSP plugin, which counts it as ignored) or "no" (a command's hint), as
+    /// 2.1.317's dialog of them draws them (`Zlt=30000`).
     /// Claude Code's offers to install a plugin close by themselves after 30 s, answered
     /// "timeout" (an LSP plugin, which counts it as ignored) or "no" (a command's hint), as
     /// 2.1.317's dialog of them draws them (`Zlt=30000`).
@@ -751,10 +767,6 @@ impl Window for ClaudeWindow {
         }
     }
 
-    fn box_read_empty(&self, snapshot: &serde_json::Value) -> bool {
-        input_box::read_empty(Harness::Claude, snapshot)
-    }
-
     fn names_trust_choices(&self, screen: &[String]) -> bool {
         super::trust::names_choices(screen)
     }
@@ -771,8 +783,17 @@ impl Window for ClaudeWindow {
         super::trust::servers_named(screen)
     }
 
-    fn servers_chosen(&self) -> ServersChosen {
-        trust::chosen(&self.directory)
+    fn servers_chosen(&self) -> Work<'_, Option<ServersChosen>> {
+        let directory = self.directory.clone();
+        Box::pin(async move {
+            crate::shared::off_thread::work(
+                &self.env,
+                crate::shared::off_thread::step::SETTINGS,
+                move |_| trust::chosen(&directory),
+            )
+            .await
+            .ok()
+        })
     }
 
     /// What the box on the screen shows, for the human told of a delivery held for it.
@@ -788,103 +809,66 @@ impl Window for ClaudeWindow {
         self.input.borrow().clone()
     }
 
-    /// A paste waits for the window to be readable, on its conversation,
-    /// with no paste going in, and for what the human typed and did not send,
-    /// unless the input box reads empty on the screen ([`input_box::unsent`]).
-    /// After a compaction the human cancelled, Claude has the `/compact` back in
-    /// its box, which the human's keys never typed: the box on the screen says
-    /// whether it is still there, to be cleared first, and a box that cannot be
-    /// read holds the paste, which would go in behind it (`put_back`).
-    fn ready<'a>(
+    /// A paste waits for the window to be readable, on its conversation: what the human typed
+    /// and did not send, a box that holds a stale message, and every other word of the box
+    /// are the look's licence ([`crate::licence_paste`]), asked of the same look.
+    fn ready_on<'a>(
         &'a self,
-        host: &'a dyn PaneHost,
-        pane: &'a Pane,
+        _host: &'a dyn PaneHost,
+        _pane: &'a Pane,
+        look: Option<&'a Look>,
     ) -> Work<'a, Result<Readiness, String>> {
         Box::pin(async move {
             self.input.replace(None);
-            if self.status().is_some_and(|live| self.elsewhere(&live)) {
+            // A status a follow overtook is none: the paste waits for the next look.
+            let Ok(live) = self.status().await else {
+                return Ok(Readiness::Held(Held::Because(OVERTAKEN.to_owned())));
+            };
+            if live.is_some_and(|live| self.elsewhere(&live)) {
                 return Ok(Readiness::Held(Held::ShowsAnother));
             }
-            let snapshot = pane::snapshot(host, pane)
-                .await
-                .map_err(|failed| failed.message)?;
-            self.input.replace(HumanInput::of(&snapshot));
-            if snapshot.get("ok") != Some(&Value::Bool(true)) {
-                // The host's own word for why, as a template writes it.
-                let said = snapshot
-                    .get("error")
-                    .filter(|error| !error.is_null())
-                    .map_or(Cow::Borrowed("no answer"), |error| js::text(Some(error)));
-                let reason = format!("the window cannot be read: {said}");
-                return Ok(Readiness::Held(Held::Because(reason)));
-            }
-            if js::truthy(snapshot.get("pasteInFlight")) {
-                let reason = "a paste is on its way to the window".to_owned();
-                return Ok(Readiness::Held(Held::Because(reason)));
-            }
-            self.read_empty.set(None);
-            self.clear_first.set(false);
-            if !js::truthy(snapshot.get("unsent")) {
-                return Ok(if self.put_back.get() {
-                    self.put_back_cleared(host, pane).await
-                } else {
-                    Readiness::Ready
-                });
-            }
-            // The count is the human's keys, a guess: the box on the screen says.
-            Ok(
-                match input_box::unsent(host, pane, Harness::Claude, &snapshot).await {
-                    Unsent::ReadEmpty(typed) => {
-                        self.read_empty.set(Some(typed));
-                        Readiness::Ready
-                    }
-                    Unsent::Held => Readiness::Held(Held::Unsent),
-                },
-            )
+            let Some(look) = look else {
+                return Ok(Readiness::Held(Held::Because(NO_LOOK.to_owned())));
+            };
+            self.input.replace(look.human_input());
+            Ok(Readiness::Ready)
         })
     }
 
-    fn deliver<'a>(
+    fn harness(&self) -> Harness {
+        Harness::Claude
+    }
+
+    /// A message an interrupt of ours put back in the box, or a `/compact` the human's cancel
+    /// left: the paste empties it first.
+    fn stale_paste(&self) -> bool {
+        self.restored.get() || self.put_back.get()
+    }
+
+    fn put_back_by_our_stop(&self) -> bool {
+        self.restored.get()
+    }
+
+    fn deliver_on<'a>(
         &'a self,
         host: &'a dyn PaneHost,
         pane: &'a Pane,
         text: &'a str,
+        licence: Option<&'a PasteLicence>,
     ) -> Work<'a, Result<Admission, String>> {
         Box::pin(async move {
-            // A window read at rest by an interrupt of ours has the message it
-            // was given in its input box again, and one the human's cancel left
-            // has the `/compact`: this one would be pasted after it, to go as one.
-            // The box is cleared first, unless the engine just cleared it.
-            if (self.restored.get() || self.clear_first.take()) && !host.cleared() {
-                if let Err(cause) = pane::write_keys(host, pane, &stopped::CLEAR_INPUT).await {
-                    let reason = format!("the window's input box could not be cleared: {cause}");
-                    return Ok(Admission::Refused { reason });
-                }
-            }
-            let read_empty = self.read_empty.take();
-            let sent = pane::write_paste(host, pane, &window_text(text), read_empty).await;
+            let licence = licence.ok_or("a window that takes pastes was given no licence")?;
+            // The key that empties the box first goes with the paste, as its licence says.
+            let sent = pane::write_paste(host, pane, &window_text(text), licence).await;
             let admitted = admission(&sent, "the window refused the paste", false);
             if matches!(admitted, Admission::Admitted { .. }) {
                 // The turn the paste begins is its own: no press was for it.
                 *self.pressed.borrow_mut() = None;
                 self.restored.set(false);
+                self.put_back.set(false);
             }
             Ok(admitted)
         })
-    }
-
-    /// The box as the next paste meets it: one its own hand-over empties first (the
-    /// message an interrupt of ours put back, a `/compact` the human's cancel left, which
-    /// [`ClaudeWindow::ready`] found there) holds nothing the paste would go in behind.
-    fn input_box<'a>(
-        &'a self,
-        host: &'a dyn PaneHost,
-        pane: &'a Pane,
-    ) -> Work<'a, Option<InputBox>> {
-        if self.restored.get() || self.clear_first.get() {
-            return Box::pin(async { Some(InputBox::Empty) });
-        }
-        Box::pin(input_box::on_screen(host, pane, Harness::Claude))
     }
 
     fn observe(&self) -> Work<'_, Result<Observed, String>> {
@@ -892,17 +876,33 @@ impl Window for ClaudeWindow {
             // Claude's status first, then the conversation, which is then
             // never older than Claude's word: the order Node's reads finish
             // in when Claude's few small status files are read before a
-            // transcript is. Kept from Node on purpose until the status read
-            // leaves the event thread (3.5): Node started both at once, and
+            // transcript is. Kept from Node on purpose: Node started both at once, and
             // a transcript its look had read before the status came back
-            // could be older than the status.
-            let live = self.status();
-            if self.shares() {
+            // could be older than the status. The status and the holders are read off the
+            // engine's thread (P22-1), awaited before the transcript is asked for.
+            //
+            // Each answer is of the conversation it was asked for, while the window shows
+            // it: a look that a follow overtook gives no answer (P22-1, T-2052 and T-2081),
+            // asks no more, and the next pass asks afresh. The caller takes it as a look
+            // that could not be made, never as a window at rest.
+            let generation = self.generation.get();
+            let statuses = self.records.claude_statuses(&self.statuses).await;
+            let asked = self.session.borrow().clone();
+            let holders = self.records.claude_holders(&self.statuses, &asked).await;
+            if generation != self.generation.get() {
+                return Err(OVERTAKEN.to_owned());
+            }
+            if self.shares_of(holders) {
                 self.shared.set(true);
             }
-            let session = self.session.borrow().clone();
+            let live = self.status_of(&statuses);
+            let session = asked;
             let options = told(self.relaunched.as_ref(), self.model.as_deref(), &session);
             let reading = self.records.look(Harness::Claude, &session, &options).await;
+            // The transcript is the conversation's it was asked for too.
+            if generation != self.generation.get() {
+                return Err(OVERTAKEN.to_owned());
+            }
             let (empty, settled, agents) = match &*reading {
                 Reading::Known(record) => (
                     record.items.is_empty(),
@@ -913,8 +913,9 @@ impl Window for ClaudeWindow {
             };
             // What the record says of the failure and the quota is the one place's
             // (`observed_from`); what Claude's own status says of the window is set on it.
-            let observed = |settled, over, waiting, took_back, at_prompt| Observed {
+            let observed = |settled, takes_words, over, waiting, took_back, at_prompt| Observed {
                 settled,
+                takes_words,
                 over,
                 waiting,
                 took_back,
@@ -923,9 +924,10 @@ impl Window for ClaudeWindow {
                 ..observed_from(Arc::clone(&reading), None)
             };
             Ok(match live {
-                Some(live) if self.elsewhere(&live) => {
-                    switched_to(observed(false, Over::No, None, false, false), live.session)
-                }
+                Some(live) if self.elsewhere(&live) => switched_to(
+                    observed(false, false, Over::No, None, false, false),
+                    live.session,
+                ),
                 live => {
                     // Claude's own status is the word on whether the window
                     // is at its prompt: a new window has no transcript until
@@ -975,7 +977,28 @@ impl Window for ClaudeWindow {
                     // once it has stood a moment.
                     let at_rest = at_prompt && (settled || empty || left) || by_press;
                     let over = self.held_over(settled && !at_rest);
-                    observed(at_rest, over, waiting, by_press, at_prompt)
+                    // On the Mac, the prompt of a window whose turn an interrupt for a
+                    // tool use ended takes a typed line while a background agent still
+                    // runs and the status says busy (recorded on 2.1.329, T-1857). The
+                    // interrupt's end must have stood (`Over::Held`), the record not be
+                    // another program's too, and no count be written. It is no word for
+                    // results or stops: `settled` stays what it was. Where nothing
+                    // recorded it (Windows, another end of a turn), the words wait.
+                    let after_interrupt = cfg!(target_os = "macos")
+                        && working
+                        && settled
+                        && !agents
+                        && over == Over::Held
+                        && !self.shared.get()
+                        && stopped::ends_in_tool_use_interrupt(&reading);
+                    observed(
+                        at_rest,
+                        at_rest || after_interrupt,
+                        over,
+                        waiting,
+                        by_press,
+                        at_prompt,
+                    )
                 }
             })
         })

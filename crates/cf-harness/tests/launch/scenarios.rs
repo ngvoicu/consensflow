@@ -176,7 +176,27 @@ struct Played {
     driver: Driver<Settled>,
     /// The SQLite stores a scenario writes, by their names.
     dbs: HashMap<String, Connection>,
+    /// The name a recorded status file's name stands for now: Node read every file of the folder,
+    /// the product reads the one each Claude writes, `<pid>.json` (P22-1, round 3).
+    status_files: HashMap<String, String>,
+    /// Whether the scenario's harness is Devin.
+    devin: bool,
     _dir: TempDir,
+}
+
+/// `given`, a recorded answer of a Devin window's snapshot, with its empty box drawn where
+/// it draws no screen of its own and counts nothing of the person's.
+fn at_its_box(given: &Value) -> Value {
+    let mut given = given.clone();
+    // One that counts the person's keys stays unread, as it was held for them.
+    if given.get("ok") == Some(&json!(true))
+        && given.get("bottom").is_none()
+        && given.get("unsent") != Some(&json!(true))
+    {
+        let rule = "─".repeat(40);
+        given["bottom"] = json!([format!("{rule} (normal) ─"), "❭", rule]);
+    }
+    given
 }
 
 /// A scenario's answer to a host request: at once, failing, or held.
@@ -437,6 +457,9 @@ fn admission(admission: &Admission) -> Value {
         Admission::Admitted { queued: true } => json!({ "admitted": true, "queued": true }),
         Admission::Refused { reason } => json!({ "admitted": false, "reason": reason }),
         Admission::Busy { reason } => json!({ "admitted": false, "busy": true, "reason": reason }),
+        Admission::LookAgain { reason } => {
+            json!({ "admitted": false, "lookAgain": true, "reason": reason })
+        }
         Admission::Uncertain { reason } => json!({ "admitted": null, "reason": reason }),
     }
 }
@@ -534,12 +557,20 @@ fn script(played: &mut Played, step: &Value) {
         played.fakes.loopback.serve(route, answers);
     }
     script_children(played, step);
+    let devin = played.devin;
     for (op, answers) in step["answers"].as_object().into_iter().flatten() {
         let answers: Vec<Answer> = answers
             .as_array()
             .unwrap()
             .iter()
-            .map(|given| answer(&played.names, given))
+            .map(|given| match given {
+                // Recorded before looks: a Devin window whose answer draws nothing is one at
+                // rest at its empty box, where Devin is given `/bypass` (N17).
+                given if devin && op == "pane.snapshot" => {
+                    answer(&played.names, &at_its_box(given))
+                }
+                given => answer(&played.names, given),
+            })
             .collect();
         played.host.answer(op, answers);
     }
@@ -573,7 +604,20 @@ fn begin_asking(played: &mut Played, id: usize, step: &Value) {
         });
     } else if let Some(text) = text(&step["deliver"]) {
         played.driver.begin(id, async move {
-            let outcome = window.deliver(&*host, &pane, &text).await;
+            // The goldens were recorded before looks: a paste goes in on a licence that stands
+            // for the look the scripted host's silence implies (and carries no more than the
+            // paste did then: the request below drops what a look added).
+            let licence = cf_harness::PasteLicence::Go {
+                at: cf_harness::At {
+                    seen: "0000000000000000".to_owned(),
+                    typed: 0,
+                },
+                read_empty: None,
+                clear_first: None,
+            };
+            let outcome = window
+                .deliver_on(&*host, &pane, &text, Some(&licence))
+                .await;
             (settled(outcome, |outcome| admission(&outcome)), None)
         });
     } else if step.get("started").is_some() {
@@ -911,7 +955,14 @@ fn set_up(played: &mut Played, step: &Value) -> bool {
     }
     if step.get("remove").is_some() {
         let file = names.real(&step["remove"]);
-        let _ = fs::remove_file(file.as_str().unwrap());
+        let mut file = PathBuf::from(file.as_str().unwrap());
+        let renamed = file
+            .file_name()
+            .and_then(|name| played.status_files.get(&*name.to_string_lossy()));
+        if let Some(renamed) = renamed {
+            file.set_file_name(renamed);
+        }
+        let _ = fs::remove_file(file);
         return true;
     }
     if step.get("status").is_some() || step.get("statusText").is_some() {
@@ -923,7 +974,9 @@ fn set_up(played: &mut Played, step: &Value) -> bool {
         ]);
         fs::create_dir_all(&folder).unwrap();
         if let Some(text) = step["statusText"].as_str() {
-            let file = path::join(&[&folder, step["file"].as_str().unwrap()]);
+            // Its text is of the test's own process, under the name that process has.
+            let own = names.real_text("$PID");
+            let file = path::join(&[&folder, &format!("{own}.json")]);
             fs::write(file, names.real_text(text)).unwrap();
             return true;
         }
@@ -939,9 +992,13 @@ fn set_up(played: &mut Played, step: &Value) -> bool {
                 .filter(|(key, _)| *key != "pid")
                 .map(|(key, value)| (key.clone(), value.clone())),
         );
-        let named = step["file"]
-            .as_str()
-            .map_or_else(|| format!("{pid}.json"), str::to_owned);
+        // Under the name Claude writes it by, whatever name the recording gave it.
+        let named = format!("{pid}.json");
+        if let Some(recorded) = step["file"].as_str() {
+            played
+                .status_files
+                .insert(recorded.to_owned(), named.clone());
+        }
         let file = path::join(&[&folder, &named]);
         fs::write(file, serde_json::to_string(&Value::Object(row)).unwrap()).unwrap();
         return true;
@@ -1018,7 +1075,17 @@ fn record(played: &mut Played, index: usize, step: &Value) -> Value {
         .host
         .take_asked()
         .into_iter()
-        .map(|(op, body)| json!({ "op": op, "body": body }))
+        .map(|(op, mut body)| {
+            if let Some(body) = body.as_object_mut().filter(|_| op == "pane.write_paste") {
+                body.remove("at");
+                body.remove("typed");
+            }
+            // A look asks for the screen's last lines: the recording asked for none.
+            if let Some(body) = body.as_object_mut().filter(|_| op == "pane.snapshot") {
+                body.remove("bottom");
+            }
+            json!({ "op": op, "body": body })
+        })
         .collect();
     fields.insert("requests".to_owned(), json!(asked));
     let fetches: Vec<Value> = played
@@ -1177,6 +1244,8 @@ pub(crate) fn play(scenario: &Value) -> Vec<Value> {
     let services = fakes.services(&env_vars, &root);
     let adapter = adapter(scenario["harness"].as_str().unwrap(), &services);
     let mut played = Played {
+        devin: scenario["harness"] == "devin",
+        status_files: HashMap::new(),
         _dir: dir,
         _other: other,
         names,
@@ -1242,6 +1311,15 @@ fn differs(step: &Value, index: u64, record: &Value, node: &Value) -> Option<Str
     (rest != node_rest).then(|| format!("\n  rust {rest}\n  node {node_rest}"))
 }
 
+/// Scenarios left unplayed on purpose, each with why: Node read every file of Claude's status
+/// folder and the product reads the one each Claude writes, `<pid>.json` (P22-1, round 3), so
+/// where a scenario's answer is the order of two files that one process wrote there is no such
+/// file to put in that order, and the order of two pids' names is the machine's. The rule it
+/// holds, a process keeps its first place with its last file's status, is
+/// `claude::status::tests::only_a_file_named_by_digits_is_read_and_a_process_keeps_its_first_place`.
+const UNPLAYED: [&str; 1] =
+    ["claude: a Claude keeps its place among the files, with its last file's status"];
+
 #[test]
 fn every_scenario_plays_as_node_played_it() {
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
@@ -1259,6 +1337,9 @@ fn every_scenario_plays_as_node_played_it() {
     let mut differ = Vec::new();
     for scenario in &scenarios {
         let name = scenario["name"].as_str().unwrap();
+        if UNPLAYED.contains(&name) {
+            continue;
+        }
         let records = play(scenario);
         let expected = scenario["records"].as_array().unwrap();
         if records.len() != expected.len() {

@@ -69,8 +69,8 @@ pub fn claude_computer_use_decline(
 }
 
 pub use admin::{
-    Asked, BodyEnding, Delivery, Response, Said, ScriptedCapture, ScriptedLatest, ScriptedNetwork,
-    Told,
+    Asked, BodyEnding, CaptureAsProcesses, Delivery, Response, Said, ScriptedCapture,
+    ScriptedLatest, ScriptedNetwork, Told,
 };
 pub use children::{called, name, named, ChildScript, Ends, ScriptedProcesses};
 pub use paste::paste_answers;
@@ -341,8 +341,12 @@ pub struct LocalRecords {
     env: Env,
     time: Rc<dyn Time>,
     cache: RefCell<Cache>,
+    /// The scanner of Claude's statuses, as the worker's is (it keeps nothing between looks).
+    scanner: RefCell<crate::claude::Scanner>,
     hold: Cell<bool>,
     held: RefCell<VecDeque<HeldLook>>,
+    /// The answers of the holders' scan wait here once taken, as a worker's pending reply does.
+    holders_held: RefCell<Option<Rc<Latch>>>,
 }
 
 /// A look held: the work it belongs to, and the latch that releases it.
@@ -360,8 +364,23 @@ impl LocalRecords {
             env,
             time,
             cache: RefCell::new(cache),
+            scanner: RefCell::default(),
             hold: Cell::new(false),
             held: RefCell::new(VecDeque::new()),
+            holders_held: RefCell::new(None),
+        }
+    }
+
+    /// The holders' scans to come take their answer at once and hand it over only when
+    /// [`LocalRecords::release_holders`] says: a worker's reply that is on its way.
+    pub fn hold_holders(&self) {
+        *self.holders_held.borrow_mut() = Some(Rc::new(Latch::default()));
+    }
+
+    /// Hands over the answers held, and holds no more.
+    pub fn release_holders(&self) {
+        if let Some(latch) = self.holders_held.borrow_mut().take() {
+            latch.open();
         }
     }
 
@@ -390,6 +409,28 @@ impl LocalRecords {
 }
 
 impl Records for LocalRecords {
+    fn claude_statuses<'a>(
+        &'a self,
+        folder: &'a str,
+    ) -> Work<'a, Vec<(u32, crate::contract::ProcessStatus)>> {
+        Box::pin(async move { self.scanner.borrow_mut().statuses(folder) })
+    }
+
+    fn claude_holders<'a>(
+        &'a self,
+        folder: &'a str,
+        session: &'a str,
+    ) -> Work<'a, Option<Vec<u32>>> {
+        let held = self.holders_held.borrow().clone();
+        Box::pin(async move {
+            let answer = self.scanner.borrow_mut().holders(folder, session);
+            if let Some(latch) = held {
+                Flagged(latch).await;
+            }
+            answer
+        })
+    }
+
     fn look<'a>(
         &'a self,
         harness: Harness,
@@ -660,12 +701,74 @@ impl<F: Fn(&str) -> Result<Value, HostError>> PaneHost for AnsweringHost<F> {
     }
 }
 
-/// `work`, done: it must not wait on anything, and a test that gave it
-/// something to wait on uses a [`Driver`].
+/// `work`, done: it must not wait on anything a test did not give it, and a test that gave it
+/// something to wait on uses a [`Driver`]. What a launch's plan makes on a thread of its own
+/// (`shared::off_thread`) is waited for, as the engine's thread waits for it: the work is polled
+/// again only once it was woken, and one that is pending with no call of its own outstanding and
+/// no wake fails at once.
 pub fn finished<T>(mut work: Work<'_, T>) -> T {
-    match work.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
-        Poll::Ready(value) => value,
-        Poll::Pending => panic!("work that waited on nothing it was given"),
+    let woken = std::sync::Arc::new(Woken::new());
+    let waker = Waker::from(std::sync::Arc::clone(&woken));
+    let mut context = Context::from_waker(&waker);
+    loop {
+        crate::shared::off_thread::took_awaiting();
+        if let Poll::Ready(value) = work.as_mut().poll(&mut context) {
+            return value;
+        }
+        assert!(
+            woken.wait(crate::shared::off_thread::took_awaiting()),
+            "work that waited on nothing it was given"
+        );
+    }
+}
+
+/// How long a wake of work that waits on a thread of its own is waited for.
+const WOKEN_WITHIN: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// A wake, remembered: the thread that polls waits for it and for nothing else.
+struct Woken {
+    thread: std::thread::Thread,
+    woken: std::sync::atomic::AtomicBool,
+}
+
+impl Woken {
+    fn new() -> Self {
+        Self {
+            thread: std::thread::current(),
+            woken: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    /// Whether a wake came since the last look, which takes it.
+    fn took(&self) -> bool {
+        self.woken.swap(false, std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Waits for the next wake, one already there is taken: whether one came. None is waited
+    /// for where the polls found no call of theirs outstanding (`awaiting`), which a wake could
+    /// come from; a call that does not end in [`WOKEN_WITHIN`] fails the test.
+    fn wait(&self, awaiting: bool) -> bool {
+        let began = std::time::Instant::now();
+        loop {
+            if self.took() {
+                return true;
+            }
+            if !awaiting {
+                return false;
+            }
+            assert!(
+                began.elapsed() < WOKEN_WITHIN,
+                "a call made off the thread did not end in its time"
+            );
+            std::thread::park_timeout(std::time::Duration::from_millis(10));
+        }
+    }
+}
+
+impl std::task::Wake for Woken {
+    fn wake(self: std::sync::Arc<Self>) {
+        self.woken.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.thread.unpark();
     }
 }
 
@@ -716,13 +819,17 @@ impl<T> Driver<T> {
     }
 
     /// Runs every begun work until none moves: what settled, in the order
-    /// it was begun.
+    /// it was begun. What waits on a thread of its own (`shared::off_thread`) is waited
+    /// for, by its wake: nothing else wakes work polled by hand.
     pub fn run(&mut self) -> Vec<(usize, T)> {
-        let mut context = Context::from_waker(Waker::noop());
+        let woken = std::sync::Arc::new(Woken::new());
+        let waker = Waker::from(std::sync::Arc::clone(&woken));
+        let mut context = Context::from_waker(&waker);
         let mut settled = Vec::new();
         loop {
             let mut moved = false;
             let mut index = 0;
+            crate::shared::off_thread::took_awaiting();
             while index < self.begun.len() {
                 POLLING.with(|polling| polling.set(Some(self.begun[index].0)));
                 let polled = self.begun[index].1.as_mut().poll(&mut context);
@@ -735,7 +842,12 @@ impl<T> Driver<T> {
                     index += 1;
                 }
             }
-            if !moved {
+            let awaiting = crate::shared::off_thread::took_awaiting();
+            if moved || woken.took() {
+                continue;
+            }
+            // What was polled waits on no call of its own: nothing here will wake it.
+            if !woken.wait(awaiting) {
                 return settled;
             }
         }
@@ -907,9 +1019,155 @@ impl Drop for OtherProcess {
     }
 }
 
+/// A look at `pane` taken from what a test's scripted `host` answers to `pane.snapshot`: where
+/// the answer names no `seen`, `typed` or `bottom`, they are given (a `seen` made of the lines and
+/// the cursor, as the real host's is), so that an answer a test wrote before looks existed reads
+/// as the look it stands for. A host that does not answer, or says not ok, gives none.
+pub async fn look_of_scripted(
+    host: &dyn PaneHost,
+    pane: &Pane,
+) -> Result<crate::Look, crate::NoLook> {
+    use std::hash::{Hash, Hasher};
+    let request = serde_json::json!({
+        "id": pane.id, "generation": pane.generation, "bottom": cf_proto::panes::BOTTOM_LINES,
+    });
+    let mut snapshot = host
+        .request("pane.snapshot", request)
+        .await
+        .map_err(|_| crate::NoLook::NoAnswer)?;
+    if let Some(answer) = snapshot.as_object_mut() {
+        answer
+            .entry("bottom")
+            .or_insert_with(|| serde_json::json!([]));
+        answer
+            .entry("typed")
+            .or_insert_with(|| serde_json::json!(0));
+        // A host that says nothing of whether it is current is read as current.
+        answer
+            .entry("outputCaughtUp")
+            .or_insert_with(|| serde_json::json!(true));
+        // A host that says nothing of its screen's quiet is read as one long still.
+        answer
+            .entry("screenQuietMs")
+            .or_insert_with(|| serde_json::json!(60_000));
+        if !answer.contains_key("seen") {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            answer["bottom"].to_string().hash(&mut hasher);
+            answer
+                .get("cursor")
+                .map(ToString::to_string)
+                .hash(&mut hasher);
+            answer.insert(
+                "seen".to_owned(),
+                serde_json::json!(format!("{:016x}", hasher.finish())),
+            );
+        }
+    }
+    crate::Look::of(&snapshot)
+}
+
+/// What a prepared launch is to the window it opens, as one line each: its arguments, what its
+/// environment adds and drops, the conversation it opens on, and the whole of each file those
+/// name. A launch of `role` and one of another have the role's name in a path
+/// (`consensflow-<role>`) and nowhere else where they are the same window, so the name is
+/// said as `ROLE` and the home it is made in `HOME`, and two launches that differ in nothing else read the same: the proof that
+/// a harness's adapter opens a lead's window as the chief's and never as a member's.
+pub fn shape_of(plan: &crate::contract::Prepared, role: &str, home: &str) -> Vec<String> {
+    // The role's name in a path and in the sentence a sub-agent is told (`ConsensFlow <role>`),
+    // and a session's token, which each launch draws anew.
+    let said = |text: &str| {
+        let canonical = fs::canonicalize(home).map_or_else(
+            |_| home.to_owned(),
+            |home| home.to_string_lossy().into_owned(),
+        );
+        // A Windows home is also written with forward slashes, and inside JSON with its
+        // backslashes doubled.
+        let mut text = text.to_owned();
+        for spelled in [canonical.as_str(), home] {
+            for form in [
+                spelled.to_owned(),
+                spelled.replace('\\', "/"),
+                spelled.replace('\\', "\\\\"),
+            ] {
+                text = text.replace(&form, "HOME");
+            }
+        }
+        let text = text
+            .replace(&format!("consensflow-{role}"), "consensflow-ROLE")
+            .replace(&format!("ConsensFlow {role};"), "ConsensFlow ROLE;");
+        let mut said = String::new();
+        let mut rest = text.as_str();
+        while let Some(at) = rest.find("\"token\":\"") {
+            let from = at + "\"token\":\"".len();
+            said.push_str(&rest[..from]);
+            said.push('…');
+            rest = &rest[from..];
+            rest = rest.find('"').map_or("", |end| &rest[end..]);
+        }
+        said + rest
+    };
+    let mut shape = Vec::new();
+    let files = |value: &str, shape: &mut Vec<String>| {
+        let path = Path::new(value);
+        if path.is_file() {
+            if let Ok(content) = fs::read_to_string(path) {
+                shape.push(format!("file {}: {}", said(value), said(&content)));
+            }
+        }
+    };
+    for word in &plan.argv {
+        shape.push(format!("arg {}", said(word)));
+        files(word, &mut shape);
+    }
+    for (name, value) in &plan.env {
+        shape.push(format!("env {name}={}", said(value)));
+        files(value, &mut shape);
+    }
+    for name in &plan.drop_env {
+        shape.push(format!("drop {name}"));
+    }
+    shape.push(format!("session {:?}", plan.native_session));
+    shape
+}
+
+/// Panics naming each line of `shape` that `other` lacks and the reverse, where the two differ.
+#[track_caller]
+pub fn assert_same_shape(shape: &[String], other: &[String]) {
+    if shape == other {
+        return;
+    }
+    let lacks = |from: &[String], to: &[String]| {
+        from.iter()
+            .filter(|line| !to.contains(line))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    panic!(
+        "the two launches differ:\n only in the first: {:#?}\n only in the second: {:#?}",
+        lacks(shape, other),
+        lacks(other, shape)
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A future that is pending with nobody to wake it must fail at once, never be polled again
+    /// and pass (T-2232, finding 8).
+    #[test]
+    #[should_panic(expected = "work that waited on nothing it was given")]
+    fn work_pending_with_no_wake_fails_though_it_would_be_ready_when_polled_again() {
+        let mut polls = 0;
+        finished(Box::pin(std::future::poll_fn(move |_| {
+            polls += 1;
+            if polls == 1 {
+                Poll::Pending
+            } else {
+                Poll::Ready(())
+            }
+        })));
+    }
 
     #[test]
     fn a_sleep_ends_when_the_clock_reaches_it_and_one_given_up_is_forgotten() {

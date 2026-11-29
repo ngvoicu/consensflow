@@ -29,7 +29,12 @@ pub fn numbers(list: &[Value]) -> impl Iterator<Item = Cow<'_, str>> {
 /// JavaScript printed it.
 pub fn a_pool(pool: Option<&Value>, tier: Option<&Value>) -> String {
     match pool {
-        Some(Value::String(pool)) if cf_ledger::roles::untiered(pool) => {
+        // A role with no tier, or a task from before the roles had tiers: said by its name.
+        Some(Value::String(pool))
+            if cf_ledger::roles::untiered(pool)
+                || (cf_ledger::roles::is_role(pool)
+                    && matches!(tier, None | Some(Value::Null))) =>
+        {
             cf_ledger::roles::a_pool(Some(pool), None)
         }
         pool => format!(
@@ -74,11 +79,17 @@ pub fn task_line(task: &Value) -> String {
 /// telling its chief (`aside`, while it holds: a note that asks no decision is not typed into
 /// the chief's window): `paused · its window stays open …`.
 fn state_with_aside(task: &Value) -> String {
-    match task.get("aside").and_then(Value::as_str) {
+    let state = match task.get("aside").and_then(Value::as_str) {
         Some(aside) if !aside.is_empty() => {
             format!("{} · {aside}", js::text(task.get("state")))
         }
         _ => js::text(task.get("state")).into_owned(),
+    };
+    // Its result is still queued for the caller.
+    if task.get("resultQueued") == Some(&Value::Bool(true)) {
+        format!("{state} · result queued")
+    } else {
+        state
     }
 }
 

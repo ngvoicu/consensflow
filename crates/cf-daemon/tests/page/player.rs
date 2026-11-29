@@ -148,7 +148,7 @@ impl Player {
             computer_use: page::ComputerUsePage {
                 machine: Rc::new(cf_daemon::computer_use::MachineComputerUse::granting(
                     self.world.env(),
-                    Rc::new(|| None),
+                    std::sync::Arc::new(|| None),
                 )),
                 open: Rc::new(|_| {
                     Box::pin(async { Err("the trace player opens nothing".to_owned()) })
@@ -160,6 +160,7 @@ impl Player {
                 Rc::new(NoAdapters),
                 self.world.env(),
             )),
+            halt: cf_daemon::halt::Halt::new(),
         });
         let (daemon_end, app_end) = duplex(256 * 1024);
         let (daemon_input, daemon_output) = split(daemon_end);

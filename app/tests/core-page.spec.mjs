@@ -335,7 +335,7 @@ function groupsOpen(data) {
   }
 }
 
-async function open(page, given = model()) {
+async function open(page, given = model(), { ready = true } = {}) {
   const data = { roles: ROLES, ...given }
   await page.addInitScript(groupsOpen, data)
   await page.addInitScript((data) => {
@@ -452,7 +452,12 @@ async function open(page, given = model()) {
           window.__missingRefused -= 1
           return { ok: false, error: 'not-available-yet', detail: 'the daemon is starting' }
         }
-        return answer({ missing: data.missing ?? [], roles: data.roles })
+        // The suggested staff the daemon offers (T-2404): none unless a test names one, or says
+        // nothing of it (`suggestedStaffUnsaid`), as a daemon from before it says nothing.
+        const suggested = data.suggestedStaffUnsaid
+          ? {}
+          : { suggestedStaff: data.suggestedStaff ?? null }
+        return answer({ missing: data.missing ?? [], roles: data.roles, ...suggested })
       },
       // What a harness lists of its models, by its program's name (CHF-07): the fixture's,
       // or a refusal a test names for it (`modelsRefusal`).
@@ -477,6 +482,36 @@ async function open(page, given = model()) {
       // effort (`cf_ledger::handles`, HMD-12), or a refusal a test names.
       'member.add': (body) => {
         if (data.memberRefusal !== undefined) return { ok: false, error: data.memberRefusal }
+        // A refusal of one add, by the model (or the role, for an image designer) it names.
+        const refusedOne = data.memberRefusals?.[body.model ?? body.roles?.[0]]
+        if (refusedOne !== undefined) return { ok: false, error: refusedOne }
+        // Where a test says so (`addJoins`), the member joins the project's board, as the daemon
+        // adds it: a lane of its own, on what it was added on.
+        const joins = (handle, runs) => {
+          const board = data.addJoins ? data.boards[body.project] : null
+          if (!board) return
+          const id = Math.max(...board.lanes.map((lane) => lane.participant.id)) + 1
+          board.lanes.push({
+            participant: {
+              id,
+              projectId: body.project,
+              handle,
+              role: body.roles[0],
+              roles: body.roles,
+              agent: null,
+              harness: body.harness,
+              nameApart: false,
+              outUntil: null,
+              memberId: null,
+              member: null,
+              session: null,
+              ...runs,
+            },
+            tasks: [],
+            activity: { state: 'closed' },
+            pane: null,
+          })
+        }
         // An image designer is Codex's own model, named by it, and takes no model, effort or
         // tier (designer P2): the daemon refuses any, and so does the mock.
         if (body.roles?.includes('designer')) {
@@ -487,6 +522,7 @@ async function open(page, given = model()) {
                 "an image designer draws on Codex's own model: it takes no model, effort or tier",
             }
           }
+          joins('codex-default', { designer: true, model: null, effort: null, tier: null })
           return answer({ member: { handle: 'codex-default', roles: body.roles, tier: 'light' } })
         }
         // Named as the daemon names it: Pi's id without its provider, then the effort.
@@ -498,6 +534,13 @@ async function open(page, given = model()) {
           .split(/[^a-z0-9]+/)
           .filter(Boolean)
         const handle = data.memberHandle ?? words.join('-')
+        joins(handle, {
+          designer: false,
+          model: body.model,
+          modelName: body.model,
+          effort: body.effort,
+          tier: body.tier,
+        })
         return answer({ member: { handle, roles: body.roles, tier: body.tier } })
       },
       'member.edit': (body) => {
@@ -562,8 +605,31 @@ async function open(page, given = model()) {
         board.lanes = board.lanes.filter((lane) => lane.participant.backupOf !== owner.id)
         return answer({ member: owner })
       },
-      'member.roles': ({ project, agent, roles }) => {
+      // A member off the staff, as the daemon takes it: its sessions and its backup with it.
+      'member.remove': ({ project, agent }) => {
+        const board = data.boards[project]
+        const gone = board.lanes.find((lane) => lane.participant.handle === agent)?.participant
+        if (gone)
+          board.lanes = board.lanes.filter(
+            ({ participant: one }) =>
+              one.handle !== agent && one.member !== agent && one.backupOf !== gone.id,
+          )
+        return answer({})
+      },
+      'member.roles': ({ project, agent, roles, expected }) => {
+        // A refusal a test names, as the ledger's when another write took the slot first.
+        if (data.rolesRefusal !== undefined) return { ok: false, error: data.rolesRefusal }
         const lane = data.boards[project].lanes.find((l) => l.participant.handle === agent)
+        // The daemon holds a write that names the roles it read to them (T-2405).
+        if (
+          expected !== undefined &&
+          [...expected].sort().join() !== [...lane.participant.roles].sort().join()
+        ) {
+          return {
+            ok: false,
+            error: `@${agent}'s roles changed since you looked: look again`,
+          }
+        }
         lane.participant.roles = roles
         return answer({ member: lane.participant })
       },
@@ -585,10 +651,10 @@ async function open(page, given = model()) {
               : { accessibility: false, screenRecording: false },
           harnesses: {
             'claude-code': {
-              on: said.on ?? false,
+              on: 'on' in said ? said.on : false,
               folder,
             },
-            codex: { setUp: said.codexSetUp ?? false },
+            codex: { setUp: 'codexSetUp' in said ? said.codexSetUp : false },
           },
         })
       },
@@ -904,6 +970,12 @@ async function open(page, given = model()) {
         window.__answered.push(args.operation)
         return result
       }
+      // The pane host's commands as a case gives them (`__paneHost`): the page's start,
+      // its subscription and its pulls of history; undefined leaves them as they are below.
+      if (window.__paneHost) {
+        const answered = window.__paneHost(command, args)
+        if (answered !== undefined) return answered
+      }
       if (command === 'subscribe_output') {
         window.__output = args.onOutput
         return { ok: true }
@@ -929,6 +1001,38 @@ async function open(page, given = model()) {
       if (command === 'pane_input_skip') {
         return window.__paneSkipHook ? window.__paneSkipHook(args) : { ok: true }
       }
+      // The page's own start: the host answers a preparation with its epoch and the
+      // document's nonce, and an activation of that pair with what it owes the person. A host
+      // that outlives the page (`epochHost`) answers them itself.
+      if (command === 'pane_page_prepare') {
+        return window.__panePrepareHook
+          ? window.__panePrepareHook(args)
+          : { ok: true, epoch: 1, nonce: args.nonce }
+      }
+      if (command === 'pane_page_activate') {
+        return window.__paneActivateHook
+          ? window.__paneActivateHook(args)
+          : { ok: true, epoch: args.epoch, notices: [] }
+      }
+      if (command === 'pane_input_release') {
+        return window.__paneReleaseHook ? window.__paneReleaseHook(args) : { ok: true }
+      }
+      if (command === 'pane_input_place') {
+        return window.__panePlaceHook ? window.__panePlaceHook(args) : { ok: true }
+      }
+      if (command === 'pane_window_name') {
+        return window.__paneNameHook ? window.__paneNameHook(args) : { ok: true }
+      }
+      if (command === 'pane_lost_pull') {
+        return window.__paneLostPullHook
+          ? window.__paneLostPullHook(args)
+          : { ok: true, notices: [] }
+      }
+      if (command === 'pane_lost_dismiss') {
+        return window.__paneLostDismissHook
+          ? window.__paneLostDismissHook(args)
+          : { ok: true, removed: true }
+      }
       if (command === 'pane_input_wait' && window.__paneWaitHook) {
         return window.__paneWaitHook(args)
       }
@@ -942,6 +1046,15 @@ async function open(page, given = model()) {
       // them (`shortNames`, by a path's long name: `{ short }`, or `{ error }` in the app's
       // words), or none; held as a daemon operation is. As the app does, only for the paths of
       // that drop, and only for a drop it keeps.
+      // The app's window comes in front after a drop, held by a test as a slow reply is.
+      if (command === 'focus_after_drop') {
+        const heldFocus = window.__hold.focus_after_drop
+        if (heldFocus !== undefined) {
+          delete window.__hold.focus_after_drop
+          await heldFocus
+        }
+        return { ok: true }
+      }
       if (command === 'short_paths') {
         const held = window.__hold.short_paths
         if (held !== undefined) {
@@ -1028,7 +1141,7 @@ async function open(page, given = model()) {
     }
   }, data)
   await page.goto(`${ui.origin}/index.html`)
-  await expect(page.locator('body')).toHaveAttribute('data-ready', 'true')
+  if (ready) await expect(page.locator('body')).toHaveAttribute('data-ready', 'true')
 }
 
 /** Buttons as the human reads them: an icon button by its tip, any other by its text. */
@@ -1076,24 +1189,47 @@ const offered = (select) =>
     .evaluateAll((all) => all.map((option) => [option.textContent, option.disabled]))
 
 /**
- * Add member's form (T-1143): a role, a harness by its name, one of the models it lists by
- * its launch value, an effort and a tier, each where given.
+ * Opens the member form from the Add of a slot (D8): `role` at `tier`, or, with no tier said, the
+ * role's one slot where it has no tiers, else its first empty one, the most critical first.
+ */
+async function openSlot(dialog, role, tier) {
+  const cell =
+    tier === undefined
+      ? `[data-slot="${role}"], [data-slot^="${role}:"]`
+      : `[data-slot="${role}:${tier}"]`
+  await dialog
+    .locator('table.slots')
+    .locator(cell)
+    .getByRole('button', { name: /^Add / })
+    .first()
+    .click()
+  await expect(dialog.locator('.staff-add')).toBeVisible()
+}
+
+/**
+ * Add member's form (T-1143): shut, or open for a slot's Add and a role or a tier given, it is
+ * opened from that slot's Add (a worker's where no role is said, `openSlot`); then a harness by its
+ * name, one of the models it lists by its launch value and an effort, each where given. An Edit or
+ * a backup that has the form open is picked in as it is, its tier too where one is given.
  */
 async function pickMember(dialog, { role, harness, model, effort, tier }) {
   const add = dialog.locator('.staff-add')
-  if (role !== undefined) await add.locator('[name="role"]').selectOption(role)
+  const shown = await add.isVisible()
+  const forSlot = !shown || (await add.locator('legend').textContent()).startsWith('Add the ')
+  if (forSlot && (!shown || role !== undefined || tier !== undefined)) {
+    await openSlot(dialog, role ?? 'worker', tier)
+  }
   await add.locator('[name="memberHarness"]').selectOption({ label: harness })
   await expect(add.locator('[name="memberModel"]')).toBeEnabled()
   await add.locator('[name="memberModel"]').selectOption(model)
   if (effort !== undefined) await add.locator('[name="memberEffort"]').selectOption(effort)
-  if (tier !== undefined) await add.locator('[name="memberTier"]').selectOption(tier)
+  if (!forSlot && tier !== undefined) await add.locator('[name="memberTier"]').selectOption(tier)
 }
 
-/** An image designer, as Add member picks one: the role, and nothing else (Codex is picked for it). */
+/** An image designer, as its slot's Add picks one: nothing to pick, Codex is picked for it. */
 async function pickDesigner(dialog) {
-  const add = dialog.locator('.staff-add')
-  await add.locator('[name="role"]').selectOption('designer')
-  await expect(add.locator('[name="memberHarness"]')).toHaveValue('codex')
+  await openSlot(dialog, 'designer')
+  await expect(dialog.locator('.staff-add [name="memberHarness"]')).toHaveValue('codex')
 }
 
 test('card state clocks follow the ledger time, tick, and reset only on a move', async ({
@@ -2078,6 +2214,33 @@ test("says the effort an agent runs at, after its model: on a member's row and a
   await expect(meta('athena')).toHaveText('advisor · light · Pi · muse-spark')
 })
 
+test('shows why resume words wait on the task card and in its drawer', async ({ page }) => {
+  const data = model()
+  const lane = data.boards[1].lanes.find((l) => l.participant.handle === 'zeus')
+  lane.tasks.push(task(12, 'Continue the parser', 'queued', 'chief', 'zeus', 1))
+  // The engine has not seen the stopped window become idle; it has no agent count.
+  lane.resumeWait = { task: 12, reason: 'window shows working' }
+  data.tasks['1:12'] = { ...lane.tasks.at(-1), messages: [] }
+  await open(page, data)
+
+  const card = page.locator('button.card[data-task="12"]')
+  const shots = process.env.CF_T1857_SHOTS
+  if (shots) {
+    mkdirSync(shots, { recursive: true })
+    await card.screenshot({ path: join(shots, 'card.png') })
+  }
+  await expect.soft(card).toContainText('resume waits', { timeout: 1000 })
+  await expect.soft(card).toContainText('window shows working', { timeout: 1000 })
+  await expect(card).not.toContainText('background agent')
+  await expect(page.locator('button.card[data-task="4"]')).not.toContainText('resume waits')
+  await card.click()
+  const drawer = page.getByRole('complementary', { name: 'Task T-12' })
+  if (shots) await drawer.screenshot({ path: join(shots, 'drawer.png') })
+  await expect.soft(drawer).toContainText('resume waits', { timeout: 1000 })
+  await expect.soft(drawer).toContainText('window shows working', { timeout: 1000 })
+  await expect(drawer).not.toContainText('background agent')
+})
+
 test('shows what a task on the board waits for, on its card and in its drawer', async ({
   page,
 }) => {
@@ -2256,7 +2419,7 @@ test('names the day of a reset that is not today, and tries a member or the chie
 test('the staff in Project settings says a member is out of quota and tries it again now', async ({
   page,
 }) => {
-  // The human renewed the quota by hand (T-1357): the staff list says who is out and has the
+  // The human renewed the quota by hand (T-1357): the member's part says who is out and has the
   // button, as the board's row does, and a member not out has neither.
   const data = model()
   const reset = new Date(Date.now() + 90 * 60_000).toISOString()
@@ -2265,12 +2428,15 @@ test('the staff in Project settings says a member is out of quota and tries it a
   await open(page, data)
   await page.getByRole('button', { name: 'Project settings' }).click()
   const dialog = page.getByRole('dialog', { name: 'Project settings' })
-  const diana = dialog.locator('#staff-members tr[data-handle="diana"]')
+  // Its slot says it short; its part says it whole, with the button.
+  await expect(slotCell(dialog, 'worker:light')).toContainText(/Out of quota until/)
+  const zeus = await openPart(dialog, '@zeus')
+  await expect(zeus.locator('.member-out')).toHaveCount(0)
+  await expect(zeus.locator('.try-again')).toHaveCount(0)
+  const diana = await openPart(dialog, '@diana')
   await expect(diana.locator('.member-out')).toHaveText(
     /^Out of quota until (\S+ )?\d\d:\d\d; renewed early\? Try again now$/,
   )
-  await expect(dialog.locator('#staff-members tr[data-handle="zeus"] .member-out')).toHaveCount(0)
-  await expect(dialog.locator('#staff-members tr[data-handle="zeus"] .try-again')).toHaveCount(0)
   await diana
     .getByRole('button', { name: 'Try @diana again now, before its quota resets' })
     .first()
@@ -2285,7 +2451,7 @@ test('the staff in Project settings says a member is out of quota and tries it a
  * or billing was refused, which they may have fixed; and a model busy for a moment, which
  * ConsensFlow tries again after a back-off of its own and no press shortens.
  */
-async function heldFor(page, kind) {
+async function heldFor(page, kind, { form, activity } = {}) {
   const data = model()
   const soon = new Date(Date.now() + 90 * 60_000).toISOString()
   const until = kind === 'account' ? '9999-12-31T23:59:59.998Z' : soon
@@ -2293,10 +2459,14 @@ async function heldFor(page, kind) {
   for (const handle of ['zeus', 'chief']) {
     const lane = lanes.find((lane) => lane.participant.handle === handle)
     lane.participant.outUntil = until
+    if (form) lane.participant.outForm = form
+    if (activity) lane.activity = { state: 'out', reason: activity }
     if (kind === 'busy') lane.busy = soon
   }
   const zeus = lanes.find((lane) => lane.participant.handle === 'zeus')
-  zeus.tasks.push(task(9, 'Write the docs', 'paused', 'chief', 'zeus', 4, { heldUntil: until }))
+  const held = task(9, 'Write the docs', 'paused', 'chief', 'zeus', 4, { heldUntil: until })
+  zeus.tasks.push(held)
+  data.tasks['1:9'] = { ...held, messages: [] }
   await open(page, data)
   return {
     row: page.locator('tr[data-handle="zeus"]'),
@@ -2304,9 +2474,7 @@ async function heldFor(page, kind) {
     card: page.locator('button.card[data-task="9"] .card-route'),
     async staff() {
       await page.getByRole('button', { name: 'Project settings' }).click()
-      return page
-        .getByRole('dialog', { name: 'Project settings' })
-        .locator('#staff-members tr[data-handle="zeus"]')
+      return openPart(page.getByRole('dialog', { name: 'Project settings' }), '@zeus')
     },
   }
 }
@@ -2357,6 +2525,79 @@ test('a member held for its account says so, to log in again or pay, on its row,
   const staff = await shown.staff()
   await expect(staff.locator('.member-out')).toHaveText(said)
   await expect(staff.locator('.try-again')).toHaveCount(1)
+})
+
+test('a member held for its login says so with the status and the error type its hold keeps, on every surface, and its window’s words are not the card’s', async ({
+  page,
+}) => {
+  // T-2353: one function says the hold, from its own closed form; the window's words (the
+  // activity) are not read for it, so nothing of a harness's can reach the card.
+  const shown = await heldFor(page, 'account', {
+    form: { kind: 'login', status: 401, code: 'authentication_error' },
+    activity: 'unavailable: 401 owner.account@example.invalid password: hunter2',
+  })
+  const what = 'its login was refused (401, authentication_error)'
+  await expect(shown.row.locator('[data-part="member"] .team-words')).toHaveText(
+    `Unavailable: ${what}`,
+  )
+  const said = `Unavailable: ${what}. Log in again in its harness, then press Try again now`
+  await expect(shown.chief.locator('.terminal-status')).toHaveText(said)
+  const staff = await shown.staff()
+  await expect(staff.locator('.member-out')).toHaveText(said)
+  await page
+    .getByRole('dialog', { name: 'Project settings' })
+    .getByRole('button', { name: /Close/ })
+    .first()
+    .click()
+  await page.locator('button.card[data-task="9"]').click()
+  await expect(page.getByRole('complementary', { name: 'Task T-9' })).toContainText(
+    `its member's account is unavailable: ${what}`,
+  )
+  await expect(page.locator('body')).not.toContainText('hunter2')
+})
+
+test('a member held for its billing says billing with what its hold keeps, and the kind alone where it keeps no more', async ({
+  page,
+}) => {
+  const billing = await heldFor(page, 'account', {
+    form: { kind: 'billing', status: 402, code: 'insufficient_quota' },
+  })
+  await expect(billing.chief.locator('.terminal-status')).toHaveText(
+    'Unavailable: its billing was refused (402, insufficient_quota). Once it is paid, press Try again now',
+  )
+  const bare = await heldFor(page, 'account', { form: { kind: 'billing' } })
+  await expect(bare.row.locator('[data-part="member"] .team-words')).toHaveText(
+    'Unavailable: its billing was refused',
+  )
+})
+
+test('a hold with no form (an older build’s) says the generic sentence on every surface, whatever its window said', async ({
+  page,
+}) => {
+  const shown = await heldFor(page, 'account', { activity: 'unavailable: 401 some words' })
+  await expect(shown.row.locator('[data-part="member"] .team-words')).toHaveText(
+    'Unavailable: its account was refused for billing or login',
+  )
+  await expect(shown.chief.locator('.terminal-status')).toHaveText(
+    'Unavailable: its account was refused for billing or login. Logged in again, or paid? Press Try again now',
+  )
+})
+
+test('the longest form of a hold fits the chief’s card at the smallest window', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 560, height: 480 })
+  const shown = await heldFor(page, 'account', {
+    form: { kind: 'billing', status: 402, code: 'credit_balance_too_low' },
+  })
+  const box = await shown.chief.evaluate((card) => {
+    const frame = card.getBoundingClientRect()
+    const button = card.querySelector('.try-again').getBoundingClientRect()
+    const host = card.querySelector('.terminal-host').getBoundingClientRect()
+    return { buttonBelow: button.bottom - frame.bottom, host: host.height }
+  })
+  expect(box.buttonBelow).toBeLessThanOrEqual(0)
+  expect(box.host).toBeGreaterThan(25)
 })
 
 test('a member whose model is busy says so, and when it is tried again, with no renewal and no button, on its row, the chief’s card, its held task and the staff list', async ({
@@ -3790,10 +4031,11 @@ test('says so on the board when the project has no members yet', async ({ page }
   await expect(table.locator('tr.board-empty')).toHaveText(
     'No members yet: add the members this project may use under Project settings.',
   )
+  // Its settings show every slot empty, each with its Add (T-2341: the slots are the staff).
   await page.getByRole('button', { name: 'Project settings' }).click()
-  await expect(
-    page.getByRole('dialog', { name: 'Project settings' }).locator('tbody tr.staff-empty'),
-  ).toHaveText('Nobody yet: add the members this project may use.')
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  await expect(slotGrid(settings).getByRole('button', { name: /^Add an? / })).toHaveCount(33)
+  expect(await membersShown(settings)).toEqual([])
   await open(page)
   await expect(table.locator('tr.board-empty')).toHaveCount(0)
 })
@@ -3813,9 +4055,7 @@ test('takes a chief on another harness for no member: the board says it has none
   )
   await page.getByRole('button', { name: 'Project settings' }).click()
   const dialog = page.getByRole('dialog', { name: 'Project settings' })
-  await expect(dialog.getByRole('table', { name: 'On the staff' }).locator('tbody tr')).toHaveText([
-    'Nobody yet: add the members this project may use.',
-  ])
+  expect(await membersShown(dialog)).toEqual([])
   await pickMember(dialog, { harness: 'Codex', model: 'gpt-6-astra', tier: 'critical' })
   await dialog.getByRole('button', { name: 'Add to staff' }).click()
   await expect
@@ -4178,7 +4418,8 @@ test('a member the update could not run on what it ran on says it needs an edit,
   await expect(row.locator('.row-meta')).not.toContainText('default')
   await page.getByRole('button', { name: 'Project settings' }).click()
   const settings = page.getByRole('dialog', { name: 'Project settings' })
-  const member = settings.locator('tr[data-handle="my-coder"]')
+  await expect(slotCell(settings, 'worker:standard')).toContainText('needs an edit')
+  const member = await openPart(settings, '@my-coder')
   await expect(member.locator('.member-gone')).toHaveText(
     'The update could not tell what my-coder ran on: edit it to a model its harness lists, or remove it.',
   )
@@ -4572,7 +4813,7 @@ test('a button kept across redraws acts on what the board shows now', async ({ p
   data.projects[1] = { ...data.projects[1], state: 'open' }
   data.boards[2].project.state = 'open'
   await open(page, data)
-  // A role added to zeus leaves its Worker row drawn the same: removing the
+  // A role added to zeus leaves its worker slot drawn the same: removing the
   // worker role now takes that role only, and asks nothing.
   await page.getByRole('button', { name: 'Project settings' }).click()
   const dialog = page.getByRole('dialog', { name: 'Project settings' })
@@ -4580,11 +4821,13 @@ test('a button kept across redraws acts on what the board shows now', async ({ p
     const zeus = window.__model.boards[1].lanes.find((l) => l.participant.handle === 'zeus')
     zeus.participant.roles = ['worker', 'reviewer']
   })
-  await expect(dialog.locator('tr[data-handle="zeus"]')).toHaveCount(2)
+  await expect(
+    dialog.locator('[data-slot="reviewer:standard"] .slot-holder[data-member="zeus"]'),
+  ).toHaveCount(1)
   await dialog.getByRole('button', { name: 'Remove Worker @zeus' }).click()
   await expect
     .poll(() => calls(page, 'member.roles'))
-    .toEqual([{ project: 1, agent: 'zeus', roles: ['reviewer'] }])
+    .toEqual([{ project: 1, agent: 'zeus', roles: ['reviewer'], expected: ['worker', 'reviewer'] }])
   await expect(dialog.getByText('Remove @zeus? Its open tasks are cancelled.')).toHaveCount(0)
   await dialog.getByRole('button', { name: 'Close' }).click()
   // A project deleted and another of the same name in its place: the
@@ -4694,20 +4937,41 @@ test('says how many earlier notes one frame did not hold, and counts them all', 
 // below it is stale and writes nothing, a skip moves it past a call, and a call is
 // never sent again once its fate is unknown. The first call may be delayed, fail before
 // arrival, or arrive but lose its answer or never answer.
+// The host's rule for one window and one page, in the page: a call that comes before the
+// ones ahead of it waits for them, and a skipped number is passed. (The bound and the pages
+// that follow are `orderedHost`'s, which outlives a reload.)
 const hostWithCount = () => {
-  let last = 0
+  let passed = 0
+  const parked = new Map()
+  const skipped = new Set()
   window.__paneReceived = ''
   window.__paneSkips = []
+  const release = () => {
+    for (;;) {
+      const next = passed + 1
+      if (skipped.has(next)) {
+        passed = next
+        continue
+      }
+      const call = parked.get(next)
+      if (call === undefined) return
+      parked.delete(next)
+      passed = next
+      window.__paneReceived += String.fromCharCode(...call.bytes)
+    }
+  }
   window.__paneSkipHook = (args) => {
     window.__paneSkips.push(args)
-    last = Math.max(last, args.sequence)
+    if (args.sequence > passed && !parked.has(args.sequence)) skipped.add(args.sequence)
+    release()
     return { ok: true }
   }
   return (args) => {
-    if (args.sequence <= last) return { ok: false, error: 'pane-input-sequence-stale' }
-    last = args.sequence
-    window.__paneReceived += String.fromCharCode(...args.bytes)
-    return { ok: true, ticket: `ticket-${last}` }
+    if (args.sequence <= passed || parked.has(args.sequence) || skipped.has(args.sequence))
+      return { ok: false, error: 'pane-input-sequence-stale' }
+    parked.set(args.sequence, args)
+    release()
+    return { ok: true, ticket: `ticket-${args.sequence}` }
   }
 }
 
@@ -4749,12 +5013,14 @@ for (const [failure, typed, lost] of [
         .map(([, args]) => args.sequence),
     )
     expect(enqueues, 'no call is sent again').toEqual([1, 2, 3])
-    const skips = await page.evaluate(() => window.__paneSkips.map((args) => args.sequence))
-    expect(skips).toEqual(lost ? [1] : [])
-    if (lost)
-      await expect(page.locator('#status')).toHaveText(
-        'Some of your typing may not have reached this window. Check what appeared.',
-      )
+    // Nothing waits for the call without an answer: its skip comes at the page's bound.
+    await expect
+      .poll(() => page.evaluate(() => window.__paneSkips.map((args) => args.sequence)), {
+        timeout: 4000,
+      })
+      .toEqual(lost ? [1] : [])
+    // The page's skip tells the host; the row is the host's list's to draw, not the skip's.
+    await expect(notices(page)).toHaveCount(0)
   })
 }
 
@@ -4791,7 +5057,9 @@ test('an original arriving after its skip is refused and typed nowhere', async (
   expect(await page.evaluate(() => window.__paneReceived)).toBe('BC')
 })
 
-test('keys and a terminal reply go in one order, one admission at a time', async ({ page }) => {
+test('keys and a terminal reply are handed over as typed, numbered in one order, none waiting', async ({
+  page,
+}) => {
   await open(page)
   await expect.poll(() => page.evaluate(() => window.__emulators.length)).toBeGreaterThan(0)
   await page.evaluate(() => {
@@ -4812,7 +5080,784 @@ test('keys and a terminal reply go in one order, one admission at a time', async
   })
   await expect.poll(() => page.evaluate(() => window.__order.length), { timeout: 3000 }).toBe(3)
   expect(await page.evaluate(() => window.__order)).toEqual(['key1', 'reply2', 'key3'])
-  expect(await page.evaluate(() => window.__overlap)).toBe(false)
+  // All three were in flight together: none of them waited for the answer of the one before.
+  expect(await page.evaluate(() => window.__overlap)).toBe(true)
+})
+
+test('what is typed while a call is unanswered is handed over at once, numbered', async ({
+  page,
+}) => {
+  await open(page)
+  await expect.poll(() => page.evaluate(() => window.__emulators.length)).toBeGreaterThan(0)
+  await page.evaluate(() => {
+    window.__names = []
+    window.__paneInputHook = (_command, args) => {
+      // The number is in window.name before the call that carries it is made.
+      window.__names.push([args.sequence, window.name])
+      return args.sequence === 1
+        ? new Promise(() => {})
+        : { ok: true, ticket: `t-${args.sequence}` }
+    }
+    for (const key of ['A', 'B', 'C']) window.__emulators[0].type(key)
+  })
+  // The first call's answer is held, and the other two were made all the same.
+  await expect
+    .poll(() => page.evaluate(() => window.__names.map(([sequence]) => sequence)))
+    .toEqual([1, 2, 3])
+  // Nothing of the numbers is kept in the page's name: the host keeps the order, and a page
+  // that follows hands nothing over.
+  for (const [, name] of await page.evaluate(() => window.__names))
+    expect(name).toMatch(/^consensflow-page-v1:[0-9a-f-]{36}:1$/)
+})
+
+test('a full window refuses a key once, with its words, and the typing after it goes in', async ({
+  page,
+}) => {
+  await open(page)
+  await expect.poll(() => page.evaluate(() => window.__emulators.length)).toBeGreaterThan(0)
+  await page.evaluate(() => {
+    window.__paneReceived = ''
+    window.__paneInputHook = async (_command, args) => {
+      if (args.sequence === 1) return { ok: false, error: "the pane's input queue is full" }
+      window.__paneReceived += String.fromCharCode(...args.bytes)
+      return { ok: true, ticket: `ticket-${args.sequence}` }
+    }
+    for (const key of ['A', 'B', 'C']) window.__emulators[0].type(key)
+  })
+  await expect.poll(() => page.evaluate(() => window.__paneReceived), { timeout: 3000 }).toBe('BC')
+  // The refusal draws no row: what the host recorded of it is the host's list's to say.
+  await expect(notices(page)).toHaveCount(0)
+  // Once: A was not sent again.
+  expect(
+    await page.evaluate(
+      () => window.__calls.filter(([name]) => name === 'pane_input_enqueue').length,
+    ),
+  ).toBe(3)
+})
+
+// The host's side of P4-B by epoch, outside the page so that it outlives a reload: each
+// navigation moves its epoch, a page is current once it echoes the pair its preparation was
+// answered, calls of any other epoch are refused and recorded as a loss for their window, and
+// every loss is a notice with an id, kept until a page dismisses that exact id. A notice is
+// never edited: a change is a new notice under a new id. The native tests
+// (`input_queue::boundary`) hold the rules; here the page's own part is under test: what it
+// sends and when, what it draws, and what it dismisses.
+function epochHost({
+  holdActivation = null,
+  holdPrepare = null,
+  holdDismiss = false,
+  decideDrops = true,
+} = {}) {
+  const st = {
+    epoch: 0,
+    current: null,
+    pending: new Map(),
+    notices: new Map(),
+    nextId: 0,
+    received: '',
+    sent: [],
+    dismissals: [],
+    pulls: 0,
+    failPulls: 0,
+    skipsRetry: 0,
+    skips: [],
+    activations: 0,
+    activated: [],
+    names: new Map(),
+    places: [],
+    releases: [],
+    dismissCalls: 0,
+    // With `holdDismiss` no dismissal is heard (its call never answers) until `hearDismissals`.
+    hears: !holdDismiss,
+  }
+  const split = (key) => ({
+    id: key.slice(0, key.lastIndexOf(':')),
+    generation: Number(key.slice(key.lastIndexOf(':') + 1)),
+  })
+  const keyOf = (args) => `${args.id}:${args.generation}`
+  /** A loss, as the host records it: the window's notice of that kind is replaced by a new one. */
+  const lose = (key, { closed = false, failed = false, dropped = false } = {}) => {
+    const before = [...st.notices.values()].find(
+      (each) => each.kind === 'window' && each.key === key && each.dropped === dropped,
+    )
+    if (before) st.notices.delete(before.id)
+    st.nextId += 1
+    const { id, generation } = split(key)
+    st.notices.set(st.nextId, {
+      id: st.nextId,
+      kind: 'window',
+      key,
+      window: id,
+      generation,
+      name: st.names.get(key) ?? null,
+      closed: closed || before?.closed === true,
+      failed: failed || before?.failed === true,
+      dropped,
+    })
+    return st.nextId
+  }
+  const owed = () => ({
+    notices: [...st.notices.values()].map(({ key, ...each }) => each),
+  })
+  // The earlier head's page sends no epoch or nonce: where one is absent, the page alone is
+  // the identity, and `the page echoes ...` below says so on its own.
+  const admits = (args) =>
+    st.current === args.pageId && (args.epoch === undefined || st.epoch === args.epoch)
+  const host = {
+    get received() {
+      return st.received
+    },
+    get sent() {
+      return st.sent
+    },
+    get pulls() {
+      return st.pulls
+    },
+    /** The ids the host holds, oldest first. */
+    get outstanding() {
+      return [...st.notices.keys()]
+    },
+    get dismissals() {
+      return st.dismissals
+    },
+    get dismissCalls() {
+      return st.dismissCalls
+    },
+    get epoch() {
+      return st.epoch
+    },
+    get skips() {
+      return st.skips
+    },
+    get names() {
+      return st.names
+    },
+    get activations() {
+      return st.activations
+    },
+    get activated() {
+      return st.activated
+    },
+    get places() {
+      return st.places
+    },
+    get releases() {
+      return st.releases
+    },
+    hearDismissals: () => {
+      st.hears = true
+    },
+    /** A loss the host recorded by itself (a writer that failed, a window that closed). */
+    lose: (key, flags) => lose(key, flags),
+    /** The row for the oldest notices past the host's cap. */
+    fold: (count) => {
+      for (const each of [...st.notices.values()].filter((one) => one.kind === 'folded'))
+        st.notices.delete(each.id)
+      st.nextId += 1
+      st.notices.set(st.nextId, { id: st.nextId, kind: 'folded', count })
+      return st.nextId
+    },
+    failNextPulls: (count) => {
+      st.failPulls = count
+    },
+    retryNextSkips: (count) => {
+      st.skipsRetry = count
+    },
+    /** A new main document begins: the epoch moves, and the page that was current is not. */
+    endPage: () => {
+      st.epoch += 1
+      st.current = null
+      st.pending.clear()
+      // The host alone decides what became of a dropped file's path: a place no call used
+      // is a numbered loss with its notice.
+      if (decideDrops) for (const place of st.places) lose(place.key, { dropped: true })
+      st.places = []
+    },
+    handle: async (command, args) => {
+      if (command === 'pane_window_name') {
+        st.names.set(keyOf(args), args.name)
+        return { ok: true }
+      }
+      if (command === 'pane_page_prepare') {
+        if (holdPrepare !== null) await holdPrepare.promise
+        st.pending.set(args.pageId, { nonce: args.nonce, epoch: st.epoch })
+        return { ok: true, epoch: st.epoch, nonce: args.nonce }
+      }
+      if (command === 'pane_page_activate') {
+        st.activations += 1
+        if (holdActivation !== null && st.activations === 1) await holdActivation.promise
+        st.activated.push(args)
+        const prepared = st.pending.get(args.pageId)
+        const retry = st.current === args.pageId && args.epoch === st.epoch
+        const echoed =
+          args.nonce === undefined
+            ? prepared !== undefined
+            : prepared?.nonce === args.nonce &&
+              prepared.epoch === args.epoch &&
+              args.epoch === st.epoch
+        if (!retry && !echoed) return { ok: false, error: 'pane-input-stale-page' }
+        st.pending.delete(args.pageId)
+        st.current = args.pageId
+        return { ok: true, epoch: st.epoch, ...owed() }
+      }
+      if (command === 'pane_lost_pull') {
+        st.pulls += 1
+        if (st.failPulls > 0) {
+          st.failPulls -= 1
+          throw new Error('test: the pull failed')
+        }
+        if (!admits(args)) return { ok: false, error: 'pane-input-stale-page' }
+        return { ok: true, ...owed() }
+      }
+      if (command === 'pane_lost_dismiss') {
+        st.dismissCalls += 1
+        if (!st.hears) return new Promise(() => {})
+        if (!admits(args)) return { ok: false, error: 'pane-input-stale-page' }
+        st.dismissals.push(args.id)
+        return { ok: true, removed: st.notices.delete(args.id) }
+      }
+      if (command === 'pane_input_place') {
+        if (!admits(args)) return { ok: false, error: 'pane-input-stale-page' }
+        st.places.push({ key: keyOf(args), sequence: args.sequence, epoch: args.epoch })
+        return { ok: true }
+      }
+      if (command === 'pane_input_release') {
+        st.releases.push(args)
+        if (!admits(args)) return { ok: false, error: 'pane-input-stale-page' }
+        st.places = st.places.filter(
+          (place) => !(place.key === keyOf(args) && place.sequence === args.sequence),
+        )
+        return { ok: true }
+      }
+      if (command === 'pane_input_skip') {
+        st.skips.push(args)
+        if (st.skipsRetry > 0) {
+          st.skipsRetry -= 1
+          return { ok: false, error: 'pane-input-skip-pending', retry: true }
+        }
+        if (!admits(args)) return { ok: false, error: 'pane-input-stale-page' }
+        return { ok: true, loss: lose(keyOf(args)) }
+      }
+      // pane_input_enqueue / pane_reply_enqueue
+      st.sent.push(args)
+      if (!admits(args)) {
+        lose(keyOf(args))
+        return { ok: false, error: 'pane-input-stale-page' }
+      }
+      // The call takes the number a dropped file held for it.
+      st.places = st.places.filter(
+        (place) => !(place.key === keyOf(args) && place.sequence === args.sequence),
+      )
+      st.received += String.fromCharCode(...args.bytes)
+      return { ok: true, ticket: `ticket-${args.pageId}-${args.sequence}` }
+    },
+  }
+  return host
+}
+
+/** A page whose calls to the host go to `host`; the page's own navigation moves the host's epoch. */
+async function openWithHost(page, host, { ready = true, data = model() } = {}) {
+  await page.exposeFunction('__host', (command, args) => host.handle(command, args))
+  await page.addInitScript(() => {
+    window.__paneInputHook = (command, args) => window.__host(command, args)
+    window.__paneSkipHook = (args) => window.__host('pane_input_skip', args)
+    window.__panePrepareHook = (args) => window.__host('pane_page_prepare', args)
+    window.__paneActivateHook = (args) => window.__host('pane_page_activate', args)
+    window.__paneLostDismissHook = (args) => window.__host('pane_lost_dismiss', args)
+    window.__paneReleaseHook = (args) => window.__host('pane_input_release', args)
+    window.__panePlaceHook = (args) => window.__host('pane_input_place', args)
+    window.__paneLostPullHook = (args) => window.__host('pane_lost_pull', args)
+    window.__paneNameHook = (args) => window.__host('pane_window_name', args)
+  })
+  page.on('framenavigated', (frame) => {
+    if (frame === page.mainFrame()) host.endPage()
+  })
+  host.endPage()
+  await open(page, data, { ready })
+  if (ready && !data.realTerminals)
+    await expect.poll(() => page.evaluate(() => window.__emulators.length)).toBeGreaterThan(0)
+}
+
+const LOST_TYPING_WORDS =
+  'Some of your typing may not have reached this window. Check what appeared.'
+const RESTART_WORDS =
+  'Check whether your last typing appeared, then restart the project before typing again.'
+const notices = (page) => page.locator('.input-notices .input-notice')
+
+/** A notice of the host's list, as the host's pull words it. */
+const windowNotice = (id, pane, extra = {}) => ({
+  id,
+  kind: 'window',
+  window: pane.id,
+  generation: pane.generation,
+  name: null,
+  closed: false,
+  failed: false,
+  dropped: false,
+  ...extra,
+})
+const paneOf = (page) =>
+  page.evaluate(() => {
+    const lane = window.__model.boards[1].lanes.find((each) => each.participant.handle === 'chief')
+    return { id: lane.pane.id, generation: lane.pane.generation }
+  })
+/** The host's list holds these, as a pull brings them: for a test with no host stand-in. */
+async function owes(page, list) {
+  await page.evaluate((list) => {
+    window.__paneLostPullHook = () => ({ ok: true, notices: list })
+    document.dispatchEvent(new Event('visibilitychange'))
+  }, list)
+}
+
+/** A promise a test settles by hand, for a call held in transit. */
+function held() {
+  let release
+  const promise = new Promise((resolve) => {
+    release = resolve
+  })
+  return { promise, release }
+}
+
+const reloaded = async (page) => {
+  await page.reload()
+  await expect.poll(() => page.evaluate(() => window.__emulators.length)).toBeGreaterThan(0)
+}
+const typeKeys = (page, keys) =>
+  page.evaluate((keys) => {
+    for (const key of keys) window.__emulators[0].type(key)
+  }, keys)
+
+test('R3: until the document is acknowledged nothing typed, pasted or answered is sent, the board reads, and the terminals say they are read-only', async ({
+  page,
+}) => {
+  const activation = held()
+  const host = epochHost({ holdActivation: activation })
+  await openWithHost(page, host, { ready: false })
+  // The daemon's state changes before the activation is answered: the board is read, and a
+  // terminal is drawn and takes input in the emulator.
+  await expect.poll(() => host.activations).toBe(1)
+  await page.evaluate(() => window.__listeners.get('state-changed')?.({ payload: { project: 1 } }))
+  await expect.poll(() => page.evaluate(() => window.__emulators.length)).toBeGreaterThan(0)
+  const stage = page.locator('#stage')
+  await expect(stage).toHaveAttribute('data-input', 'closed')
+  await expect(stage).toHaveAttribute('data-reconnecting', /Reconnecting/)
+  await page.evaluate(() => {
+    window.__emulators[0].type('k')
+    window.__emulators[0].type('\x1b[200~pasted\x1b[201~')
+    window.__emulators[0].reply('\x1b[1;1R')
+  })
+  await expect(page.locator('#status')).toContainText('reconnecting')
+  expect(host.sent, 'zero input is enqueued before the acknowledgement').toEqual([])
+  activation.release()
+  await expect(stage).toHaveAttribute('data-input', 'open')
+  await typeKeys(page, ['D'])
+  await expect.poll(() => host.received).toBe('D')
+  expect(host.sent.map((call) => [call.sequence, call.epoch])).toEqual([[1, host.epoch]])
+})
+
+test("the page echoes the host's epoch and its own nonce to activate, and the epoch on every call", async ({
+  page,
+}) => {
+  const host = epochHost()
+  await openWithHost(page, host)
+  await typeKeys(page, ['A'])
+  await expect.poll(() => host.received).toBe('A')
+  const [activation] = host.activated
+  expect(Number.isSafeInteger(activation.epoch), 'the activation echoes an epoch').toBe(true)
+  expect(typeof activation.nonce, 'and the nonce of its own').toBe('string')
+  expect(host.sent.every((call) => call.epoch === host.epoch)).toBe(true)
+})
+
+test('R3: a lost activation answer is asked again and the first key then goes in as number 1', async ({
+  page,
+}) => {
+  const activation = held()
+  const host = epochHost({ holdActivation: activation })
+  await openWithHost(page, host, { ready: false })
+  await expect.poll(() => host.activations).toBe(1)
+  // The answer never comes; the page asks again and is answered the same.
+  activation.release()
+  await expect(page.locator('body')).toHaveAttribute('data-ready', 'true')
+  await expect.poll(() => page.evaluate(() => window.__emulators.length)).toBeGreaterThan(0)
+  await typeKeys(page, ['A'])
+  await expect.poll(() => host.received).toBe('A')
+  expect(host.sent[0].sequence).toBe(1)
+})
+
+test('a reload moves the page to its own epoch: its first key is number 1 of that epoch, and what was parked before is told once', async ({
+  page,
+}) => {
+  const host = epochHost()
+  await openWithHost(page, host)
+  const first = host.epoch
+  await typeKeys(page, ['A'])
+  await expect.poll(() => host.received).toBe('A')
+  await reloaded(page)
+  expect(host.epoch).toBeGreaterThan(first)
+  await typeKeys(page, ['D'])
+  await expect.poll(() => host.received).toBe('AD')
+  const calls = host.sent.map((call) => [call.sequence, call.epoch])
+  expect(calls).toEqual([
+    [1, first],
+    [1, host.epoch],
+  ])
+})
+
+const pullNow = (page) => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+/** The page's own chief window, as a host's notice names it. */
+const chiefKey = (page) =>
+  page.evaluate(() => {
+    const lane = window.__model.boards[1].lanes.find((each) => each.participant.handle === 'chief')
+    return `${lane.pane.id}:${lane.pane.generation}`
+  })
+
+test('R10: an idle page recovers a notice whose event was lost and whose first pull failed, and draws each window apart, once', async ({
+  page,
+}) => {
+  const host = epochHost()
+  await openWithHost(page, host)
+  host.failNextPulls(1)
+  host.lose('chief-a:1')
+  host.lose('chief-b:1')
+  // No event reaches the page, and nobody types: its own timer asks, the first pull fails,
+  // the next one is answered.
+  await expect(notices(page)).toHaveCount(2, { timeout: 12_000 })
+  await expect(notices(page).nth(0)).toContainText('Some of your typing may not have reached')
+  // Being seen confirms nothing: both stay on the host, and on the page, until dismissed.
+  expect(host.outstanding).toHaveLength(2)
+  expect(host.pulls).toBeGreaterThan(1)
+  await pullNow(page)
+  await expect(notices(page)).toHaveCount(2)
+  expect(host.dismissals).toEqual([])
+})
+
+test('R10: an event is a hint to ask: the same notice through the event, a focus and a pull is one row, and a later loss of the window replaces its row', async ({
+  page,
+}) => {
+  const host = epochHost()
+  await openWithHost(page, host)
+  host.lose('chief-a:1')
+  const hint = () =>
+    page.evaluate(() =>
+      window.__listeners.get('pane-input-lost')?.({
+        payload: { id: 'chief-a', generation: 1, loss: 1 },
+      }),
+    )
+  await hint()
+  await expect(notices(page)).toHaveCount(1)
+  await hint()
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(notices(page)).toHaveCount(1)
+  const first = await notices(page).first().getAttribute('data-notice')
+  // A later loss of the same window is a new notice under a new id: its row replaces the old.
+  host.lose('chief-a:1')
+  await hint()
+  await expect(notices(page)).toHaveCount(1)
+  await expect(notices(page).first()).not.toHaveAttribute('data-notice', first)
+})
+
+test('R10: the page comes into view and asks again for what the host owes', async ({ page }) => {
+  const host = epochHost()
+  await openWithHost(page, host)
+  const before = host.pulls
+  host.lose('chief-a:1')
+  await pullNow(page)
+  await expect(notices(page)).toHaveCount(1)
+  expect(host.pulls).toBeGreaterThan(before)
+})
+
+test('R7: a window that has closed is named in its notice on the current page, with its generation', async ({
+  page,
+}) => {
+  const host = epochHost()
+  await openWithHost(page, host)
+  host.lose('gone-window:5', { closed: true })
+  await pullNow(page)
+  const row = notices(page).first()
+  await expect(row).toContainText('gone-window')
+  await expect(row).toContainText('(window 5) has closed')
+  await expect(row).not.toContainText('this window')
+})
+
+test('R7: a notice for generation 5 is never worded as this window beside a card of generation 6', async ({
+  page,
+}) => {
+  const host = epochHost()
+  await openWithHost(page, host)
+  const chief = await page.evaluate(() => {
+    const lane = window.__model.boards[1].lanes.find((each) => each.participant.handle === 'chief')
+    return { id: lane.pane.id, generation: lane.pane.generation }
+  })
+  host.lose(`${chief.id}:${chief.generation + 5}`, { closed: true })
+  await pullNow(page)
+  const row = notices(page).first()
+  await expect(row).toContainText(`${chief.id}`)
+  await expect(row).toContainText(`(window ${chief.generation + 5}) has closed`)
+})
+
+test("R7: a closed window's dropped-file notice speaks of the file, not of typing", async ({
+  page,
+}) => {
+  const host = epochHost()
+  await openWithHost(page, host)
+  host.lose('gone-window:5', { closed: true, dropped: true })
+  await pullNow(page)
+  const row = notices(page).first()
+  await expect(row).toContainText(
+    'gone-window has closed. A file you dropped into it just before may not have arrived.',
+  )
+  await expect(row).not.toContainText('Typing')
+})
+
+test("the notices past the host's cap are one row of their own, replaced under a new id when its count changes", async ({
+  page,
+}) => {
+  const host = epochHost()
+  await openWithHost(page, host)
+  const first = host.fold(3)
+  await pullNow(page)
+  const row = page.locator('.input-notice[data-notice]')
+  await expect(row).toHaveCount(1)
+  await expect(row).toContainText('Input was also lost in 3 more places')
+  host.fold(4)
+  await pullNow(page)
+  await expect(row).toHaveCount(1)
+  await expect(row).toContainText('4 more places')
+  await expect(row).not.toHaveAttribute('data-notice', String(first))
+  host.fold(1)
+  await pullNow(page)
+  await expect(row).toContainText('1 more place.')
+})
+
+// Round 3: what the page draws, and what it dismisses.
+
+test('a quiet board with a held prepare reads, with no daemon event to start it', async ({
+  page,
+}) => {
+  const prepare = held()
+  const host = epochHost({ holdPrepare: prepare })
+  await openWithHost(page, host, { ready: false })
+  await expect(page.locator('#project-title')).not.toHaveText('No project', { timeout: 4000 })
+  prepare.release()
+  await expect(page.locator('body')).toHaveAttribute('data-ready', 'true')
+})
+
+test('a notice is on the page until it is dismissed: under a dialog, out of view, across pulls', async ({
+  page,
+}) => {
+  const host = epochHost()
+  await openWithHost(page, host)
+  await page.evaluate(() => document.querySelector('dialog').showModal())
+  host.lose('chief-a:1')
+  await pullNow(page)
+  await expect.poll(() => host.pulls).toBeGreaterThan(1)
+  await page.evaluate(() => document.querySelector('dialog').close())
+  await expect(notices(page)).toHaveCount(1)
+  for (let pull = 0; pull < 3; pull += 1) await pullNow(page)
+  await expect(notices(page)).toHaveCount(1)
+  expect(host.outstanding, 'seeing it confirmed nothing').toHaveLength(1)
+})
+
+test('Dismiss is reachable with the pointer in a crowd of rows, and the row stays dismissed after the next pull', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 820 })
+  const host = epochHost()
+  await openWithHost(page, host)
+  for (let index = 0; index < 60; index += 1) host.lose(`crowd-${index}:1`)
+  await pullNow(page)
+  await expect(notices(page)).toHaveCount(60, { timeout: 8000 })
+  // A row scrolled into view later is dismissed at the pointer, by its own id.
+  const row = notices(page).nth(55)
+  const id = Number(await row.getAttribute('data-notice'))
+  await row.scrollIntoViewIfNeeded()
+  await row.locator('.input-notice-dismiss').click({ timeout: 3000 })
+  await expect(notices(page)).toHaveCount(59)
+  await expect.poll(() => host.dismissals).toEqual([id])
+  // Pulls after it, on a timer and by focus, never bring it back.
+  await pullNow(page)
+  await page.waitForTimeout(600)
+  await expect(notices(page)).toHaveCount(59)
+  expect(host.outstanding).not.toContain(id)
+})
+
+test('Dismiss is reachable with the dock folded away and with it open, under the dock head', async ({
+  page,
+}) => {
+  const host = epochHost()
+  await openWithHost(page, host)
+  for (const name of ['a', 'b', 'c']) host.lose(`chief-${name}:1`)
+  await pullNow(page)
+  await expect(notices(page)).toHaveCount(3)
+  const dock = page.locator('#toggle-dock')
+  await dock.click()
+  await notices(page).first().locator('.input-notice-dismiss').click({ timeout: 3000 })
+  await expect(notices(page)).toHaveCount(2)
+  await dock.click()
+  await notices(page).first().locator('.input-notice-dismiss').click({ timeout: 3000 })
+  await expect(notices(page)).toHaveCount(1)
+  await expect.poll(() => host.dismissals.length).toBe(2)
+  await pullNow(page)
+  await page.waitForTimeout(400)
+  await expect(notices(page)).toHaveCount(1)
+})
+
+test('Dismiss works from the keyboard', async ({ page }) => {
+  const host = epochHost()
+  await openWithHost(page, host)
+  host.lose('chief-a:1')
+  host.lose('chief-b:1')
+  await pullNow(page)
+  await expect(notices(page)).toHaveCount(2)
+  const first = Number(await notices(page).first().getAttribute('data-notice'))
+  await notices(page).first().locator('.input-notice-dismiss').focus()
+  await page.keyboard.press('Enter')
+  await expect(notices(page)).toHaveCount(1)
+  await expect.poll(() => host.dismissals).toEqual([first])
+})
+
+test('a dismissed id is not drawn again, even when the host has not heard the dismissal', async ({
+  page,
+}) => {
+  const host = epochHost({ holdDismiss: true })
+  await openWithHost(page, host)
+  host.lose('chief-a:1')
+  await pullNow(page)
+  await expect(notices(page)).toHaveCount(1)
+  await notices(page).first().locator('.input-notice-dismiss').click()
+  await expect(notices(page)).toHaveCount(0)
+  await expect.poll(() => host.dismissCalls).toBe(1)
+  // The host still holds it (no call of the page's was heard): a pull lists it, and the page
+  // does not draw it.
+  expect(host.outstanding).toHaveLength(1)
+  const before = host.pulls
+  await pullNow(page)
+  await expect.poll(() => host.pulls, { timeout: 8000 }).toBeGreaterThan(before)
+  await page.waitForTimeout(400)
+  await expect(notices(page)).toHaveCount(0)
+  // Once the host hears, the next pull's dismissal clears it there too.
+  host.hearDismissals()
+  await pullNow(page)
+  await expect.poll(() => host.outstanding, { timeout: 8000 }).toEqual([])
+  await expect(notices(page)).toHaveCount(0)
+})
+
+test('a replaced notice is a new row: dismissing the old id clears nothing of the new', async ({
+  page,
+}) => {
+  const host = epochHost()
+  await openWithHost(page, host)
+  host.lose('chief-a:1')
+  await pullNow(page)
+  await expect(notices(page)).toHaveCount(1)
+  const old = Number(await notices(page).first().getAttribute('data-notice'))
+  // The host replaces it (a new loss) before the click reaches it.
+  const fresh = host.lose('chief-a:1')
+  await notices(page).first().locator('.input-notice-dismiss').click()
+  await expect.poll(() => host.dismissals.length + host.dismissCalls).toBeGreaterThan(0)
+  expect(host.outstanding, 'the dismissal of the old id removed nothing of the new notice').toEqual(
+    [fresh],
+  )
+  void old
+  await pullNow(page)
+  await expect(notices(page)).toHaveCount(1)
+  await expect(notices(page).first()).toHaveAttribute('data-notice', String(fresh))
+})
+
+test("a refusal, a failed wait and a skip draw nothing: only the host's list draws a row", async ({
+  page,
+}) => {
+  const host = epochHost()
+  await openWithHost(page, host)
+  await page.evaluate(() => {
+    window.__paneInputHook = () => ({
+      ok: false,
+      error: 'x',
+      loss: 1,
+    })
+    window.__emulators[0].type('A')
+  })
+  await expect.poll(() => host.pulls).toBeGreaterThan(0)
+  await page.waitForTimeout(600)
+  await expect(notices(page)).toHaveCount(0)
+  // The same refusal is on the host's list: now a row.
+  host.lose(await chiefKey(page))
+  await pullNow(page)
+  await expect(notices(page)).toHaveCount(1)
+  // A later refusal or wait reply neither adds nor removes one.
+  await page.evaluate(() => {
+    window.__paneInputHook = () => ({ ok: false, error: 'y', loss: 2 })
+    window.__emulators[0].type('B')
+  })
+  await page.waitForTimeout(600)
+  await expect(notices(page)).toHaveCount(1)
+})
+
+test('a closed window keeps its name and its generation, so two generations are two different rows', async ({
+  page,
+}) => {
+  const host = epochHost()
+  await openWithHost(page, host)
+  const chief = await page.evaluate(() => {
+    const lane = window.__model.boards[1].lanes.find((each) => each.participant.handle === 'chief')
+    return { id: lane.pane.id, generation: lane.pane.generation }
+  })
+  await expect.poll(() => host.names.size).toBeGreaterThan(0)
+  host.lose(`${chief.id}:${chief.generation}`, { closed: true })
+  host.lose(`${chief.id}:${chief.generation - 1}`, { closed: true })
+  await pullNow(page)
+  await expect(notices(page)).toHaveCount(2)
+  const texts = await notices(page).allTextContents()
+  expect(new Set(texts).size, 'two generations, two different rows').toBe(2)
+  expect(texts.join(' ')).toContain('chief')
+  expect(texts.join(' ')).toContain(String(chief.generation))
+})
+
+test('a refusal whose number the host could not keep is skipped until the host has spent it', async ({
+  page,
+}) => {
+  const host = epochHost()
+  await openWithHost(page, host)
+  host.retryNextSkips(2)
+  await page.evaluate(() => {
+    const hook = window.__paneInputHook
+    let first = true
+    window.__paneInputHook = (command, args) => {
+      if (first) {
+        first = false
+        return { ok: false, error: 'a decode error', spent: false, loss: undefined }
+      }
+      return hook(command, args)
+    }
+    window.__emulators[0].type('A')
+  })
+  await expect.poll(() => host.skips.length, { timeout: 8000 }).toBe(3)
+  await pullNow(page)
+  await expect(notices(page)).toHaveCount(1)
+})
+
+test("a skip the host cannot make final stays pending: the page asks again until it is, and the host's notice then draws", async ({
+  page,
+}) => {
+  const host = epochHost()
+  await openWithHost(page, host)
+  host.retryNextSkips(3)
+  await page.evaluate(() => {
+    let first = true
+    const hook = window.__paneInputHook
+    window.__paneInputHook = (command, args) => {
+      if (first) {
+        first = false
+        return new Promise(() => {})
+      }
+      return hook(command, args)
+    }
+    window.__emulators[0].type('A')
+  })
+  await expect.poll(() => host.skips.length, { timeout: 8000 }).toBe(4)
+  await pullNow(page)
+  await expect(notices(page)).toHaveCount(1)
+  await expect(notices(page).first()).toContainText('may not have reached')
 })
 
 // A paste is one call with both of its markers: whole, or not at all.
@@ -4838,17 +5883,26 @@ test('a paste goes in as one call, whole with both markers, however long', async
       text: new TextDecoder().decode(new Uint8Array(args.bytes)),
     }
   })
-  expect(call.keys).toEqual(['pageId', 'id', 'generation', 'sequence', 'length', 'bytes'])
+  expect(call.keys).toEqual(['pageId', 'epoch', 'id', 'generation', 'sequence', 'length', 'bytes'])
   expect(call.sequence).toBe(1)
   expect(call.text).toBe(paste)
   expect(call.length).toBe(new TextEncoder().encode(paste).length)
 })
 
-for (const lost of ['before it arrives', 'with its answer lost']) {
-  test(`a paste lost ${lost} is whole or not there at all, never in part`, async ({ page }) => {
+for (const [lost, bracketed] of [
+  ['before it arrives', true],
+  ['with its answer lost', true],
+  ['before it arrives', false],
+  ['with its answer lost', false],
+]) {
+  test(`a ${bracketed ? 'bracketed' : 'plain'} paste lost ${lost} is whole or not there at all, never in part`, async ({
+    page,
+  }) => {
     await open(page)
     await expect.poll(() => page.evaluate(() => window.__emulators.length)).toBeGreaterThan(0)
-    const paste = `\x1b[200~echo PASTE_ONLY\r${'p'.repeat(70 * 1024)}\x1b[201~`
+    // The plain one is 71,680 bytes: 32,768 + 32,768 + 6,144 under the old cut.
+    const body = `echo PASTE_ONLY\r${'p'.repeat(71680 - 'echo PASTE_ONLY\r'.length)}`
+    const paste = bracketed ? `\x1b[200~${body}\x1b[201~` : body
     await page.evaluate(
       ({ lost, hostSource, paste }) => {
         const admit = new Function(`return (${hostSource})()`)()
@@ -4874,11 +5928,10 @@ for (const lost of ['before it arrives', 'with its answer lost']) {
       sent: window.__sent,
       skips: window.__paneSkips.map((args) => args.sequence),
     }))
+    if (!bracketed) expect(new TextEncoder().encode(paste).length).toBe(71680)
     expect(result.sent, 'one call for the paste, never sent again').toEqual([1, 2])
     expect(result.skips).toEqual([1])
-    await expect(page.locator('#status')).toHaveText(
-      'Some of your typing may not have reached this window. Check what appeared.',
-    )
+    await expect(notices(page)).toHaveCount(0)
   })
 }
 
@@ -4901,6 +5954,27 @@ test('a paste over the cap is refused before anything is sent, and typing goes o
   expect(await page.evaluate(() => window.__sent)).toEqual([])
   await page.evaluate(() => window.__emulators[0].type('Z'))
   await expect.poll(() => page.evaluate(() => window.__sent)).toEqual([[1, 1]])
+})
+
+test('a plain paste of exactly 4 MiB is one call, and one byte more is refused whole', async ({
+  page,
+}) => {
+  await open(page)
+  await expect.poll(() => page.evaluate(() => window.__emulators.length)).toBeGreaterThan(0)
+  await page.evaluate(() => {
+    window.__sent = []
+    window.__paneInputHook = async (_command, args) => {
+      window.__sent.push([args.sequence, args.length])
+      return { ok: true, ticket: `ticket-${args.sequence}` }
+    }
+    window.__emulators[0].type('p'.repeat(4 * 1024 * 1024 + 1))
+  })
+  await expect(page.locator('#status')).toHaveText(
+    'This paste is too large to send (over 4 MiB). Paste less of it.',
+  )
+  expect(await page.evaluate(() => window.__sent)).toEqual([])
+  await page.evaluate(() => window.__emulators[0].type('p'.repeat(4 * 1024 * 1024)))
+  await expect.poll(() => page.evaluate(() => window.__sent)).toEqual([[1, 4 * 1024 * 1024]])
 })
 
 test('each page uses a new identity on all its pane input calls', async ({ page }) => {
@@ -4994,49 +6068,7 @@ test('a delayed input in one pane does not hold typing in another', async ({ pag
   await expect.poll(() => page.evaluate(() => window.__panesReceived)).toEqual(['B', 'A'])
 })
 
-test('a full input queue retries the refused key before later typing', async ({ page }) => {
-  await open(page)
-  await expect.poll(() => page.evaluate(() => window.__emulators.length)).toBeGreaterThan(0)
-  await page.evaluate(() => {
-    let expected = 1
-    let full = true
-    window.__paneReceived = ''
-    window.__paneInputHook = async (_command, args) => {
-      if (args.sequence !== expected) return { ok: false, error: 'pane-input-sequence-stale' }
-      if (full) {
-        full = false
-        return { ok: false, error: "the pane's input queue is full" }
-      }
-      expected += 1
-      window.__paneReceived += String.fromCharCode(...args.bytes)
-      return { ok: true, ticket: `ticket-${args.sequence}` }
-    }
-    for (const key of ['A', 'B', 'C']) window.__emulators[0].type(key)
-  })
-  await expect.poll(() => page.evaluate(() => window.__paneReceived), { timeout: 3000 }).toBe('ABC')
-})
-
-test('a paste still being written at the terminal pace never says to restart', async ({ page }) => {
-  await open(page)
-  await expect.poll(() => page.evaluate(() => window.__emulators.length)).toBeGreaterThan(0)
-  await page.evaluate(() => {
-    let refusals = 0
-    window.__paneReceived = ''
-    window.__paneInputHook = async (_command, args) => {
-      // The queue holds the whole paste until it is written: every try is refused
-      // for far longer than the page once waited before it spoke.
-      refusals += 1
-      if (refusals <= 40) return { ok: false, error: "the pane's input queue is full" }
-      window.__paneReceived += String.fromCharCode(...args.bytes)
-      return { ok: true, ticket: `ticket-${args.sequence}` }
-    }
-    window.__emulators[0].type('A')
-  })
-  await expect.poll(() => page.evaluate(() => window.__paneReceived), { timeout: 8000 }).toBe('A')
-  await expect(page.locator('#status')).toHaveText('')
-})
-
-test('a write the host refuses says some typing may be missing, not to restart', async ({
+test("a write the host refuses draws no row of its own; the host's list says some typing may be missing", async ({
   page,
 }) => {
   await open(page)
@@ -5056,16 +6088,18 @@ test('a write the host refuses says some typing may be missing, not to restart',
     window.__emulators[0].type('B')
   })
   await expect.poll(() => page.evaluate(() => window.__paneReceived)).toBe('B')
-  await expect(page.locator('#status')).toHaveText(
-    'Some of your typing may not have reached this window. Check what appeared.',
-  )
+  await expect(notices(page)).toHaveCount(0)
+  await owes(page, [windowNotice(1, await paneOf(page))])
+  await expect(notices(page).last()).toContainText(LOST_TYPING_WORDS)
 })
 
 for (const [error, written, uncertain] of [
   ['PTY I/O error: the terminal write failed', 'A', true],
   ['pane input is failed until restart', '', false],
 ]) {
-  test(`a failed pane input says how to resume typing: ${error}`, async ({ page }) => {
+  test(`a failed pane input draws no row from its wait; the host's notice carries the restart advice: ${error}`, async ({
+    page,
+  }) => {
     await open(page)
     await expect.poll(() => page.evaluate(() => window.__emulators.length)).toBeGreaterThan(0)
     await page.evaluate(
@@ -5086,120 +6120,44 @@ for (const [error, written, uncertain] of [
       { error, written, uncertain },
     )
     await expect.poll(() => page.evaluate(() => window.__paneReceived)).toBe(written)
-    await expect(page.locator('#status')).toHaveText(
-      'Check whether your last typing appeared, then restart the project before typing again.',
-    )
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.__calls.filter(([name]) => name === 'pane_input_forget').length),
+      )
+      .toBe(1)
+    await expect(notices(page)).toHaveCount(0)
+    const pane = await paneOf(page)
+    await owes(page, [windowNotice(4, pane, { failed: true })])
+    await expect(notices(page).last()).toContainText(RESTART_WORDS)
   })
 }
 
-test('a late pane refusal cannot replace restart advice with a generic notice', async ({
+test('a later wait reply neither replaces nor removes a row: the notice stays as the host made it', async ({
   page,
 }) => {
   await open(page)
   await expect.poll(() => page.evaluate(() => window.__emulators.length)).toBeGreaterThan(0)
+  const pane = await paneOf(page)
+  await owes(page, [windowNotice(4, pane, { failed: true })])
+  await expect(notices(page).first()).toContainText(RESTART_WORDS)
   await page.evaluate(() => {
     window.__paneInputHook = async (_command, args) => ({ ok: true, ticket: `t-${args.sequence}` })
-    window.__paneWaitHook = ({ ticket }) =>
-      ticket === 't-1'
-        ? new Promise((resolve) => {
-            window.__releaseFirstInput = resolve
-          })
-        : {
-            ok: false,
-            error: 'pane input is failed until restart',
-            uncertain: false,
-            failedUntilRestart: true,
-          }
-    window.__emulators[0].type('A')
-    window.__emulators[0].type('B')
-  })
-  const restart =
-    'Check whether your last typing appeared, then restart the project before typing again.'
-  await expect(page.locator('#status')).toHaveText(restart)
-  await expect.poll(() => page.evaluate(() => typeof window.__releaseFirstInput)).toBe('function')
-  await page.evaluate(() =>
-    window.__releaseFirstInput({
+    window.__paneWaitHook = async () => ({
       ok: false,
       error: 'earlier refusal',
       uncertain: false,
       failedUntilRestart: false,
-    }),
-  )
-  await expect
-    .poll(() =>
-      page.evaluate(() => window.__calls.filter(([name]) => name === 'pane_input_forget').length),
-    )
-    .toBe(2)
-  await expect(page.locator('#status')).toHaveText(restart)
-})
-
-test('a lost pane admission answer is followed by restart advice from the failed pane', async ({
-  page,
-}) => {
-  await open(page)
-  await expect.poll(() => page.evaluate(() => window.__emulators.length)).toBeGreaterThan(0)
-  await page.evaluate(() => {
-    window.__paneInputHook = async (_command, args) => {
-      if (args.sequence === 1) throw new Error('the admission answer was lost')
-      return { ok: true, ticket: `t-${args.sequence}` }
-    }
-    window.__paneWaitHook = async () => ({
-      ok: false,
-      error: 'pane input is failed until restart',
-      uncertain: false,
-      failedUntilRestart: true,
     })
-    window.__emulators[0].type('A')
     window.__emulators[0].type('B')
   })
-  await expect(page.locator('#status')).toHaveText(
-    'Check whether your last typing appeared, then restart the project before typing again.',
-  )
-})
-
-test('another pane cannot replace failed pane restart advice with a generic notice', async ({
-  page,
-}) => {
-  await open(page)
-  await expect.poll(() => page.evaluate(() => window.__emulators.length)).toBeGreaterThan(1)
-  await page.evaluate(() => {
-    window.__paneInputHook = async (_command, args) => ({ ok: true, ticket: args.id })
-    window.__paneWaitHook = async ({ ticket }) => {
-      const first = window.__calls.find(([name]) => name === 'pane_input_enqueue')[1].id
-      return ticket === first
-        ? {
-            ok: false,
-            error: 'pane input is failed until restart',
-            uncertain: false,
-            failedUntilRestart: true,
-          }
-        : { ok: false, error: 'ordinary refusal', uncertain: false, failedUntilRestart: false }
-    }
-    window.__emulators[0].type('A')
-  })
-  const restart =
-    'Check whether your last typing appeared, then restart the project before typing again.'
-  await expect(page.locator('#status')).toHaveText(restart)
-  await page.evaluate(() => window.__emulators[1].type('B'))
   await expect
     .poll(() =>
       page.evaluate(() => window.__calls.filter(([name]) => name === 'pane_input_forget').length),
     )
-    .toBe(2)
-  await expect(page.locator('#status')).toHaveText(restart)
-
-  // Once the failed generation leaves, a different pane's refusal is no
-  // longer described as needing a project restart.
-  await page.evaluate(() => {
-    const failedId = window.__calls.find(([name]) => name === 'pane_input_enqueue')[1].id
-    window.__model.boards[1].lanes.find((lane) => lane.pane?.id === failedId).pane = null
-    window.__listeners.get('state-changed')()
-  })
-  await expect.poll(() => page.evaluate(() => window.__emulators[0].disposed)).toBe(true)
-  await page.evaluate(() => window.__emulators[1].type('C'))
-  await expect(page.locator('#status')).toHaveText(
-    'Some of your typing may not have reached this window. Check what appeared.',
-  )
+    .toBe(1)
+  await expect(notices(page)).toHaveCount(1)
+  await expect(notices(page).first()).toContainText(RESTART_WORDS)
+  await expect(notices(page).first()).toHaveAttribute('data-notice', '4')
 })
 
 for (const boundary of ['UTF-8 character', 'closing paste marker']) {
@@ -5318,14 +6276,13 @@ test('a terminal reply follows the paste admissions without waiting for completi
           .map(([, args]) => args.bytes.length),
       ),
     )
-    .toEqual([32768, 1024, 1])
+    .toEqual([33 * 1024, 1])
   const admissions = await page.evaluate(() =>
     window.__calls.filter(
       ([name]) => name === 'pane_input_enqueue' || name === 'pane_reply_enqueue',
     ),
   )
   expect(admissions.map(([name]) => name)).toEqual([
-    'pane_input_enqueue',
     'pane_input_enqueue',
     'pane_input_enqueue',
     'pane_reply_enqueue',
@@ -5357,7 +6314,7 @@ test('every key the human types reaches the pane in order, flagged as nothing', 
     .toEqual(
       ['h', '\r', '\x1b[A', '\x1b[<', '\x1b', '\x1b[2'].map((start) => [
         start,
-        ['pageId', 'id', 'generation', 'sequence', 'length', 'bytes'],
+        ['pageId', 'epoch', 'id', 'generation', 'sequence', 'length', 'bytes'],
       ]),
     )
 })
@@ -6889,6 +7846,7 @@ test('Pi rows keep the stored provider, efforts, disabled choices and stale word
 
   await page.getByRole('button', { name: 'Project settings' }).click()
   const settings = page.getByRole('dialog', { name: 'Project settings' })
+  await openPart(settings, '@zeus')
   await settings.getByRole('button', { name: 'Edit @zeus' }).click()
   const memberModels = settings.locator('[name="memberModel"]')
   await expect(memberModels).toHaveValue('anthropic/claude-opus-5-5')
@@ -6908,6 +7866,7 @@ test('Pi rows keep the stored provider, efforts, disabled choices and stale word
         unchanged: true,
       },
     ])
+  await openPart(settings, '@zeus')
   await settings.getByRole('button', { name: 'Add backup for @zeus' }).click()
   await settings.locator('[name="memberHarness"]').selectOption('pi')
   await expect(memberModels).toBeEnabled()
@@ -6992,7 +7951,8 @@ test("adds a member on a model its harness lists, the harness's own listing, nev
   await open(page, recordedModels())
   await page.getByRole('button', { name: 'Project settings' }).click()
   const dialog = page.getByRole('dialog', { name: 'Project settings' })
-  const add = dialog.getByRole('group', { name: 'Add a member' })
+  await openSlot(dialog, 'worker', 'complex')
+  const add = dialog.getByRole('group', { name: 'Add the complex worker' })
   const harness = add.locator('[name="memberHarness"]')
   const models = add.locator('[name="memberModel"]')
   // Every harness installed here, none picked; the model waits for one.
@@ -7150,11 +8110,11 @@ test("a harness whose models cannot be read leaves the chief's model unpicked, a
   expect(await calls(page, 'project.open')).toEqual([])
 })
 
-test('shows the staff as one row per member and role, and adds a member in a role, on a model its harness lists', async ({
+test('shows the staff in its slots, each member once with what it runs on in its part, and adds a member in an empty slot, on a model its harness lists', async ({
   page,
 }) => {
   const data = model()
-  // A critical reviewer ahead of the workers among the lanes: the table reads by role, then by tier.
+  // A critical reviewer ahead of the workers among the lanes: the slots read by role, then by tier.
   data.boards[1].lanes.splice(2, 0, {
     participant: participant(7, 'hera', 'reviewer', { harness: 'codex', tier: 'critical' }),
     tasks: [],
@@ -7171,20 +8131,25 @@ test('shows the staff as one row per member and role, and adds a member in a rol
   await open(page, data)
   await page.getByRole('button', { name: 'Project settings' }).click()
   const dialog = page.getByRole('dialog', { name: 'Project settings' })
-  const table = dialog.getByRole('table', { name: 'On the staff' })
-  await expect(table.locator('thead th')).toHaveText(['Member', 'Role', ''])
-  await expect(table.locator('tbody tr[data-role]')).toHaveText([
-    /@zeus.*Worker/,
-    /@diana.*Worker/,
-    /@hera.*gpt-6-astra · max · critical · Codex.*Reviewer/,
+  // The slots are the staff (T-2341): its members, each once, and none of their sessions.
+  expect(await holdersShown(dialog)).toEqual([
+    ['worker:standard', 'zeus'],
+    ['worker:light', 'diana'],
+    ['reviewer:critical', 'hera'],
   ])
-  // Each member says its tier and its harness, and what it runs only where its name does not
-  // (zeus is named for no model): its model's id and its effort.
-  await expect(table.locator('tbody tr').first().locator('.member-meta')).toHaveText(
+  // Each member's part says its tier and its harness, and what it runs only where its name does
+  // not (zeus is named for no model): its model's id and its effort.
+  const zeus = await openPart(dialog, '@zeus')
+  await expect(zeus.locator('.slot-part-about .member-meta')).toHaveText(
     'claude-sonnet-5 · high · standard · Claude Code',
   )
-  await expect(table.locator('tbody tr').first().locator('td').nth(1)).toHaveText('Worker')
-  await expect(dialog.getByLabel('Role').locator('option')).toHaveText([
+  const hera = await openPart(dialog, '@hera')
+  await expect(hera.locator('.slot-part-about .member-meta')).toHaveText(
+    'gpt-6-astra · max · critical · Codex',
+  )
+  await hera.getByRole('button', { name: "Hide @hera's Edit, Vacation and backup" }).click()
+  // The slots read by role, in the daemon's order of them.
+  await expect(slotGrid(dialog).locator('tbody th')).toHaveText([
     'Worker',
     'Frontend designer',
     'Architect',
@@ -7218,14 +8183,14 @@ test('shows the staff as one row per member and role, and adds a member in a rol
     ])
   await expect(page.locator('#status')).toHaveText('@muse-spark joined the staff as Advisor.')
   // An image designer draws on Codex: the harness select offers it alone.
-  await dialog.getByLabel('Role').selectOption('designer')
+  await openSlot(dialog, 'designer')
   expect(await offered(dialog.locator('[name="memberHarness"]'))).toEqual([
     ['Pick a harness', true],
     ['Codex', false],
   ])
 })
 
-test('adds a member as a tester, or as one more role of a member, in the place a tester has among the roles', async ({
+test('adds a member as a tester, or gives a member the tester slot of its tier, in the place a tester has among the roles', async ({
   page,
 }) => {
   const data = model()
@@ -7235,14 +8200,16 @@ test('adds a member as a tester, or as one more role of a member, in the place a
   await expect(
     dialog.getByRole('group', { name: 'Staff', exact: true }).locator('.dialog-help').first(),
   ).toContainText('a tester checks it by running it when the chief asks')
-  // The four roles of spec new-roles, each by its territory, and that they take no tier.
-  await expect(
-    dialog.getByRole('group', { name: 'Staff', exact: true }).locator('.dialog-help').first(),
-  ).toContainText(
-    'A frontend designer designs and builds how the product looks, an architect designs the software before it is built, a researcher finds what the chief asks for and changes no file, and an integrator brings accepted work together and lands it: these four take no tier.',
+  // Every role by its territory, and that each has a slot at every tier but the image designer.
+  const help = dialog.getByRole('group', { name: 'Staff', exact: true }).locator('.dialog-help')
+  await expect(help.first()).toContainText(
+    'A worker does the work, a frontend designer designs and builds how the product looks, an architect designs the software before it is built, a researcher finds what the chief asks for and changes no file, an advisor advises the chief, a reviewer reviews finished work when the chief asks, a tester checks it by running it when the chief asks, and an integrator brings accepted work together and lands it.',
+  )
+  await expect(help.first()).toContainText(
+    'Every role has a slot at each tier but the image designer, which draws on Codex and takes no other role.',
   )
   // The tester has its place among the roles, after the reviewer.
-  await expect(dialog.getByLabel('Role').locator('option')).toHaveText([
+  await expect(slotGrid(dialog).locator('tbody th')).toHaveText([
     'Worker',
     'Frontend designer',
     'Architect',
@@ -7269,12 +8236,11 @@ test('adds a member as a tester, or as one more role of a member, in the place a
       },
     ])
   await expect(page.locator('#status')).toHaveText('@swe-2 joined the staff as Tester.')
-  // A model a member runs already: the daemon gives that member the role, and the page says so.
-  await page.evaluate(() => {
-    window.__model.memberHandle = 'zeus'
-  })
-  await pickMember(dialog, { harness: 'Claude Code', model: 'claude-sonnet-5', tier: 'standard' })
-  await dialog.getByRole('button', { name: 'Add to staff' }).click()
+  // A member already on the staff is given the tester slot of its own tier, and the page says so.
+  await dialog.getByRole('button', { name: 'Give the standard tester slot to @zeus' }).click()
+  await expect
+    .poll(() => calls(page, 'member.roles'))
+    .toEqual([{ project: 1, agent: 'zeus', roles: ['worker', 'tester'], expected: ['worker'] }])
   await expect(page.locator('#status')).toHaveText('@zeus is Tester now too.')
 })
 
@@ -7331,7 +8297,7 @@ test("a role the daemon's table alone names is offered, listed and added in its 
   await expect(row(/^@castor worker/).locator('.meta-tier')).toHaveText('complex')
   await page.getByRole('button', { name: 'Project settings' }).click()
   const dialog = page.getByRole('dialog', { name: 'Project settings' })
-  await expect(dialog.getByLabel('Role').locator('option')).toHaveText([
+  await expect(slotGrid(dialog).locator('tbody th')).toHaveText([
     'Worker',
     'Frontend designer',
     'Architect',
@@ -7343,37 +8309,20 @@ test("a role the daemon's table alone names is offered, listed and added in its 
     'Integrator',
     'Image designer',
   ])
-  const table = dialog.getByRole('table', { name: 'On the staff' })
-  await expect(table.locator('tbody tr[data-role]').last()).toHaveText(/@argus.*Field scout/)
-  await expect(table.locator('tr[data-handle="argus"][data-role="scout"]')).toHaveCount(1)
-  // No tier in the row of a role with none; the member's tier in the row of one with tiers.
-  await expect(table.locator('tr[data-handle="argus"]')).not.toContainText('light')
-  await expect(table.locator('tr[data-handle="castor"][data-role="scout"]')).not.toContainText(
-    'complex',
+  // A role with no tier is one slot, across the tiers: both scouts hold it, with the rule.
+  await expect(slotCell(dialog, 'scout').locator('.slot-holder')).toHaveText([/@argus/, /@castor/])
+  await expect(dialog.locator('.slot-words[data-role="scout"]')).toHaveText(
+    'The field scout slot holds two members, @argus and @castor: a project has one field scout. Remove all but one; removing a member cancels the tasks it holds. All take work until then.',
   )
-  await expect(table.locator('tr[data-handle="castor"][data-role="worker"]')).toContainText(
-    '· complex ·',
+  // No tier for a member whose roles have none; the member's tier for one with tiers.
+  const castor = await openPart(dialog, '@castor')
+  await expect(castor.locator('.slot-part-about')).toContainText('· complex ·')
+  await expect(castor.locator('.slot-part-slots')).toHaveText(
+    'One member in two slots: Worker and Field scout. What you change here changes it in both.',
   )
-  // A scout is no image agent: any harness installed here may scout, and it is asked no tier.
-  await pickMember(dialog, { role: 'scout', harness: 'Devin', model: 'swe-2' })
-  await expect(dialog.locator('label:has([name="memberTier"])')).toBeHidden()
-  await dialog.getByRole('button', { name: 'Add to staff' }).click()
-  await expect
-    .poll(() => calls(page, 'member.add'))
-    .toEqual([
-      {
-        project: 1,
-        harness: 'devin',
-        model: 'swe-2',
-        effort: null,
-        roles: ['scout'],
-      },
-    ])
-  await expect(page.locator('#status')).toHaveText('@swe-2 joined the staff as Field scout.')
-  // Back to a role with tiers: the tier is asked for again.
-  await dialog.getByLabel('Role').selectOption('worker')
-  await expect(dialog.locator('label:has([name="memberTier"])')).toBeVisible()
-  // Edit member asks a scout no tier either, and saves it with none.
+  const argus = await openPart(dialog, '@argus')
+  await expect(argus.locator('.slot-part-about')).not.toContainText('light')
+  // Edit member asks a scout no tier, and saves it with none.
   await dialog.getByRole('button', { name: 'Edit @argus', exact: true }).click()
   await expect(dialog.locator('[name="memberModel"]')).toHaveValue('gpt-6-astra')
   await expect(dialog.locator('label:has([name="memberTier"])')).toBeHidden()
@@ -7391,11 +8340,39 @@ test("a role the daemon's table alone names is offered, listed and added in its 
       },
     ])
   // A worker that scouts too is asked its tier.
-  await dialog.getByRole('button', { name: 'Edit @castor', exact: true }).first().click()
+  await openPart(dialog, '@castor')
+  await dialog.getByRole('button', { name: 'Edit @castor', exact: true }).click()
   await expect(dialog.locator('label:has([name="memberTier"])')).toBeVisible()
+  await dialog.locator('.staff-add').getByRole('button', { name: 'Cancel' }).click()
+  // The slot met: castor's scouting goes, then argus, asked first.
+  await dialog.getByRole('button', { name: 'Remove Field scout @castor' }).click()
+  await expect
+    .poll(() => calls(page, 'member.roles'))
+    .toEqual([{ project: 1, agent: 'castor', roles: ['worker'], expected: ['worker', 'scout'] }])
+  await expect(dialog.locator('.slot-words')).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Remove Field scout @argus' }).click()
+  await dialog.getByRole('button', { name: 'Remove @argus', exact: true }).click()
+  await expect.poll(() => calls(page, 'member.remove')).toEqual([{ project: 1, agent: 'argus' }])
+  // A scout is no image agent: any harness installed here may scout, and it is asked no tier.
+  await pickMember(dialog, { role: 'scout', harness: 'Devin', model: 'swe-2' })
+  await expect(dialog.locator('.staff-add legend')).toHaveText('Add the field scout')
+  await expect(dialog.locator('label:has([name="memberTier"])')).toBeHidden()
+  await dialog.getByRole('button', { name: 'Add to staff' }).click()
+  await expect
+    .poll(() => calls(page, 'member.add'))
+    .toEqual([
+      {
+        project: 1,
+        harness: 'devin',
+        model: 'swe-2',
+        effort: null,
+        roles: ['scout'],
+      },
+    ])
+  await expect(page.locator('#status')).toHaveText('@swe-2 joined the staff as Field scout.')
 })
 
-test('the frontend designer, the architect, the researcher and the integrator are added on any harness and asked no tier', async ({
+test('the frontend designer, the architect, the researcher and the integrator are added on any harness, in the tier of their slot', async ({
   page,
 }) => {
   const data = model()
@@ -7410,16 +8387,29 @@ test('the frontend designer, the architect, the researcher and the integrator ar
   ]
   const added = []
   for (const [role, label] of roles) {
-    await pickMember(dialog, { role, harness: 'Devin', model: 'swe-2' })
+    // Every role but the image designer has tiers now: each is added in the tier of its slot,
+    // which the form names and does not ask.
+    await pickMember(dialog, { role, harness: 'Devin', model: 'swe-2', tier: 'standard' })
+    await expect(dialog.locator('.staff-add legend')).toHaveText(
+      `Add the standard ${label.toLowerCase()}`,
+    )
     await expect(dialog.locator('label:has([name="memberTier"])')).toBeHidden()
     await dialog.getByRole('button', { name: 'Add to staff' }).click()
-    added.push({ project: 1, harness: 'devin', model: 'swe-2', effort: null, roles: [role] })
+    added.push({
+      project: 1,
+      harness: 'devin',
+      model: 'swe-2',
+      effort: null,
+      tier: 'standard',
+      roles: [role],
+    })
     await expect.poll(() => calls(page, 'member.add')).toEqual(added)
     await expect(page.locator('#status')).toHaveText(`@swe-2 joined the staff as ${label}.`)
   }
-  // A worker is asked its tier again.
-  await dialog.getByLabel('Role').selectOption('worker')
-  await expect(dialog.locator('label:has([name="memberTier"])')).toBeVisible()
+  // The image designer has one slot, with no tier.
+  await openSlot(dialog, 'designer')
+  await expect(dialog.locator('.staff-add legend')).toHaveText('Add the image designer')
+  await expect(dialog.locator('label:has([name="memberTier"])')).toBeHidden()
 })
 
 test('an image designer is picked on Codex alone, and Add member says so when Codex is not here', async ({
@@ -7432,13 +8422,13 @@ test('an image designer is picked on Codex alone, and Add member says so when Co
   await page.getByRole('button', { name: 'Project settings' }).click()
   const dialog = page.getByRole('dialog', { name: 'Project settings' })
   const hint = dialog.locator('#staff-hint')
-  await dialog.getByLabel('Role').selectOption('designer')
+  await openSlot(dialog, 'designer')
   await expect(hint).toHaveText(
     'Image designers draw on Codex, which is not installed here: install it from Agents, Harnesses.',
   )
   await expect(dialog.getByRole('button', { name: 'Add to staff' })).toBeDisabled()
-  // Another role: the harnesses installed here, Codex not among them.
-  await dialog.getByLabel('Role').selectOption('worker')
+  // Another role's slot: the harnesses installed here, Codex not among them.
+  await openSlot(dialog, 'worker', 'complex')
   await expect(hint).toBeHidden()
   await expect(dialog.getByRole('button', { name: 'Add to staff' })).toBeEnabled()
   expect(await offered(dialog.locator('[name="memberHarness"]'))).toEqual([
@@ -7458,11 +8448,14 @@ test('an image designer is added with no model, effort or tier: Codex is picked 
   await page.getByRole('button', { name: 'Project settings' }).click()
   const dialog = page.getByRole('dialog', { name: 'Project settings' })
   const add = dialog.locator('.staff-add')
-  const controls = ['memberModel', 'memberEffort', 'memberTier', 'memberRefresh']
+  const controls = ['memberModel', 'memberEffort', 'memberRefresh']
+  await openSlot(dialog, 'worker', 'complex')
   for (const name of controls) await expect(add.locator(`[name="${name}"]`)).toBeVisible()
   const read = await calls(page, 'models.get')
-  await add.locator('[name="role"]').selectOption('designer')
-  for (const name of controls) await expect(add.locator(`[name="${name}"]`)).toBeHidden()
+  await openSlot(dialog, 'designer')
+  for (const name of [...controls, 'memberTier']) {
+    await expect(add.locator(`[name="${name}"]`)).toBeHidden()
+  }
   await expect(add.locator('[name="memberHarness"]')).toHaveValue('codex')
   await expect(add.locator('.member-help')).toHaveText(
     "An image designer draws on Codex's own model: it takes no model, effort or tier.",
@@ -7481,26 +8474,27 @@ test('an image designer is added with no model, effort or tier: Codex is picked 
   await expect(page.locator('#status')).toHaveText(
     '@codex-default joined the staff as Image designer.',
   )
-  // Another role brings them back, and picks nothing.
-  await add.locator('[name="role"]').selectOption('worker')
+  // Another role's slot brings them back, and picks nothing.
+  await openSlot(dialog, 'worker', 'complex')
   for (const name of controls) await expect(add.locator(`[name="${name}"]`)).toBeVisible()
   await expect(add.locator('[name="memberHarness"]')).toHaveValue('')
   await expect(add.locator('.member-help')).toBeHidden()
 })
 
-test("drops one role from a member's row, and asks before its last", async ({ page }) => {
+test("drops one role from a member's slot, and asks before its last", async ({ page }) => {
   const data = model()
   const lane = data.boards[1].lanes.find((l) => l.participant.handle === 'diana')
   lane.participant.roles = ['worker', 'reviewer']
   await open(page, data)
   await page.getByRole('button', { name: 'Project settings' }).click()
   const dialog = page.getByRole('dialog', { name: 'Project settings' })
-  const table = dialog.getByRole('table', { name: 'On the staff' })
-  await expect(table.locator('tbody tr[data-handle="diana"]')).toHaveCount(2)
+  await expect(dialog.locator('table.slots .slot-holder[data-member="diana"]')).toHaveCount(2)
   await dialog.getByRole('button', { name: 'Remove Worker @diana' }).click()
   await expect
     .poll(() => calls(page, 'member.roles'))
-    .toEqual([{ project: 1, agent: 'diana', roles: ['reviewer'] }])
+    .toEqual([
+      { project: 1, agent: 'diana', roles: ['reviewer'], expected: ['worker', 'reviewer'] },
+    ])
   await dialog.getByRole('button', { name: 'Remove Worker @zeus' }).click()
   await expect(dialog.getByText('Remove @zeus? Its open tasks are cancelled.')).toBeVisible()
   expect(await calls(page, 'member.remove')).toEqual([])
@@ -7566,6 +8560,7 @@ test("Project settings reads every installed harness's models as it opens, all a
   await expect.poll(() => harnessesAsked(page)).toEqual(HARNESSES)
   expect(await answers(page, 'models.get')).toBe(0)
   const models = dialog.locator('[name="memberModel"]')
+  await openSlot(dialog, 'worker', 'complex')
   await dialog.locator('[name="memberHarness"]').selectOption({ label: 'Devin' })
   await expect(models.locator('option')).toHaveText(["Reading Devin's models…"])
   await expect(models).toBeEnabled()
@@ -7576,11 +8571,11 @@ test("Project settings reads every installed harness's models as it opens, all a
   expect(await harnessesAsked(page)).toEqual(HARNESSES)
 })
 
-test('Settings reads every installed harness as it opens again, whatever role was left picked (A4-28, review 4)', async ({
+test('Settings reads every installed harness as it opens again, whatever slot the form was left open for (A4-28, review 4)', async ({
   page,
 }) => {
   const data = model()
-  // A project with no ordinary staff: Add member's role stays where it was left.
+  // A project with no ordinary staff: the form is left open for the image designer's slot.
   data.boards[1].lanes = data.boards[1].lanes.filter((lane) =>
     ['chief', 'human'].includes(lane.participant.role),
   )
@@ -7588,8 +8583,8 @@ test('Settings reads every installed harness as it opens again, whatever role wa
   await page.getByRole('button', { name: 'Project settings' }).click()
   const dialog = page.getByRole('dialog', { name: 'Project settings' })
   await expect.poll(() => harnessesAsked(page)).toEqual(HARNESSES)
-  // Designer is picked, and the dialog closed: the role is kept for the next opening.
-  await dialog.locator('[name="role"]').selectOption('designer')
+  // The image designer's slot is opened, and the dialog closed.
+  await openSlot(dialog, 'designer')
   await dialog.locator('[value="cancel"]').click()
   await page.evaluate(() => {
     window.__calls.length = 0
@@ -7610,6 +8605,7 @@ test("a failed Refresh keeps the edited member's own model and effort (A4-28, re
   await open(page, data)
   await page.getByRole('button', { name: 'Project settings' }).click()
   const dialog = page.getByRole('dialog', { name: 'Project settings' })
+  await openPart(dialog, '@zeus')
   await dialog.getByRole('button', { name: 'Edit @zeus', exact: true }).click()
   const models = dialog.locator('[name="memberModel"]')
   const efforts = dialog.locator('[name="memberEffort"]')
@@ -7650,6 +8646,7 @@ test('a Refresh in one picker updates every picker that shows the harness, and a
   const chiefModels = dialog.locator('[name="chiefModel"]')
   const memberModels = dialog.locator('[name="memberModel"]')
   await dialog.locator('[name="chiefHarness"]').selectOption('claude-code')
+  await openSlot(dialog, 'worker', 'complex')
   await dialog.locator('[name="memberHarness"]').selectOption('claude-code')
   await expect(memberModels).toBeEnabled()
   const reads = () => page.evaluate(() => window.__reads.filter((r) => r.harness === 'claude'))
@@ -7690,19 +8687,21 @@ test('Add member, New project and Edit member name the read their list was shown
   // Add member: the member is picked from Devin's list, and names that read.
   await page.getByRole('button', { name: 'Project settings' }).click()
   const settings = page.getByRole('dialog', { name: 'Project settings' })
-  await pickMember(settings, { harness: 'Devin', model: 'swe-2', tier: 'light' })
+  await pickMember(settings, { harness: 'Devin', model: 'swe-2', tier: 'complex' })
   await settings.getByRole('button', { name: 'Add to staff' }).click()
   await expect
     .poll(async () => (await calls(page, 'member.add', { reads: true })).map((body) => body.read))
     .toEqual([await readOf('devin')])
   // Edit member that changes nothing says so, with the read its list came from; one that
   // changes the effort does not.
+  await openPart(settings, '@zeus')
   await settings.getByRole('button', { name: 'Edit @zeus', exact: true }).click()
   await expect(settings.locator('[name="memberModel"]')).toHaveValue('claude-sonnet-5')
   await settings.getByRole('button', { name: 'Save member' }).click()
   await expect.poll(async () => (await calls(page, 'member.edit', { reads: true })).length).toBe(1)
   const [unchanged] = await calls(page, 'member.edit', { reads: true })
   expect(unchanged).toMatchObject({ member: 'zeus', unchanged: true, read: await readOf('claude') })
+  await openPart(settings, '@zeus')
   await settings.getByRole('button', { name: 'Edit @zeus', exact: true }).click()
   await settings.locator('[name="memberEffort"]').selectOption('low')
   await settings.getByRole('button', { name: 'Save member' }).click()
@@ -7753,6 +8752,7 @@ test("Edit member keeps the member's own model, effort and tier where its harnes
     await page.getByRole('button', { name: 'Project settings' }).click()
     const dialog = page.getByRole('dialog', { name: 'Project settings' })
     const add = dialog.locator('.staff-add')
+    await openPart(dialog, '@zeus')
     await dialog.getByRole('button', { name: 'Edit @zeus' }).click()
     await expect(add.locator('legend'), why).toHaveText('Edit @zeus')
     const models = add.locator('[name="memberModel"]')
@@ -7808,6 +8808,7 @@ test("a Devin member's edit that changes nothing says so after a Refresh that fa
   await open(page, data)
   await page.getByRole('button', { name: 'Project settings' }).click()
   const dialog = page.getByRole('dialog', { name: 'Project settings' })
+  await openPart(dialog, '@zeus')
   await dialog.getByRole('button', { name: 'Edit @zeus', exact: true }).click()
   const models = dialog.locator('[name="memberModel"]')
   await expect(models).toHaveValue('swe-2')
@@ -7844,6 +8845,7 @@ test("a Devin member's edit after a failed Refresh and a Refresh that came keeps
   await open(page, data)
   await page.getByRole('button', { name: 'Project settings' }).click()
   const dialog = page.getByRole('dialog', { name: 'Project settings' })
+  await openPart(dialog, '@zeus')
   await dialog.getByRole('button', { name: 'Edit @zeus', exact: true }).click()
   const models = dialog.locator('[name="memberModel"]')
   const efforts = dialog.locator('[name="memberEffort"]')
@@ -7865,6 +8867,7 @@ test("a Devin member's edit after a failed Refresh and a Refresh that came keeps
   const [unchanged] = await calls(page, 'member.edit', { reads: true })
   expect(unchanged).toMatchObject({ member: 'zeus', unchanged: true })
   // A change of effort is a pick, which the daemon checks against the read it came from.
+  await openPart(dialog, '@zeus')
   await dialog.getByRole('button', { name: 'Edit @zeus', exact: true }).click()
   await expect(models).toHaveValue('swe-2')
   await efforts.selectOption('low')
@@ -7893,6 +8896,7 @@ test('Add member shows what a harness listed when the dialog opened, says it rea
   // Every installed harness is read as the dialog opens (A4-28), the staff's and the others'.
   await expect.poll(() => harnessesAsked(page)).toEqual(HARNESSES)
   // Devin's read is on its way: the model select says it is reading, and fills when it comes.
+  await openSlot(dialog, 'worker', 'complex')
   await harness.selectOption({ label: 'Devin' })
   await expect(models.locator('option')).toHaveText(["Reading Devin's models…"])
   await expect(models).toBeDisabled()
@@ -7915,6 +8919,7 @@ test('Add member shows what a harness listed when the dialog opened, says it rea
   await dialog.getByRole('button', { name: 'Close' }).click()
   await page.getByRole('button', { name: 'Project settings' }).click()
   await expect.poll(async () => (await reads()).length).toBe(3)
+  await openSlot(dialog, 'worker', 'complex')
   await harness.selectOption({ label: 'Devin' })
   await expect(models).toBeEnabled()
   expect(await reads()).toHaveLength(3)
@@ -7941,13 +8946,14 @@ test('keeps a pending removal and what Add member has picked when the daemon red
     await expect.poll(boards).toBeGreaterThan(before)
   }
   await expect(dialog.getByText('Remove @zeus? Its open tasks are cancelled.')).toBeVisible()
-  await expect(dialog.getByLabel('Role')).toHaveValue('reviewer')
+  await expect(dialog.locator('.staff-add legend')).toHaveText('Add the complex reviewer')
+  await expect(slotCell(dialog, 'reviewer:complex')).toHaveAttribute('data-picking', 'true')
   await expect(dialog.locator('[name="memberHarness"]')).toHaveValue('codex')
   await expect(dialog.locator('[name="memberModel"]')).toHaveValue('gpt-6-astra')
   await expect(dialog.locator('[name="memberTier"]')).toHaveValue('complex')
 })
 
-test('Add member saves nothing until a tier is picked: the tier starts empty, whatever the model and its effort', async ({
+test("Add member saves nothing until a harness and a model are picked, and adds in its slot's tier, which it does not ask", async ({
   page,
 }) => {
   await open(page, recordedModels())
@@ -7958,8 +8964,10 @@ test('Add member saves nothing until a tier is picked: the tier starts empty, wh
   const tier = dialog.locator('[name="memberTier"]')
   const add = dialog.getByRole('button', { name: 'Add to staff' })
   // Nothing picked: it says what to pick first.
+  await openSlot(dialog, 'worker', 'complex')
   await add.click()
   await expect(hint).toHaveText('Pick a harness for the member.')
+  expect(await calls(page, 'member.add')).toEqual([])
   // The model's efforts, as Muse lists them for it, the one it runs by default picked.
   await pickMember(dialog, { harness: 'Muse Code', model: 'muse-spark-1.2' })
   expect(await offered(effort)).toEqual([
@@ -7971,21 +8979,9 @@ test('Add member saves nothing until a tier is picked: the tier starts empty, wh
     ['xhigh', false],
   ])
   await expect(effort).toHaveValue('high')
-  expect(await offered(tier)).toEqual([
-    ['Pick a tier', true],
-    ['Critical work', false],
-    ['Complex work', false],
-    ['Standard work', false],
-    ['Light work', false],
-  ])
-  // No tier is picked for the human, and nothing is saved without one.
-  await expect(tier).toHaveValue('')
-  await add.click()
-  await expect(hint).toHaveText(
-    "Pick the member's tier: the work the chief gives it, from critical to light.",
-  )
-  expect(await calls(page, 'member.add')).toEqual([])
-  await tier.selectOption('standard')
+  // The tier is the slot's: not asked, and saved with the member.
+  await expect(dialog.locator('label:has([name="memberTier"])')).toBeHidden()
+  await expect(tier).toHaveValue('complex')
   await add.click()
   await expect
     .poll(() => calls(page, 'member.add'))
@@ -7995,11 +8991,12 @@ test('Add member saves nothing until a tier is picked: the tier starts empty, wh
         harness: 'muse',
         model: 'muse-spark-1.2',
         effort: 'high',
-        tier: 'standard',
+        tier: 'complex',
         roles: ['worker'],
       },
     ])
   await expect(hint).toBeHidden()
+  await expect(dialog.locator('.staff-add')).toBeHidden()
 })
 
 test("Add member marks a contributor model and a stale list, as the chief's picker does", async ({
@@ -8028,7 +9025,7 @@ test("Add member offers Devin's efforts for a model as Devin lists them, and sen
   await open(page, recordedModels())
   await page.getByRole('button', { name: 'Project settings' }).click()
   const dialog = page.getByRole('dialog', { name: 'Project settings' })
-  await pickMember(dialog, { harness: 'Devin', model: 'claude-opus-5-5-fast' })
+  await pickMember(dialog, { harness: 'Devin', model: 'claude-opus-5-5-fast', tier: 'complex' })
   expect(await offered(dialog.locator('[name="memberEffort"]'))).toEqual([
     ['Pick an effort', true],
     ['low', false],
@@ -8038,7 +9035,6 @@ test("Add member offers Devin's efforts for a model as Devin lists them, and sen
     ['max', false],
   ])
   await dialog.locator('[name="memberEffort"]').selectOption('medium')
-  await dialog.locator('[name="memberTier"]').selectOption('standard')
   await dialog.getByRole('button', { name: 'Add to staff' }).click()
   await expect
     .poll(() => calls(page, 'member.add'))
@@ -8048,7 +9044,7 @@ test("Add member offers Devin's efforts for a model as Devin lists them, and sen
         harness: 'devin',
         model: 'claude-opus-5-5-fast',
         effort: 'medium',
-        tier: 'standard',
+        tier: 'complex',
         roles: ['worker'],
       },
     ])
@@ -8066,20 +9062,29 @@ test('Edit member moves a member to another model, effort and tier its harness l
   await page.getByRole('button', { name: 'Project settings' }).click()
   const dialog = page.getByRole('dialog', { name: 'Project settings' })
   const add = dialog.locator('.staff-add')
+  await openPart(dialog, '@zeus')
   await dialog.getByRole('button', { name: 'Edit @zeus' }).click()
   // The form takes the member as it is: its harness, its model, its effort and its tier.
   await expect(add.locator('legend')).toHaveText('Edit @zeus')
-  await expect(dialog.getByLabel('Role')).toBeDisabled()
+  await expect(add.locator('label:has([name="role"])')).toBeHidden()
   await expect(add.locator('[name="memberHarness"]')).toHaveValue('claude-code')
   await expect(add.locator('[name="memberModel"]')).toHaveValue('claude-sonnet-5')
   await expect(add.locator('[name="memberEffort"]')).toHaveValue('high')
   await expect(add.locator('[name="memberTier"]')).toHaveValue('standard')
-  // Cancel: nothing is sent, and the form adds again.
-  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
-  await expect(add.locator('legend')).toHaveText('Add a member')
-  await expect(dialog.getByRole('button', { name: 'Add to staff' })).toBeVisible()
+  // Each tier its roles have, and whose slot is in the way of one it cannot take.
+  expect(await offered(add.locator('[name="memberTier"]'))).toEqual([
+    ['Pick a tier', true],
+    ['Critical work', false],
+    ['Complex work', false],
+    ['Standard work', false],
+    ["Light work: the light worker slot is @diana's", true],
+  ])
+  // Cancel: nothing is sent, and the form shuts until a slot or an Edit opens it.
+  await add.getByRole('button', { name: 'Cancel this form', exact: true }).click()
+  await expect(add).toBeHidden()
   expect(await calls(page, 'member.edit')).toEqual([])
   // Another model and tier, saved.
+  await openPart(dialog, '@zeus')
   await dialog.getByRole('button', { name: 'Edit @zeus' }).click()
   await expect(add.locator('[name="memberModel"]')).toHaveValue('claude-sonnet-5')
   await add.locator('[name="memberModel"]').selectOption({ label: 'claude-opus-5-5' })
@@ -8101,7 +9106,7 @@ test('Edit member moves a member to another model, effort and tier its harness l
   await expect(page.locator('#status')).toHaveText(
     '@zeus runs claude-opus-5-5 from its next window.',
   )
-  await expect(add.locator('legend')).toHaveText('Add a member')
+  await expect(add).toBeHidden()
 })
 
 test('marks a member whose harness no longer lists its model, and Refresh takes the mark off once it lists it again', async ({
@@ -8113,14 +9118,19 @@ test('marks a member whose harness no longer lists its model, and Refresh takes 
   await open(page, data)
   await page.getByRole('button', { name: 'Project settings' }).click()
   const dialog = page.getByRole('dialog', { name: 'Project settings' })
-  const zeus = dialog.locator('tr[data-handle="zeus"]')
+  // Its slot says so in a few words, its part in full.
+  await expect(slotCell(dialog, 'worker:standard')).toContainText('model no longer listed')
+  const zeus = (await openPart(dialog, '@zeus')).locator('.slot-part-about').first()
   await expect(zeus).toHaveAttribute('data-model-gone', 'claude-sonnet-5')
   await expect(zeus.locator('mark.model-gone')).toHaveText('claude-sonnet-5')
   await expect(zeus.locator('.member-gone')).toHaveText(
     'Claude Code no longer lists claude-sonnet-5: edit it to a model it lists.',
   )
   // diana's Codex lists her model: no mark.
-  await expect(dialog.locator('tr[data-handle="diana"]')).not.toHaveAttribute('data-model-gone')
+  const diana = (await openPart(dialog, '@diana')).locator('.slot-part-about').first()
+  await expect(diana).not.toHaveAttribute('data-model-gone')
+  await expect(slotCell(dialog, 'worker:light')).not.toContainText('model no longer listed')
+  await openPart(dialog, '@zeus')
   // Claude Code lists it again, and the human's Refresh reads it.
   await page.evaluate(() => {
     window.__model.models.claude.listing.models.push({
@@ -8129,13 +9139,17 @@ test('marks a member whose harness no longer lists its model, and Refresh takes 
       efforts: [],
     })
   })
+  await openSlot(dialog, 'worker', 'complex')
   await dialog.locator('[name="memberHarness"]').selectOption({ label: 'Claude Code' })
   await dialog.getByRole('button', { name: 'Refresh models' }).click()
   await expect
     .poll(() => calls(page, 'models.get'))
     .toContainEqual({ harness: 'claude', refresh: true })
+  await dialog.locator('.staff-add [name="memberCancel"]').click()
+  await openPart(dialog, '@zeus')
   await expect(zeus).not.toHaveAttribute('data-model-gone')
   await expect(zeus.locator('.member-gone')).toHaveCount(0)
+  await expect(slotCell(dialog, 'worker:standard')).not.toContainText('model no longer listed')
 })
 
 test('starts a project with human approval required, and posts the checkbox with the staff', async ({
@@ -8296,10 +9310,10 @@ test('New project has Staff, the rules for the staff, compaction, the advisor to
     'Computer use',
   ])
   // The defaults: the last project's staff, approval off, wake-ups off and specs following the app's setting.
-  // A member's roles are together, its name once (T-1847).
-  await expect(made.staff.locator('tbody tr[data-role]')).toHaveText([
-    /claude-sonnet-5.*Worker/,
-    /^Reviewer/,
+  // A member with two roles is one member, in its two slots (T-1847, T-2341).
+  expect(await holdersShown(made.dialog)).toEqual([
+    ['worker:standard', '1'],
+    ['reviewer:standard', '1'],
   ])
   await expect(made.approval).not.toBeChecked()
   await expect(made.calls.on).not.toBeChecked()
@@ -8492,7 +9506,7 @@ test('New project: a start the daemon refuses is said in the dialog in the daemo
   await expect(made.chief.model).toHaveValue('gpt-6-astra')
   await expect(made.specs.mode).toHaveValue('on')
   await expect(made.specs.folder).toHaveValue('../elsewhere')
-  await expect(made.staff.locator('tbody tr[data-role]')).toHaveText([/claude-sonnet-5.*Worker/])
+  expect(await holdersShown(made.dialog)).toEqual([['worker:standard', '1']])
   // Nothing was started: the project shown is the one that was, and the status line says nothing.
   await expect(page.locator('#project-title')).toHaveText('harbour')
   await expect(page.locator('#status')).toHaveText('')
@@ -8682,13 +9696,13 @@ test('Enter in a field of a section of Project settings adds nobody to the staff
     role: 'worker',
     harness: 'Codex',
     model: 'gpt-6-astra',
-    tier: 'standard',
+    tier: 'complex',
   })
   await dialog
     .getByRole('group', { name: 'Compaction' })
     .getByRole('radio', { name: 'A size' })
     .check()
-  const sections = dialog.locator('fieldset.project-section:not(:has(> .staff))')
+  const sections = dialog.locator('fieldset.project-section:not(.staff-section)')
   const fields = fieldsIn(sections)
   const count = await fields.count()
   expect(count).toBeGreaterThanOrEqual(8)
@@ -9071,7 +10085,7 @@ test("New project: computer use is read for the folder picked, shown while the c
     role: 'worker',
     harness: 'Codex',
     model: 'gpt-6-astra',
-    tier: 'standard',
+    tier: 'complex',
   })
   await made.dialog.getByRole('button', { name: 'Add', exact: true }).click()
   expect((await computerUse(made.dialog)).map(({ block }) => block)).toEqual([
@@ -9084,8 +10098,9 @@ test("New project: computer use is read for the folder picked, shown while the c
     .getByRole('button', { name: 'Open System Settings for Screen & System Audio Recording' })
     .click()
   await expect.poll(() => calls(page, 'computer_use.open')).toEqual([{ pane: 'screen-recording' }])
-  // The member leaves: Codex's block goes with it.
+  // The member leaves, once the person says so: Codex's block goes with it.
   await made.dialog.getByRole('button', { name: /^Remove Worker/ }).click()
+  await made.dialog.getByRole('button', { name: 'Remove gpt-6-astra', exact: true }).click()
   expect((await computerUse(made.dialog)).map(({ block }) => block)).toEqual([
     'claude-code',
     'permissions',
@@ -9159,8 +10174,9 @@ test("offers a new project's chief only the harnesses installed here, and its st
     ['Muse Code', false],
     ['agy', false],
   ])
-  await expect(dialog.locator('tr[data-model="swe-1-6-slow"]')).toHaveCount(0)
-  await expect(dialog.locator('tr[data-model="gpt-5.6-luna"]')).toHaveCount(1)
+  // Only the member on Codex, which is installed: the first the draft numbers.
+  expect(await holdersShown(dialog)).toEqual([['worker:light', '1']])
+  expect(await membersShown(dialog)).toEqual(['gpt-5.6-luna'])
   expect(await offered(dialog.locator('[name="memberHarness"]'))).toEqual([
     ['Pick a harness', true],
     ['Codex', false],
@@ -9187,11 +10203,10 @@ test("starts a new project's staff on the model as its harness's list names it, 
   await open(page, data)
   await page.getByRole('button', { name: 'New project' }).click()
   const dialog = page.getByRole('dialog', { name: 'New project' })
-  const row = dialog.locator('tr[data-model="swe-2"]')
-  await expect(row).toHaveCount(1)
-  await expect(row.locator('.member-name')).toHaveText('swe-2')
-  await expect(row.locator('.member-meta')).toHaveText('Devin · max · light')
-  await expect(dialog.locator('tr[data-model="swe-2-max"]')).toHaveCount(0)
+  expect(await holdersShown(dialog)).toEqual([['worker:light', '1']])
+  expect(await membersShown(dialog)).toEqual(['swe-2'])
+  const part = await openPart(dialog, 'swe-2')
+  await expect(part.locator('.slot-part-about .member-meta')).toHaveText('Devin · max · light')
 })
 
 test('refuses a new project when no harness is installed here, and says where to get one', async ({
@@ -9239,17 +10254,16 @@ test('says in New project who may be picked: nobody yet, and how a member is add
 }) => {
   await open(page)
   const dialog = page.getByRole('dialog', { name: 'New project' })
-  const rows = dialog.getByRole('table', { name: 'Members for the staff' }).locator('tbody tr')
   await page.getByRole('button', { name: 'New project' }).click()
-  await expect(rows).toHaveText([
-    'Nobody yet: pick a role, a harness, a model and a tier, then Add.',
-  ])
+  // Nobody yet: every slot is empty, with its Add.
+  await expect(slotGrid(dialog).getByRole('button', { name: /^Add an? / })).toHaveCount(33)
+  expect(await membersShown(dialog)).toEqual([])
   await expect(dialog.locator('#new-project-hint')).toBeHidden()
-  // Add with nothing picked adds nobody.
-  await dialog.getByRole('button', { name: 'Add', exact: true }).click()
-  await expect(rows).toHaveText([
-    'Nobody yet: pick a role, a harness, a model and a tier, then Add.',
-  ])
+  // A slot's Add with nothing picked adds nobody, and says what to pick.
+  await openSlot(dialog, 'worker', 'standard')
+  await dialog.locator('.staff-add').getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(dialog.locator('#new-project-hint')).toHaveText('Pick a harness for the member.')
+  expect(await membersShown(dialog)).toEqual([])
 })
 
 test('shows and sets human approval from Project settings, which has no review policy', async ({
@@ -10683,7 +11697,7 @@ test('opens Harnesses from Settings in a dialog where a check runs against the d
     const screen = harnesses.frameLocator('iframe')
     await expect(screen.locator('.host')).toHaveCount(6)
     await expect(
-      screen.locator('.host').filter({ has: screen.locator('strong', { hasText: /^pi$/ }) }),
+      screen.locator('.host').filter({ has: screen.locator('strong', { hasText: /^Pi$/ }) }),
     ).toContainText('Version 1.2.3')
     const before = daemon.runs('pi')
     await screen.getByRole('button', { name: 'Check all harnesses' }).click()
@@ -12095,9 +13109,12 @@ test('project menu: Project settings… opens the dialog of the board’s Projec
     'Specs',
     'Computer use',
   ])
-  await expect(
-    dialog.getByRole('table', { name: 'On the staff' }).locator('tbody tr[data-role]'),
-  ).toHaveText([/@zeus.*Worker/, /@diana.*Worker/])
+  await expect
+    .poll(() => holdersShown(dialog))
+    .toEqual([
+      ['worker:standard', 'zeus'],
+      ['worker:light', 'diana'],
+    ])
   expect(await calls(page, 'wakeup.get')).toEqual([{ project: 1 }])
   // Left, it gives the keyboard back to the project it was asked of.
   await dialog.getByRole('button', { name: 'Close' }).click()
@@ -12117,9 +13134,7 @@ test('project menu: Project settings… on a project the board does not show sho
   await expect(projectButton(page, 1)).toHaveAttribute('aria-current', 'false')
   // The dialog is foundry's, not harbour's: its calls were read, its staff is in it, and it acts on it.
   expect(await calls(page, 'wakeup.get')).toEqual([{ project: 2 }])
-  await expect(
-    dialog.getByRole('table', { name: 'On the staff' }).locator('tbody tr[data-role]'),
-  ).toHaveText([/@athena.*Worker/])
+  await expect.poll(() => holdersShown(dialog)).toEqual([['worker:light', 'athena']])
   await dialog
     .getByRole('group', { name: 'Human approval', exact: true })
     .getByRole('checkbox')
@@ -12131,9 +13146,7 @@ test('project menu: Project settings… on a project the board does not show sho
   await expect(projectButton(page, 2)).toBeFocused()
   // And the board's own button opens the same dialog for the project shown now, without that asked again.
   await page.getByRole('button', { name: 'Project settings' }).click()
-  await expect(
-    dialog.getByRole('table', { name: 'On the staff' }).locator('tbody tr[data-role]'),
-  ).toHaveText([/@athena.*Worker/])
+  await expect.poll(() => holdersShown(dialog)).toEqual([['worker:light', 'athena']])
   await page.keyboard.press('Escape')
   await expect(page.getByRole('button', { name: 'Project settings' })).toBeFocused()
 })
@@ -12154,9 +13167,7 @@ test('project menu: Project settings… on a project while the board of another 
   const dialog = page.getByRole('dialog', { name: 'Project settings' })
   await expect(dialog).toBeVisible()
   await expect(page.locator('#project-title')).toHaveText('foundry')
-  await expect(
-    dialog.getByRole('table', { name: 'On the staff' }).locator('tbody tr[data-role]'),
-  ).toHaveText([/@athena.*Worker/])
+  await expect.poll(() => holdersShown(dialog)).toEqual([['worker:light', 'athena']])
   expect(await calls(page, 'wakeup.get')).toEqual([{ project: 2 }])
 })
 
@@ -12410,8 +13421,8 @@ function twoWithOwnSettings() {
 
 /** What each of those projects has, as the dialog of Project settings shows it. */
 const HARBOURS = {
-  // A member's rows are together (T-1847): zeus's two roles, then diana.
-  staff: ['zeus', 'zeus', 'diana'],
+  // A member is said once however many slots it holds (D8): zeus, a worker and a reviewer, then diana.
+  staff: ['zeus', 'diana'],
   approval: false,
   specs: ['on', 'plans', 'tdd'],
   calls: [true, '2', 'hours', 'Harbour: anything left?'],
@@ -12428,9 +13439,14 @@ const shownIn = (dialog) =>
   dialog.evaluate((node) => {
     const control = (name) => node.querySelector(`[name="${name}"]`)
     return {
-      staff: [...node.querySelectorAll('#staff-members tr[data-handle]')].map(
-        (row) => row.dataset.handle,
-      ),
+      // The members its slots show, each once (T-2341: the slots are the staff).
+      staff: [
+        ...new Set(
+          [...node.querySelectorAll('table.slots .slot-holder[data-member]')].map(
+            (card) => card.dataset.member,
+          ),
+        ),
+      ],
       approval: control('gate').checked,
       specs: [control('specs').value, control('specsFolder').value, control('specsVariant').value],
       calls: [
@@ -12571,6 +13587,33 @@ const KEPT =
 const OPEN = 'Open System Settings'
 const ACCESSIBILITY = 'Accessibility'
 const SCREEN = 'Screen & System Audio Recording'
+
+test('Project settings: a check the system did not answer says it cannot tell, never off or not set up', async ({
+  page,
+}) => {
+  const data = model()
+  allOn(data, 'claude-code')
+  const worker = data.boards[1].lanes.find((l) => l.participant.role === 'worker')
+  worker.participant.harness = 'codex'
+  data.computerUse = {
+    on: null,
+    codexSetUp: null,
+    permissions: { accessibility: null, screenRecording: null },
+  }
+  await open(page, data)
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Project settings' })
+  await expect(dialog.locator('fieldset.computer-use')).toBeVisible()
+  const shown = await computerUse(dialog)
+  for (const harness of ['claude-code', 'codex']) {
+    const block = shown.find((one) => one.block === harness)
+    expect(block.status).toBe("Can't tell right now")
+    expect(block.lines).toEqual([])
+  }
+  const permissions = shown.find((one) => one.block === 'permissions')
+  expect(permissions.rows.map((row) => row[1])).toEqual(['unknown', 'unknown'])
+  await expect(dialog.getByText(MEND)).toBeHidden()
+})
 
 test('Project settings: a project with no member on a harness with computer use, the chief included, shows no computer use', async ({
   page,
@@ -13220,6 +14263,7 @@ test('Project settings: open for a project they show and save its own, whole, wh
     project: 1,
     agent: 'zeus',
     roles: ['worker'],
+    expected: ['worker', 'reviewer'],
   })
   // And the one that leaves the staff altogether is harbour's.
   await dialog.getByRole('button', { name: 'Remove Worker @diana' }).click()
@@ -13635,18 +14679,22 @@ test('starts a project in a chosen folder with the chosen chief, the staff ticke
   await page.getByRole('button', { name: 'New project' }).click()
   const dialog = page.getByRole('dialog', { name: 'New project' })
   await expect(dialog.getByLabel('Project folder')).toHaveValue('/work/fresh')
-  const table = dialog.getByRole('table', { name: 'Members for the staff' })
-  // The last staff, one row per member and role, a member's roles together (T-1847), by its
-  // first role and then by tier, each named by its model and saying what it runs on.
-  await expect(table.locator('tbody tr[data-role]')).toHaveText([
-    /^gpt-6-astra.*Codex · max · critical.*Worker/,
-    /^claude-sonnet-5.*Claude Code · high · standard.*Worker/,
-    /^Reviewer/,
-    /^gpt-5.6-luna.*Codex · low · light.*Worker/,
+  // The last staff, each member in its slots (D8), named by its model and saying what it runs on.
+  await expect(slotCell(dialog, 'worker:critical')).toContainText('gpt-6-astraCodex · max')
+  await expect(slotCell(dialog, 'worker:standard')).toContainText(
+    'claude-sonnet-5Claude Code · high',
+  )
+  await expect(slotCell(dialog, 'reviewer:standard')).toContainText('claude-sonnet-5')
+  await expect(slotCell(dialog, 'worker:light')).toContainText('gpt-5.6-lunaCodex · low')
+  expect(await holdersShown(dialog)).toEqual([
+    ['worker:critical', '3'],
+    ['worker:standard', '1'],
+    ['worker:light', '2'],
+    ['reviewer:standard', '1'],
   ])
   await expect(dialog.getByLabel('Second review of')).toHaveCount(0)
   await pickChief(dialog, 'Pi', 'meta/muse-spark')
-  // A member as Add member picks one: a role, a harness, a model it lists and a tier.
+  // A member as a slot's Add picks one: a harness, a model it lists, in the slot's role and tier.
   await pickMember(dialog, {
     role: 'advisor',
     harness: 'Pi',
@@ -13654,20 +14702,27 @@ test('starts a project in a chosen folder with the chosen chief, the staff ticke
     tier: 'light',
   })
   await dialog.getByRole('button', { name: 'Add', exact: true }).click()
-  // The row of the member just picked names its model by its id, as its harness takes it (Pi's
+  // The slot of the member just picked names its model by its id, as its harness takes it (Pi's
   // with its provider), never by what the harness's list calls the model.
-  await expect(
-    table.locator('tbody tr', { hasText: 'Advisor' }).locator('.member-name'),
-  ).toHaveText('meta/muse-spark')
+  await expect(slotCell(dialog, 'advisor:light').locator('.member-name')).toHaveText(
+    'meta/muse-spark',
+  )
   // An image designer draws on Codex's own model: it takes no model, effort or tier, and is
   // named by the default it runs on (designer P2).
   await pickDesigner(dialog)
   await dialog.getByRole('button', { name: 'Add', exact: true }).click()
-  const drawing = table.locator('tbody tr', { hasText: 'Image designer' })
+  const drawing = slotCell(dialog, 'designer')
   await expect(drawing.locator('.member-name')).toHaveText('Codex default')
   await expect(drawing.locator('.member-meta')).toHaveText('Codex')
   await dialog.getByRole('button', { name: 'Remove Worker gpt-5.6-luna' }).click()
-  await expect(table.locator('tbody tr[data-role]')).toHaveCount(5)
+  await dialog.getByRole('button', { name: 'Remove gpt-5.6-luna', exact: true }).click()
+  expect(await holdersShown(dialog)).toEqual([
+    ['worker:critical', '3'],
+    ['worker:standard', '1'],
+    ['advisor:light', '4'],
+    ['reviewer:standard', '1'],
+    ['designer', '5'],
+  ])
   await dialog.getByRole('button', { name: 'Start project' }).click()
   await expect
     .poll(() => calls(page, 'project.open'))
@@ -13706,7 +14761,7 @@ test('starts a project in a chosen folder with the chosen chief, the staff ticke
     ])
 })
 
-test('New project asks no tier of a role whose row has none, and a member that holds it beside a role with tiers keeps its tier', async ({
+test('New project asks no tier of a role whose one slot has none, and a member that holds it beside a role with tiers keeps its tier', async ({
   page,
 }) => {
   const data = model()
@@ -13725,66 +14780,89 @@ test('New project asks no tier of a role whose row has none, and a member that h
   ]
   data.lastStaff = [
     lastMember('hera', 'codex', ['scout'], 'light'),
-    lastMember('zeus', 'claude-code', ['scout', 'worker'], 'complex'),
+    lastMember('zeus', 'claude-code', ['worker'], 'complex'),
   ]
   await open(page, data)
   await page.getByRole('button', { name: 'New project' }).click()
   const dialog = page.getByRole('dialog', { name: 'New project' })
-  const table = dialog.getByRole('table', { name: 'Members for the staff' })
-  // The last staff's scouts are picked as they were and said with no tier, and the one that
-  // works too keeps its tier for its work.
-  const scouts = table.locator('tbody tr', { hasText: 'Field scout' })
-  await expect(table.locator('tbody tr[data-role]')).toHaveText([
-    /^claude-sonnet-5.*complex.*Worker/,
-    /^Field scout/,
-    /^gpt-6-astra.*Codex · max.*Field scout/,
-  ])
-  await expect(scouts.filter({ hasText: /complex|light/ })).toHaveCount(0)
+  // The last staff's scout is picked as it was and said with no tier; the worker with its tier.
+  await expect(slotCell(dialog, 'worker:complex')).toContainText('claude-sonnet-5')
+  await expect(slotCell(dialog, 'scout')).toContainText('gpt-6-astra')
+  const scout = await openPart(dialog, 'gpt-6-astra')
+  await expect(scout.locator('.slot-part-about .member-meta')).toHaveText('Codex · max')
+  const worker = await openPart(dialog, 'claude-sonnet-5')
+  await expect(worker.locator('.slot-part-about .member-meta')).toHaveText(
+    'Claude Code · high · complex',
+  )
   await pickChief(dialog, 'Pi', 'meta/muse-spark')
-  // A worker is asked a tier; a scout on the same model after it is not, and leaves the
-  // member's tier as it was.
-  await pickMember(dialog, {
-    role: 'worker',
-    harness: 'Pi',
-    model: 'meta/muse-spark',
-    tier: 'complex',
-  })
-  await expect(dialog.locator('label:has([name="memberTier"])')).toBeVisible()
-  await dialog.getByRole('button', { name: 'Add', exact: true }).click()
-  await pickMember(dialog, { role: 'scout', harness: 'Pi', model: 'meta/muse-spark' })
-  await expect(dialog.locator('label:has([name="memberTier"])')).toBeHidden()
-  await dialog.getByRole('button', { name: 'Add', exact: true }).click()
-  await expect(scouts).toHaveCount(3)
-  await expect(scouts.filter({ hasText: /complex|light/ })).toHaveCount(0)
+  // Started as it is, the scout is sent with no tier, the worker with its own.
   await dialog.getByRole('button', { name: 'Start project' }).click()
+  const opened = (staff) => ({
+    directory: '/work/fresh',
+    harness: 'pi',
+    model: 'meta/muse-spark',
+    gate: false,
+    compaction: 300000,
+    staff,
+  })
+  const zeus = {
+    harness: 'claude-code',
+    model: 'claude-sonnet-5',
+    effort: 'high',
+    tier: 'complex',
+    roles: ['worker'],
+  }
   await expect
     .poll(() => calls(page, 'project.open'))
     .toEqual([
-      {
-        directory: '/work/fresh',
-        harness: 'pi',
-        model: 'meta/muse-spark',
-        gate: false,
-        compaction: 300000,
-        staff: [
-          { harness: 'codex', model: 'gpt-6-astra', effort: 'max', roles: ['scout'] },
-          {
-            harness: 'claude-code',
-            model: 'claude-sonnet-5',
-            effort: 'high',
-            tier: 'complex',
-            roles: ['scout', 'worker'],
-          },
-          {
-            harness: 'pi',
-            model: 'meta/muse-spark',
-            effort: null,
-            tier: 'complex',
-            roles: ['worker', 'scout'],
-          },
-        ],
-      },
+      opened([{ harness: 'codex', model: 'gpt-6-astra', effort: 'max', roles: ['scout'] }, zeus]),
     ])
+  // Again, the scout's one slot empty: its Add asks no tier.
+  await page.getByRole('button', { name: 'New project' }).click()
+  await pickChief(dialog, 'Pi', 'meta/muse-spark')
+  await dialog.getByRole('button', { name: 'Remove Field scout gpt-6-astra' }).click()
+  await dialog.getByRole('button', { name: 'Remove gpt-6-astra', exact: true }).click()
+  await expect(slotCell(dialog, 'scout').locator('.slot-holder')).toHaveCount(0)
+  await openSlot(dialog, 'scout')
+  await expect(dialog.locator('.staff-add legend')).toHaveText('Add the field scout')
+  await expect(dialog.locator('label:has([name="memberTier"])')).toBeHidden()
+  await dialog.locator('.staff-add').getByRole('button', { name: 'Cancel' }).click()
+  // Given to the worker, the slot leaves the member's tier as it was, and it starts with it.
+  await dialog.getByRole('button', { name: 'Give the field scout slot to claude-sonnet-5' }).click()
+  await expect(slotCell(dialog, 'scout')).toContainText('claude-sonnet-5')
+  const given = await openPart(dialog, 'claude-sonnet-5')
+  await expect(given.locator('.slot-part-about .member-meta')).toHaveText(
+    'Claude Code · high · complex',
+  )
+  await expect(given.locator('.slot-part-slots')).toHaveText(
+    'One member in two slots: Worker and Field scout. What you change here changes it in both.',
+  )
+  await dialog.getByRole('button', { name: 'Start project' }).click()
+  await expect
+    .poll(async () => (await calls(page, 'project.open')).at(-1))
+    .toEqual(opened([{ ...zeus, roles: ['worker', 'scout'] }]))
+  // A last staff whose member already scouts and works is copied as it is: the scout said with
+  // no tier of its own, the member keeping its tier for its work, and started with it.
+  await page.evaluate(
+    (mixed) => {
+      window.__model.lastStaff = [mixed]
+    },
+    lastMember('zeus', 'claude-code', ['scout', 'worker'], 'complex'),
+  )
+  await page.getByRole('button', { name: 'New project' }).click()
+  await pickChief(dialog, 'Pi', 'meta/muse-spark')
+  expect(await holdersShown(dialog)).toEqual([
+    ['worker:complex', '1'],
+    ['scout', '1'],
+  ])
+  await expect(slotCell(dialog, 'scout').locator('.slot-holder')).toHaveText([/claude-sonnet-5/])
+  await expect(slotCell(dialog, 'worker:complex').locator('.slot-holder')).toHaveText([
+    /claude-sonnet-5/,
+  ])
+  await dialog.getByRole('button', { name: 'Start project' }).click()
+  await expect
+    .poll(async () => (await calls(page, 'project.open')).at(-1))
+    .toEqual(opened([{ ...zeus, roles: ['scout', 'worker'] }]))
 })
 
 test('New project keeps an image designer a member of its own beside a worker, in either order', async ({
@@ -13840,11 +14918,8 @@ test("New project carries the last staff's image designer as it runs: on Codex's
   await open(page, data)
   await page.getByRole('button', { name: 'New project' }).click()
   const dialog = page.getByRole('dialog', { name: 'New project' })
-  const table = dialog.getByRole('table', { name: 'Members for the staff' })
-  await expect(table.locator('tbody tr[data-role]')).toHaveText([
-    /^claude-sonnet-5.*Worker/,
-    /^Codex default.*Codex.*Image designer/,
-  ])
+  await expect(slotCell(dialog, 'worker:standard')).toContainText('claude-sonnet-5')
+  await expect(slotCell(dialog, 'designer')).toContainText('Codex defaultCodex')
   await pickChief(dialog, 'Codex', 'gpt-6-astra')
   await dialog.getByRole('button', { name: 'Start project' }).click()
   await expect
@@ -15752,6 +16827,21 @@ test('says on a card and a row when a message waits for what the human typed the
   await expect(page.locator('tr[data-handle="zeus"] .row-status')).toHaveText(words)
 })
 
+test('a message held for keys nothing shows are gone says to press Ctrl+U', async ({ page }) => {
+  const data = model()
+  for (const handle of ['chief', 'zeus']) {
+    const lane = data.boards[1].lanes.find((found) => found.participant.handle === handle)
+    Object.assign(lane, { holding: true, holdingUnproven: true })
+  }
+  await open(page, data)
+  const words =
+    "A message waits: ConsensFlow can't tell that what you typed here is gone. Press Ctrl+U in this window."
+  await expect(
+    page.locator('#stage .terminal-card[data-handle="chief"] .terminal-status'),
+  ).toHaveText(words)
+  await expect(page.locator('tr[data-handle="zeus"] .row-status')).toHaveText(words)
+})
+
 test('says a message waits for what the human typed in a window out of quota too', async ({
   page,
 }) => {
@@ -16006,6 +17096,22 @@ test('says a restart of the daemon in its steps, and each thing only once it is 
   await expect(page.locator('#status')).toHaveText(notice)
 })
 
+test("says a ledger that cannot be saved to in the daemon's own words, and nothing of the page's own beside them", async ({
+  page,
+}) => {
+  await open(page)
+  const banner = page.getByRole('alert')
+  const words =
+    "Work has stopped because ConsensFlow can't save to its ledger at /home/me/.consensflow/consensflow.db. The disk may be full, failing or disconnected, or you may have lost write permission. Quit ConsensFlow. Once you've restored access to that ledger, reopen ConsensFlow. Check the board before retrying an unconfirmed change, because it may already be there. Choose Resume for each project so its members continue from their saved records."
+  await page.evaluate(
+    (payload) => window.__listeners.get('daemon-status')({ event: 'daemon-status', payload }),
+    { available: false, cause: words, retrying: false, ledger: true },
+  )
+  await expect(banner).toHaveText(words)
+  await expect(banner).not.toContainText('The daemon is not running')
+  await expect(banner).not.toContainText('Quit ConsensFlow and open it again')
+})
+
 test('says what to do with no project yet: start one; there is no board to read, no staff to open', async ({
   page,
 }) => {
@@ -16112,7 +17218,10 @@ const sentSince = (page, from) =>
       window.__calls
         .slice(from)
         .map(([command]) => command)
-        .filter((command) => command !== 'pane_resize' && command !== 'pane_ack'),
+        .filter(
+          (command) =>
+            command !== 'pane_resize' && command !== 'pane_ack' && command !== 'pane_lost_pull',
+        ),
     from,
   )
 
@@ -16459,7 +17568,7 @@ test.describe('file drop on a Mac', () => {
     // the app's window is left where a Mac puts it.
     await expect
       .poll(() => sentSince(page, before))
-      .toEqual(['pane_input_enqueue', 'pane_input_wait', 'pane_input_forget'])
+      .toEqual(['pane_input_place', 'pane_input_enqueue', 'pane_input_wait', 'pane_input_forget'])
     // The human's paste of the same words gives the same bytes.
     await humanPaste(page, 'chief', WORDS)
     await expect.poll(async () => (await typedInto(page, 'p1-chief')).length).toBe(2)
@@ -16778,7 +17887,13 @@ test.describe('file drop on Windows', () => {
     // The app's window comes in front, so the keys pressed next go to it and not to Explorer.
     await expect
       .poll(async () => (await sentSince(page, before)).sort())
-      .toEqual(['focus_after_drop', 'pane_input_enqueue', 'pane_input_forget', 'pane_input_wait'])
+      .toEqual([
+        'focus_after_drop',
+        'pane_input_enqueue',
+        'pane_input_forget',
+        'pane_input_place',
+        'pane_input_wait',
+      ])
     await humanPaste(page, 'chief', WORDS)
     await expect.poll(async () => (await typedInto(page, 'p1-chief')).length).toBe(2)
     const [dropped, pasted] = await typedInto(page, 'p1-chief')
@@ -16866,6 +17981,127 @@ test.describe('file drop on Windows', () => {
     // A human paste into it goes as it was typed (T-548).
     await humanPaste(page, 'chief', 'a — b')
     await expect.poll(async () => (await typedInto(page, 'p1-chief')).at(-1)).toBe('a — b')
+  })
+
+  // A drop is a gesture like a key (T-2134): it keeps its place among what is typed, or is
+  // refused with the reconnect advice, and one the reload took is told.
+  const dropOn = async (page) =>
+    dragged.drop(page, [SMILING], told(await middleOf(page, 'chief'), 2))
+  const enqueued = (page) =>
+    page.evaluate(() =>
+      window.__calls
+        .filter(([name]) => name === 'pane_input_enqueue')
+        .map(([, args]) => [args.sequence, new TextDecoder().decode(new Uint8Array(args.bytes))]),
+    )
+
+  test('a drop made before the document is acknowledged is refused with the reconnect advice, and sends nothing', async ({
+    page,
+  }) => {
+    const activation = held()
+    const host = epochHost({ holdActivation: activation })
+    await page.setViewportSize({ width: 1600, height: 900 })
+    // A Codex window and a path with a character it drops: the lookup of its short name is
+    // the asynchronous path a real drop takes.
+    await openWithHost(page, host, {
+      ready: false,
+      data: { ...chiefOn('codex', ALIASED), realTerminals: true },
+    })
+    await expect(page.locator('#stage .terminal-card[data-handle="chief"]')).toBeVisible()
+    await dropOn(page)
+    await expect(page.locator('#status')).toContainText('reconnecting')
+    activation.release()
+    await expect(page.locator('#stage')).toHaveAttribute('data-input', 'open')
+    expect(await enqueued(page), 'the refused drop is not typed later').toEqual([])
+    expect(host.places, 'and holds no place').toEqual([])
+    await typeIntoChief(page, 'D')
+    await expect.poll(async () => (await enqueued(page)).map(([sequence]) => sequence)).toEqual([1])
+  })
+
+  /** Types `keys` into the chief's window, as the human does. */
+  const typeIntoChief = async (page, keys) => {
+    await page.locator('#stage .terminal-card[data-handle="chief"] .xterm-helper-textarea').focus()
+    await page.keyboard.type(keys)
+  }
+
+  test('a drop whose short-name lookup is pending keeps its place before a key typed after it, and the host holds the number from the gesture', async ({
+    page,
+  }) => {
+    const host = epochHost()
+    await page.setViewportSize({ width: 1600, height: 900 })
+    await openWithHost(page, host, { data: { ...chiefOn('codex', ALIASED), realTerminals: true } })
+    await page.evaluate(() => {
+      window.__hold.short_paths = new Promise((resolve) => (window.__releaseLookup = resolve))
+    })
+    await dropOn(page)
+    // The number was taken at the gesture, before the lookup, and the host recorded it.
+    await expect.poll(() => host.places.map((place) => place.sequence)).toEqual([1])
+    await typeIntoChief(page, 'D')
+    await expect.poll(async () => (await enqueued(page)).length).toBe(1)
+    await page.evaluate(() => window.__releaseLookup())
+    await expect.poll(async () => (await enqueued(page)).length).toBe(2)
+    const calls = await enqueued(page)
+    const drop = calls.find(([, text]) => text.includes('A-B~1'))
+    const key = calls.find(([, text]) => text === 'D')
+    expect(drop[0], 'the drop was numbered where it was dropped').toBeLessThan(key[0])
+    expect(host.places, 'the call took the place').toEqual([])
+  })
+
+  test('a drop whose lookup is pending when the page reloads is told on the next page, by the host', async ({
+    page,
+  }) => {
+    const host = epochHost()
+    await page.setViewportSize({ width: 1600, height: 900 })
+    await openWithHost(page, host, { data: { ...chiefOn('codex', ALIASED), realTerminals: true } })
+    await page.evaluate(() => {
+      window.__hold.short_paths = new Promise(() => {})
+    })
+    await dropOn(page)
+    await expect.poll(() => host.places.length).toBe(1)
+    await page.reload()
+    await expect(page.locator('body')).toHaveAttribute('data-ready', 'true')
+    await expect(page.locator('.input-notices')).toContainText('A file you dropped')
+    expect(await page.evaluate(() => sessionStorage.length), 'the page keeps no marker').toBe(0)
+  })
+
+  test('a drop typed before the reload is not told as lost, however late the focus reply comes', async ({
+    page,
+  }) => {
+    const host = epochHost()
+    await page.setViewportSize({ width: 1600, height: 900 })
+    await openWithHost(page, host, { data: { ...chiefOn('codex', ALIASED), realTerminals: true } })
+    await hold(page, 'focus_after_drop')
+    await dropOn(page)
+    // The path went in (the host's writer has it) and the focus reply is still on its way.
+    await expect.poll(() => host.received).toContain('A-B~1')
+    await page.reload()
+    await expect(page.locator('body')).toHaveAttribute('data-ready', 'true')
+    await page.waitForTimeout(500)
+    await expect(page.locator('.input-notices .input-notice')).toHaveCount(0)
+    expect(host.outstanding).toEqual([])
+  })
+
+  test('a drop told as lost stays told across a modal and a second reload, until it is dismissed', async ({
+    page,
+  }) => {
+    const host = epochHost()
+    await page.setViewportSize({ width: 1600, height: 900 })
+    await openWithHost(page, host, { data: { ...chiefOn('codex', ALIASED), realTerminals: true } })
+    await page.evaluate(() => {
+      window.__hold.short_paths = new Promise(() => {})
+    })
+    await dropOn(page)
+    await expect.poll(() => host.places.length).toBe(1)
+    await page.reload()
+    // A modal covers the page as it starts, and the page reloads again before it is dismissed.
+    await page.evaluate(() => document.querySelector('dialog')?.showModal())
+    await page.reload()
+    await expect(page.locator('body')).toHaveAttribute('data-ready', 'true')
+    const notice = page.locator('.input-notices .input-notice')
+    await expect(notice).toHaveCount(1)
+    await expect(notice).toContainText('A file you dropped')
+    await notice.locator('.input-notice-dismiss').click()
+    await expect(notice).toHaveCount(0)
+    await expect.poll(() => host.outstanding).toEqual([])
   })
 
   // What a drop may carry is the harness the window was launched with, which the daemon says with
@@ -17061,6 +18297,7 @@ test('hears each event of the app with one listener, as the app keeps every one 
   expect(listeners).toEqual({
     'state-changed': 1,
     'daemon-status': 1,
+    'pane-input-lost': 1,
     'tauri://drag-enter': 1,
     'tauri://drag-over': 1,
     'tauri://drag-leave': 1,
@@ -17145,6 +18382,7 @@ test('the model selects show each harness listing as rows while retaining launch
   await page.getByRole('button', { name: 'Project settings' }).click()
   const settings = page.getByRole('dialog', { name: 'Project settings' })
   const add = settings.locator('.staff-add')
+  await openSlot(settings, 'worker')
   for (const [harness, wanted] of Object.entries(MODEL_OPTIONS)) {
     await add.locator('[name="memberHarness"]').selectOption({ label: harness })
     await expect(add.locator('[name="memberModel"]')).toBeEnabled()
@@ -17153,6 +18391,7 @@ test('the model selects show each harness listing as rows while retaining launch
     )
   }
   // Edit member: the select holds the member's own id, picked, and the others by theirs.
+  await openPart(settings, '@claude-opus-5-5-high')
   await settings.getByRole('button', { name: 'Edit @claude-opus-5-5-high' }).first().click()
   await expect(add.locator('[name="memberModel"]')).toHaveValue('claude-opus-5-5')
   expect((await rows(add.locator('[name="memberModel"]'))).slice(0, 4)).toEqual(
@@ -17186,27 +18425,27 @@ test("a member's card says its role, tier and harness under a name that holds it
   // The designer's name holds no model: what it runs on is said (its harness's default). A
   // design task has no tier, so none is said of it (designer P2).
   await expect(meta('codex-default', 'designer')).toHaveText('designer · Codex · Codex default')
-  // The same two lines in Project settings' table, where the role is a column of its own.
+  // The same two lines in a member's part in Project settings, where the slots say the roles.
   await page.getByRole('button', { name: 'Project settings' }).click()
-  const table = page
-    .getByRole('dialog', { name: 'Project settings' })
-    .getByRole('table', { name: 'On the staff' })
-  const rows = table.locator('tbody tr[data-role]')
-  await expect(rows.filter({ hasText: '@gpt-6-astra-xhigh' }).locator('.member-meta')).toHaveText(
-    'critical · Codex',
-  )
-  await expect(rows.filter({ hasText: '@codex-default' }).locator('.member-meta')).toHaveText(
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  const member = await openPart(settings, '@gpt-6-astra-xhigh')
+  await expect(member.locator('.slot-part-about .member-meta')).toHaveText('critical · Codex')
+  await expect(member.getByRole('button', { name: /^Edit/ })).toHaveCount(1)
+  const designer = await openPart(settings, '@codex-default')
+  await expect(designer.locator('.slot-part-about .member-meta')).toHaveText(
     'Codex default · Codex',
   )
-  // It has nothing to edit: Codex's own model, no effort, no tier. A member has an Edit.
-  const designer = rows.filter({ hasText: '@codex-default' })
+  // It has nothing to edit: Codex's own model, no effort, no tier. A member has an Edit. Its
+  // slot is said by what it runs on too, and has its Remove.
+  await expect(slotCell(settings, 'designer').locator('.slot-holder')).toHaveText(
+    /@codex-default.*Codex default · Codex/,
+  )
   await expect(
-    designer.getByRole('button', { name: 'Remove Image designer @codex-default' }),
+    slotCell(settings, 'designer').getByRole('button', {
+      name: 'Remove Image designer @codex-default',
+    }),
   ).toBeVisible()
   await expect(designer.getByRole('button', { name: /^Edit/ })).toHaveCount(0)
-  await expect(
-    rows.filter({ hasText: '@gpt-6-astra-xhigh' }).getByRole('button', { name: /^Edit/ }),
-  ).toHaveCount(1)
 })
 
 /**
@@ -17219,6 +18458,7 @@ test('Edit member to another model renames the member: its rows and its windows 
   await open(page, shotData('after'))
   await page.getByRole('button', { name: 'Project settings' }).click()
   const settings = page.getByRole('dialog', { name: 'Project settings' })
+  await openPart(settings, '@claude-opus-5-5-high')
   await settings.getByRole('button', { name: 'Edit @claude-opus-5-5-high' }).first().click()
   await pickMember(settings, {
     harness: 'Codex',
@@ -17278,6 +18518,7 @@ test('Edit member renames a member whose window is at work and its terminal stay
   expect(await emulator()).toEqual([false, false])
   await page.getByRole('button', { name: 'Project settings' }).click()
   const settings = page.getByRole('dialog', { name: 'Project settings' })
+  await openPart(settings, '@claude-opus-5-5-high')
   await settings.getByRole('button', { name: 'Edit @claude-opus-5-5-high' }).first().click()
   await pickMember(settings, {
     harness: 'Codex',
@@ -17471,6 +18712,7 @@ for (const scheme of ['dark', 'light']) {
     const settings = page.getByRole('dialog', { name: 'Project settings' })
     await shot('project-settings', settings)
     if (SHOT_VARIANT === 'after') {
+      await openPart(settings, '@claude-opus-5-5-high')
       await settings.getByRole('button', { name: 'Edit @claude-opus-5-5-high' }).first().click()
       await pickMember(settings, {
         harness: 'Codex',
@@ -17689,11 +18931,10 @@ test('BKV settings offers no backup for an image designer', async ({ page }) => 
   await open(page, shotData('after'))
   await page.getByRole('button', { name: 'Project settings' }).click()
   const dialog = page.getByRole('dialog', { name: 'Project settings' })
-  const designer = dialog
-    .getByRole('table', { name: 'On the staff' })
-    .locator('tr', { hasText: '@codex-default' })
-  await expect(designer).toContainText('Image designer')
+  await expect(slotCell(dialog, 'designer')).toContainText('@codex-default')
+  const designer = await openPart(dialog, '@codex-default')
   await expect(designer.getByRole('button', { name: /backup/i })).toHaveCount(0)
+  await expect(designer.locator('.backup-part')).toHaveCount(0)
 })
 
 test('BKV New project offers no backup for an image designer', async ({ page }) => {
@@ -17713,11 +18954,11 @@ test('BKV New project offers no backup for an image designer', async ({ page }) 
   await open(page, data)
   await page.getByRole('button', { name: 'New project' }).click()
   const dialog = page.getByRole('dialog', { name: 'New project' })
-  const designer = dialog
-    .getByRole('table', { name: 'Members for the staff' })
-    .locator('tr', { hasText: 'Image designer' })
-  await expect(designer).toHaveCount(1)
-  await expect(designer.getByRole('button', { name: /backup/i })).toHaveCount(0)
+  // Nothing to edit, no Vacation to end and no backup: its slot opens nothing.
+  const designer = slotCell(dialog, 'designer')
+  await expect(designer.locator('.slot-holder')).toHaveCount(1)
+  await expect(designer.locator('.slot-open')).toHaveCount(0)
+  await expect(dialog.getByRole('button', { name: /backup/i })).toHaveCount(0)
 })
 
 test('BKV settings places one backup under its member and offers no backup of a backup', async ({
@@ -17733,12 +18974,18 @@ test('BKV settings places one backup under its member and offers no backup of a 
   await open(page, data)
   await page.getByRole('button', { name: 'Project settings' }).click()
   const dialog = page.getByRole('dialog', { name: 'Project settings' })
-  const table = dialog.getByRole('table', { name: 'On the staff' })
-  const rows = table.locator('tbody tr')
-  await expect(rows.nth(0)).toContainText('@zeus')
-  await expect(rows.nth(1)).toContainText('backup of @zeus')
-  await expect(rows.nth(1)).toContainText('@hera')
-  await expect(rows.nth(2)).toContainText('@diana')
+  // The backup holds no slot: its member's slot says it, and its member's part has it.
+  expect(await holdersShown(dialog)).toEqual([
+    ['worker:standard', 'zeus'],
+    ['worker:light', 'diana'],
+  ])
+  await expect(slotCell(dialog, 'worker:standard')).toContainText('backup @hera')
+  const zeus = await openPart(dialog, '@zeus')
+  await expect(zeus.locator('.backup-part')).toContainText('backup of @zeus')
+  await expect(zeus.locator('.backup-part')).toContainText('@hera')
+  await openPart(dialog, '@diana')
+  await expect(dialog.getByRole('button', { name: /^Add backup/ })).toHaveCount(1)
+  await openPart(dialog, '@zeus')
   await expect(dialog.getByRole('button', { name: 'Add backup for @hera' })).toHaveCount(0)
   await expect(dialog.getByRole('button', { name: 'Add backup for @chief' })).toHaveCount(0)
   await expect(dialog.getByRole('button', { name: 'Change backup for @zeus' })).toBeVisible()
@@ -17753,13 +19000,13 @@ test('BKV New project keeps a last staff backup linked even on the same model', 
   data.lastStaff = [
     { ...lastMember('zeus', 'claude-code', ['worker']), id: 30 },
     { ...lastMember('zeus', 'claude-code', ['worker']), id: 31, backupOf: 30 },
-    lastMember('diana', 'codex', ['worker']),
+    lastMember('diana', 'codex', ['worker'], 'light'),
   ]
   await open(page, data)
   await page.getByRole('button', { name: 'New project' }).click()
   const dialog = page.getByRole('dialog', { name: 'New project' })
-  const table = dialog.getByRole('table', { name: 'Members for the staff' })
-  await expect(table.getByText('backup of claude-sonnet-5')).toBeVisible()
+  const part = await openPart(dialog, 'claude-sonnet-5')
+  await expect(part.getByText('backup of claude-sonnet-5')).toBeVisible()
   if (process.env.CF_BKV_SHOTS)
     await dialog.screenshot({ path: `${process.env.CF_BKV_SHOTS}/new-project-backup.png` })
   await pickChief(dialog, 'Codex', 'gpt-6-astra')
@@ -17776,6 +19023,7 @@ test('BKV settings adds changes and removes a backup using the member picker', a
   await open(page)
   await page.getByRole('button', { name: 'Project settings' }).click()
   const dialog = page.getByRole('dialog', { name: 'Project settings' })
+  await openPart(dialog, '@zeus')
   await dialog.getByRole('button', { name: 'Add backup for @zeus' }).click()
   await expect(dialog.getByRole('group', { name: 'Add backup for @zeus' })).toBeVisible()
   await expect(dialog.locator('[name="role"]').locator('..')).toBeHidden()
@@ -17786,6 +19034,7 @@ test('BKV settings adds changes and removes a backup using the member picker', a
     .poll(() => calls(page, 'backup.add'))
     .toEqual([{ project: 1, member: 'zeus', harness: 'codex', model: 'gpt-6-astra', effort: null }])
   await expect(dialog.getByText('backup of @zeus')).toBeVisible()
+  await openPart(dialog, '@zeus')
   await dialog.getByRole('button', { name: 'Change backup for @zeus' }).click()
   await expect(dialog.locator('[name="role"]').locator('..')).toBeHidden()
   await expect(dialog.locator('[name="memberTier"]').locator('..')).toBeHidden()
@@ -17797,6 +19046,7 @@ test('BKV settings adds changes and removes a backup using the member picker', a
       { project: 1, member: 'zeus', harness: 'pi', model: 'meta/muse-spark', effort: null },
     ])
   await expect(dialog.getByText('backup of @zeus')).toBeVisible()
+  await openPart(dialog, '@zeus')
   await dialog.getByRole('button', { name: 'Remove backup for @zeus' }).click()
   await expect.poll(() => calls(page, 'backup.remove')).toEqual([{ project: 1, member: 'zeus' }])
   await expect(dialog.getByText('backup of @zeus')).toHaveCount(0)
@@ -17808,6 +19058,7 @@ test('BKV settings says a backup refusal in the dialog', async ({ page }) => {
   await open(page, data)
   await page.getByRole('button', { name: 'Project settings' }).click()
   const dialog = page.getByRole('dialog', { name: 'Project settings' })
+  await openPart(dialog, '@zeus')
   await dialog.getByRole('button', { name: 'Add backup for @zeus' }).click()
   await pickMember(dialog, { harness: 'Codex', model: 'gpt-6-astra' })
   await dialog.getByRole('button', { name: 'Add backup', exact: true }).click()
@@ -17822,19 +19073,24 @@ test('BKV New project can add change remove a backup and add its model as anothe
   await open(page, data)
   await page.getByRole('button', { name: 'New project' }).click()
   const dialog = page.getByRole('dialog', { name: 'New project' })
-  const table = dialog.getByRole('table', { name: 'Members for the staff' })
+  // The member's part, opened from its slot, holds its backup's every act (T-2341).
+  const table = memberPanel(dialog, 'claude-sonnet-5')
+  await openPart(dialog, 'claude-sonnet-5')
   await dialog.getByRole('button', { name: 'Add backup for claude-sonnet-5' }).click()
   await expect(dialog.locator('[name="role"]').locator('..')).toBeHidden()
   await expect(dialog.locator('[name="memberTier"]').locator('..')).toBeHidden()
   await pickMember(dialog, { harness: 'Codex', model: 'gpt-6-astra' })
   await dialog.getByRole('button', { name: 'Add backup', exact: true }).click()
   await expect(table.getByText('backup of claude-sonnet-5')).toBeVisible()
+  await openPart(dialog, 'claude-sonnet-5')
   await dialog.getByRole('button', { name: 'Change backup for claude-sonnet-5' }).click()
   await pickMember(dialog, { harness: 'Pi', model: 'meta/muse-spark' })
   await dialog.getByRole('button', { name: 'Save backup' }).click()
   await expect(table.getByText('meta/muse-spark', { exact: true })).toBeVisible()
+  await openPart(dialog, 'claude-sonnet-5')
   await dialog.getByRole('button', { name: 'Remove backup for claude-sonnet-5' }).click()
   await expect(table.getByText('backup of claude-sonnet-5')).toHaveCount(0)
+  await openPart(dialog, 'claude-sonnet-5')
   await dialog.getByRole('button', { name: 'Add backup for claude-sonnet-5' }).click()
   await pickMember(dialog, { harness: 'Codex', model: 'gpt-6-astra' })
   await dialog.getByRole('button', { name: 'Add backup', exact: true }).click()
@@ -17842,7 +19098,7 @@ test('BKV New project can add change remove a backup and add its model as anothe
     role: 'worker',
     harness: 'Codex',
     model: 'gpt-6-astra',
-    tier: 'standard',
+    tier: 'complex',
   })
   await dialog.getByRole('button', { name: 'Add', exact: true }).click()
   await pickChief(dialog, 'Codex', 'gpt-6-astra')
@@ -17868,9 +19124,8 @@ test('BKV settings marks a backup that needs an edit like a member', async ({ pa
   })
   await open(page, data)
   await page.getByRole('button', { name: 'Project settings' }).click()
-  const row = page
-    .getByRole('dialog', { name: 'Project settings' })
-    .locator('tr[data-handle="hera"]')
+  const zeus = await openPart(page.getByRole('dialog', { name: 'Project settings' }), '@zeus')
+  const row = zeus.locator('.backup-part[data-handle="hera"]')
   await expect(row).toContainText(
     'The update could not tell what old-agent ran on: edit it to a model its harness lists, or remove it.',
   )
@@ -17887,15 +19142,14 @@ test('BKV New project shows the backup following its member to the newly chosen 
   await open(page, data)
   await page.getByRole('button', { name: 'New project' }).click()
   const dialog = page.getByRole('dialog', { name: 'New project' })
-  await pickMember(dialog, {
-    role: 'reviewer',
-    harness: 'Claude Code',
-    model: 'claude-sonnet-5',
-    tier: 'critical',
-  })
-  await dialog.getByRole('button', { name: 'Add', exact: true }).click()
-  const backup = dialog.locator('tr', { hasText: 'backup of claude-sonnet-5' })
-  await expect(backup.locator('.member-meta').first()).toContainText('critical')
+  // The member edited to another tier: its backup follows it.
+  await openPart(dialog, 'claude-sonnet-5')
+  await dialog.getByRole('button', { name: 'Edit claude-sonnet-5' }).click()
+  await expect(dialog.locator('.staff-add [name="memberModel"]')).toHaveValue('claude-sonnet-5')
+  await dialog.locator('.staff-add [name="memberTier"]').selectOption('critical')
+  await dialog.getByRole('button', { name: 'Save member' }).click()
+  const backup = memberPanel(dialog, 'claude-sonnet-5').locator('.backup-part')
+  await expect(backup.locator('.slot-part-about .member-meta')).toHaveText('Codex · critical')
 })
 
 test('BKV settings marks an unlisted backup model just as it marks a member', async ({ page }) => {
@@ -17913,9 +19167,8 @@ test('BKV settings marks an unlisted backup model just as it marks a member', as
   })
   await open(page, data)
   await page.getByRole('button', { name: 'Project settings' }).click()
-  const row = page
-    .getByRole('dialog', { name: 'Project settings' })
-    .locator('tr[data-handle="hera"]')
+  const zeus = await openPart(page.getByRole('dialog', { name: 'Project settings' }), '@zeus')
+  const row = zeus.locator('.backup-part[data-handle="hera"]')
   await expect(row).toContainText(
     'Codex no longer lists retired-model: edit it to a model it lists.',
   )
@@ -17933,12 +19186,10 @@ test('BKV New project leaves out a backup on a missing harness and keeps its mem
   await open(page, data)
   await page.getByRole('button', { name: 'New project' }).click()
   const dialog = page.getByRole('dialog', { name: 'New project' })
-  const rows = dialog
-    .getByRole('table', { name: 'Members for the staff' })
-    .locator('tbody tr[data-role]')
-  await expect(rows).toHaveCount(1)
-  await expect(rows.first()).toContainText('claude-sonnet-5')
-  await expect(dialog.getByText('backup of claude-sonnet-5')).toHaveCount(0)
+  expect(await holdersShown(dialog)).toEqual([['worker:standard', '30']])
+  const part = await openPart(dialog, 'claude-sonnet-5')
+  await expect(part.getByText('backup of claude-sonnet-5')).toHaveCount(0)
+  await expect(part.getByRole('button', { name: 'Add backup for claude-sonnet-5' })).toBeVisible()
   await pickChief(dialog, 'Claude Code', 'claude-opus-5-5')
   await dialog.getByRole('button', { name: 'Start project' }).click()
   await expect.poll(async () => (await calls(page, 'project.open')).at(-1)?.staff).toHaveLength(1)
@@ -17990,7 +19241,7 @@ function everyKindOfMember() {
   ]
   lanes.push(
     member(11, 'hera', ['worker'], { harness: 'codex', backupOf: 3 }),
-    member(12, 'athena', ['frontend'], { harness: 'pi', model: 'muse-spark', tier: null }),
+    member(12, 'athena', ['frontend'], { harness: 'pi', model: 'muse-spark', tier: 'standard' }),
     member(13, 'kronos', ['advisor'], { harness: 'pi' }),
     member(14, 'ares', ['advisor'], { harness: 'codex', model: 'gpt-6-astra', backupOf: 13 }),
     member(15, 'iris', ['designer'], { harness: 'codex', designer: true, tier: null }),
@@ -17999,17 +19250,23 @@ function everyKindOfMember() {
 }
 
 /** A staff table's rows as [what the row is for, the words of its buttons]. */
-const staffRows = (table) =>
-  table
-    .locator('tbody tr')
-    .evaluateAll((rows) =>
-      rows.map((row) => [
-        row.dataset.backupOf
-          ? `backup of ${row.dataset.backupOf}`
-          : `${row.dataset.handle ?? row.dataset.model} ${row.dataset.role}`,
-        [...row.querySelectorAll('button')].map((button) => button.textContent),
-      ]),
-    )
+/**
+ * What a member's part offers, opened from its slot (T-2341): its own acts, and its backup's (none
+ * where it has no backup part).
+ */
+async function partOffers(dialog, name) {
+  const part = await openPart(dialog, name)
+  return part.evaluate((node) => {
+    const texts = (root) => [...root.querySelectorAll('button')].map((one) => one.textContent)
+    const backup = node.querySelector('.backup-part')
+    return {
+      own: [...node.querySelectorAll(':scope > :is(.slot-part-about, .slot-part-acts)')].flatMap(
+        texts,
+      ),
+      backup: backup ? texts(backup) : null,
+    }
+  })
+}
 
 test('BKG settings gives every member but an image designer the same backup slot under its roles', async ({
   page,
@@ -18017,34 +19274,69 @@ test('BKG settings gives every member but an image designer the same backup slot
   await open(page, everyKindOfMember())
   await page.getByRole('button', { name: 'Project settings' }).click()
   const dialog = page.getByRole('dialog', { name: 'Project settings' })
-  const table = dialog.getByRole('table', { name: 'On the staff' })
-  // Each member once, its roles together and its backup's slot under them: with a backup,
-  // Change backup and Remove backup; with none, Add backup; the image designer, no slot.
-  expect(await staffRows(table)).toEqual([
-    ['zeus worker', ['Remove', 'Edit', 'Send on Vacation']],
-    ['zeus tester', ['Remove']],
-    ['backup of @zeus', ['Change backup', 'Send on Vacation', 'Remove backup']],
-    ['diana worker', ['Try again now', 'Remove', 'Edit', 'Send on Vacation']],
-    ['diana reviewer', ['Remove']],
-    ['backup of @diana', ['Add backup']],
-    ['athena frontend', ['Remove', 'Edit', 'Send on Vacation']],
-    ['backup of @athena', ['Add backup']],
-    ['kronos advisor', ['Remove', 'Edit', 'Send on Vacation']],
-    ['backup of @kronos', ['Change backup', 'Send on Vacation', 'Remove backup']],
-    ['iris designer', ['Remove', 'Send on Vacation']],
-  ])
-  for (const handle of ['zeus', 'diana', 'athena', 'kronos']) {
-    const slot = table.locator(`tr[data-backup-of="@${handle}"]`)
-    await expect(slot.locator('.team-kind')).toHaveText('backup')
+  // Each member's part, from its slot, has its own acts once and its backup's part under them:
+  // with a backup, Change backup and Remove backup; with none, Add backup; the image designer,
+  // none. Each role's Remove is in its slot.
+  const offers = {}
+  for (const name of ['@zeus', '@diana', '@athena', '@kronos', '@iris']) {
+    offers[name] = await partOffers(dialog, name)
   }
-  await expect(table.locator('tr[data-backup-of="@zeus"]')).toContainText('@hera')
-  await expect(table.locator('tr[data-backup-of="@diana"]')).toContainText('none')
-  await expect(table.getByRole('button', { name: /^Add backup for/ })).toHaveText([
-    'Add backup',
-    'Add backup',
-  ])
-  await expect(table.getByRole('button', { name: /backup for @iris/ })).toHaveCount(0)
-  await expect(table.getByRole('button', { name: /backup for @(hera|ares)/ })).toHaveCount(0)
+  expect(offers).toEqual({
+    '@zeus': {
+      own: ['Edit', 'Send on Vacation'],
+      backup: ['Change backup', 'Send on Vacation', 'Remove backup'],
+    },
+    '@diana': { own: ['Try again now', 'Edit', 'Send on Vacation'], backup: ['Add backup'] },
+    '@athena': { own: ['Edit', 'Send on Vacation'], backup: ['Add backup'] },
+    '@kronos': {
+      own: ['Edit', 'Send on Vacation'],
+      backup: ['Change backup', 'Send on Vacation', 'Remove backup'],
+    },
+    '@iris': { own: ['Send on Vacation'], backup: null },
+  })
+  for (const handle of ['zeus', 'diana', 'athena', 'kronos']) {
+    const part = await openPart(dialog, `@${handle}`)
+    await expect(part.locator('.backup-part .team-kind')).toHaveText('backup')
+    await expect(part.getByRole('button', { name: /backup for @(hera|ares)/ })).toHaveCount(0)
+  }
+  await expect((await openPart(dialog, '@zeus')).locator('.backup-part')).toContainText('@hera')
+  await expect((await openPart(dialog, '@diana')).locator('.backup-part')).toContainText('none')
+  await expect(dialog.getByRole('button', { name: /backup for @iris/ })).toHaveCount(0)
+})
+
+test("D8 New project keeps an image designer's backup its backup: its id, backupOf and Vacation reach Start", async ({
+  page,
+}) => {
+  const data = model()
+  const drawing = {
+    harness: 'codex',
+    model: null,
+    modelName: null,
+    effort: null,
+    designer: true,
+    tier: 'light',
+    role: 'designer',
+    roles: ['designer'],
+  }
+  data.lastStaff = [
+    { ...drawing, id: 40 },
+    { ...drawing, id: 41, backupOf: 40, vacationSince: at(10) },
+  ]
+  await open(page, data)
+  await page.getByRole('button', { name: 'New project' }).click()
+  const dialog = page.getByRole('dialog', { name: 'New project' })
+  await pickChief(dialog, 'Codex', 'gpt-6-astra')
+  await dialog.getByRole('button', { name: 'Start project' }).click()
+  await expect.poll(async () => (await calls(page, 'project.open')).at(-1)?.staff).toHaveLength(2)
+  const staff = (await calls(page, 'project.open')).at(-1).staff
+  const primary = staff.find((row) => row.id === 40)
+  const backup = staff.find((row) => row.id === 41)
+  expect(primary.roles).toEqual(['designer'])
+  expect(primary.backupOf).toBeUndefined()
+  expect(backup.roles).toEqual(['designer'])
+  expect(backup.backupOf).toBe(40)
+  expect(backup.vacationSince).toBeTruthy()
+  expect(staff.filter((row) => row.backupOf == null)).toHaveLength(1)
 })
 
 test('BKG New project gives every member but an image designer the same backup slot under its roles', async ({
@@ -18071,23 +19363,21 @@ test('BKG New project gives every member but an image designer the same backup s
   await open(page, data)
   await page.getByRole('button', { name: 'New project' }).click()
   const dialog = page.getByRole('dialog', { name: 'New project' })
-  const table = dialog.getByRole('table', { name: 'Members for the staff' })
-  expect(await staffRows(table)).toEqual([
-    ['claude-sonnet-5 worker', ['Remove']],
-    ['claude-sonnet-5 tester', ['Remove']],
-    ['backup of claude-sonnet-5', ['Change backup', 'Remove backup']],
-    ['gpt-5.6-luna worker', ['Remove']],
-    ['gpt-5.6-luna reviewer', ['Remove']],
-    ['backup of gpt-5.6-luna', ['Add backup']],
-    ['muse-spark frontend', ['Remove']],
-    ['backup of muse-spark', ['Add backup']],
-    [' designer', ['Remove']],
-  ])
-  await expect(table.locator('tr[data-backup-of="claude-sonnet-5"]')).toContainText('gpt-6-astra')
+  const offers = {}
+  for (const name of ['claude-sonnet-5', 'gpt-5.6-luna', 'muse-spark']) {
+    offers[name] = await partOffers(dialog, name)
+  }
+  expect(offers).toEqual({
+    'claude-sonnet-5': { own: ['Edit'], backup: ['Change backup', 'Remove backup'] },
+    'gpt-5.6-luna': { own: ['Edit'], backup: ['Add backup'] },
+    'muse-spark': { own: ['Edit'], backup: ['Add backup'] },
+  })
+  // The image designer has nothing to open: no Edit, no Vacation to end, no backup.
+  await expect(slotCell(dialog, 'designer').locator('.slot-open')).toHaveCount(0)
+  const sonnet = (await openPart(dialog, 'claude-sonnet-5')).locator('.backup-part')
+  await expect(sonnet).toContainText('gpt-6-astra')
   // The backup of a member with two roles is one backup, with the member's tier.
-  await expect(table.locator('tr[data-backup-of="claude-sonnet-5"] .member-meta')).toHaveText(
-    'Codex · max · complex',
-  )
+  await expect(sonnet.locator('.slot-part-about .member-meta')).toHaveText('Codex · max · complex')
   await pickChief(dialog, 'Codex', 'gpt-6-astra')
   await dialog.getByRole('button', { name: 'Start project' }).click()
   await expect.poll(async () => (await calls(page, 'project.open')).at(-1)?.staff).toHaveLength(5)
@@ -18107,22 +19397,30 @@ test('BKG settings shows a two-role member its one backup once, and adds one fro
   await open(page, data)
   await page.getByRole('button', { name: 'Project settings' }).click()
   const dialog = page.getByRole('dialog', { name: 'Project settings' })
-  const table = dialog.getByRole('table', { name: 'On the staff' })
-  await expect(table.getByRole('button', { name: 'Add backup for @diana' })).toHaveCount(1)
-  await table.getByRole('button', { name: 'Add backup for @diana' }).click()
+  // Its part is the same from either of its slots: one backup part, added from the reviewer's.
+  await memberOpener(dialog, 'worker:light', '@diana').click()
+  const part = memberPanel(dialog, '@diana')
+  await expect(part.getByRole('button', { name: 'Add backup for @diana' })).toHaveCount(1)
+  await memberOpener(dialog, 'reviewer:light', '@diana').click()
+  await part.getByRole('button', { name: 'Add backup for @diana' }).click()
   await pickMember(dialog, { harness: 'Claude Code', model: 'claude-opus-5-5' })
   await dialog.getByRole('button', { name: 'Add backup', exact: true }).click()
   await expect
     .poll(() => calls(page, 'backup.add'))
     .toEqual([expect.objectContaining({ project: 1, member: 'diana' })])
-  await expect(table.locator('tr[data-backup-of="@diana"]')).toHaveCount(1)
-  await expect(table.locator('tr[data-backup-of="@diana"]')).toContainText('@backup-')
-  await expect(table.getByRole('button', { name: 'Change backup for @diana' })).toHaveCount(1)
-  await expect(table.getByRole('button', { name: 'Remove backup for @diana' })).toHaveCount(1)
-  await expect(table.getByRole('button', { name: 'Add backup for @diana' })).toHaveCount(0)
+  await expect(part.locator('.backup-part')).toHaveCount(1)
+  await expect(part.locator('.backup-part')).toContainText('@backup-')
+  await expect(part.getByRole('button', { name: 'Change backup for @diana' })).toHaveCount(1)
+  await expect(part.getByRole('button', { name: 'Remove backup for @diana' })).toHaveCount(1)
+  await expect(part.getByRole('button', { name: 'Add backup for @diana' })).toHaveCount(0)
+  // Each of its slots says the backup.
+  await expect(slotCell(dialog, 'worker:light')).toContainText('backup @backup-')
+  await expect(slotCell(dialog, 'reviewer:light')).toContainText('backup @backup-')
 })
 
-test('BKG a staff row that fills the member form brings the form into sight', async ({ page }) => {
+test('BKG a member’s part that fills the member form brings the form into sight', async ({
+  page,
+}) => {
   const data = everyKindOfMember()
   for (let id = 40; id < 48; id += 1) {
     data.boards[1].lanes.push({
@@ -18142,12 +19440,14 @@ test('BKG a staff row that fills the member form brings the form into sight', as
     dialog.getByRole('heading', { name: 'Project settings' }).scrollIntoViewIfNeeded()
   await top()
   await expect(harness).not.toBeInViewport()
+  await openPart(dialog, '@diana')
   await dialog.getByRole('button', { name: 'Add backup for @diana' }).click()
   await expect(dialog.getByRole('group', { name: 'Add backup for @diana' })).toBeInViewport()
   await expect(harness).toBeFocused()
   await dialog.locator('.staff-add [name="memberCancel"]').click()
   await top()
   await expect(harness).not.toBeInViewport()
+  await openPart(dialog, '@zeus')
   await dialog.getByRole('button', { name: 'Change backup for @zeus' }).click()
   await expect(dialog.getByRole('group', { name: 'Change backup for @zeus' })).toBeInViewport()
   await expect(harness).toBeFocused()
@@ -18164,19 +19464,22 @@ test('BKV05 settings sends and brings back a member and its backup', async ({ pa
   await open(page, data)
   await page.getByRole('button', { name: 'Project settings' }).click()
   const dialog = page.getByRole('dialog', { name: 'Project settings' })
-  const owner = dialog.locator('tr[data-handle="zeus"]')
-  const backup = dialog.locator('tr[data-handle="hera"]')
+  // Both from the member's part, opened from its slot.
+  const part = await openPart(dialog, '@zeus')
+  const owner = part.locator(':scope > :is(.slot-part-about, .slot-part-acts)')
+  const backup = part.locator('.backup-part[data-handle="hera"]')
+  const resting = (part) => part.locator('.slot-mark', { hasText: 'on Vacation' })
   await owner.getByText('Send on Vacation', { exact: true }).click()
-  await expect(owner).toContainText('on Vacation')
+  await expect(resting(owner.first())).toHaveCount(1)
   await expect.poll(() => calls(page, 'member.vacation')).toEqual([{ project: 1, member: 'zeus' }])
   if (process.env.CF_BKV05_SHOTS)
     await dialog.screenshot({ path: `${process.env.CF_BKV05_SHOTS}/settings-vacation.png` })
   await backup.getByText('Send on Vacation', { exact: true }).click()
-  await expect(backup).toContainText('on Vacation')
+  await expect(resting(backup)).toHaveCount(1)
   await backup.getByText('Bring back', { exact: true }).click()
-  await expect(backup.locator('.member-meta', { hasText: 'on Vacation' })).toHaveCount(0)
+  await expect(resting(backup)).toHaveCount(0)
   await owner.getByText('Bring back', { exact: true }).click()
-  await expect(owner.locator('.member-meta', { hasText: 'on Vacation' })).toHaveCount(0)
+  await expect(resting(owner.first())).toHaveCount(0)
   await expect
     .poll(() => calls(page, 'member.vacation_back'))
     .toEqual([
@@ -18196,9 +19499,12 @@ test('BKV05 New project says a copied member and backup are on Vacation and brin
   await open(page, data)
   await page.getByRole('button', { name: 'New project' }).click()
   const dialog = page.getByRole('dialog', { name: 'New project' })
-  const owner = dialog.locator('tr', { hasText: 'claude-sonnet-5' }).first()
-  const backup = dialog.locator('tr', { hasText: 'backup of claude-sonnet-5' })
-  await expect(owner).toContainText('on Vacation')
+  // Its slot says it rests; its part, opened there, brings it and its backup back.
+  await expect(slotCell(dialog, 'worker:standard')).toContainText('on Vacation')
+  const part = await openPart(dialog, 'claude-sonnet-5')
+  const owner = part.locator(':scope > :is(.slot-part-about, .slot-part-acts)')
+  const backup = part.locator('.backup-part')
+  await expect(owner.first()).toContainText('on Vacation')
   await expect(backup).toContainText('on Vacation')
   await owner.getByText('Bring back', { exact: true }).click()
   await backup.getByText('Bring back', { exact: true }).click()
@@ -18271,10 +19577,11 @@ test('BKV05 settings says a Vacation refusal where it was pressed', async ({ pag
   await open(page, data)
   await page.getByRole('button', { name: 'Project settings' }).click()
   const dialog = page.getByRole('dialog', { name: 'Project settings' })
-  const row = dialog.locator('tr[data-handle="zeus"]')
+  const part = await openPart(dialog, '@zeus')
+  const row = part.locator(':scope > .slot-part-acts')
   await row.getByText('Send on Vacation', { exact: true }).click()
   await expect(row).toContainText('This member cannot go on Vacation.')
-  const backup = dialog.locator('tr[data-handle="hera"]')
+  const backup = part.locator('.backup-part[data-handle="hera"]')
   await backup.getByText('Send on Vacation', { exact: true }).click()
   await expect(backup).toContainText('This member cannot go on Vacation.')
 })
@@ -18283,7 +19590,7 @@ test('BKV05 an image designer can go on Vacation in settings', async ({ page }) 
   await open(page, shotData('after'))
   await page.getByRole('button', { name: 'Project settings' }).click()
   const dialog = page.getByRole('dialog', { name: 'Project settings' })
-  const designer = dialog.locator('tr', { hasText: '@codex-default' })
+  const designer = await openPart(dialog, '@codex-default')
   await expect(designer.getByText('Send on Vacation', { exact: true })).toBeVisible()
 })
 
@@ -18586,7 +19893,9 @@ test('BKV05 a task held in an out member window keeps its quota hold with a back
   await expect(page.locator('tr[data-handle="hera"] button.card[data-task="19"]')).toHaveCount(0)
 })
 
-test('pane input keeps a long control sequence whole across chunks', async ({ page }) => {
+test('a long control sequence in typed input goes in the one call of its emission', async ({
+  page,
+}) => {
   await open(page)
   await expect.poll(() => page.evaluate(() => window.__emulators.length)).toBeGreaterThan(0)
   await page.evaluate(() => {
@@ -18597,32 +19906,17 @@ test('pane input keeps a long control sequence whole across chunks', async ({ pa
     }
     window.__controlInput = `${'p'.repeat(32760)}\x1b]0;${'q'.repeat(40000)}\x07z`
     window.__emulators[0].type(window.__controlInput)
+    window.__emulators[0].type(`\x1b]0;${'q'.repeat(100 * 1024)}\x07`)
   })
-  await expect.poll(() => page.evaluate(() => window.__paneChunks.length)).toBe(3)
+  await expect.poll(() => page.evaluate(() => window.__paneChunks.length)).toBe(2)
   const result = await page.evaluate(() => ({
     lengths: window.__paneChunks.map((bytes) => bytes.length),
-    text: new TextDecoder().decode(new Uint8Array(window.__paneChunks.flat())),
+    text: new TextDecoder().decode(new Uint8Array(window.__paneChunks[0])),
     expected: window.__controlInput,
   }))
-  expect(result.lengths).toEqual([32760, 40005, 1])
+  expect(result.lengths).toEqual([72766, 100 * 1024 + 5])
   expect(result.text).toBe(result.expected)
-})
-
-test('an oversized control sequence is refused before any pane input is sent', async ({ page }) => {
-  await open(page)
-  await expect.poll(() => page.evaluate(() => window.__emulators.length)).toBeGreaterThan(0)
-  await page.evaluate(() => {
-    window.__paneChunks = []
-    window.__paneInputHook = async (_command, args) => {
-      window.__paneChunks.push(args.bytes)
-      return { ok: true, ticket: `ticket-${args.sequence}` }
-    }
-    window.__emulators[0].type(`\x1b]0;${'q'.repeat(65536)}\x07`)
-  })
-  await expect(page.locator('#status')).toHaveText(
-    'This input contains a control sequence too long to send. Remove that sequence and paste again.',
-  )
-  expect(await page.evaluate(() => window.__paneChunks.length)).toBe(0)
+  await expect(page.locator('#status')).not.toContainText('control sequence')
 })
 
 // T-1789: edit one member alongside another on the same model, with idle and working sessions.
@@ -18681,6 +19975,7 @@ test('T1789 an edited member owns its renamed sessions and leaves another same-m
   console.log('T1789 before edit:', JSON.stringify(await state()))
   await page.getByRole('button', { name: 'Project settings' }).click()
   const settings = page.getByRole('dialog', { name: 'Project settings' })
+  await openPart(settings, '@gpt-6-astra-max')
   await settings.getByRole('button', { name: 'Edit @gpt-6-astra-max' }).click()
   await pickMember(settings, {
     harness: 'Codex',
@@ -18752,18 +20047,20 @@ test('T1789 settings offers one backup under a member of two roles, as under eve
   await open(page, data)
   await page.getByRole('button', { name: 'Project settings' }).click()
   const settings = page.getByRole('dialog', { name: 'Project settings' })
-  const rows = settings.locator('#staff-members tr')
-  // A member's backup slot, under its roles (T-1847).
-  const slot = (owner) => settings.locator(`#staff-members tr[data-backup-of="${owner}"]`)
+  // A member's backup part, in the member's own part, opened from its slot (T-1847, T-2341).
+  const slot = (owner) => memberPanel(settings, owner).locator('.backup-part')
   if (process.env.CF_T1789_SHOT) await settings.screenshot({ path: process.env.CF_T1789_SHOT })
+  await openPart(settings, '@diana')
   await expect(slot('@diana').getByRole('button', { name: 'Add backup for @diana' })).toBeVisible()
-  // zeus is an architect and a reviewer: one member, with one backup, offered once.
+  const designer = await openPart(settings, '@codex-default')
+  await expect(designer.getByRole('button', { name: /backup/i })).toHaveCount(0)
+  // zeus is an architect and a reviewer: one member, with one backup, offered once, from either
+  // of its slots.
+  await memberOpener(settings, 'architect:standard', '@zeus').click()
+  await memberOpener(settings, 'reviewer:standard', '@zeus').click()
   await expect(settings.getByRole('button', { name: 'Add backup for @zeus' })).toHaveCount(1)
   const add = slot('@zeus').getByRole('button', { name: 'Add backup for @zeus' })
   await expect(add).toHaveText('Add backup')
-  await expect(
-    rows.filter({ hasText: '@codex-default' }).getByRole('button', { name: /backup/i }),
-  ).toHaveCount(0)
   await expect(settings.getByRole('button', { name: /backup for @chief/i })).toHaveCount(0)
   await add.click()
   await expect(settings.locator('[name="memberTier"]').locator('..')).toBeHidden()
@@ -18792,17 +20089,21 @@ test('T1789 New project offers one backup under a member of two roles', async ({
   const data = model()
   data.lastStaff = [
     lastMember('zeus', 'claude-code', ['architect', 'reviewer']),
-    lastMember('diana', 'codex', ['reviewer']),
+    lastMember('diana', 'codex', ['reviewer'], 'light'),
   ]
   await open(page, data)
   await page.getByRole('button', { name: 'New project' }).click()
   const dialog = page.getByRole('dialog', { name: 'New project' })
-  const table = dialog.getByRole('table', { name: 'Members for the staff' })
-  const slot = (owner) => table.locator(`tr[data-backup-of="${owner}"]`)
+  const slot = (owner) => memberPanel(dialog, owner).locator('.backup-part')
+  await openPart(dialog, 'gpt-5.6-luna')
   await expect(
     slot('gpt-5.6-luna').getByRole('button', { name: 'Add backup for gpt-5.6-luna' }),
   ).toBeVisible()
-  await expect(table.getByRole('button', { name: 'Add backup for claude-sonnet-5' })).toHaveCount(1)
+  // From its reviewer's slot, as from its architect's: one member, one backup.
+  await memberOpener(dialog, 'reviewer:standard', 'claude-sonnet-5').click()
+  await expect(dialog.getByRole('button', { name: 'Add backup for claude-sonnet-5' })).toHaveCount(
+    1,
+  )
   const add = slot('claude-sonnet-5').getByRole('button', {
     name: 'Add backup for claude-sonnet-5',
   })
@@ -18811,7 +20112,7 @@ test('T1789 New project offers one backup under a member of two roles', async ({
   await pickMember(dialog, { harness: 'Codex', model: 'gpt-6-astra' })
   await dialog.getByRole('button', { name: 'Add backup', exact: true }).click()
   await expect(dialog.getByText('backup of claude-sonnet-5')).toHaveCount(1)
-  await expect(slot('claude-sonnet-5').locator('.member-meta').first()).toContainText('standard')
+  await expect(slot('claude-sonnet-5').locator('.member-meta').last()).toContainText('standard')
   await pickChief(dialog, 'Codex', 'gpt-6-astra')
   await dialog.getByRole('button', { name: 'Start project' }).click()
   await expect.poll(async () => (await calls(page, 'project.open')).at(-1)?.staff).toHaveLength(3)
@@ -19088,102 +20389,6 @@ test('BKG a member with no backup and a team member read alike: the same lamp an
 })
 
 /**
- * The colours the eye sees under a staff table's rows, a member's group at a time (T-1855, the
- * owner on 2026-11-20 after T-1847's screens: "lets make each row a different color/shade like
- * odd/even"): per group, what its rows are for, and every colour seen under its cells, each
- * cell's background blended over its ancestors'. A group starts at a member's first row.
- */
-const staffShades = (table) =>
-  table.locator('tbody tr').evaluateAll((rows) => {
-    const seen = (node) => {
-      const layers = []
-      for (let at = node; at !== null; at = at.parentElement) {
-        layers.unshift(getComputedStyle(at).backgroundColor)
-      }
-      let rgb = [0, 0, 0]
-      for (const layer of layers) {
-        const [r, g, b, a = 1] = layer.match(/[\d.]+/g).map(Number)
-        rgb = rgb.map((was, at) => was + ([r, g, b][at] - was) * a)
-      }
-      return rgb.map(Math.round).join(' ')
-    }
-    const groups = []
-    for (const row of rows) {
-      if (!row.classList.contains('staff-group-more')) groups.push({ rows: [], seen: new Set() })
-      const group = groups.at(-1)
-      group.rows.push(row.dataset.backupOf ? 'backup' : row.dataset.role)
-      for (const cell of row.cells) group.seen.add(seen(cell))
-    }
-    return groups.map((group) => ({ rows: group.rows, seen: [...group.seen] }))
-  })
-
-/** Groups whose shades take turns: each group one colour, the next another, and back. */
-function takeTurns(groups) {
-  for (const { rows, seen } of groups) expect(seen, `${rows} in one shade`).toHaveLength(1)
-  const [odd, even] = [groups[0].seen[0], groups[1].seen[0]]
-  expect(odd).not.toBe(even)
-  expect(groups.map(({ seen }) => seen[0])).toEqual(
-    groups.map((_, at) => (at % 2 === 0 ? odd : even)),
-  )
-}
-
-test('T-1855 settings shades each member in turn, odd and even, its roles and its backup slot in one shade', async ({
-  page,
-}) => {
-  await open(page, everyKindOfMember())
-  await page.getByRole('button', { name: 'Project settings' }).click()
-  const dialog = page.getByRole('dialog', { name: 'Project settings' })
-  const groups = await staffShades(dialog.getByRole('table', { name: 'On the staff' }))
-  expect(groups.map(({ rows }) => rows)).toEqual([
-    ['worker', 'tester', 'backup'],
-    ['worker', 'reviewer', 'backup'],
-    ['frontend', 'backup'],
-    ['advisor', 'backup'],
-    ['designer'],
-  ])
-  takeTurns(groups)
-  // A backup added keeps its member's shade: the slot is the group's, with or without one.
-  await dialog.getByRole('button', { name: 'Remove backup for @zeus' }).click()
-  await expect(dialog.locator('tr[data-backup-of="@zeus"]')).toContainText('none')
-  takeTurns(await staffShades(dialog.getByRole('table', { name: 'On the staff' })))
-})
-
-test('T-1855 New project shades each member in turn, odd and even, its roles and its backup slot in one shade', async ({
-  page,
-}) => {
-  const data = model()
-  data.lastStaff = [
-    { ...lastMember('zeus', 'claude-code', ['worker', 'tester'], 'complex'), id: 30 },
-    { ...lastMember('hera', 'codex', ['worker']), id: 31, backupOf: 30 },
-    { ...lastMember('diana', 'codex', ['reviewer', 'worker']), id: 32 },
-    { ...lastMember('athena', 'pi', ['frontend']), id: 33 },
-    { ...lastMember('kronos', 'pi', ['advisor']), id: 35 },
-  ]
-  await open(page, data)
-  await page.getByRole('button', { name: 'New project' }).click()
-  const dialog = page.getByRole('dialog', { name: 'New project' })
-  const table = dialog.getByRole('table', { name: 'Members for the staff' })
-  const groups = await staffShades(table)
-  expect(groups.map(({ rows }) => rows)).toEqual([
-    ['worker', 'tester', 'backup'],
-    ['worker', 'reviewer', 'backup'],
-    ['frontend', 'backup'],
-    ['advisor', 'backup'],
-  ])
-  takeTurns(groups)
-  // A member taken off shifts the turns on: the next member takes its shade.
-  await table.getByRole('button', { name: 'Remove Reviewer gpt-5.6-luna' }).click()
-  await table.getByRole('button', { name: 'Remove Worker gpt-5.6-luna' }).click()
-  const after = await staffShades(table)
-  expect(after.map(({ rows }) => rows)).toEqual([
-    ['worker', 'tester', 'backup'],
-    ['frontend', 'backup'],
-    ['advisor', 'backup'],
-  ])
-  takeTurns(after)
-})
-
-/**
  * A role group's lanes on the board as the eye takes them (T-1855): per row, whose it is, the
  * colour seen under each of its cells, column by column, and under a team's backup part.
  */
@@ -19263,20 +20468,19 @@ test("T-1855 a role group's lanes take turns in shade, a team's backup and sessi
 test("T-1855 a backup's buttons stay on one line in both staff screens at their default width", async ({
   page,
 }) => {
-  const lines = (table) =>
-    table.locator('.staff-actions').evaluateAll((lists) =>
+  // Each row of acts in a member's part, opened from its slot (T-2341): on one line or not.
+  const lines = async (dialog, name) => {
+    const part = await openPart(dialog, name)
+    return part.locator('.slot-part-acts').evaluateAll((lists) =>
       lists.map((list) => {
-        const row = list.closest('tr')
         const tops = [...list.querySelectorAll('button')].map((button) =>
           Math.round(button.getBoundingClientRect().top),
         )
-        // A member of New project with nothing to do but its roles' Remove has no tools: none.
-        return [
-          row.dataset.backupOf ?? row.dataset.handle ?? row.dataset.model,
-          Math.min(new Set(tops).size, 1) === new Set(tops).size,
-        ]
+        const who = list.closest('.backup-part') ? 'backup' : 'member'
+        return [who, new Set(tops).size === 1]
       }),
     )
+  }
   // The app's window as it first opens (tauri.conf.json, 880 wide), and a wide one.
   for (const width of [880, 1500]) {
     await page.setViewportSize({ width, height: 900 })
@@ -19289,19 +20493,22 @@ test("T-1855 a backup's buttons stay on one line in both staff screens at their 
     await open(page, data)
     await page.getByRole('button', { name: 'Project settings' }).click()
     const settings = page.getByRole('dialog', { name: 'Project settings' })
-    const shown = await lines(settings.getByRole('table', { name: 'On the staff' }))
-    expect(shown.filter(([who]) => who.startsWith('@')).length, `${width}: backups`).toBe(4)
-    expect(shown, `${width}: every button row on one line`).toEqual(
-      shown.map(([who]) => [who, true]),
-    )
-    await settings.getByRole('button', { name: 'Close' }).click()
+    for (const name of ['@zeus', '@diana', '@athena', '@kronos']) {
+      expect(await lines(settings, name), `${width}: ${name}'s acts on one line each`).toEqual([
+        ['member', true],
+        ['backup', true],
+      ])
+    }
+    await settings.getByRole('button', { name: 'Close', exact: true }).click()
     await page.getByRole('button', { name: 'New project' }).click()
     const made = page.getByRole('dialog', { name: 'New project' })
-    const picked = await lines(made.getByRole('table', { name: 'Members for the staff' }))
-    expect(picked, `${width}: New project's on one line`).toEqual(
-      picked.map(([who]) => [who, true]),
-    )
-    await made.getByRole('button', { name: 'Cancel' }).click()
+    for (const name of ['claude-sonnet-5', 'openrouter/anthropic/claude-opus-5.5']) {
+      expect(await lines(made, name), `${width}: New project's ${name} on one line`).toEqual([
+        ['member', true],
+        ['backup', true],
+      ])
+    }
+    await made.getByRole('button', { name: 'Cancel' }).last().click()
   }
 })
 
@@ -19433,8 +20640,9 @@ test('T-1847 shots: the staff screens and the team lane, one look', async ({ pag
   await open(page, data)
   await page.getByRole('button', { name: 'Project settings' }).click()
   const settings = page.getByRole('dialog', { name: 'Project settings' })
-  await shot('settings-staff', settings.getByRole('table', { name: 'On the staff' }))
+  await shot('settings-staff', settings.locator('.staff-section'))
   await page.setViewportSize({ width: 1280, height: 800 })
+  await openPart(settings, '@diana')
   await settings.getByRole('button', { name: 'Add backup for @diana' }).click()
   await expect(settings.locator('[name="memberHarness"]')).toBeInViewport({ ratio: 1 })
   await page.waitForTimeout(500)
@@ -19443,7 +20651,7 @@ test('T-1847 shots: the staff screens and the team lane, one look', async ({ pag
   await page.setViewportSize({ width: 1500, height: 1100 })
   await page.getByRole('button', { name: 'New project' }).click()
   const made = page.getByRole('dialog', { name: 'New project' })
-  await shot('new-project-staff', made.getByRole('table', { name: 'Members for the staff' }))
+  await shot('new-project-staff', made.locator('.staff-pick'))
   await made.getByRole('button', { name: 'Cancel' }).click()
   for (const [name, given] of [
     ['lane-member-out-backup-working', { out: { diana: fromNow(2) }, working: ['hera'] }],
@@ -19493,6 +20701,4464 @@ test('T1859 a team with one no-end hold gives the other part reset time in eithe
       `Neither can take a task until ${await resetWords(page, reset)}`,
     )
   }
+})
+
+/** A board whose worker's task T-12 waits to be tried again (D3's N35): paused while held, queued once main's Resume is on its way. */
+function retryingModel(state, which, dueIn) {
+  const data = model()
+  const lane = data.boards[1].lanes.find((l) => l.participant.handle === 'zeus')
+  lane.tasks.push(
+    task(12, 'Serve the docs', state, 'chief', 'zeus', 3, {
+      pool: 'worker',
+      tier: 'standard',
+      retry: {
+        kind: 'failed',
+        which,
+        of: 2,
+        ...(dueIn === null ? {} : { dueAt: new Date(Date.now() + dueIn).toISOString() }),
+      },
+    }),
+  )
+  data.tasks['1:12'] = { ...lane.tasks.at(-1), messages: [] }
+  return data
+}
+
+for (const [which, words] of [
+  [1, /^Trying again at \d\d:\d\d:\d\d \(1 of 2\)$/],
+  [2, /^Trying again at \d\d:\d\d:\d\d \(2 of 2\)$/],
+]) {
+  test(`a task held to be tried again reads Paused and says when, on the card and in the drawer (${which} of 2)`, async ({
+    page,
+  }) => {
+    await open(page, retryingModel('paused', which, 30_000))
+    const card = page.locator('button.card[data-task="12"]')
+    await expect(card).toHaveAttribute('data-pending', 'retry')
+    await expect(card.locator('.card-state')).toHaveText('Paused')
+    await expect(card.locator('.card-held')).toHaveText(words)
+    // A card with no retry on its way says nothing of it.
+    await expect(page.locator('button.card[data-task="2"] .card-state')).not.toHaveText(
+      /trying again/i,
+    )
+    await card.click()
+    const drawer = page.getByRole('complementary', { name: 'Task T-12' })
+    await expect(drawer.locator('.drawer-meta')).toContainText('Paused')
+    await expect(drawer.locator('.drawer-meta')).toContainText(
+      new RegExp(`its turn failed: tries again at \\d\\d:\\d\\d:\\d\\d \\(${which} of 2\\)`),
+    )
+  })
+}
+
+test('a task whose time has come, or whose Resume is on its way, says it waits for its window', async ({
+  page,
+}) => {
+  for (const [state, dueIn] of [
+    ['paused', -20_000],
+    ['queued', null],
+  ]) {
+    await open(page, retryingModel(state, 1, dueIn))
+    const card = page.locator('button.card[data-task="12"]')
+    await expect(card.locator('.card-held')).toHaveText(
+      'Trying again, waiting for its window (1 of 2)',
+    )
+    await expect(card.locator('.card-held')).not.toHaveText(/at \d\d:/)
+    await card.click()
+    const drawer = page.getByRole('complementary', { name: 'Task T-12' })
+    await expect(drawer.locator('.drawer-meta')).toContainText(
+      'its turn failed: trying again, waiting for its window (1 of 2)',
+    )
+  }
+})
+
+test("a retry past its time waits for what is really missing: the project's resume, or its member's return", async ({
+  page,
+}) => {
+  const closed = retryingModel('paused', 1, -20_000)
+  closed.boards[1].project.state = 'closed'
+  await open(page, closed)
+  await expect(page.locator('button.card[data-task="12"] .card-held')).toHaveText(
+    "Trying again, waiting for the project's resume (1 of 2)",
+  )
+  const out = retryingModel('paused', 1, -20_000)
+  const lane = out.boards[1].lanes.find((l) => l.participant.handle === 'zeus')
+  lane.participant.outUntil = new Date(Date.now() + 3_600_000).toISOString()
+  await open(page, out)
+  await expect(page.locator('button.card[data-task="12"] .card-held')).toHaveText(
+    'Trying again, waiting for its member to be back (1 of 2)',
+  )
+})
+
+for (const outMember of ['diana', 'hera']) {
+  test(`a due retry of a backup's task says what its own member waits for, folded or not, when ${outMember} is out`, async ({
+    page,
+  }) => {
+    const { data } = team({
+      out: { [outMember]: new Date(Date.now() + 3_600_000).toISOString() },
+      working: ['hera'],
+    })
+    const lane = data.boards[1].lanes.find((l) => l.participant.member === 'hera')
+    Object.assign(lane.tasks[0], {
+      state: 'paused',
+      retry: {
+        kind: 'failed',
+        which: 1,
+        of: 2,
+        dueAt: new Date(Date.now() - 20_000).toISOString(),
+      },
+    })
+    Object.assign(data.tasks['1:22'], lane.tasks[0])
+    await open(page, data)
+    const card = page.locator('button.card[data-task="22"]')
+    const waits = outMember === 'hera' ? 'its member to be back' : 'its window'
+    await expect(card.locator('.card-held')).toContainText(`waiting for ${waits}`)
+    await page
+      .locator('tr[data-handle="diana"]')
+      .getByRole('button', { name: "Show @diana's 1 session" })
+      .click()
+    await expect(card.locator('.card-held')).toContainText(`waiting for ${waits}`)
+  })
+}
+
+test("a retry that becomes due while a closed project's board stays open says to resume the project", async ({
+  page,
+}) => {
+  const now = Date.now()
+  const data = model()
+  const lane = data.boards[1].lanes.find((l) => l.participant.handle === 'zeus')
+  data.boards[1].project.state = 'closed'
+  data.projects.find((p) => p.id === 1).state = 'closed'
+  const work = task(22, 'Retry a job', 'paused', 'chief', 'zeus', 2, {
+    pool: 'worker',
+    tier: 'standard',
+    retry: {
+      kind: 'failed',
+      which: 1,
+      of: 2,
+      dueAt: new Date(now + 120_000).toISOString(),
+    },
+  })
+  lane.tasks.push(work)
+  data.tasks['1:22'] = { ...work, messages: [] }
+  await page.clock.install({ time: now })
+  await open(page, data)
+  const card = page.locator('button.card[data-task="22"]')
+  await expect(card.locator('.card-held')).toContainText('Trying again at')
+  await page.clock.fastForward(125_000)
+  await expect(card.locator('.card-held')).toHaveText(
+    "Trying again, waiting for the project's resume (1 of 2)",
+  )
+})
+
+test("a folded backup's retry card left open follows its member's quota reset, as the drawer does", async ({
+  page,
+}) => {
+  // T-2189: the reason was computed when the card was drawn and kept on every tick.
+  const base = Date.now()
+  const { data } = team({
+    out: { hera: new Date(base + 120_000).toISOString() },
+    working: ['hera'],
+  })
+  const lane = data.boards[1].lanes.find((l) => l.participant.member === 'hera')
+  Object.assign(lane.tasks[0], {
+    state: 'paused',
+    retry: { kind: 'failed', which: 2, of: 2, dueAt: new Date(base + 60_000).toISOString() },
+  })
+  Object.assign(data.tasks['1:22'], lane.tasks[0])
+  await page.clock.install({ time: base })
+  await open(page, data)
+  const card = page.locator('button.card[data-task="22"]')
+  await expect(card.locator('.card-held')).toContainText('Trying again at')
+  await page.clock.fastForward(65_000)
+  await expect(card.locator('.card-held')).toHaveText(
+    'Trying again, waiting for its member to be back (2 of 2)',
+  )
+  await page.clock.fastForward(65_000)
+  await expect(card.locator('.card-held')).toHaveText(
+    'Trying again, waiting for its window (2 of 2)',
+  )
+  await card.click()
+  await expect(
+    page.getByRole('complementary', { name: 'Task T-22' }).locator('.drawer-meta'),
+  ).toContainText('waiting for its window')
+})
+
+/** The real page emulator and a raw xterm oracle, both at a fixed size. */
+async function utf8CutPage(page) {
+  await page.route('**/utf8-cut-test', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/vendor/xterm.css"><div id="actual"></div><div id="reference"></div>',
+    }),
+  )
+  await page.goto(`${ui.origin}/utf8-cut-test`)
+  await page.evaluate(async () => {
+    const { XtermEmulator } = await import('/term.js')
+    const make = (id) => {
+      const emulator = new XtermEmulator(document.getElementById(id))
+      emulator.resizeObserver.disconnect()
+      clearTimeout(emulator.settling)
+      emulator.terminal.resize(40, 8)
+      return emulator
+    }
+    const actual = make('actual')
+    const reference = make('reference')
+    const rawWrite = (terminal, bytes) =>
+      new Promise((done) => terminal.write(Uint8Array.from(bytes), done))
+    const state = (terminal) => {
+      const buffer = (b) => ({
+        cursor: [b.cursorX, b.cursorY, b.baseY, b.viewportY],
+        lines: Array.from({ length: b.length }, (_, y) => {
+          const line = b.getLine(y)
+          return {
+            wrapped: line.isWrapped,
+            cells: Array.from({ length: terminal.cols }, (_, x) => {
+              const cell = line.getCell(x)
+              return [cell.getChars(), cell.getWidth(), cell.fg, cell.bg]
+            }),
+          }
+        }),
+      })
+      const core = terminal._core
+      const input = core._inputHandler
+      return JSON.stringify({
+        normal: buffer(terminal.buffer.normal),
+        alternate: buffer(terminal.buffer.alternate),
+        active: terminal.buffer.active.type,
+        modes: terminal.modes,
+        title: input._windowTitle,
+        parser: input._parser.currentState,
+        interim: [...input._utf8Decoder.interim],
+        pen: [input._curAttrData.fg, input._curAttrData.bg],
+      })
+    }
+    const reset = (emulator) => emulator.terminal.reset()
+    window.cutTest = {
+      actual,
+      reference,
+      text: () => actual.terminal.buffer.active.getLine(0).translateToString(true),
+      async whole(bytes) {
+        reset(reference)
+        await rawWrite(reference.terminal, bytes)
+        return state(reference.terminal)
+      },
+      async pieces(pieces) {
+        reset(actual)
+        for (const piece of pieces) await actual.write(Uint8Array.from(piece))
+        return state(actual.terminal)
+      },
+    }
+  })
+}
+
+test('UTF-8 cut characters survive each internal byte boundary', async ({ page }) => {
+  await utf8CutPage(page)
+  const result = await page.evaluate(async () => {
+    const cases = ['é', '—', '─', '“', '…', '•', '🙂']
+    const failures = []
+    let cuts = 0
+    for (const character of cases) {
+      const bytes = [...new TextEncoder().encode(`A${character}B`)]
+      const expected = await window.cutTest.whole(bytes)
+      for (let cut = 2; cut < bytes.length - 1; cut += 1) {
+        cuts += 1
+        const actual = await window.cutTest.pieces([bytes.slice(0, cut), bytes.slice(cut)])
+        if (actual !== expected || window.cutTest.text() !== `A${character}B`) {
+          failures.push({ character, cut: cut - 1, text: window.cutTest.text() })
+        }
+      }
+    }
+    return { cuts, failures }
+  })
+  expect(result.cuts).toBe(14)
+  expect(result.failures).toEqual([])
+})
+
+test('UTF-8 cut after the em dash second byte survives three output messages', async ({ page }) => {
+  await utf8CutPage(page)
+  const result = await page.evaluate(async () => {
+    const { TerminalLink } = await import('/terminal-link.js')
+    const emulator = window.cutTest.actual
+    const acknowledgements = []
+    let done
+    const acknowledged = new Promise((resolve) => {
+      done = resolve
+    })
+    const link = new TerminalLink({
+      pageId: 'cut-test',
+      registry: {},
+      report: (cause) => {
+        throw cause
+      },
+      invoke: async (command, args) => {
+        acknowledgements.push([command, args.seq])
+        if (args.seq === 3) done()
+        return { ok: true }
+      },
+    })
+    // The page's subscription stands: no window pulls its history, or goes live, before it.
+    link.subscribed()
+    for (const [seq, bytes] of [
+      [1, [0x41, 0xe2, 0x80]],
+      [2, [0x94]],
+      [3, [0x42]],
+    ]) {
+      link.output({ id: 1, generation: 1, seq, bytes }, () => emulator)
+    }
+    await acknowledged
+    return { text: window.cutTest.text(), acknowledgements }
+  })
+  expect(result.text).toBe('A—B')
+  expect(result.acknowledgements.at(-1)).toEqual(['pane_ack', 3])
+})
+
+test('UTF-8 cut mixed output matches the uncut xterm at every byte', async ({ page }) => {
+  test.setTimeout(90_000)
+  await utf8CutPage(page)
+  const result = await page.evaluate(async () => {
+    const esc = '\x1b'
+    const cs = '\x1b['
+    const bytes = [
+      ...new TextEncoder().encode(
+        'plain ─│❯ é ü 界 🙂 ' +
+          cs +
+          '1;31mred—dash' +
+          cs +
+          '0m\r\n' +
+          esc +
+          ']0;title—x\x07' +
+          cs +
+          '?2004h' +
+          cs +
+          '5;3H' +
+          'x́y' +
+          esc +
+          'P1$r—\x1b\\' +
+          cs +
+          '38;2;1;2;3m▶' +
+          cs +
+          'm' +
+          '\u009b1mC1' +
+          cs +
+          '3b' +
+          '\t—\r\n' +
+          '🙂'.repeat(3) +
+          cs +
+          '2;5r' +
+          cs +
+          'r' +
+          'end—',
+      ),
+    ]
+    const expected = await window.cutTest.whole(bytes)
+    const failures = []
+    for (let cut = 1; cut < bytes.length; cut += 1) {
+      if ((await window.cutTest.pieces([bytes.slice(0, cut), bytes.slice(cut)])) !== expected)
+        failures.push(cut)
+    }
+    const singleBytes = (await window.cutTest.pieces(bytes.map((byte) => [byte]))) === expected
+    const chunksOfSeven =
+      (await window.cutTest.pieces(
+        Array.from({ length: Math.ceil(bytes.length / 7) }, (_, n) =>
+          bytes.slice(n * 7, n * 7 + 7),
+        ),
+      )) === expected
+    return { cuts: bytes.length - 1, failures, singleBytes, chunksOfSeven }
+  })
+  expect(result.cuts).toBe(157)
+  expect(result.failures).toEqual([])
+  expect(result.singleBytes).toBe(true)
+  expect(result.chunksOfSeven).toBe(true)
+})
+
+test('UTF-8 cut malformed output matches an uncut xterm', async ({ page }) => {
+  test.setTimeout(90_000)
+  await utf8CutPage(page)
+  const result = await page.evaluate(async () => {
+    // Stray continuations, overlongs, surrogates, invalid leads and interrupted prefixes;
+    // Z resolves a pending prefix without supplying a valid continuation.
+    const cases = [
+      [0x41, 0xff, 0x42, 0xc3, 0x43, 0x80, 0x5a],
+      [0x41, 0xe2, 0x80, 0x42, 0x5a],
+      [0x41, 0xe2, 0x80, 0xe2, 0x80, 0x94, 0x5a],
+      [0x41, 0xc0, 0x80, 0xc1, 0xbf, 0x5a],
+      [0x41, 0xe0, 0x80, 0x80, 0xed, 0xa0, 0x80, 0x5a],
+      [0x41, 0xf0, 0x80, 0x80, 0x80, 0xf4, 0x90, 0x80, 0x80, 0x5a],
+      [0x41, 0xf5, 0x80, 0x80, 0x80, 0xf8, 0x80, 0x5a],
+      [0x41, 0xf0, 0x80, 0x80, 0x42, 0x5a],
+      [0x41, 0xe2, 0x80, 0x1b, 0x5b, 0x33, 0x31, 0x6d, 0x5a],
+    ]
+    const failures = []
+    let cuts = 0
+    for (const [index, bytes] of cases.entries()) {
+      const expected = await window.cutTest.whole(bytes)
+      for (let cut = 1; cut < bytes.length; cut += 1) {
+        cuts += 1
+        if ((await window.cutTest.pieces([bytes.slice(0, cut), bytes.slice(cut)])) !== expected)
+          failures.push([index, cut])
+      }
+      if ((await window.cutTest.pieces(bytes.map((byte) => [byte]))) !== expected)
+        failures.push([index, 'single-byte'])
+    }
+    return { cases: cases.length, cuts, failures }
+  })
+  expect(result.cases).toBe(9)
+  expect(result.cuts).toBe(57)
+  expect(result.failures).toEqual([])
+})
+
+test('UTF-8 cut waits through silence and preserves write acknowledgement order', async ({
+  page,
+}) => {
+  await utf8CutPage(page)
+  const result = await page.evaluate(async () => {
+    const emulator = window.cutTest.actual
+    const order = []
+    const first = emulator.write(Uint8Array.of(0x41)).then(() => order.push('A'))
+    const partial = Uint8Array.of(0xe2, 0x80)
+    const second = emulator.write(partial).then(() => order.push('partial'))
+    partial.fill(0xff) // The sender may reuse its buffer after the write.
+    await second
+    const before = window.cutTest.text()
+    await new Promise((done) => setTimeout(done, 100))
+    const quiet = window.cutTest.text()
+    await emulator.write(new Uint8Array())
+    await emulator.write(Uint8Array.of(0x94, 0x42))
+    await first
+    return { before, quiet, after: window.cutTest.text(), order }
+  })
+  expect(result).toEqual({ before: 'A', quiet: 'A', after: 'A—B', order: ['A', 'partial'] })
+})
+
+test('UTF-8 cut random malformed streams match an uncut xterm', async ({ page }) => {
+  test.setTimeout(90_000)
+  await utf8CutPage(page)
+  const result = await page.evaluate(async () => {
+    let seed = 12345
+    const random = () => (seed = (Math.imul(seed, 1103515245) + 12345) >>> 0)
+    const choices = [
+      0x41, 0x42, 0x80, 0x81, 0xbf, 0xc0, 0xc1, 0xc2, 0xdf, 0xe0, 0xe2, 0xed, 0xef, 0xf0, 0xf4,
+      0xf5, 0xf7, 0xf8, 0xff,
+    ]
+    const failures = []
+    for (let run = 0; run < 400; run += 1) {
+      const bytes = Array.from(
+        { length: 2 + (random() % 24) },
+        () => choices[random() % choices.length],
+      )
+      bytes.push(0x5a)
+      const expected = await window.cutTest.whole(bytes)
+      const pieces = []
+      for (let at = 0; at < bytes.length; ) {
+        const length = 1 + (random() % 5)
+        pieces.push(bytes.slice(at, at + length))
+        at += length
+      }
+      if ((await window.cutTest.pieces(pieces)) !== expected) failures.push({ run, bytes, pieces })
+    }
+    return { runs: 400, failures }
+  })
+  expect(result.runs).toBe(400)
+  expect(result.failures).toEqual([])
+})
+
+/**
+ * P5-C against the shipped board with the app's own order of start (T-2229's probes): a stand-in
+ * pane host that says what the real one says to a page's pull and keeps what was asked of it
+ * (`__asked`). `plan` says how it answers: `history` (text kept before the reload, by pane id),
+ * `refreshAt` (the command at which the board changes once, before it answers: a refresh that
+ * draws lanes early), `holdPull` (pane ids whose pull waits for `__release[id]`),
+ * `parked` (messages printed at the subscription, by pane id) and `cut` (where the host's history
+ * begins, by pane id, for a history it kept only from there on: its piece is truncated).
+ */
+const paneHost = async (page, plan) =>
+  page.addInitScript((plan) => {
+    window.__asked = []
+    window.__pull = {}
+    let active = false
+    let subscribed = false
+    let changed = false
+    const frame = (header, text = '') => {
+      const head = new TextEncoder().encode(JSON.stringify(header))
+      const bytes = new TextEncoder().encode(text)
+      const out = new Uint8Array(4 + head.length + bytes.length)
+      new DataView(out.buffer).setUint32(0, head.length, true)
+      out.set(head, 4)
+      out.set(bytes, 4 + head.length)
+      return out.buffer
+    }
+    const piece = (text, from = 0) =>
+      frame(
+        {
+          ok: true,
+          reset: true,
+          truncated: from > 0,
+          from,
+          size: { rows: 24, cols: 80 },
+          resizes: [],
+          boundary: from + text.length,
+          done: true,
+          seedLength: 0,
+        },
+        text,
+      )
+    /** The board changes now, and the page's 50 ms refresh has drawn it, before this answers. */
+    const redrawn = async () => {
+      window.__listeners.get('state-changed')({ payload: { reason: 'task' } })
+      await new Promise((done) => setTimeout(done, 300))
+    }
+    window.__paneHost = (command, args) => {
+      if (command.startsWith('pane_input') || command === 'pane_reply_enqueue') return undefined
+      window.__asked.push([command, args?.id, args?.consumed])
+      if (command === 'pane_page_prepare' || command === 'pane_page_activate') {
+        return (async () => {
+          if (plan.refreshAt === command && !changed) {
+            changed = true
+            await redrawn()
+          }
+          if (command === 'pane_page_activate') {
+            active = true
+            return { ok: true, epoch: args.epoch, notices: [] }
+          }
+          return { ok: true, epoch: 1, nonce: args.nonce }
+        })()
+      }
+      if (command === 'subscribe_output') {
+        window.__output = args.onOutput
+        return (async () => {
+          if (plan.refreshAt === command && !changed) {
+            changed = true
+            await redrawn()
+          }
+          subscribed = true
+          window.__asked.push(['subscribed'])
+          for (const [id, generation] of plan.parked ?? []) {
+            args.onOutput.onmessage({ id, generation, seq: 1, offset: 0, bytes: [88] })
+          }
+          return { ok: true }
+        })()
+      }
+      if (command === 'pane_history') {
+        if (!active) return frame({ ok: false, error: 'pane-input-stale-page' })
+        if (!subscribed) return frame({ ok: false, error: 'pane-not-subscribed' })
+        const text = plan.history?.[args.id] ?? ''
+        const from = plan.cut?.[args.id]
+        if (!(plan.holdPull ?? []).includes(args.id)) return piece(text, from)
+        return new Promise((done) => {
+          window.__pull[args.id] = () => done(piece(text, from))
+        })
+      }
+      if (command === 'pane_history_done') return { ok: false }
+      return undefined
+    }
+  }, plan)
+
+const asked = (page, command, id) =>
+  page.evaluate(
+    ([command, id]) =>
+      window.__asked.filter(([c, i]) => c === command && (id === undefined || i === id)),
+    [command, id],
+  )
+
+for (const refreshAt of ['pane_page_activate', 'subscribe_output']) {
+  test(`a board that is drawn before ${refreshAt} has answered pulls no history early, and keeps what was there`, async ({
+    page,
+  }) => {
+    await paneHost(page, { refreshAt, history: { 'p1-chief': 'KEPT_BEFORE_RELOAD' } })
+    await open(page, { ...model(), realTerminals: true })
+    await page.evaluate(() =>
+      window.__output.onmessage({
+        id: 'p1-chief',
+        generation: 5,
+        seq: 8,
+        offset: 'KEPT_BEFORE_RELOAD'.length,
+        bytes: [...new TextEncoder().encode('|AFTER_B|')],
+      }),
+    )
+    const rows = page.locator('#stage [data-handle="chief"] .xterm-rows')
+    await expect(rows).toContainText('KEPT_BEFORE_RELOAD|AFTER_B|')
+    // No pull, and no size, before the subscription stood and the history was in.
+    const order = await page.evaluate(() => window.__asked.map(([command, id]) => [command, id]))
+    const at = (command, id) => order.findIndex(([c, i]) => c === command && (!id || i === id))
+    expect(at('pane_history', 'p1-chief')).toBeGreaterThan(at('subscribed'))
+    const resized = at('pane_resize', 'p1-chief')
+    if (resized >= 0) expect(resized).toBeGreaterThan(at('pane_history', 'p1-chief'))
+  })
+}
+
+test('a lane that leaves while its history is on its way settles every message it holds, and lets no history go', async ({
+  page,
+}) => {
+  await paneHost(page, { holdPull: ['p1-zeus'] })
+  await open(page, { ...model(), realTerminals: true })
+  await expect.poll(() => page.evaluate(() => window.__pull['p1-zeus'] !== undefined)).toBe(true)
+  await page.evaluate(() => {
+    const bytes = new Uint8Array(64 * 1024)
+    for (let seq = 1; seq <= 128; seq += 1) {
+      window.__output.onmessage({
+        id: 'p1-zeus',
+        generation: 7,
+        seq,
+        offset: (seq - 1) * bytes.length,
+        bytes,
+      })
+    }
+    const lane = window.__model.boards[1].lanes.find((l) => l.participant.handle === 'zeus')
+    lane.pane = null
+    lane.activity = { state: 'closed' }
+    window.__listeners.get('state-changed')()
+  })
+  // Every message it was handed, though none of it is drawn: the host's room is theirs.
+  await expect.poll(async () => (await acked(page, 'p1-zeus')).at(-1)).toBe(128)
+  await page.evaluate(() => window.__pull['p1-zeus']())
+  await page.evaluate(() =>
+    window.__output.onmessage({
+      id: 'p1-zeus',
+      generation: 7,
+      seq: 129,
+      offset: 8 << 20,
+      bytes: [65],
+    }),
+  )
+  await expect.poll(async () => (await acked(page, 'p1-zeus')).at(-1)).toBe(129)
+  expect(await asked(page, 'pane_history_done', 'p1-zeus')).toEqual([])
+})
+
+/** Where a cut history begins, as the host keeps it: 1 MiB into what the window printed. */
+const CUT_AT = 1 << 20
+/** What the host kept of the chief's window: a build's last 80 lines. */
+const BUILD_LOG = `${Array.from({ length: 80 }, (_, n) => `   Compiling crate-${n + 1} v3.0.7`).join('\r\n')}\r\n`
+
+/**
+ * Where the chief's rows and its cut notice are, and what of its card the person sees: inside its
+ * border, and inside the window. `underPointer`: at the last row's first cell, the pointer is on
+ * the terminal and nothing lies over it. `room`: the height the host leaves its terminal.
+ */
+const chiefRows = (page) =>
+  page.evaluate(() => {
+    const card = document.querySelector('#stage [data-handle="chief"]')
+    const host = card.querySelector('.terminal-host')
+    const rows = [...host.querySelectorAll('.xterm-rows > div')]
+    const notice = card.querySelector('.terminal-truncated')?.getBoundingClientRect()
+    const frame = card.getBoundingClientRect()
+    const border = getComputedStyle(card)
+    const first = rows[0].getBoundingClientRect()
+    const last = rows.at(-1).getBoundingClientRect()
+    const hit = document.elementFromPoint(last.left + 4, (last.top + last.bottom) / 2)
+    const pad = getComputedStyle(host)
+    return {
+      rows: rows.length,
+      lastText: rows.at(-1).textContent.trim(),
+      top: frame.top + parseFloat(border.borderTopWidth),
+      bottom: Math.min(frame.bottom - parseFloat(border.borderBottomWidth), innerHeight),
+      noticeTop: notice?.top ?? null,
+      noticeBottom: notice?.bottom ?? null,
+      firstTop: first.top,
+      lastTop: last.top,
+      lastBottom: last.bottom,
+      lastLeft: last.left,
+      cell: last.height,
+      room:
+        host.getBoundingClientRect().height -
+        parseFloat(pad.paddingTop) -
+        parseFloat(pad.paddingBottom),
+      underPointer: host.querySelector('.xterm-screen').contains(hit),
+    }
+  })
+
+/**
+ * The board with the chief's window drawn again from what `plan` says the host kept, at `size`,
+ * once its terminal has taken its card's size: the host was told the rows it shows (the history
+ * was 24 rows, which no card here holds).
+ */
+async function openChief(page, size, plan) {
+  await page.setViewportSize(size)
+  await paneHost(page, plan)
+  await open(page, { ...model(), realTerminals: true })
+  await sizedChief(page)
+}
+async function sizedChief(page) {
+  await page.evaluate(() => document.fonts.ready)
+  await expect(page.locator('#stage [data-handle="chief"] .xterm-rows')).toContainText('crate-80')
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const sent = window.__calls
+          .filter(([command, args]) => command === 'pane_resize' && args.id === 'p1-chief')
+          .at(-1)?.[1]
+        const rows = document.querySelectorAll('#stage [data-handle="chief"] .xterm-rows > div')
+        return sent !== undefined && sent.rows === rows.length
+      }),
+    )
+    .toBe(true)
+}
+/** The same board at another height of the window, from a reload. */
+async function chiefAtHeight(page, height) {
+  await page.setViewportSize({ width: page.viewportSize().width, height })
+  await page.reload()
+  await sizedChief(page)
+}
+
+/** The program's prompt on the terminal's last row: what it prints first at `offset`. */
+async function promptAt(page, offset) {
+  await page.evaluate((offset) => {
+    const bytes = [...new TextEncoder().encode('\x1b[999;1H\x1b[2KPROMPT> ')]
+    window.__output.onmessage({ id: 'p1-chief', generation: 5, seq: 1, offset, bytes })
+  }, offset)
+  await expect(page.locator('#stage [data-handle="chief"] .xterm-rows')).toContainText('PROMPT>')
+}
+
+/** What the person typed into window `id`, as the page handed it to the host. */
+const typedTo = (page, id) =>
+  page.evaluate(
+    (id) =>
+      window.__calls
+        .filter(([command, args]) => command === 'pane_input_enqueue' && args.id === id)
+        .map(([, args]) => String.fromCharCode(...args.bytes))
+        .join(''),
+    id,
+  )
+
+/**
+ * A window whose history the host kept only in part says so above its terminal, and covers none
+ * of it (T-2229's finding 6: the notice sat over the last row and hid the live prompt in WebKit,
+ * since the fit counted the host's padding as the terminal's room). Every row is inside the card,
+ * below the notice; at the prompt on the last row the terminal is under the pointer, and a click
+ * there and keys reach the program, with nothing dismissed. In a laptop's window, in the smallest
+ * window the app allows (560 by 480), and in a terminal of four rows.
+ */
+for (const [where, size] of [
+  ["at a laptop's size", { width: 1280, height: 820 }],
+  ['in the smallest window the app allows', { width: 560, height: 480 }],
+  ['in a terminal of four rows', { width: 560, height: 480, rows: 4 }],
+]) {
+  test(`a window whose history was cut says so above its terminal, and every row and its prompt are in view and typed at, ${where}`, async ({
+    page,
+  }) => {
+    await openChief(page, size, { history: { 'p1-chief': BUILD_LOG }, cut: { 'p1-chief': CUT_AT } })
+    if (size.rows !== undefined) {
+      // A window as tall as leaves the terminal half a row more than `rows`: a narrow window's
+      // dock is 42% of it.
+      const { room, cell } = await chiefRows(page)
+      await chiefAtHeight(page, size.height + Math.round(((size.rows + 0.5) * cell - room) / 0.42))
+    }
+    const notice = page.locator('#stage [data-handle="chief"] .terminal-truncated')
+    await expect(notice).toBeVisible()
+    await promptAt(page, CUT_AT + BUILD_LOG.length)
+    const at = await chiefRows(page)
+    expect(at.lastText, 'the prompt is on the last row').toBe('PROMPT>')
+    expect(at.noticeTop, 'the notice is inside the card').toBeGreaterThanOrEqual(at.top)
+    expect(at.noticeBottom, 'the notice is above the first row').toBeLessThanOrEqual(at.firstTop)
+    expect(
+      at.lastBottom,
+      'the last row is whole inside the card and the window',
+    ).toBeLessThanOrEqual(at.bottom)
+    expect(at.underPointer, 'at the prompt the pointer is on the terminal').toBe(true)
+    if (size.rows !== undefined) expect(at.rows).toBe(size.rows)
+    await expect(page.locator('#stage')).toHaveAttribute('data-input', 'open')
+    await page.mouse.click(at.lastLeft + 4, (at.lastTop + at.lastBottom) / 2)
+    await page.keyboard.type('ok')
+    await expect.poll(() => typedTo(page, 'p1-chief')).toBe('ok')
+    // It says what is missing and where what is shown begins.
+    await expect(notice).toContainText('Earlier output was not kept')
+    await expect(notice).toContainText('history starts at the top of the scrollback')
+    // A notice of lost typing over the page is above the cut notice and the terminal alike.
+    await owes(page, [windowNotice(1, { id: 'p1-chief', generation: 5 })])
+    const lost = page.locator('.input-notices .input-notice')
+    await expect(lost).toBeVisible()
+    const box = await lost.boundingBox()
+    expect(
+      await page.evaluate(
+        ([x, y]) => document.elementFromPoint(x, y)?.closest('.input-notices') !== null,
+        [box.x + box.width / 2, box.y + box.height / 2],
+      ),
+      'the notice of lost typing is on top where it is',
+    ).toBe(true)
+    await expect(notice).toBeVisible()
+  })
+}
+
+/**
+ * The fit counts only the room inside the host's padding, whole history or cut: where that room
+ * is 5 px short of a whole row, which the padding (6 px) would make up, the last row is still
+ * whole inside the card (the fit took the padding as the terminal's: the row went 3 px under the
+ * card's edge).
+ */
+test("a window's last row is whole inside its card where its host's padding would make up a row", async ({
+  page,
+}) => {
+  await openChief(page, { width: 1280, height: 820 }, { history: { 'p1-chief': BUILD_LOG } })
+  // A wide window's dock is its height less the same room above, pixel for pixel.
+  const { room, cell } = await chiefRows(page)
+  const target = (Math.floor(room / cell) - 1) * cell + cell - 5
+  await chiefAtHeight(page, 820 + Math.round(target - room))
+  const sized = await chiefRows(page)
+  expect(Math.abs(sized.room - target), 'the room is 5 px short of a row').toBeLessThan(1)
+  await promptAt(page, BUILD_LOG.length)
+  const at = await chiefRows(page)
+  expect(at.lastText).toBe('PROMPT>')
+  expect(at.lastBottom, 'the last row is whole inside the card').toBeLessThanOrEqual(at.bottom)
+  expect(at.underPointer, 'at the prompt the pointer is on the terminal').toBe(true)
+})
+
+/**
+ * Each terminal in the dock, as the person sees it: `rows` drawn and `fitted`, the rows its room
+ * holds; `cut`, the rows that end under its card's edge or the window's; `under`, the rows with
+ * something lying over them somewhere in the part of the dock in view (read at every 6 px along
+ * the row).
+ */
+const docksTerminals = (page) =>
+  page.evaluate(() => {
+    const stage = document.querySelector('#stage')
+    const view = stage.getBoundingClientRect()
+    return [...stage.querySelectorAll('.terminal-card')]
+      .filter((card) => card.querySelector('.xterm-screen') !== null)
+      .map((card) => {
+        const screen = card.querySelector('.xterm-screen')
+        const host = card.querySelector('.terminal-host')
+        const frame = card.getBoundingClientRect()
+        const bottom = Math.min(
+          frame.bottom - parseFloat(getComputedStyle(card).borderBottomWidth),
+          innerHeight,
+        )
+        const pad = getComputedStyle(host)
+        const room =
+          host.getBoundingClientRect().height -
+          parseFloat(pad.paddingTop) -
+          parseFloat(pad.paddingBottom)
+        const rows = [...card.querySelectorAll('.xterm-rows > div')]
+        const cut = []
+        const under = []
+        for (const [index, row] of rows.entries()) {
+          const box = row.getBoundingClientRect()
+          if (box.bottom > bottom + 0.5) cut.push(index + 1)
+          const y = (box.top + box.bottom) / 2
+          for (
+            let x = Math.max(box.left, view.left) + 2;
+            x < Math.min(box.right, view.right) - 1;
+            x += 6
+          ) {
+            if (!screen.contains(document.elementFromPoint(x, y))) {
+              under.push(index + 1)
+              break
+            }
+          }
+        }
+        const cell = rows[0]?.getBoundingClientRect().height ?? 1
+        return {
+          handle: card.dataset.handle,
+          rows: rows.length,
+          fitted: Math.floor(room / cell),
+          cut,
+          under,
+        }
+      })
+  })
+
+/** Until the dock's row holds still: no glide or swipe moving it, and the same place twice. */
+async function dockRests(page) {
+  let last = -1
+  await expect
+    .poll(async () => {
+      const [now, moving] = await page
+        .locator('#stage')
+        .evaluate((node) => [Math.round(node.scrollLeft), node.dataset.moving === 'true'])
+      const still = !moving && now === last
+      last = moving ? -1 : now
+      return still
+    })
+    .toBe(true)
+}
+
+/**
+ * The notices of lost typing lie over no terminal's row (T-2237's find: fixed at the page's bottom
+ * right, they lay over the last rows of the rightmost terminal until dismissed, and stacked upward
+ * over more). With three notices, and with the one that stands for many: each is in view and names
+ * its window, every row of every terminal in the dock is whole and under nothing, each terminal in
+ * view takes a click on its last row and keys, and a notice is dismissed. In the smallest window the
+ * app allows, at a laptop's size, and with two sessions' terminals docked beside the chief's (the
+ * board folded away).
+ */
+for (const [where, layout] of [
+  // The smallest window shares what its dock leaves between the notices and the projects' list:
+  // the line of notices scrolls there.
+  ['in the smallest window the app allows', { width: 560, height: 480, scrolls: true }],
+  ["at a laptop's size", { width: 1280, height: 820 }],
+  [
+    "with members' terminals docked beside the chief's",
+    { width: 1280, height: 820, sessions: true },
+  ],
+]) {
+  for (const [which, owed, said] of [
+    [
+      'three notices',
+      [
+        windowNotice(41, { id: 'p1-chief', generation: 5 }, { name: 'chief' }),
+        windowNotice(
+          42,
+          { id: 'p1-zeus-amber-pine', generation: 9 },
+          { name: '@zeus · amber-pine' },
+        ),
+        windowNotice(
+          43,
+          { id: 'p1-zeus-brisk-birch', generation: 9 },
+          { name: '@zeus · brisk-birch', dropped: true },
+        ),
+      ],
+      [
+        'chief: Some of your typing',
+        '@zeus · amber-pine: Some of your typing',
+        '@zeus · brisk-birch: A file you dropped',
+      ],
+    ],
+    [
+      'the notice that stands for many',
+      [{ id: 44, kind: 'folded', count: 70 }],
+      ['Input was also lost in 70 more places'],
+    ],
+  ]) {
+    test(`${which} of lost typing lie over no terminal's row, and each window takes keys, ${where}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: layout.width, height: layout.height })
+      await open(page, { ...threeSessions(), realTerminals: true })
+      const windows = [{ id: 'p1-chief', generation: 5 }]
+      if (layout.sessions) {
+        await unfold(page)
+        for (const name of ['amber-pine', 'brisk-birch']) {
+          await page.getByRole('button', { name: `Show @zeus · ${name}'s terminal` }).click()
+          await expect.poll(() => docked(page)).toContain(`zeus-${name}`)
+          windows.push({ id: `p1-zeus-${name}`, generation: 9 })
+        }
+        await page.locator('#toggle-board').click()
+      }
+      await owes(page, owed)
+      const rows = page.locator('.input-notices .input-notice')
+      await expect(rows).toHaveCount(owed.length)
+      // Each notice is in view, where the window is short once the line is scrolled to it, and
+      // names its window. In view to a part of a pixel: WebKit cuts a line that starts between two
+      // device pixels at a whole one, and its 42.375 px row reads 0.991 in view.
+      for (const [index, words] of said.entries()) {
+        if (layout.scrolls) await rows.nth(index).scrollIntoViewIfNeeded()
+        await expect(rows.nth(index)).toBeInViewport({ ratio: 0.99 })
+        await expect(rows.nth(index)).toContainText(words)
+      }
+      // The terminals have taken the room the notices left them, and the dock rests.
+      await expect
+        .poll(async () => (await docksTerminals(page)).every((one) => one.rows === one.fitted))
+        .toBe(true)
+      await dockRests(page)
+      // Each window's prompt on its last row.
+      for (const [index, pane] of windows.entries()) {
+        const bytes = [...new TextEncoder().encode('\x1b[999;1H\x1b[2KPROMPT> ')]
+        await page.evaluate(
+          ([pane, seq, bytes]) => window.__output.onmessage({ ...pane, seq, bytes }),
+          [pane, 100 + index, bytes],
+        )
+      }
+      const terminals = await docksTerminals(page)
+      expect(terminals.map((one) => one.handle).sort()).toEqual(
+        layout.sessions ? ['chief', 'zeus-amber-pine', 'zeus-brisk-birch'] : ['chief'],
+      )
+      for (const one of terminals) {
+        expect(one.cut, `${one.handle}: no row under its card's edge or the window's`).toEqual([])
+        expect(one.under, `${one.handle}: no row with anything over it`).toEqual([])
+      }
+      // Each terminal, gone to by its chip in the dock's map where there is one: a click on its
+      // last row, and keys, reach its window.
+      for (const [index, one] of terminals.entries()) {
+        if (layout.sessions) {
+          const chip = one.handle === 'chief' ? 'Chief' : one.handle.replace('zeus-', '')
+          await page.locator('#dock-map .dock-chip').filter({ hasText: chip }).click()
+          await dockRests(page)
+        }
+        const card = page.locator(`#stage .terminal-card[data-handle="${one.handle}"]`)
+        const last = await card.locator('.xterm-rows > div').last().boundingBox()
+        const view = await page.locator('#stage').boundingBox()
+        const left = Math.max(last.x, view.x)
+        const right = Math.min(last.x + last.width, view.x + view.width)
+        expect(right - left, `${one.handle} is in the dock's view`).toBeGreaterThan(40)
+        await page.mouse.click(left + 4, last.y + last.height / 2)
+        await page.keyboard.type(`k${index}`)
+        await expect.poll(() => typedTo(page, windows[index].id)).toBe(`k${index}`)
+      }
+      // And a notice goes when it is dismissed.
+      await rows.first().locator('.input-notice-dismiss').click()
+      await expect(rows).toHaveCount(owed.length - 1)
+    })
+  }
+}
+
+/** The board with a session of zeus whose terminal the human has not asked to see. */
+const hiddenSession = () => {
+  const data = model()
+  const zeus = data.boards[1].lanes.find((l) => l.participant.handle === 'zeus').participant
+  data.boards[1].lanes.push({
+    participant: session(20, zeus, 'amber-pine'),
+    tasks: [],
+    activity: { state: 'working' },
+    pane: { id: 'p1-zeus-amber-pine', generation: 9 },
+  })
+  return data
+}
+
+test('the windows the person sees are drawn again first, a hidden one after them, one it is shown at once', async ({
+  page,
+}) => {
+  await paneHost(page, {
+    parked: [['p1-zeus-amber-pine', 9]],
+    holdPull: ['p1-chief', 'p1-zeus'],
+  })
+  await open(page, { ...hiddenSession(), realTerminals: true })
+  await expect
+    .poll(() => page.evaluate(() => Object.keys(window.__pull).sort()))
+    .toEqual(['p1-chief', 'p1-zeus'])
+  await page.waitForTimeout(150)
+  expect(await asked(page, 'pane_history', 'p1-zeus-amber-pine'), 'a hidden window waits').toEqual(
+    [],
+  )
+  await page.evaluate(() => window.__pull['p1-chief']())
+  await page.waitForTimeout(150)
+  expect(
+    await asked(page, 'pane_history', 'p1-zeus-amber-pine'),
+    'and while one of the shown is still being drawn',
+  ).toEqual([])
+  await page.evaluate(() => window.__pull['p1-zeus']())
+  await expect
+    .poll(async () => (await asked(page, 'pane_history', 'p1-zeus-amber-pine')).length)
+    .toBe(1)
+})
+
+test('a hidden window the person asks to see while it waits is drawn again at once', async ({
+  page,
+}) => {
+  await paneHost(page, { parked: [['p1-zeus-amber-pine', 9]], holdPull: ['p1-chief', 'p1-zeus'] })
+  await open(page, { ...hiddenSession(), realTerminals: true })
+  await unfold(page)
+  await page.getByRole('button', { name: "Show @zeus · amber-pine's terminal" }).click()
+  await expect
+    .poll(async () => (await asked(page, 'pane_history', 'p1-zeus-amber-pine')).length)
+    .toBe(1)
+})
+
+test('a status question is answered while its window is on the page, and gets no reply once the lane has left', async ({
+  page,
+}) => {
+  await open(page, { ...model(), realTerminals: true })
+  const replies = () =>
+    page.evaluate(
+      () =>
+        window.__calls.filter(([c, a]) => c === 'pane_reply_enqueue' && a.id === 'p1-zeus').length,
+    )
+  const ask = (seq) =>
+    page.evaluate(
+      (seq) =>
+        window.__output.onmessage({
+          id: 'p1-zeus',
+          generation: 7,
+          seq,
+          bytes: [...new TextEncoder().encode('\x1b[5n')],
+        }),
+      seq,
+    )
+  await ask(1)
+  await expect.poll(replies).toBe(1)
+  await page.evaluate(() => {
+    const lane = window.__model.boards[1].lanes.find((l) => l.participant.handle === 'zeus')
+    lane.pane = null
+    lane.activity = { state: 'closed' }
+    window.__listeners.get('state-changed')()
+  })
+  await expect(page.locator('#stage [data-handle="zeus"]')).toHaveCount(0)
+  await page.waitForTimeout(2500)
+  await ask(2)
+  // Read, so that the window is never held at the room; answered by nobody, as on main.
+  await expect.poll(async () => (await acked(page, 'p1-zeus')).at(-1)).toBe(2)
+  expect(await replies()).toBe(1)
+})
+
+/**
+ * Moving along the dock (T-2180, the owner on alpha.12: "when i open member terminals they
+ * appear in the right of the chief but i cannot scroll back to the chief and if i start typing
+ * to the chief the members window dissapears"). Real terminals, on a Mac laptop's window: beside
+ * the board, the chief's card is the whole dock and a session's two-thirds of it, so with a
+ * session shown only the chief's last third is in view.
+ */
+test.describe('moving along the dock', () => {
+  const CHIEF = { id: 'p1-chief', generation: 5 }
+  const AMBER = { id: 'p1-zeus-amber-pine', generation: 9 }
+  const BIRCH = { id: 'p1-zeus-brisk-birch', generation: 9 }
+  let sequence = 0
+  /** `text` printed in the window of `pane`. */
+  const print = (page, pane, text) =>
+    page.evaluate(
+      ([pane, seq, bytes]) => window.__output.onmessage({ ...pane, seq, bytes }),
+      [pane, ++sequence, [...new TextEncoder().encode(text)]],
+    )
+  /** Eighty numbered lines, so a window has scrollback. */
+  const lines = (who) => Array.from({ length: 80 }, (_, n) => `${who} line ${n + 1}`).join('\r\n')
+  /**
+   * The board beside a dock with the chief's window and the sessions `shown` (shown in that
+   * order, the last with the keyboard), each printed some lines.
+   */
+  async function dock(page, shown = ['amber-pine']) {
+    await page.setViewportSize({ width: 1512, height: 900 })
+    await open(page, { ...threeSessions(), realTerminals: true })
+    await unfold(page)
+    for (const name of shown) {
+      await page.getByRole('button', { name: `Show @zeus · ${name}'s terminal` }).click()
+      await expect.poll(() => docked(page)).toContain(`zeus-${name}`)
+    }
+    await print(page, CHIEF, lines('chief'))
+    await print(page, AMBER, lines('amber'))
+    await print(page, BIRCH, lines('birch'))
+    await expect(
+      page.locator('#stage .terminal-card[data-handle="chief"] .xterm-rows'),
+    ).toContainText('chief line 80')
+  }
+  const stage = (page) => page.locator('#stage')
+  const scrolled = (page) => stage(page).evaluate((node) => Math.round(node.scrollLeft))
+  /** Where in the row the dock rests: polled until nothing moves it and it holds still. */
+  const resting = async (page) => {
+    let last = -1
+    await expect
+      .poll(async () => {
+        const [now, moving] = await stage(page).evaluate((node) => [
+          Math.round(node.scrollLeft),
+          node.dataset.moving === 'true',
+        ])
+        const still = !moving && now === last
+        last = moving ? -1 : now
+        return still
+      })
+      .toBe(true)
+    return last
+  }
+  const card = (page, handle) => page.locator(`#stage .terminal-card[data-handle="${handle}"]`)
+  /** The bytes that reached the window of `pane`, as text. */
+  const typedInto = (page, pane) =>
+    page.evaluate(
+      (id) =>
+        window.__calls
+          .filter(([command, args]) => command === 'pane_input_enqueue' && args.id === id)
+          .map(([, args]) => new TextDecoder().decode(new Uint8Array(args.bytes)))
+          .join(''),
+      pane.id,
+    )
+  /** The pointer over the middle of the terminal of `handle`'s card, where it is in view. */
+  async function over(page, handle) {
+    const host = await card(page, handle).locator('.xterm-screen').boundingBox()
+    const room = await stage(page).boundingBox()
+    const left = Math.max(host.x, room.x)
+    const right = Math.min(host.x + host.width, room.x + room.width)
+    await page.mouse.move((left + right) / 2, host.y + host.height / 2)
+  }
+  /** Which card the keyboard is in. */
+  const keyboardIn = (page) =>
+    page.evaluate(() => document.activeElement?.closest('.terminal-card')?.dataset.handle ?? null)
+
+  for (const [program, asked] of [
+    ['a program with scrollback', ''],
+    ['a program that took the mouse', '\x1b[?1000h\x1b[?1006h'],
+    ['a program on the alternate screen', '\x1b[?1049h'],
+  ]) {
+    test(`a short sideways swipe over a window moves the row a whole card, under ${program}`, async ({
+      page,
+    }) => {
+      await dock(page)
+      await print(page, AMBER, asked)
+      const start = await resting(page)
+      expect(start).toBeGreaterThan(0)
+      expect(cardOf(await cardsOf(page), 'zeus-amber-pine').inView).toBe(true)
+      // A trackpad's swipe is a run of small steps, not quite level; a step of a mouse's
+      // wheel tilted left is one of them. Short of half a card, it still goes the whole way.
+      await over(page, 'zeus-amber-pine')
+      for (const step of [-12, -20, -24, -16]) await page.mouse.wheel(step, 2)
+      expect(await resting(page)).toBe(0)
+      expect(cardOf(await cardsOf(page), 'chief').inView).toBe(true)
+      // And back, over the chief's window.
+      await over(page, 'chief')
+      for (const step of [10, 18, 22]) await page.mouse.wheel(step, -1)
+      expect(await resting(page)).toBe(start)
+      // Neither program heard the swipe: no arrow keys, no mouse wheel.
+      expect(await typedInto(page, AMBER)).toBe('')
+      expect(await typedInto(page, CHIEF)).toBe('')
+    })
+  }
+
+  test('a nudge too small to mean a move puts the row back where it was', async ({ page }) => {
+    await dock(page)
+    const start = await resting(page)
+    await over(page, 'zeus-amber-pine')
+    await page.mouse.wheel(-6, 0)
+    await page.mouse.wheel(-5, 0)
+    expect(await resting(page)).toBe(start)
+  })
+
+  test('Shift and the wheel move the row, as a mouse with one wheel does on Windows', async ({
+    page,
+  }) => {
+    await dock(page)
+    const start = await resting(page)
+    await over(page, 'zeus-amber-pine')
+    await page.keyboard.down('Shift')
+    await page.mouse.wheel(0, -40)
+    await page.keyboard.up('Shift')
+    expect(await resting(page)).toBe(0)
+    await over(page, 'chief')
+    await page.keyboard.down('Shift')
+    await page.mouse.wheel(0, 40)
+    await page.keyboard.up('Shift')
+    expect(await resting(page)).toBe(start)
+    expect(await typedInto(page, AMBER)).toBe('')
+  })
+
+  test("a wheel up and down over a window still scrolls that window's own scrollback, not the row", async ({
+    page,
+  }) => {
+    await dock(page)
+    const start = await resting(page)
+    const rows = card(page, 'zeus-amber-pine').locator('.xterm-rows')
+    await expect(rows).toContainText('amber line 80')
+    await over(page, 'zeus-amber-pine')
+    for (let step = 0; step < 6; step += 1) await page.mouse.wheel(1, -120)
+    await expect(rows).not.toContainText('amber line 80')
+    expect(await resting(page)).toBe(start)
+  })
+
+  test('Ctrl+Tab and Ctrl+Shift+Tab go from window to window, each whole in view and with the keyboard', async ({
+    page,
+  }) => {
+    await dock(page, ['amber-pine', 'brisk-birch'])
+    await expect.poll(() => keyboardIn(page)).toBe('zeus-brisk-birch')
+    const goes = async (keys, handle) => {
+      await page.keyboard.press(keys)
+      await expect.poll(() => keyboardIn(page)).toBe(handle)
+      await resting(page)
+      expect(cardOf(await cardsOf(page), handle).inView).toBe(true)
+    }
+    await goes('Control+Shift+Tab', 'zeus-amber-pine')
+    await goes('Control+Shift+Tab', 'chief')
+    // From the first, back to the last; and on from the last to the first.
+    await goes('Control+Shift+Tab', 'zeus-brisk-birch')
+    await goes('Control+Tab', 'chief')
+    await goes('Control+Tab', 'zeus-amber-pine')
+    // The keys are the dock's: no tab, no Shift+Tab reached a program.
+    for (const pane of [CHIEF, AMBER, BIRCH]) expect(await typedInto(page, pane)).toBe('')
+  })
+
+  test("typing into the chief's window moves no window: the session's stays whole in view", async ({
+    page,
+  }) => {
+    await dock(page)
+    // The keyboard in the chief's window, its cursor at the start of a line, the session's
+    // window in view and the chief's last third beside it. Focused as xterm focuses it, the
+    // field not scrolled to (a script's plain focus() would scroll there itself).
+    await print(page, CHIEF, '\r\n> ')
+    await card(page, 'chief')
+      .locator('.xterm-helper-textarea')
+      .evaluate((field) => field.focus({ preventScroll: true }))
+    await stage(page).evaluate((node) => {
+      node.scrollLeft = node.scrollWidth
+    })
+    const start = await resting(page)
+    expect(cardOf(await cardsOf(page), 'zeus-amber-pine').inView).toBe(true)
+    // Keys xterm takes itself, a space it lets the browser put in its field, and text an
+    // input method commits.
+    await page.keyboard.type('how is T-21 going?')
+    await page.keyboard.insertText(' ș')
+    await expect.poll(() => typedInto(page, CHIEF)).toBe('how is T-21 going? ș')
+    expect(await resting(page)).toBe(start)
+    expect(cardOf(await cardsOf(page), 'zeus-amber-pine').inView).toBe(true)
+    expect(await keyboardIn(page)).toBe('chief')
+  })
+
+  test('a click into a window the dock cuts off brings it whole into view and lights it; a drag that selects moves nothing', async ({
+    page,
+  }) => {
+    await dock(page)
+    const start = await resting(page)
+    await expect(card(page, 'zeus-amber-pine')).toHaveAttribute('data-focused', 'true')
+    // A drag across the chief's third in view selects its words, and the row stays.
+    const room = await stage(page).boundingBox()
+    const host = await card(page, 'chief').locator('.xterm-screen').boundingBox()
+    const x = Math.max(host.x, room.x) + 20
+    await page.mouse.move(x, host.y + 40)
+    await page.mouse.down()
+    await page.mouse.move(x + 80, host.y + 60, { steps: 5 })
+    await page.mouse.up()
+    expect(await resting(page)).toBe(start)
+    // A click there is the human going to the chief's window.
+    await page.mouse.click(x, host.y + 80)
+    expect(await resting(page)).toBe(0)
+    expect(cardOf(await cardsOf(page), 'chief').inView).toBe(true)
+    expect(await keyboardIn(page)).toBe('chief')
+    // The window typed into is the one lit, across the board's redraws.
+    await expect(card(page, 'chief')).toHaveAttribute('data-focused', 'true')
+    await expect(card(page, 'zeus-amber-pine')).toHaveAttribute('data-focused', 'false')
+    await page.evaluate(() => window.__listeners.get('state-changed')())
+    await page.waitForTimeout(100)
+    await expect(card(page, 'chief')).toHaveAttribute('data-focused', 'true')
+    expect(await scrolled(page)).toBe(0)
+  })
+
+  test('where motion is reduced the row goes at once, with no glide', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await dock(page, ['amber-pine', 'brisk-birch'])
+    await resting(page)
+    await page.keyboard.press('Control+Shift+Tab')
+    // Read in the same task as the key: a glide would be at its start.
+    const [left, moving] = await stage(page).evaluate((node) => [
+      Math.round(node.scrollLeft),
+      node.dataset.moving === 'true',
+    ])
+    expect(moving).toBe(false)
+    expect(cardOf(await cardsOf(page), 'zeus-amber-pine').inView).toBe(true)
+    expect(await resting(page)).toBe(left)
+  })
+
+  test("the dock's map names its windows in the row's order, shows which are in view and which has the keyboard, and goes to the one chosen", async ({
+    page,
+  }) => {
+    await dock(page, ['amber-pine', 'brisk-birch'])
+    const map = page.getByRole('navigation', { name: 'Terminals in the dock' })
+    const chips = map.getByRole('button')
+    await expect(chips).toHaveText(['Chief', 'amber-pine', 'brisk-birch'])
+    const states = () =>
+      chips.evaluateAll((all) => all.map((chip) => [chip.dataset.view, chip.dataset.keys]))
+    await resting(page)
+    // The last shown is whole in view at the right end, with the keyboard; the one before it
+    // partly; the chief's out of view, to the left.
+    await expect.poll(states).toEqual([
+      ['none', 'false'],
+      ['part', 'false'],
+      ['whole', 'true'],
+    ])
+    await expect(chips.nth(0)).toHaveAttribute('title', /out of view, to the left/)
+    await map.getByRole('button', { name: "Go to Chief of Staff's terminal" }).click()
+    await expect.poll(() => keyboardIn(page)).toBe('chief')
+    expect(await resting(page)).toBe(0)
+    await expect.poll(states).toEqual([
+      ['whole', 'true'],
+      ['none', 'false'],
+      ['none', 'false'],
+    ])
+    await expect(chips.nth(2)).toHaveAttribute('title', /out of view, to the right/)
+    // A swipe moves the view, not the keyboard: the map says both.
+    await over(page, 'chief')
+    for (const step of [20, 20]) await page.mouse.wheel(step, 0)
+    await resting(page)
+    await expect.poll(states).toEqual([
+      ['none', 'true'],
+      ['whole', 'false'],
+      ['part', 'false'],
+    ])
+    // With the chief's window alone in the dock there is nowhere to go: no map.
+    for (const name of ['amber-pine', 'brisk-birch']) {
+      await card(page, `zeus-${name}`)
+        .getByRole('button', { name: `Hide @zeus · ${name}'s terminal` })
+        .click()
+    }
+    await expect.poll(() => docked(page)).toEqual(['chief'])
+    await expect(map).toBeHidden()
+  })
+})
+
+// D8, the staff as slots (`architecture/staff-slots.md`, sections 6 and 7): both staff screens show
+// every slot, the empty ones with their Add, and a member's own things once.
+
+/** Every slot the fixture's roles name, in their order: a role at each of its tiers, or alone. */
+const SLOTS = ROLES.flatMap((role) =>
+  role.tiers.length === 0 ? [role.id] : role.tiers.map((tier) => `${role.id}:${tier}`),
+)
+
+/** The slots of a staff dialog. */
+const slotGrid = (dialog) => dialog.getByRole('table', { name: 'Slots' })
+/** One slot of it: `worker:standard`, or `designer`. */
+const slotCell = (dialog, slot) => slotGrid(dialog).locator(`[data-slot="${slot}"]`)
+/** The slots shown, in their order. */
+const slotsShown = (dialog) =>
+  slotGrid(dialog)
+    .locator('[data-slot]')
+    .evaluateAll((cells) => cells.map((cell) => cell.dataset.slot))
+
+/**
+ * Opens a member's own part from the first of its slots (T-2341: every operation on a member starts
+ * there), unless it is open already, and gives it.
+ */
+async function openPart(dialog, name) {
+  const part = memberPanel(dialog, name)
+  if (await part.isVisible()) return part
+  await dialog
+    .locator('table.slots')
+    .getByRole('button', { name: openerName(name) })
+    .first()
+    .click()
+  await expect(part).toBeVisible()
+  return part
+}
+
+/** The members a staff dialog's slots show, each once, in the slots' order. */
+const membersShown = (dialog) =>
+  dialog
+    .locator('table.slots .slot-holder .member-name')
+    .evaluateAll((names) => [...new Set(names.map((name) => name.textContent))])
+
+/** Opens the member form from a slot's Add, and picks a harness, one of its models and an effort. */
+async function addToSlot(dialog, name, { harness, model, effort }) {
+  await dialog.getByRole('button', { name, exact: true }).click()
+  const add = dialog.locator('.staff-add')
+  await expect(add).toBeVisible()
+  await add.locator('[name="memberHarness"]').selectOption({ label: harness })
+  if (model !== undefined) {
+    await expect(add.locator('[name="memberModel"]')).toBeEnabled()
+    await add.locator('[name="memberModel"]').selectOption(model)
+  }
+  if (effort !== undefined) await add.locator('[name="memberEffort"]').selectOption(effort)
+}
+
+/** A member's lane, as the board has it: `roles` at `tier`, on what `runs` says. */
+const staffLane = (id, handle, roles, tier, runs = {}) => ({
+  participant: participant(id, handle, roles[0], {
+    roles,
+    tier,
+    harness: 'codex',
+    model: 'gpt-6-astra',
+    modelName: 'gpt-6-astra',
+    effort: null,
+    nameApart: false,
+    ...runs,
+  }),
+  tasks: [],
+  activity: { state: 'closed' },
+  pane: null,
+})
+
+/** A board of the human and its chief alone, with `lanes` after them. */
+function staffOf(data, ...lanes) {
+  data.boards[1].lanes = [...data.boards[1].lanes.slice(0, 2), ...lanes]
+  data.boards[1].open = []
+  return data
+}
+
+/** A member of the last staff as `staff.last` answers it, with its id. */
+const lastOf = (id, roles, tier, runs, extra = {}) => ({
+  id,
+  harness: 'codex',
+  model: 'gpt-6-astra',
+  modelName: 'gpt-6-astra',
+  effort: null,
+  designer: false,
+  tier,
+  role: roles[0],
+  roles,
+  ...runs,
+  ...extra,
+})
+
+const SONNET = {
+  harness: 'claude-code',
+  model: 'claude-sonnet-5',
+  modelName: 'claude-sonnet-5',
+  effort: null,
+}
+const LUNA = { harness: 'codex', model: 'gpt-5.6-luna', modelName: 'gpt-5.6-luna', effort: null }
+
+test('D8 a first project shows its 33 slots empty, each with Add, on both screens', async ({
+  page,
+}) => {
+  const data = staffOf(model())
+  data.lastStaff = []
+  await open(page, data)
+  await page.getByRole('button', { name: 'New project' }).click()
+  const fresh = page.getByRole('dialog', { name: 'New project' })
+  expect(SLOTS).toHaveLength(33)
+  expect(await slotsShown(fresh)).toEqual(SLOTS)
+  await expect(slotGrid(fresh).locator('thead th')).toHaveText([
+    'Role',
+    'Critical',
+    'Complex',
+    'Standard',
+    'Light',
+  ])
+  await expect(slotGrid(fresh).getByRole('button', { name: /^Add an? / })).toHaveCount(33)
+  await expect(slotCell(fresh, 'worker:critical')).toContainText('empty')
+  await expect(slotCell(fresh, 'designer')).toContainText('empty')
+  await expect(
+    fresh.getByRole('button', { name: 'Add a standard worker', exact: true }),
+  ).toBeVisible()
+  await expect(
+    fresh.getByRole('button', { name: 'Add an image designer', exact: true }),
+  ).toBeVisible()
+  // Nothing is asked before a slot's Add: the form waits for one.
+  await expect(fresh.locator('.staff-add')).toBeHidden()
+  await fresh.getByRole('button', { name: 'Cancel' }).last().click()
+  // A project with no member yet shows every slot the same way.
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  expect(await slotsShown(settings)).toEqual(SLOTS)
+  await expect(slotGrid(settings).getByRole('button', { name: /^Add an? / })).toHaveCount(33)
+  await expect(settings.locator('.staff-add')).toBeHidden()
+})
+
+test("D8 every slot the daemon's roles name is shown, in their order, a role only the daemon names included", async ({
+  page,
+}) => {
+  const data = staffOf(model())
+  // A field scout after the reviewer, with two tiers, and a courier with none: the page draws the
+  // slots from the daemon's table, and holds no list of its own.
+  const afterReviewer = ROLES.findIndex((role) => role.id === 'reviewer') + 1
+  const scout = {
+    id: 'scout',
+    name: 'field scout',
+    label: 'Field scout',
+    article: 'a',
+    tiered: true,
+    tiers: ['standard', 'light'],
+    imageAgent: false,
+  }
+  const courier = {
+    id: 'courier',
+    name: 'courier',
+    label: 'Courier',
+    article: 'a',
+    tiered: false,
+    tiers: [],
+    imageAgent: false,
+  }
+  data.roles = [...ROLES.slice(0, afterReviewer), scout, ...ROLES.slice(afterReviewer), courier]
+  data.lastStaff = []
+  await open(page, data)
+  const expected = data.roles.flatMap((role) =>
+    role.tiers.length === 0 ? [role.id] : role.tiers.map((tier) => `${role.id}:${tier}`),
+  )
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  expect(await slotsShown(settings)).toEqual(expected)
+  await expect(slotGrid(settings).locator('tbody th')).toHaveText(
+    data.roles.map((role) => role.label),
+  )
+  await expect(settings.getByRole('button', { name: 'Add a light field scout' })).toBeVisible()
+  await expect(settings.getByRole('button', { name: 'Add a courier', exact: true })).toBeVisible()
+  await expect(
+    settings.getByRole('button', { name: /^Add a (critical|complex) field scout/ }),
+  ).toHaveCount(0)
+  await settings.getByRole('button', { name: 'Close' }).click()
+  await page.getByRole('button', { name: 'New project' }).click()
+  expect(await slotsShown(page.getByRole('dialog', { name: 'New project' }))).toEqual(expected)
+})
+
+test("D8 Add opens in sight, with the slot's role and tier set, and makes a new member", async ({
+  page,
+}) => {
+  const data = staffOf(model(), staffLane(3, 'hera', ['reviewer'], 'complex'))
+  await open(page, data)
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Project settings' })
+  await dialog.getByRole('button', { name: 'Add a standard reviewer', exact: true }).click()
+  const add = dialog.locator('.staff-add')
+  await expect(add).toBeInViewport()
+  await expect(add.locator('legend')).toHaveText('Add the standard reviewer')
+  // The role and the tier are the slot's: shown, not asked.
+  await expect(add.locator('[name="role"]')).toBeHidden()
+  await expect(add.locator('[name="memberTier"]')).toBeHidden()
+  await expect(add.locator('[name="memberHarness"]')).toBeFocused()
+  await expect(slotCell(dialog, 'reviewer:standard')).toHaveAttribute('data-picking', 'true')
+  await add.locator('[name="memberHarness"]').selectOption({ label: 'Codex' })
+  await expect(add.locator('[name="memberModel"]')).toBeEnabled()
+  // The model hera runs: a second member all the same, never hera given the role.
+  await add.locator('[name="memberModel"]').selectOption('gpt-6-astra')
+  await dialog.getByRole('button', { name: 'Add to staff' }).click()
+  await expect
+    .poll(() => calls(page, 'member.add'))
+    .toEqual([
+      {
+        project: 1,
+        harness: 'codex',
+        model: 'gpt-6-astra',
+        effort: null,
+        tier: 'standard',
+        roles: ['reviewer'],
+      },
+    ])
+  await expect(page.locator('#status')).toHaveText('@gpt-6-astra joined the staff as Reviewer.')
+  expect(await calls(page, 'member.roles')).toEqual([])
+  await expect(add).toBeHidden()
+  // Opened from the keyboard and cancelled, the keyboard is back on the slot's Add.
+  const light = dialog.getByRole('button', { name: 'Add a light reviewer', exact: true })
+  await light.focus()
+  await page.keyboard.press('Enter')
+  await expect(add.locator('[name="memberHarness"]')).toBeFocused()
+  await add.getByRole('button', { name: 'Cancel' }).click()
+  await expect(add).toBeHidden()
+  await expect(light).toBeFocused()
+  // An image designer's Add asks no model: Codex draws on its own.
+  await dialog.getByRole('button', { name: 'Add an image designer', exact: true }).click()
+  await expect(add.locator('legend')).toHaveText('Add the image designer')
+  await expect(add.locator('[name="memberHarness"]')).toHaveValue('codex')
+  await expect(add.locator('[name="memberModel"]')).toBeHidden()
+  await dialog.getByRole('button', { name: 'Add to staff' }).click()
+  await expect
+    .poll(async () => (await calls(page, 'member.add')).at(-1))
+    .toEqual({ project: 1, harness: 'codex', roles: ['designer'] })
+})
+
+test('D8 the same model at a second tier makes a second member, in both orders, on both screens', async ({
+  page,
+}) => {
+  const data = staffOf(model(), staffLane(3, 'claude-sonnet-5', ['worker'], 'standard', SONNET))
+  data.lastStaff = []
+  await open(page, data)
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  // Above the member's tier, then below it: a new member each time, the first left as it is.
+  for (const tier of ['complex', 'light']) {
+    await addToSlot(settings, `Add a ${tier} worker`, {
+      harness: 'Claude Code',
+      model: 'claude-sonnet-5',
+    })
+    await settings.getByRole('button', { name: 'Add to staff' }).click()
+    await expect(page.locator('#status')).toHaveText('@claude-sonnet-5 joined the staff as Worker.')
+  }
+  expect(await calls(page, 'member.add')).toEqual(
+    ['complex', 'light'].map((tier) => ({
+      project: 1,
+      harness: 'claude-code',
+      model: 'claude-sonnet-5',
+      effort: null,
+      tier,
+      roles: ['worker'],
+    })),
+  )
+  expect(await calls(page, 'member.edit')).toEqual([])
+  expect(await calls(page, 'member.roles')).toEqual([])
+  await settings.getByRole('button', { name: 'Close' }).click()
+  // New project: standard first, then complex above it and light below it, each its own member.
+  await page.getByRole('button', { name: 'New project' }).click()
+  const fresh = page.getByRole('dialog', { name: 'New project' })
+  await pickChief(fresh, 'Claude Code', 'claude-opus-5-5')
+  for (const tier of ['standard', 'complex', 'light']) {
+    await addToSlot(fresh, `Add a ${tier} worker`, {
+      harness: 'Claude Code',
+      model: 'claude-sonnet-5',
+    })
+    await fresh.locator('.staff-add').getByRole('button', { name: 'Add', exact: true }).click()
+    await expect(slotCell(fresh, `worker:${tier}`)).toContainText('claude-sonnet-5')
+  }
+  expect(await holdersShown(fresh)).toEqual([
+    ['worker:complex', '2'],
+    ['worker:standard', '1'],
+    ['worker:light', '3'],
+  ])
+  await fresh.getByRole('button', { name: 'Start project' }).click()
+  await expect.poll(async () => (await calls(page, 'project.open')).at(-1)?.staff).toHaveLength(3)
+  const staff = (await calls(page, 'project.open')).at(-1).staff
+  expect(staff.map(({ model, tier, roles }) => [model, tier, roles])).toEqual([
+    ['claude-sonnet-5', 'standard', ['worker']],
+    ['claude-sonnet-5', 'complex', ['worker']],
+    ['claude-sonnet-5', 'light', ['worker']],
+  ])
+})
+
+test('D8 give it to a member at that tier, on both screens', async ({ page }) => {
+  const data = staffOf(
+    model(),
+    staffLane(3, 'hera', ['reviewer'], 'complex'),
+    staffLane(4, 'zeus', ['worker'], 'standard', SONNET),
+    staffLane(5, 'diana', ['advisor'], 'standard', LUNA),
+  )
+  data.lastStaff = [lastOf(30, ['reviewer'], 'complex', {})]
+  await open(page, data)
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  // Only a member at the slot's tier is offered it, and never one that holds it.
+  await expect(slotCell(settings, 'tester:complex')).toContainText('give it to @hera')
+  await expect(
+    slotCell(settings, 'reviewer:complex').getByRole('button', { name: /^Give/ }),
+  ).toHaveCount(0)
+  await expect(slotCell(settings, 'designer').getByRole('button', { name: /^Give/ })).toHaveCount(0)
+  await expect(slotCell(settings, 'worker:standard').getByRole('combobox')).toHaveCount(0)
+  // Several at its tier: one choice of them, each once, a holder of the role never.
+  const choice = settings.getByRole('combobox', { name: 'Give the standard tester slot to' })
+  expect(await offered(choice)).toEqual([
+    ['give it to…', true],
+    ['@zeus', false],
+    ['@diana', false],
+  ])
+  await expect(slotCell(settings, 'advisor:standard').locator('.slot-holder')).toHaveText(/@diana/)
+  await settings.getByRole('button', { name: 'Give the complex tester slot to @hera' }).click()
+  await expect
+    .poll(() => calls(page, 'member.roles'))
+    .toEqual([{ project: 1, agent: 'hera', roles: ['reviewer', 'tester'], expected: ['reviewer'] }])
+  await expect(slotCell(settings, 'tester:complex').locator('.slot-holder')).toHaveText(/@hera/)
+  await choice.selectOption('diana')
+  await expect
+    .poll(async () => (await calls(page, 'member.roles')).at(-1))
+    .toEqual({ project: 1, agent: 'diana', roles: ['advisor', 'tester'], expected: ['advisor'] })
+  await expect(slotCell(settings, 'tester:standard').locator('.slot-holder')).toHaveText(/@diana/)
+  await settings.getByRole('button', { name: 'Close' }).click()
+  // New project gives it the same way, to the draft's member.
+  await page.getByRole('button', { name: 'New project' }).click()
+  const fresh = page.getByRole('dialog', { name: 'New project' })
+  await pickChief(fresh, 'Claude Code', 'claude-opus-5-5')
+  await fresh.getByRole('button', { name: 'Give the complex tester slot to gpt-6-astra' }).click()
+  await expect(slotCell(fresh, 'tester:complex')).toContainText('gpt-6-astra')
+  await fresh.getByRole('button', { name: 'Start project' }).click()
+  await expect.poll(async () => (await calls(page, 'project.open')).at(-1)?.staff).toHaveLength(1)
+  const [member] = (await calls(page, 'project.open')).at(-1).staff
+  expect([member.tier, member.roles]).toEqual(['complex', ['reviewer', 'tester']])
+})
+
+test('D8 a draft changed twice is drawn again each time', async ({ page }) => {
+  const data = staffOf(model())
+  data.lastStaff = []
+  await open(page, data)
+  await page.getByRole('button', { name: 'New project' }).click()
+  const fresh = page.getByRole('dialog', { name: 'New project' })
+  await addToSlot(fresh, 'Add a standard worker', { harness: 'Codex', model: 'gpt-5.6-luna' })
+  await fresh.locator('.staff-add').getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(slotCell(fresh, 'worker:standard')).toContainText('gpt-5.6-luna')
+  await expect(
+    slotCell(fresh, 'worker:standard').getByRole('button', { name: /^Add/ }),
+  ).toHaveCount(0)
+  // An Edit to another tier moves it: its old slot is empty again, its new one held.
+  const part = await openPart(fresh, 'gpt-5.6-luna')
+  await part.getByRole('button', { name: 'Edit gpt-5.6-luna' }).click()
+  await fresh.locator('.staff-add [name="memberTier"]').selectOption('complex')
+  await fresh.locator('.staff-add').getByRole('button', { name: 'Save member' }).click()
+  await expect(slotCell(fresh, 'worker:complex')).toContainText('gpt-5.6-luna')
+  await expect(slotCell(fresh, 'worker:standard')).toContainText('empty')
+  await expect(part.locator('.slot-part-about .member-meta')).toHaveText('Codex · complex')
+})
+
+test('D8 an Add whose slot is given meanwhile closes and says why, and a slot-taken from the ledger is said in the form', async ({
+  page,
+}) => {
+  const data = staffOf(model(), staffLane(3, 'hera', ['reviewer'], 'standard'))
+  data.lastStaff = [lastOf(30, ['reviewer'], 'standard', {})]
+  await open(page, data)
+  await page.getByRole('button', { name: 'New project' }).click()
+  const fresh = page.getByRole('dialog', { name: 'New project' })
+  await addToSlot(fresh, 'Add a standard worker', { harness: 'Codex', model: 'gpt-5.6-luna' })
+  // Meanwhile the slot is given to the draft's reviewer: the form closes, the line under the
+  // slot's row says why (T-2341, round 2), nothing is added, and the one member holds both slots.
+  await fresh.getByRole('button', { name: 'Give the standard worker slot to gpt-6-astra' }).click()
+  await expect(fresh.locator('.staff-add')).toBeHidden()
+  await expect(fresh.locator('tr.slot-form-gone[data-role="worker"]')).toHaveText(
+    "The standard worker slot is gpt-6-astra's now, so its Add was closed. Nothing was added.",
+  )
+  expect(await holdersShown(fresh)).toEqual([
+    ['worker:standard', '30'],
+    ['reviewer:standard', '30'],
+  ])
+  await fresh.getByRole('button', { name: 'Cancel' }).last().click()
+  // Project settings says the ledger's refusal where the human picked.
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  await addToSlot(settings, 'Add a standard worker', { harness: 'Codex', model: 'gpt-5.6-luna' })
+  const taken =
+    "the standard worker slot is @zeus's: a role and tier holds one member. Pick another tier"
+  await page.evaluate((words) => {
+    window.__model.memberRefusal = words
+  }, taken)
+  await settings.getByRole('button', { name: 'Add to staff' }).click()
+  await expect(settings.locator('.staff-add .staff-hint')).toHaveText(taken)
+  await expect(settings.locator('.staff-add')).toBeVisible()
+})
+
+test('D8 a slot three hold shows all three and its words, in Project settings and in a New project copied from it, until one is left', async ({
+  page,
+}) => {
+  const data = staffOf(
+    model(),
+    staffLane(3, 'zeus', ['worker'], 'standard', SONNET),
+    staffLane(4, 'diana', ['worker'], 'standard', LUNA),
+    staffLane(5, 'hera', ['worker'], 'standard'),
+  )
+  // zeus has a backup; diana is on Vacation.
+  data.boards[1].lanes.push(staffLane(6, 'ares', ['worker'], 'standard', { backupOf: 3 }))
+  data.boards[1].lanes.find(
+    (lane) => lane.participant.handle === 'diana',
+  ).participant.vacationSince = at(20)
+  data.lastStaff = [
+    lastOf(30, ['worker'], 'standard', SONNET),
+    lastOf(31, ['worker'], 'standard', LUNA, { vacationSince: at(20) }),
+    lastOf(32, ['worker'], 'standard', {}),
+    lastOf(33, ['worker'], 'standard', {}, { backupOf: 30 }),
+  ]
+  await open(page, data)
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  const cell = slotCell(settings, 'worker:standard')
+  await expect(cell.locator('.slot-holder')).toHaveText([/@zeus/, /@diana/, /@hera/])
+  const words = settings.locator('.slot-words[data-role="worker"]')
+  await expect(words).toHaveText(
+    'The standard worker slot holds three members, @zeus, @diana and @hera: a role and tier holds one. Edit all but one to another tier, or remove the worker role from them; removing a member cancels the tasks it holds. All take work until then.',
+  )
+  // A removal, asked first, leaves two, still with the words.
+  await cell.getByRole('button', { name: 'Remove Worker @hera' }).click()
+  await expect(cell).toContainText('Remove @hera? Its open tasks are cancelled.')
+  await cell.getByRole('button', { name: 'Remove @hera', exact: true }).click()
+  await expect.poll(() => calls(page, 'member.remove')).toEqual([{ project: 1, agent: 'hera' }])
+  await expect(cell.locator('.slot-holder')).toHaveText([/@zeus/, /@diana/])
+  await expect(words).toHaveText(/^The standard worker slot holds two members, @zeus and @diana: /)
+  // Once one is left, the words go.
+  await openPart(settings, '@diana')
+  await settings.getByRole('button', { name: 'Edit @diana' }).click()
+  await settings.locator('.staff-add [name="memberTier"]').selectOption('complex')
+  await page.evaluate(() => {
+    window.__model.boards[1].lanes.find(
+      (lane) => lane.participant.handle === 'diana',
+    ).participant.tier = 'complex'
+  })
+  await settings.getByRole('button', { name: 'Save member' }).click()
+  await expect(cell.locator('.slot-holder')).toHaveText([/@zeus/])
+  await expect(settings.locator('.slot-words')).toHaveCount(0)
+  await settings.getByRole('button', { name: 'Close' }).click()
+  // New project copied from that staff, as it was: all three, the words, and no start.
+  await page.getByRole('button', { name: 'New project' }).click()
+  const fresh = page.getByRole('dialog', { name: 'New project' })
+  await pickChief(fresh, 'Claude Code', 'claude-opus-5-5')
+  const draft = slotCell(fresh, 'worker:standard')
+  await expect(draft.locator('.slot-holder')).toHaveText([
+    /claude-sonnet-5/,
+    /gpt-5\.6-luna/,
+    /gpt-6-astra/,
+  ])
+  const draftWords = fresh.locator('.slot-words[data-role="worker"]')
+  await expect(draftWords).toHaveText(
+    'The standard worker slot holds three members, claude-sonnet-5, gpt-5.6-luna and gpt-6-astra: a role and tier holds one. Edit all but one to another tier, or remove the worker role from them. The project starts once one is left.',
+  )
+  await fresh.getByRole('button', { name: 'Start project' }).click()
+  await expect(fresh.locator('.dialog-refusal')).toHaveText(await draftWords.textContent())
+  expect(await calls(page, 'project.open')).toEqual([])
+  // A removal leaves two, still with the words, and still no start.
+  await draft.getByRole('button', { name: 'Remove Worker gpt-6-astra' }).click()
+  await draft.getByRole('button', { name: 'Remove gpt-6-astra', exact: true }).click()
+  await expect(draft.locator('.slot-holder')).toHaveText([/claude-sonnet-5/, /gpt-5\.6-luna/])
+  await expect(draftWords).toHaveText(/^The standard worker slot holds two members, /)
+  await fresh.getByRole('button', { name: 'Start project' }).click()
+  await expect(fresh.locator('.dialog-refusal')).toHaveText(
+    /^The standard worker slot holds two members, /,
+  )
+  expect(await calls(page, 'project.open')).toEqual([])
+  // An Edit of one to another tier leaves one: the words go, and the project opens with the
+  // backup and the Vacation as they were.
+  const luna = await openPart(fresh, 'gpt-5.6-luna')
+  await luna.getByRole('button', { name: 'Edit gpt-5.6-luna' }).click()
+  await fresh.locator('.staff-add [name="memberTier"]').selectOption('complex')
+  await fresh.locator('.staff-add').getByRole('button', { name: 'Save member' }).click()
+  await expect(fresh.locator('.slot-words')).toHaveCount(0)
+  await expect(fresh.locator('.dialog-refusal')).toBeHidden()
+  await fresh.getByRole('button', { name: 'Start project' }).click()
+  await expect.poll(async () => (await calls(page, 'project.open')).at(-1)?.staff).toHaveLength(3)
+  const staff = (await calls(page, 'project.open')).at(-1).staff
+  expect(
+    staff.map(({ model, tier, roles, id, backupOf, vacationSince }) => ({
+      model,
+      tier,
+      roles,
+      id,
+      backupOf,
+      vacation: Boolean(vacationSince),
+    })),
+  ).toEqual([
+    {
+      model: 'claude-sonnet-5',
+      tier: 'standard',
+      roles: ['worker'],
+      id: 30,
+      backupOf: undefined,
+      vacation: false,
+    },
+    {
+      model: 'gpt-5.6-luna',
+      tier: 'complex',
+      roles: ['worker'],
+      id: undefined,
+      backupOf: undefined,
+      vacation: true,
+    },
+    {
+      model: 'gpt-6-astra',
+      tier: 'standard',
+      roles: ['worker'],
+      id: 33,
+      backupOf: 30,
+      vacation: false,
+    },
+  ])
+})
+
+test('D8 a member in two slots far apart has one set of its controls and one backup part, on both screens', async ({
+  page,
+}) => {
+  const data = staffOf(
+    model(),
+    staffLane(3, 'gpt-6-astra-max', ['worker', 'integrator'], 'complex', { effort: 'max' }),
+    staffLane(4, 'swe-2', ['worker'], 'complex', {
+      harness: 'devin',
+      model: 'swe-2',
+      modelName: 'swe-2',
+      backupOf: 3,
+    }),
+  )
+  data.lastStaff = [
+    lastOf(30, ['worker', 'integrator'], 'complex', { effort: 'max' }),
+    lastOf(
+      31,
+      ['worker'],
+      'complex',
+      { harness: 'devin', model: 'swe-2', modelName: 'swe-2' },
+      { backupOf: 30 },
+    ),
+  ]
+  await open(page, data)
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  // Both its slots, each with that role's Remove.
+  await expect(slotCell(settings, 'worker:complex').locator('.slot-holder')).toHaveText([
+    /@gpt-6-astra-max/,
+  ])
+  await expect(slotCell(settings, 'integrator:complex').locator('.slot-holder')).toHaveText([
+    /@gpt-6-astra-max/,
+  ])
+  await expect(
+    settings.getByRole('button', { name: /^Remove (Worker|Integrator) @gpt-6-astra-max$/ }),
+  ).toHaveCount(2)
+  // Its own things once, from either slot: one part, one Edit, one Vacation, one backup part.
+  for (const slot of ['worker:complex', 'integrator:complex']) {
+    await memberOpener(settings, slot, '@gpt-6-astra-max').click()
+    const part = memberPanel(settings, '@gpt-6-astra-max')
+    await expect(settings.locator('tr.slot-open-row')).toHaveCount(1)
+    await expect(part.locator('.slot-part-slots')).toHaveText(
+      'One member in two slots: Worker and Integrator. What you change here changes it in both.',
+    )
+    await expect(settings.getByRole('button', { name: 'Edit @gpt-6-astra-max' })).toHaveCount(1)
+    await expect(
+      settings.getByRole('button', { name: 'Send @gpt-6-astra-max on Vacation' }),
+    ).toHaveCount(1)
+    await expect(part.locator('.backup-part')).toHaveCount(1)
+    await expect(part.locator('.backup-part')).toContainText('@swe-2')
+  }
+  await settings.getByRole('button', { name: 'Close', exact: true }).click()
+  await page.getByRole('button', { name: 'New project' }).click()
+  const fresh = page.getByRole('dialog', { name: 'New project' })
+  await expect(slotCell(fresh, 'worker:complex').locator('.slot-holder')).toHaveText([
+    /gpt-6-astra/,
+  ])
+  await expect(slotCell(fresh, 'integrator:complex').locator('.slot-holder')).toHaveText([
+    /gpt-6-astra/,
+  ])
+  expect(await holdersShown(fresh)).toEqual([
+    ['worker:complex', '30'],
+    ['integrator:complex', '30'],
+  ])
+  const members = await openPart(fresh, 'gpt-6-astra')
+  await expect(members.locator('.slot-part-slots')).toHaveText(
+    'One member in two slots: Worker and Integrator. What you change here changes it in both.',
+  )
+  await expect(members.getByRole('button', { name: /^Edit / })).toHaveCount(1)
+  await expect(members.locator('.backup-part')).toHaveCount(1)
+  await expect(members.locator('.backup-part')).toContainText('swe-2')
+})
+
+test("D8 an image designer's backup shows in its backup part on both screens, with no Add backup offered, and a New project copied from it opens with the backup, its Vacation kept", async ({
+  page,
+}) => {
+  const drawing = { harness: 'codex', model: null, modelName: null, effort: null, designer: true }
+  const data = staffOf(
+    model(),
+    staffLane(3, 'codex-default', ['designer'], 'light', drawing),
+    staffLane(4, 'codex-default-2', ['designer'], 'light', {
+      ...drawing,
+      backupOf: 3,
+      vacationSince: at(10),
+    }),
+  )
+  data.lastStaff = [
+    lastOf(40, ['designer'], 'light', drawing),
+    lastOf(41, ['designer'], 'light', drawing, { backupOf: 40, vacationSince: at(10) }),
+  ]
+  await open(page, data)
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  await expect(slotCell(settings, 'designer').locator('.slot-holder')).toHaveText([
+    /@codex-default/,
+  ])
+  // Its slot says its backup; its part, opened there, has it with its Vacation and its Remove.
+  await expect(slotCell(settings, 'designer')).toContainText('backup @codex-default-2')
+  await expect(memberOpener(settings, 'designer', '@codex-default')).toHaveAccessibleName(
+    '@codex-default: Vacation and backup',
+  )
+  const part = (await openPart(settings, '@codex-default')).locator('.backup-part')
+  await expect(part).toContainText('@codex-default-2')
+  await expect(part).toContainText('on Vacation')
+  await expect(part.getByRole('button')).toHaveText(['Bring back', 'Remove backup'])
+  await expect(settings.getByRole('button', { name: /^Add backup/ })).toHaveCount(0)
+  // The backup is no second image designer.
+  await expect(settings.locator('.slot-words')).toHaveCount(0)
+  await settings.getByRole('button', { name: 'Close' }).click()
+  await page.getByRole('button', { name: 'New project' }).click()
+  const fresh = page.getByRole('dialog', { name: 'New project' })
+  await pickChief(fresh, 'Codex', 'gpt-6-astra')
+  await expect(slotCell(fresh, 'designer').locator('.slot-holder')).toHaveCount(1)
+  const draftPart = (await openPart(fresh, 'Codex default')).locator('.backup-part')
+  await expect(draftPart).toHaveCount(1)
+  await expect(draftPart).toContainText('on Vacation')
+  await expect(draftPart.getByRole('button')).toHaveText(['Bring back', 'Remove backup'])
+  await expect(fresh.getByRole('button', { name: /^Add backup/ })).toHaveCount(0)
+  await fresh.getByRole('button', { name: 'Start project' }).click()
+  await expect.poll(async () => (await calls(page, 'project.open')).at(-1)?.staff).toHaveLength(2)
+  const staff = (await calls(page, 'project.open')).at(-1).staff
+  const backup = staff.find((row) => row.backupOf === 40)
+  expect(backup.roles).toEqual(['designer'])
+  expect(backup.vacationSince).toBeTruthy()
+})
+
+test("D8 Edit's tier picker names whose slot is in the way, on both screens", async ({ page }) => {
+  const data = staffOf(
+    model(),
+    staffLane(3, 'gpt-6-astra-max', ['worker', 'integrator'], 'complex', { effort: 'max' }),
+    staffLane(4, 'zeus', ['worker'], 'standard', SONNET),
+    staffLane(5, 'hera', ['integrator'], 'light'),
+  )
+  data.lastStaff = [
+    lastOf(30, ['worker', 'integrator'], 'complex', {}),
+    lastOf(31, ['worker'], 'standard', SONNET),
+    lastOf(32, ['integrator'], 'light', LUNA),
+  ]
+  await open(page, data)
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  await openPart(settings, '@gpt-6-astra-max')
+  await settings.getByRole('button', { name: 'Edit @gpt-6-astra-max' }).click()
+  await expect(settings.locator('[name="memberTier"]')).toBeVisible()
+  expect(await offered(settings.locator('[name="memberTier"]'))).toEqual([
+    ['Pick a tier', true],
+    ['Critical work', false],
+    ['Complex work', false],
+    ["Standard work: the standard worker slot is @zeus's", true],
+    ["Light work: the light integrator slot is @hera's", true],
+  ])
+  await settings.getByRole('button', { name: 'Close' }).click()
+  await page.getByRole('button', { name: 'New project' }).click()
+  const fresh = page.getByRole('dialog', { name: 'New project' })
+  const members = await openPart(fresh, 'gpt-6-astra')
+  await members.getByRole('button', { name: /^Edit / }).click()
+  expect(await offered(fresh.locator('[name="memberTier"]'))).toEqual([
+    ['Pick a tier', true],
+    ['Critical work', false],
+    ['Complex work', false],
+    ["Standard work: the standard worker slot is claude-sonnet-5's", true],
+    ["Light work: the light integrator slot is gpt-5.6-luna's", true],
+  ])
+})
+
+// D8, round 2 (T-2272's review, T-2273's run against the daemon).
+
+test("D8 New project asks before a member's last role goes, and keeps it and its backup at Keep", async ({
+  page,
+}) => {
+  const data = staffOf(model())
+  data.lastStaff = [
+    lastOf(30, ['worker'], 'standard', SONNET),
+    lastOf(31, ['worker', 'reviewer'], 'complex', LUNA),
+    lastOf(32, ['worker'], 'standard', {}, { vacationSince: at(20) }),
+    lastOf(33, ['worker'], 'standard', SONNET, { backupOf: 32, vacationSince: at(20) }),
+  ]
+  await open(page, data)
+  await page.getByRole('button', { name: 'New project' }).click()
+  const fresh = page.getByRole('dialog', { name: 'New project' })
+  const cell = slotCell(fresh, 'worker:standard')
+  // gpt-6-astra's card says its backup.
+  const backups = cell.locator('.slot-backup')
+  await expect(backups).toHaveText(['backup claude-sonnet-5'])
+  // A role of a member that holds another goes at once: the member stays.
+  await fresh.getByRole('button', { name: 'Remove Reviewer gpt-5.6-luna' }).click()
+  await expect(slotCell(fresh, 'reviewer:complex').locator('.slot-holder')).toHaveCount(0)
+  expect(await holdersShown(fresh)).toEqual([
+    ['worker:complex', '31'],
+    ['worker:standard', '30'],
+    ['worker:standard', '32'],
+  ])
+  // Its last role asks first, in the slot, and says its backup goes with it.
+  await cell.getByRole('button', { name: 'Remove Worker gpt-6-astra' }).click()
+  await expect(cell).toContainText(
+    "Remove gpt-6-astra and its backup from the new project's staff?",
+  )
+  await cell.getByRole('button', { name: 'Keep gpt-6-astra' }).click()
+  await expect(backups).toHaveText(['backup claude-sonnet-5'])
+  await expect(cell.locator('.slot-holder')).toHaveText([/claude-sonnet-5/, /gpt-6-astra/])
+  // Every card in every slot as it was: no member twice, none elsewhere (T-2341, round 3).
+  expect(await holdersShown(fresh)).toEqual([
+    ['worker:complex', '31'],
+    ['worker:standard', '30'],
+    ['worker:standard', '32'],
+  ])
+  await expect(cell.locator('.slot-holder', { hasText: 'gpt-6-astra' })).toContainText(
+    'on Vacation',
+  )
+  // Removed once the person says so: the member and its backup leave the draft.
+  await cell.getByRole('button', { name: 'Remove Worker gpt-6-astra' }).click()
+  await cell.getByRole('button', { name: 'Remove gpt-6-astra', exact: true }).click()
+  await expect(cell.locator('.slot-holder')).toHaveText([/claude-sonnet-5/])
+  expect(await holdersShown(fresh)).toEqual([
+    ['worker:complex', '31'],
+    ['worker:standard', '30'],
+  ])
+  await expect(backups).toHaveCount(0)
+  // A member with no backup is asked of alone.
+  await cell.getByRole('button', { name: 'Remove Worker claude-sonnet-5' }).click()
+  await expect(cell).toContainText("Remove claude-sonnet-5 from the new project's staff?")
+})
+
+test('D8 the give choice of New project tells apart two members on the same model', async ({
+  page,
+}) => {
+  const data = staffOf(model())
+  data.lastStaff = [
+    lastOf(30, ['worker'], 'standard', {}),
+    lastOf(31, ['reviewer'], 'standard', {}),
+    lastOf(32, ['advisor'], 'complex', LUNA),
+  ]
+  await open(page, data)
+  await page.getByRole('button', { name: 'New project' }).click()
+  const fresh = page.getByRole('dialog', { name: 'New project' })
+  await pickChief(fresh, 'Claude Code', 'claude-opus-5-5')
+  const choice = fresh.getByRole('combobox', { name: 'Give the standard tester slot to' })
+  expect(await offered(choice)).toEqual([
+    ['give it to…', true],
+    ['gpt-6-astra · Worker', false],
+    ['gpt-6-astra · Reviewer', false],
+  ])
+  // A member whose name no other shares is said by its name alone.
+  await expect(slotCell(fresh, 'tester:complex')).toContainText('give it to gpt-5.6-luna')
+  await expect(slotCell(fresh, 'tester:complex')).not.toContainText('·')
+  await choice.selectOption({ label: 'gpt-6-astra · Reviewer' })
+  await fresh.getByRole('button', { name: 'Start project' }).click()
+  await expect.poll(async () => (await calls(page, 'project.open')).at(-1)?.staff).toHaveLength(3)
+  const staff = (await calls(page, 'project.open')).at(-1).staff
+  expect(staff.map(({ roles }) => roles)).toEqual([['worker'], ['reviewer', 'tester'], ['advisor']])
+})
+
+test("D8 New project's refusal beside Start follows the slot as it is mended", async ({ page }) => {
+  const data = staffOf(model())
+  // Three standard workers, two of them holding another role too: a worker role taken from
+  // either is asked nothing, and the member stays.
+  data.lastStaff = [
+    lastOf(30, ['worker'], 'standard', SONNET),
+    lastOf(31, ['worker', 'reviewer'], 'standard', LUNA),
+    lastOf(32, ['worker', 'tester'], 'standard', {}),
+  ]
+  await open(page, data)
+  await page.getByRole('button', { name: 'New project' }).click()
+  const fresh = page.getByRole('dialog', { name: 'New project' })
+  await pickChief(fresh, 'Claude Code', 'claude-opus-5-5')
+  const refusal = fresh.locator('.dialog-refusal')
+  const cell = slotCell(fresh, 'worker:standard')
+  await fresh.getByRole('button', { name: 'Start project' }).click()
+  await expect(refusal).toHaveText(/^The standard worker slot holds three members, /)
+  // One worker role goes: the refusal says the slot as it is now.
+  await cell.getByRole('button', { name: 'Remove Worker gpt-5.6-luna' }).click()
+  await expect(cell.locator('.slot-holder')).toHaveCount(2)
+  await expect(refusal).toHaveText(/^The standard worker slot holds two members, /)
+  // Mended by an Edit to another tier, from the crowded slot itself: the refusal goes with the
+  // crowd, and Start starts.
+  await memberOpener(fresh, 'worker:standard', 'gpt-6-astra').click()
+  await memberPanel(fresh, 'gpt-6-astra').getByRole('button', { name: 'Edit gpt-6-astra' }).click()
+  await expect(fresh.locator('.staff-add [name="memberModel"]')).toBeEnabled()
+  await fresh.locator('.staff-add [name="memberTier"]').selectOption('light')
+  await fresh.locator('.staff-add').getByRole('button', { name: 'Save member' }).click()
+  await expect(fresh.locator('.slot-words')).toHaveCount(0)
+  await expect(refusal).toBeHidden()
+  expect(await calls(page, 'project.open')).toEqual([])
+  await fresh.getByRole('button', { name: 'Start project' }).click()
+  await expect.poll(async () => (await calls(page, 'project.open')).length).toBe(1)
+})
+
+test('D8 a refused give or Remove in Project settings is said under its slot, in the dialog', async ({
+  page,
+}) => {
+  const data = staffOf(
+    model(),
+    staffLane(3, 'hera', ['reviewer'], 'complex'),
+    staffLane(4, 'zeus', ['worker', 'tester'], 'standard', SONNET),
+  )
+  await open(page, data)
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  // Another writer took the slot first: the ledger's words, where the person gave it.
+  const taken =
+    "the complex tester slot is @cf-test-three's: a role and tier holds one member. Pick another tier"
+  await page.evaluate((words) => {
+    window.__model.rolesRefusal = words
+  }, taken)
+  await settings.getByRole('button', { name: 'Give the complex tester slot to @hera' }).click()
+  const said = settings.locator('.slot-refusal[data-role="tester"]')
+  await expect(said).toHaveText(taken)
+  await expect(said).toBeVisible()
+  await expect(said.getByRole('alert')).toHaveText(taken)
+  // A refused Remove of a role is said under its own slot's row, in place of the last.
+  const refused = 'the ledger is busy: try again'
+  await page.evaluate((words) => {
+    window.__model.rolesRefusal = words
+  }, refused)
+  await settings.getByRole('button', { name: 'Remove Tester @zeus' }).click()
+  await expect(settings.locator('.slot-refusal[data-role="tester"]')).toHaveText(refused)
+  await expect(settings.locator('.slot-refusal')).toHaveCount(1)
+  // The next act that goes through takes the words away.
+  await page.evaluate(() => {
+    delete window.__model.rolesRefusal
+  })
+  await settings.getByRole('button', { name: 'Remove Tester @zeus' }).click()
+  await expect
+    .poll(async () => (await calls(page, 'member.roles')).at(-1))
+    .toEqual({ project: 1, agent: 'zeus', roles: ['worker'], expected: ['worker', 'tester'] })
+  await expect(settings.locator('.slot-refusal')).toHaveCount(0)
+})
+
+// T-2341: every operation on a member, reached from its own slot (the owner, 2026-11-26: "can we
+// have all the operations from here?").
+
+/** What the stand-in staff of the owner's screenshot runs on: each harness lists these. */
+const OWNERS_MODELS = {
+  claude: [
+    { id: 'claude-opus-5-5', label: 'Opus 5.5', efforts: ['high', 'xhigh', 'max'] },
+    { id: 'claude-fable-5-2', label: 'Fable 5.2', efforts: ['high', 'max'] },
+    { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', efforts: ['low', 'medium', 'high'] },
+    { id: 'claude-haiku-5-5', label: 'Haiku 5.5', efforts: [] },
+  ],
+  codex: [
+    { id: 'gpt-6-2-sol', label: 'GPT-6.2 Sol', efforts: ['high', 'xhigh', 'max'] },
+    { id: 'gpt-6-astra', label: 'GPT-6 Astra', efforts: [] },
+  ],
+}
+
+/** A member of the owner's staff: Claude Code's models on Claude Code, the rest on Codex. */
+const owners = (id, model, effort, roles, tier, extra = {}) => ({
+  id,
+  harness: model?.startsWith('claude') ? 'claude-code' : 'codex',
+  model,
+  modelName: model,
+  effort,
+  roles,
+  tier,
+  ...extra,
+})
+
+/**
+ * The stand-in of the owner's staff (T-2341): nine roles, Fable in three slots at Critical, Sol in
+ * two, the critical reviewer's slot held by both, the testers' row empty, backups and a Vacation.
+ */
+const OWNERS_STAFF = [
+  owners(3, 'claude-opus-5-5', 'xhigh', ['worker', 'frontend'], 'critical'),
+  owners(4, 'gpt-6-2-sol', 'high', ['worker'], 'complex'),
+  owners(5, 'claude-sonnet-5-5', 'medium', ['worker', 'frontend', 'integrator'], 'standard'),
+  owners(6, 'claude-haiku-5-5', null, ['worker'], 'light', { vacationSince: at(90) }),
+  owners(7, 'claude-fable-5-2', 'high', ['architect', 'advisor', 'reviewer'], 'critical'),
+  owners(8, 'gpt-6-2-sol', 'max', ['researcher', 'reviewer'], 'critical'),
+  owners(9, null, null, ['designer'], 'light', { harness: 'codex', designer: true }),
+  owners(10, 'gpt-6-2-sol', 'xhigh', ['worker', 'frontend'], 'critical', { backupOf: 3 }),
+  owners(11, 'claude-opus-5-5', 'max', ['architect', 'advisor', 'reviewer'], 'critical', {
+    backupOf: 7,
+    vacationSince: at(30),
+  }),
+]
+
+/** The handle the daemon names a member of the owner's staff by: its model and its effort. */
+const ownersHandle = ({ model, effort, designer }) =>
+  designer ? 'codex-default' : [model, effort].filter(Boolean).join('-')
+
+/** The page's model with the owner's staff on the board of project 1 and as the last staff. */
+function ownersStaff() {
+  const data = model()
+  for (const [harness, models] of Object.entries(OWNERS_MODELS)) {
+    data.models[harness].listing = listed(models)
+  }
+  const lanes = OWNERS_STAFF.map((member) => ({
+    participant: participant(member.id, ownersHandle(member), member.roles[0], {
+      ...member,
+      nameApart: Boolean(member.designer),
+      backupOf: member.backupOf ?? null,
+    }),
+    tasks: [],
+    activity: { state: 'closed' },
+    pane: null,
+  }))
+  data.boards[1].lanes = [...data.boards[1].lanes.slice(0, 2), ...lanes]
+  data.boards[1].open = []
+  data.lastStaff = OWNERS_STAFF.map(({ id, ...member }) => ({
+    id: id + 20,
+    ...member,
+    role: member.roles[0],
+    designer: Boolean(member.designer),
+    ...(member.backupOf ? { backupOf: member.backupOf + 20 } : {}),
+  }))
+  return data
+}
+
+test('T-2341 shots: both staff screens with the owner’s staff, and each operation from a slot', async ({
+  page,
+}) => {
+  const dir = process.env.CF_T2341_SHOTS
+  test.skip(!dir, 'CF_T2341_SHOTS names where the shots go')
+  test.setTimeout(120_000)
+  mkdirSync(dir, { recursive: true })
+  const shot = (name, target) => target.screenshot({ path: join(dir, `${name}.png`) })
+  const settle = () => page.waitForTimeout(400)
+  await page.setViewportSize({ width: 1280, height: 2600 })
+  await open(page, ownersStaff())
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  await settle()
+  await shot('settings', settings.locator('.staff-section'))
+  // Main has no part to open: its shots end with the two screens and the narrow window.
+  const opens = (await settings.locator('.slot-open').count()) > 0
+  /** The rows of a role from its own down to what it opened, across the dialog. */
+  const around = async (name, dialog, role) => {
+    await settle()
+    const row = dialog.locator(`tr.slot-row[data-role="${role}"]`)
+    await row.evaluate((node) => node.scrollIntoView({ block: 'start' }))
+    await settle()
+    const top = await row.boundingBox()
+    const open = dialog.locator('tr.slot-open-row')
+    const bottom = (await open.count()) > 0 ? await open.boundingBox() : top
+    const box = await dialog.locator('.project-section').first().boundingBox()
+    await page.screenshot({
+      path: join(dir, `${name}.png`),
+      clip: {
+        x: box.x,
+        y: top.y - 8,
+        width: box.width,
+        height: bottom.y + bottom.height - top.y + 16,
+      },
+    })
+  }
+  if (opens) {
+    const fable = '@claude-fable-5-2-high'
+    await memberOpener(settings, 'architect:critical', fable).click()
+    await around('op-settings-member-in-three-slots', settings, 'architect')
+    await memberPanel(settings, fable)
+      .getByRole('button', { name: `Edit ${fable}` })
+      .click()
+    await expect(settings.locator('.staff-add [name="memberModel"]')).toBeEnabled()
+    await around('op-settings-edit', settings, 'architect')
+    await memberOpener(settings, 'researcher:critical', '@gpt-6-2-sol-max').click()
+    await memberPanel(settings, '@gpt-6-2-sol-max')
+      .getByRole('button', { name: 'Add backup for @gpt-6-2-sol-max' })
+      .click()
+    await around('op-settings-add-backup', settings, 'researcher')
+    await memberOpener(settings, 'worker:critical', '@claude-opus-5-5-xhigh').click()
+    await memberPanel(settings, '@claude-opus-5-5-xhigh')
+      .getByRole('button', { name: 'Change backup for @claude-opus-5-5-xhigh' })
+      .click()
+    await expect(settings.locator('.staff-add [name="memberModel"]')).toBeEnabled()
+    await around('op-settings-change-backup', settings, 'worker')
+    await memberOpener(settings, 'worker:complex', '@gpt-6-2-sol-high').click()
+    await memberPanel(settings, '@gpt-6-2-sol-high')
+      .getByRole('button', { name: 'Send @gpt-6-2-sol-high on Vacation' })
+      .click()
+    await expect(slotCell(settings, 'worker:complex')).toContainText('on Vacation')
+    await around('op-settings-vacation', settings, 'worker')
+    await memberOpener(settings, 'reviewer:critical', fable).click()
+    await around('op-settings-crowded-slot-backup-on-vacation', settings, 'reviewer')
+    await memberOpener(settings, 'reviewer:critical', fable).click()
+    await settings.getByRole('button', { name: 'Remove Worker @claude-haiku-5-5' }).click()
+    await around('op-settings-remove-last-role', settings, 'worker')
+    await settings.getByRole('button', { name: 'Keep @claude-haiku-5-5' }).click()
+    await settings.getByRole('button', { name: 'Add a critical tester', exact: true }).click()
+    await around('op-settings-add-to-empty-slot', settings, 'tester')
+    await settings.locator('.staff-add').getByRole('button', { name: 'Cancel' }).click()
+    await memberOpener(settings, 'designer', '@codex-default').click()
+    await around('op-settings-image-designer', settings, 'designer')
+  }
+  await settings.getByRole('button', { name: 'Close', exact: true }).click()
+  await page.getByRole('button', { name: 'New project' }).click()
+  const made = page.getByRole('dialog', { name: 'New project' })
+  await settle()
+  await shot('new-project', made.locator('.staff-pick'))
+  if (opens) {
+    await memberOpener(made, 'advisor:critical', 'claude-fable-5-2').click()
+    await around('op-new-project-member-in-three-slots', made, 'advisor')
+    await memberPanel(made, 'claude-fable-5-2')
+      .getByRole('button', { name: 'Change backup for claude-fable-5-2' })
+      .click()
+    await expect(made.locator('.staff-add [name="memberModel"]')).toBeEnabled()
+    await around('op-new-project-change-backup', made, 'advisor')
+    await memberOpener(made, 'worker:light', 'claude-haiku-5-5').click()
+    await around('op-new-project-bring-back', made, 'worker')
+  }
+  await made.getByRole('button', { name: 'Cancel' }).last().click()
+  await page.setViewportSize({ width: 720, height: 2600 })
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  await settle()
+  await shot('settings-narrow', settings.locator('.staff-section'))
+  if (opens) {
+    await memberOpener(settings, 'worker:critical', '@claude-opus-5-5-xhigh').click()
+    await memberPanel(settings, '@claude-opus-5-5-xhigh')
+      .getByRole('button', { name: 'Edit @claude-opus-5-5-xhigh' })
+      .click()
+    await expect(settings.locator('.staff-add [name="memberModel"]')).toBeEnabled()
+    await around('op-settings-narrow-edit', settings, 'worker')
+  }
+})
+
+/** Words as a pattern that matches them as they are. */
+const literally = (words) => words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+/**
+ * What the button in a slot that opens its holder's own things is named by: the holder's name, its
+ * tier where another goes by that name, the slot where it holds several, then what its part holds.
+ */
+const openerName = (name) => new RegExp(`^${literally(name)}( at [A-Z]\\w+)?(, [^:]+ slot)?: `)
+/** The button in a slot that opens its holder's own things: its Edit, Vacation and backup. */
+const memberOpener = (dialog, slot, name) =>
+  slotCell(dialog, slot).getByRole('button', { name: openerName(name) })
+/** A member's own things, open under the slot they were opened from. */
+const memberPanel = (dialog, name) => dialog.getByRole('region', { name, exact: true })
+/** The role whose row the open row of a dialog's slots follows, read from the table. */
+const openRowFollows = (dialog) =>
+  dialog
+    .locator('table.slots tr.slot-open-row')
+    .evaluate((row) => row.previousElementSibling.dataset.role)
+
+test('T-2341 Project settings: Edit, Vacation and the backup open from a member’s own slot, each acting on that member', async ({
+  page,
+}) => {
+  const data = staffOf(
+    model(),
+    staffLane(3, 'hera', ['reviewer'], 'complex'),
+    staffLane(4, 'zeus', ['worker', 'tester'], 'standard', SONNET),
+  )
+  await open(page, data)
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  // The slots are the staff: no second list of the members under them.
+  await expect(settings.getByRole('table', { name: 'On the staff' })).toHaveCount(0)
+  await expect(settings.getByRole('button', { name: 'Edit @zeus' })).toHaveCount(0)
+  const opener = memberOpener(settings, 'worker:standard', '@zeus')
+  await expect(opener).toHaveAccessibleName('@zeus, Worker slot: Edit, Vacation and backup')
+  await expect(opener).toHaveAttribute('aria-expanded', 'false')
+  await opener.click()
+  const panel = memberPanel(settings, '@zeus')
+  await expect(panel).toBeVisible()
+  await expect(opener).toHaveAttribute('aria-expanded', 'true')
+  // Under the row of the slot it was opened from, with the keyboard on its first act.
+  expect(await openRowFollows(settings)).toBe('worker')
+  await expect(panel.getByRole('button', { name: 'Edit @zeus' })).toBeFocused()
+  await expect(panel).toContainText('Worker and Tester')
+  // Vacation, there and back.
+  await panel.getByRole('button', { name: 'Send @zeus on Vacation' }).click()
+  await expect.poll(() => calls(page, 'member.vacation')).toEqual([{ project: 1, member: 'zeus' }])
+  await expect(slotCell(settings, 'worker:standard')).toContainText('on Vacation')
+  await panel.getByRole('button', { name: 'Bring @zeus back from Vacation' }).click()
+  await expect
+    .poll(() => calls(page, 'member.vacation_back'))
+    .toEqual([{ project: 1, member: 'zeus' }])
+  // A backup added, in the form opened in the member's own part.
+  await expect(panel).toContainText('none')
+  await panel.getByRole('button', { name: 'Add backup for @zeus' }).click()
+  await expect(panel.getByRole('group', { name: 'Add backup for @zeus' })).toBeInViewport()
+  await pickMember(settings, { harness: 'Codex', model: 'gpt-6-astra' })
+  await panel.getByRole('button', { name: 'Add backup', exact: true }).click()
+  await expect
+    .poll(() => calls(page, 'backup.add'))
+    .toEqual([{ project: 1, member: 'zeus', harness: 'codex', model: 'gpt-6-astra', effort: null }])
+  await expect(panel).toContainText('backup of @zeus')
+  // Its slots say the backup it has.
+  await expect(slotCell(settings, 'tester:standard')).toContainText('backup @backup-5')
+  // Changed, sent on Vacation and back, and removed, from the same part.
+  await panel.getByRole('button', { name: 'Change backup for @zeus' }).click()
+  await expect(panel.getByRole('group', { name: 'Change backup for @zeus' })).toBeVisible()
+  await pickMember(settings, { harness: 'Pi', model: 'meta/muse-spark' })
+  await panel.getByRole('button', { name: 'Save backup' }).click()
+  await expect
+    .poll(() => calls(page, 'backup.change'))
+    .toEqual([
+      { project: 1, member: 'zeus', harness: 'pi', model: 'meta/muse-spark', effort: null },
+    ])
+  // The stand-in daemon names the new backup by the number the old one left.
+  await expect(panel.locator('.backup-part')).toContainText('@backup-5')
+  await expect(panel.locator('.backup-part')).toContainText('Pi')
+  await panel.getByRole('button', { name: 'Send @backup-5 on Vacation' }).click()
+  await expect
+    .poll(async () => (await calls(page, 'member.vacation')).at(-1))
+    .toEqual({ project: 1, member: 'backup-5' })
+  await expect(panel.locator('.backup-part .slot-mark')).toHaveText('on Vacation')
+  await panel.getByRole('button', { name: 'Bring @backup-5 back from Vacation' }).click()
+  await expect
+    .poll(async () => (await calls(page, 'member.vacation_back')).at(-1))
+    .toEqual({ project: 1, member: 'backup-5' })
+  await panel.getByRole('button', { name: 'Remove backup for @zeus' }).click()
+  await expect.poll(() => calls(page, 'backup.remove')).toEqual([{ project: 1, member: 'zeus' }])
+  await expect(panel.getByRole('button', { name: 'Add backup for @zeus' })).toBeVisible()
+  // Edit, in the same place.
+  await panel.getByRole('button', { name: 'Edit @zeus' }).click()
+  const form = panel.getByRole('group', { name: 'Edit @zeus' })
+  await expect(form).toBeVisible()
+  await expect(form.locator('[name="memberHarness"]')).toBeFocused()
+  await form.locator('[name="memberTier"]').selectOption('complex')
+  await form.getByRole('button', { name: 'Save member' }).click()
+  await expect
+    .poll(async () => (await calls(page, 'member.edit')).at(-1))
+    .toMatchObject({ project: 1, member: 'zeus', tier: 'complex' })
+  // Closed, the keyboard is back on the slot it was opened from.
+  await panel.getByRole('button', { name: "Hide @zeus's Edit, Vacation and backup" }).click()
+  await expect(panel).toHaveCount(0)
+  await expect(opener).toBeFocused()
+  await expect(opener).toHaveAttribute('aria-expanded', 'false')
+})
+
+test('T-2341 a member in three slots opens as one member from any of them, its slots lit together', async ({
+  page,
+}) => {
+  await open(page, ownersStaff())
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  const fable = '@claude-fable-5-2-high'
+  await memberOpener(settings, 'architect:critical', fable).click()
+  const panel = memberPanel(settings, fable)
+  await expect(panel).toContainText(
+    'One member in three slots: Architect, Advisor and Reviewer. What you change here changes it in all three.',
+  )
+  expect(await openRowFollows(settings)).toBe('architect')
+  const cards = settings.locator('table.slots .slot-holder[data-member="claude-fable-5-2-high"]')
+  await expect(cards).toHaveCount(3)
+  expect(
+    await cards.evaluateAll((all) =>
+      all.map((card) => [card.closest('[data-slot]').dataset.slot, card.dataset.lit]),
+    ),
+  ).toEqual([
+    ['architect:critical', 'open'],
+    ['advisor:critical', 'same'],
+    ['reviewer:critical', 'same'],
+  ])
+  // From its reviewer slot, which another member holds too: the same member, moved there, and
+  // the slot's words and their way out as they were.
+  await memberOpener(settings, 'reviewer:critical', fable).click()
+  await expect(settings.locator('table.slots tr.slot-open-row')).toHaveCount(1)
+  expect(await openRowFollows(settings)).toBe('reviewer')
+  await expect(settings.locator('.slot-words[data-role="reviewer"]')).toHaveText(
+    'The critical reviewer slot holds two members, @claude-fable-5-2-high and @gpt-6-2-sol-max: a role and tier holds one. Edit all but one to another tier, or remove the reviewer role from them; removing a member cancels the tasks it holds. All take work until then.',
+  )
+  await panel.getByRole('button', { name: `Send ${fable} on Vacation` }).click()
+  await expect
+    .poll(() => calls(page, 'member.vacation'))
+    .toEqual([{ project: 1, member: 'claude-fable-5-2-high' }])
+  for (const slot of ['architect:critical', 'advisor:critical', 'reviewer:critical']) {
+    await expect(
+      slotCell(settings, slot).locator('.slot-holder[data-member="claude-fable-5-2-high"]'),
+    ).toContainText('on Vacation')
+  }
+  // The other holder of the slot opens its own, in its place.
+  await memberOpener(settings, 'reviewer:critical', '@gpt-6-2-sol-max').click()
+  await expect(memberPanel(settings, '@gpt-6-2-sol-max')).toContainText(
+    'One member in two slots: Researcher and Reviewer. What you change here changes it in both.',
+  )
+  await expect(panel).toHaveCount(0)
+  // An image designer has no Edit and no backup to add: its Vacation alone.
+  await expect(memberOpener(settings, 'designer', '@codex-default')).toHaveAccessibleName(
+    '@codex-default: Vacation',
+  )
+})
+
+test('T-2341 New project: Edit, Bring back and the backup open from a member’s own slot', async ({
+  page,
+}) => {
+  const data = staffOf(model())
+  data.lastStaff = [
+    lastOf(30, ['worker', 'tester'], 'standard', SONNET),
+    lastOf(31, ['worker'], 'complex', LUNA, { vacationSince: at(20) }),
+    lastOf(32, ['worker'], 'standard', {}, { backupOf: 30, vacationSince: at(20) }),
+  ]
+  await open(page, data)
+  await page.getByRole('button', { name: 'New project' }).click()
+  const fresh = page.getByRole('dialog', { name: 'New project' })
+  await pickChief(fresh, 'Claude Code', 'claude-opus-5-5')
+  await expect(fresh.getByRole('table', { name: 'Members for the staff' })).toHaveCount(0)
+  const sonnet = memberOpener(fresh, 'tester:standard', 'claude-sonnet-5')
+  await expect(sonnet).toHaveAccessibleName('claude-sonnet-5, Tester slot: Edit and backup')
+  await expect(memberOpener(fresh, 'worker:complex', 'gpt-5.6-luna')).toHaveAccessibleName(
+    'gpt-5.6-luna: Edit, Vacation and backup',
+  )
+  await expect(slotCell(fresh, 'worker:standard')).toContainText('backup gpt-6-astra')
+  await sonnet.click()
+  const panel = memberPanel(fresh, 'claude-sonnet-5')
+  expect(await openRowFollows(fresh)).toBe('tester')
+  await expect(panel).toContainText('backup of claude-sonnet-5')
+  // The backup's Vacation ends; it is changed, removed and added again.
+  await panel.getByRole('button', { name: 'Bring backup gpt-6-astra back from Vacation' }).click()
+  await expect(panel).not.toContainText('on Vacation')
+  await panel.getByRole('button', { name: 'Change backup for claude-sonnet-5' }).click()
+  await expect(
+    panel.getByRole('group', { name: 'Change backup for claude-sonnet-5' }),
+  ).toBeVisible()
+  await pickMember(fresh, { harness: 'Pi', model: 'meta/muse-spark' })
+  await panel.getByRole('button', { name: 'Save backup' }).click()
+  await expect(panel).toContainText('meta/muse-spark')
+  await panel.getByRole('button', { name: 'Remove backup for claude-sonnet-5' }).click()
+  await expect(panel.getByRole('button', { name: 'Add backup for claude-sonnet-5' })).toBeVisible()
+  await panel.getByRole('button', { name: 'Add backup for claude-sonnet-5' }).click()
+  await pickMember(fresh, { harness: 'Codex', model: 'gpt-6-astra' })
+  await panel.getByRole('button', { name: 'Add backup', exact: true }).click()
+  await expect(panel).toContainText('backup of claude-sonnet-5')
+  // Edit to another tier: the member's slots move, and its part goes with the slot it was
+  // opened from.
+  await panel.getByRole('button', { name: 'Edit claude-sonnet-5' }).click()
+  await expect(panel.locator('.staff-add [name="memberModel"]')).toBeEnabled()
+  await panel.locator('.staff-add [name="memberTier"]').selectOption('light')
+  await panel.locator('.staff-add').getByRole('button', { name: 'Save member' }).click()
+  await expect(slotCell(fresh, 'tester:light')).toContainText('claude-sonnet-5')
+  await expect(panel).toBeVisible()
+  await expect(
+    slotCell(fresh, 'tester:light').locator('.slot-holder[data-lit="open"]'),
+  ).toHaveCount(1)
+  // Another member's Vacation ends from its own slot.
+  await memberOpener(fresh, 'worker:complex', 'gpt-5.6-luna').click()
+  await memberPanel(fresh, 'gpt-5.6-luna')
+    .getByRole('button', { name: 'Bring gpt-5.6-luna back from Vacation' })
+    .click()
+  await expect(slotCell(fresh, 'worker:complex')).not.toContainText('on Vacation')
+  await fresh.getByRole('button', { name: 'Start project' }).click()
+  await expect.poll(async () => (await calls(page, 'project.open')).at(-1)?.staff).toHaveLength(3)
+  const staff = (await calls(page, 'project.open')).at(-1).staff
+  expect(
+    staff.map(({ model, tier, roles, backupOf, vacationSince }) => [
+      model,
+      tier,
+      roles,
+      backupOf ?? null,
+      Boolean(vacationSince),
+    ]),
+  ).toEqual([
+    ['claude-sonnet-5', 'light', ['worker', 'tester'], null, false],
+    ['gpt-5.6-luna', 'complex', ['worker'], null, false],
+    ['gpt-6-astra', 'light', ['worker'], 30, false],
+  ])
+})
+
+test('T-2341 the member form opens under the slot it was opened from, in sight, and gives the keyboard back', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await open(page, ownersStaff())
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  // An empty slot's Add: the form in a row of its own under the slot's row.
+  const add = settings.getByRole('button', { name: 'Add a critical tester', exact: true })
+  await add.click()
+  const form = settings.locator('.staff-add')
+  expect(await openRowFollows(settings)).toBe('tester')
+  await expect(settings.locator('tr.slot-open-row .staff-add')).toBeVisible()
+  await expect(form.locator('[name="memberHarness"]')).toBeFocused()
+  await expect(form).toBeInViewport()
+  await expect(slotCell(settings, 'tester:critical')).toBeInViewport()
+  await form.getByRole('button', { name: 'Cancel' }).click()
+  await expect(form).toBeHidden()
+  await expect(settings.locator('tr.slot-open-row')).toHaveCount(0)
+  await expect(add).toBeFocused()
+  // A member's, by the keyboard alone: its part opens, the form in it, and each step back.
+  const opener = memberOpener(settings, 'reviewer:critical', '@gpt-6-2-sol-max')
+  await opener.focus()
+  await page.keyboard.press('Enter')
+  const edit = settings.getByRole('button', { name: 'Edit @gpt-6-2-sol-max' })
+  await expect(edit).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(form.locator('[name="memberHarness"]')).toBeFocused()
+  await expect(memberPanel(settings, '@gpt-6-2-sol-max').locator('.staff-add')).toBeInViewport()
+  await expect(slotCell(settings, 'reviewer:critical')).toBeInViewport()
+  await form.getByRole('button', { name: 'Cancel' }).click()
+  await expect(edit).toBeFocused()
+  // Its Hide, named for its member, gives the keyboard back to the card it was opened from. (Tab
+  // reaches buttons in WebKit only where macOS's own keyboard navigation is on: focused here.)
+  await settings
+    .getByRole('button', { name: "Hide @gpt-6-2-sol-max's Edit, Vacation and backup" })
+    .focus()
+  await page.keyboard.press('Enter')
+  await expect(opener).toBeFocused()
+  // Another slot's Add while a member's part is open: the part shuts, the form goes there.
+  await opener.click()
+  await settings.getByRole('button', { name: 'Add a light tester', exact: true }).click()
+  await expect(settings.locator('tr.slot-open-row')).toHaveCount(1)
+  expect(await openRowFollows(settings)).toBe('tester')
+  await expect(memberPanel(settings, '@gpt-6-2-sol-max')).toHaveCount(0)
+})
+
+test('T-2341 in a narrow window a member’s part and its form fit the dialog, with no sideways scroll', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 700, height: 900 })
+  await open(page, ownersStaff())
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  await memberOpener(settings, 'worker:critical', '@claude-opus-5-5-xhigh').click()
+  const panel = memberPanel(settings, '@claude-opus-5-5-xhigh')
+  await panel.getByRole('button', { name: 'Change backup for @claude-opus-5-5-xhigh' }).click()
+  await expect(panel.locator('.staff-add [name="memberModel"]')).toBeEnabled()
+  const sideways = await settings.evaluate((dialog) => dialog.scrollWidth - dialog.clientWidth)
+  expect(sideways).toBeLessThanOrEqual(0)
+  for (const name of [
+    'Change backup for @claude-opus-5-5-xhigh',
+    'Remove backup for @claude-opus-5-5-xhigh',
+    'Edit @claude-opus-5-5-xhigh',
+  ]) {
+    await expect(panel.getByRole('button', { name })).toBeVisible()
+  }
+  const outside = await panel.evaluate((part) => {
+    const box = part.getBoundingClientRect()
+    return [...part.querySelectorAll('button, select')].filter((control) => {
+      const own = control.getBoundingClientRect()
+      return own.width > 0 && (own.left < box.left - 1 || own.right > box.right + 1)
+    }).length
+  })
+  expect(outside).toBe(0)
+})
+
+test('T-2341 a redraw while the member form is open in a member’s part keeps the form there, what was picked and the keyboard', async ({
+  page,
+}) => {
+  await open(page)
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Project settings' })
+  const part = await openPart(dialog, '@zeus')
+  await part.getByRole('button', { name: 'Edit @zeus' }).click()
+  const form = part.locator('.staff-add')
+  await form.locator('[name="memberHarness"]').selectOption({ label: 'Codex' })
+  await expect(form.locator('[name="memberModel"]')).toBeEnabled()
+  await form.locator('[name="memberModel"]').selectOption('gpt-6-astra')
+  await form.locator('[name="memberTier"]').selectOption('complex')
+  await form.locator('[name="memberTier"]').focus()
+  // Left in place, not taken out and put back: the form never loses the keyboard on the way, as
+  // a select the person has open would be shut by.
+  await form.evaluate((node) => {
+    window.__formBlurs = 0
+    node.addEventListener('focusout', () => {
+      window.__formBlurs += 1
+    })
+  })
+  // The board changes twice: a lamp, then diana's state, which her slot and zeus's row show.
+  await changed(page, setLamp, ['zeus', 'idle'])
+  await changed(page, () => {
+    const diana = window.__model.boards[1].lanes.find((l) => l.participant.handle === 'diana')
+    diana.participant.vacationSince = new Date().toISOString()
+  })
+  await expect(slotCell(dialog, 'worker:light')).toContainText('on Vacation')
+  await expect(dialog.locator('tr.slot-open-row .staff-add')).toHaveCount(1)
+  await expect(form.locator('legend')).toHaveText('Edit @zeus')
+  await expect(form.locator('[name="memberHarness"]')).toHaveValue('codex')
+  await expect(form.locator('[name="memberModel"]')).toHaveValue('gpt-6-astra')
+  await expect(form.locator('[name="memberTier"]')).toHaveValue('complex')
+  await expect(form.locator('[name="memberTier"]')).toBeFocused()
+  expect(await page.evaluate(() => window.__formBlurs)).toBe(0)
+  // The keyboard on an act of the part stays there too.
+  await form.getByRole('button', { name: 'Cancel' }).click()
+  await expect(part.getByRole('button', { name: 'Edit @zeus' })).toBeFocused()
+  await changed(page, setLamp, ['zeus', 'working'])
+  await expect(part.getByRole('button', { name: 'Edit @zeus' })).toBeFocused()
+  // Shut, the form is back under the slots: it is still the dialog's, and opens again.
+  await part.getByRole('button', { name: "Hide @zeus's Edit, Vacation and backup" }).click()
+  await expect(dialog.locator('fieldset.staff-section > .staff-add')).toHaveCount(1)
+  await openSlot(dialog, 'tester', 'light')
+  await expect(dialog.locator('tr.slot-open-row .staff-add')).toBeVisible()
+})
+
+test('T-2341 a refused Remove backup is said in the member’s part, beside it, until it goes through', async ({
+  page,
+}) => {
+  const data = model()
+  data.boards[1].lanes.push({
+    participant: participant(11, 'hera', 'worker', { harness: 'codex', backupOf: 3 }),
+    tasks: [],
+    activity: { state: 'closed' },
+    pane: null,
+  })
+  data.backupRefusal = 'the ledger is busy: try again'
+  await open(page, data)
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Project settings' })
+  const part = await openPart(dialog, '@zeus')
+  await part.getByRole('button', { name: 'Remove backup for @zeus' }).click()
+  const said = part.locator('.backup-part [role="alert"]')
+  await expect(said).toHaveText('the ledger is busy: try again')
+  await expect(said).toBeVisible()
+  await page.evaluate(() => {
+    delete window.__model.backupRefusal
+  })
+  await part.getByRole('button', { name: 'Remove backup for @zeus' }).click()
+  await expect.poll(() => calls(page, 'backup.remove')).toHaveLength(2)
+  await expect(part.locator('.backup-part [role="alert"]')).toHaveCount(0)
+  await expect(part.getByRole('button', { name: 'Add backup for @zeus' })).toBeVisible()
+})
+
+// T-2341, round 2 (the review T-2346): a member with no slot, forms whose subject went, names.
+
+/** The cards the slots show, each as its slot and its member's key, in the slots' order. */
+const holdersShown = (dialog) =>
+  dialog
+    .locator('table.slots .slot-holder')
+    .evaluateAll((cards) =>
+      cards.map((card) => [card.closest('[data-slot]').dataset.slot, card.dataset.member]),
+    )
+
+test('T-2341 a member that holds no slot has a row of its own, its part with Edit, Vacation and backup, and an Edit that gives it a tier seats it, on both screens', async ({
+  page,
+}) => {
+  const data = staffOf(
+    model(),
+    staffLane(3, 'legacy', ['worker'], null, { vacationSince: at(30) }),
+    staffLane(4, 'zeus', ['worker'], 'standard', SONNET),
+  )
+  data.lastStaff = [lastOf(30, ['worker'], null, {}, { vacationSince: at(30) })]
+  await open(page, data)
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  const none = slotCell(settings, 'none')
+  await expect(slotGrid(settings).locator('tr[data-role="none"] th')).toHaveText('No slot')
+  await expect(none).toContainText(
+    'These members hold no slot. Open one to see why, and what to do.',
+  )
+  expect(await holdersShown(settings)).toEqual([
+    ['worker:standard', 'zeus'],
+    ['none', 'legacy'],
+  ])
+  await expect(none).toContainText('on Vacation')
+  await memberOpener(settings, 'none', '@legacy').click()
+  const part = memberPanel(settings, '@legacy')
+  expect(await openRowFollows(settings)).toBe('none')
+  for (const name of [
+    'Edit @legacy',
+    'Bring @legacy back from Vacation',
+    'Add backup for @legacy',
+  ]) {
+    await expect(part.getByRole('button', { name, exact: true })).toBeVisible()
+  }
+  await part.getByRole('button', { name: 'Edit @legacy' }).click()
+  await expect(part.locator('[name="memberTier"]')).toBeVisible()
+  expect(await offered(part.locator('[name="memberTier"]'))).toEqual([
+    ['Pick a tier', true],
+    ['Critical work', false],
+    ['Complex work', false],
+    ["Standard work: the standard worker slot is @zeus's", true],
+    ['Light work', false],
+  ])
+  await part.locator('[name="memberTier"]').selectOption('light')
+  await part.getByRole('button', { name: 'Save member' }).click()
+  await expect
+    .poll(async () => (await calls(page, 'member.edit')).at(-1))
+    .toMatchObject({ member: 'legacy', tier: 'light' })
+  await settings.getByRole('button', { name: 'Close', exact: true }).click()
+  // New project: the copied member with no tier, the same row, and seated by its Edit.
+  await page.getByRole('button', { name: 'New project' }).click()
+  const fresh = page.getByRole('dialog', { name: 'New project' })
+  expect(await holdersShown(fresh)).toEqual([['none', '30']])
+  await memberOpener(fresh, 'none', 'gpt-6-astra').click()
+  const draft = memberPanel(fresh, 'gpt-6-astra')
+  for (const name of [
+    'Edit gpt-6-astra',
+    'Bring gpt-6-astra back from Vacation',
+    'Add backup for gpt-6-astra',
+  ]) {
+    await expect(draft.getByRole('button', { name, exact: true })).toBeVisible()
+  }
+  await draft.getByRole('button', { name: 'Edit gpt-6-astra' }).click()
+  await expect(draft.locator('[name="memberModel"]')).toBeEnabled()
+  await draft.locator('[name="memberTier"]').selectOption('complex')
+  await draft.getByRole('button', { name: 'Save member' }).click()
+  expect(await holdersShown(fresh)).toEqual([['worker:complex', '30']])
+  await expect(slotGrid(fresh).locator('tr[data-role="none"]')).toHaveCount(0)
+})
+
+test('T-2341 every member the daemon sends is on the screen: each its cards, each backup on its owner’s, on both screens', async ({
+  page,
+}) => {
+  const data = model()
+  const scout = {
+    id: 'scout',
+    name: 'field scout',
+    label: 'Field scout',
+    article: 'a',
+    tiered: true,
+    tiers: ['standard', 'light'],
+    imageAgent: false,
+  }
+  data.roles = [...ROLES, scout]
+  const drawing = { harness: 'codex', model: null, modelName: null, effort: null, designer: true }
+  // Seated in two slots; no tier; a role the daemon no longer names; a tier its role has no slot
+  // at; an image designer; and backups of three of them.
+  const sent = [
+    staffLane(3, 'zeus', ['worker', 'reviewer'], 'standard', SONNET),
+    staffLane(4, 'legacy', ['worker'], null),
+    staffLane(5, 'courier', ['courier'], 'light', LUNA),
+    staffLane(6, 'ranger', ['scout'], 'critical'),
+    staffLane(7, 'codex-default', ['designer'], 'light', drawing),
+    staffLane(8, 'hera', ['worker', 'reviewer'], 'standard', { backupOf: 3 }),
+    staffLane(9, 'ares', ['worker'], null, { backupOf: 4 }),
+    staffLane(10, 'iris', ['scout'], 'critical', { backupOf: 6 }),
+  ]
+  staffOf(data, ...sent)
+  data.lastStaff = sent.map(({ participant: one }) => ({
+    ...lastOf(one.id + 20, one.roles, one.tier, {
+      harness: one.harness,
+      model: one.model,
+      modelName: one.modelName,
+      effort: one.effort,
+      designer: one.designer,
+    }),
+    ...(one.backupOf ? { backupOf: one.backupOf + 20 } : {}),
+  }))
+  await open(page, data)
+  const primaries = sent.filter(({ participant }) => !participant.backupOf)
+  const backups = sent.filter(({ participant }) => participant.backupOf)
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  const shown = await holdersShown(settings)
+  expect(new Set(shown.map(([, key]) => key))).toEqual(
+    new Set(primaries.map(({ participant }) => participant.handle)),
+  )
+  expect(shown).toEqual([
+    ['worker:standard', 'zeus'],
+    ['reviewer:standard', 'zeus'],
+    ['designer', 'codex-default'],
+    ['none', 'legacy'],
+    ['none', 'courier'],
+    ['none', 'ranger'],
+  ])
+  for (const { participant } of backups) {
+    const owner = sent.find((one) => one.participant.id === participant.backupOf).participant
+    await expect(
+      settings.locator(`table.slots .slot-holder[data-member="${owner.handle}"]`).first(),
+    ).toContainText(`backup @${participant.handle}`)
+  }
+  await settings.getByRole('button', { name: 'Close', exact: true }).click()
+  await page.getByRole('button', { name: 'New project' }).click()
+  const fresh = page.getByRole('dialog', { name: 'New project' })
+  const picked = await holdersShown(fresh)
+  expect(new Set(picked.map(([, key]) => key))).toEqual(
+    new Set(primaries.map(({ participant }) => String(participant.id + 20))),
+  )
+  expect(picked.filter(([slot]) => slot === 'none').map(([, key]) => key)).toEqual([
+    '24',
+    '25',
+    '26',
+  ])
+  // Each copied backup on its owner's cards, and on no other member's (T-2341, round 3).
+  const backupsShown = await fresh
+    .locator('table.slots .slot-holder:has(.slot-backup)')
+    .evaluateAll((cards) => [
+      ...new Set(
+        cards.map(
+          (card) => `${card.dataset.member} ${card.querySelector('.slot-backup').textContent}`,
+        ),
+      ),
+    ])
+  expect(backupsShown.sort()).toEqual(
+    backups
+      .map(({ participant }) => `${participant.backupOf + 20} backup ${participant.modelName}`)
+      .sort(),
+  )
+})
+
+test('T-2341 an Edit whose member another window removed closes, says why, and sends nothing', async ({
+  page,
+}) => {
+  await open(page, staffOf(model(), staffLane(3, 'zeus', ['worker'], 'standard', SONNET)))
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  const part = await openPart(settings, '@zeus')
+  await part.getByRole('button', { name: 'Edit @zeus' }).click()
+  const form = settings.locator('.staff-add')
+  await form.locator('[name="memberHarness"]').selectOption({ label: 'Codex' })
+  await expect(form.locator('[name="memberModel"]')).toBeEnabled()
+  await form.locator('[name="memberModel"]').selectOption('gpt-5.6-luna')
+  await changed(page, () => {
+    const board = window.__model.boards[1]
+    board.lanes = board.lanes.filter((lane) => lane.participant.handle !== 'zeus')
+  })
+  await expect(slotCell(settings, 'worker:standard')).toContainText('empty')
+  await expect(form).toBeHidden()
+  const why = settings.locator('tr.slot-form-gone[data-role="worker"]')
+  await expect(why).toHaveText('@zeus left the staff, so its Edit was closed. Nothing was saved.')
+  await expect(why.getByRole('status')).toBeVisible()
+  expect(await calls(page, 'member.edit')).toEqual([])
+  // The next form opened takes the line away.
+  await settings.getByRole('button', { name: 'Add a standard worker', exact: true }).click()
+  await expect(settings.locator('tr.slot-form-gone')).toHaveCount(0)
+})
+
+test('T-2341 an Add whose slot another window filled closes, says why, and adds nothing', async ({
+  page,
+}) => {
+  await open(page, staffOf(model()))
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  await addToSlot(settings, 'Add a standard worker', { harness: 'Codex', model: 'gpt-5.6-luna' })
+  const form = settings.locator('.staff-add')
+  await form.locator('[name="memberModel"]').focus()
+  await changed(
+    page,
+    (lane) => {
+      window.__model.boards[1].lanes.push(lane)
+    },
+    staffLane(3, 'other-window', ['worker'], 'standard'),
+  )
+  await expect(slotCell(settings, 'worker:standard')).toContainText('@other-window')
+  await expect(form).toBeHidden()
+  const why = settings.locator('tr.slot-form-gone[data-role="worker"]')
+  await expect(why).toHaveText(
+    "The standard worker slot is @other-window's now, so its Add was closed. Nothing was added.",
+  )
+  // The keyboard is on the line, where the form was.
+  await expect(why.locator('td')).toBeFocused()
+  expect(await calls(page, 'member.add')).toEqual([])
+})
+
+test('T-2341 a Change backup whose backup another window replaced closes, says why, and changes nothing', async ({
+  page,
+}) => {
+  const data = staffOf(
+    model(),
+    staffLane(3, 'zeus', ['worker'], 'standard', SONNET),
+    staffLane(4, 'old', ['worker'], 'standard', { ...LUNA, backupOf: 3 }),
+  )
+  await open(page, data)
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  const part = await openPart(settings, '@zeus')
+  await part.getByRole('button', { name: 'Change backup for @zeus' }).click()
+  const form = settings.locator('.staff-add')
+  await expect(form.getByRole('button', { name: 'Save backup' })).toBeVisible()
+  await changed(
+    page,
+    (replacement) => {
+      const lanes = window.__model.boards[1].lanes
+      lanes[lanes.findIndex((lane) => lane.participant.handle === 'old')] = replacement
+    },
+    staffLane(5, 'new', ['worker'], 'standard', { backupOf: 3 }),
+  )
+  await expect(part.locator('.backup-part')).toContainText('@new')
+  await expect(form).toBeHidden()
+  await expect(settings.locator('tr.slot-form-gone[data-role="worker"]')).toHaveText(
+    "@zeus's backup is @new now, not @old, so Change backup was closed. Nothing was saved.",
+  )
+  expect(await calls(page, 'backup.change')).toEqual([])
+  // Removed meanwhile, the same: a Change opened on @new, and @new taken away.
+  await part.getByRole('button', { name: 'Change backup for @zeus' }).click()
+  await expect(settings.locator('tr.slot-form-gone')).toHaveCount(0)
+  await changed(page, () => {
+    const board = window.__model.boards[1]
+    board.lanes = board.lanes.filter((lane) => lane.participant.handle !== 'new')
+  })
+  await expect(form).toBeHidden()
+  await expect(settings.locator('tr.slot-form-gone[data-role="worker"]')).toHaveText(
+    '@zeus has no backup now, so Change backup was closed. Nothing was saved.',
+  )
+})
+
+test('T-2341 a draft Edit closes when its member leaves by the person’s own last-role Remove, and says why', async ({
+  page,
+}) => {
+  const data = staffOf(model())
+  data.lastStaff = [lastOf(30, ['worker'], 'standard', {})]
+  await open(page, data)
+  await page.getByRole('button', { name: 'New project' }).click()
+  const fresh = page.getByRole('dialog', { name: 'New project' })
+  const part = await openPart(fresh, 'gpt-6-astra')
+  await part.getByRole('button', { name: 'Edit gpt-6-astra' }).click()
+  await expect(fresh.locator('.staff-add [name="memberModel"]')).toBeEnabled()
+  const cell = slotCell(fresh, 'worker:standard')
+  await cell.getByRole('button', { name: 'Remove Worker gpt-6-astra' }).click()
+  await cell.getByRole('button', { name: 'Remove gpt-6-astra', exact: true }).click()
+  await expect(cell).toContainText('empty')
+  await expect(fresh.locator('.staff-add')).toBeHidden()
+  await expect(fresh.locator('tr.slot-form-gone[data-role="worker"]')).toHaveText(
+    'gpt-6-astra left the staff, so its Edit was closed. Nothing was saved.',
+  )
+})
+
+test('T-2341 the person’s own save, answered after the board redrew it, closes the form with no line', async ({
+  page,
+}) => {
+  const data = staffOf(model(), staffLane(3, 'zeus', ['worker'], 'standard', SONNET))
+  data.editRenames = true
+  await open(page, data)
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  const part = await openPart(settings, '@zeus')
+  await part.getByRole('button', { name: 'Edit @zeus' }).click()
+  const form = settings.locator('.staff-add')
+  await form.locator('[name="memberHarness"]').selectOption({ label: 'Codex' })
+  await expect(form.locator('[name="memberModel"]')).toBeEnabled()
+  await form.locator('[name="memberModel"]').selectOption('gpt-5.6-luna')
+  // The daemon renames the member and the board says so before the edit's own answer comes.
+  await hold(page, 'member.edit')
+  await form.getByRole('button', { name: 'Save member' }).click()
+  await changed(page, () => {
+    const lane = window.__model.boards[1].lanes.find((one) => one.participant.handle === 'zeus')
+    lane.participant.handle = 'gpt-5-6-luna'
+  })
+  await letGo(page, 'member.edit')
+  await expect(form).toBeHidden()
+  await expect(settings.locator('tr.slot-form-gone')).toHaveCount(0)
+})
+
+test('T-2341 a card whose opening role was removed closes its part on one activation', async ({
+  page,
+}) => {
+  await open(page, staffOf(model(), staffLane(3, 'zeus', ['worker', 'tester'], 'standard', SONNET)))
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  await memberOpener(settings, 'tester:standard', '@zeus').click()
+  await slotCell(settings, 'tester:standard')
+    .getByRole('button', { name: 'Remove Tester @zeus' })
+    .click()
+  const fallback = memberOpener(settings, 'worker:standard', '@zeus')
+  await expect(fallback).toHaveAttribute('aria-expanded', 'true')
+  await fallback.click()
+  await expect(fallback).toHaveAttribute('aria-expanded', 'false')
+  await expect(settings.locator('.slot-part')).toHaveCount(0)
+})
+
+test('T-2341 no two different controls in a staff dialog share a name', async ({ page }) => {
+  const data = staffOf(model(), staffLane(3, 'zeus', ['worker', 'tester'], 'standard', SONNET))
+  data.lastStaff = [
+    lastOf(30, ['worker'], 'standard', {}, { vacationSince: at(20) }),
+    lastOf(31, ['worker'], 'light', {}),
+    lastOf(32, ['worker'], 'standard', {}, { backupOf: 30, vacationSince: at(20) }),
+  ]
+  await open(page, data)
+  /** Each name that two buttons or fields of the dialog share, as a screen reader is told it. */
+  const shared = (dialog) =>
+    dialog.evaluate((node) => {
+      const named = (control) =>
+        control.getAttribute('aria-label') ??
+        (control.tagName === 'SELECT'
+          ? (control.closest('label')?.firstChild?.textContent ?? '')
+          : control.textContent
+        ).trim()
+      const names = [...node.querySelectorAll('button, select')]
+        .filter((control) => control.getClientRects().length > 0)
+        .map(named)
+      return names.filter((name, at) => names.indexOf(name) !== at)
+    })
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  await expect(memberOpener(settings, 'worker:standard', '@zeus')).toHaveAccessibleName(
+    '@zeus, Worker slot: Edit, Vacation and backup',
+  )
+  await expect(memberOpener(settings, 'tester:standard', '@zeus')).toHaveAccessibleName(
+    '@zeus, Tester slot: Edit, Vacation and backup',
+  )
+  await memberOpener(settings, 'worker:standard', '@zeus').click()
+  await settings.getByRole('button', { name: 'Edit @zeus' }).click()
+  expect(await shared(settings)).toEqual([])
+  await settings.getByRole('button', { name: 'Close', exact: true }).click()
+  await page.getByRole('button', { name: 'New project' }).click()
+  const fresh = page.getByRole('dialog', { name: 'New project' })
+  await expect(
+    slotCell(fresh, 'worker:standard').getByRole('button', { name: /^Remove / }),
+  ).toHaveAccessibleName('Remove Worker gpt-6-astra at Standard')
+  await expect(
+    slotCell(fresh, 'worker:light').getByRole('button', { name: /^Remove / }),
+  ).toHaveAccessibleName('Remove Worker gpt-6-astra at Light')
+  await memberOpener(fresh, 'worker:standard', 'gpt-6-astra').click()
+  const part = memberPanel(fresh, 'gpt-6-astra')
+  await expect(
+    part.getByRole('button', { name: 'Bring gpt-6-astra back from Vacation', exact: true }),
+  ).toHaveCount(1)
+  await expect(
+    part.getByRole('button', { name: 'Bring backup gpt-6-astra back from Vacation', exact: true }),
+  ).toHaveCount(1)
+  await part.getByRole('button', { name: 'Edit gpt-6-astra' }).click()
+  await expect(fresh.locator('.staff-add [name="memberCancel"]')).toHaveAccessibleName(
+    'Cancel this form',
+  )
+  expect(await shared(fresh)).toEqual([])
+})
+
+test('T-2341 a row that comes or goes above an open form leaves the form where it is, with the keyboard', async ({
+  page,
+}) => {
+  const data = staffOf(
+    model(),
+    staffLane(3, 'zeus', ['worker'], 'standard', SONNET),
+    staffLane(4, 'diana', ['worker'], 'standard', LUNA),
+    staffLane(5, 'atlas', ['tester'], 'standard'),
+  )
+  await open(page, data)
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  await expect(settings.locator('.slot-words[data-role="worker"]')).toHaveCount(1)
+  const part = await openPart(settings, '@atlas')
+  await part.getByRole('button', { name: 'Edit @atlas' }).click()
+  const form = settings.locator('.staff-add')
+  await expect(form.locator('[name="memberModel"]')).toBeEnabled()
+  await form.locator('[name="memberTier"]').focus()
+  await form.evaluate((node) => {
+    window.__formPlace = node.parentElement
+    window.__formBlurs = 0
+    node.addEventListener('focusout', () => {
+      window.__formBlurs += 1
+    })
+  })
+  // diana moves to another tier: the worker row's words above the form go.
+  await changed(page, () => {
+    window.__model.boards[1].lanes.find((l) => l.participant.handle === 'diana').participant.tier =
+      'complex'
+  })
+  await expect(settings.locator('.slot-words[data-role="worker"]')).toHaveCount(0)
+  // And come back: a row above the form again.
+  await changed(page, () => {
+    window.__model.boards[1].lanes.find((l) => l.participant.handle === 'diana').participant.tier =
+      'standard'
+  })
+  await expect(settings.locator('.slot-words[data-role="worker"]')).toHaveCount(1)
+  await expect(form.locator('[name="memberTier"]')).toBeFocused()
+  expect(
+    await form.evaluate((node) => ({
+      same: node.parentElement === window.__formPlace,
+      blurs: window.__formBlurs,
+    })),
+  ).toEqual({ same: true, blurs: 0 })
+})
+
+test('T-2341 a refusal that comes after its form was left is said on the status line, not in the next form', async ({
+  page,
+}) => {
+  await open(
+    page,
+    staffOf(
+      model(),
+      staffLane(3, 'zeus', ['worker'], 'standard', SONNET),
+      staffLane(4, 'diana', ['worker'], 'light', LUNA),
+    ),
+  )
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  const zeus = await openPart(settings, '@zeus')
+  await zeus.getByRole('button', { name: 'Edit @zeus' }).click()
+  await expect(settings.locator('.staff-add [name="memberModel"]')).toBeEnabled()
+  await hold(page, 'member.edit')
+  await settings.locator('.staff-add').getByRole('button', { name: 'Save member' }).click()
+  await expect.poll(async () => (await calls(page, 'member.edit')).length).toBe(1)
+  // The person goes on to diana's Edit while zeus's save is on its way, and it is refused.
+  const diana = await openPart(settings, '@diana')
+  await diana.getByRole('button', { name: 'Edit @diana' }).click()
+  await expect(settings.locator('.staff-add legend')).toHaveText('Edit @diana')
+  await page.evaluate(() => {
+    window.__model.memberRefusal = "@zeus's edit was refused"
+  })
+  await letGo(page, 'member.edit')
+  await expect(page.locator('#status')).toHaveText("@zeus's edit was refused")
+  await expect(settings.locator('.staff-add .staff-hint')).toBeHidden()
+  await expect(settings.locator('.staff-add legend')).toHaveText('Edit @diana')
+  await expect(settings.locator('.staff-add')).toBeVisible()
+})
+
+test('T-2341 shots, round 2: a member with no slot, and a form closed under the person with its line', async ({
+  page,
+}) => {
+  const dir = process.env.CF_T2341_SHOTS
+  test.skip(!dir, 'CF_T2341_SHOTS names where the shots go')
+  test.setTimeout(90_000)
+  mkdirSync(dir, { recursive: true })
+  await page.setViewportSize({ width: 1280, height: 2600 })
+  /** The rows of a role from its own down to the last under it, across the staff section. */
+  const around = async (name, dialog, role, last = 'tr.slot-open-row, tr.slot-form-gone') => {
+    await page.waitForTimeout(400)
+    const row = dialog.locator(`tr.slot-row[data-role="${role}"]`)
+    await row.evaluate((node) => node.scrollIntoView({ block: 'start' }))
+    await page.waitForTimeout(200)
+    const top = await row.boundingBox()
+    const under = dialog.locator(`${last}`).last()
+    const bottom = (await under.count()) > 0 ? await under.boundingBox() : top
+    const box = await dialog.locator('.project-section').first().boundingBox()
+    await page.screenshot({
+      path: join(dir, `${name}.png`),
+      clip: {
+        x: box.x,
+        y: top.y - 8,
+        width: box.width,
+        height: bottom.y + bottom.height - top.y + 16,
+      },
+    })
+  }
+  const data = ownersStaff()
+  data.boards[1].lanes.push(
+    staffLane(30, 'claude-sonnet-5-5-low', ['tester'], null, {
+      harness: 'claude-code',
+      model: 'claude-sonnet-5-5',
+      modelName: 'claude-sonnet-5-5',
+      effort: 'low',
+      vacationSince: at(60),
+    }),
+  )
+  data.lastStaff.push(
+    lastOf(60, ['tester'], null, {
+      harness: 'claude-code',
+      model: 'claude-sonnet-5-5',
+      modelName: 'claude-sonnet-5-5',
+      effort: 'low',
+    }),
+  )
+  await open(page, data)
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  await memberOpener(settings, 'none', '@claude-sonnet-5-5-low').click()
+  await around('r2-settings-no-slot', settings, 'designer')
+  // An Edit whose member another window removed.
+  await memberOpener(settings, 'worker:complex', '@gpt-6-2-sol-high').click()
+  await settings.getByRole('button', { name: 'Edit @gpt-6-2-sol-high' }).click()
+  await expect(settings.locator('.staff-add [name="memberModel"]')).toBeEnabled()
+  await changed(page, () => {
+    const board = window.__model.boards[1]
+    board.lanes = board.lanes.filter((lane) => lane.participant.id !== 4)
+  })
+  await around('r2-closed-edit-member-removed', settings, 'worker', 'tr.slot-form-gone')
+  // An Add whose slot another window filled.
+  await settings.getByRole('button', { name: 'Add a light tester', exact: true }).click()
+  await changed(
+    page,
+    (lane) => {
+      window.__model.boards[1].lanes.push(lane)
+    },
+    staffLane(31, 'gpt-6-astra', ['tester'], 'light'),
+  )
+  await around('r2-closed-add-slot-filled', settings, 'tester', 'tr.slot-form-gone')
+  // A Change backup whose backup another window replaced.
+  await memberOpener(settings, 'worker:critical', '@claude-opus-5-5-xhigh').click()
+  await settings.getByRole('button', { name: 'Change backup for @claude-opus-5-5-xhigh' }).click()
+  await expect(settings.locator('.staff-add [name="memberModel"]')).toBeEnabled()
+  await changed(
+    page,
+    (replacement) => {
+      const lanes = window.__model.boards[1].lanes
+      lanes[lanes.findIndex((lane) => lane.participant.id === 10)] = replacement
+    },
+    staffLane(32, 'gpt-6-2-sol-max-2', ['worker', 'frontend'], 'critical', { backupOf: 3 }),
+  )
+  await around('r2-closed-change-backup-replaced', settings, 'worker', 'tr.slot-form-gone')
+  await settings.getByRole('button', { name: 'Close', exact: true }).click()
+  await page.getByRole('button', { name: 'New project' }).click()
+  const made = page.getByRole('dialog', { name: 'New project' })
+  await memberOpener(made, 'none', 'claude-sonnet-5-5').click()
+  await around('r2-new-project-no-slot', made, 'designer')
+})
+
+// T-2341, round 3 (the check T-2349).
+
+test('T-2341 an Edit is bound to its member by id: renamed, with a new member on its old name, it closes and sends nothing', async ({
+  page,
+}) => {
+  await open(page, staffOf(model(), staffLane(3, 'gpt-6-astra', ['worker'], 'standard')))
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  const part = await openPart(settings, '@gpt-6-astra')
+  await part.getByRole('button', { name: 'Edit @gpt-6-astra' }).click()
+  const form = settings.locator('.staff-add')
+  await expect(form.locator('[name="memberModel"]')).toHaveValue('gpt-6-astra')
+  await form.locator('[name="memberTier"]').selectOption('light')
+  // Another window renames it, and a new member takes its old name, in one board read.
+  await changed(
+    page,
+    (next) => {
+      const lanes = window.__model.boards[1].lanes
+      Object.assign(lanes.find((lane) => lane.participant.id === 3).participant, {
+        handle: 'gpt-5-6-luna',
+        model: 'gpt-5.6-luna',
+        modelName: 'gpt-5.6-luna',
+      })
+      lanes.push(next)
+    },
+    staffLane(4, 'gpt-6-astra', ['reviewer'], 'complex'),
+  )
+  await expect(slotCell(settings, 'reviewer:complex')).toContainText('@gpt-6-astra')
+  await expect(form).toBeHidden()
+  await expect(settings.locator('tr.slot-form-gone[data-role="worker"]')).toHaveText(
+    '@gpt-6-astra is @gpt-5-6-luna now, so its Edit was closed. Nothing was saved.',
+  )
+  expect(await calls(page, 'member.edit')).toEqual([])
+})
+
+test('T-2341 a refused save is judged again: a Change backup whose backup was replaced meanwhile closes, and cannot be sent again', async ({
+  page,
+}) => {
+  const data = staffOf(
+    model(),
+    staffLane(3, 'zeus', ['worker'], 'standard', SONNET),
+    staffLane(4, 'old', ['worker'], 'standard', { ...LUNA, backupOf: 3 }),
+  )
+  await open(page, data)
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  const part = await openPart(settings, '@zeus')
+  await part.getByRole('button', { name: 'Change backup for @zeus' }).click()
+  const form = settings.locator('.staff-add')
+  await form.locator('[name="memberHarness"]').selectOption({ label: 'Codex' })
+  await expect(form.locator('[name="memberModel"]')).toBeEnabled()
+  await form.locator('[name="memberModel"]').selectOption('gpt-6-astra')
+  await hold(page, 'backup.change')
+  await form.getByRole('button', { name: 'Save backup' }).click()
+  await expect.poll(async () => (await calls(page, 'backup.change')).length).toBe(1)
+  // Another window replaces the backup while the save is on its way; then the save is refused.
+  await changed(
+    page,
+    (replacement) => {
+      const lanes = window.__model.boards[1].lanes
+      lanes[lanes.findIndex((lane) => lane.participant.handle === 'old')] = replacement
+    },
+    staffLane(5, 'new', ['worker'], 'standard', { backupOf: 3 }),
+  )
+  await page.evaluate(() => {
+    window.__model.backupRefusal = 'This model read expired'
+  })
+  await letGo(page, 'backup.change')
+  await expect(page.locator('#status')).toHaveText('This model read expired')
+  await expect(form).toBeHidden()
+  await expect(settings.locator('tr.slot-form-gone[data-role="worker"]')).toHaveText(
+    "@zeus's backup is @new now, not @old, so Change backup was closed. Nothing was saved.",
+  )
+  expect(await calls(page, 'backup.change')).toHaveLength(1)
+})
+
+test('T-2341 the last member of No slot leaving still says why its form closed, and keeps the keyboard', async ({
+  page,
+}) => {
+  await open(page, staffOf(model(), staffLane(3, 'legacy', ['worker'], null)))
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  const part = await openPart(settings, '@legacy')
+  await part.getByRole('button', { name: 'Edit @legacy' }).click()
+  const form = settings.locator('.staff-add')
+  await expect(form.locator('[name="memberModel"]')).toHaveValue('gpt-6-astra')
+  await form.locator('[name="memberModel"]').focus()
+  await changed(page, () => {
+    const board = window.__model.boards[1]
+    board.lanes = board.lanes.filter((lane) => lane.participant.id !== 3)
+  })
+  await expect(slotCell(settings, 'none')).toHaveCount(0)
+  await expect(form).toBeHidden()
+  const why = settings.locator('tr.slot-form-gone[data-role="none"]')
+  await expect(why).toHaveText('@legacy left the staff, so its Edit was closed. Nothing was saved.')
+  await expect(why.locator('td')).toBeFocused()
+})
+
+test('T-2341 a member whose role ConsensFlow no longer has says so, promises no Edit, and is removed from its part, on both screens', async ({
+  page,
+}) => {
+  const data = staffOf(
+    model(),
+    staffLane(3, 'courier', ['courier'], null, { vacationSince: at(30) }),
+    staffLane(4, 'old-backup', ['courier'], null, { ...LUNA, backupOf: 3 }),
+  )
+  data.lastStaff = [
+    lastOf(30, ['courier'], null, {}),
+    lastOf(31, ['courier'], null, LUNA, { backupOf: 30 }),
+    lastOf(32, ['worker'], 'standard', SONNET),
+  ]
+  await open(page, data)
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  const none = slotCell(settings, 'none')
+  await expect(none.locator('.slot-holder')).toContainText('its role is gone')
+  const opener = memberOpener(settings, 'none', '@courier')
+  await expect(opener).toHaveAccessibleName('@courier: Vacation, backup and Remove')
+  await opener.click()
+  const part = memberPanel(settings, '@courier')
+  await expect(part.locator('.slot-part-apart')).toHaveText(
+    'ConsensFlow no longer has its role, courier, so it can take no slot. Remove it, and fill a slot with Add.',
+  )
+  await expect(part.getByRole('button', { name: /^Edit/ })).toHaveCount(0)
+  await expect(part.getByRole('button', { name: /^(Add|Change) backup/ })).toHaveCount(0)
+  await expect(part.getByRole('button', { name: 'Remove backup for @courier' })).toBeVisible()
+  // Its Remove asks first, in its card, as a last role's does.
+  await part.getByRole('button', { name: 'Remove @courier from the staff' }).click()
+  await expect(none).toContainText('Remove @courier? Its open tasks are cancelled.')
+  await none.getByRole('button', { name: 'Keep @courier' }).click()
+  expect(await calls(page, 'member.remove')).toEqual([])
+  await part.getByRole('button', { name: 'Remove @courier from the staff' }).click()
+  await none.getByRole('button', { name: 'Remove @courier', exact: true }).click()
+  await expect.poll(() => calls(page, 'member.remove')).toEqual([{ project: 1, agent: 'courier' }])
+  await settings.getByRole('button', { name: 'Close', exact: true }).click()
+  // New project: told before Start why it can't start, and removed from its part.
+  await page.getByRole('button', { name: 'New project' }).click()
+  const fresh = page.getByRole('dialog', { name: 'New project' })
+  await pickChief(fresh, 'Claude Code', 'claude-opus-5-5')
+  await fresh.getByRole('button', { name: 'Start project' }).click()
+  const refusal = fresh.locator('.dialog-refusal')
+  await expect(refusal).toHaveText(
+    'gpt-6-astra holds only a role ConsensFlow no longer has (courier): remove it, under No slot, and the project can start.',
+  )
+  expect(await calls(page, 'project.open')).toEqual([])
+  await memberOpener(fresh, 'none', 'gpt-6-astra').click()
+  await memberPanel(fresh, 'gpt-6-astra')
+    .getByRole('button', { name: 'Remove gpt-6-astra from the staff' })
+    .click()
+  await slotCell(fresh, 'none')
+    .getByRole('button', { name: 'Remove gpt-6-astra', exact: true })
+    .click()
+  await expect(slotGrid(fresh).locator('tr[data-role="none"]')).toHaveCount(0)
+  await expect(refusal).toBeHidden()
+  await fresh.getByRole('button', { name: 'Start project' }).click()
+  await expect.poll(async () => (await calls(page, 'project.open')).at(-1)?.staff).toHaveLength(1)
+  expect((await calls(page, 'project.open')).at(-1).staff[0].roles).toEqual(['worker'])
+})
+
+// T-2404: the suggested staff, offered above the slots in New project and Project settings alike.
+
+const SUGGEST_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
+
+/**
+ * A suggestion as the daemon would send it (`harnesses.missing`'s `suggestedStaff`): four
+ * members on two harnesses, one of them in three slots, said in no order of the slots'.
+ */
+const SUGGESTION = {
+  about: 'The staff we build with: Claude Code does the work, Codex checks it.',
+  members: [
+    { harness: 'codex', designer: true, roles: ['designer'] },
+    {
+      harness: 'codex',
+      model: 'gpt-6-2-astra',
+      effort: 'xhigh',
+      tier: 'standard',
+      roles: ['tester', 'reviewer', 'researcher'],
+    },
+    {
+      harness: 'claude-code',
+      model: 'claude-fable-5-2',
+      effort: 'high',
+      tier: 'critical',
+      roles: ['architect', 'advisor', 'reviewer'],
+    },
+    {
+      harness: 'claude-code',
+      model: 'claude-opus-5-5',
+      effort: 'medium',
+      tier: 'critical',
+      roles: ['worker'],
+    },
+  ],
+}
+
+/** `data` with harnesses that list `suggestion`'s models at their efforts, and the suggestion. */
+function suggesting(data = model(), suggestion = SUGGESTION) {
+  data.models.claude.listing = listed([
+    { id: 'claude-opus-5-5', label: 'Opus 5.5', efforts: SUGGEST_EFFORTS, defaultEffort: 'high' },
+    { id: 'claude-fable-5-2', label: 'Fable 5.2', efforts: SUGGEST_EFFORTS },
+    { id: 'claude-sonnet-5', label: 'Sonnet 5', efforts: SUGGEST_EFFORTS },
+  ])
+  data.models.codex.listing = listed([
+    { id: 'gpt-6-2-astra', label: 'GPT-6.2 Astra', efforts: SUGGEST_EFFORTS },
+    { id: 'gpt-5.6-luna', label: 'GPT-5.6 Luna', efforts: SUGGEST_EFFORTS },
+  ])
+  data.suggestedStaff = suggestion
+  return data
+}
+
+/** A staff dialog's offer of the suggested staff. */
+const suggestion = (dialog) => dialog.getByRole('region', { name: 'Suggested staff' })
+
+/**
+ * What its list of what it puts where says, a member a row: its tier, its name, what it runs
+ * on, each of its slots as it stands (`empty`, which it fills, `same`, `kept` or `left`) with its
+ * words, and why it is left out, where it is.
+ */
+const suggestedRows = (panel) =>
+  panel
+    .locator('.suggest-row')
+    .evaluateAll((rows) =>
+      rows.map((row) => [
+        row.querySelector('.suggest-tier').textContent,
+        row.querySelector('.member-name').textContent,
+        row.querySelector('.member-meta').textContent,
+        [...row.querySelectorAll('.suggest-slot')].map(
+          (chip) => `${chip.dataset.state}: ${chip.textContent}`,
+        ),
+        row.dataset.left ?? null,
+      ]),
+    )
+
+/** Opens New project on `data` and gives it. */
+async function newProjectOn(page, data) {
+  await open(page, data)
+  await page.getByRole('button', { name: 'New project' }).click()
+  return page.getByRole('dialog', { name: 'New project' })
+}
+
+/** Opens Project settings on `data` and gives it. */
+async function settingsOn(page, data) {
+  await open(page, data)
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  return page.getByRole('dialog', { name: 'Project settings' })
+}
+
+test('T-2404 New project offers the suggested staff above the slots: what it is for, what it fills, and what it puts where before anything is taken', async ({
+  page,
+}) => {
+  const data = suggesting()
+  data.lastStaff = []
+  const fresh = await newProjectOn(page, data)
+  const panel = suggestion(fresh)
+  await expect(panel).toBeVisible()
+  // In the Staff section, right above the slots.
+  expect(await panel.evaluate((node) => node.nextElementSibling.matches('table.slots'))).toBe(true)
+  await expect(panel.locator('.suggest-about')).toHaveText(SUGGESTION.about)
+  await expect(panel.locator('.suggest-fills')).toHaveText(
+    'It fills 8 empty slots with members on Claude Code and Codex.',
+  )
+  await expect(panel.locator('.suggest-kept, .suggest-gap, [role="alert"]')).toHaveCount(0)
+  const fill = panel.getByRole('button', { name: 'Fill 8 empty slots with the suggested staff' })
+  await expect(fill).toHaveText('Fill 8 empty slots')
+  await expect(fill).toBeEnabled()
+  // What it puts where is shut until asked; then a member a row, by tier and then by the slots'
+  // rows, each of its slots in the roles' order.
+  const where = panel.getByRole('button', { name: 'What it puts where' })
+  await expect(where).toHaveAttribute('aria-expanded', 'false')
+  await expect(panel.locator('.suggest-list')).toHaveCount(0)
+  await where.click()
+  await expect(where).toHaveAttribute('aria-expanded', 'true')
+  await expect(
+    panel.getByRole('list', { name: 'What the suggested staff puts where' }),
+  ).toBeVisible()
+  expect(await suggestedRows(panel)).toEqual([
+    ['Critical', 'claude-opus-5-5', 'Claude Code · medium', ['empty: fills Worker'], null],
+    [
+      'Critical',
+      'claude-fable-5-2',
+      'Claude Code · high',
+      ['empty: fills Architect', 'empty: fills Advisor', 'empty: fills Reviewer'],
+      null,
+    ],
+    [
+      'Standard',
+      'gpt-6-2-astra',
+      'Codex · xhigh',
+      ['empty: fills Researcher', 'empty: fills Reviewer', 'empty: fills Tester'],
+      null,
+    ],
+    ['', 'Codex default', 'Codex', ['empty: fills Image designer'], null],
+  ])
+  await where.click()
+  await expect(panel.locator('.suggest-list')).toHaveCount(0)
+  // Nothing is taken until the person says so.
+  expect(await holdersShown(fresh)).toEqual([])
+})
+
+test('T-2404 one choice fills the empty slots of New project and leaves a slot that holds a member as it is, saying so; what it filled is an ordinary member, and the project starts with them', async ({
+  page,
+}) => {
+  const data = suggesting()
+  // The last staff holds the standard reviewer slot, which the suggestion names too.
+  data.lastStaff = [lastMember('zeus', 'claude-code', ['reviewer'])]
+  const fresh = await newProjectOn(page, data)
+  const panel = suggestion(fresh)
+  await expect(panel.locator('.suggest-fills')).toHaveText(
+    'It fills 7 empty slots with members on Claude Code and Codex.',
+  )
+  await expect(panel.locator('.suggest-kept')).toHaveText(
+    'It leaves the slot that already holds a member as it is: the standard reviewer slot (claude-sonnet-5). To take its member there, remove yours first, then fill again.',
+  )
+  await panel.getByRole('button', { name: 'What it puts where' }).click()
+  expect((await suggestedRows(panel))[2]).toEqual([
+    'Standard',
+    'gpt-6-2-astra',
+    'Codex · xhigh',
+    ['empty: fills Researcher', 'kept: Reviewer · held by claude-sonnet-5', 'empty: fills Tester'],
+    null,
+  ])
+  const fill = panel.getByRole('button', { name: 'Fill 7 empty slots with the suggested staff' })
+  await fill.focus()
+  await page.keyboard.press('Enter')
+  // Each member of it in its slots, the last staff's where it was.
+  expect(await holdersShown(fresh)).toEqual([
+    ['worker:critical', '2'],
+    ['architect:critical', '3'],
+    ['researcher:standard', '4'],
+    ['advisor:critical', '3'],
+    ['reviewer:critical', '3'],
+    ['reviewer:standard', '1'],
+    ['tester:standard', '4'],
+    ['designer', '5'],
+  ])
+  // What it did, said where the keyboard was: Fill has nothing left to fill.
+  const done = panel.locator('.suggest-done')
+  await expect(done).toHaveText(
+    'Filled 7 slots from the suggested staff. Each is a member like any other: open its card to change it, or remove it from its slot.',
+  )
+  await expect(done).toBeFocused()
+  await expect(panel.getByRole('button', { name: /^Fill / })).toHaveCount(0)
+  // An ordinary member: one member in its three slots, with its Edit on what it runs.
+  const fable = await openPart(fresh, 'claude-fable-5-2')
+  await expect(fable.locator('.slot-part-slots')).toHaveText(
+    'One member in three slots: Architect, Advisor and Reviewer. What you change here changes it in all three.',
+  )
+  await fable.getByRole('button', { name: 'Edit claude-fable-5-2' }).click()
+  const form = fresh.locator('.staff-add')
+  await expect(form.locator('legend')).toHaveText('Edit claude-fable-5-2')
+  await expect(form.locator('[name="memberModel"]')).toHaveValue('claude-fable-5-2')
+  await expect(form.locator('[name="memberEffort"]')).toHaveValue('high')
+  await form.getByRole('button', { name: 'Cancel this form' }).click()
+  // The project starts with them, each as Add would have picked it, from the read shown.
+  await pickChief(fresh, 'Claude Code', 'claude-opus-5-5')
+  await fresh.getByRole('button', { name: 'Start project' }).click()
+  await expect
+    .poll(() => calls(page, 'project.open'))
+    .toEqual([
+      {
+        directory: '/work/fresh',
+        harness: 'claude-code',
+        model: 'claude-opus-5-5',
+        effort: 'high',
+        gate: false,
+        compaction: 300000,
+        staff: [
+          {
+            harness: 'claude-code',
+            model: 'claude-sonnet-5',
+            effort: 'high',
+            tier: 'standard',
+            roles: ['reviewer'],
+          },
+          {
+            harness: 'claude-code',
+            model: 'claude-opus-5-5',
+            effort: 'medium',
+            tier: 'critical',
+            roles: ['worker'],
+          },
+          {
+            harness: 'claude-code',
+            model: 'claude-fable-5-2',
+            effort: 'high',
+            tier: 'critical',
+            roles: ['architect', 'advisor', 'reviewer'],
+          },
+          {
+            harness: 'codex',
+            model: 'gpt-6-2-astra',
+            effort: 'xhigh',
+            tier: 'standard',
+            roles: ['researcher', 'tester'],
+          },
+          { harness: 'codex', roles: ['designer'] },
+        ],
+      },
+    ])
+  const reads = await page.evaluate(() => window.__reads)
+  const readOf = (harness) => reads.find((one) => one.harness === harness).read
+  const [{ staff }] = await calls(page, 'project.open', { reads: true })
+  expect(staff.map((member) => member.read ?? null)).toEqual([
+    readOf('claude'),
+    readOf('claude'),
+    readOf('claude'),
+    readOf('codex'),
+    null,
+  ])
+})
+
+test('T-2404 Project settings fills the empty slots one after another, gives a member that runs as one of its members that member’s empty slots, and leaves a held slot to its member', async ({
+  page,
+}) => {
+  const data = suggesting(
+    staffOf(
+      model(),
+      staffLane(3, 'zeus', ['reviewer'], 'standard', SONNET),
+      staffLane(4, 'claude-fable-5-2-high', ['architect'], 'critical', {
+        harness: 'claude-code',
+        model: 'claude-fable-5-2',
+        modelName: 'claude-fable-5-2',
+        effort: 'high',
+      }),
+    ),
+  )
+  data.addJoins = true
+  const settings = await settingsOn(page, data)
+  const panel = suggestion(settings)
+  await expect(panel.locator('.suggest-fills')).toHaveText(
+    'It fills 6 empty slots with members on Claude Code and Codex.',
+  )
+  await expect(panel.locator('.suggest-kept')).toHaveText(
+    'It leaves the slot that already holds a member as it is: the standard reviewer slot (@zeus). To take its member there, remove yours first, then fill again.',
+  )
+  await panel.getByRole('button', { name: 'What it puts where' }).click()
+  expect(await suggestedRows(panel)).toEqual([
+    ['Critical', 'claude-opus-5-5', 'Claude Code · medium', ['empty: fills Worker'], null],
+    [
+      'Critical',
+      'claude-fable-5-2',
+      'Claude Code · high',
+      ['same: Architect · in place', 'empty: fills Advisor', 'empty: fills Reviewer'],
+      null,
+    ],
+    [
+      'Standard',
+      'gpt-6-2-astra',
+      'Codex · xhigh',
+      ['empty: fills Researcher', 'kept: Reviewer · held by @zeus', 'empty: fills Tester'],
+      null,
+    ],
+    ['', 'Codex default', 'Codex', ['empty: fills Image designer'], null],
+  ])
+  await panel.getByRole('button', { name: 'Fill 6 empty slots with the suggested staff' }).focus()
+  await page.keyboard.press('Enter')
+  await expect(page.locator('#status')).toHaveText('Filled 6 slots from the suggested staff.')
+  // One write a member, in the list's order, as Add and a slot's give write them.
+  const writes = await page.evaluate(() =>
+    window.__calls
+      .filter(
+        ([command, args]) =>
+          command === 'daemon_request' && ['member.add', 'member.roles'].includes(args.operation),
+      )
+      .map(([, { operation, body }]) => {
+        const { read, ...rest } = body
+        return [operation, rest, typeof read]
+      }),
+  )
+  expect(writes).toEqual([
+    [
+      'member.add',
+      {
+        project: 1,
+        harness: 'claude-code',
+        model: 'claude-opus-5-5',
+        effort: 'medium',
+        tier: 'critical',
+        roles: ['worker'],
+      },
+      'string',
+    ],
+    [
+      'member.roles',
+      {
+        project: 1,
+        agent: 'claude-fable-5-2-high',
+        roles: ['architect', 'advisor', 'reviewer'],
+        expected: ['architect'],
+      },
+      'undefined',
+    ],
+    [
+      'member.add',
+      {
+        project: 1,
+        harness: 'codex',
+        model: 'gpt-6-2-astra',
+        effort: 'xhigh',
+        tier: 'standard',
+        roles: ['researcher', 'tester'],
+      },
+      'string',
+    ],
+    ['member.add', { project: 1, harness: 'codex', roles: ['designer'] }, 'undefined'],
+  ])
+  // The staff as it is now, @zeus where it was.
+  expect(await holdersShown(settings)).toEqual([
+    ['worker:critical', 'claude-opus-5-5-medium'],
+    ['architect:critical', 'claude-fable-5-2-high'],
+    ['researcher:standard', 'gpt-6-2-astra-xhigh'],
+    ['advisor:critical', 'claude-fable-5-2-high'],
+    ['reviewer:critical', 'claude-fable-5-2-high'],
+    ['reviewer:standard', 'zeus'],
+    ['tester:standard', 'gpt-6-2-astra-xhigh'],
+    ['designer', 'codex-default'],
+  ])
+  await expect(panel.locator('.suggest-done')).toHaveText(
+    'Filled 6 slots from the suggested staff. Each is a member like any other: open its card to change it, or remove it from its slot.',
+  )
+  // The keyboard, on Fill as it was pressed, is on what it did.
+  await expect(panel.locator('.suggest-done')).toBeFocused()
+  // Opened again, it has nothing to fill, and says nothing.
+  await settings.getByRole('button', { name: 'Close', exact: true }).click()
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  await expect(settings.locator('table.slots [data-slot="designer"] .slot-holder')).toHaveCount(1)
+  await expect.poll(() => answers(page, 'models.get')).toBeGreaterThanOrEqual(10)
+  await expect(suggestion(settings)).toHaveCount(0)
+  await expect(settings.locator('.suggest')).toBeHidden()
+})
+
+test('T-2404 a fill the daemon refuses in part says what it could not fill in its words, fills the rest, and offers the slots left again', async ({
+  page,
+}) => {
+  const data = suggesting(staffOf(model()))
+  data.addJoins = true
+  // Another window took the standard tester slot as the fill went: the daemon refuses that add.
+  data.memberRefusals = {
+    'gpt-6-2-astra':
+      "the standard tester slot is @hera's: a role and tier holds one member. Pick another tier",
+  }
+  const settings = await settingsOn(page, data)
+  const panel = suggestion(settings)
+  await panel.getByRole('button', { name: 'Fill 8 empty slots with the suggested staff' }).click()
+  await expect(panel.getByRole('alert')).toHaveText(
+    "3 slots could not be filled: the standard tester slot is @hera's: a role and tier holds one member. Pick another tier.",
+  )
+  await expect(page.locator('#status')).toHaveText(
+    "Filled 5 of 8 slots from the suggested staff: the standard tester slot is @hera's: a role and tier holds one member. Pick another tier",
+  )
+  expect(await holdersShown(settings)).toEqual([
+    ['worker:critical', 'claude-opus-5-5-medium'],
+    ['architect:critical', 'claude-fable-5-2-high'],
+    ['advisor:critical', 'claude-fable-5-2-high'],
+    ['reviewer:critical', 'claude-fable-5-2-high'],
+    ['designer', 'codex-default'],
+  ])
+  // What it could not fill is offered again, as it can be.
+  await expect(
+    panel.getByRole('button', { name: 'Fill 3 empty slots with the suggested staff' }),
+  ).toBeEnabled()
+})
+
+test('T-2404 only what can work here is offered: a harness not installed, one whose models could not be read, and a model its harness does not list are left out, each said in a plain word', async ({
+  page,
+}) => {
+  const data = suggesting()
+  data.lastStaff = []
+  data.missing = ['codex']
+  const fresh = await newProjectOn(page, data)
+  const panel = suggestion(fresh)
+  await expect(panel.locator('.suggest-fills')).toHaveText(
+    'It fills 4 empty slots with members on Claude Code.',
+  )
+  await expect(panel.locator('.suggest-gap')).toHaveText([
+    'Codex is not installed here, so the 4 slots it puts on Codex are left out. Install Codex from Agents, Harnesses to take them too.',
+  ])
+  await panel.getByRole('button', { name: 'What it puts where' }).click()
+  expect((await suggestedRows(panel)).slice(2)).toEqual([
+    [
+      'Standard',
+      'gpt-6-2-astra',
+      'Codex · xhigh',
+      ['left: Researcher', 'left: Reviewer', 'left: Tester'],
+      'missing',
+    ],
+    ['', 'Codex default', 'Codex', ['left: Image designer'], 'missing'],
+  ])
+  await expect(panel.locator('.suggest-row[data-left] .suggest-left-mark')).toHaveText([
+    'not installed here',
+    'not installed here',
+  ])
+  await panel.getByRole('button', { name: 'Fill 4 empty slots with the suggested staff' }).click()
+  expect(await holdersShown(fresh)).toEqual([
+    ['worker:critical', '1'],
+    ['architect:critical', '2'],
+    ['advisor:critical', '2'],
+    ['reviewer:critical', '2'],
+  ])
+  await fresh.getByRole('button', { name: 'Cancel', exact: true }).click()
+
+  // Codex installed, its models not read; Claude Code lists no claude-fable-5-2.
+  await page.evaluate(() => {
+    window.__model.missing = []
+    window.__model.modelsRefusal = { codex: 'codex answered nothing' }
+    window.__model.models.claude.listing.models =
+      window.__model.models.claude.listing.models.filter((one) => one.id !== 'claude-fable-5-2')
+  })
+  await page.getByRole('button', { name: 'New project' }).click()
+  await expect(panel.locator('.suggest-fills')).toHaveText(
+    'It fills 1 empty slot with members on Claude Code.',
+  )
+  await expect(panel.locator('.suggest-gap')).toHaveText([
+    "Codex's models could not be read (codex answered nothing), so the 4 slots it puts on Codex are left out.",
+    'Claude Code here does not list claude-fable-5-2 at high, so the 3 slots for it are left out.',
+  ])
+  await expect(
+    panel.getByRole('button', { name: 'Fill 1 empty slot with the suggested staff' }),
+  ).toBeEnabled()
+})
+
+test('T-2404 nothing is offered where no harness lists its models, where it would fill no slot, or where the daemon offers none; and nothing to take while the lists are read', async ({
+  page,
+}) => {
+  // Every list it needs is read slowly: it says it checks, with nothing to take yet.
+  const data = suggesting()
+  data.lastStaff = []
+  await open(page, data)
+  await page.evaluate(() => {
+    window.__delay['models.get'] = 800
+  })
+  await page.getByRole('button', { name: 'New project' }).click()
+  const fresh = page.getByRole('dialog', { name: 'New project' })
+  const panel = suggestion(fresh)
+  await expect(panel.locator('.suggest-checking')).toHaveText('Checking what your harnesses list…')
+  await expect(panel.getByRole('button', { name: 'Fill empty slots' })).toBeDisabled()
+  await expect(panel.getByRole('button', { name: 'What it puts where' })).toHaveCount(0)
+  await expect(panel.getByRole('button', { name: 'Fill 8 empty slots' })).toBeEnabled()
+  await fresh.getByRole('button', { name: 'Cancel', exact: true }).click()
+
+  // No list it needs could be read: nothing is suggested.
+  await page.evaluate(() => {
+    window.__delay['models.get'] = 0
+    window.__model.modelsRefusal = {
+      claude: 'claude answered nothing',
+      codex: 'codex answered nothing',
+    }
+  })
+  const asked = await answers(page, 'models.get')
+  await page.getByRole('button', { name: 'New project' }).click()
+  await expect.poll(() => answers(page, 'models.get')).toBeGreaterThanOrEqual(asked + 5)
+  await expect(fresh.locator('.suggest')).toBeHidden()
+  await expect(suggestion(fresh)).toHaveCount(0)
+  await fresh.getByRole('button', { name: 'Cancel', exact: true }).click()
+
+  // The daemon offers none.
+  await page.evaluate(() => {
+    window.__model.modelsRefusal = {}
+    window.__model.suggestedStaff = null
+  })
+  await page.getByRole('button', { name: 'New project' }).click()
+  await expect(fresh.locator('[name="chiefModel"]')).toBeDisabled()
+  await expect.poll(() => answers(page, 'models.get')).toBeGreaterThanOrEqual(asked + 10)
+  await expect(fresh.locator('.suggest')).toBeHidden()
+  await fresh.getByRole('button', { name: 'Cancel', exact: true }).click()
+
+  // The staff holds it already, just as it suggests: there is nothing to fill.
+  await page.evaluate((suggested) => {
+    window.__model.suggestedStaff = suggested
+    window.__model.lastStaff = suggested.members.map((member, at) => ({
+      id: at + 1,
+      ...member,
+      modelName: member.model,
+      designer: Boolean(member.designer),
+      role: member.roles[0],
+    }))
+  }, SUGGESTION)
+  await page.getByRole('button', { name: 'New project' }).click()
+  await expect(fresh.locator('table.slots [data-slot="designer"] .slot-holder')).toHaveCount(1)
+  await expect.poll(() => answers(page, 'models.get')).toBeGreaterThanOrEqual(asked + 15)
+  await expect(fresh.locator('.suggest')).toBeHidden()
+})
+
+test('T-2405 an entry the page cannot seat is left out and written nowhere: an unknown role, harness or tier, and a model no list names', async ({
+  page,
+}) => {
+  const data = suggesting(model(), {
+    about: 'A staff with entries that cannot be seated.',
+    members: [
+      {
+        harness: 'claude-code',
+        model: 'claude-opus-5-5',
+        effort: 'medium',
+        tier: 'critical',
+        roles: ['worker', 'janitor'],
+      },
+      {
+        harness: 'emacs',
+        model: 'claude-opus-5-5',
+        effort: 'medium',
+        tier: 'critical',
+        roles: ['worker'],
+      },
+      {
+        harness: 'claude-code',
+        model: 'claude-opus-5-5',
+        effort: 'medium',
+        tier: 'huge',
+        roles: ['worker'],
+      },
+      {
+        harness: 'claude-code',
+        model: 'claude-unlisted-9',
+        effort: 'medium',
+        tier: 'complex',
+        roles: ['worker'],
+      },
+      {
+        harness: 'claude-code',
+        model: 'claude-opus-5-5',
+        effort: 'medium',
+        tier: 'standard',
+        roles: ['worker'],
+      },
+    ],
+  })
+  data.lastStaff = []
+  const fresh = await newProjectOn(page, data)
+  const panel = suggestion(fresh)
+  await expect(panel.locator('.suggest-fills')).toHaveText(
+    'It fills 1 empty slot with members on Claude Code.',
+  )
+  // No word of the entries it left out: not a harness nor a model it does not know.
+  await expect(panel.locator('.suggest-gap')).toHaveText([
+    'Claude Code here does not list claude-unlisted-9 at medium, so the 1 slot for it is left out.',
+  ])
+  await panel.getByRole('button', { name: 'Fill 1 empty slot with the suggested staff' }).click()
+  expect(await holdersShown(fresh)).toEqual([['worker:standard', '1']])
+})
+
+test('T-2405 a daemon that says nothing of a suggested staff offers nothing: the page holds no staff of its own', async ({
+  page,
+}) => {
+  const data = suggesting()
+  data.suggestedStaffUnsaid = true
+  data.lastStaff = []
+  const fresh = await newProjectOn(page, data)
+  await expect(fresh.locator('table.slots')).toBeVisible()
+  await expect(suggestion(fresh)).toBeHidden()
+})
+
+// T-2405 round 2: what the page writes from what it read, and from what it was told fresh.
+
+/** The member.add / member.roles writes the page made, as the daemon got them. */
+const staffWrites = (page) =>
+  page.evaluate(() =>
+    window.__calls
+      .filter(
+        ([command, args]) =>
+          command === 'daemon_request' && ['member.add', 'member.roles'].includes(args.operation),
+      )
+      .map(([, { operation, body }]) => {
+        const { read, ...rest } = body
+        return [operation, rest]
+      }),
+  )
+
+const FABLE = {
+  harness: 'claude-code',
+  model: 'claude-fable-5-2',
+  modelName: 'claude-fable-5-2',
+  effort: 'high',
+}
+
+test('T-2405 a role written to a member names the roles the page read, and a member whose roles changed meanwhile is refused in plain words and written nothing', async ({
+  page,
+}) => {
+  const data = suggesting(staffOf(model(), staffLane(3, 'fable', ['architect'], 'critical', FABLE)))
+  data.addJoins = true
+  const settings = await settingsOn(page, data)
+  const panel = suggestion(settings)
+  await expect(panel.locator('.suggest-fills')).toHaveText(
+    'It fills 7 empty slots with members on Claude Code and Codex.',
+  )
+  // Another writer gives the member the integrator slot after the dialog read it.
+  await page.evaluate(() => {
+    const lane = window.__model.boards[1].lanes.find((one) => one.participant.handle === 'fable')
+    lane.participant.roles = ['architect', 'integrator']
+  })
+  await panel.getByRole('button', { name: 'Fill 7 empty slots with the suggested staff' }).click()
+  await expect(panel.getByRole('alert')).toHaveText(
+    "2 slots could not be filled: @fable's roles changed since you looked: look again.",
+  )
+  const writes = await staffWrites(page)
+  expect(writes.filter(([operation]) => operation === 'member.roles')).toEqual([
+    [
+      'member.roles',
+      {
+        project: 1,
+        agent: 'fable',
+        roles: ['architect', 'advisor', 'reviewer'],
+        expected: ['architect'],
+      },
+    ],
+  ])
+  // The role the other writer gave is still there, and the rest was filled.
+  expect(
+    await page.evaluate(
+      () =>
+        window.__model.boards[1].lanes.find((one) => one.participant.handle === 'fable').participant
+          .roles,
+    ),
+  ).toEqual(['architect', 'integrator'])
+})
+
+test("T-2405 a slot's give it to and its Remove write the roles with the ones the page read", async ({
+  page,
+}) => {
+  const data = staffOf(
+    model(),
+    staffLane(3, 'zeus', ['worker', 'reviewer'], 'standard'),
+    staffLane(4, 'hera', ['tester'], 'standard'),
+  )
+  const settings = await settingsOn(page, data)
+  await settings
+    .locator('[data-slot="reviewer:standard"]')
+    .getByRole('button', { name: /Remove/ })
+    .first()
+    .click()
+  await expect.poll(async () => (await staffWrites(page)).length).toBe(1)
+  expect(await staffWrites(page)).toEqual([
+    [
+      'member.roles',
+      { project: 1, agent: 'zeus', roles: ['worker'], expected: ['worker', 'reviewer'] },
+    ],
+  ])
+})
+
+/** What a daemon answers of a harness whose read failed: no model, and why, marked stale. */
+const failedRead = (why) => ({
+  models: [],
+  readAt: null,
+  freshness: { state: 'stale', why },
+  how: '',
+})
+
+const OPUS = { harness: 'claude-code', model: 'claude-opus-5-5', modelName: 'claude-opus-5-5' }
+
+test('T-2405 a stored catalog the harness could not fetch again offers nothing of that harness, and the part that is fresh is offered', async ({
+  page,
+}) => {
+  const data = suggesting(staffOf(model()))
+  data.addJoins = true
+  data.models.codex.listing = {
+    ...data.models.codex.listing,
+    freshness: { state: 'stale', why: 'the account catalog could not be fetched again' },
+  }
+  const settings = await settingsOn(page, data)
+  const panel = suggestion(settings)
+  await expect(panel.locator('.suggest-fills')).toHaveText(
+    'It fills 4 empty slots with members on Claude Code.',
+  )
+  await expect(panel.locator('.suggest-gap')).toHaveText([
+    "Codex's model list may be out of date (the account catalog could not be fetched again), so the 4 slots it puts on Codex are left out.",
+  ])
+  await panel.getByRole('button', { name: 'Fill 4 empty slots with the suggested staff' }).click()
+  const writes = await staffWrites(page)
+  expect(writes.map(([, body]) => body.harness)).toEqual(['claude-code', 'claude-code'])
+})
+
+test('T-2405 where every read failed, the daemon answering with no model and a reason, nothing is offered, the image designer too', async ({
+  page,
+}) => {
+  const data = suggesting(staffOf(model()))
+  data.models.claude.listing = failedRead('claude answered nothing')
+  data.models.codex.listing = failedRead('codex answered nothing')
+  const settings = await settingsOn(page, data)
+  await expect(settings.locator('table.slots')).toBeVisible()
+  await expect.poll(() => answers(page, 'models.get')).toBeGreaterThanOrEqual(2)
+  await expect(suggestion(settings)).toHaveCount(0)
+  expect(await staffWrites(page)).toEqual([])
+})
+
+test('T-2405 a Refresh that failed leaves no earlier read to fill from, in New project', async ({
+  page,
+}) => {
+  const data = suggesting()
+  data.lastStaff = []
+  const fresh = await newProjectOn(page, data)
+  const panel = suggestion(fresh)
+  await expect(panel.locator('.suggest-fills')).toHaveText(
+    'It fills 8 empty slots with members on Claude Code and Codex.',
+  )
+  await page.evaluate(() => {
+    window.__model.modelsRefusal = { codex: 'codex refused the refresh' }
+  })
+  await fresh.locator('[name="chiefHarness"]').selectOption({ label: 'Codex' })
+  await fresh
+    .getByRole('group', { name: 'The chief' })
+    .getByRole('button', { name: 'Refresh models' })
+    .click()
+  await expect(panel.locator('.suggest-gap')).toHaveText([
+    "Codex's models could not be read (codex refused the refresh), so the 4 slots it puts on Codex are left out.",
+  ])
+  await panel.getByRole('button', { name: 'Fill 4 empty slots with the suggested staff' }).click()
+  expect(await holdersShown(fresh)).toEqual([
+    ['worker:critical', '1'],
+    ['architect:critical', '2'],
+    ['advisor:critical', '2'],
+    ['reviewer:critical', '2'],
+  ])
+})
+
+test('T-2405 a model is offered only at an effort its harness lists for it, and never when it is disabled', async ({
+  page,
+}) => {
+  const data = suggesting(staffOf(model()))
+  data.addJoins = true
+  // Opus lists no medium; Fable lists none at all, so it takes no effort and "high" is not its own.
+  data.models.claude.listing = listed([
+    { id: 'claude-opus-5-5', label: 'Opus 5.5', efforts: ['low', 'high'] },
+    { id: 'claude-fable-5-2', label: 'Fable 5.2', efforts: [] },
+  ])
+  data.models.codex.listing = listed([
+    { id: 'gpt-6-2-astra', label: 'Astra', efforts: SUGGEST_EFFORTS, disabled: true },
+  ])
+  const settings = await settingsOn(page, data)
+  await expect.poll(() => answers(page, 'models.get')).toBeGreaterThanOrEqual(2)
+  // Only the image designer, which needs no model, can still be offered.
+  const panel = suggestion(settings)
+  await expect(panel.locator('.suggest-fills')).toHaveText(
+    'It fills 1 empty slot with members on Codex.',
+  )
+  await expect(panel.locator('.suggest-gap')).toHaveText([
+    'Claude Code here does not list claude-opus-5-5 at medium, so the 1 slot for it is left out.',
+    'Claude Code here does not list claude-fable-5-2 at high, so the 3 slots for it are left out.',
+    'Codex here does not list gpt-6-2-astra at xhigh, so the 3 slots for it are left out.',
+  ])
+  await panel.getByRole('button', { name: 'Fill 1 empty slot with the suggested staff' }).click()
+  expect(await staffWrites(page)).toEqual([
+    ['member.add', { project: 1, harness: 'codex', roles: ['designer'] }],
+  ])
+})
+
+test('T-2405 a member that runs as a suggested one at another effort, or at another tier, is not given its slots: the suggestion adds its own', async ({
+  page,
+}) => {
+  const data = suggesting(
+    staffOf(
+      model(),
+      staffLane(3, 'opus-high', ['integrator'], 'critical', { ...OPUS, effort: 'high' }),
+      staffLane(4, 'opus-standard', ['integrator'], 'standard', { ...OPUS, effort: 'medium' }),
+    ),
+  )
+  data.addJoins = true
+  const settings = await settingsOn(page, data)
+  const panel = suggestion(settings)
+  await expect(panel.locator('.suggest-fills')).toHaveText(
+    'It fills 8 empty slots with members on Claude Code and Codex.',
+  )
+  await panel.getByRole('button', { name: 'Fill 8 empty slots with the suggested staff' }).click()
+  const writes = await staffWrites(page)
+  expect(writes.filter(([operation]) => operation === 'member.roles')).toEqual([])
+  expect(writes[0]).toEqual([
+    'member.add',
+    {
+      project: 1,
+      harness: 'claude-code',
+      model: 'claude-opus-5-5',
+      effort: 'medium',
+      tier: 'critical',
+      roles: ['worker'],
+    },
+  ])
+})
+
+// T-2405 round 3: Refresh and Fill never run together, and each write stands on the read that offered it.
+
+test('T-2405 no Refresh while Fill is under way, said in a word, and no Fill while a Refresh is on its way', async ({
+  page,
+}) => {
+  const data = suggesting(staffOf(model()))
+  data.addJoins = true
+  const settings = await settingsOn(page, data)
+  const panel = suggestion(settings)
+  await settings.getByRole('button', { name: 'Add a standard worker', exact: true }).click()
+  const refresh = settings.getByRole('button', { name: 'Refresh models for the member' })
+  await expect(refresh).toBeEnabled()
+  await hold(page, 'member.add')
+  await panel.getByRole('button', { name: 'Fill 8 empty slots with the suggested staff' }).click()
+  await expect(refresh).toBeDisabled()
+  await expect(refresh).toHaveText('Filling…')
+  await expect(refresh).toHaveAttribute('title', 'Filling the suggested staff')
+  await letGo(page, 'member.add')
+  await expect(page.locator('#status')).toHaveText('Filled 8 slots from the suggested staff.')
+  await expect(refresh).toBeEnabled()
+  await expect(refresh).toHaveText('Refresh models')
+})
+
+test('T-2405 while a Refresh is on its way there is no Fill, and the Fill comes back with the new read', async ({
+  page,
+}) => {
+  const data = suggesting()
+  data.lastStaff = []
+  const fresh = await newProjectOn(page, data)
+  const panel = suggestion(fresh)
+  await expect(panel.getByRole('button', { name: 'Fill 8 empty slots' })).toBeEnabled()
+  await fresh.locator('[name="chiefHarness"]').selectOption({ label: 'Codex' })
+  await page.evaluate(() => {
+    window.__delay['models.get'] = 1500
+  })
+  await fresh
+    .getByRole('group', { name: 'The chief' })
+    .getByRole('button', { name: 'Refresh models' })
+    .click()
+  await expect(panel.getByRole('button', { name: 'Fill empty slots' })).toBeDisabled()
+  await expect(panel.locator('.suggest-checking')).toBeVisible()
+  await expect(panel.getByRole('button', { name: 'Fill 8 empty slots' })).toBeEnabled()
+})
+
+test('T-2405 a write whose offering read is no longer the dialog’s current one is not made, and the slots left are said', async ({
+  page,
+}) => {
+  const data = suggesting(staffOf(model()))
+  data.addJoins = true
+  await open(page, data)
+  // The dialog's current read of Codex moves on while the first write is on its way.
+  await page.evaluate(async () => {
+    const { ModelLists } = await import('/core/dialogs.js')
+    const readOf = ModelLists.prototype.readOf
+    ModelLists.prototype.readOf = function (harness) {
+      return window.__moved && harness === 'codex' ? 'a-later-read' : readOf.call(this, harness)
+    }
+  })
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  const panel = suggestion(settings)
+  await hold(page, 'member.add')
+  await panel.getByRole('button', { name: 'Fill 8 empty slots with the suggested staff' }).click()
+  await page.evaluate(() => {
+    window.__moved = true
+  })
+  await letGo(page, 'member.add')
+  await expect(panel.getByRole('alert')).toContainText(
+    'models were read again as it filled, so it left',
+  )
+  const writes = await staffWrites(page)
+  // The first (a Claude Code member) was made; none on Codex's read after it moved.
+  expect(writes.map(([, body]) => body.harness)).toEqual(['claude-code', 'claude-code'])
+})
+
+// T-2405 round 4: a Fill is its opening's.
+
+test('T-2405 a Fill whose dialog was closed and another opened writes nothing more, whatever the new dialog reads', async ({
+  page,
+}) => {
+  const data = suggesting(staffOf(model()))
+  data.addJoins = true
+  const settings = await settingsOn(page, data)
+  await hold(page, 'member.add')
+  await suggestion(settings)
+    .getByRole('button', { name: 'Fill 8 empty slots with the suggested staff' })
+    .click()
+  await expect.poll(async () => (await staffWrites(page)).length).toBe(1)
+  // The person closes Project settings and opens New project, whose Codex list lacks the model.
+  await page.evaluate(() => {
+    window.__model.models.codex.listing.models = window.__model.models.codex.listing.models.filter(
+      (one) => one.id !== 'gpt-6-2-astra',
+    )
+  })
+  await settings.getByRole('button', { name: 'Close', exact: true }).click()
+  await page.getByRole('button', { name: 'New project' }).click()
+  const fresh = page.getByRole('dialog', { name: 'New project' })
+  await expect(fresh.locator('table.slots')).toBeVisible()
+  await letGo(page, 'member.add')
+  await page.waitForTimeout(500)
+  // The write on its way landed; nothing else was written, and New project shows none of it.
+  expect(await staffWrites(page)).toHaveLength(1)
+  await expect(page.locator('#status')).not.toContainText('from the suggested staff')
+  await expect(suggestion(fresh).locator('.suggest-done')).toHaveCount(0)
+})
+
+test('T-2405 an older Fill ending does not release the hold of the Fill of a newer opening', async ({
+  page,
+}) => {
+  const data = suggesting(staffOf(model()))
+  data.addJoins = true
+  let settings = await settingsOn(page, data)
+  await settings.getByRole('button', { name: 'Add a standard worker', exact: true }).click()
+  await hold(page, 'member.add')
+  await page.evaluate(() => {
+    window.__first = window.__release['member.add']
+  })
+  await suggestion(settings)
+    .getByRole('button', { name: /^Fill \d+ empty slots with the suggested staff$/ })
+    .click()
+  await expect.poll(async () => (await staffWrites(page)).length).toBe(1)
+  await settings.getByRole('button', { name: 'Close', exact: true }).click()
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  settings = page.getByRole('dialog', { name: 'Project settings' })
+  await settings.getByRole('button', { name: 'Add a standard worker', exact: true }).click()
+  await hold(page, 'member.add')
+  const refresh = settings.getByRole('button', { name: 'Refresh models for the member' })
+  await suggestion(settings)
+    .getByRole('button', { name: /^Fill \d+ empty slots with the suggested staff$/ })
+    .click()
+  await expect.poll(async () => (await staffWrites(page)).length).toBe(2)
+  await expect(refresh).toBeDisabled()
+  // The older Fill's write lands and it ends: the newer one still holds its Refresh off, and the
+  // older one wrote nothing more.
+  await page.evaluate(() => window.__first())
+  await page.waitForTimeout(500)
+  expect(await staffWrites(page)).toHaveLength(2)
+  await expect(refresh).toBeDisabled()
+  await letGo(page, 'member.add')
+  await expect(page.locator('#status')).toContainText('from the suggested staff')
+  await expect(refresh).toBeEnabled()
 })
 
 /**

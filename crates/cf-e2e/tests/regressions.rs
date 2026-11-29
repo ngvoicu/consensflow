@@ -103,6 +103,8 @@ mod a_ledger_of_a_harness_this_build_does_not_run;
 mod a_message_the_chief_took_was_typed_in_again_under_load;
 #[path = "regressions/a_monitor_claude_ended_by_its_shell_held_its_task.rs"]
 mod a_monitor_claude_ended_by_its_shell_held_its_task;
+#[path = "regressions/a_recap_typed_into_an_idle_chief_held_a_workers_result.rs"]
+mod a_recap_typed_into_an_idle_chief_held_a_workers_result;
 // The rig's Muse is a script that runs the machine's Muse, so Unix's.
 #[path = "regressions/a_muse_worker_whose_pane_repainted_at_rest_never_got_the_words_that_resumed_its_task.rs"]
 #[cfg(unix)]
@@ -157,6 +159,8 @@ mod a_terminals_environment_reached_the_daemon_and_no_window;
 mod a_torn_record_line_hid_the_rest_of_a_conversation;
 #[path = "regressions/a_trust_question_after_git_init_stopped_every_launch.rs"]
 mod a_trust_question_after_git_init_stopped_every_launch;
+#[path = "regressions/a_turn_that_ended_to_wait_was_given_as_its_result.rs"]
+mod a_turn_that_ended_to_wait_was_given_as_its_result;
 #[path = "regressions/a_window_whose_open_missed_its_deadline_worked_on_unseen.rs"]
 mod a_window_whose_open_missed_its_deadline_worked_on_unseen;
 #[path = "regressions/a_window_with_nothing_to_stop_was_closed_and_its_work_ended.rs"]
@@ -288,6 +292,13 @@ fn on_the_installed_devin(case: fn() -> Outcome) -> Outcome {
 /// [`config`], and the stand-in Codex for the windows of Codex's agents.
 fn config_with_codex() -> Config {
     config().codex(FAKE_CODEX)
+}
+
+/// [`config_with_codex`] with the daemon's tries of a failed turn off: for a case whose point is
+/// the failed task's own words, which are the same at the third failed end (D3's N35). Every
+/// other case runs with the tries as the daemon ships them.
+fn config_with_codex_tries_off() -> Config {
+    config_with_codex().daemon_var("CONSENSFLOW_TURN_RETRY_MS", "0")
 }
 
 /// `n` seconds.

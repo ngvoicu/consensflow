@@ -81,6 +81,11 @@ muse-devin-launch = ["cargo", "test", "--offline", "-p", "cf-harness", "--test",
 muse-codex-launch = ["cargo", "test", "--offline", "-p", "cf-harness", "--test", "launch", "codex::windows"]
 muse-quota-wait = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_paste_that_landed"]
 muse-tooling = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "tooling::tests::a_question_for_no_op"]
+muse-daemon-launcher = ["cargo", "test", "--offline", "-p", "cf", "--test", "daemon_muse"]
+# The daemon's thread and its stack (T-1360, taken for P2 A1): `cf ui` hands the daemon a thread of 16 MiB, for a debug
+# build's launch overflowed the 1 MiB of Windows' main thread once a launch asked its harness its version.
+muse-daemon-cli = ["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "cli::tests::"]
+muse-daemon-stop = ["cargo", "test", "--offline", "-p", "cf", "--test", "daemon_stop", "--test", "daemon_muse"]
 muse-engine = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "unavailable_accounts"]
 
 # The reader: a turn stopped before a word of it, its message put back in the box.
@@ -324,10 +329,10 @@ runs = ["muse-lib"]
 [[plant.edit]]
 file = "crates/cf-harness/src/muse/launch.rs"
 find = '''
-                return Err(version::required());
+                verdict: if old { Err(older()) } else { Ok(()) },
 '''
 replace = '''
-                return Ok(executable.to_owned());
+                verdict: Ok(()),
 '''
 
 # MUS-23 (reversing T-703's 402-as-quota, Calliope's P2 on T-767): a billing refusal is not a
@@ -451,12 +456,12 @@ meant = "muses_version_is_the_line_beside_its_launcher_with_nothing_run_else_a_q
 runs = ["muse-admin"]
 
 [[plant.edit]]
-file = "crates/cf-harness/src/admin/inspect.rs"
+file = "crates/cf-harness/src/muse/launch.rs"
 find = '''
-        Harness::Muse => muse_version(inner, &path).await,
+        binary.is_file().then_some(binary)
 '''
 replace = '''
-        Harness::Muse => ask_version(inner, &path, &inner.env).await,
+        binary.is_file().then_some(binary).filter(|_| false)
 '''
 
 # The admin: a --version asked of Muse is asked with its update and its login off.
@@ -466,12 +471,12 @@ meant = "muses_version_is_the_line_beside_its_launcher_with_nothing_run_else_a_q
 runs = ["muse-admin"]
 
 [[plant.edit]]
-file = "crates/cf-harness/src/admin/inspect.rs"
+file = "crates/cf-harness/src/muse/launch.rs"
 find = '''
-            env.with_var(name, value)
+        env = env.with_var(name, value);
 '''
 replace = '''
-            env.with_var(name, "")
+        env = env.with_var(name, "");
 '''
 
 # The switch: Muse's transcript is its session's log.
@@ -868,11 +873,12 @@ runs = ["muse-lib"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/muse/launch.rs"
-find = '''                .is_file()
-                .then(|| binary.to_string_lossy().into_owned())'''
-replace = '''                .is_file()
-                .then(|| binary.to_string_lossy().into_owned())
-                .filter(|_| false)'''
+find = '''
+        binary.is_file().then_some(binary)
+'''
+replace = '''
+        binary.is_file().then_some(binary).filter(|_| false)
+'''
 
 # What a launch runs: with the launcher's update off.
 [[plant]]
@@ -1099,8 +1105,8 @@ runs = ["muse-unsent"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/muse/window.rs"
-find = '''                if !screen::shows_prompt(&lines) {'''
-replace = '''                if false && !screen::shows_prompt(&lines) {'''
+find = """                if !screen::shows_prompt(lines) {"""
+replace = """                if false && !screen::shows_prompt(lines) {"""
 
 [[plant]]
 name = "muse: a fresh window is ready before the log of its process names its session"
@@ -1121,13 +1127,10 @@ meant = "a_turn_taken_back_is_read_so_and_its_box_cleared_before_the_next_paste_
 runs = ["muse-unsent"]
 
 [[plant.edit]]
-file = "crates/cf-harness/src/muse/window.rs"
-find = '''                    Some(InputBox::Empty) => {}'''
-replace = '''                    Some(InputBox::Empty) => {
-                        let _ = pane::write_keys(host, pane, &CLEAR_INPUT).await;
-                    }'''
+file = "crates/cf-harness/src/shared/look.rs"
+find = """    let clear_first = (stale && reads != BoxReading::Empty).then_some(clear);"""
+replace = """    let clear_first = stale.then_some(clear);"""
 
-# The window: a turn taken back is said so.
 [[plant]]
 name = "muse: a window never says a turn was taken back"
 meant = "a_turn_taken_back_is_read_so_and_its_box_cleared_before_the_next_paste_only_where_it_holds_words"
@@ -2217,8 +2220,8 @@ runs = ["muse-tooling"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/tooling.rs"
-find = "devin_config, trust, muse_models, muse_usage, input_box, unsent, codex_agent_types, models and last_used"
-replace = "devin_config, trust, input_box, unsent, codex_agent_types, models and last_used"
+find = "devin_config, trust, muse_models, muse_usage, input_box, unsent, codex_agent_types, models, last_used and found"
+replace = "devin_config, trust, input_box, unsent, codex_agent_types, models, last_used and found"
 
 
 [[plant]]
@@ -2689,64 +2692,10 @@ runs = ["muse-unsent"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/muse/window.rs"
-find = '''                    None => {
-                        return Ok(Admission::Refused {
-                            reason: OUT_OF_VIEW.to_owned(),
-                        })
-                    }'''
-replace = '''                    None => {
-                        let _ = OUT_OF_VIEW;
-                    }'''
-
-[[plant]]
-name = "muse: the engine presses Control-C into a box its harness reads empty"
-meant = "a_box_its_harness_reads_empty_is_pressed_no_key_and_the_words_go_into_it"
-runs = ["muse-withheld"]
-
-[[plant.edit]]
-file = "crates/cf-engine/src/deliveries.rs"
-find = '''        let taken = if self.box_read_empty(record, pane).await {'''
-replace = '''        let taken = if false && self.box_read_empty(record, pane).await {'''
-
-[[plant]]
-name = "muse: a box read empty is read so of a screen with no box"
-meant = "the_engine_is_told_the_box_is_empty_only_where_muse_draws_it_empty"
-runs = ["muse-unsent"]
-
-[[plant.edit]]
-file = "crates/cf-harness/src/shared/input_box.rs"
-find = '''        read(harness, &screen, Cursor::of(snapshot.get("cursor"))) == Some(InputBox::Empty)'''
-replace = '''        read(harness, &screen, Cursor::of(snapshot.get("cursor"))) != Some(InputBox::Holds)'''
-
-[[plant]]
-name = "muse: a Muse window never tells the engine its box is empty"
-meant = "the_engine_is_told_the_box_is_empty_only_where_muse_draws_it_empty"
-runs = ["muse-unsent"]
-
-[[plant.edit]]
-file = "crates/cf-harness/src/muse/window.rs"
-find = '''        input_box::read_empty(Harness::Muse, snapshot)'''
-replace = '''        snapshot.is_null()'''
-
-[[plant]]
-name = "muse: a Claude window never tells the engine its box is empty"
-meant = "the_engine_is_told_the_box_is_empty_only_where_claude_draws_it_empty"
-runs = ["muse-box-claude"]
-
-[[plant.edit]]
-file = "crates/cf-harness/src/claude/adapter.rs"
-find = '''        input_box::read_empty(Harness::Claude, snapshot)'''
-replace = '''        snapshot.is_null()'''
-
-[[plant]]
-name = "muse: a Devin window never tells the engine its box is empty"
-meant = "the_engine_is_told_the_box_is_empty_only_where_devin_reads_it_so"
-runs = ["muse-box-devin"]
-
-[[plant.edit]]
-file = "crates/cf-harness/src/devin/adapter.rs"
-find = '''        input_box::read_empty(Harness::Devin, snapshot)'''
-replace = '''        snapshot.is_null()'''
+find = '''                if self.restored.get() && screen::box_cut(lines) {
+                    return Ok(Readiness::Held(Held::ForHuman(OUT_OF_VIEW.to_owned())));
+                }'''
+replace = ''''''
 
 [[plant]]
 name = "muse: the live approval rotation seats a harness the machine lacks"
@@ -2829,8 +2778,8 @@ runs = ["muse-role-cleared"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/role_change/greeting.rs"
-find = '''        if window.is_none_or(|window| window.greeted(session))'''
-replace = '''        if window.is_none()'''
+find = '''        if window.greeted(session) {'''
+replace = '''        if false {'''
 
 [[plant]]
 name = "muse: a session told the role as it is is told it again"
@@ -2929,9 +2878,8 @@ runs = ["muse-role-cleared"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/role_change/greeting.rs"
-find = '''            || self.greeting(record)?.is_some()
-'''
-replace = ''''''
+find = '        if self.prelude_waits(record)? || self.greeting(record)?.is_some() {'
+replace = '        if self.prelude_waits(record)? {'
 
 [[plant]]
 name = "muse: a hold for the human is not said on the board"
@@ -2950,8 +2898,8 @@ runs = ["muse-unsent"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/muse/window.rs"
-find = '''                if self.restored.get() && screen::box_cut(&lines) {'''
-replace = '''                if self.restored.get() && screen::box_cut(&lines) && false {'''
+find = """if self.restored.get() && screen::box_cut(lines) {"""
+replace = """if self.restored.get() && screen::box_cut(lines) && false {"""
 
 [[plant]]
 name = "muse: a live report says nothing of what it left out"
@@ -3109,43 +3057,15 @@ replace = '''    fn idle_word(&self) -> bool {
     }'''
 
 [[plant]]
-name = "muse: the gate's fresh look reads no box in a Muse window"
-meant = "muse_is_read_at_rest_by_the_fallback_its_box_by_its_own_reader_and_its_input_by_its_readiness"
-runs = ["muse-unsent"]
-
-[[plant.edit]]
-file = "crates/cf-harness/src/muse/window.rs"
-find = '''        Box::pin(input_box::on_screen(host, pane, Harness::Muse))'''
-replace = '''        Box::pin(input_box::on_screen(host, pane, Harness::Codex))'''
-
-[[plant]]
-name = "muse: a box a turn taken back left its message in holds the gate's paste back"
-meant = "muse_is_read_at_rest_by_the_fallback_its_box_by_its_own_reader_and_its_input_by_its_readiness"
-runs = ["muse-unsent"]
-
-[[plant.edit]]
-file = "crates/cf-harness/src/muse/window.rs"
-find = '''        if self.restored.get() {
-            return Box::pin(async { Some(InputBox::Empty) });
-        }'''
-replace = '''        if self.restored.get() && false {
-            return Box::pin(async { Some(InputBox::Empty) });
-        }'''
-
-[[plant]]
 name = "muse: the readiness keeps nothing of the human's input for a hold's trace"
 meant = "muse_is_read_at_rest_by_the_fallback_its_box_by_its_own_reader_and_its_input_by_its_readiness"
 runs = ["muse-unsent"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/muse/window.rs"
-find = '''            self.input.replace(HumanInput::of(&snapshot));'''
-replace = '''            let _ = HumanInput::of(&snapshot);'''
+find = """            self.input.replace(look.human_input());"""
+replace = """            let _ = look.human_input();"""
 
-# --- T-792: Windows (MUS-20) ---
-
-# The launch on Windows: a launcher that is a batch file (`muse.cmd`) with no binary beside it
-# is refused in plain words, never run through cmd.exe (Calliope, T-824 P2-4).
 [[plant]]
 name = "muse: a batch-file launcher is run when no binary is beside it"
 meant = "a_batch_file_launcher_with_no_binary_beside_it_is_refused_in_plain_words_and_never_run"
@@ -3153,8 +3073,12 @@ runs = ["muse-lib"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/muse/launch.rs"
-find = '''        None if batch_file(launcher) => Err(format!('''
-replace = '''        None if batch_file(launcher) && false => Err(format!('''
+find = '''
+    if batch_file(launcher) {
+'''
+replace = '''
+    if batch_file(launcher) && false {
+'''
 
 [[plant]]
 name = "muse: a .bat launcher is no batch file"
@@ -3401,7 +3325,7 @@ runs = ["muse-lib"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/muse/adapter.rs"
-find = '''            if launch.role != "chief" {
+find = '''            if launch.seat().is_member() {
                 argv.push(NO_QUESTION_TOOL.to_owned());
             }'''
 replace = '''            let _ = NO_QUESTION_TOOL;'''
@@ -3413,7 +3337,7 @@ runs = ["muse-lib"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/muse/adapter.rs"
-find = '''            if launch.role != "chief" {'''
+find = '''            if launch.seat().is_member() {'''
 replace = '''            if !launch.role.is_empty() {'''
 
 [[plant]]
@@ -3424,7 +3348,7 @@ harnesses = ["muse"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/muse/adapter.rs"
-find = '''            if launch.role != "chief" {
+find = '''            if launch.seat().is_member() {
                 argv.push(NO_QUESTION_TOOL.to_owned());
             }'''
 replace = '''            let _ = NO_QUESTION_TOOL;'''
@@ -3609,3 +3533,119 @@ runs = ["muse-live-window-rules"]
 file = "crates/cf-e2e/tests/live_muse_window.rs"
 find = '''const FOREIGN_RULES: &str = "# My rules\n\n- End every reply with the word FOREIGN_SEEN.\n";'''
 replace = '''const FOREIGN_RULES: &str = "# My rules\n\n- End every reply with the word FOREIGN_SEEN.\n- Never run the `cf` command, for any reason.\n";'''
+
+# P2 A1 (N31): a Muse run as its launcher itself is asked `--version` at the launch, and a
+# version older than 1.4.13 is refused: the adapter's and the launch's tests, and the native daemon's.
+[[plant]]
+name = "muse: an asked launcher older than ConsensFlow reads is opened"
+meant = "a_launcher_with_no_pin_that_says_1_4_12_is_refused_and_1_4_13_and_later_open_asked_quietly"
+runs = ["muse-lib", "muse-daemon-launcher"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/muse/launch.rs"
+find = '''
+        Some(found) if !found.supported() => Check {
+            said: Said::Read(said),
+            verdict: Err(older()),
+        },
+'''
+replace = '''
+        Some(found) if !found.supported() => Check {
+            said: Said::Read(said),
+            verdict: Ok(()),
+        },
+'''
+
+# P2 A1 (N31): the launcher's answer is never kept, as a script launcher may run another Muse
+# the next time behind a file that did not change.
+[[plant]]
+name = "muse: a launcher's answer is kept"
+meant = "a_launcher_is_asked_at_every_launch_and_its_answer_is_never_kept"
+runs = ["muse-lib"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/muse/launch.rs"
+find = '''
+    let said = match probe_afresh(asking.processes, launcher, &["--version"], &env).await {
+'''
+replace = '''
+    let said = match crate::seams::processes::probe(asking.probes, asking.processes, launcher, &["--version"], &env).await {
+'''
+
+# --- the daemon's stack (T-1360), taken with `cf ui`'s own thread for P2 A1 ---
+
+[[plant]]
+name = "muse: the daemon's stack is the main thread's of Windows"
+meant = "the_daemons_stack_is_more_than_the_main_threads_of_windows_and_of_a_test"
+runs = ["muse-daemon-cli"]
+
+[[plant.edit]]
+file = "crates/cf-daemon/src/cli.rs"
+find = '''pub(crate) const DAEMON_STACK_BYTES: usize = 16 * 1024 * 1024;'''
+replace = '''pub(crate) const DAEMON_STACK_BYTES: usize = 1024 * 1024;'''
+
+[[plant]]
+name = "muse: the daemon is served on the thread that asks for it"
+meant = "the_daemon_runs_on_a_thread_of_its_own_and_not_on_the_main_one"
+runs = ["muse-daemon-cli"]
+
+[[plant.edit]]
+file = "crates/cf-daemon/src/cli.rs"
+find = '''    match on_a_stack_of_its_own(move || serve(&env, &args)) {'''
+replace = '''    match Ok::<i32, io::Error>(serve(&env, &args)) {'''
+
+[[plant]]
+name = "muse: a panic of the daemon is lost on its thread"
+meant = "a_panic_of_the_daemon_is_carried_to_the_thread_that_waits_for_it"
+runs = ["muse-daemon-cli"]
+
+[[plant.edit]]
+file = "crates/cf-daemon/src/cli.rs"
+find = '''        .unwrap_or_else(|panic| std::panic::resume_unwind(panic)))'''
+replace = '''        .unwrap_or_else(|_| panic!("the daemon's thread ended")))'''
+
+# Windows' main thread has 1 MiB: the daemon on it overflowed its stack opening a chief's window.
+[[plant]]
+name = "muse: the daemon's thread has the stack of Windows' main thread"
+meant = "a_launcher_that_says_a_supported_version_gets_its_chief_s_pane_and_the_daemon_still_answers"
+runs = ["muse-daemon-stop"]
+platforms = ["windows"]
+
+[[plant.edit]]
+file = "crates/cf-daemon/src/cli.rs"
+find = '''        .stack_size(DAEMON_STACK_BYTES)'''
+replace = '''        .stack_size(1024 * 1024)'''
+
+# P2 A1 round 2: a line of a launcher's answer is matched as it stands: an indented line after
+# Muse's own is a wrapper's, and must not make a second match that hides a 1.4.12.
+[[plant]]
+name = "muse: a launcher's answer is read with its lines trimmed"
+meant = "an_indented_line_after_muse_s_own_is_a_wrapper_s_and_does_not_hide_a_1_4_12"
+runs = ["muse-lib"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/muse/version.rs"
+find = '''
+    let (numbers, build) = line.strip_prefix("Muse Code ")?.split_once(' ')?;
+'''
+replace = '''
+    let (numbers, build) = line.trim().strip_prefix("Muse Code ")?.split_once(' ')?;
+'''
+
+# P2 A1 round 2: the pin is its line and its own line ending, nothing trimmed around it.
+[[plant]]
+name = "muse: a pin with blank lines around it is read as a pin"
+meant = "a_pin_with_blank_lines_around_it_is_no_pin_and_the_launcher_decides"
+runs = ["muse-lib"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/muse/version.rs"
+find = '''
+    let line = text
+        .strip_suffix("\r\n")
+        .or_else(|| text.strip_suffix('\n'))
+        .unwrap_or(&text);
+'''
+replace = '''
+    let line = text.trim();
+'''

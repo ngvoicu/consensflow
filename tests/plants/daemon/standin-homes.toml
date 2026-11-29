@@ -66,25 +66,6 @@ replace = '''    if harness != Harness::Muse {
     }'''
 
 [[plant]]
-name = "standin homes: Log begins by reading Pi providers"
-meant = "standin_isolation_log_begin_never_reads_a_decoy_pi_auth"
-runs = ["standin-home-unit"]
-
-[[plant.edit]]
-file = "crates/cf-e2e/src/live/agents.rs"
-find = '''    asked_with(requested, None, super::keychain::live_case(), pi_providers)'''
-replace = '''    let _ = pi_providers();
-    asked_with(requested, None, super::keychain::live_case(), pi_providers)'''
-
-[[plant.edit]]
-file = "crates/cf-e2e/src/live/agents.rs"
-find = '''    assert!(
-        super::keychain::live_case(),
-        "stand-in run attempted Pi provider lookup"
-    );'''
-replace = '''    // The plant lets provider discovery read the stand-in's decoy.'''
-
-[[plant]]
 name = "standin homes: audit lookup may open an unowned file"
 meant = "standin_isolation_unowned_audit_file_is_refused_before_it_is_opened"
 runs = ["standin-home-unit"]
@@ -116,8 +97,8 @@ runs = ["standin-home-unit"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/standin_process.rs"
-find = '''        !launchers.iter().any(|home| same_or_inside(folder, home))'''
-replace = '''        !launchers.iter().any(|_home| false)'''
+find = '''        !launchers.iter().any(|home| may_reach(folder, home)) && safe_path_entry(folder, forbidden)'''
+replace = '''        !launchers.iter().any(|_home| false) && safe_path_entry(folder, forbidden)'''
 
 [[plant]]
 name = "standin homes: Muse launcher search enters an inherited harness home"
@@ -126,9 +107,10 @@ runs = ["standin-home-unit"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/standin_process.rs"
-find = '''    let forbidden = INHERITED_HARNESS_HOMES
-        .get()
-        .unwrap_or_else(|| panic!("stand-in inherited homes not recorded"));
+find = '''    let launchers = muse_launcher_roots();
+    if launchers.iter().any(|launcher| launcher == path) {
+        return true;
+    }
     safe_path_entry(path, forbidden)'''
-replace = '''    let _ = path;
+replace = '''    let _ = (path, forbidden);
     true'''

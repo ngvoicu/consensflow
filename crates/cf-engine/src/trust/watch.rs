@@ -51,7 +51,7 @@ pub(super) struct Watch<'a> {
     /// that stayed as it was for [`PRESS_AGAIN_LOOKS`], whose window did not take it.
     pressed_on: Option<PressedOn>,
     /// What the window's folder left out of the project's servers as the watch began.
-    pub(super) chosen: ServersChosen,
+    pub(super) chosen: Option<ServersChosen>,
     /// Whether ConsensFlow pressed into the dialog of new servers, and the servers its
     /// Enter there would use, as the dialog named them.
     pub(super) into_servers: bool,
@@ -82,7 +82,7 @@ impl<'a> Watch<'a> {
         participant: &'a ParticipantView,
         pane: &'a Pane,
         window: &'a Rc<dyn Window>,
-        trusts: Trusts,
+        (trusts, chosen): (Trusts, Option<ServersChosen>),
     ) -> Self {
         let Trusts {
             folder,
@@ -105,7 +105,7 @@ impl<'a> Watch<'a> {
             stuck: false,
             asks_now: None,
             pressed_on: None,
-            chosen: window.servers_chosen(),
+            chosen,
             into_servers: false,
             using: None,
             gone: 0,
@@ -218,7 +218,7 @@ impl Dispatcher {
             && !w.record.window.borrow().trust.asks()
             && owes_first(w.record);
         if no_prompt
-            && w.participant.role == "chief"
+            && w.participant.seat().coordinates()
             && !w.told_no_prompt
             && self.now() - w.began > NO_PROMPT_MS
         {

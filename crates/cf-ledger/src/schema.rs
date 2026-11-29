@@ -12,7 +12,7 @@ use serde_json::json;
 
 use crate::model::LedgerError;
 
-pub const MIGRATIONS: [&str; 43] = [
+pub const MIGRATIONS: [&str; 49] = [
     include_str!("../migrations/0001.sql"),
     include_str!("../migrations/0002.sql"),
     include_str!("../migrations/0003.sql"),
@@ -56,6 +56,12 @@ pub const MIGRATIONS: [&str; 43] = [
     include_str!("../migrations/0041.sql"),
     include_str!("../migrations/0042.sql"),
     include_str!("../migrations/0043.sql"),
+    include_str!("../migrations/0044.sql"),
+    include_str!("../migrations/0045.sql"),
+    include_str!("../migrations/0046.sql"),
+    include_str!("../migrations/0047.sql"),
+    include_str!("../migrations/0048.sql"),
+    include_str!("../migrations/0049.sql"),
 ];
 
 pub const SCHEMA_VERSION: usize = MIGRATIONS.len();
@@ -114,14 +120,21 @@ pub fn migrate(db: &Connection, migrations: &[&str]) -> Result<(), LedgerError> 
                 Ok(())
             })();
             if let Err(cause) = step {
-                let _ = db.execute_batch("ROLLBACK");
-                return Err(cause);
+                return Err(crate::rollback::said(cause, crate::rollback::roll_back(db)));
             }
         }
         Ok(())
     })();
-    db.execute_batch("PRAGMA foreign_keys = ON")?;
-    migrated
+    let restored = db.execute_batch("PRAGMA foreign_keys = ON");
+    match (migrated, restored) {
+        (Err(first), Err(cause)) => Err(LedgerError::AlsoFailed {
+            first: Box::new(first),
+            what: "putting the foreign keys back on",
+            cause,
+        }),
+        (Err(first), Ok(())) => Err(first),
+        (Ok(()), restored) => Ok(restored?),
+    }
 }
 
 /// What the migration to `version` does past its SQL: 0020 writes the head of
@@ -163,7 +176,7 @@ mod tests {
     #[test]
     fn keeps_each_migration_byte_for_byte_as_it_shipped() {
         use sha2::{Digest, Sha256};
-        const SHIPPED: [&str; 43] = [
+        const SHIPPED: [&str; 49] = [
             "51006450d3168c24b6a42ce41afdcf525994957ea22161b4a82f12bf26b65c01",
             "2c6ed236d1829599fbb378164b0c830893fac89eb9780f634688f9ca40f7f0f0",
             "14165bc20e6cb9d4c3c46a81bee45a95b4962ab759f4622aa1cebb8f8edc1ff2",
@@ -207,6 +220,12 @@ mod tests {
             "5474b8f792571bdeb9d878e007c7f6bea77302631426f7fb5f8ad40ab2b0df59",
             "6dc804588d6b156b184773d4ed178827880749f4ad1e47380a2006407b796bc3",
             "1cf8ebe2c486a4327f449110753c1e4d3eea6d56cb99f77f214a1c90f0ec0fe6",
+            "7eb6abb166c8dc0e37ed5f7fb978343abb2fab804aea2b53f142380bd89dc0a8",
+            "a733637c0a5acbda6529cd096eda2031e220c367883ff7cf2a5ee2bb834c2122",
+            "bac6231d6dee99aff8f1ca06f9a58fe2a4041d9c610b04b91438271d3384c823",
+            "4b2ed94816eebc76a0a722d9b1ff28ae0142aa9d35dc0f030a81cae751059372",
+            "9acc8365002017f9a4ba292467847f4115f9776ad06e41f4772d6cebfd16d93f",
+            "4cd376483608f87b752b593c61e22608716e3f83705e548d857f0e0459bd4c1f",
         ];
         // A migration added with no hash would pass by the zip below unpinned.
         assert_eq!(

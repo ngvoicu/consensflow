@@ -61,7 +61,14 @@ const BRIEFED: Shape = Shape {
 /// The flags of `cf task edit`: a brief and a title as any other, and the tier, the tasks it
 /// needs and the tasks that wait for it, which may stand alone.
 const EDIT: Shape = Shape {
-    valued: &[brief::FILE, TITLE, "--tier", "--needs", "--before"],
+    valued: &[
+        brief::FILE,
+        TITLE,
+        "--tier",
+        "--purpose",
+        "--needs",
+        "--before",
+    ],
     ..Shape::TEXT
 };
 
@@ -211,7 +218,7 @@ fn add(
                 .into(),
         ));
     }
-    let untiered = switched.iter().any(|role| !role.tiered);
+    let untiered = switched.iter().any(|role| !role.tiered());
     // Two roles are the board's to refuse, in words that name both.
     if tier.is_none() && after.is_none() && !mine && !untiered && switched.len() < 2 {
         return Err(Failure::Usage(ADD_USAGE.into()));
@@ -362,7 +369,23 @@ fn add_plan(words: &Split, given: &[OsString], board: &Board) -> Result<Said, Fa
         let name = section["name"].as_str().unwrap_or_default();
         let number = js::text(task.get("task").and_then(|task| task.get("number")));
         let brief = section["body"].as_str().unwrap_or_default();
-        output.push(format!("{name} → T-{number}"));
+        let fell = match task.get("asked") {
+            None | Some(Value::Null) => String::new(),
+            asked => {
+                let role =
+                    cf_ledger::roles::asked(|field| section.get(field) == Some(&Value::Bool(true)))
+                        .first()
+                        .map_or(cf_ledger::roles::unasked(), |role| *role);
+                format!(
+                    " (no {} {} is on the staff, so the nearest tier, {}{})",
+                    js::text(asked),
+                    role.name,
+                    js::text(task.get("tier")),
+                    held_by(task)
+                )
+            }
+        };
+        output.push(format!("{name} → T-{number}{fell}"));
         if gated && !js::truthy(section.get("self")) {
             output.push(format!(
                 "T-{number}: The human approves each message before it moves."
@@ -541,10 +564,9 @@ fn plan_section(name: &str, flags: &[String], brief: &str) -> Result<Value, Fail
             "you are already at it: do it now, or give it --needs T-3".into(),
         ));
     }
-    let untiered = switched.iter().any(|role| !role.tiered);
-    if tier.is_none() && after.is_none() && !mine && !untiered && switched.len() < 2 {
-        return Err(Failure::Usage(ADD_USAGE.into()));
-    }
+    // A section's tier is the board's to ask for, not the CLI's: a plan an earlier version took
+    // under a key replays its saved answer before any section is checked.
+    let untiered = switched.iter().any(|role| !role.tiered());
     let text = if words.given(brief::FILE) {
         let file = words
             .value(brief::FILE)?
@@ -617,7 +639,10 @@ fn decide_many(
             .get("dropped")
             .and_then(Value::as_array)
             .map_or_else(String::new, |dropped| went_with_it(dropped));
-        lines.push(format!("{}{running}{dropped}", task_line(task)));
+        let withdrawn = result.get("resultQueued").map_or_else(String::new, |_| {
+            result_still_queued(number, &board.cf().to_string())
+        });
+        lines.push(format!("{}{running}{dropped}{withdrawn}", task_line(task)));
     }
     Ok(Said::new(answer.into_value(), lines.join("\n")))
 }
@@ -644,7 +669,7 @@ const LIST: Shape = Shape {
 /// one is over. The chief's lane never is, and a lane with no task, which the
 /// list never prints, is none either.
 fn is_idle(lane: &Value, tasks: &[Value]) -> bool {
-    js::text(lane.get("role")) != "chief"
+    !cf_proto::seat::Seat::of(&js::text(lane.get("role"))).coordinates()
         && !tasks.is_empty()
         && tasks
             .iter()
@@ -797,7 +822,12 @@ fn get(number: u64, rest: &[String], board: &Board) -> Result<Said, Failure> {
             Some(brief) => format!("{brief}\n\n{thread}"),
             None => thread,
         };
-        let text = format!("{}\n\n{body}", task_head(&task));
+        let queued = if task.get("resultQueued") == Some(&Value::Bool(true)) {
+            "\nIts result is still queued for you."
+        } else {
+            ""
+        };
+        let text = format!("{}{queued}\n\n{body}", task_head(&task));
         let answers = waiting_answers(messages);
         return Ok(Said::new(task, text).having_written("task", answers));
     };
@@ -820,9 +850,13 @@ fn moved(
         .value("--tier")?
         .filter(|_| action == "edit")
         .map(str::to_owned);
+    let purpose = words
+        .value("--purpose")?
+        .filter(|_| action == "edit")
+        .map(str::to_owned);
     let needs = links_of("--needs", &words, action)?;
     let before = links_of("--before", &words, action)?;
-    let alone = tier.is_some() || needs.is_some() || before.is_some();
+    let alone = tier.is_some() || purpose.is_some() || needs.is_some() || before.is_some();
     let title = new_title(&words)?;
     let text = brief::brief_of(&words, given, input)?;
     // An edit with a title and nothing else changes the title alone.
@@ -840,13 +874,13 @@ fn moved(
         };
         return Err(Failure::Usage(match action {
             "edit" => format!(
-                "cf task edit T-{number} \"{what}\", or --tier <tier>, --needs T-4 or --before T-9"
+                "cf task edit T-{number} \"{what}\", or --tier <tier> [--purpose <purpose>], --needs T-4 or --before T-9"
             ),
             _ => format!("cf task {action} T-{number} \"{what}\""),
         }));
     }
     // What the words that send a window on say of themselves.
-    let sent = if (briefed || action == "pause") && !text.is_empty() {
+    let sent = if (briefed || action == "pause") && action != "resume" && !text.is_empty() {
         format!("\n{}", brief::sent(number, &text))
     } else {
         String::new()
@@ -858,6 +892,9 @@ fn moved(
     }
     if let Some(tier) = &tier {
         body.insert("tier".into(), tier.as_str().into());
+    }
+    if let Some(purpose) = &purpose {
+        body.insert("purpose".into(), purpose.as_str().into());
     }
     if let Some(needs) = &needs {
         body.insert("needs".into(), needs.clone());
@@ -882,6 +919,12 @@ fn moved(
         Some(running) => still_running(number, running),
         None => String::new(),
     };
+    let resume_gated = answer
+        .value()
+        .get("message")
+        .and_then(|message| message.get("state"))
+        .and_then(Value::as_str)
+        == Some("gated");
     let task = answer.take("task")?;
     // A resume's line names no title, so a new one is said.
     let titled = title.as_ref().map_or_else(String::new, |title| {
@@ -911,10 +954,13 @@ fn moved(
             pause_withdrew(answer.value().get("toldWithdrawn"))
         ),
         "resume" if task.get("state").and_then(Value::as_str) == Some("open") => format!(
-            "T-{number} is back on the board for {}: the window that had it has ended.{titled}",
+            "T-{number} is back on the board for {}: the window that had it has ended. Your words are in its brief.{titled}",
             a_pool(task.get("pool"), task.get("tier"))
         ),
-        "resume" => format!("T-{number} resumes in @{} with your words.{titled}", js::text(task.get("assignee"))),
+        "resume" => {
+            let approval = if resume_gated { " The human must approve them first." } else { "" };
+            format!("T-{number}: your resume words are queued for @{}'s window and go in when it stops.{approval}{titled}", js::text(task.get("assignee")))
+        }
         "finish" => {
             let count = |field: &str| answer.value().get(field).and_then(Value::as_u64);
             let withdrawn = match answer.value().get("toldWithdrawn") {
@@ -950,7 +996,11 @@ fn moved(
         "accept" => format!("{}{running}", task_line(&task)),
         _ => format!("{}{dropped}", task_line(&task)),
     };
-    Ok(Said::new(task, format!("{said}{sent}")))
+    let withdrawn = match answer.value().get("resultQueued") {
+        Some(_) => result_still_queued(number, &board.cf().to_string()),
+        None => String::new(),
+    };
+    Ok(Said::new(task, format!("{said}{sent}{withdrawn}")))
 }
 
 /// The members of the tier a task went to when nobody held the one asked, as `: @anubis`.
@@ -1085,6 +1135,13 @@ fn new_title(words: &Split) -> Result<Option<String>, Failure> {
             "{TITLE} takes the new title: {TITLE} \"…\""
         ))),
     }
+}
+
+/// What a decision on a task says when its result was still queued for the caller: the
+/// decision withdrew it, and `cf task get` has it. It does not say the window never had it:
+/// after a restart, recovery queues again a paste the window may have taken.
+fn result_still_queued(number: u64, cf: &str) -> String {
+    format!("\nT-{number}'s result was still queued for this window; read it with: {cf} task get T-{number}")
 }
 
 /// What an accept says of the background work the task's window was counted running when
@@ -1864,40 +1921,132 @@ and 2 idle sessions (`cf task list --all`)";
         });
     }
 
-    /// The four roles of spec new-roles are asked for by their switches, take no tier, and the
-    /// receipt names each by its name.
+    /// The four roles of spec new-roles are asked for by their switches and a tier (the staff as
+    /// slots), and the receipt names each by its name. With no tier, `cf` prints the usage whose
+    /// lines name each role's tiers, and posts nothing.
     #[test]
-    fn the_four_new_roles_are_asked_for_by_their_switches_and_named_by_their_rows() {
+    fn the_four_new_roles_are_asked_for_by_their_switches_and_a_tier_and_named_by_their_rows() {
         for (switch, field, pool, named) in [
-            ("--frontend", "frontend", "frontend", "a frontend designer"),
-            ("--architect", "architect", "architect", "an architect"),
-            ("--research", "research", "researcher", "a researcher"),
-            ("--integrate", "integrate", "integrator", "an integrator"),
+            (
+                "--frontend",
+                "frontend",
+                "frontend",
+                "a standard frontend designer",
+            ),
+            (
+                "--architect",
+                "architect",
+                "architect",
+                "a standard architect",
+            ),
+            (
+                "--research",
+                "research",
+                "researcher",
+                "a standard researcher",
+            ),
+            (
+                "--integrate",
+                "integrate",
+                "integrator",
+                "a standard integrator",
+            ),
         ] {
             let answer = json!({
                 "task": { "number": 3, "state": "open", "assignee": null, "requester": "chief",
-                    "title": "Do it", "blockedBy": [], "pool": pool, "tier": null },
+                    "title": "Do it", "blockedBy": [], "pool": pool, "tier": "standard" },
                 "message": null, "gated": false,
             });
-            let (posted, said) = added(&[switch, "Do it"], &answer);
+            let (posted, said) = added(&[switch, "--tier", "standard", "Do it"], &answer);
             assert_eq!(
                 posted,
-                Some(json!({ field: true, "body": "Do it" })),
+                Some(json!({ field: true, "tier": "standard", "body": "Do it" })),
                 "{switch}"
             );
             assert_eq!(
                 said,
                 format!("T-3 is on the board for {named}; it starts in a new window of one, and its result arrives in your inbox.\nT-3: sent 5 characters, ending \"Do it\".")
             );
-            // A tier given with it goes to the board, which refuses it in the role's name: `cf`
-            // drops nothing it was asked.
-            let (posted, _) = added(&[switch, "--tier", "light", "Do"], &answer);
-            assert_eq!(
-                posted,
-                Some(json!({ field: true, "tier": "light", "body": "Do" })),
-                "{switch} with a tier"
+            // With no tier, the usage is printed, whose lines name each role's tiers.
+            let api = scripted(vec![]);
+            let given: Vec<OsString> = [switch, "Do it"].iter().map(OsString::from).collect();
+            let words: Vec<String> = [switch, "Do it"]
+                .iter()
+                .map(|word| (*word).to_owned())
+                .collect();
+            let refused = add(
+                &words,
+                &given,
+                &Board::new(Some(&api.url), "tok"),
+                &mut std::io::empty(),
+            );
+            assert!(
+                matches!(&refused, Err(Failure::Usage(usage)) if usage == ADD_USAGE && usage.contains("<critical|complex|standard|light>")),
+                "{switch}: not the usage"
+            );
+            assert!(
+                api.received().is_empty(),
+                "{switch}: nothing is asked of the board"
             );
         }
+    }
+
+    /// A plan's answer says each section's destination: a Complex request that fell to Standard
+    /// reads Standard (the tier it went to, kept with the key), never the tier asked.
+    #[test]
+    fn a_plan_section_that_fell_says_the_tier_it_went_to_and_never_the_one_it_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("plan.md");
+        std::fs::write(
+            &file,
+            "=== check --test --tier complex\nRun it\n=== build --tier standard\nBuild it\n",
+        )
+        .unwrap();
+        let answer = json!({
+            "tasks": [
+                { "name": "check", "task": { "number": 5 }, "tier": "standard", "asked": "complex", "heldBy": ["tess"] },
+                { "name": "build", "task": { "number": 6 }, "tier": "standard" },
+            ],
+            "gated": false,
+        });
+        let api = scripted(vec![reply(201, answer)]);
+        let words = vec!["--plan".to_owned(), file.display().to_string()];
+        let given: Vec<OsString> = words.iter().map(OsString::from).collect();
+        let said = add(
+            &words,
+            &given,
+            &Board::new(Some(&api.url), "tok"),
+            &mut std::io::empty(),
+        )
+        .unwrap();
+        assert!(
+            said.text.contains(
+                "check → T-5 (no complex tester is on the staff, so the nearest tier, standard: @tess)"
+            ),
+            "{}",
+            said.text
+        );
+        assert!(said.text.contains("build → T-6\n"), "{}", said.text);
+        assert!(
+            !said.text.contains("check → T-5 for a complex"),
+            "{}",
+            said.text
+        );
+    }
+
+    /// `cf task edit T-n --tier critical --purpose …` posts the purpose beside the tier.
+    #[test]
+    fn an_edit_posts_its_purpose_beside_critical() {
+        let answer = json!({ "task": card(2, "open", None) });
+        let (posted, _) = edited(
+            &["T-2", "--tier", "critical", "--purpose", "critical-review"],
+            "",
+            &answer,
+        );
+        assert_eq!(
+            posted[0].1,
+            Some(json!({ "tier": "critical", "purpose": "critical-review" }))
+        );
     }
 
     /// The review of T-1441 (T-1453): `cf task add` sent `--self` or `--after` before any role,
@@ -2144,6 +2293,124 @@ and 2 idle sessions (`cf task list --all`)";
         );
     }
 
+    #[test]
+    fn a_get_and_a_list_say_when_the_result_is_queued_for_this_window() {
+        let mut queued = card(3, "done", Some("zeus"));
+        queued["resultQueued"] = json!(true);
+        let plain = card(4, "done", Some("zeus"));
+        let api = scripted(vec![reply(
+            200,
+            json!({ "open": [], "lanes": [lane("zeus", "worker", &[queued.clone(), plain])] }),
+        )]);
+        let board = Board::new(Some(&api.url), "tok");
+        let words = vec!["list".to_owned()];
+        let given: Vec<OsString> = words.iter().map(OsString::from).collect();
+        let listed = command(&words, &given, &board, &mut "".as_bytes())
+            .ok()
+            .unwrap()
+            .text;
+        assert!(
+            listed.contains("T-3 [done · result queued] @zeus"),
+            "{listed}"
+        );
+        assert!(listed.contains("T-4 [done] @zeus"), "{listed}");
+        let mut with_thread = queued;
+        with_thread["messages"] = json!([]);
+        let api = scripted(vec![reply(200, json!({ "task": with_thread }))]);
+        let board = Board::new(Some(&api.url), "tok");
+        let words = vec!["get".to_owned(), "T-3".to_owned()];
+        let given: Vec<OsString> = words.iter().map(OsString::from).collect();
+        let got = command(&words, &given, &board, &mut "".as_bytes())
+            .ok()
+            .unwrap()
+            .text;
+        assert!(
+            got.contains("\nIts result is still queued for you.\n"),
+            "{got}"
+        );
+    }
+
+    #[test]
+    fn a_decision_says_when_its_result_was_still_queued_for_this_window() {
+        let said = |verb: &str, state: &str, queued: bool| {
+            let mut answer = json!({ "task": card(3, state, Some("zeus")) });
+            if queued {
+                answer["resultQueued"] = json!(true);
+            }
+            let api = scripted(vec![reply(200, answer)]);
+            let mut words = vec![verb.to_owned(), "T-3".to_owned()];
+            if verb == "reopen" {
+                words.push("More".to_owned());
+            }
+            let given: Vec<OsString> = words.iter().map(OsString::from).collect();
+            command(
+                &words,
+                &given,
+                &Board::new(Some(&api.url), "tok"),
+                &mut "".as_bytes(),
+            )
+            .ok()
+            .map(|said| said.text)
+            .unwrap()
+        };
+        for (verb, state) in [
+            ("accept", "accepted"),
+            ("cancel", "cancelled"),
+            ("reopen", "working"),
+        ] {
+            let plain = said(verb, state, false);
+            assert!(!plain.contains("still queued"), "{verb}: {plain}");
+            assert_eq!(
+                said(verb, state, true),
+                format!("{plain}\nT-3's result was still queued for this window; read it with: cf task get T-3"),
+                "{verb}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_bulk_decision_says_of_exactly_the_tasks_whose_results_were_still_queued() {
+        for (verb, state) in [("accept", "accepted"), ("cancel", "cancelled")] {
+            let results: Vec<Value> = [(3, false), (4, true), (5, false), (6, true)]
+                .iter()
+                .map(|&(number, queued)| {
+                    let mut result = json!({ "task": card(number, state, Some("zeus")) });
+                    if queued {
+                        result["resultQueued"] = json!(true);
+                    }
+                    result
+                })
+                .collect();
+            let api = scripted(vec![reply(200, json!({ "tasks": results }))]);
+            let words: Vec<String> = [verb, "T-3", "T-4", "T-5", "T-6"]
+                .iter()
+                .map(|word| (*word).to_owned())
+                .collect();
+            let given: Vec<OsString> = words.iter().map(OsString::from).collect();
+            let said = command(
+                &words,
+                &given,
+                &Board::new(Some(&api.url), "tok"),
+                &mut "".as_bytes(),
+            )
+            .ok()
+            .map(|said| said.text)
+            .unwrap();
+            let warned: Vec<&str> = said
+                .lines()
+                .filter(|line| line.contains("still queued"))
+                .collect();
+            assert_eq!(
+                warned,
+                [
+                    "T-4's result was still queued for this window; read it with: cf task get T-4",
+                    "T-6's result was still queued for this window; read it with: cf task get T-6",
+                ],
+                "{verb}: {said}"
+            );
+        }
+    }
+
     /// What `cf task edit words…` posted and printed, the board answering with `answer`.
     fn edited(
         words: &[&str],
@@ -2229,7 +2496,7 @@ and 2 idle sessions (`cf task list --all`)";
             &mut std::io::empty(),
         );
         assert!(
-            matches!(&said, Err(Failure::Usage(usage)) if usage == "cf task edit T-2 \"the new brief\", or --tier <tier>, --needs T-4 or --before T-9"),
+            matches!(&said, Err(Failure::Usage(usage)) if usage == "cf task edit T-2 \"the new brief\", or --tier <tier> [--purpose <purpose>], --needs T-4 or --before T-9"),
             "a usage line was expected"
         );
         assert!(api.received().is_empty());

@@ -162,7 +162,7 @@ impl Ledger {
                 let Some(task) = task else { return Ok(false); };
                 store.db.execute("INSERT INTO question_resume_anchor (participant_id, task_id) VALUES (?1, ?2)", rusqlite::params![window, task])?;
                 let anchor = -store.db.last_insert_rowid();
-                store.db.execute("INSERT INTO question_holding (participant_id, task_id, first_brief_id, last_brief_id, closed, run_id) VALUES (?1, ?2, ?3, ?3, 0, ?4)", rusqlite::params![window, task, anchor, store.question_run])?;
+                crate::holding::put_holding(store, window, task, anchor, 0, None, None)?;
                 return Ok(true);
             };
             if !holding.resumable || holding.task_number != number {
@@ -258,7 +258,7 @@ impl Ledger {
                         in_flight,
                     )?);
                     store.db.execute(
-                        "UPDATE question_holding SET closed = 2 WHERE participant_id = ?1 AND task_id = ?2 AND first_brief_id = ?3 AND closed = 1",
+                        "UPDATE question_holding SET closed = 2, ended_at = NULL WHERE participant_id = ?1 AND task_id = ?2 AND first_brief_id = ?3 AND closed = 1",
                         rusqlite::params![window, h.task_id, h.first_brief],
                     )?;
                 }
@@ -321,6 +321,14 @@ impl Ledger {
         crate::waiting_questions::remind(&mut self.store, project, question, previous, note)
     }
 
+    /// Why `message`, a reminder, is not shown to its recipient now: not listed,
+    /// served or received ([`Ledger::readable_inbox`], [`Ledger::receive_read`]).
+    /// None for a reminder it is shown, and for any other message. Asking changes
+    /// nothing.
+    pub fn reminder_withheld(&self, message: i64) -> Result<Option<crate::Withheld>, LedgerError> {
+        crate::waiting_questions::withheld(&self.store, message)
+    }
+
     /// One message, or none.
     pub fn message(&self, id: i64) -> Result<Option<MessageView>, LedgerError> {
         self.store.message(id)
@@ -343,6 +351,16 @@ impl Ledger {
         #[cfg(feature = "test-support")]
         self.watched("note", None)?;
         messages::note(&mut self.store, project_id, note)
+    }
+
+    /// A note that reports the ended turn `turn` of a window (see `questions_to_report`).
+    pub fn report_note(
+        &mut self,
+        project_id: i64,
+        note: &NewNote,
+        turn: &str,
+    ) -> Result<MessageView, LedgerError> {
+        messages::report_note(&mut self.store, project_id, note, turn)
     }
 
     /// A note from ConsensFlow that asks its reader no decision: to a chief it is shown, not
@@ -511,16 +529,17 @@ impl Ledger {
     }
 
     /// ConsensFlow tells `to` that T-`number` is held with `handle` because its
-    /// account is unavailable for `because` (MUS-23): no reset, only the human's word.
+    /// account is unavailable (MUS-23): no reset, only the human's word. What it was is said
+    /// from the closed `form` alone (T-2367).
     pub fn note_hold_unavailable(
         &mut self,
         project_id: i64,
         to: &str,
         number: i64,
         handle: &str,
-        because: &str,
+        form: Option<cf_proto::hold::HoldForm>,
     ) -> Result<MessageView, LedgerError> {
-        messages::note_hold_unavailable(&mut self.store, project_id, to, number, handle, because)
+        messages::note_hold_unavailable(&mut self.store, project_id, to, number, handle, form)
     }
 
     /// ConsensFlow tells `to` that T-`number` is held with `handle` because its model was busy,
@@ -580,18 +599,72 @@ impl Ledger {
         messages::ask(&mut self.store, project_id, question)
     }
 
+    /// The handle of T-`number`'s decider: its requester while that is a coordinator still in
+    /// the project, else the chief; with no task, the chief.
+    pub fn task_decider(&self, project: i64, number: Option<i64>) -> Result<String, LedgerError> {
+        let task = number
+            .map(|number| self.store.task_row(project, number))
+            .transpose()?;
+        crate::actor::question_recipient(&self.store, project, task.map(|task| task.id))
+    }
+
+    /// [`Ledger::ask`] put to `to`: with [`crate::QuestionTo::TaskGiver`], a member's question
+    /// goes to the decider of the task its window holds now (`question.to` is not read).
+    pub fn ask_to(
+        &mut self,
+        project_id: i64,
+        question: &NewQuestion,
+        to: &crate::QuestionTo,
+    ) -> Result<MessageView, LedgerError> {
+        Ok(messages::ask_placed(&mut self.store, project_id, question, to, None)?.0)
+    }
+
     /// Place a window request and choose its holding in the same transaction.
+    /// `asked_at` is when the asking process began (ms on the ledger's clock),
+    /// and binds the question to the window's holding of that moment; without
+    /// it the question is the holding's at its arrival. `idle_generation` is the
+    /// last brief of a holding the asking token was made beside and not given. The holding
+    /// chosen is the question's binding, and with [`crate::QuestionTo::TaskGiver`] its recipient
+    /// is that holding's decider (`question.to` is then not read).
+    #[allow(clippy::too_many_arguments)]
     pub fn ask_from_window(
         &mut self,
         project: i64,
         window: i64,
         question: &NewQuestion,
+        to: &crate::QuestionTo,
         observed: Option<crate::WindowHolding>,
         launch_task: Option<(i64, i64)>,
+        stamp: crate::QuestionStamp,
     ) -> Result<MessageView, LedgerError> {
+        let (asked_at, idle_generation) = (stamp.asked_at, stamp.idle_generation);
         self.store.write(|store| {
             let current = crate::holding::of(store, window)?;
-            let selected = if let Some(old) = observed {
+            let mut replaced = None;
+            let selected = if let Some(at) = asked_at {
+                // A stamp later than the arrival counts as the arrival: it is later than
+                // every bound a holding has too, as the arrival is.
+                match crate::holding::placed_at(store, window, at, idle_generation)? {
+                    crate::holding::Placed::Current => match current {
+                        Some(h) if crate::holding::matches(store, window, Some(h.task_id), Some(h.first_brief))? => Some(h),
+                        Some(h) => return Err(crate::holding::window_task_refusal(store, window, h.task_id)?),
+                        None => None,
+                    },
+                    crate::holding::Placed::Taskless => {
+                        if current.is_none() {
+                            if let Some((task, _number)) = launch_task {
+                                return Err(crate::holding::window_task_refusal(store, window, task)?);
+                            }
+                        }
+                        None
+                    }
+                    crate::holding::Placed::Replaced { task, first } => {
+                        replaced = Some((task, first));
+                        None
+                    }
+                    crate::holding::Placed::Refused(refusal) => return Err(refusal),
+                }
+            } else if let Some(old) = observed {
                 if crate::holding::matches(store, window, Some(old.task_id), Some(old.first_brief))? {
                     Some(old)
                 } else {
@@ -617,11 +690,17 @@ impl Ledger {
             };
             let mut placed = question.clone();
             placed.task = selected.map(|h| h.task_number);
-            let message = messages::ask(store, project, &placed)?;
-            if selected.is_none() {
-                store.db.execute("UPDATE question_binding SET task_id = NULL, first_brief_id = NULL WHERE question_id = ?", [message.id])?;
+            if let Some((task, _)) = replaced {
+                placed.task = Some(store.db.query_row("SELECT number FROM task WHERE id = ?", [task], |r| r.get(0))?);
             }
-            Ok(message)
+            // The holding is resolved before the question is written: its binding, and its
+            // recipient, are that holding's.
+            let bound = match (replaced, selected) {
+                (Some((task, first_brief)), _) => crate::holding::Bound::Task { task, first_brief },
+                (None, Some(_)) => crate::holding::bound_now(store, window)?,
+                (None, None) => crate::holding::Bound::Taskless,
+            };
+            Ok(messages::ask_placed(store, project, &placed, to, Some(bound))?.0)
         })
     }
 
@@ -860,6 +939,17 @@ impl Ledger {
         messages::begin_delivery(&mut self.store, message_id, Some(look))
     }
 
+    /// The questions a participant's window has open on a task that the turn which just ended
+    /// is to be reported on (see `questions_to_report`). Empty otherwise.
+    pub fn questions_to_report(
+        &self,
+        participant_id: i64,
+        task_id: i64,
+        turn: &str,
+    ) -> Result<Vec<i64>, LedgerError> {
+        messages::questions_to_report(&self.store, task_id, participant_id, turn)
+    }
+
     /// The newest message pasted into a participant's window about a task and proved.
     pub fn last_pasted(
         &self,
@@ -948,6 +1038,24 @@ impl Ledger {
                 .exists([message_id])?;
             if delivering {
                 crate::holding::hand_brief(store, message_id)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// A request with the token a window was launched with proves its process
+    /// ran with this brief, which may be before the host acknowledges the open:
+    /// the holding it makes began with the brief's admission.
+    pub fn question_launch_handed_over(&mut self, message_id: i64) -> Result<(), LedgerError> {
+        self.store.write(|store| {
+            let delivering = store
+                .db
+                .prepare(
+                    "SELECT 1 FROM message WHERE id = ? AND kind = 'task' AND state = 'delivering'",
+                )?
+                .exists([message_id])?;
+            if delivering {
+                crate::holding::hand_brief_launched(store, message_id)?;
             }
             Ok(())
         })
@@ -1264,5 +1372,15 @@ impl Ledger {
     /// A participant's messages, newest first, at most `limit` (Node's default: 100).
     pub fn inbox(&self, participant_id: i64, limit: i64) -> Result<Vec<MessageView>, LedgerError> {
         messages::inbox(&self.store, participant_id, limit)
+    }
+
+    /// [`Ledger::inbox`] as its owner reads it: no reminder it is not shown
+    /// ([`Ledger::reminder_withheld`]), and `limit` counts what is shown.
+    pub fn readable_inbox(
+        &self,
+        participant_id: i64,
+        limit: usize,
+    ) -> Result<Vec<MessageView>, LedgerError> {
+        crate::messages::readable_inbox(&self.store, participant_id, limit)
     }
 }

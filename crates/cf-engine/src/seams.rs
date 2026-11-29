@@ -111,12 +111,16 @@ pub trait Credentials {
 }
 
 /// The daemon's trace: a line for each change at a window and each project
-/// deleted, and a deleted project's lines forgotten. Sync, and called inside
-/// a ledger write too.
+/// deleted, and a deleted project's lines forgotten. A line is told where it
+/// is said, inside a ledger write too, and never waits.
 pub trait Trace {
     fn line(&self, line: TraceLine);
-    /// Drops the project's lines, or says why some stayed in the file.
-    fn forget(&self, project: i64) -> Result<(), String>;
+    /// Drops the project's lines, after every line told before it, then writes
+    /// `notice`, the line that says the project was deleted, in the same job: a
+    /// daemon that stops after this was called has the notice in the trace. The work
+    /// ends with `Ok` only once the lines are gone from every file and that is on
+    /// the disk, or says why some stayed.
+    fn forget(&self, project: i64, notice: TraceLine) -> Work<'_, Result<(), String>>;
 }
 
 /// What the engine writes to the daemon's log: what failed apart from
@@ -151,12 +155,16 @@ pub trait AppSettings {
 /// The text each role's window starts with (`roles`), or why it has none,
 /// which fails its launch. A chief whose project has specs on is given them
 /// ([`ProjectSpecs`]), and with them the section its text has of them; every
-/// other window is given none.
+/// other window is given none. A chief's text has the lines of the roles `held`, which are
+/// those of its staff table, but for a text that says the roles a running chief holds now
+/// beside the table its window launched with (`role_news`); a member's has no lines of
+/// roles, whatever is given.
 pub trait Roles {
     fn instructions(
         &self,
         participant: &ParticipantView,
         project: &ProjectView,
+        held: &[&str],
         specs: Option<&ProjectSpecs<'_>>,
     ) -> Result<String, String>;
 
@@ -196,15 +204,24 @@ impl ScreenPermissions {
 /// configuration, never written).
 pub trait ComputerUse {
     /// ConsensFlow's permissions; none on a system where no harness's computer
-    /// use runs (Claude Code has none outside macOS).
-    fn permissions(&self) -> Option<ScreenPermissions>;
+    /// use runs (Claude Code has none outside macOS). Asked of the system, which can
+    /// wait for good: a call that never holds the engine's thread, and that says
+    /// [`Waited`] where the system gave no answer in its limit (T-2203).
+    fn permissions(&self) -> Work<'_, Result<Option<ScreenPermissions>, Waited>>;
     /// Whether Claude Code's computer use is on for a window opened in
     /// `directory`, and the folder it is kept under.
-    fn claude(&self, directory: &str) -> cf_harness::claude::computer_use::ComputerUse;
+    fn claude<'a>(
+        &'a self,
+        directory: &'a str,
+    ) -> Work<'a, Result<cf_harness::claude::computer_use::ComputerUse, Waited>>;
     /// Whether Codex's computer use is set up on the machine (the ChatGPT app's
     /// plugin, for every folder; its grants are its own app's).
-    fn codex(&self) -> cf_harness::codex::computer_use::ComputerUse;
+    fn codex(&self) -> Work<'_, Result<cf_harness::codex::computer_use::ComputerUse, Waited>>;
 }
+
+/// A call of the system that gave no answer in the time it was given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Waited(pub std::time::Duration);
 
 /// The adapter for a harness's windows, by the word the ledger names the
 /// harness with: none for one this build opens no windows of.
@@ -243,6 +260,10 @@ pub struct Limits {
     /// still meets every other rule of the gate (the human's keys, the fallback, the fresh
     /// look and its box). False in every daemon.
     pub settle_from_first_look: bool,
+    /// The unit of the tries of a failed turn, in milliseconds (`turn_retry`): its first try
+    /// is due after one unit, its second after four. None at all (0) is no retry: a failed
+    /// turn fails its task at once, as before D3's N35.
+    pub turn_retry_ms: i64,
 }
 
 impl Default for Limits {
@@ -255,6 +276,7 @@ impl Default for Limits {
             max_attempts: 3,
             settle_ms: 3_000,
             settle_from_first_look: false,
+            turn_retry_ms: 30_000,
         }
     }
 }
@@ -275,6 +297,12 @@ pub const ARRIVAL_MS_VARIABLE: &str = "CONSENSFLOW_ARRIVAL_TIMEOUT_MS";
 /// test that runs many deliveries back to back would otherwise wait the settle at
 /// each; nothing in a person's environment sets it.
 pub const SETTLE_MS_VARIABLE: &str = "CONSENSFLOW_SETTLE_MS";
+
+/// The variable that sets the unit of the tries of a refused or failed turn, in milliseconds
+/// (`Limits::turn_retry_ms`); 0 turns the tries off. A rig that fails a turn would otherwise
+/// wait two and a half minutes for it to fail its task; nothing in a person's environment
+/// sets it.
+pub const TURN_RETRY_MS_VARIABLE: &str = "CONSENSFLOW_TURN_RETRY_MS";
 
 /// The variable that sets how long the pane host has to answer a window's open, in
 /// milliseconds. A test of an open the host answers late would otherwise hold it a
@@ -302,6 +330,11 @@ impl Limits {
                 .and_then(|text| text.parse::<i64>().ok())
                 .filter(|ms| *ms >= 0)
                 .unwrap_or(default.settle_ms),
+            turn_retry_ms: env
+                .text(TURN_RETRY_MS_VARIABLE)
+                .and_then(|text| text.parse::<i64>().ok())
+                .filter(|ms| *ms >= 0)
+                .unwrap_or(default.turn_retry_ms),
             ..default
         }
     }
@@ -330,6 +363,12 @@ impl Limits {
                 self.settle_ms,
                 default.settle_ms,
                 SETTLE_MS_VARIABLE,
+            ),
+            (
+                "turn retry unit",
+                self.turn_retry_ms,
+                default.turn_retry_ms,
+                TURN_RETRY_MS_VARIABLE,
             ),
         ]
         .into_iter()
@@ -521,6 +560,7 @@ mod tests {
                 max_attempts: 3,
                 settle_ms: 3_000,
                 settle_from_first_look: false,
+                turn_retry_ms: 30_000,
             },
             "each variable sets its own wait and nothing else"
         );

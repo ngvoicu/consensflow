@@ -110,11 +110,11 @@ runs = ["hm-ledger-members"]
 [[plant.edit]]
 file = "crates/cf-ledger/src/staff.rs"
 find = '''
-                 ORDER BY id DESC LIMIT 1",
+                 ORDER BY id DESC LIMIT 1"),
 '''
 replace = '''
                    AND 0
-                 ORDER BY id DESC LIMIT 1",
+                 ORDER BY id DESC LIMIT 1"),
 '''
 
 [[plant]]
@@ -140,10 +140,10 @@ runs = ["hm-daemon-members"]
 [[plant.edit]]
 file = "crates/cf-daemon/src/page/staff.rs"
 find = '''
-    if designer && harness != Harness::Codex {
+    if designer && !draws_images(harness) {
 '''
 replace = '''
-    if designer && harness != Harness::Codex && false {
+    if designer && !draws_images(harness) && false {
 '''
 
 [[plant]]
@@ -182,7 +182,8 @@ runs = ["hm-daemon-tasks"]
 [[plant.edit]]
 file = "crates/cf-daemon/src/api/routes/tasks.rs"
 find = '''
-        if participant.harness.is_some() && (participant.role == "chief" || participant.name_apart)
+        if participant.harness.is_some()
+            && (participant.seat().coordinates() || participant.name_apart)
 '''
 replace = '''
         if participant.harness.is_some() && false
@@ -237,15 +238,8 @@ runs = ["hm-e2e-wrapper"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/live/machine/wrapper.rs"
-find = '''
-        [
-            STAND_IN_WORKER_MODEL,
-            STAND_IN_CHIEF_MODEL,
-            STAND_IN_MEMBER_MODEL
-        ]
-        .join(" | "),'''
-replace = '''
-        [STAND_IN_WORKER_MODEL, STAND_IN_CHIEF_MODEL].join(" | "),'''
+find = '''        stand_in_words(names).join(" | "),'''
+replace = '''        stand_in_words(names).into_iter().filter(|word| word != "worker").collect::<Vec<_>>().join(" | "),'''
 
 [[plant]]
 name = "harness models: the chief's effort is not sent"
@@ -269,18 +263,10 @@ prepare = [["node", "app/scripts/bundle-ui.mjs"]]
 
 [[plant.edit]]
 file = "app/ui/core/dialogs.js"
-find = '''      if (!staff.has(_id))'''
-replace = '''      if (!staff.has(`${_id}-${role}`))'''
-
-[[plant.edit]]
-file = "app/ui/core/dialogs.js"
-find = '''        staff.set(_id, {'''
-replace = '''        staff.set(`${_id}-${role}`, {'''
-
-[[plant.edit]]
-file = "app/ui/core/dialogs.js"
-find = '''      const member = staff.get(_id)'''
-replace = '''      const member = staff.get(`${_id}-${role}`)'''
+find = '''    return this.#draft.map((member) => {'''
+replace = '''    return this.#draft
+      .flatMap((member) => member.roles.map((role) => ({ ...member, roles: [role] })))
+      .map((member) => {'''
 
 [[plant]]
 name = "harness models: a member's row says its model's id, not the name its harness gives it"
@@ -430,10 +416,10 @@ runs = ["hm-engine-named"]
 [[plant.edit]]
 file = "crates/cf-engine/src/windows.rs"
 find = '''
-        if participant.role != "chief" && participant.needs_edit {
+        if participant.seat().is_member() && participant.needs_edit {
 '''
 replace = '''
-        if participant.role != "chief" && participant.needs_edit && false {
+        if participant.seat().is_member() && participant.needs_edit && false {
 '''
 
 [[plant]]
@@ -449,8 +435,8 @@ replace = '''  if (false && participant.needsEdit) return ['missing', NEEDS_EDIT
 
 [[plant.edit]]
 file = "app/ui/core/board.js"
-find = '''  if (participant.needsEdit && participant.role !== 'chief') return ['missing', NEEDS_EDIT]'''
-replace = '''  if (false && participant.needsEdit && participant.role !== 'chief') return ['missing', NEEDS_EDIT]'''
+find = '''  if (participant.needsEdit && !coordinates(participant)) return ['missing', NEEDS_EDIT]'''
+replace = '''  if (false && participant.needsEdit && !coordinates(participant)) return ['missing', NEEDS_EDIT]'''
 
 [[plant]]
 name = "harness models: New project drops the chief's effort"
@@ -488,10 +474,10 @@ runs = ["hm-engine-chief-models"]
 [[plant.edit]]
 file = "crates/cf-engine/src/windows.rs"
 find = '''
-        let participant = if participant.role == "chief" && participant.needs_edit {
+        let participant = if participant.seat().coordinates() && participant.needs_edit {
 '''
 replace = '''
-        let participant = if participant.role == "chief" && participant.needs_edit && false {
+        let participant = if participant.seat().coordinates() && participant.needs_edit && false {
 '''
 
 [[plant]]
@@ -543,10 +529,10 @@ prepare = [["node", "app/scripts/bundle-ui.mjs"]]
 [[plant.edit]]
 file = "app/ui/core/board.js"
 find = '''
-  if (participant.needsEdit && participant.role === 'chief') {
+  if (participant.needsEdit && coordinates(participant)) {
 '''
 replace = '''
-  if (false && participant.needsEdit && participant.role === 'chief') {
+  if (false && participant.needsEdit && coordinates(participant)) {
 '''
 
 [[plant]]

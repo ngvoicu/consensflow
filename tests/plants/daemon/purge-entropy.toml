@@ -19,8 +19,8 @@ runs = ["pe-engine"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/dispatcher.rs"
-find = "        if let Err(cause) = self.seams.trace.forget(project) {"
-replace = "        if let Err(cause) = self.seams.trace.forget(project).or(Ok::<(), String>(())) {"
+find = "        if let Err(cause) = forgetting.await {"
+replace = "        if let Err(cause) = forgetting.await.or(Ok::<(), String>(())) {"
 
 [[plant]]
 name = "purge-entropy: the trace says it forgot when a file could not be read or rewritten"
@@ -29,11 +29,11 @@ runs = ["pe-trace"]
 
 [[plant.edit]]
 file = "crates/cf-daemon/src/files/trace.rs"
-find = '''        failed
+find = '''        answer
     }
 }
 '''
-replace = '''        drop(failed);
+replace = '''        drop(answer);
         Ok(())
     }
 }
@@ -49,12 +49,12 @@ file = "crates/cf-engine/src/windows.rs"
 find = '''                return self.launch_failed(record, project, participant, failing, &said);
             }
         };
-        // Boxed, so'''
+        // The stops the plan read as it began'''
 replace = '''                let _ = (&said, failing);
                 return Ok(());
             }
         };
-        // Boxed, so'''
+        // The stops the plan read as it began'''
 
 [[plant]]
 name = "purge-entropy: a launch with no token from the system ends with no word to anyone"

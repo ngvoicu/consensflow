@@ -5,6 +5,7 @@
 //! test says what Node answered, it is what the real API answered the same
 //! request (the probe that printed those answers went with Node's API).
 
+mod deciders;
 mod depth;
 mod own_steps;
 mod verbs;

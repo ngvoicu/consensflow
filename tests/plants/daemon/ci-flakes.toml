@@ -139,13 +139,11 @@ runs = ["stop-busy"]
 [[plant.edit]]
 file = "crates/cf-daemon/src/stop.rs"
 find = '''
-        self.errors.log().info("exit 0");
-        (self.exit)(0);
+        self.errors.log().keep(&format!("exit {code}"));
 '''
 replace = '''
         std::thread::sleep(Duration::from_millis(1_000));
-        self.errors.log().info("exit 0");
-        (self.exit)(0);
+        self.errors.log().keep(&format!("exit {code}"));
 '''
 
 [[plant]]
@@ -166,13 +164,13 @@ runs = ["stop-busy"]
 [[plant.edit]]
 file = "crates/cf-daemon/src/stop.rs"
 find = '''
-        self.errors.log().info("exit 0");
-        (self.exit)(0);
+        let _ = self.errors.log().written(log_within);
+        (self.exit)(code);
 '''
 replace = '''
-        self.errors.log().info("exit 0");
+        let _ = self.errors.log().written(log_within);
         std::thread::sleep(Duration::from_millis(1_000));
-        (self.exit)(0);
+        (self.exit)(code);
 '''
 
 [[plant]]
@@ -183,13 +181,13 @@ runs = ["stop-program"]
 [[plant.edit]]
 file = "crates/cf-daemon/src/stop.rs"
 find = '''
-        self.errors.log().info("exit 0");
-        (self.exit)(0);
+        let _ = self.errors.log().written(log_within);
+        (self.exit)(code);
 '''
 replace = '''
-        self.errors.log().info("exit 0");
+        let _ = self.errors.log().written(log_within);
         std::thread::sleep(Duration::from_millis(1_000));
-        (self.exit)(0);
+        (self.exit)(code);
 '''
 
 [[plant]]
@@ -207,8 +205,14 @@ replace = '''
 
 [[plant.edit]]
 file = "crates/cf-daemon/src/stop.rs"
-find = "        if tokio::time::timeout(DEADLINE, waiting).await.is_err() {"
-replace = "        if tokio::time::timeout(DEADLINE * 2, waiting).await.is_err() {"
+find = '''        if tokio::time::timeout_at(deadline.into(), waiting)
+            .await
+            .is_err()
+        {'''
+replace = '''        if tokio::time::timeout_at((deadline + DEADLINE).into(), waiting)
+            .await
+            .is_err()
+        {'''
 
 [[plant]]
 name = "ci flakes: the connections are waited for a second time before they are dropped"
@@ -230,17 +234,9 @@ runs = ["daemon-lib-stop-open"]
 
 [[plant.edit]]
 file = "crates/cf-daemon/src/stop.rs"
-find = '''
-            self.api.drop_connections();
-        }
-        self.tail();
-'''
-replace = '''
-            self.api.drop_connections();
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        self.tail();
-'''
+find = '''        let code = self.code(why);'''
+replace = '''        tokio::time::sleep(Duration::from_millis(100)).await;
+        let code = self.code(why);'''
 
 [[plant]]
 name = "ci flakes: a stop waits 300 ms for what is open, and not the second the app allows"

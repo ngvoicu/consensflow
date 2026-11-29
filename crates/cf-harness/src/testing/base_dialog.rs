@@ -21,6 +21,11 @@ use crate::contract::Dialog;
 #[path = "base_claude_trust.rs"]
 mod base_claude_trust;
 
+// The release head's Muse screen reader, likewise: the live one reads the host's byte counts now.
+#[allow(dead_code)]
+#[path = "base_muse_screen.rs"]
+mod base_muse_screen;
+
 /// `shared/input_box.rs`'s `is_rule` at `5b7acff7f`: a rule drawn across the screen.
 fn is_rule(line: &str) -> bool {
     let line = line.trim();
@@ -286,8 +291,7 @@ const OFFER_CLOSES_AFTER_S: u32 = 30;
 /// and for Claude Code's window the seconds its offers close after (the default `Window::dialog` is the
 /// first two; Claude's override adds the last).
 ///
-/// Claude's prompt reader is a frozen copy of the release head's. Muse's current
-/// reader is borrowed and pinned below; Codex, Devin and Pi use the pinned default
+/// Claude's and Muse's prompt readers are frozen copies of the release head's. Codex, Devin and Pi use the pinned default
 /// (false). The shared helpers used by the frozen Claude reader are pinned too.
 pub fn base_window_dialog(
     harness: cf_proto::agents::Harness,
@@ -301,6 +305,8 @@ pub fn base_window_dialog(
         Dialog {
             prompt_below: if harness == cf_proto::agents::Harness::Claude {
                 base_claude_trust::shows_prompt(&shown.below)
+            } else if harness == cf_proto::agents::Harness::Muse {
+                base_muse_screen::shows_prompt(&shown.below)
             } else {
                 window.shows_prompt(&shown.below)
             },
@@ -353,6 +359,10 @@ mod tests {
     /// the corpus borrows reads it; the line is taken out again before the file is hashed.
     const T1423_BEGUN: &str = "                    begun: Vec::new(),\n";
 
+    /// What T-1927 added to the same literal: the look says the window takes no words
+    /// (`Observed::takes_words`, I1). Nothing the corpus borrows reads it either.
+    const T1927_TAKES_WORDS: &str = "                    takes_words: false,\n";
+
     /// What T-1328 changed in `claude/adapter.rs`: `default_model` answers `NoDefault` where it
     /// answered a `String`, and the import of it. Nothing the corpus borrows reads either; each is
     /// taken back to the release head's text before the file is hashed.
@@ -389,6 +399,7 @@ mod tests {
                 .replace(T1595_CLOSING.0, T1595_CLOSING.1)
         } else if file == "muse/window.rs" {
             text.replacen(T1423_BEGUN, "", 1)
+                .replacen(T1927_TAKES_WORDS, "", 1)
         } else {
             text.to_owned()
         }
@@ -409,9 +420,9 @@ mod tests {
                 0xfdb8b9364f366d29,
             ),
             (
-                "muse/window.rs",
-                include_str!("../muse/window.rs"),
-                0x7b1ce00732909c9b,
+                "testing/base_muse_screen.rs",
+                include_str!("base_muse_screen.rs"),
+                0xb0319107b3697847,
             ),
             (
                 "muse/screen.rs",

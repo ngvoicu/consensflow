@@ -236,12 +236,12 @@ runs = ["nps-page"]
 
 [[plant.edit]]
 file = "app/ui/core/dialogs.js"
-find = '''
-    this.#staff.replaceChildren(...rows)
+find = '''      this.#crowdSaid = crowd !== null
+    }
     this.#drawComputerUse()
 '''
-replace = '''
-    this.#staff.replaceChildren(...rows)
+replace = '''      this.#crowdSaid = crowd !== null
+    }
 '''
 
 [[plant]]

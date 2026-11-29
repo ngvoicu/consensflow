@@ -224,6 +224,9 @@ struct Transcript {
     terminal: Option<Terminal>,
     /// The native id of the message the latest assistant record belongs to.
     active_assistant: Option<Arc<str>>,
+    /// The uuid of the record that holds the refusal in view: a prompt that descends from it
+    /// is the evidence that a new turn began after it.
+    refused_uuid: Option<Arc<str>>,
     /// The latest turn failed: the API refused it, in these words.
     failure: Option<String>,
     /// The last tool call the main conversation made, as a line (`calls::describe`).
@@ -252,6 +255,10 @@ struct Transcript {
     /// The bare `/compact` that began the turn, while nothing has moved it since:
     /// what a cancel of the compaction ends.
     typed_compact: Option<TypedCompact>,
+    /// The uuids of the latest 64 system `local_command` records of the main conversation, the
+    /// oldest forgotten first: what the report a command leaves for the model is a child of
+    /// (`replay::is_a_report`). Another command's records, or a turn's, between do not displace it.
+    printed_by_the_system: Vec<Arc<str>>,
     /// The turn ended at such a cancel, and Claude Code put the `/compact` back in
     /// its input box (`Lines::put_back`), until a record moves the turn again.
     put_back: bool,
@@ -321,6 +328,7 @@ impl Transcript {
             candidate: None,
             terminal: None,
             active_assistant: None,
+            refused_uuid: None,
             failure: None,
             last_call: None,
             quota: None,
@@ -336,6 +344,7 @@ impl Transcript {
             relaunch: relaunched_at.map(|at| Relaunch { at, reached: false }),
             last_at: None,
             typed_compact: None,
+            printed_by_the_system: Vec::new(),
             put_back: false,
             compacted_from: None,
         }

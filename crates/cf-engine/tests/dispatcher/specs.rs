@@ -650,3 +650,44 @@ fn a_skill_the_harness_has_installed_serves_only_a_project_that_keeps_its_specs_
     let launch = chief_launch(&context, project.id);
     assert_eq!(launch["specs"]["installed"], true, "{launch}");
 }
+
+#[test]
+fn a_lead_is_never_given_specs_whatever_the_project_says_and_the_chief_still_is() {
+    let context = Context::new();
+    let project = project_at(&context, "/work/app");
+    says(&context, project.id, Some(true), "", Some(Variant::Core));
+    app_says(&context, true);
+    context
+        .ledger
+        .borrow_mut()
+        .add_lead(
+            project.id,
+            &cf_ledger::NewLead {
+                harness: "claude-code".to_owned(),
+                model: Some("claude-opus-5".to_owned()),
+                effort: None,
+                model_name: None,
+                scope: "the billing service".to_owned(),
+                own_hands: false,
+            },
+        )
+        .unwrap();
+    let view = context.project(project.id);
+    let by = |handle: &str| {
+        view.participants
+            .iter()
+            .find(|participant| participant.handle == handle)
+            .unwrap()
+    };
+    assert!(by("lead-1").lead.is_some());
+    assert!(context
+        .dispatcher
+        .specs_folder(&view, by("chief"))
+        .is_some());
+    assert_eq!(context.dispatcher.specs_folder(&view, by("lead-1")), None);
+    assert!(context
+        .dispatcher
+        .ordinary_specs_section(&view, by("lead-1"))
+        .unwrap()
+        .is_none());
+}

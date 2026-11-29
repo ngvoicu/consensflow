@@ -82,6 +82,25 @@ pub struct ParticipantView {
     pub member: Option<String>,
     /// A session's own name, after its member's handle.
     pub session: Option<String>,
+    /// What a lead leads and whether it works with its own hands. Said only of a lead, so
+    /// that every other participant reads as it always did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lead: Option<LeadView>,
+}
+
+/// What a lead leads, and whether it works with its own hands.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeadView {
+    pub scope: String,
+    pub own_hands: bool,
+}
+
+impl ParticipantView {
+    /// The seat it holds on the board.
+    pub fn seat(&self) -> crate::seat::Seat {
+        crate::seat::Seat::of(&self.role)
+    }
 }
 
 /// A project with the participants still in it.
@@ -483,6 +502,29 @@ pub struct TaskView {
     /// (until the task moves on). None where none does.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub aside: Option<String>,
+    /// The retry its task waits for: a turn that failed, tried again in its window before its
+    /// task fails. None where none is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry: Option<TaskRetry>,
+    /// Who added the task, where its requester has changed since. None where it never did,
+    /// which is every task a project with no lead holds, so those read as they always did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub added_by: Option<String>,
+}
+
+/// A retry on its way for a task's window.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskRetry {
+    /// What turn it is for: `failed` (`refused` is D3's R2).
+    pub kind: String,
+    /// Which try this is, and how many the turn gets (two).
+    pub which: i64,
+    pub of: i64,
+    /// When its task goes on, as the ledger writes a time, while it is held: none once main's
+    /// Resume is queued and on its way to the window.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub due_at: Option<String>,
 }
 
 /// A message in an inbox.
@@ -509,6 +551,13 @@ pub struct MessageView {
     pub urgent: bool,
     pub created_at: String,
     pub delivered_at: Option<String>,
+}
+
+impl MessageView {
+    /// The seat its recipient holds on the board.
+    pub fn recipient_seat(&self) -> crate::seat::Seat {
+        crate::seat::Seat::of(&self.recipient_role)
+    }
 }
 
 /// A task with its whole thread, oldest first.
@@ -562,6 +611,16 @@ pub struct TaskRetiered {
     pub holders: Vec<String>,
 }
 
+/// What the placement leaves an open task at a dispatcher pass: where it is (its slot, or the
+/// nearest held one it fell to) or that it waits. `critical` is who holds its role's Critical
+/// slot, which takes only critical work: none when the role is held nowhere.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub enum TaskPlaced {
+    Stays,
+    Fell(TaskRetiered),
+    Waits { critical: Vec<String> },
+}
+
 /// How the tasks a task needs, or that wait for it, are changed: the list is
 /// replaced, or some are added and some removed.
 #[derive(Debug, Clone, PartialEq)]
@@ -591,6 +650,8 @@ pub struct TaskEdited {
 pub struct TaskEdit {
     pub body: Option<String>,
     pub tier: Option<String>,
+    /// The purpose of critical work, given with `tier: critical` only.
+    pub purpose: Option<String>,
     pub needs: Option<Links>,
     pub before: Option<Links>,
 }
@@ -680,6 +741,9 @@ pub struct TaskCard {
     /// What ConsensFlow shows of the task instead of telling its chief ([`TaskView::aside`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub aside: Option<String>,
+    /// The retry its window has on its way ([`TaskView::retry`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry: Option<TaskRetry>,
 }
 
 impl TaskCard {
@@ -707,6 +771,7 @@ impl TaskCard {
             state_since,
             result,
             aside: task.aside,
+            retry: task.retry,
         }
     }
 }
@@ -839,6 +904,7 @@ mod tests {
             member_id: Some(1),
             member: Some("zeus".into()),
             session: Some("amber-pine".into()),
+            lead: None,
         };
         assert_eq!(
             serde_json::to_string(&view).unwrap(),
@@ -879,6 +945,7 @@ mod tests {
             member_id: None,
             member: None,
             session: None,
+            lead: None,
         };
         assert_eq!(
             serde_json::to_string(&chief).unwrap(),

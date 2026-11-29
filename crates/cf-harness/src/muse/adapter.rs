@@ -153,18 +153,29 @@ impl Adapter for MuseAdapter {
     fn prepare<'a>(&'a self, launch: &'a Launch<'a>) -> Work<'a, Result<Prepared, String>> {
         Box::pin(async move {
             let env = self.env();
-            let executable = executable(Harness::Muse, env)?;
-            let role = write_role(
-                Harness::Muse,
-                launch.role,
+            // The program is found and the launch's files written on the plan's own thread:
+            // each can wait, and the engine's thread must not (T-2203).
+            let (executable, role) = crate::shared::off_thread::plan(
                 env,
-                launch.id,
-                launch.instructions,
-            )?;
-            // A chief given specs reads its Specmint skill by the path its role text
-            // names: where Muse has none of its own, ConsensFlow's is written where it
-            // is kept for every launch.
-            specmint::write_own(Harness::Muse, env, launch)?;
+                launch,
+                crate::shared::off_thread::step::FILES,
+                |env, launch| {
+                    let executable = executable(Harness::Muse, env)?;
+                    let role = write_role(
+                        Harness::Muse,
+                        launch.role,
+                        env,
+                        launch.id,
+                        launch.instructions,
+                    )?;
+                    // A chief given specs reads its Specmint skill by the path its role text
+                    // names: where Muse has none of its own, ConsensFlow's is written where it
+                    // is kept for every launch.
+                    specmint::write_own(Harness::Muse, env, launch)?;
+                    Ok::<_, String>((executable, role))
+                },
+            )
+            .await??;
             // A hook may say 16,384 bytes and a role is longer: a hook for each part
             // (T-1246), and past them a hook that writes a filler over each block an older
             // role may have left, up to the most a role may have: whatever conversation
@@ -181,13 +192,14 @@ impl Adapter for MuseAdapter {
                 ));
             }
             let integration = launch::integration(
-                env,
+                &self.services.asking(),
                 launch.id,
                 &executable,
                 &self.services.bundle.pane_cf,
                 &role.file,
                 session_hook::MOST_PARTS,
-            )?;
+            )
+            .await?;
             let agent = launch.agent.unwrap_or_default();
             let open = if launch.resume.is_none() {
                 window_args::start
@@ -200,7 +212,7 @@ impl Adapter for MuseAdapter {
             argv.extend(integration.args);
             argv.extend(compaction_limit(launch.compaction));
             argv.extend(invocation.args);
-            if launch.role != "chief" {
+            if launch.seat().is_member() {
                 argv.push(NO_QUESTION_TOOL.to_owned());
             }
             Ok(Prepared {

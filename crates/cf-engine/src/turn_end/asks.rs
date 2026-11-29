@@ -26,14 +26,18 @@
 //! **A finished piece of work is a result, whatever it ends on.** A report that ends with an
 //! open question about its product ("Should #7 also cover absolute paths?"), an offer ("Want
 //! me to also add the Windows case?", "Shall I land it?"), work that awaits review or
-//! feedback, a wait for something that is not the chief (a lock, an agent, a build), and a
-//! description of this very feature are results: the chief decides them. Of the 1,963
+//! feedback, a wait for something that is not the chief (a lock, an agent, a build; one that
+//! says the writer ends its turn for it is [`super::waits`]'s), and a description of this very
+//! feature are results: the chief decides them. Of the 1,963
 //! results of members in the ledger this was counted on, 12 ended on a question mark and 11 of
 //! those were accepted as they were, and the chief reopened each of the 18 that waited.
 //!
 //! The rule is on English words, so it misses a worker that asks in other words (a result,
 //! as it was), and "I won't touch it until you answer", whose negation it reads as a denial.
 //! A misfire costs the chief one `cf task finish`, which takes the words as the result.
+//!
+//! A wait for something that is not the chief is read by [`super::waits`] (T-1923): one note
+//! tells the member to go on, and a second such end is the result.
 
 /// What says a worker waits ("waiting for", "awaits"): the one it waits for follows.
 const WAIT_STEMS: [&str; 7] = [
@@ -137,14 +141,24 @@ const AFTER_QUESTION: [char; 8] = [' ', '"', '\'', '`', ')', ']', '*', '_'];
 
 /// Whether the last paragraph of a worker's words asks the chief what to do, or says it
 /// waits for the chief's answer.
+#[cfg(test)]
 pub(crate) fn asks_the_chief(words: &str) -> bool {
+    asks_the_giver(words, None)
+}
+
+/// Whether the last paragraph of a worker's words asks the one that gave its task what to do,
+/// or says it waits for that one's answer: "the chief" or "you", as for every task, and also
+/// the giver's own handle (`@lead-1`, `lead-1`) where `giver` is the lead that gave it. A
+/// chief's or the human's task (`giver` None) is read with those words alone.
+pub(crate) fn asks_the_giver(words: &str, giver: Option<&str>) -> bool {
     let paragraph = plain(&last_paragraph(&without_blocks(words)));
-    !paragraph.is_empty() && (waits(&paragraph) || asks_what_next(&paragraph))
+    let giver = giver.map(str::to_lowercase);
+    !paragraph.is_empty() && (waits(&paragraph, giver.as_deref()) || asks_what_next(&paragraph))
 }
 
 /// The words without their fenced code, table rows and block quotes: what is not the
 /// worker's voice. A fence never closed runs to the end.
-fn without_blocks(words: &str) -> String {
+pub(super) fn without_blocks(words: &str) -> String {
     let mut kept: Vec<&str> = Vec::new();
     let mut fenced = false;
     for line in words.lines() {
@@ -162,7 +176,7 @@ fn without_blocks(words: &str) -> String {
 }
 
 /// The last block of lines with something in them.
-fn last_paragraph(words: &str) -> String {
+pub(super) fn last_paragraph(words: &str) -> String {
     let mut block: Vec<&str> = Vec::new();
     for line in words.lines().rev() {
         if line.trim().is_empty() {
@@ -179,7 +193,7 @@ fn last_paragraph(words: &str) -> String {
 
 /// The paragraph as one line of lower-case words: a bullet begins a sentence, inline code
 /// and quoted text are gone, quotes are straight.
-fn plain(paragraph: &str) -> String {
+pub(super) fn plain(paragraph: &str) -> String {
     let lines: Vec<String> = paragraph
         .lines()
         .map(|line| {
@@ -270,21 +284,55 @@ fn without_quotes(text: &str) -> String {
     kept
 }
 
-/// Whether the paragraph says its writer waits for the chief.
-fn waits(paragraph: &str) -> bool {
-    waits_for_the_chief(paragraph) || goes_on_when_answered(paragraph)
+/// Whether the paragraph says its writer waits for the chief (or the lead `giver`).
+fn waits(paragraph: &str, giver: Option<&str>) -> bool {
+    waits_for_the_chief(paragraph, giver) || goes_on_when_answered(paragraph)
 }
 
-/// "Waiting for your go", "awaits the chief's word", "waiting on you".
-fn waits_for_the_chief(paragraph: &str) -> bool {
+/// "Waiting for your go", "awaits the chief's word", "waiting on you", and for a lead's task
+/// "waiting for @lead-1's decision to go on".
+fn waits_for_the_chief(paragraph: &str, giver: Option<&str>) -> bool {
     WAIT_STEMS.iter().any(|stem| {
         paragraph.match_indices(stem).any(|(at, _)| {
-            let after = &paragraph[at + stem.len()..];
+            let after = paragraph[at + stem.len()..].trim_start();
             starts_a_word(paragraph, at)
-                && waits_for_who(after.trim_start())
+                && (waits_for_who(after)
+                    || giver.is_some_and(|giver| waits_for_giver(after_the(after), giver)))
                 && !negated(&paragraph[..at])
         })
     })
+}
+
+/// What follows a wait without the article before a name: "the @lead-1's word".
+fn after_the(after: &str) -> &str {
+    after.strip_prefix("the ").unwrap_or(after)
+}
+
+/// Whether what follows a wait names the lead `giver` (`@lead-1`, `lead-1`) as the chief is
+/// named: alone, or with what it gives ("@lead-1's go", "lead-1's decision to go on").
+fn waits_for_giver(after: &str, giver: &str) -> bool {
+    let after = after.strip_prefix('@').unwrap_or(after);
+    let Some(rest) = after.strip_prefix(giver) else {
+        return false;
+    };
+    match rest.chars().next() {
+        Some('\'') => rest.strip_prefix("'s").is_some_and(gives),
+        _ => ends_a_mention(rest),
+    }
+}
+
+/// Whether a name mention ends where `rest` begins: at whitespace, at the end of the text, or at
+/// punctuation followed by whitespace or the end. Anything else continues the word: a path or a
+/// file's name the name starts ("lead-1/parser", "lead-1\parser", "lead-1.7z", "the chief.md")
+/// is not the one waited for.
+fn ends_a_mention(rest: &str) -> bool {
+    let mut chars = rest.chars();
+    match chars.next() {
+        None => true,
+        Some(next) if next.is_whitespace() => true,
+        Some(next) if !next.is_alphanumeric() => chars.next().is_none_or(char::is_whitespace),
+        Some(_) => false,
+    }
 }
 
 /// Whether what follows a wait ("you …", "the chief …") is a wait for the chief's answer.
@@ -300,8 +348,7 @@ fn waits_for_who(after: &str) -> bool {
     if let Some(rest) = after.strip_prefix("the chief") {
         return match rest.chars().next() {
             Some('\'') => rest.strip_prefix("'s").is_some_and(gives),
-            Some(next) => !next.is_alphanumeric(),
-            None => true,
+            _ => ends_a_mention(rest),
         };
     }
     false
@@ -366,7 +413,7 @@ fn has_first_person(sentence: &str) -> bool {
 /// Whether a negation stands in the clause before a phrase (`before` is the paragraph up to
 /// it), with no "but" or "and" between: "nothing is waiting for your answer", not "I did not
 /// run it and am waiting for your go".
-fn negated(before: &str) -> bool {
+pub(super) fn negated(before: &str) -> bool {
     let clause = before.rsplit(CLAUSE_ENDS).next().unwrap_or("");
     let words: Vec<&str> = words_of(clause).collect();
     for word in words.iter().rev() {

@@ -18,13 +18,18 @@ use serde_json::json;
 
 use crate::{Outcome, FAKE_AGENT};
 
+/// A folder or file standing for the owner's, as a test makes one: read for `Guard`, never written.
+fn owned(path: impl AsRef<std::path::Path>) -> cf_e2e::door::source::Source {
+    cf_e2e::door::source::Account::this().named(path, cf_e2e::door::source::Purpose::Guard)
+}
+
 /// What the owner's setups hold that no run may touch.
 const SENTINEL: &str = "SENTINEL-the-owners-own";
 
 /// A pretend owner: a home with the three harnesses' setups in it, each file holding the
 /// sentinel, and a Pi login of a key.
 struct Owner {
-    home: tempfile::TempDir,
+    home: cf_e2e::door::Made,
 }
 
 type Made<T> = Result<T, Box<dyn std::error::Error>>;
@@ -32,7 +37,7 @@ type Made<T> = Result<T, Box<dyn std::error::Error>>;
 impl Owner {
     fn new() -> Made<Self> {
         let owner = Self {
-            home: tempfile::tempdir()?,
+            home: cf_e2e::door::made("t-")?,
         };
         for file in [
             ".pi/agent/settings.json",
@@ -72,8 +77,8 @@ impl Owner {
 
     fn write(&self, below: &str, text: &str) -> Made<()> {
         let file = self.path(below);
-        fs::create_dir_all(file.parent().ok_or("a file below the home has a folder")?)?;
-        fs::write(file, text)?;
+        cf_e2e::door::make_dir(file.parent().ok_or("a file below the home has a folder")?)?;
+        cf_e2e::door::write(file, text)?;
         Ok(())
     }
 
@@ -99,24 +104,36 @@ impl Owner {
         Ok(found)
     }
 
-    /// The installs of Pi, Codex and Devin on this owner's machine, each with the home the kit
+    /// Pi's install on this owner's machine, with the home the kit makes it: in a rig of its own,
+    /// for the run's Pi is seated beside no other real harness (K4 section 5).
+    fn pi(&self) -> Installed {
+        let home = self.home.path();
+        Installed::at(Harness::Pi, self.path("bin/pi"), home).with_isolation(Arc::new(
+            Isolation::pi(
+                owned(home),
+                owned(self.path(".pi/agent")),
+                "openrouter/meta/muse-spark-1.3",
+                Duration::from_secs(3600),
+            ),
+        ))
+    }
+
+    /// The installs of Codex and Devin on this owner's machine, each with the home the kit
     /// makes it, and what a case that clears the environment would still carry.
     fn installs(&self) -> Vec<Installed> {
         let home = self.home.path();
-        let run = Duration::from_secs(3600);
         vec![
-            Installed::at(Harness::Pi, self.path("bin/pi"), home).with_isolation(Arc::new(
-                Isolation::pi(
-                    home,
-                    &self.path(".pi/agent"),
-                    "openrouter/meta/muse-spark-1.3",
-                    run,
-                ),
-            )),
             Installed::at(Harness::Codex, self.path("bin/codex"), self.path(".codex"))
-                .with_isolation(Arc::new(Isolation::codex(home, &self.path(".codex")))),
+                .with_isolation(Arc::new(Isolation::codex(
+                    owned(home),
+                    owned(self.path(".codex")),
+                ))),
             Installed::at(Harness::Devin, self.path("bin/devin"), home).with_isolation(Arc::new(
-                Isolation::devin(home, &self.path(".config"), &self.path(".local/share")),
+                Isolation::devin(
+                    owned(home),
+                    owned(self.path(".config")),
+                    owned(self.path(".local/share")),
+                ),
             )),
         ]
     }
@@ -147,11 +164,26 @@ fn a_rig_that_clears_the_environment_still_runs_each_harness_on_a_home_of_the_ru
             owner.path(".local/share").to_string_lossy(),
         )
         .unset("XDG_CONFIG_HOME");
-    let rig = Rig::start(config)?;
     let home = owner.home.path();
+    // Pi in a rig of its own, its folder named by the case too: the kit's is the last word. One
+    // rig at a time, as the suite runs them.
+    let pi_rig = Rig::start(live::rig(&[owner.pi()], FAKE_AGENT).var(
+        "PI_CODING_AGENT_DIR",
+        owner.path(".pi/agent").to_string_lossy(),
+    ))?;
+    let pi = named(&pi_rig, "PI_CODING_AGENT_DIR");
+    assert!(
+        !pi.starts_with(home),
+        "PI_CODING_AGENT_DIR is {}",
+        pi.display()
+    );
+    assert!(pi.is_dir(), "PI_CODING_AGENT_DIR is {}", pi.display());
+    assert!(fs::read_to_string(pi.join("auth.json"))?.contains("sk-or-OWNERS"));
+    assert!(!pi.join("settings.json").exists() && !pi.join("models.json").exists());
+    pi_rig.close()?;
+    let rig = Rig::start(config)?;
     for name in [
         "CODEX_HOME",
-        "PI_CODING_AGENT_DIR",
         "XDG_CONFIG_HOME",
         "XDG_DATA_HOME",
         "XDG_STATE_HOME",
@@ -161,13 +193,15 @@ fn a_rig_that_clears_the_environment_still_runs_each_harness_on_a_home_of_the_ru
         assert!(!at.starts_with(home), "{name} is {}", at.display());
         assert!(at.is_dir(), "{name} is {}", at.display());
     }
-    // The owner's home is the windows' all the same (their project folders are below it), and
-    // none of the variables a harness reads its login by names it.
-    assert_eq!(named(&rig, "HOME"), home);
-    // The homes hold the logins (a key, a Codex login) and nothing else of the owner's.
-    let pi = named(&rig, "PI_CODING_AGENT_DIR");
-    assert!(fs::read_to_string(pi.join("auth.json"))?.contains("sk-or-OWNERS"));
-    assert!(!pi.join("settings.json").exists() && !pi.join("models.json").exists());
+    // No variable a program finds a home by names the owner's: the windows' own `HOME` is the
+    // rig's (K3 review T-1978, 2).
+    // The person's home is where the other harnesses' windows' project folders are below, as
+    // before (K3 review T-1978, 2), and no variable a program finds a home by names it.
+    assert_eq!(rig.project_home().map(PathBuf::from).as_deref(), Some(home));
+    let own = named(&rig, "HOME");
+    assert!(!own.starts_with(home), "HOME is {}", own.display());
+    assert!(own.is_dir(), "HOME is {}", own.display());
+    // The homes hold the logins (a Codex login, Devin's) and nothing else of the owner's.
     let codex = named(&rig, "CODEX_HOME");
     assert!(codex.join("auth.json").is_file() && !codex.join("config.toml").exists());
     let devin = named(&rig, "XDG_DATA_HOME").join("devin");
@@ -180,19 +214,22 @@ fn a_rig_that_clears_the_environment_still_runs_each_harness_on_a_home_of_the_ru
 fn a_run_that_writes_only_in_its_homes_leaves_the_owners_setup_as_it_was() -> Outcome {
     let owner = Owner::new()?;
     let before = owner.everything()?;
-    let rig = Rig::start(live::rig(&owner.installs(), FAKE_AGENT))?;
+    let pi_rig = Rig::start(live::rig(&[owner.pi()], FAKE_AGENT))?;
     // What the harnesses write as they run: sessions, settings, a trust table, a database.
     let write = |folder: PathBuf, file: &str| -> Made<()> {
         let file = folder.join(file);
-        fs::create_dir_all(file.parent().ok_or("a file has a folder")?)?;
-        fs::write(file, "the run's own")?;
+        cf_e2e::door::make_dir(file.parent().ok_or("a file has a folder")?)?;
+        cf_e2e::door::write(file, "the run's own")?;
         Ok(())
     };
     write(
-        named(&rig, "PI_CODING_AGENT_DIR"),
+        named(&pi_rig, "PI_CODING_AGENT_DIR"),
         "sessions/--run--/s.jsonl",
     )?;
-    write(named(&rig, "PI_CODING_AGENT_DIR"), "settings.json")?;
+    write(named(&pi_rig, "PI_CODING_AGENT_DIR"), "settings.json")?;
+    pi_rig.close()?;
+    // One rig at a time, as the suite runs them.
+    let rig = Rig::start(live::rig(&owner.installs(), FAKE_AGENT))?;
     write(named(&rig, "CODEX_HOME"), "config.toml")?;
     write(
         named(&rig, "CODEX_HOME"),
@@ -216,13 +253,16 @@ fn a_run_that_writes_only_in_its_homes_leaves_the_owners_setup_as_it_was() -> Ou
 #[test]
 fn a_run_that_changes_the_owners_files_fails_the_rig_that_ends_and_names_every_file() -> Outcome {
     let owner = Owner::new()?;
-    let rig = Rig::start(live::rig(&owner.installs(), FAKE_AGENT))?;
+    // One rig at a time, as the suite runs them: Pi's first.
+    let pi_rig = Rig::start(live::rig(&[owner.pi()], FAKE_AGENT))?;
     // A window that ignored its variable would have written these.
     owner.write(".pi/agent/auth.json", "refreshed")?;
     owner.write(
         ".pi/agent/sessions/--Users-me-.consensflow-candidate-live-pi--/s.jsonl",
         "{}",
     )?;
+    let pi_failed = pi_rig.close().unwrap_err();
+    let rig = Rig::start(live::rig(&owner.installs(), FAKE_AGENT))?;
     owner.write(
         ".codex/config.toml",
         "[projects.\"/run\"]\ntrust_level = \"trusted\"\n",
@@ -231,10 +271,19 @@ fn a_run_that_changes_the_owners_files_fails_the_rig_that_ends_and_names_every_f
         ".local/share/devin/cli/trusted_workspaces.json",
         "[\"/run\"]",
     )?;
-    let failed = rig.close().unwrap_err().to_string();
+    let failed = format!("{}\n{pi_failed}", rig.close().unwrap_err());
+    // Pi's are said by their roles, never a path or a session's name (K4 sections 3 and 6).
+    assert!(
+        !pi_failed.to_string().contains(".pi/agent")
+            && !pi_failed
+                .to_string()
+                .contains("consensflow-candidate-live-pi"),
+        "{pi_failed}"
+    );
     for named in [
-        "~/.pi/agent/auth.json is not as it was",
-        "~/.pi/agent/sessions gained --Users-me-.consensflow-candidate-live-pi--",
+        "the login file (auth.json) is not as it was",
+        // The owner in this test had no sessions folder before the run.
+        "the sessions folder was made",
         "~/.codex/config.toml is not as it was",
         "~/.local/share/devin/cli/trusted_workspaces.json is not as it was",
     ] {
@@ -259,8 +308,8 @@ fn a_pi_login_that_will_not_last_the_run_stops_the_rig_before_anything_starts() 
     let home = owner.home.path();
     let pi = Installed::at(Harness::Pi, owner.path("bin/pi"), home).with_isolation(Arc::new(
         Isolation::pi(
-            home,
-            &owner.path(".pi/agent"),
+            owned(home),
+            owned(owner.path(".pi/agent")),
             "openai/gpt-6-luna",
             Duration::from_secs(3600),
         ),
@@ -269,9 +318,16 @@ fn a_pi_login_that_will_not_last_the_run_stops_the_rig_before_anything_starts() 
         panic!("a rig started on a Pi login that ends in ten minutes");
     };
     let failed = failed.to_string();
-    assert!(failed.contains("`openai` expires in"), "{failed}");
-    // An hour's run and the margin (ten minutes): the Pi login that ends in ten does not last it.
-    assert!(failed.contains("at least 1 h 10 min more"), "{failed}");
+    // An hour's run and the margin (ten minutes): the Pi login that ends in ten does not last it,
+    // said in the fixed words, and no Pi is started to renew it (K4 section 3).
+    assert!(
+        failed.contains("min left, and the run needs 1 h 10 min"),
+        "{failed}"
+    );
+    assert!(
+        failed.contains("send one message on that provider in pi"),
+        "{failed}"
+    );
     assert!(
         !failed.contains("\"A\"") && !failed.contains("refresh\":"),
         "{failed}"
@@ -293,7 +349,7 @@ fn a_rig_that_runs_muse_beside_devins_home_reads_muse_where_its_muse_writes() ->
     let before = owner.everything()?;
     // No window runs Muse here; a live rig asks Muse its allowance before it writes its
     // launcher (T-1076), which this one answers, at 10% of its window and its week.
-    let bin = tempfile::tempdir()?;
+    let bin = cf_e2e::door::made("t-")?;
     let binary = bin.path().join("muse-bin-1.4.14-R7309.1");
     cf_e2e::files::write_executable(
         &binary,
@@ -307,6 +363,24 @@ fn a_rig_that_runs_muse_beside_devins_home_reads_muse_where_its_muse_writes() ->
     // A home lasts the run, and the next rig starts on it (the next project, the app's restart):
     // it finds the link the last one left, which leads to that rig's Muse.
     let installs = owner.installs();
+    // K3: a real Muse window on a Mac runs only on a machine marked as a test machine; off one the
+    // rig is refused before anything is made.
+    if cfg!(target_os = "macos") && cf_e2e::live::renew::TestMachine::detect().is_none() {
+        let config = live::rig(&installs, FAKE_AGENT).muse_live(muse.clone(), owner.home.path());
+        match Rig::start(config) {
+            Ok(rig) => {
+                rig.close()?;
+                return Err("a live Muse rig started on a Mac off a test machine".into());
+            }
+            Err(refused) => assert!(refused.to_string().contains("test machine"), "{refused}"),
+        }
+        assert_eq!(
+            owner.everything()?,
+            before,
+            "the refused rig changed the owner's homes"
+        );
+        return Ok(());
+    }
     for run in 1..=2 {
         let config = live::rig(&installs, FAKE_AGENT).muse_live(muse.clone(), owner.home.path());
         let rig = Rig::start(config)?;
@@ -336,8 +410,8 @@ fn a_rig_that_runs_muse_beside_devins_home_reads_muse_where_its_muse_writes() ->
             .join(".local/share/muse/sessions/2026/11/02")
             .join(session)
             .join("session.jsonl");
-        fs::create_dir_all(log.parent().ok_or("a log has a folder")?)?;
-        fs::write(&log, "{}\n")?;
+        cf_e2e::door::make_dir(log.parent().ok_or("a log has a folder")?)?;
+        cf_e2e::door::write(&log, "{}\n")?;
         let found = named(&rig, "XDG_DATA_HOME")
             .join("muse/sessions/2026/11/02")
             .join(session)

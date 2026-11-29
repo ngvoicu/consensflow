@@ -8,7 +8,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use cf_harness::contract::LaunchId;
+use cf_harness::contract::{LaunchId, Work};
 use cf_ledger::{Ledger, ParticipantView, ProjectView};
 use cf_proto::cf_word::CfWord;
 use cf_proto::specs::AppSpecs;
@@ -96,28 +96,81 @@ pub struct FakeComputerUse {
     pub codex_set_up: Cell<bool>,
     /// How often each was asked of, permissions first.
     pub asked: Cell<(u32, u32)>,
+    gate: RefCell<Option<super::executor::Gate>>,
+    silent: Cell<bool>,
 }
 
 impl crate::seams::ComputerUse for FakeComputerUse {
-    fn permissions(&self) -> Option<crate::seams::ScreenPermissions> {
+    fn permissions(
+        &self,
+    ) -> cf_harness::contract::Work<
+        '_,
+        Result<Option<crate::seams::ScreenPermissions>, crate::seams::Waited>,
+    > {
         let (permissions, claude) = self.asked.get();
         self.asked.set((permissions + 1, claude));
-        self.permissions.get()
+        Box::pin(async move {
+            self.held().await?;
+            Ok(self.permissions.get())
+        })
     }
 
-    fn claude(&self, directory: &str) -> cf_harness::claude::computer_use::ComputerUse {
+    fn claude<'a>(
+        &'a self,
+        directory: &'a str,
+    ) -> cf_harness::contract::Work<
+        'a,
+        Result<cf_harness::claude::computer_use::ComputerUse, crate::seams::Waited>,
+    > {
         let (permissions, claude) = self.asked.get();
         self.asked.set((permissions, claude + 1));
-        cf_harness::claude::computer_use::ComputerUse {
-            folder: directory.to_owned(),
-            on: self.on_in.borrow().contains(directory),
-        }
+        Box::pin(async move {
+            self.held().await?;
+            Ok(cf_harness::claude::computer_use::ComputerUse {
+                folder: directory.to_owned(),
+                on: self.on_in.borrow().contains(directory),
+            })
+        })
     }
 
-    fn codex(&self) -> cf_harness::codex::computer_use::ComputerUse {
-        cf_harness::codex::computer_use::ComputerUse {
-            set_up: self.codex_set_up.get(),
+    fn codex(
+        &self,
+    ) -> cf_harness::contract::Work<
+        '_,
+        Result<cf_harness::codex::computer_use::ComputerUse, crate::seams::Waited>,
+    > {
+        Box::pin(async move {
+            self.held().await?;
+            Ok(cf_harness::codex::computer_use::ComputerUse {
+                set_up: self.codex_set_up.get(),
+            })
+        })
+    }
+}
+
+impl FakeComputerUse {
+    /// Holds each ask of the system until the gate this answers opens, as a system
+    /// that waits does: the ask is pending, and no thread is held.
+    pub fn hold(&self) -> super::executor::Gate {
+        let gate = super::executor::Gate::default();
+        *self.gate.borrow_mut() = Some(gate.clone());
+        gate
+    }
+
+    /// The system gives no answer in the limit it was given: every ask says so.
+    pub fn silent(&self) {
+        self.silent.set(true);
+    }
+
+    async fn held(&self) -> Result<(), crate::seams::Waited> {
+        let gate = self.gate.borrow().clone();
+        if let Some(gate) = gate {
+            gate.wait().await;
         }
+        if self.silent.get() {
+            return Err(crate::seams::Waited(std::time::Duration::from_secs(5)));
+        }
+        Ok(())
     }
 }
 
@@ -158,6 +211,9 @@ pub struct FakeRoles {
     /// Whether a chief's text says how many members its staff has, as the real text's table
     /// of them makes it differ from a staff to another: not, as no trace of Node's has.
     pub with_staff: Cell<bool>,
+    /// Whether a chief's text says which roles it is given the lines of, as the real text's
+    /// differ by them: not, as no trace of Node's has any.
+    pub with_held: Cell<bool>,
     /// How a command starts in every window: the word `cf`, unless a test gives the
     /// windows a path.
     pub cf: RefCell<CfWord>,
@@ -175,6 +231,7 @@ impl Roles for FakeRoles {
         &self,
         participant: &ParticipantView,
         project: &ProjectView,
+        held: &[&str],
         specs: Option<&ProjectSpecs<'_>>,
     ) -> Result<String, String> {
         let mut text = format!(
@@ -193,6 +250,9 @@ impl Roles for FakeRoles {
         );
         if self.with_staff.get() && participant.role == "chief" {
             text += &format!(" staff {}", crate::roles::staff_of(project).len());
+        }
+        if self.with_held.get() && participant.role == "chief" {
+            text += &format!(" holding {}", held.join(" "));
         }
         if let Some(specs) = specs {
             text += &format!(
@@ -243,20 +303,27 @@ impl Trace for FakeTrace {
         self.lines.borrow_mut().push(line);
     }
 
-    fn forget(&self, project: i64) -> Result<(), String> {
-        if !self.forgets.get() {
-            return Ok(());
-        }
-        if let Some(cause) = self.forget_fails.borrow().clone() {
-            return Err(cause);
-        }
-        self.recorder
-            .called("trace", Some("forget"), json!([project]), Value::Null);
-        self.forgotten.borrow_mut().push(project);
-        self.lines.borrow_mut().retain(
-            |line| !matches!(&line.what, Traced::Window { project: of, .. } if *of == Some(project)),
-        );
-        Ok(())
+    fn forget(&self, project: i64, notice: TraceLine) -> Work<'_, Result<(), String>> {
+        let done = (|| {
+            if !self.forgets.get() {
+                return Ok(());
+            }
+            if let Some(cause) = self.forget_fails.borrow().clone() {
+                return Err(cause);
+            }
+            self.recorder
+                .called("trace", Some("forget"), json!([project]), Value::Null);
+            self.forgotten.borrow_mut().push(project);
+            self.lines.borrow_mut().retain(
+                |line| !matches!(&line.what, Traced::Window { project: of, .. } if *of == Some(project)),
+            );
+            Ok(())
+        })();
+        // The line that says it was deleted is written once the job is awaited.
+        Box::pin(async move {
+            self.line(notice);
+            done
+        })
     }
 }
 

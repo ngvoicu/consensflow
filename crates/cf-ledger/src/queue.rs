@@ -105,6 +105,21 @@ pub(crate) fn queue(
         ],
     )?;
     let id = store.db.last_insert_rowid();
+    // What a person or the chief gives a task's window about the task, or an answer to its
+    // question, starts its failed turns' tries again (D3's N35). The daemon's own words do not.
+    if let Some(task) = message.task_id {
+        let given = message.kind == "answer" || message.from.is_some_and(|from| from != message.to);
+        if given {
+            let assigned: bool = store.db.query_row(
+                "SELECT EXISTS (SELECT 1 FROM task WHERE id = ?1 AND assignee_id = ?2)",
+                params![task, message.to],
+                |row| row.get(0),
+            )?;
+            if assigned {
+                crate::tasks::start_tries_again(store, task)?;
+            }
+        }
+    }
     if landing == "queued" && matches!(message.kind, "answer" | "note") {
         adopt(store, id)?;
     }
@@ -150,6 +165,9 @@ pub(crate) struct Sent<'a> {
     /// What a note of ConsensFlow's own says on its task's line where it is shown, not
     /// typed: to a chief only ([`SHOWN`]); to anyone else it is queued as any note.
     pub(crate) shown: Option<&'a str>,
+    /// The ended turn of a window that a note reports (T-2197): the identity of the turn's last
+    /// complete item, written into the note's `message.sent` event as `report`.
+    pub(crate) report: Option<&'a str>,
 }
 
 /// Queues a message by handle, and logs it.
@@ -167,7 +185,7 @@ pub(crate) fn send(
         let recipient = store.participant_by_handle(project_id, message.to)?;
         let shown = message
             .shown
-            .filter(|_| message.from.is_none() && recipient.role == "chief");
+            .filter(|_| message.from.is_none() && recipient.seat().coordinates());
         let task_id = message
             .task
             .map(|task| store.task_row(project_id, task).map(|row| row.id))
@@ -195,6 +213,9 @@ pub(crate) fn send(
             "from": sender.map(|sender| sender.handle),
             "to": recipient.handle,
         });
+        if let Some(turn) = message.report {
+            sent["report"] = json!(turn);
+        }
         if shown.is_some() {
             sent[SHOWN] = json!(true);
         }

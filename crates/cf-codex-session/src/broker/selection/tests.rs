@@ -938,3 +938,64 @@ fn every_start_resume_and_fork_is_given_consensflows_variables_in_its_config_ove
         None
     );
 }
+
+/// The member guard's root reaches the commands of every thread a Codex window starts, resumes
+/// or forks (T-2213): its environment as the window has it, named for Codex's shell policy as
+/// the supervisor names it (`consensflow_variables`), over what the TUI said of it, so that a
+/// policy of `inherit = "core"` keeps it.
+#[test]
+fn every_start_resume_and_fork_is_given_the_guards_path_helper_root_for_its_commands() {
+    let window = cf_base::env::Env::from_vars([
+        ("CONSENSFLOW_TOKEN", "tok"),
+        ("CONSENSFLOW_PATH_HELPER_ROOT", "/h/member-guard-root"),
+        ("PATH_HELPER_ROOT", "/h/member-guard-root"),
+    ]);
+    let env = crate::arguments::consensflow_variables(&window);
+    let mut selection = Selection::new(false, None, env);
+    selection.ready();
+    let mut requests = Requests::default();
+    let mut says = |message: Value| selection.tui_said(TUI, &mut requests, &message).rewritten;
+    for message in [
+        start(1),
+        json!({ "id": 2, "method": "thread/start", "params": { "ephemeral": true, "config": { "shell_environment_policy.set.PATH_HELPER_ROOT": "/stale" } } }),
+        resume(3, B),
+        json!({ "id": 4, "method": "thread/fork", "params": { "threadId": A, "threadSource": "user", "runtimeWorkspaceRoots": [], "config": null } }),
+    ] {
+        let sent = says(message.clone()).unwrap();
+        assert_eq!(
+            sent["params"]["config"]["shell_environment_policy.set.PATH_HELPER_ROOT"],
+            "/h/member-guard-root",
+            "{message}"
+        );
+    }
+}
+
+/// The window's mark (`CF_PANE_PROCESS_OWNER`) is not named `CONSENSFLOW_`, so a user
+/// policy that drops inherited variables would lose it in a thread's commands; every start,
+/// resume and fork is given it from the environment the supervisor was started in. Names
+/// only are said, never a value.
+#[test]
+fn every_start_resume_and_fork_is_given_the_windows_mark_in_its_config() {
+    const NAME: &str = "shell_environment_policy.set.CF_PANE_PROCESS_OWNER";
+    let env = cf_base::env::Env::from_vars([
+        ("CF_PANE_PROCESS_OWNER", "mark"),
+        ("CF_CODEX_TUI_TOKEN", "internal"),
+        ("HOME", "/home/user"),
+    ]);
+    let mut selection = Selection::new(false, None, crate::arguments::consensflow_variables(&env));
+    selection.ready();
+    let mut requests = Requests::default();
+    for message in [
+        start(1),
+        resume(2, B),
+        json!({ "id": 3, "method": "thread/fork", "params": { "threadId": A, "threadSource": "user", "runtimeWorkspaceRoots": [] } }),
+    ] {
+        let method = message["method"].as_str().unwrap().to_owned();
+        let sent = selection.tui_said(TUI, &mut requests, &message).rewritten;
+        let given = sent
+            .as_ref()
+            .and_then(|sent| sent["params"]["config"].get(NAME))
+            .and_then(Value::as_str);
+        assert!(given == Some("mark"), "{method} sets no {NAME}");
+    }
+}

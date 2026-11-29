@@ -11,9 +11,9 @@ fn length_stop(content: &str) -> Stage {
     let mut stage = Stage::new();
     stage.write_text(&format!(
         concat!(
-            "{{\"type\":\"session\",\"version\":3,\"id\":\"hazy-ridge\",\"timestamp\":\"2026-08-24T18:00:00.703Z\"}}\n",
-            "{{\"type\":\"message\",\"id\":\"u1\",\"parentId\":null,\"timestamp\":\"2026-08-24T18:00:01.000Z\",\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"text\",\"text\":\"Inspect the parser\"}}]}}}}\n",
-            "{{\"type\":\"message\",\"id\":\"a1\",\"parentId\":\"u1\",\"timestamp\":\"2026-08-24T18:00:02.000Z\",\"message\":{{",
+            "{{\"type\":\"session\",\"version\":3,\"id\":\"hazy-ridge\",\"timestamp\":\"2026-09-21T14:13:19.703Z\"}}\n",
+            "{{\"type\":\"message\",\"id\":\"u1\",\"parentId\":null,\"timestamp\":\"2026-09-21T14:13:20.000Z\",\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"text\",\"text\":\"Inspect the parser\"}}]}}}}\n",
+            "{{\"type\":\"message\",\"id\":\"a1\",\"parentId\":\"u1\",\"timestamp\":\"2026-09-21T14:13:21.000Z\",\"message\":{{",
             "\"role\":\"assistant\",\"content\":{content},\"api\":\"made-api\",\"provider\":\"made-provider\",\"model\":\"made-model\",",
             "\"usage\":{{\"input\":1,\"output\":2,\"cacheRead\":0,\"cacheWrite\":0,\"reasoning\":2,\"totalTokens\":3,\"cost\":{{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"total\":0,\"totalFromProvider\":0}}}},",
             "\"stopReason\":\"length\",\"timestamp\":1790000002000,\"responseId\":\"made-response\",\"rawStopReason\":\"length\",\"durationMs\":1000,\"thinkingLevel\":\"high\"}}}}\n"
@@ -29,7 +29,8 @@ fn assert_length_failure(mut stage: Stage) {
         before_end.in_flight && !before_end.failed,
         "Pi may still continue"
     );
-    let record = stage.at(120_000);
+    // The cut step is a second after the file's first write: 120 s after it.
+    let record = stage.at(121_000);
     assert!(!record.in_flight, "the cut turn must be over: {record:?}");
     assert_eq!(record.settlement, Settlement::Settled);
     assert!(record.failed);
@@ -142,8 +143,12 @@ fn a_later_message_clears_the_cut_failure_and_pending_is_not_an_end() {
     let record = stage.at(120_000);
     assert!(record.failed && record.failure_kind.is_none());
     assert_eq!(record.failure.as_deref(), Some("provider error"));
+    // A step whose end Pi does not name asks for nothing more: with no word of the
+    // extension's, the run is over once the quiet has passed, with no answer.
     let mut pending = Stage::with(&[header(), user("u1", "go"), assistant("a1", "pending", "")]);
-    assert!(pending.at(120_000).in_flight);
+    assert!(pending.at(119_000).in_flight);
+    let over = pending.at(120_000);
+    assert!(!over.in_flight && !over.failed && over.aborted, "{over:?}");
 }
 
 #[test]
@@ -158,11 +163,12 @@ fn a_record_that_is_null_fails_the_look_and_a_file_of_no_record_is_an_empty_sess
         reason(&stage.look(0, &Options::default())),
         "unreadable: empty pi session hazy-ridge"
     );
-    // A session of its header alone is a record, and says nothing of a turn.
+    // A session of its header alone is a record, and holds no entry a request can follow:
+    // nothing is at work.
     stage.write(&[header()]);
     let record = stage.at(0);
-    assert!(record.items.is_empty() && !record.in_flight);
-    assert_eq!(record.settlement, Settlement::Unknown);
+    assert!(record.items.is_empty() && !record.in_flight && !record.aborted);
+    assert_eq!(record.settlement, Settlement::Settled);
 }
 
 /// An assistant's step that said `text` and called the tool `call`.
@@ -216,18 +222,19 @@ fn the_steps_of_a_turn_that_stopped_for_a_tool_are_never_complete_and_the_step_t
 }
 
 #[test]
-fn a_step_that_names_no_end_keeps_the_turn_open_and_the_failure_as_it_was() {
+fn a_call_unanswered_keeps_the_turn_open_and_a_step_that_names_no_end_waits_out_the_quiet() {
     let mut stage = Stage::with(&[
         header(),
         user("u1", "go"),
         assistant("a1", "error", "provider down"),
         calling("a2", &json!("c1")),
     ]);
-    // Tool use ends nothing and clears no failure: the file is quiet, the turn open.
+    // Tool use ends nothing: even with a quiet file, the turn is still open.
     let record = stage.at(1_000_000);
-    assert!(record.failed && record.in_flight);
+    assert!(!record.failed && record.in_flight);
     assert_eq!(record.settlement, Settlement::InFlight);
-    // A step with no stop reason is no end either.
+    // A step with no stop reason asks for nothing: with no word, it is over by the quiet, with
+    // no answer, and the failure before it is not the run's.
     stage.write(&[
         header(),
         user("u1", "go"),
@@ -235,7 +242,10 @@ fn a_step_that_names_no_end_keeps_the_turn_open_and_the_failure_as_it_was() {
         message("a2", json!({ "role": "assistant", "content": [] })),
     ]);
     let record = stage.at(1_000_000);
-    assert!(record.failed && record.in_flight);
+    assert!(
+        !record.failed && !record.in_flight && record.aborted,
+        "{record:?}"
+    );
     // A user message clears the failure.
     stage.write(&[
         header(),
@@ -247,7 +257,7 @@ fn a_step_that_names_no_end_keeps_the_turn_open_and_the_failure_as_it_was() {
 }
 
 #[test]
-fn a_refusal_names_its_quota_and_only_the_next_assistant_step_clears_it() {
+fn a_refusal_names_its_quota_and_a_genuine_user_turn_or_the_next_step_clears_it() {
     let refused = || {
         failing(
             "a1",
@@ -262,18 +272,29 @@ fn a_refusal_names_its_quota_and_only_the_next_assistant_step_clears_it() {
         resets_at: Some("2026-09-23T14:13:20.000Z".to_owned()),
     };
     assert_eq!(first.quota.as_deref(), Some(&quota));
-    assert!(first.failed);
+    assert!(!first.failed && first.in_flight);
     // The same object, look after look, until the transcript changes it.
     let again = stage.at(500);
     assert!(Arc::ptr_eq(
         first.quota.as_ref().unwrap(),
         again.quota.as_ref().unwrap()
     ));
-    // A user message ends the failure but not the quota.
+    // A tool's result opens no turn: the refusal stays in view.
+    stage.write(&[
+        header(),
+        user("u1", "go"),
+        refused(),
+        result("t1", &json!("c1")),
+    ]);
+    assert_eq!(stage.at(0).quota.as_deref(), Some(&quota));
+    // A user message with words takes the refusal out of view.
     stage.write(&[header(), user("u1", "go"), refused(), user("u2", "again")]);
     let record = stage.at(0);
     assert!(!record.failed && record.in_flight);
-    assert_eq!(record.quota.as_deref(), Some(&quota));
+    assert_eq!(record.quota, None);
+    // A message of white space is no turn.
+    stage.write(&[header(), user("u1", "go"), refused(), user("u2", "  ")]);
+    assert_eq!(stage.at(0).quota.as_deref(), Some(&quota));
     stage.write(&[
         header(),
         user("u1", "go"),
@@ -303,7 +324,7 @@ fn pi_reads_a_refusal_of_the_accounts_billing_or_login_as_the_account_unavailabl
             failing("a1", &json!(error), &json!(1_790_000_000_000_i64)),
         ]);
         let record = stage.at(0);
-        assert!(record.failed, "{error}");
+        assert!(!record.failed && record.in_flight, "{error}");
         let Some(Quota::Unavailable { at, because }) = record.quota.as_deref() else {
             panic!("{error}: {:?}", record.quota);
         };
@@ -324,6 +345,123 @@ fn pi_reads_a_refusal_of_the_accounts_billing_or_login_as_the_account_unavailabl
         stage.at(0).quota.as_deref(),
         Some(Quota::Exhausted { .. })
     ));
+}
+
+/// What Pi's record makes of a failed step's words: a limit that resets, an account that
+/// refused (billing or login), a refusal for a moment, or the turn's own failure.
+fn read_pi_failure(error: &str) -> &'static str {
+    let mut stage = Stage::with(&[
+        header(),
+        failing("a1", &json!(error), &json!(1_790_000_000_000_i64)),
+    ]);
+    let record = stage.at(0);
+    match record.quota.as_deref() {
+        Some(Quota::Exhausted { .. }) => "resets",
+        Some(Quota::Busy { .. }) => "moment",
+        Some(Quota::Unavailable { because, .. }) if because.starts_with("its billing") => "billing",
+        Some(Quota::Unavailable { .. }) => "login",
+        // Pi tries its first error again itself (T-1958): no hold, no failure yet.
+        _ => "none",
+    }
+}
+
+/// The words Pi 1.6.1 records for each provider's refusals (read from its published
+/// `@earendil-works/pi-ai` and `pi-coding-agent`, 2026-11-26): the provider's own body behind its
+/// status, and for an OAuth login the refresh's own sentence.
+#[test]
+fn pi_reads_each_providers_refusal_for_what_it_is() {
+    for (error, read) in [
+        // A limit that resets is never an account's refusal, whatever else its words say.
+        (
+            r#"429 {"type":"error","error":{"type":"rate_limit_error","message":"This request would exceed your account's rate limit. Please try again later."},"request_id":"req_011"}"#,
+            "resets",
+        ),
+        (
+            r#"400 {"type":"error","error":{"type":"invalid_request_error","message":"You're out of extra usage. Add more at claude.ai/settings/usage and keep going."}}"#,
+            "resets",
+        ),
+        (
+            r#"openai-codex API error (429): {"error":{"type":"usage_limit_reached","message":"The usage limit has been reached","plan_type":"plus","resets_in_seconds":3600}}"#,
+            "resets",
+        ),
+        (
+            "openai-codex API error (429): {\"error\":{\"code\":\"subscription_sharing_usage_limit_exceeded\"}}\nCheck your ChatGPT usage: https://chatgpt.com/settings/usage",
+            "resets",
+        ),
+        (
+            "OpenAI API error (429): Rate limit reached for gpt-5 on tokens per min (TPM): Limit 30000, Used 29000. Please try again in 2s. You can increase your rate limit by adding a payment method at https://platform.openai.com/account/billing.",
+            "resets",
+        ),
+        (
+            r#"429 {"error":{"code":429,"message":"You exceeded your current quota, please check your plan and billing details.","status":"RESOURCE_EXHAUSTED"}}"#,
+            "resets",
+        ),
+        // An account's refusal that no wait cures.
+        (
+            r#"400 {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}"#,
+            "billing",
+        ),
+        (
+            r#"OpenAI API error (429): {"error":{"code":"insufficient_quota","message":"You exceeded your current quota"}}"#,
+            "billing",
+        ),
+        (
+            r#"401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#,
+            "login",
+        ),
+        (
+            "OAuth refresh failed for openai-codex: OpenAI Codex token refresh failed (401): {\"error\":\"refresh_token_reused\"}",
+            "login",
+        ),
+        (
+            "OAuth refresh failed for anthropic: Anthropic token refresh request failed. url=https://platform.claude.com/v1/oauth/token; details=Error: HTTP request failed. status=401; url=https://platform.claude.com/v1/oauth/token; body={\"error\":\"invalid_grant\"}; stack=Error: HTTP request failed",
+            "login",
+        ),
+        // Pi's published Meta error (pi-ai 1.6.1, auth/oauth/meta.js): its identity session
+        // cannot be renewed, and the person signs in again.
+        (
+            "OAuth refresh failed for meta: Meta session expired (status 401). Run `/login meta` to sign in again.",
+            "login",
+        ),
+        // A refresh refused for a moment is no login refusal: a server's error is tried again,
+        // and a network's is Pi's own to try again.
+        (
+            "OAuth refresh failed for anthropic: Anthropic token refresh request failed. url=https://platform.claude.com/v1/oauth/token; details=Error: HTTP request failed. status=503; url=https://platform.claude.com/v1/oauth/token; body=Service Unavailable",
+            "moment",
+        ),
+        (
+            "OAuth refresh failed for openai-codex: OpenAI Codex token refresh failed (502): Bad Gateway",
+            "moment",
+        ),
+        (
+            "OAuth refresh failed for anthropic: Anthropic token refresh request failed. url=https://platform.claude.com/v1/oauth/token; details=TypeError: fetch failed; cause=Error: getaddrinfo ENOTFOUND platform.claude.com",
+            "none",
+        ),
+        (
+            "OAuth refresh failed for openai-codex: OpenAI Codex token refresh error: fetch failed",
+            "none",
+        ),
+        (
+            "Authentication failed for \"anthropic\". Credentials may have expired or network is unavailable. Run '/login anthropic' to re-authenticate.",
+            "none",
+        ),
+        (
+            r#"529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#,
+            "moment",
+        ),
+        // An expired token is read as it is on main: a login refusal, which holds the member
+        // (T-2353); its card says so in the harness's own words.
+        (
+            r#"401 {"type":"error","error":{"type":"authentication_error","message":"OAuth token has expired. Please obtain a new token or refresh your existing token."}}"#,
+            "login",
+        ),
+        (
+            r#"openai-codex API error (401): {"error":{"message":"Your authentication token has expired. Please try signing in again.","code":"token_expired"}}"#,
+            "login",
+        ),
+    ] {
+        assert_eq!(read_pi_failure(error), read, "{error}");
+    }
 }
 
 #[test]
@@ -350,7 +488,7 @@ fn a_failure_is_the_text_string_makes_of_it() {
         ),
     ]);
     let record = stage.at(0);
-    assert!(record.failed && record.quota.is_none());
+    assert!(!record.failed && record.in_flight && record.quota.is_none());
 }
 
 #[test]
@@ -378,11 +516,16 @@ fn the_time_of_a_refusal_is_what_number_makes_of_the_message_time() {
         quota_at(Some(json!(1_790_000_000_000.9))),
         ok("2026-09-21T14:13:20.000Z")
     );
-    assert_eq!(quota_at(Some(json!(null))), ok("1970-01-01T00:00:00.000Z"));
+    // A JSON `null` is no time, as an absent one is.
     assert_eq!(quota_at(Some(json!(true))), ok("1970-01-01T00:00:00.001Z"));
     assert_eq!(quota_at(Some(json!([5]))), ok("1970-01-01T00:00:00.005Z"));
     // `NaN` is no time at all: none is said.
-    for at in [None, Some(json!("soon")), Some(json!({}))] {
+    for at in [
+        None,
+        Some(json!(null)),
+        Some(json!("soon")),
+        Some(json!({})),
+    ] {
         assert_eq!(quota_at(at.clone()), Ok(json!(null)), "{at:?}");
     }
     // A time past what a date holds fails the look, where `toISOString` threw.
@@ -407,7 +550,7 @@ fn an_item_is_at_the_time_of_its_record_else_of_its_message_else_at_its_place() 
         record.as_object_mut().unwrap().remove("timestamp");
         record
     };
-    assert_eq!(at_of(user("u1", "go")), json!("2026-08-24T18:00:01.000Z"));
+    assert_eq!(at_of(user("u1", "go")), json!("2026-09-21T14:13:20.000Z"));
     // `??` passes over null as well as nothing.
     let mut nulled = user("u1", "go");
     nulled["timestamp"] = json!(null);
@@ -540,7 +683,7 @@ fn text_is_the_text_blocks_a_line_each_and_a_user_of_white_space_is_no_turn() {
 fn a_failed_step_keeps_pis_words_for_it_and_the_next_message_drops_them() {
     let failed = || failing("a1", &json!("Model gpt-0-nonesuch not found"), &json!(0));
     let mut stage = Stage::with(&[header(), user("u1", "go"), failed()]);
-    let record = stage.at(0);
+    let record = stage.at(120_000);
     assert!(record.failed);
     assert_eq!(
         record.failure.as_deref(),
@@ -554,7 +697,7 @@ fn a_failed_step_keeps_pis_words_for_it_and_the_next_message_drops_them() {
             json!({ "role": "assistant", "stopReason": "error", "content": [] }),
         ),
     ]);
-    let record = silent.at(0);
+    let record = silent.at(120_000);
     assert!(record.failed);
     assert_eq!(record.failure, None);
     stage.write(&[header(), user("u1", "go"), failed(), user("u2", "again")]);
@@ -570,7 +713,7 @@ fn a_failed_step_is_a_turn_that_ended_once_nothing_follows_it_for_the_quiet_spel
     let mut stage = Stage::with(&[header(), user("u1", "go"), failed()]);
     // Just written: Pi may be about to retry, so it is at work.
     let record = stage.at(1_000);
-    assert!(record.failed && record.in_flight);
+    assert!(!record.failed && record.in_flight);
     assert_eq!(record.settlement, Settlement::InFlight);
     // Past two retries' worth of quiet it is over, with Pi's words for it kept.
     let record = stage.at(120_000);
@@ -682,7 +825,7 @@ fn a_providers_refusal_for_a_moment_is_busy_and_no_quota() {
             failing("a1", &json!(error), &json!(1_790_000_000_000_i64)),
         ]);
         let record = stage.at(0);
-        assert!(record.failed, "{error}");
+        assert!(!record.failed && record.in_flight, "{error}");
         assert_eq!(
             record.quota.as_deref(),
             Some(&Quota::Busy {
@@ -701,5 +844,89 @@ fn a_providers_refusal_for_a_moment_is_busy_and_no_quota() {
         ),
     ]);
     let record = stage.at(0);
-    assert!(record.failed && record.quota.is_none());
+    assert!(!record.failed && record.in_flight && record.quota.is_none());
+}
+
+#[test]
+fn a_second_distinct_refusal_after_a_retry_is_in_view_and_the_first_is_not() {
+    // T-1904's replay: the first 401, the retry's user item, the second 401.
+    let refused = |id: &str| failing(id, &json!("401: Authentication failed"), &json!(null));
+    let mut stage = Stage::with(&[header(), user("u1", "work"), refused("a1")]);
+    let first = stage.at(0);
+    assert!(!first.failed && first.in_flight && first.quota.is_some());
+    assert!(stage.at(120_000).failed);
+    stage.write(&[
+        header(),
+        user("u1", "work"),
+        refused("a1"),
+        user("u2", "retry"),
+    ]);
+    let retried = stage.at(0);
+    assert!(retried.in_flight && !retried.failed);
+    assert_eq!(retried.quota, None);
+    stage.write(&[
+        header(),
+        user("u1", "work"),
+        refused("a1"),
+        user("u2", "retry"),
+        refused("a2"),
+    ]);
+    let second = stage.at(0);
+    assert!(!second.failed && second.in_flight && second.quota.is_some());
+    assert!(stage.at(120_000).failed);
+}
+
+#[test]
+fn a_retry_on_another_branch_than_the_one_pi_is_on_takes_no_refusal_out_of_view() {
+    // T-1932: the file holds the prompt, the refused step and the retry's prompt; Pi was
+    // put back on the refused step and saved a label or a branch summary there, so the path
+    // to the leaf does not hold the retry.
+    let with_parent = |mut record: Value, parent: Option<&str>| {
+        record["parentId"] = parent.map_or(Value::Null, |parent| json!(parent));
+        record
+    };
+    let refused = || {
+        with_parent(
+            failing("a1", &json!("401: Authentication failed"), &json!(null)),
+            Some("u1"),
+        )
+    };
+    let base = || {
+        vec![
+            header(),
+            with_parent(user("u1", "work"), None),
+            refused(),
+            with_parent(user("u2", "retry"), Some("a1")),
+        ]
+    };
+    let label = |parent: &str| {
+        json!({ "type": "label", "id": "l1", "parentId": parent, "targetId": parent,
+            "label": "prior result", "timestamp": "2026-09-21T14:13:22.000Z" })
+    };
+    let summary = json!({ "type": "branch_summary", "id": "s1", "parentId": "a1", "fromId": "a1",
+        "summary": "older branch", "timestamp": "2026-09-21T14:13:22.000Z" });
+    let state = |rows: Vec<Value>| {
+        let mut stage = Stage::with(&rows);
+        let record = stage.at(0);
+        (
+            record.quota.is_some(),
+            record.failed,
+            // 120 s after the branch summary (an entry a request can follow, two seconds after
+            // the first write), with no word of the extension's.
+            stage.at(122_000).failed,
+        )
+    };
+    // The leaf is the retry's label: the retry is on the path, and the refusal is out of view.
+    assert_eq!(
+        state([base(), vec![label("u2")]].concat()),
+        (false, false, false)
+    );
+    // The leaf is the refused step's label or summary: the retry is on another branch.
+    assert_eq!(
+        state([base(), vec![label("a1")]].concat()),
+        (true, false, true)
+    );
+    assert_eq!(state([base(), vec![summary]].concat()), (true, false, true));
+    // And with no label at all, the retry is the leaf: it clears.
+    assert_eq!(state(base()), (false, false, false));
 }

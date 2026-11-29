@@ -20,17 +20,17 @@ mod version;
 // What the admin judges a Devin by: the rule a launch holds to.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use config::native as native_config;
-pub(crate) use version::{at_least, minimum as minimum_version, supported as supported_version};
+pub(crate) use version::{at_least, minimum as minimum_version};
 
-use std::fs;
 use std::path::Path;
 
-use cf_base::file::{make_folder, write_file, FileError, Mkdir};
+use cf_base::file::{make_folder, write_new_in_place, Mkdir};
 use cf_base::home::config_root;
 use cf_base::{js, path};
 use serde_json::{json, Map, Value};
 
-use crate::seams::processes::{probe, Unanswered};
+use crate::launch::{Check, Refused, Said};
+use crate::seams::processes::{probe, Asking, Unanswered};
 use crate::seams::Services;
 use crate::shared::shell::cf_hook;
 use crate::shared::window_args::Invocation;
@@ -73,21 +73,6 @@ fn said(unanswered: Unanswered) -> String {
     }
 }
 
-/// `writeFile(file, bytes, { mode, flag: 'wx' })`: the file is made first as
-/// no file there was, so one already there is the failure, in Node's words;
-/// then it is written as `write_file` writes one, its close checked. Writing
-/// it is a second opening, which `cf_base::file` has no call to spare.
-fn write_new(file: &Path, bytes: &[u8], mode: u32) -> Result<(), FileError> {
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, mode);
-    options
-        .open(file)
-        .map_err(|error| FileError::call(error, "open", Some(file)))?;
-    write_file(file, bytes, mode)
-}
-
 /// Adds `entry`, when there is one, to the hooks Devin runs for `event`,
 /// after those it has.
 fn extend(hooks: &mut Map<String, Value>, event: &str, entry: Option<Value>) -> Result<(), String> {
@@ -128,6 +113,44 @@ pub(crate) fn added_hooks(
     ]
 }
 
+/// The check a launch makes of the Devin at `executable`, and the Admin page shows: its
+/// version, asked once as the file is on disk, is the one a window needs or newer. A
+/// Devin that answers with any exit code has answered. One that did not answer is refused
+/// in the words of why, and one that answered older is refused with the minimum.
+pub(crate) async fn version_check(asking: &Asking<'_>, executable: &str) -> Check {
+    match probe(
+        asking.probes,
+        asking.processes,
+        Path::new(executable),
+        &["--version"],
+        asking.env,
+    )
+    .await
+    {
+        Err(unanswered) => {
+            let why = said(unanswered);
+            Check {
+                said: Said::Unanswered(why.clone()),
+                verdict: Err(Refused {
+                    sentence: why,
+                    read: false,
+                }),
+            }
+        }
+        Ok(answered) => Check {
+            verdict: if version::supported(&answered.stdout) {
+                Ok(())
+            } else {
+                Err(Refused {
+                    sentence: version::required(),
+                    read: true,
+                })
+            },
+            said: Said::Read(answered.stdout),
+        },
+    }
+}
+
 /// Writes the config Devin's window of `launch` runs with, one per launch:
 /// the owner's, which is never changed, its hooks first and ours after, and
 /// its own updates off. A session the window shows starts with its role text
@@ -148,43 +171,53 @@ pub(super) async fn integration(
     if !valid(launch) {
         return Err("invalid Devin launch".to_owned());
     }
-    let answered = probe(
-        &services.probes,
-        &services.processes,
-        Path::new(executable),
-        &["--version"],
-        &services.env,
-    )
-    .await
-    .map_err(said)?;
-    if !version::supported(&answered.stdout) {
+    let checked = version_check(&services.asking(), executable).await;
+    if let Err(refused) = checked.verdict {
+        return Err(refused.sentence);
+    }
+    // A Devin that passes answered: its answer is what the check read.
+    let Said::Read(version) = checked.said else {
         return Err(version::required());
-    }
-    let mut configuration = config::native(&services.env)?;
-    let home = config_root(&services.env).ok_or_else(|| "missing home in env".to_owned())?;
-    let root = path::join(&[&home.to_string_lossy(), "integrations", "devin", launch]);
-    make_folder(Path::new(&root), 0o700, Mkdir::Promise).map_err(|error| error.to_string())?;
-    if configuration.get("hooks").is_none_or(Value::is_null) {
-        configuration.insert("hooks".to_owned(), json!({}));
-    }
-    let Some(Value::Object(hooks)) = configuration.get_mut("hooks") else {
-        return Err("the hooks of the native Devin configuration cannot take a hook".to_owned());
     };
-    for (event, entry) in added_hooks(&services.bundle.pane_cf, board_questions) {
-        extend(hooks, event, entry)?;
-    }
-    configuration.insert("auto_update".to_owned(), Value::Bool(false));
-    let file = path::join(&[&root, "config.json"]);
-    let text = js::stringify(&Value::Object(configuration));
-    write_new(Path::new(&file), text.as_bytes(), 0o600).map_err(|error| error.to_string())?;
-    let wire = path::join(&[&root, "wire.jsonl"]);
-    Ok(Integration {
-        args: vec!["--config".to_owned(), file],
-        env: vec![("CHISEL_PURE_ACP_WIRE_LOG".to_owned(), wire.clone())],
-        wire,
-        version: answered.stdout,
-        root,
-    })
+    // The configuration is read and the launch's folder and file written on the plan's own
+    // thread: each can wait, and the engine's thread must not (T-2203).
+    let (pane_cf, launch) = (services.bundle.pane_cf.clone(), launch.to_owned());
+    crate::shared::off_thread::work(
+        &services.env,
+        crate::shared::off_thread::step::CONFIGURATION,
+        move |env| {
+            let mut configuration = config::native(env)?;
+            let home = config_root(env).ok_or_else(|| "missing home in env".to_owned())?;
+            let root = path::join(&[&home.to_string_lossy(), "integrations", "devin", &launch]);
+            make_folder(Path::new(&root), 0o700, Mkdir::Promise)
+                .map_err(|error| error.to_string())?;
+            if configuration.get("hooks").is_none_or(Value::is_null) {
+                configuration.insert("hooks".to_owned(), json!({}));
+            }
+            let Some(Value::Object(hooks)) = configuration.get_mut("hooks") else {
+                return Err(
+                    "the hooks of the native Devin configuration cannot take a hook".to_owned(),
+                );
+            };
+            for (event, entry) in added_hooks(&pane_cf, board_questions) {
+                extend(hooks, event, entry)?;
+            }
+            configuration.insert("auto_update".to_owned(), Value::Bool(false));
+            let file = path::join(&[&root, "config.json"]);
+            let text = js::stringify(&Value::Object(configuration));
+            write_new_in_place(Path::new(&file), text.as_bytes(), 0o600)
+                .map_err(|error| error.to_string())?;
+            let wire = path::join(&[&root, "wire.jsonl"]);
+            Ok(Integration {
+                args: vec!["--config".to_owned(), file],
+                env: vec![("CHISEL_PURE_ACP_WIRE_LOG".to_owned(), wire.clone())],
+                wire,
+                version,
+                root,
+            })
+        },
+    )
+    .await?
 }
 
 /// Writes the first message where Devin reads it from, in the launch's own
@@ -198,7 +231,8 @@ pub(super) fn prepare_prompt(
         return Ok(invocation);
     };
     let file = path::join(&[&integration.root, "prompt.txt"]);
-    write_new(Path::new(&file), prompt.as_bytes(), 0o600).map_err(|error| error.to_string())?;
+    write_new_in_place(Path::new(&file), prompt.as_bytes(), 0o600)
+        .map_err(|error| error.to_string())?;
     let mut args = invocation.args;
     args.extend(["--prompt-file".to_owned(), file]);
     Ok(Invocation {

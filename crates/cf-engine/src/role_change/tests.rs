@@ -363,10 +363,10 @@ fn the_staff_a_replacement_holds_whole_and_read_in_one_piece_is_as_large_as_the_
     let whole = |note: &MessageView, cf: &CfWord| goes_whole(note, &[], cf);
     let one = |note: &MessageView, cf: &CfWord| read_in_one(note, cf);
     for (cf, pins) in [
-        (a_mac(), [Some(135), Some(159), None, Some(23)]),
-        (a_windows(), [Some(131), Some(156), None, Some(20)]),
+        (a_mac(), [Some(160), Some(182), Some(24), Some(47)]),
+        (a_windows(), [Some(157), Some(179), Some(21), Some(44)]),
     ] {
-        assert_eq!(
+        assert!(
             one(
                 &note(
                     None,
@@ -375,8 +375,7 @@ fn the_staff_a_replacement_holds_whole_and_read_in_one_piece_is_as_large_as_the_
                 ),
                 &cf
             ),
-            PATH_ONCE,
-            "{cf}: whether specs and the most rules fit with an empty staff"
+            "{cf}: specs and the most rules fit with an empty staff"
         );
         assert_eq!(
             rows_while(&cf, true, None, &whole),
@@ -416,9 +415,9 @@ fn the_staff_a_replacement_holds_whole_and_read_in_one_piece_is_as_large_as_the_
     };
     if !PATH_ONCE {
         assert_eq!(
-            [parts(0), parts(295), parts(296), parts(300)],
-            [2, 2, 3, 3],
-            "docs: 2 parts through 295 rows, 3 at 296"
+            [parts(24), parts(25), parts(297), parts(298)],
+            [1, 2, 2, 3],
+            "docs: one piece through 24 rows, 2 parts through 297, 3 at 298"
         );
     }
 }
@@ -1176,16 +1175,8 @@ fn the_largest_roles_are_given_to_a_muse_window_in_the_parts_its_hooks_say_and_e
             &chief(0, false, None),
             2,
         );
-        let longest_in_bytes = if !PATH_ONCE && shape == "Windows" {
-            3
-        } else {
-            2
-        };
-        let longest_in_hook = if !PATH_ONCE && shape == "Windows" {
-            4
-        } else {
-            3
-        };
+        let longest_in_bytes = 2;
+        let longest_in_hook = 3;
         on(
             &format!("the largest chief in bytes (25 staff, specs, the most rules) on {shape}"),
             &chief(25, true, Some(&utf8)),
@@ -1252,20 +1243,20 @@ fn the_parts_of_a_muse_chiefs_role_begin_at_a_paragraph_or_a_heading_and_never_i
     // lines the part after the first begins with.
     type Case<'a> = (&'a str, CfWord, usize, bool, Option<&'a str>, &'a [&'a str]);
     // These first lines are measured for the active path mode and each shell.
-    const REVIEW: &str = "A finding blocks the work only when it would make it fail (a";
-    const FRONTEND: &str = "How a screen looks, feels and moves is the frontend designer";
-    const CHOOSE: &str = "## Choose the role, not the member";
-    let mac = if PATH_ONCE { REVIEW } else { FRONTEND };
-    let windows = if PATH_ONCE { REVIEW } else { CHOOSE };
+    // With nobody on the staff the chief's text is short, and its second part begins at the
+    // Reviews; a staff of workers and reviewers adds their paragraphs and the table.
+    const REVIEWS: &str = "## Reviews";
+    const UNHELD: &str = "Nobody on your staff is a frontend designer, an architect, a";
+    const BOTH: &str = "A second review checks the fixes: give it the earlier findin";
     let cases: [Case; 4] = [
-        ("a Mac, no staff", a_mac(), 0, false, None, &[mac]),
+        ("a Mac, no staff", a_mac(), 0, false, None, &[REVIEWS]),
         (
             "a Mac, the largest chief",
             a_mac(),
             25,
             true,
             Some(&utf8),
-            &[mac],
+            &[UNHELD],
         ),
         (
             "Windows, the largest chief",
@@ -1273,7 +1264,7 @@ fn the_parts_of_a_muse_chiefs_role_begin_at_a_paragraph_or_a_heading_and_never_i
             25,
             true,
             Some(&utf8),
-            &[windows],
+            &[BOTH],
         ),
         (
             "a Mac, the most escaped rules",
@@ -1281,7 +1272,7 @@ fn the_parts_of_a_muse_chiefs_role_begin_at_a_paragraph_or_a_heading_and_never_i
             25,
             true,
             Some(&escaped),
-            &[mac],
+            &[UNHELD],
         ),
     ];
     for (name, cf, rows, specs, rules, expected) in cases {
