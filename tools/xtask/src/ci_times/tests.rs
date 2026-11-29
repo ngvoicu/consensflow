@@ -229,10 +229,10 @@ fn a_job_and_a_step_are_found_by_the_name_github_shows_them_under() {
 /// The live matrix's step, by the name it is given (T-1184).
 const LIVE_MATRIX: &str = "The live matrix on the stand-ins";
 
-/// The workspace's tests, the gate's job and the live matrix's step are held to their limits:
-/// the matrix's, at 20 minutes, is about 3.5 times what a half of its 56 cases took 4 at a time
-/// on the Mac (308 and 338 s, T-1195), a margin for GitHub's runners, which have fewer
-/// processors, until CI's own runs read it; a share of 80 % fails a run at 16.
+/// The workspace's tests, in each part, the gate's job and the live matrix's step are held to
+/// their limits: the matrix's, at 40 minutes, is about 1.5 times what the Mac's one job takes
+/// to run all its cases (23 to 27 minutes, three thirds' times of main's runs of 2026-11-27 to
+/// 29); a share of 80 % fails a run at 32.
 #[test]
 fn the_workspace_tests_and_their_job_have_limits_in_the_ci_this_checkout_runs() {
     let file = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -242,11 +242,19 @@ fn the_workspace_tests_and_their_job_have_limits_in_the_ci_this_checkout_runs() 
     assert!(
         limits.contains(&Limit {
             held: Held::Step(LIVE_MATRIX.into()),
-            minutes: 20
+            minutes: 40
         }),
-        "ci.yml gives {LIVE_MATRIX} 20 minutes: {limits:?}"
+        "ci.yml gives {LIVE_MATRIX} 40 minutes: {limits:?}"
     );
-    for held in [Held::Job("gate".into()), Held::Step(WORKSPACE_TESTS.into())] {
+    for held in [
+        Held::Job("gate".into()),
+        Held::Step("Run cargo test -p cf-engine -p cf-harness".into()),
+        Held::Step(
+            "Run cargo test --workspace --exclude app --exclude cf-e2e --exclude cf-engine \
+             --exclude cf-harness"
+                .into(),
+        ),
+    ] {
         assert!(
             limits.iter().any(|limit| limit.held == held),
             "ci.yml gives {held:?} no timeout-minutes: renamed, or ci-times reads it wrong"

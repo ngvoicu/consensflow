@@ -406,8 +406,16 @@ mod tests {
         let check =
             at("      - run: cargo xtask rust-version").expect("the workspace job checks the Rust");
         let setup = at("      - uses: ./.github/actions/setup").unwrap();
-        let tests =
-            at("      - run: cargo test --workspace --exclude app --exclude cf-e2e").unwrap();
-        assert!(setup < check && check < tests, "{job:#?}");
+        let tests: Vec<usize> = job
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| line.starts_with("        run: cargo test "))
+            .map(|(at, _)| at)
+            .collect();
+        assert!(!tests.is_empty(), "{job:#?}");
+        assert!(
+            setup < check && tests.iter().all(|tests| check < *tests),
+            "{job:#?}"
+        );
     }
 }
