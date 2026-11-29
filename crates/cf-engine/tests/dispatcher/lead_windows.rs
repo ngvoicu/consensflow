@@ -923,3 +923,27 @@ fn a_close_while_a_message_is_on_its_way_to_a_lead_keeps_it_for_the_resume() {
     assert_eq!(context.message(note.id).state, "delivered");
     context.close();
 }
+
+#[test]
+fn a_lead_whose_launch_fails_at_the_resume_is_asked_once_and_keeps_its_features_at_work() {
+    let context = Context::new();
+    let (project, leads) = staffed(&context, 1);
+    let (id, lead) = leads[0].clone();
+    let numbers = features(&context, project.id, &lead, &["Reports", "Exports"]);
+    context.close_project(project.id).unwrap();
+    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+    let (counted, handle) = (std::rc::Rc::clone(&asked), lead.clone());
+    *context.adapter.prepare.borrow_mut() = Some(std::rc::Rc::new(move |launch: &Value| {
+        if launch["participant"]["handle"] != handle {
+            return Ok(());
+        }
+        counted.set(counted.get() + 1);
+        Err("its harness would not prepare".to_owned())
+    }));
+    context.resume_project(project.id).unwrap();
+    context.settle();
+    assert_eq!(asked.get(), 1, "one launch, however many features");
+    assert!(!open(&context, id));
+    no_result(&context, project.id, &numbers, "after a failed launch");
+    context.close();
+}
