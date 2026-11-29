@@ -5,14 +5,29 @@
 //! report folder ([`REPORTS`]), never in the Pi root (which goes with the run) and never beside
 //! the login's copy; the run names that folder in a fixed line ([`line`]).
 //!
-//! Every text is masked before it is written: the values of the login the run's seed holds (its
-//! key, or its access token) are taken out by their bytes first ([`hold`]), then the product's own
-//! masker of a harness's words runs over it ([`cf_engine::quotable`]: a key or a token of any shape
-//! it knows, a credential's name with its value, a URL's user). What is printed of the step is
-//! still its fixed sentence alone ([`super::pi_said`]); the kept file is for a person to read.
+//! Every text is masked before it is written, in three steps ([`masked`]):
+//!
+//! 1. **By value.** The values of the login the run's seed holds (its key, or its access token,
+//!    [`hold`]) are taken out whatever their shape, and however the text breaks them: the text and
+//!    each value are compared with the blanks, line breaks (real ones and `\n` written out),
+//!    and colour codes taken out of both, and any run of [`PART`] characters of a value (or the
+//!    whole of a shorter one) goes with them.
+//! 2. **By the product's masker** of a harness's words ([`cf_engine::quotable`]: a key or a token
+//!    of any shape it knows, a credential's name with its value, a URL's user).
+//! 3. **By name.** What follows a credential's name ([`NAMED`]: `access=`, `"refresh":`,
+//!    `x-api-key:`, …) is taken out whatever it looks like; the product's masker keeps a value
+//!    that is short or has no digit.
+//!
+//! What is printed of the step is still its fixed sentence alone ([`super::pi_said`]); the kept
+//! file is for a person to read, and it and its folder are the account's alone (on Windows, as a
+//! login's copy is: a new file in a folder of the run's, with the permissions that folder
+//! gives).
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{LazyLock, Mutex, PoisonError};
+
+use regex::Regex;
 
 /// Where the kit keeps the report of a rig built for the real harnesses, from the checkout's root
 /// (as [`super::machine`] keeps a rig's): under its build folder, which a clean takes away.
@@ -20,6 +35,27 @@ pub const REPORTS: &str = "app/src-tauri/target/live-reports";
 
 /// What stands in a kept text in place of a value of the run's login.
 pub const HIDDEN: &str = "[a value of the run's login, taken out]";
+
+/// What stands in a kept text in place of the value after a credential's name.
+const HIDDEN_NAMED: &str = "[taken out]";
+
+/// The least run of characters of a held value that is taken out on its own: a value cut in
+/// pieces, or printed in part.
+const PART: usize = 12;
+
+/// A credential's name, what stands between it and its value, and the value: quoted (`"…"`,
+/// also `\"…\"` inside a string) or bare, after a `Bearer`, `Basic` or `Token` word if one is
+/// there. Names are a word's end (`OPENAI_API_KEY`, `x-api-key`, `access_token`).
+#[allow(clippy::expect_used)]
+static NAMED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r#"(?i)(?P<before>(?:access|refresh|token|key|secret|password|passwd|authorization|cookie|credential)"#,
+        r#"s?(?:[_\-]?(?:token|key|id))?\\*["']?\s*(?:=>|[:=])\s*"#,
+        r#"(?:\\*["'])?(?:(?:bearer|basic|token)\s+)?)"#,
+        r#"(?P<value>[^\s,;&"'{}\[\]()<>\\]+)"#,
+    ))
+    .expect("a pattern")
+});
 
 /// The values of the login the run's seed holds, taken out of every kept text by their bytes.
 static HELD: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -47,11 +83,106 @@ pub fn hold(value: &str) {
 /// `text` as it is kept: the run's login values taken out, then masked as the product masks a
 /// harness's words.
 pub fn masked(text: &str) -> String {
-    let mut text = text.to_owned();
-    for value in HELD.lock().unwrap_or_else(PoisonError::into_inner).iter() {
-        text = text.replace(value.as_str(), HIDDEN);
+    let held = HELD.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let text = cf_engine::quotable(&without_held(text, &held));
+    NAMED
+        .replace_all(&text, |found: &regex::Captures<'_>| {
+            let value = &found["value"];
+            if ["null", "true", "false", "undefined"].contains(&value) {
+                found[0].to_owned()
+            } else {
+                format!("{}{HIDDEN_NAMED}", &found["before"])
+            }
+        })
+        .into_owned()
+}
+
+/// The characters of `text` that are no blank, no line break (a real one, or `\n`, `\r`, `\t`
+/// written out, however often escaped) and no colour code, each with where it stands in `text`.
+fn squeezed(text: &str) -> Vec<(char, usize, usize)> {
+    let mut found = Vec::new();
+    let mut chars = text.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        if c.is_whitespace() {
+            continue;
+        }
+        let rest = &text[at..];
+        if c == '\\' {
+            let slashes = rest.len() - rest.trim_start_matches('\\').len();
+            let after = &rest[slashes..];
+            let escape = if after.starts_with(['n', 'r', 't']) {
+                Some(slashes + 1)
+            } else if after.starts_with("u001b") || after.starts_with("u001B") {
+                Some(slashes + 5 + colour_code(&after[5..]))
+            } else {
+                None
+            };
+            if let Some(length) = escape {
+                while chars.peek().is_some_and(|(next, _)| *next < at + length) {
+                    chars.next();
+                }
+                continue;
+            }
+        }
+        if c == '\u{1b}' {
+            let length = 1 + colour_code(&rest[1..]);
+            while chars.peek().is_some_and(|(next, _)| *next < at + length) {
+                chars.next();
+            }
+            continue;
+        }
+        found.push((c, at, at + c.len_utf8()));
     }
-    cf_engine::quotable(&text)
+    found
+}
+
+/// The length of the colour code that follows an escape character (`[0;31m`): nothing where
+/// there is none.
+fn colour_code(after: &str) -> usize {
+    let Some(code) = after.strip_prefix('[') else {
+        return 0;
+    };
+    code.find(|c: char| ('@'..='~').contains(&c))
+        .map_or(0, |end| end + 2)
+}
+
+/// `text` with every run of a held value in it taken out, whatever breaks it ([`squeezed`]).
+fn without_held(text: &str, held: &[String]) -> String {
+    let there = squeezed(text);
+    let letters: Vec<char> = there.iter().map(|(c, ..)| *c).collect();
+    let mut covered = vec![false; there.len()];
+    for value in held {
+        let value: Vec<char> = squeezed(value).into_iter().map(|(c, ..)| c).collect();
+        let part = value.len().min(PART);
+        if part == 0 || part > letters.len() {
+            continue;
+        }
+        let parts: HashSet<&[char]> = value.windows(part).collect();
+        for (at, window) in letters.windows(part).enumerate() {
+            if parts.contains(window) {
+                covered[at..at + part].fill(true);
+            }
+        }
+    }
+    let mut kept = String::new();
+    let (mut from, mut at) = (0, 0);
+    while at < there.len() {
+        if !covered[at] {
+            at += 1;
+            continue;
+        }
+        let start = there[at].1;
+        let mut end = there[at].2;
+        while at < there.len() && covered[at] {
+            end = there[at].2;
+            at += 1;
+        }
+        kept.push_str(&text[from..start]);
+        kept.push_str(HIDDEN);
+        from = end;
+    }
+    kept.push_str(&text[from..]);
+    kept
 }
 
 /// The report folder a keeping writes below: the checkout's, or a test's own.
@@ -81,14 +212,15 @@ pub fn keep(step: &'static str, parts: &[(&'static str, &str)]) -> Option<PathBu
         std::process::id(),
         jiff::Timestamp::now().as_millisecond()
     ));
+    // The folder is new and the account's alone before anything is written into it.
+    let made = crate::door::made_dir(&folder).and_then(|()| super::login::private_folder(&folder));
+    if made.is_err() {
+        return None;
+    }
     let mut wrote = false;
     for (name, text) in parts {
         let file = folder.join(format!("{step}-{name}.txt"));
-        let kept = crate::door::made_file(&file).and_then(|mut made| {
-            use std::io::Write as _;
-            made.write_all(masked(text).as_bytes())
-                .map_err(crate::Error::file("write", &file))
-        });
+        let kept = super::login::write_private(&file, &masked(text));
         wrote |= kept.is_ok();
     }
     if !wrote {
@@ -159,5 +291,74 @@ mod tests {
             "{text}"
         );
         assert!(super::kept().contains(&at));
+    }
+
+    /// T-2462 finding 18, the check's two shapes the product's masker leaves: a long value with no
+    /// digit in it after `access=`, and a short one after `"refresh":`.
+    #[test]
+    fn a_value_after_a_credentials_name_is_taken_out_whatever_its_shape() {
+        for (text, value) in [
+            ("access=TMARKabcdefghijklmnopqrstuvwxyzAB", "TMARKabcdefghijklmnopqrstuvwxyzAB"),
+            (r#""refresh": "T2462MARKshort""#, "T2462MARKshort"),
+            (r#"{"refresh":"ab12","expires":1}"#, "ab12"),
+            (r#"\"access_token\":\"zz-escaped-quoted\""#, "zz-escaped-quoted"),
+            ("OPENAI_API_KEY=short1", "short1"),
+            ("x-api-key: plainword", "plainword"),
+            ("Authorization: Token plainword", "plainword"),
+            ("password:\n  plainword", "plainword"),
+        ] {
+            let kept = masked(text);
+            assert!(!kept.contains(value), "{text:?} kept {kept:?}");
+        }
+        // What says why the step failed stays.
+        for text in [
+            "npm ERR! code E404",
+            "exit code: 7",
+            "refresh failed with status 401",
+            r#"{"ok":false,"error":"no models"}"#,
+        ] {
+            assert_eq!(masked(text), text);
+        }
+    }
+
+    /// T-2462 finding 18: the run's own login values are taken out by what they are, not by their
+    /// shape: cut by a line break (a real one, or one written as `\n`), by a colour code, or
+    /// printed in part.
+    #[test]
+    fn a_value_of_the_runs_login_is_taken_out_however_it_is_broken() {
+        const HELD: &str = "zq-held-value-with-no-shape-QRSTUV";
+        hold(HELD);
+        let (first, second) = HELD.split_at(20);
+        for text in [
+            format!("{first}\n{second}"),
+            format!("{first}\r\n    {second}"),
+            format!("{first}\\n{second}"),
+            format!("{first}\x1b[0m{second}"),
+            format!("{}\n{}", &HELD[..30], &HELD[30..]),
+            format!("only {} was said", &HELD[4..22]),
+        ] {
+            let kept = masked(&text);
+            for part in [first, second, &HELD[4..22], &HELD[30..]] {
+                assert!(!kept.contains(part), "{text:?} kept {kept:?}");
+            }
+        }
+        assert_eq!(masked("held no value at all"), "held no value at all");
+    }
+
+    /// T-2462 finding 18: what a failed step keeps is the account's alone.
+    #[cfg(unix)]
+    #[test]
+    fn a_kept_file_and_its_folder_are_private_to_the_account() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let folder = crate::door::made("t-").unwrap();
+        let (kept, _) = crate::live::capturing(|| {
+            keeping_in(folder.path(), || {
+                keep("version", &[("pi", "said something")])
+            })
+        });
+        let at = kept.unwrap();
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&at), 0o700, "{}", at.display());
+        assert_eq!(mode(&at.join("version-pi.txt")), 0o600);
     }
 }
