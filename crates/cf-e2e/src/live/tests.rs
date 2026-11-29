@@ -288,6 +288,8 @@ fn a_flag_sets_the_variable_of_its_name_in_capitals_with_underscores_for_dashes(
 #[test]
 fn a_flag_given_more_than_once_or_with_commas_is_a_list_in_the_order_given() {
     assert_eq!(words("claude,devin"), ["claude", "devin"]);
+    // A word given twice is one (T-2471 finding 5: `live models pi pi` read Pi's login twice).
+    assert_eq!(words("pi,pi, claude ,pi"), ["pi", "claude"]);
     assert_eq!(words(" claude , ,devin,"), ["claude", "devin"]);
     assert_eq!(words("8000"), ["8000"]);
     assert!(words("").is_empty());

@@ -199,14 +199,19 @@ pub fn list(flag: &str) -> Vec<String> {
 }
 
 /// The words of a list a flag was given: the pieces between commas, trimmed,
-/// without the empty ones.
+/// without the empty ones, each once (a harness named twice is one run of it).
 fn words(value: &str) -> Vec<String> {
-    value
+    let mut found: Vec<String> = Vec::new();
+    for word in value
         .split(',')
         .map(str::trim)
         .filter(|word| !word.is_empty())
-        .map(str::to_owned)
-        .collect()
+    {
+        if !found.iter().any(|held| held == word) {
+            found.push(word.to_owned());
+        }
+    }
+    found
 }
 
 /// Whether the run is to leave what it made: [`KEEP`] is set to something that

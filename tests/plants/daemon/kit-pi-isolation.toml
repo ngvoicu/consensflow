@@ -44,6 +44,7 @@ k4-unseen = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::launc
 k4-search = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::machine::path::tests::a_search_for_node"]
 k4-tools = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::own_pi::tests::the_installs_search_for_node"]
 k4-teardown = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::launcher::tests::links::a_run_launcher_replaced"]
+k4-words = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::tests::a_flag_given_more_than_once"]
 k4-home-guard = ["cargo", "test", "--offline", "-p", "cf-e2e", "--test", "cli", "live_homes::a_test_attribute"]
 
 [[plant]]
@@ -1333,3 +1334,13 @@ platforms = ["macos", "linux"]
 file = "crates/cf-e2e/src/live/launcher.rs"
 find = '''let follow = self.harness != Harness::Pi;'''
 replace = '''let follow = true;'''
+
+[[plant]]
+name = "kit pi own, review 5: a harness named twice is two harnesses"
+meant = "a_flag_given_more_than_once_or_with_commas_is_a_list_in_the_order_given"
+runs = ["k4-words"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/mod.rs"
+find = '''        if !found.iter().any(|held| held == word) {'''
+replace = '''        if true {'''
