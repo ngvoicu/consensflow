@@ -709,6 +709,78 @@ fn a_kept_pi_root_is_marked_kept_and_holds_no_copy_of_a_login() {
     assert!(crate::door::Door::of_run().remove_made(&kept).is_gone());
 }
 
+/// A root as a failed step leaves it, for `--keep`: a windows' home holding a login copy, a file
+/// of the step's own beside the kit's, and the program's.
+fn a_root_to_keep() -> (crate::door::Made, Root, PathBuf) {
+    let (made, base) = test_base();
+    let root = Root::made_in(&base, crate::live::ground::PREFIX).unwrap();
+    let home = crate::door::made_in(root.path(), crate::live::isolation::PREFIX).unwrap();
+    crate::door::write(home.path().join("pi/agent/auth.json"), "{\"openai\":{}}").unwrap();
+    let home = home.hand_on();
+    crate::door::write(root.path().join("program/release.json"), "{}").unwrap();
+    crate::door::write(root.path().join("npm/cache/index"), "tarball bytes").unwrap();
+    (made, root, home)
+}
+
+/// T-2471 finding 2: a clean-up that cannot list the root is a failure, not an empty one.
+#[test]
+fn a_root_that_cannot_be_listed_is_not_kept() {
+    let (_made, root, home) = a_root_to_keep();
+    let mode = |mode: u32| {
+        crate::door::set_permissions(root.path(), std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    // Written and traversed, but not listed: the login copy cannot be found.
+    mode(0o300);
+    let kept = root.keep_without_logins();
+    mode(0o700);
+    assert_eq!(kept, None, "an unlisted root was kept");
+    assert!(!root.path().join(crate::door::KEPT).is_file());
+    assert!(home.join("pi/agent/auth.json").is_file());
+}
+
+/// T-2471 finding 2: a file the step wrote outside the kit's own places is masked, never kept
+/// byte for byte; one that cannot be read or is no text fails the keep.
+#[test]
+fn a_kept_roots_other_files_are_masked_or_the_keep_fails() {
+    const HELD: &str = "zq-root-held-value-with-no-shape";
+    crate::live::pi_kept::hold(HELD);
+    let (_made, root, _home) = a_root_to_keep();
+    let log = root.path().join("npm/logs/step.log");
+    crate::door::write(&log, format!("said {HELD} password=\"two words\"\n")).unwrap();
+    let program = std::fs::read(root.path().join("program/release.json")).unwrap();
+    assert_eq!(root.keep_without_logins().as_deref(), Some(root.path()));
+    let kept = std::fs::read_to_string(&log).unwrap();
+    assert!(
+        !kept.contains(HELD) && !kept.contains("two words"),
+        "{kept}"
+    );
+    assert_eq!(
+        std::fs::metadata(&log).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        std::fs::read(root.path().join("program/release.json")).unwrap(),
+        program
+    );
+    drop(root);
+
+    for broken in ["no text", "unreadable"] {
+        let (_made, root, _home) = a_root_to_keep();
+        let file = root.path().join("tmp/left");
+        if broken == "no text" {
+            crate::door::write(&file, [0xff_u8, 0xfe, 0x00]).unwrap();
+        } else {
+            crate::door::write(&file, "words").unwrap();
+            crate::door::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        }
+        assert_eq!(root.keep_without_logins(), None, "{broken}");
+        assert!(!root.path().join(crate::door::KEPT).is_file(), "{broken}");
+        if broken == "unreadable" {
+            crate::door::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+    }
+}
+
 // ----------------------------------------------------- row 2: the Admin daemon's path
 
 /// The first `pi` of an environment's search path, as the kit finds it.

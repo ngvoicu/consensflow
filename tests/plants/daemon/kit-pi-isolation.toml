@@ -37,6 +37,8 @@ k4-error = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "error::tests
 k4-said = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::tests::what_a_run_says"]
 k4-report = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "rig::report::tests::a_failed_rigs_report"]
 k4-evidence = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "matrix::evidence::tests::the_evidence_is_masked"]
+k4-keep-listing = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::own_pi::tests::a_root_that_cannot_be_listed"]
+k4-keep-files = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::own_pi::tests::a_kept_roots_other_files"]
 k4-home-guard = ["cargo", "test", "--offline", "-p", "cf-e2e", "--test", "cli", "live_homes::a_test_attribute"]
 
 [[plant]]
@@ -1229,3 +1231,28 @@ runs = ["k4-kept-mask"]
 file = "crates/cf-e2e/src/live/pi_kept.rs"
 find = '''.map(masked_line)'''
 replace = '''.map(str::to_owned)'''
+
+[[plant]]
+name = "kit pi own, review 2: a root that cannot be listed is kept as an empty one"
+meant = "a_root_that_cannot_be_listed_is_not_kept"
+runs = ["k4-keep-listing"]
+platforms = ["macos", "linux"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/ground.rs"
+find = '''read_dir(self.path())
+            .ok()?'''
+replace = '''read_dir(self.path())
+            .unwrap_or_default()'''
+
+[[plant]]
+name = "kit pi own, review 2: a kept root keeps a step's file byte for byte"
+meant = "a_kept_roots_other_files_are_masked_or_the_keep_fails"
+runs = ["k4-keep-files"]
+platforms = ["macos", "linux"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/ground.rs"
+find = '''        mask_what_the_steps_wrote(self.path(), self.path())?;
+'''
+replace = ''''''

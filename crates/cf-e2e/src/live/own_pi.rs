@@ -683,11 +683,14 @@ impl Drop for OwnPi {
     /// login in it, and the run says where; else it goes with the last holder of the root.
     fn drop(&mut self) {
         if super::keep_requested() {
-            if let Some(kept) = self.root.keep_without_logins() {
-                super::said(&format!(
+            match self.root.keep_without_logins() {
+                Some(kept) => super::said(&format!(
                     "pi: --keep kept the run's Pi root, marked kept and without the login's copy, in {}",
                     kept.display()
-                ));
+                )),
+                None => super::said(
+                    "pi: --keep did not keep the run's Pi root: it could not be cleaned of a copy of the login and of every unmasked file, so it goes with the run",
+                ),
             }
         }
     }
