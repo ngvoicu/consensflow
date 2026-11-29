@@ -41,9 +41,9 @@
 //! - [`human`] plays the human at a project whose chief is a real harness (the
 //!   page's calls, and the keys typed into the chief's window).
 //! - [`wire`] says Devin's wire log in runs of what its records are, and how it ends.
-//! - [`renew`] runs Claude Code and Pi once as the owner, on a test machine only, when their
-//!   logins have run short, so that they renew their own tokens before [`login`] and
-//!   [`isolation`] copy them (T-1067).
+//! - [`renew`] runs Claude Code once as the owner, on a test machine only, when its login has
+//!   run short, so that it renews its own token before [`login`] copies it (T-1067). Pi's login
+//!   is never renewed: [`isolation`] refuses one that runs short (K4).
 //! - [`report`] says what each check of a run came to, and ends the run with
 //!   them ([`report::conclude`]).
 //!

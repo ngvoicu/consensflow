@@ -473,9 +473,9 @@ impl PiEnd {
     fn look_and_say(&self) -> Result {
         self.said.store(true, std::sync::atomic::Ordering::SeqCst);
         let now = Seen::look(&self.watched, None, &self.login_watched);
-        let mut touched = self.first.changes_named(&now, &|file| {
-            named_by(&self.roles, &self.owner_home, file)
-        });
+        let mut touched = self
+            .first
+            .changes_named(&now, &|file| named_by(&self.roles, &self.owner_home, file));
         if touched.is_empty() {
             super::said(PI_FOLDER_AS_IT_WAS);
             return Ok(());

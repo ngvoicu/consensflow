@@ -15,6 +15,11 @@ use std::time::Duration;
 
 use super::machine::Harness;
 
+/// What a person whose temp folder is inside their home is told: a stand-in rig makes its Pi
+/// below it, and the kit takes no folder below a home for a Pi.
+const TMPDIR_OUTSIDE: &str =
+    ". If your temp folder is inside your home, set TMPDIR to one outside it";
+
 /// A step of the install of the kit's Pi ([`super::own_pi`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
@@ -364,11 +369,11 @@ impl fmt::Display for PiSaid {
             ),
             Self::Above { name, folders } => write!(
                 out,
-                "The run's Pi is not started: {name} is {folders} folders above the base, and Pi or Node reads it from above"
+                "The run's Pi is not started: {name} is {folders} folders above the base, and Pi or Node reads it from above{TMPDIR_OUTSIDE}"
             ),
             Self::AboveUnreadable { folders } => write!(
                 out,
-                "The run's Pi is not started: a folder {folders} above the base could not be looked at"
+                "The run's Pi is not started: a folder {folders} above the base could not be looked at{TMPDIR_OUTSIDE}"
             ),
             Self::NotGround { why } => write!(
                 out,

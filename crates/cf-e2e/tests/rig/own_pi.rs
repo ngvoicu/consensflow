@@ -95,6 +95,43 @@ fn the_daemons_model_read_and_its_refresh_start_the_runs_pi_in_its_ground() -> O
     Ok(())
 }
 
+/// Row 12, the rig's own call (T-2463's note): a rig of the run's Pi whose daemon is given a
+/// variable that configures npm or preloads code into Node is refused before the daemon starts, so
+/// no Pi is started either.
+#[test]
+fn a_pi_rig_whose_daemon_is_given_npm_config_or_a_node_preload_is_refused() -> Outcome {
+    let (_made, own, log) = run_pi()?;
+    for (name, words) in [
+        (
+            "npm_config_prefix",
+            "a variable that configures npm is given",
+        ),
+        (
+            "NODE_OPTIONS",
+            "a variable that preloads code into Node is given",
+        ),
+    ] {
+        let refused = Rig::start(
+            config()
+                .isolated(Arc::new(OwnPiHome(Arc::clone(&own))))
+                .also_on_path(own.bin())
+                .var("PI_OFFLINE", "1")
+                .daemon_var(name, "/somewhere"),
+        )
+        .err()
+        .map(|said| said.to_string())
+        .unwrap_or_default();
+        assert!(
+            refused.contains("the daemon of a run with a Pi is not started")
+                && refused.contains(words),
+            "{name}: {refused:?}"
+        );
+        assert!(!refused.contains("somewhere"), "{refused}");
+    }
+    assert_eq!(lines(&log), Vec::<String>::new());
+    Ok(())
+}
+
 /// Row 9: a stand-in rig whose search path holds a decoy `.local/bin` of the machine's (with a
 /// `pi` that records): the daemon's start of `pi` reaches the kit's `pi` that only exits, and no
 /// decoy runs.

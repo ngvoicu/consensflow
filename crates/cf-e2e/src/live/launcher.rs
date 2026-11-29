@@ -380,9 +380,7 @@ impl Seen {
                 self.links
                     .iter()
                     .filter(|(_, link)| link.is_some())
-                    .map(|(path, _)| {
-                        format!("{} (as a link, never followed)", shown(path, home))
-                    }),
+                    .map(|(path, _)| format!("{} (as a link, never followed)", shown(path, home))),
             )
             .collect::<Vec<_>>();
         if present.is_empty() {

@@ -298,10 +298,16 @@ mod tests {
     #[test]
     fn a_value_after_a_credentials_name_is_taken_out_whatever_its_shape() {
         for (text, value) in [
-            ("access=TMARKabcdefghijklmnopqrstuvwxyzAB", "TMARKabcdefghijklmnopqrstuvwxyzAB"),
+            (
+                "access=TMARKabcdefghijklmnopqrstuvwxyzAB",
+                "TMARKabcdefghijklmnopqrstuvwxyzAB",
+            ),
             (r#""refresh": "T2462MARKshort""#, "T2462MARKshort"),
             (r#"{"refresh":"ab12","expires":1}"#, "ab12"),
-            (r#"\"access_token\":\"zz-escaped-quoted\""#, "zz-escaped-quoted"),
+            (
+                r#"\"access_token\":\"zz-escaped-quoted\""#,
+                "zz-escaped-quoted",
+            ),
             ("OPENAI_API_KEY=short1", "short1"),
             ("x-api-key: plainword", "plainword"),
             ("Authorization: Token plainword", "plainword"),

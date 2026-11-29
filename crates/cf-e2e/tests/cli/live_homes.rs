@@ -380,7 +380,10 @@ fn a_test_attribute_that_is_no_test_module_hides_nothing_below_it() {
         "#[cfg(test)]\nuse crate::module;\n",
     ] {
         let fixture = format!("{above}fn g() {{ let env = [{hidden}]; }}\n");
-        assert!(sets(&fixture, "CODEX_HOME"), "{above:?} hid the home below it");
+        assert!(
+            sets(&fixture, "CODEX_HOME"),
+            "{above:?} hid the home below it"
+        );
     }
     // The test module itself still ends the file's own code, whatever is written before it.
     for module in [
@@ -389,7 +392,10 @@ fn a_test_attribute_that_is_no_test_module_hides_nothing_below_it() {
         "#[cfg(test)]\n/// The tests.\nmod tests{\n",
     ] {
         let fixture = format!("fn g() {{}}\n{module}let env = [{hidden}];\n}}\n");
-        assert!(!sets(&fixture, "CODEX_HOME"), "{module:?} did not end the code");
+        assert!(
+            !sets(&fixture, "CODEX_HOME"),
+            "{module:?} did not end the code"
+        );
     }
 }
 

@@ -1,16 +1,17 @@
-//! A live run on a test machine renews the logins of Claude Code and Pi before it copies
-//! them (T-1067, the owner's decision of 2026-11-01).
+//! A live run on a test machine renews Claude Code's login before it copies it (T-1067, the
+//! owner's decision of 2026-11-01). It renews no other harness's: Pi's login is only copied, and
+//! one that runs short refuses the run in words that say how to renew it (K4, section 3:
+//! [`crate::door::renewal`] starts Claude Code alone).
 //!
-//! **The problem.** On zeewin2 the owner rarely uses Claude Code or Pi himself. Their access
-//! tokens end between his visits, and the kit refused a live run on a login that "has expired"
+//! **The problem.** On a test machine its owner rarely uses Claude Code himself. Its access
+//! token ends between visits, and the kit refused a live run on a login that "has expired"
 //! even where the refresh token behind it still worked ([`super::login`], [`super::isolation`]:
 //! a run's copy that refreshes would use the refresh token up and log the owner out). He had to
 //! open the harnesses again and again.
 //!
-//! **The rule.** On a test machine, when the owner's login of Claude Code or of Pi (the entry of
-//! the provider the run's model needs) lasts less than the run does and its margin, the kit runs
-//! that harness once, as the owner, with a tiny prompt, so that it renews its own token as it does
-//! when the owner opens it. Then it reads the login again and goes on as it always did: the copy is
+//! **The rule.** On a test machine, when the owner's login of Claude Code lasts less than the run
+//! does and its margin, the kit runs Claude Code once, as the owner, with a tiny prompt, so that it
+//! renews its own token as it does when the owner opens it. Then it reads the login again and goes on as it always did: the copy is
 //! made, or the run is refused as before. This is the one exception to the kit never writing the
 //! owner's harness files, and only the harness's own renewal of its own login is allowed it:
 //!
@@ -22,7 +23,7 @@
 //!   [`TEST_MACHINE`], that the Windows runner (`cargo xtask windows`) gives the command it runs
 //!   with the machine's name, and that nothing else sets. No variable, no renewal.
 //! - **Never `/login`, `/logout`, `/model` or `/effort`, never usage credits.** The harness is
-//!   started in its print mode on the model the run uses (Claude Code's `-p`, Pi's `-p`), with
+//!   started in its print mode on the model the run uses (Claude Code's `-p`), with
 //!   no tools, no MCP servers, no extensions and no session saved, in a folder of its own that is
 //!   named as a folder of a run, so that the kit's own watches see anything it writes about it.
 //! - **Bounded in time** ([`LIMIT`]), and **changing nothing of the owner's but its login**:
@@ -38,8 +39,7 @@
 //! harness's own look at the end of the access token, five minutes in both, and a few minutes for
 //! the end of the run. A run that outlasts its token fails loudly where the token ends.
 //!
-//! **What a harness renews.** Claude Code refreshes a token when five minutes of it are left, and
-//! Pi once the entry has ended: a token that lasts an hour and is wanted for two is not renewed by
+//! **What Claude Code renews.** It refreshes a token when five minutes of it are left: a token that lasts an hour and is wanted for two is not renewed by
 //! using it. Then the renewal ran and failed, and the run is refused, with those words and the
 //! times, as it is without a renewal. What the one-shot achieves is the case the rule is for: a
 //! login that ended while nobody used the harness.
@@ -63,11 +63,10 @@ pub const TEST_MACHINE: &str = "CONSENSFLOW_TEST_MACHINE";
 /// harness that is slower is ended, and the renewal has failed.
 pub const LIMIT: Duration = Duration::from_secs(180);
 
-/// How much of an access token a harness leaves before it renews it: Claude Code renews one with
-/// five minutes left (and Pi an entry that has ended or has that much), so running either on a login
-/// that has more is a call of the model for nothing, and the record of it in the owner's setup
-/// besides (zeewin2, T-1136: 29 minutes left, the kit ran Claude Code, it moved nothing). A login
-/// that has more is refused with the time it ends, and the advice to run again once it has.
+/// How much of an access token Claude Code leaves before it renews it: five minutes. Running it
+/// on a login that has more is a call of the model for nothing, and the record of it in the owner's
+/// setup besides (zeewin2, T-1136: 29 minutes left, the kit ran Claude Code, it moved nothing). A
+/// login that has more is refused with the time it ends, and the advice to run again once it has.
 pub const RENEWS_WITHIN: Duration = Duration::from_secs(5 * 60);
 
 /// What the harness is asked: nothing it would need a tool for, and one word to answer.

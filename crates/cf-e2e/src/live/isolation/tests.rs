@@ -1020,6 +1020,22 @@ fn a_windows_home_that_cannot_be_made_ends_on_the_guards_line() {
     assert!(lines[0].starts_with(AS_IT_WAS), "{said:?}");
 }
 
+/// T-2462 finding 16: a run whose home could not be made still fails on a change the guard finds:
+/// [`Isolation::finish`] says it and ends in an error naming it.
+#[test]
+fn a_change_found_where_no_home_was_made_fails_the_run() {
+    let owner = Owner::new();
+    let before = owner.pi_before("openrouter/x", hours(1));
+    let mut isolation = owner.pi_seen(before, "openrouter/x", hours(1));
+    let in_the_way = owner.parent.path().join("a-file");
+    crate::door::write(&in_the_way, "").unwrap();
+    isolation.parent = in_the_way;
+    assert!(isolation.vars().is_err(), "the home was made");
+    crate::door::write(owner.path(".pi/agent/settings.json"), "written meanwhile").unwrap();
+    let said = isolation.finish().unwrap_err().to_string();
+    assert!(said.contains("settings.json is not as it was"), "{said}");
+}
+
 /// T-2462 finding 16: a panic between the first look and the run's end says the guard's line as it
 /// unwinds, and a change made meanwhile is in it.
 #[test]
@@ -1028,8 +1044,7 @@ fn a_panic_after_the_first_look_still_says_what_the_guard_found() {
     let (caught, said) = crate::live::capturing(|| {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _before = owner.pi_before("openrouter/x", hours(1));
-            crate::door::write(owner.path(".pi/agent/settings.json"), "written meanwhile")
-                .unwrap();
+            crate::door::write(owner.path(".pi/agent/settings.json"), "written meanwhile").unwrap();
             panic!("a case that panics");
         }))
     });
