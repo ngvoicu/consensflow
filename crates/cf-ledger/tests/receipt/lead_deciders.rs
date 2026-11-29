@@ -856,3 +856,108 @@ fn the_person_s_decline_at_the_gate_cancels_a_lead_s_task() {
         .expect("the person declines it");
     assert_eq!(w.state(task), "cancelled");
 }
+
+/// The same sixteen decisions by the lead that gave the task: each passes, on a task of its own
+/// made in that state (T-2465's finding on 3.7: a refusal of the owner went unseen).
+#[test]
+fn the_lead_that_gave_a_task_makes_every_decision_on_it() {
+    type Move = fn(&mut World, &str, i64) -> Result<(), LedgerError>;
+    let moves: [(&str, &str, Move); 16] = [
+        ("open", "edit", |w, by, t| {
+            let edit = TaskEdit {
+                body: Some("Other words".into()),
+                ..TaskEdit::default()
+            };
+            w.ledger.edit_task_with(w.project, t, by, &edit).map(drop)
+        }),
+        ("open", "retitle", |w, by, t| {
+            w.ledger.retitle_task(w.project, t, by, "New").map(drop)
+        }),
+        ("open", "tell open", |w, by, t| {
+            w.ledger.tell_open(w.project, t, by, "Also this").map(drop)
+        }),
+        ("open", "cancel", |w, by, t| {
+            w.ledger.cancel_task(w.project, t, by).map(drop)
+        }),
+        ("open", "bulk cancel", |w, by, t| {
+            w.ledger
+                .decide_tasks(w.project, &[t], by, "cancel", "")
+                .map(drop)
+        }),
+        ("working", "pause", |w, by, t| {
+            w.ledger.pause_task(w.project, t, Some(by), None).map(drop)
+        }),
+        ("working", "pause with words", |w, by, t| {
+            pauses_with_words(w, by, t).map(drop)
+        }),
+        ("working", "tell", |w, by, t| {
+            w.ledger.tell_queued(w.project, t, by, "Careful").map(drop)
+        }),
+        ("working", "finish", |w, by, t| {
+            w.ledger
+                .record_finished_by(w.project, t, by, "What it said", (0, 0))
+                .map(drop)
+        }),
+        ("paused", "resume", |w, by, t| {
+            w.ledger
+                .resume_task(w.project, t, Some(by), "Go on")
+                .map(drop)
+        }),
+        ("paused", "pause with words", |w, by, t| {
+            pauses_with_words(w, by, t).map(drop)
+        }),
+        ("done", "accept", |w, by, t| {
+            w.ledger.accept_task(w.project, t, by).map(drop)
+        }),
+        ("done", "bulk accept", |w, by, t| {
+            w.ledger
+                .decide_tasks(w.project, &[t], by, "accept", "")
+                .map(drop)
+        }),
+        ("done", "reopen", |w, by, t| {
+            w.ledger.reopen_task(w.project, t, by, "Again").map(drop)
+        }),
+        ("failed", "accept", |w, by, t| {
+            w.ledger
+                .accept_failed_task(w.project, t, by, "I checked the files")
+                .map(drop)
+        }),
+        ("failed", "bulk accept", |w, by, t| {
+            w.ledger
+                .decide_tasks(w.project, &[t], by, "accept", "I checked the files")
+                .map(drop)
+        }),
+    ];
+    for (state, verb, decide) in moves {
+        let mut w = world();
+        let lead = a_lead(&mut w);
+        let project = w.project;
+        let task = match state {
+            "open" => open_for(&mut w, &lead),
+            "working" => at_work(&mut w, &lead),
+            "paused" => {
+                let task = at_work(&mut w, &lead);
+                w.ledger
+                    .pause_task(project, task, Some(&lead), None)
+                    .expect("its lead pauses it");
+                task
+            }
+            "done" => done(&mut w, &lead),
+            _ => {
+                let task = at_work(&mut w, &lead);
+                w.ledger
+                    .fail_task(project, task, "its window went")
+                    .expect("it fails");
+                task
+            }
+        };
+        let before = as_it_was(&mut w, task);
+        decide(&mut w, &lead, task)
+            .unwrap_or_else(|error| panic!("its lead's {verb} on a {state} task: {error}"));
+        assert_ne!(
+            as_it_was(&mut w, task),
+            before,
+            "its lead's {verb} wrote something"
+        );
+    }
+}

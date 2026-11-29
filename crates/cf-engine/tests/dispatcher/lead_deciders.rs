@@ -110,3 +110,62 @@ fn a_lead_removed_before_its_finish_is_written_is_refused_as_removed() {
     );
     assert_eq!(context.task(project, number).task.state, "working");
 }
+
+/// The lead is removed after the pane already gave back the worker's words and before the
+/// finish's write (T-2465's probe): the write refuses it, and the task is as it was.
+#[test]
+fn a_lead_removed_after_the_pane_was_read_and_before_the_write_is_refused_as_removed() {
+    let c = Context::new();
+    let p = c.with_staff(&["zeus"]).id;
+    let lead = a_lead(&c, p);
+    c.pass().unwrap();
+    let n = at_work(&c, p, &lead);
+    let id = c.id(p, &lead);
+    let gate = c.adapter.observe_holds.hold(|_| true);
+    let first = c.recorder.events().len();
+    let d = c.dispatcher.clone();
+    let result = c
+        .executor
+        .start(async move { d.finish_task(p, n, &lead).await });
+    c.settle();
+    let events = c.recorder.events();
+    let at = events
+        .iter()
+        .enumerate()
+        .skip(first)
+        .find(|(_, e)| e["method"] == "observe")
+        .expect("the pane is looked at")
+        .0;
+    assert!(events[at].get("answer").is_none() && !result.ended());
+    gate.open();
+    let (ledger, recorder) = (c.ledger.clone(), c.recorder.clone());
+    let removal = c.executor.start(async move {
+        let events = recorder.events();
+        let answer = &events[at]["answer"];
+        assert!(
+            answer["items"].to_string().contains("Half of the parser"),
+            "the pane gave back the worker's words first: {answer}"
+        );
+        assert_eq!(
+            ledger
+                .borrow()
+                .sqlite()
+                .execute(
+                    "UPDATE participant SET left_at = '2026-11-28T09:00:00.000Z' WHERE id = ?",
+                    [id],
+                )
+                .unwrap(),
+            1
+        );
+    });
+    c.finish(removal);
+    let refusal = c.finish(result).unwrap_err().refusal();
+    assert_eq!(
+        (
+            refusal.status,
+            refusal.code,
+            c.task(p, n).task.state.as_str()
+        ),
+        (409, "lead-removed", "working")
+    );
+}

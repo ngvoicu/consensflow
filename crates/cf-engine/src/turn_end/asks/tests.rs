@@ -377,3 +377,48 @@ fn on_a_leads_task_its_handle_inside_a_path_or_a_files_name_is_no_question() {
         assert!(asks_lead(words), "taken for a result: {words:?}");
     }
 }
+
+/// A handle mention ends only at whitespace, at the end, or at punctuation followed by
+/// whitespace or the end; anything else after it continues the word (T-2465: a Windows path
+/// and a file whose extension starts with a digit were read as waits for the lead).
+#[test]
+fn on_a_leads_task_its_handle_followed_by_anything_but_a_word_s_end_is_no_question() {
+    for words in [
+        r"Waiting for lead-1\parser to build.",
+        "Waiting for lead-1.7z to finish uploading.",
+        "Waiting for lead-1:8080 to answer.",
+        "Waiting for lead-1+2 to merge.",
+    ] {
+        assert!(!asks_lead(words), "taken for a question: {words:?}");
+    }
+    for words in [
+        "Waiting for lead-1.",
+        "Waiting for lead-1",
+        "Waiting for lead-1, then the grammar.",
+        "Waiting for lead-1: the grammar is open.",
+        "Waiting for @lead-1's go.",
+    ] {
+        assert!(asks_lead(words), "taken for a result: {words:?}");
+    }
+}
+
+/// The chief's form is read by the same rule (the open issue of T-2460's round): "the chief/…"
+/// as a path is part of a word.
+#[test]
+fn the_chief_followed_by_anything_but_a_word_s_end_is_no_question() {
+    for words in [
+        "Waiting for the chief/parser branch to build.",
+        "Waiting for the chief_notes file to sync.",
+        "Waiting for the chief.md to render.",
+        r"Waiting for the chief\parser to build.",
+    ] {
+        assert!(!asks_the_chief(words), "taken for a question: {words:?}");
+    }
+    for words in [
+        "Waiting for the chief.",
+        "Waiting for the chief, then the grammar.",
+        "Waiting for the chief's go.",
+    ] {
+        assert!(asks_the_chief(words), "taken for a result: {words:?}");
+    }
+}

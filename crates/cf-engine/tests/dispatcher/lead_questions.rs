@@ -142,3 +142,32 @@ fn a_question_a_turn_ends_on_for_the_chiefs_or_the_humans_task_goes_to_the_chief
         );
     }
 }
+
+/// A report that names a path or a file starting with the lead's handle is the task's result
+/// (T-2465's probe): a Windows path, and an extension that starts with a digit.
+#[test]
+fn a_report_naming_a_path_or_a_file_that_starts_with_the_lead_s_handle_is_a_result() {
+    for said in [
+        r"Waiting for lead-1\parser to build.",
+        "Waiting for lead-1.7z to finish uploading.",
+        "Waiting for lead-1/parser to build.",
+    ] {
+        let context = Context::new();
+        let project = context.with_staff(&["zeus"]).id;
+        let lead = with_a_lead(&context, project);
+        context.pass().unwrap();
+        let number = gives(&context, project, &lead, "Verify the build");
+        context.pass().unwrap();
+        context.pass().unwrap();
+        context.adapter.answer("zeus", said);
+        context.pass().unwrap();
+        assert_eq!(
+            (
+                context.task(project, number).task.state.as_str(),
+                questions(&context, project, &lead)
+            ),
+            ("done", 0),
+            "{said}"
+        );
+    }
+}

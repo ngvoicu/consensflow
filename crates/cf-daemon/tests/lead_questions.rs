@@ -737,3 +737,75 @@ async fn a_retried_question_goes_by_its_own_holding_to_the_lead() {
     let q = body["message"]["id"].as_i64().unwrap();
     assert_eq!(recipient(&c, q), lead);
 }
+
+/// A note whose request came on a task the human gave, its body after the window was handed a
+/// lead's task: filed on the task held at arrival, for that task's decider, the chief, not for
+/// its requester the human (T-2465's probe; leads.md section 3, the member's note).
+#[tokio::test]
+async fn a_late_note_from_the_human_s_task_across_to_a_lead_s_goes_to_the_arrival_task_s_decider() {
+    let mut w = world();
+    let lead = with_a_lead(&mut w);
+    let (old, session, brief) = given_by(&mut w, "human", false);
+    w.deliver(brief);
+    let (p, worker) = (w.project, w.id(&session));
+    let (c, _dir) = into_context(w);
+    let auth = issued(&c, p, worker);
+    let (send, words) = tokio::sync::oneshot::channel::<bytes::Bytes>();
+    let request = Request::new(
+        Method::POST,
+        "/api/notes",
+        Some(format!("Bearer {auth}")),
+        Body::new(futures_util::stream::once(async move {
+            Ok(words.await.expect("the body"))
+        })),
+    )
+    .unwrap();
+    let caller = caller_of(&c, &request).unwrap();
+    let route = recognize(&request.method, &request.path).unwrap();
+    let noted = dispatch(&c, &caller, route, request);
+    let handed = async {
+        let next = {
+            let mut l = c.ledger.borrow_mut();
+            l.record_result(p, old, "Result").unwrap();
+            l.create_task(
+                p,
+                &NewTask {
+                    from: lead.clone(),
+                    to: Some(session.clone()),
+                    body: "The lead's next task".into(),
+                    ..NewTask::default()
+                },
+            )
+            .unwrap()
+        };
+        take(&c, next.message.unwrap().id);
+        assert_eq!(
+            c.ledger
+                .borrow()
+                .task_in_hand(worker)
+                .unwrap()
+                .map(|t| t.task.number),
+            Some(next.task.number)
+        );
+        send.send(bytes::Bytes::from(
+            json!({ "body": "Late words" }).to_string(),
+        ))
+        .unwrap();
+    };
+    let (answered, ()) = tokio::join!(noted, handed);
+    let answered = answered.unwrap_or_else(|e| e.answer());
+    let Content::Json(body) = answered.content else {
+        panic!("expected JSON")
+    };
+    assert_eq!(answered.status, 201, "{body}");
+    let filed = c
+        .ledger
+        .borrow()
+        .message(body["message"]["id"].as_i64().unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (filed.recipient.as_str(), filed.task_number),
+        ("chief", Some(old))
+    );
+}
