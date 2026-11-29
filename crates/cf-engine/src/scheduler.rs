@@ -628,7 +628,7 @@ impl Dispatcher {
         for owner in project.participants.iter().filter(|owner| {
             owner.member_id.is_none()
                 && owner.backup_of.is_none()
-                && owner.role != "chief"
+                && owner.seat().is_member()
                 && project
                     .participants
                     .iter()
@@ -1217,9 +1217,13 @@ impl Dispatcher {
         }
         let because = unwell.because();
         let body = match unwell {
+            // What it was is said from the closed form alone: no word of the harness's.
             Unwell::Account(_) => format!(
-                "@{}'s account is unavailable: {because}. Nothing is sent to it until you say it works again: press Try again now on @{} once it does.",
-                participant.handle, owner.handle
+                "@{}'s account is unavailable{}. Nothing is sent to it until you say it works again: press Try again now on @{} once it does.",
+                participant.handle,
+                cf_harness::records::hold_form(because)
+                    .map_or_else(String::new, |form| format!(": {}", form.words())),
+                owner.handle
             ),
             Unwell::Moved(_) => format!(
                 "@{}: {because}. Nothing is sent to it until you say it may go on: put it back on the model you chose, or accept this one, then press Try again now on @{}.",
@@ -1397,10 +1401,18 @@ impl Dispatcher {
                 } => self.answered_since(&other, observed) && self.tried_anew(other.id, &until),
             };
             if back {
-                self.seams
-                    .ledger
-                    .borrow_mut()
-                    .mark_back(other.id, &because)?;
+                // The human's press is a person's action on every task of those it brings back.
+                if matches!(news, News::Human) {
+                    self.seams
+                        .ledger
+                        .borrow_mut()
+                        .mark_back_by_person(other.id, &because)?;
+                } else {
+                    self.seams
+                        .ledger
+                        .borrow_mut()
+                        .mark_back(other.id, &because)?;
+                }
                 brought = true;
             }
         }
@@ -1537,7 +1549,7 @@ impl Dispatcher {
         refused_at: Option<i64>,
         unwell: Option<Unwell<'_>>,
     ) -> Result<(), EngineError> {
-        if participant.role == "chief" {
+        if participant.seat().coordinates() {
             return Ok(());
         }
         for task in self.active_work(project, participant)? {
@@ -1568,7 +1580,7 @@ impl Dispatcher {
                         &task.requester,
                         task.number,
                         &participant.handle,
-                        because,
+                        cf_harness::records::hold_form(because),
                     )?,
                     Unwell::Moved(because) => ledger.note_hold_moved(
                         project.id,
@@ -1834,7 +1846,7 @@ impl Dispatcher {
     ) -> Result<(), EngineError> {
         // A refusal the window has not acted on yet is no turn through; one it
         // acted on before the words went in is the record's last word no more.
-        if participant.role == "chief" || observed.failed || self.refused_unhandled(record) {
+        if participant.seat().coordinates() || observed.failed || self.refused_unhandled(record) {
             return Ok(());
         }
         let task = self
@@ -2064,7 +2076,7 @@ impl Dispatcher {
             .quota
             .as_deref()
             .is_some_and(|quota| quota.level() == Level::Exhausted);
-        if participant.role == "chief" || observed.failed || refused {
+        if participant.seat().coordinates() || observed.failed || refused {
             return Ok(());
         }
         let Some(thread) = self.seams.ledger.borrow().task_in_hand(participant.id)? else {

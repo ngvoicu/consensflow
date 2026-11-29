@@ -1,7 +1,7 @@
 import { button, element } from '../dom.js'
 import { itemLabel } from './board.js'
-import { coordinates } from './leads.js'
 import { render } from './markdown.js'
+import { coordinates } from './seat.js'
 
 /** The most characters a search holds: the daemon refuses more. */
 const FIND_MOST = 1_000

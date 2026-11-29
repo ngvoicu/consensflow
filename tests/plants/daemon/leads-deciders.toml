@@ -1,0 +1,324 @@
+# Leads steps 3 and 4 joined (T-2460): who decides a task, checked in the write. A window is the
+# task's decider (its requester while a coordinator in the project, else the chief) for every
+# decision; a member pauses and tells only the task it holds; cf task done is its assignee's; a
+# removed lead is refused as removed; the person and ConsensFlow are never refused; a bulk
+# decision names the first foreign task as named; the heir of one still in the project is
+# itself. With it, two plants of step 4's mends (a handle inside a path; a late note whose task
+# ended). Each plant is a bug the test it names was written for.
+#
+# Every name holds `leads deciders`, so `cargo xtask plants daemon "leads deciders"` runs them.
+
+[[plant]]
+name = "leads deciders: every window decides every task"
+meant = "only_the_lead_that_gave_a_task_accepts_its_result_and_the_chief_has_no_override"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_deciders::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/actor.rs"
+find = "    if window.left_at.is_none() && window.id == decider.id {\n"
+replace = "    if window.left_at.is_none() || window.id == decider.id {\n"
+
+[[plant]]
+name = "leads deciders: a lead decides a sibling lead's task"
+meant = "a_sibling_lead_and_the_chief_are_refused_every_decision_on_a_lead_s_task_and_nothing_is_written"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_deciders::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/actor.rs"
+find = "    if window.left_at.is_none() && window.id == decider.id {\n"
+replace = "    if window.left_at.is_none() && (window.id == decider.id || (window.seat() == Seat::Lead && decider.seat() == Seat::Lead)) {\n"
+
+[[plant]]
+name = "leads deciders: a lead that left still decides its tasks"
+meant = "the_chief_decides_the_task_of_a_lead_that_left"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_deciders::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/actor.rs"
+find = "    if requester.seat().coordinates() && requester.left_at.is_none() {\n        Ok(requester)"
+replace = "    if requester.seat().coordinates() {\n        Ok(requester)"
+
+[[plant]]
+name = "leads deciders: the person is checked as a window"
+meant = "the_person_and_consensflow_are_never_refused_on_a_lead_s_task"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_deciders::"], ["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "page::tests::lead_tasks"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/actor.rs"
+find = "        if row.seat() == Seat::Human {\n"
+replace = "        if row.seat() == Seat::Human && false {\n"
+
+[[plant]]
+name = "leads deciders: a refusal names the requester for the author after a transfer"
+meant = "a_task_moved_to_the_chief_names_its_author_and_is_the_chief_s_to_decide"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_deciders::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/actor.rs"
+find = "    store.participant_row(task.added_by_id.unwrap_or(task.requester_id))\n"
+replace = "    store.participant_row(task.requester_id)\n"
+
+[[plant]]
+name = "leads deciders: a live member's heir is the chief"
+meant = "a_recipient_in_the_project_is_its_own_heir_and_a_removed_lead_s_is_the_chief"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--lib", "actor::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/actor.rs"
+find = "    if now.left_at.is_some() && now.seat().coordinates() {\n"
+replace = "    if now.left_at.is_some() || !now.seat().coordinates() {\n"
+
+[[plant]]
+name = "leads deciders: the heir is asked of the row as the caller read it"
+meant = "a_recipient_in_the_project_is_its_own_heir_and_a_removed_lead_s_is_the_chief"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--lib", "actor::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/actor.rs"
+find = "    let now = store.participant_row(who.id)?;\n"
+replace = "    let now = ParticipantRow { left_at: who.left_at.clone(), ..store.participant_row(who.id)? };\n"
+
+[[plant]]
+name = "leads deciders: a member pauses a task it does not hold"
+meant = "a_member_pauses_and_tells_only_the_task_its_own_window_holds"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_deciders::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/actor.rs"
+find = "        Some(author) if author.seat().is_member() => require_holder(store, task, author),\n"
+replace = "        Some(author) if author.seat().is_member() => Ok(()),\n"
+
+[[plant]]
+name = "leads deciders: a member holds another member's task"
+meant = "a_member_pauses_and_tells_only_the_task_its_own_window_holds"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_deciders::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/actor.rs"
+find = "        if assignee == member.id || store.participant_row(assignee)?.member_id == Some(member.id) {\n"
+replace = "        if assignee == member.id || store.participant_row(assignee)?.member_id.is_some() {\n"
+
+[[plant]]
+name = "leads deciders: a coordinator pauses a task it does not decide"
+meant = "a_sibling_lead_and_the_chief_are_refused_every_decision_on_a_lead_s_task_and_nothing_is_written"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_deciders::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/actor.rs"
+find = "        Some(author) => require_decider(store, task, Actor::of(author), \"pause\"),\n"
+replace = "        Some(_) => Ok(()),\n"
+
+[[plant]]
+name = "leads deciders: a member's tell is not checked for its holding"
+meant = "a_member_pauses_and_tells_only_the_task_its_own_window_holds"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_deciders::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/told.rs"
+find = "            crate::actor::require_holder(store, &task, &teller)?;\n"
+replace = ""
+
+[[plant]]
+name = "leads deciders: a coordinator's tell to a window is not checked"
+meant = "a_sibling_lead_and_the_chief_are_refused_every_decision_on_a_lead_s_task_and_nothing_is_written"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_deciders::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/told.rs"
+find = "            crate::actor::require_decider(store, &task, crate::actor::Actor::of(&teller), \"tell\")?;\n"
+replace = ""
+
+[[plant]]
+name = "leads deciders: a pause with words on a paused task skips the check"
+meant = "a_pause_with_words_on_a_paused_task_is_the_decider_s_alone_and_a_close_s_pause_stays_the_resume_s"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_deciders::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages.rs"
+find = "            crate::actor::require_pauser(store, &task, Some(&asker))?;\n"
+replace = ""
+
+[[plant]]
+name = "leads deciders: a pause is not checked in the write"
+meant = "a_sibling_lead_and_the_chief_are_refused_every_decision_on_a_lead_s_task_and_nothing_is_written"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_deciders::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/pausing.rs"
+find = "        require_pauser(store, &task, author.as_ref())?;\n"
+replace = ""
+
+[[plant]]
+name = "leads deciders: a resume is not checked in the write"
+meant = "a_sibling_lead_and_the_chief_are_refused_every_decision_on_a_lead_s_task_and_nothing_is_written"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_deciders::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/pausing.rs"
+find = "        require_decider(store, &task, actor, \"resume\")?;\n"
+replace = ""
+
+[[plant]]
+name = "leads deciders: cf task done is not checked in the write"
+meant = "a_window_removed_while_its_cf_task_done_is_on_its_way_finishes_nothing"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_deciders::"], ["cargo", "test", "--offline", "-p", "cf-daemon", "--test", "lead_deciders"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/finishing.rs"
+find = "                require_assignee(store, &task, Actor::Window(&window))?;\n"
+replace = ""
+
+[[plant]]
+name = "leads deciders: cf task done by the person's row passes as the person"
+meant = "cf_task_done_by_the_person_s_row_is_refused_in_the_write"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_deciders::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/finishing.rs"
+find = "                require_assignee(store, &task, Actor::Window(&window))?;\n"
+replace = "                require_assignee(store, &task, Actor::of(&window))?;\n"
+
+[[plant]]
+name = "leads deciders: the route's cf task done goes back to its unchecked write"
+meant = "a_window_removed_while_its_cf_task_done_is_on_its_way_finishes_nothing"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--test", "lead_deciders"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/task.rs"
+find = "    let done = context.ledger.borrow_mut().record_result_by(\n        caller.project.id,\n        task.task.number,\n        caller.participant.id,\n"
+replace = "    let done = context.ledger.borrow_mut().record_result(\n        caller.project.id,\n        task.task.number,\n"
+
+[[plant]]
+name = "leads deciders: a finish at a word is not checked in the write"
+meant = "a_finish_at_a_word_is_the_decider_s_and_the_person_s"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_deciders::"], ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_deciders::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/finishing.rs"
+find = "                require_decider_by(store, project_id, &task, by, \"finish\")?;\n"
+replace = ""
+
+[[plant]]
+name = "leads deciders: the engine's finish goes back to its unchecked write"
+meant = "the_engine_s_finish_is_refused_in_the_write_to_a_window_that_does_not_decide_the_task"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_deciders::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/turn_end/finish.rs"
+find = "        let moved = self.seams.ledger.borrow_mut().record_finished_by(\n            project,\n            number,\n            by,\n"
+replace = "        let moved = self.seams.ledger.borrow_mut().record_finished(\n            project,\n            number,\n"
+
+[[plant]]
+name = "leads deciders: an accept is not checked in the write"
+meant = "a_sibling_lead_and_the_chief_are_refused_every_decision_on_a_lead_s_task_and_nothing_is_written"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_deciders::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/finishing.rs"
+find = "        store.participant_by_handle(project_id, by)?;\n        let task = store.task_row(project_id, number)?;\n        require_decider_by(store, project_id, &task, by, \"accept\")?;\n"
+replace = "        store.participant_by_handle(project_id, by)?;\n        let task = store.task_row(project_id, number)?;\n"
+
+[[plant]]
+name = "leads deciders: a failed task's accept is not checked in the write"
+meant = "a_sibling_lead_and_the_chief_are_refused_every_decision_on_a_lead_s_task_and_nothing_is_written"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_deciders::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/finishing.rs"
+find = "        let author = store.participant_by_handle(project_id, by)?;\n        let task = store.task_row(project_id, number)?;\n        require_decider_by(store, project_id, &task, by, \"accept\")?;\n"
+replace = "        let author = store.participant_by_handle(project_id, by)?;\n        let task = store.task_row(project_id, number)?;\n"
+
+[[plant]]
+name = "leads deciders: a reopen is not checked in the write"
+meant = "a_sibling_lead_and_the_chief_are_refused_every_decision_on_a_lead_s_task_and_nothing_is_written"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_deciders::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/finishing.rs"
+find = "        require_decider_by(store, project_id, &task, by, \"reopen\")?;\n"
+replace = ""
+
+[[plant]]
+name = "leads deciders: a cancel is not checked in the write"
+meant = "a_sibling_lead_and_the_chief_are_refused_every_decision_on_a_lead_s_task_and_nothing_is_written"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_deciders::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/finishing.rs"
+find = "        require_decider_by(store, project_id, &asked, by, \"cancel\")?;\n"
+replace = ""
+
+[[plant]]
+name = "leads deciders: a tell to an open task is not checked in the write"
+meant = "a_sibling_lead_and_the_chief_are_refused_every_decision_on_a_lead_s_task_and_nothing_is_written"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_deciders::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/editing.rs"
+find = "        require_decider_by(store, project_id, &task, from, \"tell\")?;\n"
+replace = ""
+
+[[plant]]
+name = "leads deciders: a removed lead is refused as a member that left"
+meant = "a_removed_lead_s_decision_on_its_way_is_refused_as_removed"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_deciders::"], ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_deciders::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/model.rs"
+find = "    if row.left_at.is_some() && row.seat() == cf_proto::seat::Seat::Lead {\n"
+replace = "    if row.left_at.is_some() && row.seat() == cf_proto::seat::Seat::Lead && false {\n"
+
+[[plant]]
+name = "leads deciders: a bulk decision is checked in its cancel order"
+meant = "a_refused_bulk_decision_names_the_first_foreign_task_as_named_in_the_ordinary_words"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_deciders::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/plan.rs"
+find = "            crate::actor::require_decider_by(store, project, &task, by, action)?;\n"
+replace = "            let _ = (&task, by, action);\n"
+
+[[plant]]
+name = "leads deciders: questions: a handle ends at any punctuation"
+meant = "on_a_leads_task_its_handle_followed_by_anything_but_a_word_s_end_is_no_question"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "turn_end::asks::"], ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_questions::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/turn_end/asks.rs"
+find = "        Some(next) if !next.is_alphanumeric() => chars.next().is_none_or(char::is_whitespace),\n"
+replace = "        Some(next) if !next.is_alphanumeric() => true,\n"
+
+[[plant]]
+name = "leads deciders: questions: a late note whose task ended goes to the chief"
+meant = "a_late_note_whose_task_ended_before_its_body_goes_to_the_decider_of_the_task_held_at_arrival"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--test", "lead_questions"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/notes.rs"
+find = "            if now.as_ref().map(|now| now.task.id) != Some(arrived.task.id)\n"
+replace = "            if now.is_some() && now.as_ref().map(|now| now.task.id) != Some(arrived.task.id)\n"
+
+[[plant]]
+name = "leads deciders: an edit is not checked in the write"
+meant = "a_sibling_lead_and_the_chief_are_refused_every_decision_on_a_lead_s_task_and_nothing_is_written"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_deciders::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/editing.rs"
+find = "        require_decider_by(store, project_id, &task, by, \"edit\")?;\n        require_on_board(&task, \"edit\")?;\n"
+replace = "        require_on_board(&task, \"edit\")?;\n"
+
+[[plant]]
+name = "leads deciders: a retitle is not checked in the write"
+meant = "a_sibling_lead_and_the_chief_are_refused_every_decision_on_a_lead_s_task_and_nothing_is_written"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_deciders::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/editing.rs"
+find = "        require_decider_by(store, project_id, &task, by, \"edit\")?;\n        if task.title != title {\n"
+replace = "        if task.title != title {\n"
+
+[[plant]]
+name = "leads deciders: questions: a letter or digit after a handle ends it"
+meant = "on_a_leads_task_what_names_another_or_takes_the_wait_back_is_no_question"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "turn_end::asks::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/turn_end/asks.rs"
+find = "        Some(_) => false,\n    }\n}"
+replace = "        Some(_) => true,\n    }\n}"
+
+[[plant]]
+name = "leads deciders: questions: the chief's name ends at any punctuation"
+meant = "the_chief_followed_by_anything_but_a_word_s_end_is_no_question"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "turn_end::asks::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/turn_end/asks.rs"
+find = "            Some('\\'') => rest.strip_prefix(\"'s\").is_some_and(gives),\n            _ => ends_a_mention(rest),\n        };"
+replace = "            Some('\\'') => rest.strip_prefix(\"'s\").is_some_and(gives),\n            Some(next) => !next.is_alphanumeric(),\n            None => true,\n        };"
+
+[[plant]]
+name = "leads deciders: a late note across deciders goes to its requester"
+meant = "a_late_note_from_the_human_s_task_across_to_a_lead_s_goes_to_the_arrival_task_s_decider"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--test", "lead_questions"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/notes.rs"
+find = "        Some(thread) if late => Some(\n"
+replace = "        Some(thread) if late && false => Some(\n"
+
+[[plant]]
+name = "leads deciders: a lead's accept of its own failed task is refused"
+meant = "the_lead_that_gave_a_task_makes_every_decision_on_it"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_deciders::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/finishing.rs"
+find = "        let author = store.participant_by_handle(project_id, by)?;\n        let task = store.task_row(project_id, number)?;\n        require_decider_by(store, project_id, &task, by, \"accept\")?;\n"
+replace = "        let author = store.participant_by_handle(project_id, by)?;\n        let task = store.task_row(project_id, number)?;\n        require_decider_by(store, project_id, &task, by, \"accept\")?;\n        if author.seat() == cf_proto::seat::Seat::Lead {\n            return Err(LedgerError::refused(\"planted\", \"planted\"));\n        }\n"

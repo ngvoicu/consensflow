@@ -8,9 +8,7 @@ import { HistoryViewer } from './history-viewer.js'
 import { Layout } from './layout.js'
 import { LeadDialog, RemoveLeadDialog } from './lead-dialog.js'
 import {
-  coordinates,
   hueOf,
-  isLead,
   isLeadHandle,
   leadName,
   ownerOf,
@@ -19,6 +17,7 @@ import {
 } from './leads.js'
 import { ProjectMenu } from './project-menu.js'
 import { poolName, readRoles } from './roles.js'
+import { coordinates, holdsMemberSeat, isLead } from './seat.js'
 import { SpecsSettings } from './specs-settings.js'
 import { SpecsViewer } from './specs-viewer.js'
 import { readSuggestion } from './suggested-staff.js'
@@ -512,8 +511,7 @@ function waitingMemberOf(task) {
   if (assignee === undefined) return null
   const handle = assignee.participant.member ?? assignee.participant.handle
   const owner = lanes.find((lane) => lane.participant.handle === handle)
-  if (owner === undefined || ['chief', 'lead', 'human'].includes(owner.participant.role))
-    return null
+  if (owner === undefined || !holdsMemberSeat(owner.participant)) return null
   return { participant: owner.participant, busy: owner.busy ?? null }
 }
 
@@ -569,11 +567,14 @@ function removedLeadOf(task, board) {
 function whoseTask(task) {
   const board = state.board
   const assignee = board?.lanes.find((l) => l.participant.handle === task.assignee)?.participant
-  const said = { coordinated: coordinates(assignee) || task.assignee === 'chief' }
+  const said = {
+    coordinated: (assignee !== undefined && coordinates(assignee)) || task.assignee === 'chief',
+  }
   const removed = removedLeadOf(task, board)
   if (!ownersShown(board) && removed === null) return said
   const { lead } = ownerOf(task, board)
-  const doer = isLead(assignee) && assignee.handle !== lead?.participant.handle ? assignee : null
+  const doer =
+    assignee !== undefined && isLead(assignee) && assignee.handle !== lead?.participant.handle ? assignee : null
   said.owner = {
     name: lead ? leadName(lead.participant) : 'The chief',
     hue: lead ? hueOf(lead.participant.handle, board) : 'chief',

@@ -1,8 +1,9 @@
 import { button, element, icon, iconButton, redraw } from '../dom.js'
 import { notePanes } from './computer-use.js'
-import { coordinates, hueOf, isLead, leadName, ownerOf, ownersShown, scopeOf } from './leads.js'
+import { hueOf, leadName, ownerOf, ownersShown, scopeOf } from './leads.js'
 import { preview, render } from './markdown.js'
 import { aPool, roleIds, roleLabel, takesNoTier } from './roles.js'
+import { coordinates, holdsMemberSeat, isChief, isLead } from './seat.js'
 
 /**
  * The board: a kanban of the project's tasks. One row per participant, one
@@ -199,11 +200,7 @@ function stateAge(iso, now = Date.now()) {
  * neither one of a member's sessions, nor the chief, nor a lead, nor the human.
  */
 export const isMember = (participant) =>
-  participant.harness !== null &&
-  participant.member === null &&
-  participant.role !== 'chief' &&
-  participant.role !== 'lead' &&
-  participant.role !== 'human'
+  participant.harness !== null && participant.member === null && holdsMemberSeat(participant)
 
 /** The role a member's task is for: its pool's. */
 const roleOf = (task, roles) => task.pool ?? roles[0]
@@ -238,7 +235,7 @@ export const rowTasks = (lane, board) =>
         (task) =>
           task.requester === lane.participant.handle ||
           // One whose requester left the board (a removed lead's own step) is its heir's, the chief's.
-          (lane.participant.role === 'chief' &&
+          (isChief(lane.participant) &&
             !board.lanes.some((other) => other.participant.handle === task.requester)),
       )
       .map((task) => ({ ...task, laneless: true })),
@@ -615,7 +612,7 @@ function groupMarks(rows, board, now) {
  */
 export function laneOrder(lanes) {
   const rank = ({ participant }) => [
-    participant.role === 'chief' ? 0 : isLead(participant) ? 1 : 2,
+    isChief(participant) ? 0 : isLead(participant) ? 1 : 2,
     participant.memberId ?? participant.id,
     participant.memberId === null ? 0 : participant.id,
   ]
@@ -892,7 +889,7 @@ export function laneStatus(lane, board, now) {
     ]
   }
   if (
-    participant.role === 'chief' &&
+    coordinates(participant) &&
     activity?.state === 'closed' &&
     activity.reason?.startsWith("The chief's window could not be opened: ")
   ) {
@@ -900,7 +897,7 @@ export function laneStatus(lane, board, now) {
     return ['closed', `${reason} Close then Resume the project to try again.`]
   }
   // A meeting with the human: what comes for the chief waits until its Stop.
-  if (participant.role === 'chief' && board.project?.meeting) {
+  if (isChief(participant) && board.project?.meeting) {
     const held = board.held?.length ?? 0
     return [
       'meeting',
@@ -916,7 +913,7 @@ export function laneStatus(lane, board, now) {
   const holding = holdingWords(lane)
   // A chief the update could not tell the model of (T-1202), whose harness's record named
   // none: its window stays closed until a model is picked for it, and nothing is lost.
-  if (participant.needsEdit && participant.role === 'chief') {
+  if (participant.needsEdit && coordinates(participant)) {
     return [
       'missing',
       "Needs a model: ConsensFlow couldn't tell which model this chief used before the update. Pick one with Switch chief; what was written to the chief waits until then",
@@ -927,7 +924,7 @@ export function laneStatus(lane, board, now) {
     return ['missing', `Needs a model: pick one with Edit ${leadName(participant)}`]
   }
   // A member the update could not run on what it ran on (T-1202) runs nothing until edited.
-  if (participant.needsEdit && participant.role !== 'chief') return ['missing', NEEDS_EDIT]
+  if (participant.needsEdit && !coordinates(participant)) return ['missing', NEEDS_EDIT]
   const out = outWords(lane, now)
   if (out !== null) {
     const backup = lane.backupReady?.[participant.role]
@@ -1533,7 +1530,7 @@ export class BoardView {
     head.append(title)
     // The chief's row only holds its tasks: what it is doing, what it runs on
     // and Switch chief are on its card in the dock. A lead's the same, with what it leads.
-    if (participant.role === 'chief') return head
+    if (isChief(participant)) return head
     if (isLead(participant)) {
       head.append(element('span', 'row-scope', scopeOf(participant)))
       return head

@@ -21,6 +21,7 @@ use super::{
     carrier_body, delivery_body, m_list, require_task_state, task, task_by_id, task_found,
     RESUME_WORDS,
 };
+use crate::actor::{require_decider, require_pauser, Actor};
 use crate::messages::{
     cancel_message, fold, join_pause_note, leave_pause_notes, note_held_for_context, note_pause,
     reconcile, release_carried, take_back, tell_goes_on, transfer, withdraw_stale, Afterwards,
@@ -130,6 +131,10 @@ fn pause_task_inner(
             .map(|by| store.participant_by_handle(project_id, by))
             .transpose()?;
         let task = store.task_row(project_id, number)?;
+        // ConsensFlow's own (`by` none) is never refused, as the person's is not. A member's
+        // pause is its urgent question's own (`ask`), only of the task it holds; a
+        // coordinator's is a decision on the task.
+        require_pauser(store, &task, author.as_ref())?;
         // A pause of the chief's or the human's that lands on a task its project's
         // suspension paused (sent as the Close began) takes that pause over.
         let taken = match &author {
@@ -145,7 +150,7 @@ fn pause_task_inner(
             require_task_state(&task, &pausable, "pause")?;
         }
         if let Some(assignee) = task.assignee_id {
-            if store.participant_row(assignee)?.role == "chief" {
+            if store.participant_row(assignee)?.seat().coordinates() {
                 return Err(LedgerError::refused_with(
                     "own-work",
                     format!("T-{number} is the chief's own: finish or cancel it"),
@@ -155,7 +160,7 @@ fn pause_task_inner(
         }
         let mut told = Vec::new();
         if let (Some(author), Some(window)) = (
-            author.filter(|author| author.role == "chief"),
+            author.filter(|author| author.seat().coordinates()),
             task.assignee_id,
         ) {
             // The statement gives back what it cancels: the told notes among them (a note of
@@ -561,6 +566,58 @@ pub(crate) fn hold_task_for_retry(
         hold(store, project_id, number, &time::iso(now + wait), because)?;
         super::turn_retry::write(store, task.id, used + 1, fact)?;
         Ok(RetryHold::Held { which: used + 1 })
+    })
+}
+
+/// A task of `member`'s windows that waits in a retry hold when the member is held for its
+/// account (`until`, no time of its own): nothing will try it, so it waits for the member's
+/// login, not for a try. Its retry mark and its line of a try end, its hold takes the member's
+/// time, and the tasks it came to are returned (number, requester, window's handle) for the
+/// note each requester is told once. Tasks in any other state are left as they are.
+pub(crate) fn end_retry_holds_for_account(
+    store: &mut Store,
+    member: i64,
+    until: &str,
+) -> Result<Vec<(i64, String, String)>, LedgerError> {
+    store.write(|store| {
+        let rows: Vec<(i64, i64, i64, i64, i64)> = store
+            .db
+            .prepare(
+                "SELECT id, project_id, number, requester_id, assignee_id FROM task
+                  WHERE state = 'paused' AND retry_hold IS NOT NULL
+                    AND assignee_id IN (SELECT id FROM participant WHERE id = ?1 OR member_id = ?1)
+                  ORDER BY id",
+            )?
+            .query_map([member], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        let at = store.at();
+        let mut moved = Vec::new();
+        for (id, project, number, requester, assignee) in rows {
+            store.db.execute(
+                "UPDATE task SET held_until = ?, retry_hold = NULL, updated_at = ? WHERE id = ?",
+                params![until, at, id],
+            )?;
+            crate::tasks::end_asides(store, id, &at)?;
+            store.log(
+                project,
+                "task.hold-account",
+                json!({ "task": number, "because": "its member is held for its account" }),
+            )?;
+            moved.push((
+                number,
+                store.participant_row(requester)?.handle,
+                store.participant_row(assignee)?.handle,
+            ));
+        }
+        Ok(moved)
     })
 }
 
@@ -1234,6 +1291,9 @@ pub(crate) fn resume_task(
             .map(|by| store.participant_by_handle(project_id, by))
             .transpose()?;
         let task = store.task_row(project_id, number)?;
+        // ConsensFlow's own (`by` none) is never refused, as the person's is not.
+        let actor = author.as_ref().map_or(Actor::ConsensFlow, Actor::of);
+        require_decider(store, &task, actor, "resume")?;
         require_task_state(&task, &["paused"], "resume")?;
         // A person's or the chief's Resume starts the failed turns' tries again, whichever way
         // it goes on from here (D3's N35); a refusal below writes nothing.
@@ -1420,11 +1480,16 @@ fn leave_several_paused(store: &mut Store, project_id: i64) -> Result<(), Ledger
     let lanes: Vec<(i64, String)> = store
         .db
         .prepare(&format!(
-            "SELECT p.id, p.handle FROM participant p
-             WHERE p.project_id = ? AND p.role NOT IN ('chief', 'human')
+            concat!(
+                "SELECT p.id, p.handle FROM participant p
+             WHERE p.project_id = ? AND p.role NOT IN ",
+                cf_proto::non_member_roles_sql!(),
+                "
                AND (SELECT COUNT(*) FROM task t
                     WHERE t.assignee_id = p.id AND t.state IN ({held})) > 1
              ORDER BY p.id"
+            ),
+            held = held
         ))?
         .query_map([project_id], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;

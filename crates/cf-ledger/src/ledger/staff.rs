@@ -18,6 +18,18 @@ impl Ledger {
             .is_some())
     }
 
+    /// Adds a lead to a project: the lowest `lead-N` never any participant's, and at most three
+    /// at once. **Reached by no route, command or page operation**: it is compiled only for tests and the
+    /// `test-support` feature (until the page's step), so the shipped build holds no such symbol.
+    #[cfg(feature = "test-support")]
+    pub fn add_lead(
+        &mut self,
+        project: i64,
+        lead: &crate::NewLead,
+    ) -> Result<ParticipantView, LedgerError> {
+        crate::leads::add_lead(&mut self.store, project, lead)
+    }
+
     /// Add a dedicated backup for a member.
     pub fn add_backup(
         &mut self,
@@ -153,6 +165,18 @@ impl Ledger {
         staff::set_roles(&mut self.store, project_id, handle, roles)
     }
 
+    /// [`Ledger::set_roles`] that is refused (`roles-changed`) when the member's roles are no
+    /// longer `expected`, the ones the writer read: the check and the write are one transaction.
+    pub fn set_roles_if<S: AsRef<str>, E: AsRef<str>>(
+        &mut self,
+        project_id: i64,
+        handle: &str,
+        roles: &[S],
+        expected: &[E],
+    ) -> Result<ParticipantView, LedgerError> {
+        staff::set_roles_if(&mut self.store, project_id, handle, roles, Some(expected))
+    }
+
     /// A member leaves the staff, its open tasks cancelled.
     pub fn remove_member(
         &mut self,
@@ -223,5 +247,15 @@ impl Ledger {
         because: &str,
     ) -> Result<ParticipantView, LedgerError> {
         staff::mark_back(&mut self.store, participant_id, because)
+    }
+
+    /// A person's Try again now (or an edit that lifts the hold): the member is back as in
+    /// [`Ledger::mark_back`], and the tries of every task its windows hold start again.
+    pub fn mark_back_by_person(
+        &mut self,
+        participant_id: i64,
+        because: &str,
+    ) -> Result<ParticipantView, LedgerError> {
+        staff::mark_back_by(&mut self.store, participant_id, because, true)
     }
 }

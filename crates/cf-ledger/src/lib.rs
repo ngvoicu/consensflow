@@ -15,10 +15,13 @@
 
 #![forbid(unsafe_code)]
 
+mod actor;
 mod board;
 mod conversations;
 pub mod handles;
 mod holding;
+#[cfg(feature = "test-support")]
+mod leads;
 mod ledger;
 mod meeting;
 mod messages;
@@ -51,11 +54,11 @@ pub use board::Board;
 pub use cf_proto::ledger::{
     Begun, ChiefConversation, ChiefOpenWork, Claim, ConversationView, Cut, DeletedProject,
     EventView, HeldTask, HistoryFrom, HistoryItem, HistoryKey, HistoryRead, HistoryRow, ItemDetail,
-    Lane, LastSwitch, LatestMessages, LatestTranscript, Links, MemberView, MessageParties,
-    MessageView, ParticipantView, ProjectView, Question, QuestionOption, RemovedMember, Resume,
-    Scanned, Stop, TaskCard, TaskCreated, TaskEdit, TaskEdited, TaskMoved, TaskPlaced,
-    TaskReleased, TaskRetiered, TaskThatFits, TaskThread, TaskTranscript, TaskView, TextCut,
-    TextPart,
+    Lane, LastSwitch, LatestMessages, LatestTranscript, LeadView, Links, MemberView,
+    MessageParties, MessageView, ParticipantView, ProjectView, Question, QuestionOption,
+    RemovedMember, Resume, Scanned, Stop, TaskCard, TaskCreated, TaskEdit, TaskEdited, TaskMoved,
+    TaskPlaced, TaskReleased, TaskRetiered, TaskThatFits, TaskThread, TaskTranscript, TaskView,
+    TextCut, TextPart,
 };
 pub use cf_proto::wake_ups::WakeUpView;
 pub use conversations::{
@@ -63,6 +66,8 @@ pub use conversations::{
     ID_SHOWN, NATIVE_SESSION_MAX, TRANSCRIPT_ITEM_MAX,
 };
 pub use holding::{QuestionStamp, WindowHolding};
+#[cfg(feature = "test-support")]
+pub use leads::{NewLead, MOST_LEADS, MOST_SCOPE_CHARS};
 #[cfg(feature = "test-support")]
 pub use ledger::Watcher;
 pub use ledger::{
@@ -72,16 +77,16 @@ pub use meeting::{CHIEF_CUT, HANDOFF_TITLE, LEAD_HANDOFF_TITLE, SWITCH_ASKED};
 pub use messages::{
     continuation, continuation_in, continuation_tasks, cut_turn, cut_turn_unquoted,
     gave_result_reason, is_busy_note, is_told, sent_at_work, told_at_work, waiting_for_the_reopen,
-    GivenUp, HandOver, NewNote, NewQuestion, Read, MAY_STILL_RUN, MOVED_QUESTION, NOT_PROVEN_GONE,
-    TURN_ON_OPEN_QUESTION, WITHDRAWN_AFTER_HANDED,
+    GivenUp, HandOver, NewNote, NewQuestion, QuestionTo, Read, MAY_STILL_RUN, MOVED_QUESTION,
+    NOT_PROVEN_GONE, TURN_ON_OPEN_QUESTION, WITHDRAWN_AFTER_HANDED,
 };
 pub use model::LedgerError;
 pub use page_reads::PAGE_BYTES;
 pub use projects::{
     launch_size, parse_advisor_tool, parse_compaction, parse_description, parse_name,
-    parse_own_hands, parse_prompt_suggestion, parse_staff_rules, NewChief, NewMember, NewProject,
-    COMPACTION_DEFAULT, COMPACTION_MAX, COMPACTION_MIN, STAFF_RULES_MAX_BYTES,
-    STAFF_RULES_MAX_LINES,
+    parse_own_hands, parse_prompt_suggestion, parse_staff_rules, works_with_own_hands, NewChief,
+    NewMember, NewProject, COMPACTION_DEFAULT, COMPACTION_MAX, COMPACTION_MIN,
+    STAFF_RULES_MAX_BYTES, STAFF_RULES_MAX_LINES,
 };
 pub use queue::{OVER, SHOWN};
 #[cfg(feature = "test-support")]

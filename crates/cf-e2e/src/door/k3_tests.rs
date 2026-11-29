@@ -410,7 +410,7 @@ fn a_window_is_sent_so_that_no_stored_variable_of_the_account_reaches_it() {
     let body =
         json!({ "id": "p-1", "argv": ["/bin/sh"], "env": { "CF_ASKED": "1" }, "dropEnv": [] });
     let judged = spawn::pane_environment(&host, &body, true).unwrap();
-    let sent = super::window_to_send(&host, &body, &names).unwrap();
+    let sent = super::window_to_send(&host, &body, &names, None).unwrap();
     assert_eq!(
         as_the_host_builds_it(&host, &stored, &sent),
         as_the_host_builds_it(&judged, &[], &json!({})),
@@ -418,11 +418,14 @@ fn a_window_is_sent_so_that_no_stored_variable_of_the_account_reaches_it() {
     );
     // A stored name the request takes out stays out.
     let dropping = json!({ "id": "p-2", "argv": ["/bin/sh"], "dropEnv": ["TEMP"] });
-    let sent = super::window_to_send(&host, &dropping, &names).unwrap();
+    let sent = super::window_to_send(&host, &dropping, &names, None).unwrap();
     let built = as_the_host_builds_it(&host, &stored, &sent);
     assert!(!built.iter().any(|(name, _)| name == "temp"), "{built:?}");
     // With nothing stored, the request is sent as it was asked.
-    assert_eq!(super::window_to_send(&host, &body, &[]).unwrap(), body);
+    assert_eq!(
+        super::window_to_send(&host, &body, &[], None).unwrap(),
+        body
+    );
 }
 
 #[cfg(unix)]
@@ -959,9 +962,14 @@ fn a_program_is_known_by_each_way_the_door_knows_one() {
         plain("/h/.pi/agent/bin/helper", None, true, false),
         Program::Harness("a harness")
     );
-    // A file the run made is plain, whatever its name.
+    // A file the run made is plain, whatever its name, but Pi's: the run's own Pi is started only
+    // by its own door (K4), so a program named `pi` is Pi whoever made it.
+    assert_eq!(
+        plain("/run/bin/pi", None, false, true),
+        Program::Harness("pi")
+    );
     for name in [
-        "claude", "codex", "pi", "devin", "muse", "agy", "cargo", "security",
+        "claude", "codex", "devin", "muse", "agy", "cargo", "security",
     ] {
         assert_eq!(
             plain(&format!("/run/bin/{name}"), None, false, true),

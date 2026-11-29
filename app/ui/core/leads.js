@@ -11,18 +11,13 @@
  * such lane, and every place here answers as the page did before leads.
  */
 
+import { isLead } from './seat.js'
+
 /** A project has at most three leads at once (the owner's to confirm, LEAD-02 section 2). */
 export const MOST_LEADS = 3
 
 /** Why a fourth lead cannot be made, in the ledger's own words (`too-many-leads`). */
 export const TOO_MANY_LEADS = `A project has at most ${MOST_LEADS} leads: remove one first.`
-
-/** Whether `participant` is a lead. */
-export const isLead = (participant) => participant?.role === 'lead'
-
-/** Whether `participant` coordinates: the chief or a lead, a seat the person talks to. */
-export const coordinates = (participant) =>
-  participant?.role === 'chief' || participant?.role === 'lead'
 
 /** Whether `handle` is a lead's: `lead-N`, a handle no member is ever given (design section 2). */
 export const isLeadHandle = (handle) => /^lead-[1-9][0-9]*$/.test(handle ?? '')

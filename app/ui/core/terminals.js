@@ -13,16 +13,15 @@ import {
 } from './board.js'
 import { DockStrip } from './dock-strip.js'
 import {
-  coordinates,
   hasLeads,
   hueOf,
-  isLead,
   leadName,
   ownHandsOf,
   roomForALead,
   scopeOf,
   TOO_MANY_LEADS,
 } from './leads.js'
+import { coordinates, isChief, isLead } from './seat.js'
 
 /** A session in `#showing`: its project's id and its handle. */
 const showingKey = (project, handle) => `${project}:${handle}`
@@ -41,7 +40,7 @@ const CUT = [
  * name, a member by its handle.
  */
 const chipLabel = (participant) =>
-  participant.role === 'chief'
+  isChief(participant)
     ? 'Chief'
     : isLead(participant)
       ? leadName(participant)
@@ -548,12 +547,12 @@ export class TerminalsView {
     // chief may be the way on, and a lead's card is where it opens again.
     const seats = ordered.filter((lane) => coordinates(lane.participant))
     const leads = hasLeads(board)
-    const seatOf = new Map(seats.map((lane, at) => [lane.participant.handle, at]))
+    const seatAt = new Map(seats.map((lane, at) => [lane.participant.handle, at]))
     const docked = live
       .filter((entry) => this.#docked(entry))
       .sort(
         (a, b) =>
-          (seatOf.get(a.handle) ?? seats.length) - (seatOf.get(b.handle) ?? seats.length) ||
+          (seatAt.get(a.handle) ?? seats.length) - (seatAt.get(b.handle) ?? seats.length) ||
           a.arrival - b.arrival,
       )
     const placed = []
@@ -570,7 +569,7 @@ export class TerminalsView {
     }
     placed.push(
       ...docked
-        .filter((entry) => !seatOf.has(entry.handle))
+        .filter((entry) => !seatAt.has(entry.handle))
         .map((entry) => ({ entry, lane: null })),
     )
     const cards = placed.filter(({ entry }) => entry !== null).map(({ entry }) => entry)
@@ -917,7 +916,7 @@ export class TerminalsView {
     }
     const lead = isLead(participant)
     const tools =
-      participant.role === 'chief'
+      isChief(participant)
         ? [this.#addLead(entry, board), chiefTools(), about(lane, board, now, this.#onTryAgain)]
         : lead
           ? [

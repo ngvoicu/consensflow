@@ -52,6 +52,7 @@ mod departures;
 mod dispatch;
 mod identity;
 mod live;
+mod pi_pin;
 mod plants;
 mod portable;
 pub mod process;

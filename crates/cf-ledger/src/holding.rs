@@ -211,12 +211,16 @@ fn hand_brief_as(store: &mut Store, message: i64, launched: bool) -> Result<(), 
     let brief: Option<(i64, i64)> = store
         .db
         .query_row(
-            "SELECT m.recipient_id, m.task_id FROM message m
+            concat!(
+                "SELECT m.recipient_id, m.task_id FROM message m
          JOIN task t ON t.id = m.task_id AND t.project_id = m.project_id
          JOIN participant p ON p.id = m.recipient_id AND p.project_id = m.project_id
          WHERE m.id = ? AND m.kind = 'task' AND t.assignee_id = m.recipient_id
-           AND p.role NOT IN ('chief', 'human') AND p.left_at IS NULL AND t.deleted_at IS NULL
-           AND t.state NOT IN ('accepted', 'cancelled', 'failed')",
+           AND p.role NOT IN ",
+                cf_proto::non_member_roles_sql!(),
+                " AND p.left_at IS NULL AND t.deleted_at IS NULL
+           AND t.state NOT IN ('accepted', 'cancelled', 'failed')"
+            ),
             [message],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -323,12 +327,16 @@ pub(crate) fn reported_brief(store: &mut Store, message: i64) -> Result<(), Ledg
     let brief: Option<(i64, i64, bool)> = store
         .db
         .query_row(
-            "SELECT m.recipient_id, m.task_id,
+            concat!(
+                "SELECT m.recipient_id, m.task_id,
            t.assignee_id IS m.recipient_id AND p.left_at IS NULL AND t.deleted_at IS NULL
              AND t.state NOT IN ('accepted', 'cancelled', 'failed')
          FROM message m JOIN task t ON t.id = m.task_id AND t.project_id = m.project_id
          JOIN participant p ON p.id = m.recipient_id AND p.project_id = m.project_id
-         WHERE m.id = ? AND m.kind = 'task' AND p.role NOT IN ('chief', 'human')",
+         WHERE m.id = ? AND m.kind = 'task' AND p.role NOT IN ",
+                cf_proto::non_member_roles_sql!(),
+                ""
+            ),
             [message],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
@@ -546,6 +554,7 @@ pub(crate) fn retract_brief(store: &mut Store, brief: i64) -> Result<(), LedgerE
             )?.query_map(params![window, current.task_id, current.first_brief, run], |row| row.get(0))?
                 .collect::<rusqlite::Result<_>>()?;
             for question in questions {
+                follow_its_decider(store, question, task)?;
                 store.db.execute(
                     "UPDATE question_binding SET task_id = ?2, first_brief_id = ?3 WHERE question_id = ?1",
                     params![question, task, first],
@@ -597,6 +606,86 @@ pub(crate) fn retract_brief(store: &mut Store, brief: i64) -> Result<(), LedgerE
     store.db.execute(
         "UPDATE question_handover SET previous_closed = -1 WHERE brief_id = ?",
         [brief],
+    )?;
+    Ok(())
+}
+
+/// A question a called-off hand-over moves back to the window's earlier holding (`task`, None
+/// for a taskless one) is put to that holding's decider where it differs from its recipient: in
+/// the same write while no window has had it (queued or at the gate, not read early); one
+/// already read stays answerable by who read it, and the new decider is told its words in one
+/// note. With one chief every decider is the chief, and nothing moves.
+fn follow_its_decider(
+    store: &mut Store,
+    question: i64,
+    task: Option<i64>,
+) -> Result<(), LedgerError> {
+    let Some(asked) = store.message(question)? else {
+        return Ok(());
+    };
+    let decider = crate::actor::question_recipient(store, asked.project_id, task)?;
+    let decider = store.participant_by_handle(asked.project_id, &decider)?;
+    if decider.id == asked.recipient_id {
+        return Ok(());
+    }
+    let read_early: bool = store
+        .db
+        .prepare(
+            "SELECT 1 FROM question_reminder WHERE question_id = ? AND first_read_at IS NOT NULL",
+        )?
+        .exists([question])?;
+    let exposed = !matches!(asked.state.as_str(), "queued" | "gated")
+        || read_early
+        || asked.receipt.get("readEarly").is_some();
+    if !exposed {
+        store.db.execute(
+            "UPDATE message SET recipient_id = ?2 WHERE id = ?1",
+            params![question, decider.id],
+        )?;
+        store.log(
+            asked.project_id,
+            "message.readdressed",
+            serde_json::json!({ "message": question, "from": asked.recipient, "to": decider.handle }),
+        )?;
+        return Ok(());
+    }
+    let number: Option<i64> = match task {
+        Some(task) => Some(store.db.query_row(
+            "SELECT number FROM task WHERE id = ?",
+            [task],
+            |r| r.get(0),
+        )?),
+        None => None,
+    };
+    let about = number.map_or_else(|| "no task".to_owned(), |number| format!("T-{number}"));
+    let answered: bool = store.db.query_row(
+        &format!(
+            "SELECT {} FROM message q WHERE q.id = ?",
+            crate::messages::has_standing_answer("q")
+        ),
+        [question],
+        |row| row.get(0),
+    )?;
+    let reader = if answered {
+        "answered it"
+    } else {
+        "has it and answers it"
+    };
+    let body = format!(
+        "@{}'s question m-{question} is about {about} now, which is yours to decide; @{} {reader}. Its words:\n{}",
+        asked.sender.as_deref().unwrap_or("ConsensFlow"),
+        asked.recipient,
+        asked.body
+    );
+    crate::messages::note(
+        store,
+        asked.project_id,
+        &crate::messages::NewNote {
+            from: None,
+            to: decider.handle,
+            body,
+            task: number,
+        },
     )?;
     Ok(())
 }
@@ -771,16 +860,51 @@ fn earlier_turn(store: &Store, window: i64, task: Option<i64>) -> Result<LedgerE
     })
 }
 
-/// Bind every new ordinary member question to its window's actual holding.
-pub(crate) fn bind(store: &Store, question: i64, window: i64) -> Result<(), LedgerError> {
-    // A question may discuss a different task. Its delivery still belongs to
-    // the task actually handed to the asking window, not the topic it names.
-    let holding = of(store, window)?;
-    let (task, first) = match holding {
-        Some(h) if h.active && matches(store, window, Some(h.task_id), Some(h.first_brief))? => {
-            (Some(h.task_id), Some(h.first_brief))
+/// The holding a member's question belongs to, resolved before the question is written: its
+/// recipient, its gate and its reminder are taken from it (the leads design, section 3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Bound {
+    /// The task actually handed to the asking window, by the first brief of that holding.
+    Task { task: i64, first_brief: i64 },
+    /// No task: an idle window's question, or one whose holding has moved on.
+    Taskless,
+}
+
+impl Bound {
+    /// The task it is bound to, if any.
+    pub(crate) fn task(self) -> Option<i64> {
+        match self {
+            Bound::Task { task, .. } => Some(task),
+            Bound::Taskless => None,
         }
-        _ => (None, None),
+    }
+}
+
+/// The window's actual holding, as a question asked now is bound to it. A question may discuss
+/// a different task; its delivery still belongs to the task actually handed to the asking
+/// window, not the topic it names.
+pub(crate) fn bound_now(store: &Store, window: i64) -> Result<Bound, LedgerError> {
+    Ok(match of(store, window)? {
+        Some(h) if h.active && matches(store, window, Some(h.task_id), Some(h.first_brief))? => {
+            Bound::Task {
+                task: h.task_id,
+                first_brief: h.first_brief,
+            }
+        }
+        _ => Bound::Taskless,
+    })
+}
+
+/// Bind a new ordinary member question to the holding it was resolved to.
+pub(crate) fn bind(
+    store: &Store,
+    question: i64,
+    window: i64,
+    bound: Bound,
+) -> Result<(), LedgerError> {
+    let (task, first) = match bound {
+        Bound::Task { task, first_brief } => (Some(task), Some(first_brief)),
+        Bound::Taskless => (None, None),
     };
     store.db.execute("INSERT INTO question_binding (question_id, participant_id, task_id, first_brief_id, run_id) VALUES (?1, ?2, ?3, ?4, ?5)", params![question, window, task, first, store.question_run])?;
     Ok(())
@@ -927,7 +1051,7 @@ pub(crate) fn return_answer(
             to: recipient.id,
             kind: "note",
             body: &body,
-            urgent: recipient.role != "chief",
+            urgent: !recipient.seat().coordinates(),
             ..Queued::default()
         },
     )?;
@@ -1145,7 +1269,7 @@ pub(crate) fn close_project_question(
     ).optional()?;
     type Notice = (i64, i64, i64, String, i64, String, String, bool);
     let notice: Option<Notice> = store.db.query_row(
-        "SELECT q.project_id, q.sender_id, q.recipient_id, sender.handle, t.number, q.body, q.state,
+        concat!("SELECT q.project_id, q.sender_id, q.recipient_id, sender.handle, t.number, q.body, q.state,
                 (q.delivered_at IS NOT NULL OR EXISTS (SELECT 1 FROM question_reminder r
                    WHERE r.question_id=q.id AND r.first_read_at IS NOT NULL))
          FROM message q JOIN question_binding b ON b.question_id=q.id
@@ -1154,9 +1278,9 @@ pub(crate) fn close_project_question(
          JOIN participant recipient ON recipient.id=q.recipient_id AND recipient.project_id=q.project_id
          WHERE q.id=? AND b.closed=0 AND q.kind='question' AND q.urgent=0
            AND q.state IN ('queued','delivering','gated','delivered','read')
-           AND sender.role NOT IN ('chief','human') AND recipient.role='chief'
+           AND sender.role NOT IN ", cf_proto::non_member_roles_sql!(), " AND recipient.role IN ", cf_proto::coordinator_roles_sql!(), "
            AND NOT EXISTS (SELECT 1 FROM message a WHERE a.reply_to=q.id AND a.kind='answer'
-                           AND a.state NOT IN ('cancelled','failed'))",
+                           AND a.state NOT IN ('cancelled','failed'))"),
         [question], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?)),
     ).optional()?;
     if wait.is_some() {

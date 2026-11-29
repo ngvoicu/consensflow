@@ -198,24 +198,6 @@ fn claude_code_is_asked_for_one_word_in_its_print_mode_on_the_runs_model_and_not
     assert_nothing_that_logs_in_or_changes_the_owners_choices(&words);
 }
 
-#[test]
-fn pi_is_asked_for_one_word_in_its_print_mode_on_the_runs_model_and_nothing_else() {
-    let words = pi_words("openai/gpt-6-luna");
-    assert_eq!(&words[..4], ["-p", PROMPT, "--model", "openai/gpt-6-luna"]);
-    for flag in [
-        "--no-session",
-        "--no-tools",
-        "--no-extensions",
-        "--no-mcp",
-        "--no-skills",
-        "--no-context-files",
-        "--no-prompt-templates",
-    ] {
-        assert!(words.iter().any(|word| word == flag), "{flag}: {words:?}");
-    }
-    assert_nothing_that_logs_in_or_changes_the_owners_choices(&words);
-}
-
 /// A renewal never logs in or out, never changes the model or its effort as the owner chose them,
 /// and never spends anything but the call (no API key, no credits).
 fn assert_nothing_that_logs_in_or_changes_the_owners_choices(words: &[String]) {
@@ -256,7 +238,7 @@ mod running {
         let program = stand_in(scratch.path(), &log, "", 0);
         one_shot(
             &machine(),
-            Harness::Pi,
+            Harness::Claude,
             &program,
             &["-p".to_owned(), "one word".to_owned(), String::new()],
             &[],
@@ -345,7 +327,7 @@ mod running {
         );
         let account = account_vars(Path::new("/the/test/account"));
         assert_eq!(
-            one_shot(&machine(), Harness::Pi, &program, &[], &account).unwrap(),
+            one_shot(&machine(), Harness::Claude, &program, &[], &account).unwrap(),
             None
         );
         let env = fs::read_to_string(&seen).unwrap();
@@ -385,7 +367,7 @@ mod running {
         );
         let program = stand_in(scratch.path(), &log, &leaving, 0);
         assert_eq!(
-            one_shot(&machine(), Harness::Pi, &program, &[], &[]).unwrap(),
+            one_shot(&machine(), Harness::Claude, &program, &[], &[]).unwrap(),
             None
         );
         let written = fs::read_to_string(&log).unwrap();
@@ -401,7 +383,7 @@ mod running {
             scratch.path().join("where").display()
         );
         let program = stand_in(scratch.path(), &log, &holding, 0);
-        let said = one_shot(&machine(), Harness::Pi, &program, &[], &[])
+        let said = one_shot(&machine(), Harness::Claude, &program, &[], &[])
             .unwrap_err()
             .to_string();
         let stuck = fs::read_to_string(scratch.path().join("where")).unwrap();
@@ -425,25 +407,25 @@ mod running {
         let printing = format!("echo {SECRET}; echo 'Not   logged in' >&2");
         let program = stand_in(scratch.path(), &log, &printing, 3);
         // It ran and ended badly: how, not an error (the renewal is judged by the login it left).
-        let said = one_shot(&machine(), Harness::Pi, &program, &[], &[])
+        let said = one_shot(&machine(), Harness::Claude, &program, &[], &[])
             .unwrap()
             .unwrap();
         assert!(said.contains("it ended 3 (Not logged in)"), "{said}");
         assert!(!said.contains(SECRET), "{said}");
         let silent = stand_in(scratch.path(), &log, "", 1);
-        let said = one_shot(&machine(), Harness::Pi, &silent, &[], &[])
+        let said = one_shot(&machine(), Harness::Claude, &silent, &[], &[])
             .unwrap()
             .unwrap();
         assert!(said.contains("it ended 1 (saying nothing)"), "{said}");
         // One that ended well says nothing; one that is no program is the error.
         let well = stand_in(scratch.path(), &log, "", 0);
         assert_eq!(
-            one_shot(&machine(), Harness::Pi, &well, &[], &[]).unwrap(),
+            one_shot(&machine(), Harness::Claude, &well, &[], &[]).unwrap(),
             None
         );
         assert!(one_shot(
             &machine(),
-            Harness::Pi,
+            Harness::Claude,
             &scratch.path().join("none"),
             &[],
             &[]
@@ -458,7 +440,7 @@ mod running {
         let scratch = crate::door::made("t-").unwrap();
         let log = scratch.path().join("log");
         let program = stand_in(scratch.path(), &log, "", 0);
-        let answered = one_shot_within(None, Harness::Pi, &program, &[], &[], LIMIT, &[]);
+        let answered = one_shot_within(None, Harness::Claude, &program, &[], &[], LIMIT, &[]);
         assert!(!log.exists(), "the harness was started");
         assert!(
             answered.is_err(),
@@ -476,7 +458,7 @@ mod running {
         let started = Instant::now();
         let said = one_shot_within(
             Some(&machine()),
-            Harness::Pi,
+            Harness::Claude,
             &program,
             &[],
             &[],
@@ -665,7 +647,7 @@ fn a_record_that_stayed_is_the_renewals_error() {
     assert!(its.exists());
 }
 
-/// The renewal's door runs Claude Code's and Pi's logins alone, and only in a folder this run made.
+/// The renewal's door runs Claude Code's login alone (K4: no Pi), and only in a folder this run made.
 #[test]
 fn the_renewals_door_runs_two_harnesses_in_a_folder_the_run_made() {
     // A folder this run did not make, and a program that is never started: both refusals come
@@ -687,7 +669,7 @@ fn the_renewals_door_runs_two_harnesses_in_a_folder_the_run_made() {
     assert!(refused.contains("is not renewed by the kit"), "{refused}");
     let refused = crate::door::renewal::start(
         &machine(),
-        Harness::Pi,
+        Harness::Claude,
         program,
         &[],
         &[],
@@ -697,4 +679,17 @@ fn the_renewals_door_runs_two_harnesses_in_a_folder_the_run_made() {
     .unwrap_err()
     .to_string();
     assert!(refused.contains("a folder this run made"), "{refused}");
+    // K4: Pi is renewed by no kit run, in any folder.
+    let refused = crate::door::renewal::start(
+        &machine(),
+        Harness::Pi,
+        program,
+        &[],
+        &[],
+        &outside,
+        Duration::from_secs(5),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(refused.contains("is not renewed by the kit"), "{refused}");
 }

@@ -104,6 +104,7 @@ impl Home {
 /// A launch to prepare: a worker's, unless a test changes it.
 struct Request {
     role: &'static str,
+    handle: &'static str,
     resume: Option<String>,
     message: Option<String>,
     agent: Option<Agent<'static>>,
@@ -127,6 +128,7 @@ impl Default for Request {
     fn default() -> Self {
         Self {
             role: "worker",
+            handle: "diana",
             resume: None,
             message: Some(TASK.to_owned()),
             agent: Some(LUNA),
@@ -170,7 +172,7 @@ fn prepare(adapter: &CodexAdapter, request: &Request) -> Result<Prepared, String
     let launch = Launch {
         id: &id,
         project: 1,
-        handle: "diana",
+        handle: request.handle,
         role: request.role,
         directory: "/work/app",
         resume: request.resume.as_deref(),
@@ -676,5 +678,38 @@ fn refuses_to_open_a_codex_without_the_native_queue_naming_its_version() {
     assert_eq!(
         prepare(&adapter, &Request::default()).err().as_deref(),
         Some("Codex 0.150.0 has no native queue, which ConsensFlow needs to reach its window: update Codex.")
+    );
+}
+
+#[test]
+fn a_leads_codex_window_is_opened_as_the_chiefs_and_never_as_a_members() {
+    // Each seat with a handle of its own, as every real one has, so that nothing a window is
+    // opened with can be read off the chief's.
+    // Each on a home of its own, so that what a launch draws (a session, a port) is the same.
+    let handle_of = |role: &str| match role {
+        "lead" => "lead-1",
+        "worker" => "worker-1",
+        _ => "chief",
+    };
+    let shape = |role: &'static str| {
+        let home = Home::new();
+        let (adapter, _fakes) = adapter(&home);
+        let plan = prepare(
+            &adapter,
+            &Request {
+                role,
+                handle: handle_of(role),
+                ..Request::chief()
+            },
+        )
+        .unwrap();
+        cf_harness::testing::shape_of(&plan, role, &home.root)
+    };
+    let chief = shape("chief");
+    cf_harness::testing::assert_same_shape(&shape("lead"), &chief);
+    assert_ne!(
+        shape("worker"),
+        chief,
+        "a member's settings differ from a coordinator's, so the likeness above says something"
     );
 }

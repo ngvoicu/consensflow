@@ -2220,8 +2220,8 @@ runs = ["muse-tooling"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/tooling.rs"
-find = "devin_config, trust, muse_models, muse_usage, input_box, unsent, codex_agent_types, models and last_used"
-replace = "devin_config, trust, input_box, unsent, codex_agent_types, models and last_used"
+find = "devin_config, trust, muse_models, muse_usage, input_box, unsent, codex_agent_types, models, last_used and found"
+replace = "devin_config, trust, input_box, unsent, codex_agent_types, models, last_used and found"
 
 
 [[plant]]
@@ -3325,7 +3325,7 @@ runs = ["muse-lib"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/muse/adapter.rs"
-find = '''            if launch.role != "chief" {
+find = '''            if launch.seat().is_member() {
                 argv.push(NO_QUESTION_TOOL.to_owned());
             }'''
 replace = '''            let _ = NO_QUESTION_TOOL;'''
@@ -3337,7 +3337,7 @@ runs = ["muse-lib"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/muse/adapter.rs"
-find = '''            if launch.role != "chief" {'''
+find = '''            if launch.seat().is_member() {'''
 replace = '''            if !launch.role.is_empty() {'''
 
 [[plant]]
@@ -3348,7 +3348,7 @@ harnesses = ["muse"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/muse/adapter.rs"
-find = '''            if launch.role != "chief" {
+find = '''            if launch.seat().is_member() {
                 argv.push(NO_QUESTION_TOOL.to_owned());
             }'''
 replace = '''            let _ = NO_QUESTION_TOOL;'''

@@ -1,11 +1,14 @@
-//! What earlier runs left, listed and never taken (T-1557, T-1592). A run's own folders go with the
-//! run, but a run that was killed, or one asked to keep its folders (`CONSENSFLOW_LIVE_KEEP`),
-//! leaves them, and a folder that looks left may be another run's at work or its evidence. So
-//! nothing of the kit takes one: a rig's start counts the rig folders older than a day in the
-//! folder it makes its own in ([`homes`]), a login copy's or a harness home's start counts the
-//! copies of earlier runs and says so once ([`say_copies`]), and `cargo xtask live sweep`
-//! ([`listing`]) says of every folder there is what it is, how old, and why a person might keep
-//! it. A person removes what they choose.
+//! What earlier runs left, listed, and of it one kind taken (T-1557, T-1592, K4). A run's own
+//! folders go with the run, but a run that was killed, or one asked to keep its folders
+//! (`CONSENSFLOW_LIVE_KEEP`), leaves them, and a folder that looks left may be another run's at work
+//! or its evidence. So a rig's start counts the rig folders older than a day in the folder it makes
+//! its own in ([`homes`]), a login copy's or a harness home's start counts the copies of earlier
+//! runs and says so once ([`say_copies`]), and `cargo xtask live sweep` ([`listing`]) says of every
+//! folder there is what it is, how old, and why a person might keep it; a person removes what they
+//! choose. The one kind the sweep takes is a dead run's Pi root ([`take_pi_roots`]), which holds a
+//! copy of a Pi login: only where it holds that run's own mark for that very folder, is not marked
+//! kept, the protected roots allow it, its run is gone and no process uses it; any other is left,
+//! and why is said.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -73,6 +76,8 @@ pub enum Kind {
     HarnessHome,
     /// A project folder of a live case, below `~/.consensflow-candidate/live`.
     Project,
+    /// The root of a run's own Pi: its program, and a copy of one Pi login (K4).
+    PiRoot,
 }
 
 impl Kind {
@@ -83,6 +88,7 @@ impl Kind {
             Kind::LoginCopy => "a copy of Claude Code's login, made for a run's windows: it holds a login",
             Kind::HarnessHome => "a home a run made for a harness's windows: it holds a copy of that harness's login",
             Kind::Project => "the project folder of a live case: the brief it was given and what the case wrote there",
+            Kind::PiRoot => "the root of a run's own Pi: its program, and a copy of one Pi login (taken only where it holds its run's own mark, is not marked kept, its run is gone and nothing uses it)",
         }
     }
 }
@@ -164,6 +170,19 @@ impl Left {
 /// before `now`, with what the machine says of the processes that use them. Nothing is changed.
 pub fn listing(temp: &Path, live: &Path, now: SystemTime, older: Duration) -> Vec<Left> {
     let mut found = in_temp(temp, now, older, true);
+    // A run's Pi root may be in the system's shared place, where the temp folder is below the
+    // home (K4 section 4).
+    let shared = Path::new("/tmp");
+    if cfg!(unix)
+        && temp != shared
+        && std::fs::canonicalize(temp).ok() != std::fs::canonicalize(shared).ok()
+    {
+        found.extend(
+            in_temp(shared, now, older, false)
+                .into_iter()
+                .filter(|left| left.kind == Kind::PiRoot),
+        );
+    }
     found.extend(in_live(live, now, older));
     let table = Table::read();
     for left in &mut found {
@@ -174,6 +193,20 @@ pub fn listing(temp: &Path, live: &Path, now: SystemTime, older: Duration) -> Ve
         };
     }
     found
+}
+
+/// Takes each Pi root of `found` whose run is gone and that no process uses, through the door: it
+/// holds a copy of a login, and no person is asked to find it (K4). What came of each.
+pub fn take_pi_roots(found: &[Left]) -> Vec<(PathBuf, crate::door::Removed)> {
+    found
+        .iter()
+        .filter(|left| left.kind == Kind::PiRoot && matches!(left.run, Some((_, false))))
+        .map(|left| {
+            let removed =
+                crate::door::Door::of_run().remove_left_pi_root(&left.path, left.used == Used::No);
+            (left.path.clone(), removed)
+        })
+        .collect()
 }
 
 /// What names in `temp` are an earlier run's: by the name a rig, a login copy or a harness home
@@ -193,12 +226,15 @@ fn in_temp(temp: &Path, now: SystemTime, older: Duration, with_rigs: bool) -> Ve
                 Kind::LoginCopy
             } else if name.starts_with(crate::live::isolation::PREFIX) {
                 Kind::HarnessHome
+            } else if name.starts_with(crate::live::ground::PREFIX) {
+                Kind::PiRoot
             } else {
                 return None;
             };
             let run = match kind {
                 Kind::LoginCopy => Some(crate::live::login::PREFIX),
                 Kind::HarnessHome => Some(crate::live::isolation::PREFIX),
+                Kind::PiRoot => Some(crate::live::ground::PREFIX),
                 _ => None,
             }
             .and_then(|prefix| name.strip_prefix(prefix))
@@ -258,11 +294,12 @@ fn left(
 /// The parents [`say_copies`] has said for, in this process.
 static SAID: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
-/// Says, once for this process and `parent`, how many login copies and harness homes of earlier
-/// runs stand in `parent` (the temp folder a run makes its own in), and that none is taken: a
-/// copy of a run that is gone may be in use by a harness that run detached, or be its evidence,
-/// and holds a login, so a person removes it (`cargo xtask live sweep` lists them). Said in a
-/// line, and answers how many it said. The processes of the machine are not read.
+/// Says, once for this process and `parent`, how many login copies, harness homes and Pi roots of
+/// earlier runs stand in `parent` (the temp folder a run makes its own in), and that this run takes
+/// none: a copy of a run that is gone may be in use by a harness that run detached, or be its
+/// evidence, and holds a login (`cargo xtask live sweep` lists them, and takes a dead run's marked
+/// Pi root). Said in a line, and answers how many it said. The processes of the machine are not
+/// read.
 #[allow(clippy::disallowed_methods, clippy::print_stderr)] // Said in the output of the run.
 pub fn say_copies(parent: &Path) -> usize {
     let first = SAID
@@ -291,8 +328,8 @@ pub fn say_copies(parent: &Path) -> usize {
         .map(|name| name.to_string_lossy().into_owned())
         .collect();
     eprintln!(
-        "{} login cop{} of earlier runs stand{} in {} ({gone} of runs that are gone): {}{}; none is \
-         taken, and `cargo xtask live sweep` says what each is",
+        "{} login cop{} of earlier runs stand{} in {} ({gone} of runs that are gone): {}{}; this run \
+         takes none, and `cargo xtask live sweep` says what each is",
         found.len(),
         if found.len() == 1 { "y" } else { "ies" },
         if found.len() == 1 { "s" } else { "" },
@@ -315,6 +352,219 @@ mod tests {
     use super::*;
 
     const DAY: Duration = OLDER;
+
+    /// K4 round 2: a Pi root named for a process that is gone is listed as one, its run gone,
+    /// and once no process uses it, taken through the door; a root of a live process is left.
+    #[cfg(unix)]
+    #[test]
+    fn a_dead_runs_pi_root_is_listed_and_taken_and_a_live_runs_is_left() {
+        let folder = crate::door::made("t-").unwrap();
+        let mut ended = crate::process::Run::new("/bin/sh")
+            .args(["-c", "exit 0"])
+            .closed_input()
+            .spawn()
+            .unwrap();
+        let gone = ended.id();
+        ended.wait(Duration::from_secs(30)).unwrap();
+        let dead = folder
+            .path()
+            .join(format!("{}{gone}-a", crate::live::ground::PREFIX));
+        let live = folder.path().join(format!(
+            "{}{}-b",
+            crate::live::ground::PREFIX,
+            std::process::id()
+        ));
+        for (root, pid) in [(&dead, gone), (&live, std::process::id())] {
+            marked_root(root, pid);
+        }
+        let mut found = in_temp(folder.path(), SystemTime::now(), Duration::ZERO, true);
+        found.retain(|left| left.path == dead || left.path == live);
+        assert_eq!(found.len(), 2, "{found:?}");
+        for left in &mut found {
+            assert_eq!(left.kind, Kind::PiRoot, "{left:?}");
+            left.used = Used::No;
+        }
+        let taken = take_pi_roots(&found);
+        assert_eq!(taken.len(), 1, "{taken:?}");
+        assert_eq!(taken[0].0, dead);
+        assert!(taken[0].1.is_gone(), "{:?}", taken[0].1);
+        assert!(!dead.exists() && live.exists());
+        // The door holds it too, asked of the live run's marked root directly.
+        let direct = crate::door::Door::of_run().remove_left_pi_root(&live, true);
+        assert_eq!(direct.said(), "left: the run that made it is still there");
+        assert!(live.join("agent/auth.json").is_file());
+    }
+
+    /// A dead process's number: one this test started and saw end.
+    #[cfg(unix)]
+    fn gone_pid() -> u32 {
+        let mut ended = crate::process::Run::new("/bin/sh")
+            .args(["-c", "exit 0"])
+            .closed_input()
+            .spawn()
+            .unwrap();
+        let gone = ended.id();
+        ended.wait(Duration::from_secs(30)).unwrap();
+        gone
+    }
+
+    /// `root` made as a kit run of the process `pid` makes its Pi root: the folder, a login copy's
+    /// stand-in, and the run's mark naming that folder.
+    #[cfg(unix)]
+    fn marked_root(root: &Path, pid: u32) {
+        crate::door::write(root.join("agent/auth.json"), "{}").unwrap();
+        let identity = crate::live::ground::identity_of(root).unwrap();
+        crate::door::write(
+            root.join(crate::live::ground::MARK),
+            crate::live::ground::mark_text(pid, 1, identity),
+        )
+        .unwrap();
+    }
+
+    /// What the sweep made of `root`, of the roots it was given.
+    #[cfg(unix)]
+    fn came_of(taken: &[(PathBuf, crate::door::Removed)], root: &Path) -> crate::door::Removed {
+        taken
+            .iter()
+            .find(|(path, _)| path == root)
+            .map(|(_, removed)| removed.clone())
+            .unwrap_or_else(|| panic!("the sweep was not asked of {}: {taken:?}", root.display()))
+    }
+
+    /// K4 round 3 (T-2455 finding 10): the sweep knows a run's Pi root by the mark the run wrote in
+    /// it, not by its name. A folder of the account's that only has the name, and a copy of a real
+    /// root (its mark names another folder), are listed and left, and the sweep says why.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_with_a_pi_roots_name_and_no_mark_of_its_own_is_left_and_said_why() {
+        let folder = crate::door::made("t-").unwrap();
+        let gone = gone_pid();
+        let named = |tag: &str| {
+            folder
+                .path()
+                .join(format!("{}{gone}-{tag}", crate::live::ground::PREFIX))
+        };
+        let (bare, real, copy) = (named("bare"), named("real"), named("copy"));
+        crate::door::write(bare.join("agent/auth.json"), "{}").unwrap();
+        marked_root(&real, gone);
+        // A person's copy of the root: the same files, the mark among them, in another folder.
+        crate::door::write(copy.join("agent/auth.json"), "{}").unwrap();
+        crate::door::write(
+            copy.join(crate::live::ground::MARK),
+            std::fs::read_to_string(real.join(crate::live::ground::MARK)).unwrap(),
+        )
+        .unwrap();
+        let mut found = in_temp(folder.path(), SystemTime::now(), Duration::ZERO, true);
+        for left in &mut found {
+            left.used = Used::No;
+        }
+        let taken = take_pi_roots(&found);
+        for stranger in [&bare, &copy] {
+            let came = came_of(&taken, stranger);
+            assert_eq!(
+                came.said(),
+                "left: it holds no mark of a kit run's for this folder, so no kit run is known to have made it",
+                "{}",
+                stranger.display()
+            );
+            assert!(
+                stranger.join("agent/auth.json").is_file(),
+                "{}",
+                stranger.display()
+            );
+        }
+        assert!(came_of(&taken, &real).is_gone(), "the control: {taken:?}");
+        assert!(!real.exists());
+    }
+
+    /// T-2455 finding 10: a root marked kept (a say-only run's, `--keep`'s, a person's) is listed
+    /// and left, whatever else holds.
+    #[cfg(unix)]
+    #[test]
+    fn a_pi_root_marked_kept_is_listed_and_left() {
+        let folder = crate::door::made("t-").unwrap();
+        let gone = gone_pid();
+        let kept = folder
+            .path()
+            .join(format!("{}{gone}-kept", crate::live::ground::PREFIX));
+        marked_root(&kept, gone);
+        crate::door::write(kept.join(KEPT), "kept by a say-only run\n").unwrap();
+        let mut found = in_temp(folder.path(), SystemTime::now(), Duration::ZERO, true);
+        for left in &mut found {
+            left.used = Used::No;
+        }
+        let taken = take_pi_roots(&found);
+        assert_eq!(came_of(&taken, &kept).said(), "left: it is marked kept");
+        assert!(kept.join("agent/auth.json").is_file());
+    }
+
+    /// The door's protected roots hold for the sweep as for every removal: a marked root that holds
+    /// one is left.
+    #[cfg(unix)]
+    #[test]
+    fn a_pi_root_that_holds_a_protected_root_is_left() {
+        let folder = crate::door::made("t-").unwrap();
+        let gone = gone_pid();
+        let root = folder
+            .path()
+            .join(format!("{}{gone}-holds", crate::live::ground::PREFIX));
+        marked_root(&root, gone);
+        let store = root.join("store");
+        crate::door::make_dir(&store).unwrap();
+        let _protected = crate::door::account::TestRoot::add(&store);
+        let mut found = in_temp(folder.path(), SystemTime::now(), Duration::ZERO, true);
+        for left in &mut found {
+            left.used = Used::No;
+        }
+        let taken = take_pi_roots(&found);
+        let came = came_of(&taken, &root);
+        assert!(
+            matches!(&came, crate::door::Removed::Left(_, why) if why.contains("a store of a harness or of the account")),
+            "{came:?}"
+        );
+        assert!(store.is_dir());
+    }
+
+    /// T-2455 finding 9: a dead run's marked root that a process still works in (a Pi that outlived
+    /// its run) is listed and left, by the machine's own reading of its processes: on a Mac the
+    /// process is seen in it, and where the processes cannot be read (Linux) no root is taken.
+    #[cfg(unix)]
+    #[test]
+    fn a_dead_runs_pi_root_a_process_works_in_is_listed_and_left() {
+        let folder = crate::door::made("t-").unwrap();
+        let gone = gone_pid();
+        let root = folder
+            .path()
+            .join(format!("{}{gone}-used", crate::live::ground::PREFIX));
+        marked_root(&root, gone);
+        // A process of the dead run's that outlived it, working in its root, ended when its input is
+        // closed. Its working folder is set before its program starts, and the start has returned
+        // only once the program is there: it is in the root when the machine is read.
+        let mut worker = crate::process::Run::new("/bin/sh")
+            .args(["-c", "read held"])
+            .cwd(&root)
+            .unlimited()
+            .spawn()
+            .unwrap();
+        let found: Vec<Left> = listing(
+            folder.path(),
+            Path::new("/no-such-live-folder"),
+            SystemTime::now(),
+            Duration::ZERO,
+        )
+        .into_iter()
+        .filter(|left| left.path == root)
+        .collect();
+        let taken = take_pi_roots(&found);
+        let came = came_of(&taken, &root);
+        worker.end_input();
+        worker.wait(Duration::from_secs(30)).unwrap();
+        assert_eq!(came.said(), "left: a process may use it");
+        assert!(root.join("agent/auth.json").is_file());
+        if cfg!(target_os = "macos") {
+            assert_eq!(found[0].used, Used::Yes);
+        }
+    }
 
     /// Stamps the folder `folder` as last changed `ago` ago. Windows opens a folder only with
     /// the flag that asks for it (`FILE_FLAG_BACKUP_SEMANTICS`).

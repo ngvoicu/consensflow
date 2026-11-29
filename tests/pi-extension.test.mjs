@@ -1,13 +1,20 @@
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { existsSync, readFileSync } from 'node:fs'
+import { access, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import {
   compactionOf,
-  createDeliveryExtension,
+  createDeliveryExtension as createExtension,
+  piVersionOf,
+  writesWord,
 } from '../hosts/pi-extension/consensflow-delivery.mjs'
+
+// A Pi from the line that gets the word, unless a test says another.
+const createDeliveryExtension = (pi, options = {}) =>
+  createExtension(pi, { piVersion: '1.6.1', ...options })
+
 import { cargoMissing, rustPi } from './rust-channels.mjs'
 
 function fakePi() {
@@ -59,6 +66,16 @@ async function waitFor(path, timeoutMs = 300) {
   throw new Error(`timed out waiting for ${path}`)
 }
 
+/** Whether the extension's word says Pi rests after a run's end. */
+function restWritten(s) {
+  try {
+    const word = JSON.parse(readFileSync(join(s.settled, 'launch-pi-test.state.json'), 'utf8'))
+    return word.state === 'rest' && word.ended > 0
+  } catch {
+    return false
+  }
+}
+
 async function setup(
   record,
   {
@@ -80,6 +97,13 @@ async function setup(
     // Pi's `compact()` awaits `abort()` before it sets its compaction state: Pi reads idle
     // until the test says the compaction has begun (`started()`).
     compactionStartsLater = false,
+    inHandMs,
+    // The extension's clock, where a test moves it itself (`{ t }`, milliseconds).
+    clock,
+    // Whether the timer's first pass follows `session_start` (a test of the start alone says no).
+    firstPass = true,
+    // The version of the Pi (`piVersion`): one from the line, unless a test says another.
+    piVersion = '1.6.1',
   } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), 'consensflow-pi-extension-'))
@@ -103,6 +127,9 @@ async function setup(
     ...(pollMs ? { pollMs } : {}),
     ...(compaction !== undefined ? { compaction } : {}),
     ...(compactionLimitMs !== undefined ? { compactionLimitMs } : {}),
+    ...(inHandMs !== undefined ? { inHandMs } : {}),
+    ...(clock !== undefined ? { now: () => clock.t } : {}),
+    piVersion,
   })
   let currentIdle = idle
   // Pi's own compaction state, as Pi 1.4.0 and 1.5.0 keep it: `isIdle()` is false from the
@@ -193,6 +220,8 @@ async function setup(
   if (record !== null)
     await writeFile(join(inbox, `${record.file ?? record.id}.json`), `${JSON.stringify(payload)}\n`)
   await pi.handlers.get('session_start')({}, ctx)
+  // The timer's first pass: `session_start` itself sends nothing.
+  if (firstPass) await extension.pass(true)
   return {
     ack,
     quarantine,
@@ -234,16 +263,23 @@ const envelope = envelopeRecord.text
 
 describe('consensflow Pi extension', () => {
   it('keeps a published brief in the inbox until its acknowledgement', async () => {
-    const s = await setup(envelopeRecord, { idle: false })
+    const s = await setup(null, { idle: false })
     try {
+      await s.pi.handlers.get('agent_start')({}, s.ctx)
       const file = join(s.inbox, `${envelopeRecord.id}.json`)
+      await writeFile(
+        file,
+        `${JSON.stringify({ ...envelopeRecord, expiresAt: Date.now() + 30_000 })}\n`,
+      )
+      await s.extension.pass()
       assert.equal(existsSync(file), true, 'a brief waiting for Pi stays in the inbox')
       let atSend
       s.pi.sendUserMessage = (text) => {
         atSend = { waiting: existsSync(file), taken: existsSync(`${file}.taken`), text }
       }
       s.setIdle(true)
-      await s.extension.consume()
+      await s.pi.handlers.get('agent_settled')({ aborted: false }, s.ctx)
+      await s.extension.pass()
       assert.deepEqual(atSend, { waiting: true, taken: false, text: envelope })
     } finally {
       await s.close()
@@ -305,20 +341,21 @@ describe('consensflow Pi extension', () => {
     }
   })
 
-  it('delivers once busy work settles, leaving text typed meanwhile in the editor', async () => {
-    const s = await setup(
-      { ...envelopeRecord, text: envelope, session: 'native-pi-session' },
-      { idle: false },
-    )
+  it('delivers once its run has ended, at the next pass, leaving text typed meanwhile in the editor', async () => {
+    const s = await setup(null, { idle: false })
     try {
-      assert.deepEqual(s.pi.sent, [], 'nothing goes in while Pi works')
+      await s.pi.handlers.get('agent_start')({}, s.ctx)
+      await writeFile(
+        join(s.inbox, `${envelopeRecord.id}.json`),
+        `${JSON.stringify({ ...envelopeRecord, expiresAt: Date.now() + 30_000 })}\n`,
+      )
+      await s.extension.pass()
+      assert.deepEqual(s.pi.sent, [], 'nothing goes in while a run is on')
       s.setEditor('new draft')
       s.setIdle(true)
-      await s.pi.handlers.get('agent_settled')({}, s.ctx)
-      const deadline = Date.now() + 2_000
-      while (s.pi.sent.length === 0 && Date.now() < deadline) {
-        await new Promise((resolve) => setTimeout(resolve, 10))
-      }
+      await s.pi.handlers.get('agent_settled')({ aborted: false }, s.ctx)
+      assert.deepEqual(s.pi.sent, [], 'nothing goes in inside agent_settled')
+      await s.extension.pass()
       assert.deepEqual(s.pi.sent, [envelope])
       assert.equal(s.ctx.ui.getEditorText(), 'new draft')
     } finally {
@@ -366,52 +403,29 @@ describe('consensflow Pi extension', () => {
     }
   })
 
-  it('leaves a busy arrival queued and delivers it after agent_settled', {
-    timeout: 2000,
-  }, async () => {
-    const s = await setup(
-      {
-        ...envelopeRecord,
-        id: 'm-00000000000000000000000000000052',
-        text: envelope.replaceAll(
-          'm-00000000000000000000000000000051',
-          'm-00000000000000000000000000000052',
-        ),
-      },
-      { idle: false },
-    )
+  it('leaves an arrival waiting while a run is on and delivers it at the pass after its end', async () => {
+    const id = 'm-00000000000000000000000000000052'
+    const text = envelope.replaceAll('m-00000000000000000000000000000051', id)
+    const s = await setup(null, { idle: false })
     try {
+      await s.pi.handlers.get('turn_start')({}, s.ctx)
+      await writeFile(
+        join(s.inbox, `${id}.json`),
+        `${JSON.stringify({ ...envelopeRecord, id, text, expiresAt: Date.now() + 30_000 })}\n`,
+      )
+      await s.extension.pass()
       assert.deepEqual(s.pi.sent, [])
+      assert.equal(await exists(join(s.ack, `${id}.json`)), false, 'unanswered while a run is on')
       s.setIdle(true)
-      await s.pi.handlers.get('agent_settled')({}, s.ctx)
-      // A filesystem notification can already be consuming the inbox; observe
-      // the send itself instead of assuming this handler owns the drain.
-      await s.pi.sentOnce
-      assert.deepEqual(s.pi.sent, [
-        envelope.replaceAll(
-          'm-00000000000000000000000000000051',
-          'm-00000000000000000000000000000052',
-        ),
-      ])
+      await s.pi.handlers.get('agent_settled')({ aborted: false }, s.ctx)
+      await s.extension.pass()
+      assert.deepEqual(s.pi.sent, [text])
       await s.pi.handlers.get('message_start')(
-        {
-          message: {
-            role: 'user',
-            content: [
-              {
-                type: 'text',
-                text: envelope.replaceAll(
-                  'm-00000000000000000000000000000051',
-                  'm-00000000000000000000000000000052',
-                ),
-              },
-            ],
-          },
-        },
+        { message: { role: 'user', content: [{ type: 'text', text }] } },
         s.ctx,
       )
-      assert.deepEqual(await waitFor(join(s.ack, 'm-00000000000000000000000000000052.json')), {
-        id: 'm-00000000000000000000000000000052',
+      assert.deepEqual(await waitFor(join(s.ack, `${id}.json`)), {
+        id,
         admitted: true,
         mode: 'tui',
       })
@@ -439,7 +453,7 @@ describe('consensflow Pi extension', () => {
         file: 'invalid',
         text: '[consensflow delivery invalid]\n',
       })
-      await s.extension.consume()
+      await s.extension.pass()
       assert.equal(s.logs.filter((line) => line.includes('invalid message id')).length, 1)
     } finally {
       await s.close()
@@ -500,52 +514,59 @@ describe('consensflow Pi extension', () => {
     }
   })
 
-  it('restores native settlement on an idle resumed Pi TUI without a new model turn', async () => {
-    const leaf = {
-      id: 'leaf-1',
-      type: 'message',
-      message: { role: 'assistant', stopReason: 'stop' },
-    }
-    const s = await setup(null, { leaf })
-    try {
-      const evidence = await waitFor(join(s.settled, 'launch-pi-test.json'))
-      assert.equal(evidence.sessionId, 'native-pi-session')
-      assert.deepEqual(evidence.frontier, { id: leaf.id })
-      assert.equal(evidence.launchId, 'launch-pi-test')
-      assert.equal(s.pi.sent.length, 0)
-      await s.pi.handlers.get('agent_start')({}, s.ctx)
-      assert.equal(await exists(join(s.settled, 'launch-pi-test.json')), false)
-    } finally {
-      await s.close()
-    }
-  })
-
-  for (const options of [
-    { idle: false },
-    { pendingMessages: true },
-    { mode: 'rpc' },
-    { hasUI: false },
-    {
-      leaf: {
-        id: 'wrong-leaf',
-        type: 'message',
-        message: { role: 'assistant', stopReason: 'stop' },
+  // At a launch, a resume, /new, /resume or a fork: the sampled state at once, whatever the leaf
+  // (a quit cut a turn, an error, a call), with no run on and no end to take.
+  for (const [name, options, state] of [
+    [
+      'an idle Pi on an answer',
+      {
+        leaf: { id: 'leaf-1', type: 'message', message: { role: 'assistant', stopReason: 'stop' } },
       },
-    },
-    {
-      leaf: { id: 'leaf-1', type: 'message', message: { role: 'assistant', stopReason: 'error' } },
-    },
-    { leaf: { id: 'leaf-1', type: 'message', message: { role: 'user' } } },
+      'rest',
+    ],
+    [
+      'an idle Pi on a user message',
+      { leaf: { id: 'leaf-1', type: 'message', message: { role: 'user' } } },
+      'rest',
+    ],
+    [
+      'an idle Pi on an error',
+      {
+        leaf: {
+          id: 'leaf-1',
+          type: 'message',
+          message: { role: 'assistant', stopReason: 'error' },
+        },
+      },
+      'rest',
+    ],
+    ['an idle Pi with messages pending', { pendingMessages: true }, 'rest'],
   ]) {
-    it(`does not restore Pi startup settlement for ${JSON.stringify(options)}`, async () => {
-      const leaf = {
-        id: 'leaf-1',
-        type: 'message',
-        message: { role: 'assistant', stopReason: 'stop' },
-      }
-      const s = await setup(null, { leaf, ...options })
+    it(`says ${state} at the session's start for ${name}`, async () => {
+      // The start alone: no pass of the timer after it and no inbox event, so the word is
+      // session_start's own.
+      const s = await setup(null, {
+        ...options,
+        firstPass: false,
+        watchInbox: () => ({ close() {} }),
+      })
       try {
-        assert.equal(await exists(join(s.settled, 'launch-pi-test.json')), false)
+        const word = await waitFor(join(s.settled, 'launch-pi-test.state.json'))
+        assert.deepEqual(
+          [
+            word.launchId,
+            word.sessionId,
+            word.state,
+            word.leaf,
+            word.begun,
+            word.ended,
+            word.last,
+            word.held,
+            word.pid,
+          ],
+          ['launch-pi-test', 'native-pi-session', state, 'leaf-1', 0, 0, null, null, process.pid],
+        )
+        assert.equal(s.pi.sent.length, 0)
       } finally {
         await s.close()
       }
@@ -572,37 +593,645 @@ describe('consensflow Pi extension', () => {
     }
   })
 
-  it('writes settlement evidence tied to the launch, session and leaf, then invalidates it on new work', async () => {
-    const s = await setup({
-      ...envelopeRecord,
-      id: 'm-00000000000000000000000000000059',
-      text: envelope,
+  const wordOf = (s) =>
+    JSON.parse(readFileSync(join(s.settled, 'launch-pi-test.state.json'), 'utf8'))
+
+  for (const hook of ['before_agent_start', 'agent_start', 'turn_start']) {
+    it(`says working first thing at ${hook}, before a later extension's handler`, async () => {
+      const s = await setup(null)
+      try {
+        assert.equal(wordOf(s).state, 'rest')
+        // Pi sets its run flag, then calls the hook.
+        s.setIdle(false)
+        assert.equal(
+          await s.pi.handlers.get(hook)({}, s.ctx),
+          undefined,
+          'it changes nothing of the run',
+        )
+        const word = wordOf(s)
+        assert.deepEqual([word.state, word.begun, word.ended], ['working', 1, 0])
+        // The run's other beginning hooks begin nothing more.
+        for (const again of ['before_agent_start', 'agent_start', 'turn_start']) {
+          await s.pi.handlers.get(again)({}, s.ctx)
+        }
+        assert.equal(wordOf(s).begun, 1)
+      } finally {
+        await s.close()
+      }
     })
+  }
+
+  it("writes a run's end at agent_settled with its leaf and Pi's flag, and rest only at the next pass", async () => {
+    const s = await setup(null, { idle: false })
     try {
-      await s.pi.handlers.get('agent_settled')({}, s.ctx)
-      const evidence = await waitFor(join(s.settled, 'launch-pi-test.json'))
-      assert.equal(evidence.launchId, 'launch-pi-test')
-      assert.equal(evidence.sessionId, 'native-pi-session')
-      assert.deepEqual(evidence.frontier, { id: 'leaf-1' })
-      assert.equal(typeof evidence.settledAt, 'number')
-
-      await s.pi.handlers.get('turn_start')({}, s.ctx)
-      assert.equal(await exists(join(s.settled, 'launch-pi-test.json')), false)
-      // A turn on, before Pi has saved anything: the watchdog's evidence.
-      const working = await waitFor(join(s.settled, 'launch-pi-test.working.json'))
+      await s.pi.handlers.get('agent_start')({}, s.ctx)
+      s.setIdle(true)
+      await s.pi.handlers.get('agent_settled')({ aborted: true }, s.ctx)
+      const inside = wordOf(s)
       assert.deepEqual(
-        [working.launchId, working.sessionId, typeof working.startedAt],
-        ['launch-pi-test', 'native-pi-session', 'number'],
+        [inside.state, inside.begun, inside.ended, inside.last],
+        ['working', 1, 1, { leaf: 'leaf-1', aborted: true }],
+        'never rest inside a handler: the state stays as it was',
       )
-
-      await s.pi.handlers.get('agent_settled')({}, s.ctx)
-      assert.equal(await exists(join(s.settled, 'launch-pi-test.json')), true)
-      assert.equal(await exists(join(s.settled, 'launch-pi-test.working.json')), false)
+      await s.extension.pass()
+      assert.equal(wordOf(s).state, 'rest')
+      // A message entering a run changes nothing of the word.
       await s.pi.handlers.get('message_start')(
         { message: { role: 'user', content: [{ type: 'text', text: 'new prompt' }] } },
         s.ctx,
       )
-      assert.equal(await exists(join(s.settled, 'launch-pi-test.json')), false)
+      assert.equal(wordOf(s).state, 'rest')
+      // A settle with no flag (Pi before 1.1.0) says none.
+      await s.pi.handlers.get('agent_start')({}, s.ctx)
+      await s.pi.handlers.get('agent_settled')({}, s.ctx)
+      assert.deepEqual([wordOf(s).ended, wordOf(s).last], [2, { leaf: 'leaf-1', aborted: null }])
+    } finally {
+      await s.close()
+    }
+  })
+
+  // Pi is not idle from a run's start to its settle, as a real Pi says (`isIdle()`).
+  const run = async (s, event = { aborted: false }) => {
+    s.setIdle(false)
+    await s.pi.handlers.get('agent_start')({}, s.ctx)
+    s.setIdle(true)
+    await s.pi.handlers.get('agent_settled')(event, s.ctx)
+  }
+
+  it('keeps the counts and the last end through an instance Pi starts again in the session, and only the counts in another', async () => {
+    const s = await setup(null)
+    try {
+      for (let n = 1; n <= 3; n += 1) await run(s, { aborted: n === 3 })
+      const word = wordOf(s)
+      assert.deepEqual([word.ended, word.last], [3, { leaf: 'leaf-1', aborted: true }])
+      assert.equal('ends' in word, false, 'no list of ends')
+      // Pi's `/reload`: this instance shuts down, and another starts on the same session and launch.
+      await s.pi.handlers.get('session_shutdown')({ reason: 'reload' })
+      assert.equal(
+        await exists(join(s.settled, 'launch-pi-test.state.json')),
+        true,
+        'the word stays at shutdown',
+      )
+      const again = fakePi()
+      createDeliveryExtension(again, {
+        settled: s.settled,
+        launchId: 'launch-pi-test',
+        pollMs: 60_000,
+      })
+      await again.handlers.get('session_start')({ reason: 'reload' }, s.ctx)
+      assert.deepEqual(
+        [wordOf(s).ended, wordOf(s).begun, wordOf(s).last],
+        [3, 3, { leaf: 'leaf-1', aborted: true }],
+      )
+      // A new session: the counts go on, its last end is its own.
+      await again.handlers.get('session_shutdown')({ reason: 'new' })
+      s.ctx.sessionManager.getSessionId = () => 'another-session'
+      const third = fakePi()
+      createDeliveryExtension(third, {
+        settled: s.settled,
+        launchId: 'launch-pi-test',
+        pollMs: 60_000,
+      })
+      await third.handlers.get('session_start')({ reason: 'new' }, s.ctx)
+      assert.deepEqual(
+        [wordOf(s).ended, wordOf(s).sessionId, wordOf(s).last],
+        [3, 'another-session', null],
+      )
+      await third.handlers.get('session_shutdown')({ reason: 'quit' })
+    } finally {
+      await s.close()
+    }
+  })
+
+  it('starts a new launch from nought, whatever an earlier launch left in the folder', async () => {
+    const s = await setup(null)
+    try {
+      for (let n = 1; n <= 3; n += 1) await run(s)
+      await s.pi.handlers.get('session_shutdown')({ reason: 'quit' })
+      const earlier = join(s.settled, 'launch-pi-test.state.json')
+      assert.equal(wordOf(s).ended, 3)
+      // A new launch beside it: its own file, which is not there yet.
+      const next = fakePi()
+      createDeliveryExtension(next, {
+        settled: s.settled,
+        launchId: 'launch-pi-next',
+        pollMs: 60_000,
+      })
+      await next.handlers.get('session_start')({ reason: 'startup' }, s.ctx)
+      const own = JSON.parse(await readFile(join(s.settled, 'launch-pi-next.state.json'), 'utf8'))
+      assert.deepEqual(
+        [own.launchId, own.begun, own.ended, own.last],
+        ['launch-pi-next', 0, 0, null],
+      )
+      await next.handlers.get('session_shutdown')({ reason: 'quit' })
+      // A file under its own name that holds another launch's word is not read either.
+      const copied = join(s.settled, 'launch-pi-third.state.json')
+      await writeFile(copied, await readFile(earlier, 'utf8'))
+      const third = fakePi()
+      createDeliveryExtension(third, {
+        settled: s.settled,
+        launchId: 'launch-pi-third',
+        pollMs: 60_000,
+      })
+      await third.handlers.get('session_start')({ reason: 'startup' }, s.ctx)
+      const word = JSON.parse(await readFile(copied, 'utf8'))
+      assert.deepEqual(
+        [word.launchId, word.begun, word.ended, word.last],
+        ['launch-pi-third', 0, 0, null],
+      )
+      await third.handlers.get('session_shutdown')({ reason: 'quit' })
+    } finally {
+      await s.close()
+    }
+  })
+
+  it('sends nothing from session_start: a message waiting then goes at the timer pass after it', async () => {
+    const s = await setup(null, { pollMs: 60_000 })
+    try {
+      await s.pi.handlers.get('session_shutdown')({ reason: 'reload' })
+      const file = join(s.inbox, `${envelopeRecord.id}.json`)
+      await writeFile(
+        file,
+        `${JSON.stringify({ ...envelopeRecord, expiresAt: Date.now() + 30_000 })}\n`,
+      )
+      const again = fakePi()
+      const second = createDeliveryExtension(again, {
+        inbox: s.inbox,
+        ack: s.ack,
+        settled: s.settled,
+        launchId: 'launch-pi-test',
+        pollMs: 60_000,
+        watchInbox: () => ({ close() {} }),
+      })
+      await again.handlers.get('session_start')({}, s.ctx)
+      assert.equal(wordOf(s).state, 'rest', 'the word, at once')
+      assert.deepEqual(again.sent, [])
+      assert.equal(existsSync(file), true, 'still waiting when session_start returns')
+      await second.pass(true)
+      assert.deepEqual(again.sent, [envelope])
+      await again.handlers.get('session_shutdown')({})
+    } finally {
+      await s.close()
+    }
+  })
+
+  it('holds a submitted prompt in hand from its input hook: busy, and no message goes in ahead of it', async () => {
+    const s = await setup(null, { inHandMs: 200 })
+    try {
+      assert.equal(
+        await s.pi.handlers.get('input')({ type: 'input', text: 'the human typed this' }, s.ctx),
+        undefined,
+      )
+      assert.equal(wordOf(s).state, 'busy')
+      await writeFile(
+        join(s.inbox, `${envelopeRecord.id}.json`),
+        `${JSON.stringify({ ...envelopeRecord, expiresAt: Date.now() + 30_000 })}\n`,
+      )
+      await s.extension.pass()
+      assert.deepEqual(s.pi.sent, [])
+      assert.equal((await waitFor(join(s.ack, `${envelopeRecord.id}.json`))).reason, 'chief busy')
+      // Its run begins (Pi sets its run flag first): the prompt is the run's.
+      s.setIdle(false)
+      await s.pi.handlers.get('before_agent_start')({}, s.ctx)
+      assert.equal(wordOf(s).state, 'working')
+      // An input while a run is on is the run's (a steer, a follow-up): nothing in hand after it.
+      await s.pi.handlers.get('input')({ type: 'input', text: 'steer' }, s.ctx)
+      s.setIdle(true)
+      await s.pi.handlers.get('agent_settled')({ aborted: false }, s.ctx)
+      await s.extension.pass()
+      assert.equal(wordOf(s).state, 'rest')
+    } finally {
+      await s.close()
+    }
+  })
+
+  it('lets a prompt in hand go once its hold has passed with no run begun', async () => {
+    const s = await setup(null, { inHandMs: 150 })
+    try {
+      await s.pi.handlers.get('input')(
+        { type: 'input', text: 'handled by another extension' },
+        s.ctx,
+      )
+      await s.extension.pass()
+      assert.equal(wordOf(s).state, 'busy')
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      await s.extension.pass()
+      assert.equal(wordOf(s).state, 'rest')
+    } finally {
+      await s.close()
+    }
+  })
+
+  it('keeps a prompt in hand through a /reload of the same session, until its run begins or its first hold has passed', async () => {
+    const clock = { t: 1_000_000 }
+    const s = await setup(null, { inHandMs: 30_000, clock })
+    try {
+      await s.pi.handlers.get('input')({ type: 'input', text: 'the human typed this' }, s.ctx)
+      assert.deepEqual([wordOf(s).state, wordOf(s).held], ['busy', 1_000_000])
+      // Pi's `/reload` while another extension's `input` handler still holds the prompt.
+      clock.t += 10_000
+      await s.pi.handlers.get('session_shutdown')({ reason: 'reload' })
+      const file = join(s.inbox, `${envelopeRecord.id}.json`)
+      await writeFile(
+        file,
+        `${JSON.stringify({ ...envelopeRecord, expiresAt: Date.now() + 60_000 })}\n`,
+      )
+      const again = fakePi()
+      const second = createDeliveryExtension(again, {
+        inbox: s.inbox,
+        ack: s.ack,
+        settled: s.settled,
+        launchId: 'launch-pi-test',
+        pollMs: 60_000,
+        inHandMs: 30_000,
+        now: () => clock.t,
+        watchInbox: () => ({ close() {} }),
+      })
+      await again.handlers.get('session_start')({ reason: 'reload' }, s.ctx)
+      assert.deepEqual(
+        [wordOf(s).state, wordOf(s).held],
+        ['busy', 1_000_000],
+        'the new instance holds it',
+      )
+      await second.pass(true)
+      assert.deepEqual(again.sent, [], 'no message goes in ahead of it')
+      assert.equal((await waitFor(join(s.ack, `${envelopeRecord.id}.json`))).reason, 'chief busy')
+      // Thirty seconds from its submission, not from the reload: let go.
+      clock.t += 20_000
+      await second.pass(true)
+      assert.deepEqual([wordOf(s).state, wordOf(s).held], ['rest', null])
+      await again.handlers.get('session_shutdown')({ reason: 'quit' })
+      // Another session takes no prompt in hand from the one before.
+      const third = fakePi()
+      createDeliveryExtension(third, {
+        settled: s.settled,
+        launchId: 'launch-pi-test',
+        pollMs: 60_000,
+        now: () => clock.t,
+      })
+      await s.pi.handlers.get('input')({ type: 'input', text: 'again' }, s.ctx)
+      s.ctx.sessionManager.getSessionId = () => 'another-session'
+      await third.handlers.get('session_start')({ reason: 'new' }, s.ctx)
+      assert.deepEqual([wordOf(s).sessionId, wordOf(s).held], ['another-session', null])
+      await third.handlers.get('session_shutdown')({ reason: 'quit' })
+    } finally {
+      await s.close()
+    }
+  })
+
+  it('holds its own send in hand until the run begins', async () => {
+    const s = await setup(null)
+    try {
+      await writeFile(
+        join(s.inbox, `${envelopeRecord.id}.json`),
+        `${JSON.stringify({ ...envelopeRecord, expiresAt: Date.now() + 30_000 })}\n`,
+      )
+      await s.extension.pass()
+      assert.deepEqual(s.pi.sent, [envelope])
+      assert.equal(wordOf(s).state, 'busy', 'sent and not begun')
+      await s.pi.handlers.get('agent_start')({}, s.ctx)
+      assert.equal(wordOf(s).state, 'working')
+    } finally {
+      await s.close()
+    }
+  })
+
+  it('ends a run Pi dropped at the first timer pass that finds Pi idle, never at an inbox pass', async () => {
+    const s = await setup(null, { idle: false })
+    try {
+      await s.pi.handlers.get('before_agent_start')({}, s.ctx)
+      s.setIdle(true)
+      for (let n = 0; n < 5; n += 1) await s.extension.pass()
+      assert.deepEqual(
+        [wordOf(s).state, wordOf(s).ended],
+        ['working', 0],
+        'inbox events end no run',
+      )
+      await s.extension.pass(true)
+      assert.deepEqual([wordOf(s).ended, wordOf(s).last.aborted], [1, null])
+      await s.extension.pass(true)
+      assert.equal(wordOf(s).state, 'rest')
+    } finally {
+      await s.close()
+    }
+  })
+
+  it('begins no run at a timer pass that finds Pi busy with no run: a compaction at rest', async () => {
+    const s = await setup(null, { watchInbox: () => ({ close() {} }) })
+    try {
+      const compaction = s.piCompacts()
+      for (let n = 0; n < 3; n += 1) await s.extension.pass(true)
+      assert.deepEqual([wordOf(s).state, wordOf(s).begun, wordOf(s).ended], ['busy', 0, 0])
+      await compaction.complete()
+      await s.extension.pass(true)
+      assert.deepEqual([wordOf(s).state, wordOf(s).begun, wordOf(s).ended], ['rest', 0, 0])
+    } finally {
+      await s.close()
+    }
+  })
+
+  it('writes the word only on a Pi from 1.2.0, its version compared part by part', () => {
+    for (const version of ['1.2.0', '1.2.1', '1.6.1', '1.10.0', '2.0.0', '10.0.0', '1.2.0-beta.1'])
+      assert.equal(writesWord(version), true, version)
+    for (const version of [
+      '0.87.0',
+      '1.1.0',
+      '1.1.9',
+      '0.99.99',
+      '1.2',
+      'v1.6.1',
+      '',
+      null,
+      undefined,
+      16,
+    ])
+      assert.equal(writesWord(version), false, String(version))
+  })
+
+  for (const [name, piVersion] of [
+    ['0.87.0', '0.87.0'],
+    ['1.1.0', '1.1.0'],
+    ['a Pi that says no version', null],
+    ['one that says no three numbers', 'dev'],
+  ]) {
+    it(`writes no word, ever, on ${name}, and gates the inbox by Pi alone`, async () => {
+      const s = await setup(null, { watchInbox: () => ({ close() {} }), piVersion })
+      try {
+        const file = join(s.settled, 'launch-pi-test.state.json')
+        assert.equal(existsSync(file), false, "no word at the session's start")
+        await s.pi.handlers.get('input')({ type: 'input', text: 'the human typed this' }, s.ctx)
+        await s.pi.handlers.get('before_agent_start')({}, s.ctx)
+        // As before the word, Pi's own idleness gates: a message can go in before a run's first
+        // request (the limit), and waits while Pi works.
+        await writeFile(
+          join(s.inbox, 'm-00000000000000000000000000000052.json'),
+          `${JSON.stringify({ ...envelopeRecord, id: 'm-00000000000000000000000000000052', text: 'first', expiresAt: Date.now() + 30_000 })}\n`,
+        )
+        await s.extension.pass(true)
+        assert.deepEqual(s.pi.sent, ['first'], 'Pi idle: in')
+        await s.pi.handlers.get('before_agent_start')({}, s.ctx)
+        await s.pi.handlers.get('message_start')(
+          { message: { role: 'user', content: [{ type: 'text', text: 'first' }] } },
+          s.ctx,
+        )
+        s.pi.sent.length = 0
+        await writeFile(
+          join(s.inbox, `${envelopeRecord.id}.json`),
+          `${JSON.stringify({ ...envelopeRecord, expiresAt: Date.now() + 30_000 })}\n`,
+        )
+        s.setIdle(false)
+        await s.extension.pass(true)
+        assert.deepEqual(s.pi.sent, [])
+        assert.equal(existsSync(join(s.ack, `${envelopeRecord.id}.json`)), false, 'left waiting')
+        s.setIdle(true)
+        await s.pi.handlers.get('agent_settled')({ aborted: false }, s.ctx)
+        await s.extension.pass(true)
+        assert.deepEqual(s.pi.sent, [envelope])
+        // The launch's next instance writes none either.
+        await s.pi.handlers.get('session_shutdown')({ reason: 'reload' })
+        const again = fakePi()
+        createDeliveryExtension(again, {
+          settled: s.settled,
+          launchId: 'launch-pi-test',
+          pollMs: 60_000,
+          piVersion,
+        })
+        await again.handlers.get('session_start')({ reason: 'reload' }, s.ctx)
+        await again.handlers.get('session_shutdown')({ reason: 'quit' })
+        assert.equal(existsSync(file), false, 'no word, ever')
+      } finally {
+        await s.close()
+      }
+    })
+  }
+
+  it("reads the version of the Pi it runs in from Pi's own package above the script Node runs", async () => {
+    const root = await mkdtemp(join(tmpdir(), 'consensflow-pi-version-'))
+    try {
+      // As npm lays a published Pi out: its CLI at dist/bundle/cli.js, a link to it in .bin.
+      const make = async (name, version) => {
+        const pkg = join(root, 'node_modules', ...name.split('/'))
+        await mkdir(join(pkg, 'dist', 'bundle'), { recursive: true })
+        await writeFile(join(pkg, 'package.json'), JSON.stringify({ name, version }))
+        await writeFile(join(pkg, 'dist', 'bundle', 'cli.js'), '')
+        return join(pkg, 'dist', 'bundle', 'cli.js')
+      }
+      const cli = await make('@earendil-works/pi-coding-agent', '1.6.1')
+      await mkdir(join(root, 'node_modules', '.bin'), { recursive: true })
+      const link = join(root, 'node_modules', '.bin', 'pi')
+      await symlink(cli, link).catch(() => {})
+      assert.equal(await piVersionOf(cli), '1.6.1')
+      if (existsSync(link))
+        assert.equal(await piVersionOf(link), '1.6.1', 'through the link npm makes')
+      assert.equal(
+        await piVersionOf(await make('@mariozechner/pi-coding-agent', '0.87.0')),
+        '0.87.0',
+      )
+      // A managed launcher or a wrapper script that runs Pi from a folder of its own: its nearest
+      // package.json is another's, or there is none, so no version and no word, whatever Pi it runs.
+      const manager = join(root, 'manager')
+      await mkdir(join(manager, 'bin'), { recursive: true })
+      await writeFile(
+        join(manager, 'package.json'),
+        JSON.stringify({ name: 'pi-manager', version: '1.6.1' }),
+      )
+      await writeFile(join(manager, 'bin', 'pi.mjs'), `import '${cli}'\n`)
+      assert.equal(
+        await piVersionOf(join(manager, 'bin', 'pi.mjs')),
+        null,
+        'a launcher of its own package',
+      )
+      await mkdir(join(root, 'wrapper'), { recursive: true })
+      await writeFile(join(root, 'wrapper', 'pi'), `#!/bin/sh\nexec node '${cli}' "$@"\n`)
+      assert.equal(
+        await piVersionOf(join(root, 'wrapper', 'pi')),
+        null,
+        'a wrapper with no package of Pi above it',
+      )
+      assert.equal(writesWord(await piVersionOf(join(manager, 'bin', 'pi.mjs'))), false)
+      // Another package's script, or none: no version.
+      assert.equal(await piVersionOf(await make('something-else', '9.9.9')), null)
+      assert.equal(await piVersionOf(join(root, 'nothing', 'here.js')), null)
+      assert.equal(await piVersionOf(undefined), null)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('starts working, one run more begun than ended, where a new instance finds Pi at work (a reload with a prompt let go)', async () => {
+    const s = await setup(null, { inHandMs: 30_000 })
+    try {
+      await s.pi.handlers.get('input')({ type: 'input', text: 'the human typed this' }, s.ctx)
+      assert.deepEqual([wordOf(s).state, wordOf(s).begun, wordOf(s).ended], ['busy', 0, 0])
+      // Across the shutdown the word holds the prompt in hand and the counts.
+      await s.pi.handlers.get('session_shutdown')({ reason: 'reload' })
+      assert.deepEqual(
+        [wordOf(s).state, typeof wordOf(s).held, wordOf(s).begun],
+        ['busy', 'number', 0],
+      )
+      // The prompt let go during the shutdown: Pi's run is at its request before the new instance
+      // starts.
+      s.setIdle(false)
+      const again = fakePi()
+      createDeliveryExtension(again, {
+        settled: s.settled,
+        launchId: 'launch-pi-test',
+        pollMs: 60_000,
+        inHandMs: 30_000,
+      })
+      await again.handlers.get('session_start')({ reason: 'reload' }, s.ctx)
+      assert.deepEqual(
+        [wordOf(s).state, wordOf(s).begun, wordOf(s).ended, wordOf(s).held],
+        ['working', 1, 0, null],
+        'the run is on, the prompt its own',
+      )
+      // Its hooks begin nothing more; its end ends it.
+      await again.handlers.get('before_agent_start')({}, s.ctx)
+      assert.equal(wordOf(s).begun, 1)
+      s.setIdle(true)
+      await again.handlers.get('agent_settled')({ aborted: false }, s.ctx)
+      assert.deepEqual([wordOf(s).begun, wordOf(s).ended], [1, 1])
+      await again.handlers.get('session_shutdown')({ reason: 'quit' })
+    } finally {
+      await s.close()
+    }
+  })
+
+  it("starts working where Pi is not idle at a session's start, busy where Pi said it compacts", async () => {
+    // Pi's own run flag on (a retry's back-off, a request): a run, whatever is on the wire.
+    const s = await setup(null, {
+      idle: false,
+      firstPass: false,
+      watchInbox: () => ({ close() {} }),
+    })
+    try {
+      assert.deepEqual(
+        [wordOf(s).state, wordOf(s).begun, wordOf(s).ended, wordOf(s).compacting],
+        ['working', 1, 0, false],
+      )
+      // Pi tells a compaction: the word says so, and the next instance that finds Pi not idle is
+      // busy, not a run.
+      s.setIdle(true)
+      await s.pi.handlers.get('agent_settled')({ aborted: false }, s.ctx)
+      await s.extension.pass(true)
+      s.setIdle(false)
+      await s.pi.handlers.get('session_before_compact')(
+        { type: 'session_before_compact', reason: 'manual' },
+        s.ctx,
+      )
+      assert.deepEqual([wordOf(s).state, wordOf(s).compacting], ['busy', true])
+      await s.pi.handlers.get('session_shutdown')({ reason: 'reload' })
+      const again = fakePi()
+      createDeliveryExtension(again, {
+        settled: s.settled,
+        launchId: 'launch-pi-test',
+        pollMs: 60_000,
+      })
+      await again.handlers.get('session_start')({ reason: 'reload' }, s.ctx)
+      assert.deepEqual(
+        [wordOf(s).state, wordOf(s).begun, wordOf(s).ended, wordOf(s).compacting],
+        ['busy', 1, 1, true],
+      )
+      s.setIdle(true)
+      await again.handlers.get('session_compact')(
+        { type: 'session_compact', reason: 'manual' },
+        s.ctx,
+      )
+      assert.equal(wordOf(s).compacting, false)
+      await again.handlers.get('session_shutdown')({ reason: 'quit' })
+    } finally {
+      await s.close()
+    }
+  })
+
+  it("counts a run that began and ended while no instance was there (inside the old one's shutdown)", async () => {
+    const s = await setup(null, { inHandMs: 30_000 })
+    try {
+      await s.pi.handlers.get('input')({ type: 'input', text: 'the human typed this' }, s.ctx)
+      assert.deepEqual([wordOf(s).state, wordOf(s).begun, wordOf(s).leaf], ['busy', 0, 'leaf-1'])
+      await s.pi.handlers.get('session_shutdown')({ reason: 'reload' })
+      // The prompt ran and was answered while the old instance was shutting down.
+      s.ctx.sessionManager.getLeafId = () => 'answer-1'
+      s.ctx.sessionManager.getBranch = () => [
+        { type: 'message', id: 'leaf-1', message: { role: 'assistant' } },
+        { type: 'message', id: 'user-1', message: { role: 'user' } },
+        { type: 'message', id: 'answer-1', message: { role: 'assistant' } },
+      ]
+      const again = fakePi()
+      createDeliveryExtension(again, {
+        settled: s.settled,
+        launchId: 'launch-pi-test',
+        pollMs: 60_000,
+        inHandMs: 30_000,
+      })
+      await again.handlers.get('session_start')({ reason: 'reload' }, s.ctx)
+      assert.deepEqual(
+        [wordOf(s).state, wordOf(s).begun, wordOf(s).ended, wordOf(s).held, wordOf(s).last],
+        ['rest', 1, 1, null, { leaf: 'answer-1', aborted: null }],
+      )
+      // A prompt in hand again, and only entries of another kind after the leaf (a label, a
+      // person's entry): no run ended; the prompt stays in hand.
+      await again.handlers.get('input')({ type: 'input', text: 'again' }, s.ctx)
+      await again.handlers.get('session_shutdown')({ reason: 'reload' })
+      s.ctx.sessionManager.getBranch = () => [
+        { type: 'message', id: 'answer-1', message: { role: 'assistant' } },
+        { type: 'label', id: 'label-1' },
+      ]
+      const third = fakePi()
+      createDeliveryExtension(third, {
+        settled: s.settled,
+        launchId: 'launch-pi-test',
+        pollMs: 60_000,
+        inHandMs: 30_000,
+      })
+      await third.handlers.get('session_start')({ reason: 'reload' }, s.ctx)
+      assert.deepEqual(
+        [wordOf(s).state, wordOf(s).begun, wordOf(s).ended],
+        ['busy', 1, 1],
+        'no answer after the leaf: nothing counted',
+      )
+      await third.handlers.get('session_shutdown')({ reason: 'quit' })
+    } finally {
+      await s.close()
+    }
+  })
+
+  it('keeps a message it sent through a /reload: never sent again, admitted once it runs', async () => {
+    const s = await setup(null, { watchInbox: () => ({ close() {} }) })
+    try {
+      await writeFile(
+        join(s.inbox, `${envelopeRecord.id}.json`),
+        `${JSON.stringify({ ...envelopeRecord, expiresAt: Date.now() + 30_000 })}\n`,
+      )
+      await s.extension.pass(true)
+      assert.deepEqual(s.pi.sent, [envelope])
+      assert.equal(wordOf(s).sent, envelopeRecord.id)
+      // Another extension's `input` handler holds it, and Pi reloads.
+      await s.pi.handlers.get('session_shutdown')({ reason: 'reload' })
+      const again = fakePi()
+      const second = createDeliveryExtension(again, {
+        inbox: s.inbox,
+        ack: s.ack,
+        settled: s.settled,
+        launchId: 'launch-pi-test',
+        pollMs: 60_000,
+        watchInbox: () => ({ close() {} }),
+      })
+      await again.handlers.get('session_start')({ reason: 'reload' }, s.ctx)
+      await second.pass(true)
+      assert.deepEqual(again.sent, [], 'not sent again')
+      assert.equal(existsSync(join(s.ack, `${envelopeRecord.id}.json`)), false, 'and not refused')
+      // It runs: admitted.
+      await again.handlers.get('message_start')(
+        { message: { role: 'user', content: [{ type: 'text', text: envelope }] } },
+        s.ctx,
+      )
+      const ack = await waitFor(join(s.ack, `${envelopeRecord.id}.json`))
+      assert.deepEqual([ack.admitted, ack.mode], [true, 'tui'])
+      for (let n = 0; n < 60 && wordOf(s).sent !== null; n += 1)
+        await new Promise((resolve) => setTimeout(resolve, 5))
+      assert.equal(wordOf(s).sent, null, 'no message sent and unacknowledged')
+      await again.handlers.get('session_shutdown')({ reason: 'quit' })
     } finally {
       await s.close()
     }
@@ -655,7 +1284,12 @@ describe('compaction at a rest', () => {
   const window = 1_000_000
   const past = { tokens: 150_005, contextWindow: window, percent: 15 }
 
-  const settle = (s, event = {}) => s.pi.handlers.get('agent_settled')(event, s.ctx)
+  // A run that begins and ends, then the poll's pass that writes `rest` and asks at that rest.
+  const settle = async (s, event = {}) => {
+    await s.pi.handlers.get('agent_start')({}, s.ctx)
+    await s.pi.handlers.get('agent_settled')(event, s.ctx)
+    await s.extension.pass()
+  }
 
   it('asks Pi once to compact at a rest once the context is past the size', async () => {
     const s = await setup(null, { compaction: 100_000, usage: past })
@@ -694,7 +1328,7 @@ describe('compaction at a rest', () => {
         s.ctx.compact = (options) => {
           atTheAsk = {
             word: existsSync(wordOf(s)),
-            settlement: existsSync(join(s.settled, 'launch-pi-test.json')),
+            rest: restWritten(s),
           }
           ask(options)
         }
@@ -706,15 +1340,15 @@ describe('compaction at a rest', () => {
         assert.equal(word.sessionId, 'native-pi-session')
         assert.ok(word.startedAt >= before && word.startedAt <= Date.now())
         // Both stood by the time Pi was asked: no window is found free without the word.
-        assert.deepEqual(atTheAsk, { word: true, settlement: true })
+        assert.deepEqual(atTheAsk, { word: true, rest: true })
       } finally {
         await s.close()
       }
     })
 
-    // The engine takes a task as done by the settlement evidence: it never finds that file
-    // without the word beside it, whatever the order the disk is read in while both are written.
-    it('is in place before the settlement evidence the result is taken by is', async () => {
+    // The engine takes a task as done once Pi's word says `rest`: it never finds that word
+    // without the compaction's beside it, whatever the order the disk is read in.
+    it('is in place before the word that Pi rests, which the result is taken by', async () => {
       const violations = []
       for (let round = 0; round < 6; round += 1) {
         const s = await setup(null, { compaction: 100_000, usage: past })
@@ -722,7 +1356,7 @@ describe('compaction at a rest', () => {
           let writing = true
           const watcher = (async () => {
             while (writing) {
-              if (existsSync(join(s.settled, 'launch-pi-test.json')) && !existsSync(wordOf(s))) {
+              if (restWritten(s) && !existsSync(wordOf(s))) {
                 violations.push(round)
               }
               await new Promise((resolve) => setImmediate(resolve))
@@ -803,8 +1437,8 @@ describe('compaction at a rest', () => {
         assert.equal(s.compactions.length, 0, 'no ask without the word')
         assert.equal(s.logs.length, 1, 'said once')
         assert.match(s.logs[0], /compaction at work/)
-        // The settlement evidence is written all the same: the result is the chief's.
-        assert.equal(await exists(join(s.settled, 'launch-pi-test.json')), true)
+        // Pi's rest is written all the same: the result is the chief's.
+        assert.equal(restWritten(s), true)
         // The folder gone, a later rest asks, with its word.
         await rm(wordOf(s), { recursive: true })
         await settle(s)
@@ -890,7 +1524,7 @@ describe('compaction at a rest', () => {
         await settle(s)
         assert.equal(await exists(wordOf(s)), true)
         await arrive(s, 1)
-        await s.extension.consume()
+        await s.extension.pass()
         assert.equal((await ackOf(s, 1)).reason, 'chief busy')
         assert.deepEqual(s.pi.sent, [])
         // Nothing of Pi's ends it: the limit does.
@@ -900,11 +1534,11 @@ describe('compaction at a rest', () => {
         // Pi's abort ends it, late: the callback finds the ask over, and takes nothing more.
         await s.compactions[0].cancel()
         await arrive(s, 2)
-        await s.extension.consume()
+        await s.extension.pass()
         await sentWithin(s, 1)
         assert.deepEqual(s.pi.sent, [envelope], 'one message, once')
         await new Promise((resolve) => setTimeout(resolve, 100))
-        await s.extension.consume()
+        await s.extension.pass()
         assert.deepEqual(s.pi.sent, [envelope])
       } finally {
         await s.close()
@@ -1027,12 +1661,14 @@ describe('compaction at a rest', () => {
       // And a handover in that moment is refused busy: a message sent then would start a turn
       // that the compaction's own abort() ends.
       await arrive(s, 1)
-      await s.extension.consume()
+      await s.extension.pass()
       assert.equal((await ackOf(s, 1)).reason, 'chief busy')
       s.compactions[0].started()
+      // The compaction leaves the context under the size, as Pi's does.
+      s.setUsage({ tokens: 40_000, contextWindow: window, percent: 4 })
       await s.compactions[0].complete()
       await arrive(s, 2)
-      await s.extension.consume()
+      await s.extension.pass()
       await sentWithin(s, 1)
       assert.deepEqual(s.pi.sent, [envelope])
     } finally {
@@ -1116,19 +1752,19 @@ describe('compaction at a rest', () => {
           assert.equal(s.ctx.isIdle(), false)
           for (const n of [1, 2, 3]) {
             await arrive(s, n)
-            await s.extension.consume()
+            await s.extension.pass()
             // Pi's own word for a window at work: no attempt of the message is spent on it.
             assert.equal((await ackOf(s, n)).reason, 'chief busy', `attempt ${n}`)
           }
           assert.deepEqual(s.pi.sent, [], 'nothing goes in while Pi compacts')
           await compaction[end]()
           await arrive(s, 4)
-          await s.extension.consume()
+          await s.extension.pass()
           await sentWithin(s, 1)
           assert.deepEqual(s.pi.sent, [envelope])
           // None of the refused ones comes back later.
           await new Promise((resolve) => setTimeout(resolve, 100))
-          await s.extension.consume()
+          await s.extension.pass()
           assert.deepEqual(s.pi.sent, [envelope])
         } finally {
           await s.close()
@@ -1143,7 +1779,7 @@ describe('compaction at a rest', () => {
       s.piCompacts('threshold')
       await arrive(s, 1, { session: 'previous-session' })
       await arrive(s, 2, { expiresAt: Date.now() - 1 })
-      await s.extension.consume()
+      await s.extension.pass()
       assert.equal((await ackOf(s, 1)).reason, 'native session changed')
       assert.equal(
         (await waitFor(join(s.expired, '..', 'ack', `${idOf(2)}.json`), 5_000)).reason,
@@ -1155,16 +1791,17 @@ describe('compaction at a rest', () => {
     }
   })
 
-  it('leaves a delivery waiting, unanswered, in a turn that goes on after Pi compacted in its middle', async () => {
+  it('leaves a delivery waiting, unanswered, in a run that compacts in its middle and goes on', async () => {
     const s = await setup(null, { idle: false })
     try {
+      await s.pi.handlers.get('agent_start')({}, s.ctx)
       const compaction = s.piCompacts('threshold')
       await arrive(s, 1)
-      await s.extension.consume()
-      assert.equal((await ackOf(s, 1)).reason, 'chief busy')
+      await s.extension.pass()
+      await assert.rejects(ackOf(s, 1, 300), /timed out/)
       await compaction.complete()
       await arrive(s, 2)
-      await s.extension.consume()
+      await s.extension.pass()
       await assert.rejects(ackOf(s, 2, 300), /timed out/)
       assert.deepEqual(s.pi.sent, [])
     } finally {
@@ -1175,8 +1812,9 @@ describe('compaction at a rest', () => {
   it('leaves a delivery waiting, unanswered, while Pi works a turn and compacts nothing', async () => {
     const s = await setup(null, { idle: false })
     try {
+      await s.pi.handlers.get('agent_start')({}, s.ctx)
       await arrive(s, 1)
-      await s.extension.consume()
+      await s.extension.pass()
       await assert.rejects(ackOf(s, 1, 300), /timed out/)
       assert.deepEqual(s.pi.sent, [])
     } finally {
@@ -1238,7 +1876,14 @@ for (const source of ['ours', "Pi's own"]) {
       try {
         let compaction
         if (source === 'ours') {
+          // Pi is not idle while its run is on, and is idle again when it says the run settled. An
+          // idle Pi in the middle of a run would let a timer pass (every 10 ms here) end the run as
+          // dropped, and the settle then counts a second run, which asks for a second compaction.
+          s.setIdle(false)
+          await s.pi.handlers.get('agent_start')({}, s.ctx)
+          s.setIdle(true)
           await s.pi.handlers.get('agent_settled')({}, s.ctx)
+          await s.extension.pass()
           compaction = s.compactions[0]
         } else {
           compaction = s.piCompacts('threshold')

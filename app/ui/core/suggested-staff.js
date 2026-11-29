@@ -39,6 +39,8 @@ function fits(entry) {
   if (entry === null || typeof entry !== 'object') return false
   const { roles } = entry
   if (!Array.isArray(roles) || roles.length === 0) return false
+  // (An unknown role has no tiers and is no image role, so the checks below refuse it too; this
+  // says so first.)
   if (!roles.every((role) => roleIds().includes(role))) return false
   if (!(entry.harness in HARNESS_NAMES)) return false
   if (entry.designer) return entry.harness === 'codex' && roles.every(isImageAgentRole)
@@ -142,7 +144,13 @@ export function planOf(entries, members, readOf) {
     }
     if (here.left) {
       if (empty.length > 0)
-        gaps.push({ entry, left: here.left, why: read.why, slots: empty.length })
+        gaps.push({
+          entry,
+          left: here.left,
+          why: read.why,
+          stale: Boolean(read.stale),
+          slots: empty.length,
+        })
       continue
     }
     for (const slot of slots) if (slot.state === 'kept') kept.push(slot)
@@ -173,6 +181,27 @@ export function planOf(entries, members, readOf) {
   return { rows, makes, fills, kept, gaps, pending, waiting, harnesses }
 }
 
+/**
+ * Whether `make` still stands on the read that offered it: one that adds a member on a model
+ * names the read of its harness's list (`picked.read`), and `readOf(kind)` is the dialog's current
+ * read of it. A give, and the image designer, name none.
+ */
+export function stillOffered(make, readOf) {
+  const read = make.picked?.read
+  return read == null || readOf(make.entry.harness) === read
+}
+
+/** What a fill says of the makes it left unwritten because a list was read again under it. */
+export function leftWords(makes) {
+  const names = makes.flatMap((make) =>
+    make.roles.map((role) => slotName(role, make.entry.designer ? null : make.entry.tier)),
+  )
+  return {
+    slots: makes.reduce((sum, make) => sum + make.roles.length, 0),
+    words: `a harness's models were read again as it filled, so it left ${together(names)} unwritten: fill again`,
+  }
+}
+
 /** "1 empty slot", "3 empty slots". */
 const slots = (count, words = 'slot') => `${count} ${words}${count === 1 ? '' : 's'}`
 
@@ -182,7 +211,7 @@ function gapWords(gaps) {
   const byHarness = new Map()
   for (const gap of gaps) {
     if (gap.left === 'unlisted') continue
-    const key = `${gap.left} ${gap.entry.harness}`
+    const key = `${gap.left} ${gap.stale} ${gap.entry.harness}`
     const seen = byHarness.get(key) ?? { ...gap, slots: 0 }
     seen.slots += gap.slots
     byHarness.set(key, seen)
@@ -193,7 +222,9 @@ function gapWords(gaps) {
     said.push(
       gap.left === 'missing'
         ? `${name} is not installed here, ${what}. Install ${name} from Agents, Harnesses to take ${gap.slots === 1 ? 'it' : 'them'} too.`
-        : `${name}'s models could not be read${gap.why ? ` (${gap.why})` : ''}, ${what}.`,
+        : gap.stale
+          ? `${name}'s model list may be out of date${gap.why ? ` (${gap.why})` : ''}, ${what}.`
+          : `${name}'s models could not be read${gap.why ? ` (${gap.why})` : ''}, ${what}.`,
     )
   }
   for (const gap of gaps) {
@@ -284,6 +315,9 @@ export class SuggestedStaff {
   #lists
   #changed
   #fill
+  #isOpen
+  /** Which opening of its dialog it is: a fill belongs to the one it began in. */
+  #opening = 0
   /** Each harness the suggestion runs on, by kind: as the dialog's read of it says, this opening. */
   #reads = new Map()
   /** Which ask of each harness's list is the last: an answer to an earlier one acts no more. */
@@ -299,7 +333,8 @@ export class SuggestedStaff {
   /** The plan the panel shows, which its Fill takes. */
   #plan = null
 
-  constructor(root, { id, lists, changed, fill }) {
+  constructor(root, { id, lists, changed, fill, open = () => true }) {
+    this.#isOpen = open
     this.#root = root
     this.#id = id
     this.#lists = lists
@@ -313,6 +348,16 @@ export class SuggestedStaff {
         }
       }
     })
+    // A Refresh on its way, or one that failed, leaves no read of that harness to go by: what was
+    // read before it is not what the harness lists now.
+    lists.onRefreshTrouble(
+      (program) => this.#forget(program, { state: 'reading' }),
+      (program, cause) =>
+        this.#forget(program, {
+          state: 'failed',
+          why: cause instanceof Error ? cause.message : String(cause),
+        }),
+    )
   }
 
   /** The dialog opened: what was taken or opened before is forgotten, and each harness it runs on is read. */
@@ -323,6 +368,8 @@ export class SuggestedStaff {
     this.#taken = 0
     this.#refused = []
     this.#busy = false
+    this.#opening += 1
+    this.#lists.release()
     this.#plan = null
     for (const kind of kindsOf(entriesOf(suggestion))) {
       if (missing.includes(harnessOf(kind))) this.#reads.set(kind, { state: 'missing' })
@@ -339,7 +386,15 @@ export class SuggestedStaff {
     this.#lists.get(harnessOf(kind)).then(
       (answer) => {
         if (this.#asks.get(kind) !== asked) return
-        this.#reads.set(kind, { state: 'read', models: answer.listing.models, read: answer.read })
+        // A listing that is not the account's own as of now (a catalog it could not fetch again,
+        // or no list where the read failed) authorizes nothing: the harness is left out.
+        const stale = answer.listing.freshness?.state === 'stale' ? answer.listing.freshness : null
+        this.#reads.set(
+          kind,
+          stale
+            ? { state: 'failed', why: stale.why ?? '', stale: true }
+            : { state: 'read', models: answer.listing.models, read: answer.read },
+        )
         this.#changed()
       },
       (cause) => {
@@ -351,14 +406,41 @@ export class SuggestedStaff {
     )
   }
 
+  /** Puts `read` in place of the read of each of this opening's harnesses that is `program`'s. */
+  #forget(program, read) {
+    for (const kind of this.#reads.keys()) {
+      if (harnessOf(kind) !== program || this.#reads.get(kind).state === 'missing') continue
+      this.#asked += 1
+      this.#asks.set(kind, this.#asked)
+      this.#reads.set(kind, read)
+    }
+    this.#changed()
+  }
+
   /** A fill is on its way: Fill waits for it. */
   filling() {
     this.#busy = true
     this.#refused = []
+    // Refresh and Fill never run together: no Refresh while it fills.
+    this.#lists.hold('Filling the suggested staff', this.#opening)
+    return this.#opening
+  }
+
+  /** The opening of its dialog now. */
+  get opening() {
+    return this.#opening
+  }
+
+  /** Whether `opening`, the one a fill began in, is still the dialog's open one. */
+  owns(opening) {
+    return opening === this.#opening && this.#isOpen()
   }
 
   /** A fill is done: `count` slots filled, and each make refused, `{ slots, words }` in the daemon's words. */
-  filled(count, refused = []) {
+  filled(opening, count, refused = []) {
+    this.#lists.release(opening)
+    // Only the opening it began in is told: a later one has its own state, and its own hold.
+    if (opening !== this.#opening) return
     this.#busy = false
     this.#taken += count
     this.#refused = refused

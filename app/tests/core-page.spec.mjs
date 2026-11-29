@@ -616,10 +616,20 @@ async function open(page, given = model(), { ready = true } = {}) {
           )
         return answer({})
       },
-      'member.roles': ({ project, agent, roles }) => {
+      'member.roles': ({ project, agent, roles, expected }) => {
         // A refusal a test names, as the ledger's when another write took the slot first.
         if (data.rolesRefusal !== undefined) return { ok: false, error: data.rolesRefusal }
         const lane = data.boards[project].lanes.find((l) => l.participant.handle === agent)
+        // The daemon holds a write that names the roles it read to them (T-2405).
+        if (
+          expected !== undefined &&
+          [...expected].sort().join() !== [...lane.participant.roles].sort().join()
+        ) {
+          return {
+            ok: false,
+            error: `@${agent}'s roles changed since you looked: look again`,
+          }
+        }
         lane.participant.roles = roles
         return answer({ member: lane.participant })
       },
@@ -4938,7 +4948,7 @@ test('a button kept across redraws acts on what the board shows now', async ({ p
   await dialog.getByRole('button', { name: 'Remove Worker @zeus' }).click()
   await expect
     .poll(() => calls(page, 'member.roles'))
-    .toEqual([{ project: 1, agent: 'zeus', roles: ['reviewer'] }])
+    .toEqual([{ project: 1, agent: 'zeus', roles: ['reviewer'], expected: ['worker', 'reviewer'] }])
   await expect(dialog.getByText('Remove @zeus? Its open tasks are cancelled.')).toHaveCount(0)
   await dialog.getByRole('button', { name: 'Close' }).click()
   // A project deleted and another of the same name in its place: the
@@ -8349,7 +8359,7 @@ test('adds a member as a tester, or gives a member the tester slot of its tier, 
   await dialog.getByRole('button', { name: 'Give the standard tester slot to @zeus' }).click()
   await expect
     .poll(() => calls(page, 'member.roles'))
-    .toEqual([{ project: 1, agent: 'zeus', roles: ['worker', 'tester'] }])
+    .toEqual([{ project: 1, agent: 'zeus', roles: ['worker', 'tester'], expected: ['worker'] }])
   await expect(page.locator('#status')).toHaveText('@zeus is Tester now too.')
 })
 
@@ -8457,7 +8467,7 @@ test("a role the daemon's table alone names is offered, listed and added in its 
   await dialog.getByRole('button', { name: 'Remove Field scout @castor' }).click()
   await expect
     .poll(() => calls(page, 'member.roles'))
-    .toEqual([{ project: 1, agent: 'castor', roles: ['worker'] }])
+    .toEqual([{ project: 1, agent: 'castor', roles: ['worker'], expected: ['worker', 'scout'] }])
   await expect(dialog.locator('.slot-words')).toHaveCount(0)
   await dialog.getByRole('button', { name: 'Remove Field scout @argus' }).click()
   await dialog.getByRole('button', { name: 'Remove @argus', exact: true }).click()
@@ -8600,7 +8610,9 @@ test("drops one role from a member's slot, and asks before its last", async ({ p
   await dialog.getByRole('button', { name: 'Remove Worker @diana' }).click()
   await expect
     .poll(() => calls(page, 'member.roles'))
-    .toEqual([{ project: 1, agent: 'diana', roles: ['reviewer'] }])
+    .toEqual([
+      { project: 1, agent: 'diana', roles: ['reviewer'], expected: ['worker', 'reviewer'] },
+    ])
   await dialog.getByRole('button', { name: 'Remove Worker @zeus' }).click()
   await expect(dialog.getByText('Remove @zeus? Its open tasks are cancelled.')).toBeVisible()
   expect(await calls(page, 'member.remove')).toEqual([])
@@ -14371,6 +14383,7 @@ test('Project settings: open for a project they show and save its own, whole, wh
     project: 1,
     agent: 'zeus',
     roles: ['worker'],
+    expected: ['worker', 'reviewer'],
   })
   // And the one that leaves the staff altogether is harbour's.
   await dialog.getByRole('button', { name: 'Remove Worker @diana' }).click()
@@ -17202,7 +17215,7 @@ test('says a restart of the daemon in its steps, and each thing only once it is 
   await expect(page.locator('#status')).toHaveText(notice)
 })
 
-test('says a ledger that cannot be saved to in the daemon\'s own words, and nothing of the page\'s own beside them', async ({
+test("says a ledger that cannot be saved to in the daemon's own words, and nothing of the page's own beside them", async ({
   page,
 }) => {
   await open(page)
@@ -22493,12 +22506,12 @@ test('D8 give it to a member at that tier, on both screens', async ({ page }) =>
   await settings.getByRole('button', { name: 'Give the complex tester slot to @hera' }).click()
   await expect
     .poll(() => calls(page, 'member.roles'))
-    .toEqual([{ project: 1, agent: 'hera', roles: ['reviewer', 'tester'] }])
+    .toEqual([{ project: 1, agent: 'hera', roles: ['reviewer', 'tester'], expected: ['reviewer'] }])
   await expect(slotCell(settings, 'tester:complex').locator('.slot-holder')).toHaveText(/@hera/)
   await choice.selectOption('diana')
   await expect
     .poll(async () => (await calls(page, 'member.roles')).at(-1))
-    .toEqual({ project: 1, agent: 'diana', roles: ['advisor', 'tester'] })
+    .toEqual({ project: 1, agent: 'diana', roles: ['advisor', 'tester'], expected: ['advisor'] })
   await expect(slotCell(settings, 'tester:standard').locator('.slot-holder')).toHaveText(/@diana/)
   await settings.getByRole('button', { name: 'Close' }).click()
   // New project gives it the same way, to the draft's member.
@@ -23018,7 +23031,7 @@ test('D8 a refused give or Remove in Project settings is said under its slot, in
   await settings.getByRole('button', { name: 'Remove Tester @zeus' }).click()
   await expect
     .poll(async () => (await calls(page, 'member.roles')).at(-1))
-    .toEqual({ project: 1, agent: 'zeus', roles: ['worker'] })
+    .toEqual({ project: 1, agent: 'zeus', roles: ['worker'], expected: ['worker', 'tester'] })
   await expect(settings.locator('.slot-refusal')).toHaveCount(0)
 })
 
@@ -24632,7 +24645,12 @@ test('T-2404 Project settings fills the empty slots one after another, gives a m
     ],
     [
       'member.roles',
-      { project: 1, agent: 'claude-fable-5-2-high', roles: ['architect', 'advisor', 'reviewer'] },
+      {
+        project: 1,
+        agent: 'claude-fable-5-2-high',
+        roles: ['architect', 'advisor', 'reviewer'],
+        expected: ['architect'],
+      },
       'undefined',
     ],
     [
@@ -24832,11 +24850,41 @@ test('T-2405 an entry the page cannot seat is left out and written nowhere: an u
   const data = suggesting(model(), {
     about: 'A staff with entries that cannot be seated.',
     members: [
-      { harness: 'claude-code', model: 'claude-opus-5-5', effort: 'medium', tier: 'critical', roles: ['janitor'] },
-      { harness: 'emacs', model: 'claude-opus-5-5', effort: 'medium', tier: 'critical', roles: ['worker'] },
-      { harness: 'claude-code', model: 'claude-opus-5-5', effort: 'medium', tier: 'huge', roles: ['worker'] },
-      { harness: 'claude-code', model: 'claude-unlisted-9', effort: 'medium', tier: 'complex', roles: ['worker'] },
-      { harness: 'claude-code', model: 'claude-opus-5-5', effort: 'medium', tier: 'standard', roles: ['worker'] },
+      {
+        harness: 'claude-code',
+        model: 'claude-opus-5-5',
+        effort: 'medium',
+        tier: 'critical',
+        roles: ['worker', 'janitor'],
+      },
+      {
+        harness: 'emacs',
+        model: 'claude-opus-5-5',
+        effort: 'medium',
+        tier: 'critical',
+        roles: ['worker'],
+      },
+      {
+        harness: 'claude-code',
+        model: 'claude-opus-5-5',
+        effort: 'medium',
+        tier: 'huge',
+        roles: ['worker'],
+      },
+      {
+        harness: 'claude-code',
+        model: 'claude-unlisted-9',
+        effort: 'medium',
+        tier: 'complex',
+        roles: ['worker'],
+      },
+      {
+        harness: 'claude-code',
+        model: 'claude-opus-5-5',
+        effort: 'medium',
+        tier: 'standard',
+        roles: ['worker'],
+      },
     ],
   })
   data.lastStaff = []
@@ -24845,6 +24893,10 @@ test('T-2405 an entry the page cannot seat is left out and written nowhere: an u
   await expect(panel.locator('.suggest-fills')).toHaveText(
     'It fills 1 empty slot with members on Claude Code.',
   )
+  // No word of the entries it left out: not a harness nor a model it does not know.
+  await expect(panel.locator('.suggest-gap')).toHaveText([
+    'Claude Code here does not list claude-unlisted-9 at medium, so the 1 slot for it is left out.',
+  ])
   await panel.getByRole('button', { name: 'Fill 1 empty slot with the suggested staff' }).click()
   expect(await holdersShown(fresh)).toEqual([['worker:standard', '1']])
 })
@@ -26044,4 +26096,372 @@ test('LEAD-02 a removed lead and a closed lead that is out, shot', async ({ page
   await page.locator('#toggle-board').click()
   await page.waitForTimeout(300)
   await leadShot(page.locator('#dock'), 'closed-lead-out')
+})
+
+// T-2405 round 2: what the page writes from what it read, and from what it was told fresh.
+
+/** The member.add / member.roles writes the page made, as the daemon got them. */
+const staffWrites = (page) =>
+  page.evaluate(() =>
+    window.__calls
+      .filter(
+        ([command, args]) =>
+          command === 'daemon_request' && ['member.add', 'member.roles'].includes(args.operation),
+      )
+      .map(([, { operation, body }]) => {
+        const { read, ...rest } = body
+        return [operation, rest]
+      }),
+  )
+
+const FABLE = {
+  harness: 'claude-code',
+  model: 'claude-fable-5-2',
+  modelName: 'claude-fable-5-2',
+  effort: 'high',
+}
+
+test('T-2405 a role written to a member names the roles the page read, and a member whose roles changed meanwhile is refused in plain words and written nothing', async ({
+  page,
+}) => {
+  const data = suggesting(staffOf(model(), staffLane(3, 'fable', ['architect'], 'critical', FABLE)))
+  data.addJoins = true
+  const settings = await settingsOn(page, data)
+  const panel = suggestion(settings)
+  await expect(panel.locator('.suggest-fills')).toHaveText(
+    'It fills 7 empty slots with members on Claude Code and Codex.',
+  )
+  // Another writer gives the member the integrator slot after the dialog read it.
+  await page.evaluate(() => {
+    const lane = window.__model.boards[1].lanes.find((one) => one.participant.handle === 'fable')
+    lane.participant.roles = ['architect', 'integrator']
+  })
+  await panel.getByRole('button', { name: 'Fill 7 empty slots with the suggested staff' }).click()
+  await expect(panel.getByRole('alert')).toHaveText(
+    "2 slots could not be filled: @fable's roles changed since you looked: look again.",
+  )
+  const writes = await staffWrites(page)
+  expect(writes.filter(([operation]) => operation === 'member.roles')).toEqual([
+    [
+      'member.roles',
+      {
+        project: 1,
+        agent: 'fable',
+        roles: ['architect', 'advisor', 'reviewer'],
+        expected: ['architect'],
+      },
+    ],
+  ])
+  // The role the other writer gave is still there, and the rest was filled.
+  expect(
+    await page.evaluate(
+      () =>
+        window.__model.boards[1].lanes.find((one) => one.participant.handle === 'fable').participant
+          .roles,
+    ),
+  ).toEqual(['architect', 'integrator'])
+})
+
+test("T-2405 a slot's give it to and its Remove write the roles with the ones the page read", async ({
+  page,
+}) => {
+  const data = staffOf(
+    model(),
+    staffLane(3, 'zeus', ['worker', 'reviewer'], 'standard'),
+    staffLane(4, 'hera', ['tester'], 'standard'),
+  )
+  const settings = await settingsOn(page, data)
+  await settings
+    .locator('[data-slot="reviewer:standard"]')
+    .getByRole('button', { name: /Remove/ })
+    .first()
+    .click()
+  await expect.poll(async () => (await staffWrites(page)).length).toBe(1)
+  expect(await staffWrites(page)).toEqual([
+    [
+      'member.roles',
+      { project: 1, agent: 'zeus', roles: ['worker'], expected: ['worker', 'reviewer'] },
+    ],
+  ])
+})
+
+/** What a daemon answers of a harness whose read failed: no model, and why, marked stale. */
+const failedRead = (why) => ({
+  models: [],
+  readAt: null,
+  freshness: { state: 'stale', why },
+  how: '',
+})
+
+const OPUS = { harness: 'claude-code', model: 'claude-opus-5-5', modelName: 'claude-opus-5-5' }
+
+test('T-2405 a stored catalog the harness could not fetch again offers nothing of that harness, and the part that is fresh is offered', async ({
+  page,
+}) => {
+  const data = suggesting(staffOf(model()))
+  data.addJoins = true
+  data.models.codex.listing = {
+    ...data.models.codex.listing,
+    freshness: { state: 'stale', why: 'the account catalog could not be fetched again' },
+  }
+  const settings = await settingsOn(page, data)
+  const panel = suggestion(settings)
+  await expect(panel.locator('.suggest-fills')).toHaveText(
+    'It fills 4 empty slots with members on Claude Code.',
+  )
+  await expect(panel.locator('.suggest-gap')).toHaveText([
+    "Codex's model list may be out of date (the account catalog could not be fetched again), so the 4 slots it puts on Codex are left out.",
+  ])
+  await panel.getByRole('button', { name: 'Fill 4 empty slots with the suggested staff' }).click()
+  const writes = await staffWrites(page)
+  expect(writes.map(([, body]) => body.harness)).toEqual(['claude-code', 'claude-code'])
+})
+
+test('T-2405 where every read failed, the daemon answering with no model and a reason, nothing is offered, the image designer too', async ({
+  page,
+}) => {
+  const data = suggesting(staffOf(model()))
+  data.models.claude.listing = failedRead('claude answered nothing')
+  data.models.codex.listing = failedRead('codex answered nothing')
+  const settings = await settingsOn(page, data)
+  await expect(settings.locator('table.slots')).toBeVisible()
+  await expect.poll(() => answers(page, 'models.get')).toBeGreaterThanOrEqual(2)
+  await expect(suggestion(settings)).toHaveCount(0)
+  expect(await staffWrites(page)).toEqual([])
+})
+
+test('T-2405 a Refresh that failed leaves no earlier read to fill from, in New project', async ({
+  page,
+}) => {
+  const data = suggesting()
+  data.lastStaff = []
+  const fresh = await newProjectOn(page, data)
+  const panel = suggestion(fresh)
+  await expect(panel.locator('.suggest-fills')).toHaveText(
+    'It fills 8 empty slots with members on Claude Code and Codex.',
+  )
+  await page.evaluate(() => {
+    window.__model.modelsRefusal = { codex: 'codex refused the refresh' }
+  })
+  await fresh.locator('[name="chiefHarness"]').selectOption({ label: 'Codex' })
+  await fresh
+    .getByRole('group', { name: 'The chief' })
+    .getByRole('button', { name: 'Refresh models' })
+    .click()
+  await expect(panel.locator('.suggest-gap')).toHaveText([
+    "Codex's models could not be read (codex refused the refresh), so the 4 slots it puts on Codex are left out.",
+  ])
+  await panel.getByRole('button', { name: 'Fill 4 empty slots with the suggested staff' }).click()
+  expect(await holdersShown(fresh)).toEqual([
+    ['worker:critical', '1'],
+    ['architect:critical', '2'],
+    ['advisor:critical', '2'],
+    ['reviewer:critical', '2'],
+  ])
+})
+
+test('T-2405 a model is offered only at an effort its harness lists for it, and never when it is disabled', async ({
+  page,
+}) => {
+  const data = suggesting(staffOf(model()))
+  data.addJoins = true
+  // Opus lists no medium; Fable lists none at all, so it takes no effort and "high" is not its own.
+  data.models.claude.listing = listed([
+    { id: 'claude-opus-5-5', label: 'Opus 5.5', efforts: ['low', 'high'] },
+    { id: 'claude-fable-5-2', label: 'Fable 5.2', efforts: [] },
+  ])
+  data.models.codex.listing = listed([
+    { id: 'gpt-6-2-astra', label: 'Astra', efforts: SUGGEST_EFFORTS, disabled: true },
+  ])
+  const settings = await settingsOn(page, data)
+  await expect.poll(() => answers(page, 'models.get')).toBeGreaterThanOrEqual(2)
+  // Only the image designer, which needs no model, can still be offered.
+  const panel = suggestion(settings)
+  await expect(panel.locator('.suggest-fills')).toHaveText(
+    'It fills 1 empty slot with members on Codex.',
+  )
+  await expect(panel.locator('.suggest-gap')).toHaveText([
+    'Claude Code here does not list claude-opus-5-5 at medium, so the 1 slot for it is left out.',
+    'Claude Code here does not list claude-fable-5-2 at high, so the 3 slots for it are left out.',
+    'Codex here does not list gpt-6-2-astra at xhigh, so the 3 slots for it are left out.',
+  ])
+  await panel.getByRole('button', { name: 'Fill 1 empty slot with the suggested staff' }).click()
+  expect(await staffWrites(page)).toEqual([
+    ['member.add', { project: 1, harness: 'codex', roles: ['designer'] }],
+  ])
+})
+
+test('T-2405 a member that runs as a suggested one at another effort, or at another tier, is not given its slots: the suggestion adds its own', async ({
+  page,
+}) => {
+  const data = suggesting(
+    staffOf(
+      model(),
+      staffLane(3, 'opus-high', ['integrator'], 'critical', { ...OPUS, effort: 'high' }),
+      staffLane(4, 'opus-standard', ['integrator'], 'standard', { ...OPUS, effort: 'medium' }),
+    ),
+  )
+  data.addJoins = true
+  const settings = await settingsOn(page, data)
+  const panel = suggestion(settings)
+  await expect(panel.locator('.suggest-fills')).toHaveText(
+    'It fills 8 empty slots with members on Claude Code and Codex.',
+  )
+  await panel.getByRole('button', { name: 'Fill 8 empty slots with the suggested staff' }).click()
+  const writes = await staffWrites(page)
+  expect(writes.filter(([operation]) => operation === 'member.roles')).toEqual([])
+  expect(writes[0]).toEqual([
+    'member.add',
+    {
+      project: 1,
+      harness: 'claude-code',
+      model: 'claude-opus-5-5',
+      effort: 'medium',
+      tier: 'critical',
+      roles: ['worker'],
+    },
+  ])
+})
+
+// T-2405 round 3: Refresh and Fill never run together, and each write stands on the read that offered it.
+
+test('T-2405 no Refresh while Fill is under way, said in a word, and no Fill while a Refresh is on its way', async ({
+  page,
+}) => {
+  const data = suggesting(staffOf(model()))
+  data.addJoins = true
+  const settings = await settingsOn(page, data)
+  const panel = suggestion(settings)
+  await settings.getByRole('button', { name: 'Add a standard worker', exact: true }).click()
+  const refresh = settings.getByRole('button', { name: 'Refresh models for the member' })
+  await expect(refresh).toBeEnabled()
+  await hold(page, 'member.add')
+  await panel.getByRole('button', { name: 'Fill 8 empty slots with the suggested staff' }).click()
+  await expect(refresh).toBeDisabled()
+  await expect(refresh).toHaveText('Filling…')
+  await expect(refresh).toHaveAttribute('title', 'Filling the suggested staff')
+  await letGo(page, 'member.add')
+  await expect(page.locator('#status')).toHaveText('Filled 8 slots from the suggested staff.')
+  await expect(refresh).toBeEnabled()
+  await expect(refresh).toHaveText('Refresh models')
+})
+
+test('T-2405 while a Refresh is on its way there is no Fill, and the Fill comes back with the new read', async ({
+  page,
+}) => {
+  const data = suggesting()
+  data.lastStaff = []
+  const fresh = await newProjectOn(page, data)
+  const panel = suggestion(fresh)
+  await expect(panel.getByRole('button', { name: 'Fill 8 empty slots' })).toBeEnabled()
+  await fresh.locator('[name="chiefHarness"]').selectOption({ label: 'Codex' })
+  await page.evaluate(() => {
+    window.__delay['models.get'] = 1500
+  })
+  await fresh
+    .getByRole('group', { name: 'The chief' })
+    .getByRole('button', { name: 'Refresh models' })
+    .click()
+  await expect(panel.getByRole('button', { name: 'Fill empty slots' })).toBeDisabled()
+  await expect(panel.locator('.suggest-checking')).toBeVisible()
+  await expect(panel.getByRole('button', { name: 'Fill 8 empty slots' })).toBeEnabled()
+})
+
+test('T-2405 a write whose offering read is no longer the dialog’s current one is not made, and the slots left are said', async ({
+  page,
+}) => {
+  const data = suggesting(staffOf(model()))
+  data.addJoins = true
+  await open(page, data)
+  // The dialog's current read of Codex moves on while the first write is on its way.
+  await page.evaluate(async () => {
+    const { ModelLists } = await import('/core/dialogs.js')
+    const readOf = ModelLists.prototype.readOf
+    ModelLists.prototype.readOf = function (harness) {
+      return window.__moved && harness === 'codex' ? 'a-later-read' : readOf.call(this, harness)
+    }
+  })
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  const panel = suggestion(settings)
+  await hold(page, 'member.add')
+  await panel.getByRole('button', { name: 'Fill 8 empty slots with the suggested staff' }).click()
+  await page.evaluate(() => {
+    window.__moved = true
+  })
+  await letGo(page, 'member.add')
+  await expect(panel.getByRole('alert')).toContainText(
+    'models were read again as it filled, so it left',
+  )
+  const writes = await staffWrites(page)
+  // The first (a Claude Code member) was made; none on Codex's read after it moved.
+  expect(writes.map(([, body]) => body.harness)).toEqual(['claude-code', 'claude-code'])
+})
+
+// T-2405 round 4: a Fill is its opening's.
+
+test('T-2405 a Fill whose dialog was closed and another opened writes nothing more, whatever the new dialog reads', async ({
+  page,
+}) => {
+  const data = suggesting(staffOf(model()))
+  data.addJoins = true
+  const settings = await settingsOn(page, data)
+  await hold(page, 'member.add')
+  await suggestion(settings)
+    .getByRole('button', { name: 'Fill 8 empty slots with the suggested staff' })
+    .click()
+  await expect.poll(async () => (await staffWrites(page)).length).toBe(1)
+  // The person closes Project settings and opens New project, whose Codex list lacks the model.
+  await page.evaluate(() => {
+    window.__model.models.codex.listing.models = window.__model.models.codex.listing.models.filter(
+      (one) => one.id !== 'gpt-6-2-astra',
+    )
+  })
+  await settings.getByRole('button', { name: 'Close', exact: true }).click()
+  await page.getByRole('button', { name: 'New project' }).click()
+  const fresh = page.getByRole('dialog', { name: 'New project' })
+  await expect(fresh.locator('table.slots')).toBeVisible()
+  await letGo(page, 'member.add')
+  await page.waitForTimeout(500)
+  // The write on its way landed; nothing else was written, and New project shows none of it.
+  expect(await staffWrites(page)).toHaveLength(1)
+  await expect(page.locator('#status')).not.toContainText('from the suggested staff')
+  await expect(suggestion(fresh).locator('.suggest-done')).toHaveCount(0)
+})
+
+test('T-2405 an older Fill ending does not release the hold of the Fill of a newer opening', async ({
+  page,
+}) => {
+  const data = suggesting(staffOf(model()))
+  data.addJoins = true
+  let settings = await settingsOn(page, data)
+  await settings.getByRole('button', { name: 'Add a standard worker', exact: true }).click()
+  await hold(page, 'member.add')
+  await page.evaluate(() => {
+    window.__first = window.__release['member.add']
+  })
+  await suggestion(settings)
+    .getByRole('button', { name: /^Fill \d+ empty slots with the suggested staff$/ })
+    .click()
+  await expect.poll(async () => (await staffWrites(page)).length).toBe(1)
+  await settings.getByRole('button', { name: 'Close', exact: true }).click()
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  settings = page.getByRole('dialog', { name: 'Project settings' })
+  await settings.getByRole('button', { name: 'Add a standard worker', exact: true }).click()
+  await hold(page, 'member.add')
+  const refresh = settings.getByRole('button', { name: 'Refresh models for the member' })
+  await suggestion(settings)
+    .getByRole('button', { name: /^Fill \d+ empty slots with the suggested staff$/ })
+    .click()
+  await expect.poll(async () => (await staffWrites(page)).length).toBe(2)
+  await expect(refresh).toBeDisabled()
+  // The older Fill's write lands and it ends: the newer one still holds its Refresh off, and the
+  // older one wrote nothing more.
+  await page.evaluate(() => window.__first())
+  await page.waitForTimeout(500)
+  expect(await staffWrites(page)).toHaveLength(2)
+  await expect(refresh).toBeDisabled()
+  await letGo(page, 'member.add')
+  await expect(page.locator('#status')).toContainText('from the suggested staff')
+  await expect(refresh).toBeEnabled()
 })
