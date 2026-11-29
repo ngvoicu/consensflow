@@ -1400,17 +1400,18 @@ fn a_run_s_child_that_makes_a_pi_root() {
 fn a_pi_root_a_killed_run_left_is_listed_by_the_sweep_and_taken() {
     let (made, base) = test_base();
     let said = made.path().join("root-said.txt");
-    let mut child = Run::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "live::own_pi::tests::a_run_s_child_that_makes_a_pi_root",
-            "--test-threads=1",
-        ])
-        .var(ROOT_CHILD, base.path())
-        .var(ROOT_SAID, &said)
-        .unlimited()
-        .spawn()
-        .unwrap();
+    // The child makes a root and a seed, then waits to be killed: over twice what the wait
+    // for its word below gives it.
+    let mut child = crate::process::case_of(
+        std::env::current_exe().unwrap(),
+        "live::own_pi::tests::a_run_s_child_that_makes_a_pi_root",
+        std::time::Duration::from_secs(150),
+    )
+    .args(["--test-threads=1"])
+    .var(ROOT_CHILD, base.path())
+    .var(ROOT_SAID, &said)
+    .spawn()
+    .unwrap();
     // What the child says: its root, once its seed is written; a child that ends first says none.
     let mut root = None;
     let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
