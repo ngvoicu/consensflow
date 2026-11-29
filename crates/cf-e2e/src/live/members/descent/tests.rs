@@ -949,6 +949,10 @@ const WINDOWS_AWARE: &[(&str, &str)] = &[
     ("tests/live_folder_trust.rs", "a server of a .mcp.json the dialog asks of, never started"),
     ("tests/live_keychain.rs", "a Mac case: macOS's keychain, read with `security`"),
     ("tests/live_monitor_wait.rs", "Claude Code's commands run in Git Bash on Windows"),
+    (
+        "tests/live_specs/launched/tests.rs",
+        "/bin/sh is the stand-in Node of a run's Pi, under cfg(unix) alone: the kit has no Pi on Windows",
+    ),
     ("tests/live_muse/tui.rs", "the live Muse TUI cases run Muse on the Mac's keychain login, with the Mac's PATH, `ps` and `lsof`: not a Windows case"),
     ("tests/live_muse_background.rs", "a Mac case: the keychain, lsof"),
     ("tests/live_muse_window.rs", "`sleep 25` is PowerShell's Start-Sleep and Git Bash's own (Muse's shell on Windows is PowerShell)"),
