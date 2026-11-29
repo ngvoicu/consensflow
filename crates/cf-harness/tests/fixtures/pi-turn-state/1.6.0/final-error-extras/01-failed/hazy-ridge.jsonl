@@ -1,0 +1,9 @@
+{"type":"session","version":3,"id":"01a21f94-13f2-7478-a1fc-83b8745a0570","timestamp":"2026-11-28T00:35:27.858Z","cwd":"<run>/final-error-extras"}
+{"type":"model_change","id":"00ab7f47","parentId":null,"timestamp":"2026-11-28T00:35:27.862Z","provider":"stand-in","modelId":"stand-in-model"}
+{"type":"thinking_level_change","id":"a0c3d987","parentId":"00ab7f47","timestamp":"2026-11-28T00:35:27.862Z","thinkingLevel":"off"}
+{"type":"custom","customType":"keeper","data":{"count":1},"id":"b7b09d1d","parentId":"a0c3d987","timestamp":"2026-11-28T00:35:27.864Z"}
+{"type":"message","id":"f73eed6d","parentId":"b7b09d1d","timestamp":"2026-11-28T00:35:27.864Z","message":{"role":"system","content":"","sections":{},"timestamp":1795826127863,"toolsAdded":[{"name":"read"},{"name":"bash"},{"name":"edit"},{"name":"write"}]}}
+{"type":"message","id":"072a966a","parentId":"f73eed6d","timestamp":"2026-11-28T00:35:27.864Z","message":{"role":"user","content":[{"type":"text","text":"Run the long script"}],"timestamp":1795826127863}}
+{"type":"message","id":"81475b9e","parentId":"072a966a","timestamp":"2026-11-28T00:35:27.864Z","message":{"role":"assistant","content":[{"type":"text","text":"Partial text"}],"api":"faux:1795826127857:xts5efq9ycr","provider":"stand-in","model":"stand-in-model","usage":{"input":0,"output":3,"cacheRead":0,"cacheWrite":1441,"totalTokens":1444,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"error","errorMessage":"400 Invalid request.","timestamp":1795826127863,"thinkingLevel":"off"}}
+{"type":"custom","customType":"keeper","data":{"count":2},"id":"42aae87e","parentId":"81475b9e","timestamp":"2026-11-28T00:35:27.864Z"}
+{"type":"custom_message","customType":"keeper","content":"Kept the cache warm.","display":true,"id":"603723d9","parentId":"42aae87e","timestamp":"2026-11-28T00:35:27.864Z"}

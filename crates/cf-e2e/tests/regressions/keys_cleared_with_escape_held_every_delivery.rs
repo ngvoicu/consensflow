@@ -181,12 +181,15 @@ fn words_left_in_the_box_at_escape_hold_the_result_until_the_human_clears_them()
     )?;
     // Long enough for a look that read the box empty to have pasted the result.
     sleep(Duration::from_secs(5));
-    assert_eq!(
-        result(&project)?.map(|(_, delivered)| delivered),
-        Some(false)
-    );
+    let waiting = result(&project)?;
+    assert_eq!(waiting.map(|(_, delivered)| delivered), Some(false));
+    // Neither the result nor anything that took the human's words along: a note of ConsensFlow's
+    // own (the staff's new roles) may have gone in before the human typed.
+    let transcript = rig.transcript(&session);
+    let result_id = waiting.map(|(id, _)| id).unwrap_or_default();
     assert!(
-        !rig.transcript(&session).contains("[ConsensFlow m-"),
+        !transcript.contains(&format!("[ConsensFlow m-{result_id} "))
+            && !transcript.contains("half a thought"),
         "nothing was pasted into the human's words"
     );
 
