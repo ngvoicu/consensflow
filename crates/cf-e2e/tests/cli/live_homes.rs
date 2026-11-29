@@ -385,6 +385,36 @@ fn a_test_attribute_that_is_no_test_module_hides_nothing_below_it() {
             "{above:?} hid the home below it"
         );
     }
+    // T-2471 finding 7: a commented-out attribute is none, so the module after it is the file's
+    // own code: a line comment, a trailing one, a block one, nested too.
+    for above in [
+        "// #[cfg(test)]\n",
+        "//#[cfg(test)]\n",
+        "let one = 1; // #[cfg(test)]\n",
+        "/* #[cfg(test)] */\n",
+        "/*\n#[cfg(test)]\n*/\n",
+        "/* /* inner */\n#[cfg(test)]\n*/\n",
+        "let word = \"#[cfg(test)]\";\n",
+    ] {
+        let fixture =
+            format!("{above}mod production {{\n    fn g() {{ let env = [{hidden}]; }}\n}}\n");
+        assert!(
+            sets(&fixture, "CODEX_HOME"),
+            "{above:?} hid the module after it"
+        );
+    }
+    // A quoted `//` or `/*` is no comment, and hides no code of its own line.
+    for above in [
+        "let url = \"http://x\"; ",
+        "let open = \"/*\"; ",
+        "let tick = '\"'; ",
+    ] {
+        let fixture = format!("{above}let env = [{hidden}];\n");
+        assert!(
+            sets(&fixture, "CODEX_HOME"),
+            "{above:?} hid the home on its line"
+        );
+    }
     // The test module itself still ends the file's own code, whatever is written before it.
     for module in [
         "#[cfg(test)]\nmod tests {\n",

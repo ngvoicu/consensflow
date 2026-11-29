@@ -1112,7 +1112,7 @@ runs = ["k4-home-guard"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/tests/cli/tool_folders.rs"
-find = '''        .find(|(at, attribute)| begins_an_inline_module(&text[at + attribute.len()..]))
+find = '''        .find(|(at, attribute)| begins_an_inline_module(&structure[at + attribute.len()..]))
 '''
 replace = '''        .find(|_| true)
 '''
@@ -1344,3 +1344,15 @@ runs = ["k4-words"]
 file = "crates/cf-e2e/src/live/mod.rs"
 find = '''        if !found.iter().any(|held| held == word) {'''
 replace = '''        if true {'''
+
+[[plant]]
+name = "kit home guard: the attribute is looked for before the comments are taken out"
+meant = "a_test_attribute_that_is_no_test_module_hides_nothing_below_it"
+runs = ["k4-home-guard"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/tests/cli/tool_folders.rs"
+find = '''    let end = structure
+        .match_indices'''
+replace = '''    let end = text
+        .match_indices'''

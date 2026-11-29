@@ -86,27 +86,111 @@ fn text(file: &str) -> String {
     )
 }
 
-/// The code of a source, where a variable is set: up to its test module
-/// ([`its_own`]), without its comments, and without the whitespace rustfmt and
-/// Prettier lay an entry out across lines with.
+/// The code of a source, where a variable is set: up to its test module, without its
+/// comments, and without the whitespace rustfmt and Prettier lay an entry out across lines
+/// with.
+///
+/// The comments are taken out first, so that a commented-out attribute is none. The test
+/// module begins at the first `#[cfg(test)]`, written outside a comment and a quoted text,
+/// that stands before an inline `mod`: any other (on a static, in a function, on a `mod`
+/// whose body is another file) leaves what follows it the file's own code.
 pub(crate) fn code(text: &str) -> String {
-    its_own(text)
+    let (uncommented, structure) = without_comments(text);
+    let end = structure
+        .match_indices("#[cfg(test)]")
+        .find(|(at, attribute)| begins_an_inline_module(&structure[at + attribute.len()..]))
+        .map_or(uncommented.len(), |(at, _)| at);
+    uncommented[..end]
         .lines()
-        .filter(|line| {
-            let line = line.trim_start();
-            !(line.starts_with("//") || line.starts_with('*') || line.starts_with("/*"))
-        })
+        .filter(|line| !line.trim_start().starts_with('*'))
         .flat_map(|line| line.chars().filter(|character| !character.is_whitespace()))
         .collect()
 }
 
-/// `text` up to its test module: the first `#[cfg(test)]` that stands before an inline
-/// `mod`. Any other (on a static, in a function, on a `mod` whose body is another file)
-/// leaves what follows it the file's own code.
-fn its_own(text: &str) -> &str {
-    text.match_indices("#[cfg(test)]")
-        .find(|(at, attribute)| begins_an_inline_module(&text[at + attribute.len()..]))
-        .map_or(text, |(at, _)| &text[..at])
+/// `text` twice, each as long as it is: with its comments (`//`, and `/* */` as deep as they
+/// nest) blanked, and with the contents of its quoted texts (`"…"`, `r#"…"#`, `'…'`,
+/// backticks) blanked too. A line break stays where it is.
+fn without_comments(text: &str) -> (String, String) {
+    let bytes = text.as_bytes();
+    let (mut uncommented, mut structure) = (bytes.to_vec(), bytes.to_vec());
+    let blank = |into: &mut Vec<u8>, from: usize, to: usize| {
+        for byte in &mut into[from..to] {
+            if *byte != b'\n' {
+                *byte = b' ';
+            }
+        }
+    };
+    let at_name =
+        |at: usize| at > 0 && (bytes[at - 1].is_ascii_alphanumeric() || bytes[at - 1] == b'_');
+    let mut at = 0;
+    while at < bytes.len() {
+        let rest = &bytes[at..];
+        if rest.starts_with(b"//") {
+            let end = rest
+                .iter()
+                .position(|&byte| byte == b'\n')
+                .map_or(bytes.len(), |end| at + end);
+            blank(&mut uncommented, at, end);
+            blank(&mut structure, at, end);
+            at = end;
+        } else if rest.starts_with(b"/*") {
+            let (mut depth, mut end) = (0_usize, at);
+            while end < bytes.len() {
+                if bytes[end..].starts_with(b"/*") {
+                    depth += 1;
+                    end += 2;
+                } else if bytes[end..].starts_with(b"*/") {
+                    depth -= 1;
+                    end += 2;
+                    if depth == 0 {
+                        break;
+                    }
+                } else {
+                    end += 1;
+                }
+            }
+            blank(&mut uncommented, at, end);
+            blank(&mut structure, at, end);
+            at = end;
+        } else if rest[0] == b'r' && !at_name(at) || rest.starts_with(b"br") && !at_name(at) {
+            let hashes_at = at + if rest[0] == b'b' { 2 } else { 1 };
+            let hashes = bytes[hashes_at..]
+                .iter()
+                .take_while(|&&byte| byte == b'#')
+                .count();
+            if bytes.get(hashes_at + hashes) == Some(&b'"') {
+                let start = hashes_at + hashes + 1;
+                let close = format!("\"{}", "#".repeat(hashes));
+                let end = text[start..]
+                    .find(&close)
+                    .map_or(bytes.len(), |end| start + end);
+                blank(&mut structure, start, end);
+                at = (end + close.len()).min(bytes.len());
+            } else {
+                at += 1;
+            }
+        } else if matches!(rest[0], b'"' | b'\'' | b'`') {
+            let quote = rest[0];
+            let mut end = at + 1;
+            while end < bytes.len() && bytes[end] != quote {
+                // A `'` with no partner on its line is a lifetime or an apostrophe.
+                if quote == b'\'' && bytes[end] == b'\n' {
+                    break;
+                }
+                end += if bytes[end] == b'\\' { 2 } else { 1 };
+            }
+            if end < bytes.len() && bytes[end] == quote {
+                blank(&mut structure, at + 1, end);
+                at = end + 1;
+            } else {
+                at += 1;
+            }
+        } else {
+            at += 1;
+        }
+    }
+    let said = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
+    (said(uncommented), said(structure))
 }
 
 /// Whether `rest`, what follows an attribute, is `mod name {`, after the comments, the other
