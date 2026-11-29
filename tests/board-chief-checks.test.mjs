@@ -82,10 +82,10 @@ describe("the chief's lane status", () => {
 
   it('says a meeting for the chief only, with how many messages it holds', () => {
     const meeting = { project: { meeting: { since: 1 } }, held: [{}, {}], lanes: [], open: [] }
-    assert.deepEqual(laneStatus({ participant: chief, activity: { state: 'idle' } }, meeting, NOW), [
-      'meeting',
-      'In a meeting · 2 messages held',
-    ])
+    assert.deepEqual(
+      laneStatus({ participant: chief, activity: { state: 'idle' } }, meeting, NOW),
+      ['meeting', 'In a meeting · 2 messages held'],
+    )
     const quiet = { project: { meeting: { since: 1 } }, held: [], lanes: [], open: [] }
     assert.deepEqual(laneStatus({ participant: chief, activity: { state: 'idle' } }, quiet, NOW), [
       'meeting',
