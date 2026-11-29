@@ -115,11 +115,12 @@ pub(crate) fn waiting(store: &Store, project: i64) -> Result<Vec<QuestionWait>, 
 /// The closed waits (Q2) that are eligible, from `question_wait w`: the question's
 /// binding still holds T-1869's wait (`closed = 2`), its task is still the asking
 /// member's, waiting or working, not deleted, in an open project; the member is on
-/// the staff and the chief is the question's chief; and the chief has not acted
-/// since the close: no message of the project's chief to that member on that task
+/// the staff and the question was put to a coordinator in it; and that coordinator
+/// has not acted since the close: no message of its own to that member on that task
 /// holds a higher id than the close's place (a queued or gated one counts, one
-/// that failed or was taken back does not). Read, never kept, so each end of the
-/// wait ends the reminders with no step of its own. The clock is not part of it.
+/// that failed or was taken back does not). Another coordinator's message ends
+/// nothing. Read, never kept, so each end of the wait ends the reminders with no
+/// step of its own. The clock is not part of it.
 const CLOSED_FROM: &str = concat!(
     "FROM question_wait w
     JOIN question_binding b ON b.question_id=w.question_id AND b.closed=2
@@ -136,8 +137,8 @@ const CLOSED_FROM: &str = concat!(
       AND r.role IN ",
     cf_proto::coordinator_roles_sql!(),
     " AND r.left_at IS NULL
-      AND NOT EXISTS (SELECT 1 FROM message a JOIN participant c ON c.id=a.sender_id
-            WHERE c.role='chief' AND a.recipient_id=b.participant_id AND a.task_id=t.id
+      AND NOT EXISTS (SELECT 1 FROM message a
+            WHERE a.sender_id=q.recipient_id AND a.recipient_id=b.participant_id AND a.task_id=t.id
               AND a.kind IN ('task','note') AND a.id > w.after_id
               AND a.state IN ('queued','gated','delivering','delivered','read'))"
 );

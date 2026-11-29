@@ -1,9 +1,11 @@
 //! The notices that follow a task's decider (the leads design, section 3; step 5 of the build):
-//! a hold and the stranded task. A lead's task is
+//! a hold, the stranded task, the question a restart closed with its wait. A lead's task is
 //! told to the lead and never to the chief in its place; with no lead the decider of every task
-//! is the chief, as `shown_notes.rs` and `cancel_waited_for.rs` have it.
+//! is the chief, as `shown_notes.rs`, `cancel_waited_for.rs` and `closed_wait.rs` have it.
 
-use cf_ledger::{MessageView, NewLead, NewTask, SHOWN};
+use cf_ledger::{
+    MessageView, NewLead, NewNote, NewQuestion, NewTask, QuestionTo, QuestionWait, SHOWN,
+};
 
 use super::fixture::{world, World};
 
@@ -49,6 +51,23 @@ fn at_work(w: &mut World, from: &str) -> (i64, String) {
     (task, session)
 }
 
+/// The member's question to its task's giver.
+fn asks(w: &mut World, session: &str, task: i64, words: &str) -> i64 {
+    w.ledger
+        .ask_to(
+            w.project,
+            &NewQuestion {
+                from: Some(session.into()),
+                body: Some(words.into()),
+                task: Some(task),
+                ..NewQuestion::default()
+            },
+            &QuestionTo::TaskGiver,
+        )
+        .expect("a question")
+        .id
+}
+
 /// ConsensFlow's notes to `handle` about `task`, oldest first.
 fn notes(w: &World, handle: &str, task: i64) -> Vec<MessageView> {
     let mut found: Vec<_> = w
@@ -60,6 +79,35 @@ fn notes(w: &World, handle: &str, task: i64) -> Vec<MessageView> {
         .collect();
     found.sort_by_key(|m| m.id);
     found
+}
+
+/// The notes `handle` was given that say `question` closed. The close notice has no task.
+fn closed_notes(w: &World, handle: &str, question: i64) -> Vec<MessageView> {
+    let words = format!("question m-{question} on T-");
+    let mut found: Vec<_> = w
+        .ledger
+        .inbox(w.id(handle), 100)
+        .expect("the inbox")
+        .into_iter()
+        .filter(|m| m.kind == "note" && m.body.contains(&words) && m.body.contains("closed when"))
+        .collect();
+    found.sort_by_key(|m| m.id);
+    found
+}
+
+fn restart(w: &mut World) {
+    w.ledger.begin_question_engine();
+    w.ledger
+        .close_questions_of_ended_engine()
+        .expect("the earlier engine's questions closed");
+}
+
+fn wait_of(w: &World, question: i64) -> Option<QuestionWait> {
+    w.ledger
+        .waiting_questions(w.project)
+        .expect("the waits")
+        .into_iter()
+        .find(|wait| wait.id == question)
 }
 
 #[test]
@@ -132,4 +180,95 @@ fn a_task_stranded_by_a_cancelled_prerequisite_tells_its_own_decider() {
         "the human's task is the chief's to decide"
     );
     assert!(heard(&w, &lead, chiefs).is_empty());
+}
+
+#[test]
+fn a_leads_closed_question_is_told_to_the_lead_and_the_chief_hears_nothing() {
+    for received in [true, false] {
+        let mut w = world();
+        let lead = with_a_lead(&mut w);
+        let (task, session) = at_work(&mut w, &lead);
+        let question = asks(&mut w, &session, task, "Which grammar?");
+        if received {
+            w.deliver(question);
+        }
+        restart(&mut w);
+        let told = closed_notes(&w, &lead, question);
+        assert_eq!(told.len(), 1, "received {received}: {told:?}");
+        assert!(
+            told[0]
+                .body
+                .contains(&format!("question m-{question} on T-{task} closed when")),
+            "{}",
+            told[0].body
+        );
+        assert_eq!(
+            told[0].body.contains("Question: Which grammar?"),
+            !received,
+            "received {received}: {}",
+            told[0].body
+        );
+        assert!(
+            closed_notes(&w, "chief", question).is_empty(),
+            "received {received}"
+        );
+        w.deliver(told[0].id);
+        let wait = wait_of(&w, question).expect("the lead's wait");
+        assert_eq!(wait.recipient, lead);
+    }
+}
+
+#[test]
+fn a_leads_closed_question_waits_until_the_lead_itself_acts_on_the_task() {
+    let mut w = world();
+    let lead = with_a_lead(&mut w);
+    let (task, session) = at_work(&mut w, &lead);
+    let question = asks(&mut w, &session, task, "Which grammar?");
+    w.deliver(question);
+    restart(&mut w);
+    w.deliver(closed_notes(&w, &lead, question)[0].id);
+    assert!(wait_of(&w, question).is_some());
+    // The chief's word to that member about the task is not the lead's act.
+    w.note("chief", &session, task, "Mind the tests");
+    assert!(
+        wait_of(&w, question).is_some(),
+        "another coordinator's message ends no wait"
+    );
+    let remind = w
+        .ledger
+        .remind_question(
+            w.project,
+            question,
+            None,
+            &NewNote {
+                from: None,
+                to: lead.clone(),
+                task: Some(task),
+                body: "It closed".into(),
+            },
+        )
+        .expect("a reminder is asked")
+        .expect("the wait is still eligible");
+    assert_eq!(remind.recipient, lead);
+    w.note(&lead, &session, task, "Use PEG");
+    assert!(wait_of(&w, question).is_none(), "the lead's word ends it");
+}
+
+#[test]
+fn a_chiefs_closed_question_still_waits_for_the_chiefs_act_alone_with_a_lead_there() {
+    let mut w = world();
+    let lead = with_a_lead(&mut w);
+    let (task, session) = at_work(&mut w, "chief");
+    let question = asks(&mut w, &session, task, "Which grammar?");
+    w.deliver(question);
+    restart(&mut w);
+    assert!(closed_notes(&w, &lead, question).is_empty());
+    w.deliver(closed_notes(&w, "chief", question)[0].id);
+    w.note(&lead, &session, task, "Hello");
+    assert!(
+        wait_of(&w, question).is_some(),
+        "the lead's word ends nothing"
+    );
+    w.note("chief", &session, task, "Use PEG");
+    assert!(wait_of(&w, question).is_none());
 }

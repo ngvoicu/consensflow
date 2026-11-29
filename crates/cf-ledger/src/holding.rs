@@ -1287,13 +1287,11 @@ pub(crate) fn close_project_question(
         crate::waiting_questions::begin_wait(store, question)?;
     }
     let deferred = close_question_deferring(store, question, location, in_flight, end.reason())?;
-    if let Some((project, sender, original_chief, handle, number, words, state, received)) = notice
-    {
-        let chief: i64 = store.db.query_row(
-            "SELECT id FROM participant WHERE project_id=? AND role='chief' AND left_at IS NULL ORDER BY id DESC LIMIT 1",
-            [project], |r| r.get(0),
-        )?;
-        let detail = if received && chief == original_chief {
+    if let Some((project, sender, asked_of, handle, number, words, state, received)) = notice {
+        // The recipient's heir: itself while it is in the project, the chief once a
+        // coordinator has left.
+        let heir = crate::actor::heir_of(store, &store.participant_row(asked_of)?)?;
+        let detail = if received && heir.id == asked_of {
             String::new()
         } else {
             format!("\nQuestion: {words}")
@@ -1309,7 +1307,7 @@ pub(crate) fn close_project_question(
             store,
             project,
             &Queued {
-                to: chief,
+                to: heir.id,
                 from: (state == "gated").then_some(sender),
                 kind: "note",
                 body: &body,

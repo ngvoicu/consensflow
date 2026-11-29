@@ -57,13 +57,6 @@ fn chief_of(store: &Store, project: i64) -> Result<ParticipantRow, LedgerError> 
 /// The row is read again by its id, so a removal that landed after the caller read it is seen.
 /// A participant that is no coordinator and has left has no heir: it is returned as it is now,
 /// and its caller does what it does today for a departed member.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the heir's deliveries (leads step 10) are built on it"
-    )
-)]
 pub(crate) fn heir_of(store: &Store, who: &ParticipantRow) -> Result<ParticipantRow, LedgerError> {
     let now = store.participant_row(who.id)?;
     if now.left_at.is_some() && now.seat().coordinates() {
