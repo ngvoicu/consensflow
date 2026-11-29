@@ -1084,11 +1084,17 @@ pub fn login_of_the_run(
 /// there, and its login is judged by [`installed`]). None where it can ([`installed`] finds it
 /// then).
 pub fn lacks(harness: Harness) -> Option<String> {
+    // The model a Pi seat of the run would run: its provider's login is what Pi needs.
+    let pi_model = match super::agents::asked_for(Harness::Pi) {
+        Ok(models) => models.of(Harness::Pi).name.clone(),
+        Err(wrong) => return Some(wrong.to_string()),
+    };
     lacks_with(
         harness,
         &|program| command(program).err().map(|missing| missing.to_string()),
         &own_var,
         cfg!(windows),
+        &pi_model,
     )
 }
 
@@ -1099,6 +1105,7 @@ fn lacks_with(
     missing: &dyn Fn(&str) -> Option<String>,
     var: &dyn Fn(&str) -> Option<String>,
     windows: bool,
+    pi_model: &str,
 ) -> Option<String> {
     // The run's Pi is installed by the kit: a machine needs Node and npm, never a `pi` (K4), and
     // no login of its Pi's is looked for here: a run reads the one entry it takes before it
@@ -1107,7 +1114,8 @@ fn lacks_with(
         return ["node", "npm"]
             .into_iter()
             .find(|program| missing(program).is_some())
-            .map(|program| super::pi_said::PiSaid::NoProgram { program }.to_string());
+            .map(|program| super::pi_said::PiSaid::NoProgram { program }.to_string())
+            .or_else(|| pi_login_lacks(var, pi_model));
     }
     if let Some(missing) = missing(harness.name()) {
         return Some(missing);
@@ -1118,6 +1126,55 @@ fn lacks_with(
         var("HOME").or_else(|| var("USERPROFILE")),
     );
     login_lacks(harness, home, var("APPDATA").as_deref(), windows)
+}
+
+/// Why Pi cannot be seated for want of a login: the owner's login file keeps no entry for the
+/// provider of `pi_model`. The one read of it is the run's, which the install takes
+/// ([`super::isolation::look_for_login`]); an entry's shape and how long it lasts are the install's
+/// to judge.
+fn pi_login_lacks(var: &dyn Fn(&str) -> Option<String>, pi_model: &str) -> Option<String> {
+    use super::pi_said::PiSaid;
+    let provider = super::isolation::provider_of(pi_model)?;
+    let none = || {
+        PiSaid::NoLogin {
+            providers: Vec::new(),
+            others: 0,
+        }
+        .to_string()
+    };
+    let Some(home) = home_of(
+        Harness::Pi,
+        None,
+        var("HOME").or_else(|| var("USERPROFILE")),
+    ) else {
+        return Some(none());
+    };
+    let agent = var("PI_CODING_AGENT_DIR")
+        .filter(|folder| !folder.is_empty())
+        .map_or_else(|| home.join(".pi/agent"), PathBuf::from);
+    let file = Account::this().named(agent.join("auth.json"), Purpose::Seed);
+    let Some(text) = super::isolation::look_for_login(&file) else {
+        return Some(none());
+    };
+    let Ok(serde_json::Value::Object(held)) = serde_json::from_str(&text) else {
+        return Some(PiSaid::LoginShape.to_string());
+    };
+    if held.contains_key(&provider) {
+        return None;
+    }
+    let catalog = &super::own_pi::pin().catalog;
+    let mut providers: Vec<&'static str> = held
+        .keys()
+        .filter_map(|name| catalog.provider(name))
+        .collect();
+    providers.sort_unstable();
+    Some(
+        PiSaid::NoLogin {
+            others: held.len() - providers.len(),
+            providers,
+        }
+        .to_string(),
+    )
 }
 
 /// Why `harness` cannot run for want of a login, its home `home` (none where the run has

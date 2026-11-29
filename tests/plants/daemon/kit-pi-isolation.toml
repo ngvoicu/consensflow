@@ -1003,7 +1003,7 @@ replace = '''            if harness == Harness::Pi && home.name().is_empty() {
 
 [[plant]]
 name = "kit pi own, finding 15: a machine's Pi is looked for in its home"
-meant = "whether_a_machine_lacks_pi_asks_for_node_and_npm_alone"
+meant = "whether_a_machine_lacks_pi_asks_for_node_npm_and_the_providers_login"
 runs = ["k4-lacks"]
 
 [[plant.edit]]
@@ -1356,3 +1356,28 @@ find = '''    let end = structure
         .match_indices'''
 replace = '''    let end = text
         .match_indices'''
+
+[[plant]]
+name = "kit pi own, rotating seats: a machine with no Pi login seats Pi"
+meant = "whether_a_machine_lacks_pi_asks_for_node_npm_and_the_providers_login"
+runs = ["k4-lacks"]
+platforms = ["macos", "linux"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/machine.rs"
+find = '''
+
+            .or_else(|| pi_login_lacks(var, pi_model));'''
+replace = ''';'''
+
+[[plant]]
+name = "kit pi own, rotating seats: the install opens the login file again"
+meant = "whether_a_machine_lacks_pi_asks_for_node_npm_and_the_providers_login"
+runs = ["k4-lacks"]
+platforms = ["macos", "linux"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/isolation.rs"
+find = '''    seen.unwrap_or_else(|| open_login(file))'''
+replace = '''    let _ = seen;
+    open_login(file)'''

@@ -906,14 +906,10 @@ impl Isolation {
                 // is taken; once, where the seed was taken before the install and is held.
                 let text = match &self.held_seed {
                     Some(held) => held.clone(),
-                    None => {
-                        #[cfg(test)]
-                        LOGIN_OPENS.with(|opens| opens.set(opens.get() + 1));
-                        from.read_to_string().map_err(|_| PiSaid::NoLogin {
-                            providers: Vec::new(),
-                            others: 0,
-                        })?
-                    }
+                    None => login_seen_or_opened(from).ok_or_else(|| PiSaid::NoLogin {
+                        providers: Vec::new(),
+                        others: 0,
+                    })?,
                 };
                 let seed = pi::seed(&text, provider, now, *left, &catalog)?;
                 let kind = if seed[provider]["type"] == "oauth" {
@@ -1031,6 +1027,39 @@ impl Isolation {
             .flatten();
         Seen::look(&self.plan.watched, codex_config, &self.plan.login_watched)
     }
+}
+
+/// The owner's login files the availability check of a run read ([`look_for_login`]), each held
+/// until the install takes it, so that a run opens its login file once.
+static LOGINS_SEEN: Mutex<std::collections::BTreeMap<Owned, Option<String>>> =
+    Mutex::new(std::collections::BTreeMap::new());
+
+/// One open of an owner's Pi login file: none where it cannot be read.
+fn open_login(file: &Owned) -> Option<String> {
+    #[cfg(test)]
+    LOGIN_OPENS.with(|opens| opens.set(opens.get() + 1));
+    file.read_to_string().ok()
+}
+
+/// What `file`, an owner's Pi login file, holds: read once, and held for the install of the run
+/// ([`login_seen_or_opened`]), so that asking again whether the run can seat Pi opens it no more.
+pub(crate) fn look_for_login(file: &Owned) -> Option<String> {
+    LOGINS_SEEN
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .entry(file.clone())
+        .or_insert_with(|| open_login(file))
+        .clone()
+}
+
+/// What `file` holds for the seed of an install: what the availability check read, taken (the
+/// next run of this process reads again), else read now.
+fn login_seen_or_opened(file: &Owned) -> Option<String> {
+    let seen = LOGINS_SEEN
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(file);
+    seen.unwrap_or_else(|| open_login(file))
 }
 
 // How many times this thread opened an owner's Pi login file for a seed, for a test's count.

@@ -960,28 +960,60 @@ fn a_harness_the_run_is_told_to_do_without_is_left_out_of_every_seat_though_the_
 
 /// T-931 P2-2: a run with no home to look for a login in cannot run a harness, as
 /// `installed` refuses it; it is not taken for one that can.
-/// T-2462 finding 15: whether a machine lacks Pi is asked of Node and npm alone. The home is not
-/// asked for, so nothing of `~/.pi` is looked at before the run takes its one seed of it.
+/// T-2462 finding 15 and T-2471: a machine lacks Pi where Node or npm is not there, with nothing
+/// of the home looked at then, or where its login file keeps no entry for the provider of the run's
+/// Pi model, so that a rotating-seat run leaves Pi out. That read of the login file is the run's
+/// one: the install takes it and opens it no more.
+#[cfg(unix)]
 #[test]
-fn whether_a_machine_lacks_pi_asks_for_node_and_npm_alone() {
-    let asked = std::cell::RefCell::new(Vec::new());
-    let all_there = |program: &str| {
-        asked.borrow_mut().push(program.to_owned());
-        None
-    };
+fn whether_a_machine_lacks_pi_asks_for_node_npm_and_the_providers_login() {
+    const OPENAI: &str = "openai/gpt-5.6-luna";
+    let all_there = |_: &str| None;
     let no_environment = |name: &str| -> Option<String> {
         panic!("{name} was asked of the environment for Pi");
     };
-    assert_eq!(
-        lacks_with(Harness::Pi, &all_there, &no_environment, false),
-        None
-    );
-    assert_eq!(asked.borrow().as_slice(), ["node", "npm"]);
-    // The first one that is not there is what is said, in the kit's own sentence.
     let no_npm = |program: &str| (program == "npm").then(|| "no npm".to_owned());
     assert_eq!(
-        lacks_with(Harness::Pi, &no_npm, &no_environment, false),
+        lacks_with(Harness::Pi, &no_npm, &no_environment, false, OPENAI),
         Some(crate::live::pi_said::PiSaid::NoProgram { program: "npm" }.to_string())
+    );
+    // A decoy home whose login file holds `auth`, where one is given: one home a run, for a run
+    // reads its login file once.
+    let decoy = |auth: Option<&str>| {
+        let home = crate::door::made("t-pi-owner-").unwrap();
+        if let Some(auth) = auth {
+            crate::door::write(home.path().join(".pi/agent/auth.json"), auth).unwrap();
+        }
+        home
+    };
+    let lacks = |home: &crate::door::Made, model: &str| {
+        let var = |name: &str| (name == "HOME").then(|| home.path().display().to_string());
+        lacks_with(Harness::Pi, &all_there, &var, false, model)
+    };
+    let none = lacks(&decoy(None), OPENAI).expect("no login at all");
+    assert!(none.starts_with("Pi keeps no login"), "{none}");
+    let anothers = r#"{"openrouter":{"type":"api_key","key":"sk-or-decoy-key"}}"#;
+    assert!(lacks(&decoy(Some(anothers)), OPENAI)
+        .expect("another's")
+        .starts_with("Pi keeps no login"));
+    assert_eq!(lacks(&decoy(Some(anothers)), "openrouter/x"), None);
+    // Found, asked again, then installed: one open of the login file in all.
+    let home = decoy(Some(
+        r#"{"openai":{"type":"api_key","key":"sk-decoy-openai-key"}}"#,
+    ));
+    super::super::isolation::LOGIN_OPENS.with(|opens| opens.set(0));
+    assert_eq!(lacks(&home, OPENAI), None);
+    assert_eq!(lacks(&home, OPENAI), None);
+    Isolation::pi_before_on(
+        home.path(),
+        home.path().join(".pi/agent"),
+        &[OPENAI.to_owned()],
+        Duration::from_secs(3600),
+    )
+    .unwrap();
+    assert_eq!(
+        super::super::isolation::LOGIN_OPENS.with(std::cell::Cell::get),
+        1
     );
 }
 
