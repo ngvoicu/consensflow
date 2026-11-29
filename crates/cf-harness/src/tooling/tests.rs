@@ -868,7 +868,11 @@ fn the_unsent_question_answers_the_adapters_decision_of_a_snapshot() {
         answer(&ask(
             "unsent",
             json!({ "kind": kind, "snapshot": {
-                "ok": true, "unsent": true, "typed": 4, "bottom": bottom,
+                "ok": true, "unsent": true, "typed": 4, "bottom": bottom, "seen": "00000000000000aa",
+                "outputCaughtUp": true, "screenQuietMs": 60_000,
+                // The person erased what their box held with a key the count cannot follow.
+                "unsentAt": { "pressedOver": { "current": true,
+                    "bottom": [RULE, "❯ a word", RULE] } },
                 "typedQuietMs": quiet, "outputQuietMs": quiet / 2,
             }}),
         ))
@@ -877,7 +881,7 @@ fn the_unsent_question_answers_the_adapters_decision_of_a_snapshot() {
     const RULE: &str = "────────────────────────────────────────";
     assert_eq!(
         decide("claude-code", &[RULE, "❯", RULE], 2_000),
-        json!({ "readEmpty": 4 })
+        json!({ "readEmpty": { "typed": 4, "by": "erased" }, "at": "00000000000000aa" })
     );
     assert_eq!(
         decide("claude-code", &[RULE, "❯", RULE], 200),
@@ -960,4 +964,45 @@ fn a_question_for_no_op_names_every_op_the_table_of_the_tool_has() {
     for op in ops {
         assert!(refused.contains(op), "{op} is not in: {refused}");
     }
+}
+
+/// `found` answers the product's own lookup of a harness's CLI for the environment it is given:
+/// the first `pi` on that environment's search path, and null where there is none. It starts
+/// nothing: the program found is a file that only records a start, and records none.
+#[cfg(unix)]
+#[test]
+fn found_answers_the_products_own_lookup_and_starts_nothing() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let folder = tempfile::tempdir().unwrap();
+    let (first, later) = (folder.path().join("first"), folder.path().join("later"));
+    let started = folder.path().join("started");
+    for bin in [&first, &later] {
+        std::fs::create_dir_all(bin).unwrap();
+        let pi = bin.join("pi");
+        std::fs::write(
+            &pi,
+            format!("#!/bin/sh\necho x >> '{}'\n", started.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&pi, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let home = folder.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let ask = |path: &str| {
+        answer(&serde_json::json!({
+            "op": "found",
+            "kind": "pi",
+            "env": { "PATH": path, "HOME": home.to_string_lossy() },
+        }))
+        .unwrap()
+    };
+    let both = format!("{}:{}", first.display(), later.display());
+    assert_eq!(
+        ask(&both),
+        serde_json::json!({ "path": first.join("pi").to_string_lossy() })
+    );
+    let none = folder.path().join("empty");
+    std::fs::create_dir_all(&none).unwrap();
+    assert_eq!(ask(&none.to_string_lossy()), serde_json::Value::Null);
+    assert!(!started.exists(), "found started the program");
 }

@@ -134,6 +134,33 @@ impl Ledger {
         tasks::record_result(&mut self.store, project_id, number, body)
     }
 
+    /// Whether `by`, a handle, may decide task `number` with the verb `action` (`accept`,
+    /// `pause`…): the person's own handle always may, a window must be its decider. The
+    /// routes ask it before the work, and the write asks it again.
+    pub fn check_decider(
+        &self,
+        project_id: i64,
+        number: i64,
+        by: &str,
+        action: &str,
+    ) -> Result<(), LedgerError> {
+        let task = self.store.task_row(project_id, number)?;
+        crate::actor::require_decider_by(&self.store, project_id, &task, by, action)
+    }
+
+    /// `cf task done`: the answer of `by`, the window (a participant's id) that was given the
+    /// task, finishes it. Checked in the write: `by` must be in the project and the task's
+    /// assignee.
+    pub fn record_result_by(
+        &mut self,
+        project_id: i64,
+        number: i64,
+        by: i64,
+        body: &str,
+    ) -> Result<TaskMoved, LedgerError> {
+        tasks::record_result_by(&mut self.store, project_id, number, by, body)
+    }
+
     /// The chief or the human takes what the worker said last as the task's result: of a
     /// task at work, or of a paused one. `left` is how many background jobs and agents its
     /// window was counted running ([`Ledger::left_running`]).
@@ -147,10 +174,43 @@ impl Ledger {
         tasks::record_finished(&mut self.store, project_id, number, body, left)
     }
 
+    /// [`Ledger::record_finished`] by `by`, a handle: the person's is never refused, a
+    /// window must be the task's decider, checked in the write.
+    pub fn record_finished_by(
+        &mut self,
+        project_id: i64,
+        number: i64,
+        by: &str,
+        body: &str,
+        left: (usize, usize),
+    ) -> Result<TaskMoved, LedgerError> {
+        tasks::record_finished_by(&mut self.store, project_id, number, by, body, left)
+    }
+
     /// The jobs and agents the window of a task finished by the chief or the human was counted
     /// running then, which the close after its accept ends: `(0, 0)` for any other result.
     pub fn left_running(&self, project_id: i64, number: i64) -> Result<(i64, i64), LedgerError> {
         tasks::left_running(&self.store, project_id, number)
+    }
+
+    /// Whether T-`number`'s result is still queued for `handle`: the decision about to be made
+    /// withdraws it.
+    pub fn result_queued_for(
+        &self,
+        project_id: i64,
+        number: i64,
+        handle: &str,
+    ) -> Result<bool, LedgerError> {
+        tasks::result_queued_for(&self.store, project_id, number, handle)
+    }
+
+    /// The numbers of the tasks whose result is still queued for `handle`.
+    pub fn results_queued_for(
+        &self,
+        project_id: i64,
+        handle: &str,
+    ) -> Result<Vec<i64>, LedgerError> {
+        tasks::results_queued_for(&self.store, project_id, handle)
     }
 
     /// A coordinator accepts a task's result.
@@ -296,6 +356,17 @@ impl Ledger {
         plan: crate::RetryPlan,
     ) -> Result<crate::RetryHold, LedgerError> {
         tasks::hold_task_for_retry(&mut self.store, project_id, number, because, fact, plan)
+    }
+
+    /// The member `member` is held for its account (until `until`, no time of its own): each
+    /// task of its windows still waiting in a retry hold waits for the login instead, no try
+    /// coming. Returns each (number, requester, window's handle) for its one note.
+    pub fn end_retry_holds_for_account(
+        &mut self,
+        member: i64,
+        until: &str,
+    ) -> Result<Vec<(i64, String, String)>, LedgerError> {
+        tasks::end_retry_holds_for_account(&mut self.store, member, until)
     }
 
     /// The daemon resumes a held task at its time: with the words that resume it, unless a

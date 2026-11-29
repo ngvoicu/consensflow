@@ -234,12 +234,13 @@ jobs:
       # which put the slowest at about 30 and 26 against a limit of 30.
       - name: Muse echo cases
         run: 'echo "not run: this runner has no Muse"'
-      # macOS stand-ins likewise make h-* homes under their inherited TMPDIR.
+      # macOS stand-ins likewise make h-* homes under their inherited TMPDIR. Not below the
+      # runner's home (RUNNER_TEMP is): the live kit's Pi cases take no folder below a home.
       - name: Isolate macOS rig scratch
         if: runner.os == 'macOS'
         shell: bash
         run: |
-          rig_temp="$RUNNER_TEMP/cf-daemons"
+          rig_temp="/private/tmp/cf-daemons"
           mkdir -m 700 "$rig_temp"
           printf 'RIG_MAC_TEMP=%s\nTMPDIR=%s\n' "$rig_temp" "$rig_temp" >> "$GITHUB_ENV"
       # Windows stand-in processes use PUBLIC, then make their own h-* homes.

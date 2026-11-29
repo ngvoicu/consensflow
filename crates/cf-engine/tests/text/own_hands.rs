@@ -58,6 +58,8 @@ fn own_hands_gives_a_short_text_that_is_whole_in_itself() {
         "run `cf guide`",
         "A message headed `[ConsensFlow m-… · T-… · …]` (separators may vary) is\nConsensFlow's delivery",
         "Work already on the board\ngoes on, and its results come to you",
+        "its results come to you as messages once your turn has ended",
+        "go on with your own work or end your turn, without watching the board",
         "turn \"Do with your own hands\" off on your pane, and you are told",
     ] {
         assert!(flat.contains(&words.replace('\n', " ")), "{words}: {text}");
@@ -171,7 +173,15 @@ fn the_guide_is_the_ordinary_text_with_its_four_parts_said_for_the_board() {
     assert_eq!(guide_rest, ordinary_rest);
     assert!(guide.starts_with("# ConsensFlow Chief of Staff\n\nThis is the guide to the board"));
     assert!(guide.contains("## The staff"));
-    assert!(guide.contains("task add --review"));
+    let reviewer = [StaffRow {
+        name: "crisp-comet".to_owned(),
+        model: None,
+        roles: vec!["reviewer".to_owned()],
+        work_tier: Some(cf_proto::agents::WorkTier::Standard),
+    }];
+    assert!(guide_instructions(&reviewer, &cf, None, None)
+        .unwrap()
+        .contains("task add --review"));
     assert!(!guide.contains("---\nname:"));
     assert!(!guide.contains("You do not change the project yourself"));
 }

@@ -837,7 +837,7 @@ replace = '''    format!("{}{}", note_of(Telling::Replaces, instructions, cf), "
 
 [[plant]]
 name = "codex role: the staff's rows grow, and the command line the docs measured is not the text's"
-meant = "the_largest_roles_are_given_to_a_muse_window_in_the_parts_its_hooks_say_and_every_part_fits_a_hook"
+meant = "the_staff_a_replacement_holds_whole_and_read_in_one_piece_is_as_large_as_the_docs_say"
 runs = ["engine-role-change-lib"]
 
 [[plant.edit]]
@@ -1207,8 +1207,8 @@ runs = ["engine-role-change"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/dispatcher.rs"
-find = '''            if project.state == "open" && !own && !launch_owed {'''
-replace = '''            if project.state == "open" && !own {'''
+find = '''            if project.state == "open" && !own && !launch_owed && participant.seat().is_chief() {'''
+replace = '''            if project.state == "open" && !own && participant.seat().is_chief() {'''
 
 [[plant]]
 name = "codex role: a chief's window that went once its record showed the role is taken for a launch that never came up, and leaves its project open without its chief (Sol, 2026-10-16)"
@@ -1259,6 +1259,13 @@ runs = ["engine-role-change"]
 file = "crates/cf-engine/src/role_change/prelude.rs"
 find = '''            let went_by_itself = project.state == "open" && !own;'''
 replace = '''            let went_by_itself = !own;'''
+
+[[plant.edit]]
+file = "crates/cf-engine/src/windows.rs"
+find = '''        if !self.in_open_project(participant.project_id)? {
+            return self.ended_closed(record, participant, delivering);'''
+replace = '''        if false {
+            return self.ended_closed(record, participant, delivering);'''
 
 [[plant]]
 name = "codex role: a member's window that exits with the role on its way is no launch that failed"

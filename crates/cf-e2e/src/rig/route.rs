@@ -158,6 +158,9 @@ pub(super) struct Seen {
     /// The `pane.open` requests the pane host has not answered yet, by the
     /// request's id: the window each is for.
     opening: HashMap<String, Value>,
+    /// The key a `pane.write_paste` asks the host to press first (`clearFirst`), by the request's
+    /// id, until the host answers: it is pressed once the host admits the paste (N10).
+    clears: HashMap<String, (String, Vec<u8>)>,
     /// The process each window was opened on, as the pane host answered its
     /// `pane.open`: `{ id, generation, pid }`, in the order they were answered.
     pub pids: Vec<Value>,
@@ -285,6 +288,11 @@ pub(crate) struct Shared {
     /// Where the names the account's registry stores are read from: the door's own
     /// ([`crate::door::stored_names`]) but in a test, which says its own.
     names: Option<StoredNames>,
+    /// The run's own Pi this rig seats, which its Pi windows are held to (K4); none where it seats
+    /// none, and then no Pi window opens.
+    pi: Option<std::sync::Arc<crate::live::own_pi::OwnPi>>,
+    /// How many refreshes of Pi's catalogs a case asked of a rig of the run's Pi.
+    pi_refreshes: AtomicU64,
 }
 
 /// A read of the names the account's registry stores.
@@ -297,6 +305,21 @@ impl Shared {
             host_env: Some(host_env),
             ..Shared::default()
         }
+    }
+
+    /// One more refresh of Pi's catalogs asked ([`crate::rig::Rig::page`]).
+    pub fn asked_pi_refresh(&self) {
+        self.pi_refreshes.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// How many refreshes of Pi's catalogs were asked.
+    pub fn pi_refreshes(&self) -> u64 {
+        self.pi_refreshes.load(Ordering::Relaxed)
+    }
+
+    /// These routers in a rig that seats the run's Pi `pi` (none where it seats none).
+    pub fn seating(self, pi: Option<std::sync::Arc<crate::live::own_pi::OwnPi>>) -> Shared {
+        Shared { pi, ..self }
     }
 
     /// These routers reading the registry's names from `names`, for a test of what a window is
@@ -337,7 +360,7 @@ impl Shared {
                     Some(read) => read()?,
                     None => crate::door::stored_names()?,
                 };
-                crate::door::window_to_send(host, body, &stored)
+                crate::door::window_to_send(host, body, &stored, self.pi.as_ref())
             }
             None => Ok(body.clone()),
         }
@@ -460,11 +483,40 @@ impl Shared {
         let Some((line, held)) = hold.frame.take() else {
             return false;
         };
+        drop(hold);
         match held {
-            Held::TheRequest => host.send(line),
+            // A held request is judged again at its release: what it names (its folder above all)
+            // may have changed while it was held (K4 section 2).
+            Held::TheRequest => match self.judged_at_release(&line) {
+                Ok(line) => host.send(line),
+                Err((id, why)) => {
+                    let refused = json!({ "ok": false, "error": format!("the rig refused the window: {why}") });
+                    daemon.send(wire::response(&id, "pane.open", &refused));
+                }
+            },
             Held::TheAnswer => daemon.send(line),
         }
         true
+    }
+
+    /// The held request `line` as it is sent at its release: judged again, and refused (its id and
+    /// why) where it may no longer open.
+    fn judged_at_release(&self, line: &str) -> std::result::Result<String, (String, String)> {
+        let Ok(mut frame) = serde_json::from_str::<Value>(line) else {
+            return Ok(line.to_owned());
+        };
+        let id = frame["id"].as_str().unwrap_or_default().to_owned();
+        match self.window_to_send(&frame["body"]) {
+            Ok(body) => {
+                frame["body"] = body;
+                Ok(format!("{frame}\n"))
+            }
+            Err(why) => {
+                let mut seen = self.seen();
+                seen.refused.push((frame["body"].clone(), why.clone()));
+                Err((id, why))
+            }
+        }
     }
 
     fn open_hold(&self) -> MutexGuard<'_, OpenHold> {
@@ -620,6 +672,24 @@ impl Shared {
                     });
                 }
             }
+            // The key that empties the box a stale paste is in goes with the paste, as its
+            // `clearFirst` (N17), and is a press as `pane.input`'s are (N5).
+            if frame["kind"] == "req" && frame["op"] == "pane.write_paste" {
+                if let Some(keys) = frame["body"]["clearFirst"].as_str() {
+                    let pane = frame["body"]["id"].as_str().unwrap_or_default().to_owned();
+                    seen.clears
+                        .insert(id.to_owned(), (pane, keys.as_bytes().to_vec()));
+                }
+            }
+            // An Enter of a delivery that is not a paste's first goes as `pane.enter` (N17): the
+            // key it presses, once the host has checked the look it was licensed by.
+            if frame["kind"] == "req" && frame["op"] == "pane.enter" {
+                seen.presses.push(Press {
+                    pane: frame["body"]["id"].as_str().unwrap_or_default().to_owned(),
+                    bytes: vec![13],
+                    at_ms: jiff::Timestamp::now().as_millisecond(),
+                });
+            }
         }
         if frame["kind"] == "res"
             && (self.pending.answer(id, &frame["body"]) || id.starts_with(PAGE))
@@ -667,6 +737,17 @@ impl Shared {
                 seen.roots.push(root);
             }
             if frame["kind"] == "res" {
+                // The paste's clearing key is pressed once the host has admitted the paste, not
+                // when the daemon asks (N10): one it refused pressed nothing.
+                if let Some((pane, bytes)) = seen.clears.remove(id) {
+                    if frame["body"]["ok"] == true {
+                        seen.presses.push(Press {
+                            pane,
+                            bytes,
+                            at_ms: jiff::Timestamp::now().as_millisecond(),
+                        });
+                    }
+                }
                 if let Some(mut window) = seen.opening.remove(id) {
                     if let Some(pid) = frame["body"]["pid"].as_u64() {
                         window["pid"] = json!(pid);
@@ -980,6 +1061,56 @@ mod tests {
             .iter()
             .all(|press| (before..=after).contains(&press.at_ms)));
         assert!(seen.presses[0].at_ms <= seen.presses[2].at_ms);
+    }
+
+    /// N5: the key that empties a box a stale paste is in goes with the paste, as its
+    /// `clearFirst`; the rig counts it as the key it presses, as it does `pane.input`'s.
+    #[test]
+    fn the_key_that_goes_with_a_paste_as_its_clear_first_is_kept_as_a_press_once_the_host_admits_it(
+    ) {
+        let shared = Shared::default();
+        let (host, host_lines, daemon, _daemon_lines) = sinks();
+        for (id, body) in [
+            (
+                "n-3",
+                json!({"id":"p1-zeus","generation":1,"body":"words","clearFirst":"\u{3}"}),
+            ),
+            (
+                "n-4",
+                json!({"id":"p1-zeus","generation":1,"body":"words","clearFirst":"\u{3}"}),
+            ),
+            ("n-5", json!({"id":"p1-zeus","generation":1,"body":"words"})),
+        ] {
+            let line =
+                json!({"v":1,"id":id,"kind":"req","op":"pane.write_paste","body":body}).to_string();
+            shared.route_daemon(&line, &host, &daemon);
+            assert_eq!(
+                host_lines.recv_timeout(Duration::from_secs(10)).unwrap(),
+                line
+            );
+        }
+        assert!(
+            shared.seen().presses.is_empty(),
+            "nothing is pressed until the host admits the paste"
+        );
+        // The host admits the first and refuses the second; the third had no key.
+        for (id, ok) in [("n-3", true), ("n-4", false), ("n-5", true)] {
+            let answer =
+                json!({"v":1,"id":id,"kind":"res","op":"pane.write_paste","body":{"ok":ok}})
+                    .to_string();
+            shared.route_host(&answer, &host, &daemon);
+        }
+        let seen = shared.seen();
+        let kept: Vec<(&str, &[u8])> = seen
+            .presses
+            .iter()
+            .map(|press| (press.pane.as_str(), press.bytes.as_slice()))
+            .collect();
+        assert_eq!(
+            kept,
+            [("p1-zeus", &[3][..])],
+            "one press, of the paste the host admitted"
+        );
     }
 
     #[test]

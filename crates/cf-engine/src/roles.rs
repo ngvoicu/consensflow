@@ -24,9 +24,9 @@ mod specs;
 use cf_base::env::Env;
 use cf_proto::agents::{WorkTier, WORK_TIERS};
 use cf_proto::cf_word::{CfWord, CF_STANDS_FOR};
-use cf_proto::ledger::ProjectView;
+use cf_proto::ledger::{ParticipantView, ProjectView};
 
-pub use skill::{team_table, work_tier_list};
+pub use skill::{held_roles, team_table, work_tier_list};
 pub use specs::ProjectSpecs;
 
 /// Whether a text names its window's `cf` by path once, at its start, and says `cf` after
@@ -114,8 +114,7 @@ pub fn staff_of(project: &ProjectView) -> Vec<StaffRow> {
         .participants
         .iter()
         .filter(|member| {
-            member.role != "chief"
-                && member.role != "human"
+            member.seat().is_member()
                 && member.harness.is_some()
                 && member.member_id.is_none()
                 && member.backup_of.is_none()
@@ -189,11 +188,136 @@ pub fn role_instructions_on(
     own_hands: bool,
     mac: bool,
 ) -> Result<String, RoleError> {
-    // The staff's members, who have one window a task, hold the roles of the ledger's table.
-    if role != "chief" && !cf_ledger::roles::is_role(role) {
-        return Err(RoleError::Unknown(role.to_owned()));
+    built(role, staff, &held_roles(staff), cf, specs, own_hands, mac)
+}
+
+/// The same role with the chief's lines of the roles `held`, which need not be those of its
+/// table: a note that tells a running chief of its roles keeps the staff table its window
+/// launched with.
+pub fn role_instructions_holding(
+    _env: &Env,
+    role: &str,
+    staff: &[StaffRow],
+    held: &[&str],
+    cf: &CfWord,
+    specs: Option<&ProjectSpecs<'_>>,
+    own_hands: bool,
+) -> Result<String, RoleError> {
+    built(role, staff, held, cf, specs, own_hands, on_a_mac())
+}
+
+/// The roles a lead's text says nothing of: landing is the chief's, so the integrator's line
+/// and paragraph are not in it.
+const NOT_A_LEADS: [&str; 1] = ["integrator"];
+
+/// The text a lead's window starts with, as `role_instructions_holding` gives the chief's: the
+/// chief's from the same `chief.md`, less what is the chief's alone (its opening, the landing,
+/// the specs, the words on Switch chief), with what a lead says another way (`lead.md`: whose
+/// work it takes, whom it asks), plus what the lead leads (`scope`) and the other leads with
+/// what each leads (`others`: handle and scope). A lead has no specs section, and a lead that
+/// works with its own hands is given the ordinary text for now: its own-hands texts are the
+/// late step's. `role_instructions_on` still refuses the word `lead`: a lead's text is a branch
+/// of its own, never the chief's whole.
+pub fn lead_instructions_holding(
+    staff: &[StaffRow],
+    held: &[&str],
+    cf: &CfWord,
+    scope: &str,
+    others: &[(&str, &str)],
+) -> Result<String, RoleError> {
+    // ConsensFlow's own texts go in first. They hold `{{cf}}` themselves.
+    let template = chief::lead(!others.is_empty())?
+        .replacen(
+            "{{role_commands}}\n",
+            &skill::role_commands_without(held, &NOT_A_LEADS)?,
+            1,
+        )
+        .replacen("{{role_work}}", &lead_work(held)?, 1)
+        .replacen(
+            "{{chief_input}}",
+            shells::paragraph(cf.shell(), "chief_input")?,
+            1,
+        )
+        .replacen("{{tiers}}", &work_tier_list(), 1);
+    let word = cf_in_text(cf);
+    let note = cf_note(cf);
+    let nobody = chief::lead_part("nobody")?.replace("{{cf}}", word);
+    let table = skill::team_table_or(staff, &nobody)?;
+    let others = others
+        .iter()
+        .map(|(handle, scope)| format!("@{handle} ({scope})"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    // The rest goes in by one pass over the template: a model's name, a scope or a path may
+    // say anything, and nothing in it is read as a slot.
+    member::fill(&template, |slot| match slot {
+        "cf" => Ok(word),
+        "cf_note" => Ok(&note),
+        "staff" => Ok(&table),
+        "scope" => Ok(scope),
+        "others" => Ok(&others),
+        _ => Err(RoleError::MissingChiefPart(format!("lead: {slot}"))),
+    })
+}
+
+/// What a lead's text says of the roles `held` under "Choose the role, not the member", with its
+/// `{{cf}}` still in it: the chief's, without the integrator, without the architect's words on
+/// the chief's specs, and asking the chief for a member where nobody holds a role.
+fn lead_work(held: &[&str]) -> Result<String, RoleError> {
+    let work = skill::role_work_without(held, &NOT_A_LEADS, chief::lead_part("unheld")?)?;
+    if !held.contains(&"architect") {
+        return Ok(work);
     }
-    if role != "chief" {
+    let specs = format!(" {}", chief::lead_part("specs")?);
+    if !work.contains(&specs) {
+        return Err(RoleError::MissingChiefPart(
+            "architect: the words on specs".to_owned(),
+        ));
+    }
+    Ok(work.replacen(&specs, "", 1))
+}
+
+/// The roles of `held` that `participant`'s text speaks of: all of them, but for a lead, whose
+/// text says nothing of the roles `NOT_A_LEADS` names.
+pub(crate) fn roles_said_to(
+    participant: &ParticipantView,
+    mut held: Vec<&'static str>,
+) -> Vec<&'static str> {
+    if participant.lead.is_some() {
+        held.retain(|role| !NOT_A_LEADS.contains(role));
+    }
+    held
+}
+
+/// The leads of `project` in it now besides `lead`, as handle and what each leads: the lines of
+/// a lead's text that name the others.
+pub fn leads_beside<'a>(
+    project: &'a ProjectView,
+    lead: &ParticipantView,
+) -> Vec<(&'a str, &'a str)> {
+    project
+        .participants
+        .iter()
+        .filter(|other| other.left_at.is_none() && other.id != lead.id)
+        .filter_map(|other| Some((other.handle.as_str(), other.lead.as_ref()?.scope.as_str())))
+        .collect()
+}
+
+fn built(
+    role: &str,
+    staff: &[StaffRow],
+    held: &[&str],
+    cf: &CfWord,
+    specs: Option<&ProjectSpecs<'_>>,
+    own_hands: bool,
+    mac: bool,
+) -> Result<String, RoleError> {
+    // The staff's members, who have one window a task, hold the roles of the ledger's table.
+    let seat = match cf_proto::seat::Seat::parse(role) {
+        Some(seat) if seat.is_chief() || seat.is_member() => seat,
+        _ => return Err(RoleError::Unknown(role.to_owned())),
+    };
+    if seat.is_member() {
         return member::text(role, cf, mac);
     }
     if own_hands {
@@ -204,7 +328,7 @@ pub fn role_instructions_on(
         let specs = specs.map_or_else(String::new, |specs| specs.section_for(true));
         return Ok(chief + &specs);
     }
-    let chief = filled(chief::text(false)?, staff, cf)?;
+    let chief = filled(chief::text(false)?, staff, held, cf)?;
     Ok(chief + &specs.map_or_else(String::new, ProjectSpecs::section))
 }
 
@@ -220,7 +344,7 @@ pub fn guide_instructions(
     specs_folder: Option<&str>,
     rules: Option<&str>,
 ) -> Result<String, RoleError> {
-    let guide = filled(chief::guide(true)?, staff, cf)?;
+    let guide = filled(chief::guide(true)?, staff, &held_roles(staff), cf)?;
     let specs = specs_folder.map_or_else(String::new, ProjectSpecs::board_for);
     Ok(with_staff_rules(guide + &specs, "chief", rules))
 }
@@ -232,7 +356,7 @@ pub fn ordinary_guide_instructions(
     specs_section: Option<&str>,
     rules: Option<&str>,
 ) -> Result<String, RoleError> {
-    let guide = filled(chief::guide(false)?, staff, cf)?;
+    let guide = filled(chief::guide(false)?, staff, &held_roles(staff), cf)?;
     Ok(with_staff_rules(
         guide + specs_section.unwrap_or_default(),
         "chief",
@@ -240,10 +364,18 @@ pub fn ordinary_guide_instructions(
     ))
 }
 
-/// `text`, a chief's, with the shell paragraph, the work tiers, the staff table and the
-/// window's `cf` put in its slots. The `cf` goes in last, so nothing in a path is read as a slot.
-fn filled(text: String, staff: &[StaffRow], cf: &CfWord) -> Result<String, RoleError> {
+/// `text`, a chief's, with the lines of the roles `held`, the shell paragraph, the work tiers,
+/// the staff table and the window's `cf` put in its slots. The roles' lines go in first, as the
+/// staff table holds names, and the `cf` goes in last, so nothing in a path is read as a slot.
+fn filled(
+    text: String,
+    staff: &[StaffRow],
+    held: &[&str],
+    cf: &CfWord,
+) -> Result<String, RoleError> {
     let text = text
+        .replacen("{{role_commands}}\n", &skill::role_commands(held)?, 1)
+        .replacen("{{role_work}}", &skill::role_work(held)?, 1)
         .replacen(
             "{{chief_input}}",
             shells::paragraph(cf.shell(), "chief_input")?,
@@ -253,6 +385,32 @@ fn filled(text: String, staff: &[StaffRow], cf: &CfWord) -> Result<String, RoleE
         .replacen("{{staff}}", &team_table(staff)?, 1)
         .replace("{{cf}}", cf_in_text(cf));
     Ok(with_cf_note(text, cf))
+}
+
+/// The roles' section of a chief's text, as a note of its roles says it whole: the card lines
+/// of the roles `held`, then their paragraphs, what is said of the roles nobody holds, with the
+/// window's `cf` in them. The card lines are none where nobody holds a role.
+pub(crate) fn role_section(held: &[&str], cf: &CfWord) -> Result<String, RoleError> {
+    Ok(section_of(
+        skill::role_commands(held)?,
+        skill::role_work(held)?,
+        cf,
+    ))
+}
+
+/// [`role_section`] for a lead, said as its launch text says it.
+pub(crate) fn lead_role_section(held: &[&str], cf: &CfWord) -> Result<String, RoleError> {
+    let commands = skill::role_commands_without(held, &NOT_A_LEADS)?;
+    Ok(section_of(commands, lead_work(held)?, cf))
+}
+
+fn section_of(commands: String, work: String, cf: &CfWord) -> String {
+    let section = if commands.is_empty() {
+        work
+    } else {
+        format!("{commands}\n{work}")
+    };
+    section.replace("{{cf}}", cf_in_text(cf))
 }
 
 /// The heading of the project's rules for its staff, in every text that has them.
@@ -275,7 +433,7 @@ pub fn with_staff_rules(instructions: String, role: &str, rules: Option<&str>) -
     let Some(rules) = rules else {
         return instructions;
     };
-    let said = if role == "chief" {
+    let said = if cf_proto::seat::Seat::of(role).coordinates() {
         STAFF_RULES_FOR_THE_CHIEF
     } else {
         STAFF_RULES_FOR_A_MEMBER

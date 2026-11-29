@@ -66,25 +66,6 @@ replace = '''    if harness != Harness::Muse {
     }'''
 
 [[plant]]
-name = "standin homes: Log begins by reading Pi providers"
-meant = "standin_isolation_log_begin_never_reads_a_decoy_pi_auth"
-runs = ["standin-home-unit"]
-
-[[plant.edit]]
-file = "crates/cf-e2e/src/live/agents.rs"
-find = '''    asked_with(requested, None, super::keychain::live_case(), pi_providers)'''
-replace = '''    let _ = pi_providers();
-    asked_with(requested, None, super::keychain::live_case(), pi_providers)'''
-
-[[plant.edit]]
-file = "crates/cf-e2e/src/live/agents.rs"
-find = '''    assert!(
-        super::keychain::live_case(),
-        "stand-in run attempted Pi provider lookup"
-    );'''
-replace = '''    // The plant lets provider discovery read the stand-in's decoy.'''
-
-[[plant]]
 name = "standin homes: audit lookup may open an unowned file"
 meant = "standin_isolation_unowned_audit_file_is_refused_before_it_is_opened"
 runs = ["standin-home-unit"]

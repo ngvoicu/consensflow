@@ -127,7 +127,7 @@ impl Dispatcher {
             .participants
             .into_iter()
             .find(|participant| {
-                !matches!(participant.role.as_str(), "chief" | "human")
+                participant.seat().is_member()
                     && Some(&participant.handle) == thread.task.assignee.as_ref()
             });
         let Some(worker) = worker else {
@@ -283,9 +283,12 @@ impl Dispatcher {
             .borrow()
             .stop_of(participant.id)?
             .filter(|stop| stop.task_id == thread.task.id);
-        let moved = self.seams.ledger.borrow_mut().record_finished(
+        // Checked again in the write: the person's own finish passes, a window must be the
+        // task's decider still (a removal can land while the pane was being looked at).
+        let moved = self.seams.ledger.borrow_mut().record_finished_by(
             project,
             number,
+            by,
             &body,
             (pending.jobs, pending.agents),
         )?;

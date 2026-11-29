@@ -717,3 +717,31 @@ fn a_muse_launcher_that_says_1_4_12_is_refused_and_one_that_says_1_4_24_runs_its
     assert!(opened.unwrap().argv[0].ends_with("muse"));
     assert_eq!(ran, ["muse --version"]);
 }
+
+#[test]
+fn a_leads_muse_window_is_opened_as_the_chiefs_and_never_as_a_members() {
+    // Each on a home of its own, so that what a launch draws is the same.
+    let shape = |role: &str| {
+        let home = tempfile::tempdir().unwrap();
+        let env = installed(home.path(), Some("1.4.13-R6000.1"));
+        let id = LaunchId::new(LAUNCH).unwrap();
+        let mut launch = launch(&id, None);
+        launch.role = role;
+        launch.handle = match role {
+            "lead" => "lead-1",
+            "worker" => "worker-1",
+            _ => "chief",
+        };
+        launch.agent = None;
+        launch.message = None;
+        let plan = finished(adapter(&env).prepare(&launch)).unwrap();
+        crate::testing::shape_of(&plan, role, &home.path().to_string_lossy())
+    };
+    let chief = shape("chief");
+    crate::testing::assert_same_shape(&shape("lead"), &chief);
+    assert_ne!(
+        shape("worker"),
+        chief,
+        "a member's settings differ from a coordinator's, so the likeness above says something"
+    );
+}

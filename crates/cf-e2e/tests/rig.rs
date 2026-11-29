@@ -139,12 +139,17 @@ mod live_members;
 mod live_support;
 #[path = "rig/meeting.rs"]
 mod meeting;
+#[path = "rig/member_guard.rs"]
+mod member_guard;
 #[path = "rig/members_compaction.rs"]
 mod members_compaction;
 #[path = "rig/muse_role.rs"]
 mod muse_role;
 #[path = "rig/muse_window.rs"]
 mod muse_window;
+#[path = "rig/own_pi.rs"]
+#[cfg(unix)]
+mod own_pi;
 #[path = "rig/owner_launchers.rs"]
 mod owner_launchers;
 #[path = "rig/pacing.rs"]
