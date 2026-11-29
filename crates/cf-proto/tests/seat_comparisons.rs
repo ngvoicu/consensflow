@@ -100,12 +100,13 @@ fn sources(root: &Path, dir: &Path, found: &mut Vec<PathBuf>) {
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
-        let in_the_page = path.to_string_lossy().contains("app/ui");
         let relative = path
             .strip_prefix(root)
             .unwrap_or(&path)
             .to_string_lossy()
             .replace('\\', "/");
+        // Asked of the path with one separator: Windows spells it `app\ui`.
+        let in_the_page = relative.contains("app/ui");
         if SKIPPED.contains(&relative.as_str()) {
             continue;
         }
