@@ -1,12 +1,12 @@
 //! `release alpha`: the version the sources agree on, `X.Y.Z-alpha.N`, from
-//! `main` as upstream has it, to `feed-alpha` alone. The steps are the module's
-//! above; this is their order.
+//! `main` as upstream has it, on the Alpha channel alone. The steps are the
+//! module's above; this is their order.
 
-use cf_publish::version::Version;
+use cf_publish::version::Channel;
 use cf_release::version::source_version;
 
 use super::github::{Left, Watched};
-use super::{notes_at, plain_of, refused, short, Error, Options, Release, ALPHA_FEED, STABLE_FEED};
+use super::{notes_at, plain_of, refused, short, Error, Options, Release};
 
 pub(super) fn release(release: &mut Release, options: &Options) -> Result<String, Error> {
     let version = source_version(&release.root).map_err(|cause| refused(cause.to_string()))?;
@@ -16,26 +16,25 @@ pub(super) fn release(release: &mut Release, options: &Options) -> Result<String
     let tag = format!("v{version}");
     release.tag_is_new(&tag)?;
 
-    // The publisher never moves a feed backward: a version feed-alpha does not
-    // come before would be released and never served.
-    let served = release.served_by(ALPHA_FEED)?;
-    let ours = Version::parse(&version).map_err(|cause| refused(cause.to_string()))?;
-    if served >= ours {
-        return Err(refused(format!(
-            "{ALPHA_FEED} serves {served}, which {version} does not come after: set a later version"
-        )));
-    }
-    let stable_before = release.served_by(STABLE_FEED)?;
+    // What the public is served holds before anything is tagged, by the publisher's own prover;
+    // then the Alpha feed, read through the API, names a release before this one: the offer
+    // moves a feed forward only, and would leave this one unserved.
+    release.proved_before(&version)?;
+    let named = release.after_its_feed(&version)?;
+    let feed = release.feed_name(Channel::Alpha);
     release.say(&format!(
-        "{version} on {}: {ALPHA_FEED} serves {served}",
+        "{version} on {}: {feed} names {named}",
         short(&commit)
     ));
+    release.minimum_fits(&commit, &version)?;
 
     // CI's green run of main's commit is the gate: the Release run of the tag
     // checks that it passed (its `gate` job), by this same rule, and runs it no
     // more, and its own jobs build, sign and smoke-test the packages before
-    // anything publishes.
-    release.ci_passed(&commit, Left::Nothing)?;
+    // anything publishes. The run that passed it keeps what the commit's own
+    // publisher writes for the tag: its versioned release, and no feed.
+    let ci = release.ci_passed(&commit, Left::Nothing)?;
+    release.plan_holds(&commit, ci, &version, Left::Nothing)?;
     if options.dry_run {
         return Ok(format!(
             "dry run: every check passed; a hand run of release.yml would be started on {} with {} \
@@ -75,20 +74,18 @@ pub(super) fn release(release: &mut Release, options: &Options) -> Result<String
         left: Left::Tag(&tag),
         head: None,
     })?;
-    release.wait_for_feed(ALPHA_FEED, &version, run)?;
-    // By the release it names, read as the one before was: a 404 is no change.
-    let stable_after = release.served_after(STABLE_FEED, run, &stable_before)?;
-    if stable_after != stable_before {
-        return Err(refused(format!(
-            "{STABLE_FEED} serves {stable_after}, and served {stable_before} before {version} was released: \
-             an alpha never moves it; read the publish job of run {run}"
-        )));
-    }
-    // Published and served: the release's files, its signature and the feed held to
-    // what T-862 checked by hand.
+    // The tag published its release alone; main's publisher offers it.
+    let offered = release.offer(&version)?;
+    // Published and offered: the release's files and its signatures held to what
+    // T-862 checked by hand.
     release.verify_published(&version, run)?;
-    Ok(format!(
-        "released {version} on {}: {ALPHA_FEED} serves it, {STABLE_FEED} is as it was\n",
-        short(&commit)
-    ))
+    let mut done = format!(
+        "released {version} on {}: {}\n",
+        short(&commit),
+        release.offered_words(&version, &offered)?
+    );
+    if let Some(freeze) = release.freeze_words(&version)? {
+        done += &freeze;
+    }
+    Ok(done)
 }

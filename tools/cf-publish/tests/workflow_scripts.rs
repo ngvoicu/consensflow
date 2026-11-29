@@ -26,19 +26,36 @@ mod the_scripts_of_the_workflows {
             release.len()
         );
         for name in [
-            "The old feeds serve the bridge, for a release after it",
             "Notes, and the update feed for this build",
+            "The feeds would take this build",
             "Build cf-publish, the rule of the feeds",
             "Build cf-publish, and say what it hashes to",
             "The publisher is the binary that was built",
-            "Publish the release, then its update feeds",
-            "The feeds serve this release, and its archive downloads",
+            "Publish the versioned release",
         ] {
             assert!(
                 release.iter().any(|step| step.name == name),
                 "release.yml has no bash step named {name}"
             );
         }
+        let feeds = bash_steps(&read("feeds.yml"));
+        for name in [
+            "The run is on main",
+            "CI passed this commit on both platforms",
+            "Build cf-publish, and say what it hashes to",
+            "The publisher is the binary that was built",
+            "The operation on the feeds",
+        ] {
+            assert!(
+                feeds.iter().any(|step| step.name == name),
+                "feeds.yml has no bash step named {name}"
+            );
+        }
+        assert!(
+            bash_steps(&read("ci.yml")).iter().any(|step| step.name
+                == "What this commit's publisher would write for a tag of its version"),
+            "ci.yml has no step that keeps the publisher's plan"
+        );
         let windows = bash_steps(&read("windows-build.yml"));
         assert!(
             windows

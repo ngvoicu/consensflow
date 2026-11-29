@@ -1,0 +1,13 @@
+ConsensFlow.app/
+ConsensFlow.app/Contents/
+ConsensFlow.app/Contents/CodeResources
+ConsensFlow.app/Contents/_CodeSignature/
+ConsensFlow.app/Contents/MacOS/
+ConsensFlow.app/Contents/Resources/
+ConsensFlow.app/Contents/Info.plist
+ConsensFlow.app/Contents/Resources/icon.icns
+ConsensFlow.app/Contents/Resources/cli/
+ConsensFlow.app/Contents/Resources/cli/bin/
+ConsensFlow.app/Contents/Resources/cli/bin/cf
+ConsensFlow.app/Contents/MacOS/app
+ConsensFlow.app/Contents/_CodeSignature/CodeResources

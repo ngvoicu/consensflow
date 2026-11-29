@@ -85,7 +85,8 @@ impl App {
              <key>CFBundleIdentifier</key><string>dev.ngvoicu.consensflow</string>\
              <key>CFBundleExecutable</key><string>ConsensFlow</string>\
              <key>CFBundleShortVersionString</key><string>{version}</string>\
-             <key>CFBundleVersion</key><string>{version}</string></dict></plist>\n"
+             <key>CFBundleVersion</key><string>{version}</string>\
+             <key>LSMinimumSystemVersion</key><string>15.4</string></dict></plist>\n"
         );
         let script = format!("#!/bin/sh\necho {cf_version}\n");
         Self {
@@ -101,6 +102,34 @@ impl App {
                 Item::file(CF, 0o755, script.as_bytes()),
             ],
         }
+    }
+
+    /// The macOS minimum the `Info.plist` names, `minimum` instead of the 15.4 the sources say.
+    pub fn with_minimum(&mut self, minimum: &str) -> &mut Self {
+        let item = self.item(INFO_PLIST);
+        let text = String::from_utf8(item.data.clone()).unwrap();
+        item.data = text
+            .replace(
+                "<string>15.4</string></dict>",
+                &format!("<string>{minimum}</string></dict>"),
+            )
+            .into_bytes();
+        self
+    }
+
+    /// An `LSMinimumSystemVersionByArchitecture` entry for arm64 in the `Info.plist`.
+    pub fn with_arm64_minimum(&mut self, minimum: &str) -> &mut Self {
+        let item = self.item(INFO_PLIST);
+        let text = String::from_utf8(item.data.clone()).unwrap();
+        item.data = text
+            .replace(
+                "</dict></plist>",
+                &format!(
+                    "<key>LSMinimumSystemVersionByArchitecture</key><dict><key>arm64</key><string>{minimum}</string></dict></dict></plist>"
+                ),
+            )
+            .into_bytes();
+        self
     }
 
     /// The path called `name`.
@@ -189,6 +218,26 @@ pub struct Spec<'a> {
     pub archive_version: Option<&'a str>,
     /// More paths, in the folder and in the archive both.
     pub extra: Vec<Item>,
+    /// The macOS minimum the bundle's `Info.plist` names, if not the 15.4 the sources state.
+    pub bundle_minimum: Option<&'a str>,
+    /// The same for the app in the archive.
+    pub archive_minimum: Option<&'a str>,
+    /// What the program is, in the folder and in the archive both, if not the text it is.
+    pub executable: Option<Vec<u8>>,
+    /// An `LSMinimumSystemVersionByArchitecture` entry for arm64, in the plist of both.
+    pub arm64_minimum: Option<&'a str>,
+}
+
+/// A thin arm64 Mach-O whose `LC_BUILD_VERSION` needs macOS `major.minor`.
+pub fn macho_needing(major: u32, minor: u32) -> Vec<u8> {
+    let mut file = Vec::new();
+    for word in [0xfeed_facf_u32, 0x0100_000c, 0, 2, 1, 24, 0, 0] {
+        file.extend(word.to_le_bytes());
+    }
+    for word in [0x32_u32, 24, 1, (major << 16) | (minor << 8), 0, 0] {
+        file.extend(word.to_le_bytes());
+    }
+    file
 }
 
 /// The words a signer writes, with the file name its trusted comment gives.
@@ -233,11 +282,29 @@ impl Release {
         fs::create_dir(&staged).unwrap();
         let mut app = App::new(version, spec.cf_version.unwrap_or(version));
         app.items.extend(spec.extra.iter().cloned());
+        if let Some(minimum) = spec.bundle_minimum {
+            app.with_minimum(minimum);
+        }
+        if let Some(bytes) = &spec.executable {
+            app.item(EXECUTABLE).data.clone_from(bytes);
+        }
+        if let Some(minimum) = spec.arm64_minimum {
+            app.with_arm64_minimum(minimum);
+        }
         let bundle = app.write_folder(&staged);
 
-        let name = format!("ConsensFlow-{version}_aarch64.app.tar.gz");
+        let name = format!("ConsensFlow_{version}_aarch64.app.tar.gz");
         let mut archived = App::new(archived_version, archived_version);
         archived.items.extend(spec.extra.iter().cloned());
+        if let Some(minimum) = spec.archive_minimum {
+            archived.with_minimum(minimum);
+        }
+        if let Some(bytes) = &spec.executable {
+            archived.item(EXECUTABLE).data.clone_from(bytes);
+        }
+        if let Some(minimum) = spec.arm64_minimum {
+            archived.with_arm64_minimum(minimum);
+        }
         let release = Self {
             archive: dir.path().join(&name),
             signature: dir.path().join(format!("{name}.sig")),
@@ -329,7 +396,9 @@ pub fn write_sources(repo: &Path, version: &str) {
     .unwrap();
     fs::write(
         repo.join("app").join("src-tauri").join("tauri.conf.json"),
-        format!(r#"{{"version":"{version}"}}"#),
+        format!(
+            r#"{{"version":"{version}","bundle":{{"macOS":{{"minimumSystemVersion":"15.4"}}}}}}"#
+        ),
     )
     .unwrap();
 }

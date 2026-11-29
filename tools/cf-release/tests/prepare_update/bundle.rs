@@ -29,7 +29,7 @@ fn plist(executable: &str, version: &str) -> String {
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\
          <key>CFBundleExecutable</key>{executable}<key>CFBundleShortVersionString</key>{version}\
-         </dict></plist>\n"
+         <key>LSMinimumSystemVersion</key><string>15.4</string></dict></plist>\n"
     )
 }
 

@@ -15,6 +15,7 @@ use tar::Archive;
 
 use super::bundle::Bundle;
 use super::info::{self, Info};
+use super::macho;
 use super::tree::{self, Entry, Kind, Tree, TreeError, PERMISSION_BITS, ROOT};
 use crate::version::{self, VersionError};
 
@@ -25,6 +26,9 @@ const INFO_PLIST: &str = "ConsensFlow.app/Contents/Info.plist";
 /// larger one has not an app's.
 const INFO_PLIST_LIMIT: u64 = 1 << 20;
 
+/// The most of one Mach-O file that is read whole.
+const MACHO_LIMIT: u64 = 1 << 30;
+
 /// An archive the release will not publish.
 #[derive(Debug, thiserror::Error)]
 pub enum ArchiveError {
@@ -32,12 +36,42 @@ pub enum ArchiveError {
     Unreadable(String),
     #[error("archive filename must be a safe, versioned .app.tar.gz asset")]
     Filename,
+    #[error("archive filename must be {0}: the feed's darwin-aarch64 entry names that file and no other")]
+    NotCanonical(String),
     #[error("archive safety/content check failed: {0}")]
     Check(#[from] Finding),
     #[error(transparent)]
     Version(#[from] VersionError),
     #[error("archive packaged version does not match the bundle")]
     VersionMismatch,
+    #[error("the archive needs macOS {needs} ({because}), and tauri.conf.json states {configured}: the feed would declare a floor below what the artifact needs, and a Mac below {needs} would be offered an app it cannot open")]
+    Needs {
+        needs: String,
+        because: String,
+        configured: String,
+    },
+    #[error("the archive's macOS minimum cannot be read: {0}")]
+    FloorUnreadable(String),
+    #[error("{0} has no arm64 slice: the feed's darwin-aarch64 entry is for Apple silicon, and a Mac could not open it")]
+    NotArm64(String),
+    #[error("the {whose} Info.plist names macOS {found} (LSMinimumSystemVersion), and tauri.conf.json states {configured}: the feed would declare a floor the artifact does not have")]
+    Floor {
+        whose: &'static str,
+        found: String,
+        configured: String,
+    },
+}
+
+/// Whether two system versions are the same numbers (`13.5` is `13.5.0`).
+fn same_system(left: &str, right: &str) -> bool {
+    let numbers = |text: &str| -> Option<[u64; 3]> {
+        let parts: Vec<u64> = text
+            .split('.')
+            .map(|part| part.parse().ok())
+            .collect::<Option<_>>()?;
+        (parts.len() <= 3).then(|| [0, 1, 2].map(|at| parts.get(at).copied().unwrap_or(0)))
+    };
+    matches!((numbers(left), numbers(right)), (Some(a), Some(b)) if a == b)
 }
 
 /// What the check of the archive and the bundle found.
@@ -69,9 +103,13 @@ pub enum Finding {
 /// its file name, the name of the asset the feed's URL ends with.
 ///
 /// The archive must not be empty, must be named for the bundle's version, must
-/// hold the bundle and nothing else, and must say in its own `Info.plist` the
-/// version of the bundle.
-pub fn inspect(archive: &Path, bundle: &Bundle) -> Result<String, ArchiveError> {
+/// hold the bundle and nothing else, must say in its own `Info.plist` the
+/// version of the bundle, and every Mach-O file in it must hold an arm64 slice.
+pub fn inspect(
+    archive: &Path,
+    bundle: &Bundle,
+    configured_minimum: &str,
+) -> Result<String, ArchiveError> {
     let size = fs::metadata(archive)
         .map_err(|cause| unreadable(archive, &cause))?
         .len();
@@ -95,10 +133,88 @@ pub fn inspect(archive: &Path, bundle: &Bundle) -> Result<String, ArchiveError> 
     if packaged != bundle.version {
         return Err(ArchiveError::VersionMismatch);
     }
+    // The floor the feed declares is the artifact's own: the bundle's and the archive's
+    // `Info.plist` must say what the configuration says.
+    for (whose, found) in [
+        ("archive's", info.text(info::MINIMUM)),
+        ("bundle's", bundle.minimum.as_deref()),
+    ] {
+        match found {
+            Some(found) if same_system(found, configured_minimum) => {}
+            other => {
+                return Err(ArchiveError::Floor {
+                    whose,
+                    found: other.unwrap_or("nothing").to_string(),
+                    configured: configured_minimum.to_string(),
+                })
+            }
+        }
+    }
+    // The feed holds one platform, darwin-aarch64: every program of the bundle must run on it.
+    if let Some(name) = found.without_arm64.first() {
+        return Err(ArchiveError::NotArm64(name.clone()));
+    }
+    needs(&info, &found.macho, configured_minimum)?;
     if let Some(difference) = tree::first_difference(&expected, &found.tree) {
         return Err(Finding::Mismatch(difference).into());
     }
     Ok(asset)
+}
+
+/// The macOS the archive needs is the highest of what its `Info.plist` says (the general key and
+/// each architecture's) and what each Mach-O file in it declares; the document may not declare
+/// less, whatever the configuration says.
+fn needs(
+    info: &Info,
+    machos: &[(String, macho::Version)],
+    configured_minimum: &str,
+) -> Result<(), ArchiveError> {
+    let mut parts: Vec<(String, macho::Version)> = machos.to_vec();
+    let mut named = |what: String, text: &str| -> Result<(), ArchiveError> {
+        let version = macho::parse(text).ok_or_else(|| {
+            ArchiveError::FloorUnreadable(format!("{what} is {text:?}, which is no system version"))
+        })?;
+        parts.push((what, version));
+        Ok(())
+    };
+    if let Some(text) = info.text(info::MINIMUM) {
+        named(format!("Info.plist {}", info::MINIMUM), text)?;
+    }
+    for (architecture, text) in info
+        .by_architecture()
+        .map_err(ArchiveError::FloorUnreadable)?
+    {
+        named(
+            format!(
+                "Info.plist {} {architecture}",
+                info::MINIMUM_BY_ARCHITECTURE
+            ),
+            &text,
+        )?;
+    }
+    let highest = parts
+        .iter()
+        .map(|(_, version)| *version)
+        .max()
+        .unwrap_or([0, 0, 0]);
+    let configured = macho::parse(configured_minimum).ok_or_else(|| {
+        ArchiveError::FloorUnreadable(format!(
+            "the configuration's {configured_minimum:?} is no system version"
+        ))
+    })?;
+    if highest > configured {
+        return Err(ArchiveError::Needs {
+            needs: macho::text(highest),
+            because: parts
+                .iter()
+                .filter(|(_, version)| *version == highest)
+                .map(|(what, _)| what.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
+            configured: configured_minimum.to_string(),
+        });
+    }
+    Ok(())
 }
 
 fn unreadable(path: &Path, cause: &io::Error) -> ArchiveError {
@@ -114,7 +230,14 @@ fn asset_name(archive: &Path, version: &str) -> Result<String, ArchiveError> {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'));
     if safe && name.ends_with(".app.tar.gz") && name.contains(version) {
-        Ok(name.to_string())
+        // The one platform the feed holds is Apple silicon, and the tag's check takes the archive of
+        // a release by this name alone.
+        let canonical = format!("ConsensFlow_{version}_aarch64.app.tar.gz");
+        if name == canonical {
+            Ok(name.to_string())
+        } else {
+            Err(ArchiveError::NotCanonical(canonical))
+        }
     } else {
         Err(ArchiveError::Filename)
     }
@@ -124,6 +247,10 @@ fn asset_name(archive: &Path, version: &str) -> Result<String, ArchiveError> {
 struct Scan {
     tree: Tree,
     info: Option<Vec<u8>>,
+    /// The macOS minimum each Mach-O file of the archive declares.
+    macho: Vec<(String, macho::Version)>,
+    /// The Mach-O files that hold no arm64 slice.
+    without_arm64: Vec<String>,
 }
 
 /// Reads the archive from its first entry to its last.
@@ -133,6 +260,8 @@ fn scan(path: &Path) -> Result<Scan, Finding> {
     let mut scan = Scan {
         tree: Tree::new(),
         info: None,
+        macho: Vec::new(),
+        without_arm64: Vec::new(),
     };
     for entry in archive.entries()? {
         scan.add(&mut entry?)?;
@@ -176,7 +305,40 @@ impl Scan {
         entry: &mut tar::Entry<'_, R>,
     ) -> Result<(u64, String), Finding> {
         if name != INFO_PLIST || entry.size() > INFO_PLIST_LIMIT {
-            return Ok(tree::digest(entry)?);
+            // A Mach-O is read whole, for the macOS it needs; any other file only hashed.
+            let size = entry.size();
+            let mut head = [0u8; 4];
+            let mut filled = 0;
+            while filled < 4 {
+                match entry.read(&mut head[filled..])? {
+                    0 => break,
+                    read => filled += read,
+                }
+            }
+            let mut rest = head[..filled].chain(&mut *entry);
+            if filled == 4 && macho::looks_like_macho(&head) {
+                let unreadable = |why: String| {
+                    Finding::Unreadable(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("{name}: {why}"),
+                    ))
+                };
+                if size > MACHO_LIMIT {
+                    return Err(unreadable("it is too large to read".to_string()));
+                }
+                let mut bytes = Vec::new();
+                rest.read_to_end(&mut bytes)?;
+                if let Some(found) = macho::read(&bytes).map_err(unreadable)? {
+                    if !found.arm64 {
+                        self.without_arm64.push(name.to_string());
+                    }
+                    if let Some(version) = found.minimum {
+                        self.macho.push((name.to_string(), version));
+                    }
+                }
+                return Ok(tree::digest(&mut bytes.as_slice())?);
+            }
+            return Ok(tree::digest(&mut rest)?);
         }
         let mut bytes = Vec::new();
         entry.read_to_end(&mut bytes)?;
@@ -265,7 +427,25 @@ mod tests {
     fn a_filename_is_a_safe_asset_name_that_ends_as_an_app_archive_and_names_the_version() {
         let accepted = |path: &str| asset_name(Path::new(path), "3.0.0-alpha.99").is_ok();
         assert!(accepted("ConsensFlow_3.0.0-alpha.99_aarch64.app.tar.gz"));
-        assert!(accepted("3.0.0-alpha.99.app.tar.gz"));
+        // The version's name is not the canonical one: said apart ([`ArchiveError::NotCanonical`]),
+        // and a name without the version is no versioned asset at all.
+        assert!(!accepted("3.0.0-alpha.99.app.tar.gz"));
+        for path in [
+            "ConsensFlow-latest.app.tar.gz",
+            "ConsensFlow_3.0.0-alpha.98_aarch64.app.tar.gz",
+        ] {
+            assert!(
+                matches!(
+                    asset_name(Path::new(path), "3.0.0-alpha.99"),
+                    Err(ArchiveError::Filename)
+                ),
+                "{path}"
+            );
+        }
+        assert!(matches!(
+            asset_name(Path::new("x-3.0.0-alpha.99.app.tar.gz"), "3.0.0-alpha.99"),
+            Err(ArchiveError::NotCanonical(_))
+        ));
         // The asset is the file's name, not the path to it.
         assert_eq!(
             asset_name(

@@ -13,7 +13,7 @@ use serde_json::Value;
 use crate::failure::Failure;
 
 /// A channel of releases: every release is alpha's, a stable one is stable's too.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Channel {
     Alpha,
     Stable,
@@ -64,6 +64,29 @@ impl Version {
     /// Whether it is an alpha: it has a pre-release.
     pub fn is_prerelease(&self) -> bool {
         self.pre.is_some()
+    }
+
+    /// Whether the text is the one canonical way to write its version: no leading zero in a
+    /// number, as the app's own parser requires of what a feed names.
+    pub fn is_canonical(&self) -> bool {
+        let plain = |digits: &str| digits == "0" || !digits.starts_with('0');
+        let core = self.text.split('-').next().unwrap_or_default();
+        // The app's parser holds each number of the core to a u64.
+        core.split('.')
+            .all(|digits| plain(digits) && digits.parse::<u64>().is_ok())
+            && self
+                .pre
+                .iter()
+                .flatten()
+                .all(|id| !id.is_empty() && (!is_number(id) || plain(id)))
+    }
+
+    /// Whether the first identifier of its pre-release is `word`.
+    pub fn first_identifier_is(&self, word: &str) -> bool {
+        self.pre
+            .as_ref()
+            .and_then(|pre| pre.first())
+            .is_some_and(|first| first == word)
     }
 
     /// The channels a release belongs to: every release is alpha's, a stable
