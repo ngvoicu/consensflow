@@ -120,7 +120,11 @@ pub(crate) fn author_of(store: &Store, task: &TaskRow) -> Result<ParticipantRow,
 /// did (the human's, a chief's of old). *Why:* the gate's promise is that one agent's words reach
 /// no other agent before the person lets them go; a chief that inherits a removed lead's task
 /// sees its number and state, and its words once approved.
-pub(crate) fn sees_brief(store: &Store, task: &TaskRow, by: Actor<'_>) -> Result<bool, LedgerError> {
+pub(crate) fn sees_brief(
+    store: &Store,
+    task: &TaskRow,
+    by: Actor<'_>,
+) -> Result<bool, LedgerError> {
     let Actor::Window(window) = by else {
         return Ok(true);
     };

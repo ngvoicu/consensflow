@@ -222,9 +222,18 @@ async fn a_lead_s_brief_waiting_for_approval_is_seen_by_the_lead_alone() {
     let (lead, own) = lead_with_a_window(&scene);
     let (_, sibling) = lead_with_a_window(&scene);
     let (leads, _) = given(&scene, &lead, "zeus", "Lexer");
-    assert!(sees(&scene, &own, leads, "Lexer").await, "its author sees it");
-    assert!(!sees(&scene, &scene.chief, leads, "Lexer").await, "the chief does not");
-    assert!(!sees(&scene, &sibling, leads, "Lexer").await, "nor another lead");
+    assert!(
+        sees(&scene, &own, leads, "Lexer").await,
+        "its author sees it"
+    );
+    assert!(
+        !sees(&scene, &scene.chief, leads, "Lexer").await,
+        "the chief does not"
+    );
+    assert!(
+        !sees(&scene, &sibling, leads, "Lexer").await,
+        "nor another lead"
+    );
 }
 
 #[tokio::test]
@@ -275,7 +284,10 @@ async fn a_removed_lead_s_gated_brief_is_the_chief_s_by_number_and_its_words_onc
     }
     let (status, said) = get(&scene, &scene.chief, &number.to_string()).await;
     assert_eq!(status, 200);
-    assert_eq!((&said["task"]["number"], &said["task"]["state"]), (&json!(number), &json!("queued")));
+    assert_eq!(
+        (&said["task"]["number"], &said["task"]["state"]),
+        (&json!(number), &json!("queued"))
+    );
     assert!(!sees(&scene, &scene.chief, number, "Lexer").await);
     scene
         .context

@@ -26,7 +26,11 @@ fn a_lead(w: &mut World) -> String {
 }
 
 fn asked(from: &str, needs: &[i64], before: &[i64]) -> NewTask {
-    let numbers = |list: &[i64]| list.iter().map(|n| u64::try_from(*n).expect("a number")).collect();
+    let numbers = |list: &[i64]| {
+        list.iter()
+            .map(|n| u64::try_from(*n).expect("a number"))
+            .collect()
+    };
     NewTask {
         from: from.into(),
         pool: Some("worker".into()),
@@ -121,13 +125,23 @@ fn a_need_on_another_s_task_waits_for_it_and_its_owner_takes_it_away() {
     let lead = a_lead(&mut w);
     let chiefs = open_for(&mut w, "chief", &[]);
     let mine = open_for(&mut w, &lead, &[chiefs]);
-    assert_eq!(needs_of(&w, mine), [chiefs], "the lead's task waits for the chief's");
+    assert_eq!(
+        needs_of(&w, mine),
+        [chiefs],
+        "the lead's task waits for the chief's"
+    );
     w.ledger
         .edit_task_with(
             w.project,
             mine,
             &lead,
-            &edit_links(Some(Links::Change { add: Vec::new(), remove: vec![chiefs] }), None),
+            &edit_links(
+                Some(Links::Change {
+                    add: Vec::new(),
+                    remove: vec![chiefs],
+                }),
+                None,
+            ),
         )
         .expect("its owner takes its need away");
     assert!(needs_of(&w, mine).is_empty());
@@ -148,7 +162,10 @@ fn an_edit_that_would_drop_another_owner_s_need_is_refused_and_the_need_stays() 
     for edit in [
         Links::Set(Vec::new()),
         Links::Set(vec![own]),
-        Links::Change { add: Vec::new(), remove: vec![waiter] },
+        Links::Change {
+            add: Vec::new(),
+            remove: vec![waiter],
+        },
     ] {
         assert_eq!(
             refused(w.ledger.edit_task_with(
@@ -196,11 +213,17 @@ fn a_before_on_another_s_task_is_refused_when_a_task_is_added_and_when_one_is_ed
     let mine = open_for(&mut w, &lead, &[]);
     let before = counts(&mut w);
     assert_eq!(
-        refused(w.ledger.create_task(w.project, &asked(&lead, &[], &[chiefs]))),
+        refused(
+            w.ledger
+                .create_task(w.project, &asked(&lead, &[], &[chiefs]))
+        ),
         not_yours(chiefs, "chief", "chief")
     );
     assert_eq!(
-        refused(w.ledger.create_task(w.project, &asked(&lead, &[], &[humans]))),
+        refused(
+            w.ledger
+                .create_task(w.project, &asked(&lead, &[], &[humans]))
+        ),
         not_yours(humans, "human", "chief")
     );
     assert_eq!(
@@ -208,7 +231,13 @@ fn a_before_on_another_s_task_is_refused_when_a_task_is_added_and_when_one_is_ed
             w.project,
             mine,
             &lead,
-            &edit_links(None, Some(Links::Change { add: vec![chiefs], remove: Vec::new() })),
+            &edit_links(
+                None,
+                Some(Links::Change {
+                    add: vec![chiefs],
+                    remove: Vec::new()
+                })
+            ),
         )),
         not_yours(chiefs, "chief", "chief")
     );
@@ -220,7 +249,10 @@ fn a_before_on_another_s_task_is_refused_when_a_task_is_added_and_when_one_is_ed
         .create_task(w.project, &asked("chief", &[], &[chiefs, humans]))
         .expect("the chief's before on its own task and the human's");
     assert_eq!(
-        refused(w.ledger.create_task(w.project, &asked("chief", &[], &[mine]))),
+        refused(
+            w.ledger
+                .create_task(w.project, &asked("chief", &[], &[mine]))
+        ),
         not_yours(mine, &lead, &lead)
     );
 }
@@ -241,7 +273,9 @@ fn an_after_on_another_s_task_is_refused_and_its_decider_s_is_given() {
         refused(w.ledger.create_task(w.project, &follow_up(&lead, chiefs))),
         (
             "not-yours-to-decide".to_owned(),
-            format!("T-{chiefs} was added by @chief: a follow-up for its window is @chief's to add")
+            format!(
+                "T-{chiefs} was added by @chief: a follow-up for its window is @chief's to add"
+            )
         )
     );
     assert_eq!(counts(&mut w), before, "nothing is written");
@@ -253,7 +287,9 @@ fn an_after_on_another_s_task_is_refused_and_its_decider_s_is_given() {
         refused(w.ledger.create_task(w.project, &follow_up("chief", leads))),
         (
             "not-yours-to-decide".to_owned(),
-            format!("T-{leads} was added by @{lead}: a follow-up for its window is @{lead}'s to add")
+            format!(
+                "T-{leads} was added by @{lead}: a follow-up for its window is @{lead}'s to add"
+            )
         )
     );
     // An unknown task is refused as on main, before whose it is is asked.
