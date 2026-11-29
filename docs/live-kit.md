@@ -251,7 +251,7 @@ A few controls must use the login store of the account itself, not a copy:
 - **The login renewal** (Claude Code alone). When its login has run short, the
   kit runs Claude Code once on the account's own login, with a one-word prompt,
   no tools and no saved session, so it renews its own token. A Pi login that has
-  run short refuses the run; send one message on that provider in `pi`.
+  run short refuses the run; send one message on the provider the refusal names, in `pi`.
 - **The Keychain control** (macOS, `cargo xtask live keychain`). It checks what
   Claude Code leaves in the login Keychain, by making items of its own and
   deleting them. It spends no quota: Claude Code talks to a model server of the

@@ -126,6 +126,7 @@ fn a_login_that_runs_short_is_refused_in_the_fixed_words() {
     assert_eq!(
         said,
         PiSaid::Short {
+            provider: "openai",
             left: hours(3),
             needs: hours(4)
         }
@@ -135,8 +136,10 @@ fn a_login_that_runs_short_is_refused_in_the_fixed_words() {
         words.contains("has 3 h left") && words.contains("needs 4 h"),
         "{words}"
     );
+    // The provider is named: a person with two logins of one family cannot tell which it is.
     assert!(
-        words.contains("send one message on that provider in pi"),
+        words.starts_with("Pi's login for openai has")
+            && words.contains("send one message on openai in pi"),
         "{words}"
     );
     assert!(!words.contains("DECOY"), "{words}");

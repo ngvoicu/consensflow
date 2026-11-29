@@ -998,6 +998,37 @@ fn a_refused_seed_ends_on_the_guards_line() {
     assert_eq!(guard_lines(&said).len(), 1, "{said:?}");
 }
 
+/// T-2466, seen live: a login with no time left is refused at the seed's time check, after the
+/// first look and before anything is installed, and that way out ends on the guard's line too.
+#[test]
+fn a_login_that_has_run_short_ends_on_the_guards_line() {
+    let owner = Owner::new();
+    let now = jiff::Timestamp::now().as_millisecond();
+    crate::door::write(
+        owner.path(".pi/agent/auth.json"),
+        json!({ "openai": { "type": "oauth", "access": ACCESS, "refresh": REFRESH, "expires": now } })
+            .to_string(),
+    )
+    .unwrap();
+    let (refused, said) = crate::live::capturing(|| {
+        Isolation::pi_before_on(
+            owner.home.path(),
+            owner.path(".pi/agent"),
+            &["openai/gpt".to_owned()],
+            Duration::from_secs(10 * 60),
+        )
+        .map(|_| ())
+        .unwrap_err()
+        .to_string()
+    });
+    assert!(
+        refused.contains("Pi's login for openai has 0 min left, and the run needs 20 min"),
+        "{refused}"
+    );
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(said[0], PI_FOLDER_AS_IT_WAS);
+}
+
 /// T-2462 finding 16: a home of the windows' that cannot be made (its folder's place is a file)
 /// ends on the guard's line, said once, though no home was made to compare.
 #[test]
@@ -1333,8 +1364,7 @@ fn a_short_pi_login_is_refused_in_the_fixed_words_and_no_pi_starts() {
         .unwrap_err()
         .to_string();
     assert!(
-        said.contains("has 30 min left")
-            && said.contains("send one message on that provider in pi"),
+        said.contains("has 30 min left") && said.contains("send one message on openai in pi"),
         "{said}"
     );
     assert!(!log.exists(), "a Pi was started");
@@ -1372,10 +1402,7 @@ fn a_pi_login_with_forty_two_minutes_left_runs_a_case_of_ten_minutes_and_not_one
     // sending one message on that provider in pi (the kit renews no Pi login).
     assert!(said.contains("has 42 min left"), "{said}");
     assert!(said.contains("the run needs 1 h 10 min"), "{said}");
-    assert!(
-        said.contains("send one message on that provider in pi"),
-        "{said}"
-    );
+    assert!(said.contains("send one message on openai in pi"), "{said}");
     assert!(!said_anywhere(&said), "{said}");
 }
 

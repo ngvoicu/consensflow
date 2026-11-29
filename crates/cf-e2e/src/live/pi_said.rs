@@ -273,8 +273,12 @@ pub enum PiSaid {
     KeyIsCommand,
     /// The stored key holds a variable.
     KeyHoldsVariable,
-    /// The login runs short of the run.
-    Short { left: Duration, needs: Duration },
+    /// The login runs short of the run, that of `provider` (a name of Pi's own catalog).
+    Short {
+        provider: &'static str,
+        left: Duration,
+        needs: Duration,
+    },
     /// The stored login is of a shape the kit does not take.
     LoginShape,
     /// The login a run is on, said before anything is installed.
@@ -435,9 +439,13 @@ impl fmt::Display for PiSaid {
                 out,
                 "Pi's stored key for that provider holds a variable, which a kit window would not find; a kit run takes a key Pi stores whole"
             ),
-            Self::Short { left, needs } => write!(
+            Self::Short {
+                provider,
+                left,
+                needs,
+            } => write!(
                 out,
-                "Pi's login for that provider has {} left, and the run needs {}: send one message on that provider in pi (Pi renews a login when it uses it), then run again",
+                "Pi's login for {provider} has {} left, and the run needs {}: send one message on {provider} in pi (Pi renews a login when it uses it), then run again",
                 span(*left),
                 span(*needs)
             ),
