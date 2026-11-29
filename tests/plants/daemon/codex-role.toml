@@ -1196,11 +1196,8 @@ runs = ["engine-role-change"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/dispatcher.rs"
-find = '''        if let Some(prelude) = owed {
-            let own = record.window.borrow().own_exit_of(pane).is_some();
-            self.settle_exited_launch(&record, &project, &participant, &prelude, &because, own)?;
-        }'''
-replace = '''        let _ = owed;'''
+find = '''            self.settle_exited_launch(&record, &project, &participant, &prelude, &said, own)?;'''
+replace = '''            let _ = (&prelude, &said, own);'''
 
 [[plant]]
 name = "codex role: a chief's window that exits before the role was told closes its project"

@@ -225,7 +225,10 @@ find = '''
         let leads = resumed.participants.iter().filter(|p| is_lead(p));
         for coordinator in chief.into_iter().chain(leads) {
             // The human asks for it now: one that failed before is tried at once.
-            self.record_of(coordinator.id).window.borrow_mut().relaunch = None;
+            let record = self.record_of(coordinator.id);
+            record.window.borrow_mut().relaunch = None;
+            // A reopen the person asked for before the Close ended with it.
+            record.window.borrow_mut().asked_open = false;
             self.open_soon(coordinator.id, Some(Coming::Coordinator))
                 .await;
         }
@@ -243,7 +246,10 @@ replace = '''
         let leads = resumed.participants.iter().filter(|p| is_lead(p));
         for coordinator in chief.into_iter().chain(leads) {
             // The human asks for it now: one that failed before is tried at once.
-            self.record_of(coordinator.id).window.borrow_mut().relaunch = None;
+            let record = self.record_of(coordinator.id);
+            record.window.borrow_mut().relaunch = None;
+            // A reopen the person asked for before the Close ended with it.
+            record.window.borrow_mut().asked_open = false;
             self.open_soon(coordinator.id, Some(Coming::Coordinator))
                 .await;
         }'''

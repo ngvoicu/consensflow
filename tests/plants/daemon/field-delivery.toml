@@ -226,8 +226,8 @@ runs = ["fd-engine"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/deliveries.rs"
-find = '''ConsensFlow may be misreading it, and the chief's inbox on the board shows what waits")'''
-replace = '''ConsensFlow may be misreading it, and `cf inbox` shows what waits")'''
+find = '''ConsensFlow may be misreading it, and {whose} inbox on the board shows what waits")'''
+replace = '''ConsensFlow may be misreading it, and `cf inbox` shows what waits, not {whose}")'''
 
 [[plant]]
 name = "field delivery: a hold at the bound is told in the words of a settle that passes"

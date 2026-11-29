@@ -1966,13 +1966,19 @@ runs = ["engine-dispatcher-background"]
 [[plant.edit]]
 file = "crates/cf-engine/src/dispatcher.rs"
 find = """
-                shown.left_running(),
-                shown.possibly_left(),
-            )?;"""
+            if !is_lead(&participant) {
+                self.tell_human_left_running(
+                    &project,
+                    &participant,
+                    shown.left_running(),
+                    shown.possibly_left(),"""
 replace = """
-                &[],
-                &[],
-            )?;"""
+            if !is_lead(&participant) {
+                self.tell_human_left_running(
+                    &project,
+                    &participant,
+                    &[],
+                    &[],"""
 
 [[plant]]
 name = "background: the pause note says the work its window's close ended still runs"
