@@ -325,10 +325,13 @@ impl Launcher {
             .as_ref()
             .and_then(|_| there(path, path.real(), unseen));
         let bytes = match &ends_at {
-            Some(real) if there(path, real.meta(), unseen).is_some_and(|end| end.is_file()) => {
-                Bytes::of(real, unseen)
-            }
-            _ => None,
+            // A file it ends at; one that cannot be looked at is noted, as everything is.
+            Some(real) => match there(path, real.meta(), unseen) {
+                Some(end) if end.file_type().is_dir() => None,
+                Some(_) => Bytes::of(real, unseen),
+                None => None,
+            },
+            None => None,
         };
         Self {
             present: found.is_some(),
