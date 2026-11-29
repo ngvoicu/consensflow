@@ -45,6 +45,7 @@ k4-search = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::machi
 k4-tools = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::own_pi::tests::the_installs_search_for_node"]
 k4-teardown = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::launcher::tests::links::a_run_launcher_replaced"]
 k4-words = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::tests::a_flag_given_more_than_once"]
+k4-identity = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "matrix::evidence::tests::a_runs_identity"]
 k4-home-guard = ["cargo", "test", "--offline", "-p", "cf-e2e", "--test", "cli", "live_homes::a_test_attribute"]
 
 [[plant]]
@@ -1397,3 +1398,23 @@ platforms = ["macos", "linux"]
 file = "crates/cf-e2e/src/live/ask.rs"
 find = '''        .is_some_and(|op| STARTS_NOTHING.contains(&op));'''
 replace = '''        .is_some_and(|op| op == STARTS_NOTHING[3]);'''
+
+[[plant]]
+name = "kit pi own, round 3 mend 1: the manifest's identity is masked as free text"
+meant = "a_runs_identity_is_written_as_it_is_and_its_free_text_is_masked"
+runs = ["k4-identity"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/matrix/evidence.rs"
+find = '''        self.write_json("manifest.json", &value)'''
+replace = '''        self.json("manifest.json", &value)'''
+
+[[plant]]
+name = "kit pi own, round 3 mend 1: a check's names are masked as free text"
+meant = "a_runs_identity_is_written_as_it_is_and_its_free_text_is_masked"
+runs = ["k4-identity"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/matrix/evidence.rs"
+find = '''        self.write_json("checks.json", &rows)?;'''
+replace = '''        self.json("checks.json", &rows)?;'''

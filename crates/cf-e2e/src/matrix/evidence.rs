@@ -198,14 +198,27 @@ impl Evidence {
         Ok(Self { folder })
     }
 
+    /// Writes the run's manifest: what the kit itself records of the run (its id, its source,
+    /// its seats, its scenario, its counts), which a replay reads back as written, so with no
+    /// masking but of a value of the run's login ([`crate::live::pi_kept::without_login_values`]).
+    pub fn manifest(&self, value: &Value) -> Result {
+        let mut value = value.clone();
+        crate::live::pi_kept::without_login_values_in(&mut value);
+        self.write_json("manifest.json", &value)
+    }
+
+    fn write_json(&self, name: &str, value: &Value) -> Result {
+        let text = serde_json::to_string_pretty(value)
+            .map_err(|failed| Error::Daemon(format!("{name}: {failed}")))?;
+        self.write(name, &format!("{text}\n"))
+    }
+
     /// Writes `value` as `name` (pretty JSON), the folder made first, its texts masked
     /// ([`crate::live::pi_kept::mask_value`]).
     pub fn json(&self, name: &str, value: &Value) -> Result {
         let mut value = value.clone();
         crate::live::pi_kept::mask_value(&mut value);
-        let text = serde_json::to_string_pretty(&value)
-            .map_err(|failed| Error::Daemon(format!("{name}: {failed}")))?;
-        self.write(name, &format!("{text}\n"))
+        self.write_json(name, &value)
     }
 
     /// Writes `text` as `name`, masked ([`crate::live::pi_kept::masked_report`]).
@@ -225,13 +238,28 @@ impl Evidence {
     /// fail on today's main by design (each until the work its detail names lands), said apart
     /// and never as passes.
     pub fn checks(&self, checks: &[Check], known: &[Check]) -> Result {
+        // What a check saw is free text, and masked; whose it was and which it was are the
+        // case's own names, written as they are.
+        let seen = |checks: &[Check]| -> Vec<Check> {
+            checks
+                .iter()
+                .map(|check| Check {
+                    detail: crate::live::pi_kept::masked_report(&check.detail),
+                    ..check.clone()
+                })
+                .collect()
+        };
+        let (checks, known) = (seen(checks), seen(known));
+        let (checks, known) = (checks.as_slice(), known.as_slice());
         let row = |check: &Check, known: bool| json!({ "who": check.who, "what": check.what, "ok": check.ok, "known": known, "detail": check.detail });
         let rows: Vec<Value> = checks
             .iter()
             .map(|check| row(check, false))
             .chain(known.iter().map(|check| row(check, true)))
             .collect();
-        self.json("checks.json", &Value::Array(rows))?;
+        let mut rows = Value::Array(rows);
+        crate::live::pi_kept::without_login_values_in(&mut rows);
+        self.write_json("checks.json", &rows)?;
         let failed = checks.iter().filter(|check| !check.ok).count();
         let mut text = format!(
             "{}: {} of {} checks held{}\n\n{}\n",
@@ -255,7 +283,10 @@ impl Evidence {
                 crate::live::report::table(known)
             ));
         }
-        self.text("verdict.txt", &text)
+        self.write(
+            "verdict.txt",
+            &crate::live::pi_kept::without_login_values(&text),
+        )
     }
 }
 
@@ -596,6 +627,58 @@ mod tests {
         )
         .unwrap();
         assert_eq!(rows[0]["n"], 3, "{rows}");
+    }
+
+    /// T-2473: what identifies a run is written as it is, in its manifest and its checks, for a
+    /// replay reads it back: a run id, a commit, a case's name, a count. A value of the run's
+    /// login is taken out of them all the same, and the free text of a check is masked.
+    #[test]
+    fn a_runs_identity_is_written_as_it_is_and_its_free_text_is_masked() {
+        const HELD: &str = "zq-identity-held-value-with-no-shape";
+        crate::live::pi_kept::hold(HELD);
+        let reports = crate::door::made("cf-test-").unwrap();
+        let evidence = Evidence::under(reports.path(), "r1").unwrap();
+        let run = "20261129T145437Z-stand-ins-field-recap-not-typed-55361-49-4744ei";
+        let commit = "6cdf6cd6fe8a2abb5eaa3d5b9bb7c82338fe3211";
+        let manifest = json!({
+            "run": run,
+            "replayOf": run,
+            "source": { "commit": commit, "changed": false },
+            "scenario": { "name": "field-recap-not-typed", "version": 3 },
+            "turns": 7,
+            "project": HELD,
+        });
+        evidence.manifest(&manifest).unwrap();
+        let read = |name: &str| -> Value {
+            serde_json::from_str(
+                &std::fs::read_to_string(reports.path().join("r1").join(name)).unwrap(),
+            )
+            .unwrap()
+        };
+        let written = read("manifest.json");
+        for field in ["run", "replayOf", "source", "scenario", "turns"] {
+            assert_eq!(written[field], manifest[field], "{field}");
+        }
+        assert!(!written["project"].to_string().contains(HELD), "{written}");
+        let long = "the-field-recap-case-with-a-long-name-and-a-count-24-of-it";
+        evidence
+            .checks(
+                &[Check::failed(
+                    long,
+                    long,
+                    format!("said password=\"two words\" {HELD}"),
+                )],
+                &[],
+            )
+            .unwrap();
+        let rows = read("checks.json");
+        assert_eq!(rows[0]["who"], long);
+        assert_eq!(rows[0]["what"], long);
+        let detail = rows[0]["detail"].to_string();
+        assert!(
+            !detail.contains(HELD) && !detail.contains("two words"),
+            "{detail}"
+        );
     }
 
     #[test]

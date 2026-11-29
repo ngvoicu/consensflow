@@ -153,6 +153,23 @@ fn masked_line(line: &str) -> String {
     }
 }
 
+/// `text` with the run's login values taken out and nothing else: for what identifies a run (a
+/// run id, a commit, a case's name, a path of the run's), which a replay or a reader takes back
+/// as written. The shape rules of the product's masker take a long name with digits for a token.
+pub fn without_login_values(text: &str) -> String {
+    without_held(text, &held())
+}
+
+/// [`without_login_values`] of every text of `value`.
+pub fn without_login_values_in(value: &mut Value) {
+    match value {
+        Value::String(text) => *text = without_login_values(text),
+        Value::Array(items) => items.iter_mut().for_each(without_login_values_in),
+        Value::Object(fields) => fields.values_mut().for_each(without_login_values_in),
+        _ => {}
+    }
+}
+
 /// A key of a JSON object that is a credential's name.
 #[allow(clippy::expect_used)]
 static NAMED_KEY: LazyLock<Regex> = LazyLock::new(|| {
