@@ -619,6 +619,14 @@ mod shell {
                 let _ = lines.send(line);
             }
         });
+        // It is `cat` that is stalled, so it has to be `cat` first: macOS can lose a stop that
+        // comes while a program is still becoming another (the shell's `exec`), and the answer
+        // then comes at once.
+        program.send("ready\n");
+        assert_eq!(
+            heard.recv_timeout(Duration::from_secs(10)).unwrap(),
+            "ready"
+        );
         let span = Duration::from_millis(500);
         let stalled = Instant::now();
         stall(program.id(), span).unwrap();
