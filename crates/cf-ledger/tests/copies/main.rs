@@ -5,6 +5,7 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
+mod delete;
 mod fixture;
 mod migration;
 mod needs;

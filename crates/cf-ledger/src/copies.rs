@@ -32,7 +32,10 @@ pub struct CopyRow {
     pub base: Option<String>,
     pub named_at: Option<String>,
     pub made_at: Option<String>,
+    /// What the making that stands carried in.
     pub carried: Vec<Carried>,
+    /// Every path any making carried in.
+    pub carried_ever: Vec<String>,
     pub removed_at: Option<String>,
     pub created_at: String,
 }
@@ -53,8 +56,17 @@ pub struct Carried {
     pub sha256: Option<String>,
 }
 
+fn json<T: serde::de::DeserializeOwned>(
+    row: &rusqlite::Row<'_>,
+    column: &str,
+) -> rusqlite::Result<T> {
+    let text: String = row.get(column)?;
+    serde_json::from_str(&text).map_err(|cause| {
+        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(cause))
+    })
+}
+
 fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<CopyRow> {
-    let carried: String = row.get("carried")?;
     Ok(CopyRow {
         id: row.get("id")?,
         project_id: row.get("project_id")?,
@@ -68,13 +80,8 @@ fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<CopyRow> {
         base: row.get("base")?,
         named_at: row.get("named_at")?,
         made_at: row.get("made_at")?,
-        carried: serde_json::from_str(&carried).map_err(|cause| {
-            rusqlite::Error::FromSqlConversionFailure(
-                0,
-                rusqlite::types::Type::Text,
-                Box::new(cause),
-            )
-        })?,
+        carried: json(row, "carried")?,
+        carried_ever: json(row, "carried_ever")?,
         removed_at: row.get("removed_at")?,
         created_at: row.get("created_at")?,
     })
@@ -130,19 +137,31 @@ pub(crate) fn copy_made(
     id: i64,
     carried: &[Carried],
 ) -> Result<CopyRow, LedgerError> {
-    let carried = serde_json::to_string(carried)?;
     store.write(|store| {
-        if copy(store, id)?.named_at.is_none() {
+        let before = copy(store, id)?;
+        if before.named_at.is_none() {
             return Err(LedgerError::refused_with(
                 "copy-not-named",
                 format!("copy {id} has no names yet: it is named before it is made"),
                 409,
             ));
         }
+        let mut ever = before.carried_ever;
+        for file in carried {
+            if !ever.contains(&file.path) {
+                ever.push(file.path.clone());
+            }
+        }
         let at = store.at();
         store.db.execute(
-            "UPDATE copy SET made_at = ?, carried = ?, removed_at = NULL WHERE id = ?",
-            params![at, carried, id],
+            "UPDATE copy SET made_at = ?, carried = ?, carried_ever = ?, removed_at = NULL
+              WHERE id = ?",
+            params![
+                at,
+                serde_json::to_string(carried)?,
+                serde_json::to_string(&ever)?,
+                id
+            ],
         )?;
         copy(store, id)
     })
@@ -154,9 +173,9 @@ pub(crate) fn carried_paths(store: &Store, id: i64) -> Result<Vec<String>, Ledge
     let mut next = Some(id);
     while let Some(id) = next {
         let copy = copy(store, id)?;
-        for carried in copy.carried {
-            if !paths.contains(&carried.path) {
-                paths.push(carried.path);
+        for path in copy.carried_ever {
+            if !paths.contains(&path) {
+                paths.push(path);
             }
         }
         next = copy.from_copy_id;

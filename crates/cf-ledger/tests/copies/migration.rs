@@ -221,13 +221,32 @@ fn the_migration_keeps_each_index_and_trigger_and_adds_its_own() {
     assert_eq!(
         new,
         [
+            "copy_carried_kept",
+            "copy_from",
+            "copy_into",
             "copy_named_once",
+            "copy_project",
+            "copy_source_fixed",
             "copy_target_fixed",
+            "copy_written_once",
+            "feature_check_by",
+            "feature_check_evidence",
+            "feature_check_feature",
             "feature_check_kept",
+            "feature_check_recorded",
             "feature_check_stays",
+            "feature_check_written_once",
+            "feature_copy",
+            "feature_landing_by",
+            "feature_landing_feature",
             "feature_landing_kept",
             "feature_landing_stays",
+            "feature_landing_written_once",
+            "participant_copy",
             "participant_copy_fixed",
+            "task_copy",
+            "task_feature",
+            "task_of_task",
         ]
     );
 }

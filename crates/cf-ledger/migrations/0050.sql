@@ -27,7 +27,10 @@ CREATE TABLE copy (
   base TEXT,
   named_at TEXT,
   made_at TEXT,
+  -- What the making that stands carried in, each file with its hash: what a Remove compares.
   carried TEXT NOT NULL DEFAULT '[]',
+  -- Every path any making carried in: a branch keeps what an earlier one put there.
+  carried_ever TEXT NOT NULL DEFAULT '[]',
   busy TEXT CONSTRAINT copy_busy_check CHECK (busy IN ('accept', 'remove', 'land')),
   busy_task INTEGER,
   busy_result INTEGER,
@@ -59,13 +62,26 @@ ALTER TABLE task ADD COLUMN feature_id INTEGER
 CREATE TRIGGER participant_copy_fixed BEFORE UPDATE OF copy_id ON participant
   WHEN NEW.copy_id IS NOT OLD.copy_id
   BEGIN SELECT RAISE(ABORT, 'a session never changes folder'); END;
-CREATE TRIGGER copy_named_once BEFORE UPDATE OF folder, branch, base ON copy
+CREATE TRIGGER copy_named_once BEFORE UPDATE OF folder, branch, base, named_at ON copy
   WHEN OLD.named_at IS NOT NULL
-   AND (NEW.folder IS NOT OLD.folder OR NEW.branch IS NOT OLD.branch OR NEW.base IS NOT OLD.base)
+   AND (NEW.folder IS NOT OLD.folder OR NEW.branch IS NOT OLD.branch OR NEW.base IS NOT OLD.base
+        OR NEW.named_at IS NOT OLD.named_at)
   BEGIN SELECT RAISE(ABORT, 'a copy keeps its folder, its branch and its base'); END;
 CREATE TRIGGER copy_target_fixed BEFORE UPDATE OF into_copy_id ON copy
   WHEN NEW.into_copy_id IS NOT OLD.into_copy_id
   BEGIN SELECT RAISE(ABORT, 'a copy keeps where it is brought into'); END;
+CREATE TRIGGER copy_source_fixed BEFORE UPDATE OF from_copy_id, start_from ON copy
+  WHEN NEW.from_copy_id IS NOT OLD.from_copy_id OR NEW.start_from IS NOT OLD.start_from
+  BEGIN SELECT RAISE(ABORT, 'a copy keeps where it starts from'); END;
+CREATE TRIGGER copy_carried_kept BEFORE UPDATE OF carried_ever ON copy
+  WHEN EXISTS (SELECT 1 FROM json_each(OLD.carried_ever) AS had
+    WHERE had.value NOT IN (SELECT value FROM json_each(NEW.carried_ever)))
+  BEGIN SELECT RAISE(ABORT, 'a copy keeps every path it was given'); END;
+-- A REPLACE takes the old row away with no delete trigger run: an id that is there is refused
+-- before the conflict is. A row that asks for no id has none here.
+CREATE TRIGGER copy_written_once BEFORE INSERT ON copy
+  WHEN EXISTS (SELECT 1 FROM copy WHERE id = NEW.id)
+  BEGIN SELECT RAISE(ABORT, 'a copy is written once'); END;
 
 -- A feature is a task assigned to its owner, with this row beside it.
 CREATE TABLE feature (
@@ -115,6 +131,12 @@ CREATE TRIGGER feature_check_kept BEFORE UPDATE ON feature_check
     AND NEW.result IS OLD.result AND NEW.by_id IS OLD.by_id AND NEW.words IS OLD.words
     AND NEW.recorded_by_id IS OLD.recorded_by_id AND NEW.at IS OLD.at)
   BEGIN SELECT RAISE(ABORT, 'a check is kept as it was recorded'); END;
+CREATE TRIGGER feature_landing_written_once BEFORE INSERT ON feature_landing
+  WHEN EXISTS (SELECT 1 FROM feature_landing WHERE id = NEW.id)
+  BEGIN SELECT RAISE(ABORT, 'a landing is kept as it happened'); END;
+CREATE TRIGGER feature_check_written_once BEFORE INSERT ON feature_check
+  WHEN EXISTS (SELECT 1 FROM feature_check WHERE id = NEW.id)
+  BEGIN SELECT RAISE(ABORT, 'a check is kept as it was recorded'); END;
 -- Deleted only with its feature: by then the feature's own row is gone.
 CREATE TRIGGER feature_landing_stays BEFORE DELETE ON feature_landing
   WHEN EXISTS (SELECT 1 FROM task WHERE id = OLD.feature_id)
@@ -122,3 +144,21 @@ CREATE TRIGGER feature_landing_stays BEFORE DELETE ON feature_landing
 CREATE TRIGGER feature_check_stays BEFORE DELETE ON feature_check
   WHEN EXISTS (SELECT 1 FROM task WHERE id = OLD.feature_id)
   BEGIN SELECT RAISE(ABORT, 'a check is kept as it was recorded'); END;
+
+-- Every reference above is found by an index. A delete looks for the rows that name each row
+-- it takes: without one, a project's delete reads the whole table once for every task.
+CREATE INDEX task_of_task ON task (of_task) WHERE of_task IS NOT NULL;
+CREATE INDEX task_feature ON task (feature_id) WHERE feature_id IS NOT NULL;
+CREATE INDEX task_copy ON task (copy_id) WHERE copy_id IS NOT NULL;
+CREATE INDEX participant_copy ON participant (copy_id) WHERE copy_id IS NOT NULL;
+CREATE INDEX copy_project ON copy (project_id);
+CREATE INDEX copy_from ON copy (from_copy_id) WHERE from_copy_id IS NOT NULL;
+CREATE INDEX copy_into ON copy (into_copy_id) WHERE into_copy_id IS NOT NULL;
+CREATE INDEX feature_copy ON feature (copy_id) WHERE copy_id IS NOT NULL;
+CREATE INDEX feature_landing_feature ON feature_landing (feature_id);
+CREATE INDEX feature_landing_by ON feature_landing (by_id);
+CREATE INDEX feature_check_feature ON feature_check (feature_id);
+CREATE INDEX feature_check_by ON feature_check (by_id);
+CREATE INDEX feature_check_recorded ON feature_check (recorded_by_id);
+CREATE INDEX feature_check_evidence ON feature_check (evidence_task_id)
+  WHERE evidence_task_id IS NOT NULL;

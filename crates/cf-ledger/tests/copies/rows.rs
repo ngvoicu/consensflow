@@ -244,3 +244,87 @@ fn a_project_with_copies_a_feature_and_a_check_deletes_whole() {
         0
     );
 }
+
+#[test]
+fn a_landing_and_a_check_are_never_written_over() {
+    let db = seeded();
+    for (sql, words) in [
+        ("INSERT OR REPLACE INTO feature_landing (id, feature_id, head, branch, target_was, by_id, at)
+            VALUES (1, 4, 'other', 'main', 'def', 3, 'x')", "a landing is kept as it happened"),
+        ("REPLACE INTO feature_check (id, feature_id, head, result, by_id, words, recorded_by_id, at)
+            VALUES (2, 4, 'abc', 'passed', 2, 'ran it', 2, 'x')", "a check is kept as it was recorded"),
+        ("INSERT OR IGNORE INTO feature_check (id, feature_id, head, result, by_id, words, recorded_by_id, at)
+            VALUES (2, 4, 'abc', 'passed', 2, 'ran it', 2, 'x')", "a check is kept as it was recorded"),
+        ("UPDATE OR REPLACE feature_landing SET id = 1 WHERE id = 1", "a landing is kept as it happened"),
+    ] {
+        refused(&db, sql, words);
+    }
+    // The next row is written as any is.
+    db.execute_batch(
+        "INSERT INTO feature_landing (feature_id, head, branch, target_was, by_id, at)
+           VALUES (4, 'ghi', 'main', 'abc', 3, 'x');
+         INSERT INTO feature_check (feature_id, head, result, by_id, words, recorded_by_id, at)
+           VALUES (4, 'ghi', 'passed', 2, 'ran it', 2, 'x');",
+    )
+    .expect("another landing and another check");
+    let (head, result): (String, String) = db
+        .query_row(
+            "SELECT (SELECT head FROM feature_landing WHERE id = 1),
+                    (SELECT result FROM feature_check WHERE id = 2)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("read");
+    assert_eq!((head.as_str(), result.as_str()), ("abc", "failed"));
+}
+
+#[test]
+fn a_copy_keeps_where_it_starts_from_and_that_it_was_named() {
+    let db = seeded();
+    // From the write: before any name.
+    let starts = "a copy keeps where it starts from";
+    refused(&db, "UPDATE copy SET from_copy_id = 2 WHERE id = 2", starts);
+    refused(
+        &db,
+        "UPDATE copy SET from_copy_id = NULL WHERE id = 2",
+        starts,
+    );
+    refused(
+        &db,
+        "UPDATE copy SET start_from = 'cf/T-9' WHERE id = 2",
+        starts,
+    );
+    db.execute_batch("UPDATE copy SET folder = '/c/T-6', branch = 'cf/T-6', base = 'abc', named_at = 'x' WHERE id = 2")
+        .expect("named");
+    // Named stays named: the folder cannot be freed for a second naming.
+    for named_at in ["NULL", "'y'"] {
+        refused(
+            &db,
+            &format!("UPDATE copy SET named_at = {named_at} WHERE id = 2"),
+            "a copy keeps its folder, its branch and its base",
+        );
+    }
+    // Nor written over whole.
+    refused(
+        &db,
+        "INSERT OR REPLACE INTO copy (id, project_id, task_number, folder, created_at)
+           VALUES (2, 1, 6, '/other', 'x')",
+        "a copy is written once",
+    );
+}
+
+#[test]
+fn a_copys_history_of_carried_paths_only_grows() {
+    let db = seeded();
+    db.execute_batch("UPDATE copy SET carried_ever = '[\"A.txt\"]' WHERE id = 2")
+        .expect("carried");
+    for shrunk in ["[]", "[\"B.txt\"]"] {
+        refused(
+            &db,
+            &format!("UPDATE copy SET carried_ever = '{shrunk}' WHERE id = 2"),
+            "a copy keeps every path it was given",
+        );
+    }
+    db.execute_batch("UPDATE copy SET carried_ever = '[\"A.txt\",\"B.txt\"]' WHERE id = 2")
+        .expect("more");
+}

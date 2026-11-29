@@ -122,6 +122,10 @@ pub fn undo_migration_0050(db: &rusqlite::Connection) -> rusqlite::Result<()> {
          DROP TABLE feature_check;
          DROP TABLE feature_landing;
          DROP TABLE feature;
+         DROP INDEX task_of_task;
+         DROP INDEX task_feature;
+         DROP INDEX task_copy;
+         DROP INDEX participant_copy;
          ALTER TABLE task DROP COLUMN feature_id;
          ALTER TABLE task DROP COLUMN of_task;
          ALTER TABLE task DROP COLUMN brought_at;

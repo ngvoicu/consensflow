@@ -192,3 +192,39 @@ fn a_suspended_project_with_an_accepted_task_a_copy_and_a_feature_deletes() {
         .expect("read");
     assert_eq!(rows, 0);
 }
+
+/// A copy made again carries what is there now; what an earlier making carried is still in
+/// its branch and in those started from it, and is still checked there.
+#[test]
+fn a_copy_made_again_keeps_every_path_it_was_ever_given() {
+    let mut w = world();
+    let (_, copy) = w.feature(true);
+    let copy = copy.expect("the feature's copy");
+    w.ledger.copy_named(copy, &named("cf/T-1")).expect("named");
+    w.ledger
+        .copy_made(copy, &[file("A.txt", "a")])
+        .expect("made");
+    w.set(&format!(
+        "INSERT INTO copy (id, project_id, task_number, from_copy_id, created_at) VALUES (90, {}, 2, {copy}, 'x')",
+        w.project
+    ));
+    assert_eq!(w.ledger.carried_paths(90).expect("paths"), ["A.txt"]);
+    w.set(&format!(
+        "UPDATE copy SET removed_at = 'x' WHERE id = {copy}"
+    ));
+    let again = w
+        .ledger
+        .copy_made(copy, &[file("B.txt", "b")])
+        .expect("made again");
+    // What stands in the folder now, with its hash, is what a Remove compares.
+    assert_eq!(again.carried, [file("B.txt", "b")]);
+    assert_eq!(
+        w.ledger.carried_paths(90).expect("paths"),
+        ["A.txt", "B.txt"]
+    );
+    w.ledger.copy_made(copy, &[]).expect("made with nothing");
+    assert_eq!(
+        w.ledger.carried_paths(copy).expect("paths"),
+        ["A.txt", "B.txt"]
+    );
+}

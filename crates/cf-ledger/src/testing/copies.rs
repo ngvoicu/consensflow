@@ -5,8 +5,8 @@ use rusqlite::{params, OptionalExtension};
 
 use crate::Ledger;
 
-/// The tables and triggers migration 0050 made.
-pub(super) const MADE: [&str; 11] = [
+/// The tables, triggers and indexes migration 0050 made.
+pub(super) const MADE: [&str; 30] = [
     "copy",
     "feature",
     "feature_landing",
@@ -18,6 +18,25 @@ pub(super) const MADE: [&str; 11] = [
     "feature_landing_stays",
     "feature_check_kept",
     "feature_check_stays",
+    "copy_source_fixed",
+    "copy_carried_kept",
+    "copy_written_once",
+    "feature_landing_written_once",
+    "feature_check_written_once",
+    "task_of_task",
+    "task_feature",
+    "task_copy",
+    "participant_copy",
+    "copy_project",
+    "copy_from",
+    "copy_into",
+    "feature_copy",
+    "feature_landing_feature",
+    "feature_landing_by",
+    "feature_check_feature",
+    "feature_check_by",
+    "feature_check_recorded",
+    "feature_check_evidence",
 ];
 
 /// Each column migration 0050 added: its table, its name and its text as the migration wrote
