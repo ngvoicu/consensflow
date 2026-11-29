@@ -111,16 +111,16 @@ fn a_pi_rig_whose_daemon_is_given_npm_config_or_a_node_preload_is_refused() -> O
             "a variable that preloads code into Node is given",
         ),
     ] {
-        let refused = Rig::start(
+        let Err(refused) = Rig::start(
             config()
                 .isolated(Arc::new(OwnPiHome(Arc::clone(&own))))
                 .also_on_path(own.bin())
                 .var("PI_OFFLINE", "1")
                 .daemon_var(name, "/somewhere"),
-        )
-        .err()
-        .map(|said| said.to_string())
-        .unwrap_or_default();
+        ) else {
+            panic!("a rig started whose daemon was given {name}");
+        };
+        let refused = refused.to_string();
         assert!(
             refused.contains("the daemon of a run with a Pi is not started")
                 && refused.contains(words),
