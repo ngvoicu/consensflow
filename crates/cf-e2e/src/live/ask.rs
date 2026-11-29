@@ -93,7 +93,9 @@ fn ask(program: &Path, name: &str, body: &Value) -> Result<Value> {
     question_sealed(&mut body)?;
     let run = Run::new(executable).args(prefix).input(format!("{body}\n"));
     let run = match pi_question(&body) {
-        Some(asked) => pi_helper(run, &body, asked)?,
+        Some(asked) => pi_helper(run, &body, asked, &|env| {
+            super::own_pi::found_by_the_product(env)
+        })?,
         None => run,
     };
     let ran = run.run()?;
@@ -119,26 +121,19 @@ fn kept_if_a_pi_question_failed(
     answer
 }
 
-/// [`pi_helper`] of `run` for the question `body`, for a test of the helper's two environments.
+/// [`pi_helper`] of `run` for the question `body`, for a test of the helper's two environments:
+/// the lookup it is given is the kit's own first `pi` on the path, the product's being a program
+/// only the rig's builds give.
 #[cfg(all(test, unix))]
 pub(crate) fn pi_helper_for(run: Run, body: &Value) -> Result<Run> {
-    pi_helper(run, body, "pi")
-}
-
-/// The product's own lookup of `pi` for `env` ([`super::own_pi::found_by_the_product`]); in a unit
-/// test of the helper, the kit's own first `pi` on the path, the product's being a program only
-/// the rig's builds give.
-fn found_of(env: &[(String, String)]) -> Result<Option<PathBuf>> {
-    // `cfg!`, not the attribute: `tests/cli/live_homes.rs` reads a file up to its first one.
-    if cfg!(test) {
+    pi_helper(run, body, "pi", &|env| {
         let path = env
             .iter()
             .find(|(name, _)| name == "PATH")
             .map(|(_, value)| value.clone())
             .unwrap_or_default();
-        return Ok(crate::process::first_on_path("pi", &path, ".EXE"));
-    }
-    super::own_pi::found_by_the_product(env)
+        Ok(crate::process::first_on_path("pi", &path, ".EXE"))
+    })
 }
 
 /// Whether `body` is a question whose answer starts Pi or names its program (a model read, a
@@ -151,7 +146,14 @@ fn pi_question(body: &Value) -> Option<&'static str> {
 /// The helper of a Pi question, bound to the run's Pi (K4 section 2): the question's own final
 /// environment finds no `pi` but the run's launcher, and so does the helper's own, built apart
 /// from it, and the helper runs in the run's Pi ground. Both are judged before the helper starts.
-fn pi_helper(run: Run, body: &Value, _asked: &'static str) -> Result<Run> {
+/// `found` is where each environment's `pi` is looked up: the product's own, for every question
+/// the kit asks.
+fn pi_helper(
+    run: Run,
+    body: &Value,
+    _asked: &'static str,
+    found: super::own_pi::Lookup<'_, String, String>,
+) -> Result<Run> {
     use super::pi_said::{PathWhy, PiSaid, Starter};
     let question: Vec<(String, String)> = body["env"]
         .as_object()
@@ -175,7 +177,7 @@ fn pi_helper(run: Run, body: &Value, _asked: &'static str) -> Result<Run> {
             why: PathWhy::NotFirst,
         })?;
     super::own_pi::path_holds(&question, Some(&own), None, Starter::Question)?;
-    super::own_pi::found_holds(&question, &own, Starter::Question, &|env| found_of(env))?;
+    super::own_pi::found_holds(&question, &own, Starter::Question, found)?;
     let ground = own.ground()?;
     let root = own.root().path();
     let run = run
@@ -193,7 +195,7 @@ fn pi_helper(run: Run, body: &Value, _asked: &'static str) -> Result<Run> {
         })
         .collect();
     super::own_pi::path_holds(&helper, Some(&own), None, Starter::Helper)?;
-    super::own_pi::found_holds(&helper, &own, Starter::Helper, &|env| found_of(env))?;
+    super::own_pi::found_holds(&helper, &own, Starter::Helper, found)?;
     Ok(run)
 }
 
