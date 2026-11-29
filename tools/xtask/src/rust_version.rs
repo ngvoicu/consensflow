@@ -408,7 +408,7 @@ mod tests {
             at("      - run: cargo xtask rust-version").expect("the workspace job checks the Rust");
         let setup = at("      - uses: ./.github/actions/setup").unwrap();
         let tests =
-            at("      - run: cargo test --workspace --exclude app --exclude cf-e2e").unwrap();
+            at("      - run: cargo test --workspace --exclude app --exclude cf-e2e --exclude cf-publish").unwrap();
         assert!(setup < check && check < tests, "{job:#?}");
     }
 }
