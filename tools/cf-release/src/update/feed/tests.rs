@@ -10,6 +10,7 @@ fn build<'a>(notes: &'a str, signature: &'a str) -> Build<'a> {
         date: "2026-09-09T12:00:00Z",
         archive: "ConsensFlow_3.0.0-alpha.99_aarch64.app.tar.gz",
         signature,
+        minimum_macos: "15.4",
     }
 }
 
@@ -28,7 +29,8 @@ fn the_entry_is_one_line_in_the_order_the_updater_documents() {
         concat!(
             r#"{"version":"3.0.0-alpha.99","notes":"Fixes.","pub_date":"2026-09-09T12:00:00Z","#,
             r#""platforms":{"darwin-aarch64":{"url":"https://github.com/ngvoicu/consensflow/releases/download/"#,
-            r#"v3.0.0-alpha.99/ConsensFlow_3.0.0-alpha.99_aarch64.app.tar.gz","signature":"c2ln"}}}"#,
+            r#"v3.0.0-alpha.99/ConsensFlow_3.0.0-alpha.99_aarch64.app.tar.gz","signature":"c2ln"}},"#,
+            r#""consensflow":{"minimum_system":{"macos":"15.4"}}}"#,
             "\n"
         )
     );
@@ -57,7 +59,7 @@ fn a_url_in_the_notes_does_not_touch_the_one_the_entry_makes() {
         read["platforms"]["darwin-aarch64"]["url"],
         "https://github.com/ngvoicu/consensflow/releases/download/v3.0.0-alpha.99/ConsensFlow_3.0.0-alpha.99_aarch64.app.tar.gz"
     );
-    assert!(read.get("consensflow").is_none());
+    assert_eq!(read["consensflow"]["minimum_system"]["macos"], "15.4");
 }
 
 #[test]

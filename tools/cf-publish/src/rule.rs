@@ -1,89 +1,124 @@
-//! The rule: which feeds a release moves, and what it must be refused for.
+//! The rule for offering a release: which new feeds it is offered on, and what must hold first.
+//! Judged by the kind of release and its channel, never by the order a release was cut in:
+//! Stable's bridge (3.0.6) is older in version order than Alpha's, and is cut before, after or
+//! between the alphas.
 //!
-//! The bridge moves the new feed of each of its channels and the old feed of
-//! each channel in use, once. A later release moves the new feeds only. A
-//! release before the bridge is refused: it would read feeds no installed app
-//! reads, and name a bridge that is not the first. That the bridge reached the
-//! old apps is not implied by the manifest naming it: `checks` reads it, from
-//! the feeds, every time it matters.
+//! A release serves the channels it belongs to: an alpha serves Alpha, a stable serves Stable and
+//! Alpha. For each channel `c` with bridge `B`:
+//!
+//! - a release at or below `B` declares a macOS minimum of the manifest's highest (13.5) at most;
+//!   from `B` itself on, the document declares one and it reads (below `B` it may declare none:
+//!   those documents were made before the check existed);
+//! - a release above `B` is offered only when `c`'s old feeds are frozen: each names `B`, and is
+//!   authentic. That is what the apps that read those feeds were handed last.
+//!
+//! The rule writes the new feeds of the release's channels and nothing else, forward only: a
+//! feed that names an older release is written, one that names this release with these bytes is
+//! kept, one that names a later authentic release is left. It never writes an old feed.
 
-use std::cmp::Ordering;
+use serde_json::Value;
 
-use crate::failure::Failure;
-use crate::manifest::Manifest;
-use crate::version::Version;
+use crate::manifest::{at_most, numbers, Manifest};
+use crate::version::{Channel, Version};
 
-/// What a release is to the bridge the manifest names.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Role {
-    /// The bridge itself.
-    Bridge,
-    /// A release after it.
-    Later,
+/// What offering a release means for one channel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChannelRule {
+    pub channel: Channel,
+    /// The release is at or below the channel's bridge: the apps that cannot check a minimum read
+    /// the channel's old feeds up to here, so the minimum it declares has a ceiling.
+    pub at_or_below_bridge: bool,
+    /// The release is above the bridge: the channel's old feeds must already be frozen.
+    pub needs_frozen: bool,
+    /// The document must declare a minimum (from the channel's bridge on).
+    pub must_declare: bool,
 }
 
-impl Role {
-    /// How the plan says it.
-    pub fn describe(self) -> &'static str {
-        match self {
-            Role::Bridge => "the bridge",
-            Role::Later => "a later release",
+/// The rule for one release.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Offer {
+    pub version: Version,
+    pub channels: Vec<ChannelRule>,
+}
+
+impl Offer {
+    /// The rule for `version`, by the manifest's bridges.
+    pub fn of(version: &Version, manifest: &Manifest) -> Self {
+        let channels = version
+            .channels()
+            .iter()
+            .map(|channel| {
+                let bridge = &manifest.bridge(*channel).version;
+                ChannelRule {
+                    channel: *channel,
+                    at_or_below_bridge: version <= bridge,
+                    needs_frozen: version > bridge,
+                    must_declare: version >= bridge,
+                }
+            })
+            .collect();
+        Self {
+            version: version.clone(),
+            channels,
         }
     }
-}
 
-/// What `version` is to the bridge `manifest` names. A release before it is refused.
-pub fn role_of(version: &Version, manifest: &Manifest) -> Result<Role, Failure> {
-    let bridge = &manifest.bridge.version;
-    let order = version.cmp(bridge);
-    if order == Ordering::Less {
-        return Err(Failure::new(format!(
-            "{version} comes before the bridge {bridge} that app/feeds.json names, and it would read feeds that no installed app does: set bridge.version to the first release made from this tree"
-        )));
+    /// The channels the release is offered on.
+    pub fn served(&self) -> Vec<Channel> {
+        self.channels.iter().map(|rule| rule.channel).collect()
     }
-    Ok(if order == Ordering::Equal {
-        Role::Bridge
-    } else {
-        Role::Later
-    })
-}
 
-/// The feeds a release moves: the new feed of each of its channels, and for the
-/// bridge the old ones in use too.
-pub fn feeds_moved(version: &Version, manifest: &Manifest) -> Result<Vec<String>, Failure> {
-    let mut feeds: Vec<String> = version
-        .channels()
-        .iter()
-        .map(|channel| manifest.feeds.of(*channel).to_string())
-        .collect();
-    if role_of(version, manifest)? == Role::Later {
-        return Ok(feeds);
+    /// Whether the release is offered on `channel`.
+    pub fn serves(&self, channel: Channel) -> bool {
+        self.channels.iter().any(|rule| rule.channel == channel)
     }
-    feeds.extend(
-        manifest
-            .bridge
-            .legacy
-            .iter()
-            .map(|channel| manifest.legacy.of(*channel).to_string()),
-    );
-    Ok(feeds)
 }
 
-/// The feeds a release moves, or why it may not: it comes before the bridge, or
-/// it is the bridge and its archive (`missing`, see
-/// [`missing_for_old_apps`](crate::assets::missing_for_old_apps)) lacks what the
-/// old apps would refuse it for.
-pub fn plan_feeds(
-    version: &Version,
-    missing: &[String],
+/// What a declared macOS minimum (`declared`: the value of `consensflow.minimum_system.macos` in
+/// the release's latest.json, none where the file declares none) is held to for the release the
+/// rule is for: it is declared where the rule says so (`prepare-update` always writes it from the
+/// bridge on, so a missing one is a build that went wrong), it reads, and it is none above the
+/// highest minimum the apps without the check have been handed where the release is at or below a
+/// bridge, since those apps cannot refuse it.
+pub fn declared_problems(
+    offer: &Offer,
     manifest: &Manifest,
-) -> Result<Vec<String>, Failure> {
-    let feeds = feeds_moved(version, manifest)?;
-    if role_of(version, manifest)? == Role::Bridge && !missing.is_empty() {
-        return Err(Failure::new(format!(
-            "the bridge must keep the layout the apps before it check for: its archive lacks {}",
-            missing.join(", ")
-        )));
+    declared: Option<&Value>,
+) -> Vec<String> {
+    let version = &offer.version;
+    let Some(declared) = declared else {
+        if offer.channels.iter().any(|rule| rule.must_declare) {
+            return vec![format!(
+                "{version}'s latest.json declares no macOS minimum, and every release from its channel's bridge on does: the build went wrong"
+            )];
+        }
+        return Vec::new();
+    };
+    let Some(wanted) = declared.as_str().and_then(numbers) else {
+        return vec![format!(
+            "{version}'s latest.json declares a macOS minimum that cannot be read ({declared})"
+        )];
+    };
+    if !offer.channels.iter().any(|rule| rule.at_or_below_bridge) {
+        return Vec::new();
     }
-    Ok(feeds)
+    let ceiling = &manifest.highest_minimum;
+    if at_most(&wanted, &numbers(ceiling).unwrap_or_default()) {
+        return Vec::new();
+    }
+    vec![format!(
+        "{version} declares macOS {}, above {ceiling}, the highest minimum the apps without the check have been handed: those apps cannot refuse it, and would be left with an app that will not open",
+        declared.as_str().unwrap_or_default(),
+    )]
+}
+
+/// What a release's own latest.json (`latest`, bytes) declares of the macOS it needs, held to
+/// [`declared_problems`].
+pub fn minimum_problems(offer: &Offer, manifest: &Manifest, latest: &[u8]) -> Vec<String> {
+    let document: Value = serde_json::from_slice(latest).unwrap_or_default();
+    declared_problems(
+        offer,
+        manifest,
+        document.pointer("/consensflow/minimum_system/macos"),
+    )
 }

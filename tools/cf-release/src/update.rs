@@ -24,6 +24,10 @@ mod channel;
 mod date;
 mod feed;
 mod info;
+/// The Mach-O reader `cf-publish` compiles too: one reader, so that the document is written and
+/// held to the same minimum.
+#[path = "../../cf-publish/src/macho.rs"]
+mod macho;
 mod signature;
 mod tree;
 
@@ -128,7 +132,8 @@ fn run(env: &Env, args: &[OsString], _console: &mut Console) -> Result<(), Failu
     date::check(&options.date).map_err(failed)?;
     let notes = feed::notes(&options.notes).map_err(failed)?;
     let signature = signature::read(&options.signature).map_err(failed)?;
-    let asset = archive::inspect(&options.archive, &bundle).map_err(failed)?;
+    let minimum = feed::minimum_macos(&options.repo).map_err(failed)?;
+    let asset = archive::inspect(&options.archive, &bundle, &minimum).map_err(failed)?;
 
     let entry = feed::render(&feed::Build {
         version: &bundle.version,
@@ -136,6 +141,7 @@ fn run(env: &Env, args: &[OsString], _console: &mut Console) -> Result<(), Failu
         date: &options.date,
         archive: &asset,
         signature: &signature,
+        minimum_macos: &minimum,
     });
     feed::write(&options.output, &entry).map_err(failed)
 }

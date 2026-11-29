@@ -118,10 +118,12 @@ find = '''    model::require_text(words, "body", MAX_BODY)?;
     store.write(|store| {
         store.participant_by_handle(project_id, from)?;
         let task = store.task_row(project_id, number)?;
+        require_decider_by(store, project_id, &task, from, "tell")?;
         require_task_state'''
 replace = '''    store.write(|store| {
         store.participant_by_handle(project_id, from)?;
         let task = store.task_row(project_id, number)?;
+        require_decider_by(store, project_id, &task, from, "tell")?;
         require_task_state'''
 
 [[plant]]

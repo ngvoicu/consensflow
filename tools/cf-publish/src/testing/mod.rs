@@ -13,12 +13,12 @@
 //! runs under the repository's write token), and the hook needs cf-process, or libc and unsafe
 //! code of this crate's own. Each start says so where it is made.
 
+pub mod bridges;
 mod built;
 mod http;
 pub mod signing;
 mod sim;
 pub mod workflow;
-pub mod worlds;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -31,80 +31,99 @@ use crate::read::Patience;
 use crate::version::Version;
 
 pub use built::{
-    archive_name, archive_of, built_files, download, folder_of, installer_name, latest_json,
-    portable_name, published_assets, signed, with_archive_url, Files, TempDir,
+    archive_bytes, archive_name, archive_needing, archive_of, archive_signature, archive_with,
+    built_files, built_files_declaring, built_files_of, download, folder_of, info_plist,
+    installer_name, intel_macho_needing, latest_json, macho_needing, portable_name,
+    published_assets, signed, with_archive_url, Files, TempDir, DOWNLOADS,
 };
-pub use sim::{Call, Github, Handle, Served, Snapshot, Spec};
+pub use sim::{Call, Event, Github, Handle, Saved, Served, Snapshot, Spec, Stopped, When};
 
-/// The rule these tests hold the code to, whatever bridge the repository's
-/// manifest names today. alpha.80 is built from the code before the bridge: an
-/// ordinary release on the old feed, which is what the old feed serves until
-/// the bridge reaches it.
+/// The release the first bridge was cut for, which `update-alpha` is pinned to: an ordinary
+/// release made before the checking apps.
 pub const BRIDGE: &str = "3.0.0-alpha.81";
 pub const OLDER: &str = "3.0.0-alpha.80";
 pub const LATER: &str = "3.0.0-alpha.82";
 pub const NEWER: &str = "3.0.0-alpha.83";
+
+/// The bridges of the tests, one per channel, in the order the real ones have: Stable's (a
+/// maintenance release) is older than Alpha's in version order. [`GUARD`] is Alpha's bridge, the
+/// last alpha `feed-alpha` is written to, and [`STABLE_GUARD`] Stable's, the last stable
+/// `feed-stable` is written to; the release after each is the first that is offered on the new
+/// feed only.
+pub const GUARD: &str = "3.0.2-alpha.3";
+pub const AFTER_GUARD: &str = "3.0.2-alpha.4";
+pub const STABLE_GUARD: &str = "3.0.1";
+pub const AFTER_STABLE_GUARD: &str = "3.0.2";
+/// What `feed-alpha` and `feed-stable` serve before anything is done: an alpha and a stable
+/// made before the checking apps.
+pub const ALPHA_BEFORE: &str = "3.0.2-alpha.1";
+pub const STABLE_BEFORE: &str = "3.0.0";
 
 /// The version `text` says.
 pub fn v(text: &str) -> Version {
     Version::parse(text).expect("a semantic version")
 }
 
-/// The manifest of the rule above: both generations of feeds, and [`BRIDGE`] as
-/// the bridge, with alpha the channel in use.
-pub fn rule() -> Manifest {
-    rule_with(BRIDGE, &["alpha"])
+/// The text of `app/feeds.json` the tests run under, with the bridges at `alpha` and `stable`.
+pub fn manifest_json(alpha: &str, stable: &str) -> String {
+    json!({
+        "branch": "feeds",
+        "paths": { "alpha": "alpha/latest.json", "stable": "stable/latest.json" },
+        "bridge": {
+            "alpha": { "version": alpha },
+            "stable": { "version": stable, "signed_sums": true },
+        },
+        "old": {
+            "update-alpha": { "channel": "alpha", "pin": BRIDGE },
+            "feed-alpha": { "channel": "alpha", "pin": "bridge" },
+            "feed-stable": { "channel": "stable", "pin": "bridge" },
+        },
+        "never": ["update-stable"],
+        "highest_minimum_without_check": { "macos": "13.5" },
+    })
+    .to_string()
 }
 
-/// The same feeds with another bridge, and other channels in use.
-pub fn rule_with(bridge: &str, legacy: &[&str]) -> Manifest {
-    Manifest::from_json(&json!({
-        "feeds": { "alpha": "feed-alpha", "stable": "feed-stable" },
-        "legacy": { "alpha": "update-alpha", "stable": "update-stable" },
-        "bridge": { "version": bridge, "legacy": legacy },
-    }))
-    .expect("a manifest")
+/// The manifest of the tests with the bridges at `alpha` and `stable`.
+pub fn rule_bridged(alpha: &str, stable: &str) -> Manifest {
+    let document: serde_json::Value =
+        serde_json::from_str(&manifest_json(alpha, stable)).expect("JSON");
+    Manifest::from_json(&document).expect("a manifest")
 }
 
-/// Two reads at most, a millisecond apart: a feed that is not right is not waited for.
+/// The manifest of the tests with Stable's bridge cut from a tree that signs no sums (3.0.6 is):
+/// its release may lack the signature of its SHA256SUMS, and nothing else.
+pub fn rule_unsigned_stable() -> Manifest {
+    let mut document: serde_json::Value =
+        serde_json::from_str(&manifest_json(GUARD, STABLE_GUARD)).expect("JSON");
+    document["bridge"]["stable"]["signed_sums"] = serde_json::json!(false);
+    Manifest::from_json(&document).expect("a manifest")
+}
+
+/// The manifest of the tests: [`GUARD`] and [`STABLE_GUARD`] as the bridges.
+pub fn rule_guarded() -> Manifest {
+    rule_bridged(GUARD, STABLE_GUARD)
+}
+
+/// Two reads at most, a millisecond apart: a public address that is not right is not waited for.
 pub fn quick() -> Patience {
     Patience::new(2, Duration::from_millis(1))
 }
 
-/// What the old apps check an archive for, as `tar -t` would list it: the
-/// archive is not read where this is given.
-pub const OLD_LAYOUT: [&str; 6] = [
-    "ConsensFlow.app/Contents/MacOS/node",
-    "ConsensFlow.app/Contents/Resources/cli/package.json",
-    "ConsensFlow.app/Contents/Resources/cli/bin/cf.mjs",
-    "ConsensFlow.app/Contents/Resources/cli/bin/cf",
-    "ConsensFlow.app/Contents/Resources/cli/hosts/pi-extension/consensflow-delivery.mjs",
-    "ConsensFlow.app/Contents/Resources/cli/src/core/daemon.js",
-];
-
-/// What an archive the apps before the bridge install holds, as `tar -t` lists it.
-pub fn old_apps_layout() -> Vec<String> {
-    const ROOT: &str = "ConsensFlow.app/Contents/";
+/// What an archive an installed app takes holds, as `tar -t` lists the files of it: the native
+/// bundle (the member list of the shipped alpha.15 archive, less its folders).
+pub fn bundle_layout() -> Vec<String> {
     [
+        "Info.plist",
         "MacOS/app",
-        "MacOS/node",
-        "Resources/cli/package.json",
-        "Resources/cli/bin/cf.mjs",
+        "Resources/icon.icns",
         "Resources/cli/bin/cf",
-        "Resources/cli/hosts/pi-extension/consensflow-delivery.mjs",
-        "Resources/cli/src/core/daemon.js",
+        "_CodeSignature/CodeResources",
+        "CodeResources",
     ]
     .iter()
-    .map(|name| format!("{ROOT}{name}"))
+    .map(|name| format!("ConsensFlow.app/Contents/{name}"))
     .collect()
-}
-
-/// The same without a byte of Node's: what the release after the bridge may hold.
-pub fn node_free_layout() -> Vec<String> {
-    ["MacOS/app", "Resources/cli/bin/cf"]
-        .iter()
-        .map(|name| format!("ConsensFlow.app/Contents/{name}"))
-        .collect()
 }
 
 /// How a process ended, and what it said.
@@ -170,6 +189,10 @@ fn run_with(
     for name in WORKFLOW_VARIABLES {
         command.env_remove(name);
     }
+    command.env(
+        "CF_PUBLISH_TEST_MANIFEST",
+        manifest_json(GUARD, STABLE_GUARD),
+    );
     command.envs(env.iter().copied());
     if let Some(path) = path {
         command.env("PATH", path);

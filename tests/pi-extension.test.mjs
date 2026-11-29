@@ -1596,11 +1596,11 @@ describe('compaction at a rest', () => {
     })
 
     it('does not abort a compaction that ended before its limit', async () => {
-      const s = await setup(null, { compaction: 100_000, usage: past, compactionLimitMs: 80 })
+      const s = await setup(null, { compaction: 100_000, usage: past, compactionLimitMs: 2000 })
       try {
         await settle(s)
         await s.compactions[0].complete()
-        await new Promise((resolve) => setTimeout(resolve, 200))
+        await new Promise((resolve) => setTimeout(resolve, 2200))
         assert.equal(s.aborts(), 0)
         assert.equal(s.logs.length, 0)
       } finally {

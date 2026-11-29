@@ -10,8 +10,13 @@ const NOBODY: &str = "Nobody is on the staff yet: only the human adds members, i
 /// The project staff as the chief reads it: one row per member with its roles
 /// and tier. A member with no tier to name is no row: Node threw a TypeError.
 pub fn team_table(members: &[StaffRow]) -> Result<String, RoleError> {
+    team_table_or(members, NOBODY)
+}
+
+/// [`team_table`] where `nobody` is what is read of an empty staff.
+pub(super) fn team_table_or(members: &[StaffRow], nobody: &str) -> Result<String, RoleError> {
     if members.is_empty() {
-        return Ok(NOBODY.to_owned());
+        return Ok(nobody.to_owned());
     }
     let mut table = vec![
         "| Member | Roles | Work tier |".to_owned(),
@@ -68,9 +73,14 @@ pub fn held_roles(members: &[StaffRow]) -> Vec<&'static str> {
 /// The card lines of the roles `held`, a line break after each, in the registry's order:
 /// nothing where nobody holds a role.
 pub(super) fn role_commands(held: &[&str]) -> Result<String, RoleError> {
+    role_commands_without(held, &[])
+}
+
+/// [`role_commands`] with no line for the roles `skip` names, held or not.
+pub(super) fn role_commands_without(held: &[&str], skip: &[&str]) -> Result<String, RoleError> {
     let mut lines = String::new();
     for (role, command, _) in parts_of_every_role()? {
-        if held.contains(&role.id) {
+        if held.contains(&role.id) && !skip.contains(&role.id) {
             lines.push_str(command);
             lines.push('\n');
         }
@@ -82,7 +92,23 @@ pub(super) fn role_commands(held: &[&str]) -> Result<String, RoleError> {
 /// the registry's order, then what is said of each role nobody holds that has something to say
 /// of it, then the line that names the roles nobody holds, where there is one.
 pub(super) fn role_work(held: &[&str]) -> Result<String, RoleError> {
-    let every = parts_of_every_role()?;
+    role_work_without(held, &[], ASK_THE_HUMAN)
+}
+
+/// How the line that names the roles nobody holds ends for the chief.
+const ASK_THE_HUMAN: &str = "ask the human for a member first, in your terminal";
+
+/// [`role_work`] saying nothing of the roles `skip` names: not their paragraphs, and not that
+/// nobody holds them. `ask` is whom to ask for one of those nobody holds, and how.
+pub(super) fn role_work_without(
+    held: &[&str],
+    skip: &[&str],
+    ask: &str,
+) -> Result<String, RoleError> {
+    let every: Vec<_> = parts_of_every_role()?
+        .into_iter()
+        .filter(|(role, ..)| !skip.contains(&role.id))
+        .collect();
     let mut paragraphs: Vec<String> = every
         .iter()
         .filter(|(role, ..)| held.contains(&role.id))
@@ -107,7 +133,7 @@ pub(super) fn role_work(held: &[&str]) -> Result<String, RoleError> {
             format!("{} or {last}", before.join(", "))
         };
         paragraphs.push(format!(
-            "Nobody on your staff is {named}. Add no task for one: when work needs it, ask the human for a member first, in your terminal."
+            "Nobody on your staff is {named}. Add no task for one: when work needs it, {ask}."
         ));
     }
     Ok(paragraphs.join("\n\n"))

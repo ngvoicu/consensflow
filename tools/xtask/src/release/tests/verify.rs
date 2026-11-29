@@ -1,24 +1,22 @@
 //! `release verify`, run on a checkout with real remotes and a GitHub that is a
-//! script that hosts a release: the files `gh release download` gives, the feeds,
-//! and the archive a feed's address gives. Nothing here reaches GitHub.
-
-use std::time::Duration;
+//! script that hosts a release: the files `gh release download` gives, and the
+//! feeds, which the publisher's prover holds. Nothing here reaches GitHub.
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 
 use super::fake::{
-    archive_name, archive_sig, archive_url, good_release, latest, sha256, sign_sums, signature_of,
-    write, Fake, World, KEY_ID, OTHER_KEY,
+    archive_name, archive_sig, good_release, latest, sha256, sign_sums, signature_of, write, Fake,
+    World, ALPHA_FEED, KEY_ID, OTHER_KEY,
 };
-use super::{refusal, words};
-use crate::release::{verify, Error, Pace, Release};
+use super::{prove_line, refusal, words, PROVED};
+use crate::release::{verify, Error};
 
 const VERSION: &str = "3.0.6-alpha.1";
 const TAG: &str = "v3.0.6-alpha.1";
 
 /// A checkout at the alpha, tagged and pushed, and a GitHub that holds its release
-/// as it should be and serves it on feed-alpha.
+/// as it should be and offers it on the Alpha feed.
 fn published() -> (World, Fake) {
     let world = World::new(VERSION);
     world.released(VERSION);
@@ -28,21 +26,7 @@ fn published() -> (World, Fake) {
 }
 
 fn verified(world: &World, fake: &mut Fake, version: &str) -> (Result<String, Error>, String) {
-    let mut said = Vec::new();
-    let mut release = Release {
-        root: world.root.clone(),
-        system: fake,
-        said: &mut said,
-        pace: Pace {
-            appear: Duration::ZERO,
-            appear_attempts: 5,
-            poll: Duration::ZERO,
-            feed: Duration::ZERO,
-            feed_attempts: 5,
-        },
-    };
-    let outcome = verify::release(&mut release, version);
-    (outcome, String::from_utf8(said).unwrap())
+    world.run(fake, |release| verify::release(release, version))
 }
 
 /// The trusted comment of the stand-in archive's signature.
@@ -54,27 +38,21 @@ fn trusted_comment(version: &str) -> String {
         .to_owned()
 }
 
-/// What a release that is as it should be says of itself, its feeds being `feeds`.
-fn good_report(version: &str, feeds: &[&str]) -> String {
+/// What a release that is as it should be says of itself, its feeds proved.
+fn good_report(version: &str) -> String {
     let listed = good_release(version).len() - 2;
     let archive = archive_name(version);
-    let mut text = format!(
+    format!(
         "release verify: v{version} on ngvoicu/consensflow\n  \
          SHA256SUMS lists {listed} files, each in the release and hashing as listed\n  \
          SHA256SUMS.sig signs SHA256SUMS under the key v{version}'s tauri.conf.json pins, \
          as ConsensFlow_{version}_SHA256SUMS\n  \
          {archive} is signed by the key v{version}'s tauri.conf.json pins (minisign public key: {KEY_ID}): \
          the file and its trusted comment hold, \"{}\"\n  \
-         a copy of {archive} with one byte changed is refused\n",
+         a copy of {archive} with one byte changed is refused\n  \
+         cf-publish feeds prove --tag v{version}: {PROVED}\n",
         trusted_comment(version)
-    );
-    for feed in feeds {
-        text += &format!(
-            "  {feed} serves {version}: its latest.json is the release's, its signature the .sig, \
-             and its archive, read from its address, the release's\n"
-        );
-    }
-    text
+    )
 }
 
 /// What a refusal says of a release with `problems`.
@@ -98,20 +76,25 @@ fn files_of(fake: &mut Fake) -> &mut super::fake::Files {
 fn a_release_that_is_as_it_should_be_passes_and_says_what_it_checked() {
     let (world, mut fake) = published();
     let (outcome, _) = verified(&world, &mut fake, VERSION);
-    assert_eq!(outcome.unwrap(), good_report(VERSION, &["feed-alpha"]));
+    assert_eq!(outcome.unwrap(), good_report(VERSION));
 }
 
 #[test]
-fn a_plain_version_is_served_by_both_feeds_and_both_are_checked() {
+fn a_plain_version_is_proved_on_both_feeds() {
     let world = World::new("3.0.6");
     world.released("3.0.6");
     let mut fake = Fake::new(&world, "3.0.6", "3.0.6");
     fake.releases
         .insert("v3.0.6".to_owned(), good_release("3.0.6"));
     let (outcome, _) = verified(&world, &mut fake, "3.0.6");
+    assert_eq!(outcome.unwrap(), good_report("3.0.6"));
+    // The Alpha feed behind it is a problem the prover finds, as the Stable one would be.
+    fake.feeds.insert(ALPHA_FEED.to_owned(), latest("3.0.5"));
+    let said = refusal(verified(&world, &mut fake, "3.0.6").0);
     assert_eq!(
-        outcome.unwrap(),
-        good_report("3.0.6", &["feed-alpha", "feed-stable"])
+        said,
+        "v3.0.6 does not verify, 1 problem:\n- cf-publish feeds prove --tag v3.0.6 does not hold: the feeds \
+         do not hold:\n- alpha/latest.json names 3.0.5, which is earlier than 3.0.6: it is not offered yet"
     );
 }
 
@@ -181,7 +164,7 @@ fn the_key_is_the_one_the_tag_pins_not_the_one_the_checkout_pins_now() {
     // main moved on and pins another key; the release is of the tag.
     world.pin(VERSION, OTHER_KEY.trim());
     let (outcome, _) = verified(&world, &mut fake, VERSION);
-    assert_eq!(outcome.unwrap(), good_report(VERSION, &["feed-alpha"]));
+    assert_eq!(outcome.unwrap(), good_report(VERSION));
 }
 
 #[test]
@@ -194,11 +177,10 @@ fn a_signature_whose_trusted_comment_was_changed_fails() {
     let sig = STANDARD.encode(forged);
     let files = files_of(&mut fake);
     files.insert(format!("{archive}.sig"), sig.clone().into_bytes());
-    // Everything else is consistent with the new .sig: the sums, and the feed's entry.
+    // Everything else is consistent with the new .sig: the sums, and the release's entry.
     let entry = latest(VERSION).replace(archive_sig(VERSION).trim(), &sig);
-    files.insert("latest.json".to_owned(), entry.clone().into_bytes());
+    files.insert("latest.json".to_owned(), entry.into_bytes());
     sign_sums(files, VERSION);
-    fake.feeds.insert("feed-alpha".to_owned(), entry);
     let said = refusal(verified(&world, &mut fake, VERSION).0);
     assert_eq!(
         said,
@@ -408,102 +390,120 @@ fn an_update_archive_or_signature_the_release_lacks_fails_for_the_update_needs_b
 }
 
 #[test]
-fn a_feed_that_serves_a_later_release_is_told_and_not_checked() {
+fn the_feeds_are_the_provers_and_no_public_address_is_read_here() {
     let (world, mut fake) = published();
-    fake.feeds
-        .insert("feed-alpha".to_owned(), latest("3.0.6-alpha.2"));
-    let (outcome, _) = verified(&world, &mut fake, VERSION);
-    let done = outcome.unwrap();
+    verified(&world, &mut fake, VERSION).0.unwrap();
+    // One proof, with the tag, after the release's files; nothing else reads a feed.
+    let lines = fake.lines();
+    let proofs: Vec<_> = lines
+        .iter()
+        .filter(|line| line.contains("cf-publish"))
+        .collect();
+    let held = held_path(&world, &proofs);
+    assert_eq!(proofs.len(), 1, "{lines:#?}");
+    let downloaded = fake.when(&format!("gh release download {TAG} ")).unwrap();
+    assert!(downloaded < fake.when(&prove_line(Some(TAG))).unwrap());
+    // The list is the name and SHA-256 of every file verify downloaded and checked, and the
+    // folder it was in is gone afterwards.
+    let listed: String = fake.releases[TAG]
+        .iter()
+        .map(|(name, bytes)| format!("{}  {name}\n", super::fake::sha256(bytes)))
+        .collect();
+    let given = fake
+        .held
+        .borrow()
+        .clone()
+        .expect("the prover was given a list");
+    let sorted = |text: &str| {
+        let mut rows: Vec<&str> = text.lines().collect();
+        rows.sort_by_key(|row| row.split_once("  ").map(|(_, name)| name));
+        rows.join("\n")
+    };
+    assert_eq!(sorted(&given), sorted(&listed));
+    assert!(!held.exists(), "the list is removed with the proof");
     assert!(
-        done.contains(&format!(
-            "  feed-alpha serves 3.0.6-alpha.2, a later release than {VERSION}: not checked\n"
-        )),
-        "{done}"
+        lines
+            .iter()
+            .all(|line| !line.starts_with("curl") && !line.contains("/contents/")),
+        "{lines:#?}"
     );
 }
 
+/// The list a proof line names: after `--held`, under the checkout's verify folder, and the proof's
+/// own words before it.
+fn held_path(world: &World, proofs: &[&String]) -> std::path::PathBuf {
+    let (words, list) = proofs[0]
+        .split_once(" --held ")
+        .expect("a proof with a list");
+    assert_eq!(words, prove_line(Some(TAG)));
+    let list = std::path::PathBuf::from(list);
+    assert_eq!(
+        list.parent().unwrap(),
+        world.root.join("app/src-tauri/target/verify")
+    );
+    list
+}
+
+/// T-2299's 58: two verifications in one checkout (two shells, two jobs) each hold their own list,
+/// so one can never be handed the other's, and one's removal never fails the other's.
 #[test]
-fn a_feed_that_serves_an_earlier_release_or_none_fails() {
-    for (feed, why) in [
-        (
-            Some(latest("3.0.5")),
-            "feed-alpha serves 3.0.5, not 3.0.6-alpha.1".to_owned(),
-        ),
-        (
-            None,
-            "feed-alpha could not be read: it serves no release".to_owned(),
-        ),
-    ] {
+fn each_verification_has_a_list_of_its_own() {
+    let mut paths = Vec::new();
+    for _ in 0..2 {
         let (world, mut fake) = published();
-        match feed {
-            Some(body) => fake.feeds.insert("feed-alpha".to_owned(), body),
-            None => fake.feeds.remove("feed-alpha"),
-        };
-        assert_eq!(
-            refusal(verified(&world, &mut fake, VERSION).0),
-            does_not_verify(&[why])
+        verified(&world, &mut fake, VERSION).0.unwrap();
+        let lines = fake.lines();
+        let proofs: Vec<_> = lines
+            .iter()
+            .filter(|line| line.contains("cf-publish"))
+            .collect();
+        paths.push(held_path(&world, &proofs));
+    }
+    // Two runs of one checkout: the second's world is another folder, so compare the names.
+    let names: Vec<_> = paths
+        .iter()
+        .map(|path| path.file_name().unwrap().to_owned())
+        .collect();
+    assert_ne!(names[0], names[1], "{names:?}");
+    for path in &paths {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(
+            name.starts_with(&format!("{TAG}."))
+                && name.ends_with(".held")
+                && name != format!("{TAG}.held"),
+            "{name}"
         );
     }
 }
 
 #[test]
-fn a_feed_whose_latest_json_is_not_the_releases_fails() {
+fn feeds_that_do_not_prove_fail_with_what_the_prover_said_beside_every_other_problem() {
+    let served = "https://github.com/ngvoicu/consensflow/releases/download/feed-alpha/latest.json \
+                  (identity) serves a document naming 3.0.4, and the API holds a document naming 3.0.5";
     let (world, mut fake) = published();
-    let changed = latest(VERSION).replace("\"notes\":\"notes\"", "\"notes\":\"other notes\"");
-    assert_ne!(changed, latest(VERSION));
-    fake.feeds.insert("feed-alpha".to_owned(), changed);
-    assert_eq!(
-        refusal(verified(&world, &mut fake, VERSION).0),
-        does_not_verify(&["feed-alpha's latest.json is not the release's".to_owned()])
-    );
-}
-
-#[test]
-fn a_feed_whose_signature_is_not_the_sig_fails() {
-    let (world, mut fake) = published();
-    // The release's own latest.json and the feed's agree, and carry another signature.
-    let other = latest(VERSION).replace(archive_sig(VERSION).trim(), "RWQ-not-the-signature");
-    let files = files_of(&mut fake);
-    files.insert("latest.json".to_owned(), other.clone().into_bytes());
-    sign_sums(files, VERSION);
-    fake.feeds.insert("feed-alpha".to_owned(), other);
-    assert_eq!(
-        refusal(verified(&world, &mut fake, VERSION).0),
-        does_not_verify(&["feed-alpha's signature for darwin-aarch64 is not the .sig".to_owned()])
-    );
-}
-
-#[test]
-fn a_feed_whose_address_gives_another_archive_than_the_releases_fails() {
-    let (world, mut fake) = published();
-    let url = archive_url(VERSION);
-    fake.downloads
-        .insert(url.clone(), b"another archive".to_vec());
-    assert_eq!(
-        refusal(verified(&world, &mut fake, VERSION).0),
-        does_not_verify(&[format!(
-            "feed-alpha's archive, read from {url}, is not the release's"
-        )])
-    );
-}
-
-#[test]
-fn a_feed_whose_address_gives_nothing_fails_with_what_curl_said() {
-    let (world, mut fake) = published();
-    let url = archive_url(VERSION);
-    // The release holds the archive, but the feed names an address that has none.
-    let moved = latest(VERSION).replace(&url, "https://example.invalid/none.tar.gz");
-    let files = files_of(&mut fake);
-    files.insert("latest.json".to_owned(), moved.clone().into_bytes());
-    sign_sums(files, VERSION);
-    fake.feeds.insert("feed-alpha".to_owned(), moved);
+    fake.prove_fails = Some(served);
+    let dmg = format!("ConsensFlow_{VERSION}_aarch64.dmg");
+    files_of(&mut fake).remove(&dmg);
     assert_eq!(
         refusal(verified(&world, &mut fake, VERSION).0),
         does_not_verify(&[
-            "feed-alpha's archive could not be read from https://example.invalid/none.tar.gz: \
-             curl ended 22: curl: (22) The requested URL returned error: 404"
-                .to_owned()
+            format!("{dmg} is listed in SHA256SUMS and is not in the release"),
+            format!("cf-publish feeds prove --tag {TAG} does not hold: the feeds do not hold:\n- {served}"),
         ])
+    );
+}
+
+#[test]
+fn a_release_the_feeds_do_not_offer_yet_fails() {
+    // The Alpha feed names an earlier release: the release is published and not offered.
+    let (world, mut fake) = published();
+    fake.feeds.insert(ALPHA_FEED.to_owned(), latest("3.0.5"));
+    assert_eq!(
+        refusal(verified(&world, &mut fake, VERSION).0),
+        does_not_verify(&[format!(
+            "cf-publish feeds prove --tag {TAG} does not hold: the feeds do not hold:\n- alpha/latest.json \
+             names 3.0.5, which is earlier than {VERSION}: it is not offered yet"
+        )])
     );
 }
 
@@ -512,7 +512,7 @@ fn a_tag_the_checkout_lacks_is_fetched_by_name_from_upstream() {
     let (world, mut fake) = published();
     super::fake::git(&world.root, &["tag", "-d", TAG]);
     let (outcome, _) = verified(&world, &mut fake, VERSION);
-    assert_eq!(outcome.unwrap(), good_report(VERSION, &["feed-alpha"]));
+    assert_eq!(outcome.unwrap(), good_report(VERSION));
 }
 
 #[test]
@@ -571,34 +571,78 @@ fn it_only_reads_whatever_the_checkout_holds_and_leaves_nothing_behind() {
 
 #[test]
 fn the_command_takes_the_version_alone() {
-    assert_eq!(
-        verify::version_of(&words("3.0.6-alpha.3")).unwrap(),
-        "3.0.6-alpha.3"
-    );
-    assert_eq!(verify::version_of(&words("3.0.6")).unwrap(), "3.0.6");
-    for (line, said) in [
-        (
-            "",
-            "release verify takes the version to verify, X.Y.Z or X.Y.Z-alpha.N",
-        ),
-        ("3.0.6 3.0.7", "release verify does not take 3.0.7"),
-        (
-            "3.0.6 --notes n.txt",
-            "release verify does not take --notes",
-        ),
-        ("--dry-run", "release verify does not take --dry-run"),
-    ] {
-        let Err(crate::dispatch::Failure::Usage(message)) = verify::version_of(&words(line)) else {
-            panic!("{line}: taken");
+    // `release verify` and `release offer` take the same: one version.
+    for verb in ["verify", "offer"] {
+        assert_eq!(
+            verify::version_of(&words("3.0.6-alpha.3"), verb).unwrap(),
+            "3.0.6-alpha.3"
+        );
+        assert_eq!(verify::version_of(&words("3.0.6"), verb).unwrap(), "3.0.6");
+        for (line, said) in [
+            (
+                "",
+                format!("release {verb} takes the version to {verb}, X.Y.Z or X.Y.Z-alpha.N"),
+            ),
+            ("3.0.6 3.0.7", format!("release {verb} does not take 3.0.7")),
+            (
+                "3.0.6 --notes n.txt",
+                format!("release {verb} does not take --notes"),
+            ),
+            (
+                "--dry-run",
+                format!("release {verb} does not take --dry-run"),
+            ),
+        ] {
+            let Err(crate::dispatch::Failure::Usage(message)) =
+                verify::version_of(&words(line), verb)
+            else {
+                panic!("{line}: taken");
+            };
+            assert_eq!(message, said, "{line}");
+        }
+        // What is no version is told as the release tool tells it.
+        let Err(crate::dispatch::Failure::Usage(message)) =
+            verify::version_of(&words("v3.0.6"), verb)
+        else {
+            panic!("taken");
         };
-        assert_eq!(message, said, "{line}");
+        assert_eq!(
+            message,
+            "the version is not a canonical semantic version: v3.0.6"
+        );
     }
-    // What is no version is told as the release tool tells it.
-    let Err(crate::dispatch::Failure::Usage(message)) = verify::version_of(&words("v3.0.6")) else {
-        panic!("taken");
-    };
-    assert_eq!(
-        message,
-        "the version is not a canonical semantic version: v3.0.6"
+}
+
+#[test]
+fn the_one_release_cut_from_a_tree_that_signs_no_sums_may_lack_their_signature_and_nothing_else() {
+    // The manifest names 3.0.6: the same rule as `feeds offer`, which requires the ordinary sums,
+    // compares the assets to them, and asks no signature of them.
+    let world = World::new("3.0.6");
+    world.released("3.0.6");
+    let mut fake = Fake::new(&world, "3.0.6", "3.0.6");
+    let mut release = good_release("3.0.6");
+    release.remove("SHA256SUMS.sig");
+    fake.releases.insert("v3.0.6".to_owned(), release);
+    let (outcome, _) = verified(&world, &mut fake, "3.0.6");
+    let report = outcome.unwrap();
+    assert!(
+        report.contains("cut from a tree that signs no sums"),
+        "{report}"
     );
+    // Without the sums, or with a file the sums do not list as it is, it is refused.
+    let mut bare = good_release("3.0.6");
+    bare.remove("SHA256SUMS.sig");
+    bare.remove("SHA256SUMS");
+    fake.releases.insert("v3.0.6".to_owned(), bare);
+    assert!(verified(&world, &mut fake, "3.0.6").0.is_err());
+    let mut swapped = good_release("3.0.6");
+    swapped.remove("SHA256SUMS.sig");
+    let name = "ConsensFlow_3.0.6_x64-portable.exe".to_string();
+    swapped.insert(name, b"inert text".to_vec());
+    fake.releases.insert("v3.0.6".to_owned(), swapped);
+    assert!(verified(&world, &mut fake, "3.0.6").0.is_err());
+    // Any other release must have it.
+    let (world, mut fake) = published();
+    files_of(&mut fake).remove("SHA256SUMS.sig");
+    assert!(verified(&world, &mut fake, VERSION).0.is_err());
 }

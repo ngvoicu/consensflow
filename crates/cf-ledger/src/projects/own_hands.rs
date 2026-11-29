@@ -1,6 +1,6 @@
 //! The person's per-project choice of how the chief works.
 
-use cf_proto::ledger::ProjectView;
+use cf_proto::ledger::{ParticipantView, ProjectView};
 use rusqlite::params;
 use serde_json::{json, Value};
 
@@ -33,4 +33,15 @@ pub(crate) fn set_own_hands(
         }
         known_project(store, id)
     })
+}
+
+/// Whether `participant` does the work with its own hands: the project's switch for the chief,
+/// its own for a lead (`lead.own_hands`), never a member's or the human's. The one question
+/// its role text, and the news of a change to it, ask.
+#[must_use]
+pub fn works_with_own_hands(project: &ProjectView, participant: &ParticipantView) -> bool {
+    match &participant.lead {
+        Some(lead) => lead.own_hands,
+        None => participant.seat().is_chief() && project.own_hands,
+    }
 }

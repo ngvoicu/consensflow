@@ -67,7 +67,7 @@ replace = "    path.is_file()"
 # The check that no file of the repository names a harness the app removed
 # (`crates/cf-e2e/tests/cli/a_removed_harness_is_named_nowhere.rs`, T-570): it reads the names
 # and the text of every file, and the unzipped text of every recording, in any case, but in the
-# two files that keep the word on purpose. A plant takes one of those looks out, or puts the
+# files that keep the word on purpose. A plant takes one of those looks out, or puts the
 # word into a file, and a test of the check fails. The word is written as an escape below, as
 # the check would find it in these very files otherwise.
 
@@ -102,8 +102,8 @@ find = "        .to_ascii_lowercase()\n"
 replace = "        .to_vec()\n"
 
 [[plant]]
-name = "a removed harness: the two files that keep it are not told from the others"
-meant = "leaves_the_two_files_that_keep_it_alone"
+name = "a removed harness: the files that keep it are not told from the others"
+meant = "leaves_the_files_that_keep_it_alone"
 runs = ["removed-harness"]
 
 [[plant.edit]]
@@ -113,7 +113,7 @@ replace = "        if false && KEPT.contains(&file.as_str()) {\n"
 
 [[plant]]
 name = "a removed harness: a keyword of package.json names it"
-meant = "names_it_nowhere_in_the_repository_but_in_the_two_places_that_keep_it"
+meant = "names_it_nowhere_in_the_repository_but_in_the_places_that_keep_it"
 runs = ["removed-harness"]
 
 [[plant.edit]]

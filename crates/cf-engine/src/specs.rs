@@ -17,7 +17,7 @@
 //! nothing: their launch is as it was.
 
 use cf_harness::contract::{Adapter, Skill, Specs};
-use cf_ledger::{ParticipantView, ProjectView};
+use cf_ledger::{works_with_own_hands, ParticipantView, ProjectView};
 use cf_proto::specs::{AppSpecs, SpecsSetting};
 
 use crate::dispatcher::Dispatcher;
@@ -98,12 +98,13 @@ impl Dispatcher {
             .roles
             .instructions(participant, project, held, told.as_ref())
             .map_err(|cause| EngineError::said("no-role-text", cause))?;
-        // A chief that does the work with its own hands has the rules in the board's guide
-        // (`cf guide`), not in its role: they bind the staff's work, not its own.
+        // A coordinator that does the work with its own hands has no rules in its role: they
+        // bind the staff's work, not its own (the chief reads them in `cf guide`). Each by its
+        // own switch.
         let rules = project
             .staff_rules
             .as_deref()
-            .filter(|_| !(participant.role == "chief" && project.own_hands));
+            .filter(|_| !works_with_own_hands(project, participant));
         let instructions = with_staff_rules(instructions, &participant.role, rules);
         Ok(RoleText {
             specs,
@@ -121,7 +122,7 @@ impl Dispatcher {
         project: &ProjectView,
         participant: &ParticipantView,
     ) -> Option<SpecsSetting> {
-        if participant.role != "chief" {
+        if !participant.seat().is_chief() {
             return None;
         }
         let says_off = project.specs.as_ref().and_then(|specs| specs.on) == Some(false);
