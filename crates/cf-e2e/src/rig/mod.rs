@@ -28,6 +28,7 @@ mod commands;
 mod cursor;
 mod homes;
 mod install;
+pub(crate) use install::stand_in_mark;
 mod jobs;
 mod launch;
 mod left;

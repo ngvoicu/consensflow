@@ -149,11 +149,17 @@ pub fn own_copy(owner: &Path) -> Result<(crate::door::Made, PathBuf)> {
     // The copy is agy, whatever its name: a window that starts it is asked for agy's switches.
     crate::door::register_wrapper(&copy, "agy");
     // The launcher the product's daemon finds as `agy` there: a script that runs the program by
-    // the variable the rig's stand-ins use, which is how the product tells the kit's own launcher
-    // from an installation's (a variable alone lifts nothing, T-1903 finding 16).
+    // the variable the rig's stand-ins use, with the mark beside it that names that program, which
+    // is how the product tells the kit's own launcher from an installation's (a variable alone
+    // lifts nothing, T-1903 finding 16).
+    let launcher = folder.path().join("agy");
     crate::door::write_executable(
-        folder.path().join("agy"),
+        &launcher,
         format!("#!/bin/sh\nexec \"${LAUNCHER_VARIABLE}\" \"$@\"\n"),
+    )?;
+    crate::door::write(
+        crate::rig::stand_in_mark(&launcher),
+        copy.to_string_lossy().into_owned(),
     )?;
     Ok((folder, copy))
 }

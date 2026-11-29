@@ -375,7 +375,7 @@ pub(super) fn write_fake_install(
 /// (`cf_proto::agents::STAND_IN_MARK`, which a test of this file holds it to).
 const STAND_IN_MARK: &str = ".cf-stand-in";
 
-fn stand_in_mark(launcher: &Path) -> PathBuf {
+pub(crate) fn stand_in_mark(launcher: &Path) -> PathBuf {
     let mut mark = launcher.as_os_str().to_owned();
     mark.push(STAND_IN_MARK);
     PathBuf::from(mark)
