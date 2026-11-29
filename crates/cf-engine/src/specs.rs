@@ -17,7 +17,7 @@
 //! nothing: their launch is as it was.
 
 use cf_harness::contract::{Adapter, Skill, Specs};
-use cf_ledger::{ParticipantView, ProjectView};
+use cf_ledger::{works_with_own_hands, ParticipantView, ProjectView};
 use cf_proto::specs::{AppSpecs, SpecsSetting};
 
 use crate::dispatcher::Dispatcher;
@@ -75,19 +75,36 @@ impl Dispatcher {
         participant: &ParticipantView,
         adapter: &dyn Adapter,
     ) -> Result<RoleText, EngineError> {
-        let specs = self.chief_specs(project, participant, adapter)?;
+        let held = crate::roles::held_roles(&crate::roles::staff_of(project));
+        let specs = self.specs_setting(project, participant);
+        self.role_text_holding(project, participant, adapter, &held, specs)
+    }
+
+    /// [`Dispatcher::role_text`] with the lines of the roles `held` and the specs `setting`
+    /// says, which need not be those `project` has now: what a note says a running chief
+    /// now holds beside the staff table its window launched with (`role_news`).
+    pub(crate) fn role_text_holding(
+        &self,
+        project: &ProjectView,
+        participant: &ParticipantView,
+        adapter: &dyn Adapter,
+        held: &[&str],
+        setting: Option<SpecsSetting>,
+    ) -> Result<RoleText, EngineError> {
+        let specs = self.specs_of(setting, adapter)?;
         let told = specs.as_ref().map(ChiefSpecs::text);
         let instructions = self
             .seams
             .roles
-            .instructions(participant, project, told.as_ref())
+            .instructions(participant, project, held, told.as_ref())
             .map_err(|cause| EngineError::said("no-role-text", cause))?;
-        // A chief that does the work with its own hands has the rules in the board's guide
-        // (`cf guide`), not in its role: they bind the staff's work, not its own.
+        // A coordinator that does the work with its own hands has no rules in its role: they
+        // bind the staff's work, not its own (the chief reads them in `cf guide`). Each by its
+        // own switch.
         let rules = project
             .staff_rules
             .as_deref()
-            .filter(|_| !(participant.role == "chief" && project.own_hands));
+            .filter(|_| !works_with_own_hands(project, participant));
         let instructions = with_staff_rules(instructions, &participant.role, rules);
         Ok(RoleText {
             specs,
@@ -105,7 +122,7 @@ impl Dispatcher {
         project: &ProjectView,
         participant: &ParticipantView,
     ) -> Option<SpecsSetting> {
-        if participant.role != "chief" {
+        if !participant.seat().is_chief() {
             return None;
         }
         let says_off = project.specs.as_ref().and_then(|specs| specs.on) == Some(false);
@@ -161,7 +178,17 @@ impl Dispatcher {
         participant: &ParticipantView,
         adapter: &dyn Adapter,
     ) -> Result<Option<ChiefSpecs>, EngineError> {
-        let Some(setting) = self.specs_setting(project, participant) else {
+        self.specs_of(self.specs_setting(project, participant), adapter)
+    }
+
+    /// The specs of `setting`, with where `adapter`'s window finds the skill: none where
+    /// there is no setting.
+    fn specs_of(
+        &self,
+        setting: Option<SpecsSetting>,
+        adapter: &dyn Adapter,
+    ) -> Result<Option<ChiefSpecs>, EngineError> {
+        let Some(setting) = setting else {
             return Ok(None);
         };
         let skill = adapter

@@ -1418,7 +1418,7 @@ fn ci_collects_only_its_own_standin_process_reports() -> Outcome {
             vec![
                 "if: runner.os == 'macOS'",
                 "shell: bash",
-                "rig_temp=\"$RUNNER_TEMP/cf-daemons\"",
+                "rig_temp=\"/private/tmp/cf-daemons\"",
                 "mkdir -m 700 \"$rig_temp\"",
                 "printf 'RIG_MAC_TEMP=%s\\nTMPDIR=%s\\n' \"$rig_temp\" \"$rig_temp\" >> \"$GITHUB_ENV\"",
             ],

@@ -397,6 +397,22 @@ pub trait Registry {
     fn is_made_file(&self, real: &Path, any_case: bool) -> bool;
 }
 
+/// A registry that grounds every place: [`judge_with`] on it is the protected roots' half of a
+/// judgement alone, for a removal of a folder no run of this process made (a sweep's).
+pub struct Grounded;
+
+impl Registry for Grounded {
+    fn is_made_folder(&self, _: &Path, _: bool) -> bool {
+        true
+    }
+    fn is_below_made(&self, _: &Path, _: bool) -> bool {
+        true
+    }
+    fn is_made_file(&self, _: &Path, _: bool) -> bool {
+        true
+    }
+}
+
 /// Every protected root as the judge holds it: where it resolves, and as it is spelled.
 fn resolved_roots(protected: &[PathBuf]) -> Vec<PathBuf> {
     let mut roots = Vec::new();

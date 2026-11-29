@@ -154,9 +154,20 @@ pub struct Config {
     /// The person's home, where a live case makes its project folders below: a field of the
     /// rig's, in no environment ([`Config::project_home`]).
     project_home: Option<PathBuf>,
+    /// A folder the daemon runs in instead of the checkout (looked at before it starts): a live
+    /// case that reads Pi's models on its own home ([`Config::daemon_cwd`]).
+    daemon_cwd: Option<PathBuf>,
 }
 
 impl Config {
+    /// With the daemon run in `folder`, not the checkout: Pi's first read of its models starts
+    /// there, so nothing of the person's may be above it. The rig looks before it starts.
+    #[must_use]
+    pub fn daemon_cwd(mut self, folder: impl Into<PathBuf>) -> Self {
+        self.daemon_cwd = Some(folder.into());
+        self
+    }
+
     /// With the project folders of a live case made below `home`, the person's: the rig keeps it
     /// as a field, and no program of the rig is told it (T-2000 finding 1).
     #[must_use]
@@ -189,6 +200,7 @@ impl Config {
             case: None,
             judged: false,
             project_home: None,
+            daemon_cwd: None,
         }
     }
 
@@ -341,6 +353,13 @@ impl Config {
         self
     }
 
+    /// The folders of the machine's a case puts on its windows' search path ([`Config::first`],
+    /// [`Config::also_on_path`]), in order: where one is not the run's or the system's, a rig with
+    /// no Pi seat puts the kit's `pi` that only exits before them (K4).
+    pub(crate) fn search_folders(&self) -> Vec<PathBuf> {
+        self.first.iter().chain(self.path.iter()).cloned().collect()
+    }
+
     /// With the folder `dir` on the `PATH` of the daemon and so of every window,
     /// after the folder of the stand-in `claude` and before the system's: for a
     /// case that runs a real program of the machine (its own `codex`) beside the
@@ -478,6 +497,8 @@ pub struct Rig {
     reports: Option<PathBuf>,
     /// The person's home a live case's project folders are made below ([`Config::project_home`]).
     project_home: Option<PathBuf>,
+    /// The folder the daemon was started in.
+    daemon_in: PathBuf,
     /// The case that started it, as its report names it ([`Config::case`]).
     case: String,
     /// Whether its case is judged by what it returns, and whether it has failed
@@ -535,6 +556,12 @@ impl Rig {
     /// The folder a live case makes its project folders below: the person's home, which the
     /// kit names for that and for nothing else ([`Config::project_home`]); the rig's own `HOME`
     /// where none is named. It is in no environment, and a window's `HOME` is never the person's.
+    pub fn daemon_cwd(&self) -> &Path {
+        &self.daemon_in
+    }
+
+    /// The folder a live case makes its project folders below (see [`Rig::daemon_cwd`] for
+    /// where the daemon runs).
     pub fn project_home(&self) -> Option<&str> {
         self.project_home
             .as_deref()
@@ -585,6 +612,15 @@ impl Rig {
     /// What the page asks the daemon: `op` with `body`, answered by the body of
     /// the response. The page's requests are `r-test-N` on the daemon's input.
     pub fn page(&self, op: &str, body: Value) -> Result<Value> {
+        // A refresh of Pi's catalogs in a rig of the run's Pi is counted: a kit run uses the pinned
+        // Pi's packaged catalog, and the rig's close says a refresh was asked (K4 section 3).
+        if op == "models.get"
+            && body["refresh"] == true
+            && body["harness"] == "pi"
+            && self.homes.own_pi().is_some()
+        {
+            self.shared.asked_pi_refresh();
+        }
         let id = self.shared.next_page_id();
         self.ask(&id, op, &body, self.daemon.sink(), "the daemon")
     }
@@ -948,7 +984,12 @@ impl Rig {
         } else {
             self.close_failed = true;
         }
-        ended
+        ended?;
+        // A kit run asked no refresh of Pi's catalogs (K4 section 3).
+        if self.shared.pi_refreshes() > 0 {
+            return Err(crate::live::pi_said::PiSaid::RefreshAsked.into());
+        }
+        Ok(())
     }
 
     fn end(&mut self, exit: Duration) -> Result<()> {

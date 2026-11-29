@@ -185,17 +185,13 @@ impl Members {
     /// window is still starting ([`Members::chief_is_idle`]). `stand_in` is the
     /// stand-in agent's program.
     pub fn start(plan: &Plan, stand_in: &Path, log: &Log) -> Result<Self> {
-        let harnesses = plan.harnesses();
-        let installs = harnesses
-            .iter()
-            .map(|harness| {
-                let found = log.found(*harness)?;
-                match &plan.homes_in {
-                    Some(folder) => found.with_homes_in(folder, log.planned),
-                    None => Ok(found),
-                }
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let installs = installs_for(plan, |harness| {
+            let found = log.found(harness)?;
+            match &plan.homes_in {
+                Some(folder) => found.with_homes_in(folder, log.planned),
+                None => Ok(found),
+            }
+        })?;
         for file in &plan.home_files {
             let isolation = installs
                 .iter()
@@ -656,6 +652,18 @@ impl Members {
         said(&watch.sweep());
         closed
     }
+}
+
+/// The installs of the real harnesses `plan`'s roster runs, each found by `find`, once the seats
+/// are judged (K4 section 5): a real Pi beside another real harness, the chief's among them, is
+/// refused before anything is installed, seeded, or asked for a version or a model.
+fn installs_for(
+    plan: &Plan,
+    find: impl Fn(Harness) -> Result<super::Installed>,
+) -> Result<Vec<super::Installed>> {
+    let harnesses = plan.harnesses();
+    super::seats::seated(&harnesses)?;
+    harnesses.into_iter().map(find).collect()
 }
 
 /// What a close's sweep found ([`Swept`]), said on the error output where it found anything or

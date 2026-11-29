@@ -297,27 +297,32 @@ fn a_pi_members_window_has_everything_bare_pi_has_in_the_same_folder() -> Result
     // The case is its own home: its windows' HOME holds the Pi folder it made, and none of the
     // owner's is read or written, so the kit's home (`PI_CODING_AGENT_DIR`) is none of its.
     let install = log.found(Harness::Pi)?.on_own_home();
-    let users = cf_e2e::door::made("cf-pi-parity-").map_err(|source| Error::File {
-        action: "make",
-        path: std::env::temp_dir(),
-        source,
-    })?;
-    let home = users.path().join("home");
+    // Everything of the case is below the run's Pi root (K4 section 4): the user's home it made,
+    // and the windows' folder in the root's ground, where the daemon reads Pi's models too.
+    let own = install
+        .own_pi()
+        .cloned()
+        .ok_or_else(|| Error::from(cf_e2e::live::pi_said::PiSaid::NoRunsPi))?;
+    let users = own.root().folder("parity")?;
+    let home = users.join("home");
     user_config(&home)?;
+    let projects = own.ground()?.path().to_path_buf();
     let config = live::rig(std::slice::from_ref(&install), FAKE_AGENT)
+        .project_home(&projects)
+        .daemon_cwd(&projects)
         .var("HOME", home.to_string_lossy())
         .var("USERPROFILE", home.to_string_lossy())
         .var("PI_OFFLINE", "1")
         .var("PI_TELEMETRY", "0")
         .var("OPENROUTER_API_KEY", "not-a-key");
     let rig = Rig::start(config)?;
-    let folder = live_folder_in(&home, FOLDER)?;
+    let folder = live_folder_in(&projects, FOLDER)?;
     let mut checks = Vec::new();
     for (at, case) in CASES.iter().enumerate() {
         project_config(&folder, &home.join("mcp-server.mjs"), case.project_append)?;
         let (bare_out, member_out) = (
-            users.path().join(format!("bare-{at}.json")),
-            users.path().join(format!("member-{at}.json")),
+            users.join(format!("bare-{at}.json")),
+            users.join(format!("member-{at}.json")),
         );
         bare(&rig, &install, &folder, &format!("bare-{at}"), &bare_out)?;
         let bare_had = written(&bare_out)?;

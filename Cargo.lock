@@ -595,12 +595,14 @@ dependencies = [
  "base64 0.22.1",
  "cf-base",
  "cf-bridge",
+ "cf-harness",
  "cf-panes",
  "cf-process",
  "cf-proto",
  "futures-channel",
  "futures-executor",
  "futures-util",
+ "getrandom 0.4.3",
  "libc",
  "portable-pty",
  "serde",
@@ -637,6 +639,7 @@ name = "cf-proto"
 version = "3.0.7-alpha.18"
 dependencies = [
  "cf-base",
+ "regex",
  "serde",
  "serde_json",
  "thiserror 2.0.20",

@@ -1,7 +1,5 @@
 //! What ConsensFlow's Pi extension writes beside a session, in the folder of
-//! one launch: the `<launchId>.json` it writes when Pi settles, and the
-//! `<launchId>.working.json` it writes when a turn starts and removes when Pi
-//! settles.
+//! one launch: its word of Pi's run state, `<launchId>.state.json`.
 //!
 //! A file that is not there, or is no JSON, is no evidence. A file that
 //! cannot be read for any other reason fails the look, as it threw in Node.
@@ -74,37 +72,87 @@ impl Launch {
     }
 }
 
-/// The leaf entry the extension saw Pi settle at: the id its file for this
-/// launch and session names, if it names one.
-pub(super) fn frontier(
-    session: &str,
-    env: &Env,
-    options: &Options,
-) -> Result<Option<String>, String> {
-    let Some(launch) = launch(env, options) else {
-        return Ok(None);
-    };
-    let Some(evidence) = launch.read(".json")? else {
-        return Ok(None);
-    };
-    if !launch.is_of(&evidence, session) {
-        return Ok(None);
-    }
-    Ok(evidence
-        .get("frontier")
-        .and_then(|frontier| frontier.get("id"))
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
-        .map(str::to_owned))
+/// Pi's run state, as ConsensFlow's extension follows it and writes it in one word
+/// (`<launchId>.state.json`, the brain's `architecture/pi-turn-state.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum State {
+    /// A run is on.
+    Working,
+    /// No run, and Pi is not free: it compacts, sums up a branch, or holds a prompt.
+    Busy,
+    /// Pi is idle, with nothing in hand.
+    Rest,
 }
 
-/// Whether the extension saw a turn of this session start, and has not seen
-/// Pi settle.
-pub(crate) fn working(session: &str, env: &Env, options: &Options) -> Result<bool, String> {
+/// The last run that ended in the session: the session's leaf at its end, and Pi's own flag of an
+/// abort (none where Pi gave none, or the run was dropped).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct End {
+    pub(crate) leaf: Option<String>,
+    pub(crate) aborted: Option<bool>,
+}
+
+/// The extension's word for this launch and session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Word {
+    pub(crate) state: State,
+    /// The session's leaf when it was written: the one Pi has selected.
+    pub(crate) leaf: Option<String>,
+    /// How many runs of the launch began, and how many ended.
+    pub(crate) begun: u64,
+    pub(crate) ended: u64,
+    /// The last run that ended in this session, if one did.
+    pub(crate) last: Option<End>,
+    /// The process that wrote it: Pi's own.
+    pub(crate) pid: Option<u32>,
+}
+
+/// The extension's word for `session`, where it wrote one for this launch: none where there is
+/// none, it is another launch's or session's, or it is no word (a state it does not say, a count
+/// that is no whole number, the extension's mark that the launch has none). A file that cannot be
+/// read for any other reason fails the look.
+pub(crate) fn word(session: &str, env: &Env, options: &Options) -> Result<Option<Word>, String> {
     let Some(launch) = launch(env, options) else {
-        return Ok(false);
+        return Ok(None);
     };
-    Ok(launch
-        .read(".working.json")?
-        .is_some_and(|marker| launch.is_of(&marker, session)))
+    let Some(word) = launch.read(".state.json")? else {
+        return Ok(None);
+    };
+    if !launch.is_of(&word, session) {
+        return Ok(None);
+    }
+    let state = match word.get("state").and_then(Value::as_str) {
+        Some("working") => State::Working,
+        Some("busy") => State::Busy,
+        Some("rest") => State::Rest,
+        _ => return Ok(None),
+    };
+    let leaf = |value: Option<&Value>| {
+        value
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+    };
+    let Some(ended) = word.get("ended").and_then(Value::as_u64) else {
+        return Ok(None);
+    };
+    let last = word
+        .get("last")
+        .filter(|last| last.is_object())
+        .map(|last| End {
+            leaf: leaf(last.get("leaf")),
+            aborted: last.get("aborted").and_then(Value::as_bool),
+        });
+    let begun = word.get("begun").and_then(Value::as_u64).unwrap_or(ended);
+    Ok(Some(Word {
+        state,
+        leaf: leaf(word.get("leaf")),
+        begun,
+        ended,
+        last,
+        pid: word
+            .get("pid")
+            .and_then(Value::as_u64)
+            .and_then(|pid| u32::try_from(pid).ok()),
+    }))
 }

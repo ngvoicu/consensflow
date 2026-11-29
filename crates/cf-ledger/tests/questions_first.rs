@@ -115,13 +115,13 @@ fn a_members_question_goes_ahead_of_older_messages_and_the_rest_go_oldest_first(
 #[test]
 fn an_urgent_question_keeps_its_place_by_age() {
     let (_dir, mut ledger, project, chief) = ledger();
+    // Zeus holds the task: a member pauses only the task its own window holds.
     ledger
         .create_task(
             project,
             &NewTask {
                 from: "chief".to_owned(),
-                pool: Some("worker".to_owned()),
-                tier: Some("standard".to_owned()),
+                to: Some("zeus".to_owned()),
                 body: "Parser".to_owned(),
                 ..NewTask::default()
             },

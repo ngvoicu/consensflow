@@ -1,5 +1,7 @@
 //! The ledger's staff and their sessions, as its callers hold them.
 
+use cf_proto::hold::HoldForm;
+
 use super::Ledger;
 use crate::{
     staff, Candidate, HoldKind, LedgerError, MemberEdit, MemberView, NewMember, ParticipantView,
@@ -14,6 +16,18 @@ impl Ledger {
             .participant_by_handle(project, handle)?
             .backup_of
             .is_some())
+    }
+
+    /// Adds a lead to a project: the lowest `lead-N` never any participant's, and at most three
+    /// at once. **Reached by no route, command or page operation**: it is compiled only for tests and the
+    /// `test-support` feature (until the page's step), so the shipped build holds no such symbol.
+    #[cfg(feature = "test-support")]
+    pub fn add_lead(
+        &mut self,
+        project: i64,
+        lead: &crate::NewLead,
+    ) -> Result<ParticipantView, LedgerError> {
+        crate::leads::add_lead(&mut self.store, project, lead)
     }
 
     /// Add a dedicated backup for a member.
@@ -90,7 +104,33 @@ impl Ledger {
         reason: &str,
         kind: HoldKind,
     ) -> Result<ParticipantView, LedgerError> {
-        staff::mark_out_kind(&mut self.store, participant, until, reason, Some(kind))
+        staff::mark_out_kind(
+            &mut self.store,
+            participant,
+            until,
+            reason,
+            Some(kind),
+            None,
+        )
+    }
+
+    /// Mark a member out for an account's refusal, with the closed form of the refusal kept
+    /// with the hold for the board to say (T-2353).
+    pub fn mark_out_with_form(
+        &mut self,
+        participant: i64,
+        until: &str,
+        reason: &str,
+        form: Option<HoldForm>,
+    ) -> Result<ParticipantView, LedgerError> {
+        staff::mark_out_kind(
+            &mut self.store,
+            participant,
+            until,
+            reason,
+            Some(HoldKind::Account),
+            form,
+        )
     }
 
     /// A member joins the staff, named by its model, or one that left on the same
@@ -123,6 +163,18 @@ impl Ledger {
         roles: &[S],
     ) -> Result<ParticipantView, LedgerError> {
         staff::set_roles(&mut self.store, project_id, handle, roles)
+    }
+
+    /// [`Ledger::set_roles`] that is refused (`roles-changed`) when the member's roles are no
+    /// longer `expected`, the ones the writer read: the check and the write are one transaction.
+    pub fn set_roles_if<S: AsRef<str>, E: AsRef<str>>(
+        &mut self,
+        project_id: i64,
+        handle: &str,
+        roles: &[S],
+        expected: &[E],
+    ) -> Result<ParticipantView, LedgerError> {
+        staff::set_roles_if(&mut self.store, project_id, handle, roles, Some(expected))
     }
 
     /// A member leaves the staff, its open tasks cancelled.
@@ -195,5 +247,15 @@ impl Ledger {
         because: &str,
     ) -> Result<ParticipantView, LedgerError> {
         staff::mark_back(&mut self.store, participant_id, because)
+    }
+
+    /// A person's Try again now (or an edit that lifts the hold): the member is back as in
+    /// [`Ledger::mark_back`], and the tries of every task its windows hold start again.
+    pub fn mark_back_by_person(
+        &mut self,
+        participant_id: i64,
+        because: &str,
+    ) -> Result<ParticipantView, LedgerError> {
+        staff::mark_back_by(&mut self.store, participant_id, because, true)
     }
 }

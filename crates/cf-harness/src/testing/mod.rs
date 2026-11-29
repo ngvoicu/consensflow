@@ -1019,6 +1019,136 @@ impl Drop for OtherProcess {
     }
 }
 
+/// A look at `pane` taken from what a test's scripted `host` answers to `pane.snapshot`: where
+/// the answer names no `seen`, `typed` or `bottom`, they are given (a `seen` made of the lines and
+/// the cursor, as the real host's is), so that an answer a test wrote before looks existed reads
+/// as the look it stands for. A host that does not answer, or says not ok, gives none.
+pub async fn look_of_scripted(
+    host: &dyn PaneHost,
+    pane: &Pane,
+) -> Result<crate::Look, crate::NoLook> {
+    use std::hash::{Hash, Hasher};
+    let request = serde_json::json!({
+        "id": pane.id, "generation": pane.generation, "bottom": cf_proto::panes::BOTTOM_LINES,
+    });
+    let mut snapshot = host
+        .request("pane.snapshot", request)
+        .await
+        .map_err(|_| crate::NoLook::NoAnswer)?;
+    if let Some(answer) = snapshot.as_object_mut() {
+        answer
+            .entry("bottom")
+            .or_insert_with(|| serde_json::json!([]));
+        answer
+            .entry("typed")
+            .or_insert_with(|| serde_json::json!(0));
+        // A host that says nothing of whether it is current is read as current.
+        answer
+            .entry("outputCaughtUp")
+            .or_insert_with(|| serde_json::json!(true));
+        // A host that says nothing of its screen's quiet is read as one long still.
+        answer
+            .entry("screenQuietMs")
+            .or_insert_with(|| serde_json::json!(60_000));
+        if !answer.contains_key("seen") {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            answer["bottom"].to_string().hash(&mut hasher);
+            answer
+                .get("cursor")
+                .map(ToString::to_string)
+                .hash(&mut hasher);
+            answer.insert(
+                "seen".to_owned(),
+                serde_json::json!(format!("{:016x}", hasher.finish())),
+            );
+        }
+    }
+    crate::Look::of(&snapshot)
+}
+
+/// What a prepared launch is to the window it opens, as one line each: its arguments, what its
+/// environment adds and drops, the conversation it opens on, and the whole of each file those
+/// name. A launch of `role` and one of another have the role's name in a path
+/// (`consensflow-<role>`) and nowhere else where they are the same window, so the name is
+/// said as `ROLE` and the home it is made in `HOME`, and two launches that differ in nothing else read the same: the proof that
+/// a harness's adapter opens a lead's window as the chief's and never as a member's.
+pub fn shape_of(plan: &crate::contract::Prepared, role: &str, home: &str) -> Vec<String> {
+    // The role's name in a path and in the sentence a sub-agent is told (`ConsensFlow <role>`),
+    // and a session's token, which each launch draws anew.
+    let said = |text: &str| {
+        let canonical = fs::canonicalize(home).map_or_else(
+            |_| home.to_owned(),
+            |home| home.to_string_lossy().into_owned(),
+        );
+        // A Windows home is also written with forward slashes, and inside JSON with its
+        // backslashes doubled.
+        let mut text = text.to_owned();
+        for spelled in [canonical.as_str(), home] {
+            for form in [
+                spelled.to_owned(),
+                spelled.replace('\\', "/"),
+                spelled.replace('\\', "\\\\"),
+            ] {
+                text = text.replace(&form, "HOME");
+            }
+        }
+        let text = text
+            .replace(&format!("consensflow-{role}"), "consensflow-ROLE")
+            .replace(&format!("ConsensFlow {role};"), "ConsensFlow ROLE;");
+        let mut said = String::new();
+        let mut rest = text.as_str();
+        while let Some(at) = rest.find("\"token\":\"") {
+            let from = at + "\"token\":\"".len();
+            said.push_str(&rest[..from]);
+            said.push('…');
+            rest = &rest[from..];
+            rest = rest.find('"').map_or("", |end| &rest[end..]);
+        }
+        said + rest
+    };
+    let mut shape = Vec::new();
+    let files = |value: &str, shape: &mut Vec<String>| {
+        let path = Path::new(value);
+        if path.is_file() {
+            if let Ok(content) = fs::read_to_string(path) {
+                shape.push(format!("file {}: {}", said(value), said(&content)));
+            }
+        }
+    };
+    for word in &plan.argv {
+        shape.push(format!("arg {}", said(word)));
+        files(word, &mut shape);
+    }
+    for (name, value) in &plan.env {
+        shape.push(format!("env {name}={}", said(value)));
+        files(value, &mut shape);
+    }
+    for name in &plan.drop_env {
+        shape.push(format!("drop {name}"));
+    }
+    shape.push(format!("session {:?}", plan.native_session));
+    shape
+}
+
+/// Panics naming each line of `shape` that `other` lacks and the reverse, where the two differ.
+#[track_caller]
+pub fn assert_same_shape(shape: &[String], other: &[String]) {
+    if shape == other {
+        return;
+    }
+    let lacks = |from: &[String], to: &[String]| {
+        from.iter()
+            .filter(|line| !to.contains(line))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    panic!(
+        "the two launches differ:\n only in the first: {:#?}\n only in the second: {:#?}",
+        lacks(shape, other),
+        lacks(other, shape)
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
