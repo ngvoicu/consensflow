@@ -893,7 +893,7 @@ runs = ["k4-kept-root"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/live/ground.rs"
-find = '''        copies.push(self.path().join("agent/auth.json"));
+find = '''        copies.push(self.path.join("agent/auth.json"));
 '''
 replace = ''''''
 
