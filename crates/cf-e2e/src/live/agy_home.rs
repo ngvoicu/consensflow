@@ -368,7 +368,7 @@ pub(crate) mod tests {
         let cleared = clear_since(
             kept.path(),
             &before,
-            std::time::SystemTime::now() - Duration::from_secs(60),
+            std::time::SystemTime::from(jiff::Timestamp::now()) - Duration::from_secs(60),
         )
         .unwrap();
         assert_eq!(cleared.len(), 5, "{cleared:?}");
@@ -441,7 +441,7 @@ pub(crate) mod tests {
         crate::door::make_dir(app.join("conversations")).unwrap();
         crate::door::write(app.join("conversations/unlisted.db"), "x").unwrap();
         let _hold = hold(kept.path()).unwrap();
-        let later = std::time::SystemTime::now() + Duration::from_secs(3600);
+        let later = std::time::SystemTime::from(jiff::Timestamp::now()) + Duration::from_secs(3600);
         let cleared = clear_since(kept.path(), &BTreeSet::new(), later).unwrap();
         assert!(cleared.is_empty(), "{cleared:?}");
         assert!(app.join("conversations/unlisted.db").is_file());
@@ -453,7 +453,7 @@ pub(crate) mod tests {
     #[cfg(unix)]
     #[test]
     fn nothing_is_taken_or_removed_outside_a_registered_kept_home() {
-        let since = std::time::SystemTime::now() - Duration::from_secs(60);
+        let since = std::time::SystemTime::from(jiff::Timestamp::now()) - Duration::from_secs(60);
         let entry_in = |home: &Path| {
             let file = home.join(".gemini/antigravity-cli/conversations/new.db");
             crate::door::write(&file, "new").unwrap();

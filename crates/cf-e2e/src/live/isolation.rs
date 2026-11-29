@@ -793,7 +793,7 @@ impl Isolation {
                 copied: Vec::new(),
                 owner: self.look(),
                 before,
-                since: std::time::SystemTime::now(),
+                since: std::time::SystemTime::from(jiff::Timestamp::now()),
                 _hold: Some(hold),
                 independent: Vec::new(),
             });
@@ -849,7 +849,7 @@ impl Isolation {
             owner,
             independent,
             before: BTreeSet::new(),
-            since: std::time::SystemTime::now(),
+            since: std::time::SystemTime::from(jiff::Timestamp::now()),
             _hold: None,
         });
         Ok(path)
