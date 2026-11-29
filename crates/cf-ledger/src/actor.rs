@@ -115,6 +115,19 @@ pub(crate) fn author_of(store: &Store, task: &TaskRow) -> Result<ParticipantRow,
     store.participant_row(task.added_by_id.unwrap_or(task.requester_id))
 }
 
+/// Whether a held brief (waiting for approval, or for the Resume) is shown to `by`: the person
+/// and ConsensFlow see it; a window sees it where it wrote it, and the chief also where no lead
+/// did (the human's, a chief's of old). *Why:* the gate's promise is that one agent's words reach
+/// no other agent before the person lets them go; a chief that inherits a removed lead's task
+/// sees its number and state, and its words once approved.
+pub(crate) fn sees_brief(store: &Store, task: &TaskRow, by: Actor<'_>) -> Result<bool, LedgerError> {
+    let Actor::Window(window) = by else {
+        return Ok(true);
+    };
+    let author = author_of(store, task)?;
+    Ok(author.id == window.id || (window.seat().is_chief() && author.seat() != Seat::Lead))
+}
+
 /// Passes the person and ConsensFlow; a window must be in the project and the task's decider.
 /// `action` is the verb as asked (`accept`, `cancel`, `pause`…): it is in the refusal's words.
 pub(crate) fn require_decider(

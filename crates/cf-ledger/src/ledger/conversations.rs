@@ -50,6 +50,19 @@ impl Ledger {
         conversations::transcript(&self.store, project_id, number, limit)
     }
 
+    /// Whether `by`, a handle, may read task `number`'s transcript: the person's own handle
+    /// always may; a coordinator's window reads what a member's window did, and what a
+    /// coordinator's window did is that coordinator's alone (`not-yours-to-read`).
+    pub fn check_reader(&self, project_id: i64, number: i64, by: &str) -> Result<(), LedgerError> {
+        let reader = self.store.participant_by_handle(project_id, by)?;
+        conversations::require_reader(
+            &self.store,
+            project_id,
+            number,
+            crate::actor::Actor::of(&reader),
+        )
+    }
+
     /// The chief's earlier conversations, oldest first, with their items.
     pub fn chief_history(&self, project_id: i64) -> Result<Vec<ChiefConversation>, LedgerError> {
         conversations::chief_history(&self.store, project_id)
