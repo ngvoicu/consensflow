@@ -172,7 +172,7 @@ impl Dispatcher {
         let Some(Quota::Unavailable { because, .. }) = reported.as_deref() else {
             return Ok(false);
         };
-        if participant.role == "chief" || !login_refused(because) {
+        if participant.seat().coordinates() || !login_refused(because) {
             return Ok(false);
         }
         // What the window was receiving arrived if its record shows it (the refusal answered

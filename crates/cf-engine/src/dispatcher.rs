@@ -2252,7 +2252,8 @@ impl Dispatcher {
         // A task of the member still waiting in a retry hold when its account is held: no try
         // is coming, it waits for the login, and its requester is told so once, in the hold's
         // own words (its retry chip and its line of a try go).
-        if let (Some(Unwell::Account(because)), true) = (unwell, participant.role != "chief") {
+        if let (Some(Unwell::Account(because)), true) = (unwell, !participant.seat().coordinates())
+        {
             let waiting = self
                 .seams
                 .ledger
