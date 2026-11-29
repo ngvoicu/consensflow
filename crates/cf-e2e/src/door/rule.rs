@@ -151,6 +151,7 @@ const READS_HELD: &[&str] = &[
     "src/rig/install.rs",
     "src/rig/homes.rs",
     "src/matrix/evidence.rs",
+    "src/live/agy_home.rs",
     "tests/live_harness_dialogs.rs",
     "tests/live_muse_reads.rs",
     "tests/live_launcher.rs",
@@ -185,6 +186,10 @@ const OWNER_FILES: &[(&str, &str)] = &[
     (
         "src/matrix/evidence.rs",
         "the owner's launcher links, Muse and Claude files the matrix compares before and after a run",
+    ),
+    (
+        "src/live/agy_home.rs",
+        "agy's program copied for a run, the kept home's conversation names, and where a kept home and the owner's `.gemini` lead",
     ),
     (
         "src/live/agents.rs",
@@ -540,6 +545,18 @@ const WAIVERS: &[(&str, &str, Class, &str)] = &[
         "shell",
         Class::Operation,
         "an offline fixture's own script, started through `Run::fixture_script`",
+    ),
+    (
+        "src/bin/fake_agy.rs",
+        "hook",
+        Class::Operation,
+        "agy's hooks, run as agy runs them: `Run::shell_line` on the window's environment",
+    ),
+    (
+        "src/bin/fake_agy.rs",
+        "turn",
+        Class::Operation,
+        "the command a message asks agy's stand-in to run, started as agy's `run_command` does: `Run::shell_line` on the window's environment",
     ),
     (
         "src/bin/fake_devin/command.rs",

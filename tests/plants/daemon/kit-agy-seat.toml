@@ -1,0 +1,133 @@
+# The plants of agy's live-kit seat and of the ground it adds to K3's doors: a wrong result here is
+# silent and lets a live run touch an owner's home, login or conversations.
+[run]
+ki-harness-detect = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "detect"]
+ki-lib-agents = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::agents"]
+ki-lib-agy-home = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::agy_home"]
+ki-lib-isolation = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::isolation"]
+ki-lib-launcher = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::launcher"]
+ki-lib-machine = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::machine"]
+ki-lib-window = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::window"]
+ki-test-history = ["cargo", "test", "--offline", "-p", "cf-e2e", "--test", "live_history_items"]
+ki-lib-kept = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "door::kept"]
+ki-lib-agy-doors = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::agy_home"]
+
+[[plant]]
+name = "K3: agy kept home: an override below the personal .gemini is taken"
+meant = "a_kept_home_override_that_is_the_personal_home_is_refused"
+runs = ["ki-lib-agy-home"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/agy_home.rs"
+find = '''    if kept.starts_with(&personal) || real'''
+replace = '''    if false || real'''
+
+[[plant]]
+name = "K3: agy kept home: an override whose .gemini is a link to the personal one is taken"
+meant = "a_kept_home_override_that_is_the_personal_home_is_refused"
+runs = ["ki-lib-agy-home"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/agy_home.rs"
+find = '''|| real(&over.join(".gemini")) == real(&user.join(".gemini")) {'''
+replace = '''|| false {'''
+
+[[plant]]
+name = "K3: agy kept home: two runs may share it"
+meant = "a_kept_agy_home_is_one_runs_at_a_time_and_one_runs_end_takes_only_its_own"
+runs = ["ki-lib-isolation"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/agy_home.rs"
+find = '''    if let Some(file) = &file {
+        file.try_lock()'''
+replace = '''    if let Some(file) = file.as_ref().filter(|_| false) {
+        file.try_lock()'''
+
+[[plant]]
+name = "K3: agy kept home: a baseline that cannot be listed is an empty one"
+meant = "an_agy_home_whose_conversations_cannot_be_listed_refuses_the_run_and_loses_nothing"
+runs = ["ki-lib-isolation"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/agy_home.rs"
+find = '''            Err(source) => {
+                return Err(Error::File {
+                    action: "list",
+                    path,
+                    source,
+                })
+            }'''
+replace = '''            Err(_) => continue,'''
+
+[[plant]]
+name = "K3: agy kept home: an entry the run has no evidence of making is cleared"
+meant = "an_entry_made_before_the_run_began_is_never_the_runs_to_clear"
+runs = ["ki-lib-agy-home"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/door.rs"
+find = '''.is_ok_and(|made| made >= began)'''
+replace = '''.is_ok_and(|_| true)'''
+
+[[plant]]
+name = "K3: agy's copy of the program goes with the install it was made with"
+meant = "the_copy_of_agy_outlasts_the_installs_it_was_made_with_and_the_owners_folder_is_not_on_the_path"
+runs = ["ki-lib-machine"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/machine.rs"
+find = '''            config = config.isolated(Arc::new(KeptCopy(Arc::clone(own))));
+'''
+replace = ''''''
+
+[[plant]]
+name = "K3: agy is run with no updater switch"
+meant = "the_switches_are_claude_codes_two_and_muses_one_and_every_window_has_all_three"
+runs = ["ki-lib-launcher"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/launcher.rs"
+find = '''        .chain(AGY_UPDATES_OFF)
+'''
+replace = ''''''
+
+[[plant]]
+name = "K3: agy's direct read may run from the caller's search path"
+meant = "a_direct_read_of_agy_runs_from_the_kits_copy_alone_with_the_updater_switch"
+runs = ["ki-lib-agents"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/agents.rs"
+find = '''        if !copy_only {'''
+replace = '''        if false && !copy_only {'''
+
+[[plant]]
+name = "K3: agy's records are read in the home that holds its login"
+meant = "agys_exported_records_are_its_conversations_and_never_its_login"
+runs = ["ki-test-history"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/tests/live_history_items.rs"
+find = '''&[("HOME", ".gemini/antigravity-cli/brain")]'''
+replace = '''&[("HOME", ".gemini")]'''
+
+[[plant]]
+name = "K3: agy's records are read in a folder no run made"
+meant = "agys_records_are_read_in_the_kept_home_and_in_no_other_folder_the_run_did_not_make"
+runs = ["ki-lib-window"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/window.rs"
+find = '''(kept == Some(home.as_path()) || crate::door::is_made_or_below(&brain))'''
+replace = '''(true || kept == Some(home.as_path()) || crate::door::is_made_or_below(&brain))'''
+
+[[plant]]
+name = "K3: the kit's copy of agy has no launcher the product can tell from an installation's"
+meant = "the_live_kits_launcher_lifts_agys_gate_and_an_installed_agy_is_not_lifted_by_a_variable"
+runs = ["ki-harness-detect"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/agy_home.rs"
+find = '''        format!("#!/bin/sh\nexec \"${LAUNCHER_VARIABLE}\" \"$@\"\n"),'''
+replace = '''        "#!/bin/sh\nexit 0\n",'''

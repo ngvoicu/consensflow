@@ -69,6 +69,10 @@ pub const MUSE_UPDATES_OFF: [(&str, &str); 1] = [("MUSE_NO_AUTO_UPDATE", "1")];
 /// owner's own agent folder (T-1378).
 pub const PI_UPDATES_OFF: [(&str, &str); 1] = [("PI_OFFLINE", "1")];
 
+/// What agy is told: a string of its binary that asks it not to update itself (T-1861), never
+/// seen to change what it does, which is why the kit also runs it from a copy of its own.
+pub const AGY_UPDATES_OFF: [(&str, &str); 1] = [("AGY_CLI_DISABLE_AUTO_UPDATE", "1")];
+
 /// The variables that keep `harness` from updating or installing anything itself, as the kit
 /// gives them to it. Codex and Devin have none here: they are told by their own configuration
 /// (`check_for_update_on_startup=false`, `auto_update: false`).
@@ -77,6 +81,8 @@ pub const fn updates_off_of(harness: Harness) -> &'static [(&'static str, &'stat
         Harness::Claude => &CLAUDE_UPDATES_OFF,
         Harness::Muse => &MUSE_UPDATES_OFF,
         Harness::Pi => &PI_UPDATES_OFF,
+        // agy's switch is a string of its binary, never seen to change what it does (T-1861).
+        Harness::Agy => &AGY_UPDATES_OFF,
         Harness::Codex | Harness::Devin => &[],
     }
 }
@@ -88,6 +94,7 @@ pub fn updates_off() -> impl Iterator<Item = (&'static str, &'static str)> {
         .into_iter()
         .chain(MUSE_UPDATES_OFF)
         .chain(PI_UPDATES_OFF)
+        .chain(AGY_UPDATES_OFF)
 }
 
 /// What to look at for one harness.
@@ -159,7 +166,7 @@ impl Watch {
                     files.push(install.join(".muse-version"));
                 }
             }
-            Harness::Codex | Harness::Pi => {}
+            Harness::Codex | Harness::Pi | Harness::Agy => {}
         }
         Self {
             home: home.clone(),

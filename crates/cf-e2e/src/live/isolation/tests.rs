@@ -1403,6 +1403,58 @@ fn t1744_review_guard_does_not_open_any_owner_login_file() {
     );
 }
 
+/// A kept home for agy with one earlier conversation in it (`brain/old`) and a login marker.
+fn agy_kept_home() -> (crate::door::Made, std::path::PathBuf) {
+    let root = crate::door::made("cf-agy-kept-").unwrap();
+    let kept = root.path().join("agy-mac");
+    let app = kept.join(".gemini/antigravity-cli");
+    crate::door::make_dir(app.join("brain/old/logs")).unwrap();
+    crate::door::make_dir(app.join("conversations")).unwrap();
+    crate::door::write(app.join("antigravity-oauth-token"), "login").unwrap();
+    crate::door::write(app.join("brain/old/logs/t.jsonl"), "{}").unwrap();
+    crate::door::write(app.join("conversations/old.db"), "old").unwrap();
+    (root, kept)
+}
+
+/// T-1885 finding 14: a baseline that cannot be listed is no empty baseline. The brain folder
+/// allows traversal but not listing; the run is refused, and what was there before it stays.
+#[test]
+fn an_agy_home_whose_conversations_cannot_be_listed_refuses_the_run_and_loses_nothing() {
+    let (root, kept) = agy_kept_home();
+    let brain = kept.join(".gemini/antigravity-cli/brain");
+    crate::door::set_permissions(&brain, fs::Permissions::from_mode(0o111)).unwrap();
+    let isolation = Isolation::agy(root.path(), &kept);
+    let started = isolation.vars();
+    crate::door::set_permissions(&brain, fs::Permissions::from_mode(0o755)).unwrap();
+    let _ = isolation.finish();
+    assert!(
+        brain.join("old/logs/t.jsonl").is_file(),
+        "an earlier conversation was deleted by a run that never listed it"
+    );
+    assert!(started.is_err(), "the run started on an unlisted baseline");
+}
+
+/// T-1885 finding 14: two runs on one kept home at once. The second is refused, so that the
+/// first's clean-up can never take the second's conversations.
+#[test]
+fn a_kept_agy_home_is_one_runs_at_a_time_and_one_runs_end_takes_only_its_own() {
+    let (root, kept) = agy_kept_home();
+    let first = Isolation::agy(root.path(), &kept);
+    let second = Isolation::agy(root.path(), &kept);
+    first.vars().unwrap();
+    let refused = second.vars();
+    assert!(refused.is_err(), "two runs shared one kept home");
+    let app = kept.join(".gemini/antigravity-cli");
+    crate::door::write(app.join("conversations/mine.db"), "mine").unwrap();
+    first.finish().unwrap();
+    assert!(!app.join("conversations/mine.db").exists());
+    assert!(app.join("conversations/old.db").is_file());
+    assert!(app.join("antigravity-oauth-token").is_file());
+    // Once the first is gone the home is free to the next.
+    drop(first);
+    Isolation::agy(root.path(), &kept).vars().unwrap();
+}
+
 /// B15, B23: a change of the owner's config during a run is a failure that says how sure the kit
 /// is of who wrote it, and never what the file holds.
 #[test]

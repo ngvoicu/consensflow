@@ -232,3 +232,34 @@ fn agy_is_offered_on_neither_platform_until_its_live_check_passes() {
         .filter(|harness| *harness != Harness::Agy)
         .all(|harness| harness.unavailable().is_none()));
 }
+
+/// K3: the kit's own launcher for its copy of agy lifts the gate where the rig names the copy;
+/// an installed agy does not, whatever the environment carries (T-1903, 16).
+#[cfg(unix)]
+#[test]
+fn the_live_kits_launcher_lifts_agys_gate_and_an_installed_agy_is_not_lifted_by_a_variable() {
+    let owner = tempfile::tempdir().unwrap();
+    let installed = owner.path().join("agy");
+    startable_with(&installed, "#!/bin/sh\necho 1.5.14\n");
+    let (folder, copy) = cf_e2e::live::agy_home::own_copy(&installed).unwrap();
+    let kit_path = folder.path().to_str().unwrap().to_owned();
+    let lifted = Env::from_vars([
+        ("HOME", "/nonexistent"),
+        ("PATH", kit_path.as_str()),
+        ("CF_TEST_AGY", copy.to_str().unwrap()),
+    ]);
+    assert_eq!(
+        harness_path(Harness::Agy, &lifted).as_deref(),
+        Some(folder.path().join("agy").as_path())
+    );
+    // The same variable, even empty or naming a file, on an installation's own launcher.
+    let own = owner.path().to_str().unwrap().to_owned();
+    for variable in ["", copy.to_str().unwrap()] {
+        let real = Env::from_vars([
+            ("HOME", "/nonexistent"),
+            ("PATH", own.as_str()),
+            ("CF_TEST_AGY", variable),
+        ]);
+        assert_eq!(harness_path(Harness::Agy, &real), None, "{variable:?}");
+    }
+}

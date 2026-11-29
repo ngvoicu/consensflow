@@ -89,6 +89,7 @@
 //! or what a window showed, fit a line.
 
 pub mod agents;
+pub mod agy_home;
 pub mod ask;
 pub mod calls;
 pub mod claude;
@@ -587,6 +588,10 @@ fn found_line(install: &Installed, version: &str) -> String {
         (Some(config), _) => format!(
             "its login is copied from {} into a config folder of the run's own",
             config.described()
+        ),
+        (None, Some(isolation)) if isolation.runs_in_place() => format!(
+            "its login stays where agy wrote it, in {}: no login is copied, read or printed",
+            isolation.described()
         ),
         (None, Some(isolation)) => format!(
             "its login is copied from {} into a home of the run's own",

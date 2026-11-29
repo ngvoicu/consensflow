@@ -21,12 +21,17 @@
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use cf_e2e::door::spawn::Window;
+use cf_e2e::process::Run;
 use serde_json::{json, Value};
+
+#[path = "fake_agent/terminal.rs"]
+#[allow(dead_code)]
+mod terminal;
 
 const REST: &str = "? for shortcuts";
 const WORK: &str = "esc to cancel";
@@ -119,19 +124,10 @@ impl Agy {
                     let Some(command) = handler["command"].as_str() else {
                         continue;
                     };
-                    let Ok(mut child) = Command::new("/bin/sh")
-                        .args(["-c", command])
-                        .stdin(Stdio::piped())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .spawn()
-                    else {
-                        continue;
-                    };
-                    if let Some(mut input) = child.stdin.take() {
-                        let _ = input.write_all(payload.to_string().as_bytes());
-                    }
-                    let _ = child.wait();
+                    let _ = Run::shell_line(command)
+                        .as_this_window(Window::this())
+                        .input(payload.to_string())
+                        .run();
                 }
             }
         }
@@ -217,10 +213,7 @@ fn main() {
         }
         let _ = id;
     }
-    let _ = Command::new("stty")
-        .args(["raw", "-echo"])
-        .stdin(Stdio::inherit())
-        .status();
+    terminal::raw_mode();
 
     if std::env::var("FAKE_AGY_TRUST").as_deref() == Ok("1") {
         let _ = write!(
@@ -310,13 +303,11 @@ fn turn(agy: &mut Agy, said: &str, input: &mpsc::Receiver<u8>) {
             .trim()
             .to_owned();
         agy.step("PLANNER_RESPONSE", "MODEL", json!({ "tool_calls": [{ "name": "run_command", "args": { "CommandLine": command } }], "content": "" }));
-        let ran = Command::new("/bin/sh")
-            .args(["-c", &command])
-            .current_dir(&agy.cwd)
-            .output();
-        let output = ran
-            .map(|ran| String::from_utf8_lossy(&ran.stdout).into_owned())
-            .unwrap_or_default();
+        let ran = Run::shell_line(&command)
+            .as_this_window(Window::this())
+            .cwd(&agy.cwd)
+            .run();
+        let output = ran.map(|ran| ran.stdout).unwrap_or_default();
         agy.step("GENERIC", "MODEL", json!({ "content": output }));
         answer = output.trim().to_owned();
     }

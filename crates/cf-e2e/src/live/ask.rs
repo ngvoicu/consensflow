@@ -257,7 +257,7 @@ pub fn question_sealed(body: &mut Value) -> Result {
     // version, a record): whichever it is, none of them may update or install anything itself
     // on the way (T-2086 N5: Pi's `PI_OFFLINE` and Claude Code's `DISABLE_AUTOUPDATER` were not
     // there). The switches of every harness are given, over what the caller said.
-    for harness in ["claude", "codex", "devin", "muse", "pi"] {
+    for harness in ["agy", "claude", "codex", "devin", "muse", "pi"] {
         for (name, value) in crate::door::spawn::update_switches(harness) {
             env.retain(|(held, _)| !held.to_string_lossy().eq_ignore_ascii_case(name));
             env.push(((*name).into(), (*value).into()));

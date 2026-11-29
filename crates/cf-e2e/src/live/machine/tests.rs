@@ -1147,3 +1147,117 @@ fn a_pi_key_charged_by_use_is_taken_only_where_the_case_named_its_model() {
         "The kit's Pi runs on Pi's own `openai` login, an OAuth login"
     );
 }
+
+/// Blocker 1 and 2 at the machine: agy is found signed in by asking agy in the kept home, whatever
+/// the owner's home holds, and its program is a copy of the owner's.
+#[cfg(unix)]
+#[test]
+fn agy_is_signed_in_by_the_kept_home_alone_and_runs_from_a_copy_of_the_program() {
+    let user = crate::door::made("cf-agy-").unwrap();
+    let owner_gemini = user.path().join(".gemini/antigravity-cli");
+    crate::door::make_dir(&owner_gemini).unwrap();
+    crate::door::write(owner_gemini.join("antigravity-oauth-token"), "owner").unwrap();
+    let programs = crate::door::made("cf-agy-").unwrap();
+    let owner = crate::live::agy_home::tests::stand_in(programs.path());
+    let kept = crate::live::agy_home::kept(user.path()).unwrap();
+    // The owner's home holds a login and the kept home none: agy is not signed in.
+    let refused = agy_installed(owner.clone(), user.path());
+    assert!(refused.is_err(), "the owner's login made agy signed in");
+    let app = kept.join(".gemini/antigravity-cli");
+    crate::door::make_dir(&app).unwrap();
+    crate::door::write(app.join("antigravity-oauth-token"), "kept").unwrap();
+    let found = agy_installed(owner.clone(), user.path()).unwrap();
+    assert_ne!(
+        found.command(),
+        owner,
+        "agy is run from the owner's program"
+    );
+    assert_eq!(found.home(), kept);
+    assert_eq!(
+        found.watched_launcher().0,
+        owner,
+        "the guard looks at the owner's launcher"
+    );
+    let isolation = found.isolation().expect("a home to run in");
+    let vars = isolation.vars().unwrap();
+    let home = vars
+        .iter()
+        .find(|(name, _)| name == "HOME")
+        .expect("a HOME");
+    assert_eq!(
+        fs::canonicalize(&home.1).unwrap(),
+        fs::canonicalize(&kept).unwrap(),
+        "{vars:?}"
+    );
+    // Nothing was copied: the kept home holds what it held, and the owner's folder too.
+    assert_eq!(
+        fs::read_to_string(app.join("antigravity-oauth-token")).unwrap(),
+        "kept"
+    );
+    assert_eq!(
+        fs::read_to_string(owner_gemini.join("antigravity-oauth-token")).unwrap(),
+        "owner"
+    );
+}
+
+/// T-1885 finding 2: the kit's copy of agy lasts as long as the rig's configuration, however
+/// many times it is cloned, and the rig's path holds the copy's folder and never the owner's.
+#[cfg(unix)]
+#[test]
+fn the_copy_of_agy_outlasts_the_installs_it_was_made_with_and_the_owners_folder_is_not_on_the_path()
+{
+    let programs = crate::door::made("cf-agy-").unwrap();
+    let owner = crate::live::agy_home::tests::stand_in(programs.path());
+    let kept = crate::door::made("cf-agy-").unwrap();
+    let (folder, copy) = crate::live::agy_home::own_copy(&owner).unwrap();
+    let installed = Installed::at(Harness::Agy, &copy, kept.path()).running_a_copy_of(
+        owner.clone(),
+        kept.path().to_path_buf(),
+        folder,
+    );
+    let config = rig(std::slice::from_ref(&installed), "stand-in");
+    let again = config.clone();
+    drop(installed);
+    assert!(
+        copy.is_file(),
+        "the copy went with the install it was made with"
+    );
+    drop(config);
+    assert!(
+        copy.is_file(),
+        "the copy went with a clone of the configuration"
+    );
+    // Its search path is the copy's folder alone: the owner's is only watched, never on it.
+    let shown = format!("{again:?}");
+    let path = format!("path: [{:?}]", copy.parent().unwrap());
+    assert!(
+        shown.contains(&path),
+        "the rig's path is not the copy's folder alone: {shown}"
+    );
+    drop(again);
+    assert!(
+        !copy.exists(),
+        "the copy stays after the last configuration"
+    );
+}
+
+/// agy's direct reads (the model check, the version) are given the kept home as `HOME` and the
+/// updater switch, never the caller's own home: the same variables the rig's windows are given.
+#[cfg(unix)]
+#[test]
+fn a_direct_read_of_agy_is_given_the_kept_home_and_the_updater_switch() {
+    let root = crate::door::made("cf-agy-direct-").unwrap();
+    let kept = root.path().join("agy-mac");
+    crate::door::make_dir(&kept).unwrap();
+    let agy = Installed::at(Harness::Agy, "agy", &kept).with_isolation(Arc::new(
+        super::super::isolation::Isolation::agy(root.path(), &kept),
+    ));
+    let vars = agy.home_vars().unwrap();
+    assert!(
+        vars.iter()
+            .any(|(name, value)| name == "HOME" && Path::new(value) == kept),
+        "{vars:?}"
+    );
+    assert!(super::super::launcher::updates_off()
+        .any(|(name, _)| name == "AGY_CLI_DISABLE_AUTO_UPDATE"));
+}

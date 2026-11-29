@@ -44,6 +44,7 @@ fn sealed_in_memory(
         &Judges {
             windows,
             is_runs: &is_runs,
+            is_kept: &|_| false,
             in_protected: &in_protected,
             kit: &[],
         },
@@ -143,6 +144,7 @@ fn the_kits_own_variables_are_the_doors_and_no_callers() {
     let judges = Judges {
         windows: false,
         is_runs: &is_runs,
+        is_kept: &|_| false,
         in_protected: &in_protected,
         kit: &kit,
     };
@@ -1029,6 +1031,7 @@ fn the_seal_refuses_a_callers_roots_variables_and_one_profile_half_alone() {
     let judges = Judges {
         windows: false,
         is_runs: &is_runs,
+        is_kept: &|_| false,
         in_protected: &in_protected,
         kit: &[],
     };

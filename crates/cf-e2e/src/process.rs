@@ -598,6 +598,7 @@ impl Run {
             crate::door::MADE_ROOTS,
             crate::door::account::PROTECTED_FILE,
             crate::door::account::PROTECTED_DIGEST,
+            crate::door::kept::VARIABLE,
         ] {
             env.retain(|(held, _)| !same_name(held, OsStr::new(owned), windows));
         }

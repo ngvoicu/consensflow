@@ -4,7 +4,8 @@
 //! question). It holds when:
 //!
 //! - every home variable is there, each spelled by its canonical name, and each names a folder
-//!   this run made, by where it resolves; on Windows the profile's two halves (`HOMEDRIVE` and
+//!   this run made, by where it resolves, but `HOME`, which may name a kept home of the run's
+//!   ([`super::kept`], agy's); on Windows the profile's two halves (`HOMEDRIVE` and
 //!   `HOMEPATH`) are judged joined, against `USERPROFILE`, and never each alone;
 //! - no other variable but the search path names a path inside a protected root;
 //! - no name is given twice in different case (names are matched in any case, on every
@@ -54,6 +55,8 @@ pub struct Judges<'a> {
     pub windows: bool,
     /// Whether `path` resolves to a folder this run made, or below one.
     pub is_runs: &'a dyn Fn(&Path) -> bool,
+    /// Whether `path` is a kept home of the run's ([`super::kept`]), which `HOME` alone may name.
+    pub is_kept: &'a dyn Fn(&Path) -> bool,
     /// Whether `path` resolves inside a protected root.
     pub in_protected: &'a dyn Fn(&Path) -> bool,
     /// The kit's own variables the door gives (`CF_LIVE_*`), each with its value.
@@ -178,7 +181,7 @@ pub fn seal(
                 path.display()
             ));
         }
-        if !(judges.is_runs)(path) {
+        if !(judges.is_runs)(path) && !(name == "HOME" && (judges.is_kept)(path)) {
             return Err(format!(
                 "{name} is {}, which is no folder this run made",
                 path.display()
@@ -501,6 +504,7 @@ pub fn program_of(
 pub fn update_switches(harness: &str) -> &'static [(&'static str, &'static str)] {
     use crate::live::launcher::{CLAUDE_UPDATES_OFF, MUSE_UPDATES_OFF, PI_UPDATES_OFF};
     match harness {
+        "agy" => &crate::live::launcher::AGY_UPDATES_OFF,
         "claude" => &CLAUDE_UPDATES_OFF,
         "muse" => &MUSE_UPDATES_OFF,
         "pi" => &PI_UPDATES_OFF,
