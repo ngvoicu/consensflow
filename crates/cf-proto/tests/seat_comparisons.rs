@@ -31,7 +31,6 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("crates/cf-engine/src/roles/news.rs", "with_staff_rules(String::new(), \"chief\", Some(now))", 1, "argument: the role word handed to a text helper"),
     ("crates/cf-engine/src/roles.rs", "Ok(with_staff_rules(guide + &specs, \"chief\", rules))", 1, "argument: the role word handed to a text helper"),
     ("crates/cf-engine/src/roles.rs", "\"chief\",", 1, "argument: the role word handed to a text helper"),
-    ("crates/cf-engine/src/stalls.rs", ".find(|p| p.role == \"chief\" && task.requester != p.handle)", 1, "step 5: the task's decider"),
     ("crates/cf-ledger/src/conversations/chief.rs", "let chief = store.participant_by_handle(project_id, \"chief\")?;", 4, "lookup: the chief by its reserved handle"),
     ("crates/cf-ledger/src/handles.rs", "WHERE member_id IS NULL AND role NOT IN ('human', 'chief') AND agent IS NOT NULL", 1, "frozen: a migration's helper"),
     ("crates/cf-ledger/src/handles.rs", "\"SELECT id, project_id, handle, harness, model, effort, model_name, role = 'chief'", 1, "frozen: a migration's helper"),

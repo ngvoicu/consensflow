@@ -2,6 +2,8 @@
 //! build): each goes to the task's decider, and the chief hears none of a lead's. With no lead
 //! every one is as `no_lead.rs`, `unproven.rs`, `resume.rs` and `nothing_to_stop.rs` have it.
 
+use std::rc::Rc;
+
 use cf_engine::delivery_text::marker_of;
 use cf_engine::testing::Context;
 use cf_harness::records::Role;
@@ -40,6 +42,23 @@ fn gives(context: &Context, project: i64, from: &str, to: &str, body: &str) -> i
             NewTask {
                 from: from.to_owned(),
                 to: Some(to.to_owned()),
+                body: body.to_owned(),
+                ..NewTask::default()
+            },
+        )
+        .task
+        .number
+}
+
+/// A task `from` gave the standard workers.
+fn gives_by_tier(context: &Context, project: i64, from: &str, body: &str) -> i64 {
+    context
+        .create_task(
+            project,
+            NewTask {
+                from: from.to_owned(),
+                pool: Some("worker".to_owned()),
+                tier: Some("standard".to_owned()),
                 body: body.to_owned(),
                 ..NewTask::default()
             },
@@ -191,6 +210,45 @@ fn a_members_note_on_a_leads_task_that_arrived_unproven_tells_the_lead_then_the_
     assert_eq!(
         told(&context, project, &session, "couldn't be proven").len(),
         1
+    );
+}
+
+/// The member's window cannot open at the Resume.
+fn resume_that_fails_for(context: &Context, project: i64, session: &str) {
+    context.adapter.with(session, |agent| agent.settled = true);
+    context.close_project(project).unwrap();
+    let failed = session.to_owned();
+    *context.adapter.prepare.borrow_mut() = Some(Rc::new(move |launch| {
+        if launch["participant"]["handle"] == failed {
+            Err("failed".into())
+        } else {
+            Ok(())
+        }
+    }));
+    context.resume_project(project).unwrap();
+}
+
+#[test]
+fn a_resume_that_fails_for_a_leads_task_tells_the_lead_alone() {
+    let context = Context::new();
+    let project = context.with_staff(&["zeus"]).id;
+    let lead = with_a_lead(&context, project);
+    let number = gives_by_tier(&context, project, &lead, "Parser");
+    context.pass().unwrap();
+    context.pass().unwrap();
+    let session = context
+        .task(project, number)
+        .task
+        .assignee
+        .expect("a session");
+    resume_that_fails_for(&context, project, &session);
+    assert_eq!(context.task(project, number).task.state, "paused");
+    let words = format!("@{session}'s window could not be opened");
+    assert_eq!(told(&context, project, &lead, &words).len(), 1);
+    assert!(
+        told(&context, project, "chief", &words).is_empty(),
+        "{:?}",
+        told(&context, project, "chief", &words)
     );
 }
 
