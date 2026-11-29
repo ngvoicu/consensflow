@@ -266,6 +266,12 @@ fn copy_of(store: &Store, of: i64) -> Result<Option<i64>, LedgerError> {
 /// Where the window of a new session for `task`, of `role`, opens (D1a decisions 7 and 8,
 /// the features page's section 2).
 fn place(store: &Store, task: &TaskRow, role: &Role) -> Result<Place, LedgerError> {
+    // A writer given again, after a window had it with work of it in a copy: a copy of its
+    // own from what that one holds, whatever the task says of `--of`. The old window may
+    // still be writing.
+    if let Some(before) = task.copy_id.filter(|_| role.own_copy) {
+        return Ok(Place::New(given_again(store, before)?));
+    }
     if let Some(of) = task.of_task {
         if let Some(copy) = copy_of(store, of)? {
             return Ok(Place::Existing(copy));
@@ -275,29 +281,6 @@ fn place(store: &Store, task: &TaskRow, role: &Role) -> Result<Place, LedgerErro
         Some(feature) => feature_copy(store, feature)?,
         None => None,
     };
-    // A task given again after a window had it: a new copy, from what the old one holds.
-    let before = task
-        .copy_id
-        .map(|copy| row(store, copy).map(|row| (copy, row)));
-    let before = before.transpose()?;
-    let given_again = |into: Option<i64>| {
-        before.as_ref().map(|(id, old)| {
-            if old.made {
-                NewCopy {
-                    from: Some(*id),
-                    start_from: old.branch.clone(),
-                    into,
-                }
-            } else {
-                // No window began in it: where it would have started.
-                NewCopy {
-                    from: old.from,
-                    start_from: old.base.clone().or_else(|| old.start_from.clone()),
-                    into,
-                }
-            }
-        })
-    };
     match feature {
         // A feature whose project can have no copy: everyone works in its folder.
         Some(None) => Ok(Place::Folder),
@@ -305,22 +288,15 @@ fn place(store: &Store, task: &TaskRow, role: &Role) -> Result<Place, LedgerErro
             if !role.own_copy || role.works_on_the_feature {
                 return Ok(Place::Existing(feature));
             }
-            let copy = match given_again(Some(feature)) {
-                Some(copy) => copy,
-                None => NewCopy {
-                    from: Some(feature),
-                    start_from: row(store, feature)?.branch,
-                    into: Some(feature),
-                },
-            };
-            Ok(Place::New(copy))
+            Ok(Place::New(NewCopy {
+                from: Some(feature),
+                start_from: row(store, feature)?.branch,
+                into: Some(feature),
+            }))
         }
         None => {
             if !role.own_copy {
                 return Ok(Place::Folder);
-            }
-            if let Some(copy) = given_again(None) {
-                return Ok(Place::New(copy));
             }
             let switched: bool = store.db.query_row(
                 "SELECT copies FROM project WHERE id = ?",
@@ -338,6 +314,25 @@ fn place(store: &Store, task: &TaskRow, role: &Role) -> Result<Place, LedgerErro
             })
         }
     }
+}
+
+/// The copy that follows `before` for the same work: brought where that one was.
+fn given_again(store: &Store, before: i64) -> Result<NewCopy, LedgerError> {
+    let old = row(store, before)?;
+    Ok(if old.made {
+        NewCopy {
+            from: Some(before),
+            start_from: old.branch,
+            into: old.into,
+        }
+    } else {
+        // No window began in it: where it would have started.
+        NewCopy {
+            from: old.from,
+            start_from: old.base.or(old.start_from),
+            into: old.into,
+        }
+    })
 }
 
 /// The copy a new session for `task`, of the role it is for, works in, written where it is a

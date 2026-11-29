@@ -234,3 +234,36 @@ fn a_feature_with_no_copy_leaves_its_tasks_in_the_projects_folder() {
     assert_eq!((w.window(&session), w.work(number)), (None, None));
     assert_eq!(w.copies(), []);
 }
+
+/// The window that had it may still be writing in the copy it borrowed, so a writer given
+/// again gets a copy of its own from that one's branch, whatever `--of` says (D1a decision 8).
+#[test]
+fn a_writer_of_another_tasks_copy_given_again_gets_a_copy_of_its_own() {
+    let mut w = world().on();
+    let (twelve, _) = w.at_work("worker");
+    let source = w.work(twelve).expect("a copy");
+    w.name(source, "cf/T-1", true);
+    let borrower = w.open("worker");
+    put_of(&w.ledger, w.project, borrower, twelve);
+    let first = w.assign(borrower);
+    assert_eq!(w.window(&first), Some(source));
+    w.release(borrower);
+    // The task it borrowed from is given again too: the borrower does not follow it.
+    w.release(twelve);
+    w.assign(twelve);
+    let second = w.assign(borrower);
+    let new = w.copy(w.work(borrower));
+    assert_ne!(first, second);
+    assert_eq!(w.window(&second), Some(new.id));
+    assert_eq!(
+        (new.task, new.from, new.start_from.as_deref(), new.into),
+        (borrower, Some(source), Some("cf/T-1"), None)
+    );
+    // A reader brings nothing in and writes nothing: it opens where `--of` says, again.
+    let review = w.open("reviewer");
+    put_of(&w.ledger, w.project, review, twelve);
+    w.assign(review);
+    w.release(review);
+    let reviewer = w.assign(review);
+    assert_eq!(w.window(&reviewer), w.work(twelve));
+}
