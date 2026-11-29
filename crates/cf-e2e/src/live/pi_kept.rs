@@ -43,21 +43,19 @@ const HIDDEN_NAMED: &str = "[taken out]";
 /// pieces, or printed in part.
 const PART: usize = 12;
 
-/// A credential's name, what stands between it and its value, and the value: quoted (`"…"`,
-/// also `\"…\"` inside a string) or bare, after a `Bearer`, `Basic` or `Token` word if one is
-/// there. Names are a word's end (`OPENAI_API_KEY`, `x-api-key`, `access_token`).
+/// A credential's name and what stands between it and its value, and a `Bearer`, `Basic` or
+/// `Token` word before a bare one. Names are a word's end (`OPENAI_API_KEY`, `x-api-key`,
+/// `access_token`).
 #[allow(clippy::expect_used)]
 static NAMED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
-        r#"(?i)(?P<before>(?:access|refresh|token|key|secret|password|passwd|authorization|cookie|credential)"#,
-        r#"s?(?:[_\-]?(?:token|key|id))?\\*["']?\s*(?:=>|[:=])\s*"#,
-        r#"(?:\\*["'])?(?:(?:bearer|basic|token)\s+)?)"#,
-        r#"(?P<value>[^\s,;&"'{}\[\]()<>\\]+)"#,
+        r#"(?i)(?:access|refresh|token|key|secret|password|passwd|authorization|cookie|credential)"#,
+        r#"s?(?:[_\-]?(?:token|key|id))?\\*["']?\s*(?:=>|[:=])\s*(?:(?:bearer|basic|token)\s+)?"#,
     ))
     .expect("a pattern")
 });
 
-/// The values of the login the run's seed holds, taken out of every kept text by their bytes.
+/// The values of the login the run's seed holds, taken out of every kept text.
 static HELD: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// The folders this process kept a failed step's words in, in order.
@@ -81,20 +79,118 @@ pub fn hold(value: &str) {
 }
 
 /// `text` as it is kept: the run's login values taken out, then masked as the product masks a
-/// harness's words.
+/// harness's words (which withholds what follows its "it said:" where that may hold a
+/// credential), then what follows a credential's name.
 pub fn masked(text: &str) -> String {
-    let held = HELD.lock().unwrap_or_else(PoisonError::into_inner).clone();
-    let text = cf_engine::quotable(&without_held(text, &held));
-    NAMED
-        .replace_all(&text, |found: &regex::Captures<'_>| {
-            let value = &found["value"];
-            if ["null", "true", "false", "undefined"].contains(&value) {
-                found[0].to_owned()
-            } else {
-                format!("{}{HIDDEN_NAMED}", &found["before"])
+    let held = held();
+    without_named(&cf_engine::quotable(&without_held(text, &held)))
+}
+
+/// [`masked`] for a report of many lines (a rig's, a run's evidence, an error): the same steps, the
+/// product's masker taken a line at a time, so that its screen of a program's words (which
+/// withholds all that follows) takes none of the rest of the report.
+pub fn masked_report(text: &str) -> String {
+    let held = held();
+    let text = without_held(text, &held);
+    let lines: Vec<String> = text
+        .split('\n')
+        .map(|line| cf_engine::quotable(line))
+        .collect();
+    without_named(&lines.join("\n"))
+}
+
+/// The values of the run's login that are held.
+fn held() -> Vec<String> {
+    HELD.lock().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+/// `text` with the value after each credential's name taken out, whatever it looks like: a quoted
+/// one up to its closing quote (escapes and all, however deep in a string), a block whole, a bare
+/// one up to what ends it.
+fn without_named(text: &str) -> String {
+    let mut kept = String::new();
+    let (mut from, mut at) = (0, 0);
+    while let Some(name) = NAMED.find_at(text, at) {
+        let (start, end) = value_at(text, name.end());
+        if end > start {
+            kept.push_str(&text[from..start]);
+            kept.push_str(HIDDEN_NAMED);
+            from = end;
+        }
+        // The next look begins past the value, and past this name where there is none.
+        at = end.max(name.end());
+        if at >= text.len() {
+            break;
+        }
+    }
+    kept.push_str(&text[from..]);
+    kept
+}
+
+/// Where the value that begins at `at` of `text` is: from its first character to the one after
+/// its last, empty where there is none.
+fn value_at(text: &str, at: usize) -> (usize, usize) {
+    let rest = &text[at..];
+    let slashes = rest.len() - rest.trim_start_matches('\\').len();
+    match rest[slashes..].chars().next() {
+        Some(quote @ ('"' | '\'')) => {
+            let start = at + slashes + quote.len_utf8();
+            (start, closing_quote(text, start, quote, slashes))
+        }
+        Some('{' | '[') if slashes == 0 => (at, end_of_block(text, at)),
+        _ => {
+            let end = rest
+                .find(|c: char| c.is_whitespace() || ",;&\"'{}[]()<>\\".contains(c))
+                .map_or(text.len(), |end| at + end);
+            (at, end)
+        }
+    }
+}
+
+/// Where the value that begins at `start`, opened by `quote` after `slashes` backslashes, ends:
+/// before the backslashes of its closing quote. One that is not closed on its line ends there.
+fn closing_quote(text: &str, start: usize, quote: char, slashes: usize) -> usize {
+    let mut run = 0;
+    for (at, c) in text[start..].char_indices() {
+        match c {
+            '\n' => return start + at,
+            '\\' => run += 1,
+            c if c == quote && run % (2 * (slashes + 1)) == slashes => return start + at - slashes,
+            _ => run = 0,
+        }
+    }
+    text.len()
+}
+
+/// Where the block that begins at `at` ends, after its closing bracket: quoted text is skipped,
+/// and one that is not closed ends with its line.
+fn end_of_block(text: &str, at: usize) -> usize {
+    let mut depth = 0_usize;
+    let mut quoted = None;
+    let mut escaped = false;
+    for (offset, c) in text[at..].char_indices() {
+        if let Some(quote) = quoted {
+            match c {
+                _ if escaped => escaped = false,
+                '\\' => escaped = true,
+                c if c == quote => quoted = None,
+                _ => {}
             }
-        })
-        .into_owned()
+            continue;
+        }
+        match c {
+            '"' | '\'' => quoted = Some(c),
+            '{' | '[' => depth += 1,
+            '}' | ']' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return at + offset + c.len_utf8();
+                }
+            }
+            _ => {}
+        }
+    }
+    text[at..].find('\n').map_or(text.len(), |end| at + end)
 }
 
 /// The characters of `text` that are no blank, no line break (a real one, or `\n`, `\r`, `\t`
@@ -349,6 +445,35 @@ mod tests {
             }
         }
         assert_eq!(masked("held no value at all"), "held no value at all");
+    }
+
+    /// T-2471 finding 6: the whole value goes, not its first word. A quoted value ends at its
+    /// closing quote, escapes and all, at any depth of a string inside a string; a block goes
+    /// whole; a value spelt `null` is masked like any other; an unterminated one goes to the end
+    /// of its line.
+    #[test]
+    fn a_named_value_is_taken_out_whole() {
+        for (text, value) in [
+            (r#"password="two small words""#, "small words"),
+            (r#""secret": "he said \"hi there\" twice""#, "twice"),
+            (r#"\"refresh\":\"first second third\""#, "third"),
+            ("cookie: 'name value'", "value"),
+            (r#""access_token": "null""#, "null"),
+            ("access: undefined", "undefined"),
+            (
+                r#""credential": {"a": "x y", "b": ["p q"]}, "ok": 1"#,
+                "p q",
+            ),
+            (r#""secret": ["one two", "three four"]"#, "three"),
+            ("password=\"abc def", "def"),
+        ] {
+            let kept = masked(text);
+            assert!(!kept.contains(value), "{text:?} kept {kept:?}");
+        }
+        let kept = masked("password=\"abc def\nthe next line stays");
+        assert!(kept.contains("the next line stays"), "{kept}");
+        let kept = masked(r#""secret": "gone", "ok": "stays""#);
+        assert_eq!(kept, r#""secret": "[taken out]", "ok": "stays""#);
     }
 
     /// T-2462 finding 18: what a failed step keeps is the account's alone.

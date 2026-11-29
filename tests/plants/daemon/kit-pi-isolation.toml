@@ -857,8 +857,8 @@ runs = ["k4-kept-install"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/live/pi_kept.rs"
-find = '''cf_engine::quotable(&without_held(text, &held));'''
-replace = '''without_held(text, &held);'''
+find = '''without_named(&cf_engine::quotable(&without_held(text, &held)))'''
+replace = '''without_named(&without_held(text, &held))'''
 
 [[plant]]
 name = "kit pi own, round 3: the run's login values stay in what a failed step keeps"
@@ -867,8 +867,8 @@ runs = ["k4-kept-mask"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/live/pi_kept.rs"
-find = '''quotable(&without_held(text, &held));'''
-replace = '''quotable(&text.to_owned());'''
+find = '''without_named(&cf_engine::quotable(&without_held(text, &held)))'''
+replace = '''without_named(&cf_engine::quotable(text))'''
 
 [[plant]]
 name = "kit pi own, round 3: a kept root keeps the install's login"
@@ -1042,8 +1042,8 @@ runs = ["k4-kept-mask"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/live/pi_kept.rs"
-find = '''            if ["null", "true", "false", "undefined"].contains(&value) {'''
-replace = '''            if !value.is_empty() {'''
+find = '''without_named(&cf_engine::quotable(&without_held(text, &held)))'''
+replace = '''cf_engine::quotable(&without_held(text, &held))'''
 
 [[plant]]
 name = "kit pi own, finding 18: a value of the run's login cut by a line break is kept"
@@ -1104,3 +1104,13 @@ find = '''        .find(|(at, attribute)| begins_an_inline_module(&text[at + att
 '''
 replace = '''        .find(|_| true)
 '''
+
+[[plant]]
+name = "kit pi own, review 6: a quoted value after a name is cut at its first word"
+meant = "a_named_value_is_taken_out_whole"
+runs = ["k4-kept-mask"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/pi_kept.rs"
+find = '''        Some(quote @ ('"' | '\'')) => {'''
+replace = '''        Some(quote @ '\u{0}') => {'''
