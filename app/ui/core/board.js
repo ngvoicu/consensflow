@@ -1,6 +1,21 @@
 import { button, element, icon, iconButton, redraw } from '../dom.js'
 import { notePanes } from './computer-use.js'
-import { hueOf, leadName, ownerOf, ownersShown, scopeOf } from './leads.js'
+import {
+  checkedSaid,
+  checkedShort,
+  checkOf,
+  chiefless,
+  commitShown,
+  hueOf,
+  landedShort,
+  landingOf,
+  leadName,
+  ownerOf,
+  ownersShown,
+  scopeOf,
+  tasksUnder,
+  underOf,
+} from './leads.js'
 import { preview, render } from './markdown.js'
 import { aPool, roleIds, roleLabel, takesNoTier } from './roles.js'
 import { coordinates, holdsMemberSeat, isChief, isLead } from './seat.js'
@@ -29,6 +44,8 @@ import { coordinates, holdsMemberSeat, isChief, isLead } from './seat.js'
 const ACTIVE = ['working', 'waiting', 'queued', 'paused', 'open']
 /** What the chief (or the human) may stop: a task on the board or in a window. */
 const PAUSABLE = ['open', 'queued', 'working', 'waiting']
+/** A feature the person may send back to its owner: done, or accepted (main's reopen). */
+const SENDABLE = ['done', 'accepted']
 /** What the human may give back to the board for another member of its tier. */
 const REASSIGNABLE = ['queued', 'working', 'waiting', 'paused']
 /** The states in which the human may take what a worker said last as the task's result. */
@@ -1127,11 +1144,16 @@ export class BoardView {
           (lane) => coordinates(lane.participant) && lane.activity?.state === 'waiting',
         )
       : []
-    const count = waiting.length + asking.length
     // The human's notes not yet read: each reads and is marked read, in its
     // own list. The daemon reads the newest one frame holds, and says how many
     // there are.
-    const { messages: notes, total: unread, shown } = inbox
+    const { messages: read, total: unread, shown } = inbox
+    // A question put to the person, in a project with no chief (design section 2), waits for its
+    // answer here, with what waits for approval; a note or a result is read in its own list. With
+    // a chief, the chief asks in its terminal and For you shows no question, as always.
+    const questions = chiefless(board) ? read.filter((message) => asksThePerson(message)) : []
+    const notes = read.filter((message) => !asksThePerson(message))
+    const count = waiting.length + asking.length + questions.length
     const section = element('section', 'foryou')
     section.setAttribute('role', 'region')
     section.setAttribute('aria-label', 'For you')
@@ -1141,12 +1163,12 @@ export class BoardView {
       element(
         'span',
         'foryou-status',
-        count === 0 && held.length === 0 && unread === 0
+        count === 0 && held.length === 0 && unread - questions.length <= 0
           ? 'Nothing waiting'
           : [
               count === 0 ? null : `${count} waiting`,
               held.length === 0 ? null : `${held.length} held`,
-              unread === 0 ? null : plural(unread, 'note'),
+              unread - questions.length <= 0 ? null : plural(unread - questions.length, 'note'),
             ]
               .filter(Boolean)
               .join(' · '),
@@ -1156,6 +1178,7 @@ export class BoardView {
     const strips = element('ol', 'strips')
     strips.setAttribute('aria-label', 'Waiting for you')
     for (const lane of asking) strips.append(this.#asks(lane, board))
+    for (const message of questions) strips.append(this.#messageStrip(message, board, now))
     for (const message of waiting) strips.append(this.#messageStrip(message, board, now))
     // A gated project says what will wait here; otherwise the head's "Nothing waiting" says it all.
     if (waiting.length === 0 && board.project?.gate) {
@@ -1174,7 +1197,7 @@ export class BoardView {
       for (const message of held) list.append(this.#messageStrip(message, board, now, true))
       section.append(element('h3', 'foryou-sub', 'Held for your meeting'), list)
     }
-    if (unread > 0) {
+    if (notes.length > 0) {
       const list = element('ol', 'strips')
       list.setAttribute('aria-label', 'Notes for you')
       for (const message of notes) list.append(this.#messageStrip(message, board, now))
@@ -1249,6 +1272,11 @@ export class BoardView {
     const item = element('li', 'strip strip-message')
     item.dataset.kind = message.kind
     item.dataset.message = String(message.id)
+    // From a lead, where the board has leads: its colour, as its card and its row have it.
+    const sender = board.lanes.find((lane) => lane.participant.handle === message.sender)
+    if (this.#owners && sender !== undefined && isLead(sender.participant)) {
+      item.dataset.hue = String(hueOf(message.sender, board))
+    }
     const gated = message.state === 'gated'
     const line = element('div', 'strip-line')
     line.append(
@@ -1285,7 +1313,10 @@ export class BoardView {
         ),
       )
     }
-    if (!gated && !held && acts(board)) {
+    // A question put to the person: answered here, and the answer goes to who asked.
+    if (asksThePerson(message) && !gated && !held) {
+      item.append(this.#answer(message))
+    } else if (!gated && !held && acts(board)) {
       actions.append(
         button(
           'Mark read',
@@ -1297,6 +1328,33 @@ export class BoardView {
     }
     if (actions.childElementCount > 0) item.append(actions)
     return item
+  }
+
+  /**
+   * The person's answer to a question put to them (`question.answer`): the words in place, and
+   * the answer goes to the window that asked, as a message.
+   */
+  #answer(message) {
+    const form = element('div', 'strip-answer')
+    const words = element('textarea', 'strip-answer-words')
+    words.rows = 2
+    words.setAttribute('aria-label', `Your answer to m-${message.id}`)
+    words.placeholder = `Your answer, for ${who(message.sender)}`
+    const send = button(
+      'Answer',
+      'primary-button',
+      () => {
+        const said = words.value.trim()
+        if (said === '') {
+          words.focus()
+          return
+        }
+        this.#actions.onAnswer(message, said)
+      },
+      `Answer m-${message.id}`,
+    )
+    form.append(words, send)
+    return form
   }
 
   /**
@@ -1823,9 +1881,11 @@ export class BoardView {
     // A lead's is drawn in its colour; the chief's, most of the board, stays as it was.
     const owner = this.#owners ? ownerOf(task, this.#board) : null
     if (owner?.lead) card.dataset.owner = String(hueOf(owner.handle, this.#board))
+    const under = underOf(task)
+    const feature = task.feature ?? null
     card.setAttribute(
       'aria-label',
-      `T-${task.number}, ${task.title}, ${stateLabel(task)}${task.resumeWait ? `, resume waits: ${task.resumeWait.reason}` : ''}, from ${who(task.requester)}${owner === null ? '' : `, ${owner.lead ? `${leadName(owner.lead.participant)}'s` : "the chief's"}`}`,
+      `T-${task.number}, ${task.title}, ${stateLabel(task)}${task.resumeWait ? `, resume waits: ${task.resumeWait.reason}` : ''}, from ${who(task.requester)}${owner === null ? '' : `, ${ownerSaid(owner)}${feature === null ? '' : ' feature'}`}${under === null ? '' : `, under T-${under}`}${feature === null ? '' : `, ${featureSaid(task, this.#board)}`}`,
     )
     const elapsed = stateAge(task.stateSince)
     const status = element('span', 'card-status')
@@ -1870,12 +1930,19 @@ export class BoardView {
     if (task.resumeWait) {
       where.append(' · ', element('span', 'card-held', `resume waits: ${task.resumeWait.reason}`))
     }
+    // A task under a feature says which: its work is brought into that feature's branch.
+    if (under !== null) where.append(' · ', element('span', 'card-under', `under T-${under}`))
     card.append(
       element('span', 'card-number', `T-${task.number}`),
       element('span', 'card-title', task.title),
       where,
       status,
     )
+    // A feature: its branch, the tasks under it, and what landed and what was checked.
+    if (feature !== null) {
+      card.dataset.feature = 'true'
+      card.append(featureBlock(task, this.#board))
+    }
     // A result reads by its first line: its drawer has it whole.
     if (task.result) card.append(element('span', 'card-result', task.result.trim().split('\n')[0]))
     item.append(card)
@@ -1974,7 +2041,8 @@ export class TaskDrawer {
       backupOf = null,
       waitingMember = null,
       owner = null,
-      coordinated = task.assignee === 'chief',
+      coordinated = false,
+      underIt = [],
     },
   ) {
     const same = this.#drawn(task)
@@ -2001,13 +2069,21 @@ export class TaskDrawer {
     const top = [head, meta]
     if (owner !== null) {
       top.push(
-        ownerLine(owner, ({ handle }) =>
-          this.#actions.onHistory({ projectId: task.projectId, handle, role: 'lead' }),
-        ),
+        ownerLine(owner, {
+          onHistory: ({ handle }) => this.#actions.onHistory({ projectId: task.projectId, handle }),
+          onOpenTask: (number) => this.#actions.onOpenTask(number),
+        }),
       )
+    }
+    // A feature: its branch and folder, what landed and what was checked, the tasks under it.
+    if (task.feature) {
+      top.push(featureFacts(task, underIt, (number) => this.#actions.onOpenTask(number), now))
     }
     const actions = element('div', 'drawer-actions')
     if (!closed) actions.append(...this.#taskActions(task, wait))
+    if (!closed && task.feature && SENDABLE.includes(task.state)) {
+      actions.append(this.#sendBack(task, owner))
+    }
     if (actions.childElementCount > 0) top.push(actions)
     const sections = [this.#story(task, same, now)]
     // What its window wrote is read only when asked for, folded until then.
@@ -2030,6 +2106,44 @@ export class TaskDrawer {
       this.#body.scrollTop = 0
     }
     if (same && changed && this.#fold?.open) this.#actions.onTranscript(task)
+  }
+
+  /**
+   * The person sends a feature back to its owner (design section 4: from the page, the person
+   * sends one back), with what is wrong in their words: `feature.reopen`. A press opens the
+   * words in place; the feature's owner reads them as the reopen's message.
+   */
+  #sendBack(task, owner) {
+    const to = owner?.name ?? 'its owner'
+    const wrap = element('div', 'send-back')
+    const open = button('Send back…', 'quiet-button', () => {
+      wrap.dataset.open = 'true'
+      words.focus()
+    })
+    open.title = `Send T-${task.number} back to ${to} with what is wrong: it is at work again`
+    const form = element('div', 'send-back-form')
+    const words = element('textarea', 'send-back-words')
+    words.rows = 3
+    words.setAttribute('aria-label', `What is wrong with T-${task.number}`)
+    words.placeholder = `What is wrong, for ${to} to fix: what you ran, what you saw`
+    const send = button('', 'primary-button', () => {
+      const said = words.value.trim()
+      if (said === '') {
+        words.focus()
+        return
+      }
+      this.#actions.onSendBack(task, said)
+    })
+    send.textContent = `Send back to ${to}`
+    const cancel = button('Cancel', 'quiet-button', () => {
+      delete wrap.dataset.open
+      words.value = ''
+    })
+    const buttons = element('div', 'send-back-buttons')
+    buttons.append(cancel, send)
+    form.append(words, buttons)
+    wrap.append(open, form)
+    return wrap
   }
 
   /** Why a task waiting for its member cannot run, and whether the member can be tried now. */
@@ -2224,32 +2338,192 @@ export class TaskDrawer {
 }
 
 /**
- * Whose a task is, under its drawer's head, where the board has leads: the chief's or a lead's
- * by name in its colour, what the lead leads, the lead that does it where it is a lead's
- * feature, and a lead that was removed, which added the task or did it: the board has no card of
- * it any more, so its History is here (`onHistory`), where the person reads that it was its.
+ * Whose a task is, under its drawer's head, where the board has leads or features: the chief's,
+ * a lead's or the person's, by name in its colour; for a feature, who oversees it; for a task
+ * under a feature, which, with the way to it; what the lead leads; the lead that does it where it
+ * is not its own; and a lead that was removed, which added the task or did it: the board has no
+ * card of it any more, so its History is here (`onHistory`), where the person reads that it was
+ * its.
  */
-function ownerLine({ name, hue, scope, doneBy, removed }, onHistory) {
+function ownerLine({ name, hue, scope, doneBy, removed, feature, overseer, under }, actions) {
   const line = element('p', 'drawer-owner')
-  const mark = element('span', 'owner-mark', `${name}'s task`)
+  const whose = name === 'You' ? 'Your' : `${name}'s`
+  const mark = element('span', 'owner-mark', `${whose} ${feature ? 'feature' : 'task'}`)
   mark.dataset.hue = String(hue)
   line.append(mark)
   const said = [
     scope ? `it leads ${scope}` : null,
+    feature && overseer ? overseer : null,
     doneBy ? `${doneBy} does it` : null,
     removed ? `${removed.how} by @${removed.handle}, which was removed` : null,
   ].filter(Boolean)
   if (said.length > 0) line.append(element('span', 'drawer-owner-about', said.join(' · ')))
+  if (under) {
+    const way = button(
+      '',
+      'quiet-button drawer-owner-under',
+      () => actions.onOpenTask(under.number),
+      `Open T-${under.number}, the feature this task is under`,
+    )
+    way.append(
+      'under ',
+      element('span', 'card-number', `T-${under.number}`),
+      element('span', 'drawer-owner-under-title', under.title),
+    )
+    line.append(way)
+  }
   if (removed) {
     const history = button(
       'History',
       'quiet-button drawer-owner-history',
-      () => onHistory(removed),
+      () => actions.onHistory(removed),
       `Read everything kept of ${leadName({ handle: removed.handle })}'s conversations`,
     )
     line.append(history)
   }
   return line
+}
+
+/** Whether a message is a question put to the person: answered in For you. */
+const asksThePerson = (message) => message.kind === 'question' && message.recipient === 'human'
+
+/** Whose a task is, in a card's label: "Lead 1's", "the chief's", or "yours" with no chief. */
+const ownerSaid = (owner) =>
+  owner.lead
+    ? `${leadName(owner.lead.participant)}'s`
+    : owner.handle === 'human'
+      ? 'yours'
+      : "the chief's"
+
+/** A feature's two facts and the tasks under it, in a card's label. */
+function featureSaid(task, board) {
+  const under = tasksUnder(task.number, board).length
+  return [
+    landingOf(task.feature) === null ? 'not landed' : `landed ${landingOf(task.feature).commit}`,
+    checkedSaid(task.feature),
+    `${plural(under, 'task')} under it`,
+  ].join(', ')
+}
+
+/** A fact of a feature's, short: its words, and its state for its colour. */
+function fact(name, words, state) {
+  const said = element('span', 'fact', words)
+  said.dataset.fact = name
+  said.dataset.state = state
+  return said
+}
+
+/**
+ * What a feature's card adds (the feature's page, section 5): its branch, the tasks under it, a
+ * chip each in its state's colour, and what landed and what was checked, as two facts with
+ * their commits, never one flag.
+ */
+function featureBlock(task, board) {
+  const feature = task.feature
+  const block = element('span', 'card-feature')
+  const head = element('span', 'feature-head')
+  head.append(
+    element('span', 'feature-kind', 'feature'),
+    element('span', 'feature-branch', feature.copy?.branch ?? 'no branch'),
+  )
+  block.append(head)
+  const under = tasksUnder(task.number, board)
+  if (under.length > 0) {
+    const chips = element('span', 'feature-under')
+    for (const each of under) {
+      const chip = element('span', 'under-chip', `T-${each.number}`)
+      chip.dataset.state = each.state
+      chip.title = `T-${each.number}: ${each.title} (${stateLabel(each)})`
+      chips.append(chip)
+    }
+    block.append(chips)
+  }
+  const facts = element('span', 'feature-facts')
+  facts.append(
+    fact('landed', landedShort(feature), landingOf(feature) === null ? 'none' : 'landed'),
+    fact('checked', checkedShort(feature), checkOf(feature).state),
+  )
+  block.append(facts)
+  return block
+}
+
+/**
+ * A feature in its drawer (the feature's page, sections 2 and 5): its branch and its folder, or
+ * why it has none; every landing with its commit, its branch, what the branch was before, who
+ * and when; every check with its commit, its result, who checked and whether independently,
+ * its words; and the tasks under it, each opening its own drawer.
+ */
+function featureFacts(task, underIt, onOpenTask, now) {
+  const feature = task.feature
+  const list = element('dl', 'drawer-feature')
+  list.setAttribute('aria-label', `T-${task.number}, the feature`)
+  const row = (term, ...said) => {
+    const name = element('dt', null, term)
+    const value = element('dd')
+    value.append(...said)
+    list.append(name, value)
+  }
+  const code = (words) => element('code', 'feature-code', words)
+  if (feature.copy) {
+    row('Branch', code(feature.copy.branch))
+    row('Folder', code(feature.copy.folder))
+  } else {
+    row('Branch', `none: ${feature.noCopyBecause ?? 'this project has no branch for it'}`)
+  }
+  const landings = [...(feature.landed ?? [])].reverse()
+  const landed = element('ol', 'feature-records')
+  for (const landing of landings) {
+    const line = element('li', 'feature-record')
+    line.dataset.state = 'landed'
+    line.append(
+      code(commitShown(landing.head)),
+      ` on ${landing.branch} by @${landing.by} · ${ago(landing.at, now)} · ${landing.branch} was `,
+      code(commitShown(landing.targetWas)),
+    )
+    landed.append(line)
+  }
+  row('Landed', landings.length === 0 ? fact('landed', 'not landed', 'none') : landed)
+  const checks = [...(feature.checked ?? [])].reverse()
+  const checked = element('ol', 'feature-records')
+  for (const check of checks) {
+    const line = element('li', 'feature-record')
+    const passed = check.result === 'passed'
+    line.dataset.state = !passed ? 'failed' : check.independent ? 'verified' : 'own'
+    const by = check.by === feature.owner ? 'its owner' : `@${check.by}`
+    line.append(
+      element('span', 'feature-result', passed ? 'passed' : 'failed'),
+      ' ',
+      code(commitShown(check.head)),
+      ` by ${by}`,
+      passed && !check.independent ? ', not independently' : '',
+      check.task ? ` (${typeof check.task === 'number' ? `T-${check.task}` : check.task})` : '',
+      ` · ${ago(check.at, now)}`,
+    )
+    if (check.words) line.append(element('span', 'feature-words', check.words))
+    checked.append(line)
+  }
+  const summary = fact('checked', checkedSaid(feature), checkOf(feature).state)
+  if (checks.length === 0) row('Checked', summary)
+  else row('Checked', summary, checked)
+  const tasks = element('ul', 'feature-tasks')
+  for (const each of underIt) {
+    const item = element('li')
+    const open = button('', 'feature-task', () => onOpenTask(each.number))
+    open.dataset.state = each.state
+    open.append(
+      element('span', 'card-number', `T-${each.number}`),
+      element('span', 'feature-task-title', each.title),
+      element(
+        'span',
+        'feature-task-state',
+        `${stateLabel(each)}${each.assignee ? ` · @${each.assignee}` : ''}`,
+      ),
+    )
+    item.append(open)
+    tasks.append(item)
+  }
+  row('Under it', underIt.length === 0 ? 'no task yet' : tasks)
+  return list
 }
 
 /** A drawer section's heading: what it is, and how many when that says something. */

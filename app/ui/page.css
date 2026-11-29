@@ -1862,12 +1862,13 @@ dialog.history-viewer[open] { grid-template-rows: auto minmax(0, 1fr); }
 .terminal-head > .add-lead[aria-disabled="true"] { opacity: .5; cursor: default; }
 /* Beside the chief's name: its words and its sign; on a chief's card too narrow for its words
    beside the chief's other tools (a laptop's dock beside the board, a small window), its sign
-   alone, named on its tip, so the head keeps the lines it had before leads. */
+   alone at the end of the name's line, named on its tip, so the head keeps the lines it had
+   before leads and each line of buttons ends at the head's end. */
 .terminal-card[data-role="chief"] { container: chief-card / inline-size; }
-.terminal-head > .add-lead { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; }
+.terminal-head > .add-lead { display: inline-flex; align-items: center; gap: 5px; margin-left: 0; padding: 2px 9px; }
 .add-lead .icon { width: 13px; height: 13px; }
 @container chief-card (max-width: 759px) {
-  .terminal-head > .add-lead { height: 18px; padding: 0 5px; }
+  .terminal-head > .add-lead { height: 18px; margin-left: auto; padding: 0 5px; }
   .add-lead-words { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 }
 /* A lead's card while its window is down: where its terminal was, that its window has closed,
@@ -1883,31 +1884,23 @@ dialog.history-viewer[open] { grid-template-rows: auto minmax(0, 1fr); }
 .dock-chip[data-hue] { box-shadow: inset 2px 0 0 var(--seat); }
 .dock-chip[data-hue] .dock-chip-name { color: var(--seat); }
 
-/* How the seats share the dock (beside the board, or the whole row with the board folded): each
-   is at least 480px wide, about 64 columns of a terminal; as many as fit side by side take equal
-   shares of the row, one alone where two do not fit, and the rest are along the row. So a seat's
-   width follows only the dock's width and how many seats there are: a member's window coming in
-   or going, after them at its own size, never resizes one. A narrow window shows one card at a
-   time, as it always did. */
-.dock:has(> .stage[data-seats]) { container: dock / inline-size; }
-.stage[data-seats] { --fit: 1; }
-.stage[data-seats="2"] { --seats: 2; }
-.stage[data-seats="3"] { --seats: 3; }
-.stage[data-seats="4"] { --seats: 4; }
-@container dock (min-width: 984px) { .stage[data-seats] { --fit: 2; } }
-@container dock (min-width: 1472px) { .stage[data-seats] { --fit: 3; } }
-@container dock (min-width: 1960px) { .stage[data-seats] { --fit: 4; } }
+/* A lead's pane is as big as the chief's, full height (the owner, 2026-11-29): beside the board
+   the dock's whole width, with the board folded three quarters of the row, as the chief's card
+   is. The seats are along the row as every docked terminal is, the chief's first, and a lead
+   coming or going resizes no other card: the chief's and a member's keep today's sizes. */
 @media (min-width: 761px) {
-  .main .stage[data-seats] > .terminal-card[data-seat] {
-    --in-view: min(var(--seats), var(--fit));
-    flex-basis: calc((100% - (var(--in-view) - 1) * 8px) / var(--in-view));
+  .stage > .terminal-card[data-role="lead"] { flex-basis: 100%; }
+  .main[data-board="hidden"] .stage > .terminal-card[data-role="lead"] {
+    flex-basis: max(min(100%, 320px), calc((100% - 8px) * 3 / 4));
   }
 }
 
 /* The board: a lead's row, after the chief's, says what it leads. */
 tr[data-role="lead"] .row-name { font: 700 11px/1.35 var(--mono); letter-spacing: .16em; text-transform: uppercase; }
 tr[data-hue] .row-name { color: var(--seat); }
-.row-scope { display: block; margin: 4px 0 0 18px; font-size: 12px; line-height: 1.4; color: var(--text); overflow-wrap: anywhere; }
+/* What a lead leads is the person's words, of any length: the row shows its first lines, its
+   tip and Project settings the whole. */
+.row-scope { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; margin: 4px 0 0 18px; font-size: 12px; line-height: 1.4; color: var(--text); overflow-wrap: anywhere; }
 /* Whose a task is, where the board has a lead: its card's top edge in its coordinator's colour. */
 .card[data-owner] { border-top: 2px solid var(--seat); }
 .card-owner { color: var(--seat); font-weight: 600; }
@@ -1915,6 +1908,11 @@ tr[data-hue] .row-name { color: var(--seat); }
 .drawer-owner { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin: 6px 0 0; font: 11px var(--mono); color: var(--muted); }
 .owner-mark { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; color: var(--seat, var(--text)); }
 .owner-mark::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--seat, var(--line)); }
+/* A note from a lead: its colour on the strip's edge. A question put to the person: the answer
+   in place, under it. */
+.strip-message[data-hue] { box-shadow: inset 3px 0 0 var(--seat); }
+.strip-answer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; padding: 0 12px 10px; }
+.strip-answer-words { padding: 7px 9px; border-radius: 6px; border: 1px solid var(--line); background: var(--ink); color: var(--text); font: 13px/1.45 var(--ui); resize: vertical; }
 /* A lead asking the person in its terminal: the strip in its colour. */
 .strip-chief[data-hue] { --state: var(--seat); }
 .strip-chief[data-hue] .strip-number { padding: 0 6px; white-space: nowrap; }
@@ -1933,4 +1931,116 @@ tr[data-hue] .row-name { color: var(--seat); }
 /* The lead's dialog: Remove apart, at the start of its buttons. */
 #lead-dialog .dialog-actions .danger-button { margin-right: auto; }
 #lead-dialog .dialog-actions .spacer { display: none; }
-.remove-lead-what { display: grid; gap: 6px; padding-left: 18px; line-height: 1.45; }
+.lead-scope textarea { padding: 7px 9px; border-radius: 6px; border: 1px solid var(--line); background: var(--ink); color: var(--text); font: 13px/1.45 var(--ui); resize: vertical; min-height: 4.5em; max-height: 40vh; }
+.lead-scope[hidden] { display: none; }
+/* Before a lead is made: where its features will be built, a branch and a folder each. */
+.lead-features { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start; padding: 10px 12px; border: 1px solid var(--line-soft); border-left: 3px solid var(--violet); border-radius: 6px; background: var(--strip); }
+.lead-features[hidden] { display: none; }
+.lead-features .icon { margin-top: 1px; color: var(--violet); }
+.lead-features-words { margin: 0; font-size: 12px; line-height: 1.5; color: var(--text); }
+
+/* New project's setup: who coordinates, three choices side by side, each said in a line. */
+.setup-pick { margin: 0; padding: 0; border: 0; display: grid; gap: 8px; }
+.setup-pick > legend { padding: 0 0 6px; font-size: 12px; color: var(--muted); }
+.setup-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.dialog-form label.setup-option { position: relative; display: grid; align-content: start; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "radio name" "about about"; align-items: center; gap: 4px 8px; padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--strip); cursor: pointer; }
+.setup-option input { grid-area: radio; margin: 0; accent-color: var(--violet); }
+.setup-name { grid-area: name; font-size: 13px; font-weight: 600; color: var(--text); }
+.setup-about { grid-area: about; font-size: 12px; line-height: 1.4; color: var(--muted); }
+.dialog-form label.setup-option:has(input:checked) { border-color: rgba(167, 139, 250, .7); background: rgba(139, 92, 246, .08); }
+.dialog-form label.setup-option:has(input:focus-visible) { outline: 2px solid var(--violet); outline-offset: 2px; }
+#new-project-dialog .chief-pick[hidden], .leads-section[hidden] { display: none; }
+.leads-setup { margin: 0; font-size: 12px; color: var(--text); }
+.leads-setup:empty { display: none; }
+.lead-item[data-empty="true"] .lead-item-name { color: var(--muted); }
+.lead-item-tools [aria-disabled="true"] { opacity: .5; cursor: default; }
+
+/* The chief's place in a project with no chief: the chief's card's size, empty, with the ways on. */
+.seat-empty { grid-template-rows: auto minmax(0, 1fr); border-style: dashed; border-top-style: solid; container: chief-card / inline-size; }
+@media (min-width: 761px) {
+  .stage > .terminal-card.seat-empty { flex-basis: 100%; }
+  .main[data-board="hidden"] .stage > .terminal-card.seat-empty {
+    flex-basis: max(min(100%, 320px), calc((100% - 8px) * 3 / 4));
+  }
+}
+.seat-empty .terminal-head { flex-wrap: wrap; row-gap: 3px; padding: 6px 10px; }
+.seat-empty .terminal-name { color: var(--muted); }
+.seat-empty .lamp { border-style: dashed; }
+
+/* The handover: a line for each feature and one for the rest, each with who takes it. */
+.handover-lines { margin: 0; padding: 0; border: 0; display: grid; gap: 8px; }
+.handover-lines > legend { padding: 0 0 6px; font-size: 12px; color: var(--muted); }
+.handover-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line-soft); border-radius: 8px; overflow: hidden; }
+.handover-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 12px; }
+.handover-line + .handover-line { border-top: 1px solid var(--line-soft); }
+.handover-said { flex: 1 1 220px; min-width: 0; display: grid; gap: 2px; }
+.handover-title { font-size: 13px; color: var(--text); overflow-wrap: anywhere; }
+.handover-takes { font: 11px/1.45 var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+.dialog-form label.handover-heir { display: flex; align-items: center; gap: 8px; }
+.handover-after { display: grid; gap: 6px; padding-left: 18px; line-height: 1.45; }
+#handover-dialog[data-hue]:not([data-hue=""]) h2 { color: var(--seat); }
+
+/* A feature's card: its kind and branch, a chip for each task under it in its state's colour,
+   and its two facts, what landed and what was checked, each with its commit. */
+.card[data-feature] { grid-template-areas: "number title" "number feature" "number route" "number status" "number result"; }
+.card-feature { grid-area: feature; display: grid; gap: 4px; padding: 3px 0 2px; min-width: 0; }
+.feature-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; font: 10px/1.4 var(--mono); color: var(--muted); }
+.feature-kind { font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--seat, var(--violet)); }
+.feature-branch { overflow-wrap: anywhere; }
+.feature-under { display: flex; flex-wrap: wrap; gap: 3px; }
+.under-chip { --state: var(--slate); --state-ink: var(--text); padding: 0 4px; border-radius: 3px; background: var(--state); color: var(--state-ink); font: 700 10px/1.5 var(--mono); }
+.under-chip:is([data-state="working"]) { --state: var(--violet); --state-ink: var(--ink); }
+.under-chip:is([data-state="waiting"]) { --state: var(--amber); --state-ink: var(--ink); }
+.under-chip:is([data-state="done"]) { --state: var(--ok); --state-ink: var(--ink); }
+.under-chip:is([data-state="accepted"]) { --state: var(--ok-dim); }
+.under-chip:is([data-state="failed"]) { --state: var(--danger); --state-ink: var(--ink); }
+.under-chip:is([data-state="cancelled"]) { opacity: .6; }
+.feature-facts { display: grid; gap: 1px; font: 11px/1.45 var(--mono); }
+.fact { --fact: var(--muted); display: inline-flex; align-items: baseline; gap: 6px; color: var(--fact); overflow-wrap: anywhere; }
+.fact::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--fact); box-sizing: border-box; transform: translateY(-1px); }
+.fact:is([data-state="landed"], [data-state="verified"]) { --fact: var(--ok); }
+.fact:is([data-state="landed"], [data-state="verified"])::before { background: var(--fact); }
+.fact:is([data-state="older"], [data-state="own"]) { --fact: var(--amber); }
+.fact[data-state="failed"] { --fact: var(--danger); }
+.fact[data-state="failed"]::before { background: var(--fact); }
+.card-under { color: var(--seat, var(--text)); font-weight: 600; }
+.card[data-owner] .card-under { color: var(--seat); }
+@container (max-width: 150px) {
+  .card[data-feature] { grid-template-areas: "number" "title" "feature" "route" "status" "result"; }
+  .card-feature { padding-left: 6px; padding-right: 6px; }
+}
+
+/* A feature in its drawer: its branch and folder, its landings and checks, the tasks under it. */
+.drawer-feature { display: grid; grid-template-columns: 9ch minmax(0, 1fr); gap: 6px 12px; margin: 12px 0 0; padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--strip); font-size: 12px; }
+.drawer-feature dt { font: 700 10px/1.8 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+.drawer-feature dd { margin: 0; min-width: 0; display: grid; gap: 4px; color: var(--text); }
+.feature-code { font: 12px var(--mono); color: var(--accent); overflow-wrap: anywhere; }
+.feature-records { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.feature-record { font: 11px/1.5 var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+.feature-record .feature-code { font-size: 11px; }
+.feature-result { font-weight: 700; text-transform: uppercase; letter-spacing: .08em; font-size: 10px; }
+.feature-record[data-state="verified"] .feature-result { color: var(--ok); }
+.feature-record[data-state="own"] .feature-result { color: var(--amber); }
+.feature-record[data-state="failed"] .feature-result { color: var(--danger); }
+.feature-words { display: block; margin-top: 1px; font: 12px/1.45 var(--ui); color: var(--text); }
+.feature-tasks { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.feature-task { --state: var(--slate); --state-ink: var(--text); width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 0 8px 0 0; border: 1px solid var(--line-soft); border-radius: 5px; background: var(--deep); text-align: left; cursor: pointer; overflow: hidden; }
+.feature-task:hover { border-color: var(--line); }
+.feature-task .card-number { grid-area: auto; align-self: stretch; padding: 3px 6px; }
+.feature-task[data-state="working"] { --state: var(--violet); --state-ink: var(--ink); }
+.feature-task[data-state="waiting"] { --state: var(--amber); --state-ink: var(--ink); }
+.feature-task[data-state="done"] { --state: var(--ok); --state-ink: var(--ink); }
+.feature-task[data-state="accepted"] { --state: var(--ok-dim); }
+.feature-task[data-state="failed"] { --state: var(--danger); --state-ink: var(--ink); }
+.feature-task-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.feature-task-state { font: 11px var(--mono); color: var(--muted); white-space: nowrap; }
+.drawer-owner-under { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 1px 8px 1px 6px; font: 12px var(--ui); }
+.drawer-owner-under .card-number { grid-area: auto; padding: 0 5px; border-radius: 3px; background: var(--slate); color: var(--text); font-size: 10px; }
+.drawer-owner-under-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The person sends a feature back: the words in place, under the drawer's buttons. */
+.send-back { display: contents; }
+.send-back-form { display: none; }
+.send-back[data-open="true"] > .quiet-button { display: none; }
+.send-back[data-open="true"] > .send-back-form { flex-basis: 100%; display: grid; gap: 8px; }
+.send-back-words { padding: 7px 9px; border-radius: 6px; border: 1px solid var(--line); background: var(--ink); color: var(--text); font: 13px/1.45 var(--ui); resize: vertical; }
+.send-back-buttons { display: flex; justify-content: flex-end; gap: 8px; }

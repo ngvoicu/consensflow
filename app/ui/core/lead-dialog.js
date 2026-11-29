@@ -1,39 +1,56 @@
-import { element, redraw } from '../dom.js'
 import { HARNESS_NAMES } from './board.js'
 import { ChiefPicker, ModelLists, readEveryHarness } from './dialogs.js'
-import {
-  hueOf,
-  leadName,
-  ownHandsOf,
-  removalOf,
-  roomForALead,
-  scopeOf,
-  TOO_MANY_LEADS,
-  tasksSaid,
-} from './leads.js'
+import { chiefLane, leadName, ownHandsOf, roomForALead, scopeOf, TOO_MANY_LEADS } from './leads.js'
 import { holdEnter } from './project-sections.js'
 
 /** The words of a refusal, whatever it was thrown as. */
-const wordsOf = (cause) => (cause instanceof Error ? cause.message : String(cause))
+export const wordsOf = (cause) => (cause instanceof Error ? cause.message : String(cause))
 
 /** What a lead's pick says it runs on: "Claude Code · claude-opus-5-5 · high". */
 export const runsSaid = ({ harness, model, effort }) =>
   [HARNESS_NAMES[harness] ?? harness, model, effort].filter(Boolean).join(' · ')
 
 /**
- * The lead's dialog (LEAD-02): everything a lead has, in one dialog, to make one or to change
- * one. What it leads, in a few of the person's words; its harness, model and effort, from that
- * harness's own lists read as the dialog opens, as the chief's and the members' are; and
- * whether it works with its own hands.
+ * What a lead is, said before one is made: with a chief, beside it; with none, what needs a
+ * decision comes to the person; in New project, whichever the project will be.
+ */
+const LEAD_IS = {
+  chief:
+    "A lead owns features beside the chief. You talk to it in its own terminal; it gives tasks to the project's staff, their results come back to it, and it lands each feature on the project's branch itself. The chief reads its evidence and may send a feature back to it.",
+  chiefless:
+    "A lead owns features. You talk to it in its own terminal; it gives tasks to the project's staff, their results come back to it, and it lands each feature on the project's branch itself. This project has no chief: what needs a decision comes to you.",
+  draft:
+    "A lead owns features. You talk to it in its own terminal; it gives tasks to the project's staff, their results come back to it, and it lands each feature on the project's branch itself.",
+}
+
+/**
+ * Where a lead's features are built (the feature's page, section 2), said before the lead is
+ * made: a branch and a folder each, a git worktree of the project's repository outside its
+ * folder. A project that can have none (`noCopyBecause`, as the daemon read it) says why.
+ */
+export function featuresSaid(noCopyBecause = null) {
+  return noCopyBecause
+    ? `Its features get no branch or folder of their own here: ${noCopyBecause}. It and its tasks work in the project's folder, and ConsensFlow lands nothing for it.`
+    : "Each feature it takes on gets its own branch and its own folder: a git worktree of the project's repository, outside the project's folder. Its tasks are built there, and it lands the feature on the project's branch from there, after it has looked at what would land."
+}
+
+/**
+ * The coordinator's dialog (LEAD-02): everything a lead has, in one dialog, to make one or to
+ * change one. What it leads, in the person's own words of any length; its harness, model and
+ * effort, from that harness's own lists read as the dialog opens, as the chief's and the
+ * members' are; and whether it works with its own hands. Before a lead is made, it says that
+ * each feature gets its own branch and folder.
  *
- * - **Add** (the chief's card, Project settings): `lead.add` makes the lead, and its terminal
- *   opens to the right of the chief's. A fourth is never asked for: the dialog says why.
+ * - **Add** (the chief's card, the empty chief's place, Project settings): `lead.add` makes the
+ *   lead, and its terminal opens beside the chief's place. A fourth is never asked for.
  * - **Edit** (the lead's card, Project settings): what it leads and its own hands change under
  *   its open window (`lead.change`), and it is told at its next rest; another harness, model or
  *   effort starts it afresh (`lead.switch`), which the dialog says before Save, and its Save
- *   says so too. Remove is here, and asks first.
+ *   says so too. Remove is here (`page.onRemove`, the handover).
  * - **A new project's** (New project's Leads section): nothing is saved; the dialog hands the
  *   lead to the section's draft, which the project starts with.
+ * - **A chief** (`chief`, a project of leads): the same pick and own hands, without what it
+ *   leads; `chief.add` makes it, and it takes no work from the leads.
  *
  * The dialog acts on the project it was opened for, whichever the page shows meanwhile.
  */
@@ -45,13 +62,18 @@ export class LeadDialog {
   #picker
   #title
   #help
+  #features
+  #featuresWords
+  #scope
+  #ownHands
   #afresh
   #refusal
   #submit
   #remove
   /**
-   * What the dialog is open for: `{ kind, project, lead, save }`. `kind` is `add`, `edit` or
-   * `draft`; `lead` the lead edited (its participant, or a draft's entry), `save` a draft's.
+   * What the dialog is open for: `{ kind, project, lead, save }`. `kind` is `add`, `edit`,
+   * `draft` or `chief`; `lead` the lead edited (its participant, or a draft's entry), `save` a
+   * draft's.
    */
   #opened = null
   /** The pick the dialog opened on, for an edit: another is a fresh start. */
@@ -62,14 +84,18 @@ export class LeadDialog {
   /**
    * `page.daemon` asks the daemon, `page.act` runs a change and redraws the page, `page.note`
    * tells the person what came of it, `page.board()` is the board shown, and
-   * `page.onRemove(lead)` asks to remove a lead (the removal's own dialog).
+   * `page.onRemove(lead)` asks to remove a lead (the handover).
    */
   constructor(dialog, page) {
     this.#dialog = dialog
     this.#form = dialog.querySelector('form')
     this.#page = page
     this.#title = dialog.querySelector('h2')
-    this.#help = dialog.querySelector('[data-help="lead"]')
+    this.#help = dialog.querySelector('.lead-dialog-help')
+    this.#features = dialog.querySelector('.lead-features')
+    this.#featuresWords = dialog.querySelector('.lead-features-words')
+    this.#scope = dialog.querySelector('.lead-scope')
+    this.#ownHands = dialog.querySelector('.lead-own-hands')
     this.#afresh = dialog.querySelector('.lead-afresh')
     this.#refusal = dialog.querySelector('.dialog-refusal')
     this.#submit = dialog.querySelector('[type="submit"]')
@@ -79,6 +105,7 @@ export class LeadDialog {
     this.#picker = new ChiefPicker(this.#form, this.#lists, {
       fields: 'lead',
       who: { a: 'the lead', its: "the lead's" },
+      switchHelp: false,
     })
     for (const name of ['leadHarness', 'leadModel', 'leadEffort']) {
       this.#form.elements[name].addEventListener('change', () => this.#sayAfresh())
@@ -107,6 +134,11 @@ export class LeadDialog {
     await this.#open({ kind: 'edit', project: lead.projectId, lead })
   }
 
+  /** Opens to add a chief to `project`, a project of leads (design section 2). */
+  async chief(project) {
+    await this.#open({ kind: 'newChief', project, lead: null })
+  }
+
   /**
    * Opens for New project's draft: a new lead (`lead` null) or one of the draft's, numbered
    * `number`, which `save(values)` takes; nothing goes to the daemon.
@@ -119,15 +151,43 @@ export class LeadDialog {
     const { missing } = await this.#page.daemon('harnesses.missing')
     const { kind, lead } = opened
     const editing = lead !== null
+    const chief = kind === 'newChief'
     const name = kind === 'draft' ? `Lead ${opened.number}` : editing ? leadName(lead) : null
+    const board = this.#page.board()
+    const shown = board?.project.id === opened.project ? board : null
     this.#opened = opened
-    this.#title.textContent = editing ? `Edit ${name}` : 'Add a lead'
-    this.#help.textContent = editing
-      ? `What ${name} leads and whether it works with its own hands change in its open window: it is told at its next rest.`
-      : "A lead is a second chief for one part of the work. You talk to it in its own terminal, to the right of the chief's; it gives tasks to the same staff, and their results come back to it. The chief keeps the staff, the settings, the specs and the landings."
-    this.#submit.textContent = editing ? 'Save' : kind === 'draft' ? 'Add' : 'Add lead'
+    this.#title.textContent = chief ? 'Add a chief' : editing ? `Edit ${name}` : 'Add a lead'
+    this.#help.textContent = chief
+      ? "The chief keeps the whole picture: it reads every lead's evidence, may send a feature back with a defect, and takes what comes to you now for want of a chief. Adding it takes no work from the leads: their features, tasks and questions stay theirs."
+      : editing
+        ? `What ${name} leads and whether it works with its own hands change in its open window: it is told at its next rest.`
+        : kind === 'draft'
+          ? LEAD_IS.draft
+          : chiefLane(shown) === null && shown !== null
+            ? LEAD_IS.chiefless
+            : LEAD_IS.chief
+    // Before a lead is made: where each of its features will be built.
+    this.#features.hidden = chief || kind === 'edit'
+    this.#featuresWords.textContent = featuresSaid(shown?.project.noCopyBecause ?? null)
+    this.#scope.hidden = chief
+    this.#ownHands.textContent = chief
+      ? 'Do with your own hands: the chief does the work itself and uses the board only when you ask'
+      : 'Do with your own hands: it does the work itself and uses the board only when you ask'
+    this.#picker.speakOf(
+      chief ? { a: 'the chief', its: "the chief's" } : { a: 'the lead', its: "the lead's" },
+    )
+    this.#submit.textContent = editing
+      ? 'Save'
+      : kind === 'draft'
+        ? 'Add'
+        : chief
+          ? 'Add chief'
+          : 'Add lead'
     this.#remove.hidden = kind !== 'edit'
-    if (kind === 'edit') this.#remove.setAttribute('aria-label', `Remove ${name}`)
+    if (kind === 'edit') {
+      this.#remove.textContent = `Remove ${name}`
+      this.#remove.setAttribute('aria-label', `Remove ${name}`)
+    }
     this.#say('')
     const form = this.#form
     form.elements.leadScope.value = editing ? (lead.scope ?? scopeOf(lead)) : ''
@@ -139,7 +199,8 @@ export class LeadDialog {
     this.#initial = null
     this.#sayAfresh()
     this.#dialog.showModal()
-    form.elements.leadScope.focus()
+    if (chief) form.elements.leadHarness.focus()
+    else form.elements.leadScope.focus()
     if (editing) {
       const runs = {
         harness: lead.harness,
@@ -186,9 +247,10 @@ export class LeadDialog {
     if (this.#saving || this.#opened === null) return
     const opened = this.#opened
     const form = this.#form
+    const chief = opened.kind === 'newChief'
     const scope = form.elements.leadScope.value.trim()
-    if (scope === '') {
-      this.#say('Say in a few words what it leads.')
+    if (!chief && scope === '') {
+      this.#say('Say what it leads, in your own words.')
       form.elements.leadScope.focus()
       return
     }
@@ -206,7 +268,8 @@ export class LeadDialog {
     try {
       await this.#page.act(async () => {
         try {
-          if (opened.kind === 'add') await this.#made(opened, picked, scope, ownHands)
+          if (chief) await this.#chiefMade(opened, picked, ownHands)
+          else if (opened.kind === 'add') await this.#made(opened, picked, scope, ownHands)
           else await this.#changed(opened, picked, scope, ownHands)
           if (this.#opened === opened) this.#dialog.close()
         } catch (cause) {
@@ -221,11 +284,19 @@ export class LeadDialog {
     if (refused !== null) this.#say(refused)
   }
 
-  /** A new lead, made: its terminal opens beside the chief's. */
+  /** A new lead, made: its terminal opens beside the chief's place. */
   async #made({ project }, picked, scope, ownHands) {
     const answer = await this.#page.daemon('lead.add', { project, ...picked, scope, ownHands })
     const name = answer?.lead ? leadName(answer.lead) : 'The lead'
-    this.#page.note(`${name} leads ${scope}: its terminal opens beside the chief's.`)
+    this.#page.note(`${name} is made: its terminal opens beside the chief's place.`)
+  }
+
+  /** A chief, added to a project of leads: its terminal opens first in the row. */
+  async #chiefMade({ project }, picked, ownHands) {
+    await this.#page.daemon('chief.add', { project, ...picked, ownHands })
+    this.#page.note(
+      'The chief is added: its terminal opens first in the row, and the leads keep their work.',
+    )
   }
 
   /**
@@ -244,108 +315,10 @@ export class LeadDialog {
     if (afresh) await this.#page.daemon('lead.switch', { project, lead: lead.id, ...picked })
     if (afresh) {
       this.#page.note(
-        `${name} starts afresh on ${runsSaid(picked)}: its tasks are still its own, and its first message says where they are.`,
+        `${name} starts afresh on ${runsSaid(picked)}: its features and tasks are still its own, and its first message says where they are.`,
       )
     } else if (Object.keys(change).length > 0) {
       this.#page.note(`${name} is told at its next rest.`)
     }
   }
-}
-
-/**
- * Removing a lead (LEAD-02, section 7), asked first: what becomes of it, from the board as it is
- * now, before the person confirms. Its tasks become the chief's; a feature it was handed fails,
- * and the chief hears; one it finished waits for the chief; its own steps are cancelled; what
- * waits for it goes to the chief; its window closes, and its conversation stays in History.
- * `lead.remove` does it all or nothing: a refusal is said here, and the dialog stays.
- */
-export class RemoveLeadDialog {
-  #dialog
-  #title
-  #about
-  #what
-  #refusal
-  #confirm
-  #page
-  /** The lead the dialog asks about: its participant. */
-  #lead = null
-  #removing = false
-
-  /** `page.daemon`, `page.act`, `page.note` and `page.board()`, as the lead's dialog has them. */
-  constructor(dialog, page) {
-    this.#dialog = dialog
-    this.#page = page
-    this.#title = dialog.querySelector('h2')
-    this.#about = dialog.querySelector('.remove-lead-about')
-    this.#what = dialog.querySelector('.remove-lead-what')
-    this.#refusal = dialog.querySelector('.dialog-refusal')
-    this.#confirm = dialog.querySelector('[name="remove"]')
-    this.#confirm.addEventListener('click', () => void this.#remove())
-  }
-
-  /** Asks about removing `lead`, a lead's participant, as the board shows it now. */
-  open(lead) {
-    const board = this.#page.board()
-    const name = leadName(lead)
-    this.#lead = lead
-    this.#title.textContent = `Remove ${name}?`
-    this.#about.textContent = `${name} leads ${scopeOf(lead)}. Its tasks become the chief's.`
-    this.#dialog.dataset.hue = String(hueOf(lead.handle, board) ?? '')
-    this.#confirm.textContent = `Remove ${name}`
-    redraw(
-      this.#what,
-      consequences(removalOf(lead, board)).map((line) => element('li', null, line)),
-    )
-    this.#say('')
-    this.#dialog.showModal()
-  }
-
-  #say(words) {
-    this.#refusal.textContent = words
-    this.#refusal.hidden = words === ''
-  }
-
-  async #remove() {
-    if (this.#removing || this.#lead === null) return
-    const lead = this.#lead
-    const name = leadName(lead)
-    this.#removing = true
-    let refused = null
-    try {
-      await this.#page.act(async () => {
-        try {
-          await this.#page.daemon('lead.remove', { project: lead.projectId, lead: lead.id })
-          this.#page.note(`${name} is removed: its tasks are the chief's now.`)
-          if (this.#lead === lead) this.#dialog.close()
-        } catch (cause) {
-          if (!this.#dialog.open || this.#lead !== lead) throw cause
-          refused = wordsOf(cause)
-        }
-      })
-    } finally {
-      this.#removing = false
-    }
-    if (refused !== null) this.#say(refused)
-  }
-}
-
-/** What a removal does, a line each, from what it sorted of the lead's tasks (`removalOf`). */
-function consequences({ moved, failed, toDecide, cancelled }) {
-  const one = (numbers, singular, plural) => (numbers.length === 1 ? singular : plural)
-  return [
-    moved.length > 0
-      ? `${tasksSaid(moved)}, ${one(moved, 'which it gave the staff, becomes', 'which it gave the staff, become')} the chief's to decide. Whoever works on ${one(moved, 'it', 'them')} goes on.`
-      : 'It has given the staff no task the chief would take over.',
-    failed.length > 0
-      ? `${tasksSaid(failed)}, ${one(failed, 'which the chief handed it, fails', 'which the chief handed it, fail')}, and the chief is told.`
-      : null,
-    toDecide.length > 0
-      ? `${tasksSaid(toDecide)}, ${one(toDecide, 'which it finished, waits', 'which it finished, wait')} for the chief to accept ${one(toDecide, 'it', 'them')}.`
-      : null,
-    cancelled.length > 0
-      ? `${one(cancelled, 'Its own step', 'Its own steps')} ${tasksSaid(cancelled)} ${one(cancelled, 'is', 'are')} cancelled.`
-      : null,
-    'What waits for it, results and questions among them, goes to the chief, with one note that sums it up.',
-    'Its window closes. Its conversation stays in History.',
-  ].filter(Boolean)
 }

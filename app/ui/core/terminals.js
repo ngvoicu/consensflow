@@ -13,6 +13,8 @@ import {
 } from './board.js'
 import { DockStrip } from './dock-strip.js'
 import {
+  CHIEF_HUE,
+  chiefless,
   hasLeads,
   hueOf,
   leadName,
@@ -114,6 +116,11 @@ export class TerminalsView {
   #onLeadOwnHands
   /** The human opening a lead's window again, from its card while its window has ended. */
   #onReopenLead
+  /** The human opening the chief's window again, in a project with a lead (`chief.reopen`). */
+  #onReopenChief
+  /** The human adding a chief, or opening Project settings, from the empty chief's place. */
+  #onAddChief
+  #onProjectSettings
   /** The human trying the chief again before its quota resets, from its card. */
   #onTryAgain
   /** The human hiding a session's terminal, from its card: the page takes the card out and tells the daemon. */
@@ -124,6 +131,8 @@ export class TerminalsView {
    * itself, or it opens again), its head and the way to open it. Each its own card.
    */
   #windowless = new Map()
+  /** The chief's place while the project has no chief: one card, made the first time. */
+  #empty = null
   /**
    * The window that ended under a file being dragged, by its name and where
    * its card was, until the drag ends: a drop there says the window went.
@@ -169,6 +178,9 @@ export class TerminalsView {
       onEditLead = () => {},
       onLeadOwnHands = () => {},
       onReopenLead = () => {},
+      onReopenChief = () => {},
+      onAddChief = () => {},
+      onProjectSettings = () => {},
       onTryAgain = () => {},
       onHideTerminal = () => {},
     },
@@ -184,6 +196,9 @@ export class TerminalsView {
     this.#onEditLead = onEditLead
     this.#onLeadOwnHands = onLeadOwnHands
     this.#onReopenLead = onReopenLead
+    this.#onReopenChief = onReopenChief
+    this.#onAddChief = onAddChief
+    this.#onProjectSettings = onProjectSettings
     this.#onTryAgain = onTryAgain
     this.#onHideTerminal = onHideTerminal
     this.#registry = new EmulatorRegistry({
@@ -561,8 +576,15 @@ export class TerminalsView {
       if (own.length > 0) placed.push(...own.map((entry) => ({ entry, lane })))
       else placed.push({ entry: null, lane, card: this.#windowlessCard(lane, board) })
     }
+    // A project of leads has the chief's place empty, first in the row, with what the chief's
+    // top bar has that is the person's (design section 2).
+    if (chiefless(board) && ordered.length > 0) {
+      placed.unshift({ entry: null, lane: null, card: this.#emptyChief(board), empty: true })
+    }
     for (const handle of [...this.#windowless.keys()]) {
-      if (!placed.some(({ entry, lane }) => entry === null && lane.participant.handle === handle)) {
+      if (
+        !placed.some(({ entry, lane }) => entry === null && lane?.participant.handle === handle)
+      ) {
         this.#windowless.get(handle).card.remove()
         this.#windowless.delete(handle)
       }
@@ -573,9 +595,6 @@ export class TerminalsView {
         .map((entry) => ({ entry, lane: null })),
     )
     const cards = placed.filter(({ entry }) => entry !== null).map(({ entry }) => entry)
-    // With leads, the seats share the dock's width (page.css): how many there are.
-    if (leads) this.#stage.dataset.seats = String(seats.length)
-    else delete this.#stage.dataset.seats
     const wanted = placed.map(({ entry, card }) => entry?.card ?? card)
     if (wanted.length === 0) {
       this.#stage.replaceChildren(element('p', 'stage-empty', 'No terminal is open yet.'))
@@ -584,7 +603,8 @@ export class TerminalsView {
     }
     this.#place(wanted)
     this.#strip.update(
-      placed.map(({ entry, lane, card }) => {
+      placed.map(({ entry, lane, card, empty }) => {
+        if (empty) return { card, name: "the chief's place", label: 'No chief', hue: CHIEF_HUE }
         const participant = entry?.participant ?? lane.participant
         const hue = leads && coordinates(participant) ? hueOf(participant.handle, board) : null
         return {
@@ -786,12 +806,61 @@ export class TerminalsView {
       this.#windowless.set(handle, seat)
     }
     this.#head(seat, lane, board)
-    if (isLead(lane.participant)) {
+    // A lead's, and the chief's where the project has a lead: its window that ended by itself
+    // closes its own lane alone (design section 6), and its card says how it opens again.
+    if (isLead(lane.participant) || (isChief(lane.participant) && hasLeads(board))) {
       const body = seat.card.querySelector('.seat-closed') ?? element('div', 'seat-closed')
       redraw(body, this.#closedWords(lane, board))
       if (!body.isConnected) seat.card.append(body)
     }
     return seat.card
+  }
+
+  /**
+   * The chief's place in a project with no chief (design section 2): empty, first in the row and
+   * as big as the chief's card, with what the chief's top bar has that is the person's (Add
+   * lead, Add chief, Project settings) and what having no chief means.
+   */
+  #emptyChief(board) {
+    if (this.#empty === null) {
+      const card = element('section', 'terminal-card seat-empty')
+      card.dataset.seat = CHIEF_HUE
+      card.dataset.empty = 'true'
+      card.setAttribute('aria-label', "The chief's place: this project has no chief")
+      const head = element('header', 'terminal-head')
+      const body = element('div', 'seat-closed')
+      card.append(head, body)
+      this.#empty = { card, head, body, participant: null }
+    }
+    const { head, body } = this.#empty
+    // The buttons act on the project the board shows now.
+    const project = { projectId: board.project.id }
+    this.#empty.room = roomForALead(board)
+    redraw(head, [
+      element('span', 'lamp'),
+      element('span', 'terminal-name', 'No chief'),
+      this.#addLead(this.#empty, board, project),
+      (() => {
+        const group = element('span', 'terminal-tools')
+        group.append(
+          button('Add chief', 'quiet-button', () => this.#onAddChief(project.projectId)),
+          button('Project settings', 'quiet-button', () =>
+            this.#onProjectSettings(project.projectId),
+          ),
+        )
+        return group
+      })(),
+    ])
+    redraw(body, [
+      element('p', 'seat-closed-words', 'This project has no chief.'),
+      element(
+        'p',
+        'seat-closed-about',
+        "Its leads own its features and land them. What a chief would take comes to you: questions with no task, results of features, what needs a decision, in For you. A chief added keeps the whole picture and checks the leads' work; it takes nothing from them.",
+      ),
+      button('Add chief', 'primary-button', () => this.#onAddChief(project.projectId)),
+    ])
+    return this.#empty.card
   }
 
   /**
@@ -803,7 +872,9 @@ export class TerminalsView {
   #closedWords(lane, board) {
     const name = laneName(lane.participant)
     const [state, said] = laneStatus(lane, board, Date.now()) ?? ['closed', '']
-    if (state === 'starting' || lane.activity?.state === 'starting') {
+    // Opening, or opening again on what was picked (Switch chief, a lead started afresh): its
+    // head says on what; nothing here to press.
+    if (state === 'starting' || state === 'switching' || lane.activity?.state === 'starting') {
       return [element('p', 'seat-closed-words', `${name}'s window is opening.`)]
     }
     if (state === 'out') {
@@ -821,17 +892,19 @@ export class TerminalsView {
         ),
       ]
     }
+    const chief = isChief(lane.participant)
     return [
       element('p', 'seat-closed-words', `${name}'s window has closed.`),
       element(
         'p',
         'seat-closed-about',
-        'It opens again by itself when a message is due to it, or now, on its own conversation.',
+        `${chief ? 'The project stays open, and the leads go on. ' : ''}It opens again by itself when a message is due to it, or now, on its own conversation.`,
       ),
       button(
         'Open terminal',
         'primary-button',
-        () => this.#onReopenLead(lane.participant),
+        () =>
+          chief ? this.#onReopenChief(lane.participant) : this.#onReopenLead(lane.participant),
         `Open ${name}'s terminal again`,
       ),
     ]
@@ -915,30 +988,34 @@ export class TerminalsView {
       return group
     }
     const lead = isLead(participant)
-    const tools =
-      isChief(participant)
-        ? [this.#addLead(entry, board), chiefTools(), about(lane, board, now, this.#onTryAgain)]
-        : lead
-          ? [
-              element('span', 'terminal-scope', scopeOf(participant)),
-              leadTools(),
-              // A seat's card with no window has no pane: its closed form says the rest.
-              about(lane, board, now, this.#onTryAgain, { closed: entry.pane === undefined }),
-            ]
-          : [
-              element('span', 'terminal-meta', participant.harness ?? ''),
-              history,
-              ...(participant.member === null
-                ? []
-                : [
-                    iconButton(
-                      ICONS.hide,
-                      'Hide terminal',
-                      () => this.#onHideTerminal(entry.participant),
-                      `Hide ${name}'s terminal`,
-                    ),
-                  ]),
-            ]
+    const tools = isChief(participant)
+      ? [this.#addLead(entry, board), chiefTools(), about(lane, board, now, this.#onTryAgain)]
+      : lead
+        ? [
+            (() => {
+              // What it leads, of any length: its first words here, the whole on its tip.
+              const scope = element('span', 'terminal-scope', scopeOf(participant))
+              scope.title = scopeOf(participant)
+              return scope
+            })(),
+            leadTools(),
+            // A seat's card with no window has no pane: its closed form says the rest.
+            about(lane, board, now, this.#onTryAgain, { closed: entry.pane === undefined }),
+          ]
+        : [
+            element('span', 'terminal-meta', participant.harness ?? ''),
+            history,
+            ...(participant.member === null
+              ? []
+              : [
+                  iconButton(
+                    ICONS.hide,
+                    'Hide terminal',
+                    () => this.#onHideTerminal(entry.participant),
+                    `Hide ${name}'s terminal`,
+                  ),
+                ]),
+          ]
     redraw(entry.head, [lamp(lane, now), element('span', 'terminal-name', name), ...tools])
     entry.card.setAttribute(
       'aria-label',
@@ -957,20 +1034,20 @@ export class TerminalsView {
    * with everything a lead has. With three leads it makes none, and says why, on its tip and,
    * pressed, in the status line.
    */
-  #addLead(entry, board) {
+  #addLead(entry, board, project = null) {
     const full = !roomForALead(board)
     const add = button(
       '',
       'quiet-button add-lead',
       () => {
-        if (entry.room) this.#onAddLead(entry.participant)
+        if (entry.room) this.#onAddLead(project ?? entry.participant)
         else this.#report(new Error(TOO_MANY_LEADS))
       },
-      full ? `Add lead: ${TOO_MANY_LEADS}` : 'Add a lead: a second chief for one part of the work',
+      full ? `Add lead: ${TOO_MANY_LEADS}` : 'Add a lead: a coordinator that owns features',
     )
     add.title = full
       ? TOO_MANY_LEADS
-      : 'A lead is a second chief for one part of the work: you talk to it in its own terminal, beside the chief.'
+      : 'A lead owns features: you talk to it in its own terminal, it gives tasks to the staff, and it lands each feature itself.'
     if (full) add.setAttribute('aria-disabled', 'true')
     // Its words give way to its sign on a narrow card, so the chief's head keeps its lines.
     add.append(icon(ADD_SEAT), element('span', 'add-lead-words', 'Add lead'))
