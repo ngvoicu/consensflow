@@ -30,10 +30,11 @@ use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
 
 use cf_base::time::iso;
-use cf_harness::contract::{Observed, Pane};
+use cf_harness::contract::{Observed, Opening, Pane};
+use cf_harness::records::Role;
 use cf_ledger::{
     DeletedProject, HoldKind, NewMember, NewProject, ParticipantView, ProjectView, RemovedMember,
-    TaskReleased,
+    TaskReleased, CHIEF_CUT,
 };
 use cf_proto::panes::PaneExit;
 use cf_proto::trace::{TraceLine, Traced, WindowEvent};
@@ -468,8 +469,11 @@ impl Dispatcher {
                 format!("no lead {lead} in this project"),
             ));
         }
-        // The person asks for it now: one that failed to start before is tried at once.
-        self.record_of(lead).window.borrow_mut().relaunch = None;
+        // The person asks for it now: one that failed to start before is tried at once, and
+        // this ask is kept until the window is seen up.
+        let record = self.record_of(lead);
+        record.window.borrow_mut().relaunch = None;
+        record.window.borrow_mut().asked_open = true;
         self.open_soon(lead, None).await;
         self.changed();
         Ok(())
@@ -1332,19 +1336,37 @@ impl Dispatcher {
             None => None,
         };
         let launch_owed = owed.is_some();
+        // One exit of a lead's window is one notice: what it left running is said in the note
+        // that says it closed or could not start, and by itself only where there is neither.
+        let mut left_untold = is_lead(&participant);
         if let Some(prelude) = owed {
             let own = record.window.borrow().own_exit_of(pane).is_some();
-            self.settle_exited_launch(&record, &project, &participant, &prelude, &because, own)?;
+            let said = if left_untold && project.state == "open" && !own {
+                if tells_a_failed_start(&record) {
+                    left_untold = false;
+                    format!(
+                        "{because}{}",
+                        leaving(shown.left_running(), shown.possibly_left())
+                    )
+                } else {
+                    because.clone()
+                }
+            } else {
+                because.clone()
+            };
+            self.settle_exited_launch(&record, &project, &participant, &prelude, &said, own)?;
         }
         if participant.seat().coordinates() {
             // What the chief's window left running is the human's to know: no task's giver
-            // is there to tell.
-            self.tell_human_left_running(
-                &project,
-                &participant,
-                shown.left_running(),
-                shown.possibly_left(),
-            )?;
+            // is there to tell. A lead's is said below, in its one notice.
+            if !is_lead(&participant) {
+                self.tell_human_left_running(
+                    &project,
+                    &participant,
+                    shown.left_running(),
+                    shown.possibly_left(),
+                )?;
+            }
             // The chief's own exit closes the project as Close does, but for the
             // window of a launch that was to say the role: it did not come up, and
             // is tried again (`settle_exited_launch`).
@@ -1371,6 +1393,14 @@ impl Dispatcher {
             if project.state == "open" && !own && !up && at_its_launch && shown.ended_failing() {
                 let said = shown.clone().without_pastes(&pasted);
                 if let Some(gone) = self.gone_model(&participant, &said.evidence())? {
+                    if left_untold {
+                        self.tell_human_left_running(
+                            &project,
+                            &participant,
+                            shown.left_running(),
+                            shown.possibly_left(),
+                        )?;
+                    }
                     self.reopen_without(&record, gone);
                     return Ok(());
                 }
@@ -1382,6 +1412,9 @@ impl Dispatcher {
                 && matches!(coming, Some(Coming::Coordinator))
             {
                 let cause = shown.after("the window ended before it was up");
+                if left_untold {
+                    return self.lead_start_failed(&record, &project, &participant, &cause, &shown);
+                }
                 self.launch_failed(&record, &project, &participant, None, &cause)?;
                 return Ok(());
             }
@@ -1389,13 +1422,24 @@ impl Dispatcher {
             // up with what it was given is tried again at the backoff; one that did is a seat
             // the person closed, which waits until a message is due to it.
             if project.state == "open" && !own && !launch_owed && is_lead(&participant) {
-                if !up && at_launch {
+                // So is one the person asked for and that went before it was seen up.
+                let asked = record.window.borrow().asked_open;
+                if !up && (at_launch || asked) {
                     let cause = shown.after("the window ended before it was up");
-                    self.launch_failed(&record, &project, &participant, None, &cause)?;
-                    return Ok(());
+                    return self.lead_start_failed(&record, &project, &participant, &cause, &shown);
                 }
                 record.window.borrow_mut().relaunch = None;
-                self.tell_lead_closed(&project, &participant)?;
+                let left = leaving(shown.left_running(), shown.possibly_left());
+                self.tell_lead_closed(&project, &participant, &left)?;
+                left_untold = false;
+            }
+            if left_untold {
+                self.tell_human_left_running(
+                    &project,
+                    &participant,
+                    shown.left_running(),
+                    shown.possibly_left(),
+                )?;
             }
             if project.state == "open" && !own && !launch_owed && participant.seat().is_chief() {
                 self.seams
@@ -1630,6 +1674,75 @@ impl Dispatcher {
         is_lead(participant) && self.is_out(&self.member_of(project, participant))
     }
 
+    /// A lead's note that its turn was cut, still waiting while its window shows newer words
+    /// than it showed when the note was first seen waiting (the person typed there): its "go on
+    /// where you stopped" is no longer true, and it is withdrawn. A paste of ConsensFlow's own
+    /// (the note that says the role again) is no newer word of anyone's.
+    fn withdraw_superseded_cut(
+        &self,
+        record: &Record,
+        observed: &Observed,
+    ) -> Result<(), EngineError> {
+        let note = self
+            .seams
+            .ledger
+            .borrow()
+            .pending(record.id)?
+            .into_iter()
+            .find(|message| {
+                message.state == "queued"
+                    && message.sender.is_none()
+                    && message.kind == "note"
+                    && message.body.starts_with(CHIEF_CUT)
+            });
+        let Some(note) = note else {
+            return Ok(());
+        };
+        let Some(last) = observed
+            .items()
+            .iter()
+            .rev()
+            .find(|item| item.role == Role::User && !item.compaction)
+        else {
+            return Ok(());
+        };
+        let seen = record.window.borrow().cut_seen.clone();
+        let newer = seen.is_some_and(|(id, item)| id == note.id && item != last.id.as_ref());
+        if newer && Opening::began_with(&last.text, None).delivery.is_none() {
+            self.seams
+                .ledger
+                .borrow_mut()
+                .withdraw_note(&note, "newer words reached the window")?;
+            record.window.borrow_mut().cut_seen = None;
+            self.changed();
+            return Ok(());
+        }
+        record.window.borrow_mut().cut_seen = Some((note.id, last.id.to_string()));
+        Ok(())
+    }
+
+    /// A lead's launch that did not come up, as its window went: told once, with what the
+    /// window left running in the same note. Where this failure earns no note of its own (the
+    /// person was told of the first), what was left is told by itself.
+    fn lead_start_failed(
+        &self,
+        record: &Rc<Record>,
+        project: &ProjectView,
+        lead: &ParticipantView,
+        cause: &str,
+        shown: &Shown,
+    ) -> Result<(), EngineError> {
+        if tells_a_failed_start(record) {
+            let because = format!(
+                "{cause}{}",
+                leaving(shown.left_running(), shown.possibly_left())
+            );
+            return self.launch_failed(record, project, lead, None, &because);
+        }
+        self.launch_failed(record, project, lead, None, cause)?;
+        self.tell_human_left_running(project, lead, shown.left_running(), shown.possibly_left())
+    }
+
     /// One participant's step.
     async fn step(
         self: &Rc<Self>,
@@ -1662,7 +1775,8 @@ impl Dispatcher {
         }
         // A lead that is out waits: nothing due to it starts a launch, and its queue is its
         // own. It comes back as the chief does, and then opens.
-        if self.lead_is_out(project, participant) {
+        let asked = record.window.borrow().asked_open;
+        if !asked && self.lead_is_out(project, participant) {
             return Ok(());
         }
         // A chief whose window keeps failing to start is tried again ever more slowly.
@@ -1690,7 +1804,7 @@ impl Dispatcher {
         } else {
             next
         };
-        if first.is_some() || reopens {
+        if first.is_some() || reopens || asked {
             let (this, held, at, who) = (
                 Rc::clone(self),
                 Rc::clone(&record),
@@ -1778,7 +1892,9 @@ impl Dispatcher {
         }
         let starting = drawing || (unnamed && !record.window.borrow().named);
         if !starting && record.delivery.borrow().prelude.is_none() {
-            record.window.borrow_mut().coming = None;
+            let mut window = record.window.borrow_mut();
+            window.coming = None;
+            window.asked_open = false;
         }
         // An out member's window says so, and nothing else, until the reset.
         if !self.is_out(&owner) {
@@ -1872,6 +1988,9 @@ impl Dispatcher {
             drop(part);
             self.follow(participant, record, session)?;
             return self.greet_switched(project, participant, record, session);
+        }
+        if is_lead(participant) && !starting {
+            self.withdraw_superseded_cut(record, &observed)?;
         }
         self.record_quota(record, observed.quota.clone());
         self.tell_drift(project, participant, record, &observed)?;
@@ -2603,6 +2722,16 @@ impl Dispatcher {
             listener();
         }
     }
+}
+
+/// Whether a start of `record`'s window that fails now earns the human a note: the first
+/// since one came up (`Dispatcher::launch_failed`).
+fn tells_a_failed_start(record: &Record) -> bool {
+    record
+        .window
+        .borrow()
+        .relaunch
+        .is_none_or(|relaunch| relaunch.failures == 0)
 }
 
 /// Whether `participant` is a lead: a coordinator that is not the chief.

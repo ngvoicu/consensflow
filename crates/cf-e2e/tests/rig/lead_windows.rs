@@ -157,7 +157,7 @@ fn leads_on_two_harnesses_open_at_the_resume_one_launch_each_and_one_leads_exit_
         .inbox("human")?
         .iter()
         .filter_map(|message| message["body"].as_str().map(str::to_owned))
-        .filter(|body| body.starts_with("@lead-1's window closed."))
+        .filter(|body| body.starts_with("@lead-1's window closed"))
         .collect();
     assert_eq!(told.len(), 1, "{told:?}");
     assert!(

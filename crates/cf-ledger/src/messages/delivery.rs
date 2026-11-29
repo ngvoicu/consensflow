@@ -20,7 +20,7 @@ use super::receipt::{
 use super::told::{arrived_after_all, behind_held_words, fail_for, kept_for_resume, told};
 use super::{known_message, message_task, messages, require_message, settle_answered, NewNote};
 use crate::conversations::{current_conversation, set_conversation_role_text};
-use crate::meeting::held_by_meeting;
+use crate::meeting::{held_by_meeting, CHIEF_CUT};
 use crate::model::{self, sql_list, LedgerError, HELD_TASK_STATES};
 use crate::roles;
 use crate::store::Store;
@@ -103,6 +103,15 @@ fn next_delivery_among(
         return Ok(None);
     }
     let serial = i64::from(roles::is_role(participant.role.as_str()));
+    // A lead's note that its turn was cut goes before whatever waits for it: its word to go on
+    // is no longer true after words that came later (`Dispatcher::withdraw_superseded_cut`).
+    // The chief's queue keeps its order by age.
+    let seat = participant.seat();
+    let cut_first = if seat.coordinates() && !seat.is_chief() {
+        format!("NOT (m.sender_id IS NULL AND m.kind = 'note' AND m.body LIKE '{CHIEF_CUT}%'), ")
+    } else {
+        String::new()
+    };
     let next = store
         .db
         .prepare(&format!(
@@ -126,10 +135,11 @@ fn next_delivery_among(
          AND NOT {}
          AND NOT {}
          AND (?3 IS NULL OR m.id = ?3)
-       ORDER BY NOT (m.kind = 'question' AND m.urgent = 0), m.id LIMIT 1",
+       ORDER BY {}NOT (m.kind = 'question' AND m.urgent = 0), m.id LIMIT 1",
             sql_list(&HELD_TASK_STATES),
             behind_held_words("m"),
-            held_by_meeting("m")
+            held_by_meeting("m"),
+            cut_first
         ))?
         .query_map(params![participant_id, serial, only], |row| {
             row.get::<_, i64>(0)

@@ -384,6 +384,7 @@ impl Dispatcher {
         &self,
         project: &ProjectView,
         lead: &ParticipantView,
+        left: &str,
     ) -> Result<(), EngineError> {
         let waiting: Vec<String> = self
             .seams
@@ -404,7 +405,7 @@ impl Dispatcher {
             .iter()
             .map(|task| format!("T-{}", task.number))
             .collect();
-        let mut said = format!("@{}'s window closed.", lead.handle);
+        let mut said = format!("@{}'s window closed{left}.", lead.handle);
         if !waiting.is_empty() {
             said.push_str(&format!(" Waiting for it: {}.", waiting.join(", ")));
         }

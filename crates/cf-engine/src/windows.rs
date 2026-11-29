@@ -307,6 +307,13 @@ pub(crate) struct WindowPart {
     /// Whether its last look said its turn settled.
     pub(crate) settled: bool,
     pub(crate) relaunch: Option<Relaunch>,
+    /// The person asked for this lead's window (`reopen_lead`) and it has not been seen up
+    /// since: a launch that fails, or a window that goes before then, is tried again whatever
+    /// waits for the lead and whether or not it is out. It outlasts the window.
+    pub(crate) asked_open: bool,
+    /// The last words of the person's or another's its record showed while its lead's note
+    /// that its turn was cut waited: that note's id and the item's (`withdraw_superseded_cut`).
+    pub(crate) cut_seen: Option<(i64, String)>,
     /// How many moves of its task to another member wait for this participant's step: a launch
     /// in progress is called off by one, and a window it ends gives back what it was handed
     /// instead of failing it (T-2307).
@@ -441,6 +448,8 @@ impl Default for WindowPart {
             hidden: false,
             settled: false,
             relaunch: None,
+            asked_open: false,
+            cut_seen: None,
             moving: 0,
             gone: None,
             starts_given_up: 0,
@@ -621,6 +630,7 @@ impl Dispatcher {
             window.told_waiting = None;
             window.found_free = None;
             window.compaction_seen = None;
+            window.cut_seen = None;
             window.activity = Activity::of(ActivityState::Closed);
             window.trust = Trusting::Past;
             window.trust_keys = 0;
@@ -2110,6 +2120,7 @@ impl Dispatcher {
             let mut window = record.window.borrow_mut();
             window.relaunch = None;
             window.coming = None;
+            window.asked_open = false;
         }
     }
 

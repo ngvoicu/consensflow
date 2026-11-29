@@ -6,7 +6,7 @@
 use cf_engine::testing::Context;
 use cf_engine::SwitchWhen;
 use cf_harness::contract::FirstMessage;
-use cf_harness::records::Quota;
+use cf_harness::records::{Level, Quota, Role};
 use cf_ledger::{NewLead, NewTask, ProjectView};
 use serde_json::Value;
 
@@ -945,5 +945,362 @@ fn a_lead_whose_launch_fails_at_the_resume_is_asked_once_and_keeps_its_features_
     assert_eq!(asked.get(), 1, "one launch, however many features");
     assert!(!open(&context, id));
     no_result(&context, project.id, &numbers, "after a failed launch");
+    context.close();
+}
+
+const CUT: &str = "ConsensFlow stopped in the middle of your turn";
+const NEWER: &str = "Stop that work; handle the new plan.";
+
+/// What `handle`'s window was given, in the order its record took it.
+fn given(context: &Context, handle: &str) -> Vec<String> {
+    context
+        .adapter
+        .agent(handle)
+        .items
+        .iter()
+        .filter(|item| item.role == Role::User)
+        .map(|item| item.text.to_string())
+        .collect()
+}
+
+/// Where the cut note and the newer words are among what the window was given.
+fn places(context: &Context, handle: &str) -> (Option<usize>, Option<usize>) {
+    let given = given(context, handle);
+    let at = |words: &str| given.iter().position(|text| text.contains(words));
+    (at(CUT), at(NEWER))
+}
+
+/// A lead whose turn the Close cut, with newer words waiting, resumed while it is out.
+fn cut_and_out(context: &Context) -> (ProjectView, i64, String) {
+    let (project, leads) = staffed(context, 1);
+    let (id, lead) = leads[0].clone();
+    opened(context, project.id, &lead);
+    context.note(project.id, "human", &lead, "Long work.");
+    passes(context);
+    context.adapter.busy(&lead);
+    context.close_project(project.id).unwrap();
+    context.adapter.turn_began_with(&lead, None, "Long work.");
+    context.note(project.id, "human", &lead, NEWER);
+    context
+        .ledger
+        .borrow_mut()
+        .mark_out(id, &soon(context, 1), "out of quota")
+        .unwrap();
+    (project, id, lead)
+}
+
+fn pending_notes(context: &Context, lead: i64) -> Vec<String> {
+    context
+        .ledger
+        .borrow()
+        .pending(lead)
+        .unwrap()
+        .into_iter()
+        .map(|message| message.body)
+        .collect()
+}
+
+#[test]
+fn a_lead_back_from_quota_is_told_its_turn_was_cut_before_what_waited() {
+    let context = Context::new();
+    let (project, id, lead) = cut_and_out(&context);
+    context.resume_project(project.id).unwrap();
+    passes(&context);
+    assert!(open(&context, id));
+    assert_eq!(places(&context, &lead), (None, None), "out: given nothing");
+    context.back_from_quota(project.id, &lead).unwrap();
+    passes(&context);
+    let (cut, newer) = places(&context, &lead);
+    assert!(
+        cut.is_some() && newer.is_none(),
+        "{:?}",
+        given(&context, &lead)
+    );
+    context.adapter.answer(&lead, "Going on.");
+    passes(&context);
+    let (cut, newer) = places(&context, &lead);
+    assert!(cut < newer, "{:?}", given(&context, &lead));
+    context.close();
+}
+
+#[test]
+fn a_lead_whose_resume_failed_to_open_is_told_its_turn_was_cut_before_what_waited() {
+    let context = Context::new();
+    let (project, id, lead) = cut_and_out(&context);
+    context.advance(3_700_000);
+    let handle = lead.clone();
+    *context.adapter.prepare.borrow_mut() = Some(std::rc::Rc::new(move |launch: &Value| {
+        if launch["participant"]["handle"] == handle {
+            return Err("its harness would not prepare".to_owned());
+        }
+        Ok(())
+    }));
+    context.resume_project(project.id).unwrap();
+    context.settle();
+    assert!(!open(&context, id));
+    *context.adapter.prepare.borrow_mut() = None;
+    context.advance(5_000);
+    passes(&context);
+    assert!(open(&context, id));
+    let launched = launches(&context, &lead);
+    let message = launched.last().unwrap()["message"].as_str().unwrap();
+    assert!(message.contains(CUT), "{message}");
+    context.close();
+}
+
+#[test]
+fn the_person_s_newer_words_in_the_terminal_take_back_the_word_to_go_on() {
+    let context = Context::new();
+    // A resumed window's record holds its history, as every harness's does.
+    context.adapter.resumes_records.set(true);
+    let (project, id, lead) = cut_and_out(&context);
+    context.resume_project(project.id).unwrap();
+    passes(&context);
+    assert!(pending_notes(&context, id)
+        .iter()
+        .any(|body| body.starts_with(CUT)));
+    // The person types into the lead's terminal while it waits for its quota.
+    context
+        .adapter
+        .begins_its_own_turn(&lead, "Drop it, do this instead.", &now(&context));
+    context.pass().unwrap();
+    context
+        .adapter
+        .ends_its_own_turn(&lead, "Done instead.", &now(&context));
+    passes(&context);
+    context.back_from_quota(project.id, &lead).ok();
+    passes(&context);
+    passes(&context);
+    assert_eq!(
+        places(&context, &lead).0,
+        None,
+        "{:?}",
+        given(&context, &lead)
+    );
+    assert!(!pending_notes(&context, id)
+        .iter()
+        .any(|body| body.starts_with(CUT)));
+    context.close();
+}
+
+/// A lead that opened, was closed by the person, and has nothing waiting.
+fn closed_idle(context: &Context) -> (ProjectView, i64, String) {
+    let (project, leads) = staffed(context, 1);
+    let (id, lead) = leads[0].clone();
+    opened(context, project.id, &lead);
+    context.exit(&lead);
+    passes(context);
+    assert!(!open(context, id));
+    assert!(context.ledger.borrow().pending(id).unwrap().is_empty());
+    (project, id, lead)
+}
+
+fn could_not_start(context: &Context, project: i64, lead: &str) -> usize {
+    told_of(context, project, lead)
+        .iter()
+        .filter(|body| body.contains("could not start"))
+        .count()
+}
+
+#[test]
+fn a_reopen_the_host_refused_is_tried_again_with_nothing_queued() {
+    let context = Context::new();
+    let (project, id, lead) = closed_idle(&context);
+    context.host.refuse.set(true);
+    context.reopen_lead(project.id, id).unwrap();
+    context.settle();
+    assert!(!open(&context, id));
+    context.host.refuse.set(false);
+    for _ in 0..60 {
+        context.advance(10_000);
+        context.pass().unwrap();
+    }
+    assert!(open(&context, id), "ConsensFlow said it tries again");
+    assert_eq!(could_not_start(&context, project.id, &lead), 1);
+    let launched = launches(&context, &lead).len();
+    // Up, and closed by the person: a closed seat, tried no more.
+    context.exit(&lead);
+    context.advance(600_000);
+    passes(&context);
+    assert!(!open(&context, id));
+    assert_eq!(launches(&context, &lead).len(), launched);
+    context.close();
+}
+
+#[test]
+fn a_reopen_that_keeps_failing_is_tried_ever_more_slowly_even_while_the_lead_is_out() {
+    let context = Context::new();
+    let (project, id, lead) = closed_idle(&context);
+    context
+        .ledger
+        .borrow_mut()
+        .mark_out(id, &soon(&context, 5), "out of quota")
+        .unwrap();
+    let handle = lead.clone();
+    *context.adapter.prepare.borrow_mut() = Some(std::rc::Rc::new(move |launch: &Value| {
+        if launch["participant"]["handle"] == handle {
+            return Err("its harness would not prepare".to_owned());
+        }
+        Ok(())
+    }));
+    let before = launches(&context, &lead).len();
+    context.reopen_lead(project.id, id).unwrap();
+    context.settle();
+    for _ in 0..60 {
+        context.advance(1_000);
+        context.pass().unwrap();
+    }
+    let tried = context.adapter.prepared().len();
+    *context.adapter.prepare.borrow_mut() = None;
+    context.advance(700_000);
+    passes(&context);
+    assert!(open(&context, id), "out or not, the person asked for it");
+    assert_eq!(launches(&context, &lead).len(), before + 1, "{tried}");
+    assert!(launches(&context, &lead).last().unwrap()["message"].is_null());
+    assert_eq!(could_not_start(&context, project.id, &lead), 1);
+    context.close();
+}
+
+#[test]
+fn a_reopened_window_that_goes_before_it_is_seen_up_is_tried_again() {
+    let context = Context::new();
+    let (project, id, lead) = closed_idle(&context);
+    context.reopen_lead(project.id, id).unwrap();
+    context.settle();
+    assert!(open(&context, id));
+    context.exit(&lead);
+    assert!(!open(&context, id));
+    context.advance(5_000);
+    passes(&context);
+    assert!(open(&context, id));
+    assert_eq!(could_not_start(&context, project.id, &lead), 1);
+    context.close();
+}
+
+/// The notes the human was given since the first `after` of them.
+fn heard_since(context: &Context, project: i64, after: &[String]) -> Vec<String> {
+    to_human(context, project)
+        .into_iter()
+        .filter(|body| !after.contains(body))
+        .collect()
+}
+
+#[test]
+fn one_exit_of_a_lead_s_window_that_left_work_running_is_one_notice() {
+    for came_up in [true, false] {
+        let context = Context::new();
+        let (project, leads) = staffed(&context, 1);
+        let (_, lead) = leads[0].clone();
+        if came_up {
+            opened(&context, project.id, &lead);
+        } else {
+            context.adapter.forgets_first_messages.set(true);
+            context.note(project.id, "human", &lead, "Look at the report.");
+            context.pass().unwrap();
+            context.adapter.forgets_first_messages.set(false);
+        }
+        let before = to_human(&context, project.id);
+        context.host.exits_leaving(&["python3 serve.py"]);
+        context.exit(&lead);
+        context.pass().unwrap();
+        let heard = heard_since(&context, project.id, &before);
+        assert_eq!(heard.len(), 1, "came up {came_up}: {heard:?}");
+        assert!(heard[0].contains("python3"), "{}", heard[0]);
+        assert!(heard[0].contains(&format!("@{lead}")), "{}", heard[0]);
+        context.close();
+    }
+}
+
+#[test]
+fn a_second_failed_start_still_tells_what_that_window_left_running() {
+    let context = Context::new();
+    let (project, leads) = staffed(&context, 1);
+    let (_, lead) = leads[0].clone();
+    context.adapter.forgets_first_messages.set(true);
+    context.note(project.id, "human", &lead, "Look at the report.");
+    context.pass().unwrap();
+    context.exit(&lead);
+    context.advance(5_000);
+    passes(&context);
+    let before = to_human(&context, project.id);
+    context.host.exits_leaving(&["python3 serve.py"]);
+    context.exit(&lead);
+    context.pass().unwrap();
+    context.adapter.forgets_first_messages.set(false);
+    let heard = heard_since(&context, project.id, &before);
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    assert!(heard[0].contains("python3"), "{}", heard[0]);
+    context.close();
+}
+
+#[test]
+fn a_lead_s_proven_answer_is_not_collected_at_a_count_at_its_limit() {
+    let context = Context::new();
+    let (project, leads) = staffed(&context, 1);
+    let lead = leads[0].1.clone();
+    let numbers = features(&context, project.id, &lead, &["Reports"]);
+    context.adapter.answer(&lead, WORDS);
+    context.adapter.quota(
+        &lead,
+        Some(Quota::Usage {
+            level: Level::Exhausted,
+            used_percent: Some(100.into()),
+            resets_at: Some(soon(&context, 1)),
+        }),
+    );
+    passes(&context);
+    no_result(&context, project.id, &numbers, "at a count at its limit");
+    context.close();
+}
+
+#[test]
+fn the_role_note_typed_into_a_lead_s_window_takes_back_no_word_to_go_on() {
+    let context = Context::new();
+    context.adapter.resumes_records.set(true);
+    let (project, id, lead) = cut_and_out(&context);
+    context.resume_project(project.id).unwrap();
+    passes(&context);
+    // A paste of ConsensFlow's own is no newer word of anyone's.
+    context.adapter.begins_its_own_turn(
+        &lead,
+        "[ConsensFlow m-99 · note from ConsensFlow]\nYour role now.",
+        &now(&context),
+    );
+    context.pass().unwrap();
+    context
+        .adapter
+        .ends_its_own_turn(&lead, "Noted.", &now(&context));
+    passes(&context);
+    assert!(pending_notes(&context, id)
+        .iter()
+        .any(|body| body.starts_with(CUT)));
+    context.close();
+}
+
+#[test]
+fn a_reopen_asked_before_a_close_ends_with_it() {
+    let context = Context::new();
+    let (project, id, lead) = closed_idle(&context);
+    context.host.refuse.set(true);
+    context.reopen_lead(project.id, id).unwrap();
+    context.settle();
+    context.host.refuse.set(false);
+    context.close_project(project.id).unwrap();
+    let handle = lead.clone();
+    *context.adapter.prepare.borrow_mut() = Some(std::rc::Rc::new(move |launch: &Value| {
+        if launch["participant"]["handle"] == handle {
+            return Err("its harness would not prepare".to_owned());
+        }
+        Ok(())
+    }));
+    context.resume_project(project.id).unwrap();
+    context.settle();
+    *context.adapter.prepare.borrow_mut() = None;
+    let launched = launches(&context, &lead).len();
+    context.advance(700_000);
+    passes(&context);
+    // The Resume's own failure is tried again when something comes for it, as it says.
+    assert!(!open(&context, id));
+    assert_eq!(launches(&context, &lead).len(), launched);
     context.close();
 }
