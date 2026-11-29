@@ -1,7 +1,7 @@
 //! `A removed harness is named nowhere`: no file of the repository names the harness the removal took out
 //! (RMOC-21 of the removal, T-570), whatever the case it is written in, in a text, in a name, or
-//! inside a recording (`*.json.gz`, which a plain search does not read), but in the two places the
-//! removal keeps it on purpose ([`KEPT`]).
+//! inside a recording (`*.json.gz`, which a plain search does not read), but in the places that keep
+//! it on purpose ([`KEPT`]).
 //!
 //! The check is a function of a tree, so the tests plant what it is for (the word in a text, in
 //! another case, in a recording and in a file's name; the word where it is kept) in a tree of
@@ -25,7 +25,7 @@ fn word() -> String {
 }
 
 /// The only files that may name it, and why.
-const KEPT: [&str; 2] = [
+const KEPT: [&str; 4] = [
     // The field's own word: the ledger a 3.0.6 install holds names the harness it ran, and the
     // regression test of an install whose harness this build does not run holds that shape.
     "crates/cf-e2e/tests/regressions/a_ledger_of_a_harness_this_build_does_not_run.rs",
@@ -33,6 +33,10 @@ const KEPT: [&str; 2] = [
     // xtask live pi-pin` and held to it by the proof, names that harness's maker as a provider of
     // Pi's models.
     "crates/cf-e2e/pi/pin/catalog.json",
+    // What published releases really held, which the publisher's tests read as they were: the
+    // members of 3.0.0-alpha.81's archive, and 3.0.5's latest.json with its release notes.
+    "tools/cf-publish/tests/fixtures/alpha81-archive-members.txt",
+    "tools/cf-publish/tests/fixtures/real-3.0.5-latest.json",
 ];
 
 /// Whether `bytes` name the word, in any case.
@@ -75,7 +79,7 @@ fn named(root: &Path, listed: &[String]) -> Found<Vec<String>> {
 }
 
 #[test]
-fn names_it_nowhere_in_the_repository_but_in_the_two_places_that_keep_it() -> Outcome {
+fn names_it_nowhere_in_the_repository_but_in_the_places_that_keep_it() -> Outcome {
     let root = checkout::root();
     assert_eq!(
         named(&root, &tracked(&root)?)?,
@@ -206,7 +210,7 @@ mod what_the_check_is_for_planted_in_a_tree_of_its_own {
     }
 
     #[test]
-    fn leaves_the_two_files_that_keep_it_alone() -> Outcome {
+    fn leaves_the_files_that_keep_it_alone() -> Outcome {
         let said = format!("{} 1.19\n", word());
         let planted: Vec<(&str, Vec<u8>)> = KEPT
             .iter()
