@@ -476,6 +476,8 @@ impl Log {
 /// Writes `line` on the error output, where a live run says what it does; a test that captures
 /// the run's sink ([`capturing`]) holds it too.
 pub fn said(line: &str) {
+    // What a run says as it goes is masked: a line can quote a failed step (K4 section 6).
+    let line = &pi_kept::masked_report(line);
     #[cfg(any(test, feature = "test-support"))]
     CAPTURED.with(|held| {
         if let Some(lines) = held.borrow_mut().as_mut() {

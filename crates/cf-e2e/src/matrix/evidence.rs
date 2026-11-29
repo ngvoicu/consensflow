@@ -193,20 +193,32 @@ impl Evidence {
     /// unique, so a folder of that name is another run's and is never written into).
     pub fn under(reports: &Path, run: &str) -> Result<Self> {
         let folder = reports.join(run);
-        crate::door::made_dir(&folder)?;
+        // The account's alone: it holds what the windows showed and what the harnesses wrote.
+        crate::door::made_dir_private(&folder)?;
         Ok(Self { folder })
     }
 
-    /// Writes `value` as `name` (pretty JSON), the folder made first.
+    /// Writes `value` as `name` (pretty JSON), the folder made first, its texts masked
+    /// ([`crate::live::pi_kept::mask_value`]).
     pub fn json(&self, name: &str, value: &Value) -> Result {
-        let text = serde_json::to_string_pretty(value)
+        let mut value = value.clone();
+        crate::live::pi_kept::mask_value(&mut value);
+        let text = serde_json::to_string_pretty(&value)
             .map_err(|failed| Error::Daemon(format!("{name}: {failed}")))?;
-        crate::door::write(self.folder.join(name), format!("{text}\n"))
+        self.write(name, &format!("{text}\n"))
     }
 
-    /// Writes `text` as `name`.
+    /// Writes `text` as `name`, masked ([`crate::live::pi_kept::masked_report`]).
     pub fn text(&self, name: &str, text: &str) -> Result {
-        crate::door::write(self.folder.join(name), text)
+        self.write(name, &crate::live::pi_kept::masked_report(text))
+    }
+
+    fn write(&self, name: &str, text: &str) -> Result {
+        let file = self.folder.join(name);
+        if let Some(folder) = file.parent() {
+            crate::door::make_dir_private(folder)?;
+        }
+        crate::live::pi_kept::write_private(&file, text.as_bytes())
     }
 
     /// Writes the checks, as JSON and as the table a person reads: `known` are the checks that
@@ -318,6 +330,9 @@ pub fn ledger_snapshot(db: &Path, to: &Path) -> Result {
     let check: String = crate::door::database::read(to)?
         .query_row("PRAGMA integrity_check", [], |row| row.get(0))
         .map_err(failed)?;
+    // It holds the conversations' words, and cannot be masked: it is the account's alone.
+    #[cfg(unix)]
+    crate::door::set_permissions(to, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
     if check != "ok" {
         return Err(Error::Daemon(format!(
             "the copy of the ledger is not whole: {check}"
@@ -530,6 +545,49 @@ mod tests {
             "{verdict}"
         );
         assert!(reports.path().join("r1/manifest.json").is_file());
+    }
+
+    /// T-2471 finding 1: what the matrix keeps of a run holds no value of the run's login and no
+    /// value after a credential's name, in its texts and its JSON, and is the account's alone.
+    #[test]
+    fn the_evidence_is_masked_and_private_to_the_account() {
+        const HELD: &str = "zq-evidence-held-value-with-no-shape";
+        crate::live::pi_kept::hold(HELD);
+        let reports = crate::door::made("cf-test-").unwrap();
+        let evidence = Evidence::under(reports.path(), "r1").unwrap();
+        evidence
+            .text(
+                "windows/w.txt",
+                &format!("screen {HELD} password=\"two words\"\n"),
+            )
+            .unwrap();
+        evidence
+            .json(
+                "records/a.json",
+                &json!([{ "said": format!("it said {HELD}"), "access": "two words", "n": 3 }]),
+            )
+            .unwrap();
+        for name in ["windows/w.txt", "records/a.json"] {
+            let file = reports.path().join("r1").join(name);
+            let kept = std::fs::read_to_string(&file).unwrap();
+            assert!(
+                !kept.contains(HELD) && !kept.contains("two words"),
+                "{kept}"
+            );
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                let mode =
+                    |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+                assert_eq!(mode(&file), 0o600, "{}", file.display());
+                assert_eq!(mode(file.parent().unwrap()), 0o700);
+            }
+        }
+        let rows: Value = serde_json::from_str(
+            &std::fs::read_to_string(reports.path().join("r1/records/a.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(rows[0]["n"], 3, "{rows}");
     }
 
     #[test]

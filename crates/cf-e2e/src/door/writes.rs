@@ -281,6 +281,54 @@ fn named(path: &Path) -> Result {
     Ok(())
 }
 
+/// [`made_dir`] for the account alone, from its first moment (mode 700 where the system has
+/// modes).
+pub fn made_dir_private(path: impl AsRef<Path>) -> Result {
+    super::Door::init();
+    let path = path.as_ref();
+    named(path)?;
+    let mut folder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+    folder
+        .create(path)
+        .map_err(|failed| there_already(path, failed, "folder"))?;
+    super::register_folder(path);
+    Ok(())
+}
+
+/// The folder `path`, where a run keeps its reports, the account's alone: made so where it is
+/// not there ([`made_dir_private`]), and given mode 700 where it is one that is there and no link
+/// (a checkout's report folder an earlier run made).
+pub fn private_report_folder(path: impl AsRef<Path>) -> Result {
+    let path = path.as_ref();
+    let Ok(there) = fs::symlink_metadata(path) else {
+        return made_dir_private(path);
+    };
+    super::Door::init();
+    if !there.is_dir() || super::inside_protected(path) {
+        return Err(Error::file("make", path)(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "what is there is no folder of a run's reports: not a plain folder, or inside a protected root",
+        )));
+    }
+    #[cfg(unix)]
+    fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .map_err(Error::file("set the permissions of", path))?;
+    Ok(())
+}
+
+/// [`made_file`] that only its owner may read (mode 600 where the system has a mode), from its
+/// first moment.
+pub fn made_file_private(path: impl AsRef<Path>) -> Result<fs::File> {
+    super::Door::init();
+    let path = path.as_ref();
+    named(path)?;
+    let file = private(path).map_err(|failed| there_already(path, failed, "file"))?;
+    super::register_file(path, &file).map_err(Error::file("make", path))?;
+    Ok(file)
+}
+
 /// Makes the folder `path`, which a caller named for the run to keep things in (an export, a
 /// reports folder), as a new one of this run's own ([`super::place::Act::Name`]): refused where
 /// anything is there, so that a name a caller reuses is never written into. The folders above it

@@ -305,7 +305,7 @@ pub(super) fn left_by(rig: &Rig) -> Left {
 /// programs' error output, the daemon's failure events and log, what the stand-in agents
 /// wrote, and what the daemon says.
 pub(super) fn report_of(rig: &Rig) -> String {
-    told(rig)
+    crate::live::pi_kept::masked_report(&told(rig))
 }
 
 /// The report of a failed case (see [`left_by`]).
@@ -367,11 +367,17 @@ fn keep(root: &Path, case: &str, report: &str, folder: Option<&Path>) -> String 
     // of that name is none the run may write into.
     // The handle the file was made with is the one written through: a file put at that path
     // in between is never the run's (T-2002 finding 5).
-    let wrote = crate::door::made_file(&file).and_then(|mut made| {
-        use std::io::Write as _;
-        made.write_all(report.as_bytes())
-            .map_err(crate::Error::file("write", &file))
-    });
+    // A report folder of the rig's is the account's alone (the temp folder beside the home is
+    // the machine's own), and so is the file, from its first moment.
+    let report = crate::live::pi_kept::masked_report(report);
+    let wrote = folder
+        .map_or(Ok(()), |folder| crate::door::private_report_folder(folder))
+        .and_then(|()| crate::door::made_file_private(&file))
+        .and_then(|mut made| {
+            use std::io::Write as _;
+            made.write_all(report.as_bytes())
+                .map_err(crate::Error::file("write", &file))
+        });
     match wrote {
         Ok(()) => format!(
             "\n--- the rig, as the failed case left it, is kept in {} (case: {case})\n",
@@ -526,6 +532,40 @@ mod tests {
         assert!(said.contains("could not be kept"), "{said}");
         assert!(said.ends_with(&format!("(case: {case})\n")), "{said}");
         assert!(!said.contains("horse"), "{said}");
+    }
+
+    /// T-2471 finding 1: a failed rig's report holds no value of the run's login and no value
+    /// after a credential's name, and is the account's alone, in a folder made or kept so.
+    #[test]
+    fn a_failed_rigs_report_is_masked_and_private_to_the_account() {
+        const HELD: &str = "zq-report-held-value-with-no-shape";
+        crate::live::pi_kept::hold(HELD);
+        let report = format!(
+            "daemon stderr: it said:\n{HELD}\nwindow: password=\"two words\"\nthe rest stays\n"
+        );
+        let folder = crate::door::made("cf-test-").unwrap();
+        let root = folder.path().join("consensflow-integration-AbC123");
+        // A folder not made yet, and one that is there for others to read.
+        let wide = folder.path().join("wide");
+        crate::door::make_dir(&wide).unwrap();
+        for reports in [folder.path().join("new"), wide] {
+            let said = keep(&root, "a-case", &report, Some(&reports));
+            assert!(said.contains("is kept in"), "{said}");
+            let file = reports.join("consensflow-integration-AbC123-left.txt");
+            let kept = fs::read_to_string(&file).unwrap();
+            assert!(
+                !kept.contains(HELD) && !kept.contains("two words"),
+                "{kept}"
+            );
+            assert!(kept.contains("the rest stays"), "{kept}");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+                assert_eq!(mode(&file), 0o600, "{}", file.display());
+                assert_eq!(mode(&reports), 0o700, "{}", reports.display());
+            }
+        }
     }
 
     #[test]

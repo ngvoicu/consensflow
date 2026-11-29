@@ -33,6 +33,10 @@ k4-watch = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::launch
 k4-lacks = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::machine::tests::whether_a_machine_lacks_pi"]
 k4-end = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::isolation::tests::a_"]
 k4-end-version = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::own_pi::tests::a_version_read_that_fails"]
+k4-error = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "error::tests::an_error_a_case_returns"]
+k4-said = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::tests::what_a_run_says"]
+k4-report = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "rig::report::tests::a_failed_rigs_report"]
+k4-evidence = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "matrix::evidence::tests::the_evidence_is_masked"]
 k4-home-guard = ["cargo", "test", "--offline", "-p", "cf-e2e", "--test", "cli", "live_homes::a_test_attribute"]
 
 [[plant]]
@@ -847,8 +851,8 @@ runs = ["k4-kept-question"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/live/ask.rs"
-find = '''    if answer.is_err() && pi_question(body).is_some() {'''
-replace = '''    if answer.is_err() && pi_question(body).is_some() && false {'''
+find = '''    if pi_question(body).is_none() {'''
+replace = '''    if true {'''
 
 [[plant]]
 name = "kit pi own, round 3: what a failed step keeps is not masked"
@@ -857,7 +861,7 @@ runs = ["k4-kept-install"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/live/pi_kept.rs"
-find = '''without_named(&cf_engine::quotable(&without_held(text, &held)))'''
+find = '''without_named(&product_masked(&without_held(text, &held)))'''
 replace = '''without_named(&without_held(text, &held))'''
 
 [[plant]]
@@ -867,8 +871,8 @@ runs = ["k4-kept-mask"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/live/pi_kept.rs"
-find = '''without_named(&cf_engine::quotable(&without_held(text, &held)))'''
-replace = '''without_named(&cf_engine::quotable(text))'''
+find = '''without_named(&product_masked(&without_held(text, &held)))'''
+replace = '''without_named(&product_masked(text))'''
 
 [[plant]]
 name = "kit pi own, round 3: a kept root keeps the install's login"
@@ -1042,8 +1046,8 @@ runs = ["k4-kept-mask"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/live/pi_kept.rs"
-find = '''without_named(&cf_engine::quotable(&without_held(text, &held)))'''
-replace = '''cf_engine::quotable(&without_held(text, &held))'''
+find = '''without_named(&product_masked(&without_held(text, &held)))'''
+replace = '''product_masked(&without_held(text, &held))'''
 
 [[plant]]
 name = "kit pi own, finding 18: a value of the run's login cut by a line break is kept"
@@ -1067,8 +1071,8 @@ platforms = ["macos", "linux"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/live/pi_kept.rs"
-find = '''    let made = crate::door::made_dir(&folder).and_then(|()| super::login::private_folder(&folder));'''
-replace = '''    let made = crate::door::made_dir(&folder);'''
+find = '''crate::door::made_dir_private(&folder).is_err()'''
+replace = '''crate::door::made_dir(&folder).is_err()'''
 
 [[plant]]
 name = "kit pi own, finding 18: a kept file is not private"
@@ -1114,3 +1118,114 @@ runs = ["k4-kept-mask"]
 file = "crates/cf-e2e/src/live/pi_kept.rs"
 find = '''        Some(quote @ ('"' | '\'')) => {'''
 replace = '''        Some(quote @ '\u{0}') => {'''
+
+[[plant]]
+name = "kit pi own, review 1: a failed question's error is returned as Pi said it"
+meant = "a_failed_pi_question_keeps_the_helpers_words_masked_and_another_harnesss_keeps_none"
+runs = ["k4-kept-question"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/ask.rs"
+find = '''Error::Daemon(super::pi_kept::masked(&failed.to_string()))'''
+replace = '''failed'''
+
+[[plant]]
+name = "kit pi own, review 1: an error a case returns is printed as it is"
+meant = "an_error_a_case_returns_prints_no_login_value_and_no_named_value"
+runs = ["k4-error"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/error.rs"
+find = '''formatter.write_str(&crate::live::pi_kept::masked_report(&self.to_string()))'''
+replace = '''formatter.write_str(&self.to_string())'''
+
+[[plant]]
+name = "kit pi own, review 1: a run says a line as it is"
+meant = "what_a_run_says_holds_no_login_value_and_no_named_value"
+runs = ["k4-said"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/mod.rs"
+find = '''    let line = &pi_kept::masked_report(line);
+'''
+replace = '''    let line = line;
+'''
+
+[[plant]]
+name = "kit pi own, review 1: a failed rig's report is kept as it was said"
+meant = "a_failed_rigs_report_is_masked_and_private_to_the_account"
+runs = ["k4-report"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/rig/report.rs"
+find = '''    let report = crate::live::pi_kept::masked_report(report);
+'''
+replace = '''    let report = report.to_owned();
+'''
+
+[[plant]]
+name = "kit pi own, review 1: a failed rig's report is a file for others to read"
+meant = "a_failed_rigs_report_is_masked_and_private_to_the_account"
+runs = ["k4-report"]
+platforms = ["macos", "linux"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/rig/report.rs"
+find = '''.and_then(|()| crate::door::made_file_private(&file))'''
+replace = '''.and_then(|()| crate::door::made_file(&file))'''
+
+[[plant]]
+name = "kit pi own, review 1: a report folder others may enter is left so"
+meant = "a_failed_rigs_report_is_masked_and_private_to_the_account"
+runs = ["k4-report"]
+platforms = ["macos", "linux"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/rig/report.rs"
+find = '''.map_or(Ok(()), |folder| crate::door::private_report_folder(folder))'''
+replace = '''.map_or(Ok(()), |folder| crate::door::make_dir(folder))'''
+
+[[plant]]
+name = "kit pi own, review 1: the matrix keeps a run's texts as they were"
+meant = "the_evidence_is_masked_and_private_to_the_account"
+runs = ["k4-evidence"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/matrix/evidence.rs"
+find = '''self.write(name, &crate::live::pi_kept::masked_report(text))'''
+replace = '''self.write(name, text)'''
+
+[[plant]]
+name = "kit pi own, review 1: the matrix keeps a run's JSON as it was"
+meant = "the_evidence_is_masked_and_private_to_the_account"
+runs = ["k4-evidence"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/matrix/evidence.rs"
+find = '''        crate::live::pi_kept::mask_value(&mut value);
+'''
+replace = '''        let _ = &mut value;
+'''
+
+[[plant]]
+name = "kit pi own, review 1: the matrix's evidence is for others to read"
+meant = "the_evidence_is_masked_and_private_to_the_account"
+runs = ["k4-evidence"]
+platforms = ["macos", "linux"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/matrix/evidence.rs"
+find = '''        crate::door::made_dir_private(&folder)?;
+'''
+replace = '''        crate::door::made_dir(&folder)?;
+'''
+
+[[plant]]
+name = "kit pi own, review 1: a record is copied out as it was"
+meant = "a_record_copied_out_is_masked_and_private"
+runs = ["k4-kept-mask"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/pi_kept.rs"
+find = '''.map(masked_line)'''
+replace = '''.map(str::to_owned)'''

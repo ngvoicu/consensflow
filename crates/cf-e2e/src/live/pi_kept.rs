@@ -28,6 +28,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, PoisonError};
 
 use regex::Regex;
+use serde_json::Value;
 
 /// Where the kit keeps the report of a rig built for the real harnesses, from the checkout's root
 /// (as [`super::machine`] keeps a rig's): under its build folder, which a clean takes away.
@@ -83,7 +84,7 @@ pub fn hold(value: &str) {
 /// credential), then what follows a credential's name.
 pub fn masked(text: &str) -> String {
     let held = held();
-    without_named(&cf_engine::quotable(&without_held(text, &held)))
+    without_named(&product_masked(&without_held(text, &held)))
 }
 
 /// [`masked`] for a report of many lines (a rig's, a run's evidence, an error): the same steps, the
@@ -92,11 +93,109 @@ pub fn masked(text: &str) -> String {
 pub fn masked_report(text: &str) -> String {
     let held = held();
     let text = without_held(text, &held);
-    let lines: Vec<String> = text
-        .split('\n')
-        .map(|line| cf_engine::quotable(line))
-        .collect();
+    let lines: Vec<String> = text.split('\n').map(product_masked).collect();
     without_named(&lines.join("\n"))
+}
+
+/// An absolute path in a text, after what may stand before one (a `/` followed by another is a
+/// URL's, not a path's).
+#[allow(clippy::expect_used)]
+static ABSOLUTE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(^|[\s"'(\[{,:])((?:~/|/[^/\s"'()\[\]{},;=])[^\s"'()\[\]{},;=]*|[A-Za-z]:[\\/][^\s"'()\[\]{},;=]*)"#)
+        .expect("a pattern")
+});
+
+/// [`cf_engine::quotable`], the absolute paths left as they are: the product's masker takes a
+/// long name with digits for a token, and a report names the folders of the run's by them. A
+/// value of the login is taken out before this, and a value after a credential's name after it.
+fn product_masked(text: &str) -> String {
+    let mut paths = Vec::new();
+    let marked = ABSOLUTE.replace_all(text, |found: &regex::Captures<'_>| {
+        paths.push(found[2].to_owned());
+        format!("{}\u{e000}{}\u{e000}", &found[1], paths.len() - 1)
+    });
+    let mut masked = cf_engine::quotable(&marked);
+    for (at, path) in paths.iter().enumerate() {
+        masked = masked.replace(&format!("\u{e000}{at}\u{e000}"), path);
+    }
+    masked
+}
+
+/// Copies the record `from` to `to`, new, for a person to read: masked ([`masked_report`], a
+/// JSON line by its values, so that it stays one) and the account's alone. What is no text is
+/// copied as it is, the account's alone.
+pub fn copy_record(from: &Path, to: &Path) -> crate::Result {
+    let bytes = crate::door::reads::read(from).map_err(crate::Error::file("read", from))?;
+    let kept = match String::from_utf8(bytes) {
+        Ok(text) => text
+            .split_inclusive('\n')
+            .map(masked_line)
+            .collect::<String>()
+            .into_bytes(),
+        Err(not_text) => not_text.into_bytes(),
+    };
+    if let Some(folder) = to.parent() {
+        crate::door::make_dir_private(folder)?;
+    }
+    write_private(to, &kept)
+}
+
+/// `line` of a record, with its end, masked: as the JSON it is where it is some, else as text.
+fn masked_line(line: &str) -> String {
+    let text = line.strip_suffix('\n').unwrap_or(line);
+    let end = &line[text.len()..];
+    match serde_json::from_str::<Value>(text) {
+        Ok(mut value) if value.is_object() || value.is_array() => {
+            mask_value(&mut value);
+            format!("{value}{end}")
+        }
+        _ => format!("{}{end}", masked_report(text)),
+    }
+}
+
+/// A key of a JSON object that is a credential's name.
+#[allow(clippy::expect_used)]
+static NAMED_KEY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?i)(?:access|refresh|token|key|secret|password|passwd|authorization|cookie|credential)",
+        r"s?(?:[_\-]?(?:token|key|id))?$",
+    ))
+    .expect("a pattern")
+});
+
+/// Masks every text of `value` ([`masked_report`]), and all the texts of what is under a
+/// credential's name, whatever they hold: the numbers and the shape stay.
+pub fn mask_value(value: &mut Value) {
+    mask_under(value, false);
+}
+
+fn mask_under(value: &mut Value, named: bool) {
+    match value {
+        Value::String(text) => {
+            *text = if named {
+                HIDDEN_NAMED.to_owned()
+            } else {
+                masked_report(text)
+            };
+        }
+        Value::Array(items) => items.iter_mut().for_each(|item| mask_under(item, named)),
+        Value::Object(fields) => fields
+            .iter_mut()
+            .for_each(|(key, field)| mask_under(field, named || NAMED_KEY.is_match(key))),
+        _ => {}
+    }
+}
+
+/// Writes `bytes` as the file `path`, the account's alone: made so where it is not there, else
+/// written over what it held (a file this made keeps its mode).
+pub fn write_private(path: &Path, bytes: &[u8]) -> crate::Result {
+    use std::io::Write as _;
+    if crate::door::reads::symlink_metadata(path).is_ok() {
+        return crate::door::write(path, bytes);
+    }
+    crate::door::create_new_private(path)?
+        .write_all(bytes)
+        .map_err(crate::Error::file("write", path))
 }
 
 /// The values of the run's login that are held.
@@ -308,9 +407,8 @@ pub fn keep(step: &'static str, parts: &[(&'static str, &str)]) -> Option<PathBu
         std::process::id(),
         jiff::Timestamp::now().as_millisecond()
     ));
-    // The folder is new and the account's alone before anything is written into it.
-    let made = crate::door::made_dir(&folder).and_then(|()| super::login::private_folder(&folder));
-    if made.is_err() {
+    // The folder is new, and the account's alone from its first moment.
+    if crate::door::made_dir_private(&folder).is_err() {
         return None;
     }
     let mut wrote = false;
@@ -491,5 +589,50 @@ mod tests {
         let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&at), 0o700, "{}", at.display());
         assert_eq!(mode(&at.join("version-pi.txt")), 0o600);
+    }
+
+    /// T-2471 finding 1: a harness's record copied out for a person is masked and private.
+    #[test]
+    fn a_record_copied_out_is_masked_and_private() {
+        const HELD: &str = "zq-record-held-value-with-no-shape";
+        hold(HELD);
+        let folder = crate::door::made("t-").unwrap();
+        let from = folder.path().join("session.jsonl");
+        crate::door::write(
+            &from,
+            format!("{{\"said\":\"{HELD}\",\"refresh\":\"a b\"}}\n"),
+        )
+        .unwrap();
+        let to = folder.path().join("kept/session.jsonl");
+        copy_record(&from, &to).unwrap();
+        let kept = std::fs::read_to_string(&to).unwrap();
+        assert!(!kept.contains(HELD) && !kept.contains("a b"), "{kept}");
+        serde_json::from_str::<serde_json::Value>(kept.trim()).expect("a record still");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&to).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+    }
+
+    /// The product's masker leaves an absolute path as it is, and nothing else: a URL's user is
+    /// masked, and a value after a credential's name even where it looks like a path.
+    #[test]
+    fn a_report_keeps_its_paths_and_no_more() {
+        for path in [
+            "/private/var/folders/5f/cy8ywl5d2_z_1g1zcn45g7gr0000gn/T/h-PXom8l/pi-install-12741-1795959644202",
+            "~/Projects/cy8ywl5d2_z_1g1zcn45g7gr0000gn/x",
+            r"C:\Users\cy8ywl5d2z1g1zcn45g7gr0000gn\x",
+        ] {
+            let said = format!("kept, masked, in {path}");
+            assert_eq!(masked_report(&said), said);
+        }
+        let said =
+            masked_report("see https://someone:hunter2pass@example.test/x and refresh=/abcdef");
+        assert!(
+            !said.contains("hunter2pass") && !said.contains("abcdef"),
+            "{said}"
+        );
     }
 }
