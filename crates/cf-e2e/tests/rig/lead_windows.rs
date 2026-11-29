@@ -110,7 +110,11 @@ fn rests(rig: &Rig, project: &Project, handle: &str) -> cf_e2e::Result {
 fn leads_on_two_harnesses_open_at_the_resume_one_launch_each_and_one_leads_exit_closes_nothing_else(
 ) -> Outcome {
     let (root, home, id) = closed_project()?;
-    add_leads(&home, id, &[("claude-code", "fake-chief"), ("devin", "fake")])?;
+    add_leads(
+        &home,
+        id,
+        &[("claude-code", "fake-chief"), ("devin", "fake")],
+    )?;
     let rig = resumed(root, id)?;
     let project = Project::new(&rig, id);
     // The chief, then each lead, are asked for; each is given its note once, Devin's in the
@@ -136,7 +140,10 @@ fn leads_on_two_harnesses_open_at_the_resume_one_launch_each_and_one_leads_exit_
     // The person quits lead-1's window (Control-C twice), with a job it leaves running, whose
     // output can drain late on Windows.
     let pane = project.lane("lead-1")?["pane"].clone();
-    rig.types(&pane, b"\x1b[200~JOB 20 Reply with exactly: LEFT\x1b[201~\r")?;
+    rig.types(
+        &pane,
+        b"\x1b[200~JOB 20 Reply with exactly: LEFT\x1b[201~\r",
+    )?;
     rests(&rig, &project, "lead-1")?;
     rig.types(&pane, b"\x03")?;
     rig.types(&pane, b"\x03")?;
@@ -165,7 +172,11 @@ fn leads_on_two_harnesses_open_at_the_resume_one_launch_each_and_one_leads_exit_
 #[test]
 fn a_lead_comes_back_on_its_conversation_and_one_whose_record_is_empty_still_opens() -> Outcome {
     let (root, home, id) = closed_project()?;
-    add_leads(&home, id, &[("claude-code", "fake-chief"), ("devin", "fake")])?;
+    add_leads(
+        &home,
+        id,
+        &[("claude-code", "fake-chief"), ("devin", "fake")],
+    )?;
     let rig = resumed(root, id)?;
     let project = Project::new(&rig, id);
     for handle in ["lead-1", "lead-2"] {

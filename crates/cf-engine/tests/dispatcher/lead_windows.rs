@@ -233,7 +233,9 @@ fn cf_task_finish_on_a_feature_is_refused_in_the_words_it_has_today() {
     let lead = leads[0].1.clone();
     let open_feature = {
         let number = feature(&context, project.id, &lead, "Reports");
-        let refused = context.finish_task(project.id, number, "chief").unwrap_err();
+        let refused = context
+            .finish_task(project.id, number, "chief")
+            .unwrap_err();
         (number, refused.to_string())
     };
     assert_eq!(
@@ -303,7 +305,11 @@ fn what_waits_for_a_lead_whose_window_closed_is_named_and_opens_it_once_on_its_c
     passes(&context);
     let told = told_of(&context, project.id, &lead);
     assert_eq!(told.len(), 1, "{told:?}");
-    assert!(told[0].contains(&format!("m-{}", waiting.id)), "{}", told[0]);
+    assert!(
+        told[0].contains(&format!("m-{}", waiting.id)),
+        "{}",
+        told[0]
+    );
     assert!(open(&context, id), "the message due to it opened it again");
     let launched = launches(&context, &lead);
     assert_eq!(launched.len(), 2, "once");
@@ -392,7 +398,16 @@ fn a_busy_model_s_refusal_of_a_lead_s_turn_holds_nothing_and_the_human_is_told()
         },
     );
     passes(&context);
-    assert_eq!(context.project(project.id).participants.iter().find(|p| p.id == id).unwrap().out_until, None);
+    assert_eq!(
+        context
+            .project(project.id)
+            .participants
+            .iter()
+            .find(|p| p.id == id)
+            .unwrap()
+            .out_until,
+        None
+    );
     assert_eq!(context.task(project.id, numbers[0]).task.state, "working");
     let told = told_of(&context, project.id, &lead);
     assert_eq!(told.len(), 1, "{told:?}");
@@ -423,7 +438,11 @@ fn a_lead_s_launch_that_never_came_up_is_tried_ever_more_slowly_and_a_closed_sea
     let launched = launches(&context, &lead).len();
     context.host.refuse.set(false);
     passes(&context);
-    assert_eq!(launches(&context, &lead).len(), launched, "not before the backoff");
+    assert_eq!(
+        launches(&context, &lead).len(),
+        launched,
+        "not before the backoff"
+    );
     context.advance(5_000);
     passes(&context);
     assert!(open(&context, id), "tried again");
@@ -470,9 +489,11 @@ fn a_lead_whose_model_is_gone_starts_on_the_default_and_the_note_names_it() {
     context.note(project.id, "human", &lead, "Look at the report.");
     context.pass().unwrap();
     context.adapter.forgets_first_messages.set(false);
-    context
-        .host
-        .exits_showing(Some(1), None, Some(&["Error: Unknown model: 'claude-opus-5'"]));
+    context.host.exits_showing(
+        Some(1),
+        None,
+        Some(&["Error: Unknown model: 'claude-opus-5'"]),
+    );
     context.exit(&lead);
     passes(&context);
     assert!(open(&context, id), "it opens again at once on the default");
@@ -483,7 +504,11 @@ fn a_lead_whose_model_is_gone_starts_on_the_default_and_the_note_names_it() {
         "{}",
         told[0]
     );
-    assert!(told[0].ends_with(&format!("Edit @{lead} to pick another.")), "{}", told[0]);
+    assert!(
+        told[0].ends_with(&format!("Edit @{lead} to pick another.")),
+        "{}",
+        told[0]
+    );
     assert_eq!(state_of(&context, project.id), "open");
     context.close();
 }
@@ -721,7 +746,10 @@ fn a_lead_whose_window_was_given_up_and_came_up_after_all_is_a_closed_seat_when_
     context.exit(&lead);
     context.advance(600_000);
     passes(&context);
-    assert!(!open(&context, id), "a seat the person closed is not tried again");
+    assert!(
+        !open(&context, id),
+        "a seat the person closed is not tried again"
+    );
     assert_eq!(launches(&context, &lead).len(), launched);
     context.close();
 }
@@ -767,7 +795,11 @@ fn what_waits_for_a_lead_opened_out_of_quota_goes_in_once_it_is_back() {
     context.advance(3_700_000);
     passes(&context);
     assert_ne!(context.message(note.id).state, "queued");
-    assert_eq!(launches(&context, &lead).len(), 2, "its window waited for it");
+    assert_eq!(
+        launches(&context, &lead).len(),
+        2,
+        "its window waited for it"
+    );
     context.close();
 }
 
@@ -799,7 +831,11 @@ fn a_restart_and_a_resume_leave_a_lead_s_features_at_work() {
     let numbers = features(&context, project.id, &lead, &["Reports", "Exports"]);
     let engine = context.make();
     engine.settle_after_restart().unwrap();
-    context.ledger.borrow_mut().set_project_state(project.id, "suspended").unwrap();
+    context
+        .ledger
+        .borrow_mut()
+        .set_project_state(project.id, "suspended")
+        .unwrap();
     engine.resume_project(project.id).unwrap();
     context.settle();
     assert!(engine.pane(id).is_some());
@@ -860,8 +896,9 @@ fn a_lead_read_at_work_at_its_prompt_sends_the_human_to_its_inbox() {
     }
     let told = to_human(&context, project.id);
     assert!(
-        told.iter().any(|body| body
-            .contains(&format!("ConsensFlow may be misreading it, and @{lead}'s inbox on the board shows what waits"))),
+        told.iter().any(|body| body.contains(&format!(
+            "ConsensFlow may be misreading it, and @{lead}'s inbox on the board shows what waits"
+        ))),
         "{told:?}"
     );
     context.close();

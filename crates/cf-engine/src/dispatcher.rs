@@ -455,11 +455,7 @@ impl Dispatcher {
 
     /// The person reopens a lead's window on its pane (the page's `lead.reopen`, which the
     /// page's step adds): it comes back on its own conversation with nothing to deliver.
-    pub async fn reopen_lead(
-        self: &Rc<Self>,
-        project: i64,
-        lead: i64,
-    ) -> Result<(), EngineError> {
+    pub async fn reopen_lead(self: &Rc<Self>, project: i64, lead: i64) -> Result<(), EngineError> {
         let found = self.known_project(project)?;
         require_open(&found)?;
         if !found
