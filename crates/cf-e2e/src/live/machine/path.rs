@@ -272,6 +272,9 @@ fn candidates_outside(
     };
     std::env::split_paths(path)
         .filter(|folder| !folder.as_os_str().is_empty())
+        // A search kept out of the owner's Pi takes no relative entry: what it leads to depends
+        // on the folder the run is in, and could be anywhere.
+        .filter(|folder| pi.is_none() || folder.is_absolute())
         .filter(|folder| !holds_no_harness(folder))
         .filter_map(|folder| {
             suffixes
@@ -536,6 +539,32 @@ mod tests {
                 "could not find `no-such-program-for-the-live-tests`: it is in no folder"
             ),
             "{failed}"
+        );
+    }
+
+    /// A folder as the path from this process's folder leads to it, for a search path.
+    #[cfg(unix)]
+    fn relative_to_here(folder: &Path) -> PathBuf {
+        let here = std::env::current_dir().unwrap();
+        let up: PathBuf = here.components().skip(1).map(|_| "..").collect();
+        up.join(folder.strip_prefix("/").unwrap())
+    }
+
+    /// T-2473: a relative entry of the path is skipped by the search for Node and npm, never
+    /// resolved against the folder the run is in, where it could lead into the owner's Pi.
+    #[cfg(unix)]
+    #[test]
+    fn a_search_for_node_skips_a_relative_entry_of_the_path() {
+        let home = crate::door::made("t-").unwrap();
+        let bin = home.path().join("bin");
+        crate::door::write(bin.join("node"), "a node").unwrap();
+        let relative = relative_to_here(&bin);
+        assert!(relative.join("node").is_file(), "{}", relative.display());
+        let path = path_of(&[&relative]);
+        assert_eq!(find_outside("node", &path, None, &[]), None);
+        assert_eq!(
+            find_outside("node", &path_of(&[&relative, &bin]), None, &[]),
+            Some(bin.join("node"))
         );
     }
 }

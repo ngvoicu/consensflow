@@ -799,6 +799,30 @@ fn the_installs_search_for_node_finds_none_inside_the_owners_pi() {
     );
 }
 
+/// T-2473: the install's search for Node and npm skips a relative entry of the path.
+#[test]
+fn the_installs_search_for_node_skips_a_relative_entry_of_the_path() {
+    let home = crate::door::made("t-pi-owner-").unwrap();
+    let bin = home.path().join("bin");
+    for program in ["node", "npm"] {
+        crate::door::write_executable(bin.join(program), "#!/bin/sh\necho v99.0.0\n").unwrap();
+    }
+    let here = std::env::current_dir().unwrap();
+    let up: PathBuf = here.components().skip(1).map(|_| "..").collect();
+    let relative = up.join(bin.strip_prefix("/").unwrap());
+    assert!(relative.join("node").is_file());
+    let found = Tools::found_outside(
+        &relative.display().to_string(),
+        ">=22.19.0",
+        &version(),
+        &[],
+    );
+    assert!(
+        matches!(found, Err(PiSaid::NoProgram { program: "node" })),
+        "{found:?}"
+    );
+}
+
 // ----------------------------------------------------- row 2: the Admin daemon's path
 
 /// The first `pi` of an environment's search path, as the kit finds it.
