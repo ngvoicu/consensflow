@@ -1,0 +1,143 @@
+# Leads step 6: who decides an edge, reads a transcript and sees a held brief. Every edge an
+# edit adds or takes away is on a waiter its author decides; `--before` and `--after` on
+# another's task are refused, alone and in a plan; what a coordinator's own window did is that
+# coordinator's to read; a held brief is its author's, and the chief's where no lead wrote it.
+# Each plant is a bug the test it names was written for. With no lead the chief decides, reads
+# and sees all of it, so a wrong check here is silent until a lead exists.
+#
+# Every name holds `leads rights`, so `cargo xtask plants daemon "leads rights"` runs them.
+
+[[plant]]
+name = "leads rights: an edit that takes an edge away is not checked"
+meant = "an_edit_that_would_drop_another_owner_s_need_is_refused_and_the_need_stays"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_edges::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/actor/edges.rs"
+find = "    gone.chain(added).copied()\n"
+replace = "    gone.take(0).chain(added).copied()\n"
+
+[[plant]]
+name = "leads rights: an edit's waiters are compared with themselves"
+meant = "an_edit_that_would_drop_another_owner_s_need_is_refused_and_the_need_stays"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_edges::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/editing.rs"
+find = "        &waiters,\n        waiters_now.as_deref().unwrap_or(&waiters),\n"
+replace = "        &waiters,\n        &waiters,\n"
+
+[[plant]]
+name = "leads rights: a waiter the ledger can read is skipped"
+meant = "a_before_on_another_s_task_is_refused_when_a_task_is_added_and_when_one_is_edited"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_edges::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/actor/edges.rs"
+find = "    there.then(|| store.task_row(project, number)).transpose()\n"
+replace = "    (there && false).then(|| store.task_row(project, number)).transpose()\n"
+
+[[plant]]
+name = "leads rights: a new task's before is not checked"
+meant = "a_before_on_another_s_task_is_refused_when_a_task_is_added_and_when_one_is_edited"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_edges::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/giving.rs"
+find = "            require_waiter(store, &waits, Actor::of(&requester))?;\n"
+replace = ""
+
+[[plant]]
+name = "leads rights: a follow-up is not checked"
+meant = "an_after_on_another_s_task_is_refused_and_its_decider_s_is_given"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_edges::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/giving.rs"
+find = "                require_follower(store, &followed, Actor::of(&requester))?;\n"
+replace = ""
+
+[[plant]]
+name = "leads rights: any coordinator moves an edge"
+meant = "a_plan_with_a_before_or_an_after_on_another_s_task_adds_nothing"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_edges::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/actor/edges.rs"
+find = "    if window.left_at.is_none() && window.id == decider.id {\n"
+replace = "    if window.left_at.is_none() && window.seat().coordinates() {\n"
+
+[[plant]]
+name = "leads rights: another coordinator reads a coordinator's own window"
+meant = "a_feature_s_transcript_is_its_lead_s_alone_and_the_chief_s_own_step_the_chief_s"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "routes::task::tests::reads"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/conversations/transcripts/read.rs"
+find = "        if window.id != reader.id && window.seat().coordinates() {\n"
+replace = "        if window.id != reader.id && window.seat().is_chief() {\n"
+
+[[plant]]
+name = "leads rights: a coordinator is refused its own window"
+meant = "a_feature_s_transcript_is_its_lead_s_alone_and_the_chief_s_own_step_the_chief_s"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "routes::task::tests::reads"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/conversations/transcripts/read.rs"
+find = "        if window.id != reader.id && window.seat().coordinates() {\n"
+replace = "        if window.seat().coordinates() {\n"
+
+[[plant]]
+name = "leads rights: the route reads a transcript unchecked"
+meant = "a_feature_s_transcript_is_its_lead_s_alone_and_the_chief_s_own_step_the_chief_s"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "routes::task::tests::reads"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/task.rs"
+find = "        .check_reader(project, number, &caller.participant.handle)?;\n"
+replace = "        .check_reader(project, number, \"human\")?;\n"
+
+[[plant]]
+name = "leads rights: the chief sees a lead's held brief"
+meant = "a_lead_s_brief_waiting_for_approval_is_seen_by_the_lead_alone"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "routes::task::tests::reads"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/actor.rs"
+find = "    Ok(author.id == window.id || (window.seat().is_chief() && author.seat() != Seat::Lead))\n"
+replace = "    Ok(author.id == window.id || window.seat().is_chief())\n"
+
+[[plant]]
+name = "leads rights: every coordinator sees a held brief"
+meant = "the_chief_s_brief_waiting_for_approval_is_the_chief_s_and_no_lead_s"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "routes::task::tests::reads"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/actor.rs"
+find = "    Ok(author.id == window.id || (window.seat().is_chief() && author.seat() != Seat::Lead))\n"
+replace = "    Ok(author.id == window.id || (window.seat().coordinates() && author.seat() != Seat::Lead))\n"
+
+[[plant]]
+name = "leads rights: its author does not see its held brief"
+meant = "a_lead_s_brief_waiting_for_approval_is_seen_by_the_lead_alone"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "routes::task::tests::reads"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/actor.rs"
+find = "    Ok(author.id == window.id || (window.seat().is_chief() && author.seat() != Seat::Lead))\n"
+replace = "    Ok(window.seat().is_chief() && author.seat() != Seat::Lead)\n"
+
+[[plant]]
+name = "leads rights: the brief's author is its requester after a transfer"
+meant = "a_removed_lead_s_gated_brief_is_the_chief_s_by_number_and_its_words_once_approved"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "routes::task::tests::reads"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/actor.rs"
+find = "    let author = author_of(store, task)?;\n    Ok(author.id == window.id"
+replace = "    let author = store.participant_row(task.requester_id)?;\n    Ok(author.id == window.id"
+
+[[plant]]
+name = "leads rights: the task's view gives a held brief to any window"
+meant = "a_lead_s_brief_waiting_for_approval_is_seen_by_the_lead_alone"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "routes::task::tests::reads"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/task.rs"
+find = "            if !seen {\n"
+replace = "            if !seen && caller.participant.seat().is_member() {\n"
+
+[[plant]]
+name = "leads rights: the list gives a held brief's title to any coordinator"
+meant = "a_lead_s_brief_waiting_for_approval_is_seen_by_the_lead_alone"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "routes::task::tests::reads"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/tasks.rs"
+find = "            && GIVEN.contains(&card.state.as_str())\n            && !context.ledger.borrow().sees_brief(\n"
+replace = "            && GIVEN.contains(&card.state.as_str())\n            && !caller.participant.seat().coordinates()\n            && !context.ledger.borrow().sees_brief(\n"

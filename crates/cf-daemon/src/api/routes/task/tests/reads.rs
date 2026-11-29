@@ -140,6 +140,19 @@ async fn a_feature_s_transcript_is_its_lead_s_alone_and_the_chief_s_own_step_the
     );
     let (status, said) = get(&scene, &scene.chief, &transcript(humans)).await;
     assert_eq!((status, &said["total"]), (200, &json!(1)), "{said}");
+    // And the chief's own step, which no member works on.
+    let (step, _) = given(&scene, "chief", "chief", "Check the parser");
+    let said = get(&scene, &own, &transcript(step)).await;
+    assert_eq!(
+        refused(&said),
+        (
+            403,
+            "not-yours-to-read",
+            not_yours_to_read(step, "chief").as_str()
+        )
+    );
+    let (status, _) = get(&scene, &scene.chief, &transcript(step)).await;
+    assert_eq!(status, 200);
 }
 
 /// The title a caller's list gives task `number`.

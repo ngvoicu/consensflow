@@ -9,31 +9,24 @@ use crate::model::LedgerError;
 use crate::store::Store;
 use crate::views::TaskRow;
 
-/// A task's edges, by task number: what it needs, and what waits for it.
-pub(crate) struct Edges<'a> {
-    pub(crate) needs: &'a [i64],
-    pub(crate) waiters: &'a [i64],
-}
-
-/// Every waiter whose edge an edit adds or takes away is the actor's to decide: the task itself
-/// where what it needs changes, and each task that starts or stops waiting for it. The whole
-/// difference is checked, the edges taken away as the edges added, before anything is unlinked.
-/// A number that names no task is left to the write, which refuses it in its own words.
+/// Every waiter whose edge an edit adds or takes away is the actor's to decide: each task that
+/// starts or stops waiting for the edited one, the edges taken away as the edges added, checked
+/// before anything is unlinked. *Why:* replacing one's own `--before` list can drop another
+/// owner's need, and its task would start early. What the edited task itself needs is its own
+/// edges: the edit's own check (`require_decider`, "edit") already holds it to its decider. A
+/// number that names no task is left to the write, which refuses it in its own words.
 pub(crate) fn require_edges(
     store: &Store,
-    task: &TaskRow,
-    was: &Edges<'_>,
-    now: &Edges<'_>,
+    project: i64,
+    was: &[i64],
+    now: &[i64],
     by: Actor<'_>,
 ) -> Result<(), LedgerError> {
-    if changed(was.needs, now.needs).next().is_some() {
-        require_waiter(store, task, by)?;
-    }
-    let mut waiters: Vec<i64> = changed(was.waiters, now.waiters).collect();
+    let mut waiters: Vec<i64> = changed(was, now).collect();
     waiters.sort_unstable();
     waiters.dedup();
     for number in waiters {
-        if let Some(waiter) = task_of(store, task.project_id, number)? {
+        if let Some(waiter) = task_of(store, project, number)? {
             require_waiter(store, &waiter, by)?;
         }
     }

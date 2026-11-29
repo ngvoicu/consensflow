@@ -121,7 +121,8 @@ pub(crate) fn require_reader(
     let Actor::Window(reader) = by else {
         return Ok(());
     };
-    let mut windows = store
+    // The windows the transcript is made of ([`transcript`]): each one a brief of the task went to.
+    let windows = store
         .db
         .prepare(
             "SELECT recipient_id FROM message WHERE task_id = ? AND kind = 'task'
@@ -129,7 +130,6 @@ pub(crate) fn require_reader(
         )?
         .query_map([task.id], |row| row.get::<_, i64>("recipient_id"))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    windows.extend(task.assignee_id);
     for id in windows {
         let window = store.participant_row(id)?;
         if window.id != reader.id && window.seat().coordinates() {

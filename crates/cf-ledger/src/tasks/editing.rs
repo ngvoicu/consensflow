@@ -19,7 +19,7 @@ use super::{
     brief_before_slots, delivery_body, release_inside, release_ready, require_on_board,
     require_task_state, task_by_id, task_row_by_id,
 };
-use crate::actor::{require_decider_by, require_edges, Actor, Edges};
+use crate::actor::{require_decider_by, require_edges, Actor};
 use crate::model::{self, title_of, LedgerError, MAX_BODY, PURPOSES};
 use crate::roles;
 use crate::staff::{holders_of_tier, may_take_slot, place, Placed};
@@ -233,12 +233,9 @@ fn relink(
     let editor = store.participant_by_handle(project_id, by)?;
     require_edges(
         store,
-        task,
-        &Edges { needs: &needs, waiters: &waiters },
-        &Edges {
-            needs: needs_now.as_deref().unwrap_or(&needs),
-            waiters: waiters_now.as_deref().unwrap_or(&waiters),
-        },
+        project_id,
+        &waiters,
+        waiters_now.as_deref().unwrap_or(&waiters),
         Actor::of(&editor),
     )?;
     for other in needs
