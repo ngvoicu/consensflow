@@ -109,7 +109,7 @@ replace = "         WHERE closed IN (2,3) AND (SELECT sender_id FROM message WHE
 
 [[plant]]
 name = "leads notices: a notice offers its moves to a recipient that does not decide"
-meant = "a_closed_question_of_a_task_the_recipient_no_longer_decides_names_who_does"
+meant = "a_closed_questions_wait_passes_to_the_tasks_decider_of_the_day"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_notices::"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/holding.rs"

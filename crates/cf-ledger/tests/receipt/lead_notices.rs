@@ -461,7 +461,8 @@ fn a_closed_questions_wait_passes_to_the_tasks_decider_of_the_day() {
         assert_eq!(wait.recipient, "chief");
         assert!(reminds(&mut w, question, "chief", task));
         // The lead's words are another coordinator's now: they end nothing.
-        w.note(&lead, &session, task, "PEG, I think");
+        let leads = w.note(&lead, &session, task, "PEG, I think").id;
+        w.deliver(leads);
         assert!(wait_of(&w, question).is_some(), "received {received}");
         w.note("chief", &session, task, "Use PEG");
         assert!(wait_of(&w, question).is_none(), "received {received}");
