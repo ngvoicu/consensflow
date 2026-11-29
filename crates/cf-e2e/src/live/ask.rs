@@ -129,19 +129,16 @@ pub(crate) fn pi_helper_for(run: Run, body: &Value) -> Result<Run> {
 /// test of the helper, the kit's own first `pi` on the path, the product's being a program only
 /// the rig's builds give.
 fn found_of(env: &[(String, String)]) -> Result<Option<PathBuf>> {
-    #[cfg(test)]
-    {
+    // `cfg!`, not the attribute: `tests/cli/live_homes.rs` reads a file up to its first one.
+    if cfg!(test) {
         let path = env
             .iter()
             .find(|(name, _)| name == "PATH")
             .map(|(_, value)| value.clone())
             .unwrap_or_default();
-        Ok(crate::process::first_on_path("pi", &path, ".EXE"))
+        return Ok(crate::process::first_on_path("pi", &path, ".EXE"));
     }
-    #[cfg(not(test))]
-    {
-        super::own_pi::found_by_the_product(env)
-    }
+    super::own_pi::found_by_the_product(env)
 }
 
 /// Whether `body` is a question whose answer starts Pi or names its program (a model read, a
