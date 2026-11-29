@@ -1251,6 +1251,11 @@ find = '''read_dir(self.path())
 replace = '''read_dir(self.path())
             .unwrap_or_default()'''
 
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/ground.rs"
+find = '''    for path in crate::door::reads::read_dir(folder).ok()? {'''
+replace = '''    for path in crate::door::reads::read_dir(folder).unwrap_or_default() {'''
+
 [[plant]]
 name = "kit pi own, review 2: a kept root keeps a step's file byte for byte"
 meant = "a_kept_roots_other_files_are_masked_or_the_keep_fails"

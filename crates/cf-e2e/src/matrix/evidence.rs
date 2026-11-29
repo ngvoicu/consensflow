@@ -567,6 +567,14 @@ mod tests {
                 &json!([{ "said": format!("it said {HELD}"), "access": "two words", "n": 3 }]),
             )
             .unwrap();
+        // The evidence's folder itself, whatever stands below it.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let folder = reports.path().join("r1");
+            let mode = std::fs::metadata(&folder).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "{}", folder.display());
+        }
         for name in ["windows/w.txt", "records/a.json"] {
             let file = reports.path().join("r1").join(name);
             let kept = std::fs::read_to_string(&file).unwrap();
