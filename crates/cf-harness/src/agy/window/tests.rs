@@ -55,7 +55,20 @@ use std::path::Path;
 
 use serde_json::json;
 
+use crate::shared::look::{At, BoxReading, Look, PasteLicence};
 use crate::testing::{finished, Answer, Fakes, ScriptedHost};
+
+/// A look's word that a paste may go, as the engine hands it over (`deliver_on`).
+fn go() -> PasteLicence {
+    PasteLicence::Go {
+        at: At {
+            seen: "seen".to_owned(),
+            typed: 0,
+        },
+        read_empty: None,
+        clear_first: None,
+    }
+}
 
 fn pane() -> Pane {
     Pane {
@@ -88,7 +101,14 @@ impl Home {
 
     fn window(&self, session: Option<&str>) -> AgyWindow {
         let services = self.fakes.services(&self.env, Path::new(""));
-        AgyWindow::new(&services, session, self.events(), 30_000, "/work/proj")
+        AgyWindow::new(
+            &services,
+            session,
+            self.events(),
+            30_000,
+            "/work/proj",
+            own(),
+        )
     }
 
     /// The hook's word that the window shows conversation `id`.
@@ -189,15 +209,21 @@ fn a_delivery_is_one_paste_and_no_other_request_of_the_pane() {
     home.hook_said("c-1");
     assert!(window.sent_once());
     assert_eq!(
-        finished(window.input_box(&ScriptedHost::default(), &pane())),
+        finished(window.unsent_words(&ScriptedHost::default(), &pane())),
         None
     );
+    let boxed = Look::of(
+        &json!({"ok": true, "seen": "s", "typed": 0, "outputCaughtUp": true,
+        "bottom": [RULE, "> half a thought", RULE, REST_FOOTER]}),
+    )
+    .unwrap();
+    assert_eq!(boxed.reads(window.harness()), BoxReading::Unread);
     let host = ScriptedHost::default();
     host.answer(
         "pane.write_paste",
         [Answer::Now(Ok(json!({"ok": true, "admitted": true})))],
     );
-    let admitted = finished(window.deliver(&host, &pane(), "words")).unwrap();
+    let admitted = finished(window.deliver_on(&host, &pane(), "words", Some(&go()))).unwrap();
     assert!(
         matches!(admitted, Admission::Admitted { .. }),
         "{admitted:?}"
@@ -285,7 +311,7 @@ fn a_resumed_window_is_held_until_its_hook_has_named_the_conversation_it_shows()
         "{ready:?}"
     );
     assert!(matches!(
-        finished(window.deliver(&host, &pane(), "words")).unwrap(),
+        finished(window.deliver_on(&host, &pane(), "words", None)).unwrap(),
         Admission::Refused { .. }
     ));
     assert!(host.take_asked().is_empty(), "the pane is not asked");
@@ -314,7 +340,14 @@ fn a_resumed_window_that_opens_another_conversation_is_followed_by_its_start() {
     assert_eq!(finished(window.started()).unwrap(), Some("new".to_owned()));
     let quiet = Home::new();
     let services = quiet.fakes.services(&quiet.env, Path::new(""));
-    let silent = AgyWindow::new(&services, Some("old"), quiet.events(), 0, "/work/proj");
+    let silent = AgyWindow::new(
+        &services,
+        Some("old"),
+        quiet.events(),
+        0,
+        "/work/proj",
+        own(),
+    );
     let failed = finished(silent.started());
     assert!(failed.is_err(), "no hook, no conversation: {failed:?}");
 }
@@ -361,7 +394,8 @@ fn a_message_the_record_holds_is_never_pasted_again() {
     };
     fs::write(&file, format!("{}\n", user(brief(4)))).unwrap();
     let host = ScriptedHost::default();
-    let held = finished(window.deliver(&host, &pane(), &brief(4))).unwrap();
+    let licence = go();
+    let held = finished(window.deliver_on(&host, &pane(), &brief(4), Some(&licence))).unwrap();
     assert!(
         matches!(held, Admission::Admitted { queued: false }),
         "{held:?}"
@@ -372,7 +406,7 @@ fn a_message_the_record_holds_is_never_pasted_again() {
         "pane.write_paste",
         [Answer::Now(Ok(json!({"ok": true, "admitted": true})))],
     );
-    finished(window.deliver(&host, &pane(), &brief(5))).unwrap();
+    finished(window.deliver_on(&host, &pane(), &brief(5), Some(&licence))).unwrap();
     let asked: Vec<String> = host.take_asked().into_iter().map(|(op, _)| op).collect();
     assert_eq!(asked, ["pane.write_paste"]);
 }

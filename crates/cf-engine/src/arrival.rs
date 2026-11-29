@@ -1061,17 +1061,16 @@ impl Dispatcher {
                 .map(|thread| thread.task.requester),
             None => None,
         };
-        // A note to the chief's own window would queue behind the very message it tells of: the
-        // human is told (T-1989, 26).
         let to = requester
             .filter(|requester| *requester != message.recipient)
-            .unwrap_or_else(|| {
-                if message.recipient_role == "chief" {
-                    "human".to_owned()
-                } else {
-                    "chief".to_owned()
-                }
-            });
+            .unwrap_or_else(|| "chief".to_owned());
+        // A note to the chief's own window would queue behind the very message it tells of: the
+        // human is told (T-1989, 26).
+        let to = if to == message.recipient && message.recipient_seat().is_chief() {
+            "human".to_owned()
+        } else {
+            to
+        };
         // The way on that never pastes twice: the task, called off and added again, begins in a
         // fresh window (a cancel stops the window a task's brief went into).
         let way = message.task_number.map_or_else(String::new, |number| {

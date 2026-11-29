@@ -20,7 +20,7 @@ use cf_proto::models::ModelListing;
 use cf_proto::specs::Variant;
 
 use super::install;
-use super::window::AgyWindow;
+use super::window::{trust_folders, AgyWindow};
 use crate::contract::{
     Adapter, FirstMessage, Input, Launch, LaunchId, NoDefault, Prepared, Skill, Specs, Work,
 };
@@ -102,20 +102,29 @@ impl Adapter for AgyAdapter {
     fn prepare<'a>(&'a self, launch: &'a Launch<'a>) -> Work<'a, Result<Prepared, String>> {
         Box::pin(async move {
             let env = self.env();
-            let executable = executable(Harness::Agy, env)?;
-            let installed = install::write(
+            let pane_cf = self.services.bundle.pane_cf.clone();
+            // The program is found, the launch's files written and the project's folder made real
+            // on the plan's own thread: each can wait, and the engine's thread must not (T-2203).
+            let (executable, installed, specmint_copy, folders) = crate::shared::off_thread::plan(
                 env,
-                launch.id,
-                launch.role,
-                launch.instructions,
-                &self.services.bundle.pane_cf,
-            )?;
+                launch,
+                crate::shared::off_thread::step::FILES,
+                move |env, launch| {
+                    let executable = executable(Harness::Agy, env)?;
+                    let installed =
+                        install::write(env, launch.id, launch.role, launch.instructions, &pane_cf)?;
+                    let copy = specmint::write_own(Harness::Agy, env, launch)?;
+                    let folders = trust_folders(launch.directory);
+                    Ok::<_, String>((executable, installed, copy, folders))
+                },
+            )
+            .await??;
             let mut argv = vec![
                 executable,
                 "--add-dir".to_owned(),
                 installed.add_dir.clone(),
             ];
-            if let Some(copy) = specmint::write_own(Harness::Agy, env, launch)? {
+            if let Some(copy) = specmint_copy {
                 argv.extend(["--add-dir".to_owned(), copy.root]);
             }
             let agent = launch.agent.unwrap_or_default();
@@ -142,6 +151,7 @@ impl Adapter for AgyAdapter {
                     installed.events,
                     launch.first_message_ms,
                     launch.directory,
+                    folders,
                 )),
             })
         })

@@ -13,6 +13,7 @@ agy-detect = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "detect
 agy-record = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "agy::record::tests::"]
 agy-window = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "agy::window::tests::"]
 agy-dispatcher = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::"]
+agy-launch = ["cargo", "test", "--offline", "-p", "cf-harness", "--test", "launch", "agy::"]
 
 [[plant]]
 name = "agy reader: a Stop that says agy continues ends a turn"
@@ -751,3 +752,24 @@ find = '''            let opening = format!("agy's Stop {} ended the turn", stop
             let told = self'''
 replace = '''            let opening = format!("agy's Stop {} ended the turn", stop_tag(&stop));
             let told = false && self'''
+
+[[plant]]
+name = "agy reader: a launch writes its files on the engine thread again"
+meant = "a_plan_whose_file_is_slow_to_write_leaves_the_thread_going"
+runs = ["agy-launch"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/adapter.rs"
+find = '''            let pane_cf = self.services.bundle.pane_cf.clone();
+'''
+replace = '''            let pane_cf = self.services.bundle.pane_cf.clone();
+            let early = install::write(env, launch.id, launch.role, launch.instructions, &pane_cf)?;
+'''
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/adapter.rs"
+find = '''                    let installed =
+                        install::write(env, launch.id, launch.role, launch.instructions, &pane_cf)?;
+'''
+replace = '''                    let installed = early;
+'''

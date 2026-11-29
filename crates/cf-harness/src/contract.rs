@@ -827,7 +827,7 @@ pub trait Window {
             // The engine asks the look's licence after the readiness: a test's readiness is both.
             let pasted = matches!(
                 self.harness(),
-                Harness::Claude | Harness::Devin | Harness::Muse
+                Harness::Claude | Harness::Devin | Harness::Muse | Harness::Agy
             );
             let (Readiness::Ready, Ok(look), true) = (&ready, &look, pasted) else {
                 return Ok(ready);
@@ -859,7 +859,7 @@ pub trait Window {
             // A window whose harness takes its messages through a channel has no look.
             if !matches!(
                 self.harness(),
-                Harness::Claude | Harness::Devin | Harness::Muse
+                Harness::Claude | Harness::Devin | Harness::Muse | Harness::Agy
             ) {
                 return self.deliver_on(host, pane, text, None).await;
             }

@@ -15,9 +15,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use cf_base::env::Env;
-use cf_base::js;
 use cf_base::text::{console_text, window_text};
 use cf_proto::agents::Harness;
+use cf_proto::panes::HumanInput;
 use serde_json::Value;
 
 use super::record::board_message;
@@ -29,6 +29,7 @@ use crate::records::{Options, Reading, Role};
 use crate::seams::{Services, Time};
 use crate::shared::admission::admission;
 use crate::shared::directory::real_path;
+use crate::shared::look::{Look, PasteLicence, NO_LOOK};
 use crate::shared::pane;
 use crate::shared::record_state::{record_state, switched_to};
 use crate::shared::trust::{DOWN, ENTER};
@@ -93,6 +94,14 @@ const WORKSPACE_SIGN: &str = "Accessing workspace:";
 
 fn shows(screen: &[String], words: &str) -> bool {
     screen.iter().any(|line| line.contains(words))
+}
+
+/// The folder names agy's trust dialog may show for the project's folder `directory`: the folder
+/// as named and its real path. Asks the disk, so a launch asks it off the engine's thread.
+pub(super) fn trust_folders(directory: &str) -> Vec<String> {
+    let mut folders = vec![directory.to_owned()];
+    folders.extend(real_path(directory).ok().filter(|real| real != directory));
+    folders
 }
 
 /// Where the trust dialog is on `screen`, where it is the live one: its question on a line of
@@ -162,6 +171,8 @@ pub(super) struct AgyWindow {
     trusts: Trusts,
     /// The folder names its trust dialog may show for the project's folder.
     folders: Vec<String>,
+    /// What the host said of the human's input at the last readiness, for the trace.
+    input: RefCell<Option<HumanInput>>,
 }
 
 impl AgyWindow {
@@ -171,6 +182,7 @@ impl AgyWindow {
         events: PathBuf,
         first_message_ms: i64,
         directory: &str,
+        folders: Vec<String>,
     ) -> Self {
         Self {
             env: services.env.clone(),
@@ -181,16 +193,13 @@ impl AgyWindow {
             events,
             first_message_ms,
             pid: Cell::default(),
+            input: RefCell::new(None),
             trusts: Trusts {
                 folder: directory.to_owned(),
                 inside: true,
                 servers_above: None,
             },
-            folders: {
-                let mut folders = vec![directory.to_owned()];
-                folders.extend(real_path(directory).ok().filter(|real| real != directory));
-                folders
-            },
+            folders,
         }
     }
 
@@ -287,6 +296,10 @@ impl Window for AgyWindow {
         self.named().is_some()
     }
 
+    fn harness(&self) -> Harness {
+        Harness::Agy
+    }
+
     fn sent_once(&self) -> bool {
         true
     }
@@ -326,12 +339,14 @@ impl Window for AgyWindow {
         })
     }
 
-    fn ready<'a>(
+    fn ready_on<'a>(
         &'a self,
-        host: &'a dyn PaneHost,
-        pane: &'a Pane,
+        _host: &'a dyn PaneHost,
+        _pane: &'a Pane,
+        look: Option<&'a Look>,
     ) -> Work<'a, Result<Readiness, String>> {
         Box::pin(async move {
+            self.input.replace(None);
             if self.session.borrow().is_none() {
                 return Ok(Readiness::Held(Held::Because(HOLD.to_owned())));
             }
@@ -341,25 +356,29 @@ impl Window for AgyWindow {
             if self.shows_another().is_some() {
                 return Ok(Readiness::Held(Held::ShowsAnother));
             }
+            let Some(look) = look else {
+                return Ok(Readiness::Held(Held::Because(NO_LOOK.to_owned())));
+            };
+            self.input.replace(look.human_input());
             // The pane has drawn, and no paste of the host's is on its way. Nothing else of the
             // screen is read: the record says whether the window is at work.
-            let snapshot = pane::snapshot(host, pane)
-                .await
-                .map_err(|failed| failed.message)?;
-            if snapshot.get("ok") != Some(&Value::Bool(true))
-                || js::truthy(snapshot.get("pasteInFlight"))
-            {
+            if look.paste_in_flight() {
                 return Ok(Readiness::Held(Held::Unsaid));
             }
             Ok(Readiness::Ready)
         })
     }
 
-    fn deliver<'a>(
+    fn human_input(&self) -> Option<HumanInput> {
+        self.input.borrow().clone()
+    }
+
+    fn deliver_on<'a>(
         &'a self,
         host: &'a dyn PaneHost,
         pane: &'a Pane,
         text: &'a str,
+        licence: Option<&'a PasteLicence>,
     ) -> Work<'a, Result<Admission, String>> {
         Box::pin(async move {
             if self.session.borrow().is_none() {
@@ -385,7 +404,8 @@ impl Window for AgyWindow {
                     return Ok(Admission::Admitted { queued: false });
                 }
             }
-            let sent = pane::write_paste(host, pane, &self.body(text), None).await;
+            let licence = licence.ok_or("a window that takes pastes was given no licence")?;
+            let sent = pane::write_paste(host, pane, &self.body(text), licence).await;
             Ok(admission(&sent, "agy refused the paste", false))
         })
     }
@@ -397,6 +417,7 @@ impl Window for AgyWindow {
                 return Ok(Observed {
                     reading: None,
                     settled: false,
+                    takes_words: false,
                     over: Over::No,
                     waiting: None,
                     failed: false,
@@ -419,6 +440,7 @@ impl Window for AgyWindow {
             let observed = record_state(reading);
             let observed = Observed {
                 settled: observed.settled && !unwritten,
+                takes_words: observed.takes_words && !unwritten,
                 ..observed
             };
             Ok(match self.shows_another() {
