@@ -146,6 +146,50 @@ async fn only_a_chief_reads_the_history_and_a_member_is_told_before_anything_is_
     assert!(reads(&scene).is_empty());
 }
 
+/// A lead reads no chief's history: its own is a later step's (leads step 14), and the chief's
+/// earlier conversations hold the person's words to the chief. Refused before anything is read
+/// or written down, in the words a member is told.
+#[tokio::test]
+async fn a_lead_does_not_read_the_chief_s_history_and_nothing_is_written_down() {
+    let scene = scene();
+    switched(&scene);
+    let lead = scene
+        .context
+        .ledger
+        .borrow_mut()
+        .add_lead(
+            scene.project.id,
+            &cf_ledger::NewLead {
+                harness: "claude-code".to_owned(),
+                model: None,
+                effort: None,
+                model_name: None,
+                scope: "the pages".to_owned(),
+                own_hands: false,
+            },
+        )
+        .unwrap();
+    let token = scene
+        .context
+        .credentials
+        .issue(scene.project.id, lead.id)
+        .unwrap();
+    for query in ["", "?page=1", "?find=plum"] {
+        let said = history(&scene, &token, query).await;
+        assert_eq!(
+            said,
+            (
+                403,
+                json!({ "error": "not-the-chief", "message": "the chief's history is the chief's to read" })
+            ),
+            "{query}"
+        );
+    }
+    assert!(reads(&scene).is_empty(), "no read is written down");
+    let (status, _) = history(&scene, &scene.chief, "?page=1").await;
+    assert_eq!(status, 200, "the chief reads it");
+}
+
 #[tokio::test]
 async fn a_page_is_the_page_the_text_and_how_many_pages_there_are() {
     let scene = scene();

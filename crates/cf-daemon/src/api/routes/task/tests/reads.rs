@@ -110,16 +110,23 @@ async fn a_feature_s_transcript_is_its_lead_s_alone_and_the_chief_s_own_step_the
     let (_, sibling) = lead_with_a_window(&scene);
     let (feature, brief) = given(&scene, "chief", &lead, "The site");
     worked(&scene, brief, &lead, 2);
-    for token in [&scene.chief, &sibling] {
-        let said = get(&scene, token, &transcript(feature)).await;
-        assert_eq!(
-            refused(&said),
-            (
-                403,
-                "not-yours-to-read",
-                not_yours_to_read(feature, &lead).as_str()
-            )
-        );
+    // The plain read, a page and a search: each is the lead's alone.
+    for asked in ["", "?page=1", "?find=item"] {
+        let route = format!("{}{asked}", transcript(feature));
+        for token in [&scene.chief, &sibling] {
+            let said = get(&scene, token, &route).await;
+            assert_eq!(
+                refused(&said),
+                (
+                    403,
+                    "not-yours-to-read",
+                    not_yours_to_read(feature, &lead).as_str()
+                ),
+                "{route}"
+            );
+        }
+        let (status, said) = get(&scene, &own, &route).await;
+        assert_eq!(status, 200, "{route}: {said}");
     }
     let (status, said) = get(&scene, &own, &transcript(feature)).await;
     assert_eq!((status, &said["total"]), (200, &json!(2)), "{said}");
