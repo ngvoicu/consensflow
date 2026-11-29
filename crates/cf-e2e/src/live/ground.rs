@@ -341,6 +341,22 @@ struct RootInner {
     made: Mutex<Option<crate::door::Made>>,
 }
 
+impl RootInner {
+    /// The login copies made below the root, each by its path, the install's own among them:
+    /// taken before any walk of the root (T-2473).
+    fn logins(&self) -> Vec<PathBuf> {
+        let mut copies = crate::live::copies::below(&self.path);
+        copies.push(self.path.join("agent/auth.json"));
+        copies
+    }
+}
+
+impl Drop for RootInner {
+    fn drop(&mut self) {
+        crate::live::copies::end(&self.logins());
+    }
+}
+
 /// One new folder in a base, made by the door's allocation for the account alone (mode 0700,
 /// owned by the account, checked after making and before a login is written). Everything of the
 /// run's Pi is below it ([`super::own_pi`]).
@@ -455,8 +471,16 @@ impl Root {
     pub fn keep_without_logins(&self) -> Option<PathBuf> {
         let mut made = self.0.made.lock().unwrap_or_else(PoisonError::into_inner);
         made.as_ref()?;
+        // First, and by their paths, whatever else of the keep fails or cannot be listed.
+        let left = crate::live::copies::remove_all(&self.0.logins());
+        if !left.is_empty() {
+            for line in &left {
+                super::said(line);
+            }
+            return None;
+        }
         let door = crate::door::Door::of_run();
-        let mut copies: Vec<PathBuf> = crate::door::reads::read_dir(self.path())
+        let copies: Vec<PathBuf> = crate::door::reads::read_dir(self.path())
             .ok()?
             .into_iter()
             .filter(|path| {
@@ -465,7 +489,6 @@ impl Root {
                     .is_some_and(|name| name.starts_with(crate::live::isolation::PREFIX))
             })
             .collect();
-        copies.push(self.path().join("agent/auth.json"));
         for copy in copies {
             if !door.remove_in_made(&copy).is_gone() {
                 return None;
@@ -477,6 +500,7 @@ impl Root {
 
     /// Takes the root away through the door, now.
     pub fn remove(&self) {
+        crate::live::copies::end(&self.0.logins());
         let made = self
             .0
             .made

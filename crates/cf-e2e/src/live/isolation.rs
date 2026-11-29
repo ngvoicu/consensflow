@@ -411,6 +411,14 @@ struct Made {
     independent: Vec<super::members::Identity>,
 }
 
+impl Drop for Made {
+    /// The login copies go first, each by its path, and the folder after them (T-2473).
+    fn drop(&mut self) {
+        let copies: Vec<PathBuf> = self.copied.iter().map(|login| login.file.clone()).collect();
+        super::copies::end(&copies);
+    }
+}
+
 /// The home a harness's windows run on for a run: made when the rig first asks for it, with a
 /// copy of the owner's login, and removed when the last holder of this is dropped.
 pub struct Isolation {
@@ -1099,6 +1107,9 @@ impl Placed {
                     crate::door::make_dir(folder)?;
                 }
                 write_bytes(&file, &bytes)?;
+                if login {
+                    super::copies::made(&file);
+                }
                 Ok(login.then_some(Copied { file, was: bytes }))
             }
         }

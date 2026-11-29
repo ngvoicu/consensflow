@@ -1117,6 +1117,87 @@ fn a_new_dangling_link_among_the_owners_pi_entries_is_a_change() {
     assert!(said.contains("models.json was made"), "{said}");
 }
 
+/// The run's Pi and its windows' home with the login copy in it, as a case that seats Pi has
+/// them: the Pi, the isolation and the copy's path.
+fn a_seated_pi(owner: &Owner) -> (crate::live::own_pi::tests::Recording, Isolation, PathBuf) {
+    let recording = crate::live::own_pi::tests::Recording::new();
+    let before = owner.pi_before("openrouter/x", hours(1));
+    let isolation = Isolation::of_own_pi(
+        std::sync::Arc::clone(&recording.own),
+        owner.home.path(),
+        before,
+        &["openrouter/x".to_owned()],
+        hours(1),
+    );
+    let home = isolation.made_at(at(NOW)).unwrap();
+    let copy = home.join("pi/agent/auth.json");
+    assert!(copy.is_file());
+    (recording, isolation, copy)
+}
+
+fn permit(path: &Path, mode: u32) {
+    let _ = crate::door::set_permissions(path, fs::Permissions::from_mode(mode));
+}
+
+/// T-2473: the login copy is removed by its path first, whether or not any folder of the run's
+/// can be listed: the root and the windows' own home denied listing through teardown.
+#[test]
+fn a_login_copy_goes_by_its_path_where_no_folder_can_be_listed() {
+    let owner = Owner::new();
+    let (recording, isolation, copy) = a_seated_pi(&owner);
+    let root = recording.own.root().path().to_path_buf();
+    let home = copy.ancestors().nth(3).unwrap().to_path_buf();
+    // The install's own login too, which the root takes with it.
+    let installs = root.join("agent/auth.json");
+    crate::door::write(&installs, "{}").unwrap();
+    permit(&home, 0o300);
+    permit(&root, 0o300);
+    drop(isolation);
+    drop(recording);
+    let there: Vec<&PathBuf> = [&copy, &installs]
+        .into_iter()
+        .filter(|path| fs::symlink_metadata(path).is_ok())
+        .collect();
+    permit(&root, 0o700);
+    permit(&home, 0o700);
+    assert!(there.is_empty(), "still there: {there:?}");
+}
+
+/// T-2473: a keep that is refused has removed the login copy by its path first.
+#[test]
+fn a_refused_keep_has_removed_the_login_copy_by_its_path() {
+    let owner = Owner::new();
+    let (recording, _isolation, copy) = a_seated_pi(&owner);
+    let root = recording.own.root().path().to_path_buf();
+    permit(&root, 0o300);
+    let kept = recording.own.root().keep_without_logins();
+    let there = fs::symlink_metadata(&copy).is_ok();
+    permit(&root, 0o700);
+    assert_eq!(kept, None);
+    assert!(!there, "the login copy is still there: {}", copy.display());
+}
+
+/// T-2473: a login copy that cannot be removed fails the run, naming where it still is: the
+/// destructor does not swallow it.
+#[test]
+fn a_login_copy_that_cannot_be_removed_fails_the_run_naming_it() {
+    let owner = Owner::new();
+    let (_recording, isolation, copy) = a_seated_pi(&owner);
+    let agent = copy.parent().unwrap().to_path_buf();
+    // No write in its folder: the file cannot be unlinked.
+    permit(&agent, 0o500);
+    let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(isolation)));
+    permit(&agent, 0o700);
+    let said = ended
+        .expect_err("a copy left behind said nothing")
+        .downcast::<String>()
+        .map_or_else(|_| String::new(), |said| *said);
+    assert!(
+        said.contains(&copy.display().to_string()) && said.contains("still holds a login"),
+        "{said}"
+    );
+}
+
 #[test]
 fn t1744_codex_guard_names_changed_tables_and_compares_the_runs_config_without_values() {
     let owner = Owner::new();

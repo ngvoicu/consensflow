@@ -1085,6 +1085,8 @@ impl Drop for Rig {
         // what the run did in the person's setup, which the homes say loudly.
         let _ = self.finish_homes();
         if !self.keep_root {
+            // A login copy in the rig's home (Muse's) goes by its path first.
+            crate::live::copies::end(&crate::live::copies::below(&self.root));
             let _ = crate::door::Door::of_run().remove_made(&self.root);
         }
     }

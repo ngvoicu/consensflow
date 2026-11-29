@@ -47,6 +47,8 @@ k4-teardown = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::lau
 k4-words = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::tests::a_flag_given_more_than_once"]
 k4-identity = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "matrix::evidence::tests::a_runs_identity"]
 k4-export = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::tests::an_export_folder_is_private"]
+k4-copies = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::isolation::tests::a_login_copy"]
+k4-copies-keep = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::isolation::tests::a_refused_keep"]
 k4-home-guard = ["cargo", "test", "--offline", "-p", "cf-e2e", "--test", "cli", "live_homes::a_test_attribute"]
 
 [[plant]]
@@ -1444,3 +1446,52 @@ platforms = ["macos", "linux"]
 file = "crates/cf-e2e/src/live/mod.rs"
 find = '''    crate::door::made_dir_private(&child)?;'''
 replace = '''    crate::door::made_dir(&child)?;'''
+
+[[plant]]
+name = "kit pi own, round 3 mend 3: a window home's login copy waits for its folder"
+meant = "a_login_copy_that_cannot_be_removed_fails_the_run_naming_it"
+runs = ["k4-copies"]
+platforms = ["macos", "linux"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/isolation.rs"
+find = '''        super::copies::end(&copies);
+'''
+replace = '''        let _ = copies;
+'''
+
+[[plant]]
+name = "kit pi own, round 3 mend 3: a root's logins wait for its walk"
+meant = "a_login_copy_goes_by_its_path_where_no_folder_can_be_listed"
+runs = ["k4-copies"]
+platforms = ["macos", "linux"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/ground.rs"
+find = '''        crate::live::copies::end(&self.logins());
+    }
+}'''
+replace = '''    }
+}'''
+
+[[plant]]
+name = "kit pi own, round 3 mend 3: a refused keep leaves the login where it was"
+meant = "a_refused_keep_has_removed_the_login_copy_by_its_path"
+runs = ["k4-copies-keep"]
+platforms = ["macos", "linux"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/ground.rs"
+find = '''        let left = crate::live::copies::remove_all(&self.0.logins());'''
+replace = '''        let left: Vec<String> = Vec::new();'''
+
+[[plant]]
+name = "kit pi own, round 3 mend 3: a login copy that stays is swallowed"
+meant = "a_login_copy_that_cannot_be_removed_fails_the_run_naming_it"
+runs = ["k4-copies"]
+platforms = ["macos", "linux"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/copies.rs"
+find = '''    why.map(|why| {'''
+replace = '''    why.filter(|_| false).map(|why| {'''
