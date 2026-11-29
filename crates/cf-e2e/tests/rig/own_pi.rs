@@ -168,6 +168,28 @@ fn a_pi_members_window_opens_on_the_runs_pi() -> Outcome {
     Ok(())
 }
 
+/// T-2473: a question that reads a screen or a snapshot of Pi's starts nothing and looks for no
+/// launcher: what a screen asks of folder trust, what its input box holds and what an unsent look
+/// licenses, each asked with no environment.
+#[test]
+fn a_question_that_reads_a_screen_of_pis_needs_no_pi() -> Outcome {
+    ask::prepare()?;
+    let screen = json!(["", "> "]);
+    let snapshot = json!({
+        "ok": true, "unsent": true, "typed": 4, "bottom": screen, "seen": "00000000000000aa",
+        "cursor": { "row": 1, "col": 2 },
+    });
+    for body in [
+        json!({ "op": "trust", "kind": "pi", "screen": screen }),
+        json!({ "op": "input_box", "kind": "pi", "screen": screen, "cursor": null }),
+        json!({ "op": "unsent", "kind": "pi", "snapshot": snapshot }),
+    ] {
+        ask::question(&body)
+            .map_err(|refused| cf_e2e::Error::Daemon(format!("{}: {refused}", body["op"])))?;
+    }
+    Ok(())
+}
+
 /// Row 9: a stand-in rig whose search path holds a decoy `.local/bin` of the machine's (with a
 /// `pi` that records): the daemon's start of `pi` reaches the kit's `pi` that only exits, and no
 /// decoy runs.

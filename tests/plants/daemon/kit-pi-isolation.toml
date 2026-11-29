@@ -1400,7 +1400,7 @@ platforms = ["macos", "linux"]
 [[plant.edit]]
 file = "crates/cf-e2e/src/live/ask.rs"
 find = '''        .is_some_and(|op| STARTS_NOTHING.contains(&op));'''
-replace = '''        .is_some_and(|op| op == STARTS_NOTHING[3]);'''
+replace = '''        .is_some_and(|op| op == STARTS_NOTHING[6]);'''
 
 [[plant]]
 name = "kit pi own, round 3 mend 1: the manifest's identity is masked as free text"
@@ -1495,3 +1495,20 @@ platforms = ["macos", "linux"]
 file = "crates/cf-e2e/src/live/copies.rs"
 find = '''    why.map(|why| {'''
 replace = '''    why.filter(|_| false).map(|why| {'''
+
+[[plant]]
+name = "kit pi own, round 3 mend 4: a question that reads a screen is asked as a start of Pi"
+meant = "a_question_that_reads_a_screen_of_pis_needs_no_pi"
+runs = ["k4-rig"]
+platforms = ["macos", "linux"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/ask.rs"
+find = '''    "trust",
+    "input_box",
+    "unsent",
+'''
+replace = '''    "trust-no",
+    "input_box-no",
+    "unsent-no",
+'''

@@ -141,9 +141,18 @@ pub(crate) fn pi_helper_for(run: Run, body: &Value) -> Result<Run> {
 }
 
 /// The questions that start nothing and need no program: what the adapter declares of a kind
-/// (how its window reads a paste, what empties its box, the key that stops its turn), and
-/// `found`, the lookup itself.
-const STARTS_NOTHING: [&str; 4] = ["silent_paste", "input", "interrupt", "found"];
+/// (how its window reads a paste, what empties its box, the key that stops its turn), every
+/// question that reads a screen or a snapshot it is given (folder trust, the input box, what an
+/// unsent look licenses), and `found`, the lookup itself.
+const STARTS_NOTHING: [&str; 7] = [
+    "silent_paste",
+    "input",
+    "interrupt",
+    "trust",
+    "input_box",
+    "unsent",
+    "found",
+];
 
 /// Whether `body` is a question whose answer starts Pi or names its program (a model read, a
 /// window's launch): its kind is Pi's, or it is Pi's launch.
