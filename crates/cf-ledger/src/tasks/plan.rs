@@ -255,6 +255,12 @@ pub(crate) fn decide_tasks(
                 format!("T-{number} is named twice"),
             ));
         }
+        // Every task is the actor's to decide, asked in the order they were named: the first
+        // that is not is refused in the ordinary words, and nothing is written.
+        for &number in numbers {
+            let task = store.task_row(project, number)?;
+            crate::actor::require_decider_by(store, project, &task, by, action)?;
+        }
         // A task that waits for another can be cancelled in the same batch.
         // Cancel those waiters first, whichever order the chief named them in;
         // a waiter outside the batch still causes the ordinary refusal.

@@ -993,3 +993,35 @@ fn reports_a_refused_request_as_exhausted_quota_with_the_reset_its_text_names() 
     );
     assert_eq!(finished(window.observe()).unwrap().quota, None);
 }
+
+#[test]
+fn a_leads_claude_window_is_opened_as_the_chiefs_and_never_as_a_members() {
+    // Each seat with a handle of its own, as every real one has, so that nothing a window is
+    // opened with can be read off the chief's.
+    // Each on a home of its own, so that what a launch draws (a session, a port) is the same.
+    let handle_of = |role: &str| match role {
+        "lead" => "lead-1",
+        "worker" => "worker-1",
+        _ => "chief",
+    };
+    let shape = |role: &'static str| {
+        let home = Home::new();
+        let plan = prepare(
+            &home.adapter(),
+            &Request {
+                role,
+                handle: handle_of(role),
+                ..Request::chief()
+            },
+        )
+        .unwrap();
+        cf_harness::testing::shape_of(&plan, role, &home.root)
+    };
+    let chief = shape("chief");
+    cf_harness::testing::assert_same_shape(&shape("lead"), &chief);
+    assert_ne!(
+        shape("worker"),
+        chief,
+        "a member's settings differ from a coordinator's, so the likeness above says something"
+    );
+}

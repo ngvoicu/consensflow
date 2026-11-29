@@ -21,6 +21,7 @@ use super::{
     carrier_body, delivery_body, m_list, require_task_state, task, task_by_id, task_found,
     RESUME_WORDS,
 };
+use crate::actor::{require_decider, require_pauser, Actor};
 use crate::messages::{
     cancel_message, fold, join_pause_note, leave_pause_notes, note_held_for_context, note_pause,
     reconcile, release_carried, take_back, tell_goes_on, transfer, withdraw_stale, Afterwards,
@@ -130,6 +131,10 @@ fn pause_task_inner(
             .map(|by| store.participant_by_handle(project_id, by))
             .transpose()?;
         let task = store.task_row(project_id, number)?;
+        // ConsensFlow's own (`by` none) is never refused, as the person's is not. A member's
+        // pause is its urgent question's own (`ask`), only of the task it holds; a
+        // coordinator's is a decision on the task.
+        require_pauser(store, &task, author.as_ref())?;
         // A pause of the chief's or the human's that lands on a task its project's
         // suspension paused (sent as the Close began) takes that pause over.
         let taken = match &author {
@@ -145,7 +150,7 @@ fn pause_task_inner(
             require_task_state(&task, &pausable, "pause")?;
         }
         if let Some(assignee) = task.assignee_id {
-            if store.participant_row(assignee)?.role == "chief" {
+            if store.participant_row(assignee)?.seat().coordinates() {
                 return Err(LedgerError::refused_with(
                     "own-work",
                     format!("T-{number} is the chief's own: finish or cancel it"),
@@ -155,7 +160,7 @@ fn pause_task_inner(
         }
         let mut told = Vec::new();
         if let (Some(author), Some(window)) = (
-            author.filter(|author| author.role == "chief"),
+            author.filter(|author| author.seat().coordinates()),
             task.assignee_id,
         ) {
             // The statement gives back what it cancels: the told notes among them (a note of
@@ -1286,6 +1291,9 @@ pub(crate) fn resume_task(
             .map(|by| store.participant_by_handle(project_id, by))
             .transpose()?;
         let task = store.task_row(project_id, number)?;
+        // ConsensFlow's own (`by` none) is never refused, as the person's is not.
+        let actor = author.as_ref().map_or(Actor::ConsensFlow, Actor::of);
+        require_decider(store, &task, actor, "resume")?;
         require_task_state(&task, &["paused"], "resume")?;
         // A person's or the chief's Resume starts the failed turns' tries again, whichever way
         // it goes on from here (D3's N35); a refusal below writes nothing.
@@ -1472,11 +1480,16 @@ fn leave_several_paused(store: &mut Store, project_id: i64) -> Result<(), Ledger
     let lanes: Vec<(i64, String)> = store
         .db
         .prepare(&format!(
-            "SELECT p.id, p.handle FROM participant p
-             WHERE p.project_id = ? AND p.role NOT IN ('chief', 'human')
+            concat!(
+                "SELECT p.id, p.handle FROM participant p
+             WHERE p.project_id = ? AND p.role NOT IN ",
+                cf_proto::non_member_roles_sql!(),
+                "
                AND (SELECT COUNT(*) FROM task t
                     WHERE t.assignee_id = p.id AND t.state IN ({held})) > 1
              ORDER BY p.id"
+            ),
+            held = held
         ))?
         .query_map([project_id], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;

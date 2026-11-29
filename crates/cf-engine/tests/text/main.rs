@@ -11,6 +11,7 @@ mod goldens_delivery;
 mod goldens_handoff;
 mod goldens_roles;
 mod handoff;
+mod lead;
 mod own_hands;
 mod role_leverage;
 mod roles;

@@ -9,7 +9,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use cf_base::env::{Env, GUARD_ROOT, PATH_HELPER_ROOT, TERMINAL_ENV};
-use cf_engine::roles::{role_instructions_holding, staff_of, ProjectSpecs};
+use cf_engine::roles::{
+    lead_instructions_holding, leads_beside, role_instructions_holding, staff_of, ProjectSpecs,
+};
 use cf_engine::runtime::{Executor, LocalWork, Spawn};
 use cf_engine::seams::{Adapters, LaunchFiles, LaunchIds, PaneEnv, Roles};
 use cf_harness::contract::{Adapter, LaunchId};
@@ -209,6 +211,19 @@ impl Roles for RoleTexts {
         held: &[&str],
         specs: Option<&ProjectSpecs<'_>>,
     ) -> Result<String, String> {
+        // A lead's text is a branch of its own: it names what the lead leads and the other
+        // leads. A row that says it is a lead and holds no scope is no lead's: refused.
+        if let Some(lead) = &participant.lead {
+            let others = leads_beside(project, participant);
+            return lead_instructions_holding(
+                &staff_of(project),
+                held,
+                &self.cf(participant),
+                &lead.scope,
+                &others,
+            )
+            .map_err(|failed| failed.to_string());
+        }
         role_instructions_holding(
             &self.env,
             &participant.role,

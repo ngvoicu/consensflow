@@ -1,0 +1,175 @@
+//! What a lead's window is given of the project's settings (leads step 7, its review's fix
+//! round): its own switch decides its own text, and a change of the roles its staff holds
+//! says nothing of the integrator, whose landing is the chief's.
+
+use cf_engine::testing::Context;
+use cf_ledger::{NewLead, NewMember, ProjectView};
+use serde_json::{json, Value};
+
+const RULES: &str = "- Push to origin only, never to upstream.";
+
+fn passes(context: &Context) {
+    for _ in 0..8 {
+        context.pass().unwrap();
+    }
+}
+
+/// A project with the chief and a worker, and a lead added to it.
+fn with_a_lead(context: &Context, own_hands: bool) -> (ProjectView, i64) {
+    let project = context
+        .open_project(json!({
+            "directory": "/work/app",
+            "name": "app",
+            "chief": { "harness": "claude-code", "model": "diana" },
+            "staff": [{ "agent": "zeus", "harness": "claude-code", "roles": ["worker"], "tier": "standard" }],
+        }))
+        .unwrap()
+        .expect("the project");
+    let lead = context
+        .ledger
+        .borrow_mut()
+        .add_lead(
+            project.id,
+            &NewLead {
+                harness: "claude-code".to_owned(),
+                model: Some("claude-opus-5".to_owned()),
+                effort: None,
+                model_name: None,
+                scope: "payment reports".to_owned(),
+                own_hands,
+            },
+        )
+        .unwrap();
+    (project, lead.id)
+}
+
+/// The human's note opens the lead's window; it answers and rests.
+fn opened_and_at_rest(context: &Context, project: &ProjectView) {
+    context.note(project.id, "human", "lead-1", "Review the report.");
+    passes(context);
+    context.adapter.answer("lead-1", "Read.");
+    context.adapter.answer("chief", "Read.");
+    passes(context);
+}
+
+fn instructions_of_the_lead(context: &Context) -> String {
+    let launches: Vec<Value> = context
+        .adapter
+        .prepared()
+        .into_iter()
+        .filter(|launch| launch["role"] == "lead")
+        .collect();
+    launches.last().expect("the lead was launched")["instructions"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn a_lead_s_own_switch_decides_its_text_and_the_chief_s_switch_never_does() {
+    for (chief_own_hands, lead_own_hands) in
+        [(false, false), (true, false), (false, true), (true, true)]
+    {
+        let context = Context::new();
+        let (project, _) = with_a_lead(&context, lead_own_hands);
+        context
+            .ledger
+            .borrow_mut()
+            .set_staff_rules(project.id, Some(RULES))
+            .unwrap();
+        context
+            .ledger
+            .borrow_mut()
+            .set_own_hands(project.id, chief_own_hands)
+            .unwrap();
+        opened_and_at_rest(&context, &project);
+        assert_eq!(
+            instructions_of_the_lead(&context).contains(RULES),
+            !lead_own_hands,
+            "chief {chief_own_hands}, lead {lead_own_hands}"
+        );
+        context.close();
+    }
+}
+
+#[test]
+fn a_chief_s_switch_turned_while_a_lead_is_open_tells_the_lead_nothing() {
+    let context = Context::new();
+    let (project, lead) = with_a_lead(&context, false);
+    context
+        .ledger
+        .borrow_mut()
+        .set_staff_rules(project.id, Some(RULES))
+        .unwrap();
+    opened_and_at_rest(&context, &project);
+    context
+        .ledger
+        .borrow_mut()
+        .set_own_hands(project.id, true)
+        .unwrap();
+    passes(&context);
+    assert!(context
+        .ledger
+        .borrow()
+        .role_notes_to(lead)
+        .unwrap()
+        .is_empty());
+    context.close();
+}
+
+/// A member of `agent` joins in `role`.
+fn joins(context: &Context, project: i64, agent: &str, role: &str) {
+    context
+        .ledger
+        .borrow_mut()
+        .add_member(
+            project,
+            &NewMember {
+                model: None,
+                effort: None,
+                model_name: Some(agent.to_owned()),
+                harness: "claude-code".to_owned(),
+                designer: false,
+                roles: vec![role.to_owned()],
+                tier: "standard".to_owned(),
+            },
+        )
+        .unwrap();
+}
+
+#[test]
+fn a_lead_s_role_news_leaves_the_integrator_out_and_keeps_its_own_words() {
+    let context = Context::new();
+    let (project, lead) = with_a_lead(&context, false);
+    opened_and_at_rest(&context, &project);
+    let notes = |context: &Context| -> Vec<String> {
+        let ids = context.ledger.borrow().role_notes_to(lead).unwrap();
+        ids.into_iter().map(|id| context.message(id).body).collect()
+    };
+
+    // The integrator alone is no change of the lead's roles: nothing to tell it.
+    joins(&context, project.id, "iris", "integrator");
+    passes(&context);
+    assert!(notes(&context).is_empty(), "{:?}", notes(&context));
+
+    // With an architect the same note is said, in the lead's words.
+    joins(&context, project.id, "athena", "architect");
+    passes(&context);
+    let said = notes(&context);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("--architect"), "{}", said[0]);
+    assert!(
+        said[0].contains("ask the chief for a member first"),
+        "{}",
+        said[0]
+    );
+    for chiefs in [
+        "--integrate",
+        "integrator",
+        "Where you write a spec",
+        "ask the human for a member",
+    ] {
+        assert!(!said[0].contains(chiefs), "{chiefs}: {}", said[0]);
+    }
+    context.close();
+}

@@ -198,5 +198,5 @@ runs = ["engine-role-texts"]
 
 [[plant.edit]]
 file = "skill/core/chief.md"
-find = "\n\nIf the chief's own agent started you (your prompt did not come from the human), you are not the chief and have no board identity: never run `{{cf}}`; answer your parent in your final message."
-replace = ""
+find = "If the chief's own agent started you (your prompt did not come from the human), you are not the chief and have no board identity: never run `{{cf}}`; answer your parent in your final message.\n<!-- lead: end_child -->"
+replace = "<!-- lead: end_child -->"

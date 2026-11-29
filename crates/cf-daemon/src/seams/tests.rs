@@ -678,3 +678,291 @@ fn a_window_is_told_how_a_command_starts_in_it_for_its_harness_and_the_platform(
         .iter()
         .all(|(name, _)| name != "CONSENSFLOW_CF"));
 }
+
+/// A lead of `scene`'s project: the chief's row made a lead's, as a ledger's read says one
+/// (`lead` only on a lead).
+fn lead_of(scene: &crate::testing::Scene, id: i64, handle: &str, scope: &str) -> ParticipantView {
+    let mut lead = participant(&scene.project, "chief").clone();
+    lead.id = id;
+    lead.handle = handle.to_owned();
+    lead.role = "lead".to_owned();
+    lead.lead = Some(cf_proto::ledger::LeadView {
+        scope: scope.to_owned(),
+        own_hands: false,
+    });
+    lead
+}
+
+#[test]
+fn a_lead_is_given_its_own_text_with_its_scope_and_the_leads_beside_it_and_never_the_chiefs() {
+    let scene = scene();
+    let texts = RoleTexts::new(Env::default(), "/bundle/bin/cf".to_owned());
+    let mut project = scene.project.clone();
+    let first = lead_of(&scene, 91, "lead-1", "the billing service");
+    let second = lead_of(&scene, 92, "lead-2", "the mobile app");
+    let mut gone = lead_of(&scene, 93, "lead-3", "the docs");
+    gone.left_at = Some("2026-11-27T10:00:00.000Z".to_owned());
+    project.participants.extend([first.clone(), second, gone]);
+    let chief = texts
+        .instructions(
+            participant(&project, "chief"),
+            &project,
+            &held(&project),
+            None,
+        )
+        .unwrap();
+    let text = texts
+        .instructions(&first, &project, &held(&project), None)
+        .unwrap();
+    assert!(text.contains("name: consensflow-lead\n"), "{text}");
+    assert!(
+        text.contains("You lead one part of this project for the human: the billing service."),
+        "{text}"
+    );
+    assert!(text.contains("@lead-2 (the mobile app)"), "{text}");
+    assert!(
+        !text.contains("@lead-1 ("),
+        "it names no other than the others: {text}"
+    );
+    assert!(
+        !text.contains("the docs"),
+        "a lead that left is no lead beside it: {text}"
+    );
+    assert!(
+        text.contains("/bundle/bin/cf task done") || cf_engine::roles::PATH_ONCE,
+        "{text}"
+    );
+    assert_ne!(text, chief);
+    // The chief's text is what it is with leads in the project.
+    assert_eq!(
+        chief,
+        texts
+            .instructions(
+                participant(&scene.project, "chief"),
+                &scene.project,
+                &held(&scene.project),
+                None
+            )
+            .unwrap()
+    );
+}
+
+#[test]
+fn a_lead_is_given_no_specs_and_no_own_hands_text_whatever_the_project_says() {
+    let scene = scene();
+    let texts = RoleTexts::new(Env::default(), "/bundle/bin/cf".to_owned());
+    let mut project = scene.project.clone();
+    let lead = lead_of(&scene, 91, "lead-1", "the billing service");
+    project.participants.push(lead.clone());
+    let plain = texts
+        .instructions(&lead, &project, &held(&project), None)
+        .unwrap();
+    let specs = cf_engine::roles::ProjectSpecs {
+        variant: cf_proto::specs::Variant::Core,
+        folder: "plans",
+        skill: "/skills/specmint/SKILL.md",
+    };
+    project.own_hands = true;
+    assert_eq!(
+        texts
+            .instructions(&lead, &project, &held(&project), Some(&specs))
+            .unwrap(),
+        plain
+    );
+}
+
+#[test]
+fn a_row_with_the_role_lead_and_nothing_a_lead_has_is_given_no_text() {
+    let scene = scene();
+    let texts = RoleTexts::new(Env::default(), "/bundle/bin/cf".to_owned());
+    let mut project = scene.project.clone();
+    let mut lead = lead_of(&scene, 91, "lead-1", "x");
+    lead.lead = None;
+    project.participants.push(lead.clone());
+    assert_eq!(
+        texts
+            .instructions(&lead, &project, &held(&project), None)
+            .unwrap_err(),
+        "no role instructions for lead"
+    );
+}
+
+/// The most a lead's text can be made of here: three leads whose scopes are as long as the
+/// ledger takes, in characters of four bytes, a member in every role, the most rules in the
+/// bytes JSON makes longest, and Windows' longer `cf`. Every one of the three opens through
+/// each harness's real adapter, and what Muse Code is given fits its hooks.
+#[test]
+fn three_leads_with_the_longest_scopes_each_open_on_all_five_harnesses() {
+    use cf_harness::contract::{Adapter, Launch, LaunchId};
+    use cf_harness::muse::{parts, MOST_PARTS};
+    use cf_harness::testing::{
+        fake_window_executable, finished, ChildScript, Ends, Fakes, FIRST_MESSAGE_MS,
+    };
+
+    let scene = scene();
+    let mut ledger = scene.context.ledger.borrow_mut();
+    // The scene's own zeus holds the standard worker slot.
+    for (at, role) in cf_ledger::roles::ids()
+        .into_iter()
+        .filter(|role| *role != "worker")
+        .enumerate()
+    {
+        ledger
+            .add_member(
+                scene.project.id,
+                &cf_ledger::NewMember {
+                    model: Some("claude-sonnet-5".to_owned()),
+                    effort: None,
+                    model_name: Some(format!("gpt-6-1-sol-xhigh-{at}")),
+                    harness: "claude-code".to_owned(),
+                    designer: role == "designer",
+                    roles: vec![role.to_owned()],
+                    tier: "standard".to_owned(),
+                },
+            )
+            .unwrap();
+    }
+    let longest = "\u{1f41d}".repeat(cf_ledger::MOST_SCOPE_CHARS);
+    for _ in 0..cf_ledger::MOST_LEADS {
+        ledger
+            .add_lead(
+                scene.project.id,
+                &cf_ledger::NewLead {
+                    harness: "claude-code".to_owned(),
+                    model: None,
+                    effort: None,
+                    model_name: None,
+                    scope: longest.clone(),
+                    own_hands: false,
+                },
+            )
+            .unwrap();
+    }
+    let project = ledger.project(scene.project.id).unwrap().unwrap();
+    drop(ledger);
+    let line = "\"\\".repeat(25);
+    let rules = vec![line; 150].join("\n");
+    let rules = format!(
+        "{rules}{}",
+        "\"".repeat(cf_ledger::STAFF_RULES_MAX_BYTES - rules.len())
+    );
+    let texts = RoleTexts::new(
+        Env::default(),
+        "C:/Users/someone/AppData/Local/ConsensFlow/cli/bin/cf.exe".to_owned(),
+    )
+    .on_windows(true);
+
+    let home = tempfile::tempdir().unwrap();
+    let bin = home.path().join(".local").join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    for program in ["claude", "codex", "pi", "devin", "muse"] {
+        fake_window_executable(&bin.join(program));
+    }
+    std::fs::write(bin.join(".muse-version"), "1.4.13-R6000.1\n").unwrap();
+    std::fs::write(
+        bin.join(format!(
+            "muse-bin-1.4.13-R6000.1{}",
+            if cfg!(windows) { ".exe" } else { "" }
+        )),
+        "binary",
+    )
+    .unwrap();
+    let at = |name: &str| home.path().join(name).to_string_lossy().into_owned();
+    let env = Env::from_vars([
+        ("HOME", home.path().to_string_lossy().into_owned()),
+        ("USERPROFILE", home.path().to_string_lossy().into_owned()),
+        ("PATH", bin.to_string_lossy().into_owned()),
+        ("CONSENSFLOW_HOME", at("consensflow")),
+        ("CLAUDE_CONFIG_DIR", at("claude-config")),
+        ("CODEX_HOME", at("codex-home")),
+        ("XDG_DATA_HOME", at("data")),
+        ("XDG_CONFIG_HOME", at("config")),
+        ("APPDATA", at("appdata")),
+    ]);
+
+    for (number, lead) in project
+        .participants
+        .iter()
+        .filter(|participant| participant.lead.is_some())
+        .enumerate()
+    {
+        let text = cf_engine::roles::with_staff_rules(
+            texts
+                .instructions(lead, &project, &held(&project), None)
+                .unwrap(),
+            &lead.role,
+            Some(&rules),
+        );
+        let hooks = parts(&text).len();
+        println!(
+            "@{}: {} bytes, {hooks} of {MOST_PARTS} Muse hooks",
+            lead.handle,
+            text.len()
+        );
+        assert!(
+            hooks <= MOST_PARTS / 2,
+            "@{}: {hooks} hooks of {MOST_PARTS}",
+            lead.handle
+        );
+        for harness in cf_proto::agents::Harness::ALL {
+            let fakes = Fakes::new(&env);
+            fakes
+                .processes
+                .run_answer("codex --version", Ok("codex-cli 0.150.0\n".to_owned()));
+            fakes.processes.run_answer(
+                "codex queue --help",
+                Ok("Usage: codex queue --thread <id> --message <text>\n".to_owned()),
+            );
+            for _ in 0..4 {
+                fakes.processes.child(
+                    "codex",
+                    ChildScript {
+                        lines: vec![
+                            r#"{"id":1,"result":{}}"#.to_owned(),
+                            r#"{"id":2,"result":{"config":{"developer_instructions":""}}}"#
+                                .to_owned(),
+                        ],
+                        ends: Ends::Asked,
+                    },
+                );
+            }
+            fakes.processes.every_answer(
+                &cf_harness::testing::called(&bin.join(if cfg!(windows) {
+                    "devin.cmd"
+                } else {
+                    "devin"
+                })),
+                Ok("devin 3000.10.22\n".to_owned()),
+            );
+            let services = fakes.services(&env, home.path());
+            let adapter: std::rc::Rc<dyn Adapter> = cf_harness::launch::adapter(harness, &services);
+            let id = LaunchId::new(&format!(
+                "{:08}-1111-4111-8111-111111111111",
+                number * 10 + harness as usize
+            ))
+            .unwrap();
+            let directory = home.path().to_string_lossy().into_owned();
+            let launch = Launch {
+                id: &id,
+                project: project.id,
+                handle: &lead.handle,
+                role: &lead.role,
+                directory: &directory,
+                resume: None,
+                previous_gone: false,
+                message: None,
+                agent: None,
+                instructions: &text,
+                specs: None,
+                compaction: None,
+                advisor_off: false,
+                suggestion_off: false,
+                first_message_ms: FIRST_MESSAGE_MS,
+                starts_given_up: 0,
+            };
+            if let Err(why) = finished(adapter.prepare(&launch)) {
+                panic!("@{} on {}: {why}", lead.handle, harness.as_str());
+            }
+        }
+    }
+}
