@@ -962,15 +962,17 @@ pub fn installed_pi(seated: &super::seats::Seated, planned: Duration) -> Result<
     // nothing). Held weakly, so the root still goes with the last case that holds it.
     static INSTALLED: std::sync::Mutex<std::sync::Weak<OwnPi>> =
         std::sync::Mutex::new(std::sync::Weak::new());
-    let mut held = INSTALLED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let reused = held
-        .upgrade()
-        .filter(|own| own.version() == pin.version && own.verify().is_ok());
-    let own = match reused {
-        Some(own) => own,
-        None => {
+    installed_with(
+        || {
+            let mut held = INSTALLED
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let reused = held
+                .upgrade()
+                .filter(|own| own.version() == pin.version && own.verify().is_ok());
+            if let Some(own) = reused {
+                return Ok(own);
+            }
             let base = super::ground::Base::of_run()?;
             let root = super::ground::Root::made_in(
                 &base,
@@ -983,15 +985,45 @@ pub fn installed_pi(seated: &super::seats::Seated, planned: Duration) -> Result<
             let tools = Tools::found(&own_var("PATH").unwrap_or_default(), &engines, &pin.version)?;
             let own = OwnPi::install(pin, root, &tools)?;
             *held = Arc::downgrade(&own);
-            own
-        }
-    };
-    drop(held);
+            Ok(own)
+        },
+        before,
+        &home,
+        owner,
+        model,
+        planned,
+    )
+}
+
+/// The run's Pi `own` and its windows' home, given the seed `before` took of the owner's Pi folder.
+fn installed_as(
+    own: Arc<super::own_pi::OwnPi>,
+    before: super::isolation::PiBefore,
+    home: &Path,
+    owner: Owned,
+    model: String,
+    planned: Duration,
+) -> Installed {
     let isolation = Isolation::of_own_pi(Arc::clone(&own), owner, before, &[model], planned);
     let mut installed =
-        Installed::at(Harness::Pi, own.launcher(), &home).with_isolation(Arc::new(isolation));
+        Installed::at(Harness::Pi, own.launcher(), home).with_isolation(Arc::new(isolation));
     installed.own_pi = Some(own);
-    Ok(installed)
+    installed
+}
+
+/// The run's Pi installed by `install` after the guard's first look at the owner's Pi folder
+/// (`before`), then made the run's: a way out of this that did not make it drops `before`, which
+/// says what the guard found (T-2462 finding 16).
+pub(crate) fn installed_with(
+    install: impl FnOnce() -> Result<Arc<super::own_pi::OwnPi>>,
+    before: super::isolation::PiBefore,
+    home: &Path,
+    owner: Owned,
+    model: String,
+    planned: Duration,
+) -> Result<Installed> {
+    let own = install()?;
+    Ok(installed_as(own, before, home, owner, model, planned))
 }
 
 /// The sentence that says which of Pi's logins a run is on (`provider`'s, of `kind`), said
@@ -1010,25 +1042,44 @@ pub fn login_of_the_run(
 }
 
 /// Why this machine cannot run `harness`'s windows, in words: its program is in no
-/// folder of the `PATH`, or it keeps no login where it reads one. None where it can
-/// ([`installed`] finds it then).
+/// folder of the `PATH`, or it keeps no login where it reads one (for Pi: Node or npm is not
+/// there, and its login is judged by [`installed`]). None where it can ([`installed`] finds it
+/// then).
 pub fn lacks(harness: Harness) -> Option<String> {
-    // The run's Pi is installed by the kit: a machine needs Node and npm, never a `pi` (K4).
+    lacks_with(
+        harness,
+        &|program| command(program).err().map(|missing| missing.to_string()),
+        &own_var,
+        cfg!(windows),
+    )
+}
+
+/// [`lacks`], on the machine as `missing` finds a program on it (why it is not there; none where
+/// it is) and as `var` reads this process's environment.
+fn lacks_with(
+    harness: Harness,
+    missing: &dyn Fn(&str) -> Option<String>,
+    var: &dyn Fn(&str) -> Option<String>,
+    windows: bool,
+) -> Option<String> {
+    // The run's Pi is installed by the kit: a machine needs Node and npm, never a `pi` (K4), and
+    // no login of its Pi's is looked for here: a run reads the one entry it takes before it
+    // installs, and nothing else of `~/.pi` is touched (T-2462 finding 15).
     if harness == Harness::Pi {
-        for program in ["node", "npm"] {
-            if command(program).is_err() {
-                return Some(super::pi_said::PiSaid::NoProgram { program }.to_string());
-            }
-        }
-    } else if let Err(missing) = command(harness.name()) {
-        return Some(missing.to_string());
+        return ["node", "npm"]
+            .into_iter()
+            .find(|program| missing(program).is_some())
+            .map(|program| super::pi_said::PiSaid::NoProgram { program }.to_string());
+    }
+    if let Some(missing) = missing(harness.name()) {
+        return Some(missing);
     }
     let home = home_of(
         harness,
-        own_var("CODEX_HOME"),
-        own_var("HOME").or_else(|| own_var("USERPROFILE")),
+        var("CODEX_HOME"),
+        var("HOME").or_else(|| var("USERPROFILE")),
     );
-    login_lacks(harness, home, own_var("APPDATA").as_deref(), cfg!(windows))
+    login_lacks(harness, home, var("APPDATA").as_deref(), windows)
 }
 
 /// Why `harness` cannot run for want of a login, its home `home` (none where the run has

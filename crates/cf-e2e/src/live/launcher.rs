@@ -32,6 +32,11 @@
 //! The link and where it ends are recorded as well as the bytes of the file, because the
 //! updater's copy of the version the owner already ran is the same file.
 //!
+//! **Pi's is looked at as a link alone** (T-2462 finding 15). The kit never starts the machine's
+//! `pi` (it runs a Pi of its own, K4), and the installer's link ends inside `~/.pi`, so nothing it
+//! ends at is resolved, opened or hashed: only the link itself, by `lstat` (which still notices an
+//! updater that re-points it).
+//!
 //! **The Keychain** is the owner's too (T-1102): the guard of Claude Code also lists the names of
 //! the login Keychain's items of `Claude Code-credentials` around the run, and an item gained fails
 //! the rig that ends ([`super::keychain`] says what writes one, and what keeps a run from it).
@@ -97,6 +102,8 @@ pub struct Watch {
     harness: Harness,
     /// The launchers: each is looked at as a link and as the file it ends at.
     launchers: Vec<Owned>,
+    /// The launchers looked at as a link alone, never followed: the machine's Pi's.
+    links: Vec<Owned>,
     /// The folders where the harness installs its versions, whose entries are listed, those that
     /// begin with the word where there is one.
     folders: Vec<(Owned, Option<&'static str>)>,
@@ -120,10 +127,15 @@ impl Watch {
         let account = Account::this();
         let command_source = account.program(command, Purpose::Guard);
         let mut launchers = vec![command_source.clone()];
+        let mut links = Vec::new();
         if harness != Harness::Codex {
-            // Where the harness's own installer puts it: the link it re-points.
+            // Where the harness's own installer puts it: the link it re-points. Pi's ends in the
+            // owner's `.pi`, and the kit starts no Pi of the machine's: the link alone.
             let installed = home.join(&format!(".local/bin/{program}"));
-            if !launchers.contains(&installed) {
+            if harness == Harness::Pi {
+                launchers.retain(|launcher| *launcher != installed);
+                links.push(installed);
+            } else if !launchers.contains(&installed) {
                 launchers.push(installed);
             }
         }
@@ -165,6 +177,7 @@ impl Watch {
             home: home.clone(),
             harness,
             launchers,
+            links,
             folders,
             files,
             keychain: None,
@@ -189,6 +202,11 @@ impl Watch {
                 .launchers
                 .iter()
                 .map(|path| (path.clone(), Launcher::look(path)))
+                .collect(),
+            links: self
+                .links
+                .iter()
+                .map(|path| (path.clone(), Link::look(path)))
                 .collect(),
             folders: self
                 .folders
@@ -285,10 +303,43 @@ impl Launcher {
     }
 }
 
+/// A launcher looked at as a link alone, as `lstat` says it: never followed, so nothing it ends
+/// at is touched. A re-point makes another link (another number, time or length).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Link {
+    is_link: bool,
+    size: u64,
+    modified: Option<std::time::SystemTime>,
+    /// The file's device and number, where the system says them.
+    number: Option<(u64, u64)>,
+}
+
+impl Link {
+    /// What is at `path`, none where nothing is.
+    fn look(path: &Owned) -> Option<Self> {
+        path.require_watch_path("launcher link lookup");
+        let found = path.lstat().ok()?;
+        #[cfg(unix)]
+        let number = {
+            use std::os::unix::fs::MetadataExt as _;
+            Some((found.dev(), found.ino()))
+        };
+        #[cfg(not(unix))]
+        let number = None;
+        Some(Self {
+            is_link: found.file_type().is_symlink(),
+            size: found.len(),
+            modified: found.modified().ok(),
+            number,
+        })
+    }
+}
+
 /// The owner's launchers and install folders at a moment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Seen {
     launchers: BTreeMap<Owned, Launcher>,
+    links: BTreeMap<Owned, Option<Link>>,
     folders: BTreeMap<Owned, Option<BTreeSet<String>>>,
     files: BTreeMap<Owned, Option<String>>,
     /// The names of Claude Code's Keychain items; none where they were not listed.
@@ -325,6 +376,14 @@ impl Seen {
                     .map_or("none", |bytes| &bytes.hash[..12.min(bytes.hash.len())]);
                 format!("{} {hash}", shown(path, home))
             })
+            .chain(
+                self.links
+                    .iter()
+                    .filter(|(_, link)| link.is_some())
+                    .map(|(path, _)| {
+                        format!("{} (as a link, never followed)", shown(path, home))
+                    }),
+            )
             .collect::<Vec<_>>();
         if present.is_empty() {
             "none is installed".to_owned()
@@ -389,6 +448,21 @@ impl Seen {
             } else if was.ends_at == now.ends_at && was.bytes != now.bytes {
                 let end = now.ends_at.as_ref().unwrap_or(path);
                 found.push(format!("{} is not as it was", shown(end, home)));
+            }
+        }
+        for (path, was) in &self.links {
+            let Some(now) = after.links.get(path) else {
+                continue;
+            };
+            let name = shown(path, home);
+            match (was, now) {
+                (None, None) => {}
+                (Some(_), None) => found.push(format!("{name} is gone")),
+                (None, Some(_)) => found.push(format!("{name} was made")),
+                (Some(was), Some(now)) if was != now => found.push(format!(
+                    "{name} is not the link it was (looked at as a link alone, never followed)"
+                )),
+                (Some(_), Some(_)) => {}
             }
         }
         for (folder, was) in &self.folders {

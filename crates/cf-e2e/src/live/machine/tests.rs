@@ -960,6 +960,31 @@ fn a_harness_the_run_is_told_to_do_without_is_left_out_of_every_seat_though_the_
 
 /// T-931 P2-2: a run with no home to look for a login in cannot run a harness, as
 /// `installed` refuses it; it is not taken for one that can.
+/// T-2462 finding 15: whether a machine lacks Pi is asked of Node and npm alone. The home is not
+/// asked for, so nothing of `~/.pi` is looked at before the run takes its one seed of it.
+#[test]
+fn whether_a_machine_lacks_pi_asks_for_node_and_npm_alone() {
+    let asked = std::cell::RefCell::new(Vec::new());
+    let all_there = |program: &str| {
+        asked.borrow_mut().push(program.to_owned());
+        None
+    };
+    let no_environment = |name: &str| -> Option<String> {
+        panic!("{name} was asked of the environment for Pi");
+    };
+    assert_eq!(
+        lacks_with(Harness::Pi, &all_there, &no_environment, false),
+        None
+    );
+    assert_eq!(asked.borrow().as_slice(), ["node", "npm"]);
+    // The first one that is not there is what is said, in the kit's own sentence.
+    let no_npm = |program: &str| (program == "npm").then(|| "no npm".to_owned());
+    assert_eq!(
+        lacks_with(Harness::Pi, &no_npm, &no_environment, false),
+        Some(crate::live::pi_said::PiSaid::NoProgram { program: "npm" }.to_string())
+    );
+}
+
 #[test]
 fn a_harness_with_no_home_to_log_in_at_is_one_the_machine_lacks() {
     let why = login_lacks(Harness::Muse, None, None, false).expect("lacking");

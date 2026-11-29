@@ -314,18 +314,47 @@ fn codex_is_watched_where_the_kit_runs_it_and_nowhere_in_a_home_that_is_its_own_
         ))]
     );
     assert!(watch.folders.is_empty() && watch.files.is_empty());
-    let pi = Watch::of(
-        Harness::Pi,
-        Path::new("/opt/homebrew/bin/pi"),
-        home.0.path(),
+}
+
+/// T-2462 finding 15, the check's probe q1 on a decoy home: the kit never starts the machine's Pi
+/// launcher, so a rig that seats Pi looks at the owner's `~/.local/bin/pi` as a link and at
+/// nothing it ends at, which the installer keeps inside `~/.pi`.
+#[test]
+fn a_pi_seats_guard_looks_at_the_owners_launcher_as_a_link_and_at_nothing_it_ends_at() {
+    let home = OwnerHome::new();
+    let end = ".pi/install/current/bin/pi-launcher.sh";
+    home.write(end, "#!/bin/sh\n# the decoy's managed launcher\n");
+    home.link(".local/bin/pi", &home.path(end));
+    home.write("run-root/bin/pi", "#!/bin/sh\nexit 0\n");
+    let watch = Watch::of(Harness::Pi, &home.path("run-root/bin/pi"), home.0.path());
+    let seen = watch.look();
+    let said = format!("{seen:?}");
+    assert!(
+        !said.contains("pi-launcher"),
+        "the end of the link was looked at: {said}"
     );
+    // What it ends at changes, or the folder of Pi's is gone: neither is looked at.
+    home.write(end, "#!/bin/sh\n# another launcher\n");
+    let source = crate::door::source::Source::from(home.0.path());
+    let found = seen.changes_to(&watch.look(), &source);
+    assert!(found.is_empty(), "{found:?}");
+    crate::door::rename(home.path(".pi"), home.path("moved")).unwrap();
+    let found = seen.changes_to(&watch.look(), &source);
+    assert!(found.is_empty(), "{found:?}");
+    // The link itself re-pointed (an installer's `ln -sfn`), or gone, is a change.
+    home.link(".local/bin/pi", &home.path("elsewhere/pi"));
+    let found = seen.changes_to(&watch.look(), &source);
     assert_eq!(
-        pi.launchers,
-        [
-            PathBuf::from("/opt/homebrew/bin/pi"),
-            home.path(".local/bin/pi")
-        ]
-        .map(crate::door::source::Source::from)
+        found,
+        ["~/.local/bin/pi is not the link it was (looked at as a link alone, never followed)"]
+    );
+    crate::door::rename(home.path(".local/bin/pi"), home.path("taken")).unwrap();
+    let found = seen.changes_to(&watch.look(), &source);
+    assert_eq!(found, ["~/.local/bin/pi is gone"]);
+    let summary = seen.summary(&source);
+    assert!(
+        summary.contains("~/.local/bin/pi (as a link, never followed)"),
+        "{summary}"
     );
 }
 

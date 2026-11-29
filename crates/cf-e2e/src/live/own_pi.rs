@@ -590,7 +590,7 @@ impl OwnPi {
 
     /// Step 5's question: the launcher asked `--version` once, in a ground, saying the pin's
     /// version.
-    fn say_its_version(own: &Arc<OwnPi>) -> Result<()> {
+    pub(crate) fn say_its_version(own: &Arc<OwnPi>) -> Result<()> {
         let ground = own.ground()?;
         let ran = Run::pi(own, &ground).arg("--version").run()?;
         let said = ran.stdout.lines().next().unwrap_or_default().trim();

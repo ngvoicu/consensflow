@@ -629,6 +629,59 @@ fn a_failed_version_read_keeps_pis_code_and_streams_masked_in_the_report_folder(
     assert!(!kept.contains("T2459MARK"), "{kept}");
 }
 
+/// T-2462 finding 16: an install that fails at its version read, after the guard's first look,
+/// ends the run on the guard's line, though no home of Pi's was made.
+#[test]
+fn a_version_read_that_fails_ends_the_run_on_the_guards_line() {
+    // A decoy home of the test's own, inside its stand-in run, which the guard looks at.
+    let home = crate::door::made("t-pi-owner-").unwrap();
+    crate::door::write(
+        home.path().join(".pi/agent/auth.json"),
+        "{\"openrouter\":{\"type\":\"api_key\",\"key\":\"sk-or-decoy-key\"}}",
+    )
+    .unwrap();
+    let (made, base) = test_base();
+    let root = Root::made_in(&base, "t-pi-root").unwrap();
+    let script = made.path().join("cli.sh");
+    crate::door::write(&script, "echo 0.0.1\nexit 3\n").unwrap();
+    let model = "openrouter/x".to_owned();
+    let lasting = std::time::Duration::from_secs(3600);
+    let reports = made.path().join("reports");
+    let (failed, said) = crate::live::capturing(|| {
+        crate::live::pi_kept::keeping_in(&reports, || {
+            let before = crate::live::isolation::Isolation::pi_before_on(
+                home.path(),
+                home.path().join(".pi/agent"),
+                std::slice::from_ref(&model),
+                lasting,
+            )
+            .unwrap();
+            crate::live::machine::installed_with(
+                || {
+                    let own =
+                        OwnPi::with_launcher(pin(), root.clone(), Path::new("/bin/sh"), &script)?;
+                    OwnPi::say_its_version(&own)?;
+                    Ok(own)
+                },
+                before,
+                home.path(),
+                crate::door::source::Source::from(home.path()),
+                model.clone(),
+                lasting,
+            )
+            .map(|_| ())
+            .unwrap_err()
+            .to_string()
+        })
+    });
+    assert!(failed.contains("did not say"), "{failed}");
+    let guard: Vec<&String> = said
+        .iter()
+        .filter(|line| line.contains("the guard found the owner's Pi folder as it was"))
+        .collect();
+    assert_eq!(guard.len(), 1, "{said:?}");
+}
+
 /// T-2455 finding 14: with `--keep` the run's Pi root stays, marked kept so that no sweep takes it,
 /// and no copy of a login is left in it: the windows' home and the install's own login are gone.
 #[test]

@@ -953,6 +953,110 @@ fn the_pi_guards_first_look_is_before_the_install_and_the_login_file_is_opened_o
     );
 }
 
+/// The guard's line, said once: that the owner's Pi folder was as it was.
+const AS_IT_WAS: &str = "pi: the guard found the owner's Pi folder as it was";
+
+/// The lines of `said` the guard's own.
+fn guard_lines(said: &[String]) -> Vec<&String> {
+    said.iter()
+        .filter(|line| {
+            line.starts_with("pi: ") && line.to_ascii_lowercase().contains("the guard found")
+        })
+        .collect()
+}
+
+/// T-2462 finding 16: once the guard took its first look, its end look and its line run on every
+/// way out. An install that fails at its version read leaves the run before any home of Pi's is
+/// made, with the first look alone held.
+#[test]
+fn a_run_that_ends_before_its_pi_home_is_made_still_says_the_guards_line() {
+    let owner = Owner::new();
+    let ((), said) = crate::live::capturing(|| {
+        let before = owner.pi_before("openrouter/x", hours(1));
+        drop(before);
+    });
+    let lines = guard_lines(&said);
+    assert_eq!(lines.len(), 1, "{said:?}");
+    assert!(lines[0].starts_with(AS_IT_WAS), "{said:?}");
+}
+
+/// T-2462 finding 16: a first look whose seed is refused ends on the guard's line too.
+#[test]
+fn a_refused_seed_ends_on_the_guards_line() {
+    let owner = Owner::new();
+    // No login of the run's provider is kept: the one read of the login file refuses.
+    crate::door::write(owner.path(".pi/agent/auth.json"), "{}").unwrap();
+    let ((), said) = crate::live::capturing(|| {
+        assert!(Isolation::pi_before_on(
+            owner.home.path(),
+            owner.path(".pi/agent"),
+            &["openrouter/x".to_owned()],
+            hours(1),
+        )
+        .is_err());
+    });
+    assert_eq!(guard_lines(&said).len(), 1, "{said:?}");
+}
+
+/// T-2462 finding 16: a home of the windows' that cannot be made (its folder's place is a file)
+/// ends on the guard's line, said once, though no home was made to compare.
+#[test]
+fn a_windows_home_that_cannot_be_made_ends_on_the_guards_line() {
+    let owner = Owner::new();
+    let (ended, said) = crate::live::capturing(|| {
+        let before = owner.pi_before("openrouter/x", hours(1));
+        let mut isolation = owner.pi_seen(before, "openrouter/x", hours(1));
+        let in_the_way = owner.parent.path().join("a-file");
+        crate::door::write(&in_the_way, "").unwrap();
+        isolation.parent = in_the_way;
+        assert!(isolation.vars().is_err(), "the home was made");
+        let ended = isolation.finish();
+        drop(isolation);
+        ended
+    });
+    assert!(ended.is_ok(), "{ended:?}");
+    let lines = guard_lines(&said);
+    assert_eq!(lines.len(), 1, "{said:?}");
+    assert!(lines[0].starts_with(AS_IT_WAS), "{said:?}");
+}
+
+/// T-2462 finding 16: a panic between the first look and the run's end says the guard's line as it
+/// unwinds, and a change made meanwhile is in it.
+#[test]
+fn a_panic_after_the_first_look_still_says_what_the_guard_found() {
+    let owner = Owner::new();
+    let (caught, said) = crate::live::capturing(|| {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _before = owner.pi_before("openrouter/x", hours(1));
+            crate::door::write(owner.path(".pi/agent/settings.json"), "written meanwhile")
+                .unwrap();
+            panic!("a case that panics");
+        }))
+    });
+    assert!(caught.is_err());
+    let lines = guard_lines(&said);
+    assert_eq!(lines.len(), 1, "{said:?}");
+    assert!(
+        lines[0].contains("settings.json is not as it was"),
+        "{said:?}"
+    );
+}
+
+/// T-2462 finding 16: a run that ends on [`Isolation::finish`] says the guard's line once: its
+/// drop adds none.
+#[test]
+fn a_finished_pi_home_says_the_guards_line_once() {
+    let owner = Owner::new();
+    let ((), said) = crate::live::capturing(|| {
+        let before = owner.pi_before("openrouter/x", hours(1));
+        let isolation = owner.pi_seen(before, "openrouter/x", hours(1));
+        isolation.made_at(at(NOW)).unwrap();
+        isolation.finish().unwrap();
+        drop(isolation);
+    });
+    assert_eq!(said, [PI_AS_IT_WAS], "{said:?}");
+}
+
 #[test]
 fn t1744_codex_guard_names_changed_tables_and_compares_the_runs_config_without_values() {
     let owner = Owner::new();

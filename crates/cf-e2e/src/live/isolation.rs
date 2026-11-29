@@ -433,14 +433,90 @@ pub struct Isolation {
     /// The seed as it was read and judged before the install, held in memory ([`PiBefore`]):
     /// the home is given it, judged again, and the owner's login file is not opened again.
     held_seed: Option<String>,
+    /// The end look owed to a first look taken before the install ([`PiEnd`]).
+    end: Option<PiEnd>,
+}
+
+/// The guard's end look at the owner's Pi folder, owed from the first one: the first look and the
+/// Pi processes outside the run then, held until the end look has been taken and its line said.
+/// That is on every way out of a run once the first look was taken (T-2462 finding 16): by
+/// [`Isolation::finish`] where the run ends on it, else when this is dropped, a refused seed, a
+/// failed install, a home that cannot be made and an unwinding panic included.
+struct PiEnd {
+    owner_home: Owned,
+    watched: Vec<Owned>,
+    login_watched: Vec<Owned>,
+    roles: Vec<(Owned, &'static str)>,
+    first: Seen,
+    independent: Vec<super::members::Identity>,
+    said: std::sync::atomic::AtomicBool,
+}
+
+impl PiEnd {
+    /// The first look at the files `plan` watches, of the owner whose home is `owner_home`.
+    fn first_look_at(owner_home: &Owned, plan: &Plan) -> Self {
+        let first = Seen::look(&plan.watched, None, &plan.login_watched);
+        let independent = attribution::now(&super::members::ThisMachine, Harness::Pi.name());
+        Self {
+            owner_home: owner_home.clone(),
+            watched: plan.watched.clone(),
+            login_watched: plan.login_watched.clone(),
+            roles: plan.roles.clone(),
+            first,
+            independent,
+            said: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    /// The end look where no home of the run's was made to compare as well: its line, said, and
+    /// an error naming what changed.
+    fn look_and_say(&self) -> Result {
+        self.said.store(true, std::sync::atomic::Ordering::SeqCst);
+        let now = Seen::look(&self.watched, None, &self.login_watched);
+        let mut touched = self.first.changes_named(&now, &|file| {
+            named_by(&self.roles, &self.owner_home, file)
+        });
+        if touched.is_empty() {
+            super::said(PI_FOLDER_AS_IT_WAS);
+            return Ok(());
+        }
+        touched.push(attribution::say(
+            Harness::Pi.name(),
+            &self.independent,
+            &attribution::now(&super::members::ThisMachine, Harness::Pi.name()),
+        ));
+        let said = pi_changed(&touched, &[]);
+        super::said(&said);
+        Err(Error::Daemon(said))
+    }
+}
+
+impl Drop for PiEnd {
+    fn drop(&mut self) {
+        if !self.said.load(std::sync::atomic::Ordering::SeqCst) {
+            // A drop fails nothing: the line is what a run that is already ending says.
+            let _ = self.look_and_say();
+        }
+    }
+}
+
+/// What a run calls the watched `file`: its role where `roles` names one (Pi's), else its path
+/// below `~`.
+fn named_by(roles: &[(Owned, &'static str)], owner_home: &Owned, file: &Owned) -> String {
+    roles
+        .iter()
+        .find(|(watched, _)| watched == file)
+        .map_or_else(
+            || watch::shown(file, owner_home),
+            |(_, role)| (*role).to_owned(),
+        )
 }
 
 /// What a run takes of the account's Pi before anything of Pi is installed or started (K4
 /// section 3): the guard's first look at the account's Pi folder, by metadata alone; the Pi
 /// processes outside the run; and the seed, from the one read of the login file, held in memory.
 pub struct PiBefore {
-    owner: Seen,
-    independent: Vec<super::members::Identity>,
+    end: PiEnd,
     seed: String,
     kind: super::pi_said::LoginKind,
 }
@@ -536,9 +612,9 @@ impl Isolation {
         run: Duration,
     ) -> Result<PiBefore> {
         let made = Self::pi_on(home, agent, models, run);
-        // The first look, before the read: nothing of Pi has been installed or started yet.
-        let owner = made.look();
-        let independent = attribution::now(&super::members::ThisMachine, Harness::Pi.name());
+        // The first look, before the read: nothing of Pi has been installed or started yet. From
+        // here every way out says what the guard found, a refusal of the seed's among them.
+        let end = PiEnd::first_look_at(&made.owner_home, &made.plan);
         let now = jiff::Timestamp::now().as_millisecond();
         let mut seed = None;
         for each in &made.plan.seeds {
@@ -561,12 +637,7 @@ impl Isolation {
                 }
             }
         }
-        Ok(PiBefore {
-            owner,
-            independent,
-            seed,
-            kind,
-        })
+        Ok(PiBefore { end, seed, kind })
     }
 
     /// The home of the run's own Pi `own`, in its root, given what the run took of the owner's Pi
@@ -604,8 +675,10 @@ impl Isolation {
         *made
             .first_look
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some((before.owner, before.independent));
+            .unwrap_or_else(PoisonError::into_inner) =
+            Some((before.end.first.clone(), before.end.independent.clone()));
         made.held_seed = Some(before.seed);
+        made.end = Some(before.end);
         made
     }
 
@@ -676,6 +749,7 @@ impl Isolation {
             said: Mutex::new(Vec::new()),
             first_look: Mutex::new(None),
             held_seed: None,
+            end: None,
         }
     }
 
@@ -948,14 +1022,7 @@ impl Isolation {
     /// What a run calls the watched `file`: its role where the plan names one (Pi's), else its
     /// path below `~`.
     fn named(&self, file: &Owned) -> String {
-        self.plan
-            .roles
-            .iter()
-            .find(|(watched, _)| watched == file)
-            .map_or_else(
-                || watch::shown(file, &self.owner_home),
-                |(_, role)| (*role).to_owned(),
-            )
+        named_by(&self.plan.roles, &self.owner_home, file)
     }
 
     fn look(&self) -> Seen {
@@ -1102,6 +1169,18 @@ impl HarnessHome for Isolation {
     }
 
     fn finish(&self) -> Result {
+        if let Some(end) = &self.end {
+            // No home was made: nothing to compare but the owner's Pi folder.
+            if self
+                .made
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_none()
+            {
+                return end.look_and_say();
+            }
+            end.said.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
         let (touched, refreshed) = self.findings();
         if touched.is_empty() && refreshed.is_empty() {
             if let Some(evidence) = self.evidence() {
@@ -1131,9 +1210,21 @@ const fn proper(harness: Harness) -> &'static str {
     }
 }
 
+/// The first part of both lines of an unchanged folder.
+macro_rules! pi_folder_as_it_was {
+    () => {
+        "pi: the guard found the owner's Pi folder as it was from before the install to the end, by the metadata alone of its login file (auth.json), settings.json, models.json, mcp-auth.json and the sessions folder, none of them read or listed"
+    };
+}
 /// The guard's one line of a run that left the owner's Pi folder as it was (K4 sections 3 and 6):
 /// fixed words, naming no path.
-pub const PI_AS_IT_WAS: &str = "pi: the guard found the owner's Pi folder as it was from before the install to the end, by the metadata alone of its login file (auth.json), settings.json, models.json, mcp-auth.json and the sessions folder, none of them read or listed; the copy of the login in the run's home is as it was copied";
+pub const PI_AS_IT_WAS: &str = concat!(
+    pi_folder_as_it_was!(),
+    "; the copy of the login in the run's home is as it was copied"
+);
+
+/// [`PI_AS_IT_WAS`] of a run that made no home to compare a copy of the login in.
+pub const PI_FOLDER_AS_IT_WAS: &str = pi_folder_as_it_was!();
 
 /// The guard's one line of a run that changed the owner's Pi folder, or whose Pi wrote its copy of
 /// the login again: fixed words, each change a role of the closed list ([`PI_WATCHED`]) with how
