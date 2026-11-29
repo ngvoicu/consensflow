@@ -337,7 +337,7 @@ mod tests {
         }
         assert_eq!(
             log.ran_on().as_deref(),
-            Some("the windows ran on: claude haiku; pi openrouter/meta/muse-spark-1.3")
+            Some("the windows ran on: claude haiku; pi openai/gpt-5.6-luna")
         );
     }
 
@@ -374,7 +374,7 @@ mod tests {
         );
         assert_eq!(
             model_of(Harness::Pi, Some("sonnet"), &cheap()),
-            "openrouter/meta/muse-spark-1.3"
+            "openai/gpt-5.6-luna"
         );
         assert_eq!(
             agent_of(Harness::Devin, Some("x"), &cheap())["effort"],
