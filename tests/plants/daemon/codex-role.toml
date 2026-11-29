@@ -955,8 +955,10 @@ runs = ["engine-role-change"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/windows.rs"
-find = '''        let message = message.filter(|message| !settled.contains(&message.id));'''
-replace = '''        let _ = &settled;'''
+find = '''            .filter(|message| !settled.contains(&message.id))
+'''
+replace = '''            .filter(|_| !settled.is_empty() || settled.is_empty())
+'''
 
 # Whether a window goes on with its conversation is decided before the role is compared with the
 # conversation's (the harness's no opens it afresh, which begins with the role it has).

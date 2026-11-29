@@ -68,7 +68,7 @@ use cf_ledger::{
     RESUME_WORDS,
 };
 
-use crate::dispatcher::Dispatcher;
+use crate::dispatcher::{is_lead, Dispatcher};
 use crate::handoff::is_handoff;
 use crate::runtime::returning;
 use crate::seams::EngineError;
@@ -145,8 +145,8 @@ impl Drop for Closing {
 /// cut goes.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Coming {
-    /// The chief's.
-    Chief,
+    /// A coordinator's: the chief's, or a lead's.
+    Coordinator,
     /// A member's, with the one task it holds at work or waiting, and the stops
     /// its window had paid (`stop_of`), read before anything of its return waits:
     /// it comes back only while no stop was asked of it since
@@ -176,8 +176,8 @@ impl Coming {
             None => cut_turn_unquoted(turn.at.as_deref()),
         });
         match (self, turn) {
-            (Coming::Chief, None) => format!("{CHIEF_CUT}. {RESUME_WORDS}"),
-            (Coming::Chief, Some(turn)) => format!("{CHIEF_CUT}: {turn}. {RESUME_WORDS}"),
+            (Coming::Coordinator, None) => format!("{CHIEF_CUT}. {RESUME_WORDS}"),
+            (Coming::Coordinator, Some(turn)) => format!("{CHIEF_CUT}: {turn}. {RESUME_WORDS}"),
             (Coming::Member { task, .. }, None) => continuation(*task),
             (Coming::Member { task, .. }, Some(turn)) => continuation_in(*task, &turn),
         }
@@ -188,7 +188,7 @@ impl Coming {
     /// window that never came: a member's names its one task.
     fn told_in(&self, body: &str) -> bool {
         match self {
-            Coming::Chief => body.starts_with(CHIEF_CUT),
+            Coming::Coordinator => body.starts_with(CHIEF_CUT),
             Coming::Member { task, .. } => continuation_tasks(body) == Some(vec![*task]),
         }
     }
@@ -196,7 +196,7 @@ impl Coming {
     /// The task the note is about: a member's, the chief's none.
     pub(crate) fn task(&self) -> Option<i64> {
         match self {
-            Coming::Chief => None,
+            Coming::Coordinator => None,
             Coming::Member { task, .. } => Some(*task),
         }
     }
@@ -273,8 +273,8 @@ impl Dispatcher {
 
     /// The human's Resume: the project is open, with the tasks its suspension
     /// paused at work again (the ledger's write), and its chief comes back on its
-    /// conversation, and then each member with a task at work or waiting, on its
-    /// own. A window comes up apart from this call, and what waits for it is
+    /// conversation, then each lead on its own, and then each member with a task at work or
+    /// waiting. A window comes up apart from this call, and what waits for it is
     /// delivered once it is up. A Close of the project still under way ends
     /// first ([`Closings`]), and one that comes while the start settles what was
     /// on its way waits for that too: the Resume answers once it has resumed.
@@ -299,10 +299,16 @@ impl Dispatcher {
                 .await?;
         }
         let at_work = self.at_work(&resumed)?;
-        if let Some(chief) = resumed.participants.iter().find(|p| p.seat().is_chief()) {
-            // The human asks for the chief now: a chief that failed before is tried at once.
-            self.record_of(chief.id).window.borrow_mut().relaunch = None;
-            self.open_soon(chief.id, Some(Coming::Chief)).await;
+        // The chief, then each lead by id (the order the project's participants are in), an
+        // idle one too: a launch is asked for in that order and comes up apart, so a harness
+        // that hangs holds no sibling.
+        let chief = resumed.participants.iter().find(|p| p.seat().is_chief());
+        let leads = resumed.participants.iter().filter(|p| is_lead(p));
+        for coordinator in chief.into_iter().chain(leads) {
+            // The human asks for it now: one that failed before is tried at once.
+            self.record_of(coordinator.id).window.borrow_mut().relaunch = None;
+            self.open_soon(coordinator.id, Some(Coming::Coordinator))
+                .await;
         }
         for (participant, coming) in at_work {
             self.open_soon(participant, Some(coming)).await;
@@ -376,11 +382,10 @@ impl Dispatcher {
         Ok((told != Some(false)).then_some(current))
     }
 
-    /// The participants other than the chief and the human that hold a task at
-    /// work or waiting, each as its window comes back: with that task, and the
-    /// stops its window had paid, read with it, before anything of the Resume
-    /// waits. A window comes back for one task: the write that opened the project
-    /// left none at work of a window that holds several (`cf_ledger`'s
+    /// The members that hold a task at work or waiting, each as its window comes back:
+    /// with that task, and the stops its window had paid, read with it, before anything
+    /// of the Resume waits. A window comes back for one task: the write that opened the
+    /// project left none at work of a window that holds several (`cf_ledger`'s
     /// `resume_with_project` pauses them, for the chief to resume one by one). A
     /// member whose agent is gone from the human's agents opens no window:
     /// its work goes back to the board at the next pass, as it does whenever it is

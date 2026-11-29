@@ -670,13 +670,12 @@ runs = ["chm-dispatcher"]
 [[plant.edit]]
 file = "crates/cf-engine/src/chief_model.rs"
 find = '''            if let Some(delivering) = delivering {
-                self.give_back(
-                    delivering.message,
-                    "the chief's model is gone and its harness has no other",
-                )?;
+                self.give_back(delivering.message, &gone_and_no_other)?;
             }
+            self.changed();
 '''
-replace = ''
+replace = '''            self.changed();
+'''
 
 [[plant]]
 name = 'chief: a chief may name no model'

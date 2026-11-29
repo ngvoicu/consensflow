@@ -28,6 +28,7 @@ use crate::handoff::name_of;
 use crate::record::Record;
 use crate::role_change::Prelude;
 use crate::runtime::returning;
+use crate::scheduler::what_it_is;
 use crate::seams::EngineError;
 use crate::shown::mask::mask;
 use crate::shown::Shown;
@@ -376,6 +377,54 @@ impl Dispatcher {
     /// The chief's window closed before its first message showed, and the
     /// project closes with it as it does when the human closes the chief:
     /// the human is told why, where the host said.
+    /// The human is told once of a lead's window that went by itself: it closed nothing
+    /// else, what waits for it and the tasks it still holds, and that it opens again when a
+    /// message is due to it.
+    pub(crate) fn tell_lead_closed(
+        &self,
+        project: &ProjectView,
+        lead: &ParticipantView,
+    ) -> Result<(), EngineError> {
+        let waiting: Vec<String> = self
+            .seams
+            .ledger
+            .borrow()
+            .pending(lead.id)?
+            .iter()
+            .map(|message| {
+                format!(
+                    "m-{} ({})",
+                    message.id,
+                    what_it_is(&message.kind, message.task_number)
+                )
+            })
+            .collect();
+        let held: Vec<String> = self
+            .active_work(project, lead)?
+            .iter()
+            .map(|task| format!("T-{}", task.number))
+            .collect();
+        let mut said = format!("@{}'s window closed.", lead.handle);
+        if !waiting.is_empty() {
+            said.push_str(&format!(" Waiting for it: {}.", waiting.join(", ")));
+        }
+        if !held.is_empty() {
+            said.push_str(&format!(" It still holds {}.", held.join(", ")));
+        }
+        said.push_str(" It opens again when a message is due to it.");
+        self.seams.ledger.borrow_mut().note(
+            project.id,
+            &NewNote {
+                from: None,
+                to: "human".to_owned(),
+                task: None,
+                body: said,
+            },
+        )?;
+        self.changed();
+        Ok(())
+    }
+
     pub(crate) fn tell_chief_closed(
         &self,
         project: &ProjectView,

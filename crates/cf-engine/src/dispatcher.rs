@@ -453,6 +453,32 @@ impl Dispatcher {
         self.project_now(project)
     }
 
+    /// The person reopens a lead's window on its pane (the page's `lead.reopen`, which the
+    /// page's step adds): it comes back on its own conversation with nothing to deliver.
+    pub async fn reopen_lead(
+        self: &Rc<Self>,
+        project: i64,
+        lead: i64,
+    ) -> Result<(), EngineError> {
+        let found = self.known_project(project)?;
+        require_open(&found)?;
+        if !found
+            .participants
+            .iter()
+            .any(|p| p.id == lead && is_lead(p))
+        {
+            return Err(EngineError::said(
+                "no-lead",
+                format!("no lead {lead} in this project"),
+            ));
+        }
+        // The person asks for it now: one that failed to start before is tried at once.
+        self.record_of(lead).window.borrow_mut().relaunch = None;
+        self.open_soon(lead, None).await;
+        self.changed();
+        Ok(())
+    }
+
     /// The human hides a session's terminal: a window they opened is theirs
     /// no longer, and closes as any session's once free and its turn settled.
     pub async fn hide_window(
@@ -1043,6 +1069,11 @@ impl Dispatcher {
         // a held task of its window stays held to the reset, as on main (T-2131). A pass moves
         // such a task on only where the turn that got through marks the member back first; the
         // exit does not.
+        // A lead's window is never collected, here or at a pass: only its own `cf task done`
+        // ends a feature, and words it said to the person before it went are no result.
+        if is_lead(participant) {
+            return Ok(());
+        }
         let owner = self.member_of(&project, participant);
         if self.is_out(&owner) {
             return Ok(());
@@ -1352,11 +1383,23 @@ impl Dispatcher {
                 && !own
                 && !up
                 && !launch_owed
-                && matches!(coming, Some(Coming::Chief))
+                && matches!(coming, Some(Coming::Coordinator))
             {
                 let cause = shown.after("the window ended before it was up");
                 self.launch_failed(&record, &project, &participant, None, &cause)?;
                 return Ok(());
+            }
+            // A lead's window that went by itself closes nothing else. One that never came
+            // up with what it was given is tried again at the backoff; one that did is a seat
+            // the person closed, which waits until a message is due to it.
+            if project.state == "open" && !own && !launch_owed && is_lead(&participant) {
+                if !up && at_launch {
+                    let cause = shown.after("the window ended before it was up");
+                    self.launch_failed(&record, &project, &participant, None, &cause)?;
+                    return Ok(());
+                }
+                record.window.borrow_mut().relaunch = None;
+                self.tell_lead_closed(&project, &participant)?;
             }
             if project.state == "open" && !own && !launch_owed && participant.seat().is_chief() {
                 self.seams
@@ -1584,6 +1627,13 @@ impl Dispatcher {
         Ok(())
     }
 
+    /// Whether `participant` is a lead that is out of quota now: no message due to it is
+    /// given a window (the leads design, section 6). The chief is not asked: it is opened as
+    /// it is today.
+    pub(crate) fn lead_is_out(&self, project: &ProjectView, participant: &ParticipantView) -> bool {
+        is_lead(participant) && self.is_out(&self.member_of(project, participant))
+    }
+
     /// One participant's step.
     async fn step(
         self: &Rc<Self>,
@@ -1614,6 +1664,11 @@ impl Dispatcher {
         if participant.seat().coordinates() && held_for_no_default(participant) {
             return Ok(());
         }
+        // A lead that is out waits: nothing due to it starts a launch, and its queue is its
+        // own. It comes back as the chief does, and then opens.
+        if self.lead_is_out(project, participant) {
+            return Ok(());
+        }
         // A chief whose window keeps failing to start is tried again ever more slowly.
         let relaunch_at = record.window.borrow().relaunch.map(|relaunch| relaunch.at);
         if relaunch_at.is_some_and(|at| at > self.now()) {
@@ -1633,7 +1688,7 @@ impl Dispatcher {
                 .relaunch
                 .is_some_and(|relaunch| relaunch.reopens);
         let first = if reopens {
-            self.cut_note(project, participant, &Coming::Chief)
+            self.cut_note(project, participant, &Coming::Coordinator)
                 .await?
                 .or(next)
         } else {
@@ -2552,6 +2607,11 @@ impl Dispatcher {
             listener();
         }
     }
+}
+
+/// Whether `participant` is a lead: a coordinator that is not the chief.
+pub(crate) fn is_lead(participant: &ParticipantView) -> bool {
+    participant.seat().coordinates() && !participant.seat().is_chief()
 }
 
 #[cfg(test)]

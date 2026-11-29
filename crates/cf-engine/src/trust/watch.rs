@@ -223,7 +223,7 @@ impl Dispatcher {
             && self.now() - w.began > NO_PROMPT_MS
         {
             w.told_no_prompt = true;
-            self.tell_no_prompt(w.project, w.record)?;
+            self.tell_no_prompt(w.project, w.participant, w.record)?;
         }
         Ok(())
     }
