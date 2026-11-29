@@ -281,16 +281,25 @@ fn named(path: &Path) -> Result {
     Ok(())
 }
 
+/// A folder to make for the account alone: mode 700 where the system has modes.
+fn private_folder_builder() -> fs::DirBuilder {
+    #[cfg(unix)]
+    {
+        let mut folder = fs::DirBuilder::new();
+        std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+        folder
+    }
+    #[cfg(not(unix))]
+    fs::DirBuilder::new()
+}
+
 /// [`made_dir`] for the account alone, from its first moment (mode 700 where the system has
 /// modes).
 pub fn made_dir_private(path: impl AsRef<Path>) -> Result {
     super::Door::init();
     let path = path.as_ref();
     named(path)?;
-    let mut folder = fs::DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
-    folder
+    private_folder_builder()
         .create(path)
         .map_err(|failed| there_already(path, failed, "folder"))?;
     super::register_folder(path);

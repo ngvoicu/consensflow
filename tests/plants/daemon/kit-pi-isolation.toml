@@ -1190,7 +1190,7 @@ platforms = ["macos", "linux"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/rig/report.rs"
-find = '''.map_or(Ok(()), |folder| crate::door::private_report_folder(folder))'''
+find = '''.map_or(Ok(()), crate::door::private_report_folder)'''
 replace = '''.map_or(Ok(()), |folder| crate::door::make_dir(folder))'''
 
 [[plant]]

@@ -219,7 +219,7 @@ impl Config {
     }
 
     /// The homes a rig built of this runs on, for a test of what they come to.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn isolated_homes(&self) -> &[Arc<dyn HarnessHome>] {
         &self.isolated
     }

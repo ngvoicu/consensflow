@@ -371,7 +371,7 @@ fn keep(root: &Path, case: &str, report: &str, folder: Option<&Path>) -> String 
     // the machine's own), and so is the file, from its first moment.
     let report = crate::live::pi_kept::masked_report(report);
     let wrote = folder
-        .map_or(Ok(()), |folder| crate::door::private_report_folder(folder))
+        .map_or(Ok(()), crate::door::private_report_folder)
         .and_then(|()| crate::door::made_file_private(&file))
         .and_then(|mut made| {
             use std::io::Write as _;
