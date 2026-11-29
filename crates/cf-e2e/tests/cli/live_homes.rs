@@ -54,7 +54,24 @@ const KIT: [&str; 5] = [
 
 /// The sources that name a variable of [`HOMES`] (or a copy of [`COPIES`]) outside the
 /// kit, each with the reason: a source with no reason is a home made by hand.
-const BY_HAND: [(&str, &str, &str); 29] = [
+const BY_HAND: [(&str, &str, &str); 32] = [
+    (
+        "crates/cf-e2e/src/live/agents.rs",
+        "CLAUDE_CONFIG_DIR",
+        "the direct read of Claude Code's models takes the rig's own config folder, and is refused \
+         unless the folder is one the run made (`isolated_env`)",
+    ),
+    (
+        "crates/cf-e2e/src/live/agents.rs",
+        "HOME",
+        "the same direct reads of a harness's models: HOME is the run's own harness home, checked \
+         to be one the run made, so that no omitted variable falls back to the person's home",
+    ),
+    (
+        "crates/cf-e2e/src/live/agents.rs",
+        "USERPROFILE",
+        "the same run-owned home, as Windows names it",
+    ),
     (
         "crates/cf-e2e/src/live/ask.rs",
         "HOME",
@@ -223,15 +240,9 @@ const BY_HAND: [(&str, &str, &str); 29] = [
 ];
 
 /// The exact constructions of the doors' own that name a variable of [`HOMES`]: a store the table
-/// lists to protect, the account's variables the renewal is given, the folder of a Pi renewal. Each is
-/// the text of one construction, never a file: any other naming in the same file is still a home made
-/// by hand.
-const DOORS_OWN: [(&str, &str, &str); 6] = [
-    (
-        "crates/cf-e2e/src/live/isolation/pi.rs",
-        "\"PI_CODING_AGENT_DIR\".to_owned(),",
-        "the renewal of Pi's login runs on the OWNER's own Pi folder (`agent`), by name, through the renewal's door: safe only because the renewal needs a test machine's marker, which an owner's account never has",
-    ),
+/// lists to protect, the account's variables the renewal is given. Each is the text of one
+/// construction, never a file: any other naming in the same file is still a home made by hand.
+const DOORS_OWN: [(&str, &str, &str); 5] = [
     (
         "crates/cf-e2e/src/live/renew.rs",
         "(\"HOME\".to_owned(), text.clone())",
