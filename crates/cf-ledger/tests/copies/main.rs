@@ -8,3 +8,4 @@
 mod fixture;
 mod migration;
 mod rows;
+mod views;

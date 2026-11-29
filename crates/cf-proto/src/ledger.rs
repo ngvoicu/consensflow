@@ -86,6 +86,73 @@ pub struct ParticipantView {
     /// that every other participant reads as it always did.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lead: Option<LeadView>,
+    /// The copy a session's window works in: none, and the project's folder. Said only where
+    /// there is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub copy: Option<CopyView>,
+}
+
+/// A copy of the project's code, a line of work's folder and branch, as far as it is named and
+/// made. Each field after the task is said once it is known.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CopyView {
+    /// The number of the task it was made for.
+    pub task: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// The commit it began at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made_at: Option<String>,
+    /// When the person removed its folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removed_at: Option<String>,
+}
+
+/// A project's switch of copies and the paths freed in a cancelled task's copy.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectCopies {
+    pub on: bool,
+    pub build_folders: Vec<String>,
+}
+
+/// What an accept brought: the commit, the branch it is in, and when.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BroughtView {
+    pub head: String,
+    pub into: String,
+    pub at: String,
+}
+
+/// A feature's owner's last look at what a landing would bring.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Looked {
+    pub head: String,
+    pub target: String,
+    pub branch: String,
+    pub at: String,
+}
+
+/// What a task that is a feature says besides its task.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FeatureView {
+    pub owner: String,
+    /// Who oversees it, read as the view is: the chief where there is one and it is not the
+    /// owner, else the person.
+    pub overseer: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy: Option<CopyView>,
+    /// Why it has no copy, where the project can have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_copy_because: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub looked: Option<Looked>,
 }
 
 /// What a lead leads, and whether it works with its own hands.
@@ -156,6 +223,9 @@ pub struct ProjectView {
     /// The person has the chief work itself; omitted while off.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub own_hands: bool,
+    /// The switch of copies and its build folders: said only where either is set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub copies: Option<ProjectCopies>,
 }
 
 impl ProjectView {
@@ -510,6 +580,21 @@ pub struct TaskView {
     /// which is every task a project with no lead holds, so those read as they always did.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub added_by: Option<String>,
+    /// The copy whose work its accept brings in. Said only where there is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub copy: Option<CopyView>,
+    /// Whether it was asked to work in the project's folder (`--here`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub here: bool,
+    /// What its accept brought. Said only once one did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub brought: Option<BroughtView>,
+    /// The feature it is under (`T-9`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub under: Option<String>,
+    /// What it says as a feature, where it is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feature: Option<FeatureView>,
 }
 
 /// A retry on its way for a task's window.
@@ -905,6 +990,7 @@ mod tests {
             member: Some("zeus".into()),
             session: Some("amber-pine".into()),
             lead: None,
+            copy: None,
         };
         assert_eq!(
             serde_json::to_string(&view).unwrap(),
@@ -946,6 +1032,7 @@ mod tests {
             member: None,
             session: None,
             lead: None,
+            copy: None,
         };
         assert_eq!(
             serde_json::to_string(&chief).unwrap(),

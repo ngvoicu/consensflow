@@ -180,6 +180,11 @@ pub fn task(number: i64, title: &str, assignee: Option<&str>, state: &str) -> Ta
         aside: None,
         retry: None,
         added_by: None,
+        copy: None,
+        here: false,
+        brought: None,
+        under: None,
+        feature: None,
     }
 }
 
@@ -225,6 +230,7 @@ pub fn seat(harness: Option<&str>, model: Option<&str>) -> ParticipantView {
         member: None,
         session: None,
         lead: None,
+        copy: None,
     }
 }
 
@@ -276,6 +282,7 @@ pub fn participant_of(row: &Value) -> ParticipantView {
         member: text(row, "member"),
         session: text(row, "session"),
         lead: None,
+        copy: None,
     }
 }
 
@@ -298,6 +305,7 @@ pub fn project_of(participants: Vec<ParticipantView>) -> ProjectView {
         advisor_tool: false,
         prompt_suggestion: false,
         own_hands: false,
+        copies: None,
     }
 }
 

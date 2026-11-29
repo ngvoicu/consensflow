@@ -89,6 +89,10 @@ pub(crate) struct ProjectRow {
     /// 0 (every project's until it is ticked) where they are launched with it switched off.
     pub(crate) prompt_suggestion: i64,
     pub(crate) own_hands: i64,
+    /// 1 where the project's tasks of a writing role take a copy each.
+    pub(crate) copies: i64,
+    /// The paths freed in a cancelled task's copy.
+    pub(crate) build_folders: Vec<String>,
 }
 
 impl ProjectRow {
@@ -111,6 +115,16 @@ impl ProjectRow {
             advisor_tool: row.get("advisor_tool")?,
             prompt_suggestion: row.get("prompt_suggestion")?,
             own_hands: row.get("own_hands")?,
+            copies: row.get("copies")?,
+            build_folders: row.get::<_, String>("build_folders").and_then(|text| {
+                serde_json::from_str(&text).map_err(|cause| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        0,
+                        rusqlite::types::Type::Text,
+                        Box::new(cause),
+                    )
+                })
+            })?,
         })
     }
 
@@ -510,6 +524,12 @@ pub(crate) fn project(store: &Store, id: i64) -> Result<Option<ProjectView>, Led
         advisor_tool: row.advisor_tool == 1,
         prompt_suggestion: row.prompt_suggestion == 1,
         own_hands: row.own_hands == 1,
+        copies: (row.copies == 1 || !row.build_folders.is_empty()).then_some(
+            cf_proto::ledger::ProjectCopies {
+                on: row.copies == 1,
+                build_folders: row.build_folders,
+            },
+        ),
     }))
 }
 
