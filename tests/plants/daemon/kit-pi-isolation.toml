@@ -1381,3 +1381,14 @@ file = "crates/cf-e2e/src/live/isolation.rs"
 find = '''    seen.unwrap_or_else(|| open_login(file))'''
 replace = '''    let _ = seen;
     open_login(file)'''
+
+[[plant]]
+name = "kit pi own, a Pi member's window: how a window reads a paste is asked as a start of Pi"
+meant = "a_pi_members_window_opens_on_the_runs_pi"
+runs = ["k4-rig"]
+platforms = ["macos", "linux"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/ask.rs"
+find = '''        .is_some_and(|op| STARTS_NOTHING.contains(&op));'''
+replace = '''        .is_some_and(|op| op == STARTS_NOTHING[3]);'''

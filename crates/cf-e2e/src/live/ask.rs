@@ -140,11 +140,18 @@ pub(crate) fn pi_helper_for(run: Run, body: &Value) -> Result<Run> {
     })
 }
 
+/// The questions that start nothing and need no program: what the adapter declares of a kind
+/// (how its window reads a paste, what empties its box, the key that stops its turn), and
+/// `found`, the lookup itself.
+const STARTS_NOTHING: [&str; 4] = ["silent_paste", "input", "interrupt", "found"];
+
 /// Whether `body` is a question whose answer starts Pi or names its program (a model read, a
 /// window's launch): its kind is Pi's, or it is Pi's launch.
 fn pi_question(body: &Value) -> Option<&'static str> {
-    // `found` is the lookup itself: it starts nothing, and is asked of no lookup first.
-    (body["op"] != "found" && (body["kind"] == "pi" || body["op"] == "pi_launch")).then_some("pi")
+    let starts_nothing = body["op"]
+        .as_str()
+        .is_some_and(|op| STARTS_NOTHING.contains(&op));
+    (!starts_nothing && (body["kind"] == "pi" || body["op"] == "pi_launch")).then_some("pi")
 }
 
 /// The helper of a Pi question, bound to the run's Pi (K4 section 2): the question's own final

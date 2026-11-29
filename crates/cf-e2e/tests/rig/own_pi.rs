@@ -6,9 +6,14 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
+use cf_e2e::live::ask;
 use cf_e2e::live::ground::{Base, Looks, Root};
+use cf_e2e::live::machine::Installed;
 use cf_e2e::live::own_pi::{pin, OwnPi, OwnPiHome};
+use cf_e2e::live::window::{Member, Open};
+use cf_e2e::live::{Harness, Log};
 use cf_e2e::rig::Rig;
 use serde_json::json;
 
@@ -129,6 +134,37 @@ fn a_pi_rig_whose_daemon_is_given_npm_config_or_a_node_preload_is_refused() -> O
         assert!(!refused.contains("somewhere"), "{refused}");
     }
     assert_eq!(lines(&log), Vec::<String>::new());
+    Ok(())
+}
+
+/// A Pi member's window opens on the run's Pi: asking how a harness reads a paste starts nothing,
+/// and needs no launcher (T-2471, on main since the kit's own Pi: the question carries no
+/// environment and was refused as a start of Pi's).
+#[test]
+fn a_pi_members_window_opens_on_the_runs_pi() -> Outcome {
+    ask::prepare()?;
+    let (_made, own, log) = run_pi()?;
+    let rig = Rig::start(
+        config()
+            .isolated(Arc::new(OwnPiHome(Arc::clone(&own))))
+            .also_on_path(own.bin())
+            .var("PI_OFFLINE", "1"),
+    )?;
+    let home = rig.var("HOME").unwrap_or_default().to_owned();
+    let install = Installed::at(Harness::Pi, own.launcher(), &home);
+    let window = Open::new(&rig, &install, "member", "member-pi")
+        .agent(json!({ "kind": "pi" }))
+        .member(Member::new("worker", "# ConsensFlow worker\nSay hello."))
+        .open(&Log::new("live member"))?;
+    let argv = window.argv().to_vec();
+    assert!(argv[0].ends_with("pi"), "{argv:?}");
+    // The run's Pi was started in its window, by the product's own launch.
+    rig.wait_for("the run's Pi to start", Duration::from_secs(30), || {
+        Ok(!lines(&log).is_empty())
+    })?;
+    window.kill();
+    drop(window);
+    rig.close()?;
     Ok(())
 }
 
