@@ -235,7 +235,8 @@ pub fn export_folder(named: Option<&str>, stem: &str) -> Result<Option<std::path
         return Ok(None);
     };
     let child = Path::new(named).join(crate::door::own_stem(stem));
-    crate::door::made_dir(&child)?;
+    // What a run keeps there are its windows' records: the account's alone, from its making.
+    crate::door::made_dir_private(&child)?;
     Ok(Some(child))
 }
 

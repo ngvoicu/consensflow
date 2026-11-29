@@ -84,7 +84,10 @@ fn keep(run: &Run, window: &Window, (case, when): (Case, &str), session: &str) -
         return Ok(());
     };
     if let Some(file) = transcript_file(&window.claude_config()?, session) {
-        cf_e2e::live::pi_kept::copy_record(&file, &folder.join(kept_name(case, when, session)))?;
+        let _ = cf_e2e::live::pi_kept::copy_record(
+            &file,
+            &folder.join(kept_name(case, when, session)),
+        )?;
     }
     Ok(())
 }

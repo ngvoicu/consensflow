@@ -169,8 +169,9 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<usize> {
             count += copy_tree(&entry.path(), &target)?;
         } else if entry.file_type()?.is_file() {
             // Masked and the account's alone: a record can quote a failed step (K4 section 6).
-            cf_e2e::live::pi_kept::copy_record(&entry.path(), &target)?;
-            count += 1;
+            if cf_e2e::live::pi_kept::copy_record(&entry.path(), &target)? {
+                count += 1;
+            }
         }
     }
     Ok(count)

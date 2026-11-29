@@ -184,8 +184,9 @@ fn keep_transcripts(members: &Members, agent: &str, folder: &Path) -> Result<Vec
         }
         if let Some(file) = live::claude::transcript_file(&members.claude_config()?, &session) {
             let to = folder.join(format!("{label}-{session}.jsonl"));
-            cf_e2e::live::pi_kept::copy_record(&file, &to)?;
-            kept.push(to);
+            if cf_e2e::live::pi_kept::copy_record(&file, &to)? {
+                kept.push(to);
+            }
         }
         sessions.push(session);
     }

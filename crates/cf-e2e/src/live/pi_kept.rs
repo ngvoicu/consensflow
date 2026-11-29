@@ -121,23 +121,40 @@ fn product_masked(text: &str) -> String {
     masked
 }
 
+/// The first bytes of a zstd frame, which Codex keeps an older rollout in (`.jsonl.zst`).
+const ZSTD: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
+
 /// Copies the record `from` to `to`, new, for a person to read: masked ([`masked_report`], a
-/// JSON line by its values, so that it stays one) and the account's alone. What is no text is
-/// copied as it is, the account's alone.
-pub fn copy_record(from: &Path, to: &Path) -> crate::Result {
+/// JSON line by its values, so that it stays one) and the account's alone; one kept compressed is
+/// read, masked and compressed again. Nothing leaves that the masker did not read: what is no
+/// text, or a compressed one that cannot be read, is not copied. Whether it was.
+pub fn copy_record(from: &Path, to: &Path) -> crate::Result<bool> {
     let bytes = crate::door::reads::read(from).map_err(crate::Error::file("read", from))?;
-    let kept = match String::from_utf8(bytes) {
-        Ok(text) => text
-            .split_inclusive('\n')
-            .map(masked_line)
-            .collect::<String>()
-            .into_bytes(),
-        Err(not_text) => not_text.into_bytes(),
+    let compressed =
+        bytes.starts_with(&ZSTD) || from.extension().is_some_and(|extension| extension == "zst");
+    let plain = if compressed {
+        zstd::stream::decode_all(bytes.as_slice()).ok()
+    } else {
+        Some(bytes)
+    };
+    let Some(Ok(text)) = plain.map(String::from_utf8) else {
+        super::said(&format!(
+            "a record that is no text, so that nothing could mask it, was not kept: {}",
+            from.file_name().unwrap_or_default().to_string_lossy()
+        ));
+        return Ok(false);
+    };
+    let masked: String = text.split_inclusive('\n').map(masked_line).collect();
+    let kept = if compressed {
+        zstd::stream::encode_all(masked.as_bytes(), 3).map_err(crate::Error::file("write", to))?
+    } else {
+        masked.into_bytes()
     };
     if let Some(folder) = to.parent() {
         crate::door::make_dir_private(folder)?;
     }
-    write_private(to, &kept)
+    write_private(to, &kept)?;
+    Ok(true)
 }
 
 /// `line` of a record, with its end, masked: as the JSON it is where it is some, else as text.
@@ -651,5 +668,40 @@ mod tests {
             !said.contains("hunter2pass") && !said.contains("abcdef"),
             "{said}"
         );
+    }
+
+    /// T-2473: a record kept compressed is read, masked and compressed again; one that is no
+    /// text, compressed or not, is not copied at all: nothing leaves that the masker did not
+    /// read.
+    #[test]
+    fn a_compressed_record_is_masked_inside_and_what_is_no_text_is_not_copied() {
+        const HELD: &str = "zq-compressed-held-value-with-no-shape";
+        hold(HELD);
+        let folder = crate::door::made("t-").unwrap();
+        let line = format!("{{\"type\":\"tool\",\"output\":\"said {HELD}\"}}\n");
+        let from = folder.path().join("rollout-x.jsonl.zst");
+        crate::door::write(&from, zstd::stream::encode_all(line.as_bytes(), 3).unwrap()).unwrap();
+        let to = folder.path().join("kept/rollout-x.jsonl.zst");
+        assert!(copy_record(&from, &to).unwrap());
+        let kept = std::fs::read(&to).unwrap();
+        let text = String::from_utf8(zstd::stream::decode_all(kept.as_slice()).unwrap()).unwrap();
+        assert!(
+            text.contains("\"type\":\"tool\"") && !text.contains(HELD),
+            "{text}"
+        );
+        for (name, bytes) in [
+            ("image.png", vec![0xff_u8, 0xfe, 0x00, 0x01]),
+            ("broken.jsonl.zst", vec![0x28_u8, 0xb5, 0x2f, 0xfd, 0x00]),
+            (
+                "packed.zst",
+                zstd::stream::encode_all([0xff_u8, 0xfe].as_slice(), 3).unwrap(),
+            ),
+        ] {
+            let from = folder.path().join(name);
+            crate::door::write(&from, bytes).unwrap();
+            let to = folder.path().join("kept").join(name);
+            assert!(!copy_record(&from, &to).unwrap(), "{name}");
+            assert!(!to.exists(), "{name} was copied");
+        }
     }
 }

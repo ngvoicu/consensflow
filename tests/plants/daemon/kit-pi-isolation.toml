@@ -46,6 +46,7 @@ k4-tools = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::own_pi
 k4-teardown = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::launcher::tests::links::a_run_launcher_replaced"]
 k4-words = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::tests::a_flag_given_more_than_once"]
 k4-identity = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "matrix::evidence::tests::a_runs_identity"]
+k4-export = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::tests::an_export_folder_is_private"]
 k4-home-guard = ["cargo", "test", "--offline", "-p", "cf-e2e", "--test", "cli", "live_homes::a_test_attribute"]
 
 [[plant]]
@@ -1418,3 +1419,28 @@ runs = ["k4-identity"]
 file = "crates/cf-e2e/src/matrix/evidence.rs"
 find = '''        self.write_json("checks.json", &rows)?;'''
 replace = '''        self.json("checks.json", &rows)?;'''
+
+[[plant]]
+name = "kit pi own, round 3 mend 2: a record that is no text is copied byte for byte"
+meant = "a_compressed_record_is_masked_inside_and_what_is_no_text_is_not_copied"
+runs = ["k4-kept-mask"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/pi_kept.rs"
+find = '''        return Ok(false);
+    };
+    let masked'''
+replace = '''        return crate::door::copy(from, to).map(|()| true);
+    };
+    let masked'''
+
+[[plant]]
+name = "kit pi own, round 3 mend 2: a run's export folder is for others to read"
+meant = "an_export_folder_is_private_from_its_making"
+runs = ["k4-export"]
+platforms = ["macos", "linux"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/mod.rs"
+find = '''    crate::door::made_dir_private(&child)?;'''
+replace = '''    crate::door::made_dir(&child)?;'''

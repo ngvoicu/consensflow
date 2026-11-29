@@ -600,3 +600,16 @@ fn what_a_run_says_holds_no_login_value_and_no_named_value() {
     );
     assert!(!said[0].contains("a b"), "{said:?}");
 }
+
+/// T-2473: the folder a run makes for what it keeps is the account's alone from its making.
+#[cfg(unix)]
+#[test]
+fn an_export_folder_is_private_from_its_making() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let named = crate::door::made("t-export-").unwrap();
+    let child = export_folder(Some(&named.path().display().to_string()), "claude")
+        .unwrap()
+        .unwrap();
+    let mode = std::fs::metadata(&child).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o700, "{}", child.display());
+}
