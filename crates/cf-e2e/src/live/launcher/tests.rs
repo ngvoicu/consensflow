@@ -246,11 +246,14 @@ fn the_hash_of_a_big_file_reads_it_whole_and_tells_two_files_of_one_size_apart()
     crate::door::write(&a, &bytes).unwrap();
     *bytes.last_mut().unwrap() = 8;
     crate::door::write(&b, &bytes).unwrap();
-    let (a, b) = (Bytes::of(&a).unwrap(), Bytes::of(&b).unwrap());
+    let (a, b) = (
+        Bytes::of(&a, &mut Vec::new()).unwrap(),
+        Bytes::of(&b, &mut Vec::new()).unwrap(),
+    );
     assert_eq!(a.size, b.size);
     assert_ne!(a.hash, b.hash);
     assert_eq!(a.hash.len(), 64);
-    assert!(Bytes::of(folder.path().join("missing")).is_none());
+    assert!(Bytes::of(folder.path().join("missing"), &mut Vec::new()).is_none());
 }
 
 #[test]

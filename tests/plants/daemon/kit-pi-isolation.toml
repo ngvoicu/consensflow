@@ -40,6 +40,7 @@ k4-evidence = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "matrix::e
 k4-keep-listing = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::own_pi::tests::a_root_that_cannot_be_listed"]
 k4-keep-files = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::own_pi::tests::a_kept_roots_other_files"]
 k4-own-home = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::machine::tests::a_case_on_its_own_home"]
+k4-unseen = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::launcher::tests::links::a_launcher_that_cannot_be_looked_at"]
 k4-home-guard = ["cargo", "test", "--offline", "-p", "cf-e2e", "--test", "cli", "live_homes::a_test_attribute"]
 
 [[plant]]
@@ -1270,3 +1271,27 @@ find = '''    installed.pi_guard = Some(isolation);
 '''
 replace = '''    drop(isolation);
 '''
+
+[[plant]]
+name = "kit pi own, review 4: a launcher that cannot be looked at is not installed"
+meant = "a_launcher_that_cannot_be_looked_at_fails_the_guard"
+runs = ["k4-unseen"]
+platforms = ["macos", "linux"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/launcher.rs"
+find = '''            if error.kind() != std::io::ErrorKind::NotFound {
+                unseen.push'''
+replace = '''            if false {
+                unseen.push'''
+
+[[plant]]
+name = "kit pi own, review 4: the owner's entries are looked at through their links alone"
+meant = "a_new_dangling_link_among_the_owners_pi_entries_is_a_change"
+runs = ["k4-end"]
+platforms = ["macos", "linux"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/isolation/watch.rs"
+find = '''    let found = match file.lstat() {'''
+replace = '''    let found = match file.meta() {'''

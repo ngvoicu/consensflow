@@ -1103,6 +1103,20 @@ fn a_finished_pi_home_says_the_guards_line_once() {
     assert_eq!(said, [PI_AS_IT_WAS], "{said:?}");
 }
 
+/// T-2471 finding 4: the five entries are looked at as entries, so a new dangling link where
+/// nothing was is a change.
+#[test]
+fn a_new_dangling_link_among_the_owners_pi_entries_is_a_change() {
+    let owner = Owner::new();
+    let models = owner.path(".pi/agent/models.json");
+    crate::door::rename(&models, owner.path(".pi/agent/models.taken")).unwrap();
+    let before = owner.pi_before("openrouter/x", hours(1));
+    crate::door::symlink(owner.path("nowhere"), &models).unwrap();
+    let isolation = owner.pi_seen(before, "openrouter/x", hours(1));
+    let said = isolation.finish().unwrap_err().to_string();
+    assert!(said.contains("models.json was made"), "{said}");
+}
+
 #[test]
 fn t1744_codex_guard_names_changed_tables_and_compares_the_runs_config_without_values() {
     let owner = Owner::new();

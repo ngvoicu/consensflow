@@ -398,3 +398,29 @@ fn a_launcher_made_by_a_guard_that_saw_none_is_named_made() {
         "{failed}"
     );
 }
+
+/// T-2471 finding 4: a launcher the guard cannot look at is never "not installed": the guard
+/// fails, with the words. A folder on the way that denies traversal refuses the lookup.
+#[test]
+fn a_launcher_that_cannot_be_looked_at_fails_the_guard() {
+    for harness in [Harness::Pi, Harness::Claude] {
+        let home = OwnerHome::new();
+        let program = harness.name();
+        home.write(&format!(".local/bin/{program}"), "#!/bin/sh\n");
+        home.write("run/bin/x", "#!/bin/sh\n");
+        let guard = Guard::new(harness, &home.path("run/bin/x"), home.0.path());
+        let bin = home.path(".local/bin");
+        let mode = |mode: u32| {
+            crate::door::set_permissions(&bin, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        mode(0o000);
+        guard.vars().unwrap();
+        let ended = guard.finish();
+        mode(0o755);
+        let said = ended.expect_err("a launcher not seen").to_string();
+        assert!(
+            said.contains(&format!("~/.local/bin/{program} could not be looked at")),
+            "{said}"
+        );
+    }
+}

@@ -196,40 +196,65 @@ impl Watch {
     pub fn look(&self) -> Seen {
         self.home
             .require_home(&format!("{} launcher home lookup", self.harness.name()));
+        // What could not be looked at, which is no absence: the guard fails with it.
+        let mut unseen = Vec::new();
         Seen {
             keychain: self.keychain.and_then(|names| names()),
             launchers: self
                 .launchers
                 .iter()
-                .map(|path| (path.clone(), Launcher::look(path)))
+                .map(|path| (path.clone(), Launcher::look(path, &mut unseen)))
                 .collect(),
             links: self
                 .links
                 .iter()
-                .map(|path| (path.clone(), Link::look(path)))
+                .map(|path| (path.clone(), Link::look(path, &mut unseen)))
                 .collect(),
             folders: self
                 .folders
                 .iter()
-                .map(|(folder, prefix)| (folder.clone(), entries(folder, *prefix)))
+                .map(|(folder, prefix)| (folder.clone(), entries(folder, *prefix, &mut unseen)))
                 .collect(),
             files: self
                 .files
                 .iter()
                 .map(|file| {
                     file.require_watch_path("launcher version lookup");
-                    (file.clone(), file.hash().ok())
+                    (file.clone(), there(file, file.hash(), &mut unseen))
                 })
                 .collect(),
+            unseen,
+        }
+    }
+}
+
+/// What `looked` found at `path`: none where nothing is there, and what could not be looked at
+/// is noted in `unseen`.
+fn there<T>(
+    path: &Owned,
+    looked: std::io::Result<T>,
+    unseen: &mut Vec<(Owned, std::io::ErrorKind)>,
+) -> Option<T> {
+    match looked {
+        Ok(found) => Some(found),
+        Err(error) => {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                unseen.push((path.clone(), error.kind()));
+            }
+            None
         }
     }
 }
 
 /// The names in `folder`, those that begin with `prefix` where there is one; none for a folder
 /// that is not there.
-fn entries(folder: &Owned, prefix: Option<&str>) -> Option<BTreeSet<String>> {
+fn entries(
+    folder: &Owned,
+    prefix: Option<&str>,
+    unseen: &mut Vec<(Owned, std::io::ErrorKind)>,
+) -> Option<BTreeSet<String>> {
     folder.require_watch_path("launcher versions lookup");
-    let names = folder.names().ok()?;
+    let names = there(folder, folder.names(), unseen)?;
     Some(
         names
             .into_iter()
@@ -248,14 +273,14 @@ struct Bytes {
 
 impl Bytes {
     /// The file `path`'s, read once through (the binary of a harness is hundreds of megabytes).
-    fn of(path: impl Into<Owned>) -> Option<Self> {
+    fn of(path: impl Into<Owned>, unseen: &mut Vec<(Owned, std::io::ErrorKind)>) -> Option<Self> {
         let path = path.into();
-        let mut file = path.open().ok()?;
+        let mut file = there(&path, path.open(), unseen)?;
         let mut hasher = Sha256::new();
         let mut buffer = vec![0_u8; 1 << 20];
         let mut size = 0_u64;
         loop {
-            let read = file.read(&mut buffer).ok()?;
+            let read = there(&path, file.read(&mut buffer), unseen)?;
             if read == 0 {
                 break;
             }
@@ -287,17 +312,28 @@ struct Launcher {
 }
 
 impl Launcher {
-    fn look(path: &Owned) -> Self {
+    fn look(path: &Owned, unseen: &mut Vec<(Owned, std::io::ErrorKind)>) -> Self {
         path.require_watch_path("launcher lookup");
-        let present = path.present();
-        let ends_at = path.real().ok();
+        let found = there(path, path.lstat(), unseen);
+        let link = match &found {
+            Some(found) if found.file_type().is_symlink() => {
+                there(path, path.link_target(), unseen)
+            }
+            _ => None,
+        };
+        let ends_at = found
+            .as_ref()
+            .and_then(|_| there(path, path.real(), unseen));
+        let bytes = match &ends_at {
+            Some(real) if there(path, real.meta(), unseen).is_some_and(|end| end.is_file()) => {
+                Bytes::of(real, unseen)
+            }
+            _ => None,
+        };
         Self {
-            present,
-            link: path.link_target().ok(),
-            bytes: ends_at
-                .as_ref()
-                .filter(|real| real.is_a_file())
-                .and_then(Bytes::of),
+            present: found.is_some(),
+            link,
+            bytes,
             ends_at,
         }
     }
@@ -316,9 +352,9 @@ struct Link {
 
 impl Link {
     /// What is at `path`, none where nothing is.
-    fn look(path: &Owned) -> Option<Self> {
+    fn look(path: &Owned, unseen: &mut Vec<(Owned, std::io::ErrorKind)>) -> Option<Self> {
         path.require_watch_path("launcher link lookup");
-        let found = path.lstat().ok()?;
+        let found = there(path, path.lstat(), unseen)?;
         #[cfg(unix)]
         let number = {
             use std::os::unix::fs::MetadataExt as _;
@@ -340,6 +376,8 @@ impl Link {
 pub struct Seen {
     launchers: BTreeMap<Owned, Launcher>,
     links: BTreeMap<Owned, Option<Link>>,
+    /// What could not be looked at, and why.
+    unseen: Vec<(Owned, std::io::ErrorKind)>,
     folders: BTreeMap<Owned, Option<BTreeSet<String>>>,
     files: BTreeMap<Owned, Option<String>>,
     /// The names of Claude Code's Keychain items; none where they were not listed.
@@ -383,7 +421,7 @@ impl Seen {
                     .map(|(path, _)| format!("{} (as a link, never followed)", shown(path, home))),
             )
             .collect::<Vec<_>>();
-        if present.is_empty() {
+        if present.is_empty() && self.unseen.is_empty() {
             "none is installed".to_owned()
         } else {
             present.join(", ")
@@ -394,6 +432,12 @@ impl Seen {
     /// for a link that moved; nothing where nothing does. `home` is the owner's.
     pub fn changes_to(&self, after: &Self, home: &Owned) -> Vec<String> {
         let mut found = Vec::new();
+        for (path, why) in self.unseen.iter().chain(&after.unseen) {
+            let said = format!("{} could not be looked at ({why})", shown(path, home));
+            if !found.contains(&said) {
+                found.push(said);
+            }
+        }
         for (path, was) in &self.launchers {
             let Some(now) = after.launchers.get(path) else {
                 continue;
