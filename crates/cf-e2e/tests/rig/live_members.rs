@@ -528,6 +528,32 @@ fn the_app_started_again_on_the_same_home_leaves_the_project_suspended_and_its_r
     Ok(())
 }
 
+/// A whole run's cases take turns, one daemon at a time. An app started again that gave its turn
+/// up between the two rigs let any case waiting for one run there, while the deadline of its own
+/// scenario went on: `field_restart_mid_turn` waited 340 s for its new rig.
+#[test]
+fn the_app_started_again_keeps_its_turn_so_no_other_case_runs_between_the_two() -> Outcome {
+    let log = Log::new("live members");
+    let members = open("members-restart-turn", &log)?;
+    // A case that waits for its turn meanwhile, as the others of a whole run do.
+    let (took, taken) = std::sync::mpsc::channel();
+    let waiting = std::thread::spawn(move || {
+        let _turn = cf_e2e::serial::turn();
+        let _ = took.send(());
+    });
+    // Time to reach the wait: a thread that has not reached it takes nothing either way, so a
+    // slow one cannot fail this.
+    std::thread::sleep(Duration::from_millis(200));
+    let members = members.restart(&log)?;
+    assert!(
+        taken.try_recv().is_err(),
+        "another case took the turn between the two rigs"
+    );
+    members.close()?;
+    waiting.join().map_err(|_| "the waiting case failed")?;
+    Ok(())
+}
+
 #[test]
 fn a_window_is_opened_on_a_conversation_the_harness_keeps_as_the_daemon_opens_one_after_a_quit(
 ) -> Outcome {
