@@ -203,7 +203,12 @@ impl Watch {
             launchers: self
                 .launchers
                 .iter()
-                .map(|path| (path.clone(), Launcher::look(path, &mut unseen)))
+                // Pi's is the run's own command, which is followed nowhere: a link in its place
+                // can lead into the owner's files.
+                .map(|path| {
+                    let follow = self.harness != Harness::Pi;
+                    (path.clone(), Launcher::look(path, follow, &mut unseen))
+                })
                 .collect(),
             links: self
                 .links
@@ -305,6 +310,8 @@ struct Launcher {
     present: bool,
     /// The link the path reads, where it is one.
     link: Option<PathBuf>,
+    /// A link where the kit follows none: neither where it ends nor its bytes are looked at.
+    unfollowed: bool,
     /// Where it ends, every link followed; none for one that dangles.
     ends_at: Option<Owned>,
     /// The bytes of the file it ends at.
@@ -312,7 +319,7 @@ struct Launcher {
 }
 
 impl Launcher {
-    fn look(path: &Owned, unseen: &mut Vec<(Owned, std::io::ErrorKind)>) -> Self {
+    fn look(path: &Owned, follow: bool, unseen: &mut Vec<(Owned, std::io::ErrorKind)>) -> Self {
         path.require_watch_path("launcher lookup");
         let found = there(path, path.lstat(), unseen);
         let link = match &found {
@@ -321,8 +328,10 @@ impl Launcher {
             }
             _ => None,
         };
+        let unfollowed = !follow && link.is_some();
         let ends_at = found
             .as_ref()
+            .filter(|_| !unfollowed)
             .and_then(|_| there(path, path.real(), unseen));
         let bytes = match &ends_at {
             // A file it ends at; one that cannot be looked at is noted, as everything is.
@@ -335,6 +344,7 @@ impl Launcher {
         };
         Self {
             present: found.is_some(),
+            unfollowed,
             link,
             bytes,
             ends_at,
@@ -457,6 +467,12 @@ impl Seen {
                     continue;
                 }
                 (true, true) => {}
+            }
+            if now.unfollowed && !was.unfollowed {
+                found.push(format!(
+                    "{name} is a link now, and was a file (the kit does not follow it)"
+                ));
+                continue;
             }
             match (&was.link, &now.link) {
                 (Some(old), Some(new)) if old != new => found.push(format!(

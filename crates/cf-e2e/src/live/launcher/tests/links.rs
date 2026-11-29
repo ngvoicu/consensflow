@@ -424,3 +424,37 @@ fn a_launcher_that_cannot_be_looked_at_fails_the_guard() {
         );
     }
 }
+
+/// T-2471 finding 5: the guard's end look never follows the run's launcher. Replaced by a link to
+/// the owner's launcher, which ends in their Pi folder, it is a change said as one, and nothing it
+/// leads to is looked at or read.
+#[test]
+fn a_run_launcher_replaced_by_a_link_is_a_change_that_is_not_followed() {
+    let home = OwnerHome::new();
+    let owners = ".pi/install/current/bin/pi-launcher.sh";
+    home.write(owners, "#!/bin/sh\n# the owner's managed launcher\n");
+    home.write("run-root/bin/pi", "#!/bin/sh\nexit 0\n");
+    let watch = Watch::of(Harness::Pi, &home.path("run-root/bin/pi"), home.0.path());
+    let before = watch.look();
+    // The run's own command is watched: a launcher written again is a change.
+    home.write("run-root/bin/pi", "#!/bin/sh\nexit 1\n");
+    let source = crate::door::source::Source::from(home.0.path());
+    assert_eq!(
+        before.changes_to(&watch.look(), &source),
+        ["~/run-root/bin/pi is not as it was"]
+    );
+    home.write("run-root/bin/pi", "#!/bin/sh\nexit 0\n");
+    crate::door::rename(home.path("run-root/bin/pi"), home.path("taken")).unwrap();
+    home.link("run-root/bin/pi", &home.path(owners));
+    let after = watch.look();
+    let said = format!("{after:?}");
+    assert!(
+        !said.contains("ends_at: Some") && !said.contains("hash"),
+        "followed: {said}"
+    );
+    let found = before.changes_to(&after, &source);
+    assert_eq!(
+        found,
+        ["~/run-root/bin/pi is a link now, and was a file (the kit does not follow it)"]
+    );
+}

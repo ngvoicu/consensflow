@@ -43,6 +43,7 @@ k4-own-home = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::mac
 k4-unseen = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::launcher::tests::links::a_launcher_that_cannot_be_looked_at"]
 k4-search = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::machine::path::tests::a_search_for_node"]
 k4-tools = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::own_pi::tests::the_installs_search_for_node"]
+k4-teardown = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::launcher::tests::links::a_run_launcher_replaced"]
 k4-home-guard = ["cargo", "test", "--offline", "-p", "cf-e2e", "--test", "cli", "live_homes::a_test_attribute"]
 
 [[plant]]
@@ -1321,3 +1322,14 @@ platforms = ["macos", "linux"]
 file = "crates/cf-e2e/src/live/own_pi.rs"
 find = '''crate::live::machine::find_outside(program, path, Some(extensions), pi)'''
 replace = '''{ let _ = pi; crate::process::first_on_path(program, path, extensions) }'''
+
+[[plant]]
+name = "kit pi own, review 5: the guard follows a run launcher made a link"
+meant = "a_run_launcher_replaced_by_a_link_is_a_change_that_is_not_followed"
+runs = ["k4-teardown"]
+platforms = ["macos", "linux"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/launcher.rs"
+find = '''let follow = self.harness != Harness::Pi;'''
+replace = '''let follow = true;'''
