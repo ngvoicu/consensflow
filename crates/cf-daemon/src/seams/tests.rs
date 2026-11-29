@@ -867,11 +867,21 @@ fn three_leads_with_the_longest_scopes_each_open_on_all_five_harnesses() {
         "binary",
     )
     .unwrap();
+    // agy is not offered yet: only a launcher that carries the rig's mark for its stand-in
+    // opens a window.
+    let agy_program = cf_harness::testing::fake_executable(&home.path().join("stand-in-agy"));
+    let agy = fake_window_executable(&bin.join("agy"));
+    std::fs::write(
+        cf_proto::agents::stand_in_mark(&agy),
+        agy_program.to_string_lossy().as_bytes(),
+    )
+    .unwrap();
     let at = |name: &str| home.path().join(name).to_string_lossy().into_owned();
     let env = Env::from_vars([
         ("HOME", home.path().to_string_lossy().into_owned()),
         ("USERPROFILE", home.path().to_string_lossy().into_owned()),
         ("PATH", bin.to_string_lossy().into_owned()),
+        ("CF_TEST_AGY", agy_program.to_string_lossy().into_owned()),
         ("CONSENSFLOW_HOME", at("consensflow")),
         ("CLAUDE_CONFIG_DIR", at("claude-config")),
         ("CODEX_HOME", at("codex-home")),

@@ -246,7 +246,7 @@ fn a_window_whose_hook_names_another_conversation_than_it_was_resumed_on_is_held
     let ready = finished(window.ready(&host, &pane())).unwrap();
     assert_eq!(ready, Readiness::Held(Held::ShowsAnother));
     assert!(matches!(
-        finished(window.deliver(&host, &pane(), "words")).unwrap(),
+        finished(window.deliver_on(&host, &pane(), "words", Some(&go()))).unwrap(),
         Admission::Refused { .. }
     ));
     assert!(
@@ -288,7 +288,7 @@ fn a_hook_that_speaks_after_ready_is_met_at_the_paste() {
         Readiness::Ready
     );
     home.hook_said("c-2");
-    let refused = finished(window.deliver(&host, &pane(), "words")).unwrap();
+    let refused = finished(window.deliver_on(&host, &pane(), "words", Some(&go()))).unwrap();
     assert!(matches!(refused, Admission::Refused { .. }), "{refused:?}");
     assert!(host
         .take_asked()
@@ -311,7 +311,7 @@ fn a_resumed_window_is_held_until_its_hook_has_named_the_conversation_it_shows()
         "{ready:?}"
     );
     assert!(matches!(
-        finished(window.deliver_on(&host, &pane(), "words", None)).unwrap(),
+        finished(window.deliver_on(&host, &pane(), "words", Some(&go()))).unwrap(),
         Admission::Refused { .. }
     ));
     assert!(host.take_asked().is_empty(), "the pane is not asked");
