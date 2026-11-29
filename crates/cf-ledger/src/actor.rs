@@ -18,6 +18,9 @@ use crate::model::LedgerError;
 use crate::store::Store;
 use crate::views::{ParticipantRow, TaskRow};
 
+mod edges;
+pub(crate) use edges::{require_edges, require_follower, require_waiter, Edges};
+
 /// Who acts: the person at the page, ConsensFlow itself, or a window on the board.
 #[derive(Clone, Copy)]
 pub(crate) enum Actor<'a> {
