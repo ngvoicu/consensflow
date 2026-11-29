@@ -322,9 +322,19 @@ impl Tools {
     /// files; Node no older than `engines` (the lock's `engines.node`, `>=22.19.0`). No `pi` is
     /// looked for.
     pub fn found(path: &str, engines: &str, pin: &str) -> std::result::Result<Tools, PiSaid> {
+        Self::found_outside(path, engines, pin, &crate::live::machine::pi_places())
+    }
+
+    /// [`Tools::found`], with the owner's Pi's places `pi`, none of which is looked at.
+    pub fn found_outside(
+        path: &str,
+        engines: &str,
+        pin: &str,
+        pi: &[PathBuf],
+    ) -> std::result::Result<Tools, PiSaid> {
         let extensions = ".COM;.EXE;.BAT;.CMD";
         let find = |program: &'static str| -> std::result::Result<PathBuf, PiSaid> {
-            crate::process::first_on_path(program, path, extensions)
+            crate::live::machine::find_outside(program, path, Some(extensions), pi)
                 .and_then(|found| crate::door::reads::canonicalize(found).ok())
                 .ok_or(PiSaid::NoProgram { program })
         };

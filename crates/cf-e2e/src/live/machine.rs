@@ -42,8 +42,8 @@ use crate::process::{own_var, Run};
 use crate::rig::{ClaudeConfig, Config, HarnessHome};
 use crate::{checkout, Error, Result};
 
-pub(crate) use path::find_muse_install;
 pub use path::{command, working_command};
+pub(crate) use path::{find_muse_install, find_outside, pi_places};
 pub use wrapper::{
     isolated_claude, shimmed_claude, shimmed_claude_for, shimmed_claude_with_servers,
     windows_wrapper, ISOLATION,

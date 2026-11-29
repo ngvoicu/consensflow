@@ -781,6 +781,24 @@ fn a_kept_roots_other_files_are_masked_or_the_keep_fails() {
     }
 }
 
+/// T-2471 finding 5: the install's own search for Node and npm finds none inside the owner's Pi:
+/// a decoy node and npm there are not looked at, and none is started.
+#[test]
+fn the_installs_search_for_node_finds_none_inside_the_owners_pi() {
+    let home = crate::door::made("t-pi-owner-").unwrap();
+    let pi = home.path().join(".pi");
+    let bin = pi.join("agent/bin");
+    for program in ["node", "npm"] {
+        crate::door::write_executable(bin.join(program), "#!/bin/sh\necho v99.0.0\n").unwrap();
+    }
+    let path = bin.display().to_string();
+    let found = Tools::found_outside(&path, ">=22.19.0", &version(), &[pi]);
+    assert!(
+        matches!(found, Err(PiSaid::NoProgram { program: "node" })),
+        "{found:?}"
+    );
+}
+
 // ----------------------------------------------------- row 2: the Admin daemon's path
 
 /// The first `pi` of an environment's search path, as the kit finds it.

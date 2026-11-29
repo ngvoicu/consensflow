@@ -41,6 +41,8 @@ k4-keep-listing = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live:
 k4-keep-files = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::own_pi::tests::a_kept_roots_other_files"]
 k4-own-home = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::machine::tests::a_case_on_its_own_home"]
 k4-unseen = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::launcher::tests::links::a_launcher_that_cannot_be_looked_at"]
+k4-search = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::machine::path::tests::a_search_for_node"]
+k4-tools = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::own_pi::tests::the_installs_search_for_node"]
 k4-home-guard = ["cargo", "test", "--offline", "-p", "cf-e2e", "--test", "cli", "live_homes::a_test_attribute"]
 
 [[plant]]
@@ -1295,3 +1297,27 @@ platforms = ["macos", "linux"]
 file = "crates/cf-e2e/src/live/isolation/watch.rs"
 find = '''    let found = match file.lstat() {'''
 replace = '''    let found = match file.meta() {'''
+
+[[plant]]
+name = "kit pi own, review 5: the search for Node looks inside the owner's Pi"
+meant = "a_search_for_node_looks_at_nothing_inside_the_owners_pi"
+runs = ["k4-search"]
+platforms = ["macos", "linux"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/machine/path.rs"
+find = '''                    if pi.is_some_and(|pi| reaches_pi(candidate, pi)) {
+'''
+replace = '''                    if pi.is_some_and(|_| false) {
+'''
+
+[[plant]]
+name = "kit pi own, review 5: the install's search for Node looks inside the owner's Pi"
+meant = "the_installs_search_for_node_finds_none_inside_the_owners_pi"
+runs = ["k4-tools"]
+platforms = ["macos", "linux"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/own_pi.rs"
+find = '''crate::live::machine::find_outside(program, path, Some(extensions), pi)'''
+replace = '''{ let _ = pi; crate::process::first_on_path(program, path, extensions) }'''
