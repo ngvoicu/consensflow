@@ -465,3 +465,34 @@ fn a_run_launcher_replaced_by_a_link_is_a_change_that_is_not_followed() {
         ["~/run-root/bin/pi is a link now, and was a file (the kit does not follow it)"]
     );
 }
+
+/// T-2473: a launcher that is no regular file is never opened, which a FIFO would keep waiting
+/// for a writer: it is a change, said by its type.
+#[test]
+fn a_launcher_replaced_by_a_fifo_is_a_change_that_is_never_opened() {
+    let home = OwnerHome::new();
+    let command = home.claude();
+    let watch = Watch::of(Harness::Claude, &command, home.0.path());
+    let before = watch.look();
+    crate::door::rename(home.path(".local/bin/claude"), home.path("taken")).unwrap();
+    nix::unistd::mkfifo(
+        &home.path(".local/bin/claude"),
+        nix::sys::stat::Mode::S_IRUSR | nix::sys::stat::Mode::S_IWUSR,
+    )
+    .unwrap();
+    let source = crate::door::source::Source::from(home.0.path());
+    let (said, answer) = std::sync::mpsc::channel();
+    let looking = std::thread::spawn(move || {
+        let _ = said.send(before.changes_to(&watch.look(), &source));
+    });
+    let found = answer
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .expect("the look waits on the FIFO");
+    looking.join().unwrap();
+    assert!(
+        found
+            .iter()
+            .any(|said| said == "~/.local/bin/claude is a FIFO now, which is never opened"),
+        "{found:?}"
+    );
+}

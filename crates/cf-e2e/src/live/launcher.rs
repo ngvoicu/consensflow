@@ -225,7 +225,16 @@ impl Watch {
                 .iter()
                 .map(|file| {
                     file.require_watch_path("launcher version lookup");
-                    (file.clone(), there(file, file.hash(), &mut unseen))
+                    // A version file that is no regular file is not opened: its type is what
+                    // is compared.
+                    let held = match there(file, file.meta(), &mut unseen) {
+                        Some(found) => match not_regular(found.file_type()) {
+                            Some(kind) => Some(format!("a {kind}")),
+                            None => there(file, file.hash(), &mut unseen),
+                        },
+                        None => None,
+                    };
+                    (file.clone(), held)
                 })
                 .collect(),
             unseen,
@@ -312,6 +321,8 @@ struct Launcher {
     link: Option<PathBuf>,
     /// A link where the kit follows none: neither where it ends nor its bytes are looked at.
     unfollowed: bool,
+    /// What it ends at is neither a file nor a folder, by its type: never opened.
+    special: Option<&'static str>,
     /// Where it ends, every link followed; none for one that dangles.
     ends_at: Option<Owned>,
     /// The bytes of the file it ends at.
@@ -333,11 +344,20 @@ impl Launcher {
             .as_ref()
             .filter(|_| !unfollowed)
             .and_then(|_| there(path, path.real(), unseen));
+        // Only a regular file is opened and hashed: a FIFO would wait for a writer, and a device
+        // is no launcher. What it ends at otherwise is said by its type.
+        let mut special = None;
         let bytes = match &ends_at {
             // A file it ends at; one that cannot be looked at is noted, as everything is.
             Some(real) => match there(path, real.meta(), unseen) {
-                Some(end) if end.file_type().is_dir() => None,
-                Some(_) => Bytes::of(real, unseen),
+                Some(end) => match not_regular(end.file_type()) {
+                    Some(kind) => {
+                        special = Some(kind);
+                        None
+                    }
+                    None if end.file_type().is_dir() => None,
+                    None => Bytes::of(real, unseen),
+                },
                 None => None,
             },
             None => None,
@@ -345,6 +365,7 @@ impl Launcher {
         Self {
             present: found.is_some(),
             unfollowed,
+            special,
             link,
             bytes,
             ends_at,
@@ -382,6 +403,27 @@ impl Link {
             number,
         })
     }
+}
+
+/// The name of a type that is neither a file nor a folder; none for those two.
+fn not_regular(kind: std::fs::FileType) -> Option<&'static str> {
+    if std::fs::FileType::is_file(&kind) || kind.is_dir() {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileTypeExt as _;
+        if kind.is_fifo() {
+            return Some("FIFO");
+        }
+        if kind.is_socket() {
+            return Some("socket");
+        }
+        if kind.is_char_device() || kind.is_block_device() {
+            return Some("device");
+        }
+    }
+    Some("special file")
 }
 
 /// The owner's launchers and install folders at a moment.
@@ -467,6 +509,10 @@ impl Seen {
                     continue;
                 }
                 (true, true) => {}
+            }
+            if let Some(kind) = now.special.filter(|_| was.special != now.special) {
+                found.push(format!("{name} is a {kind} now, which is never opened"));
+                continue;
             }
             if now.unfollowed && !was.unfollowed {
                 found.push(format!(
