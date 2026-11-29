@@ -218,6 +218,12 @@ impl Config {
         self
     }
 
+    /// The homes a rig built of this runs on, for a test of what they come to.
+    #[cfg(test)]
+    pub(crate) fn isolated_homes(&self) -> &[Arc<dyn HarnessHome>] {
+        &self.isolated
+    }
+
     /// With the report of a rig a case leaves unclosed kept in `folder`, not beside
     /// the rig's home in the machine's temp folder: for a rig whose windows are a
     /// real harness's, whose screens the person's login drew and no masker is sure

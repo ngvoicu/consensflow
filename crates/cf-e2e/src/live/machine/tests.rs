@@ -1172,3 +1172,59 @@ fn a_pi_key_charged_by_use_is_taken_only_where_the_case_named_its_model() {
         "The kit's Pi runs on Pi's own `openai` login, an OAuth login"
     );
 }
+
+/// T-2471 finding 3: the owner's guard lives until the rig is torn down, a case that is its own
+/// home included (`live_pi_parity`): its end look and its line come when the rig's homes are
+/// finished, and a change made meanwhile is in it.
+#[cfg(unix)]
+#[test]
+fn a_case_on_its_own_home_keeps_the_owners_guard_until_the_rig_ends() {
+    let home = crate::door::made("t-pi-owner-").unwrap();
+    crate::door::write(
+        home.path().join(".pi/agent/auth.json"),
+        r#"{"openrouter":{"type":"api_key","key":"sk-or-decoy-key"}}"#,
+    )
+    .unwrap();
+    let model = "openrouter/x".to_owned();
+    let lasting = std::time::Duration::from_secs(3600);
+    let recording = crate::live::own_pi::tests::Recording::new();
+    let (config, said) = crate::live::capturing(|| {
+        let before = Isolation::pi_before_on(
+            home.path(),
+            home.path().join(".pi/agent"),
+            std::slice::from_ref(&model),
+            lasting,
+        )
+        .unwrap();
+        let installed = installed_with(
+            || Ok(std::sync::Arc::clone(&recording.own)),
+            before,
+            home.path(),
+            crate::door::source::Source::from(home.path()),
+            model.clone(),
+            lasting,
+        )
+        .unwrap()
+        .on_own_home();
+        let config = rig(std::slice::from_ref(&installed), "stand-in");
+        drop(installed);
+        config
+    });
+    assert!(
+        !said.iter().any(|line| line.contains("guard found")),
+        "the guard's line came before the rig ended: {said:?}"
+    );
+    crate::door::write(home.path().join(".pi/agent/settings.json"), "meanwhile").unwrap();
+    let ended: Vec<String> = config
+        .isolated_homes()
+        .iter()
+        .filter_map(|home| home.finish().err())
+        .map(|failed| failed.to_string())
+        .collect();
+    assert!(
+        ended
+            .iter()
+            .any(|failed| failed.contains("settings.json was made")),
+        "{ended:?}"
+    );
+}

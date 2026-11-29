@@ -39,6 +39,7 @@ k4-report = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "rig::report
 k4-evidence = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "matrix::evidence::tests::the_evidence_is_masked"]
 k4-keep-listing = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::own_pi::tests::a_root_that_cannot_be_listed"]
 k4-keep-files = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::own_pi::tests::a_kept_roots_other_files"]
+k4-own-home = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::machine::tests::a_case_on_its_own_home"]
 k4-home-guard = ["cargo", "test", "--offline", "-p", "cf-e2e", "--test", "cli", "live_homes::a_test_attribute"]
 
 [[plant]]
@@ -1256,3 +1257,16 @@ file = "crates/cf-e2e/src/live/ground.rs"
 find = '''        mask_what_the_steps_wrote(self.path(), self.path())?;
 '''
 replace = ''''''
+
+[[plant]]
+name = "kit pi own, review 3: a case on its own home drops the owner's guard"
+meant = "a_case_on_its_own_home_keeps_the_owners_guard_until_the_rig_ends"
+runs = ["k4-own-home"]
+platforms = ["macos", "linux"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/machine.rs"
+find = '''    installed.pi_guard = Some(isolation);
+'''
+replace = '''    drop(isolation);
+'''

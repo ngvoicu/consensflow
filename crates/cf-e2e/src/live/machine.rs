@@ -205,6 +205,10 @@ pub struct Installed {
     isolation: Option<Arc<Isolation>>,
     /// The run's own Pi, where this is Pi ([`installed_pi`]): its command is that Pi's launcher.
     own_pi: Option<Arc<super::own_pi::OwnPi>>,
+    /// The guard of the owner's Pi folder, owed from its first look until the rig is torn down
+    /// ([`OwnerGuard`]): set by the install alone, and nothing takes it away, so that no case can
+    /// end it early (T-2471 finding 3).
+    pi_guard: Option<Arc<Isolation>>,
 }
 
 impl Installed {
@@ -218,6 +222,7 @@ impl Installed {
             claude_config: None,
             isolation: None,
             own_pi: None,
+            pi_guard: None,
         }
     }
 
@@ -375,6 +380,7 @@ impl Installed {
         let home = self
             .isolation
             .as_ref()
+            .or(self.pi_guard.as_ref())
             .map_or(Ok(()), |isolation| isolation.finish());
         config.and(home)
     }
@@ -666,6 +672,26 @@ pub fn rig_with_claude_config(
     rig_keeping_claude_in(installs, stand_in, Some(folder))
 }
 
+/// The guard of the owner's Pi folder of a rig whose windows run on a case's own home: no
+/// variable and no folder of its own, and its end look, with its line, when the rig's homes are
+/// finished, which is after its windows are gone.
+#[derive(Debug)]
+struct OwnerGuard(Arc<Isolation>);
+
+impl HarnessHome for OwnerGuard {
+    fn vars(&self) -> Result<Vec<(String, String)>> {
+        Ok(Vec::new())
+    }
+
+    fn described(&self) -> String {
+        "the guard of the owner's Pi folder".to_owned()
+    }
+
+    fn finish(&self) -> Result {
+        self.0.finish()
+    }
+}
+
 /// [`rig`], whose Claude windows keep their config in `claude_config` where it names a
 /// folder.
 fn rig_keeping_claude_in(
@@ -705,6 +731,11 @@ fn rig_keeping_claude_in(
         } else if let Some(own) = install.own_pi() {
             // A case that is its own home still runs the run's Pi, and its rig is held to it.
             config = config.isolated(Arc::new(super::own_pi::OwnPiHome(Arc::clone(own))));
+        }
+        // A case that is its own home still owes the owner the guard's end look, after the rig's
+        // windows are gone.
+        if let (None, Some(guard)) = (install.isolation(), &install.pi_guard) {
+            config = config.isolated(Arc::new(OwnerGuard(Arc::clone(guard))));
         }
         // The owner's launcher of every harness the rig seats is looked at when the rig starts
         // and when it ends, whatever home the harness runs on (T-1082).
@@ -1004,9 +1035,16 @@ fn installed_as(
     model: String,
     planned: Duration,
 ) -> Installed {
-    let isolation = Isolation::of_own_pi(Arc::clone(&own), owner, before, &[model], planned);
+    let isolation = Arc::new(Isolation::of_own_pi(
+        Arc::clone(&own),
+        owner,
+        before,
+        &[model],
+        planned,
+    ));
     let mut installed =
-        Installed::at(Harness::Pi, own.launcher(), home).with_isolation(Arc::new(isolation));
+        Installed::at(Harness::Pi, own.launcher(), home).with_isolation(Arc::clone(&isolation));
+    installed.pi_guard = Some(isolation);
     installed.own_pi = Some(own);
     installed
 }
