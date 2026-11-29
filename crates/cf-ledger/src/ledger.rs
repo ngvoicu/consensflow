@@ -4,6 +4,7 @@
 //! conversations, tasks, messages, wake-up calls, and what the page reads.
 
 mod conversations;
+mod copies;
 mod messages;
 mod model_lists;
 mod page_reads;

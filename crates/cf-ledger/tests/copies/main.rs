@@ -7,5 +7,8 @@
 
 mod fixture;
 mod migration;
+mod needs;
+mod ops;
 mod rows;
+mod sessions;
 mod views;

@@ -8,6 +8,7 @@ use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Map, Value};
 
 use super::{delivery_body, m_list, release_ready, require_task_state, task_by_id, task_row_by_id};
+use crate::copies::{require_need_in_reach, session_copy, work_of};
 use crate::messages::{leave_pause_notes, transfer, Afterwards};
 use crate::model::{self, title_of, LedgerError, ACTIVE_TASK_STATES, MAX_BODY, PURPOSES};
 use crate::queue::{queue, send, Queued, Sent};
@@ -420,10 +421,16 @@ pub(crate) fn create_task(
         )?;
         let at = store.at();
         let open = assignee.is_none() || blocked;
+        // A window that is there already brings its own copy's work.
+        let work = assignee
+            .as_ref()
+            .map(|assignee| work_of(store, assignee))
+            .transpose()?
+            .flatten();
         store.db.execute(
             "INSERT INTO task (project_id, number, title, body, requester_id, assignee_id, state,
-                           pool, tier, purpose, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                           pool, tier, purpose, created_at, updated_at, copy_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             params![
                 project_id,
                 next,
@@ -437,6 +444,7 @@ pub(crate) fn create_task(
                 request.purpose,
                 at,
                 at,
+                work,
             ],
         )?;
         let task_id = store.db.last_insert_rowid();
@@ -461,6 +469,7 @@ pub(crate) fn create_task(
                 "INSERT INTO task_need (task_id, needs_id) VALUES (?, ?)",
                 params![task_id, need.id],
             )?;
+            require_need_in_reach(store, task_id, need.id)?;
         }
         for number in &blocking {
             let waits = store.task_row(project_id, *number)?;
@@ -479,6 +488,7 @@ pub(crate) fn create_task(
                 "INSERT INTO task_need (task_id, needs_id) VALUES (?, ?)",
                 params![waits.id, task_id],
             )?;
+            require_need_in_reach(store, waits.id, task_id)?;
         }
         // The tier asked, when the task went to the nearest one somebody holds.
         let moved = asked.filter(|asked| tier.as_deref() != Some(asked));
@@ -701,7 +711,8 @@ pub(crate) fn assign_task(
         require_task_state(&task, &["open"], "assign")?;
         let member = check_taker_row(store, project_id, &task, participant_id)?;
         let pool = task.pool.as_deref().unwrap_or_default();
-        let session = start_session(store, project_id, &member, pool)?;
+        let copy = session_copy(store, project_id, &task, pool)?;
+        let session = start_session(store, project_id, &member, pool, copy)?;
         leave_pause_notes(
             store,
             &task,
@@ -709,9 +720,11 @@ pub(crate) fn assign_task(
             Afterwards::MovesOn,
         )?;
         let at = store.at();
+        // A task whose window brings nothing in keeps what an earlier window left.
+        let work = work_of(store, &session)?;
         store.db.execute(
-            "UPDATE task SET assignee_id = ?, updated_at = ? WHERE id = ?",
-            params![session.id, at, task.id],
+            "UPDATE task SET assignee_id = ?, copy_id = COALESCE(?, copy_id), updated_at = ? WHERE id = ?",
+            params![session.id, work, at, task.id],
         )?;
         // The new window is a fresh run (D3's N35): the brief queued to it, from whoever
         // asked for the task, begins its count of automatic Resumes at zero (`queue`).

@@ -18,6 +18,7 @@
 mod actor;
 mod board;
 mod conversations;
+mod copies;
 pub mod handles;
 mod holding;
 #[cfg(feature = "test-support")]
@@ -65,6 +66,7 @@ pub use conversations::{
     ChiefSwitch, HistoryAsk, FIELD_MAX, HISTORY_FIND_MAX, HISTORY_PART, HISTORY_SCAN_BYTES,
     ID_SHOWN, NATIVE_SESSION_MAX, TRANSCRIPT_ITEM_MAX,
 };
+pub use copies::{Carried, CopyRow, Named};
 pub use holding::{QuestionStamp, WindowHolding};
 #[cfg(feature = "test-support")]
 pub use leads::{NewLead, MOST_LEADS, MOST_SCOPE_CHARS};

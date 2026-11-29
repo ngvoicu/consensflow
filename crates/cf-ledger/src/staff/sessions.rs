@@ -16,12 +16,14 @@ use crate::views::ParticipantRow;
 /// A member's new session: its own participant, named after the member,
 /// with the member's harness, model, effort and model's name, designer flag and tier
 /// (and the ready-made agent's name an old member keeps), and the role
-/// its task needs. It starts from nothing and ends with its work.
+/// its task needs. It starts from nothing and ends with its work. `copy` is the copy
+/// its window works in (none: the project's folder), written here and never changed.
 pub(crate) fn start_session(
     store: &mut Store,
     project_id: i64,
     member: &ParticipantRow,
     role: &str,
+    copy: Option<i64>,
 ) -> Result<ParticipantRow, LedgerError> {
     let free = |store: &Store, handle: &str| -> Result<bool, LedgerError> {
         Ok(store
@@ -52,8 +54,8 @@ pub(crate) fn start_session(
     }
     let at = store.at();
     store.db.execute(
-        "INSERT INTO participant (project_id, handle, role, roles, agent, harness, model, effort, model_name, designer, tier, member_id, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO participant (project_id, handle, role, roles, agent, harness, model, effort, model_name, designer, tier, member_id, copy_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         params![
             project_id,
             handle,
@@ -67,6 +69,7 @@ pub(crate) fn start_session(
             member.designer,
             member.tier,
             member.id,
+            copy,
             at,
         ],
     )?;

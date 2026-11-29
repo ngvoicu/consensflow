@@ -1,0 +1,440 @@
+//! A copy: a line of work's folder and branch (the copy-per-task design, D1a, and the leads'
+//! features built on it). The ledger holds the rows; the engine makes the folders. Here are
+//! the rules of who works where: which copy a new session's window opens in, which copy's
+//! work a task's accept brings in, and which tasks a task in a copy may need.
+//!
+//! Nothing a person or a window can do switches copies on or makes a feature yet, so with no
+//! such row every task works in the project's folder, as before.
+
+use rusqlite::{params, OptionalExtension};
+
+use crate::model::{self, LedgerError, MAX_BODY};
+use crate::roles::{self, Role};
+use crate::store::Store;
+use crate::views::{ParticipantRow, TaskRow};
+
+/// A copy's row: a line of work's folder and branch.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CopyRow {
+    pub id: i64,
+    pub project_id: i64,
+    /// The number of the task it was made for.
+    pub task_number: i64,
+    /// The copy whose branch it starts from.
+    pub from_copy_id: Option<i64>,
+    /// The copy whose branch an accept brings it into; none: the project's folder.
+    pub into_copy_id: Option<i64>,
+    /// A commit or a branch; none: the commit the project has checked out.
+    pub start_from: Option<String>,
+    pub brings_in: bool,
+    pub folder: Option<String>,
+    pub branch: Option<String>,
+    pub base: Option<String>,
+    pub named_at: Option<String>,
+    pub made_at: Option<String>,
+    pub carried: Vec<Carried>,
+    pub removed_at: Option<String>,
+    pub created_at: String,
+}
+
+/// A copy's names, chosen once.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Named {
+    pub folder: String,
+    pub branch: String,
+    pub base: String,
+}
+
+/// A path carried into a copy: a file with its hash, or a folder git ignores, which has none.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Carried {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+}
+
+fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<CopyRow> {
+    let carried: String = row.get("carried")?;
+    Ok(CopyRow {
+        id: row.get("id")?,
+        project_id: row.get("project_id")?,
+        task_number: row.get("task_number")?,
+        from_copy_id: row.get("from_copy_id")?,
+        into_copy_id: row.get("into_copy_id")?,
+        start_from: row.get("start_from")?,
+        brings_in: row.get::<_, i64>("brings_in")? == 1,
+        folder: row.get("folder")?,
+        branch: row.get("branch")?,
+        base: row.get("base")?,
+        named_at: row.get("named_at")?,
+        made_at: row.get("made_at")?,
+        carried: serde_json::from_str(&carried).map_err(|cause| {
+            rusqlite::Error::FromSqlConversionFailure(
+                0,
+                rusqlite::types::Type::Text,
+                Box::new(cause),
+            )
+        })?,
+        removed_at: row.get("removed_at")?,
+        created_at: row.get("created_at")?,
+    })
+}
+
+pub(crate) fn copy(store: &Store, id: i64) -> Result<CopyRow, LedgerError> {
+    store
+        .db
+        .query_row("SELECT * FROM copy WHERE id = ?", [id], read)
+        .optional()?
+        .ok_or_else(|| LedgerError::refused_with("unknown-copy", format!("no copy {id}"), 404))
+}
+
+pub(crate) fn copies(store: &Store, project: i64) -> Result<Vec<CopyRow>, LedgerError> {
+    Ok(store
+        .db
+        .prepare("SELECT * FROM copy WHERE project_id = ? ORDER BY id")?
+        .query_map([project], read)?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+pub(crate) fn copy_named(
+    store: &mut Store,
+    id: i64,
+    named: &Named,
+) -> Result<CopyRow, LedgerError> {
+    for (text, what) in [
+        (&named.folder, "folder"),
+        (&named.branch, "branch"),
+        (&named.base, "base"),
+    ] {
+        model::require_text(text, what, MAX_BODY)?;
+    }
+    store.write(|store| {
+        if copy(store, id)?.named_at.is_some() {
+            return Err(LedgerError::refused_with(
+                "copy-already-named",
+                format!("copy {id} is named: it keeps its folder, its branch and its base"),
+                409,
+            ));
+        }
+        let at = store.at();
+        store.db.execute(
+            "UPDATE copy SET folder = ?, branch = ?, base = ?, named_at = ? WHERE id = ?",
+            params![named.folder, named.branch, named.base, at, id],
+        )?;
+        copy(store, id)
+    })
+}
+
+pub(crate) fn copy_made(
+    store: &mut Store,
+    id: i64,
+    carried: &[Carried],
+) -> Result<CopyRow, LedgerError> {
+    let carried = serde_json::to_string(carried)?;
+    store.write(|store| {
+        if copy(store, id)?.named_at.is_none() {
+            return Err(LedgerError::refused_with(
+                "copy-not-named",
+                format!("copy {id} has no names yet: it is named before it is made"),
+                409,
+            ));
+        }
+        let at = store.at();
+        store.db.execute(
+            "UPDATE copy SET made_at = ?, carried = ?, removed_at = NULL WHERE id = ?",
+            params![at, carried, id],
+        )?;
+        copy(store, id)
+    })
+}
+
+pub(crate) fn carried_paths(store: &Store, id: i64) -> Result<Vec<String>, LedgerError> {
+    let mut paths: Vec<String> = Vec::new();
+    // A copy starts from one made before it, so the chain ends.
+    let mut next = Some(id);
+    while let Some(id) = next {
+        let copy = copy(store, id)?;
+        for carried in copy.carried {
+            if !paths.contains(&carried.path) {
+                paths.push(carried.path);
+            }
+        }
+        next = copy.from_copy_id;
+    }
+    Ok(paths)
+}
+
+/// Where a task's window would open, or where its work is.
+enum Place {
+    /// The project's folder.
+    Folder,
+    /// A copy that is there already.
+    Existing(i64),
+    /// A copy of its own, to be written.
+    New(NewCopy),
+}
+
+/// What a new copy's row says of where it starts and where it is brought.
+struct NewCopy {
+    from: Option<i64>,
+    start_from: Option<String>,
+    into: Option<i64>,
+}
+
+/// A copy's row, as these rules read it.
+struct Row {
+    task_number: i64,
+    from: Option<i64>,
+    into: Option<i64>,
+    start_from: Option<String>,
+    branch: Option<String>,
+    base: Option<String>,
+    made: bool,
+}
+
+fn row(store: &Store, id: i64) -> Result<Row, LedgerError> {
+    Ok(store.db.query_row(
+        "SELECT task_number, from_copy_id, into_copy_id, start_from, branch, base, made_at
+           FROM copy WHERE id = ?",
+        [id],
+        |row| {
+            Ok(Row {
+                task_number: row.get(0)?,
+                from: row.get(1)?,
+                into: row.get(2)?,
+                start_from: row.get(3)?,
+                branch: row.get(4)?,
+                base: row.get(5)?,
+                made: row.get::<_, Option<String>>(6)?.is_some(),
+            })
+        },
+    )?)
+}
+
+/// The copy of the feature task `task`, where it is a feature; `Some(None)` for a feature
+/// whose project can have none.
+fn feature_copy(store: &Store, task: i64) -> Result<Option<Option<i64>>, LedgerError> {
+    Ok(store
+        .db
+        .query_row(
+            "SELECT copy_id FROM feature WHERE task_id = ?",
+            [task],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+fn task_row(store: &Store, id: i64) -> Result<TaskRow, LedgerError> {
+    Ok(store
+        .db
+        .query_row("SELECT * FROM task WHERE id = ?", [id], TaskRow::read)?)
+}
+
+/// The copy `--of` task `of` names: a feature's own, else the one its work is in, else the
+/// one its window works in.
+fn copy_of(store: &Store, of: i64) -> Result<Option<i64>, LedgerError> {
+    if let Some(copy) = feature_copy(store, of)? {
+        return Ok(copy);
+    }
+    let task = task_row(store, of)?;
+    match (task.copy_id, task.assignee_id) {
+        (Some(copy), _) => Ok(Some(copy)),
+        (None, Some(window)) => Ok(store.participant_row(window)?.copy_id),
+        (None, None) => Ok(None),
+    }
+}
+
+/// Where the window of a new session for `task`, of `role`, opens (D1a decisions 7 and 8,
+/// the features page's section 2).
+fn place(store: &Store, task: &TaskRow, role: &Role) -> Result<Place, LedgerError> {
+    if let Some(of) = task.of_task {
+        if let Some(copy) = copy_of(store, of)? {
+            return Ok(Place::Existing(copy));
+        }
+    }
+    let feature = match task.feature_id {
+        Some(feature) => feature_copy(store, feature)?,
+        None => None,
+    };
+    // A task given again after a window had it: a new copy, from what the old one holds.
+    let before = task
+        .copy_id
+        .map(|copy| row(store, copy).map(|row| (copy, row)));
+    let before = before.transpose()?;
+    let given_again = |into: Option<i64>| {
+        before.as_ref().map(|(id, old)| {
+            if old.made {
+                NewCopy {
+                    from: Some(*id),
+                    start_from: old.branch.clone(),
+                    into,
+                }
+            } else {
+                // No window began in it: where it would have started.
+                NewCopy {
+                    from: old.from,
+                    start_from: old.base.clone().or_else(|| old.start_from.clone()),
+                    into,
+                }
+            }
+        })
+    };
+    match feature {
+        // A feature whose project can have no copy: everyone works in its folder.
+        Some(None) => Ok(Place::Folder),
+        Some(Some(feature)) => {
+            if !role.own_copy || role.works_on_the_feature {
+                return Ok(Place::Existing(feature));
+            }
+            let copy = match given_again(Some(feature)) {
+                Some(copy) => copy,
+                None => NewCopy {
+                    from: Some(feature),
+                    start_from: row(store, feature)?.branch,
+                    into: Some(feature),
+                },
+            };
+            Ok(Place::New(copy))
+        }
+        None => {
+            if !role.own_copy {
+                return Ok(Place::Folder);
+            }
+            if let Some(copy) = given_again(None) {
+                return Ok(Place::New(copy));
+            }
+            let switched: bool = store.db.query_row(
+                "SELECT copies FROM project WHERE id = ?",
+                [task.project_id],
+                |row| row.get(0),
+            )?;
+            Ok(if switched && task.here == 0 {
+                Place::New(NewCopy {
+                    from: None,
+                    start_from: None,
+                    into: None,
+                })
+            } else {
+                Place::Folder
+            })
+        }
+    }
+}
+
+/// The copy a new session for `task`, of the role it is for, works in, written where it is a
+/// new one; none: the project's folder.
+pub(crate) fn session_copy(
+    store: &mut Store,
+    project: i64,
+    task: &TaskRow,
+    role: &str,
+) -> Result<Option<i64>, LedgerError> {
+    let Some(role) = roles::find(role) else {
+        return Ok(None);
+    };
+    Ok(match place(store, task, role)? {
+        Place::Folder => None,
+        Place::Existing(copy) => Some(copy),
+        Place::New(copy) => {
+            let at = store.at();
+            store.db.execute(
+                "INSERT INTO copy (project_id, task_number, from_copy_id, into_copy_id, start_from, created_at)
+                 VALUES (?, ?, ?, ?, ?, ?)",
+                params![project, task.number, copy.from, copy.into, copy.start_from, at],
+            )?;
+            Some(store.db.last_insert_rowid())
+        }
+    })
+}
+
+/// What a task of `window` names as the copy its accept has work to bring in: the window's
+/// copy, but none for a role that takes none (a review reads, it brings nothing) and none for
+/// a feature's own copy (an integrator's accept would land the feature).
+pub(crate) fn work_of(store: &Store, window: &ParticipantRow) -> Result<Option<i64>, LedgerError> {
+    let Some(copy) = window.copy_id else {
+        return Ok(None);
+    };
+    if !roles::find(&window.role).is_some_and(|role| role.own_copy) {
+        return Ok(None);
+    }
+    let a_features: bool = store
+        .db
+        .prepare("SELECT 1 FROM feature WHERE copy_id = ?")?
+        .exists([copy])?;
+    Ok((!a_features).then_some(copy))
+}
+
+/// The role of the work of `task`: its window's, else the one it asks for.
+fn role_of(store: &Store, task: &TaskRow) -> Result<Option<&'static Role>, LedgerError> {
+    Ok(match task.assignee_id {
+        Some(window) => roles::find(&store.participant_row(window)?.role),
+        None => task.pool.as_deref().and_then(roles::find),
+    })
+}
+
+/// The copy that is there already and `task` will work in; none where it works in the
+/// project's folder or gets a copy of its own yet to be made.
+fn works_in(store: &Store, task: &TaskRow) -> Result<Option<i64>, LedgerError> {
+    let Some(window) = task.assignee_id else {
+        let Some(role) = role_of(store, task)? else {
+            return Ok(None);
+        };
+        return Ok(match place(store, task, role)? {
+            Place::Existing(copy) => Some(copy),
+            Place::Folder | Place::New(_) => None,
+        });
+    };
+    let Some(copy) = store.participant_row(window)?.copy_id else {
+        return Ok(None);
+    };
+    // A copy made for this very task and not made yet holds nothing that would be missed: it
+    // is made when the window opens, after what the task waits for.
+    let held = row(store, copy)?;
+    Ok((held.made || held.task_number != task.number).then_some(copy))
+}
+
+/// Where the work of `need` is, or will be; none where it leaves none to be brought in.
+fn work_place(store: &Store, need: &TaskRow) -> Result<Option<Place>, LedgerError> {
+    if let Some(copy) = feature_copy(store, need.id)? {
+        return Ok(copy.map(Place::Existing));
+    }
+    let Some(role) = role_of(store, need)?.filter(|role| role.own_copy) else {
+        return Ok(None);
+    };
+    Ok(match need.assignee_id {
+        Some(window) => store.participant_row(window)?.copy_id.map(Place::Existing),
+        None => Some(place(store, need, role)?),
+    })
+}
+
+/// Refuses a need of `waiter` that a copy it will work in would not hold (D1a decision 9): a
+/// copy that exists holds the project's branch as of its own last accept, and nothing of
+/// another copy's work. Work that is brought into the very copy is held.
+pub(crate) fn require_need_in_reach(
+    store: &Store,
+    waiter: i64,
+    need: i64,
+) -> Result<(), LedgerError> {
+    let waiter = task_row(store, waiter)?;
+    let Some(held) = works_in(store, &waiter)? else {
+        return Ok(());
+    };
+    let need = task_row(store, need)?;
+    let in_reach = match work_place(store, &need)? {
+        None | Some(Place::Folder) => true,
+        Some(Place::Existing(copy)) => copy == held || row(store, copy)?.into == Some(held),
+        Some(Place::New(copy)) => copy.into == Some(held),
+    };
+    if in_reach {
+        return Ok(());
+    }
+    let (waiting, needed) = (waiter.number, need.number);
+    let of = row(store, held)?.task_number;
+    Err(LedgerError::refused_with(
+        "need-in-another-copy",
+        format!(
+            "T-{waiting} works in the copy of T-{of}, which would not hold T-{needed}'s work: add it as a new task that needs both, or name T-{needed}'s head in the brief"
+        ),
+        409,
+    ))
+}
