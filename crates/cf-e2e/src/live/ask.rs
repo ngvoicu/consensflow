@@ -91,11 +91,112 @@ fn ask(program: &Path, name: &str, body: &Value) -> Result<Value> {
     // The helper starts programs on the environment its question carries: that environment
     // leaves the kit here, and is sealed as a window's is, made whole first.
     question_sealed(&mut body)?;
-    let ran = Run::new(executable)
-        .args(prefix)
-        .input(format!("{body}\n"))
-        .run()?;
-    answered(name, ran.code, &ran.stdout)
+    let run = Run::new(executable).args(prefix).input(format!("{body}\n"));
+    let run = match pi_question(&body) {
+        Some(asked) => pi_helper(run, &body, asked, &|env| {
+            super::own_pi::found_by_the_product(env)
+        })?,
+        None => run,
+    };
+    let ran = run.run()?;
+    kept_if_a_pi_question_failed(&body, &ran, answered(name, ran.code, &ran.stdout))
+}
+
+/// `answer`, the helper's to `body` that ran as `ran`: a failed question to the run's Pi keeps what
+/// the helper said, masked, in the run's report folder (K4 section 6); its words are never printed.
+fn kept_if_a_pi_question_failed(
+    body: &Value,
+    ran: &crate::process::Ran,
+    answer: Result<Value>,
+) -> Result<Value> {
+    if answer.is_err() && pi_question(body).is_some() {
+        super::pi_kept::keep(
+            "question",
+            &[(
+                "helper",
+                &super::pi_kept::ended(ran.code, &ran.stdout, &ran.stderr),
+            )],
+        );
+    }
+    answer
+}
+
+/// [`pi_helper`] of `run` for the question `body`, for a test of the helper's two environments:
+/// the lookup it is given is the kit's own first `pi` on the path, the product's being a program
+/// only the rig's builds give.
+#[cfg(all(test, unix))]
+pub(crate) fn pi_helper_for(run: Run, body: &Value) -> Result<Run> {
+    pi_helper(run, body, "pi", &|env| {
+        let path = env
+            .iter()
+            .find(|(name, _)| name == "PATH")
+            .map(|(_, value)| value.clone())
+            .unwrap_or_default();
+        Ok(crate::process::first_on_path("pi", &path, ".EXE"))
+    })
+}
+
+/// Whether `body` is a question whose answer starts Pi or names its program (a model read, a
+/// window's launch): its kind is Pi's, or it is Pi's launch.
+fn pi_question(body: &Value) -> Option<&'static str> {
+    // `found` is the lookup itself: it starts nothing, and is asked of no lookup first.
+    (body["op"] != "found" && (body["kind"] == "pi" || body["op"] == "pi_launch")).then_some("pi")
+}
+
+/// The helper of a Pi question, bound to the run's Pi (K4 section 2): the question's own final
+/// environment finds no `pi` but the run's launcher, and so does the helper's own, built apart
+/// from it, and the helper runs in the run's Pi ground. Both are judged before the helper starts.
+/// `found` is where each environment's `pi` is looked up: the product's own, for every question
+/// the kit asks.
+fn pi_helper(
+    run: Run,
+    body: &Value,
+    _asked: &'static str,
+    found: super::own_pi::Lookup<'_, String, String>,
+) -> Result<Run> {
+    use super::pi_said::{PathWhy, PiSaid, Starter};
+    let question: Vec<(String, String)> = body["env"]
+        .as_object()
+        .map(|env| {
+            env.iter()
+                .filter_map(|(name, value)| Some((name.clone(), value.as_str()?.to_owned())))
+                .collect()
+        })
+        .unwrap_or_default();
+    let path = question
+        .iter()
+        .find(|(name, _)| name == "PATH")
+        .map(|(_, value)| value.clone())
+        .unwrap_or_default();
+    let first = crate::process::first_on_path("pi", &path, ".COM;.EXE;.BAT;.CMD");
+    let own = first
+        .as_deref()
+        .and_then(super::own_pi::registered)
+        .ok_or(PiSaid::Path {
+            at: Starter::Question,
+            why: PathWhy::NotFirst,
+        })?;
+    super::own_pi::path_holds(&question, Some(&own), None, Starter::Question)?;
+    super::own_pi::found_holds(&question, &own, Starter::Question, found)?;
+    let ground = own.ground()?;
+    let root = own.root().path();
+    let run = run
+        .cwd(ground.path())
+        .var("PATH", own.search_path())
+        .var("HOME", root.join("home"));
+    let helper: Vec<(String, String)> = run
+        .environment()?
+        .into_iter()
+        .map(|(name, value)| {
+            (
+                name.to_string_lossy().into_owned(),
+                value.to_string_lossy().into_owned(),
+            )
+        })
+        .collect();
+    super::own_pi::path_holds(&helper, Some(&own), None, Starter::Helper)?;
+    super::own_pi::found_holds(&helper, &own, Starter::Helper, found)?;
+    Ok(run)
 }
 
 /// Seals the environment a question carries (`env`), which `harness-ask` starts the harness's
@@ -162,12 +263,18 @@ pub fn question_sealed(body: &mut Value) -> Result {
             env.push(((*name).into(), (*value).into()));
         }
     }
-    let sealed = crate::door::sealed(env, &[], windows).map_err(|why| {
+    let refused = |why: &str| {
         Error::LiveApp(format!(
             "the question {} is not asked: {why}",
             body["op"].as_str().unwrap_or("?")
         ))
-    })?;
+    };
+    let sealed = crate::door::sealed(env, &[], windows).map_err(|why| refused(&why))?;
+    if pi_question(body).is_some() {
+        if let Some(why) = crate::door::spawn::refused_for_pi(sealed.iter().map(|(name, _)| name)) {
+            return Err(refused(why));
+        }
+    }
     body["env"] = Value::Object(
         sealed
             .into_iter()
@@ -675,6 +782,45 @@ fn specmint_of(answer: &Value) -> SpecmintSkill {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// T-2455 finding 14: a failed question to the run's Pi keeps what the helper said (its exit
+    /// code, its answer and its error stream) masked in the run's report folder; a question of
+    /// another harness keeps nothing.
+    #[test]
+    fn a_failed_pi_question_keeps_the_helpers_words_masked_and_another_harnesss_keeps_none() {
+        const MARK: &str = "sk-T2459MARKabcdefghij0123";
+        let reports = crate::door::made("t-").unwrap();
+        let ran = crate::process::Ran {
+            code: Some(1),
+            stdout: format!("{{\"threw\":\"pi ended with 1; it said:\\nbearer {MARK}\"}}\n"),
+            stderr: format!("Pi: refused {MARK}\n"),
+            timed_out: false,
+            held: false,
+        };
+        let asked = |kind: &str| {
+            let body = json!({ "op": "models", "kind": kind, "env": {} });
+            crate::live::pi_kept::keeping_in(reports.path(), || {
+                kept_if_a_pi_question_failed(
+                    &body,
+                    &ran,
+                    answered("harness-ask", ran.code, &ran.stdout),
+                )
+            })
+        };
+        assert!(asked("codex").is_err());
+        assert!(crate::door::reads::read_dir(reports.path())
+            .unwrap()
+            .is_empty());
+        assert!(asked("pi").is_err());
+        let folders = crate::door::reads::read_dir(reports.path()).unwrap();
+        assert_eq!(folders.len(), 1, "{folders:?}");
+        let kept = std::fs::read_to_string(folders[0].join("question-helper.txt")).unwrap();
+        assert!(
+            kept.contains("exit code: 1") && kept.contains("Pi: refused"),
+            "{kept}"
+        );
+        assert!(!kept.contains("T2459MARK"), "{kept}");
+    }
 
     #[cfg(target_os = "macos")]
     #[test]

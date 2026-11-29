@@ -95,16 +95,6 @@ find = '''copied_link(&destination, &target, real.is_dir())?;'''
 replace = '''copied_link(&real, &target, real.is_dir())?;'''
 
 [[plant]]
-name = "kit round3: Pi cache follows a link out"
-meant = "kit_round3_pi_model_cache_does_not_follow_a_link_out"
-runs = ["round3-lib"]
-platforms = ["linux", "macos"]
-[[plant.edit]]
-file = "crates/cf-e2e/src/live/isolation.rs"
-find = '''if meta.file_type().is_symlink() || !path.real()?.is_inside(&from.real()?)'''
-replace = '''if false && (meta.file_type().is_symlink() || !path.real()?.is_inside(&from.real()?))'''
-
-[[plant]]
 name = "kit round3: Muse fingerprint reads a linked file"
 meant = "kit_round3_muse_fingerprint_does_not_follow_links_out"
 runs = ["round3-muse-reads"]

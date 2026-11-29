@@ -225,12 +225,12 @@ find = '''
         } else {
             self.close_failed = true;
         }
-        ended
+        ended?;
 '''
 replace = '''
         let ended = self.end(exit);
         self.closed = true;
-        ended
+        ended?;
 '''
 
 [[plant]]

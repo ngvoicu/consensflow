@@ -1,8 +1,9 @@
 //! What the owner's own setup of a harness is at a moment, as far as a run could have
-//! changed it: the metadata of each login file, the hash of each config, and the entries of
-//! each folder of records that name a folder of a run. Taken when a run's home is made
-//! and again when the run is over; a difference is the run's (or the owner's own harness,
-//! which could have written it as well), said with the file named and never its contents.
+//! changed it: the metadata of each login file (and of each file and folder of Pi's, which the
+//! guard never reads or lists: K4 section 3), and the hash of each other config. Taken before a
+//! run starts the harness and again when the run is over; a difference is the run's (or the
+//! owner's own harness, which could have written it as well), said with the file named and never
+//! its contents.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -10,14 +11,6 @@ use std::path::Path;
 use crate::door::source::Source;
 
 use super::super::login::digest;
-
-/// Whether `name` is the name a harness gives (in its folder of sessions) to a folder of a
-/// run: the live suites' (`~/.consensflow-candidate/live/…`) or the home of a rig
-/// (`consensflow-integration-…`).
-/// A harness writes a path with its separators, and its dot, as `-`, or as `--` around it.
-pub fn names_a_run(name: &str) -> bool {
-    name.contains("consensflow-candidate-live-") || name.contains("consensflow-integration-")
-}
 
 /// What the owner's setup is.
 #[derive(Debug, Clone, PartialEq)]
@@ -29,23 +22,16 @@ enum Observed {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Seen {
-    /// Login files are never read: their size, modification time and identity suffice.
-    /// The other files are compared by their content hashes.
+    /// Login files, and Pi's files and folder, are never read: their size, modification time
+    /// and identity suffice. The other files are compared by their content hashes.
     files: BTreeMap<Source, Observed>,
     /// Names only from the Codex config, from the same bytes as its hash.
     tables: BTreeMap<Source, Option<BTreeSet<String>>>,
-    /// The entries of each folder of records that name a folder of a run.
-    records: BTreeMap<Source, BTreeSet<String>>,
 }
 
 impl Seen {
-    /// What `files` and `records` are now.
-    pub fn look(
-        files: &[Source],
-        records: &[Source],
-        codex_config: Option<&Source>,
-        login_files: &[Source],
-    ) -> Self {
+    /// What `files` are now: each of `login_files` (a file or a folder) by its metadata alone.
+    pub fn look(files: &[Source], codex_config: Option<&Source>, login_files: &[Source]) -> Self {
         let mut tables = BTreeMap::new();
         let files = files
             .iter()
@@ -85,17 +71,7 @@ impl Seen {
                 (file.clone(), seen)
             })
             .collect();
-        Self {
-            files,
-            tables,
-            records: records
-                .iter()
-                .map(|folder| {
-                    folder.require_home("harness isolation records lookup");
-                    (folder.clone(), run_entries(folder))
-                })
-                .collect(),
-        }
+        Self { files, tables }
     }
 
     /// What was compared: a hash of config bytes or a login file's metadata only.
@@ -116,11 +92,17 @@ impl Seen {
     }
 
     /// What differs, in words that name paths and never a file's contents.
+    #[cfg(test)]
     pub fn changes_to(&self, after: &Self, home: &Source) -> Vec<String> {
+        self.changes_named(after, &|file| shown(file, home))
+    }
+
+    /// What differs, each file said as `named` says it, never its contents.
+    pub fn changes_named(&self, after: &Self, named: &dyn Fn(&Source) -> String) -> Vec<String> {
         let mut found = Vec::new();
         for (file, was) in &self.files {
             let now = after.files.get(file);
-            let shown = shown(file, home);
+            let shown = named(file);
             match (was, now) {
                 (Observed::Unreadable, _) | (_, None | Some(Observed::Unreadable)) => {
                     found.push(format!("{shown} could not be compared"));
@@ -135,17 +117,6 @@ impl Seen {
                     found.push(format!("{shown} was made"));
                 }
                 _ => found.push(format!("{shown} is not as it was")),
-            }
-        }
-        for (folder, before) in &self.records {
-            for name in after
-                .records
-                .get(folder)
-                .into_iter()
-                .flatten()
-                .filter(|name| !before.contains(*name))
-            {
-                found.push(format!("{} gained {name}", shown(folder, home)));
             }
         }
         found
@@ -220,17 +191,6 @@ fn table_names(bytes: &[u8]) -> Option<BTreeSet<String>> {
     Some(names)
 }
 
-/// The entries of `folder` that name a folder of a run.
-fn run_entries(folder: &Source) -> BTreeSet<String> {
-    folder
-        .names()
-        .into_iter()
-        .flatten()
-        .filter_map(|name| name.into_string().ok())
-        .filter(|name| names_a_run(name))
-        .collect()
-}
-
 /// `path` as a run says it: below `~` where it is below the owner's `home`.
 pub fn shown(path: &Source, home: &Source) -> String {
     match path.below(home) {
@@ -255,7 +215,7 @@ mod tests {
         let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
         crate::door::set_modified(&replacement, modified).unwrap();
         let files = [Source::from(&path)];
-        let before = Seen::look(&files, &[], None, &files);
+        let before = Seen::look(&files, None, &files);
         let original = cf_base::file::stat(&path).unwrap();
         crate::door::rename(&path, root.path().join("old.json")).unwrap();
         crate::door::rename(&replacement, &path).unwrap();
@@ -263,7 +223,7 @@ mod tests {
         assert_eq!(original.size, replaced.size);
         assert_eq!(original.mtime_ms, replaced.mtime_ms);
         assert_ne!(original.identity, replaced.identity);
-        let after = Seen::look(&files, &[], None, &files);
+        let after = Seen::look(&files, None, &files);
         let changed = before.changes_to(&after, &Source::from(root.path()));
         assert_eq!(changed.len(), 1);
         assert!(changed[0].contains("auth.json"));
@@ -276,8 +236,8 @@ mod tests {
         let path = root.path().join("auth.json");
         crate::door::symlink("auth.json", &path).unwrap();
         let files = [Source::from(&path)];
-        let before = Seen::look(&files, &[], None, &files);
-        let after = Seen::look(&files, &[], None, &files);
+        let before = Seen::look(&files, None, &files);
+        let after = Seen::look(&files, None, &files);
         assert!(before.changes_to(&after, &Source::from(root.path()))[0]
             .contains("could not be compared"));
     }
@@ -291,9 +251,9 @@ mod tests {
         crate::door::write(&run, "[new]\nkey = 'synthetic-run-value'\n").unwrap();
         let files = [Source::from(&owner)];
         let owner_source = Source::from(&owner);
-        let before = Seen::look(&files, &[], Some(&owner_source), &[]);
+        let before = Seen::look(&files, Some(&owner_source), &[]);
         crate::door::write(&owner, "[new]\nkey = 'synthetic-new-value'\n").unwrap();
-        let after = Seen::look(&files, &[], Some(&owner_source), &[]);
+        let after = Seen::look(&files, Some(&owner_source), &[]);
         let said = before.codex_tables_to(&after, &owner_source, &run).unwrap();
         assert!(said.contains("[\"new\"]"));
         assert!(said.contains("[\"old\"]"));
@@ -308,10 +268,10 @@ mod tests {
         crate::door::write(&owner, "[old]\nkey = 'synthetic'\n").unwrap();
         let files = [Source::from(&owner)];
         let owner_source = Source::from(&owner);
-        let before = Seen::look(&files, &[], Some(&owner_source), &[]);
+        let before = Seen::look(&files, Some(&owner_source), &[]);
         crate::door::remove(&owner).unwrap();
         crate::door::make_dir(&owner).unwrap();
-        let after = Seen::look(&files, &[], Some(&owner_source), &[]);
+        let after = Seen::look(&files, Some(&owner_source), &[]);
         let said = before
             .codex_tables_to(&after, &owner_source, &root.path().join("run.toml"))
             .unwrap();
@@ -326,8 +286,8 @@ mod tests {
         crate::door::make_dir(&owner).unwrap();
         let files = [Source::from(&owner)];
         let owner_source = Source::from(&owner);
-        let before = Seen::look(&files, &[], Some(&owner_source), &[]);
-        let after = Seen::look(&files, &[], Some(&owner_source), &[]);
+        let before = Seen::look(&files, Some(&owner_source), &[]);
+        let after = Seen::look(&files, Some(&owner_source), &[]);
         let said = before
             .codex_tables_to(&after, &owner_source, &root.path().join("run.toml"))
             .expect("unreadable snapshots cannot prove the config unchanged");
@@ -340,13 +300,13 @@ mod tests {
         let owner = root.path().join("owner.toml");
         let files = [Source::from(&owner)];
         let owner_source = Source::from(&owner);
-        let before = Seen::look(&files, &[], Some(&owner_source), &[]);
-        let after = Seen::look(&files, &[], Some(&owner_source), &[]);
+        let before = Seen::look(&files, Some(&owner_source), &[]);
+        let after = Seen::look(&files, Some(&owner_source), &[]);
         assert_eq!(before.codex_tables_to(&after, &owner_source, &owner), None);
 
         crate::door::write(&owner, "[unfinished").unwrap();
-        let before = Seen::look(&files, &[], Some(&owner_source), &[]);
-        let after = Seen::look(&files, &[], Some(&owner_source), &[]);
+        let before = Seen::look(&files, Some(&owner_source), &[]);
+        let after = Seen::look(&files, Some(&owner_source), &[]);
         assert_eq!(before.codex_tables_to(&after, &owner_source, &owner), None);
     }
 
@@ -356,9 +316,9 @@ mod tests {
         let owner = root.path().join("owner.toml");
         let files = [Source::from(&owner)];
         let owner_source = Source::from(&owner);
-        let before = Seen::look(&files, &[], Some(&owner_source), &[]);
+        let before = Seen::look(&files, Some(&owner_source), &[]);
         crate::door::make_dir(&owner).unwrap();
-        let after = Seen::look(&files, &[], Some(&owner_source), &[]);
+        let after = Seen::look(&files, Some(&owner_source), &[]);
         let said = before
             .codex_tables_to(&after, &owner_source, &owner)
             .unwrap();

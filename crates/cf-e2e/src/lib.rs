@@ -119,6 +119,8 @@ pub mod matrix;
 pub mod muse;
 mod outcome;
 pub mod pattern;
+#[cfg(test)]
+mod pi_proof;
 pub mod png;
 pub mod ports;
 pub mod process;

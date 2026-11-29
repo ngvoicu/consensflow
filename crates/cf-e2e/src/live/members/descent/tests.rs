@@ -932,6 +932,7 @@ const WINDOWS_AWARE: &[(&str, &str)] = &[
     ("src/live/machine/wrapper.rs", "the shell wrappers of the Unix side (Windows has the .cmd ones)"),
     ("src/live/mcp_server.rs", "python3 where there are process groups, Node on Windows"),
     ("src/live/members/closing.rs", "`ps` on macOS and Linux, the process table on Windows"),
+    ("src/live/own_pi/tests.rs", "tests of the Unix side (`#![cfg(unix)]`): live Pi is refused on Windows (K4 section 10)"),
     ("src/live/members/command.rs", "tests of the Unix side beside the Windows ones"),
     ("src/live/members/descent.rs", "`ps` of the Unix side only (cfg(unix))"),
     ("src/live/members/descent/native/tests.rs", "a test with a Windows branch of its own"),
@@ -948,6 +949,10 @@ const WINDOWS_AWARE: &[(&str, &str)] = &[
     ("tests/live_folder_trust.rs", "a server of a .mcp.json the dialog asks of, never started"),
     ("tests/live_keychain.rs", "a Mac case: macOS's keychain, read with `security`"),
     ("tests/live_monitor_wait.rs", "Claude Code's commands run in Git Bash on Windows"),
+    (
+        "tests/live_specs/launched/tests.rs",
+        "/bin/sh is the stand-in Node of a run's Pi, under cfg(unix) alone: the kit has no Pi on Windows",
+    ),
     ("tests/live_muse/tui.rs", "the live Muse TUI cases run Muse on the Mac's keychain login, with the Mac's PATH, `ps` and `lsof`: not a Windows case"),
     ("tests/live_muse_background.rs", "a Mac case: the keychain, lsof"),
     ("tests/live_muse_window.rs", "`sleep 25` is PowerShell's Start-Sleep and Git Bash's own (Muse's shell on Windows is PowerShell)"),

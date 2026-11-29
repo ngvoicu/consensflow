@@ -140,65 +140,28 @@ impl Owner {
         made
     }
 
-    /// The `cliproxyapi` provider's files, as the owner's Mac keeps them in its agent folder:
-    /// the login (the only one the Mac's Pi has), the config pointed at the proxy `base_url`,
-    /// the models the proxy served last, `settings.json` naming the package among the owner's
-    /// other one, npm's manifests, and the package below `npm/node_modules` Pi loads it from.
-    fn cliproxyapi(&self, base_url: &str) {
-        let agent = self.path(".pi/agent");
-        write(&agent.join("auth.json"), &auth_cliproxyapi());
-        write(
-            &agent.join("cliproxyapi.json"),
-            &json!({
-                "baseUrl": base_url,
-                "apiKey": PROXY_KEY,
-                "providerId": "cliproxyapi",
-                "providerName": "CLIProxyAPI",
-            })
-            .to_string(),
+    /// What a run on `model` for `run` takes of the owner's Pi folder before the install.
+    fn pi_before(&self, model: &str, run: Duration) -> PiBefore {
+        Isolation::pi_before_on(
+            self.home.path(),
+            self.path(".pi/agent"),
+            &[model.to_owned()],
+            run,
+        )
+        .unwrap()
+    }
+
+    /// Pi's home given what was taken `before` the install, on `model` for `run`.
+    fn pi_seen(&self, before: PiBefore, model: &str, run: Duration) -> Isolation {
+        let mut made = Isolation::pi_seen(
+            self.home.path(),
+            self.path(".pi/agent"),
+            before,
+            &[model.to_owned()],
+            run,
         );
-        write(
-            &agent.join("cliproxyapi-models.json"),
-            &json!({ "models": [{ "id": "swe-2" }], "fetchedAt": at(NOW) }).to_string(),
-        );
-        write(
-            &agent.join("settings.json"),
-            &json!({ "packages": ["npm:pi-web-access", "npm:@router-for-me/pi-cliproxyapi-provider"] })
-                .to_string(),
-        );
-        write(
-            &agent.join("npm/package.json"),
-            &json!({ "dependencies": {
-                "pi-web-access": "^0.46.0",
-                "@router-for-me/pi-cliproxyapi-provider": "^1.4.24",
-            } })
-            .to_string(),
-        );
-        write(&agent.join("npm/package-lock.json"), "{}");
-        let package = agent.join("npm/node_modules/@router-for-me/pi-cliproxyapi-provider");
-        write(
-            &package.join("package.json"),
-            &json!({
-                "name": "@router-for-me/pi-cliproxyapi-provider",
-                "version": "1.4.24",
-                "pi": { "extensions": ["./extensions/index.ts", "./extensions/tps.ts"] },
-            })
-            .to_string(),
-        );
-        write(&package.join("LICENSE"), "the package's license");
-        write(&package.join("README.md"), "the package's readme");
-        write(
-            &package.join("extensions/index.ts"),
-            "the provider's extension",
-        );
-        write(
-            &package.join("extensions/lib.ts"),
-            "the extension's library",
-        );
-        write(
-            &package.join("extensions/tps.ts"),
-            "the provider's second extension",
-        );
+        made.parent = self.parent.path().to_path_buf();
+        made
     }
 
     /// Pi's, on the models `models`, for a run of `run`.
@@ -415,104 +378,6 @@ fn kit_round3_devin_does_not_carry_git_credentials() {
 }
 
 #[test]
-fn kit_round3_pi_package_skips_links_out_and_keeps_links_inside() {
-    let owner = Owner::new();
-    owner.cliproxyapi(&proxy_answering());
-    let foreign = crate::door::made("t-").unwrap();
-    write(
-        &foreign.path().join("login.json"),
-        "fabricated refresh token",
-    );
-    let package = owner.path(".pi/agent/npm/node_modules/@router-for-me/pi-cliproxyapi-provider");
-    crate::door::symlink(
-        foreign.path().join("login.json"),
-        package.join("extensions/leak.json"),
-    )
-    .unwrap();
-    crate::door::symlink("lib.ts", package.join("extensions/internal.ts")).unwrap();
-    let isolation = owner.pi("cliproxyapi/swe-2", hours(1));
-    let home = isolation.made_at(at(NOW)).unwrap();
-    let copy =
-        home.join("pi/agent/npm/node_modules/@router-for-me/pi-cliproxyapi-provider/extensions");
-    assert!(
-        !copy.join("leak.json").exists(),
-        "a linked-out login was copied"
-    );
-    assert!(
-        fs::symlink_metadata(copy.join("internal.ts"))
-            .unwrap()
-            .file_type()
-            .is_symlink(),
-        "the package's internal link was lost"
-    );
-    assert!(
-        fs::canonicalize(copy.join("internal.ts"))
-            .unwrap()
-            .starts_with(fs::canonicalize(&copy).unwrap()),
-        "the internal link points back to the owner's package"
-    );
-    assert_eq!(
-        fs::read_to_string(copy.join("internal.ts")).unwrap(),
-        "the extension's library"
-    );
-}
-
-#[test]
-fn kit_round3_pi_model_cache_does_not_follow_a_link_out() {
-    let owner = Owner::new();
-    owner.cliproxyapi(&proxy_answering());
-    let foreign = crate::door::made("t-").unwrap();
-    write(
-        &foreign.path().join("login.json"),
-        "fabricated refresh token",
-    );
-    let cache = owner.path(".pi/agent/cliproxyapi-models.json");
-    crate::door::remove(&cache).unwrap();
-    crate::door::symlink(foreign.path().join("login.json"), &cache).unwrap();
-    let isolation = owner.pi("cliproxyapi/swe-2", hours(1));
-    if let Ok(home) = isolation.made_at(at(NOW)) {
-        assert!(
-            !home.join("pi/agent/cliproxyapi-models.json").exists(),
-            "a linked-out cache was copied"
-        );
-    }
-}
-
-#[test]
-fn pi_login_copy_has_no_nested_refresh_keys() {
-    let text = json!({"openai":{"type":"oauth","access":"fake","refresh":"fake","expires":ends(hours(9)),"nested":[{"REFRESH_key":"fake"}]}}).to_string();
-    let copy = pi::login(
-        &text,
-        Some(&["openai".to_owned()]),
-        at(NOW),
-        LEFT_2H,
-        "fixture",
-    )
-    .unwrap();
-    assert!(
-        copy["openai"]["nested"][0].get("REFRESH_key").is_none(),
-        "nested refresh key was copied"
-    );
-    assert_eq!(copy["openai"]["access"], "fake");
-}
-
-#[test]
-fn kit_disclosure_pi_refuses_a_refresh_named_provider_key() {
-    let text = json!({"Refresh_provider":{"type":"api_key","key":"fake"}}).to_string();
-    let result = pi::login(
-        &text,
-        Some(&["Refresh_provider".to_owned()]),
-        at(NOW),
-        LEFT_2H,
-        "fixture",
-    );
-    assert!(
-        result.is_err(),
-        "a refresh-named key would be copied as a provider"
-    );
-}
-
-#[test]
 fn kit_disclosure_valid_devin_login_is_not_refused() {
     let text = "api_key = 'fake'\n";
     let parsed: std::result::Result<toml::Value, _> = toml::from_str(text);
@@ -546,25 +411,6 @@ fn devin_login_with_a_refresh_key_is_never_copied() {
 }
 
 #[test]
-fn kit_disclosure_pi_proxy_config_copies_no_refresh_keys() {
-    let owner = Owner::new();
-    owner.cliproxyapi(&proxy_answering());
-    let file = owner.path(".pi/agent/cliproxyapi.json");
-    let mut config: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-    config["nested"] = json!([{"refreshToken":"fake"}]);
-    write(&file, &config.to_string());
-    let isolation = owner.pi("cliproxyapi/swe-2", hours(1));
-    let home = isolation.made_at(at(NOW)).unwrap();
-    let copy: Value =
-        serde_json::from_slice(&fs::read(home.join("pi/agent/cliproxyapi.json")).unwrap()).unwrap();
-    assert!(
-        copy["nested"][0].get("refreshToken").is_none(),
-        "refresh key was copied"
-    );
-    assert_eq!(copy["apiKey"], PROXY_KEY);
-}
-
-#[test]
 fn a_pi_model_is_on_the_provider_before_its_first_slash() {
     assert_eq!(
         pi::provider_of("openrouter/meta/muse-spark-1.3").as_deref(),
@@ -578,151 +424,6 @@ fn a_pi_model_is_on_the_provider_before_its_first_slash() {
     assert_eq!(pi::provider_of("gpt-6-luna"), None);
     assert_eq!(pi::provider_of("/gpt-6-luna"), None);
 }
-
-#[test]
-fn only_the_entries_of_the_provider_the_run_names_are_copied() {
-    let providers = ["openrouter".to_owned()];
-    let copied = pi::login(&auth(hours(9)), Some(&providers), at(NOW), LEFT_2H, "auth").unwrap();
-    assert_eq!(
-        copied,
-        json!({ "openrouter": { "type": "api_key", "key": KEY } })
-    );
-    // The other providers' logins (an OAuth one among them) are nowhere in it.
-    for secret in [ACCESS, REFRESH, OTHER] {
-        assert!(!copied.to_string().contains(secret), "{copied}");
-    }
-    let providers = ["openai".to_owned(), "openrouter".to_owned()];
-    let both = pi::login(&auth(hours(9)), Some(&providers), at(NOW), LEFT_2H, "auth").unwrap();
-    assert_eq!(both.as_object().unwrap().len(), 2);
-}
-
-const LEFT_2H: Duration = Duration::from_secs(2 * 3600);
-
-#[test]
-fn an_oauth_login_that_ends_within_the_run_and_its_margin_is_refused_and_one_that_lasts_longer_is_not(
-) {
-    let providers = ["openai".to_owned()];
-    let near = auth(LEFT_2H - Duration::from_secs(60));
-    let said = pi::login(
-        &near,
-        Some(&providers),
-        at(NOW),
-        LEFT_2H,
-        "~/.pi/agent/auth.json",
-    )
-    .unwrap_err()
-    .to_string();
-    assert!(said.contains("`openai` expires in 1 h 59 min"), "{said}");
-    assert!(said.contains("at least 2 h more"), "{said}");
-    assert!(said.contains("~/.pi/agent/auth.json"), "{said}");
-    // What to do about it: refresh it by using Pi, take a provider whose login lasts, or be shorter.
-    assert!(said.contains("use Pi once on that provider"), "{said}");
-    assert!(said.contains("--models pi="), "{said}");
-    assert!(said.contains("make the run shorter"), "{said}");
-    assert!(!said_anywhere(&said), "{said}");
-    let longer = auth(LEFT_2H + Duration::from_secs(60));
-    assert!(pi::login(&longer, Some(&providers), at(NOW), LEFT_2H, "auth").is_ok());
-}
-
-#[test]
-fn an_api_key_kept_as_an_oauth_entry_with_no_refresh_token_and_no_end_is_copied() {
-    // OpenRouter's login, as Pi writes it: the key is the access token, the refresh token is empty and
-    // the expiry is the largest number JavaScript has. Nothing refreshes it, whatever the run's length.
-    let text = json!({
-        "openrouter": { "type": "oauth", "access": KEY, "refresh": "", "expires": 9_007_199_254_740_991_i64 },
-    })
-    .to_string();
-    let providers = ["openrouter".to_owned()];
-    let copied = pi::login(&text, Some(&providers), at(NOW), hours(48), "auth").unwrap();
-    assert_eq!(copied["openrouter"]["access"], KEY);
-    // One that ends in the run is refused all the same, refresh token or none.
-    let soon = json!({
-        "openrouter": { "type": "oauth", "access": KEY, "refresh": "", "expires": ends(hours(1)) },
-    })
-    .to_string();
-    let said = pi::login(&soon, Some(&providers), at(NOW), LEFT_2H, "auth")
-        .unwrap_err()
-        .to_string();
-    assert!(said.contains("`openrouter` expires in 1 h"), "{said}");
-    assert!(!said_anywhere(&said), "{said}");
-}
-
-#[test]
-fn an_oauth_login_that_has_expired_is_never_copied_so_nothing_refreshes_it() {
-    let providers = ["openai".to_owned()];
-    let ended = auth(Duration::ZERO);
-    let said = pi::login(&ended, Some(&providers), at(NOW + 10), LEFT_2H, "auth")
-        .unwrap_err()
-        .to_string();
-    assert!(said.contains("`openai` has expired"), "{said}");
-    assert!(!said_anywhere(&said), "{said}");
-    // One provider of two ended is a refusal, and the other's key is not given in its place.
-    let providers = ["openai".to_owned(), "openrouter".to_owned()];
-    let said = pi::login(&ended, Some(&providers), at(NOW + 10), LEFT_2H, "auth")
-        .unwrap_err()
-        .to_string();
-    assert!(said.contains("`openai` has expired"), "{said}");
-    assert!(!said.contains("`openrouter`"), "{said}");
-}
-
-#[test]
-fn a_provider_with_no_entry_and_an_entry_pi_cannot_refresh_are_refused_in_words() {
-    let providers = ["groq".to_owned()];
-    let said = pi::login(&auth(hours(9)), Some(&providers), at(NOW), LEFT_2H, "auth")
-        .unwrap_err()
-        .to_string();
-    assert!(said.contains("`groq` has no entry"), "{said}");
-    let odd = json!({
-        "a": { "type": "oauth", "access": ACCESS, "refresh": REFRESH },
-        "b": { "type": "cookie", "key": KEY },
-        "c": { "type": "oauth", "refresh": REFRESH, "expires": ends(hours(9)) },
-    })
-    .to_string();
-    for (provider, why) in [
-        ("a", "no access token or expiry"),
-        ("b", "an entry of a kind Pi does not know"),
-        ("c", "no access token or expiry"),
-    ] {
-        let providers = [provider.to_owned()];
-        let said = pi::login(&odd, Some(&providers), at(NOW), LEFT_2H, "auth")
-            .unwrap_err()
-            .to_string();
-        assert!(said.contains(why), "{provider}: {said}");
-        assert!(!said_anywhere(&said), "{said}");
-    }
-}
-
-#[test]
-fn a_model_with_no_provider_gets_every_login_that_is_fit_and_is_refused_where_none_is() {
-    let near = auth(hours(1));
-    let copied = pi::login(&near, None, at(NOW), LEFT_2H, "auth").unwrap();
-    // The key and the long OAuth login; the short one is left out, not copied to refresh.
-    let mut names: Vec<&String> = copied.as_object().unwrap().keys().collect();
-    names.sort();
-    assert_eq!(names, ["anthropic", "openrouter"]);
-    for empty in [
-        "{}",
-        &json!({ "openai": oauth(ACCESS, hours(1)) }).to_string(),
-    ] {
-        let said = pi::login(empty, None, at(NOW), LEFT_2H, "auth")
-            .unwrap_err()
-            .to_string();
-        assert!(said.contains("cannot be used for this run"), "{said}");
-    }
-}
-
-#[test]
-fn text_that_is_no_login_is_refused_and_what_it_held_is_not_said() {
-    for text in [format!("not JSON {ACCESS}"), format!("[\"{ACCESS}\"]")] {
-        let said = pi::login(&text, None, at(NOW), LEFT_2H, "auth")
-            .unwrap_err()
-            .to_string();
-        assert!(said.contains("cannot be used"), "{said}");
-        assert!(!said_anywhere(&said), "{said}");
-    }
-}
-
-// ----------------------------------------------------------------------- the homes
 
 #[test]
 fn a_pi_run_is_given_a_folder_of_its_own_with_the_login_it_needs_and_nothing_else_of_the_owners() {
@@ -743,7 +444,8 @@ fn a_pi_run_is_given_a_folder_of_its_own_with_the_login_it_needs_and_nothing_els
                 "PI_CODING_AGENT_SESSION_DIR".to_owned(),
                 home.join("pi/agent/sessions").display().to_string()
             ),
-            ("PI_OFFLINE".to_owned(), "1".to_owned())
+            ("PI_OFFLINE".to_owned(), "1".to_owned()),
+            ("PI_TELEMETRY".to_owned(), "0".to_owned())
         ]
     );
     assert!(!vars[0].1.contains(&owner.home.path().display().to_string()));
@@ -766,362 +468,6 @@ fn a_pi_run_is_given_a_folder_of_its_own_with_the_login_it_needs_and_nothing_els
     assert!(!home.exists());
 }
 
-// ------------------------------------------------------------- the provider's files (T-1172)
-
-/// The key CLIProxyAPI is asked its models with: `access` of the `cliproxyapi` login and
-/// `apiKey` of `cliproxyapi.json`. The login's `refresh` is the endpoint's own metadata,
-/// still not a thing a run is given.
-const PROXY_KEY: &str = "cli-proxy-key-fedcba987654";
-const PROXY_META: &str = "proxy-meta-zyxwvutsrqponm";
-
-/// The `auth.json` of a Mac whose Pi has the `cliproxyapi` login alone, as the provider's
-/// extension writes it: the key in `access`, the endpoint's metadata in `refresh`, and an
-/// `expires` a hundred years on.
-fn auth_cliproxyapi() -> String {
-    json!({
-        "cliproxyapi": { "type": "oauth", "access": PROXY_KEY, "refresh": PROXY_META, "expires": ends(hours(876_600)) },
-    })
-    .to_string()
-}
-
-/// A stand-in for CLIProxyAPI: answers every HTTP request it gets with `401`, its answer to a
-/// keyless one, on a port of its own. Its `http://` URL.
-fn proxy_answering() -> String {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let Ok(mut stream) = stream else {
-                return;
-            };
-            use std::io::Write;
-            let _ = stream.write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n");
-        }
-    });
-    url
-}
-
-/// A base URL nothing answers on: a port the system just let go of.
-fn proxy_gone() -> String {
-    format!(
-        "http://{}",
-        std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-    )
-}
-
-/// Pi loads `cliproxyapi` as the package `settings.json`'s `packages` names, an `npm:` spec
-/// resolved below `npm/node_modules`, which reads `cliproxyapi.json` (the proxy's base URL
-/// and key) and `cliproxyapi-models.json` (the models it served last), and logs in by
-/// `auth.json`. A run on the provider's model is given all of it, the login without its
-/// `refresh`, and the owner's files are hashed with the provider's among them.
-#[test]
-fn a_pi_run_on_a_provider_the_agent_folder_gives_pi_carries_its_files_and_its_login() {
-    let owner = Owner::new();
-    owner.cliproxyapi(&proxy_answering());
-    let isolation = owner.pi("cliproxyapi/swe-2", hours(1));
-    let home = isolation.made_at(at(NOW)).unwrap();
-    // The login, the provider's own files and its package, and a `settings.json` that names
-    // the provider's package alone: the owner's other package and npm's manifests are left.
-    assert_eq!(
-        files_below(&home),
-        [
-            "pi/agent/auth.json",
-            "pi/agent/cliproxyapi-models.json",
-            "pi/agent/cliproxyapi.json",
-            "pi/agent/npm/node_modules/@router-for-me/pi-cliproxyapi-provider/LICENSE",
-            "pi/agent/npm/node_modules/@router-for-me/pi-cliproxyapi-provider/README.md",
-            "pi/agent/npm/node_modules/@router-for-me/pi-cliproxyapi-provider/extensions/index.ts",
-            "pi/agent/npm/node_modules/@router-for-me/pi-cliproxyapi-provider/extensions/lib.ts",
-            "pi/agent/npm/node_modules/@router-for-me/pi-cliproxyapi-provider/extensions/tps.ts",
-            "pi/agent/npm/node_modules/@router-for-me/pi-cliproxyapi-provider/package.json",
-            "pi/agent/settings.json",
-        ]
-    );
-    let copied = fs::read_to_string(home.join("pi/agent/auth.json")).unwrap();
-    let held: Value = serde_json::from_str(&copied).unwrap();
-    assert_eq!(
-        held,
-        json!({ "cliproxyapi": {
-            "type": "oauth",
-            "access": PROXY_KEY,
-            "expires": ends(hours(876_600)),
-        } })
-    );
-    assert!(
-        !copied.contains(PROXY_META),
-        "the refresh was copied: {copied}"
-    );
-    // The config retains its non-refresh fields; the settings name the provider's package alone.
-    assert_eq!(
-        serde_json::from_slice::<Value>(&fs::read(home.join("pi/agent/cliproxyapi.json")).unwrap())
-            .unwrap(),
-        serde_json::from_slice::<Value>(
-            &fs::read(owner.path(".pi/agent/cliproxyapi.json")).unwrap()
-        )
-        .unwrap()
-    );
-    assert_eq!(
-        serde_json::from_str::<Value>(
-            &fs::read_to_string(home.join("pi/agent/settings.json")).unwrap()
-        )
-        .unwrap(),
-        json!({ "packages": ["npm:@router-for-me/pi-cliproxyapi-provider"] })
-    );
-    // The provider's files of the owner's are hashed, before and after, as the rest are.
-    let said = isolation.evidence().unwrap();
-    for file in [
-        "cliproxyapi.json",
-        "cliproxyapi-models.json",
-        "npm/package.json",
-        "npm/package-lock.json",
-        "npm/node_modules/@router-for-me/pi-cliproxyapi-provider/package.json",
-    ] {
-        assert!(
-            said.contains(&format!("~/.pi/agent/{file}")),
-            "{file}: {said}"
-        );
-    }
-    assert!(isolation.finish().is_ok());
-}
-
-/// Pi installs a `git:` package below `git/<host>/<path>`, the ref left out, and loads it from
-/// there: the owner's Mac's Pi has named `cliproxyapi`'s package so since 2026-11-09 (a branch
-/// of a fork, as a string or as an object's `source`), and its npm copy, still there, is named no
-/// more. A run on the provider's model is given that package whole and a `settings.json` that
-/// names the same source, and the owner's copy of it is hashed; npm's is neither (T-1358).
-#[test]
-fn a_pi_run_on_a_provider_whose_package_pi_has_from_git_carries_that_package_and_names_it() {
-    const SOURCE: &str = "git:github.com/ngvoicu/pi-cliproxyapi-provider@feat/claude-messages";
-    for named in [
-        json!({ "source": SOURCE, "extensions": ["extensions/index.ts"] }),
-        json!(SOURCE),
-    ] {
-        let owner = Owner::new();
-        owner.cliproxyapi(&proxy_answering());
-        let package = owner.path(".pi/agent/git/github.com/ngvoicu/pi-cliproxyapi-provider");
-        write(
-            &package.join("package.json"),
-            &json!({
-                "name": "@router-for-me/pi-cliproxyapi-provider",
-                "version": "1.4.25",
-                "pi": { "extensions": ["./extensions/index.ts", "./extensions/tps.ts"] },
-            })
-            .to_string(),
-        );
-        write(&package.join("extensions/index.ts"), "the fork's extension");
-        let commit = git_checkout(&package);
-        write(
-            &owner.path(".pi/agent/settings.json"),
-            &json!({ "packages": ["npm:pi-web-access", named, "git:github.com/ngvoicu/pi-cached-compaction@main"] })
-                .to_string(),
-        );
-        let isolation = owner.pi("cliproxyapi/swe-2", hours(1));
-        let home = isolation.made_at(at(NOW)).unwrap();
-        let copied: Vec<String> = files_below(&home)
-            .into_iter()
-            .filter(|file| !file.contains("/.git/") || file.ends_with("/.git/HEAD"))
-            .collect();
-        assert_eq!(
-            copied,
-            [
-                "pi/agent/auth.json",
-                "pi/agent/cliproxyapi-models.json",
-                "pi/agent/cliproxyapi.json",
-                "pi/agent/git/github.com/ngvoicu/pi-cliproxyapi-provider/.git/HEAD",
-                "pi/agent/git/github.com/ngvoicu/pi-cliproxyapi-provider/extensions/index.ts",
-                "pi/agent/git/github.com/ngvoicu/pi-cliproxyapi-provider/package.json",
-                "pi/agent/settings.json",
-            ],
-            "{named}"
-        );
-        assert_eq!(
-            serde_json::from_str::<Value>(
-                &fs::read_to_string(home.join("pi/agent/settings.json")).unwrap()
-            )
-            .unwrap(),
-            // The entry as the owner wrote it: an object's filter of the package's resources is
-            // kept, or Pi would load every resource the package lists.
-            json!({ "packages": [named] })
-        );
-        let copy = isolation.said().join("\n");
-        assert!(
-            copy.contains(&commit) && copy.contains("clean"),
-            "the run says the checkout's commit: {copy}"
-        );
-        let said = isolation.evidence().unwrap();
-        assert!(
-            said.contains(
-                "~/.pi/agent/git/github.com/ngvoicu/pi-cliproxyapi-provider/package.json"
-            ),
-            "{said}"
-        );
-        assert!(
-            !said.contains("npm/node_modules") && !said.contains("npm/package.json"),
-            "{said}"
-        );
-        assert!(isolation.finish().is_ok());
-    }
-}
-
-/// A package's files keep their mode in the run's copy: a provider that runs an executable it
-/// bundles would else be refused by the system in the run (T-1373 item 8).
-#[cfg(unix)]
-#[test]
-fn a_copied_pi_package_keeps_each_files_mode() {
-    let owner = Owner::new();
-    owner.cliproxyapi(&proxy_answering());
-    let below = "npm/node_modules/@router-for-me/pi-cliproxyapi-provider/bin/helper";
-    let helper = owner.path(&format!(".pi/agent/{below}"));
-    write(&helper, "#!/bin/sh\necho helper\n");
-    crate::door::set_permissions(&helper, fs::Permissions::from_mode(0o755)).unwrap();
-    let isolation = owner.pi("cliproxyapi/swe-2", hours(1));
-    let home = isolation.made_at(at(NOW)).unwrap();
-    assert_eq!(mode(&home.join(format!("pi/agent/{below}"))), 0o755);
-}
-
-/// A git checkout of `folder`'s files, committed, as Pi's install leaves one: its commit.
-fn git_checkout(folder: &Path) -> String {
-    let git = |args: &[&str]| {
-        let ran = Run::new("git")
-            .args([
-                "-c",
-                "user.name=t",
-                "-c",
-                "user.email=t@t",
-                "-c",
-                "commit.gpgsign=false",
-            ])
-            .args(args.iter().copied())
-            .cwd(folder)
-            .run()
-            .unwrap();
-        assert_eq!(ran.code, Some(0), "git {args:?}: {}", ran.stderr);
-        ran.stdout.trim().to_owned()
-    };
-    git(&["init", "-q"]);
-    git(&["add", "-A"]);
-    git(&["commit", "-q", "-m", "the package"]);
-    git(&["rev-parse", "HEAD"])
-}
-
-/// A git checkout with a change of its own, or a file that is none of its commit's, is not what
-/// the source names: Pi would load bytes no commit holds. Refused before anything is made.
-#[test]
-fn a_pi_run_on_a_package_from_git_is_refused_where_its_checkout_is_not_clean() {
-    const SOURCE: &str = "git:github.com/ngvoicu/pi-cliproxyapi-provider@feat/claude-messages";
-    let owner = Owner::new();
-    owner.cliproxyapi(&proxy_answering());
-    let package = owner.path(".pi/agent/git/github.com/ngvoicu/pi-cliproxyapi-provider");
-    write(
-        &package.join("package.json"),
-        &json!({ "name": "@router-for-me/pi-cliproxyapi-provider", "version": "1.4.25" })
-            .to_string(),
-    );
-    write(&package.join("extensions/index.ts"), "the fork's extension");
-    git_checkout(&package);
-    write(
-        &owner.path(".pi/agent/settings.json"),
-        &json!({ "packages": [SOURCE] }).to_string(),
-    );
-    for (dirty, how) in [
-        ("extensions/index.ts", "changed"),
-        ("extensions/extra.ts", "a file of no commit"),
-    ] {
-        write(&package.join(dirty), "code no commit holds");
-        let said = owner
-            .pi("cliproxyapi/swe-2", hours(1))
-            .made_at(at(NOW))
-            .unwrap_err()
-            .to_string();
-        assert!(
-            said.contains("not clean") && said.contains(dirty),
-            "{how}: {said}"
-        );
-        assert_eq!(owner.made(), 0, "{how}");
-        crate::door::remove(package.join(dirty)).ok();
-        git_checkout_reset(&package);
-    }
-}
-
-/// The checkout as its commit has it again.
-fn git_checkout_reset(folder: &Path) {
-    let ran = Run::new("git")
-        .args(["checkout", "-q", "--", "."])
-        .cwd(folder)
-        .run()
-        .unwrap();
-    assert_eq!(ran.code, Some(0), "{}", ran.stderr);
-}
-
-/// An `npm:` spec that names a version Pi has not got on disk makes Pi install it at its start,
-/// from the network, into the run's home: refused before anything is made. A spec with no
-/// version is what is on disk; one with an exact version must be that version; a range or a
-/// tag, which the kit cannot hold to what is on disk, is refused too. The run says the version.
-#[test]
-fn a_pi_run_is_refused_where_the_npm_package_on_disk_is_not_the_version_its_spec_asks() {
-    let owner = Owner::new();
-    owner.cliproxyapi(&proxy_answering());
-    let settings = |spec: &str| {
-        write(
-            &owner.path(".pi/agent/settings.json"),
-            &json!({ "packages": [spec] }).to_string(),
-        );
-    };
-    let made = |owner: &Owner| {
-        let isolation = owner.pi("cliproxyapi/swe-2", hours(1));
-        isolation
-            .made_at(at(NOW))
-            .map(|_| isolation.said().join("\n"))
-    };
-    settings("npm:@router-for-me/pi-cliproxyapi-provider@1.4.24");
-    let said = made(&owner).unwrap();
-    assert!(said.contains("1.4.24"), "{said}");
-    for (spec, words) in [
-        (
-            "npm:@router-for-me/pi-cliproxyapi-provider@1.4.25",
-            "1.4.25",
-        ),
-        ("npm:@router-for-me/pi-cliproxyapi-provider@^1.4.0", "exact"),
-        ("npm:@router-for-me/pi-cliproxyapi-provider@latest", "exact"),
-    ] {
-        settings(spec);
-        let refused = made(&owner).unwrap_err().to_string();
-        assert!(
-            refused.contains(words) && refused.contains("1.4.24"),
-            "{spec}: {refused}"
-        );
-        assert_eq!(owner.made(), 0, "{spec}: refused before anything is made");
-    }
-}
-
-/// A proxy URL can carry a key (a user and password, a query, a fragment): the refusal of a
-/// proxy that does not answer says its scheme, host, port and path alone.
-#[test]
-fn a_proxy_that_does_not_answer_is_said_with_no_part_of_its_url_that_can_hold_a_secret() {
-    let owner = Owner::new();
-    let port = proxy_gone().rsplit(':').next().unwrap().to_owned();
-    owner.cliproxyapi(&format!(
-        "http://user:SECRET-PASSWORD@127.0.0.1:{port}/v1?key=SECRET-KEY#SECRET-FRAGMENT"
-    ));
-    let said = owner
-        .pi("cliproxyapi/swe-2", hours(1))
-        .made_at(at(NOW))
-        .unwrap_err()
-        .to_string();
-    assert!(said.contains("does not answer"), "{said}");
-    assert!(
-        said.contains(&format!("http://127.0.0.1:{port}/v1")),
-        "{said}"
-    );
-    assert!(
-        !said.contains("SECRET") && !said.contains("user:"),
-        "{said}"
-    );
-}
-
 /// Pi installs a package its settings name and it has not got, and updates and downloads at its
 /// start (Pi 1.5.0, `dist/core/package-manager.js`: `installMissing` returns before installing
 /// when `PI_OFFLINE` is set): every window of the kit's Pi starts with it, so what runs is what
@@ -1139,121 +485,6 @@ fn a_pi_window_of_the_kit_starts_offline() {
     );
 }
 
-/// The forms of `packages` the kit finds the provider's package in, and where Pi keeps each:
-/// an `npm:` spec of its name (a version or not), a `git:` source of a repository of its name
-/// (a ref or not, a fork's or not), a string or an object's `source`. Not a package of another
-/// name, a repository of another name, a URL or a path, whose folder the kit does not know.
-#[test]
-fn the_providers_package_is_found_by_its_npm_spec_or_its_git_source_and_nothing_else() {
-    let provider = pi::provider("cliproxyapi").unwrap();
-    let found = |entries: Value| provider.source_in(entries.as_array().unwrap());
-    let folder = |entries: Value| found(entries).map(|source| source.folder);
-    let npm = Path::new("npm/node_modules/@router-for-me/pi-cliproxyapi-provider");
-    assert_eq!(
-        folder(json!(["npm:@router-for-me/pi-cliproxyapi-provider"])).as_deref(),
-        Some(npm)
-    );
-    assert_eq!(
-        folder(json!(["npm:@router-for-me/pi-cliproxyapi-provider@1.4.24"])).as_deref(),
-        Some(npm)
-    );
-    let git = Path::new("git/github.com/ngvoicu/pi-cliproxyapi-provider");
-    for spec in [
-        "git:github.com/ngvoicu/pi-cliproxyapi-provider",
-        "git:github.com/ngvoicu/pi-cliproxyapi-provider@feat/claude-messages",
-        "git:github.com/ngvoicu/pi-cliproxyapi-provider.git@v1",
-    ] {
-        assert_eq!(folder(json!([spec])).as_deref(), Some(git), "{spec}");
-        assert_eq!(
-            folder(json!([{ "source": spec }])).as_deref(),
-            Some(git),
-            "{spec}"
-        );
-    }
-    let source = found(json!([
-        7,
-        null,
-        "npm:pi-web-access",
-        "git:github.com/router-for-me/pi-cliproxyapi-provider@main"
-    ]))
-    .unwrap();
-    assert_eq!(
-        source.spec,
-        "git:github.com/router-for-me/pi-cliproxyapi-provider@main"
-    );
-    assert!(!source.npm);
-    for none in [
-        "npm:@router-for-me/pi-cliproxyapi-providers",
-        "npm:pi-cliproxyapi-provider",
-        "git:github.com/ngvoicu/pi-cached-compaction@main",
-        "git:https://github.com/ngvoicu/pi-cliproxyapi-provider",
-        "git:TOKEN@github.com/ngvoicu/pi-cliproxyapi-provider",
-        "git:github.com/../pi-cliproxyapi-provider",
-        "git:/opt/pi-cliproxyapi-provider",
-        "git:./pi-cliproxyapi-provider",
-        "git:../forks/pi-cliproxyapi-provider",
-        "git:github.com:ngvoicu/pi-cliproxyapi-provider",
-        "./pi-cliproxyapi-provider",
-        "/opt/pi-cliproxyapi-provider",
-    ] {
-        assert_eq!(found(json!([none])), None, "{none}");
-    }
-}
-
-/// Refused before anything is made, in words naming what is missing and what the human can
-/// do: where the provider's config is missing, where its package is, where `settings.json`
-/// does not name it, and where the proxy it is set for does not answer.
-#[test]
-fn a_pi_run_is_refused_before_a_window_where_the_provider_or_the_proxy_is_missing() {
-    let owner = Owner::new();
-    let refused = |owner: &Owner| {
-        owner
-            .pi("cliproxyapi/swe-2", hours(1))
-            .made_at(at(NOW))
-            .unwrap_err()
-            .to_string()
-    };
-    // The provider's own config is missing.
-    owner.cliproxyapi(&proxy_gone());
-    crate::door::remove(owner.path(".pi/agent/cliproxyapi.json")).unwrap();
-    let said = refused(&owner);
-    assert!(said.contains("`cliproxyapi`"), "{said}");
-    assert!(said.contains("cliproxyapi.json"), "{said}");
-    assert!(said.contains("--models pi="), "{said}");
-    assert!(!said_anywhere(&said) && !said.contains(PROXY_KEY), "{said}");
-    // The package Pi loads the provider from is missing.
-    owner.cliproxyapi(&proxy_gone());
-    crate::door::remove(owner.path(".pi/agent/npm/node_modules")).unwrap();
-    let said = refused(&owner);
-    assert!(
-        said.contains("npm/node_modules/@router-for-me/pi-cliproxyapi-provider"),
-        "{said}"
-    );
-    assert!(!said_anywhere(&said) && !said.contains(PROXY_KEY), "{said}");
-    // `settings.json` does not name the package in `packages`: Pi would never load it.
-    owner.cliproxyapi(&proxy_gone());
-    write(
-        &owner.path(".pi/agent/settings.json"),
-        &json!({ "packages": ["npm:pi-web-access"] }).to_string(),
-    );
-    let said = refused(&owner);
-    assert!(said.contains("settings.json"), "{said}");
-    assert!(
-        said.contains("npm:@router-for-me/pi-cliproxyapi-provider"),
-        "{said}"
-    );
-    assert!(!said_anywhere(&said) && !said.contains(PROXY_KEY), "{said}");
-    // All of it is there, and the proxy does not answer.
-    owner.cliproxyapi(&proxy_gone());
-    let said = refused(&owner);
-    assert!(said.contains("does not answer"), "{said}");
-    assert!(said.contains("http://127.0.0.1:"), "{said}");
-    assert!(said.contains("--models pi="), "{said}");
-    assert!(!said_anywhere(&said) && !said.contains(PROXY_KEY), "{said}");
-    // No home was made anywhere along the refusals.
-    assert_eq!(owner.made(), 0);
-}
-
 #[test]
 fn a_login_that_is_too_short_is_refused_before_anything_is_made_and_one_that_fits_the_run_is_not() {
     let owner = Owner::new();
@@ -1264,43 +495,11 @@ fn a_login_that_is_too_short_is_refused_before_anything_is_made_and_one_that_fit
     // Two hours' run, and the margin, does not fit it.
     let longer = owner.pi("openai/gpt-6-luna", hours(2));
     let said = longer.made_at(at(NOW)).unwrap_err().to_string();
-    assert!(said.contains("`openai` expires in 2 h"), "{said}");
-    assert!(said.contains("at least 2 h 10 min more"), "{said}");
+    assert!(said.contains("has 2 h left"), "{said}");
+    assert!(said.contains("the run needs 2 h 10 min"), "{said}");
     assert!(!said_anywhere(&said), "{said}");
     // Only the home that fit is on disk.
     assert_eq!(owner.made(), 1);
-}
-
-/// A chief and staff may be on Pi models of two providers (T-785): the home holds the
-/// login of each, and a run is refused where one of them does not last it. A model that names no
-/// provider leaves it to Pi, which gets every login that is fit.
-#[test]
-fn a_pi_run_on_models_of_two_providers_needs_the_login_of_each_and_is_refused_where_one_ends_in_it()
-{
-    let owner = Owner::new();
-    write(&owner.path(".pi/agent/auth.json"), &auth(hours(2)));
-    let both = owner.pi_on(&["openrouter/deepseek/v4", "openai/gpt-6-luna"], hours(1));
-    let home = both.made_at(at(NOW)).unwrap();
-    let copied: Value =
-        serde_json::from_str(&fs::read_to_string(home.join("pi/agent/auth.json")).unwrap())
-            .unwrap();
-    let mut providers: Vec<&String> = copied.as_object().unwrap().keys().collect();
-    providers.sort();
-    assert_eq!(providers, ["openai", "openrouter"]);
-    assert!(!copied.to_string().contains(OTHER), "{copied}");
-    // The `openai` login lasts two hours: a run of two, and its margin, is refused for it.
-    let longer = owner.pi_on(&["openrouter/deepseek/v4", "openai/gpt-6-luna"], hours(2));
-    let said = longer.made_at(at(NOW)).unwrap_err().to_string();
-    assert!(said.contains("`openai` expires in 2 h"), "{said}");
-    assert!(!said.contains("`openrouter`"), "{said}");
-    // One model that names no provider: every fit login, the short one left out.
-    let any = owner.pi_on(&["openai/gpt-6-luna", "deepseek-v4"], hours(2));
-    let home = any.made_at(at(NOW)).unwrap();
-    let copied = fs::read_to_string(home.join("pi/agent/auth.json")).unwrap();
-    assert!(
-        copied.contains("openrouter") && !copied.contains(ACCESS),
-        "{copied}"
-    );
 }
 
 #[test]
@@ -1590,6 +789,16 @@ fn isolation_of(owner: &Owner, which: &str) -> Isolation {
     }
 }
 
+/// What a Pi run calls a watched file of the owner's: its role, never its path (K4 section 6).
+fn role_of(owner: &Owner, file: &Path) -> String {
+    let below = file.strip_prefix(owner.path(".pi/agent")).unwrap();
+    PI_WATCHED
+        .iter()
+        .find(|(name, _)| Path::new(name) == below)
+        .map(|(_, role)| (*role).to_owned())
+        .unwrap()
+}
+
 #[test]
 fn a_run_that_changes_a_file_of_the_owners_fails_naming_it_and_saying_none_of_what_it_holds() {
     for which in ["pi", "codex", "devin", "muse"] {
@@ -1602,10 +811,14 @@ fn a_run_that_changes_a_file_of_the_owners_fails_naming_it_and_saying_none_of_wh
                 "{which}: nothing happened to the owner's"
             );
             let before = fs::read(&file).unwrap();
-            let shown = format!(
-                "~/{}",
-                file.strip_prefix(owner.home.path()).unwrap().display()
-            );
+            let shown = if which == "pi" {
+                role_of(&owner, &file)
+            } else {
+                format!(
+                    "~/{}",
+                    file.strip_prefix(owner.home.path()).unwrap().display()
+                )
+            };
             // The file written (a refresh, a trust table, a setting).
             crate::door::write(&file, format!("{SENTINEL}-written-by-the-run")).unwrap();
             let said = isolation.finish().unwrap_err().to_string();
@@ -1613,20 +826,35 @@ fn a_run_that_changes_a_file_of_the_owners_fails_naming_it_and_saying_none_of_wh
                 said.contains(&format!("{shown} is not as it was")),
                 "{which}: {said}"
             );
-            assert!(
-                said.contains("THE OWNER'S") && said.contains("CHANGED DURING THE RUN"),
-                "{said}"
-            );
-            assert!(
-                said.contains(
-                    "Login files were compared by size, modification time and file identity only"
-                ),
-                "{said}"
-            );
-            assert!(
-                said.contains("the owner's own") && said.contains("could also have changed it"),
-                "the owner's own harness could have: {said}"
-            );
+            if which == "pi" {
+                assert!(
+                    said.starts_with("pi: THE GUARD FOUND THE OWNER'S PI FOLDER CHANGED DURING THE RUN, by the metadata alone of its files (none read): "),
+                    "{said}"
+                );
+                assert!(
+                    said.contains("the owner's own Pi could also have changed it"),
+                    "{said}"
+                );
+                assert!(
+                    !said.contains(".pi/agent") && !said.contains('\n'),
+                    "{said}"
+                );
+            } else {
+                assert!(
+                    said.contains("THE OWNER'S") && said.contains("CHANGED DURING THE RUN"),
+                    "{said}"
+                );
+                assert!(
+                    said.contains(
+                        "Login files were compared by size, modification time and file identity only"
+                    ),
+                    "{said}"
+                );
+                assert!(
+                    said.contains("the owner's own") && said.contains("could also have changed it"),
+                    "the owner's own harness could have: {said}"
+                );
+            }
             assert!(!said.contains(SENTINEL) && !said_anywhere(&said), "{said}");
             // The file gone.
             crate::door::remove(&file).unwrap();
@@ -1645,6 +873,84 @@ fn a_run_that_changes_a_file_of_the_owners_fails_naming_it_and_saying_none_of_wh
             }
         }
     }
+}
+
+/// K4 round 3 (T-2455's first decision): the guard reads no file and lists no folder of the
+/// owner's Pi folder. With every watched file but the login unreadable and the sessions folder
+/// unlistable, a run that touched nothing is said as it was, in one fixed line through the run's
+/// captured output; a session written meanwhile, under any name, is seen by the folder's own
+/// metadata.
+#[test]
+fn the_pi_guard_reads_no_file_and_lists_no_folder_of_the_owners_pi_folder() {
+    let owner = Owner::new();
+    let sessions = owner.path(".pi/agent/sessions");
+    write(&sessions.join("--Users-me-Projects-app--/s.jsonl"), "{}");
+    let shut: Vec<PathBuf> = ["settings.json", "models.json", "mcp-auth.json", "sessions"]
+        .iter()
+        .map(|name| owner.path(".pi/agent").join(name))
+        .collect();
+    let mode_of = |path: &Path, mode: u32| {
+        crate::door::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    for path in &shut {
+        mode_of(path, 0o000);
+    }
+    let isolation = owner.pi("openrouter/x", hours(1));
+    isolation.made_at(at(NOW)).unwrap();
+    let (kept, said) = crate::live::capturing(|| isolation.finish());
+    for path in &shut {
+        let mode = if path.ends_with("sessions") {
+            0o700
+        } else {
+            0o600
+        };
+        mode_of(path, mode);
+    }
+    assert!(kept.is_ok(), "{kept:?}");
+    assert_eq!(said, [PI_AS_IT_WAS]);
+    // The owner's own Pi, or the run's, writes a session: the folder is not as it was.
+    write(&sessions.join("--Users-me-elsewhere--/s.jsonl"), "{}");
+    let said = isolation.finish().unwrap_err().to_string();
+    assert!(
+        said.contains("the sessions folder is not as it was"),
+        "{said}"
+    );
+    assert!(
+        !said.contains("elsewhere") && !said.contains(".pi/agent"),
+        "{said}"
+    );
+}
+
+/// K4 round 3: the guard's first look is taken before anything of Pi is installed or started, so a
+/// write by the install's own first start of Pi (its version read) is seen; and the owner's login
+/// file is opened once in the run, for the seed, which the windows' home is given from memory.
+#[test]
+fn the_pi_guards_first_look_is_before_the_install_and_the_login_file_is_opened_once() {
+    let owner = Owner::new();
+    LOGIN_OPENS.with(|opens| opens.set(0));
+    let before = owner.pi_before("openrouter/x", hours(1));
+    // The install's first start of Pi writes the owner's settings.
+    crate::door::write(
+        owner.path(".pi/agent/settings.json"),
+        "written at the install",
+    )
+    .unwrap();
+    let isolation = owner.pi_seen(before, "openrouter/x", hours(1));
+    let home = isolation.made_at(at(NOW)).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(
+            &fs::read_to_string(home.join("pi/agent/auth.json")).unwrap()
+        )
+        .unwrap(),
+        json!({ "openrouter": { "type": "api_key", "key": KEY } })
+    );
+    let said = isolation.finish().unwrap_err().to_string();
+    assert!(said.contains("settings.json is not as it was"), "{said}");
+    assert_eq!(
+        LOGIN_OPENS.with(std::cell::Cell::get),
+        1,
+        "the login file's opens"
+    );
 }
 
 #[test]
@@ -1693,93 +999,6 @@ fn t1744_codex_guard_names_changed_tables_and_compares_the_runs_config_without_v
 }
 
 #[test]
-fn t1744_pi_discovery_copy_never_holds_a_refresh_token() {
-    let owner = Owner::new();
-    let source = owner.path(".pi/agent/auth.json");
-    let expected = auth(hours(9)).into_bytes();
-    let copied = pi_discovery_copy(&source).unwrap();
-    let text = fs::read_to_string(copied.folder.path().join("auth.json")).unwrap();
-    let parsed: Value = serde_json::from_str(&text).unwrap();
-    assert!(parsed.get("openai").is_some());
-    assert!(!text.to_ascii_lowercase().contains("refresh"));
-    assert!(fs::read(source).unwrap() == expected);
-}
-
-#[test]
-fn t1744_a_read_only_pi_login_can_still_be_copied_without_refresh() {
-    use std::os::unix::fs::PermissionsExt as _;
-    let owner = Owner::new();
-    let source = owner.path(".pi/agent/auth.json");
-    let expected = auth(hours(9)).into_bytes();
-    crate::door::set_permissions(&source, fs::Permissions::from_mode(0o400)).unwrap();
-    let copied = pi_discovery_copy(&source).unwrap();
-    let text = fs::read_to_string(copied.folder.path().join("auth.json")).unwrap();
-    assert!(!text.to_ascii_lowercase().contains("refresh"));
-    assert_eq!(
-        fs::metadata(&source).unwrap().permissions().mode() & 0o777,
-        0o400
-    );
-    assert!(fs::read(source).unwrap() == expected);
-}
-
-#[test]
-fn t1744_pi_discovery_reuses_the_seed_and_refuses_a_changed_source() {
-    use std::os::unix::fs::PermissionsExt as _;
-    let owner = Owner::new();
-    let source = owner.path(".pi/agent/auth.json");
-    let expected = fs::read(&source).unwrap();
-    let names = pi_provider_names(&source).unwrap();
-    assert!(names.iter().any(|name| name == "openai"));
-    // The file can be stated but not opened. Seeding must reuse the by-design read.
-    crate::door::set_permissions(&source, fs::Permissions::from_mode(0o000)).unwrap();
-    let seeded = pi_seed_text(&source);
-    crate::door::set_permissions(&source, fs::Permissions::from_mode(0o600)).unwrap();
-    assert!(seeded.unwrap().as_bytes() == expected);
-
-    pi_provider_names(&source).unwrap();
-    crate::door::write(&source, "{} ").unwrap();
-    let refused = pi_seed_text(&source).unwrap_err().to_string();
-    assert!(refused.contains("changed between model selection"));
-}
-
-#[test]
-fn t1744_unused_pi_discovery_copy_is_removed_when_the_process_exits() {
-    const CHILD: &str = "CF_T1744_PI_DISCOVERY_HOME";
-    if let Some(home) = crate::process::own_var(CHILD) {
-        let source = PathBuf::from(home).join("auth.json");
-        assert_eq!(pi_provider_names(&source).unwrap(), ["openai"]);
-        return;
-    }
-    let root = crate::door::made("cf-pi-discovery-exit-").unwrap();
-    let home = root.path().join("home");
-    let temp = root.path().join("temp");
-    crate::door::make_dir(&home).unwrap();
-    crate::door::make_dir(&temp).unwrap();
-    crate::door::write(
-        home.join("auth.json"),
-        r#"{"openai":{"type":"oauth","refresh":"synthetic"}}"#,
-    )
-    .unwrap();
-    let ran = crate::process::case_of(
-        std::env::current_exe().unwrap(),
-        "live::isolation::tests::t1744_unused_pi_discovery_copy_is_removed_when_the_process_exits",
-        Duration::from_secs(15),
-    )
-    .var(CHILD, &home)
-    .var(crate::standin_process::FIXTURE_HOME, &home)
-    .var("TMPDIR", &temp)
-    .var("TMP", &temp)
-    .var("TEMP", &temp)
-    .run()
-    .unwrap();
-    assert_eq!(ran.code, Some(0), "{}", ran.output());
-    assert!(fs::read_dir(&temp).unwrap().flatten().all(|entry| !entry
-        .file_name()
-        .to_string_lossy()
-        .starts_with("cf-pi-discovery-")));
-}
-
-#[test]
 fn a_file_the_run_makes_in_the_owners_folder_is_named_too() {
     let owner = Owner::new();
     crate::door::remove(owner.path(".pi/agent/models.json")).unwrap();
@@ -1787,33 +1006,8 @@ fn a_file_the_run_makes_in_the_owners_folder_is_named_too() {
     isolation.made_at(at(NOW)).unwrap();
     write(&owner.path(".pi/agent/models.json"), "{}");
     let said = isolation.finish().unwrap_err().to_string();
-    assert!(said.contains("~/.pi/agent/models.json was made"), "{said}");
-}
-
-#[test]
-fn a_session_the_run_leaves_in_the_owners_pi_folder_is_the_runs_and_the_owners_own_is_not() {
-    let owner = Owner::new();
-    let isolation = owner.pi("openrouter/x", hours(1));
-    isolation.made_at(at(NOW)).unwrap();
-    let sessions = owner.path(".pi/agent/sessions");
-    // The owner's own Pi writes all day.
-    for own in ["--Users-me-Projects-app--", "--Users-me-.consensflow--"] {
-        write(&sessions.join(own).join("s.jsonl"), "{}");
-    }
-    assert!(isolation.finish().is_ok());
-    for run in [
-        "--Users-me-.consensflow-candidate-live-pi-parity--",
-        "--var-folders-ab-T-consensflow-integration-AbC-workspace--",
-    ] {
-        write(&sessions.join(run).join("s.jsonl"), "{}");
-        let said = isolation.finish().unwrap_err().to_string();
-        assert!(
-            said.contains(&format!("~/.pi/agent/sessions gained {run}")),
-            "{said}"
-        );
-        crate::door::remove(sessions.join(run)).unwrap();
-        assert!(isolation.finish().is_ok());
-    }
+    assert!(said.contains("models.json was made"), "{said}");
+    assert!(!said.contains(".pi/agent"), "{said}");
 }
 
 #[test]
@@ -1834,11 +1028,7 @@ fn a_login_the_run_wrote_again_is_said_and_one_written_the_same_is_not() {
     .unwrap();
     let said = isolation.finish().unwrap_err().to_string();
     assert!(
-        said.contains("THE RUN'S PI WROTE ITS COPY OF THE LOGIN AGAIN"),
-        "{said}"
-    );
-    assert!(
-        said.contains("the run's Pi wrote a different login in the home's pi/agent/auth.json"),
+        said.contains("THE RUN'S PI WROTE ITS COPY OF THE LOGIN AGAIN in its home"),
         "{said}"
     );
     assert!(
@@ -1850,43 +1040,41 @@ fn a_login_the_run_wrote_again_is_said_and_one_written_the_same_is_not() {
     assert!(isolation.finish().is_err());
     crate::door::remove(&login).unwrap();
     let said = isolation.finish().unwrap_err().to_string();
-    assert!(said.contains("pi/agent/auth.json"), "{said}");
+    assert!(said.contains("WROTE ITS COPY OF THE LOGIN AGAIN"), "{said}");
 }
 
 #[test]
 fn a_run_that_left_the_owners_setup_as_it_was_says_which_files_it_checked_by_a_hash_and_none_of_what_they_hold(
 ) {
     let owner = Owner::new();
-    let isolation = owner.pi("openrouter/x", hours(1));
+    let isolation = owner.codex();
     assert_eq!(isolation.evidence(), None, "no run used it");
     isolation.made_at(at(NOW)).unwrap();
     let said = isolation.evidence().unwrap();
-    assert!(said.contains("the owner's Pi setup is as it was"), "{said}");
-    for file in ["auth.json", "settings.json", "models.json", "mcp-auth.json"] {
-        assert!(
-            said.contains(&format!("~/.pi/agent/{file} ")),
-            "{file}: {said}"
-        );
-    }
-    // Twelve digits of a hash after each name: the same one for the same file, another once it changed.
-    let hash = |said: &str, file: &str| {
-        let after = said.split(&format!("~/.pi/agent/{file} ")).nth(1).unwrap();
+    assert!(
+        said.contains("the owner's Codex setup is as it was"),
+        "{said}"
+    );
+    assert!(said.contains("~/.codex/auth.json metadata"), "{said}");
+    // Twelve digits of a hash after the config's name: another once it changed.
+    let hash = |said: &str| {
+        let after = said.split("~/.codex/config.toml ").nth(1).unwrap();
         after.chars().take(12).collect::<String>()
     };
-    let before = hash(&said, "settings.json");
+    let before = hash(&said);
     assert!(
         before.chars().all(|digit| digit.is_ascii_hexdigit()),
         "{said}"
     );
-    crate::door::write(owner.path(".pi/agent/settings.json"), "changed").unwrap();
-    // Evidence is of a run that passed: a changed file is a failure's, not evidence's.
-    assert_ne!(
-        hash(&isolation.evidence().unwrap(), "settings.json"),
-        before
-    );
+    crate::door::write(owner.path(".codex/config.toml"), "changed").unwrap();
+    assert_ne!(hash(&isolation.evidence().unwrap()), before);
     for secret in [ACCESS, REFRESH, KEY, OTHER, SENTINEL] {
         assert!(!said.contains(secret), "{said}");
     }
+    // Pi's is the one fixed line, which names no file's path and no hash.
+    let pi = owner.pi("openrouter/x", hours(1));
+    pi.made_at(at(NOW)).unwrap();
+    assert_eq!(pi.evidence().as_deref(), Some(PI_AS_IT_WAS));
 }
 
 #[test]
@@ -1906,21 +1094,6 @@ fn a_home_never_made_has_nothing_to_say_and_the_words_never_hold_a_login() {
         !said_anywhere(&debug) && !debug.contains(SENTINEL),
         "{debug}"
     );
-}
-
-#[test]
-fn t1778_pi_proxy_cache_change_is_not_attributed_to_the_run() {
-    let text = said(
-        Harness::Pi,
-        &["~/.pi/agent/cliproxyapi-models.json is not as it was".to_owned()],
-        &[],
-    );
-    assert!(
-        text.contains("Another Pi of the owner's can refresh"),
-        "{text}"
-    );
-    assert!(text.contains("cannot attribute the change"), "{text}");
-    assert!(!text.contains("THE RUN CHANGED"), "{text}");
 }
 
 #[test]
@@ -1984,348 +1157,6 @@ fn every_harness_the_kit_can_launch_has_a_home_of_the_runs_own_or_a_reason_it_ha
     }
 }
 
-// ---------------------------------------------------------------------- the renewal (T-1067)
-
-use super::super::renew::tests::stand_in;
-use super::super::renew::TestMachine;
-
-/// The access token an entry that Pi renewed holds.
-const RENEWED: &str = "pi-RENEWED-5555555555";
-
-/// A test machine, as the runner says it.
-fn zeewin2() -> TestMachine {
-    TestMachine::signalled(Some("zeewin2")).unwrap()
-}
-
-/// The owner's `auth.json` with an `openai` entry (`access`) that ends at `expires`.
-fn auth_ending(expires: i64, access: &str) -> String {
-    json!({
-        "openrouter": { "type": "api_key", "key": KEY },
-        "openai": { "type": "oauth", "access": access, "refresh": REFRESH, "expires": expires },
-        "anthropic": oauth(OTHER, hours(9)),
-    })
-    .to_string()
-}
-
-/// A `pi` that stands in for the owner's: it writes down how it was started, does what `body` says,
-/// and ends with `status`.
-struct Renewing {
-    owner: Owner,
-    tools: crate::door::Made,
-}
-
-impl Renewing {
-    /// An owner whose `openai` login ended an hour before `NOW`.
-    fn new() -> Self {
-        let renewing = Self {
-            owner: Owner::new(),
-            tools: crate::door::made("t-").unwrap(),
-        };
-        write(
-            &renewing.owner.path(".pi/agent/auth.json"),
-            &auth_ending(at(NOW - 3600), ACCESS),
-        );
-        renewing
-    }
-
-    fn log(&self) -> PathBuf {
-        self.tools.path().join("log")
-    }
-
-    /// What the stand-in did, line by line: its words, then the folder it was started in. None
-    /// where it never ran.
-    fn started(&self) -> Option<Vec<String>> {
-        let text = fs::read_to_string(self.log()).ok()?;
-        Some(text.lines().map(str::to_owned).collect())
-    }
-
-    /// What the stand-in does when it renews the entry as Pi does: writes an entry that ends
-    /// eight hours after `NOW`.
-    fn renews(&self) -> String {
-        let text = auth_ending(at(NOW + 8 * 3600), RENEWED);
-        format!(
-            "cat > '{}' <<'JSON'\n{text}\nJSON",
-            self.owner.path(".pi/agent/auth.json").display()
-        )
-    }
-
-    /// Pi's home for a run on `model`, with a renewal on `machine` (none on a machine that is not
-    /// a test machine) that starts the stand-in.
-    fn pi(&self, model: &str, machine: Option<TestMachine>, body: &str, status: i32) -> Isolation {
-        let mut made = self.owner.pi(model, hours(1));
-        let program = stand_in(self.tools.path(), &self.log(), body, status);
-        made.renewal = machine.map(|machine| {
-            pi::renewal(
-                machine,
-                self.owner.home.path(),
-                self.owner.path(".pi/agent"),
-                model,
-                move || Ok(program.clone()),
-            )
-        });
-        made
-    }
-}
-
-#[test]
-fn a_pi_entry_that_ended_on_a_test_machine_is_renewed_by_pi_once_and_the_run_goes_on() {
-    let run = Renewing::new();
-    let isolation = run.pi("openai/gpt-6-luna", Some(zeewin2()), &run.renews(), 0);
-    let home = isolation.made_at(at(NOW)).unwrap();
-    // The run is given the entry Pi renewed, and only the run's provider's.
-    let held: Value =
-        serde_json::from_str(&fs::read_to_string(home.join("pi/agent/auth.json")).unwrap())
-            .unwrap();
-    assert_eq!(held["openai"]["access"], RENEWED);
-    assert_eq!(held.as_object().unwrap().len(), 1, "the one provider's");
-    // Pi was run once, in its print mode, on the run's model, with nothing to reach out for.
-    let started = run.started().unwrap();
-    assert_eq!(
-        started[0],
-        "-p Reply with the single word ok. --model openai/gpt-6-luna --thinking off --no-session \
-         --no-tools --no-extensions --no-mcp --no-skills --no-context-files --no-prompt-templates"
-    );
-    assert!(
-        started[1].contains("consensflow-integration-renew-"),
-        "{started:?}"
-    );
-    // The record is the file and when the entry ended before and after, and no entry.
-    let renewed = isolation.renewed.lock().unwrap();
-    assert_eq!(renewed.len(), 1);
-    assert_eq!(
-        (renewed[0].before, renewed[0].after),
-        (Some(at(NOW - 3600)), Some(at(NOW + 8 * 3600)))
-    );
-    assert_eq!(renewed[0].file, "~/.pi/agent/auth.json");
-    drop(renewed);
-    // The owner's file is what was copied, so nothing is stale and the run ends well.
-    isolation.finish().unwrap();
-}
-
-/// A run whose Pi windows are on two providers is not renewed: the
-/// renewal runs Pi once on one model, for one login. Its refusal says so plainly, before Pi is
-/// run or anything is made (T-1373 item 6).
-#[test]
-fn a_pi_run_on_two_providers_is_not_renewed_and_its_refusal_says_two_are_not_supported() {
-    let run = Renewing::new();
-    let models = ["openai/gpt-6-luna".to_owned(), "openrouter/x".to_owned()];
-    let mut isolation = Isolation::pi_on(
-        run.owner.home.path(),
-        run.owner.path(".pi/agent"),
-        &models,
-        hours(1),
-    );
-    isolation.parent = run.owner.parent.path().to_path_buf();
-    let program = stand_in(run.tools.path(), &run.log(), &run.renews(), 0);
-    isolation.renewal = Some(pi::renewal(
-        zeewin2(),
-        run.owner.home.path(),
-        run.owner.path(".pi/agent"),
-        &models[0],
-        move || Ok(program.clone()),
-    ));
-    let said = isolation.made_at(at(NOW)).unwrap_err().to_string();
-    assert!(said.contains("`openai` has expired"), "{said}");
-    assert!(
-        said.contains("two or more providers")
-            && said.contains("openai")
-            && said.contains("openrouter"),
-        "{said}"
-    );
-    assert_eq!(run.started(), None, "Pi was not run");
-    assert_eq!(run.owner.made(), 0);
-}
-
-/// The renewal runs the owner's Pi on the owner's own agent folder, before any home of the run's
-/// exists: Pi installs a package its settings name and has not got at its start unless it is told
-/// not to, and `--no-extensions` is applied after the packages are resolved (T-1378). It starts
-/// with `PI_OFFLINE=1`, as every Pi the kit starts does.
-#[test]
-fn the_renewal_runs_pi_with_pi_offline_so_it_installs_nothing_in_the_owners_folder() {
-    let run = Renewing::new();
-    let body = format!(
-        "printf 'PI_OFFLINE=%s\\n' \"$PI_OFFLINE\" >> '{}'\n{}",
-        run.log().display(),
-        run.renews()
-    );
-    let isolation = run.pi("openai/gpt-6-luna", Some(zeewin2()), &body, 0);
-    isolation.made_at(at(NOW)).unwrap();
-    let started = run.started().unwrap();
-    assert!(
-        started.iter().any(|line| line == "PI_OFFLINE=1"),
-        "the renewal's Pi was started with: {started:?}"
-    );
-}
-
-#[test]
-fn a_say_only_run_never_renews_a_pi_login_on_a_test_machine_and_leaves_the_original_as_it_was() {
-    let run = Renewing::new();
-    let original = fs::read(run.owner.path(".pi/agent/auth.json")).unwrap();
-    let mut isolation = run.pi("openai/gpt-6-luna", Some(zeewin2()), &run.renews(), 0);
-    let audit_folder = crate::door::made("cf-test-").unwrap();
-    let audit = audit_folder.path().join("audit.txt");
-    let door = crate::door::Door::asked(Some("1".as_ref()), Some(audit.as_os_str()), None).unwrap();
-    isolation.renewal = isolation.renewal.take().map(|renewal| renewal.under(door));
-    let said = isolation.made_at(at(NOW)).unwrap_err().to_string();
-    let line = "say only: the login of Pi would be renewed here; a say-only run renews nothing";
-    assert!(said.contains(line), "{said}");
-    assert!(!said_anywhere(&said), "{said}");
-    assert!(run.started().is_none(), "the stand-in was started");
-    assert_eq!(
-        fs::read(run.owner.path(".pi/agent/auth.json")).unwrap(),
-        original,
-        "the original login changed"
-    );
-    assert_eq!(run.owner.made(), 0);
-    let text = fs::read_to_string(&audit).unwrap();
-    assert!(
-        text.lines().any(|said| said == format!("# {line}")),
-        "{text}"
-    );
-}
-
-#[test]
-fn a_renewal_that_fails_refuses_the_pi_run_in_words_that_say_so_and_makes_no_home() {
-    let run = Renewing::new();
-    let isolation = run.pi(
-        "openai/gpt-6-luna",
-        Some(zeewin2()),
-        "echo 'Error: token refresh failed' >&2",
-        1,
-    );
-    let said = isolation.made_at(at(NOW)).unwrap_err().to_string();
-    assert!(said.contains("`openai` has expired"), "{said}");
-    assert!(
-        said.contains(
-            "On zeewin2 the kit ran Pi once as the owner to renew it (T-1067), and the renewal \
-             ran and failed: it ended 1 (Error: token refresh failed)"
-        ),
-        "{said}"
-    );
-    assert!(!said_anywhere(&said), "{said}");
-    assert_eq!(run.owner.made(), 0);
-}
-
-#[test]
-fn a_renewal_that_moves_nothing_refuses_the_pi_run_and_says_when_pi_renews_an_entry() {
-    let run = Renewing::new();
-    // Four minutes left of the run's length and its margin: Pi is run, as it renews an entry with
-    // five minutes left, and the stand-in moves nothing.
-    write(
-        &run.owner.path(".pi/agent/auth.json"),
-        &auth_ending(at(NOW + 4 * 60), ACCESS),
-    );
-    let isolation = run.pi("openai/gpt-6-luna", Some(zeewin2()), "", 0);
-    let said = isolation.made_at(at(NOW)).unwrap_err().to_string();
-    assert!(said.contains("`openai` expires in 4 min"), "{said}");
-    assert!(said.contains("the renewal ran and failed"), "{said}");
-    assert!(
-        said.contains("the login still ends 2027-01-15T08:04:00Z (in 4 min): Pi renews a token only once the entry has ended"),
-        "{said}"
-    );
-    assert!(!said_anywhere(&said), "{said}");
-    assert_eq!(run.owner.made(), 0);
-}
-
-/// Pi renews an entry when five minutes of it are left or it has ended, so running it on an entry
-/// that has more is a call of the model for nothing (T-1136).
-#[test]
-fn an_entry_with_more_than_five_minutes_left_is_not_renewed_by_running_pi() {
-    let run = Renewing::new();
-    write(
-        &run.owner.path(".pi/agent/auth.json"),
-        &auth_ending(at(NOW + 29 * 60), ACCESS),
-    );
-    let isolation = run.pi("openai/gpt-6-luna", Some(zeewin2()), &run.renews(), 0);
-    let said = isolation.made_at(at(NOW)).unwrap_err().to_string();
-    assert!(said.contains("`openai` expires in 29 min"), "{said}");
-    assert!(!said.contains("the renewal ran and failed"), "{said}");
-    assert_eq!(run.started(), None, "Pi was not run");
-    assert_eq!(run.owner.made(), 0);
-}
-
-#[test]
-fn a_renewal_that_changes_the_owners_pi_files_beside_the_login_fails_and_names_the_file() {
-    let run = Renewing::new();
-    let body = format!(
-        "{}\necho '{{}}' > '{}'",
-        run.renews(),
-        run.owner.path(".pi/agent/settings.json").display()
-    );
-    let isolation = run.pi("openai/gpt-6-luna", Some(zeewin2()), &body, 0);
-    let said = isolation.made_at(at(NOW)).unwrap_err().to_string();
-    assert!(said.contains("the renewal ran and failed"), "{said}");
-    assert!(
-        said.contains("it changed the owner's Pi files beside its login: ~/.pi/agent/settings.json is not as it was"),
-        "{said}"
-    );
-    assert_eq!(run.owner.made(), 0);
-}
-
-#[test]
-fn an_entry_that_lasts_the_run_or_cannot_be_renewed_is_never_renewed() {
-    let run = Renewing::new();
-    // A key does not end; the run is on `openrouter`.
-    let isolation = run.pi(
-        "openrouter/meta/muse-spark-1.3",
-        Some(zeewin2()),
-        &run.renews(),
-        0,
-    );
-    assert!(isolation.made_at(at(NOW)).is_ok());
-    assert_eq!(run.started(), None, "Pi was not run");
-    // An entry that lasts nine hours.
-    write(&run.owner.path(".pi/agent/auth.json"), &auth(hours(9)));
-    let isolation = run.pi("openai/gpt-6-luna", Some(zeewin2()), &run.renews(), 0);
-    assert!(isolation.made_at(at(NOW)).is_ok());
-    assert_eq!(run.started(), None, "Pi was not run");
-    // An ended entry with no refresh token: Pi cannot renew it.
-    let no_refresh = json!({
-        "openai": { "type": "oauth", "access": ACCESS, "expires": at(NOW - 3600) },
-    })
-    .to_string();
-    write(&run.owner.path(".pi/agent/auth.json"), &no_refresh);
-    let isolation = run.pi("openai/gpt-6-luna", Some(zeewin2()), &run.renews(), 0);
-    let said = isolation.made_at(at(NOW)).unwrap_err().to_string();
-    assert!(said.contains("`openai` has expired"), "{said}");
-    assert!(!said.contains("T-1067"), "{said}");
-    // A model with no provider has no entry to renew, whatever the owner's file holds.
-    let only_ended = json!({
-        "openai": { "type": "oauth", "access": ACCESS, "refresh": REFRESH, "expires": at(NOW - 3600) },
-    })
-    .to_string();
-    write(&run.owner.path(".pi/agent/auth.json"), &only_ended);
-    let isolation = run.pi("gpt-6-luna", Some(zeewin2()), &run.renews(), 0);
-    assert!(isolation.made_at(at(NOW)).is_err());
-    assert_eq!(run.started(), None, "Pi was not run");
-}
-
-#[test]
-fn off_a_test_machine_an_ended_pi_entry_is_not_renewed_but_refused_as_it_always_was_and_nothing_is_run(
-) {
-    let run = Renewing::new();
-    let isolation = run.pi("openai/gpt-6-luna", None, &run.renews(), 0);
-    let said = isolation.made_at(at(NOW)).unwrap_err().to_string();
-    assert!(said.contains("`openai` has expired"), "{said}");
-    assert!(
-        !said.contains("renew it") && !said.contains("T-1067"),
-        "{said}"
-    );
-    assert_eq!(run.started(), None);
-    assert_eq!(run.owner.made(), 0);
-    // A home made for the machine renews only where the runner said it is on a test machine.
-    let home = run.owner.home.path();
-    let models = ["openai/gpt-6-luna".to_owned()];
-    let on = |machine| Isolation::of_machine_on(machine, Harness::Pi, home, hours(1), &models);
-    assert!(on(None).unwrap().unwrap().renewal.is_none());
-    assert!(on(Some(zeewin2())).unwrap().unwrap().renewal.is_some());
-    // Codex is not covered by the rule: its logins are not renewed anywhere.
-    let codex = Isolation::of_machine_on(Some(zeewin2()), Harness::Codex, home, hours(1), &[]);
-    assert!(codex.unwrap().unwrap().renewal.is_none());
-}
-
-// ---------------------------------------------------------------------- the case's own length (T-1066)
-
 use super::super::PLANNED;
 
 #[test]
@@ -2336,6 +1167,73 @@ fn a_login_must_last_the_cases_planned_length_and_the_margin_whatever_the_harnes
         lasting(Duration::from_secs(90 * 60)),
         Duration::from_secs(100 * 60)
     );
+}
+
+/// K4 section 3: the seed is of one provider: a run whose Pi models are on two, or on one Pi's
+/// own catalog does not have, is refused before anything is made, in fixed words.
+#[test]
+fn a_pi_run_on_two_providers_or_one_not_in_the_catalog_is_refused_before_anything_is_made() {
+    let owner = Owner::new();
+    write(&owner.path(".pi/agent/auth.json"), &auth(hours(2)));
+    let two = owner.pi_on(
+        &["openrouter/meta/muse-spark-1.3", "openai/gpt-6-luna"],
+        hours(1),
+    );
+    assert_eq!(
+        two.made_at(at(NOW)).unwrap_err().to_string(),
+        PiSaid::OneProvider.to_string()
+    );
+    let stranger = owner.pi("someones-own/model", hours(1));
+    let said = stranger.made_at(at(NOW)).unwrap_err().to_string();
+    assert_eq!(said, PiSaid::ModelNotInCatalog.to_string());
+    assert!(!said.contains("someones-own"), "{said}");
+}
+
+/// K4 row 8: a login that runs short is refused in the fixed words, on any machine (the kit renews
+/// no Pi login, on a marked test machine either): no Pi starts, no home is made, and a `commands`
+/// file a start of Pi's migrations would move is where it was.
+#[test]
+fn a_short_pi_login_is_refused_in_the_fixed_words_and_no_pi_starts() {
+    let owner = Owner::new();
+    write(
+        &owner.path(".pi/agent/auth.json"),
+        &auth_ending(ends(Duration::from_secs(30 * 60)), ACCESS),
+    );
+    let legacy = owner.path(".pi/agent/commands/legacy.md");
+    write(&legacy, "a prompt a migration would move");
+    let log = owner.path("pi-started.log");
+    let pi = owner.path(".local/bin/pi");
+    write(
+        &pi,
+        &format!("#!/bin/sh\necho started >> '{}'\n", log.display()),
+    );
+    crate::door::set_permissions(&pi, fs::Permissions::from_mode(0o755)).unwrap();
+    let said = owner
+        .pi("openai/gpt-6-luna", hours(1))
+        .made_at(at(NOW))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        said.contains("has 30 min left")
+            && said.contains("send one message on that provider in pi"),
+        "{said}"
+    );
+    assert!(!log.exists(), "a Pi was started");
+    assert_eq!(
+        fs::read_to_string(&legacy).unwrap(),
+        "a prompt a migration would move"
+    );
+    assert!(!owner.path(".pi/agent/prompts").exists());
+}
+
+/// The owner's `auth.json` with an `openai` entry (`access`) that ends at `expires`.
+fn auth_ending(expires: i64, access: &str) -> String {
+    json!({
+        "openrouter": { "type": "api_key", "key": KEY },
+        "openai": { "type": "oauth", "access": access, "refresh": REFRESH, "expires": expires },
+        "anthropic": oauth(OTHER, hours(9)),
+    })
+    .to_string()
 }
 
 #[test]
@@ -2351,11 +1249,12 @@ fn a_pi_login_with_forty_two_minutes_left_runs_a_case_of_ten_minutes_and_not_one
     assert!(case.made_at(at(NOW)).is_ok());
     let longer = owner.pi("openai/gpt-6-luna", hours(1));
     let said = longer.made_at(at(NOW)).unwrap_err().to_string();
-    assert!(said.contains("`openai` expires in 42 min"), "{said}");
-    assert!(said.contains("at least 1 h 10 min more"), "{said}");
-    // The refusal says the harness renews an entry itself once it has ended.
+    // K4: the fixed sentence of a login that runs short, and that the person renews it by
+    // sending one message on that provider in pi (the kit renews no Pi login).
+    assert!(said.contains("has 42 min left"), "{said}");
+    assert!(said.contains("the run needs 1 h 10 min"), "{said}");
     assert!(
-        said.contains("Pi renews an entry itself once it has ended"),
+        said.contains("send one message on that provider in pi"),
         "{said}"
     );
     assert!(!said_anywhere(&said), "{said}");
@@ -2434,23 +1333,6 @@ fn a_pi_entry_with_twenty_five_minutes_left_runs_a_case_of_ten_minutes_and_one_w
 }
 
 #[test]
-fn a_pi_harness_that_ended_badly_after_it_renewed_its_entry_has_renewed_it_and_the_run_goes_on() {
-    let run = Renewing::new();
-    let body = format!("{}\necho 'Error: model refused' >&2", run.renews());
-    let isolation = run.pi("openai/gpt-6-luna", Some(zeewin2()), &body, 1);
-    let home = isolation.made_at(at(NOW)).unwrap();
-    let held: Value =
-        serde_json::from_str(&fs::read_to_string(home.join("pi/agent/auth.json")).unwrap())
-            .unwrap();
-    assert_eq!(held["openai"]["access"], RENEWED);
-    let renewed = isolation.renewed.lock().unwrap();
-    assert_eq!(
-        renewed[0].ended.as_deref(),
-        Some("it ended 1 (Error: model refused)")
-    );
-}
-
-#[test]
 fn t1744_review_guard_does_not_open_any_owner_login_file() {
     const CHILD: &str = "CF_T1744_GUARD_OWNER";
     if let Some(root) = crate::process::own_var(CHILD) {
@@ -2465,7 +1347,7 @@ fn t1744_review_guard_does_not_open_any_owner_login_file() {
             Isolation::new(
                 Harness::Pi,
                 &root,
-                Plan::pi(&pi, Some(vec!["cliproxyapi".to_owned()]), Duration::ZERO),
+                Plan::pi(&pi, Some("openrouter".to_owned()), Duration::ZERO),
             ),
             Isolation::new(Harness::Muse, &root, Plan::muse(&config, &data)),
             Isolation::new(Harness::Devin, &root, Plan::devin(&config, &data)),
@@ -2560,18 +1442,13 @@ fn every_store_a_plan_names_is_a_row_of_the_table() {
         let mut named: Vec<PathBuf> = Vec::new();
         for seed in &plan.seeds {
             match seed {
-                Seed::Copy { from, .. }
-                | Seed::PiLogin { from, .. }
-                | Seed::PiProvider { from, .. } => named.push(PathBuf::from(from.to_argument())),
+                Seed::Copy { from, .. } | Seed::PiLogin { from, .. } => {
+                    named.push(PathBuf::from(from.to_argument()))
+                }
                 Seed::Fixed { .. } => {}
             }
         }
-        for held in plan
-            .watched
-            .iter()
-            .chain(&plan.login_watched)
-            .chain(&plan.records)
-        {
+        for held in plan.watched.iter().chain(&plan.login_watched) {
             named.push(PathBuf::from(held.to_argument()));
         }
         for path in named {
@@ -2583,4 +1460,14 @@ fn every_store_a_plan_names_is_a_row_of_the_table() {
             );
         }
     }
+}
+
+// A Pi window's project folder has nothing of the owner's above it (T-2408): Pi reads the context
+// files and `.agents/skills` of every folder above its own, to the root.
+
+#[test]
+fn the_other_harnesses_name_no_such_folder() {
+    let owner = Owner::new();
+    let isolation = Isolation::codex(owner.home.path(), owner.path(".codex"));
+    assert_eq!(HarnessHome::project_home(&isolation).unwrap(), None);
 }

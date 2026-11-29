@@ -138,6 +138,8 @@ const PATH_READS: &[&str] = &[
 /// programs, which read the folders they made; the unit tests of a held file are not read.
 const READS_HELD: &[&str] = &[
     "src/live/isolation",
+    "src/live/ground.rs",
+    "src/live/own_pi.rs",
     "src/live/login",
     "src/live/launcher",
     "src/live/layout.rs",
@@ -987,6 +989,46 @@ fn path_call(segments: &[String], xtask: bool) -> Option<(Class, String)> {
     None
 }
 
+/// What a call of `segments`, its first argument `first`, in the file `file` is of Pi's two doors
+/// (K4): a start of Pi that is not `Run::pi` (the door's `Run::pi_start`, or a harness's start
+/// named `pi`), or the npm door's install called anywhere but in the run's Pi's own file.
+fn pi_call(segments: &[String], first: Option<&Expr>, file: &str) -> Option<(Class, String)> {
+    let last = segments.last().map(String::as_str).unwrap_or_default();
+    let before = segments.iter().rev().nth(1).map(String::as_str);
+    if before == Some("Run") && last == "pi_start" {
+        return Some((
+            Class::Start,
+            "Run::pi_start(…) (a start of Pi made outside Run::pi)".into(),
+        ));
+    }
+    if before == Some("Run") && last == "harness" {
+        let names_pi = match first {
+            Some(Expr::Lit(literal)) => {
+                matches!(&literal.lit, syn::Lit::Str(text) if text.value() == "pi")
+            }
+            Some(Expr::MethodCall(call)) => {
+                call.method == "name"
+                    && matches!(&*call.receiver, Expr::Path(path)
+                        if path.path.segments.last().is_some_and(|segment| segment.ident == "Pi"))
+            }
+            _ => false,
+        };
+        if names_pi {
+            return Some((
+                Class::Start,
+                "Run::harness(\"pi\", …) (a start of Pi made outside Run::pi)".into(),
+            ));
+        }
+    }
+    if before == Some("npm") && last == "install" && file != "src/live/own_pi.rs" {
+        return Some((
+            Class::Operation,
+            "npm::install(…) (the npm door, called outside its one caller)".into(),
+        ));
+    }
+    None
+}
+
 /// Whether `receiver` is a file's metadata or its type, which says what a file is without reading
 /// the file system again: `meta.is_dir()`, `kind.is_symlink()`, `found.file_type().is_file()`.
 fn asks_a_file_type(receiver: &Expr) -> bool {
@@ -1283,6 +1325,11 @@ impl<'ast> Visit<'ast> for Reader {
                         }
                     }
                 }
+            }
+            // K4: the run's Pi is started only by `Run::pi` (door/spawn.rs, which this rule does
+            // not read), and installed only by the npm door's one caller (live/own_pi.rs).
+            if named.is_none() {
+                named = pi_call(&segments, call.args.first(), &self.file);
             }
             if let Some((class, what)) = named {
                 self.flag(class, what);
@@ -2036,10 +2083,76 @@ fn xtasks_live_run_names_no_program_of_its_own_and_the_door_holds_what_it_is_mad
     assert!(left_out("tests/live_stops/stuck.rs").is_empty());
 }
 
+/// K4 row 16: a raw read in the ground's check is found (it is a held file), a start of Pi outside
+/// `Run::pi` is found, and the npm door called anywhere but in the run's Pi's own file is found;
+/// the npm door's one caller and `Run::pi` itself are not.
+#[test]
+fn the_rule_finds_a_read_in_the_ground_a_pi_start_outside_run_pi_and_npm_outside_its_caller() {
+    let classes = |file: &str, text: &str| -> Vec<Class> {
+        read_as(file, text, false, &[], false)
+            .into_iter()
+            .map(|found| found.class)
+            .collect()
+    };
+    assert!(
+        classes(
+            "src/live/ground.rs",
+            "fn f() { let _ = std::fs::symlink_metadata(p); }"
+        )
+        .contains(&Class::Read),
+        "a raw read in the ground's check"
+    );
+    for start in [
+        "fn f() { let _ = Run::harness(\"pi\", program); }",
+        "fn f() { let _ = Run::harness(Harness::Pi.name(), program); }",
+        "fn f() { let _ = crate::process::Run::pi_start(program, start); }",
+    ] {
+        assert!(
+            classes("src/live/machine.rs", start).contains(&Class::Start),
+            "{start}"
+        );
+    }
+    assert!(
+        classes(
+            "src/live/machine.rs",
+            "fn f() { let _ = Run::harness(\"claude\", program); }"
+        )
+        .is_empty(),
+        "a start of another harness by its own door"
+    );
+    assert!(
+        classes(
+            "src/live/machine.rs",
+            "fn f() { let _ = Run::pi(&own, &ground); }"
+        )
+        .is_empty(),
+        "Run::pi is the one door"
+    );
+    let npm = "fn f() { let _ = crate::door::npm::install(a, b, c, d, e); }";
+    assert!(classes("src/live/machine.rs", npm).contains(&Class::Operation));
+    assert!(
+        classes("src/live/own_pi.rs", npm).is_empty(),
+        "the npm door's one caller"
+    );
+}
+
 #[test]
 fn the_rule_finds_a_read_outside_the_readers_and_an_account_asked_for_outside_its_files() {
     let held = |text: &str| read_as("src/live/isolation.rs", text, false, &[], false);
     let elsewhere = |text: &str| read_as("src/live/members.rs", text, false, &[], false);
+    // The module that checks the run's Pi's ground (K4, T-2408) is a held file: a raw read there
+    // is found.
+    let above = read_as(
+        "src/live/ground.rs",
+        "fn f() { let _ = std::fs::symlink_metadata(p); }",
+        false,
+        &[],
+        false,
+    );
+    assert!(
+        above.iter().any(|found| found.class == Class::Read),
+        "a raw read in src/live/ground.rs is not found: {above:?}"
+    );
     for text in [
         "fn f() { let _ = std::fs::read(p); }",
         "fn f() { let _ = fs::read_to_string(p); }",

@@ -917,8 +917,11 @@ fn a_plain_start_refuses_a_harness_program_and_the_keychains_utility() {
             .arg("--version")
             .admitted(&[])
             .unwrap_err();
+        // Pi's is refused as no Pi of the run's (K4): the run's own is started only by `Run::pi`.
+        let said = refused.to_string();
         assert!(
-            refused.to_string().contains("a door of its own"),
+            said.contains("a door of its own")
+                || (program == "pi" && said.contains("A Pi that is not the run's is not started")),
             "{program}: {refused}"
         );
     }
