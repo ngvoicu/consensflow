@@ -243,6 +243,14 @@ pub fn seal(
             ));
         }
     }
+    // What would send a Pi to an install of the account's leaves the kit in no environment (K4
+    // section 2), in any case of the names.
+    if let Some(why) = env
+        .iter()
+        .find_map(|(name, _)| refused_everywhere(&name.to_string_lossy()))
+    {
+        return Err(why.to_owned());
+    }
     // The kit's own variables are the door's: none changed, none taken away, none added for it.
     for (name, value) in judges.kit {
         match get(name) {
@@ -266,6 +274,90 @@ pub fn seal(
         }
     }
     Ok(env)
+}
+
+/// Why the variable `name` is in no environment that leaves the kit, where it is not: Pi's managed
+/// install root and package folder send a Pi to an install that is not the run's (its managed
+/// launcher locks and cleans that install).
+pub fn refused_everywhere(name: &str) -> Option<&'static str> {
+    refused_variable(name).filter(|_| name.to_ascii_uppercase().starts_with("PI_"))
+}
+
+/// Why no environment that starts a Pi, or carries a question of Pi's, holds one of `names`, where
+/// one of them is refused there ([`refused_variable`]).
+pub fn refused_for_pi<N: AsRef<OsStr>>(mut names: impl Iterator<Item = N>) -> Option<&'static str> {
+    names.find_map(|name| refused_variable(&name.as_ref().to_string_lossy()))
+}
+
+/// Why the variable `name` is not in a Pi's environment, where it is not: what is in no
+/// environment at all ([`refused_everywhere`]), and what could move where Pi installs or what it
+/// loads, an `npm_config_*` that configures npm and a Node preload that runs code before Pi's own.
+/// A person's machine may well set one of those, so what is no Pi's takes it. The words name no
+/// value, and no caller's name.
+pub fn refused_variable(name: &str) -> Option<&'static str> {
+    let upper = name.to_ascii_uppercase();
+    match upper.as_str() {
+        "PI_MANAGED_INSTALL_ROOT" => Some(
+            "the variable PI_MANAGED_INSTALL_ROOT is given, which sends Pi to a managed install that is not the run's",
+        ),
+        "PI_PACKAGE_DIR" => Some(
+            "the variable PI_PACKAGE_DIR is given, which sends Pi to a package that is not the run's",
+        ),
+        "NODE_OPTIONS" | "NODE_PATH" | "NODE_REPL_EXTERNAL_MODULE" => {
+            Some("a variable that preloads code into Node is given")
+        }
+        _ if upper.starts_with("NPM_CONFIG_") => Some("a variable that configures npm is given"),
+        _ => None,
+    }
+}
+
+/// The run's own Pi, started by its registered launcher in `ground` (K4 section 2): the only way
+/// the kit starts Pi. Its search path is the launcher's folder and the system's fixed folders; its
+/// homes, its agent folder and its temp folder are below the Pi root; it runs offline. The
+/// launcher, Pi's script and Node are compared with their registered identities where it starts,
+/// and the ground is checked again there ([`crate::process::Run`]).
+impl crate::process::Run {
+    pub fn pi(
+        own: &std::sync::Arc<crate::live::own_pi::OwnPi>,
+        ground: &crate::live::ground::Ground,
+    ) -> Self {
+        let root = own.root().path();
+        let text = |path: &Path| path.to_string_lossy().into_owned();
+        let path = own.search_path();
+        let mut run = Self::pi_start(
+            own.launcher(),
+            crate::process::PiStart {
+                own: std::sync::Arc::clone(own),
+                ground: ground.clone(),
+            },
+        )
+        .var("PATH", path)
+        .var("HOME", text(&root.join("home")))
+        .var("PI_CODING_AGENT_DIR", text(&root.join("agent")))
+        .var(
+            "PI_CODING_AGENT_SESSION_DIR",
+            text(&root.join("agent/sessions")),
+        )
+        .var("TMPDIR", text(&root.join("tmp")));
+        for (name, value) in update_switches("pi") {
+            run = run.var(name, value);
+        }
+        run.var("PI_TELEMETRY", "0")
+    }
+}
+
+/// The system's own fixed folders of programs, which a search path in a run that seats Pi may
+/// hold beside the run's folders (none of them holds a `pi`).
+pub const SYSTEM_FOLDERS: [&str; 4] = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
+
+/// Whether `file_name` names Pi's program: `pi`, alone or with `.cmd`, `.exe`, `.bat`, `.com` or
+/// `.ps1`, in any case. No other ending is stripped (`pi.helper` is no Pi).
+pub fn names_pi(file_name: &str) -> bool {
+    let lower = file_name.to_lowercase();
+    lower == "pi"
+        || [".cmd", ".exe", ".bat", ".com", ".ps1"]
+            .iter()
+            .any(|ending| lower.strip_suffix(ending) == Some("pi"))
 }
 
 /// The home variables `vars` do not name, below `base` ([`crate::standin_process::home_vars`]),
@@ -364,11 +456,32 @@ pub fn program_of(
     if in_store {
         return Program::Harness(harness_word(&name).unwrap_or("a harness"));
     }
+    // A program named Pi is Pi whoever made it: the run's own Pi is started only by its own door,
+    // and every other is refused (K4 section 2).
+    let spelled_pi = |path: &Path| {
+        path.file_name()
+            .is_some_and(|name| names_pi(&name.to_string_lossy()))
+    };
+    if spelled_pi(file) || spelled_pi(program) {
+        return Program::Harness("pi");
+    }
     if made_by_run {
         return Program::Plain;
     }
     let given = name_of(program);
-    for candidate in [name.as_str(), given.as_str()] {
+    let whole = |path: &Path| {
+        path.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    for (candidate, file) in [
+        (name.as_str(), whole(file)),
+        (given.as_str(), whole(program)),
+    ] {
+        // Pi is its program only by its own spellings: `pi.helper` is a plain program (K4).
+        if candidate == "pi" && !names_pi(&file) {
+            continue;
+        }
         if candidate == "security" {
             return Program::Keychain;
         }

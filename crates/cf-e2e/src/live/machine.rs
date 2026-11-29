@@ -203,6 +203,8 @@ pub struct Installed {
     /// The home of the run's own its windows run on in place of the person's, with a copy
     /// of the login ([`Installed::isolation`]).
     isolation: Option<Arc<Isolation>>,
+    /// The run's own Pi, where this is Pi ([`installed_pi`]): its command is that Pi's launcher.
+    own_pi: Option<Arc<super::own_pi::OwnPi>>,
 }
 
 impl Installed {
@@ -215,7 +217,46 @@ impl Installed {
             node: None,
             claude_config: None,
             isolation: None,
+            own_pi: None,
         }
+    }
+
+    /// The run's own Pi, where this is Pi ([`installed_pi`]).
+    pub fn own_pi(&self) -> Option<&Arc<super::own_pi::OwnPi>> {
+        self.own_pi.as_ref()
+    }
+
+    /// This Pi, whose agent folder is given the case's own extension `source`, a file of the
+    /// checkout (`crates/cf-e2e/tests/pi-extensions/<name>.js`, or `.ts`: Pi 1.7.0 finds only those
+    /// two in the folder, `core/extensions/loader.js`), copied through the write door into
+    /// `<agent>/extensions/`, where Pi finds extensions of its folder by itself (K4 section 7). A source that resolves outside the checkout, or inside a store, is refused. The name it
+    /// is copied by is its file's name in the repository.
+    pub fn with_pi_extension(self, source: &str) -> Result<Self> {
+        use super::pi_said::PiSaid;
+        let isolation = self
+            .isolation
+            .as_ref()
+            .filter(|_| self.own_pi.is_some())
+            .ok_or(PiSaid::NoRunsPi)?;
+        let checkout = crate::door::reads::canonicalize(checkout::root())
+            .map_err(|_| PiSaid::ExtensionOutside)?;
+        let real = crate::door::reads::canonicalize(checkout::path(source))
+            .map_err(|_| PiSaid::ExtensionOutside)?;
+        let name = real
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".js") || name.ends_with(".ts"))
+            .ok_or(PiSaid::ExtensionOutside)?;
+        if !real.starts_with(&checkout)
+            || crate::door::inside_protected(&real)
+            || !crate::door::reads::is_file(&real)
+        {
+            return Err(PiSaid::ExtensionOutside.into());
+        }
+        let text =
+            crate::door::reads::read_to_string(&real).map_err(|_| PiSaid::ExtensionOutside)?;
+        isolation.write("PI_CODING_AGENT_DIR", &format!("extensions/{name}"), &text)?;
+        Ok(self)
     }
 
     /// This harness, whose windows also find Node in the folder `node`.
@@ -254,6 +295,13 @@ impl Installed {
     /// This harness, whose home of the run's own, if it has one, is made in `folder` as
     /// `folder` spells it ([`Isolation::made_in`]), for a run that takes `planned`.
     pub fn with_homes_in(mut self, folder: &Path, planned: Duration) -> Result<Self> {
+        // The run's Pi has its home in its own root, and nowhere else (K4).
+        if self.own_pi.is_some() {
+            return Err(super::pi_said::PiSaid::NotGround {
+                why: super::pi_said::NotGround::Outside,
+            }
+            .into());
+        }
         if self.isolation.is_some() {
             self.isolation = Isolation::of_machine_lasting(self.harness, self.owner(), planned)?
                 .map(|isolation| Arc::new(isolation.made_in(folder)));
@@ -300,6 +348,11 @@ impl Installed {
         }
         if let Some(isolation) = &self.isolation {
             vars.extend(isolation.standalone_vars()?);
+        }
+        // A read of the run's Pi finds its launcher, and no other `pi` (K4 section 2).
+        if let Some(own) = &self.own_pi {
+            vars.retain(|(name, _)| name != "PATH");
+            vars.push(("PATH".to_owned(), own.search_path()));
         }
         // An empty list reads as "nothing to set", and a program started on it runs on the
         // person's own home: refused, for every harness and both platforms.
@@ -368,6 +421,10 @@ impl Installed {
     }
 
     fn version_with_config(&self, config: Option<&Path>) -> String {
+        // The run's Pi's version is its checked release file's: no Pi is started for it (K4).
+        if let Some(own) = &self.own_pi {
+            return own.version().to_owned();
+        }
         // Muse's version is the file beside its launcher, as the product reads it: no Muse is
         // started for it, for a start outside its file sandbox reaches the owner's stores
         // (T-1997 finding 4).
@@ -628,6 +685,12 @@ fn rig_keeping_claude_in(
     for (name, value) in windows_environment(&machine, cfg!(windows)) {
         config = config.var(&name, value);
     }
+    // One rig, one project base: the run's Pi beside another real harness is refused (K4 section
+    // 5), here as when the seats were judged.
+    let real: Vec<Harness> = installs.iter().map(|install| install.harness).collect();
+    if let Err(mixed) = super::seats::judged(&real) {
+        panic!("{mixed} (a rig's seats are judged before anything is installed: live::seats)");
+    }
     let mut folders: Vec<&Path> = Vec::new();
     for install in installs {
         for folder in install.folders() {
@@ -639,6 +702,9 @@ fn rig_keeping_claude_in(
         config = config.project_home(install.project_home());
         if let Some(isolation) = install.isolation() {
             config = config.isolated(Arc::clone(isolation) as Arc<dyn HarnessHome>);
+        } else if let Some(own) = install.own_pi() {
+            // A case that is its own home still runs the run's Pi, and its rig is held to it.
+            config = config.isolated(Arc::new(super::own_pi::OwnPiHome(Arc::clone(own))));
         }
         // The owner's launcher of every harness the rig seats is looked at when the rig starts
         // and when it ends, whatever home the harness runs on (T-1082).
@@ -782,6 +848,10 @@ fn installed_with_owner_check(
     planned: Duration,
     watch_owner: bool,
 ) -> Result<Installed> {
+    // Pi is the run's own, never the machine's (K4): a case that asks for Pi alone is seated so.
+    if harness == Harness::Pi {
+        return installed_pi(&super::seats::seated(&[Harness::Pi])?, planned);
+    }
     let name = harness.name();
     let command = command(name)?;
     let home = home_of(
@@ -841,11 +911,116 @@ fn with_homes(mut installed: Installed, planned: Duration, watch_owner: bool) ->
     Ok(installed)
 }
 
+/// The run's own Pi, for a rig whose real seats `seated` judged (K4 sections 1 and 3): the seed
+/// first (the one provider's login of the run's model, which must last `planned` and its margin,
+/// refused in fixed words before anything is installed), then the pinned Pi installed into a new
+/// root in the run's base and checked, then the run's Pi home in that root with the seed. The
+/// account's own Pi is never started, and no `pi` is looked for on the search path: what it needs
+/// of the machine is a stored Pi login, Node and npm.
+pub fn installed_pi(seated: &super::seats::Seated, planned: Duration) -> Result<Installed> {
+    use super::own_pi::{pin, OwnPi, Tools};
+    use super::pi_said::PiSaid;
+    if !seated.has_pi() {
+        return Err(PiSaid::NoRunsPi.into());
+    }
+    let pin = pin();
+    pin.proved_here()?;
+    let asked = super::option("pi");
+    // A release's check (`--release-check`) refuses a pin that is behind the newest published.
+    let release_check = super::option("release-check").is_some();
+    let newest = if asked.as_deref() == Some("newest") || release_check {
+        super::own_pi::newest_published()
+    } else {
+        None
+    };
+    pin.asked(asked.as_deref(), newest.as_deref())?;
+    pin.current(release_check, newest.as_deref())?;
+    let home = home_of(
+        Harness::Pi,
+        None,
+        own_var("HOME").or_else(|| own_var("USERPROFILE")),
+    )
+    .ok_or(PiSaid::NoLogin {
+        providers: Vec::new(),
+        others: 0,
+    })?;
+    let owner = Account::this().named(&home, Purpose::Guard);
+    let models = super::agents::asked_for(Harness::Pi)?;
+    let model = models.of(Harness::Pi).name.clone();
+    // Before anything of Pi is installed or started: the guard's first look at the owner's Pi
+    // folder, by metadata alone, and the seed, from the one read of the login file. A login that
+    // is missing, of a shape the kit does not take, or that runs short refuses the run here.
+    let before = Isolation::pi_before(&owner, std::slice::from_ref(&model), planned)?;
+    let kind = before.kind();
+    let provider = super::isolation::provider_of(&model)
+        .as_deref()
+        .and_then(|provider| pin.catalog.provider(provider))
+        .ok_or(PiSaid::ModelNotInCatalog)?;
+    super::said(&login_of_the_run(provider, kind, models.named().contains(&Harness::Pi))?.render());
+    // One install a run: while the run holds its Pi, a later ask takes the same one, its three
+    // files compared again (K4 section 1; a version question reads the release file and installs
+    // nothing). Held weakly, so the root still goes with the last case that holds it.
+    static INSTALLED: std::sync::Mutex<std::sync::Weak<OwnPi>> =
+        std::sync::Mutex::new(std::sync::Weak::new());
+    let mut held = INSTALLED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let reused = held
+        .upgrade()
+        .filter(|own| own.version() == pin.version && own.verify().is_ok());
+    let own = match reused {
+        Some(own) => own,
+        None => {
+            let base = super::ground::Base::of_run()?;
+            let root = super::ground::Root::made_in(
+                &base,
+                &format!("{}{}", super::ground::PREFIX, std::process::id()),
+            )?;
+            let engines = serde_json::from_str::<serde_json::Value>(&pin.package)
+                .ok()
+                .and_then(|package| package["engines"]["node"].as_str().map(str::to_owned))
+                .unwrap_or_else(|| ">=22.19.0".to_owned());
+            let tools = Tools::found(&own_var("PATH").unwrap_or_default(), &engines, &pin.version)?;
+            let own = OwnPi::install(pin, root, &tools)?;
+            *held = Arc::downgrade(&own);
+            own
+        }
+    };
+    drop(held);
+    let isolation = Isolation::of_own_pi(Arc::clone(&own), owner, before, &[model], planned);
+    let mut installed =
+        Installed::at(Harness::Pi, own.launcher(), &home).with_isolation(Arc::new(isolation));
+    installed.own_pi = Some(own);
+    Ok(installed)
+}
+
+/// The sentence that says which of Pi's logins a run is on (`provider`'s, of `kind`), said
+/// before anything is installed: a login charged by use (an API key) is taken only where the case
+/// `named` the run's Pi model (`--models pi=…`), and is refused else (K4 section 3).
+pub fn login_of_the_run(
+    provider: &'static str,
+    kind: super::pi_said::LoginKind,
+    named: bool,
+) -> std::result::Result<super::pi_said::PiSaid, super::pi_said::PiSaid> {
+    use super::pi_said::{LoginKind, PiSaid};
+    if kind == LoginKind::Key && !named {
+        return Err(PiSaid::ChargedNotNamed { provider });
+    }
+    Ok(PiSaid::RunsOn { provider, kind })
+}
+
 /// Why this machine cannot run `harness`'s windows, in words: its program is in no
 /// folder of the `PATH`, or it keeps no login where it reads one. None where it can
 /// ([`installed`] finds it then).
 pub fn lacks(harness: Harness) -> Option<String> {
-    if let Err(missing) = command(harness.name()) {
+    // The run's Pi is installed by the kit: a machine needs Node and npm, never a `pi` (K4).
+    if harness == Harness::Pi {
+        for program in ["node", "npm"] {
+            if command(program).is_err() {
+                return Some(super::pi_said::PiSaid::NoProgram { program }.to_string());
+            }
+        }
+    } else if let Err(missing) = command(harness.name()) {
         return Some(missing.to_string());
     }
     let home = home_of(

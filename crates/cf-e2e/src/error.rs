@@ -49,6 +49,10 @@ pub enum Error {
     /// programs said meanwhile.
     #[error("{0}")]
     Timeout(String),
+    /// A refusal of the live kit's own Pi: one of its closed list of sentences (K4 section 6),
+    /// which a run prints as it is, so that it says which gate stopped it.
+    #[error("{0}")]
+    Pi(crate::live::pi_said::PiSaid),
 }
 
 /// A case that returns an error fails with what the test harness prints of it

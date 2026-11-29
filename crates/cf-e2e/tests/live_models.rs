@@ -97,6 +97,16 @@ fn env_with(
     Value::Object(vars)
 }
 
+/// The state of a list (`freshness.state`) from a closed list: the product's two words, or that
+/// it is none of them; never a word as it came (K4 section 6).
+fn state_of(freshness: &Value) -> &'static str {
+    match freshness["state"].as_str() {
+        Some("fresh") => "fresh",
+        Some("stale") => "stale",
+        _ => "a state the kit does not know",
+    }
+}
+
 /// What one harness's list came to.
 fn checks_of(harness: Harness, listed: &Value, log: &Log) -> Vec<Check> {
     let who = harness.name();
@@ -110,14 +120,38 @@ fn checks_of(harness: Harness, listed: &Value, log: &Log) -> Vec<Check> {
             None => live::text(&model["id"]),
         })
         .collect();
-    log.say(format!(
-        "{who}: {} models by {}, freshness {}, default {}; first: {}",
-        ids.len(),
-        live::text(&listing["how"]),
-        freshness,
-        listed["default"],
-        ids.iter().take(6).cloned().collect::<Vec<_>>().join(", ")
-    ));
+    if harness == Harness::Pi {
+        // K4 section 6: of Pi's list, a count, its state, and the names the pinned Pi's own
+        // catalog has; never the daemon's reason or a name the catalog does not have.
+        let catalog = &cf_e2e::live::own_pi::pin().catalog;
+        let shown = |id: &str| {
+            catalog
+                .model(id)
+                .map_or("a model not in Pi's own catalog".to_owned(), |_| {
+                    id.to_owned()
+                })
+        };
+        log.say(format!(
+            "{who}: {} models, freshness {}, default {}; first: {}",
+            ids.len(),
+            state_of(freshness),
+            listed["default"].as_str().map_or("none".to_owned(), shown),
+            ids.iter()
+                .take(6)
+                .map(|id| shown(id))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    } else {
+        log.say(format!(
+            "{who}: {} models by {}, freshness {}, default {}; first: {}",
+            ids.len(),
+            live::text(&listing["how"]),
+            freshness,
+            listed["default"],
+            ids.iter().take(6).cloned().collect::<Vec<_>>().join(", ")
+        ));
+    }
     let contributors: Vec<&String> = models
         .iter()
         .zip(&ids)
@@ -142,7 +176,11 @@ fn checks_of(harness: Harness, listed: &Value, log: &Log) -> Vec<Check> {
             who,
             "the account's list, not stale",
             freshness["state"] == "fresh",
-            format!("{freshness}"),
+            if harness == Harness::Pi {
+                state_of(freshness).to_owned()
+            } else {
+                format!("{freshness}")
+            },
         ),
         Check::new(
             who,
@@ -163,7 +201,16 @@ fn checks_of(harness: Harness, listed: &Value, log: &Log) -> Vec<Check> {
             "a default where one can be, never a contributor model",
             default.is_some() == usable
                 && default.is_none_or(|id| !contributors.iter().any(|c| *c == id)),
-            format!("default {}", default.unwrap_or("none")),
+            if harness == Harness::Pi {
+                format!(
+                    "default {}",
+                    default
+                        .and_then(|id| cf_e2e::live::own_pi::pin().catalog.model(id))
+                        .map_or("none of Pi's own catalog", |_| default.unwrap_or_default())
+                )
+            } else {
+                format!("default {}", default.unwrap_or("none"))
+            },
         ),
     ]
 }
@@ -172,33 +219,56 @@ fn checks_of(harness: Harness, listed: &Value, log: &Log) -> Vec<Check> {
 #[ignore = "opt-in: reads each harness's model list as the daemon does, no model turn; cargo xtask live models (npm run live:models)"]
 fn each_harness_lists_its_models_with_no_model_turn_and_no_login_of_the_owner_s_changed() -> Result
 {
-    // No window runs here, and no model: a `--models` would be read by nothing.
-    let log = Log::own_agents("live models", "it reads what each harness lists")?;
+    // No window runs here, and no model: a `--models` is read for Pi's alone, whose model chooses
+    // the login its read runs on (K4 section 3).
+    let log = Log::models_read("live models", "it reads what each harness lists")?;
     ask::prepare()?;
     let harnesses = named()?;
     let mut checks = Vec::new();
     for harness in harnesses {
-        let made = cf_e2e::door::made_in(
-            &machine::live_folder("models")?,
-            &format!("{}-", harness.name()),
-        )
-        .map_err(|source| Error::File {
-            action: "make a folder in",
-            path: machine::live_folder("models").unwrap_or_default(),
-            source,
-        })?;
+        // A Pi that could not be installed is its check's failure, said in the kit's own sentence,
+        // so that the run still ends on what it kept to explain it (K4 section 6).
+        let installed = match machine::installed(harness) {
+            Ok(installed) => installed,
+            Err(failed) if harness == Harness::Pi => {
+                checks.push(Check::failed(
+                    harness.name(),
+                    "lists models",
+                    pi_failure(harness, &failed),
+                ));
+                continue;
+            }
+            Err(failed) => return Err(failed),
+        };
+        // The run's Pi reads in its own root, where nothing Pi reads lies above (K4 section 4).
+        let place = match installed.own_pi() {
+            Some(own) => own.root().folder("models")?,
+            None => machine::live_folder("models")?,
+        };
+        let made =
+            cf_e2e::door::made_in(&place, &format!("{}-", harness.name())).map_err(|source| {
+                Error::File {
+                    action: "make a folder in",
+                    path: place.clone(),
+                    source,
+                }
+            })?;
         let scratch = made.hand_on();
-        let installed = machine::installed(harness)?;
         let listed = env(&installed, &scratch).and_then(|env| {
             ask::question(&json!({ "op": "models", "kind": harness.kind(), "env": env }))
         });
         let kept = installed.finish_homes();
         drop(installed);
         let removed = cf_e2e::door::Door::of_run().remove_made(&scratch);
+        // The run's Pi's folders are no path outside its root to say (K4 section 6).
         log.say(format!(
-            "{}: its throwaway {} removed: {}",
+            "{}: its throwaway{} removed: {}",
             harness.name(),
-            scratch.display(),
+            if harness == Harness::Pi {
+                String::new()
+            } else {
+                format!(" {}", scratch.display())
+            },
             removed.is_gone()
         ));
         checks.push(Check::new(
@@ -212,11 +282,31 @@ fn each_harness_lists_its_models_with_no_model_turn_and_no_login_of_the_owner_s_
             Err(failed) => checks.push(Check::failed(
                 harness.name(),
                 "lists models",
-                failed.to_string(),
+                pi_failure(harness, &failed),
             )),
         }
     }
-    report::conclude(&log, "what each harness's list came to", &checks)
+    let concluded = report::conclude(&log, "what each harness's list came to", &checks);
+    // The last line names where a failed Pi step's words are kept, masked.
+    for folder in cf_e2e::live::pi_kept::kept() {
+        log.say(cf_e2e::live::pi_kept::line(&folder));
+    }
+    concluded
+}
+
+/// What the run says of a read of `harness` that failed with `failed`: for Pi, a refusal of the
+/// kit's own is its own fixed sentence, which says which gate stopped the run, and any other
+/// failure (what the helper or Pi said) is the fixed sentence of a read that gave no list, never
+/// its words (K4 section 6); for the others, what failed.
+fn pi_failure(harness: Harness, failed: &Error) -> String {
+    match (harness, failed) {
+        (Harness::Pi, Error::Pi(said)) => said.to_string(),
+        (Harness::Pi, _) => cf_e2e::live::pi_said::PiSaid::ReadFailed {
+            pin: cf_e2e::live::own_pi::pin().version.clone(),
+        }
+        .to_string(),
+        _ => failed.to_string(),
+    }
 }
 
 #[cfg(test)]
@@ -270,5 +360,84 @@ mod tests {
             env["TEMP"].is_null(),
             "a variable the machine lacks is not made up"
         );
+    }
+
+    /// K4 row 14: the models suite's own lines and checks of a Pi list whose ids and default
+    /// Pi's own catalog lacks, and the line of a failed read, hold none of what Pi answered: a
+    /// count, a state, and a name only where the pinned catalog has it.
+    #[test]
+    fn the_suites_pi_lines_say_nothing_pi_answered_that_the_catalog_lacks() {
+        let listed = json!({
+            "listing": {
+                "how": "MARK-how",
+                "freshness": { "state": "stale", "why": "sk-MARK-KEY in /Users/MARK/.pi" },
+                "models": [
+                    { "provider": "MARK-PROVIDER", "id": "MARK-ID", "label": "x" },
+                    { "provider": "openai", "id": "gpt-5.6-luna", "label": "y" },
+                ],
+            },
+            "default": "MARK-PROVIDER/MARK-DEFAULT",
+            "warnings": {},
+        });
+        let log = Log::new("live models");
+        let (checks, said) = cf_e2e::live::capturing(|| checks_of(Harness::Pi, &listed, &log));
+        let table = checks
+            .iter()
+            .map(|check| format!("{check:?}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let all = format!("{}\n{table}", said.join("\n"));
+        assert!(!said.is_empty(), "the suite said nothing");
+        assert!(
+            !all.contains("MARK"),
+            "the suite said what Pi answered: {all}"
+        );
+        assert!(all.contains("openai/gpt-5.6-luna"), "{all}");
+        let failed = pi_failure(
+            Harness::Pi,
+            &Error::Daemon("the helper said sk-MARK".into()),
+        );
+        assert!(!failed.contains("MARK"), "{failed}");
+        let refused = pi_failure(
+            Harness::Pi,
+            &Error::Pi(cf_e2e::live::pi_said::PiSaid::NoRunsPi),
+        );
+        assert_eq!(refused, cf_e2e::live::pi_said::PiSaid::NoRunsPi.to_string());
+    }
+
+    /// T-2455 finding 8: the state of Pi's list is said from a closed list (fresh, stale, or a
+    /// state the kit does not know), in the suite's line and in its check, never as it came.
+    #[test]
+    fn the_suite_says_pis_list_state_from_a_closed_list() {
+        let log = Log::new("live models");
+        for (state, said_as) in [
+            (json!("fresh"), "fresh"),
+            (json!("stale"), "stale"),
+            (
+                json!("sk-T2459MARKabcdefghij0123-STATE"),
+                "a state the kit does not know",
+            ),
+            (json!({ "MARK": 1 }), "a state the kit does not know"),
+            (Value::Null, "a state the kit does not know"),
+        ] {
+            let listed = json!({
+                "listing": {
+                    "freshness": { "state": state },
+                    "models": [{ "provider": "openai", "id": "gpt-5.6-luna", "label": "y" }],
+                },
+                "default": "openai/gpt-5.6-luna",
+                "warnings": {},
+            });
+            let (checks, said) = cf_e2e::live::capturing(|| checks_of(Harness::Pi, &listed, &log));
+            let table = format!("{checks:?}");
+            assert!(
+                said[0].contains(&format!(", freshness {said_as}, ")),
+                "{state}: {said:?}"
+            );
+            assert!(
+                !said[0].contains("MARK") && !table.contains("MARK"),
+                "{said:?} {table}"
+            );
+        }
     }
 }

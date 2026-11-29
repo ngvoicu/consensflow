@@ -1,0 +1,12 @@
+{"type":"session","version":3,"id":"01a21f93-6952-710c-a9d1-ede539608508","timestamp":"2026-11-28T00:34:44.178Z","cwd":"<run>/cancelled-then-triggered-extras"}
+{"type":"model_change","id":"3e78a202","parentId":null,"timestamp":"2026-11-28T00:34:44.181Z","provider":"stand-in","modelId":"stand-in-model"}
+{"type":"thinking_level_change","id":"a13ea9fa","parentId":"3e78a202","timestamp":"2026-11-28T00:34:44.181Z","thinkingLevel":"off"}
+{"type":"custom","customType":"keeper","data":{"count":1},"id":"4d2dc726","parentId":"a13ea9fa","timestamp":"2026-11-28T00:34:44.302Z"}
+{"type":"message","id":"9e39ad40","parentId":"4d2dc726","timestamp":"2026-11-28T00:34:44.302Z","message":{"role":"system","content":"","sections":{},"timestamp":1795826084302,"toolsAdded":[{"name":"read"},{"name":"bash"},{"name":"edit"},{"name":"write"}]}}
+{"type":"message","id":"58b31caa","parentId":"9e39ad40","timestamp":"2026-11-28T00:34:44.302Z","message":{"role":"user","content":[{"type":"text","text":"Run the long script"}],"timestamp":1795826084302}}
+{"type":"message","id":"09d3d837","parentId":"58b31caa","timestamp":"2026-11-28T00:34:44.302Z","message":{"role":"assistant","content":[{"type":"text","text":"Partial text"}],"api":"faux:1795826084177:7c2otcuq7u9","provider":"stand-in","model":"stand-in-model","usage":{"input":1556,"output":3,"cacheRead":0,"cacheWrite":1556,"totalTokens":3115,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"error","errorMessage":"503 Service Unavailable: overloaded","timestamp":1795826084302,"durationMs":0,"thinkingLevel":"off"}}
+{"type":"context_edit","id":"a64b8015","parentId":"09d3d837","timestamp":"2026-11-28T00:34:44.303Z","targetId":"09d3d837","replacement":null}
+{"type":"custom","customType":"keeper","data":{"count":2},"id":"103e8dee","parentId":"a64b8015","timestamp":"2026-11-28T00:34:44.307Z"}
+{"type":"custom_message","customType":"keeper","content":"Kept the cache warm.","display":true,"id":"8eb22ebe","parentId":"103e8dee","timestamp":"2026-11-28T00:34:44.307Z"}
+{"type":"custom","customType":"keeper","data":{"count":1},"id":"4ff5dbc4","parentId":"8eb22ebe","timestamp":"2026-11-28T00:34:44.307Z"}
+{"type":"custom_message","customType":"keeper","content":"Continue automatically","display":false,"id":"72be2d4d","parentId":"4ff5dbc4","timestamp":"2026-11-28T00:34:44.307Z"}

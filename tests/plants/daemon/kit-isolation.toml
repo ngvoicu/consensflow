@@ -461,10 +461,9 @@ runs = ["ki-lib-door"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/door.rs"
-find = '''    let program = program_started(Path::new(program), args, &env)?;
-    match program {'''
-replace = '''    let _ = (program, args);
-    match spawn::Program::Plain {'''
+find = '''    let program = program_started(Path::new(program_word), args, &env)?;'''
+replace = '''    let _ = (program_word, args);
+    let program = spawn::Program::Plain;'''
 
 [[plant]]
 name = "K3 doors: a harness window needs no update switch"
@@ -493,8 +492,8 @@ runs = ["ki-lib-door"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/live/ask.rs"
-find = '''    let sealed = crate::door::sealed(env, &[], windows).map_err(|why| {'''
-replace = '''    let sealed = Ok::<_, String>(env).map_err(|why| {'''
+find = '''    let sealed = crate::door::sealed(env, &[], windows).map_err(|why| refused(&why))?;'''
+replace = '''    let sealed = Ok::<_, String>(env).map_err(|why| refused(&why))?;'''
 
 [[plant]]
 name = "K3 doors: the judge lets a place inside a root"

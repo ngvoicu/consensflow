@@ -55,6 +55,7 @@ pub(super) fn environment(
     fake_bin: &Path,
     config: &Config,
     homes: &[(String, String)],
+    sentinel: Option<&crate::live::own_pi::Sentinel>,
 ) -> Vec<(String, String)> {
     let text = |path: &Path| path.to_string_lossy().into_owned();
     let home = root.join("home");
@@ -71,7 +72,7 @@ pub(super) fn environment(
         ("CLAUDE_CONFIG_DIR".to_owned(), text(&home.join(".claude"))),
         ("CODEX_HOME".to_owned(), text(&home.join(".codex"))),
         ("XDG_CONFIG_HOME".to_owned(), text(&home.join(".config"))),
-        ("PATH".to_owned(), path(fake_bin, config)),
+        ("PATH".to_owned(), path(fake_bin, config, sentinel)),
         (
             "CONSENSFLOW_TOOL_FOLDERS".to_owned(),
             text(&tool_folder(root)),
@@ -234,15 +235,21 @@ pub(super) fn bound_standin_homes(env: &mut Vec<(String, String)>, root: &Path, 
 /// package manager installs into (`/usr/local/bin` is Homebrew's on an Intel Mac,
 /// whose harnesses a daemon of the rig found there); as the Finder starts it, no
 /// stand-in's folder, and the system's as the Finder gives it.
-fn path(fake_bin: &Path, config: &Config) -> String {
+fn path(
+    fake_bin: &Path,
+    config: &Config,
+    sentinel: Option<&crate::live::own_pi::Sentinel>,
+) -> String {
     let system = system_folders(
         cfg!(windows),
         config.finder,
         own_var("SystemRoot").as_deref(),
     );
-    (!config.finder)
-        .then_some(fake_bin)
+    let sentinel = sentinel.map(crate::live::own_pi::Sentinel::folder);
+    sentinel
+        .as_deref()
         .into_iter()
+        .chain((!config.finder).then_some(fake_bin))
         .chain(config.first.iter().map(PathBuf::as_path))
         .chain(config.path.iter().map(PathBuf::as_path))
         .map(|dir| dir.to_string_lossy().into_owned())
@@ -564,7 +571,7 @@ mod tests {
                 .to_string_lossy()
                 .into_owned()
         };
-        let env = environment(root, &root.join("fake-bin"), &config(), &[]);
+        let env = environment(root, &root.join("fake-bin"), &config(), &[], None);
         let get = |name: &str| var(&env, name);
         assert_eq!(get("HOME"), at(&["home"]));
         assert_eq!(get("CONSENSFLOW_HOME"), at(&["consensflow"]));
@@ -603,11 +610,11 @@ mod tests {
             stand_in: None,
         };
         let with = config().muse(muse, 10);
-        let env = environment(&linked, &linked.join("fake-bin"), &with, &[]);
+        let env = environment(&linked, &linked.join("fake-bin"), &with, &[], None);
         let data = std::fs::canonicalize(real.join("home").join(".local").join("share")).unwrap();
         assert_eq!(var(&env, "XDG_DATA_HOME"), data.to_string_lossy());
         // A rig without Muse says nothing of it.
-        let env = environment(&linked, &linked.join("fake-bin"), &config(), &[]);
+        let env = environment(&linked, &linked.join("fake-bin"), &config(), &[], None);
         assert_eq!(var(&env, "XDG_DATA_HOME"), "");
     }
 
@@ -628,7 +635,7 @@ mod tests {
             ("PI_CODING_AGENT_DIR".to_owned(), "/run/pi/agent".to_owned()),
             ("XDG_DATA_HOME".to_owned(), "/run/data".to_owned()),
         ];
-        let env = environment(root, &root.join("fake-bin"), &given, &homes);
+        let env = environment(root, &root.join("fake-bin"), &given, &homes, None);
         for (name, value) in &homes {
             assert_eq!(var(&env, name), value, "{name}");
             // Once, and not the owner's beside it.
@@ -642,7 +649,7 @@ mod tests {
         assert_eq!(var(&env, "HOME"), root.join("home").to_string_lossy());
         assert_eq!(var(&env, "CF_TEST_QUOTA_OUT"), "worker");
         // A rig with no home of a harness's own has the rig's own folders for them.
-        let none = environment(root, &root.join("fake-bin"), &config(), &[]);
+        let none = environment(root, &root.join("fake-bin"), &config(), &[], None);
         assert_eq!(
             var(&none, "CODEX_HOME"),
             root.join("home").join(".codex").to_string_lossy()
@@ -657,7 +664,7 @@ mod tests {
             .var("CF_LIVE_AUDIT", "0")
             .var("CF_LIVE_AUDIT_FILE", "/another/file")
             .unset("CF_LIVE_AUDIT_MADE");
-        let mut env = environment(root, &root.join("fake-bin"), &given, &[]);
+        let mut env = environment(root, &root.join("fake-bin"), &given, &[], None);
         // A run that acts gives its rig none of the three.
         assert!(!env.iter().any(|(name, _)| name == "CF_LIVE_AUDIT_MADE"));
         as_the_run_does(
@@ -686,7 +693,7 @@ mod tests {
         // not believed: the run's own folders replace the value, and a run that made none leaves
         // the rig with the case's value taken out.
         let given = config().var(crate::door::MADE_ROOTS, "/the/owners/home");
-        let mut env = environment(root, &root.join("fake-bin"), &given, &[]);
+        let mut env = environment(root, &root.join("fake-bin"), &given, &[], None);
         as_the_run_does(
             &mut env,
             vec![(
@@ -713,7 +720,7 @@ mod tests {
         // A rig's folder of the run's own: the door starts nothing on another home.
         let made = crate::door::made("rig-comspec-").unwrap();
         let root = made.path();
-        let env = environment(root, &root.join("fake-bin"), &config(), &[]);
+        let env = environment(root, &root.join("fake-bin"), &config(), &[], None);
         let temp = std::env::temp_dir().to_string_lossy().into_owned();
         let names: &[&str] = if cfg!(windows) {
             &["TEMP", "TMP"]
@@ -729,6 +736,7 @@ mod tests {
             &root.join("fake-bin"),
             &config().var(names[0], "/mine"),
             &[],
+            None,
         );
         assert_eq!(var(&own, names[0]), "/mine");
     }
@@ -741,12 +749,12 @@ mod tests {
         let added = config()
             .also_on_path("/real/codex")
             .also_on_path("/real/node");
-        let env = environment(root, &fake_bin, &added, &[]);
+        let env = environment(root, &fake_bin, &added, &[], None);
         let folders: Vec<&str> = var(&env, "PATH").split(delimiter).collect();
         assert_eq!(folders[0], fake_bin.to_string_lossy());
         assert_eq!(folders[1..3], ["/real/codex", "/real/node"]);
         // What follows is what a rig that adds none ends with.
-        let plain = environment(root, &fake_bin, &config(), &[]);
+        let plain = environment(root, &fake_bin, &config(), &[], None);
         let plain: Vec<&str> = var(&plain, "PATH").split(delimiter).collect();
         assert_eq!(plain.len(), folders.len() - 2);
         assert_eq!(folders[3..], plain[1..]);
@@ -762,7 +770,7 @@ mod tests {
         let added = config()
             .also_on_path("/real/devin")
             .first_on_path("/stand-in/cf");
-        let env = environment(root, &fake_bin, &added, &[]);
+        let env = environment(root, &fake_bin, &added, &[], None);
         let folders: Vec<&str> = var(&env, "PATH").split(delimiter).collect();
         assert_eq!(folders[0], fake_bin.to_string_lossy());
         assert_eq!(folders[1..3], ["/stand-in/cf", "/real/devin"]);
@@ -797,7 +805,7 @@ mod tests {
         // A rig's folder of the run's own: the door starts nothing on another home.
         let made = crate::door::made("rig-comspec-").unwrap();
         let root = made.path();
-        let env = environment(root, &root.join("fake-bin"), &config(), &[]);
+        let env = environment(root, &root.join("fake-bin"), &config(), &[], None);
         let comspec = var(&env, "ComSpec");
         assert!(!comspec.is_empty(), "the rig passes ComSpec on Windows");
         let ran = Run::new(comspec)
@@ -822,21 +830,21 @@ mod tests {
     fn a_variable_a_case_names_beats_the_one_the_rig_sets() {
         let root = Path::new("root");
         let config = config().var("TERM", "dumb");
-        let env = environment(root, &root.join("fake-bin"), &config, &[]);
+        let env = environment(root, &root.join("fake-bin"), &config, &[], None);
         assert_eq!(var(&env, "TERM"), "dumb");
     }
 
     #[test]
     fn a_variable_a_case_unsets_is_not_in_the_environment_whoever_set_it() {
         let root = Path::new("root");
-        let plain = environment(root, &root.join("fake-bin"), &config(), &[]);
+        let plain = environment(root, &root.join("fake-bin"), &config(), &[], None);
         assert!(plain.iter().any(|(name, _)| name == "CLAUDE_CONFIG_DIR"));
         // The rig's own, and one the case set: both go, and nothing else with them.
         let config = config()
             .var("CF_TEST_ONE", "1")
             .unset("CLAUDE_CONFIG_DIR")
             .unset("CF_TEST_ONE");
-        let env = environment(root, &root.join("fake-bin"), &config, &[]);
+        let env = environment(root, &root.join("fake-bin"), &config, &[], None);
         assert!(!env
             .iter()
             .any(|(name, _)| name == "CLAUDE_CONFIG_DIR" || name == "CF_TEST_ONE"));
@@ -862,10 +870,10 @@ mod tests {
         }
         // Claude's is still there, and the environment names the one and the other.
         assert!(fake_bin.join(stand_in::program_name("claude")).is_file());
-        let env = environment(root.path(), &fake_bin, &config().devin(devin), &[]);
+        let env = environment(root.path(), &fake_bin, &config().devin(devin), &[], None);
         assert_eq!(var(&env, "CF_TEST_DEVIN"), "/the/stand-in-devin");
         assert_eq!(var(&env, "CF_TEST_HARNESS"), "/the/stand-in");
-        let plain = environment(root.path(), &fake_bin, &config(), &[]);
+        let plain = environment(root.path(), &fake_bin, &config(), &[], None);
         assert!(!plain.iter().any(|(name, _)| name == "CF_TEST_DEVIN"));
     }
 
@@ -918,6 +926,7 @@ mod tests {
             &root.join("fake-bin"),
             &owners.clone().devin("/the/fake-devin"),
             &[],
+            None,
         );
         assert_eq!(
             var(&env, "APPDATA"),
@@ -934,7 +943,7 @@ mod tests {
                 .to_string_lossy()
         );
         assert_eq!(env.iter().filter(|(name, _)| name == "APPDATA").count(), 1);
-        let env = environment(root, &root.join("fake-bin"), &owners, &[]);
+        let env = environment(root, &root.join("fake-bin"), &owners, &[], None);
         assert_eq!(var(&env, "APPDATA"), "C:/Users/owner/AppData/Roaming");
     }
 
@@ -942,7 +951,7 @@ mod tests {
     fn a_rig_given_a_stand_in_codex_has_it_on_its_path_and_its_windows_go_as_the_daemons_do() {
         let config = config().codex("/the/fake-codex");
         let root = Path::new("root");
-        let env = environment(root, &root.join("fake-bin"), &config, &[]);
+        let env = environment(root, &root.join("fake-bin"), &config, &[], None);
         assert_eq!(var(&env, "CF_TEST_CODEX"), "/the/fake-codex");
         assert_eq!(
             var(&env, "CF_TEST_CODEX_LOG"),
@@ -956,10 +965,11 @@ mod tests {
             &root.join("fake-bin"),
             &config.var("CF_TEST_CODEX_TUI", "x"),
             &[],
+            None,
         );
         assert_eq!(var(&env, "CF_TEST_CODEX_TUI"), "x");
         // And none of it where the rig has no stand-in Codex.
-        let plain = environment(root, &root.join("fake-bin"), &self::config(), &[]);
+        let plain = environment(root, &root.join("fake-bin"), &self::config(), &[], None);
         assert!(!plain
             .iter()
             .any(|(name, _)| name.starts_with("CF_TEST_CODEX")));
@@ -991,7 +1001,7 @@ mod tests {
         // A rig's folder of the run's own: the door starts nothing on another home.
         let made = crate::door::made("rig-comspec-").unwrap();
         let root = made.path();
-        let env = environment(root, &root.join("fake-bin"), &config(), &[]);
+        let env = environment(root, &root.join("fake-bin"), &config(), &[], None);
         assert_eq!(
             var(&env, "PATH"),
             format!("{}:/usr/bin:/bin", root.join("fake-bin").display())
@@ -1002,7 +1012,7 @@ mod tests {
     fn every_rig_names_a_folder_of_its_own_for_the_systems_programs() {
         let root = Path::new("root");
         for config in [config(), config().as_the_finder_starts_it()] {
-            let env = environment(root, &root.join("fake-bin"), &config, &[]);
+            let env = environment(root, &root.join("fake-bin"), &config, &[], None);
             assert_eq!(
                 var(&env, "CONSENSFLOW_TOOL_FOLDERS"),
                 root.join("system-bin").to_string_lossy()
@@ -1051,7 +1061,7 @@ mod tests {
             .devin("/the/fake-devin")
             .as_the_finder_starts_it();
         let fake_bin = write_fake_install(root.path(), &given, &[]).unwrap();
-        let env = environment(root.path(), &fake_bin, &given, &[]);
+        let env = environment(root.path(), &fake_bin, &given, &[], None);
         assert_eq!(var(&env, "PATH"), "/usr/bin:/bin:/usr/sbin:/sbin");
         let own = root.path().join("home").join(".local").join("bin");
         assert!(own.join("claude").is_file() && own.join("devin").is_file());
@@ -1074,6 +1084,7 @@ mod tests {
             &fake_bin,
             &given.also_on_path("/real/node"),
             &[],
+            None,
         );
         assert_eq!(
             var(&env, "PATH"),
@@ -1178,7 +1189,7 @@ mod tests {
         let given = Config::new("/the/stand-in").muse_live(install, person.path());
         let homes = devin.vars().unwrap();
         let fake_bin = root.path().join("fake-bin");
-        let env = environment(root.path(), &fake_bin, &given, &homes);
+        let env = environment(root.path(), &fake_bin, &given, &homes, None);
         write_fake_install(root.path(), &given, &env).unwrap();
         // What the daemon reads a Muse window's sessions by, and what the product's launch adds
         // to the window (`XDG_DATA_HOME` by its real path, where it is reached through a link).

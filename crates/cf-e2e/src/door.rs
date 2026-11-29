@@ -9,7 +9,9 @@
 //!
 //! The rule the grounds serve: a live run ends no process and removes or overwrites no path that
 //! this same run did not itself make. What an earlier run left is a person's to clean up
-//! (`cargo xtask live sweep` lists it and takes none).
+//! (`cargo xtask live sweep` lists it), but for one kind the sweep takes through the door: a dead
+//! run's Pi root, which holds a login copy, where it holds that run's own mark
+//! ([`Door::remove_left_pi_root`]).
 //!
 //! The grounds, each the proof the door asks:
 //!
@@ -69,6 +71,7 @@ pub mod cargo;
 pub mod database;
 pub mod identity;
 pub mod keychain;
+pub mod npm;
 pub mod place;
 pub mod reads;
 pub mod renewal;
@@ -110,15 +113,13 @@ pub const STILL_ACTS: &[&str] = &[
     "the product's own clean-up of files goes on: a Codex session removes the private socket folder it made, and the daemon takes the files it wrote",
     "keys the run types into the rig's own panes (an Escape, a Ctrl-C, /exit, a dialog's answer, a paste) are typed",
     "a terminal the run opened itself (a pane of its own test, Muse's window) is hung up by the system when the run's process ends, with what runs in it",
-    "the programs the run starts (a harness's window and what it runs, its tools, git, a stand-in) run, and what they do or end is theirs, not the kit's door; among them the machine's own program of each harness the run seats, asked for its version, and on a Mac `security`, which reads the Keychain item of Claude Code's login (the first read asks the person once to allow it) and lists the names of its items",
+    "the programs the run starts (a harness's window and what it runs, its tools, git, a stand-in) run, and what they do or end is theirs, not the kit's door; among them the machine's own program of each harness the run seats but Pi, asked for its version (the kit's Pi says its version by its pinned release file, and no Pi of the machine's is started), and on a Mac `security`, which reads the Keychain item of Claude Code's login (the first read asks the person once to allow it) and lists the names of its items",
     "the files and folders the run writes below its own folders (its rig's folder in the temp folder, a project folder of its own in the live folder, the config folder of its login copy, its wrappers, what it exports into a new folder of its own in a folder a caller names) are written; besides them the run makes new files of its own outside its folders and never writes over one that is there (the audit file, a fixture or a report file a caller names, a failure report), and makes a folder that is missing on the way to them",
-    "an acting run on a test machine (CONSENSFLOW_TEST_MACHINE, which the Windows runner sets on a machine whose account is a test account of its own, and not on zeewin2, whose account is its owner's) may renew that machine's own Claude Code or Pi login by running the harness itself, which writes that login; a say-only run never starts that renewal: where a login would need it, the rig that needed it does not start and the run ends with one line that says so, which is in the audit file too; what was done by then stays done: the builds, the questions to the installed harnesses for their versions, the reads of the logins, and the run's first folders (the folder of its shims in the temp folder)",
+    "an acting run on a test machine (CONSENSFLOW_TEST_MACHINE, which the Windows runner sets on a machine whose account is a test account of its own, and not on zeewin2, whose account is its owner's) may renew that machine's own Claude Code login by running Claude Code itself, which writes that login (no kit run renews a Pi login); a say-only run never starts that renewal: where a login would need it, the rig that needed it does not start and the run ends with one line that says so, which is in the audit file too; what was done by then stays done: the builds, the questions to the installed harnesses for their versions, the reads of the logins, and the run's first folders (the folder of its shims in the temp folder)",
     "a say-only run uses the real model's quota, and keeps what it made for reading until a person removes it: its folders, its transcripts, the whole command lines in the audit file, and its copies of the logins",
-    "what a run's copy of a login holds, and a say-only run removes none of them: Claude Code's access token, Pi's discovery copy and the providers the run needs, and Muse's auth.json have every key whose name contains refresh removed at every depth; Codex's auth.json keeps its other fields, including its access token, with refresh-named keys removed at every depth; a token-backed copy then has an empty tokens.refresh_token and last_refresh set to the time of the copy, so no refresh-token value is copied; Devin's credentials.toml is copied only if it parses and has no such key, otherwise the case refuses to run; a Claude window on a Mac may move its access token into a Keychain item named for the run's folder, which outlives the run and which the kit never deletes; on a Mac Muse's file holds metadata and its secret stays in the Keychain",
+    "what a run's copy of a login holds, and a say-only run removes none of them: Claude Code's access token and Muse's auth.json have every key whose name contains refresh removed at every depth; Pi's copy holds only the entry of the one provider the run's model needs, with its kind and key, or its access token and expiry; Codex's auth.json keeps its other fields, including its access token, with refresh-named keys removed at every depth; a token-backed copy then has an empty tokens.refresh_token and last_refresh set to the time of the copy, so no refresh-token value is copied; Devin's credentials.toml is copied only if it parses and has no such key, otherwise the case refuses to run; a Claude window on a Mac may move its access token into a Keychain item named for the run's folder, which outlives the run and which the kit never deletes; on a Mac Muse's file holds metadata and its secret stays in the Keychain",
     "to check that Codex's owner setup stayed unchanged, the kit compares auth.json by size, modification time and file identity, and reads and hashes config.toml before and after; it keeps the config's hash and TOML table names in memory and on a changed config reports added or removed table names and those also in the run's own config, never values",
-    "when a run seats Pi, to check its owner setup stayed unchanged the kit compares auth.json, models.json and mcp-auth.json by size, modification time and file identity, and reads and hashes settings.json before and after; it names a changed path and prints no login values",
-    "for a Pi proxy provider, the kit compares its config, which may hold a key, by size, modification time and file identity; it reads and hashes the model cache, npm manifests and package files and lists package names, before and after; it skips linked files and folders in the package walk and linked provider files, and names changed paths",
-    "to check that Pi wrote no owner session for the run, the kit lists the immediate names in the owner's sessions folder before and after; it keeps matching run names in memory and reports any gained name, without reading session contents",
+    "when a run seats Pi, to check its owner setup stayed unchanged the kit compares auth.json, settings.json, models.json, mcp-auth.json and the sessions folder itself by size, modification time and file identity, first before anything of Pi is installed or started and again at the end; it reads no bytes of them and lists no folder, and says in one fixed line, each file named by its role and no path, whether anything changed",
     "to check that Devin's owner setup stayed unchanged, the kit compares credentials.toml by size, modification time and file identity and reads and hashes its config and trusted-workspaces files before and after; it names a changed path",
     "to check that Muse's owner setup stayed unchanged, the kit compares auth.json by size, modification time and file identity and reads and hashes its settings, trust and session-index database files before and after; it names a changed path, without printing file or database contents; every live matrix run and replay also compares the owner's Muse auth.json by size, modification time and file identity, hashes its settings, trust and session index and Claude's settings, and reads the Claude launcher link before and after; its evidence holds metadata and hashes, never login contents",
     "to check that Claude Code's owner login stayed unchanged, the kit compares a file-backed login by size, modification time and file identity without reading its bytes; a Keychain login has no file metadata, so the kit reads it again and compares its accessToken, refreshToken and expiresAt with those held in memory, never printing the login",
@@ -130,7 +131,7 @@ pub const STILL_ACTS: &[&str] = &[
     "Claude's dialog case reads the owner's .claude.json before and after to check it stayed unchanged; it keeps a hash and four LSP and hints settings in memory and prints the complete hashes and those settings in its report",
     "Claude's parity case does not read or check the owner's Claude settings, project configuration, history or project folders; it checks the login and its copy, and refuses a login that needs renewal, even on a test machine",
     "for setup, Claude's dialog case recursively copies the owner's official plugin marketplace without links; its parity case uses the kit's copy of the owner's Claude login without its refresh token in a config of the run's own, with a skill and an MCP server of the run's own, and reads no other owner Claude configuration; the run's settings ask Claude not to sync account skills or plugins or fetch account connectors; the login copy stays in a say-only run",
-    "for setup, only when Pi is seated and no Pi model is explicitly named, the kit reads the owner's auth.json once in memory for the run's seed, makes a private discovery copy with refresh-named keys removed, and reads provider names from that copy; the first matching run home reuses the seed after checking that the owner's file metadata stayed unchanged; an explicitly named Pi model skips discovery and its run home reads auth.json in memory to seed its sanitized copy; a later Pi home may also read it again, and a test-machine renewal rereads the login after renewal; a say-only run keeps its sanitized discovery copy as well as its run copies; a named proxy's package and model cache are copied and its config is copied without refresh-named keys; Muse's window cases copy feature config; a live Muse home and its reads and direct TUI cases copy the model catalog where present, and seeding its home reads the owner's login in memory and writes only a sanitized copy; ordinary tree files are copied as they are, links outside their source tree and dangling links are skipped, and links inside it point to the copied target; linked Pi provider files and model cache are skipped or refused; Devin's config is copied and its compaction case reads it to make a run config; Devin's Git gets a generated config, and the kit's seed copies no owner Git file",
+    "for setup, when Pi is seated the kit reads the owner's auth.json in memory once a case, for the one provider's entry its seed copies, and writes no copy of the file; it installs the pinned Pi from the npm registry into a new folder of the run's own, with npm's home, configuration, cache, logs and temp folder in that folder, and starts only that Pi, never the machine's own; that folder holds the run's own mark, and a say-only run keeps it marked kept, so `live sweep` leaves it; Muse's window cases copy feature config; a live Muse home and its reads and direct TUI cases copy the model catalog where present, and seeding its home reads the owner's login in memory and writes only a sanitized copy; ordinary tree files are copied as they are, links outside their source tree and dangling links are skipped, and links inside it point to the copied target; Devin's config is copied and its compaction case reads it to make a run config; Devin's Git gets a generated config, and the kit's seed copies no owner Git file",
     "the Muse window case checks whether the owner's Claude rules file exists and may print its path; the Claude launcher case reads and prints the owner's Claude launcher link target",
 ];
 
@@ -606,6 +607,74 @@ impl Door {
         removed
     }
 
+    /// Takes away `path`, the root of a run's own Pi that an earlier run left (`live sweep`, K4), only
+    /// where all of these hold: it is a folder itself, no link, owned by the account, named for a
+    /// run's process ([`crate::live::ground::PREFIX`]); it holds the mark a kit run writes as it
+    /// makes its root, and that mark names that run and this very folder
+    /// ([`crate::live::ground::MARK`]: a folder that only has the name holds none, a copy of a root
+    /// names another folder); it is not marked kept ([`KEPT`]: a say-only run's, or a person's);
+    /// the protected roots allow its removal, as every removal of the door is judged; its process
+    /// is gone; and no process uses it (`used_by_none`, the sweep's reading of the machine's
+    /// processes). It holds a copy of one Pi login, so such a root is not left for a person to
+    /// find. Anything else is left, and why is said. A say-only run says so and takes nothing.
+    pub fn remove_left_pi_root(&self, path: &Path, used_by_none: bool) -> Removed {
+        let left = |why: &str| Removed::Left(path.to_path_buf(), why.to_owned());
+        let Some(pid) = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_prefix(crate::live::ground::PREFIX))
+            .and_then(|rest| rest.split('-').next())
+            .and_then(|pid| pid.parse::<u32>().ok())
+        else {
+            return left("it is named as no run's Pi root");
+        };
+        match fs::symlink_metadata(path) {
+            Ok(found) if found.is_dir() && !found.file_type().is_symlink() => {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt as _;
+                    if found.uid() != nix::unistd::geteuid().as_raw() {
+                        return left("it is not the account's");
+                    }
+                }
+            }
+            _ => return left("it is no folder"),
+        }
+        let marked = crate::live::ground::identity_of(path).is_ok_and(|identity| {
+            fs::read_to_string(path.join(crate::live::ground::MARK))
+                .is_ok_and(|text| crate::live::ground::reads_as_a_kit_runs(&text, pid, identity))
+        });
+        if !marked {
+            return left("it holds no mark of a kit run's for this folder, so no kit run is known to have made it");
+        }
+        if fs::symlink_metadata(path.join(KEPT)).is_ok() {
+            return left("it is marked kept");
+        }
+        if let Err(refused) = place::judge_with(
+            path,
+            place::Act::Remove,
+            &account::protected(),
+            &place::Grounded,
+        ) {
+            return left(&refused.to_string());
+        }
+        if crate::process::is_alive(pid) {
+            return left("the run that made it is still there");
+        }
+        if !used_by_none {
+            return left("a process may use it");
+        }
+        if self.says_only() {
+            self.say(
+                "remove",
+                &said_path(path),
+                "a Pi root an earlier run left (kept)",
+            );
+            return Removed::Said(path.to_path_buf());
+        }
+        remove_whole(path)
+    }
+
     /// Marks `path`, a folder this process made through the door ([`made_in`]), kept for a person
     /// to look at ([`KEPT`]): no sweep takes it. Whether it is one, and was marked.
     pub fn keep_made(&self, path: &Path) -> bool {
@@ -782,6 +851,16 @@ pub enum Removed {
 }
 
 impl Removed {
+    /// What came of it, in words.
+    pub fn said(&self) -> String {
+        match self {
+            Removed::Removed(_) => "taken away".to_owned(),
+            Removed::Said(_) => "said and kept (a say-only run)".to_owned(),
+            Removed::Left(_, why) => format!("left: {why}"),
+            Removed::Absent(_) => "not there".to_owned(),
+        }
+    }
+
     /// Whether it is gone, or was not there.
     pub fn is_gone(&self) -> bool {
         matches!(self, Removed::Removed(_) | Removed::Absent(_))
@@ -1026,10 +1105,23 @@ pub fn sealed(
 /// open, on the host's own environment `host` (T-2000 finding 1, T-2002 correction 3): the
 /// environment it will really have holds the seal, and its program, by the file it resolves to on
 /// that environment's search path, is no program with a door of its own and, where it is a
-/// harness's, has the switches that keep it from updating itself. Why not, where it may not.
+/// harness's, has the switches that keep it from updating itself. Why not, where it may not. A rig
+/// that seats a Pi of the run's judges its windows by [`window_admitted_in`].
 pub fn window_admitted(
     host: &[(std::ffi::OsString, std::ffi::OsString)],
     body: &serde_json::Value,
+) -> Result<(), String> {
+    window_admitted_in(host, body, None)
+}
+
+/// [`window_admitted`] in a rig whose run's Pi is `pi` (none where it seated none): a Pi window
+/// opens only as that Pi's registered launcher, by its whole path and identity, in a ground of its
+/// root, with words its launch table knows; and no window of another real harness opens in a rig
+/// whose project base is Pi's ground (K4 sections 2 and 5).
+pub fn window_admitted_in(
+    host: &[(std::ffi::OsString, std::ffi::OsString)],
+    body: &serde_json::Value,
+    pi: Option<&std::sync::Arc<crate::live::own_pi::OwnPi>>,
 ) -> Result<(), String> {
     let windows = cfg!(windows);
     let env = spawn::pane_environment(host, body, windows)?;
@@ -1046,10 +1138,20 @@ pub fn window_admitted(
                 .ok_or_else(|| format!("a word of the window's command is no text: {word}"))
         })
         .collect::<Result<Vec<String>, String>>()?;
-    let (program, args) = words
+    let (program_word, args) = words
         .split_first()
         .ok_or_else(|| "the window names no program".to_owned())?;
-    let program = program_started(Path::new(program), args, &env)?;
+    let program = program_started(Path::new(program_word), args, &env)?;
+    // A program started on Pi's script by its whole path (`node <script>`, as an npm shim is
+    // opened) is Pi too.
+    let program = match (&program, args.first()) {
+        (spawn::Program::Plain, Some(first))
+            if crate::live::own_pi::is_a_copy(Path::new(first)) =>
+        {
+            spawn::Program::Harness("pi")
+        }
+        _ => program,
+    };
     match program {
         spawn::Program::Keychain => {
             Err("the window's program is the Keychain's utility, which only its door starts".into())
@@ -1057,8 +1159,98 @@ pub fn window_admitted(
         spawn::Program::Cargo => {
             Err("the window's program is cargo, which only its door starts".into())
         }
+        spawn::Program::Harness("pi") => {
+            let said = |said: crate::live::pi_said::PiSaid| said.to_string();
+            let own = pi.ok_or_else(|| said(crate::live::pi_said::PiSaid::NoRunsPi))?;
+            // The launcher by its whole path as registered; a link put at that path resolves
+            // elsewhere, and `is_its_launcher` refuses it.
+            if Path::new(program_word) != own.launcher() {
+                return Err(said(crate::live::pi_said::PiSaid::NotTheRunsPi));
+            }
+            own.is_its_launcher(Path::new(program_word)).map_err(said)?;
+            if let Some(why) = spawn::refused_for_pi(env.iter().map(|(name, _)| name)) {
+                return Err(why.to_owned());
+            }
+            spawn::has_update_switches(&program, &env)?;
+            let cwd = body["cwd"]
+                .as_str()
+                .ok_or_else(|| "a Pi window names no folder to open in".to_owned())?;
+            own.root()
+                .ground_with(Path::new(cwd), &crate::live::ground::Looks::door())
+                .map_err(said)?;
+            pi_words(args, own, &env).map_err(said)
+        }
+        spawn::Program::Harness(other) if pi.is_some() => {
+            let harness =
+                crate::live::Harness::from_name(other).unwrap_or(crate::live::Harness::Claude);
+            Err(crate::live::pi_said::PiSaid::MixedAtRelay { other: harness }.to_string())
+        }
         program => spawn::has_update_switches(&program, &env),
     }
+}
+
+/// The words a Pi window is given, read by the table of what the product's launch gives Pi
+/// (`cf-harness`'s Pi adapter): each file or folder named is a real one of the run's with no link
+/// leading out; the agent folder is the run's or absent; a word the table does not know refuses
+/// the window.
+pub fn pi_words(
+    args: &[String],
+    own: &crate::live::own_pi::OwnPi,
+    env: &[(std::ffi::OsString, std::ffi::OsString)],
+) -> Result<(), crate::live::pi_said::PiSaid> {
+    use crate::live::pi_said::PiSaid;
+    let file_of_the_runs = |flag: &'static str, value: &str| -> Result<(), PiSaid> {
+        let path = Path::new(value);
+        let real = reads::canonicalize(path).ok();
+        let held = path.is_absolute()
+            && !reads::is_symlink(path)
+            && reads::is_file(path)
+            && real.as_deref() == Some(path)
+            && is_made_or_below(path)
+            && !inside_protected(path);
+        if held {
+            Ok(())
+        } else {
+            Err(PiSaid::WordFile { flag })
+        }
+    };
+    let agent = env
+        .iter()
+        .find(|(name, _)| name == "PI_CODING_AGENT_DIR")
+        .map(|(_, value)| PathBuf::from(value));
+    let mut words = args.iter();
+    while let Some(word) = words.next() {
+        let mut value = || words.next().ok_or(PiSaid::UnknownWord);
+        match word.as_str() {
+            "--extension" => file_of_the_runs("--extension", value()?)?,
+            "--skill" => file_of_the_runs("--skill", value()?)?,
+            "--append-system-prompt" => file_of_the_runs("--append-system-prompt", value()?)?,
+            "--session-id" => {
+                let id = value()?;
+                if id.is_empty() || id.contains(['/', '\\']) || id.starts_with('-') {
+                    return Err(PiSaid::UnknownWord);
+                }
+            }
+            "--model" | "--thinking" => {
+                if value()?.starts_with('-') {
+                    return Err(PiSaid::UnknownWord);
+                }
+            }
+            "--approve" => {}
+            // The agent folder a window names is the one its environment gives it, a folder of the
+            // run's (the seal holds that), and inside the run's Pi root.
+            "--agent-dir" => {
+                let given = PathBuf::from(value()?);
+                if agent.as_ref() != Some(&given) || !given.starts_with(own.root().path()) {
+                    return Err(PiSaid::WordFile {
+                        flag: "--agent-dir",
+                    });
+                }
+            }
+            _ => return Err(PiSaid::UnknownWord),
+        }
+    }
+    Ok(())
 }
 
 /// The names of the variables the account's registry stores (Windows: the machine's
@@ -1090,8 +1282,9 @@ pub fn window_to_send(
     host: &[(std::ffi::OsString, std::ffi::OsString)],
     body: &serde_json::Value,
     stored: &[std::ffi::OsString],
+    pi: Option<&std::sync::Arc<crate::live::own_pi::OwnPi>>,
 ) -> Result<serde_json::Value, String> {
-    window_admitted(host, body)?;
+    window_admitted_in(host, body, pi)?;
     if stored.is_empty() {
         return Ok(body.clone());
     }
@@ -1300,6 +1493,10 @@ fn program_within(
             }
             None => {}
         }
+    }
+    // A copy of the run's Pi launcher or of Pi's script, under any name, is Pi (K4 section 2).
+    if crate::live::own_pi::is_a_copy(judged) {
+        return spawn::Program::Harness("pi");
     }
     let in_store = inside_protected(judged);
     let made_by_run = is_made_or_below(judged);
@@ -1542,6 +1739,36 @@ impl Drop for Made {
         if !self.kept {
             let _ = Door::of_run().remove_made(&self.path);
         }
+    }
+}
+
+/// A folder a test made through the door and wrote in, then forgotten as the run's: it stands for
+/// a folder of the account's own (a decoy account, K4 section 9), which no writer of the door
+/// writes in and the path rule takes for the machine's. Taken away when dropped, by the folder's
+/// literal path.
+#[cfg(any(test, feature = "test-support"))]
+pub struct Forgotten(PathBuf);
+
+#[cfg(any(test, feature = "test-support"))]
+impl Forgotten {
+    /// `made`, written as the test wants it, forgotten as the run's.
+    pub fn of(mut made: Made) -> Forgotten {
+        let path = made.keep();
+        forget_made(&path);
+        Forgotten(path)
+    }
+
+    /// The folder.
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl Drop for Forgotten {
+    fn drop(&mut self) {
+        // The test's own decoy, by its literal path: no folder of the run's is below it.
+        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

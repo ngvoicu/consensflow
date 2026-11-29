@@ -1,0 +1,7 @@
+{"type":"session","version":3,"id":"01a21f94-1091-7478-a1fc-83b1a4d8e81d","timestamp":"2026-11-28T00:35:26.993Z","cwd":"<run>/cancel-backoff-plain"}
+{"type":"model_change","id":"b442b5bf","parentId":null,"timestamp":"2026-11-28T00:35:26.997Z","provider":"stand-in","modelId":"stand-in-model"}
+{"type":"thinking_level_change","id":"b7a0c7fc","parentId":"b442b5bf","timestamp":"2026-11-28T00:35:26.997Z","thinkingLevel":"off"}
+{"type":"message","id":"551bcaee","parentId":"b7a0c7fc","timestamp":"2026-11-28T00:35:26.999Z","message":{"role":"system","content":"","sections":{},"timestamp":1795826126999,"toolsAdded":[{"name":"read"},{"name":"bash"},{"name":"edit"},{"name":"write"}]}}
+{"type":"message","id":"1b88fbb1","parentId":"551bcaee","timestamp":"2026-11-28T00:35:26.999Z","message":{"role":"user","content":[{"type":"text","text":"Run the long script"}],"timestamp":1795826126999}}
+{"type":"message","id":"66ba8199","parentId":"1b88fbb1","timestamp":"2026-11-28T00:35:26.999Z","message":{"role":"assistant","content":[{"type":"text","text":"Partial text"}],"api":"faux:1795826126992:otsr971nj4k","provider":"stand-in","model":"stand-in-model","usage":{"input":0,"output":3,"cacheRead":0,"cacheWrite":1442,"totalTokens":1445,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"error","errorMessage":"503 Service Unavailable: overloaded","timestamp":1795826126998,"thinkingLevel":"off"}}
+{"type":"context_edit","id":"6d74ad0b","parentId":"66ba8199","timestamp":"2026-11-28T00:35:26.999Z","targetId":"66ba8199","replacement":null}

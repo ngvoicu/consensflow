@@ -390,6 +390,20 @@ fn what_each_harness_s_adapter_says_of_the_variant_is_what_the_judge_holds_the_c
         ("CONSENSFLOW_HOME".to_owned(), consensflow.clone()),
     ];
     for harness in Harness::ALL {
+        // The kit answers a question of Pi's only where it finds the run's own Pi, so Pi's is
+        // given one, as the rig's cases make theirs. The kit has none on Windows (`proved`).
+        if harness == Harness::Pi && cfg!(windows) {
+            continue;
+        }
+        #[cfg(unix)]
+        let (_pi, env) = {
+            let mut env = env.clone();
+            let own = (harness == Harness::Pi).then(run_pi);
+            if let Some(own) = &own {
+                env.push(("PATH".to_owned(), own.search_path()));
+            }
+            (own, env)
+        };
         // Nothing installed: ConsensFlow's own copy is where its text will name it.
         let none = ask::specmint(harness.kind(), "tdd", ".specs", &env).unwrap();
         assert!(!none.installed, "{harness:?}: {none:?}");
@@ -506,4 +520,25 @@ fn a_copy_of_the_skill_names_the_project_s_folder_and_no_other() {
     // A copy that names no folder at all is no copy of the project's.
     cf_e2e::door::write(skill.join("SKILL.md"), "---\nname: specmint-core\n---\n").unwrap();
     assert!(names_the_folder_alone(&skill, "docs/specs").is_err());
+}
+
+/// A run's Pi of this file's own: a root in the system's shared place, whose launcher starts the
+/// shell on a script that only ends, as the rig's cases make theirs (`tests/rig/own_pi.rs`). Not
+/// in the temp folder: the kit takes no base below a home, and a temp folder can be below one.
+#[cfg(unix)]
+fn run_pi() -> std::sync::Arc<cf_e2e::live::own_pi::OwnPi> {
+    use cf_e2e::live::ground::{Base, Looks, Root};
+    use cf_e2e::live::own_pi::{pin, OwnPi};
+
+    let base = Base::chosen(
+        Some(std::path::Path::new("/tmp")),
+        &std::env::temp_dir(),
+        std::path::Path::new("/no-such-home-of-the-case"),
+        &Looks::door(),
+    )
+    .unwrap();
+    let root = Root::made_in(&base, "live-specs-pi").unwrap();
+    let script = root.folder("program").unwrap().join("ends.sh");
+    cf_e2e::door::write(&script, "exit 0\n").unwrap();
+    OwnPi::with_launcher(pin(), root, std::path::Path::new("/bin/sh"), &script).unwrap()
 }

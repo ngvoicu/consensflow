@@ -223,3 +223,58 @@ fn the_stand_in_seats_are_the_claude_rows_on_a_fake_model_by_their_names() {
     );
     assert!(stand_in_seats(&[]).is_empty());
 }
+
+/// K4 row 10: a real Pi beside each of the other four, and beside a real chief of another
+/// harness, is refused before any install, seed or version read: nothing is asked of the machine.
+/// A stand-in chief beside a real Pi, and two real Pis, are seated.
+#[test]
+fn a_real_pi_beside_another_real_harness_is_refused_before_anything_is_installed() {
+    let real =
+        |id: &str, kind: &str, model: &str| json!({ "id": id, "kind": kind, "model": model });
+    let pi = real("w-pi", "pi", "openai/gpt-5.6-luna");
+    for (kind, model) in [
+        ("claude-code", "claude-haiku-5-5"),
+        ("codex", "gpt-6-luna"),
+        ("devin", "swe-2"),
+        ("muse", "muse-spark-1.3"),
+    ] {
+        for plan in [
+            Plan::new("mixed", real("chief", kind, model)).with(pi.clone()),
+            Plan::new("mixed", super::plan::stand_in_chief())
+                .with(pi.clone())
+                .with(real("w-other", kind, model)),
+        ] {
+            let asked = Cell::new(0);
+            let refused = installs_for(&plan, |_| {
+                asked.set(asked.get() + 1);
+                Err(Error::Daemon("never asked".into()))
+            })
+            .unwrap_err()
+            .to_string();
+            assert!(
+                refused.contains("A real Pi is not seated beside"),
+                "{kind}: {refused}"
+            );
+            assert_eq!(
+                asked.get(),
+                0,
+                "{kind}: the machine was asked before the seats were judged"
+            );
+        }
+    }
+    for plan in [
+        Plan::new("one-pi", super::plan::stand_in_chief()).with(pi.clone()),
+        Plan::new("two-pis", real("chief", "pi", "openai/gpt-5.6-luna")).with(pi.clone()),
+    ] {
+        let asked = Cell::new(0);
+        let _ = installs_for(&plan, |_| {
+            asked.set(asked.get() + 1);
+            Err(Error::Daemon("stops after the seats were judged".into()))
+        });
+        assert_eq!(
+            asked.get(),
+            1,
+            "the seats were judged and the first install asked"
+        );
+    }
+}

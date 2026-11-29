@@ -25,10 +25,14 @@ fn word() -> String {
 }
 
 /// The only files that may name it, and why.
-const KEPT: [&str; 1] = [
+const KEPT: [&str; 2] = [
     // The field's own word: the ledger a 3.0.6 install holds names the harness it ran, and the
     // regression test of an install whose harness this build does not run holds that shape.
     "crates/cf-e2e/tests/regressions/a_ledger_of_a_harness_this_build_does_not_run.rs",
+    // Another program's own words: the pinned Pi's packaged catalog, written from it by `cargo
+    // xtask live pi-pin` and held to it by the proof, names that harness's maker as a provider of
+    // Pi's models.
+    "crates/cf-e2e/pi/pin/catalog.json",
 ];
 
 /// Whether `bytes` name the word, in any case.

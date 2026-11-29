@@ -1,0 +1,15 @@
+{"type":"session","version":3,"id":"01a21f92-d0a7-7713-9a6e-c0e2113670ef","timestamp":"2026-11-28T00:34:05.095Z","cwd":"<run>/tree-abort-extras"}
+{"type":"model_change","id":"f9805b30","parentId":null,"timestamp":"2026-11-28T00:34:05.097Z","provider":"stand-in","modelId":"stand-in-model"}
+{"type":"thinking_level_change","id":"93f5bce1","parentId":"f9805b30","timestamp":"2026-11-28T00:34:05.097Z","thinkingLevel":"off"}
+{"type":"custom","customType":"keeper","data":{"count":1},"id":"5b2ff95a","parentId":"93f5bce1","timestamp":"2026-11-28T00:34:05.218Z"}
+{"type":"message","id":"c827f59a","parentId":"5b2ff95a","timestamp":"2026-11-28T00:34:05.218Z","message":{"role":"system","content":"","sections":{},"timestamp":1795826045218,"toolsAdded":[{"name":"read"},{"name":"bash"},{"name":"edit"},{"name":"write"}]}}
+{"type":"message","id":"d47a1be5","parentId":"c827f59a","timestamp":"2026-11-28T00:34:05.218Z","message":{"role":"user","content":[{"type":"text","text":"First prompt"}],"timestamp":1795826045218}}
+{"type":"message","id":"7ff0dada","parentId":"d47a1be5","timestamp":"2026-11-28T00:34:05.320Z","message":{"role":"assistant","content":[{"type":"text","text":"Partial answer"}],"api":"faux:1795826045094:w0j3r162de","provider":"stand-in","model":"stand-in-model","usage":{"input":1522,"output":4,"cacheRead":0,"cacheWrite":1522,"totalTokens":3048,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"error","errorMessage":"400 Invalid request.","timestamp":1795826045218}}
+{"type":"custom","customType":"keeper","data":{"count":2},"id":"139121bb","parentId":"7ff0dada","timestamp":"2026-11-28T00:34:05.321Z"}
+{"type":"custom_message","customType":"keeper","content":"Kept the cache warm.","display":true,"id":"4dd49ab7","parentId":"139121bb","timestamp":"2026-11-28T00:34:05.321Z"}
+{"type":"custom","customType":"keeper","data":{"count":1},"id":"59924759","parentId":"4dd49ab7","timestamp":"2026-11-28T00:34:05.442Z"}
+{"type":"message","id":"5943b8e9","parentId":"59924759","timestamp":"2026-11-28T00:34:05.442Z","message":{"role":"user","content":[{"type":"text","text":"Second prompt"}],"timestamp":1795826045442}}
+{"type":"message","id":"979739b4","parentId":"5943b8e9","timestamp":"2026-11-28T00:34:05.622Z","message":{"role":"assistant","content":[{"type":"text","text":"long words long words lo"}],"api":"faux:1795826045094:w0j3r162de","provider":"stand-in","model":"stand-in-model","usage":{"input":18,"output":550,"cacheRead":1522,"cacheWrite":19,"totalTokens":2109,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"aborted","timestamp":1795826045622,"errorMessage":"Request was aborted"}}
+{"type":"custom","customType":"keeper","data":{"count":2},"id":"18f9e0e1","parentId":"979739b4","timestamp":"2026-11-28T00:34:05.622Z"}
+{"type":"custom_message","customType":"keeper","content":"Kept the cache warm.","display":true,"id":"08ba3048","parentId":"18f9e0e1","timestamp":"2026-11-28T00:34:05.622Z"}
+{"type":"label","id":"107c92ff","parentId":"7ff0dada","timestamp":"2026-11-28T00:34:05.742Z","targetId":"7ff0dada","label":"Back to the error"}

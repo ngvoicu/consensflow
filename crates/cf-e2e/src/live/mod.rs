@@ -94,6 +94,7 @@ pub mod calls;
 pub mod claude;
 pub mod codex;
 pub mod folders;
+pub mod ground;
 pub mod guard;
 pub mod human;
 pub mod isolation;
@@ -104,8 +105,12 @@ pub mod login;
 pub mod machine;
 pub mod mcp_server;
 pub mod members;
+pub mod own_pi;
+pub mod pi_kept;
+pub mod pi_said;
 pub mod renew;
 pub mod report;
+pub mod seats;
 pub mod stores;
 pub mod trace;
 pub mod tree;
@@ -323,6 +328,21 @@ impl Log {
         Ok(Self::new(name))
     }
 
+    /// The run `name` that reads each harness's list of models (`live models`): it runs no turn,
+    /// so `--models` and `--claude-model` would be read by nothing but Pi's, whose model chooses
+    /// the login its read runs on (K4 section 3): `--models pi=<provider>/<model>` is taken, as the
+    /// other live commands take it, and anything else is the error, before anything is spent.
+    pub fn models_read(name: &str, instead: &str) -> Result<Self> {
+        only_pi_models(
+            name,
+            instead,
+            requested(MODELS).as_deref(),
+            requested(CLAUDE_MODEL).as_deref(),
+        )
+        .map_err(Error::Daemon)?;
+        Ok(Self::new(name))
+    }
+
     /// [`Log::begin`], with the models the run was `asked` for.
     fn begun(name: &str, asked: Result<agents::Models>) -> Result<Self> {
         let given = asked?.line();
@@ -379,7 +399,7 @@ impl Log {
     /// Says `text`, with the seconds since the run began.
     pub fn say(&self, text: impl Display) {
         let seconds = self.started.elapsed().as_secs_f64();
-        let _ = writeln!(io::stderr(), "[{seconds:>6.1} s] {}: {text}", self.name);
+        said(&format!("[{seconds:>6.1} s] {}: {text}", self.name));
     }
 
     /// The time since the run began, which a check notes what it saw at.
@@ -453,6 +473,35 @@ impl Log {
     }
 }
 
+/// Writes `line` on the error output, where a live run says what it does; a test that captures
+/// the run's sink ([`capturing`]) holds it too.
+pub fn said(line: &str) {
+    #[cfg(any(test, feature = "test-support"))]
+    CAPTURED.with(|held| {
+        if let Some(lines) = held.borrow_mut().as_mut() {
+            lines.push(line.to_owned());
+        }
+    });
+    let _ = writeln!(io::stderr(), "{line}");
+}
+
+#[cfg(any(test, feature = "test-support"))]
+std::thread_local! {
+    static CAPTURED: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// What `run` makes the kit say ([`said`]) on this thread, besides its result: how a test reads
+/// a run's real sink.
+#[cfg(any(test, feature = "test-support"))]
+pub fn capturing<R>(run: impl FnOnce() -> R) -> (R, Vec<String>) {
+    CAPTURED.with(|held| *held.borrow_mut() = Some(Vec::new()));
+    let result = run();
+    let lines = CAPTURED
+        .with(|held| held.borrow_mut().take())
+        .unwrap_or_default();
+    (result, lines)
+}
+
 /// Why the run `name`, which runs agents of its own, is not run where it was
 /// given `--models` (`models`) or `--claude-model` (`claude`): `instead` says
 /// how it is asked for another agent.
@@ -462,9 +511,10 @@ fn not_asked_for_models(
     models: Option<&str>,
     claude: Option<&str>,
 ) -> std::result::Result<(), String> {
+    // The flag is named, never its value: a caller's word is not printed as it came (K4 section 6).
     let given = [("--models", models), ("--claude-model", claude)]
         .into_iter()
-        .find_map(|(flag, value)| value.map(|value| format!("{flag} {value}")));
+        .find_map(|(flag, value)| value.map(|_| format!("{flag} was given and")));
     match given {
         None => Ok(()),
         Some(given) => Err(format!(
@@ -474,10 +524,40 @@ fn not_asked_for_models(
     }
 }
 
+/// Why the run `name`, which reads the harnesses' lists, is not run with what `--models`
+/// (`models`) and `--claude-model` (`claude`) say: it takes a `--models` that names Pi's model
+/// alone.
+fn only_pi_models(
+    name: &str,
+    instead: &str,
+    models: Option<&str>,
+    claude: Option<&str>,
+) -> std::result::Result<(), String> {
+    not_asked_for_models(name, instead, None, claude)?;
+    let Some(models) = models else {
+        return Ok(());
+    };
+    // The piece is never echoed: `parse` says a malformed one by its place (K4 section 6).
+    let parsed = agents::parse(Some(models), None).map_err(|why| format!("{name}: {why}"))?;
+    if parsed.named() != [Harness::Pi] {
+        return Err(format!(
+            "{name} reads each harness's list whatever its model, and takes --models only for Pi's \
+             (pi=<provider>/<model>), whose login its read runs on: --models named another \
+             harness, which would be run on nothing; {instead}"
+        ));
+    }
+    Ok(())
+}
+
 /// The version of `harness` as its program on this machine says it, or `unknown`
 /// and why where it cannot be found or run. A harness may update itself while a
 /// run goes, so a report names the version before and after.
 pub fn version_of(harness: Harness) -> String {
+    // The run's Pi says its version by its checked release file: no Pi is installed or started
+    // to read it (K4 sections 1 and 8).
+    if harness == Harness::Pi {
+        return own_pi::pin().version.clone();
+    }
     said_version(installed(harness))
 }
 
@@ -493,6 +573,16 @@ fn said_version(found: Result<Installed>) -> String {
 /// says it is, and where its login is read from (Claude Code's, where its windows run
 /// on a config folder of the run's own: where it is copied from).
 fn found_line(install: &Installed, version: &str) -> String {
+    // The run's Pi says itself by its checked release file, and whether a newer one is published
+    // where the release service answers (K4 section 1): a fixed line, no path outside its root.
+    if let Some(own) = install.own_pi() {
+        let newer = match own_pi::newest_published() {
+            Some(newest) if newest == own.version() => "; it is the newest published",
+            Some(_) => "; a newer Pi is published",
+            None => "",
+        };
+        return format!("Pi {}, the kit's own{newer}", own.version());
+    }
     let login = match (install.claude_config(), install.isolation()) {
         (Some(config), _) => format!(
             "its login is copied from {} into a config folder of the run's own",
