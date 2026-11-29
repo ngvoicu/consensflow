@@ -918,3 +918,55 @@ runs = ["k4-models-flag"]
 file = "crates/cf-e2e/src/live/mod.rs"
 find = '''    if parsed.named() != [Harness::Pi] {'''
 replace = '''    if parsed.named().is_empty() {'''
+
+[[plant]]
+name = "kit pi own, row 12: the npm and Node refusals reach what is no Pi's"
+meant = "what_is_no_pis_takes_npm_configuration_and_node_preloads"
+runs = ["k4-own-pi"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/door/spawn.rs"
+find = '''    refused_variable(name).filter(|_| name.to_ascii_uppercase().starts_with("PI_"))'''
+replace = '''    refused_variable(name).filter(|_| true)'''
+
+[[plant]]
+name = "kit pi own, row 12: a start of the run's Pi takes npm's configuration"
+meant = "a_pi_start_given_npm_config_or_a_node_preload_is_refused_with_no_launch"
+runs = ["k4-own-pi"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/process.rs"
+find = '''        if matches!(self.kind, Kind::Pi(_)) {'''
+replace = '''        if false {'''
+
+[[plant]]
+name = "kit pi own, row 12: a window of the run's Pi takes npm's configuration"
+meant = "a_pi_window_daemon_or_question_given_npm_config_or_a_node_preload_is_refused"
+runs = ["k4-own-pi"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/door.rs"
+find = '''            if let Some(why) = spawn::refused_for_pi(env.iter().map(|(name, _)| name)) {'''
+replace = '''            if let Some(why) = None::<&str> {'''
+
+[[plant]]
+name = "kit pi own, row 12: a daemon that starts the run's Pi takes npm's configuration"
+meant = "a_pi_window_daemon_or_question_given_npm_config_or_a_node_preload_is_refused"
+runs = ["k4-own-pi"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/own_pi.rs"
+find = '''    match own.and_then(|_| crate::door::spawn::refused_for_pi(names)) {'''
+replace = '''    match own.and_then(|_| names.map(|_| "").find(|_| false)) {'''
+
+[[plant]]
+name = "kit pi own, row 12: a helper's question of Pi takes npm's configuration"
+meant = "a_pi_window_daemon_or_question_given_npm_config_or_a_node_preload_is_refused"
+runs = ["k4-own-pi"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/ask.rs"
+find = '''    if pi_question(body).is_some() {
+        if let Some(why)'''
+replace = '''    if false {
+        if let Some(why)'''

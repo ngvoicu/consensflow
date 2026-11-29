@@ -1168,6 +1168,9 @@ pub fn window_admitted_in(
                 return Err(said(crate::live::pi_said::PiSaid::NotTheRunsPi));
             }
             own.is_its_launcher(Path::new(program_word)).map_err(said)?;
+            if let Some(why) = spawn::refused_for_pi(env.iter().map(|(name, _)| name)) {
+                return Err(why.to_owned());
+            }
             spawn::has_update_switches(&program, &env)?;
             let cwd = body["cwd"]
                 .as_str()

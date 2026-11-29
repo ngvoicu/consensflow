@@ -1234,6 +1234,99 @@ fn a_pi_start_given_npm_config_or_a_node_preload_is_refused_with_no_launch() {
     assert_eq!(pi.lines(), Vec::<String>::new());
 }
 
+/// What configures npm or preloads code into Node, each with the words it is refused in.
+const NPM_AND_NODE: [(&str, &str); 4] = [
+    (
+        "npm_config_prefix",
+        "a variable that configures npm is given",
+    ),
+    (
+        "NODE_OPTIONS",
+        "a variable that preloads code into Node is given",
+    ),
+    (
+        "NODE_PATH",
+        "a variable that preloads code into Node is given",
+    ),
+    (
+        "NODE_REPL_EXTERNAL_MODULE",
+        "a variable that preloads code into Node is given",
+    ),
+];
+
+/// A question of `kind`'s models whose environment is `home`'s and holds `name`.
+fn question_given(kind: &str, home: &Path, name: &str) -> Value {
+    let mut env = serde_json::Map::new();
+    for (home_name, value) in crate::standin_process::home_vars(home) {
+        env.insert(home_name.to_owned(), json!(value));
+    }
+    env.insert(name.to_owned(), json!("/somewhere"));
+    json!({ "op": "models", "kind": kind, "env": env })
+}
+
+/// Row 12, the other side: many a person's machine sets one of these, and a start, a window or a
+/// question that is no Pi's takes it.
+#[test]
+fn what_is_no_pis_takes_npm_configuration_and_node_preloads() {
+    let pi = Recording::new();
+    let home = pi.own.root().folder("question-home").unwrap();
+    for (name, _) in NPM_AND_NODE {
+        Run::new("/bin/sh")
+            .var(name, "/somewhere")
+            .environment()
+            .unwrap_or_else(|refused| panic!("a start given {name}: {refused}"));
+        let mut host = host_of(&pi);
+        host.push((name.into(), "/somewhere".into()));
+        let body = window(&["/bin/sh".to_owned()], &home);
+        crate::door::window_admitted(&host, &body)
+            .unwrap_or_else(|refused| panic!("a window given {name}: {refused}"));
+        let mut body = question_given("codex", &home, name);
+        crate::live::ask::question_sealed(&mut body)
+            .unwrap_or_else(|refused| panic!("Codex's question given {name}: {refused}"));
+    }
+}
+
+/// Row 12: a window of the run's Pi, a daemon that starts it and a helper's question of Pi, each
+/// given a variable that configures npm or preloads code into Node, is refused.
+#[test]
+fn a_pi_window_daemon_or_question_given_npm_config_or_a_node_preload_is_refused() {
+    let pi = Recording::new();
+    let ground = pi.own.ground().unwrap();
+    let home = pi.own.root().folder("question-home").unwrap();
+    for (name, words) in NPM_AND_NODE {
+        let mut host = host_of(&pi);
+        host.push((name.into(), "/somewhere".into()));
+        let body = window(&[launcher(&pi)], ground.path());
+        assert_eq!(
+            crate::door::window_admitted_in(&host, &body, Some(&pi.own)),
+            Err(words.to_owned()),
+            "the window, {name}"
+        );
+        let mut vars = admin_vars(&pi.own.search_path(), &home);
+        vars.push((name.to_owned(), "/somewhere".to_owned()));
+        let refused = crate::daemon::admin_holds_with(
+            &vars,
+            crate::daemon::AdminPi::Own(&pi.own),
+            &kits_lookup,
+        )
+        .expect_err(name)
+        .to_string();
+        assert!(refused.contains(words), "the daemon, {name}: {refused}");
+        for op in ["models", "pi_launch"] {
+            let mut body = question_given("pi", &home, name);
+            body["op"] = json!(op);
+            let refused = crate::live::ask::question_sealed(&mut body)
+                .expect_err(name)
+                .to_string();
+            assert!(
+                refused.ends_with(&format!("the question {op} is not asked: {words}")),
+                "{refused}"
+            );
+        }
+    }
+    assert_eq!(pi.lines(), Vec::<String>::new());
+}
+
 /// Row 16: a plain start of a decoy `pi`, and of the run's Pi's script by the shell, is refused as
 /// no Pi of the run's, and nothing starts.
 #[test]

@@ -619,12 +619,20 @@ impl Run {
         };
         let missing = crate::door::spawn::missing_homes(&env, &base);
         env.extend(missing);
-        crate::door::sealed(env, &kit, windows).map_err(|why| {
+        let refused = |why: &str| {
             Error::LiveApp(format!(
                 "{} is not started: {why}",
                 self.program.to_string_lossy()
             ))
-        })
+        };
+        let env = crate::door::sealed(env, &kit, windows).map_err(|why| refused(&why))?;
+        if matches!(self.kind, Kind::Pi(_)) {
+            if let Some(why) = crate::door::spawn::refused_for_pi(env.iter().map(|(name, _)| name))
+            {
+                return Err(refused(why));
+            }
+        }
+        Ok(env)
     }
 
     /// What the program is, by the file it resolves to on the search path `env` gives it, and

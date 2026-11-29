@@ -263,12 +263,18 @@ pub fn question_sealed(body: &mut Value) -> Result {
             env.push(((*name).into(), (*value).into()));
         }
     }
-    let sealed = crate::door::sealed(env, &[], windows).map_err(|why| {
+    let refused = |why: &str| {
         Error::LiveApp(format!(
             "the question {} is not asked: {why}",
             body["op"].as_str().unwrap_or("?")
         ))
-    })?;
+    };
+    let sealed = crate::door::sealed(env, &[], windows).map_err(|why| refused(&why))?;
+    if pi_question(body).is_some() {
+        if let Some(why) = crate::door::spawn::refused_for_pi(sealed.iter().map(|(name, _)| name)) {
+            return Err(refused(why));
+        }
+    }
     body["env"] = Value::Object(
         sealed
             .into_iter()

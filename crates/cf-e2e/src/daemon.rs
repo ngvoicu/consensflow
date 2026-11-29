@@ -137,6 +137,7 @@ pub fn admin_holds_with<K: AsRef<OsStr>, V: AsRef<OsStr>>(
         AdminPi::Own(own) => (Some(&**own), None),
         AdminPi::NoSeat(sentinel) => (None, sentinel),
     };
+    crate::live::own_pi::daemon_takes(&env, own)?;
     crate::live::own_pi::path_holds(&env, own, sentinel, crate::live::pi_said::Starter::Admin)?;
     if let Some(own) = own {
         crate::live::own_pi::found_holds(&env, own, crate::live::pi_said::Starter::Admin, found)?;

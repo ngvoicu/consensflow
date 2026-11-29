@@ -141,6 +141,7 @@ impl Rig {
         // The daemon's own starts of Pi (the look, the model read, the catalogs' fetch) find no
         // `pi` but the run's, or, in a rig with no Pi seat, the kit's `pi` that only exits.
         let daemon_env = daemon_environment(&config, &env, &root);
+        crate::live::own_pi::daemon_takes(&daemon_env, own_pi.as_deref())?;
         crate::live::own_pi::path_holds(
             &daemon_env,
             own_pi.as_deref(),

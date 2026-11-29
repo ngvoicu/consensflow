@@ -492,8 +492,8 @@ runs = ["ki-lib-door"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/live/ask.rs"
-find = '''    let sealed = crate::door::sealed(env, &[], windows).map_err(|why| {'''
-replace = '''    let sealed = Ok::<_, String>(env).map_err(|why| {'''
+find = '''    let sealed = crate::door::sealed(env, &[], windows).map_err(|why| refused(&why))?;'''
+replace = '''    let sealed = Ok::<_, String>(env).map_err(|why| refused(&why))?;'''
 
 [[plant]]
 name = "K3 doors: the judge lets a place inside a root"

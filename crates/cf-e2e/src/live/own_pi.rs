@@ -911,6 +911,18 @@ pub fn found_by_the_product<K: AsRef<str>, V: AsRef<str>>(
     Ok(answer["path"].as_str().map(PathBuf::from))
 }
 
+/// A daemon that starts the run's Pi is given no variable that configures npm or preloads code
+/// into Node ([`crate::door::spawn::refused_for_pi`]): its Pi inherits its environment.
+pub fn daemon_takes<K: AsRef<str>, V>(env: &[(K, V)], own: Option<&OwnPi>) -> Result {
+    let names = env.iter().map(|(name, _)| name.as_ref());
+    match own.and_then(|_| crate::door::spawn::refused_for_pi(names)) {
+        Some(why) => Err(crate::Error::LiveApp(format!(
+            "the daemon of a run with a Pi is not started: {why}"
+        ))),
+        None => Ok(()),
+    }
+}
+
 /// The early refusal (K4 section 2): where the product's own lookup `found` gives for the final
 /// environment `env` of a start at `at` is not the run's launcher `own`, the start is refused,
 /// before the daemon or the helper starts anything. The binding is the path rule and the gate;

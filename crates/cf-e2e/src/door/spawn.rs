@@ -243,12 +243,13 @@ pub fn seal(
             ));
         }
     }
-    // What would send a Pi to an install of the account's, or configure npm or preload into Node,
-    // leaves the kit in no environment (K4 section 2), in any case of the names.
-    for (name, _) in &env {
-        if let Some(why) = refused_variable(&name.to_string_lossy()) {
-            return Err(why.to_owned());
-        }
+    // What would send a Pi to an install of the account's leaves the kit in no environment (K4
+    // section 2), in any case of the names.
+    if let Some(why) = env
+        .iter()
+        .find_map(|(name, _)| refused_everywhere(&name.to_string_lossy()))
+    {
+        return Err(why.to_owned());
     }
     // The kit's own variables are the door's: none changed, none taken away, none added for it.
     for (name, value) in judges.kit {
@@ -277,8 +278,22 @@ pub fn seal(
 
 /// Why the variable `name` is in no environment that leaves the kit, where it is not: Pi's managed
 /// install root and package folder send a Pi to an install that is not the run's (its managed
-/// launcher locks and cleans that install), an `npm_config_*` configures npm, and a Node preload
-/// runs code before Pi's own. The words name no value, and no caller's name.
+/// launcher locks and cleans that install).
+pub fn refused_everywhere(name: &str) -> Option<&'static str> {
+    refused_variable(name).filter(|_| name.to_ascii_uppercase().starts_with("PI_"))
+}
+
+/// Why no environment that starts a Pi, or carries a question of Pi's, holds one of `names`, where
+/// one of them is refused there ([`refused_variable`]).
+pub fn refused_for_pi<N: AsRef<OsStr>>(mut names: impl Iterator<Item = N>) -> Option<&'static str> {
+    names.find_map(|name| refused_variable(&name.as_ref().to_string_lossy()))
+}
+
+/// Why the variable `name` is not in a Pi's environment, where it is not: what is in no
+/// environment at all ([`refused_everywhere`]), and what could move where Pi installs or what it
+/// loads, an `npm_config_*` that configures npm and a Node preload that runs code before Pi's own.
+/// A person's machine may well set one of those, so what is no Pi's takes it. The words name no
+/// value, and no caller's name.
 pub fn refused_variable(name: &str) -> Option<&'static str> {
     let upper = name.to_ascii_uppercase();
     match upper.as_str() {
