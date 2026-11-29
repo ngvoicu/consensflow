@@ -70,8 +70,8 @@ pub const MUSE_UPDATES_OFF: [(&str, &str); 1] = [("MUSE_NO_AUTO_UPDATE", "1")];
 /// settings name and has not got, or whose version drifted, before it applies `--no-extensions`
 /// (`dist/core/package-manager.js`: `installMissing` returns before installing when `PI_OFFLINE`
 /// is set, line 1069; it also skips Pi's update check and catalog refresh). Every Pi the kit
-/// starts has it: a rig's windows, the version probe and the login renewal, which runs on the
-/// owner's own agent folder (T-1378).
+/// starts has it: a rig's windows, the version probe and its other starts. No Pi runs on the
+/// owner's own agent folder: the kit renews no Pi login (K4).
 pub const PI_UPDATES_OFF: [(&str, &str); 1] = [("PI_OFFLINE", "1")];
 
 /// The variables that keep `harness` from updating or installing anything itself, as the kit

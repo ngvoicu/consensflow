@@ -327,6 +327,13 @@ fn a_pi_seats_guard_looks_at_the_owners_launcher_as_a_link_and_at_nothing_it_end
     home.link(".local/bin/pi", &home.path(end));
     home.write("run-root/bin/pi", "#!/bin/sh\nexit 0\n");
     let watch = Watch::of(Harness::Pi, &home.path("run-root/bin/pi"), home.0.path());
+    // The run's own command is watched as a launcher; the machine's only as a link.
+    assert_eq!(
+        watch.launchers,
+        [crate::door::source::Source::from(
+            home.path("run-root/bin/pi")
+        )]
+    );
     let seen = watch.look();
     let said = format!("{seen:?}");
     assert!(

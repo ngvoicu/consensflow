@@ -471,6 +471,9 @@ impl PiEnd {
     /// The end look where no home of the run's was made to compare as well: its line, said, and
     /// an error naming what changed.
     fn look_and_say(&self) -> Result {
+        // Marked before the look, not after: a panic of the look itself is the run's failure as
+        // it is, and the drop that unwinding runs must not look again, for a panic while
+        // unwinding ends the process with neither the case's words nor the guard's.
         self.said.store(true, std::sync::atomic::Ordering::SeqCst);
         let now = Seen::look(&self.watched, None, &self.login_watched);
         let mut touched = self
