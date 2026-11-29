@@ -365,6 +365,34 @@ fn a_home_is_set_by_an_entry_of_code_and_a_name_in_a_comment_or_a_test_is_none()
     assert!(!copies("// a CodexHome of the run's own", "CodexHome"));
 }
 
+/// T-2463's landing: a test-only static in `live/agents.rs` hid that file's home variables, and
+/// an attribute inside a function of `live/ask.rs` hid the rest of it. Only the test module
+/// (`#[cfg(test)]` before an inline `mod`) ends a file's own code.
+#[test]
+fn a_test_attribute_that_is_no_test_module_hides_nothing_below_it() {
+    let hidden = "(\"CODEX_HOME\".to_owned(), home)";
+    for above in [
+        "#[cfg(test)]\nstatic OPENS: u8 = 0;\n",
+        "fn f() {\n    #[cfg(test)]\n    count();\n}\n",
+        "#[cfg(test)]\nfn only_a_test() {}\n",
+        "#[cfg(test)]\nmod elsewhere;\n",
+        "#[cfg(test)]\n#[path = \"x.rs\"]\npub(crate) mod elsewhere;\n",
+        "#[cfg(test)]\nuse crate::module;\n",
+    ] {
+        let fixture = format!("{above}fn g() {{ let env = [{hidden}]; }}\n");
+        assert!(sets(&fixture, "CODEX_HOME"), "{above:?} hid the home below it");
+    }
+    // The test module itself still ends the file's own code, whatever is written before it.
+    for module in [
+        "#[cfg(test)]\nmod tests {\n",
+        "#[cfg(test)]\n#[allow(clippy::unwrap_used)]\npub(crate) mod tests {\n",
+        "#[cfg(test)]\n/// The tests.\nmod tests{\n",
+    ] {
+        let fixture = format!("fn g() {{}}\n{module}let env = [{hidden}];\n}}\n");
+        assert!(!sets(&fixture, "CODEX_HOME"), "{module:?} did not end the code");
+    }
+}
+
 /// A harness's server a live case starts itself, outside a rig (`AppServer::start`, Codex's
 /// app-server), is given the run's own home by the kit (`Installed::home_outside_a_rig`), as a
 /// rig gives its windows theirs: on the case's own environment it ran on the person's `~/.codex`

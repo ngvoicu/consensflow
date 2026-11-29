@@ -86,18 +86,66 @@ fn text(file: &str) -> String {
     )
 }
 
-/// The code of a source, where a variable is set: up to its own tests (its first
-/// `#[cfg(test)]`), without its comments, and without the whitespace rustfmt and
+/// The code of a source, where a variable is set: up to its test module
+/// ([`its_own`]), without its comments, and without the whitespace rustfmt and
 /// Prettier lay an entry out across lines with.
 pub(crate) fn code(text: &str) -> String {
-    let own = text.split("#[cfg(test)]").next().unwrap_or_default();
-    own.lines()
+    its_own(text)
+        .lines()
         .filter(|line| {
             let line = line.trim_start();
             !(line.starts_with("//") || line.starts_with('*') || line.starts_with("/*"))
         })
         .flat_map(|line| line.chars().filter(|character| !character.is_whitespace()))
         .collect()
+}
+
+/// `text` up to its test module: the first `#[cfg(test)]` that stands before an inline
+/// `mod`. Any other (on a static, in a function, on a `mod` whose body is another file)
+/// leaves what follows it the file's own code.
+fn its_own(text: &str) -> &str {
+    text.match_indices("#[cfg(test)]")
+        .find(|(at, attribute)| begins_an_inline_module(&text[at + attribute.len()..]))
+        .map_or(text, |(at, _)| &text[..at])
+}
+
+/// Whether `rest`, what follows an attribute, is `mod name {`, after the comments, the other
+/// attributes and the visibility it may have.
+fn begins_an_inline_module(mut rest: &str) -> bool {
+    loop {
+        rest = rest.trim_start();
+        if rest.starts_with("//") {
+            rest = rest.split_once('\n').map_or("", |(_, after)| after);
+        } else if let Some(attribute) = rest.strip_prefix("#[") {
+            let mut depth = 1_usize;
+            let Some(end) = attribute.find(|c| {
+                depth = match c {
+                    '[' => depth + 1,
+                    ']' => depth - 1,
+                    _ => depth,
+                };
+                depth == 0
+            }) else {
+                return false;
+            };
+            rest = &attribute[end + 1..];
+        } else if let Some(visible) = rest.strip_prefix("pub") {
+            let visible = visible.trim_start();
+            rest = match visible.strip_prefix('(') {
+                Some(within) => within.split_once(')').map_or("", |(_, after)| after),
+                None => visible,
+            };
+        } else {
+            break;
+        }
+    }
+    rest.strip_prefix("mod ").is_some_and(|named| {
+        named
+            .trim_start()
+            .trim_start_matches(|c: char| c.is_alphanumeric() || c == '_')
+            .trim_start()
+            .starts_with('{')
+    })
 }
 
 /// Whether `text` sets the variable: an entry of an environment, `("NAME", …)`
