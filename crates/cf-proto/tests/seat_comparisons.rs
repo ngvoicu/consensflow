@@ -27,7 +27,6 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("crates/cf-engine/src/arrival.rs", "None => \"chief\".to_owned(),", 1, "address: the chief as an unproven arrival's recipient where no coordinator window was it"),
     ("crates/cf-engine/src/chief_switch.rs", "to: \"chief\".to_owned(),", 2, "address: the chief as a note or question's recipient"),
     ("crates/cf-engine/src/roles/chief.rs", "marked_part(LEAD, \"lead\", slot)", 1, "argument: the marker's role word handed to a text helper"),
-    ("crates/cf-engine/src/resume_wait.rs", ".find(|member| member.role == \"chief\")", 1, "step 5: the task's decider"),
     ("crates/cf-engine/src/roles/news.rs", "with_staff_rules(String::new(), \"chief\", Some(now))", 1, "argument: the role word handed to a text helper"),
     ("crates/cf-engine/src/roles.rs", "Ok(with_staff_rules(guide + &specs, \"chief\", rules))", 1, "argument: the role word handed to a text helper"),
     ("crates/cf-engine/src/roles.rs", "\"chief\",", 1, "argument: the role word handed to a text helper"),

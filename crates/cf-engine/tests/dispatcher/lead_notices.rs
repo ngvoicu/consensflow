@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use cf_engine::delivery_text::marker_of;
 use cf_engine::testing::Context;
+use cf_harness::contract::Over;
 use cf_harness::records::Role;
 use cf_ledger::{NewLead, NewNote, NewTask};
 use serde_json::json;
@@ -250,6 +251,68 @@ fn a_resume_that_fails_for_a_leads_task_tells_the_lead_alone() {
         "{:?}",
         told(&context, project, "chief", &words)
     );
+}
+
+/// A lead's task at work in zeus's window, paused by the lead and resumed while the turn
+/// ignores the rounds, so the resume's words wait after its stop is paid.
+fn resume_words_wait(context: &Context, from: &str, project: i64) {
+    let number = gives(context, project, from, "zeus", "Parser");
+    context.pass().unwrap();
+    context.pass().unwrap();
+    assert_eq!(context.task(project, number).task.state, "working");
+    context.adapter.busy("zeus");
+    context
+        .ledger
+        .borrow_mut()
+        .pause_task(project, number, Some(from), None)
+        .expect("paused");
+    context
+        .ledger
+        .borrow_mut()
+        .resume_task(project, number, Some(from), "Go on with the parser")
+        .expect("resumed");
+    for _ in 0..4 {
+        context.pass().unwrap();
+        context.advance(3_100);
+    }
+    context.advance(120_000);
+    context.pass().unwrap();
+    context
+        .adapter
+        .with("zeus", |agent| agent.over = Over::Held);
+    context.pass().unwrap();
+    context.advance(120_000);
+    context.pass().unwrap();
+}
+
+#[test]
+fn resume_words_that_wait_on_a_leads_task_are_told_to_the_lead_and_not_the_chief() {
+    for requester in ["lead", "human"] {
+        let context = Context::new();
+        let project = context.with_staff(&["zeus"]).id;
+        let lead = with_a_lead(&context, project);
+        let from = if requester == "lead" {
+            lead.clone()
+        } else {
+            "human".to_owned()
+        };
+        resume_words_wait(&context, &from, project);
+        let waiting = "resume words";
+        let (decider, other) = if requester == "lead" {
+            (lead.as_str(), "chief")
+        } else {
+            ("chief", lead.as_str())
+        };
+        assert_eq!(
+            told(&context, project, decider, waiting).len(),
+            1,
+            "{requester}"
+        );
+        assert!(
+            told(&context, project, other, waiting).is_empty(),
+            "{requester}"
+        );
+    }
 }
 
 #[test]
