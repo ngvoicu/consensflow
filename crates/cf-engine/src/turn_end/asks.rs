@@ -315,14 +315,23 @@ fn waits_for_giver(after: &str, giver: &str) -> bool {
     let Some(rest) = after.strip_prefix(giver) else {
         return false;
     };
+    match rest.chars().next() {
+        Some('\'') => rest.strip_prefix("'s").is_some_and(gives),
+        _ => ends_a_mention(rest),
+    }
+}
+
+/// Whether a name mention ends where `rest` begins: at whitespace, at the end of the text, or at
+/// punctuation followed by whitespace or the end. Anything else continues the word: a path or a
+/// file's name the name starts ("lead-1/parser", "lead-1\parser", "lead-1.7z", "the chief.md")
+/// is not the one waited for.
+fn ends_a_mention(rest: &str) -> bool {
     let mut chars = rest.chars();
     match chars.next() {
-        Some('\'') => rest.strip_prefix("'s").is_some_and(gives),
-        // A path or a file's name the handle starts ("lead-1/parser", "lead-1.md") is a word
-        // of its own, not the lead waited for.
-        Some('.') => !chars.next().is_some_and(char::is_alphabetic),
-        Some(next) => !(next.is_alphanumeric() || matches!(next, '-' | '/' | '_')),
         None => true,
+        Some(next) if next.is_whitespace() => true,
+        Some(next) if !next.is_alphanumeric() => chars.next().is_none_or(char::is_whitespace),
+        Some(_) => false,
     }
 }
 
@@ -339,8 +348,7 @@ fn waits_for_who(after: &str) -> bool {
     if let Some(rest) = after.strip_prefix("the chief") {
         return match rest.chars().next() {
             Some('\'') => rest.strip_prefix("'s").is_some_and(gives),
-            Some(next) => !next.is_alphanumeric(),
-            None => true,
+            _ => ends_a_mention(rest),
         };
     }
     false

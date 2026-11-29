@@ -27,14 +27,25 @@ pub(super) async fn handle(
         .ledger
         .borrow()
         .task_in_hand(caller.participant.id)?;
-    let active = match (arrived, active) {
+    // In that exception the note is the arrival task's decider's (its requester may be the
+    // human, whose task the chief decides); an ordinary note keeps its requester.
+    let (active, late) = match (arrived, active) {
         (Some(arrived), now)
             if now.as_ref().map(|now| now.task.id) != Some(arrived.task.id)
                 && deciders_differ(context, caller.project.id, &arrived, now.as_ref())? =>
         {
-            Some(arrived)
+            (Some(arrived), true)
         }
-        (_, active) => active,
+        (_, active) => (active, false),
+    };
+    let decider = match &active {
+        Some(thread) if late => Some(
+            context
+                .ledger
+                .borrow()
+                .task_decider(caller.project.id, Some(thread.task.number))?,
+        ),
+        _ => None,
     };
     let chief = caller.participant.seat().coordinates();
     if active.is_none() && !chief {
@@ -45,9 +56,11 @@ pub(super) async fn handle(
     let to = if chief {
         "human"
     } else {
-        active
-            .as_ref()
-            .map_or("chief", |thread| thread.task.requester.as_str())
+        decider.as_deref().unwrap_or_else(|| {
+            active
+                .as_ref()
+                .map_or("chief", |thread| thread.task.requester.as_str())
+        })
     };
     if body.get("to").and_then(Value::as_str) == Some("human") && to != "human" {
         return Err(Failure::refuse(

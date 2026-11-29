@@ -252,13 +252,13 @@ find = "            crate::actor::require_decider_by(store, project, &task, by, 
 replace = "            let _ = (&task, by, action);\n"
 
 [[plant]]
-name = "leads deciders: questions: a handle that starts a path is a wait for the lead"
-meant = "on_a_leads_task_its_handle_inside_a_path_or_a_files_name_is_no_question"
-runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "turn_end::asks::"]]
+name = "leads deciders: questions: a handle ends at any punctuation"
+meant = "on_a_leads_task_its_handle_followed_by_anything_but_a_word_s_end_is_no_question"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "turn_end::asks::"], ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_questions::"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/turn_end/asks.rs"
-find = "        Some(next) => !(next.is_alphanumeric() || matches!(next, '-' | '/' | '_')),\n"
-replace = "        Some(next) => !(next.is_alphanumeric() || next == '-'),\n"
+find = "        Some(next) if !next.is_alphanumeric() => chars.next().is_none_or(char::is_whitespace),\n"
+replace = "        Some(next) if !next.is_alphanumeric() => true,\n"
 
 [[plant]]
 name = "leads deciders: questions: a late note whose task ended goes to the chief"
@@ -286,3 +286,39 @@ runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "
 file = "crates/cf-ledger/src/tasks/editing.rs"
 find = "        require_decider_by(store, project_id, &task, by, \"edit\")?;\n        if task.title != title {\n"
 replace = "        if task.title != title {\n"
+
+[[plant]]
+name = "leads deciders: questions: a letter or digit after a handle ends it"
+meant = "on_a_leads_task_what_names_another_or_takes_the_wait_back_is_no_question"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "turn_end::asks::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/turn_end/asks.rs"
+find = "        Some(_) => false,\n    }\n}"
+replace = "        Some(_) => true,\n    }\n}"
+
+[[plant]]
+name = "leads deciders: questions: the chief's name ends at any punctuation"
+meant = "the_chief_followed_by_anything_but_a_word_s_end_is_no_question"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "turn_end::asks::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/turn_end/asks.rs"
+find = "            Some('\\'') => rest.strip_prefix(\"'s\").is_some_and(gives),\n            _ => ends_a_mention(rest),\n        };"
+replace = "            Some('\\'') => rest.strip_prefix(\"'s\").is_some_and(gives),\n            Some(next) => !next.is_alphanumeric(),\n            None => true,\n        };"
+
+[[plant]]
+name = "leads deciders: a late note across deciders goes to its requester"
+meant = "a_late_note_from_the_human_s_task_across_to_a_lead_s_goes_to_the_arrival_task_s_decider"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--test", "lead_questions"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/notes.rs"
+find = "        Some(thread) if late => Some(\n"
+replace = "        Some(thread) if late && false => Some(\n"
+
+[[plant]]
+name = "leads deciders: a lead's accept of its own failed task is refused"
+meant = "the_lead_that_gave_a_task_makes_every_decision_on_it"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_deciders::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/finishing.rs"
+find = "        let author = store.participant_by_handle(project_id, by)?;\n        let task = store.task_row(project_id, number)?;\n        require_decider_by(store, project_id, &task, by, \"accept\")?;\n"
+replace = "        let author = store.participant_by_handle(project_id, by)?;\n        let task = store.task_row(project_id, number)?;\n        require_decider_by(store, project_id, &task, by, \"accept\")?;\n        if author.seat() == cf_proto::seat::Seat::Lead {\n            return Err(LedgerError::refused(\"planted\", \"planted\"));\n        }\n"

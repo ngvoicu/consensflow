@@ -93,8 +93,8 @@ meant = "a_late_note_across_a_hand_over_between_two_deciders_is_filed_on_the_tas
 runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--test", "lead_questions"]]
 [[plant.edit]]
 file = "crates/cf-daemon/src/api/routes/notes.rs"
-find = "            Some(arrived)\n        }\n"
-replace = "            now\n        }\n"
+find = "            (Some(arrived), true)\n        }\n"
+replace = "            (now, true)\n        }\n"
 
 [[plant]]
 name = "leads questions: a late note is refiled across two tasks of one decider"
