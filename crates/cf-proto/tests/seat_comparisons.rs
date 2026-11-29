@@ -44,7 +44,6 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("crates/cf-ledger/src/model.rs", "pub const COORDINATOR_HANDLES: [&str; 2] = [\"human\", \"chief\"];", 1, "names: the reserved handles"),
     ("crates/cf-ledger/src/projects.rs", "let chief = value.get(\"chief\");", 1, "creation: the chief made, or the request's key"),
     ("crates/cf-ledger/src/projects.rs", "NewParticipant::coordinator(\"chief\", Some(chief_harness)),", 1, "creation: the chief made, or the request's key"),
-    ("crates/cf-ledger/src/tasks/finishing.rs", "WHERE project_id = ? AND role = 'chief' AND left_at IS NULL ORDER BY id DESC\",", 1, "step 5: the stranded task's decider"),
     ("crates/cf-ledger/src/waiting_questions.rs", "WHERE c.role='chief' AND a.recipient_id=b.participant_id AND a.task_id=t.id", 1, "step 10: the heir"),
     ("crates/cf-ledger/src/wake_ups/due.rs", "WHERE c.id = t.assignee_id AND c.role = 'chief')", 1, "own: the chief's meeting and wake-up, in SQL"),
     ("crates/cf-ledger/src/wake_ups/due.rs", "AND json_extract(data, '$.from') IS NOT 'chief'))\",", 1, "words: what a message or an event says"),
