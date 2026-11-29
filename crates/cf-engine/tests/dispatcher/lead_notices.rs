@@ -1,0 +1,249 @@
+//! The engine's notices with a lead in the project (the leads design, section 3; step 5 of the
+//! build): each goes to the task's decider, and the chief hears none of a lead's. With no lead
+//! every one is as `no_lead.rs`, `unproven.rs`, `resume.rs` and `nothing_to_stop.rs` have it.
+
+use cf_engine::delivery_text::marker_of;
+use cf_engine::testing::Context;
+use cf_harness::records::Role;
+use cf_ledger::{NewLead, NewNote, NewTask};
+use serde_json::json;
+
+/// The kit's arrival window, and a moment past it.
+const PAST_ARRIVAL: i64 = 31_000;
+
+const COULDNT: &str = "'s arrival couldn't be proven from the record; it was not pasted again.";
+
+/// A lead of the project, made as the ledger alone makes one until the page's step.
+fn with_a_lead(context: &Context, project: i64) -> String {
+    context
+        .ledger
+        .borrow_mut()
+        .add_lead(
+            project,
+            &NewLead {
+                harness: "claude-code".into(),
+                model: None,
+                effort: None,
+                model_name: None,
+                scope: "the site".into(),
+                own_hands: false,
+            },
+        )
+        .expect("a lead")
+        .handle
+}
+
+fn gives(context: &Context, project: i64, from: &str, to: &str, body: &str) -> i64 {
+    context
+        .create_task(
+            project,
+            NewTask {
+                from: from.to_owned(),
+                to: Some(to.to_owned()),
+                body: body.to_owned(),
+                ..NewTask::default()
+            },
+        )
+        .task
+        .number
+}
+
+/// What ConsensFlow itself said to `handle`: the notes with no sender, oldest first.
+fn told(context: &Context, project: i64, handle: &str, words: &str) -> Vec<String> {
+    let mut said: Vec<_> = context
+        .inbox(context.id(project, handle))
+        .into_iter()
+        .filter(|message| message.sender.is_none() && message.kind == "note")
+        .collect();
+    said.sort_by_key(|message| message.id);
+    said.into_iter()
+        .map(|message| message.body)
+        .filter(|body| body.contains(words))
+        .collect()
+}
+
+/// The window of `handle` shows nothing it is pasted, and a user item quotes message `id`'s
+/// header after the hand-over, so the proof of its arrival cannot be made.
+fn arrives_unproven(context: &Context, handle: &str, id: i64) {
+    context.pass().unwrap();
+    assert_eq!(context.message(id).state, "delivering");
+    let words = format!("Why is \"{}· note from @x]\" still queued?", marker_of(id));
+    let said = context.adapter.item(Role::User, &words);
+    context.adapter.with(handle, |agent| agent.items.push(said));
+    context.advance(PAST_ARRIVAL);
+    context.pass().unwrap();
+    context.pass().unwrap();
+    assert_eq!(context.message(id).receipt["unproven"], json!(true));
+}
+
+/// A project with a lead whose window is open and at rest, taking nothing it is pasted.
+fn lead_whose_window_takes_nothing(context: &Context) -> (i64, String) {
+    let project = context.with_staff(&["zeus"]);
+    let lead = with_a_lead(context, project.id);
+    // A first note opens the lead's window, as any message does.
+    context.note_from_consensflow(project.id, &lead, "Hello");
+    context.pass().unwrap();
+    context.pass().unwrap();
+    context.adapter.with(&lead, |agent| {
+        agent.arrive = false;
+        agent.settled = true;
+    });
+    (project.id, lead)
+}
+
+#[test]
+fn a_note_to_a_lead_with_no_task_that_arrived_unproven_tells_the_lead_once_and_no_one_else() {
+    let context = Context::new();
+    let (project, lead) = lead_whose_window_takes_nothing(&context);
+    let note = context.note_from_consensflow(project, &lead, "Lost");
+    arrives_unproven(&context, &lead, note.id);
+    assert_eq!(
+        told(&context, project, &lead, COULDNT),
+        [format!(
+            "m-{id}{COULDNT} @{lead} can read it with `cf inbox read m-{id}`.",
+            id = note.id
+        )]
+    );
+    assert!(told(&context, project, "chief", COULDNT).is_empty());
+    assert!(told(&context, project, "human", COULDNT).is_empty());
+}
+
+#[test]
+fn a_result_to_a_lead_that_arrived_unproven_tells_the_lead_once_and_not_the_chief() {
+    let context = Context::new();
+    let (project, lead) = lead_whose_window_takes_nothing(&context);
+    let number = gives(&context, project, &lead, "zeus", "Parser");
+    context.pass().unwrap();
+    context.pass().unwrap();
+    context.adapter.answer("zeus", "Parsed");
+    context.pass().unwrap();
+    let result = context
+        .task(project, number)
+        .messages
+        .iter()
+        .find(|message| message.kind == "result")
+        .expect("a result")
+        .id;
+    arrives_unproven(&context, &lead, result);
+    assert_eq!(
+        told(&context, project, &lead, COULDNT),
+        [format!(
+            "m-{result}{COULDNT} @{lead} can read it with `cf inbox read m-{result}`."
+        )]
+    );
+    assert!(told(&context, project, "chief", COULDNT).is_empty());
+}
+
+#[test]
+fn a_features_brief_the_chief_sent_a_lead_that_arrived_unproven_tells_the_chief_then_the_lead() {
+    let context = Context::new();
+    let (project, lead) = lead_whose_window_takes_nothing(&context);
+    let number = gives(&context, project, "chief", &lead, "Ship the site");
+    let brief = context.task(project, number).messages[0].id;
+    arrives_unproven(&context, &lead, brief);
+    let chief = told(&context, project, "chief", COULDNT);
+    assert_eq!(
+        chief,
+        [format!(
+            "m-{brief}{COULDNT} @{lead} can read it with `cf inbox read m-{brief}`."
+        )]
+    );
+    assert_eq!(
+        told(
+            &context,
+            project,
+            &lead,
+            "'s arrival couldn't be proven from your window's record"
+        )
+        .len(),
+        1
+    );
+}
+
+#[test]
+fn a_members_note_on_a_leads_task_that_arrived_unproven_tells_the_lead_then_the_member() {
+    let context = Context::new();
+    let (project, lead) = lead_whose_window_takes_nothing(&context);
+    let number = gives(&context, project, &lead, "zeus", "Parser");
+    context.pass().unwrap();
+    context.pass().unwrap();
+    let session = context.task(project, number).messages[0].recipient.clone();
+    context.adapter.with("zeus", |agent| {
+        agent.settled = true;
+        agent.arrive = false;
+    });
+    let note = context
+        .ledger
+        .borrow_mut()
+        .note(
+            project,
+            &NewNote {
+                from: Some(lead.clone()),
+                to: session.clone(),
+                body: "Mind the tests".to_owned(),
+                task: Some(number),
+            },
+        )
+        .expect("a note");
+    arrives_unproven(&context, "zeus", note.id);
+    assert_eq!(told(&context, project, &lead, COULDNT).len(), 1);
+    assert!(told(&context, project, "chief", COULDNT).is_empty());
+    assert_eq!(
+        told(&context, project, &session, "couldn't be proven").len(),
+        1
+    );
+}
+
+#[test]
+fn a_question_on_a_leads_task_is_reminded_to_the_lead_whoever_else_speaks_of_the_task() {
+    let context = Context::new();
+    let project = context.with_staff(&["zeus"]).id;
+    let lead = with_a_lead(&context, project);
+    let number = gives(&context, project, &lead, "zeus", "Parser");
+    context.pass().unwrap();
+    context.pass().unwrap();
+    let session = context.task(project, number).messages[0].recipient.clone();
+    context.adapter.answer("zeus", "Should I stop here?");
+    context.pass().unwrap();
+    context.pass().unwrap();
+    context.pass().unwrap();
+    context
+        .ledger
+        .borrow_mut()
+        .note(
+            project,
+            &NewNote {
+                from: Some("chief".to_owned()),
+                to: session,
+                body: "I saw it".to_owned(),
+                task: Some(number),
+            },
+        )
+        .expect("a note");
+    context.advance(30 * 60_000);
+    context.pass().unwrap();
+    assert_eq!(told(&context, project, &lead, "has waited").len(), 1);
+    assert!(told(&context, project, "chief", "has waited").is_empty());
+}
+
+#[test]
+fn a_leads_failed_turn_tells_the_human() {
+    let context = Context::new();
+    let (project, lead) = lead_whose_window_takes_nothing(&context);
+    context.adapter.with(&lead, |agent| {
+        agent.arrive = true;
+        agent.settled = true;
+    });
+    context.note_from_consensflow(project, &lead, "Look");
+    context.pass().unwrap();
+    context.adapter.with(&lead, |agent| {
+        agent.failed = true;
+        agent.failure = Some("the model is busy".to_owned());
+        agent.settled = true;
+    });
+    context.adapter.answer(&lead, "");
+    context.pass().unwrap();
+    context.pass().unwrap();
+    let said = told(&context, project, "human", &lead);
+    assert_eq!(said.len(), 1, "{said:?}");
+}
