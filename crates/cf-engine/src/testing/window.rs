@@ -543,6 +543,16 @@ fn looked(agent: &FakeAgent, session: &str) -> Observed {
             return Some(Arc::new(Reading::Unknown(reason.clone())));
         }
         let places = agent.says_places.then(|| (0..items.len()).collect());
+        if let Some(record) = &agent.record {
+            let mut record = record.clone();
+            record.lines.places = record
+                .lines
+                .places
+                .is_some()
+                .then(|| (0..items.len()).collect());
+            record.items = items;
+            return Some(Arc::new(Reading::Known(record)));
+        }
         Some(Arc::new(Reading::Known(Record {
             items,
             in_flight: false,
@@ -605,7 +615,7 @@ fn looked(agent: &FakeAgent, session: &str) -> Observed {
         // As Claude's adapter says it (`claude::adapter`): the Mac's window whose turn an
         // interrupt ended while background work keeps its status busy takes words once the
         // interrupt's end has stood, though it is not settled.
-        takes_words: agent.settled
+        takes_words: agent.takes_words.unwrap_or(agent.settled)
             || (cfg!(target_os = "macos")
                 && agent.busy_when_interrupted
                 && !agent.interrupted_in_generation
