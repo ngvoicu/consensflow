@@ -399,7 +399,7 @@ fn what_each_harness_s_adapter_says_of_the_variant_is_what_the_judge_holds_the_c
         let (_pi, env) = {
             let mut env = env.clone();
             let own = (harness == Harness::Pi).then(run_pi);
-            if let Some((_, own)) = &own {
+            if let Some(own) = &own {
                 env.push(("PATH".to_owned(), own.search_path()));
             }
             (own, env)
@@ -522,19 +522,16 @@ fn a_copy_of_the_skill_names_the_project_s_folder_and_no_other() {
     assert!(names_the_folder_alone(&skill, "docs/specs").is_err());
 }
 
-/// A run's Pi of this file's own: a root in a base of its own, whose launcher starts the shell on
-/// a script that only ends, as the rig's cases make theirs (`tests/rig/own_pi.rs`).
+/// A run's Pi of this file's own: a root in the system's shared place, whose launcher starts the
+/// shell on a script that only ends, as the rig's cases make theirs (`tests/rig/own_pi.rs`). Not
+/// in the temp folder: the kit takes no base below a home, and a temp folder can be below one.
 #[cfg(unix)]
-fn run_pi() -> (
-    cf_e2e::door::Made,
-    std::sync::Arc<cf_e2e::live::own_pi::OwnPi>,
-) {
+fn run_pi() -> std::sync::Arc<cf_e2e::live::own_pi::OwnPi> {
     use cf_e2e::live::ground::{Base, Looks, Root};
     use cf_e2e::live::own_pi::{pin, OwnPi};
 
-    let made = cf_e2e::door::made("live-specs-pi-").unwrap();
     let base = Base::chosen(
-        Some(made.path()),
+        Some(std::path::Path::new("/tmp")),
         &std::env::temp_dir(),
         std::path::Path::new("/no-such-home-of-the-case"),
         &Looks::door(),
@@ -543,6 +540,5 @@ fn run_pi() -> (
     let root = Root::made_in(&base, "live-specs-pi").unwrap();
     let script = root.folder("program").unwrap().join("ends.sh");
     cf_e2e::door::write(&script, "exit 0\n").unwrap();
-    let own = OwnPi::with_launcher(pin(), root, std::path::Path::new("/bin/sh"), &script).unwrap();
-    (made, own)
+    OwnPi::with_launcher(pin(), root, std::path::Path::new("/bin/sh"), &script).unwrap()
 }
