@@ -126,22 +126,82 @@ fn a_need_brought_into_the_very_copy_is_taken_and_into_another_is_not() {
             },
         )
         .expect("a review of a task under the feature");
-    // A task under no feature is in no feature's folder.
-    let apart = w.open("worker");
+}
+
+/// How many needs the ledger holds.
+fn edges(w: &World) -> i64 {
+    w.ledger
+        .sqlite()
+        .query_row("SELECT COUNT(*) FROM task_need", [], |row| row.get(0))
+        .expect("read")
+}
+
+fn needs(w: &mut World, waiter: i64, need: i64) -> Result<(), LedgerError> {
+    w.ledger
+        .edit_task_with(
+            w.project,
+            waiter,
+            "chief",
+            &TaskEdit {
+                needs: Some(Links::Change {
+                    add: vec![need],
+                    remove: vec![],
+                }),
+                ..TaskEdit::default()
+            },
+        )
+        .map(|_| ())
+}
+
+/// A feature's folder takes what has landed when the project's branch is merged into it, so a
+/// need of work outside the feature is recorded, and its launch judges it (the features page,
+/// section 2).
+#[test]
+fn a_need_of_work_outside_the_feature_is_recorded_for_its_launch_to_judge() {
+    let mut w = world();
+    let (a, _) = w.feature(true);
+    let (b, _) = w.owned_feature("chief", true);
+    let in_b = w.under("worker", b);
     w.set("UPDATE project SET copies = 1");
-    let taken = w.ledger.edit_task_with(
-        w.project,
-        review,
-        "chief",
-        &TaskEdit {
-            needs: Some(Links::Change {
-                add: vec![apart],
-                remove: vec![],
-            }),
-            ..TaskEdit::default()
-        },
+    let apart = w.open("worker");
+    let before = edges(&w);
+    let mut recorded = 0;
+    for pool in ["reviewer", "integrator"] {
+        // Another feature's task, that feature itself, and a task under none with a copy.
+        for need in [in_b, b, apart] {
+            let waiter = w.under(pool, a);
+            needs(&mut w, waiter, need).unwrap_or_else(|failed| panic!("{pool} {need}: {failed}"));
+            recorded += 1;
+        }
+    }
+    assert_eq!(edges(&w), before + recorded);
+    // The feature's own task, working elsewhere, is brought elsewhere: refused as before.
+    w.assign(apart);
+    let elsewhere = w.under("worker", a);
+    put_of(&w.ledger, w.project, elsewhere, apart);
+    let review = w.under("reviewer", a);
+    assert_eq!(
+        refusal(needs(&mut w, review, elsewhere)).0,
+        Some("need-in-another-copy")
     );
-    assert_eq!(refusal(taken).0, Some("need-in-another-copy"));
+}
+
+/// A task's own copy under a feature, once made, is never moved up: what a follow-up in it
+/// would need from outside could never be there.
+#[test]
+fn a_follow_up_of_a_tasks_copy_cannot_need_work_of_another_feature() {
+    let mut w = world();
+    let (a, _) = w.feature(true);
+    let (b, _) = w.owned_feature("chief", true);
+    let part = w.under("worker", a);
+    w.assign(part);
+    w.finish(part);
+    w.accept(part);
+    let in_b = w.under("worker", b);
+    assert_eq!(
+        refusal(w.follow_up(part, &[in_b])).0,
+        Some("need-in-another-copy")
+    );
 }
 
 #[test]

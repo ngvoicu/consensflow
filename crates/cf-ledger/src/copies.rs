@@ -243,6 +243,18 @@ fn feature_copy(store: &Store, task: i64) -> Result<Option<Option<i64>>, LedgerE
         .optional()?)
 }
 
+/// The feature whose own copy `copy` is.
+fn feature_in(store: &Store, copy: i64) -> Result<Option<i64>, LedgerError> {
+    Ok(store
+        .db
+        .query_row(
+            "SELECT task_id FROM feature WHERE copy_id = ?",
+            [copy],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
 fn task_row(store: &Store, id: i64) -> Result<TaskRow, LedgerError> {
     Ok(store
         .db
@@ -371,10 +383,7 @@ pub(crate) fn work_of(store: &Store, window: &ParticipantRow) -> Result<Option<i
     if !roles::find(&window.role).is_some_and(|role| role.own_copy) {
         return Ok(None);
     }
-    let a_features: bool = store
-        .db
-        .prepare("SELECT 1 FROM feature WHERE copy_id = ?")?
-        .exists([copy])?;
+    let a_features = feature_in(store, copy)?.is_some();
     Ok((!a_features).then_some(copy))
 }
 
@@ -423,7 +432,9 @@ fn work_place(store: &Store, need: &TaskRow) -> Result<Option<Place>, LedgerErro
 
 /// Refuses a need of `waiter` that a copy it will work in would not hold (D1a decision 9): a
 /// copy that exists holds the project's branch as of its own last accept, and nothing of
-/// another copy's work. Work that is brought into the very copy is held.
+/// another copy's work. Work that is brought into the very copy is held, and a feature's
+/// copy, which a merge of the project's branch does move, is judged here only for the work of
+/// its own feature.
 pub(crate) fn require_need_in_reach(
     store: &Store,
     waiter: i64,
@@ -434,6 +445,15 @@ pub(crate) fn require_need_in_reach(
         return Ok(());
     };
     let need = task_row(store, need)?;
+    // A feature's folder takes what has landed when the project's branch is merged into it:
+    // whether it holds work from outside the feature is judged when the window starts, by
+    // what is in its base.
+    if let Some(feature) = feature_in(store, held)? {
+        let of_it = feature_copy(store, need.id)?.map_or(need.feature_id, |_| Some(need.id));
+        if of_it != Some(feature) {
+            return Ok(());
+        }
+    }
     let in_reach = match work_place(store, &need)? {
         None | Some(Place::Folder) => true,
         Some(Place::Existing(copy)) => copy == held || row(store, copy)?.into == Some(held),
