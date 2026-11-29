@@ -91,6 +91,21 @@ fn rows(db: &Connection, table: &str) -> Vec<Vec<String>> {
         .filter(|column: &String| table != "project" || column != "own_hands")
         // An account hold's closed form (0048) is not in the ledger this one is made to be.
         .filter(|column: &String| table != "participant" || column != "out_form")
+        // Nor are the copy's and the feature's columns (0050).
+        .filter(|column: &String| {
+            ![
+                "copy_id",
+                "here",
+                "brought_head",
+                "brought_into",
+                "brought_at",
+                "of_task",
+                "feature_id",
+                "copies",
+                "build_folders",
+            ]
+            .contains(&column.as_str())
+        })
         // Nor is a task's added-by (0049).
         .filter(|column: &String| table != "task" || column != "added_by_id")
         // The count of a task's tries in a row (0047) is not in the ledger this one is made to be.
@@ -197,6 +212,7 @@ fn a_ledger_a_build_before_the_new_roles_left_with_members_and_tasks_of_the_five
     // As a build of the migration before it left it: its checks name the five roles, its
     // version is that migration's.
     let raw = Connection::open(&file).unwrap();
+    cf_ledger::testing::undo_migration_0050(&raw).expect("0050 undone");
     cf_ledger::testing::undo_migration_0049(&raw).expect("0049 undone");
     cf_ledger::testing::undo_migration_0048(&raw).expect("0048 undone");
     cf_ledger::testing::undo_migration_0047(&raw).unwrap();
@@ -260,6 +276,7 @@ fn a_ledger_a_build_before_the_new_roles_left_with_members_and_tasks_of_the_five
         .filter(|(name, _)| {
             !backup_triggers.contains(&name.as_str())
                 && name != "lead"
+                && !cf_ledger::testing::made_by_0050(name)
                 && ![
                     "task_plan_key",
                     "question_reminder",
@@ -286,7 +303,8 @@ fn a_ledger_a_build_before_the_new_roles_left_with_members_and_tasks_of_the_five
         .map(|(name, sql)| {
             (
                 name.clone(),
-                sql.replace(", 'lead'", "")
+                cf_ledger::testing::before_0050(name, sql)
+                    .replace(", 'lead'", "")
                     .replace(
                         ", added_by_id INTEGER\n  CONSTRAINT task_added_by_fk REFERENCES participant (id) ON DELETE SET NULL",
                         "",

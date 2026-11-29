@@ -59,6 +59,7 @@ mod advisor_tool;
 mod chief_model;
 mod chosen_tier;
 mod compaction;
+mod copies;
 mod described;
 mod drawn_items;
 mod former_handles;
@@ -86,6 +87,9 @@ pub use advisor_tool::undo_migration_0035;
 pub use chief_model::undo_migration_0028;
 pub use chosen_tier::undo_migration_0030;
 pub use compaction::undo_migration_0020;
+pub use copies::{
+    before_0050, made_by_0050, make_feature, put_here, put_of, put_under, switch_copies,
+};
 pub use drawn_items::undo_migration_0032;
 pub use former_handles::undo_migration_0033;
 pub use handed::undo_migration_0022;
@@ -107,6 +111,36 @@ pub use slots::{
     SlotRuleOff,
 };
 pub use staff_rules::undo_migration_0026;
+
+/// Put back the ledger before 0050, the copy's and the feature's rows, when a fixture
+/// reconstructs one (before any older undo). A row of them goes with its table.
+pub fn undo_migration_0050(db: &rusqlite::Connection) -> rusqlite::Result<()> {
+    db.execute_batch("PRAGMA foreign_keys = OFF")?;
+    let undone = db.execute_batch(
+        "BEGIN IMMEDIATE;
+         DROP TRIGGER participant_copy_fixed;
+         DROP TABLE feature_check;
+         DROP TABLE feature_landing;
+         DROP TABLE feature;
+         ALTER TABLE task DROP COLUMN feature_id;
+         ALTER TABLE task DROP COLUMN of_task;
+         ALTER TABLE task DROP COLUMN brought_at;
+         ALTER TABLE task DROP COLUMN brought_into;
+         ALTER TABLE task DROP COLUMN brought_head;
+         ALTER TABLE task DROP COLUMN here;
+         ALTER TABLE task DROP COLUMN copy_id;
+         ALTER TABLE participant DROP COLUMN copy_id;
+         DROP TABLE copy;
+         ALTER TABLE project DROP COLUMN build_folders;
+         ALTER TABLE project DROP COLUMN copies;
+         COMMIT;",
+    );
+    if undone.is_err() {
+        let _ = db.execute_batch("ROLLBACK");
+    }
+    db.execute_batch("PRAGMA foreign_keys = ON")?;
+    undone
+}
 
 /// Put back the ledger before 0049, the leads' migration, when a fixture reconstructs one: the
 /// `lead` table and a task's `added_by_id` go, and `participant` is rebuilt as 0049 rebuilt it
@@ -302,6 +336,11 @@ pub fn hold_apart_what_node_never_writes(tables: &mut Map<String, Value>) {
             ("task", "turn_retry_at"),
             ("task", "added_by_id"),
         ])
+        .chain(
+            copies::added()
+                .into_iter()
+                .map(|(table, column, _)| (table, column)),
+        )
     {
         take_column_out(tables, table, column);
     }
@@ -324,6 +363,7 @@ pub fn hold_apart_what_node_never_writes(tables: &mut Map<String, Value>) {
             "turn_retry",
             "lead",
         ])
+        .chain(copies::MADE)
         .collect();
     tables.retain(|table, _| !made.contains(&table.as_str()));
 }
@@ -410,12 +450,18 @@ pub fn hold_apart_what_node_never_had_in_its_schema(dump: &mut Value) {
             && entry["name"] != "participant_backup_insert"
             && entry["name"] != "participant_backup_update"
             && entry["name"] != "participant_backup_owner_update"
+            && !copies::MADE.iter().any(|made| entry["name"] == *made)
     });
     for entry in schema {
         let name = entry["name"].as_str().map(str::to_owned);
         let Some(Value::String(sql)) = entry.get_mut("sql") else {
             continue;
         };
+        for (table, _, text) in copies::added() {
+            if name.as_deref() == Some(table) {
+                *sql = sql.replace(&format!(", {text}"), "");
+            }
+        }
         match name.as_deref() {
             Some("participant") => {
                 *sql = sql
