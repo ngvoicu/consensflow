@@ -239,6 +239,7 @@ struct Worker {
     c: Context,
     project: i64,
     brief: String,
+    pastes: Rc<RefCell<Vec<String>>>,
     // Last, as `Home`'s temporary folder goes after what holds files in it.
     home: Home,
 }
@@ -267,6 +268,7 @@ fn worker() -> Worker {
         c,
         project,
         brief,
+        pastes,
         home,
     }
 }
@@ -288,6 +290,21 @@ impl Worker {
                 .map(|m| m.body)
                 .collect(),
         )
+    }
+}
+
+impl Worker {
+    /// The failed turn holds its task for main's own retry (N35): which try it is, 1 or 2.
+    fn held_for_try(&self, which: i64) {
+        let (state, results) = self.outcome();
+        assert_eq!(
+            (state.as_str(), results.len()),
+            ("paused", 0),
+            "try {which}"
+        );
+        let task = self.c.task(self.project, 1).task;
+        let retry = task.retry.expect("the task waits to be tried again");
+        assert_eq!((retry.which, retry.of), (which, 2));
     }
 }
 
@@ -1309,9 +1326,10 @@ fn agys_own_retry_errors_do_not_fail_the_task() {
         );
         assert_eq!(w.outcome(), working(), "after attempt {attempt}");
     }
-    // Its Stop after the last of them, an error its last step: the task fails (N35).
+    // Its Stop after the last of them, an error its last step: the turn failed, and main holds
+    // the task to try it again (N35).
     w.stop();
-    assert_eq!(w.outcome().0, "failed");
+    w.held_for_try(1);
 }
 
 // ---- round 2 of T-1930 (T-1989's findings 21, 22 and 26) ----
@@ -1334,7 +1352,44 @@ fn an_error_after_a_tool_step_fails_the_task_at_the_stop() {
     }
     assert_eq!(w.outcome(), working());
     w.stop();
+    w.held_for_try(1);
+}
+
+/// Main's retry of a failed turn (N35), on agy's own record: its words are pasted into the
+/// window once each, their turn ends only on its own Stop, and the third failed end fails the task.
+#[test]
+fn a_failed_turn_is_tried_twice_in_the_window_and_then_fails_the_task() {
+    let w = worker();
+    let mut step = 2;
+    let mut brief = w.brief.clone();
+    for (which, wait) in [(1, 31_000), (2, 121_000)] {
+        step += 1;
+        append(
+            &w.home.transcript,
+            &json!({"step_index": step, "source": "SYSTEM", "type": "ERROR_MESSAGE",
+                "status": "DONE", "error": "API error: connection refused"}),
+        );
+        w.home.hook("Stop", &brief);
+        w.held_for_try(which);
+        let sent = w.pastes.borrow().len();
+        w.c.advance(wait);
+        passes(&w.c, 3);
+        assert_eq!(w.pastes.borrow().len(), sent + 1, "try {which}: one paste");
+        brief = w.pastes.borrow()[sent].clone();
+        assert!(brief.contains("Go on where you stopped."), "{brief}");
+        step += 1;
+        w.home.user(step, &brief);
+        assert_eq!(w.outcome(), working(), "try {which}: at work again");
+    }
+    step += 1;
+    append(
+        &w.home.transcript,
+        &json!({"step_index": step, "source": "SYSTEM", "type": "ERROR_MESSAGE",
+            "status": "DONE", "error": "API error: connection refused"}),
+    );
+    w.home.hook("Stop", &brief);
     assert_eq!(w.outcome().0, "failed");
+    assert_eq!(w.pastes.borrow().len(), 3, "the brief and two tries");
 }
 
 /// 22: a person's line typed while the board's turn is at work, answered and stopped: the task's
