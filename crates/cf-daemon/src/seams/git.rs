@@ -4,11 +4,13 @@
 use std::cell::OnceCell;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::Duration;
 
 use cf_base::env::Env;
 use cf_engine::seams::{CopyHost, GitSaid};
 use cf_harness::contract::Work;
+use cf_harness::seams::SystemProcesses;
 use cf_process::{capture, on_path, Limits, Run};
 use tokio::sync::oneshot;
 
@@ -40,13 +42,15 @@ const SELECT_WAIT: Duration = Duration::from_secs(10);
 pub struct DaemonCopies {
     root: PathBuf,
     env: Env,
+    /// The daemon's children.
+    processes: Rc<SystemProcesses>,
     /// Whether a Mac's system git has its developer tools: asked once.
     developer_tools: OnceCell<bool>,
 }
 
 impl DaemonCopies {
     /// Copies kept under `home`'s `copies`, git run in the environment `env`.
-    pub fn new(home: &Path, env: &Env) -> Self {
+    pub fn new(home: &Path, env: &Env, processes: Rc<SystemProcesses>) -> Self {
         let home = std::path::absolute(home).unwrap_or_else(|_| home.to_path_buf());
         let env = env
             .clone()
@@ -56,6 +60,7 @@ impl DaemonCopies {
         Self {
             root: home.join("copies"),
             env,
+            processes,
             developer_tools: OnceCell::new(),
         }
     }
@@ -76,7 +81,8 @@ impl DaemonCopies {
                         timeout: SELECT_WAIT,
                         max_buffer: 4096,
                     };
-                    let selected = capture(&run, None, &self.env, limits, drop).await.is_ok();
+                    let kept = |ender| self.processes.keep(ender);
+                    let selected = capture(&run, None, &self.env, limits, kept).await.is_ok();
                     *self.developer_tools.get_or_init(|| selected)
                 }
             };
@@ -109,7 +115,10 @@ impl CopyHost for DaemonCopies {
                 timeout: limit,
                 max_buffer: MOST_SAID,
             };
-            match capture(&run, Some(folder), &self.env, limits, drop).await {
+            // Kept with the daemon's children: its stop ends a git still at work before it
+            // goes, which would otherwise write on with nobody to answer for it.
+            let kept = |ender| self.processes.keep(ender);
+            match capture(&run, Some(folder), &self.env, limits, kept).await {
                 Ok(done) => Ok(GitSaid {
                     code: 0,
                     out: done.stdout,
@@ -146,6 +155,46 @@ impl CopyHost for DaemonCopies {
 mod tests {
     use super::*;
 
+    /// The daemon's children, as a test's own.
+    fn children() -> Rc<SystemProcesses> {
+        Rc::new(SystemProcesses::new(Env::from_process()))
+    }
+
+    /// A quit ends the children and leaves: a git of a copy's making that went on would
+    /// write into the copy with nobody to say the making failed.
+    #[tokio::test]
+    async fn a_git_under_way_at_the_daemons_stop_is_ended_with_its_children() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = cf_base::file::real_path(home.path());
+        let children = children();
+        let host = DaemonCopies::new(&folder, &Env::from_process(), Rc::clone(&children));
+        let made = host
+            .git(&folder, &["init", "-q"], Duration::from_secs(30))
+            .await
+            .unwrap();
+        assert_eq!(made.code, 0, "{}", made.err);
+        // A git still at work, as a checkout's hook is: it says it began, then writes later.
+        let args = [
+            "-c",
+            "alias.slow=!echo x > started; sleep 5; echo x > late",
+            "slow",
+        ];
+        let mut running = host.git(&folder, &args, Duration::from_secs(60));
+        let began = async {
+            while !folder.join("started").exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::select! {
+            said = running.as_mut() => panic!("git ended before the stop: {said:?}"),
+            () = began => {}
+        }
+        children.end_all();
+        let said = running.await;
+        assert!(!matches!(&said, Ok(said) if said.code == 0), "{said:?}");
+        assert!(!folder.join("late").exists(), "it went on writing");
+    }
+
     /// The environment this test runs in, with variables that would aim git elsewhere.
     fn aimed_elsewhere(at: &Path) -> Env {
         Env::from_process()
@@ -160,7 +209,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let folder = cf_base::file::real_path(home.path());
         let elsewhere = folder.join("elsewhere");
-        let host = DaemonCopies::new(&folder, &aimed_elsewhere(&elsewhere));
+        let host = DaemonCopies::new(&folder, &aimed_elsewhere(&elsewhere), children());
         assert_eq!(host.root(), Some(folder.join("copies")));
         let made = host
             .git(&folder, &["init", "-q"], Duration::from_secs(30))
@@ -190,7 +239,7 @@ mod tests {
     #[tokio::test]
     async fn a_git_that_ends_otherwise_than_with_0_has_answered_with_its_code() {
         let home = tempfile::tempdir().unwrap();
-        let host = DaemonCopies::new(home.path(), &Env::from_process());
+        let host = DaemonCopies::new(home.path(), &Env::from_process(), children());
         let said = host
             .git(
                 home.path(),
@@ -206,7 +255,7 @@ mod tests {
     #[tokio::test]
     async fn a_job_off_the_thread_is_done_by_the_time_it_is_answered() {
         let home = tempfile::tempdir().unwrap();
-        let host = DaemonCopies::new(home.path(), &Env::from_process());
+        let host = DaemonCopies::new(home.path(), &Env::from_process(), children());
         let file = home.path().join("made");
         let made = file.clone();
         host.off_thread(Box::new(move || {

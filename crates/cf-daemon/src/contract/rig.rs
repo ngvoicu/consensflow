@@ -253,7 +253,11 @@ impl Rig {
                 env.clone(),
                 std::sync::Arc::new(|| None),
             )),
-            copies: Rc::new(DaemonCopies::new(home, &env)),
+            copies: Rc::new(DaemonCopies::new(
+                home,
+                &env,
+                Rc::new(cf_harness::seams::SystemProcesses::new(env.clone())),
+            )),
             limits: Limits::default(),
         };
         let dispatcher = Dispatcher::new(seams);
