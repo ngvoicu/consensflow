@@ -27,6 +27,9 @@ const ADD: Shape<'static> = Shape {
         "--after",
         "--needs",
         "--before",
+        "--lead",
+        "--feature",
+        "--of",
         brief::FILE,
         "--plan",
         "--key",
@@ -208,6 +211,7 @@ fn add(
         .transpose()?;
     let needs = task_numbers(words.each("--needs"))?;
     let before = task_numbers(words.each("--before"))?;
+    let Placed { lead, feature, of } = placed(&words)?;
     let mine = words.on("--self");
     // Your own work needs no board while you are at it; on the board it is a
     // wake-up: the brief comes back to this window when what it waits for is accepted.
@@ -220,7 +224,13 @@ fn add(
     }
     let untiered = switched.iter().any(|role| !role.tiered());
     // Two roles are the board's to refuse, in words that name both.
-    if tier.is_none() && after.is_none() && !mine && !untiered && switched.len() < 2 {
+    if tier.is_none()
+        && after.is_none()
+        && lead.is_none()
+        && !mine
+        && !untiered
+        && switched.len() < 2
+    {
         return Err(Failure::Usage(ADD_USAGE.into()));
     }
     let brief = require_text(brief::brief_of(&words, given, input)?, ADD_USAGE)?;
@@ -250,6 +260,7 @@ fn add(
     if let Some(before) = &before {
         body.insert("before".into(), json!(before));
     }
+    insert_placed(&mut body, lead, feature, of);
     body.insert("body".into(), brief.clone().into());
 
     let created = board.post("/api/tasks", &Value::Object(body))?;
@@ -276,7 +287,12 @@ fn add(
             format!(" {} {verb} for it.", tasks(before))
         }
     };
-    let text = if mine {
+    let text = if let Some(lead) = lead {
+        let lead = lead.strip_prefix('@').unwrap_or(lead);
+        format!(
+            "T-{number} is @{lead}'s feature: its brief goes to @{lead}, and its one result comes to you.{gated}{waits}"
+        )
+    } else if mine {
         format!(
             "T-{number} is yours; finish it with: {} task done T-{number} \"what you did\".{waits}",
             board.cf()
@@ -309,6 +325,45 @@ fn add(
     Ok(Said::new(created.into_value(), format!("{text}\n{sent}")))
 }
 
+/// Where a task goes among features: the lead it is handed to (`--lead`), the feature it is
+/// under (`--feature`) and the task whose copy it works in (`--of`).
+struct Placed<'a> {
+    lead: Option<&'a str>,
+    feature: Option<u64>,
+    of: Option<u64>,
+}
+
+fn placed(words: &Split) -> Result<Placed<'_>, Failure> {
+    let task = |flag| -> Result<Option<u64>, Failure> {
+        words
+            .value(flag)?
+            .map(|value| task_number(Some(value)))
+            .transpose()
+    };
+    Ok(Placed {
+        lead: words.value("--lead")?,
+        feature: task("--feature")?,
+        of: task("--of")?,
+    })
+}
+
+fn insert_placed(
+    body: &mut Map<String, Value>,
+    lead: Option<&str>,
+    feature: Option<u64>,
+    of: Option<u64>,
+) {
+    if let Some(lead) = lead {
+        body.insert("lead".into(), lead.into());
+    }
+    if let Some(feature) = feature {
+        body.insert("feature".into(), feature.into());
+    }
+    if let Some(of) = of {
+        body.insert("of".into(), of.into());
+    }
+}
+
 /// A plan file is read as a file of its own, preserving each brief as written.
 fn add_plan(words: &Split, given: &[OsString], board: &Board) -> Result<Said, Failure> {
     let name = words
@@ -330,6 +385,9 @@ fn add_plan(words: &Split, given: &[OsString], board: &Board) -> Result<Said, Fa
             "--after",
             "--needs",
             "--before",
+            "--lead",
+            "--feature",
+            "--of",
             brief::FILE,
         ]
         .iter()
@@ -558,6 +616,7 @@ fn plan_section(name: &str, flags: &[String], brief: &str) -> Result<Value, Fail
     };
     let needs = lists("--needs")?;
     let before = lists("--before")?;
+    let Placed { lead, feature, of } = placed(&words)?;
     let mine = words.on("--self");
     if mine && switched.is_empty() && needs.is_empty() && before.is_empty() {
         return Err(Failure::Usage(
@@ -603,6 +662,7 @@ fn plan_section(name: &str, flags: &[String], brief: &str) -> Result<Value, Fail
     if !before.is_empty() {
         body.insert("before".into(), json!(before));
     }
+    insert_placed(&mut body, lead, feature, of);
     body.insert("body".into(), text.into());
     Ok(Value::Object(body))
 }
