@@ -487,9 +487,9 @@ fn accepted(
         task,
         Some(&format!("T-{} is accepted.", task.number)),
     )?;
-    let owners = crate::features::owner_decides(store, task, by)?;
+    let kept = crate::features::keeps_the_overseers(store, task, by)?;
     withdraw_gated(store, task.id, &format!("accepted by @{by}"))?;
-    withdraw_result(store, task, "was accepted", owners)?;
+    withdraw_result(store, task, "was accepted", kept)?;
     // What is still on its way to the member (an answer that came after its
     // result, say, or words told to a window that failed before it had them)
     // has no window left to take it.
@@ -751,8 +751,8 @@ pub(crate) fn reopen_task(
         } else {
             withdraw_gated(store, task.id, &format!("sent back by @{by}"))?;
         }
-        let owners = crate::features::owner_decides(store, &task, by)?;
-        withdraw_result(store, &task, "was sent back", owners)?;
+        let kept = crate::features::keeps_the_overseers(store, &task, by)?;
+        withdraw_result(store, &task, "was sent back", kept)?;
         let words = carrier_body(store, &task, assignee.id, body)?;
         let message_id = queue(
             store,
@@ -946,8 +946,8 @@ pub(crate) fn call_off(
         // decision goes, what is on its way to the window is not delivered, and
         // what the requester was given, or is being given, stays as it was.
         withdraw_gated(store, task.id, &format!("cancelled by @{by}"))?;
-        let owners = crate::features::owner_decides(store, &task, by)?;
-        withdraw_result(store, &task, "was cancelled", owners)?;
+        let kept = crate::features::keeps_the_overseers(store, &task, by)?;
+        withdraw_result(store, &task, "was cancelled", kept)?;
         if let Some(window) = task.assignee_id {
             store.db.execute(
                 "UPDATE message SET state = 'cancelled', reason = ?
@@ -974,17 +974,17 @@ pub(crate) fn call_off(
                 "UPDATE message SET state = 'cancelled', reason = ?
        WHERE task_id = ? AND state IN ('queued', 'delivering', 'gated')
          AND id NOT IN (SELECT value FROM json_each(?))
-         AND NOT (? AND kind = 'result')
+         AND NOT {}
          AND NOT (kind = 'note' AND sender_id IS NULL AND handed_at IS NOT NULL
                   AND substr(body, 1, length(?)) = ?)
          AND NOT {}",
+                crate::queue::others_feature_mail_sql("message"),
                 crate::waiting_questions::other_holding_sql("message")
             ),
             params![
                 format!("cancelled by @{by}"),
                 task.id,
                 json!(on_their_way).to_string(),
-                crate::features::owner_decides(store, &task, by)?,
                 format!("T-{} has been working in the background for ", task.number),
                 format!("T-{} has been working in the background for ", task.number)
             ],

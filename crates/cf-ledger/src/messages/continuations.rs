@@ -188,12 +188,13 @@ pub(crate) fn withdraw_each(
     reason: &str,
 ) -> Result<(), LedgerError> {
     for id in ids {
-        withdraw(store, *id, reason)?;
-        store.log(
-            project_id,
-            "delivery.cancelled",
-            json!({ "message": id, "reason": reason }),
-        )?;
+        if withdraw(store, *id, reason)? {
+            store.log(
+                project_id,
+                "delivery.cancelled",
+                json!({ "message": id, "reason": reason }),
+            )?;
+        }
     }
     Ok(())
 }

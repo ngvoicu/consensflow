@@ -336,6 +336,30 @@ pub(super) fn tell_failure(
 ) -> Result<(), LedgerError> {
     let project_id = task.project_id;
     let at = now(store);
+    // A feature's failure is a note of its own, never one of a group that is written again as
+    // its tasks move: what a note of a feature says is never withdrawn.
+    if crate::features::is_feature(store, task.id)? {
+        let member = Member {
+            task: task.number,
+            at,
+            reason: reason.to_owned(),
+            told: told.to_owned(),
+            closed: Vec::new(),
+        };
+        let body = render(store, project_id, to, &[member])?;
+        send(
+            store,
+            project_id,
+            &Sent {
+                to,
+                task: Some(task.number),
+                kind: "note",
+                body: &body,
+                ..Sent::default()
+            },
+        )?;
+        return Ok(());
+    }
     let earlier: Vec<Told> = if cause.is_empty() {
         Vec::new()
     } else {

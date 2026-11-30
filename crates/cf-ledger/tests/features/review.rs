@@ -318,3 +318,169 @@ fn of_with_after_is_refused_before_the_followed_task_is_looked_for() {
     }));
     assert_eq!(code, "of-takes-a-new-window", "{words}");
 }
+
+// 3, as a class (T-2503): nothing the owner does, or that happens to the feature after,
+// withdraws the overseer's copy of its result or a notice already queued to it.
+
+/// The state of each result and note of task `number` for `to`, oldest first.
+fn mail(w: &World, number: i64, to: &str) -> Vec<(String, String)> {
+    w.thread(number)
+        .messages
+        .into_iter()
+        .filter(|m| m.recipient == to && matches!(m.kind.as_str(), "result" | "note"))
+        .map(|m| (m.kind, m.state))
+        .collect()
+}
+
+fn queued(kinds: &[&str]) -> Vec<(String, String)> {
+    kinds
+        .iter()
+        .map(|kind| ((*kind).to_owned(), "queued".to_owned()))
+        .collect()
+}
+
+/// A feature of the lead's, finished and sent back by the lead before the chief read.
+fn finished_and_sent_back(w: &mut World) -> i64 {
+    let feature = w.open(LEAD).number;
+    w.done(feature, LEAD, "It is built.").expect("finished");
+    w.ledger
+        .reopen_task(w.project, feature, LEAD, "One more thing")
+        .expect("sent back");
+    feature
+}
+
+#[test]
+fn a_cancel_after_a_reopen_leaves_the_chief_both_notices_in_order() {
+    let mut w = world();
+    let feature = finished_and_sent_back(&mut w);
+
+    w.ledger
+        .cancel_task(w.project, feature, LEAD)
+        .expect("cancelled");
+
+    assert_eq!(
+        mail(&w, feature, "chief"),
+        queued(&["result", "note", "note"])
+    );
+    let notes = notes_to(&w, feature, "chief");
+    assert!(
+        notes[0].contains("sent back") && notes[1].contains("cancelled"),
+        "{notes:?}"
+    );
+}
+
+#[test]
+fn reopened_work_that_fails_leaves_the_chiefs_result_and_notice() {
+    for given_up in [true, false] {
+        let mut w = world();
+        let feature = finished_and_sent_back(&mut w);
+
+        if given_up {
+            w.ledger
+                .give_up_task(w.project, feature, "it could not be delivered")
+                .expect("given up");
+        } else {
+            w.ledger
+                .fail_task(w.project, feature, "its window died")
+                .expect("failed");
+        }
+
+        assert_eq!(
+            mail(&w, feature, "chief"),
+            queued(&["result", "note"]),
+            "given up: {given_up}"
+        );
+    }
+}
+
+#[test]
+fn what_the_person_does_after_leaves_the_chiefs_copy_even_at_the_gate() {
+    for does in ["accept", "reopen", "cancel"] {
+        let mut w = world_gated(true);
+        let feature = w.open(LEAD).number;
+        w.done(feature, LEAD, "It is built.").expect("finished");
+        assert_eq!(results(&w, feature)[0].state, "gated");
+
+        match does {
+            "accept" => {
+                w.ledger
+                    .accept_task(w.project, feature, "human")
+                    .expect("accepted");
+            }
+            "reopen" => {
+                w.ledger
+                    .reopen_task(w.project, feature, "human", "Again")
+                    .expect("sent back");
+            }
+            _ => {
+                w.ledger
+                    .cancel_task(w.project, feature, "human")
+                    .expect("cancelled");
+            }
+        }
+
+        assert_eq!(results(&w, feature)[0].state, "gated", "{does}");
+    }
+}
+
+#[test]
+fn a_later_cancel_leaves_the_chief_the_note_of_a_handed_features_failure() {
+    let mut w = world();
+    let feature = w.hand(LEAD).expect("handed").task.number;
+    w.arrives(feature);
+    w.ledger
+        .give_up_task(w.project, feature, "its window died")
+        .expect("given up");
+    assert_eq!(mail(&w, feature, "chief"), queued(&["note"]));
+
+    w.ledger
+        .cancel_task(w.project, feature, "human")
+        .expect("cancelled");
+
+    assert_eq!(mail(&w, feature, "chief")[0], queued(&["note"])[0]);
+}
+
+#[test]
+fn the_overseers_own_decision_still_takes_its_unread_result() {
+    let mut w = world();
+    let feature = w.hand(LEAD).expect("handed").task.number;
+    w.arrives(feature);
+    w.done(feature, LEAD, "Done.").expect("finished");
+
+    w.ledger
+        .accept_task(w.project, feature, "chief")
+        .expect("accepted");
+
+    assert_eq!(results(&w, feature)[0].state, "cancelled");
+}
+
+#[test]
+fn a_feature_failing_beside_other_tasks_keeps_a_note_of_its_own() {
+    let mut w = world();
+    let feature = w.hand(LEAD).expect("handed").task.number;
+    w.arrives(feature);
+    let other = w
+        .under("chief", "researcher", None)
+        .expect("a task")
+        .task
+        .number;
+    w.assign(other);
+
+    for number in [other, feature] {
+        w.ledger
+            .give_up_task_for_cause(w.project, number, "the API is down", "api")
+            .expect("given up");
+    }
+    w.ledger
+        .reopen_task(w.project, feature, "chief", "Again")
+        .expect("sent back");
+
+    assert!(
+        notes_to(&w, feature, "chief")
+            .iter()
+            .any(|note| note.starts_with(&format!("T-{feature} failed"))),
+        "{:?}",
+        notes_to(&w, feature, "chief")
+    );
+    assert_eq!(mail(&w, feature, "chief")[0], queued(&["note"])[0]);
+}

@@ -222,6 +222,16 @@ pub(crate) fn owner_decides(store: &Store, task: &TaskRow, by: &str) -> Result<b
     Ok(is_feature(store, task.id)? && owner_of(store, task)?.handle == by)
 }
 
+/// Whether the decision of `by` on the feature `task` leaves the copy of its result that is
+/// not theirs to decide: every decision but the overseer's own, which answers it.
+pub(crate) fn keeps_the_overseers(
+    store: &Store,
+    task: &TaskRow,
+    by: &str,
+) -> Result<bool, LedgerError> {
+    Ok(is_feature(store, task.id)? && overseer_of(store, task)?.handle != by)
+}
+
 /// Tells, once, each other who has a copy of the feature's result what its owner then
 /// decided (`word`); nothing where `by` is not the owner, or nobody else has one.
 pub(crate) fn tell_what_the_owner_decided(
