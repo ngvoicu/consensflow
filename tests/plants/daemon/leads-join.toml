@@ -93,16 +93,19 @@ replace = '''            if message.id < 0 && !self.ready_for_feature(participan
 '''
 
 [[plant]]
-name = "leads join: a handed feature that has no copy is told all the same"
+name = "leads join: a handed feature that can have no copy is not failed"
 meant = "a_handed_feature_whose_copy_cannot_be_made_fails_and_its_brief_is_never_given"
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_handed_feature_whose_copy_cannot_be_made_fails_and_its_brief_is_never_given"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/copies/feature.rs"
-find = '''            self.changed();
-            return Ok(false);
+find = '''            self.seams.ledger.borrow_mut().give_up_task_for_cause(
+                project.id,
+                number,
+                &copy_words(why),
+                "",
+            )?;
 '''
-replace = '''            self.changed();
-            return Ok(true);
+replace = '''            let _ = copy_words(why);
 '''
 
 [[plant]]

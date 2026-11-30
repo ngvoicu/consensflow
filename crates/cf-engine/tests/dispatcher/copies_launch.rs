@@ -2008,6 +2008,9 @@ fn a_features_result_counts_its_change_against_the_projects_branch() {
     write(&world.repo, "elsewhere.txt", "1\n2\n3\n4\n");
     commit(&world.repo, "on main");
     git(&folder, &["merge", "-q", "--no-edit", "main"]);
+    // And moved on again since: nor is that.
+    write(&world.repo, "later.txt", "5\n");
+    commit(&world.repo, "on main again");
     let result = world.finished(number);
     let said = format!(
         "Changed: on cf/T-{number} in {}: 2 files, 3 lines added, 0 removed, against main.\n",

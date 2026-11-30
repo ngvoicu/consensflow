@@ -137,11 +137,9 @@ impl Dispatcher {
                 &copy_words(why),
                 "",
             )?;
-            self.changed();
-            return Ok(false);
         }
         self.changed();
-        // The making waited: the brief may be withdrawn by now.
+        // The making waited, and a failed one gave the task up: the brief may be gone.
         let now = self.seams.ledger.borrow().message(message.id)?;
         Ok(now.is_some_and(|message| message.state == "queued"))
     }
