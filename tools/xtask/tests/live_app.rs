@@ -269,6 +269,7 @@ const STARTING_NO_BUILT_APP: [(&str, &str, &[&str]); 9] = [
             r#"return spawnSync(windows ? 'where' : 'which', [program], { encoding: 'utf8' }).status === 0"#,
             r#"spawnSync(shell, ['-NoProfile', '-NonInteractive', '-Command', '[IO.Path]::GetTempPath()'], {"#,
             r#"spawnSync( shell,"#,
+            r#"spawnSync( shell,"#,
             r#"const made = spawnSync('reg', ['add', key, '/v', name, '/d', value, '/f'], {"#,
             r#"const child = spawn(program, all, {"#,
             r#"const existing = spawnSync('reg', ['query', installerTestKey(TEST_KEYS, work)], {"#,
