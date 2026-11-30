@@ -6,8 +6,10 @@
 //! link of the copy's, and a file is written whole or not at all. The row lists each carried
 //! file, with its hash where git does not ignore it; a folder git ignores is one line.
 
+use std::collections::hash_map::RandomState;
 use std::collections::HashSet;
 use std::fs;
+use std::hash::{BuildHasher, Hasher};
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -522,20 +524,50 @@ impl Dest<'_> {
     }
 }
 
-/// Copies the file `from` to `to`, which is not there, whole or not at all: under a name of its
-/// own beside it, then renamed into place.
+/// The most names tried for a temporary file before the write is given up: one is taken only
+/// by chance.
+const MOST_NAMES: u32 = 16;
+
+/// A short name of its own for a temporary file, new each time it is asked for.
+fn temporary_name() -> String {
+    // The standard library's randomly keyed hasher: a new key, and so a new number, each time.
+    format!(".cf-{:016x}", RandomState::new().build_hasher().finish())
+}
+
+/// Copies the file `from` to `to`, which is not there, whole or not at all.
 fn write_whole(from: &Path, to: &Path) -> io::Result<()> {
-    let name = to.file_name().unwrap_or_default().to_string_lossy();
-    let beside = to.with_file_name(format!(".{name}.cf-carry"));
-    // One a stopped carry left, and never anything it leads to.
-    if beside.symlink_metadata().is_ok() {
-        fs::remove_file(&beside)?;
-    }
-    let made = fs::copy(from, &beside).and_then(|_| fs::rename(&beside, to));
-    if made.is_err() {
+    write_through(from, to, temporary_name)
+}
+
+/// Writes `from` into a temporary file beside `to`, named by `names`, then renames it to `to`.
+/// The file is made only where nothing is by that name (nothing that is there is opened or
+/// replaced), and only a file made here is ever deleted.
+fn write_through(from: &Path, to: &Path, mut names: impl FnMut() -> String) -> io::Result<()> {
+    let mut source = fs::File::open(from)?;
+    let permissions = source.metadata()?.permissions();
+    let mut taken = 0;
+    let (beside, mut made) = loop {
+        let beside = to.with_file_name(names());
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&beside)
+        {
+            Ok(made) => break (beside, made),
+            Err(cause) if cause.kind() == io::ErrorKind::AlreadyExists && taken < MOST_NAMES => {
+                taken += 1;
+            }
+            Err(cause) => return Err(cause),
+        }
+    };
+    let written = io::copy(&mut source, &mut made).and_then(|_| made.set_permissions(permissions));
+    // Closed before it is renamed, which Windows asks.
+    drop(made);
+    let renamed = written.and_then(|()| fs::rename(&beside, to));
+    if renamed.is_err() {
         let _ = fs::remove_file(&beside);
     }
-    made
+    renamed
 }
 
 /// What the link made at `to` of the copy for the project's link `from`, which says `target`,
@@ -643,4 +675,43 @@ fn hash(file: &Path) -> Option<String> {
             .map(|byte| format!("{byte:02x}"))
             .collect(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_temporary_file_never_opens_or_replaces_what_is_there() {
+        let folder = tempfile::tempdir().unwrap();
+        let at = folder.path();
+        fs::write(at.join("source"), "new").unwrap();
+        fs::write(at.join(".cf-theirs"), "theirs").unwrap();
+        let mut names = [".cf-theirs", ".cf-ours"].into_iter();
+        write_through(&at.join("source"), &at.join("to"), || {
+            names.next().unwrap_or(".cf-theirs").to_owned()
+        })
+        .unwrap();
+        assert_eq!(fs::read_to_string(at.join(".cf-theirs")).unwrap(), "theirs");
+        assert_eq!(fs::read_to_string(at.join("to")).unwrap(), "new");
+        assert!(
+            !at.join(".cf-ours").exists(),
+            "renamed over the destination"
+        );
+        // Every name taken: given up, and nothing there is touched or deleted.
+        let gave_up = write_through(&at.join("source"), &at.join("other"), || {
+            ".cf-theirs".to_owned()
+        });
+        assert_eq!(gave_up.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(at.join(".cf-theirs")).unwrap(), "theirs");
+        assert!(!at.join("other").exists());
+    }
+
+    #[test]
+    fn a_temporary_name_is_short_and_new_each_time() {
+        let (one, other) = (temporary_name(), temporary_name());
+        assert_ne!(one, other);
+        assert_eq!(one.len(), 20, "{one}");
+        assert!(one.starts_with(".cf-"), "{one}");
+    }
 }

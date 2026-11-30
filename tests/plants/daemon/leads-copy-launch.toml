@@ -297,3 +297,25 @@ file = "crates/cf-engine/src/copies/make.rs"
 find = '''                self.no_submodules_in(&head).await?;
 '''
 replace = ''''''
+
+[[plant]]
+name = "leads launch: a temporary file is opened over what is there"
+meant = "a_temporary_file_never_opens_or_replaces_what_is_there"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "a_temporary_file_never_opens_or_replaces_what_is_there"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/carry.rs"
+find = '''            .create_new(true)'''
+replace = '''            .create(true)
+            .truncate(true)'''
+
+[[plant]]
+name = "leads launch: a temporary file is named after its destination"
+meant = "a_carried_file_with_a_very_long_name_does_not_stop_the_launch"
+platforms = ["macos", "linux"]
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_carried_file_with_a_very_long_name_does_not_stop_the_launch"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/carry.rs"
+find = '''    write_through(from, to, temporary_name)'''
+replace = '''    write_through(from, to, || {
+        format!(".{}.cf-carry", to.file_name().unwrap_or_default().to_string_lossy())
+    })'''

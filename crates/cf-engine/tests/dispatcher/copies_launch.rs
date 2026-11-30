@@ -1431,10 +1431,66 @@ fn a_carry_leaves_no_file_of_its_own_and_marks_nothing_when_it_is_done() {
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     assert!(
-        names.iter().all(|name| !name.contains(".cf-carry")),
+        names.iter().all(|name| !name.starts_with(".cf-")),
         "{names:?}"
     );
     assert!(!unfinished_mark(&folder).exists());
+    world.context.close();
+}
+
+#[test]
+fn a_carry_leaves_a_neighbouring_file_alone_whatever_its_name() {
+    let world = world_of("claude-code", |repo| {
+        // A file of the checkout's, by the name a carry of CLAUDE.md once wrote under.
+        write(repo, ".CLAUDE.md.cf-carry", "theirs\n");
+        commit(repo, "theirs");
+        write(repo, "CLAUDE.md", "rules\n");
+    })
+    .on();
+    let number = world.add("worker", &[]);
+    world.pass();
+    let folder = world.folder(number);
+    assert_eq!(
+        std::fs::read_to_string(folder.join(".CLAUDE.md.cf-carry")).unwrap(),
+        "theirs\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(folder.join("CLAUDE.md")).unwrap(),
+        "rules\n"
+    );
+    world.context.close();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_carried_file_with_a_very_long_name_does_not_stop_the_launch() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let long = format!(".agents/{}", "a".repeat(250));
+    let world = world_of("claude-code", |repo| {
+        write(repo, &long, "long\n");
+        write(repo, ".agents/run.sh", "#!/bin/sh\n");
+        std::fs::set_permissions(
+            repo.join(".agents/run.sh"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+    })
+    .on();
+    let number = world.add("worker", &[]);
+    world.pass();
+    assert_eq!(world.state(number), "working", "{}", world.told_chief());
+    let folder = world.folder(number);
+    assert_eq!(
+        std::fs::read_to_string(folder.join(&long)).unwrap(),
+        "long\n"
+    );
+    // A carried program stays one.
+    let mode = std::fs::metadata(folder.join(".agents/run.sh"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o111, 0o111, "{mode:o}");
     world.context.close();
 }
 
