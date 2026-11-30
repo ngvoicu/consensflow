@@ -32,6 +32,34 @@ const GOING: [&str; 7] = [
     "open", "queued", "working", "waiting", "paused", "done", "failed",
 ];
 
+/// What every opening asks of its request, before anything is written: a brief, a title that
+/// says something, and an owner that is a coordinator of the project, opening its own. The
+/// owner and the title the feature is written with.
+pub(crate) fn require_openable(
+    store: &Store,
+    project: i64,
+    feature: &NewFeature,
+) -> Result<(ParticipantRow, String), LedgerError> {
+    model::require_text(&feature.brief, "body", MAX_BODY)?;
+    let title = match &feature.title {
+        Some(title) => model::checked_title(title)?,
+        None => title_of(&feature.brief),
+    };
+    let owner = store.participant_by_handle(project, &feature.owner)?;
+    if !owner.seat().coordinates() || feature.requester != feature.owner {
+        return Err(LedgerError::refused_with(
+            "not-a-coordinator",
+            format!(
+                "@{} is a {}: a coordinator opens a feature of its own",
+                owner.handle, owner.role
+            ),
+            403,
+        ));
+    }
+    model::require_active(&owner)?;
+    Ok((owner, title))
+}
+
 /// A feature its owner opens, at work from the moment it is written: nobody is sent its
 /// brief, the person asked for it in the owner's own terminal.
 pub(crate) fn open_feature(
@@ -39,24 +67,8 @@ pub(crate) fn open_feature(
     project: i64,
     feature: &NewFeature,
 ) -> Result<TaskView, LedgerError> {
-    model::require_text(&feature.brief, "body", MAX_BODY)?;
-    let title = match &feature.title {
-        Some(title) => model::checked_title(title)?,
-        None => title_of(&feature.brief),
-    };
     store.write(|store| {
-        let owner = store.participant_by_handle(project, &feature.owner)?;
-        if !owner.seat().coordinates() || feature.requester != feature.owner {
-            return Err(LedgerError::refused_with(
-                "not-a-coordinator",
-                format!(
-                    "@{} is a {}: a coordinator opens a feature of its own",
-                    owner.handle, owner.role
-                ),
-                403,
-            ));
-        }
-        model::require_active(&owner)?;
+        let (owner, title) = require_openable(store, project, feature)?;
         let number: i64 = store.db.query_row(
             "SELECT COALESCE(MAX(number), 0) + 1 AS next FROM task WHERE project_id = ?",
             [project],

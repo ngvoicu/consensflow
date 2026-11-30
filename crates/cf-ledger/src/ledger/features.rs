@@ -6,6 +6,12 @@ use crate::model::LedgerError;
 use cf_proto::ledger::{MessageView, TaskMoved, TaskView};
 
 impl Ledger {
+    /// Whether [`Ledger::open_feature`] would take `feature`: asked before anything is
+    /// made for it.
+    pub fn check_new_feature(&self, project: i64, feature: &NewFeature) -> Result<(), LedgerError> {
+        features::require_openable(&self.store, project, feature).map(drop)
+    }
+
     /// Opens a feature (`cf feature open`): its task, its row, and its copy's row where the
     /// project can have one.
     pub fn open_feature(

@@ -2302,3 +2302,84 @@ fn a_tag_of_the_branchs_name_does_not_hide_the_projects_branch_from_the_count() 
     assert_eq!(change.against, "main");
     world.context.close();
 }
+
+impl World {
+    /// `cf feature open` by the chief with `title`, as the daemon asks the engine.
+    fn open_titled(&self, title: &str) -> Result<cf_ledger::TaskView, cf_base::refusal::Refusal> {
+        let (dispatcher, project) = (Rc::clone(&self.context.dispatcher), self.project.id);
+        let feature = cf_ledger::NewFeature {
+            owner: "chief".to_owned(),
+            requester: "chief".to_owned(),
+            title: Some(title.to_owned()),
+            brief: "Build the feature".to_owned(),
+            ..cf_ledger::NewFeature::default()
+        };
+        self.context
+            .run(async move { dispatcher.open_feature(project, feature).await })
+            .map_err(|failed| failed.refusal())
+    }
+
+    /// The folder the project's copies would be kept in: its id and six hex.
+    fn copies_of_project(&self) -> PathBuf {
+        use sha2::{Digest, Sha256};
+        let hash = Sha256::digest(format!(
+            "{}\n{}",
+            self.project.directory, self.project.created_at
+        ));
+        self.root.join(format!(
+            "{}-{:02x}{:02x}{:02x}",
+            self.project.id, hash[0], hash[1], hash[2]
+        ))
+    }
+
+    fn nothing_was_written(&self) {
+        for table in ["task", "feature", "copy"] {
+            assert_eq!(
+                self.rows(&format!("SELECT COUNT(*) FROM {table}")),
+                0,
+                "{table}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_opening_with_a_blank_title_writes_nothing_and_makes_no_folder() {
+    let world = world();
+    let refused = world.open_titled(" ").unwrap_err();
+    assert_eq!(refused.code, "invalid-text", "{}", refused.message);
+    world.nothing_was_written();
+    assert!(!world.root.exists(), "no folder was made");
+    world.context.close();
+}
+
+#[test]
+fn an_opening_where_the_projects_copies_would_go_into_a_file_writes_nothing() {
+    let world = world();
+    let place = world.copies_of_project();
+    std::fs::create_dir_all(&world.root).unwrap();
+    std::fs::write(&place, "existing file").unwrap();
+    let refused = world.open_feature().unwrap_err();
+    assert_eq!((refused.code, refused.status), ("copy-failed", 409));
+    assert!(
+        refused.message.starts_with("no feature was opened: "),
+        "{}",
+        refused.message
+    );
+    world.nothing_was_written();
+    assert_eq!(std::fs::read_to_string(&place).unwrap(), "existing file");
+    // The next feature takes the first number.
+    std::fs::remove_file(&place).unwrap();
+    assert_eq!(world.open_feature().unwrap().number, 1);
+    world.context.close();
+}
+
+#[test]
+fn an_opening_where_a_branch_is_in_the_way_of_every_feature_branch_writes_nothing() {
+    let world = world();
+    git(&world.repo, &["branch", "cf"]);
+    let refused = world.open_feature().unwrap_err();
+    assert_eq!((refused.code, refused.status), ("copy-failed", 409));
+    world.nothing_was_written();
+    world.context.close();
+}

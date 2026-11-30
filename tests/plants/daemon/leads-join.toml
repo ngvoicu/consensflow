@@ -251,3 +251,36 @@ find = '''                commit(git, main, &reference)
 '''
 replace = '''                commit(git, main, &name)
 '''
+
+[[plant]]
+name = "leads join: an opening's request is checked only in the write"
+meant = "an_opening_with_a_blank_title_writes_nothing_and_makes_no_folder"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "an_opening_with_a_blank_title_writes_nothing_and_makes_no_folder"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/feature.rs"
+find = '''            .check_new_feature(project.id, &feature)?;
+'''
+replace = '''            .has_feature(project.id)?;
+'''
+
+[[plant]]
+name = "leads join: a file where the project's copies go is found only by the making"
+meant = "an_opening_where_the_projects_copies_would_go_into_a_file_writes_nothing"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "an_opening_where_the_projects_copies_would_go_into_a_file_writes_nothing"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/feature.rs"
+find = '''            if folder.symlink_metadata().is_ok() && !folder.is_dir() {
+'''
+replace = '''            if folder.symlink_metadata().is_err() && folder.is_dir() {
+'''
+
+[[plant]]
+name = "leads join: a branch cf in the way is found only by the making"
+meant = "an_opening_where_a_branch_is_in_the_way_of_every_feature_branch_writes_nothing"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "an_opening_where_a_branch_is_in_the_way_of_every_feature_branch_writes_nothing"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/feature.rs"
+find = '''        if barred {
+'''
+replace = '''        if barred && main.as_os_str().is_empty() {
+'''

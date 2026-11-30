@@ -10,7 +10,7 @@ use cf_ledger::{
 };
 
 use super::make::Making;
-use super::{project_folder, CopyFailure, Unready};
+use super::{copies_folder, project_folder, CopyFailure, Failed, Unready};
 use crate::dispatcher::Dispatcher;
 use crate::git::Git;
 use crate::seams::EngineError;
@@ -41,9 +41,13 @@ impl Dispatcher {
         feature: NewFeature,
     ) -> Result<TaskView, EngineError> {
         let project = self.known_project(project)?;
+        // Everything that can be known is asked before anything is made or written.
+        self.seams
+            .ledger
+            .borrow()
+            .check_new_feature(project.id, &feature)?;
         if feature.no_copy_because.is_none() {
-            // Where its copies would go, made and found outside the project.
-            if let Err(failed) = self.copies_folder_made(&project).await {
+            if let Err(failed) = self.can_begin_a_copy(&project).await {
                 self.seams.log.warn(&format!("no feature: {}", failed.said));
                 return Err(copy_refused(format!(
                     "no feature was opened: {}",
@@ -105,6 +109,33 @@ impl Dispatcher {
                 Ok(None)
             }
         }
+    }
+
+    /// Whether a feature's copy of `project` can be begun: its branch is not barred by a
+    /// branch `cf`, nothing but a folder stands where the project's copies go, and the
+    /// copies are kept outside the project (that folder made, and no other).
+    async fn can_begin_a_copy(&self, project: &ProjectView) -> Result<(), Failed> {
+        let main = project_folder(project);
+        let barred = Git::new(&*self.seams.copies)
+            .yes(&main, &["show-ref", "--verify", "--quiet", "refs/heads/cf"])
+            .await
+            .map_err(|crate::git::Failed(said)| Failed::new(CopyFailure::NoGit, said))?;
+        if barred {
+            return Err(Failed::new(
+                CopyFailure::NotTheCopy,
+                "a branch named cf stands where every copy's branch goes (cf/T-…)",
+            ));
+        }
+        if let Some(root) = self.seams.copies.root() {
+            let folder = copies_folder(&root, project);
+            if folder.symlink_metadata().is_ok() && !folder.is_dir() {
+                return Err(Failed::new(
+                    CopyFailure::NotTheCopy,
+                    format!("{} is no folder", folder.display()),
+                ));
+            }
+        }
+        self.copies_folder_made(project).await.map(drop)
     }
 
     /// Whether `message`, the next for `participant`'s window, may go: a handed feature's
