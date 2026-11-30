@@ -579,7 +579,11 @@ for (const [label, shell] of shells) {
         publish('3.0.7', { latest: documentOf('3.0.7', needs('99.0')) })
         try {
           const own = '/releases/download/v3.0.7/latest.json'
-          const checked = [own, '/releases/download/v3.0.7/SHA256SUMS', '/releases/download/v3.0.7/SHA256SUMS.sig']
+          const checked = [
+            own,
+            '/releases/download/v3.0.7/SHA256SUMS',
+            '/releases/download/v3.0.7/SHA256SUMS.sig',
+          ]
           for (const [args, env, asked] of [
             [[], {}, ['/feeds/stable/latest.json', ...checked]],
             [['--version', '3.0.7'], {}, checked],
@@ -636,14 +640,28 @@ for (const [label, shell] of shells) {
           // A latest.json the signed list does not list as it is judges nothing.
           publish('3.0.7', {
             latest: documentOf('3.0.7', needs('10.0.26100')),
-            sums: sumsOf({ [setupName('3.0.7')]: 'other bytes', 'latest.json': documentOf('3.0.7', needs('10.0.19045')) }),
+            sums: sumsOf({
+              [setupName('3.0.7')]: 'other bytes',
+              'latest.json': documentOf('3.0.7', needs('10.0.19045')),
+            }),
             listsLatest: false,
           })
           const swapped = freshCase([[RUNNING, `$running = '10.0.19045'`]])
-          assertRefused(swapped, await install(swapped), /latest\.json is not the file 3\.0\.7's SHA256SUMS lists/)
-          publish('3.0.7', { sums: sumsOf({ [setupName('3.0.7')]: 'other bytes' }), listsLatest: false })
+          assertRefused(
+            swapped,
+            await install(swapped),
+            /latest\.json is not the file 3\.0\.7's SHA256SUMS lists/,
+          )
+          publish('3.0.7', {
+            sums: sumsOf({ [setupName('3.0.7')]: 'other bytes' }),
+            listsLatest: false,
+          })
           const unlisted = freshCase([[RUNNING, `$running = '10.0.19045'`]])
-          assertRefused(unlisted, await install(unlisted), /3\.0\.7's SHA256SUMS lists no latest\.json/)
+          assertRefused(
+            unlisted,
+            await install(unlisted),
+            /3\.0\.7's SHA256SUMS lists no latest\.json/,
+          )
         } finally {
           Object.assign(files, feedOf('/feeds', 'stable', '3.0.7'))
           publish('3.0.7')
