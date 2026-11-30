@@ -4,10 +4,16 @@
 #     curl -fsSL https://consensflow.ngvoicu.dev/install.sh | sh
 #     curl -fsSL https://consensflow.ngvoicu.dev/install.sh | sh -s -- --alpha
 #
-# It reads the release from the update feed the app reads (feed-stable, or
-# feed-alpha with --alpha), or takes the one --version names, and installs
+# It reads the release from the update feed the app reads (stable/latest.json,
+# or alpha/latest.json with --alpha, on the feeds branch of the repository), or takes the one --version names, and installs
 # nothing until every check below has passed:
 #
+# - this Mac's macOS is at least the oldest the release opens on, as its
+#   latest.json declares it (the release's own file, which its signed
+#   SHA256SUMS lists, never the feed's copy of it) and as the app in its DMG
+#   needs it: the highest of its Info.plist's LSMinimumSystemVersion and
+#   LSMinimumSystemVersionByArchitecture and the deployment target of each
+#   program in it;
 # - the release's SHA256SUMS carries a minisign signature by ConsensFlow's
 #   update key (the key below, the one the app's updater holds), whose trusted
 #   comment names that release: ConsensFlow_<version>_SHA256SUMS;
@@ -86,6 +92,8 @@ Environment (each the same as its option, where it has one):
                                  of /Applications or ~/Applications
   CONSENSFLOW_RELEASES_URL=URL   where the releases are, by default
                                  https://github.com/ngvoicu/consensflow/releases
+  CONSENSFLOW_FEEDS_URL=URL      where the update feeds are, by default
+                                 https://raw.githubusercontent.com/ngvoicu/consensflow/refs/heads/feeds
 
 Uninstall: quit ConsensFlow and move ConsensFlow.app from /Applications (or
 ~/Applications) to the Trash. Your projects, boards and settings stay in
@@ -145,6 +153,70 @@ newer_than() {
         BEGIN { exit !(order(a, b) > 0) }'
 }
 # version order: end
+
+# The text at the key path $1 (dotted) of the JSON document $2, as plutil reads JSON: the
+# value there, and only where it is text; nothing where there is none, or it is no text.
+text_at() {
+    [ "$("$plutil" -type "$1" "$2" 2>/dev/null || true)" = string ] || return 0
+    "$plutil" -extract "$1" raw -o - "$2" 2>/dev/null || true
+}
+
+# What the release's latest.json $1 declares as the oldest macOS it opens on, read as the app
+# reads it (app/src-tauri/src/updates/floor.rs): consensflow.minimum_system.macos. Nothing where
+# it declares none (a release from before the field); "?" where something is declared there
+# that is no minimum's text.
+declared_minimum() {
+    for keypath in consensflow consensflow.minimum_system; do
+        kind=$("$plutil" -type "$keypath" "$1" 2>/dev/null) || return 0
+        [ "$kind" = dictionary ] || { echo '?'; return 0; }
+    done
+    kind=$("$plutil" -type consensflow.minimum_system.macos "$1" 2>/dev/null) || return 0
+    [ "$kind" = string ] || { echo '?'; return 0; }
+    minimum=$("$plutil" -extract consensflow.minimum_system.macos raw -o - "$1" 2>/dev/null || true)
+    echo "${minimum:-?}"
+}
+
+# Whether the macOS version $1 is at least the minimum $2, by their numbers, a missing one
+# counting as 0, as the app holds an update to it (app/src-tauri/src/updates/floor.rs): the
+# minimum is one to three parts of one to nine digits, as the release tools write it; of the
+# Mac's version, the dotted digits it begins with count (14.6-beta is 14.6). Ends 0 where it is,
+# 1 where it is not, 2 where the Mac's version cannot be read so, and 3 where the minimum cannot.
+at_least() {
+    LC_ALL=C "$awk" -v have="$1" -v need="$2" '
+        function numbers(text, out,    n, i) {
+            n = split(text, out, ".")
+            if (n == 0) return 0
+            for (i = 1; i <= n; i++) if (out[i] !~ /^[0-9]+$/ || length(out[i]) > 9) return 0
+            return n
+        }
+        BEGIN {
+            m = numbers(need, want)
+            if (m == 0 || m > 3) exit 3
+            match(have, /^[0-9.]*/)
+            h = numbers(substr(have, 1, RLENGTH), got)
+            if (h == 0) exit 2
+            n = h > m ? h : m
+            for (i = 1; i <= n; i++) {
+                a = i <= h ? got[i] + 0 : 0
+                b = i <= m ? want[i] + 0 : 0
+                if (a != b) exit !(a > b)
+            }
+            exit 0
+        }'
+}
+
+# Refuses unless this Mac's macOS ($host) is at least the minimum $1 ("?" where what is
+# declared is no minimum's text) that $3 declares for $2: a release that would not open here
+# is worse than one refused. $4 says, after "or later", where the minimum was read.
+hold_to_minimum() {
+    if at_least "$host" "$1"; then return 0; else floor=$?; fi
+    page="See $releases/tag/v$version to check that this Mac can open it."
+    case $floor in
+        1) refuse "$2 needs macOS $1 or later$4. This Mac has macOS $host." ;;
+        2) refuse "$2 needs macOS $1 or later$4, and this Mac's macOS version could not be read (sw_vers -productVersion said '$host'). $page" ;;
+        *) refuse "the oldest macOS $2 opens on could not be read from $3. $page" ;;
+    esac
+}
 
 # The one JavaScript (osascript -l JavaScript) that looks at the running apps. It
 # takes the mode (quit or count), the bundle identifier, the folder of the app
@@ -426,7 +498,7 @@ main() {
     readlink=/usr/bin/readlink sed=/usr/bin/sed shasum=/usr/bin/shasum
     stat=/usr/bin/stat tr=/usr/bin/tr uname=/usr/bin/uname
     mount=/sbin/mount sysctl=/usr/sbin/sysctl spctl=/usr/sbin/spctl
-    plistbuddy=/usr/libexec/PlistBuddy
+    plistbuddy=/usr/libexec/PlistBuddy plutil=/usr/bin/plutil sw_vers=/usr/bin/sw_vers find=/usr/bin/find
     # system tools: end
     quit_wait=120
     inside="This shell runs inside ConsensFlow, and quitting ConsensFlow would end the install too. Run this from Terminal or another terminal app."
@@ -436,6 +508,8 @@ main() {
     official=https://github.com/ngvoicu/consensflow/releases
     releases="${CONSENSFLOW_RELEASES_URL:-$official}"
     releases="${releases%/}"
+    feeds="${CONSENSFLOW_FEEDS_URL:-https://raw.githubusercontent.com/ngvoicu/consensflow/refs/heads/feeds}"
+    feeds="${feeds%/}"
     channel="${CONSENSFLOW_CHANNEL:-stable}"
     version="${CONSENSFLOW_VERSION:-}"
     named="$version"
@@ -479,7 +553,7 @@ main() {
     if [ "$("$sysctl" -n hw.optional.arm64 2>/dev/null || echo 0)" != 1 ]; then
         refuse "ConsensFlow for Mac is made for Apple silicon (M1 and later); this Mac has an Intel processor."
     fi
-    for tool in "$curl" "$shasum" "$od" "$osascript" "$hdiutil" "$codesign" "$ditto" "$awk" "$stat" "$mount"; do
+    for tool in "$curl" "$shasum" "$od" "$osascript" "$hdiutil" "$codesign" "$ditto" "$awk" "$stat" "$mount" "$plutil" "$sw_vers" "$find" "$tr"; do
         command -v "$tool" >/dev/null 2>&1 || refuse "this Mac has no ${tool##*/}, which the install needs."
     done
 
@@ -518,9 +592,10 @@ main() {
     remove_stale_runs
 
     if [ -z "$version" ]; then
-        feed="$releases/download/feed-$channel/latest.json"
+        feed="$feeds/$channel/latest.json"
         fetch "$feed" "$tmp/latest.json" || refuse "could not read the $channel update feed at $feed."
-        version=$("$sed" -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$tmp/latest.json" | "$head" -n 1)
+        # The document's own version, at its top: never one inside another of its fields.
+        version=$(text_at version "$tmp/latest.json")
         case "$version" in
             [0-9]*) ;;
             *) refuse "the $channel update feed at $feed names no version." ;;
@@ -540,27 +615,46 @@ main() {
     signed="ConsensFlow_${version}_SHA256SUMS"
     dmg="ConsensFlow_${version}_aarch64.dmg"
 
+    # The release's own latest.json says the oldest macOS it opens on, and the signed SHA256SUMS
+    # lists it, so the minimum is judged from that file and never from the feed's copy, which
+    # could say less of a release it names. Nothing is downloaded of the app before it is judged.
+    document="$release/latest.json"
+    fetch "$document" "$tmp/release.json" ||
+        refuse "could not download $document, which says the oldest macOS $version opens on: is $version a release of ConsensFlow?"
+    said=$(text_at version "$tmp/release.json")
+    [ "$said" = "$version" ] || refuse "$document names ${said:-no version}, not $version."
     fetch "$release/SHA256SUMS" "$tmp/SHA256SUMS" || refuse "could not download $release/SHA256SUMS: is $version a release of ConsensFlow?"
     fetch "$release/SHA256SUMS.sig" "$tmp/SHA256SUMS.sig" ||
         refuse "ConsensFlow $version has no signed SHA256SUMS, so its files cannot be checked here: releases before 3.0.7-alpha.1 have none. Download it from $releases/tag/v$version; releases from 3.0.7-alpha.1 on install from here."
-    # The check reads SHA256SUMS once, and answers the hash it lists for the DMG
-    # from the very bytes whose signature it checked; it must end well and say so.
+    # The check reads SHA256SUMS once, and answers the hashes it lists for latest.json and the
+    # DMG from the very bytes whose signature it checked; it must end well and say so.
     if checked=$("$osascript" -l JavaScript "$tmp/verify.js" "$key" "$("$cat" "$tmp/SHA256SUMS.sig")" \
-        "$("$od" -An -tx1 -v "$tmp/SHA256SUMS" | "$tr" -d ' \n')" "$signed" "$dmg" 2>&1 </dev/null); then
+        "$("$od" -An -tx1 -v "$tmp/SHA256SUMS" | "$tr" -d ' \n')" "$signed" latest.json "$dmg" 2>&1 </dev/null); then
         status=0
     else
         status=$?
     fi
     case "$status:$checked" in
         "0:ok "*) expected=${checked#ok } ;;
-        "0:refused: lists no"*) refuse "$version's SHA256SUMS lists no $dmg." ;;
+        "0:refused: lists no"*) refuse "$version's SHA256SUMS lists no ${checked#refused: lists no }." ;;
         0:*) refuse "the signature of $version's SHA256SUMS does not hold: ${checked#refused: }" ;;
         *) refuse "the check of $version's SHA256SUMS ended with status $status: $checked" ;;
     esac
-    case "$expected" in
-        "" | *[!0-9a-f]*) refuse "$version's SHA256SUMS lists no $dmg." ;;
-    esac
-    [ "${#expected}" -eq 64 ] || refuse "$version's SHA256SUMS lists no $dmg."
+    listed_document=${expected%% *}
+    expected=${expected#* }
+    for hash in "$listed_document" "$expected"; do
+        case "$hash" in
+            "" | *[!0-9a-f]*) refuse "$version's SHA256SUMS lists no $dmg." ;;
+        esac
+        [ "${#hash}" -eq 64 ] || refuse "$version's SHA256SUMS lists no $dmg."
+    done
+    got=$("$shasum" -a 256 "$tmp/release.json" | "$awk" '{ print $1 }')
+    [ "$got" = "$listed_document" ] || refuse "latest.json is not the file $version's SHA256SUMS lists: its SHA-256 is $got, and the signed list says $listed_document."
+    host=$("$sw_vers" -productVersion 2>/dev/null || true)
+    minimum=$(declared_minimum "$tmp/release.json")
+    if [ -n "$minimum" ]; then
+        hold_to_minimum "$minimum" "ConsensFlow $version" "$document" ", as $document says"
+    fi
     say "SHA256SUMS is signed by ConsensFlow's update key, for $version"
     say "downloading $dmg"
     fetch "$release/$dmg" "$tmp/$dmg" || refuse "could not download $release/$dmg."
@@ -579,6 +673,11 @@ main() {
     mounted="$tmp/volume"
     [ -d "$mounted/ConsensFlow.app" ] || refuse "$dmg holds no ConsensFlow.app."
     check_app "$mounted/ConsensFlow.app" "the app in $dmg"
+    # The app's own floor, which its signature seals and its files make: the highest of its
+    # Info.plist's LSMinimumSystemVersion, every LSMinimumSystemVersionByArchitecture, and the
+    # deployment target of each program in it (a Mach-O's LC_BUILD_VERSION, each architecture's
+    # slice of a fat one). None of them is a minimum the feed's word could lower.
+    hold_bundle_to_its_minimum "$mounted/ConsensFlow.app" "the app in $dmg"
 
     # The copy that goes in is made beside the installed app, and checked again
     # there: what is moved into place is what was checked, whatever happened to
@@ -617,6 +716,110 @@ main() {
     say "ConsensFlow $version is installed in $dest. Open it from there or with: open \"$dest\""
 }
 
+# The deployment targets that the Mach-O file $1 holds, from its slices' load commands, one
+# "<version> <where>" a line: macOS's LC_BUILD_VERSION (minos) and LC_VERSION_MIN_MACOSX. Read
+# from the file's bytes with od and awk, since the tools that print them (otool, vtool) come
+# with the developer tools, which a Mac may not have. Nothing for a file that is no Mach-O; the
+# one word "unreadable" where it is one and cannot be read (a load-command area past 256 KiB, a
+# 64-bit fat header, a slice that is not a Mach-O).
+macho_targets() {
+    magic=$("$od" -An -v -tx1 -N4 "$1" 2>/dev/null | "$tr" -d ' \n')
+    case "$magic" in
+        feedface | feedfacf | cefaedfe | cffaedfe | cafebabe | bebafeca | cafebabf) ;;
+        *) return 0 ;;
+    esac
+    slice_targets "$1" 0 0
+}
+
+# The same for the slice of $1 at byte $2 ($3 is 1 inside a fat file: no fat file within one).
+slice_targets() {
+    "$od" -An -v -tu4 -j "$2" -N 262144 "$1" 2>/dev/null | LC_ALL=C "$awk" -v inside="$3" '
+        function swap(x) {
+            return (x % 256) * 16777216 + (int(x / 256) % 256) * 65536 + (int(x / 65536) % 256) * 256 + int(x / 16777216) % 256
+        }
+        function release(v) { return int(v / 65536) "." (int(v / 256) % 256) ((v % 256) ? "." (v % 256) : "") }
+        { for (i = 1; i <= NF; i++) w[n++] = $i + 0 }
+        END {
+            magic = w[0]
+            if (magic == 3199925962) {
+                if (inside) { print "unreadable"; exit }
+                count = swap(w[1])
+                if (count < 1 || count > 16) { print "unreadable"; exit }
+                for (k = 0; k < count; k++) print "slice " swap(w[2 + 5 * k + 2])
+                exit
+            }
+            if (magic == 3199925963) { print "unreadable"; exit }
+            if (magic != 4277009103 && magic != 4277009102) { print "unreadable"; exit }
+            head = (magic == 4277009103) ? 8 : 7
+            commands = w[4]
+            bytes = w[5]
+            if (head * 4 + bytes > n * 4) { print "unreadable"; exit }
+            at = head
+            for (c = 0; c < commands; c++) {
+                kind = w[at]; size = w[at + 1]
+                if (size < 8 || size % 4 != 0) { print "unreadable"; exit }
+                if (kind == 50 && w[at + 2] == 1) print release(w[at + 3]) " LC_BUILD_VERSION"
+                if (kind == 36) print release(w[at + 2]) " LC_VERSION_MIN_MACOSX"
+                at += size / 4
+            }
+        }' | while IFS= read -r line; do
+        case "$line" in
+            "slice "*) slice_targets "$1" "${line#slice }" 1 ;;
+            *) printf '%s\n' "$line" ;;
+        esac
+    done
+}
+
+# The highest of the macOS versions on the lines of $1 ("<version> <where>"), as "<version> <where>":
+# one that is no minimum's text is the highest there is, for it is refused whatever the Mac is.
+highest_of() {
+    best=""
+    where=""
+    while IFS=' ' read -r number source; do
+        [ -n "$number" ] || continue
+        case "$best" in *[!0-9.]*) break ;; esac
+        if [ -z "$best" ]; then
+            best=$number; where=$source
+        elif at_least "$number" "$best"; then
+            [ "$number" = "$best" ] || { best=$number; where=$source; }
+        else
+            case $? in
+                1) ;;
+                *) best=$number; where=$source; break ;;
+            esac
+        fi
+    done < "$1"
+    [ -z "$best" ] || echo "$best $where"
+}
+
+# Refuses unless this Mac's macOS ($host) is at least what the app at $1 ($2 in the words) needs:
+# the highest minimum its own files give. Nothing is replaced for a Mac it would not open on.
+hold_bundle_to_its_minimum() {
+    plist="$1/Contents/Info.plist"
+    list="$tmp/minimums"
+    : > "$list"
+    if bundled=$("$plistbuddy" -c 'Print :LSMinimumSystemVersion' "$plist" 2>/dev/null); then
+        printf '%s its LSMinimumSystemVersion\n' "${bundled:-?}" >> "$list"
+    fi
+    if architectures=$("$plistbuddy" -c 'Print :LSMinimumSystemVersionByArchitecture' "$plist" 2>/dev/null); then
+        printf '%s\n' "$architectures" | "$awk" -F' = ' '/ = / { gsub(/^ +/, "", $1); print ($2 == "" ? "?" : $2) " its LSMinimumSystemVersionByArchitecture (" $1 ")" }' >> "$list"
+    fi
+    "$find" "$1" -type f > "$tmp/bundle-files"
+    while IFS= read -r file; do
+        macho_targets "$file" > "$tmp/targets" || true
+        while IFS= read -r line; do
+            case "$line" in
+                "") ;;
+                unreadable) refuse "$2 holds a program whose deployment target could not be read ($file), so what macOS it opens on is not known. $releases/tag/v$version" ;;
+                *) printf '%s its executable'"'"'s deployment target (%s, %s)\n' "${line%% *}" "${line#* }" "${file#"$1"/}" >> "$list" ;;
+            esac
+        done < "$tmp/targets"
+    done < "$tmp/bundle-files"
+    top=$(highest_of "$list")
+    [ -n "$top" ] || return 0
+    hold_to_minimum "${top%% *}" "$2" "${top#* }" " (${top#* })"
+}
+
 # Refuses unless the app at $1 ($2 in the words) is the version asked for ($3
 # where it is given: the one the app says, for an app that is only to be whole),
 # its code signature holds, it is ConsensFlow's under its Developer ID, and
@@ -645,8 +848,9 @@ write_verifier() {
 // over the BLAKE2b-512 (RFC 7693) of the file, and its global signature over
 // the signature and the trusted comment. Written out here because no tool a
 // Mac ships checks Ed25519. run(argv) takes the key's base64 line, the .sig
-// file's text, the file's bytes in hex and the trusted comment's file name it
-// must have, and answers "ok", or "refused: " and why.
+// file's text, the file's bytes in hex, the trusted comment's file name it
+// must have, and the names of the files it must list, and answers "ok" and the
+// hash it lists for each, or "refused: " and why.
 
 const P = 2n ** 255n - 19n;
 const L = 2n ** 252n + 27742317777372353535851937790883648493n;
@@ -1032,14 +1236,19 @@ function listedHash(file, name) {
 }
 
 function run(argv) {
-  if (argv.length !== 5) return "refused: the check takes a key, a signature, a file in hex, its name and the name of the file it lists";
+  if (argv.length < 5) return "refused: the check takes a key, a signature, a file in hex, its name and the names of the files it lists";
   const file = fromHex(argv[2]);
   if (file === null) return "refused: the file is not hex";
   try {
     const problem = checkMinisign(argv[0], argv[1], file, argv[3]);
     if (problem !== null) return `refused: ${problem}`;
-    const hash = listedHash(file, argv[4]);
-    return hash === null ? `refused: lists no ${argv[4]}` : `ok ${hash}`;
+    const hashes = [];
+    for (const name of argv.slice(4)) {
+      const hash = listedHash(file, name);
+      if (hash === null) return `refused: lists no ${name}`;
+      hashes.push(hash);
+    }
+    return `ok ${hashes.join(" ")}`;
   } catch (error) {
     return `refused: ${error}`;
   }

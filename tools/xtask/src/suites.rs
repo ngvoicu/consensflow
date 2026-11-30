@@ -486,17 +486,18 @@ mod tests {
     /// The live matrix's program, which CI runs in a job of its own.
     const MATRIX: &str = "live_matrix";
 
-    /// The live matrix on the rig's stand-ins runs in a job of its own on both platforms, in
-    /// thirds, nextest's partitions of its cases by count (T-1195, T-1207: halves passed 6 minutes
-    /// once the Devin and Codex seats came in): its 56 cases took 601 s 4 at
-    /// a time on a Mac as a step of the checks job (T-1184), and 6 at a time lost two of them on
-    /// Windows. Its cases take turns in one process (`cf_e2e::serial`), so the step runs them
-    /// under nextest, each a process of its own and a board of its own (a home, a daemon, its
-    /// ports), several at once; never the ignored cases, which are the real harnesses' and those
-    /// run on request. The gate waits for the job, and no step of the checks job runs the
-    /// matrix besides.
+    /// The live matrix on the rig's stand-ins runs in a job of its own: on Windows in thirds,
+    /// nextest's partitions of its cases by count (T-1195, T-1207: halves passed 6 minutes
+    /// once the Devin and Codex seats came in), and on the Mac in one job, since GitHub runs
+    /// five macOS jobs of an account at once and each part builds again (T-2475). Its 56 cases
+    /// took 601 s 4 at a time on a Mac as a step of the checks job (T-1184), and 6 at a time
+    /// lost two of them on Windows. Its cases take turns in one process (`cf_e2e::serial`), so
+    /// the step runs them under nextest, each a process of its own and a board of its own (a
+    /// home, a daemon, its ports), several at once; never the ignored cases, which are the
+    /// real harnesses' and those run on request. The gate waits for the job, and no step of
+    /// the checks job runs the matrix besides.
     #[test]
-    fn ci_runs_the_live_matrix_in_a_job_of_its_own_in_thirds_its_cases_side_by_side() {
+    fn ci_runs_the_live_matrix_in_a_job_of_its_own_each_case_once_on_each_platform() {
         let jobs = jobs(&workflow());
         let job = |id: &str| {
             jobs.iter()
@@ -505,11 +506,21 @@ mod tests {
                 .unwrap_or_else(|| panic!("ci.yml has no {id} job"))
         };
         let matrix = job("live-matrix");
-        assert_eq!(listed(matrix, "os"), ["macos-latest", "windows-latest"]);
         assert_eq!(
-            listed(matrix, "part"),
-            ["1/3", "2/3", "3/3"],
-            "each third of the cases, once"
+            included(matrix),
+            [
+                "macos-latest, 1/1",
+                "windows-latest, 1/3",
+                "windows-latest, 2/3",
+                "windows-latest, 3/3",
+            ],
+            "each part of each platform's cases once, and nothing besides"
+        );
+        assert!(
+            !matrix
+                .iter()
+                .any(|line| line.starts_with("os: [") || line.starts_with("part: [")),
+            "the parts are the included ones alone: {matrix:?}"
         );
         let program = format!("--test {MATRIX}");
         assert!(
@@ -649,6 +660,20 @@ mod tests {
         jobs
     }
 
+    /// The jobs a matrix's `include` lists, as `os, part` each, in its order.
+    fn included(lines: &[String]) -> Vec<String> {
+        lines
+            .iter()
+            .filter_map(|line| line.strip_prefix("- { os: ")?.strip_suffix(" }"))
+            .map(|entry| {
+                let (os, part) = entry
+                    .split_once(", part: ")
+                    .unwrap_or_else(|| panic!("an included job names its os and part: {entry}"));
+                format!("{os}, {}", part.trim_matches('\''))
+            })
+            .collect()
+    }
+
     /// The items of a flow list, `[a, 'b']`, after `key: ` in one of `lines`.
     fn listed(lines: &[String], key: &str) -> Vec<String> {
         let line = lines
@@ -743,7 +768,7 @@ mod tests {
         assert!(
             has(
                 "workspace",
-                "- run: cargo test --workspace --exclude app --exclude cf-e2e --exclude cf-publish"
+                "run: cargo test --workspace --exclude app --exclude cf-e2e --exclude cf-engine --exclude cf-harness --exclude cf-publish"
             ),
             "the workspace's job leaves cf-publish to its own"
         );
@@ -818,26 +843,134 @@ mod tests {
         let jobs = jobs(&workflow());
         let (_, workspace) = jobs
             .iter()
-            .find(|(_, lines)| {
-                lines
-                    .iter()
-                    .any(|line| line.starts_with("- run: cargo test --workspace "))
-            })
-            .expect("no job runs cargo test --workspace");
-        let at = |wanted: &str| workspace.iter().position(|line| line == wanted);
-        let tests =
-            at("- run: cargo test --workspace --exclude app --exclude cf-e2e --exclude cf-publish");
-        let host = at("run: cargo xtask conpty --into app/src-tauri/target/debug");
-        assert!(
-            host.is_some_and(|host| tests.is_some_and(|tests| host < tests)),
-            "{workspace:?}"
+            .find(|(id, _)| id == "workspace")
+            .expect("ci.yml has no workspace job");
+        let host = workspace
+            .iter()
+            .position(|line| line == "run: cargo xtask conpty --into app/src-tauri/target/debug")
+            .expect("the workspace job puts the console host");
+        assert_eq!(
+            workspace[host - 1],
+            "- if: runner.os == 'Windows'",
+            "on Windows only, and for every part: {workspace:?}"
         );
-        let condition = host.and_then(|host| workspace.get(host - 1));
-        assert!(
-            condition.is_some_and(|line| line == "- if: runner.os == 'Windows'"),
-            "{workspace:?}"
-        );
+        for (_, at) in workspace_test_steps(workspace) {
+            assert!(host < at, "the console host is there first: {workspace:?}");
+        }
         assert_eq!(listed(workspace, "os"), ["macos-latest", "windows-latest"]);
+    }
+
+    /// The workspace job's `cargo test` steps: the part each is for, and where it is.
+    fn workspace_test_steps(workspace: &[String]) -> Vec<(String, usize)> {
+        let found: Vec<(String, usize)> = workspace
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| line.starts_with("run: cargo test "))
+            .map(|(at, _)| {
+                let part = workspace[at - 1]
+                    .strip_prefix("- if: matrix.part == '")
+                    .and_then(|rest| rest.strip_suffix('\''))
+                    .unwrap_or_else(|| panic!("each test step is one part's: {workspace:?}"));
+                (part.to_owned(), at)
+            })
+            .collect();
+        assert!(!found.is_empty(), "no test step: {workspace:?}");
+        found
+    }
+
+    /// The workspace's tests run in two jobs a platform (T-2475: one job ran 50 minutes, the
+    /// longest of the run). Between its parts, each on each platform, every package of the
+    /// workspace but the three with jobs of their own (the app, cf-e2e, cf-publish) runs once: a
+    /// part names packages, and the other is the workspace without them, so that a crate
+    /// added to the workspace runs in it, not in neither.
+    #[test]
+    fn ci_runs_each_workspace_package_in_one_part_of_the_workspace_job() {
+        let jobs = jobs(&workflow());
+        let (_, workspace) = jobs
+            .iter()
+            .find(|(id, _)| id == "workspace")
+            .expect("ci.yml has no workspace job");
+        let parts = listed(workspace, "part");
+        let steps = workspace_test_steps(workspace);
+        let mut stepped: Vec<&String> = steps.iter().map(|(part, _)| part).collect();
+        stepped.sort();
+        let mut named = parts.iter().collect::<Vec<_>>();
+        named.sort();
+        assert_eq!(
+            stepped, named,
+            "each part has one test step, and only parts do"
+        );
+        let mut picked: Vec<String> = Vec::new();
+        let mut excluded: Vec<Vec<String>> = Vec::new();
+        for (_, at) in &steps {
+            let words: Vec<&str> = workspace[*at]["run: cargo test ".len()..]
+                .split_whitespace()
+                .collect();
+            if words.first() == Some(&"--workspace") {
+                excluded.push(
+                    words[1..]
+                        .chunks(2)
+                        .map(|pair| match pair {
+                            ["--exclude", name] => (*name).to_owned(),
+                            other => panic!("the rest only excludes: {other:?}"),
+                        })
+                        .collect(),
+                );
+            } else {
+                picked.extend(words.chunks(2).map(|pair| match pair {
+                    ["-p", name] => (*name).to_owned(),
+                    other => panic!("a part names its packages as -p NAME: {other:?}"),
+                }));
+            }
+        }
+        let [rest] = &excluded[..] else {
+            panic!("one part is the workspace without the others' packages: {excluded:?}")
+        };
+        let mut left: Vec<String> = picked.clone();
+        left.extend(["app", "cf-e2e", "cf-publish"].map(str::to_owned));
+        left.sort();
+        let mut rest = rest.clone();
+        rest.sort();
+        assert_eq!(
+            rest, left,
+            "the rest excludes just what the other parts run, and the three with jobs of their own"
+        );
+        let mut once = picked.clone();
+        once.sort();
+        once.dedup();
+        assert_eq!(
+            once.len(),
+            picked.len(),
+            "no package in two parts: {picked:?}"
+        );
+        let names = workspace_packages();
+        for name in &picked {
+            assert!(
+                names.contains(name),
+                "{name} is no package of the workspace"
+            );
+        }
+    }
+
+    /// The names of the workspace's packages, from the manifests its members have.
+    fn workspace_packages() -> Vec<String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let manifest = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+        manifest
+            .lines()
+            .skip_while(|line| *line != "members = [")
+            .skip(1)
+            .take_while(|line| *line != "]")
+            .map(|line| {
+                let member = line.trim().trim_end_matches(',').trim_matches('"');
+                let own = fs::read_to_string(root.join(member).join("Cargo.toml")).unwrap();
+                own.lines()
+                    .find_map(|line| line.strip_prefix("name = \""))
+                    .and_then(|name| name.strip_suffix('"'))
+                    .unwrap_or_else(|| panic!("{member} has no name"))
+                    .to_owned()
+            })
+            .collect()
     }
 
     /// The check a release and a branch rule trust, `gate (<os>)`: it waits for

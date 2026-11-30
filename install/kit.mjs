@@ -265,10 +265,29 @@ export async function serve(files) {
  * The files of a scripted release `version` under `releases` (a path such as
  * "/releases"): `artifacts` (`{ name: bytes }`), their SHA256SUMS, and its
  * signature by `key` unless `signature` says otherwise (null for none, or a
- * function of the SHA256SUMS text and the default signature giving another).
+ * function of the SHA256SUMS text and the default signature giving another);
+ * and its latest.json, the document a feed that names the release is a copy of:
+ * documentOf(version) unless `latest` gives other text (null for none).
  */
-export function scriptedRelease(releases, version, artifacts, key, { sums, signature } = {}) {
-  const text = sums ?? sumsOf(artifacts)
+export function scriptedRelease(
+  releases,
+  version,
+  artifacts,
+  key,
+  { sums, signature, latest, listsLatest = true } = {},
+) {
+  const document = latest === undefined ? documentOf(version) : latest
+  // The release's SHA256SUMS lists its latest.json, as the publisher's does (the installers judge
+  // what a release needs of the machine by it). Sums given as text are as given, plus that line
+  // unless `listsLatest` is false.
+  const listed = document !== null && listsLatest ? sumsOf({ 'latest.json': document }) : ''
+  // (A list a release really published already names it: never twice.)
+  const text =
+    sums === undefined
+      ? sumsOf(artifacts) + listed
+      : listsLatest && !/[ \t]\*?latest\.json$/m.test(sums)
+        ? sums + listed
+        : sums
   const made = key.sign(Buffer.from(text, 'latin1'), signedName(version))
   const sig =
     signature === undefined
@@ -281,17 +300,29 @@ export function scriptedRelease(releases, version, artifacts, key, { sums, signa
     out[`${releases}/download/v${version}/${name}`] = bytes
   out[`${releases}/download/v${version}/SHA256SUMS`] = text
   if (sig !== null) out[`${releases}/download/v${version}/SHA256SUMS.sig`] = sig
+  if (document !== null) out[`${releases}/download/v${version}/latest.json`] = document
   return out
 }
 
-/** A feed's latest.json naming `version`, as the update feeds have it. */
-export function feedOf(releases, channel, version) {
-  return {
-    [`${releases}/download/feed-${channel}/latest.json`]: JSON.stringify({
-      version,
-      notes: `ConsensFlow ${version}\n\nNotes that mention "version": "0.0.1" in passing.`,
-      pub_date: '2026-10-27T00:00:00Z',
-      platforms: {},
-    }),
-  }
+/**
+ * A release's latest.json naming `version`, as the release tools write it, with the fields of
+ * `extra` added (`consensflow: { minimum_system: { macos: '15.4' } }`, the oldest system it runs
+ * on, for one).
+ */
+export function documentOf(version, extra = {}) {
+  return JSON.stringify({
+    version,
+    notes: `ConsensFlow ${version}\n\nNotes that mention "version": "0.0.1" in passing.`,
+    pub_date: '2026-10-27T00:00:00Z',
+    platforms: {},
+    ...extra,
+  })
+}
+
+/**
+ * A feed's latest.json naming `version`, as the update feeds have it (a copy of the release's
+ * own, documentOf with `extra`): `feeds` is where the feeds branch is served.
+ */
+export function feedOf(feeds, channel, version, extra = {}) {
+  return { [`${feeds}/${channel}/latest.json`]: documentOf(version, extra) }
 }
