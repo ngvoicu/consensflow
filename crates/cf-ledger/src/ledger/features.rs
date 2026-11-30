@@ -1,9 +1,9 @@
 //! The features' operations, as the daemon calls them.
 
 use super::Ledger;
-use crate::features::{self, NewFeature};
+use crate::features::{self, ChangeBasis, FeatureChange, NewFeature};
 use crate::model::LedgerError;
-use cf_proto::ledger::{MessageView, TaskView};
+use cf_proto::ledger::{MessageView, TaskMoved, TaskView};
 
 impl Ledger {
     /// Opens a feature (`cf feature open`): its task, its row, and its copy's row where the
@@ -35,6 +35,27 @@ impl Ledger {
         reason: &str,
     ) -> Result<TaskView, LedgerError> {
         crate::tasks::fail_task(&mut self.store, project, number, reason)
+    }
+
+    /// What feature `number`'s change is counted from, where it has a made copy.
+    pub fn feature_change_basis(
+        &self,
+        project: i64,
+        number: i64,
+    ) -> Result<Option<ChangeBasis>, LedgerError> {
+        features::change_basis(&self.store, project, number)
+    }
+
+    /// [`Ledger::record_result_by`] of a feature, with what git counted of its change.
+    pub fn record_feature_result_by(
+        &mut self,
+        project: i64,
+        number: i64,
+        by: i64,
+        body: &str,
+        change: Option<&FeatureChange>,
+    ) -> Result<TaskMoved, LedgerError> {
+        crate::tasks::record_feature_result_by(&mut self.store, project, number, by, body, change)
     }
 
     /// Notes a decision on a feature's thread (`cf feature decide`), delivered to nobody.

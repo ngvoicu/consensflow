@@ -130,7 +130,7 @@ pub(super) async fn handle(
         )?;
     }
     match action {
-        TaskAction::Done => done(context, caller, &task, words.unwrap_or_default()),
+        TaskAction::Done => done(context, caller, &task, words.unwrap_or_default()).await,
         TaskAction::Decide => decide(context, caller, &task, words.unwrap_or_default()),
         _ if !may_move(caller, &task.task.requester) => Err(Failure::refuse(
             403,
@@ -275,7 +275,7 @@ fn decide(
 /// the answer names what was still on its way and is withdrawn (`withdrawn`:
 /// its brief, and any answer or note carried on it), and its brief if it was
 /// being typed in and may still land once (`landing`), each as a message.
-fn done(
+async fn done(
     context: &Context,
     caller: &Caller,
     task: &TaskThread,
@@ -295,11 +295,17 @@ fn done(
             ),
         ));
     }
-    let done = context.ledger.borrow_mut().record_result_by(
+    // A feature's one result says what git counts of its change, which only the engine asks.
+    let change = match task.task.feature {
+        Some(_) => (context.counting)(caller.project.id, task.task.number).await?,
+        None => None,
+    };
+    let done = context.ledger.borrow_mut().record_feature_result_by(
         caller.project.id,
         task.task.number,
         caller.participant.id,
         words,
+        change.as_ref(),
     )?;
     (context.kick)();
     let mut answer = Map::new();

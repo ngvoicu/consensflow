@@ -448,12 +448,62 @@ pub(crate) fn overseer_of(store: &Store, feature: &TaskRow) -> Result<Participan
     }
 }
 
+/// What a feature changed, as git counted it (the engine's, which alone runs git): the files
+/// and lines to its branch's head, and what they were counted against, in words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FeatureChange {
+    pub files: u64,
+    pub added: u64,
+    pub removed: u64,
+    pub against: String,
+}
+
+/// What a feature's change is counted from: its copy's folder and branch, the commit it
+/// began at, and what the project's branch was before its first landing, where it has landed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangeBasis {
+    pub folder: String,
+    pub branch: String,
+    pub base: String,
+    pub before_first_landing: Option<String>,
+}
+
+/// [`ChangeBasis`] of feature `number`, where it has a copy that is made.
+pub(crate) fn change_basis(
+    store: &Store,
+    project: i64,
+    number: i64,
+) -> Result<Option<ChangeBasis>, LedgerError> {
+    Ok(store
+        .db
+        .query_row(
+            "SELECT c.folder, c.branch, c.base,
+                    (SELECT l.target_was FROM feature_landing l
+                      WHERE l.feature_id = t.id ORDER BY l.id LIMIT 1) AS before
+               FROM task t
+               JOIN feature f ON f.task_id = t.id
+               JOIN copy c ON c.id = f.copy_id
+              WHERE t.project_id = ? AND t.number = ? AND c.made_at IS NOT NULL",
+            params![project, number],
+            |row| {
+                Ok(ChangeBasis {
+                    folder: row.get("folder")?,
+                    branch: row.get("branch")?,
+                    base: row.get("base")?,
+                    before_first_landing: row.get("before")?,
+                })
+            },
+        )
+        .optional()?)
+}
+
 /// The feature's one result: what the board holds of it, then the owner's words, so that
 /// every owner's result has the same shape.
 pub(crate) fn result_body(
     store: &Store,
     feature: &TaskRow,
     words: &str,
+    change: Option<&FeatureChange>,
 ) -> Result<String, LedgerError> {
     let owner = owner_of(store, feature)?.handle;
     let number = feature.number;
@@ -472,15 +522,19 @@ pub(crate) fn result_body(
          Checked: {checked}.\n\
          \n\
          {words}",
-        changed = changed(store, feature)?,
+        changed = changed(store, feature, change)?,
         under = tasks_under(store, feature)?,
         landed = landed(store, feature)?,
         checked = checked(store, feature)?,
     ))
 }
 
-/// Where the feature's change is. Its files and lines are the engine's to count in git.
-fn changed(store: &Store, feature: &TaskRow) -> Result<String, LedgerError> {
+/// Where the feature's change is, and how much of it there is where git counted it.
+fn changed(
+    store: &Store,
+    feature: &TaskRow,
+    change: Option<&FeatureChange>,
+) -> Result<String, LedgerError> {
     let (folder, branch, because): (Option<String>, Option<String>, Option<String>) =
         store.db.query_row(
             "SELECT c.folder, c.branch, f.no_copy_because FROM feature f
@@ -490,9 +544,17 @@ fn changed(store: &Store, feature: &TaskRow) -> Result<String, LedgerError> {
         )?;
     Ok(match (because, folder, branch) {
         (Some(because), _, _) => format!("no branch: {because}."),
-        (None, Some(folder), Some(branch)) => {
-            format!("on {branch} in {folder} (its files and lines: not read).")
-        }
+        (None, Some(folder), Some(branch)) => match change {
+            Some(change) => format!(
+                "on {branch} in {folder}: {files} {noun}, {added} lines added, {removed} removed, against {against}.",
+                files = change.files,
+                noun = if change.files == 1 { "file" } else { "files" },
+                added = change.added,
+                removed = change.removed,
+                against = change.against,
+            ),
+            None => format!("on {branch} in {folder} (its files and lines: not read)."),
+        },
         (None, _, _) => "not read (its branch and folder are not made yet).".to_owned(),
     })
 }

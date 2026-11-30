@@ -118,3 +118,58 @@ find = '''    // A refusal too may have written: a feature that failed in its ma
 replace = '''    let task = opened?;
     (context.kick)();
 '''
+
+[[plant]]
+name = "leads join: a feature's count takes in what the project did"
+meant = "a_features_result_counts_its_change_against_the_projects_branch"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_features_result_counts_its_change_against_the_projects_branch"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/feature.rs"
+find = '''    let range = format!("{target}...{head}");
+'''
+replace = '''    let range = format!("{target}..{head}");
+'''
+
+[[plant]]
+name = "leads join: a landed feature's count is against the branch as it is now"
+meant = "a_landed_features_result_counts_against_what_the_project_was_before_its_first_landing"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_landed_features_result_counts_against_what_the_project_was_before_its_first_landing"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/feature.rs"
+find = '''    let target = match &basis.before_first_landing {
+'''
+replace = '''    let target = match &basis.before_first_landing.clone().filter(|_| false) {
+'''
+
+[[plant]]
+name = "leads join: a landed feature's count is from its last landing"
+meant = "a_landed_features_result_counts_against_what_the_project_was_before_its_first_landing"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_landed_features_result_counts_against_what_the_project_was_before_its_first_landing"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/features.rs"
+find = '''                      WHERE l.feature_id = t.id ORDER BY l.id LIMIT 1) AS before
+'''
+replace = '''                      WHERE l.feature_id = t.id ORDER BY l.id DESC LIMIT 1) AS before
+'''
+
+[[plant]]
+name = "leads join: a count of where it began does not say so"
+meant = "where_the_projects_branch_cannot_be_read_the_count_is_from_where_the_feature_began"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "where_the_projects_branch_cannot_be_read_the_count_is_from_where_the_feature_began"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/feature.rs"
+find = '''        against: "the commit the feature began at (the project's branch could not be read)"
+'''
+replace = '''        against: "main"
+'''
+
+[[plant]]
+name = "leads join: a feature's result is recorded with no count"
+meant = "a_features_result_says_what_git_counted_of_its_change"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "a_features_result_says_what_git_counted_of_its_change"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/task.rs"
+find = '''        change.as_ref(),
+'''
+replace = '''        change.as_ref().filter(|_| false),
+'''

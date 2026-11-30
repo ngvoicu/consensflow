@@ -311,3 +311,51 @@ async fn a_feature_is_opened_by_the_engine_which_makes_its_copy() {
     );
     assert_eq!(scene.kicks.get(), kicks + 1);
 }
+
+#[tokio::test]
+async fn a_features_result_says_what_git_counted_of_its_change() {
+    let scene = scene();
+    let (_, token) = lead(&scene);
+    let number = open(&scene, &token).await;
+    // The scene's engine makes no copy: named and made as its making would.
+    {
+        let mut ledger = scene.context.ledger.borrow_mut();
+        let copy = ledger.copies(scene.project.id).unwrap()[0].id;
+        ledger
+            .copy_named(
+                copy,
+                &cf_ledger::Named {
+                    folder: "/copies/T".to_owned(),
+                    branch: "cf/T-9".to_owned(),
+                    base: "abc".to_owned(),
+                },
+            )
+            .unwrap();
+        ledger.copy_made(copy, &[]).unwrap();
+    }
+    *scene.change.borrow_mut() = Some(cf_ledger::FeatureChange {
+        files: 1,
+        added: 2,
+        removed: 3,
+        against: "main".to_owned(),
+    });
+
+    let said = task(&scene, &token, number, "done", json!({ "body": "Built." })).await;
+    assert_eq!(said.0, 200, "{said:?}");
+
+    let shown = api(
+        &scene,
+        Method::GET,
+        &format!("/api/tasks/{number}"),
+        &scene.chief,
+        "",
+    )
+    .await;
+    assert!(
+        shown
+            .1
+            .to_string()
+            .contains("on cf/T-9 in /copies/T: 1 file, 2 lines added, 3 removed, against main."),
+        "{shown:?}"
+    );
+}

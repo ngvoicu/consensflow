@@ -88,8 +88,8 @@ pub use chief_model::undo_migration_0028;
 pub use chosen_tier::undo_migration_0030;
 pub use compaction::undo_migration_0020;
 pub use copies::{
-    before_0050, made_by_0050, make_feature, put_brought, put_here, put_landed, put_of, put_under,
-    switch_copies,
+    before_0050, made_by_0050, make_feature, put_brought, put_here, put_landed, put_landed_from,
+    put_of, put_under, switch_copies,
 };
 pub use drawn_items::undo_migration_0032;
 pub use former_handles::undo_migration_0033;

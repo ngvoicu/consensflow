@@ -2,12 +2,17 @@
 //! can have one at all, said before anything is written, and the copy made at the opening, or
 //! before a handed feature's brief is given.
 
+use std::path::Path;
+
 use cf_base::refusal::Refusal;
-use cf_ledger::{MessageView, NewFeature, ParticipantView, ProjectView, TaskView};
+use cf_ledger::{
+    ChangeBasis, FeatureChange, MessageView, NewFeature, ParticipantView, ProjectView, TaskView,
+};
 
 use super::make::Making;
-use super::{CopyFailure, Unready};
+use super::{project_folder, CopyFailure, Unready};
 use crate::dispatcher::Dispatcher;
+use crate::git::Git;
 use crate::seams::EngineError;
 use crate::startup::{Stage, Startup, Why};
 
@@ -71,6 +76,35 @@ impl Dispatcher {
             .task(project.id, task.number)?
             .map(|thread| thread.task);
         made.ok_or_else(|| EngineError::said("unknown-task", format!("no task T-{}", task.number)))
+    }
+
+    /// What git counts of feature `project`'s task `number` as its result says it: the files
+    /// and lines to its branch's head; none where it has no copy or git cannot say.
+    pub async fn feature_change(
+        &self,
+        project: i64,
+        number: i64,
+    ) -> Result<Option<FeatureChange>, EngineError> {
+        let project = self.known_project(project)?;
+        let basis = self
+            .seams
+            .ledger
+            .borrow()
+            .feature_change_basis(project.id, number)?;
+        let Some(basis) = basis else {
+            return Ok(None);
+        };
+        let main = project_folder(&project);
+        let git = Git::new(&*self.seams.copies);
+        match count(git, &main, &basis).await {
+            Ok(change) => Ok(Some(change)),
+            Err(crate::git::Failed(said)) => {
+                self.seams
+                    .log
+                    .warn(&format!("T-{number}'s change could not be counted: {said}"));
+                Ok(None)
+            }
+        }
     }
 
     /// Whether `message`, the next for `participant`'s window, may go: a handed feature's
@@ -141,6 +175,100 @@ impl Dispatcher {
             Err(Unready::Engine(cause)) => Err(cause),
         }
     }
+}
+
+/// The files and lines of `basis`'s branch since what it left the target by (`git diff
+/// <target>...<head>`): the target is what the project's branch was before the feature first
+/// landed, where it has landed, else the branch the project's folder has checked out. Where
+/// that cannot be read, the commit the feature began at, said so.
+async fn count(
+    git: Git<'_>,
+    main: &Path,
+    basis: &ChangeBasis,
+) -> Result<FeatureChange, crate::git::Failed> {
+    let head = commit(git, main, &format!("refs/heads/{}", basis.branch)).await?;
+    let target = match &basis.before_first_landing {
+        Some(was) => commit(git, main, was).await.map(|was| {
+            (
+                was,
+                "what the project's branch was before the feature first landed".to_owned(),
+            )
+        }),
+        None => {
+            let name = git
+                .read(main, &["symbolic-ref", "--quiet", "--short", "HEAD"])
+                .await;
+            match name {
+                Ok(name) => commit(git, main, &format!("refs/heads/{name}"))
+                    .await
+                    .map(|commit| (commit, name)),
+                Err(failed) => Err(failed),
+            }
+        }
+    };
+    if let Ok((target, against)) = target {
+        // No history in common (a branch of its own root) is a target that cannot be read.
+        if let Ok((files, added, removed)) = numstat(git, main, &target, &head).await {
+            return Ok(FeatureChange {
+                files,
+                added,
+                removed,
+                against,
+            });
+        }
+    }
+    let (files, added, removed) = numstat(git, main, &basis.base, &head).await?;
+    Ok(FeatureChange {
+        files,
+        added,
+        removed,
+        against: "the commit the feature began at (the project's branch could not be read)"
+            .to_owned(),
+    })
+}
+
+/// The commit `name` names in `main`.
+async fn commit(git: Git<'_>, main: &Path, name: &str) -> Result<String, crate::git::Failed> {
+    let object = format!("{name}^{{commit}}");
+    git.read(main, &["rev-parse", "--verify", "--quiet", &object])
+        .await
+}
+
+/// The files, lines added and lines removed of `target...head`; a binary file is a file
+/// with no lines.
+async fn numstat(
+    git: Git<'_>,
+    main: &Path,
+    target: &str,
+    head: &str,
+) -> Result<(u64, u64, u64), crate::git::Failed> {
+    let range = format!("{target}...{head}");
+    let said = git
+        .read(
+            main,
+            &[
+                "diff",
+                "--numstat",
+                "--no-renames",
+                "--no-ext-diff",
+                &range,
+                "--",
+            ],
+        )
+        .await?;
+    Ok(said
+        .lines()
+        .fold((0, 0, 0), |(files, added, removed), line| {
+            let mut fields = line.split('\t');
+            let mut number = || {
+                fields
+                    .next()
+                    .and_then(|field| field.parse().ok())
+                    .unwrap_or(0)
+            };
+            let (more, fewer): (u64, u64) = (number(), number());
+            (files + 1, added + more, removed + fewer)
+        }))
 }
 
 /// Why a feature has no copy, as a note and an answer say it.

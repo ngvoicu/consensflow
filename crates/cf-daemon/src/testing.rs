@@ -134,6 +134,8 @@ pub struct Scene {
     pub specs_folder: Rc<RefCell<Option<String>>>,
     /// Why the scene's engine says a feature can have no copy: none, where it can.
     pub no_copy_because: Rc<RefCell<Option<String>>>,
+    /// What the scene's engine counts of any feature's change: none, until a test says.
+    pub change: Rc<RefCell<Option<cf_ledger::FeatureChange>>>,
     /// The features the scene's engine was asked to open, and the refusal it answers with
     /// where a test gives one.
     pub openings: Rc<RefCell<Vec<cf_ledger::NewFeature>>>,
@@ -312,6 +314,7 @@ pub fn scene() -> Scene {
     let specs_folder: Rc<RefCell<Option<String>>> = Rc::default();
     let no_copy_because: Rc<RefCell<Option<String>>> = Rc::default();
     let openings: Rc<RefCell<Vec<cf_ledger::NewFeature>>> = Rc::default();
+    let change: Rc<RefCell<Option<cf_ledger::FeatureChange>>> = Rc::default();
     let opening_refusal: Rc<RefCell<Option<cf_base::refusal::Refusal>>> = Rc::default();
     let opens = (
         Rc::clone(&ledger),
@@ -373,6 +376,13 @@ pub fn scene() -> Scene {
                     })
             })
         }),
+        counting: {
+            let change = Rc::clone(&change);
+            Rc::new(move |_, _| {
+                let change = change.borrow().clone();
+                Box::pin(async move { Ok(change) })
+            })
+        },
         held: {
             let finishings = Rc::clone(&finishings);
             Rc::new(move |participant| {
@@ -409,6 +419,7 @@ pub fn scene() -> Scene {
         specs_folder,
         no_copy_because,
         openings,
+        change,
         opening_refusal,
         ordinary_specs,
         project,

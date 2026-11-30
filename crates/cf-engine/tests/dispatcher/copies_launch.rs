@@ -1968,3 +1968,99 @@ fn a_second_feature_handed_to_a_lead_at_its_window_has_its_copy_made_before_its_
     assert_eq!(world.opened_in(&lead).len(), 1, "the same window");
     world.context.close();
 }
+
+impl World {
+    fn change(&self, number: i64) -> Option<cf_ledger::FeatureChange> {
+        let (dispatcher, project) = (Rc::clone(&self.context.dispatcher), self.project.id);
+        self.context
+            .run(async move { dispatcher.feature_change(project, number).await })
+            .unwrap()
+    }
+
+    /// `cf task done` of the chief's feature, as the daemon records it, and its result.
+    fn finished(&self, number: i64) -> String {
+        let change = self.change(number);
+        let chief = self.context.id(self.project.id, "chief");
+        self.context
+            .ledger
+            .borrow_mut()
+            .record_feature_result_by(self.project.id, number, chief, "Built.", change.as_ref())
+            .unwrap();
+        self.thread(number)
+    }
+}
+
+/// A feature of two files and three lines on its own branch: its number and folder.
+fn a_built_feature(world: &World) -> (i64, PathBuf) {
+    let number = world.open_feature().unwrap().number;
+    let folder = PathBuf::from(world.feature_copy(number).unwrap().folder.unwrap());
+    write(&folder, "one.txt", "a\nb\n");
+    write(&folder, "two.txt", "c\n");
+    commit(&folder, "the feature");
+    (number, folder)
+}
+
+#[test]
+fn a_features_result_counts_its_change_against_the_projects_branch() {
+    let world = world();
+    let (number, folder) = a_built_feature(&world);
+    // The project moved on, and the feature took that in: it is not the feature's change.
+    write(&world.repo, "elsewhere.txt", "1\n2\n3\n4\n");
+    commit(&world.repo, "on main");
+    git(&folder, &["merge", "-q", "--no-edit", "main"]);
+    let result = world.finished(number);
+    let said = format!(
+        "Changed: on cf/T-{number} in {}: 2 files, 3 lines added, 0 removed, against main.\n",
+        folder.display()
+    );
+    assert!(result.contains(&said), "{result}");
+    world.context.close();
+}
+
+#[test]
+fn a_landed_features_result_counts_against_what_the_project_was_before_its_first_landing() {
+    let world = world();
+    let (number, folder) = a_built_feature(&world);
+    let was = head(&world.repo);
+    git(&world.repo, &["merge", "-q", "--ff-only", &head(&folder)]);
+    cf_ledger::testing::put_landed_from(
+        &world.context.ledger.borrow(),
+        world.project.id,
+        number,
+        &head(&folder),
+        "main",
+        &was,
+    );
+    // A second landing: the count is still against what was before the first.
+    write(&folder, "three.txt", "d\n");
+    commit(&folder, "a fix");
+    let between = head(&world.repo);
+    git(&world.repo, &["merge", "-q", "--ff-only", &head(&folder)]);
+    cf_ledger::testing::put_landed_from(
+        &world.context.ledger.borrow(),
+        world.project.id,
+        number,
+        &head(&folder),
+        "main",
+        &between,
+    );
+    let result = world.finished(number);
+    assert!(
+        result.contains("3 files, 4 lines added, 0 removed, against what the project's branch was before the feature first landed."),
+        "{result}"
+    );
+    world.context.close();
+}
+
+#[test]
+fn where_the_projects_branch_cannot_be_read_the_count_is_from_where_the_feature_began() {
+    let world = world();
+    let (number, _) = a_built_feature(&world);
+    git(&world.repo, &["checkout", "-q", "--detach"]);
+    let result = world.finished(number);
+    assert!(
+        result.contains("2 files, 3 lines added, 0 removed, against the commit the feature began at (the project's branch could not be read)."),
+        "{result}"
+    );
+    world.context.close();
+}

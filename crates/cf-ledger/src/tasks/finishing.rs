@@ -35,6 +35,7 @@ use super::{
     task_by_id, task_row_by_id,
 };
 use crate::actor::{require_assignee, require_decider_by, Actor};
+use crate::features::FeatureChange;
 use crate::messages::{
     close_by_the_result, drop_queued_but_told, fold, leave_pause_notes, notes_waiting,
     open_questions, put_back_paused_answers, queued_paused_answers, recover_after_lost_answer,
@@ -87,6 +88,31 @@ pub(crate) fn record_result_by(
             by_word: false,
             left: (0, 0),
             checked: Some(Checked::Assignee(by)),
+            change: None,
+        },
+    )
+}
+
+/// [`record_result_by`] of a feature, whose result carries what git counted of its change.
+pub(crate) fn record_feature_result_by(
+    store: &mut Store,
+    project_id: i64,
+    number: i64,
+    by: i64,
+    body: &str,
+    change: Option<&FeatureChange>,
+) -> Result<TaskMoved, LedgerError> {
+    record_counted(
+        store,
+        project_id,
+        number,
+        body,
+        &ACTIVE_TASK_STATES,
+        Taken {
+            by_word: false,
+            left: (0, 0),
+            checked: Some(Checked::Assignee(by)),
+            change: change.cloned(),
         },
     )
 }
@@ -115,6 +141,7 @@ pub(crate) fn record_finished(
             by_word: true,
             left,
             checked: None,
+            change: None,
         },
     )
 }
@@ -141,6 +168,7 @@ pub(crate) fn record_finished_by(
             by_word: true,
             left,
             checked: Some(Checked::Decider(decider)),
+            change: None,
         },
     )
 }
@@ -227,6 +255,8 @@ struct Taken {
     by_word: bool,
     left: (usize, usize),
     checked: Option<Checked>,
+    /// What git counted of a feature's change, for its result.
+    change: Option<FeatureChange>,
 }
 
 /// `finished_by_word`: the chief or the human finishes the task, rather than the window.
@@ -248,6 +278,7 @@ fn record(
             by_word: finished_by_word,
             left: (0, 0),
             checked: None,
+            change: None,
         },
     )
 }
@@ -266,6 +297,7 @@ fn record_counted(
         by_word: finished_by_word,
         left,
         checked,
+        change,
     } = taken;
     model::require_text(body, "body", MAX_BODY)?;
     store.write(|store| {
@@ -365,7 +397,7 @@ fn record_counted(
         // A feature's one result goes to who oversees it, the board's facts first.
         let (to, body) = if feature {
             let overseer = crate::features::overseer_of(store, &task)?;
-            (overseer.id, crate::features::result_body(store, &task, &body)?)
+            (overseer.id, crate::features::result_body(store, &task, &body, change.as_ref())?)
         } else {
             (task.requester_id, body)
         };

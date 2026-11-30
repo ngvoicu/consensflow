@@ -15,7 +15,7 @@ use std::rc::Rc;
 use cf_base::refusal::Refusal;
 use cf_engine::Finished;
 use cf_harness::contract::Work;
-use cf_ledger::{Ledger, NewFeature};
+use cf_ledger::{FeatureChange, Ledger, NewFeature};
 use cf_proto::cf_word::CfWord;
 use cf_proto::ledger::{ParticipantView, ProjectView, TaskView};
 use tokio::sync::watch;
@@ -91,6 +91,10 @@ pub type CopiesBecause = dyn Fn(i64) -> Work<'static, Result<Option<String>, Ref
 /// opened, or with the one it opened and then failed.
 pub type Opening = dyn Fn(i64, NewFeature) -> Work<'static, Result<TaskView, Refusal>>;
 
+/// What git counts of a feature's change (`counting(project, number)`), for its one result:
+/// none where it has no copy or git cannot say.
+pub type Counting = dyn Fn(i64, i64) -> Work<'static, Result<Option<FeatureChange>, Refusal>>;
+
 /// What every handler of the agents' API is given.
 pub struct Context {
     /// The board's record: `borrow()` to read, `borrow_mut()` to write, for
@@ -110,6 +114,8 @@ pub struct Context {
     pub copies_because: Rc<CopiesBecause>,
     /// A feature opened with its copy made ([`Opening`]).
     pub opening: Rc<Opening>,
+    /// A feature's change as git counts it ([`Counting`]).
+    pub counting: Rc<Counting>,
     /// What the engine holds a window's task in the background for ([`Holding`]).
     pub held: Rc<Holding>,
     pub closing: Closing,

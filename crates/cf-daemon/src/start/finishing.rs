@@ -10,7 +10,7 @@ use cf_base::refusal::Refusal;
 use cf_engine::runtime::begin;
 use cf_engine::Dispatcher;
 
-use crate::api::context::{CopiesBecause, Finishing, Opening};
+use crate::api::context::{CopiesBecause, Counting, Finishing, Opening};
 use crate::seams::DaemonSpawn;
 
 /// The API's finishing of a task (`cf task finish`): the engine's answer once `engine`
@@ -70,6 +70,28 @@ pub(super) fn opening(
             };
             let begun = begin(&*spawn, async move {
                 engine.open_feature(project, feature).await
+            })
+            .await;
+            begun.await.map_err(|failed| failed.refusal())
+        })
+    })
+}
+
+/// What git counts of a feature's change, as the engine, once it exists, asks it
+/// ([`Counting`]).
+pub(super) fn counting(
+    engine: &Rc<OnceCell<Rc<Dispatcher>>>,
+    spawn: &Rc<DaemonSpawn>,
+) -> Rc<Counting> {
+    let (engine, spawn) = (Rc::clone(engine), Rc::clone(spawn));
+    Rc::new(move |project, number| {
+        let (engine, spawn) = (engine.get().cloned(), Rc::clone(&spawn));
+        Box::pin(async move {
+            let Some(engine) = engine else {
+                return Err(starting());
+            };
+            let begun = begin(&*spawn, async move {
+                engine.feature_change(project, number).await
             })
             .await;
             begun.await.map_err(|failed| failed.refusal())

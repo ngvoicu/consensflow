@@ -175,6 +175,31 @@ pub fn put_brought(ledger: &Ledger, project: i64, number: i64, head: &str, into:
     );
 }
 
+/// [`put_landed`], saying what the branch was before it.
+#[allow(clippy::panic)]
+pub fn put_landed_from(
+    ledger: &Ledger,
+    project: i64,
+    number: i64,
+    head: &str,
+    branch: &str,
+    target_was: &str,
+) {
+    run(
+        ledger,
+        "INSERT INTO feature_landing (feature_id, head, branch, target_was, by_id, at)
+         VALUES (?, ?, ?, ?,
+                 (SELECT id FROM participant WHERE project_id = ? AND role = 'chief'), 'x')",
+        params![
+            task_id(ledger, project, number),
+            head,
+            branch,
+            target_was,
+            project
+        ],
+    );
+}
+
 /// Records that feature `number` landed `head` on `branch`, as a landing does.
 #[allow(clippy::panic)]
 pub fn put_landed(ledger: &Ledger, project: i64, number: i64, head: &str, branch: &str) {

@@ -16,8 +16,8 @@ meant = "a_leads_feature_gives_the_chief_one_result_and_stays_to_be_decided"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "a_leads_feature_gives_the_chief_one_result_and_stays_to_be_decided"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/tasks/finishing.rs"
-find = "            (overseer.id, crate::features::result_body(store, &task, &body)?)"
-replace = "            (task.requester_id, crate::features::result_body(store, &task, &body)?)"
+find = "            (overseer.id, crate::features::result_body(store, &task, &body, change.as_ref())?)"
+replace = "            (task.requester_id, crate::features::result_body(store, &task, &body, change.as_ref())?)"
 
 [[plant]]
 name = "leads board: the chief oversees its own feature"

@@ -68,7 +68,7 @@ pub use conversations::{
     ID_SHOWN, NATIVE_SESSION_MAX, TRANSCRIPT_ITEM_MAX,
 };
 pub use copies::{Carried, CopyRow, Named};
-pub use features::NewFeature;
+pub use features::{ChangeBasis, FeatureChange, NewFeature};
 pub use holding::{QuestionStamp, WindowHolding};
 #[cfg(feature = "test-support")]
 pub use leads::{NewLead, MOST_LEADS, MOST_SCOPE_CHARS};
