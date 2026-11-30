@@ -9,6 +9,7 @@ mod delete;
 mod fixture;
 mod migration;
 mod needs;
+mod of;
 mod ops;
 mod rows;
 mod sessions;

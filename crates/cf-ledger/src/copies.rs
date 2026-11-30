@@ -391,6 +391,33 @@ pub(crate) fn work_of(store: &Store, window: &ParticipantRow) -> Result<Option<i
     Ok((!a_features).then_some(copy))
 }
 
+/// Refuses the new task `id` where it writes and its `--of` is outside its own feature: it
+/// would be given a feature's own writable folder, with nothing to bring in, or a copy that is
+/// brought into another place than its work is for.
+pub(crate) fn require_of_in_feature(store: &Store, id: i64) -> Result<(), LedgerError> {
+    let task = task_row(store, id)?;
+    let Some(of) = task.of_task else {
+        return Ok(());
+    };
+    if !role_of(store, &task)?.is_some_and(|role| role.own_copy) {
+        return Ok(());
+    }
+    let named = task_row(store, of)?;
+    // A feature is its own: `--of` it is its folder.
+    let under = feature_copy(store, named.id)?.map_or(named.feature_id, |_| Some(named.id));
+    if under == task.feature_id {
+        return Ok(());
+    }
+    let (new, named) = (task.number, named.number);
+    Err(LedgerError::refused_with(
+        "of-across-features",
+        format!(
+            "T-{new} and T-{named} are not under the same feature: a writing role works --of a task of its own feature only. Leave --of out, and name T-{named}'s head in the brief"
+        ),
+        409,
+    ))
+}
+
 /// The role of the work of `task`: its window's, else the one it asks for.
 fn role_of(store: &Store, task: &TaskRow) -> Result<Option<&'static Role>, LedgerError> {
     Ok(match task.assignee_id {

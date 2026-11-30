@@ -8,7 +8,7 @@ use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Map, Value};
 
 use super::{delivery_body, m_list, release_ready, require_task_state, task_by_id, task_row_by_id};
-use crate::copies::{require_need_in_reach, session_copy, work_of};
+use crate::copies::{require_need_in_reach, require_of_in_feature, session_copy, work_of};
 use crate::messages::{leave_pause_notes, transfer, Afterwards};
 use crate::model::{self, title_of, LedgerError, ACTIVE_TASK_STATES, MAX_BODY, PURPOSES};
 use crate::queue::{queue, send, Queued, Sent};
@@ -57,6 +57,11 @@ pub struct NewTask {
     pub body: String,
     pub needs: Vec<u64>,
     pub before: Vec<u64>,
+    /// The task whose copy this one works in (`--of`). No request is read for it: step 18
+    /// of the leads build gives `cf task add` the word. Left out of a plan's fingerprint
+    /// where there is none, as every saved key was made.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub of: Option<i64>,
 }
 
 impl NewTask {
@@ -132,6 +137,7 @@ impl NewTask {
             body,
             needs,
             before,
+            of: None,
         };
         Ok(task)
     }
@@ -427,10 +433,14 @@ pub(crate) fn create_task(
             .map(|assignee| work_of(store, assignee))
             .transpose()?
             .flatten();
+        let of = request
+            .of
+            .map(|number| store.task_row(project_id, number))
+            .transpose()?;
         store.db.execute(
             "INSERT INTO task (project_id, number, title, body, requester_id, assignee_id, state,
-                           pool, tier, purpose, created_at, updated_at, copy_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                           pool, tier, purpose, created_at, updated_at, copy_id, of_task)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             params![
                 project_id,
                 next,
@@ -445,9 +455,11 @@ pub(crate) fn create_task(
                 at,
                 at,
                 work,
+                of.map(|of| of.id),
             ],
         )?;
         let task_id = store.db.last_insert_rowid();
+        require_of_in_feature(store, task_id)?;
         for number in &needed {
             let need = store.task_row(project_id, *number)?;
             // Never accepted, so it never releases what waits for it, deleted or not.
