@@ -417,6 +417,42 @@ fn a_copy_carries_what_a_checkout_lacks_and_nothing_of_the_uncommitted_work() {
     world.context.close();
 }
 
+#[cfg(unix)]
+#[test]
+fn a_carried_link_leads_where_it_led_and_one_into_the_project_leads_into_the_copy() {
+    use std::os::unix::fs::symlink;
+
+    let world = world_of("claude-code", |repo| {
+        write(repo, ".gitignore", "kept/\n");
+        commit(repo, "setup");
+        let above = repo.parent().unwrap();
+        write(above, "shared/rules.md", "shared\n");
+        // Out of the project by a relative path, which the copy's place would not follow.
+        symlink("../shared/rules.md", repo.join("CLAUDE.md")).unwrap();
+        // Into the project by a whole path, and by a relative one.
+        write(repo, "kept/one.txt", "one\n");
+        symlink(repo.join("kept/one.txt"), repo.join("AGENTS.md")).unwrap();
+        symlink("kept/one.txt", repo.join(".mcp.json")).unwrap();
+        write(repo, ".worktreeinclude", "kept/\n");
+    })
+    .on();
+    let number = world.add("worker", &[]);
+    world.pass();
+    let folder = world.folder(number);
+    let read = |path: &str| std::fs::read_to_string(folder.join(path)).ok();
+    assert_eq!(read("CLAUDE.md").as_deref(), Some("shared\n"));
+    assert_eq!(read("AGENTS.md").as_deref(), Some("one\n"));
+    assert_eq!(read(".mcp.json").as_deref(), Some("one\n"));
+    for path in ["AGENTS.md", ".mcp.json"] {
+        let led = std::fs::canonicalize(folder.join(path)).unwrap();
+        assert!(
+            led.starts_with(&folder),
+            "{path} leads into the copy: {led:?}"
+        );
+    }
+    world.context.close();
+}
+
 #[test]
 fn a_file_already_in_the_copy_is_not_overwritten() {
     let world = world_of("claude-code", |repo| {

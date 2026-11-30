@@ -153,3 +153,13 @@ runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "a_git_that_e
 file = "crates/cf-daemon/src/seams/git.rs"
 find = "                    Some(code) if !failed.killed => Ok(GitSaid {\n"
 replace = "                    Some(code) if failed.killed => Ok(GitSaid {\n"
+
+[[plant]]
+name = "leads launch: a relative link out of the project is made again as it was said"
+meant = "a_carried_link_leads_where_it_led_and_one_into_the_project_leads_into_the_copy"
+platforms = ["macos", "linux"]
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_carried_link_leads_where_it_led_and_one_into_the_project_leads_into_the_copy"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/carry.rs"
+find = "    } else {\n        meant\n    }\n}\n"
+replace = "    } else {\n        target\n    }\n}\n"

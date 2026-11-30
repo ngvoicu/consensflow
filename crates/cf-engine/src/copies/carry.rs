@@ -6,7 +6,7 @@
 
 use std::fs;
 use std::io;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use cf_ledger::Carried;
@@ -335,12 +335,7 @@ fn copy_one(main: &Path, copy: &Path, from: &Path, to: &Path, deep: u32) -> io::
         fs::create_dir_all(above)?;
     }
     if found.file_type().is_symlink() {
-        let target = fs::read_link(from)?;
-        // A link into the project's folder by its whole path leads into the copy's.
-        let target = match target.strip_prefix(main) {
-            Ok(inside) => copy.join(inside),
-            Err(_) => target,
-        };
+        let target = led_to(main, copy, from, fs::read_link(from)?);
         let leads_to = fs::metadata(from);
         if link(
             &target,
@@ -363,6 +358,33 @@ fn copy_one(main: &Path, copy: &Path, from: &Path, to: &Path, deep: u32) -> io::
     }
     fs::copy(from, to)?;
     Ok(true)
+}
+
+/// What the link made in the copy for the project's link `from`, which says `target`, is to
+/// say: what leads into the project's folder leads into the copy's, and what leads out of it
+/// leads where it did, so a relative way out is said whole.
+fn led_to(main: &Path, copy: &Path, from: &Path, target: PathBuf) -> PathBuf {
+    if target.is_absolute() {
+        return match target.strip_prefix(main) {
+            Ok(inside) => copy.join(inside),
+            Err(_) => target,
+        };
+    }
+    let mut meant = from.parent().unwrap_or(main).to_path_buf();
+    for part in target.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                meant.pop();
+            }
+            part => meant.push(part),
+        }
+    }
+    if meant.starts_with(main) {
+        target
+    } else {
+        meant
+    }
 }
 
 #[cfg(unix)]
