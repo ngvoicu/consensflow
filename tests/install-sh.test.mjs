@@ -91,12 +91,12 @@ function fakeApp(
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>${version}</string>
 ${minimum === undefined ? '' : `<key>LSMinimumSystemVersion</key><string>${minimum}</string>\n`}${
-      byArchitecture === undefined
-        ? ''
-        : `<key>LSMinimumSystemVersionByArchitecture</key><dict>${Object.entries(byArchitecture)
-            .map(([arch, number]) => `<key>${arch}</key><string>${number}</string>`)
-            .join('')}</dict>\n`
-    }</dict></plist>
+  byArchitecture === undefined
+    ? ''
+    : `<key>LSMinimumSystemVersionByArchitecture</key><dict>${Object.entries(byArchitecture)
+        .map(([arch, number]) => `<key>${arch}</key><string>${number}</string>`)
+        .join('')}</dict>\n`
+}</dict></plist>
 `,
   )
   writeFileSync(path.join(app, 'Contents/MacOS/app'), '#!/bin/sh\nexit 0\n')
@@ -1725,13 +1725,26 @@ describe('install.sh', { skip: !mac && "the Mac's installer runs on macOS" }, ()
       }
     })
 
-    test("a latest.json that the signed SHA256SUMS does not list as it is, or does not list, judges nothing: the install is refused", async () => {
+    test('a latest.json that the signed SHA256SUMS does not list as it is, or does not list, judges nothing: the install is refused', async () => {
       try {
-        const lists = (document) => sumsOf({ [dmgName('3.0.7')]: dmgs['3.0.7'], 'latest.json': document })
+        const lists = (document) =>
+          sumsOf({ [dmgName('3.0.7')]: dmgs['3.0.7'], 'latest.json': document })
         for (const [args, sums, why] of [
-          [[], sumsOf({ [dmgName('3.0.7')]: dmgs['3.0.7'] }), /3\.0\.7's SHA256SUMS lists no latest\.json/],
-          [[], lists(documentOf('3.0.7', needs('13.5'))), /latest\.json is not the file 3\.0\.7's SHA256SUMS lists/],
-          [['--version', '3.0.7'], lists(documentOf('3.0.7', needs('13.5'))), /latest\.json is not the file 3\.0\.7's SHA256SUMS lists/],
+          [
+            [],
+            sumsOf({ [dmgName('3.0.7')]: dmgs['3.0.7'] }),
+            /3\.0\.7's SHA256SUMS lists no latest\.json/,
+          ],
+          [
+            [],
+            lists(documentOf('3.0.7', needs('13.5'))),
+            /latest\.json is not the file 3\.0\.7's SHA256SUMS lists/,
+          ],
+          [
+            ['--version', '3.0.7'],
+            lists(documentOf('3.0.7', needs('13.5'))),
+            /latest\.json is not the file 3\.0\.7's SHA256SUMS lists/,
+          ],
         ]) {
           publish('3.0.7', {
             latest: documentOf('3.0.7', needs('26.0')),
@@ -1741,7 +1754,12 @@ describe('install.sh', { skip: !mac && "the Mac's installer runs on macOS" }, ()
           const at = freshCase()
           fakeApp(at.apps, '3.0.6')
           const from = server.asked.length
-          assertKept(at, await install(at, args, { env: { PATH: onMac(at, '15.6') } }), why, '3.0.6')
+          assertKept(
+            at,
+            await install(at, args, { env: { PATH: onMac(at, '15.6') } }),
+            why,
+            '3.0.6',
+          )
           assert.deepEqual(dmgAsked(from), [], 'no DMG was downloaded')
         }
       } finally {
@@ -1749,11 +1767,19 @@ describe('install.sh', { skip: !mac && "the Mac's installer runs on macOS" }, ()
       }
     })
 
-    test("an app whose program needs more than its plists say is refused, whatever the feed says: the floor is the highest of what the bundle holds", async () => {
+    test('an app whose program needs more than its plists say is refused, whatever the feed says: the floor is the highest of what the bundle holds', async () => {
       for (const [label, host, why] of [
         ['mach-o 26.0', '15.6', /needs macOS 26\.0 or later \(its executable's deployment target/],
-        ['fat with 26.0', '15.6', /needs macOS 26\.0 or later \(its executable's deployment target/],
-        ['by architecture 99.0', '27.0.1', /needs macOS 99\.0 or later \(its LSMinimumSystemVersionByArchitecture/],
+        [
+          'fat with 26.0',
+          '15.6',
+          /needs macOS 26\.0 or later \(its executable's deployment target/,
+        ],
+        [
+          'by architecture 99.0',
+          '27.0.1',
+          /needs macOS 99\.0 or later \(its LSMinimumSystemVersionByArchitecture/,
+        ],
       ]) {
         publish('3.0.7', {}, { [dmgName('3.0.7')]: dmgs[label] })
         try {
