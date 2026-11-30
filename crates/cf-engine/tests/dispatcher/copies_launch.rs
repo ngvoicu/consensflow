@@ -2216,3 +2216,56 @@ fn a_fresh_window_in_a_copy_is_given_the_brief_as_it_was_first_said_and_the_past
     );
     world.context.close();
 }
+
+#[test]
+fn on_every_harness_the_windows_of_an_opened_feature_open_in_its_copy_or_one_from_it() {
+    for harness in all() {
+        let world = world_of(harness, |repo| write(repo, "CLAUDE.md", "rules\n"));
+        let number = world.open_feature().unwrap().number;
+        let folder = PathBuf::from(world.feature_copy(number).unwrap().folder.unwrap());
+        write(&folder, "feature.txt", "x\n");
+        commit(&folder, "on the feature");
+        let add = |pool: &str| {
+            let number = world
+                .context
+                .create_task(
+                    world.project.id,
+                    NewTask {
+                        from: "chief".to_owned(),
+                        pool: Some(pool.to_owned()),
+                        tier: Some("standard".to_owned()),
+                        feature: Some(number),
+                        body: "Do the work".to_owned(),
+                        ..NewTask::default()
+                    },
+                )
+                .task
+                .number;
+            world.pass();
+            number
+        };
+        // The integrator and the reviewer in the feature's own folder; the worker in a copy
+        // of its own, started from the feature's head.
+        let (integrator, reviewer, worker) = (add("integrator"), add("reviewer"), add("worker"));
+        for number in [integrator, reviewer] {
+            assert_eq!(world.folder(number), folder, "{harness}");
+        }
+        let theirs = world.folder(worker);
+        assert_ne!(theirs, folder, "{harness}");
+        assert_eq!(head(&theirs), head(&folder), "{harness}");
+        assert_eq!(
+            world.prepared(&world.session(worker))["directory"],
+            json!(theirs.to_string_lossy()),
+            "{harness}"
+        );
+        let said = format!("Your window works in {}", folder.display());
+        let handle = world.session(integrator);
+        let prepared = world.prepared(&handle).to_string();
+        let told = world.given(&handle).join("\n");
+        assert!(
+            told.contains(&said) || prepared.contains("Your window works in"),
+            "{harness}: {told}"
+        );
+        world.context.close();
+    }
+}
