@@ -102,8 +102,8 @@ replace = '''                match Way::Free {
 
 [[plant]]
 name = "leads launch: a tracked file is carried"
-meant = "a_copy_carries_what_a_checkout_lacks_and_nothing_of_the_uncommitted_work"
-runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_copy_carries_what_a_checkout_lacks_and_nothing_of_the_uncommitted_work"]]
+meant = "a_file_staged_and_not_committed_is_not_carried"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_file_staged_and_not_committed_is_not_carried"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/copies/carry.rs"
 find = "        } else if tracked.is_empty() {\n"

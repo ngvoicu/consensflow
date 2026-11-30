@@ -462,6 +462,20 @@ fn a_carried_link_leads_where_it_led_and_one_into_the_project_leads_into_the_cop
 }
 
 #[test]
+fn a_file_staged_and_not_committed_is_not_carried() {
+    let world = world_of("claude-code", |repo| {
+        write(repo, "CLAUDE.md", "staged\n");
+        git(repo, &["add", "CLAUDE.md"]);
+    })
+    .on();
+    let number = world.add("worker", &[]);
+    world.pass();
+    assert!(!world.folder(number).join("CLAUDE.md").exists());
+    assert!(world.copy_of(number).carried_ever.is_empty());
+    world.context.close();
+}
+
+#[test]
 fn a_file_already_in_the_copy_is_not_overwritten() {
     let world = world_of("claude-code", |repo| {
         write(repo, "CLAUDE.md", "committed\n");
