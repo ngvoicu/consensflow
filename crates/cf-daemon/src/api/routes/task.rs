@@ -10,9 +10,9 @@
 //! received when `cf` says it wrote it whole (`POST /api/answers/read`), not
 //! when the thread was served. What the human has not passed on is not for an
 //! agent to read: the thread leaves out a gated message, and the brief is
-//! not given to a caller who may not move the task while it waits at the gate,
+//! not given to a caller who did not write it while it waits at the gate,
 //! nor its first line, the task's title, which says it waits instead.
-//! The chief, and whoever else gave the task, wrote the brief: they read it.
+//! Who wrote the brief reads it, and the chief reads one no lead wrote (the human's).
 //! Nor is what waits for the Resume: while the project is closed, the thread
 //! leaves out a message no window was handed yet, and the brief while it is one
 //! but for those who wrote it ([`Waits`]). The transcript is read a page at a
@@ -93,9 +93,16 @@ pub(super) async fn handle(
             .filter(|message| message.state != "gated")
             .filter_map(|message| waits.in_thread(message))
             .collect();
-        if let Some(held) = held_back.filter(|_| !may_move(caller, &task.task.requester)) {
-            task.task.body.clear();
-            task.task.title = held.to_owned();
+        if let Some(held) = held_back {
+            let seen = context.ledger.borrow().sees_brief(
+                caller.project.id,
+                task.task.number,
+                &caller.participant.handle,
+            )?;
+            if !seen {
+                task.task.body.clear();
+                task.task.title = held.to_owned();
+            }
         }
         let mut shown = value(&task)?;
         if ledger_result_queued(context, caller, task.task.number)? {
@@ -118,7 +125,7 @@ pub(super) async fn handle(
     let title = asked_title(body.get("title"))?;
     // A window decides only what is its own to decide: said before any work is done, and said
     // again by the write. A caller that may not move the task at all is refused as it was.
-    if action != TaskAction::Done && may_move(caller, &task.task.requester) {
+    if action != TaskAction::Done && coordinates_or_gave(caller, &task.task.requester) {
         context.ledger.borrow().check_decider(
             caller.project.id,
             task.task.number,
@@ -128,7 +135,7 @@ pub(super) async fn handle(
     }
     match action {
         TaskAction::Done => done(context, caller, &task, words.unwrap_or_default()),
-        _ if !may_move(caller, &task.task.requester) => Err(Failure::refuse(
+        _ if !coordinates_or_gave(caller, &task.task.requester) => Err(Failure::refuse(
             403,
             "not-a-coordinator",
             format!(
@@ -207,7 +214,7 @@ fn transcript(
     task: &TaskThread,
     request: &Request,
 ) -> Result<Answer, Failure> {
-    if !may_move(caller, &task.task.requester) {
+    if !coordinates_or_gave(caller, &task.task.requester) {
         return Err(Failure::refuse(
             403,
             "not-a-coordinator",
@@ -218,6 +225,11 @@ fn transcript(
         ));
     }
     let (project, number) = (caller.project.id, task.task.number);
+    // What a coordinator's own window did is that coordinator's alone.
+    context
+        .ledger
+        .borrow()
+        .check_reader(project, number, &caller.participant.handle)?;
     if let Some(asked) = Asked::of(request.param("page"), request.param("find")) {
         let whole = context.ledger.borrow().transcript(project, number, None)?;
         return Ok(Answer::ok(asked.answer(whole)?));
@@ -721,9 +733,10 @@ fn links(asked: Option<&Value>, field: &str) -> Result<Option<Links>, Failure> {
     })
 }
 
-/// Whether the window may do what only the chief or the one who gave the task
-/// may: read what it did, and move it.
-pub(super) fn may_move(caller: &Caller, requester: &str) -> bool {
+/// Whether the window coordinates or gave the task: one that does neither is refused in main's
+/// words before any of the three checks is asked (who decides, who reads, who sees), each of
+/// which the ledger answers (`check_decider`, `check_reader`, `sees_brief`).
+pub(super) fn coordinates_or_gave(caller: &Caller, requester: &str) -> bool {
     caller.participant.seat().coordinates() || requester == caller.participant.handle
 }
 

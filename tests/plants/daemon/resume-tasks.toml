@@ -2179,8 +2179,8 @@ runs = ["daemon-routes-task"]
 
 [[plant.edit]]
 file = "crates/cf-daemon/src/api/routes/task.rs"
-find = "        if let Some(held) = held_back.filter(|_| !may_move(caller, &task.task.requester)) {"
-replace = "        if let Some(held) = held_back {"
+find = "            if !seen {"
+replace = "            if true {"
 
 # --- the follow-ups of Calliope's review of the merge (T-408, T-413) ---
 

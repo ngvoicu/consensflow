@@ -134,6 +134,14 @@ impl Ledger {
         tasks::record_result(&mut self.store, project_id, number, body)
     }
 
+    /// Whether `by`, a handle, may see task `number`'s brief while it is held (waiting for
+    /// approval, or for the Resume): its author, and the chief for a brief no lead wrote.
+    pub fn sees_brief(&self, project_id: i64, number: i64, by: &str) -> Result<bool, LedgerError> {
+        let task = self.store.task_row(project_id, number)?;
+        let row = self.store.participant_by_handle(project_id, by)?;
+        crate::actor::sees_brief(&self.store, &task, crate::actor::Actor::of(&row))
+    }
+
     /// Whether `by`, a handle, may decide task `number` with the verb `action` (`accept`,
     /// `pause`…): the person's own handle always may, a window must be its decider. The
     /// routes ask it before the work, and the write asks it again.

@@ -21,7 +21,9 @@ pub(super) async fn handle(
     caller: &Caller,
     request: Request,
 ) -> Result<Answer, Failure> {
-    if !caller.participant.seat().coordinates() {
+    // The chief's alone: a lead's own history is a later step's (leads step 14), and the chief's
+    // earlier conversations hold the person's words to the chief.
+    if !caller.participant.seat().is_chief() {
         return Err(Failure::refuse(
             403,
             "not-the-chief",
