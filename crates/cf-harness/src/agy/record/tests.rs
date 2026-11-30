@@ -700,6 +700,31 @@ fn a_stop_before_the_answer_to_the_last_tool_result_is_no_end_yet() {
     );
 }
 
+/// Seen live (agy 1.5.20, T-2495): asked to end on a tool call, the model answered its result
+/// with a step of newlines alone and agy wrote its Stop. That step is the turn's answer, one with
+/// no words, which the engine says in its own words; the task is not left working in silence.
+#[test]
+fn a_blank_step_that_answers_a_tool_result_ends_the_turn_with_no_words() {
+    let mut steps = vec![user_row(0, BRIEF)];
+    steps.extend(tool_pair(1));
+    steps.push(said_row(3, "\n\n"));
+    let open = record(read(OK, &joined(&steps), ""));
+    assert!(open.in_flight && no_answer_is_complete(&open));
+    let over = record(read(OK, &joined(&steps), &stop(OK, BRIEF)));
+    assert!(!over.in_flight && !over.failed);
+    assert_eq!(over.settlement, Settlement::Settled);
+    let last = over.items.last().unwrap();
+    assert_eq!((last.role, last.complete), (Role::Assistant, true));
+    assert_eq!(last.text.trim(), "");
+    // Still being written, it is no answer yet.
+    steps[3]["status"] = json!("ACTIVE");
+    assert!(no_answer_is_complete(&record(read(
+        OK,
+        &joined(&steps),
+        &stop(OK, BRIEF)
+    ))));
+}
+
 /// 5: of a turn's assistant messages only the last is complete, and not before the turn's Stop; a
 /// later user message never makes an earlier one complete.
 #[test]

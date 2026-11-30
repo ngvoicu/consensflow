@@ -70,14 +70,8 @@ fn the_cases_run_on_the_stand_in_agy_and_keep_what_it_did() -> Result {
         );
     }
     assert!(board.contains("typed a line"), "no line was typed: {board}");
-    // A case for each, none left silent but the one the adapter is known to leave so: a turn that
-    // ends on a step with no words after a tool's result (issues/agy-review-notes-left-open).
+    // A case for each, none left silent.
     assert_eq!(checks.len(), Case::ENDPOINT.len(), "{checks:?}");
-    let missed: Vec<&str> = checks
-        .iter()
-        .filter(|check| !check.ok)
-        .map(|check| check.who.as_str())
-        .collect();
-    assert_eq!(missed, ["nowords"], "{checks:?}");
+    assert!(checks.iter().all(|check| check.ok), "{checks:?}");
     Ok(())
 }

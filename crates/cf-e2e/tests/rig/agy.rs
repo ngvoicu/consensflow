@@ -55,6 +55,41 @@ fn an_agy_worker_takes_a_task_in_a_window_whose_conversation_its_hook_names_and_
     Ok(())
 }
 
+/// Seen live (agy 1.5.20, T-2495): on a first start in a folder agy's input box is drawn some
+/// seconds after its opening Stop, and what is pasted before is dropped. The task is pasted once
+/// the box is there, and is done.
+#[test]
+fn an_agy_worker_whose_box_is_drawn_late_is_pasted_its_task_once_it_is_there() -> Outcome {
+    let rig = Rig::start(
+        config()
+            .agy(FAKE_AGY)
+            .var("FAKE_AGY_TRUST", "1")
+            .var("FAKE_AGY_LATE_BOX_MS", "6000"),
+    )?;
+    roster(&rig)?;
+    let project = Project::open(&rig, "chief", json!({}))?;
+    project.add_member("agy-worker")?;
+    rig.tell(
+        project.id(),
+        "DISPATCH --tier standard Reply with exactly: AGY_LATE",
+    )?;
+    rig.wait_for("the agy worker to answer T-1", secs(60), || {
+        Ok(matches!(
+            project.task(1)?["state"].as_str(),
+            Some("done" | "accepted" | "failed" | "paused")
+        ))
+    })?;
+    let task = project.task(1)?;
+    assert!(
+        matches!(task["state"].as_str(), Some("done" | "accepted")),
+        "T-1: {task}\n{}\n{}",
+        rig.log(),
+        rig.failure_report()
+    );
+    rig.close()?;
+    Ok(())
+}
+
 #[test]
 fn an_agy_chief_runs_cf_in_its_shell_and_the_task_it_gives_reaches_its_worker() -> Outcome {
     let rig = Rig::start(config().agy(FAKE_AGY))?;

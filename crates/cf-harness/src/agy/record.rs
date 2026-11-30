@@ -28,7 +28,8 @@
 //!   named it.
 //! - **The result** is the turn's last assistant message: a step that makes a call is a tool
 //!   item, and the words beside it are progress, held in no item; a step said again is one step,
-//!   as it was said last, and one that says no words any more has none.
+//!   as it was said last, and one that says no words any more has none. A finished step with no
+//!   words that answers a tool's result is a message all the same: the turn ended with none.
 //!
 //! **Not seen** (no run could make it): a refusal for quota, and what a step looks like while it
 //! streams: a quota refusal is read as any other error, a failure with agy's words and no quota.
@@ -396,8 +397,16 @@ impl Answer for Log {
                         if !turn.opening {
                             items.push(item(said, Role::Tool, "", format!("{id}-call"), true));
                         }
-                    } else if !words.trim().is_empty() && !turn.opening {
-                        items.push(item(said, Role::Assistant, words, id, *done));
+                    } else if !turn.opening {
+                        // Words are the model's answer. So is a finished step with none that
+                        // answers a tool's result: agy ends a turn so (T-2495), and the engine
+                        // says a turn with no words in its own.
+                        let answers_a_result = *done
+                            && failed.is_none()
+                            && items.last().is_some_and(|last| last.role == Role::Tool);
+                        if !words.trim().is_empty() || answers_a_result {
+                            items.push(item(said, Role::Assistant, words, id, *done));
+                        }
                     }
                 }
                 Step::Result(words) => {

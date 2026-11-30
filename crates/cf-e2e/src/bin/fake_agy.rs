@@ -49,6 +49,8 @@ struct Agy {
     conversation: Option<String>,
     steps: usize,
     last: String,
+    /// Whether the input box is not drawn yet.
+    hidden: bool,
 }
 
 fn now() -> String {
@@ -165,6 +167,9 @@ impl Agy {
     }
 
     fn draw(&self, footer: &str, above: &str) {
+        if self.hidden {
+            return;
+        }
         let rule = "─".repeat(100);
         let mut out = std::io::stdout();
         let _ = write!(
@@ -217,6 +222,7 @@ fn main() {
         conversation: None,
         steps: 0,
         last: String::new(),
+        hidden: false,
     };
     let mut opening = None;
     let mut at = 0;
@@ -267,6 +273,13 @@ fn main() {
             }
         }
     }
+    // On a first start in a folder agy 1.5.20 answers its opening prompt with the answered trust
+    // dialog still on screen, draws its box a while after, and drops what comes before it
+    // (T-2495): `FAKE_AGY_LATE_BOX_MS` is that while.
+    let late = std::env::var("FAKE_AGY_LATE_BOX_MS")
+        .ok()
+        .and_then(|ms| ms.parse::<u64>().ok());
+    agy.hidden = late.is_some();
     agy.draw(REST, "");
 
     let (keys, input) = mpsc::channel::<u8>();
@@ -280,6 +293,12 @@ fn main() {
     });
     if let Some(prompt) = opening {
         turn(&mut agy, &prompt, &input);
+    }
+    if let Some(ms) = late {
+        thread::sleep(Duration::from_millis(ms));
+        while input.try_recv().is_ok() {}
+        agy.hidden = false;
+        agy.draw(REST, "");
     }
     let mut text = Vec::<u8>::new();
     let mut pasting = false;
