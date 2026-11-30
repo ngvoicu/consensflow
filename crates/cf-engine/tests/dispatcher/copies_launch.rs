@@ -2284,3 +2284,21 @@ fn a_renamed_file_counts_as_one_file_as_git_counts_it() {
     assert_eq!((change.files, change.added, change.removed), (1, 0, 0));
     world.context.close();
 }
+
+#[test]
+fn a_tag_of_the_branchs_name_does_not_hide_the_projects_branch_from_the_count() {
+    let world = world();
+    let (feature, folder) = a_built_feature(&world);
+    write(&world.repo, "elsewhere.txt", "main only\n");
+    commit(&world.repo, "Main moved");
+    git(&folder, &["merge", "-q", "--no-edit", "main"]);
+    git(&world.repo, &["tag", "main"]);
+    let change = world.change(feature).unwrap();
+    assert_eq!(
+        (change.files, change.added, change.removed),
+        (2, 3, 0),
+        "{change:?}"
+    );
+    assert_eq!(change.against, "main");
+    world.context.close();
+}

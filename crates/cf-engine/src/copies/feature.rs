@@ -192,17 +192,19 @@ async fn count(
                 "what the project's branch was before the feature first landed".to_owned(),
             )
         }),
-        None => {
-            let name = git
-                .read(main, &["symbolic-ref", "--quiet", "--short", "HEAD"])
-                .await;
-            match name {
-                Ok(name) => commit(git, main, &format!("refs/heads/{name}"))
+        // The full ref: a short name of a branch that a tag shares is no branch's name.
+        None => match git.read(main, &["symbolic-ref", "--quiet", "HEAD"]).await {
+            Ok(reference) => {
+                let name = reference
+                    .strip_prefix("refs/heads/")
+                    .unwrap_or(&reference)
+                    .to_owned();
+                commit(git, main, &reference)
                     .await
-                    .map(|commit| (commit, name)),
-                Err(failed) => Err(failed),
+                    .map(|commit| (commit, name))
             }
-        }
+            Err(failed) => Err(failed),
+        },
     };
     if let Ok((target, against)) = target {
         // No history in common (a branch of its own root) is a target that cannot be read.

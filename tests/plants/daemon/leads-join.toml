@@ -240,3 +240,14 @@ runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher"
 file = "crates/cf-engine/src/copies/feature.rs"
 find = '''"--numstat", '''
 replace = '''"--numstat", "--no-renames", '''
+
+[[plant]]
+name = "leads join: the project's branch is asked for by its short name"
+meant = "a_tag_of_the_branchs_name_does_not_hide_the_projects_branch_from_the_count"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_tag_of_the_branchs_name_does_not_hide_the_projects_branch_from_the_count"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/feature.rs"
+find = '''                commit(git, main, &reference)
+'''
+replace = '''                commit(git, main, &name)
+'''
