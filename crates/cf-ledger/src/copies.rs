@@ -391,28 +391,50 @@ pub(crate) fn work_of(store: &Store, window: &ParticipantRow) -> Result<Option<i
     Ok((!a_features).then_some(copy))
 }
 
-/// Refuses the new task `id` where it writes and its `--of` is outside its own feature: it
-/// would be given a feature's own writable folder, with nothing to bring in, or a copy that is
-/// brought into another place than its work is for.
+/// Refuses the new task `id` where it writes and its `--of` is outside its own feature (it
+/// would be given another feature's folder, or a copy brought into another place than its work
+/// is for), or is the feature's own folder and it is no integrator's (it would write there
+/// with nothing to bring in, and be given the folder again).
 pub(crate) fn require_of_in_feature(store: &Store, id: i64) -> Result<(), LedgerError> {
     let task = task_row(store, id)?;
     let Some(of) = task.of_task else {
         return Ok(());
     };
-    if !role_of(store, &task)?.is_some_and(|role| role.own_copy) {
+    let Some(role) = role_of(store, &task)?.filter(|role| role.own_copy) else {
         return Ok(());
-    }
+    };
     let named = task_row(store, of)?;
     // A feature is its own: `--of` it is its folder.
     let under = feature_copy(store, named.id)?.map_or(named.feature_id, |_| Some(named.id));
-    if under == task.feature_id {
+    if under != task.feature_id {
+        let (new, named) = (task.number, named.number);
+        return Err(LedgerError::refused_with(
+            "of-across-features",
+            format!(
+                "T-{new} and T-{named} are not under the same feature: a writing role works --of a task of its own feature only. Leave --of out, and name T-{named}'s head in the brief"
+            ),
+            409,
+        ));
+    }
+    // Only an integrator's task works in a feature's folder.
+    if role.works_on_the_feature {
+        return Ok(());
+    }
+    let folder = match feature_copy(store, named.id)? {
+        Some(copy) => copy,
+        None => works_in(store, &named)?,
+    };
+    let Some(folder) = folder else {
+        return Ok(());
+    };
+    if feature_in(store, folder)?.is_none() {
         return Ok(());
     }
     let (new, named) = (task.number, named.number);
     Err(LedgerError::refused_with(
-        "of-across-features",
+        "of-feature-folder",
         format!(
-            "T-{new} and T-{named} are not under the same feature: a writing role works --of a task of its own feature only. Leave --of out, and name T-{named}'s head in the brief"
+            "T-{new} may not work --of T-{named}: that is the feature's own folder, where only an integrator's task works. Add the work under the feature without --of, for a copy of its own"
         ),
         409,
     ))

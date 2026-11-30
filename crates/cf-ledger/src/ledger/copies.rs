@@ -25,6 +25,14 @@ impl Ledger {
         copies::copy_made(&mut self.store, id, carried)
     }
 
+    /// The rule an add holds a task's `--of` to, asked of task `number` as it stands: for a
+    /// test of a task under a feature, which no add makes yet.
+    #[cfg(feature = "test-support")]
+    pub fn of_is_allowed(&self, project: i64, number: i64) -> Result<(), LedgerError> {
+        let task = self.store.task_row(project, number)?;
+        copies::require_of_in_feature(&self.store, task.id)
+    }
+
     /// The paths carried into a copy and into every copy it started from.
     pub fn carried_paths(&self, copy: i64) -> Result<Vec<String>, LedgerError> {
         copies::carried_paths(&self.store, copy)

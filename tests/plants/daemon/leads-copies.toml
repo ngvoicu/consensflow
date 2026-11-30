@@ -412,8 +412,8 @@ meant = "a_writer_under_no_feature_cannot_work_of_a_feature_or_a_task_under_one"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_writer_under_no_feature_cannot_work_of_a_feature_or_a_task_under_one"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/copies.rs"
-find = "map_or(named.feature_id, |_| Some(named.id));\n    if under == task.feature_id {"
-replace = "map_or(named.feature_id, |_| None);\n    if under == task.feature_id {"
+find = "map_or(named.feature_id, |_| Some(named.id));\n    if under != task.feature_id {"
+replace = "map_or(named.feature_id, |_| None);\n    if under != task.feature_id {"
 
 [[plant]]
 name = "leads copies: a reader is held to the writer's --of rule"
@@ -421,8 +421,8 @@ meant = "a_reader_works_of_any_task_and_a_writer_of_one_under_no_feature_as_it_i
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_reader_works_of_any_task_and_a_writer_of_one_under_no_feature_as_it_is"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/copies.rs"
-find = "    if !role_of(store, &task)?.is_some_and(|role| role.own_copy) {\n        return Ok(());\n    }\n    let named"
-replace = "    if role_of(store, &task)?.is_none() {\n        return Ok(());\n    }\n    let named"
+find = "role_of(store, &task)?.filter(|role| role.own_copy) else {"
+replace = "role_of(store, &task)? else {"
 
 [[plant]]
 name = "leads copies: an add's --of is not written"
@@ -450,3 +450,30 @@ runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copy_rows_w
 file = "crates/cf-ledger/src/copies.rs"
 find = "named_at = ? WHERE id = ?\","
 replace = "named_at = ?, id = id WHERE id = ?\","
+
+[[plant]]
+name = "leads copies: a writer is added into its feature's own folder"
+meant = "a_writer_cannot_work_of_what_works_in_its_features_own_folder"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_writer_cannot_work_of_what_works_in_its_features_own_folder"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "    if feature_in(store, folder)?.is_none() {"
+replace = "    if feature_in(store, folder)?.is_none() || folder > 0 {"
+
+[[plant]]
+name = "leads copies: a task that works in the folder is not taken for it"
+meant = "a_writer_cannot_work_of_what_works_in_its_features_own_folder"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_writer_cannot_work_of_what_works_in_its_features_own_folder"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "        None => works_in(store, &named)?,"
+replace = "        None => None,"
+
+[[plant]]
+name = "leads copies: an integrator is kept out of its feature's folder"
+meant = "a_writer_cannot_work_of_what_works_in_its_features_own_folder"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_writer_cannot_work_of_what_works_in_its_features_own_folder"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "    if role.works_on_the_feature {\n        return Ok(());\n    }\n    let folder"
+replace = "    let folder"
