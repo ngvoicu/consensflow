@@ -475,6 +475,27 @@ fn a_file_already_in_the_copy_is_not_overwritten() {
 }
 
 #[test]
+fn a_file_the_checkout_hook_left_where_one_is_carried_is_not_overwritten() {
+    let world = world_of("claude-code", |repo| write(repo, ".mcp.json", "mine\n")).on();
+    let hook = world.repo.join(".git/hooks/post-checkout");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\necho the hook > .mcp.json\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let number = world.add("worker", &[]);
+    world.pass();
+    assert_eq!(
+        std::fs::read_to_string(world.folder(number).join(".mcp.json")).unwrap(),
+        "the hook\n"
+    );
+    assert!(world.copy_of(number).carried.is_empty());
+    world.context.close();
+}
+
+#[test]
 fn a_taken_folder_and_a_taken_branch_get_the_next_free_name() {
     let world = world().on();
     git(&world.repo, &["branch", "cf/T-1"]);
@@ -1039,5 +1060,485 @@ fn a_task_under_a_feature_with_no_copy_opens_in_the_projects_folder_and_no_git_r
     world.pass();
     assert_eq!(world.folder(worker), world.repo);
     assert_eq!(world.context.copies.words(), Vec::<Vec<String>>::new());
+    world.context.close();
+}
+
+// What the review of step 17 found (T-2498), each as it was shown.
+
+impl World {
+    /// A task given its session, and its copy's row named as a making that stopped left it:
+    /// the task, the folder it names and the commit.
+    fn named(&self) -> (i64, PathBuf, String) {
+        let number = self.add("worker", &[]);
+        let member = self.context.id(self.project.id, "zeus");
+        self.context
+            .ledger
+            .borrow_mut()
+            .assign_task(self.project.id, number, member)
+            .unwrap();
+        let copy = self
+            .context
+            .ledger
+            .borrow()
+            .copies(self.project.id)
+            .unwrap()[0]
+            .id;
+        let folder = self.root.join("1-aaaaaa").join("T-1");
+        let base = head(&self.repo);
+        self.context
+            .ledger
+            .borrow_mut()
+            .copy_named(
+                copy,
+                &cf_ledger::Named {
+                    folder: folder.to_string_lossy().into_owned(),
+                    branch: "cf/T-1".into(),
+                    base: base.clone(),
+                },
+            )
+            .unwrap();
+        std::fs::create_dir_all(folder.parent().unwrap()).unwrap();
+        (number, folder, base)
+    }
+
+    /// Whether a window of task `number` opened, after the passes.
+    fn opened(&self, number: i64) -> usize {
+        self.opened_in(&self.session(number)).len()
+    }
+}
+
+/// A commit of `repo` in which `path` is a link to `to`, while the project's folder has a real
+/// folder there with `file` in it.
+#[cfg(unix)]
+fn a_link_committed_where_the_project_has_a_folder(repo: &Path, path: &str, to: &str, file: &str) {
+    let at = repo.join(path);
+    std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(to, &at).unwrap();
+    git(repo, &["add", "-f", path]);
+    git(repo, &["commit", "-qm", "a link"]);
+    git(repo, &["rm", "-q", "--cached", path]);
+    std::fs::remove_file(&at).unwrap();
+    write(repo, &format!("{path}/{file}"), "carried\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn carrying_never_writes_through_a_link_of_the_copy() {
+    for (path, file) in [("vendor", "new.txt"), ("vendor/sub", "new.txt")] {
+        let mut outside = PathBuf::new();
+        let world = world_of("claude-code", |repo| {
+            let there = repo.parent().unwrap().join("outside");
+            std::fs::create_dir(&there).unwrap();
+            outside = there;
+            write(repo, ".worktreeinclude", "vendor/\n");
+            write(repo, ".git/info/exclude", "vendor/\n");
+            commit(repo, "include");
+            a_link_committed_where_the_project_has_a_folder(
+                repo,
+                path,
+                &outside.to_string_lossy(),
+                file,
+            );
+        })
+        .on();
+        let number = world.add("worker", &[]);
+        world.pass();
+        assert_eq!(
+            std::fs::read_dir(&outside).unwrap().count(),
+            0,
+            "{path}: something was written through the link"
+        );
+        assert!(world.opened(number) <= 1);
+        world.context.close();
+    }
+}
+
+#[test]
+fn a_replacement_folder_at_a_moved_copys_place_is_not_the_copy() {
+    let world = world().on();
+    let number = world.add("worker", &[]);
+    world.pass();
+    let folder = world.folder(number);
+    let handle = world.session(number);
+    world.context.close_project(world.project.id).unwrap();
+    std::fs::rename(&folder, folder.with_extension("moved")).unwrap();
+    std::fs::create_dir(&folder).unwrap();
+    let before = world.opened_in(&handle).len();
+    world.context.resume_project(world.project.id).unwrap();
+    world.pass();
+    assert_eq!(
+        world.opened_in(&handle).len(),
+        before,
+        "no window in the empty folder"
+    );
+    assert_eq!(
+        std::fs::read_dir(&folder).unwrap().count(),
+        0,
+        "left as it was"
+    );
+    world.context.close();
+}
+
+#[test]
+fn a_copy_whose_project_moved_away_from_it_is_not_used() {
+    let world = world().on();
+    let number = world.add("worker", &[]);
+    world.pass();
+    let folder = world.folder(number);
+    let handle = world.session(number);
+    world.context.close_project(world.project.id).unwrap();
+    // The copy's own `.git` file says where the repository was.
+    std::fs::write(folder.join(".git"), "gitdir: /nowhere/.git/worktrees/T-1\n").unwrap();
+    let before = world.opened_in(&handle).len();
+    world.context.resume_project(world.project.id).unwrap();
+    world.pass();
+    assert_eq!(world.opened_in(&handle).len(), before);
+    world.context.close();
+}
+
+#[test]
+fn a_checkout_that_did_not_finish_is_never_given_to_a_window() {
+    let world = world().on();
+    let (number, folder, base) = world.named();
+    git(
+        &world.repo,
+        &[
+            "worktree",
+            "add",
+            "--no-checkout",
+            "-b",
+            "cf/T-1",
+            &folder.to_string_lossy(),
+            &base,
+        ],
+    );
+    world.pass();
+    assert_eq!(world.opened(number), 0, "{}", world.told_chief());
+    assert!(world.copy_of(number).made_at.is_none());
+    assert_eq!(world.state(number), "failed");
+    world.context.close();
+}
+
+#[test]
+fn a_copys_made_work_is_not_asked_to_be_clean_to_be_reopened() {
+    let world = world().on();
+    let number = world.add("worker", &[]);
+    world.pass();
+    let folder = world.folder(number);
+    let handle = world.session(number);
+    world.context.close_project(world.project.id).unwrap();
+    std::fs::remove_file(folder.join("README.md")).unwrap();
+    git(&folder, &["checkout", "-q", "--detach"]);
+    let before = world.opened_in(&handle).len();
+    world.context.resume_project(world.project.id).unwrap();
+    world.pass();
+    assert_eq!(
+        world.opened_in(&handle).len(),
+        before + 1,
+        "{}",
+        world.thread(number)
+    );
+    world.context.close();
+}
+
+#[test]
+fn a_home_inside_the_project_makes_no_copy_and_creates_nothing_in_it() {
+    let context_of = |repo: &Path| repo.join(".consensflow").join("copies");
+    let world = world().on();
+    world.context.copies.keep_in(&context_of(&world.repo));
+    let number = world.add("worker", &[]);
+    world.pass();
+    assert_eq!(world.state(number), "failed", "{}", world.told_chief());
+    assert!(
+        world.told_chief().contains("CONSENSFLOW_HOME"),
+        "{}",
+        world.told_chief()
+    );
+    assert!(!world.repo.join(".consensflow").exists());
+    assert_eq!(git(&world.repo, &["branch", "--list", "cf/*"]), "");
+    world.context.close();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_home_that_a_link_leads_into_the_project_makes_no_copy() {
+    let world = world().on();
+    let linked = world.dir.path().join("linked-home");
+    std::os::unix::fs::symlink(&world.repo, &linked).unwrap();
+    world.context.copies.keep_in(&linked.join("copies"));
+    let number = world.add("worker", &[]);
+    world.pass();
+    assert_eq!(world.state(number), "failed", "{}", world.told_chief());
+    assert!(!world.repo.join("copies").exists());
+    world.context.close();
+}
+
+#[test]
+fn a_coordinator_is_given_no_folder_inside_the_project() {
+    let world = world();
+    world.context.copies.keep_in(&world.repo.join("copies"));
+    world.context.close_project(world.project.id).unwrap();
+    world.feature();
+    world.context.resume_project(world.project.id).unwrap();
+    world.pass();
+    assert!(world.prepared("chief").get("also").is_none());
+    assert!(!world.repo.join("copies").exists());
+    world.context.close();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_into_the_project_by_any_way_leads_to_the_same_place_in_the_copy() {
+    use std::os::unix::fs::symlink;
+
+    let mut cased = false;
+    let world = world_of("claude-code", |repo| {
+        write(repo, "sub/keep.txt", "kept\n");
+        commit(repo, "sub");
+        // Out of the project and back in by its name.
+        symlink("../app/README.md", repo.join("AGENTS.md")).unwrap();
+        // By a whole path with a way back up in it.
+        symlink(
+            repo.join("sub").join("..").join("README.md"),
+            repo.join("CLAUDE.md"),
+        )
+        .unwrap();
+        // By another spelling of the same folder, where the volume takes it as the same.
+        let other = repo.parent().unwrap().join("APP");
+        if other.exists() {
+            cased = true;
+            symlink(other.join("README.md"), repo.join(".mcp.json")).unwrap();
+        }
+    })
+    .on();
+    let number = world.add("worker", &[]);
+    world.pass();
+    let folder = world.folder(number);
+    let mut links = vec!["AGENTS.md", "CLAUDE.md"];
+    if cased {
+        links.push(".mcp.json");
+    }
+    for path in links {
+        let led = std::fs::canonicalize(folder.join(path))
+            .unwrap_or_else(|cause| panic!("{path} is unreadable in the copy: {cause}"));
+        assert!(
+            led.starts_with(&folder),
+            "{path} leads out of the copy: {led:?}"
+        );
+        assert!(
+            std::fs::read_to_string(folder.join(path))
+                .unwrap()
+                .contains("a project"),
+            "{path}"
+        );
+    }
+    world.context.close();
+}
+
+#[test]
+fn a_recovery_does_not_open_a_window_on_a_half_written_file() {
+    let world = world_of("claude-code", |repo| {
+        write(repo, "CLAUDE.md", "complete local rules\n");
+    })
+    .on();
+    let (number, folder, base) = world.named();
+    git(
+        &world.repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "cf/T-1",
+            &folder.to_string_lossy(),
+            &base,
+        ],
+    );
+    write(&folder, "CLAUDE.md", "com");
+    world.pass();
+    assert_eq!(world.opened(number), 0);
+    assert!(world.copy_of(number).made_at.is_none());
+    assert_eq!(
+        std::fs::read_to_string(folder.join("CLAUDE.md")).unwrap(),
+        "com",
+        "kept"
+    );
+    world.context.close();
+}
+
+#[test]
+fn a_copy_whose_carry_did_not_finish_is_carried_again_before_its_window_opens() {
+    let world = world_of("claude-code", |repo| {
+        write(repo, "CLAUDE.md", "rules\n");
+    })
+    .on();
+    let number = world.add("worker", &[]);
+    world.pass();
+    let folder = world.folder(number);
+    let handle = world.session(number);
+    world.context.close_project(world.project.id).unwrap();
+    // As a daemon that stopped while it carried into a copy made again left it.
+    std::fs::remove_file(folder.join("CLAUDE.md")).unwrap();
+    std::fs::write(unfinished_mark(&folder), "").unwrap();
+    world.context.resume_project(world.project.id).unwrap();
+    world.pass();
+    assert_eq!(world.opened_in(&handle).len(), 2);
+    assert_eq!(
+        std::fs::read_to_string(folder.join("CLAUDE.md")).unwrap(),
+        "rules\n"
+    );
+    assert!(!unfinished_mark(&folder).exists());
+    world.context.close();
+}
+
+/// The mark of a copy whose carry did not finish, beside its folder.
+fn unfinished_mark(folder: &Path) -> PathBuf {
+    let mut name = folder.file_name().unwrap().to_os_string();
+    name.push(".carrying");
+    folder.with_file_name(name)
+}
+
+#[test]
+fn a_carry_leaves_no_file_of_its_own_and_marks_nothing_when_it_is_done() {
+    let world = world_of("claude-code", |repo| write(repo, "CLAUDE.md", "rules\n")).on();
+    let number = world.add("worker", &[]);
+    world.pass();
+    let folder = world.folder(number);
+    let names: Vec<String> = std::fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        names.iter().all(|name| !name.contains(".cf-carry")),
+        "{names:?}"
+    );
+    assert!(!unfinished_mark(&folder).exists());
+    world.context.close();
+}
+
+#[test]
+fn a_tracked_file_the_checkout_supplied_is_not_recorded_as_carried() {
+    let world = world_of("claude-code", |repo| {
+        write(repo, "CLAUDE.md", "committed rules\n");
+        write(repo, "vendor/tracked.txt", "t\n");
+        write(repo, ".worktreeinclude", "vendor/\n");
+        commit(repo, "rules");
+        git(
+            repo,
+            &["rm", "-q", "--cached", "CLAUDE.md", "vendor/tracked.txt"],
+        );
+        write(repo, "vendor/local.txt", "l\n");
+        write(repo, ".git/info/exclude", "vendor/\n");
+    })
+    .on();
+    let number = world.add("worker", &[]);
+    world.pass();
+    let folder = world.folder(number);
+    assert_eq!(git(&folder, &["ls-files", "--", "CLAUDE.md"]), "CLAUDE.md");
+    let row = world.copy_of(number);
+    assert!(
+        !row.carried_ever
+            .iter()
+            .any(|path| path == "CLAUDE.md" || path == "vendor" || path == "vendor/tracked.txt"),
+        "{:?}",
+        row.carried_ever
+    );
+    assert!(
+        row.carried_ever
+            .iter()
+            .any(|path| path == "vendor/local.txt"),
+        "what the checkout lacked is recorded: {:?}",
+        row.carried_ever
+    );
+    world.context.close();
+}
+
+#[test]
+fn a_renamed_features_branch_is_never_replaced_by_a_tag_of_its_name() {
+    for start_written in [true, false] {
+        let world = world();
+        let feature = world.feature();
+        let worker;
+        if start_written {
+            let integrator = world.under("integrator", feature, &[]);
+            world.pass();
+            let folder = world.folder(integrator);
+            let name = branch(&folder);
+            let old = head(&folder);
+            write(&folder, "feature.txt", "work\n");
+            commit(&folder, "work");
+            git(&folder, &["branch", "-m", "renamed-feature"]);
+            git(&folder, &["tag", &name, &old]);
+            worker = world.under("worker", feature, &[]);
+        } else {
+            // The worker's copy written while the feature's had no branch yet.
+            worker = world.under("worker", feature, &[]);
+            let member = world.context.id(world.project.id, "zeus");
+            world
+                .context
+                .ledger
+                .borrow_mut()
+                .assign_task(world.project.id, worker, member)
+                .unwrap();
+            let integrator = world.under("integrator", feature, &[]);
+            let name = format!("cf/T-{feature}");
+            let old = head(&world.repo);
+            world.pass();
+            let folder = world.folder(integrator);
+            write(&folder, "feature.txt", "work\n");
+            commit(&folder, "work");
+            git(&folder, &["branch", "-m", "renamed-feature"]);
+            git(&folder, &["tag", &name, &old]);
+        }
+        world.pass();
+        assert_eq!(world.state(worker), "failed", "written: {start_written}");
+        assert_eq!(world.opened(worker), 0, "written: {start_written}");
+        world.context.close();
+    }
+}
+
+#[test]
+fn a_copy_made_again_asks_its_own_branch_of_submodules() {
+    let world = world().on();
+    let number = world.add("worker", &[]);
+    world.pass();
+    let folder = world.folder(number);
+    let handle = world.session(number);
+    world.context.close_project(world.project.id).unwrap();
+    write(
+        &folder,
+        ".gitmodules",
+        "[submodule \"vendor\"]\n path = vendor\n url = ./vendor\n",
+    );
+    let id = head(&folder);
+    git(&folder, &["add", ".gitmodules"]);
+    git(
+        &folder,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            "160000",
+            &id,
+            "vendor",
+        ],
+    );
+    git(&folder, &["commit", "-qm", "vendor submodule"]);
+    std::fs::create_dir(folder.join("vendor")).unwrap();
+    git(
+        &world.repo,
+        &["worktree", "remove", &folder.to_string_lossy()],
+    );
+    let before = world.opened_in(&handle).len();
+    world.context.resume_project(world.project.id).unwrap();
+    world.pass();
+    assert_eq!(
+        world.opened_in(&handle).len(),
+        before,
+        "reopened with an empty submodule"
+    );
+    assert!(
+        world.told_chief().contains("submodules") || world.thread(number).contains("submodules")
+    );
     world.context.close();
 }

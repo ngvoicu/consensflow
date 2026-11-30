@@ -1,9 +1,12 @@
 //! What a fresh checkout lacks, carried into a copy, copied and never linked (D1a decisions 18
 //! and 19): one fixed list of the harnesses' project files, each where it is in the project's
 //! folder and git does not track it, and the paths `.worktreeinclude` names where git ignores
-//! them. What is there in the copy is never overwritten. The row lists each carried file, with
-//! its hash where git does not ignore it; a folder git ignores is one line.
+//! them. Only what the checkout lacks is carried and listed: what the copy's branch tracks is the
+//! checkout's own. What is there in the copy is never overwritten, nothing is written through a
+//! link of the copy's, and a file is written whole or not at all. The row lists each carried
+//! file, with its hash where git does not ignore it; a folder git ignores is one line.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -12,6 +15,7 @@ use std::sync::{Arc, Mutex};
 use cf_ledger::Carried;
 use sha2::{Digest, Sha256};
 
+use super::paths::{below, resolved};
 use super::{CopyFailure, Failed};
 use crate::git::{self, Git};
 use crate::seams::CopyHost;
@@ -86,21 +90,84 @@ fn unread(git::Failed(said): git::Failed) -> Failed {
     cannot(said)
 }
 
-/// Carries what a checkout lacks from the project's folder `main` into the copy's `copy`:
-/// what was carried, for the row.
+/// What a carry did: what the row lists, and the paths it left because a link of the copy's
+/// stood where they would go.
+pub(super) struct Done {
+    pub(super) carried: Vec<Carried>,
+    pub(super) left: Vec<String>,
+}
+
+/// Carries what a checkout lacks from the project's folder `main` into the copy's `copy`.
+/// `recovering` where the copy was there before this launch and its carry is not known to have
+/// finished: a file of the copy's where one is to be carried, differing from the project's and
+/// not the checkout's, may be half of one, and fails the carry with everything as it is.
 pub(super) async fn carry(
     git: Git<'_>,
     host: &dyn CopyHost,
     main: &Path,
     copy: &Path,
-) -> Result<Vec<Carried>, Failed> {
+    recovering: bool,
+) -> Result<Done, Failed> {
     let mut items = harness_files(git, host, main).await?;
     items.extend(included(git, main).await?);
-    let items = once_each(items);
+    let items = lacking(git, host, main, copy, once_each(items)).await?;
     let (main, copy) = (main.to_path_buf(), copy.to_path_buf());
-    apart(host, move || copy_in(&main, &copy, &items))
+    let done = apart(host, move || Ok(copy_in(&main, &copy, &items, recovering)))
         .await
-        .map_err(cannot)
+        .map_err(cannot)?;
+    match done {
+        Ok(done) => Ok(done),
+        Err(Stopped::Half(path)) => Err(Failed::new(
+            CopyFailure::HalfCarried,
+            format!("{path} in the copy differs from the project's"),
+        )),
+        Err(Stopped::Io(cause)) => Err(cannot(cause.to_string())),
+    }
+}
+
+/// `items` less what the copy's checkout has of its own: a file its branch tracks is left out,
+/// and a folder with such files in it is carried file by file, those left out.
+async fn lacking(
+    git: Git<'_>,
+    host: &dyn CopyHost,
+    main: &Path,
+    copy: &Path,
+    items: Vec<Item>,
+) -> Result<Vec<Item>, Failed> {
+    let paths: Vec<&str> = items.iter().map(Item::path).collect();
+    let mut tracked = HashSet::new();
+    for some in paths.chunks(MOST_AT_ONCE) {
+        let mut args = vec!["--literal-pathspecs", "ls-files", "-z", "--"];
+        args.extend_from_slice(some);
+        tracked.extend(git.names(copy, &args).await.map_err(unread)?);
+    }
+    let mut lacking = Vec::new();
+    for item in items {
+        match item {
+            Item::File { ref path, .. } if tracked.contains(path) => {}
+            Item::Folder { ref path }
+                if tracked
+                    .iter()
+                    .any(|file| file.starts_with(&format!("{path}/")) || file == path) =>
+            {
+                let (above, folder) = (main.to_path_buf(), path.clone());
+                let files = apart(host, move || files_under(&above, &folder))
+                    .await
+                    .map_err(cannot)?;
+                lacking.extend(
+                    files
+                        .into_iter()
+                        .filter(|file| !tracked.contains(file))
+                        .map(|path| Item::File {
+                            path,
+                            ignored: true,
+                        }),
+                );
+            }
+            item => lacking.push(item),
+        }
+    }
+    Ok(lacking)
 }
 
 /// The harnesses' project files that are there and git does not track.
@@ -259,45 +326,109 @@ fn files_under(above: &Path, folder: &str) -> io::Result<Vec<String>> {
     Ok(files)
 }
 
-/// Whether `path` of the copy lies below a link in it: what is written there would go where the
-/// link leads.
-fn below_a_link(copy: &Path, path: &str) -> bool {
-    let mut at = copy.to_path_buf();
-    let parts: Vec<Component> = Path::new(path).components().collect();
-    parts
-        .iter()
-        .take(parts.len().saturating_sub(1))
-        .any(|part| {
-            at.push(part);
-            at.symlink_metadata()
-                .is_ok_and(|found| found.file_type().is_symlink())
-        })
+/// Why a carry stopped.
+enum Stopped {
+    /// A file of the copy's may be half of one carried before.
+    Half(String),
+    Io(io::Error),
 }
 
-fn copy_in(main: &Path, copy: &Path, items: &[Item]) -> io::Result<Vec<Carried>> {
+impl From<io::Error> for Stopped {
+    fn from(cause: io::Error) -> Self {
+        Stopped::Io(cause)
+    }
+}
+
+/// What of a path of the copy stands in the way of writing it.
+#[derive(Debug, PartialEq, Eq)]
+enum Way {
+    /// Nothing is there, and every folder above that is there is a folder.
+    Free,
+    /// Something is there, and no link is on the way to it or is it.
+    Taken,
+    /// A link is on the way or is there, or a folder on the way is no folder: nothing is
+    /// written, and nothing is read through it.
+    Barred,
+}
+
+/// The way to `path` of `copy`, judged part by part, with nothing followed (D1a: nothing is
+/// written through a link).
+fn way(copy: &Path, path: &Path) -> Way {
+    let mut at = copy.to_path_buf();
+    let mut parts = path.components().peekable();
+    while let Some(part) = parts.next() {
+        at.push(part);
+        let Ok(found) = at.symlink_metadata() else {
+            return Way::Free;
+        };
+        let last = parts.peek().is_none();
+        if found.file_type().is_symlink() || (!last && !found.is_dir()) {
+            return Way::Barred;
+        }
+    }
+    Way::Taken
+}
+
+/// Makes the folders of `path` of `copy` that are not there, one by one: whether every one is
+/// a folder of the copy's own.
+fn make_folders(copy: &Path, path: &Path) -> io::Result<bool> {
+    let mut at = copy.to_path_buf();
+    for part in path.components() {
+        at.push(part);
+        match at.symlink_metadata() {
+            Ok(found) if found.is_dir() => {}
+            Ok(_) => return Ok(false),
+            Err(_) => fs::create_dir(&at)?,
+        }
+    }
+    Ok(true)
+}
+
+/// What the copy of a carry works in.
+struct Dest<'a> {
+    main: &'a Path,
+    copy: &'a Path,
+    /// The paths a link of the copy's stood in the way of.
+    left: Vec<String>,
+}
+
+fn copy_in(main: &Path, copy: &Path, items: &[Item], recovering: bool) -> Result<Done, Stopped> {
+    let mut into = Dest {
+        main,
+        copy,
+        left: Vec::new(),
+    };
     let mut carried = Vec::new();
     for item in items {
         let path = item.path();
-        if below_a_link(copy, path) {
-            continue;
-        }
-        let (from, to) = (main.join(path), copy.join(path));
+        let from = main.join(path);
         match item {
             Item::Folder { .. } => {
-                copy_tree(main, copy, &from, &to, 0)?;
-                carried.push(Carried {
-                    path: path.to_owned(),
-                    sha256: None,
-                });
+                if into.copy_tree(&from, Path::new(path), 0)? {
+                    carried.push(Carried {
+                        path: path.to_owned(),
+                        sha256: None,
+                    });
+                }
             }
             Item::File { ignored, .. } => {
-                if to.symlink_metadata().is_ok() {
-                    // Never overwritten: listed only where it is what would have been carried.
-                    if !same_bytes(&from, &to) {
+                let to = copy.join(path);
+                match way(copy, Path::new(path)) {
+                    // A link already as the one that would be made is what was carried before.
+                    Way::Barred if into.same_link(&from, Path::new(path)) => {}
+                    Way::Barred => {
+                        into.left.push(path.to_owned());
                         continue;
                     }
-                } else if !copy_one(main, copy, &from, &to, 0)? {
-                    continue;
+                    // Never overwritten: listed only where it is what would have been carried.
+                    Way::Taken if same_bytes(&from, &to) => {}
+                    Way::Taken if recovering => return Err(Stopped::Half(path.to_owned())),
+                    Way::Taken => continue,
+                    Way::Free => {
+                        if !into.copy_one(&from, Path::new(path), 0)? {
+                            continue;
+                        }
+                    }
                 }
                 carried.push(Carried {
                     path: path.to_owned(),
@@ -306,85 +437,171 @@ fn copy_in(main: &Path, copy: &Path, items: &[Item]) -> io::Result<Vec<Carried>>
             }
         }
     }
-    Ok(carried)
+    Ok(Done {
+        carried,
+        left: into.left,
+    })
 }
 
-/// Copies the folder `from` to `to`, what is there left as it is.
-fn copy_tree(main: &Path, copy: &Path, from: &Path, to: &Path, deep: u32) -> io::Result<()> {
-    if deep > MOST_DEEP {
-        return Err(io::Error::other("a chain of links with no end"));
-    }
-    fs::create_dir_all(to)?;
-    for entry in fs::read_dir(from)? {
-        let entry = entry?;
-        let (from, to) = (entry.path(), to.join(entry.file_name()));
-        if entry.file_type()?.is_dir() {
-            copy_tree(main, copy, &from, &to, deep + 1)?;
-        } else if to.symlink_metadata().is_err() {
-            copy_one(main, copy, &from, &to, deep + 1)?;
+impl Dest<'_> {
+    /// Copies the folder `from` to `path` of the copy, what is there left as it is: whether
+    /// the folder is one of the copy's.
+    fn copy_tree(&mut self, from: &Path, path: &Path, deep: u32) -> io::Result<bool> {
+        if deep > MOST_DEEP {
+            return Err(io::Error::other("a chain of links with no end"));
         }
+        if way(self.copy, path) == Way::Barred || !make_folders(self.copy, path)? {
+            self.left.push(path.to_string_lossy().into_owned());
+            return Ok(false);
+        }
+        for entry in fs::read_dir(from)? {
+            let entry = entry?;
+            let (from, path) = (entry.path(), path.join(entry.file_name()));
+            if entry.file_type()?.is_dir() {
+                self.copy_tree(&from, &path, deep + 1)?;
+            } else {
+                match way(self.copy, &path) {
+                    Way::Free => {
+                        self.copy_one(&from, &path, deep + 1)?;
+                    }
+                    Way::Barred if !self.same_link(&from, &path) => {
+                        self.left.push(path.to_string_lossy().into_owned());
+                    }
+                    Way::Barred | Way::Taken => {}
+                }
+            }
+        }
+        Ok(true)
     }
-    Ok(())
+
+    /// Whether `path` of the copy is already the link that would be made for `from`, its
+    /// folders the copy's own.
+    fn same_link(&self, from: &Path, path: &Path) -> bool {
+        let above = path.parent().unwrap_or(Path::new(""));
+        let to = self.copy.join(path);
+        way(self.copy, above) != Way::Barred
+            && fs::read_link(from).is_ok_and(|said| {
+                fs::read_link(&to)
+                    .is_ok_and(|made| made == led_to(self.main, self.copy, from, &to, said))
+            })
+    }
+
+    /// Copies one file or link to `path` of the copy, which is not there and whose way is free:
+    /// whether anything was made. What is no file, folder or link (a socket) is left.
+    fn copy_one(&mut self, from: &Path, path: &Path, deep: u32) -> io::Result<bool> {
+        let found = from.symlink_metadata()?;
+        if !make_folders(self.copy, path.parent().unwrap_or(Path::new("")))? {
+            self.left.push(path.to_string_lossy().into_owned());
+            return Ok(false);
+        }
+        let to = self.copy.join(path);
+        if found.file_type().is_symlink() {
+            let target = led_to(self.main, self.copy, from, &to, fs::read_link(from)?);
+            let leads_to = fs::metadata(from);
+            if link(
+                &target,
+                &to,
+                leads_to.as_ref().is_ok_and(fs::Metadata::is_dir),
+            )
+            .is_ok()
+            {
+                return Ok(true);
+            }
+            // Where the system makes no link (Windows without the right to), what it leads to.
+            return match leads_to {
+                Ok(found) if found.is_dir() => self.copy_tree(from, path, deep + 1),
+                Ok(found) if found.is_file() => write_whole(from, &to).map(|()| true),
+                _ => Ok(false),
+            };
+        }
+        if !found.is_file() {
+            return Ok(false);
+        }
+        write_whole(from, &to)?;
+        Ok(true)
+    }
 }
 
-/// Copies one file or link to `to`, which is not there: whether anything was made. What is no
-/// file, folder or link (a socket) is left.
-fn copy_one(main: &Path, copy: &Path, from: &Path, to: &Path, deep: u32) -> io::Result<bool> {
-    let found = from.symlink_metadata()?;
-    if let Some(above) = to.parent() {
-        fs::create_dir_all(above)?;
+/// Copies the file `from` to `to`, which is not there, whole or not at all: under a name of its
+/// own beside it, then renamed into place.
+fn write_whole(from: &Path, to: &Path) -> io::Result<()> {
+    let name = to.file_name().unwrap_or_default().to_string_lossy();
+    let beside = to.with_file_name(format!(".{name}.cf-carry"));
+    // One a stopped carry left, and never anything it leads to.
+    if beside.symlink_metadata().is_ok() {
+        fs::remove_file(&beside)?;
     }
-    if found.file_type().is_symlink() {
-        let target = led_to(main, copy, from, fs::read_link(from)?);
-        let leads_to = fs::metadata(from);
-        if link(
-            &target,
-            to,
-            leads_to.as_ref().is_ok_and(fs::Metadata::is_dir),
-        )
-        .is_ok()
-        {
-            return Ok(true);
-        }
-        // Where the system makes no link (Windows without the right to), what it leads to.
-        return match leads_to {
-            Ok(found) if found.is_dir() => copy_tree(main, copy, from, to, deep + 1).map(|()| true),
-            Ok(found) if found.is_file() => fs::copy(from, to).map(|_| true),
-            _ => Ok(false),
+    let made = fs::copy(from, &beside).and_then(|_| fs::rename(&beside, to));
+    if made.is_err() {
+        let _ = fs::remove_file(&beside);
+    }
+    made
+}
+
+/// What the link made at `to` of the copy for the project's link `from`, which says `target`,
+/// is to say. What leads into the project's folder, by whatever way it is written, leads to the
+/// same place in the copy: a relative way that does so from there is kept as it was said. What
+/// leads out of the project leads where it did, so a relative way out is said whole.
+fn led_to(main: &Path, copy: &Path, from: &Path, to: &Path, target: PathBuf) -> PathBuf {
+    let said = from.parent().unwrap_or(main).join(&target);
+    // Where it leads, its last part not followed: a link to a link stays one.
+    let place = match (said.parent(), said.file_name()) {
+        (Some(above), Some(name)) => resolved(above).map(|above| above.join(name)),
+        _ => resolved(&said),
+    };
+    let Some(place) = place else {
+        return target;
+    };
+    let Some(inside) = below(&place, main) else {
+        // Said as the engine names a folder: Windows' canonical names are ones a link and
+        // programs do not take (`cf_base::file::real_path`).
+        return match (target.is_absolute(), said.parent(), said.file_name()) {
+            (false, Some(above), Some(name)) => cf_base::file::real_path(above).join(name),
+            (false, _, _) => cf_base::file::real_path(&said),
+            (true, _, _) => target,
         };
-    }
-    if !found.is_file() {
-        return Ok(false);
-    }
-    fs::copy(from, to)?;
-    Ok(true)
-}
-
-/// What the link made in the copy for the project's link `from`, which says `target`, is to
-/// say: what leads into the project's folder leads into the copy's, and what leads out of it
-/// leads where it did, so a relative way out is said whole.
-fn led_to(main: &Path, copy: &Path, from: &Path, target: PathBuf) -> PathBuf {
+    };
+    let goal = copy.join(&inside);
     if target.is_absolute() {
-        return match target.strip_prefix(main) {
-            Ok(inside) => copy.join(inside),
-            Err(_) => target,
-        };
+        return goal;
     }
-    let mut meant = from.parent().unwrap_or(main).to_path_buf();
-    for part in target.components() {
+    let beside = to.parent().unwrap_or(copy);
+    if lexical(&beside.join(&target)) == goal {
+        return target;
+    }
+    relative(beside, &goal)
+}
+
+/// `path` with its `.` and `..` taken out as they are written.
+fn lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
         match part {
             Component::CurDir => {}
             Component::ParentDir => {
-                meant.pop();
+                out.pop();
             }
-            part => meant.push(part),
+            part => out.push(part),
         }
     }
-    if meant.starts_with(main) {
-        target
-    } else {
-        meant
+    out
+}
+
+/// The relative way from the folder `from` to `goal`.
+fn relative(from: &Path, goal: &Path) -> PathBuf {
+    let from: Vec<Component> = from.components().collect();
+    let goal: Vec<Component> = goal.components().collect();
+    let common = from
+        .iter()
+        .zip(&goal)
+        .take_while(|(one, other)| one == other)
+        .count();
+    let mut way: PathBuf = from.iter().skip(common).map(|_| "..").collect();
+    way.extend(goal.iter().skip(common));
+    if way.as_os_str().is_empty() {
+        way.push(".");
     }
+    way
 }
 
 #[cfg(unix)]

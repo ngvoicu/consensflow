@@ -6,10 +6,11 @@
 
 mod carry;
 mod make;
+mod paths;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use cf_ledger::{ParticipantView, ProjectView};
@@ -47,6 +48,14 @@ pub(crate) enum CopyFailure {
     GitRefused,
     /// What a checkout lacks could not be carried in.
     Carry,
+    /// The branch it starts from is gone.
+    BranchGone,
+    /// Its folder is a worktree whose checkout never finished.
+    HalfMade,
+    /// A file in it may be half of one carried before.
+    HalfCarried,
+    /// Copies would be kept inside the project's own folder.
+    InsideProject,
     /// A need's work is not in what the window would start from.
     NeedNotInBase {
         task: i64,
@@ -77,6 +86,14 @@ impl CopyFailure {
             CopyFailure::NotTheCopy => "its folder or its branch holds something else",
             CopyFailure::GitRefused => "git did not make it",
             CopyFailure::Carry => "the project's files could not be copied into it",
+            CopyFailure::BranchGone => "the branch it starts from is gone",
+            CopyFailure::HalfMade => "its folder holds a checkout that did not finish",
+            CopyFailure::HalfCarried => {
+                "a file in its folder differs from the project's and may be half copied"
+            }
+            CopyFailure::InsideProject => {
+                "ConsensFlow's copies would be inside the project's folder; set CONSENSFLOW_HOME to a folder outside it"
+            }
             CopyFailure::NeedNotInBase { task, need } => {
                 return format!(
                     "T-{task} could not start: the work of T-{need} is not in what its window would start from. Where T-{need} is under another feature, that feature lands first and T-{task}'s merges the project's branch; then give T-{task} again."
@@ -192,25 +209,41 @@ impl Dispatcher {
         };
         let turn = self.copies.turn(project.id);
         let _taken = turn.lock().await;
-        let root = self.copies_root().await?;
-        make::Making::new(self, project, copies_folder(&root, project))
-            .ready(copy, task)
-            .await
+        make::Making::new(self, project).ready(copy, task).await
     }
 
-    /// The folder every project's copies are kept under, made and as the system names it.
-    pub(crate) async fn copies_root(&self) -> Result<PathBuf, Failed> {
+    /// The refusal of a path inside the project, where a copy or its folder would go.
+    pub(crate) fn inside_the_project(&self, path: &Path) -> Failed {
+        Failed::new(
+            CopyFailure::InsideProject,
+            format!("{} is inside the project's folder", path.display()),
+        )
+    }
+
+    /// The folder `project`'s copies are kept in, made and as the system names it: refused,
+    /// with nothing made, where it would lie in the project's folder (a home inside it).
+    pub(crate) async fn copies_folder_made(
+        &self,
+        project: &ProjectView,
+    ) -> Result<PathBuf, Failed> {
         let root = self
             .seams
             .copies
             .root()
             .ok_or_else(|| Failed::new(CopyFailure::NoHome, "no ConsensFlow home"))?;
+        let folder = copies_folder(&root, project);
+        if paths::would_go_into(&folder, &project_folder(project)) {
+            return Err(self.inside_the_project(&folder));
+        }
         let made = root.clone();
-        carry::apart(&*self.seams.copies, move || {
+        let real = carry::apart(&*self.seams.copies, move || {
             std::fs::create_dir_all(&made).map(|()| cf_base::file::real_path(&made))
         })
         .await
-        .map_err(|cause| Failed::new(CopyFailure::NoHome, format!("{}: {cause}", root.display())))
+        .map_err(|cause| {
+            Failed::new(CopyFailure::NoHome, format!("{}: {cause}", root.display()))
+        })?;
+        Ok(copies_folder(&real, project))
     }
 
     /// The further folder a window is given (`Launch::also`): the project's copies folder for
@@ -232,8 +265,8 @@ impl Dispatcher {
         if !has_lead && !self.seams.ledger.borrow().has_feature(project.id)? {
             return Ok(Vec::new());
         }
-        let folder = match self.copies_root().await {
-            Ok(root) => copies_folder(&root, project),
+        let folder = match self.copies_folder_made(project).await {
+            Ok(folder) => folder,
             Err(failed) => {
                 self.seams
                     .log

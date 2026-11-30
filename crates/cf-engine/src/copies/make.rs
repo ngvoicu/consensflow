@@ -4,11 +4,17 @@
 //! names, a folder that is gone is made again at its path from its branch, and nothing is
 //! touched that is not the copy's. What the folder is decides, not git's exit code: a project's
 //! own checkout hook can fail after the copy is whole.
+//!
+//! A folder is taken for the copy only where git, asked in it, says it is a worktree of this
+//! repository (a registration alone outlives its folder); and one not made yet, or whose carry
+//! did not finish, only with its checkout whole. A mark beside the folder stands from before a
+//! worktree is added until what it lacks is carried and written to the row.
 
 use std::path::{Path, PathBuf};
 
 use cf_ledger::{CopyRow, Named, ProjectView};
 
+use super::paths::{identical, would_go_into};
 use super::{carry, project_folder, CopyFailure, Failed, Unready};
 use crate::dispatcher::Dispatcher;
 use crate::git::{self, Git};
@@ -24,6 +30,8 @@ struct Worktree {
     path: PathBuf,
     head: String,
     branch: Option<String>,
+    /// Git says its registration has nothing behind it.
+    prunable: bool,
 }
 
 fn refused(why: CopyFailure) -> impl Fn(git::Failed) -> Failed {
@@ -53,27 +61,27 @@ fn same_folder(one: &Path, other: &Path) -> bool {
     }
 }
 
+/// The mark that stands beside a copy's folder while what it lacks is not carried in.
+fn carrying_mark(folder: &Path) -> PathBuf {
+    let mut name = folder.file_name().unwrap_or_default().to_os_string();
+    name.push(".carrying");
+    folder.with_file_name(name)
+}
+
 /// One copy's making.
 pub(super) struct Making<'a> {
     dispatcher: &'a Dispatcher,
     project: &'a ProjectView,
     /// The project's folder.
     main: PathBuf,
-    /// The folder the project's copies are kept in.
-    copies: PathBuf,
 }
 
 impl<'a> Making<'a> {
-    pub(super) fn new(
-        dispatcher: &'a Dispatcher,
-        project: &'a ProjectView,
-        copies: PathBuf,
-    ) -> Self {
+    pub(super) fn new(dispatcher: &'a Dispatcher, project: &'a ProjectView) -> Self {
         Self {
             dispatcher,
             project,
             main: project_folder(project),
-            copies,
         }
     }
 
@@ -94,55 +102,166 @@ impl<'a> Making<'a> {
             .as_deref()
             .is_some_and(|folder| folder.symlink_metadata().is_ok());
         let made = row.made_at.is_some();
+        // A copy made and carried is its window's to go on in, on whatever branch it is.
         if let (Some(folder), true, true) = (&folder, made, there) {
-            if self.worktree_at(folder).await?.is_none() {
-                return Err(Failed::new(
-                    CopyFailure::NotTheCopy,
-                    format!("{} is no worktree of the project", folder.display()),
-                )
-                .into());
+            if !carrying_mark(folder).exists() {
+                self.worktree_in(folder).await?;
+                self.needs_in(task, folder, "HEAD").await?;
+                return Ok(folder.clone());
             }
-            self.needs_in(task, folder, "HEAD").await?;
-            return Ok(folder.clone());
         }
         // What the switch asked of the checkout is asked again at every making (D1a 17).
         self.can_have_copies().await?;
-        let folder = match (row.named_at.is_some(), folder) {
+        let (folder, recovering) = match (row.named_at.is_some(), folder) {
             (true, Some(folder)) if there => {
-                let whole = self.worktree_at(&folder).await?.is_some_and(|worktree| {
-                    worktree.branch.as_deref() == row.branch.as_deref()
-                        && Some(&worktree.head) == row.base.as_ref()
-                });
-                if !whole {
-                    return Err(Failed::new(
-                        CopyFailure::NotTheCopy,
-                        format!("{} is not the copy", folder.display()),
-                    )
-                    .into());
-                }
+                self.whole(&row, &folder).await?;
                 self.needs_in(task, &folder, "HEAD").await?;
-                folder
+                (folder, true)
             }
             (true, Some(folder)) => {
                 self.make_again(&row, &folder, task).await?;
-                folder
+                (folder, false)
             }
-            _ => self.make(&row, task).await?,
+            _ => (self.make(&row, task).await?, false),
         };
-        // A copy taken as made carries what the stopped making did not: what is there stays.
-        let carried = carry::carry(
+        self.carry_into(row.id, &folder, recovering).await?;
+        Ok(folder)
+    }
+
+    /// Carries what the checkout lacks, writes it to the row, and takes the mark away.
+    async fn carry_into(&self, copy: i64, folder: &Path, recovering: bool) -> Result<(), Unready> {
+        self.mark(folder).await?;
+        let done = carry::carry(
             self.git(),
             &*self.dispatcher.seams.copies,
             &self.main,
-            &folder,
+            folder,
+            recovering,
         )
         .await?;
+        if !done.left.is_empty() {
+            self.dispatcher.seams.log.warn(&format!(
+                "{}: not carried, a link of the copy's being in the way: {}",
+                folder.display(),
+                done.left.join(", ")
+            ));
+        }
         self.dispatcher
             .seams
             .ledger
             .borrow_mut()
-            .copy_made(row.id, &carried)?;
-        Ok(folder)
+            .copy_made(copy, &done.carried)?;
+        let mark = carrying_mark(folder);
+        carry::apart(&*self.dispatcher.seams.copies, move || {
+            std::fs::remove_file(mark)
+        })
+        .await
+        .map_err(|cause| Failed::new(CopyFailure::Carry, cause))?;
+        Ok(())
+    }
+
+    /// Writes the mark beside `folder`.
+    async fn mark(&self, folder: &Path) -> Result<(), Failed> {
+        let mark = carrying_mark(folder);
+        carry::apart(&*self.dispatcher.seams.copies, move || {
+            std::fs::write(mark, "")
+        })
+        .await
+        .map_err(|cause| Failed::new(CopyFailure::Carry, cause))
+    }
+
+    /// The worktree of this repository that `folder` is, as git says it when asked there: its
+    /// registration alone says nothing of what stands at the path now.
+    async fn worktree_in(&self, folder: &Path) -> Result<Worktree, Failed> {
+        let not_it = |said: String| {
+            Failed::new(
+                CopyFailure::NotTheCopy,
+                format!("{} is no worktree of the project: {said}", folder.display()),
+            )
+        };
+        let listed = self
+            .worktree_at(folder)
+            .await?
+            .filter(|worktree| !worktree.prunable)
+            .ok_or_else(|| not_it("not registered there".to_owned()))?;
+        let asked = [
+            "rev-parse",
+            "--path-format=absolute",
+            "--show-toplevel",
+            "--git-common-dir",
+        ];
+        let there = self
+            .git()
+            .read(folder, &asked)
+            .await
+            .map_err(|git::Failed(said)| not_it(said))?;
+        let ours = self
+            .git()
+            .read(
+                &self.main,
+                &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+            )
+            .await
+            .map_err(no_git)?;
+        let mut there = there.lines();
+        let (top, common) = (there.next(), there.next());
+        if !top.is_some_and(|top| identical(Path::new(top), folder))
+            || !common.is_some_and(|common| identical(Path::new(common), Path::new(&ours)))
+        {
+            return Err(not_it("another repository or folder".to_owned()));
+        }
+        self.git()
+            .read(
+                folder,
+                &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+            )
+            .await
+            .map_err(|git::Failed(said)| not_it(said))?;
+        Ok(listed)
+    }
+
+    /// Refuses a folder a window cannot be given as the copy that was being made: it is the
+    /// copy's worktree, on its branch (and at its base, where it was never made), with its
+    /// checkout whole.
+    async fn whole(&self, row: &CopyRow, folder: &Path) -> Result<(), Unready> {
+        let worktree = self.worktree_in(folder).await?;
+        let moved = row.made_at.is_none() && Some(&worktree.head) != row.base.as_ref();
+        if worktree.branch.as_deref() != row.branch.as_deref() || moved {
+            return Err(Failed::new(
+                CopyFailure::NotTheCopy,
+                format!("{} is not the copy", folder.display()),
+            )
+            .into());
+        }
+        self.nothing_missing(folder).await?;
+        self.no_submodules_in(&worktree.head).await?;
+        Ok(())
+    }
+
+    /// Refuses a checkout with a file of its commit missing: a worktree added and never filled.
+    async fn nothing_missing(&self, folder: &Path) -> Result<(), Failed> {
+        let status = [
+            "status",
+            "--porcelain",
+            "-z",
+            "--untracked-files=no",
+            "--no-renames",
+        ];
+        let entries = self
+            .git()
+            .names(folder, &status)
+            .await
+            .map_err(refused(CopyFailure::HalfMade))?;
+        if entries
+            .iter()
+            .any(|entry| entry.chars().take(2).any(|state| state == 'D'))
+        {
+            return Err(Failed::new(
+                CopyFailure::HalfMade,
+                format!("{} lacks files of its commit", folder.display()),
+            ));
+        }
+        Ok(())
     }
 
     /// A copy's first making: from its start, under the first free names, written first.
@@ -150,7 +269,8 @@ impl<'a> Making<'a> {
         let start = self.start_of(row).await?;
         self.no_submodules_in(&start).await?;
         self.needs_in(task, &self.main, &start).await?;
-        let (folder, branch) = self.free_names(row).await?;
+        let copies = self.dispatcher.copies_folder_made(self.project).await?;
+        let (folder, branch) = self.free_names(row, &copies).await?;
         self.dispatcher.seams.ledger.borrow_mut().copy_named(
             row.id,
             &Named {
@@ -186,10 +306,12 @@ impl<'a> Making<'a> {
                     )
                     .into());
                 }
+                self.no_submodules_in(&head).await?;
                 self.needs_in(task, &self.main, &head).await?;
                 self.add(folder, branch, None, &head).await
             }
             None if !made => {
+                self.no_submodules_in(base).await?;
                 self.needs_in(task, &self.main, base).await?;
                 self.add(folder, branch, Some(base), base).await
             }
@@ -206,6 +328,11 @@ impl<'a> Making<'a> {
         from: Option<&str>,
         at: &str,
     ) -> Result<(), Unready> {
+        // Asked of every path anything is made at: a row's folder was named by another start,
+        // under a home that may lie elsewhere now.
+        if would_go_into(folder, &self.main) {
+            return Err(self.dispatcher.inside_the_project(folder).into());
+        }
         if let Some(above) = folder.parent() {
             let above = above.to_path_buf();
             carry::apart(&*self.dispatcher.seams.copies, move || {
@@ -214,6 +341,7 @@ impl<'a> Making<'a> {
             .await
             .map_err(|cause| Failed::new(CopyFailure::GitRefused, cause))?;
         }
+        self.mark(folder).await?;
         let folder_words = folder.to_string_lossy().into_owned();
         let args: Vec<&str> = match from {
             Some(from) => vec!["worktree", "add", "-b", branch, &folder_words, from],
@@ -224,10 +352,11 @@ impl<'a> Making<'a> {
             .change(&self.main, &args)
             .await
             .map_err(refused(CopyFailure::GitRefused))?;
-        let made = self.worktree_at(folder).await?.is_some_and(|worktree| {
+        let made = self.worktree_in(folder).await.is_ok_and(|worktree| {
             worktree.branch.as_deref() == Some(branch) && worktree.head == at
         });
         if made {
+            self.nothing_missing(folder).await?;
             if said.code != 0 {
                 self.dispatcher.seams.log.warn(&format!(
                     "{} was made, and git ended with {}: {}",
@@ -242,36 +371,37 @@ impl<'a> Making<'a> {
         }
     }
 
-    /// The commit a new copy starts from: its start (a branch or a commit), the branch of the
-    /// copy it starts from where it names none, else what the project has checked out.
+    /// The commit a new copy starts from: the commit its row names, else the branch it names
+    /// or that of the copy it starts from, else what the project has checked out. A branch is
+    /// read as a branch alone: one that is gone is never a tag of its name.
     async fn start_of(&self, row: &CopyRow) -> Result<String, Unready> {
         let from = match row.from_copy_id {
             Some(from) => Some(self.row(from)?),
             None => None,
         };
-        let name = match (&row.start_from, &from) {
-            (Some(start), _) => start.clone(),
+        let (name, reference) = match (&row.start_from, &from) {
+            (Some(commit), _) if is_commit(commit) => (commit.clone(), commit.clone()),
+            (Some(branch), _) => (branch.clone(), format!("refs/heads/{branch}")),
             // Never the project's checked-out commit in place of a copy's branch.
-            (None, Some(from)) => from.branch.clone().ok_or_else(|| {
-                Failed::new(
-                    CopyFailure::SourceNotMade,
-                    "the copy it starts from has no branch",
-                )
-            })?,
-            (None, None) => "HEAD".to_owned(),
+            (None, Some(from)) => {
+                let branch = from.branch.clone().ok_or_else(|| {
+                    Failed::new(
+                        CopyFailure::SourceNotMade,
+                        "the copy it starts from has no branch",
+                    )
+                })?;
+                let reference = format!("refs/heads/{branch}");
+                (branch, reference)
+            }
+            (None, None) => ("HEAD".to_owned(), "HEAD".to_owned()),
         };
-        let branch = self.commit_of(&format!("refs/heads/{name}")).await?;
-        let commit = match branch {
-            Some(commit) => Some(commit),
-            None => self.commit_of(&name).await?,
-        };
-        commit.ok_or_else(|| {
+        self.commit_of(&reference).await?.ok_or_else(|| {
             let why = if from.is_some() {
-                CopyFailure::SourceNotMade
+                CopyFailure::BranchGone
             } else {
                 CopyFailure::NoStart
             };
-            Failed::new(why, format!("{name} is no commit")).into()
+            Failed::new(why, format!("{name} is not there")).into()
         })
     }
 
@@ -288,7 +418,7 @@ impl<'a> Making<'a> {
 
     /// The first folder and branch of `row`'s task nobody has: `T-<n>` and `cf/T-<n>`, then
     /// with `-2`, `-3` (D1a decision 6: no branch is ever deleted).
-    async fn free_names(&self, row: &CopyRow) -> Result<(PathBuf, String), Unready> {
+    async fn free_names(&self, row: &CopyRow, copies: &Path) -> Result<(PathBuf, String), Unready> {
         let named = self
             .dispatcher
             .seams
@@ -302,7 +432,7 @@ impl<'a> Making<'a> {
             } else {
                 format!("-{taken}")
             };
-            let folder = self.copies.join(format!("T-{}{suffix}", row.task_number));
+            let folder = copies.join(format!("T-{}{suffix}", row.task_number));
             let branch = format!("cf/T-{}{suffix}", row.task_number);
             let written = folder.to_string_lossy();
             if folder.symlink_metadata().is_ok()
@@ -343,12 +473,15 @@ impl<'a> Making<'a> {
                     path: PathBuf::from(path),
                     head: String::new(),
                     branch: None,
+                    prunable: false,
                 });
             } else if let Some(last) = worktrees.last_mut() {
                 if let Some(head) = field.strip_prefix("HEAD ") {
                     head.clone_into(&mut last.head);
                 } else if let Some(branch) = field.strip_prefix("branch refs/heads/") {
                     last.branch = Some(branch.to_owned());
+                } else if field.split(' ').next() == Some("prunable") {
+                    last.prunable = true;
                 }
             }
         }
@@ -494,6 +627,11 @@ impl<'a> Making<'a> {
         }
         Ok(())
     }
+}
+
+/// Whether `text` is a whole commit's hash.
+fn is_commit(text: &str) -> bool {
+    matches!(text.len(), 40 | 64) && text.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 /// `git version 2.55.0` (and what a build adds after), as its first two numbers.
