@@ -16,7 +16,11 @@
 //!   member pointed at a model endpoint of the run's own on the loopback (`live_agy/endpoint.rs`)
 //!   by agy's gateway variables, which refuses, cuts and holds back on purpose. No model is asked.
 //!
-//! `--steps` names the cases of a run (`--steps flaky,refused`); without it every one runs.
+//! - **probe** (`live_agy/probe.rs`): where a paste goes that agy's record never shows. Only a
+//!   run that names it makes it.
+//!
+//! `--steps` names the cases of a run (`--steps flaky,refused`); without it every one but the
+//! probe runs.
 //! `--transcripts <folder>` keeps the hook events and the transcripts' lines with the time each
 //! was seen, the endpoint's requests and what the board did (`timeline.jsonl`).
 //!
@@ -41,6 +45,8 @@ mod endpoint;
 #[cfg(unix)]
 #[path = "live_agy/offline.rs"]
 mod offline;
+#[path = "live_agy/probe.rs"]
+mod probe;
 #[path = "live_agy/watch.rs"]
 mod watch;
 
@@ -186,7 +192,7 @@ fn chief_run(log: &Log, timeline: &Timeline, checks: &mut Vec<Check>, version: &
 fn agy_does_what_its_adapter_reads_of_it() -> Result {
     let log = Log::begin("live agy")?.lasting(Duration::from_secs(40 * 60));
     let version = live::version_of(Harness::Agy);
-    let mut wanted = live::list(live::STEPS);
+    let mut wanted = live::list("steps");
     if wanted.is_empty() {
         wanted = ["member", "chief"]
             .into_iter()
@@ -216,6 +222,23 @@ fn agy_does_what_its_adapter_reads_of_it() -> Result {
         }
         if let Err(failed) = run(&log.scoped("agy"), &timeline, &mut checks, &version) {
             checks.push(Check::new("agy", name, false, failed.to_string()));
+        }
+    }
+    if asked("probe") {
+        let member = member_as(Harness::Agy, "agy-member");
+        if let Err(failed) = probe::run(
+            &log.scoped("agy"),
+            &member,
+            Path::new(FAKE_AGENT),
+            &timeline,
+            &mut checks,
+        ) {
+            checks.push(Check::new(
+                "agy",
+                "the probe ran",
+                false,
+                failed.to_string(),
+            ));
         }
     }
     let model = member_as(Harness::Agy, "agy-member")["model"]

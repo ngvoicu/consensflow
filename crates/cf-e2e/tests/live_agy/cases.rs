@@ -140,11 +140,31 @@ fn notes(members: &Members, number: i64) -> Result<Vec<String>> {
     Ok(notes)
 }
 
+/// `text` with every word that is an account's address taken out: agy's header shows it.
+pub fn masked(text: &str) -> String {
+    text.split_inclusive(|each: char| each.is_whitespace() || matches!(each, '"' | '(' | ')'))
+        .map(|word| {
+            let address = word
+                .split_once('@')
+                .is_some_and(|(name, host)| !name.is_empty() && host.contains('.'));
+            if address {
+                let end = word
+                    .char_indices()
+                    .last()
+                    .filter(|(_, last)| last.is_whitespace() || matches!(last, '"' | '(' | ')'));
+                format!("<account>{}", end.map_or("", |(at, _)| &word[at..]))
+            } else {
+                word.to_owned()
+            }
+        })
+        .collect()
+}
+
 fn snapshot(members: &Members) -> String {
     match members.window_of(MEMBER) {
         Ok(Some(window)) => members.snapshot(&window.pane, 40).map_or_else(
             || "the host did not answer".to_owned(),
-            |said| said.to_string(),
+            |said| masked(&said.to_string()),
         ),
         Ok(None) => "the member has no window".to_owned(),
         Err(why) => why.to_string(),
@@ -235,13 +255,13 @@ fn one(
         if endpoint.is_some()
             && case != Case::Refused
             && asked() == 0
-            && began.elapsed() > pace.first_request
+            && (over(&state) || began.elapsed() > pace.first_request)
         {
             // agy asks something other than this endpoint: stop before it spends a quota.
             return Err(Error::Daemon(format!(
-                "{}: agy sent the endpoint no request within {} s",
+                "{}: T-{number} {state:?} after {} s, and agy sent the endpoint no request",
                 case.name(),
-                pace.first_request.as_secs()
+                began.elapsed().as_secs()
             )));
         }
         if over(&state) {
