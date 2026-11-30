@@ -207,21 +207,39 @@ pub(crate) fn participant_copy(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CopyDelivery {
     pub folder: String,
-    pub branch: String,
+    /// The branch the folder is on, as it was read for the delivery; none where it is on
+    /// none (a detached HEAD).
+    pub branch: Option<String>,
     /// The paths carried into it, as the making that stands carried them.
     pub carried: Vec<String>,
     /// The feature the recipient owns whose folder this is: it works there by its path, its
     /// window staying in the project's folder. None where its own window works in the copy.
     pub feature: Option<i64>,
+    /// The branch the feature lands, where the folder is not on it.
+    pub lands: Option<String>,
 }
 
-/// What message `message` is to say of the copy it is delivered into, where it is the first
-/// such delivery: a task's words that are the first its recipient is given of a feature it
-/// owns, or the first any task gives a window that works in a copy. None for every other.
-pub(crate) fn first_delivery(
-    store: &Store,
-    message: i64,
-) -> Result<Option<CopyDelivery>, LedgerError> {
+/// What a message says of the copy it is delivered into.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CopyWords {
+    /// The first delivery into it: all of it.
+    First(CopyDelivery),
+    /// A later one into a feature's folder that is not on the feature's branch: that alone.
+    Elsewhere { on: Option<String>, lands: String },
+}
+
+/// Where a message's recipient meets the copy it is told of.
+struct Met {
+    recipient: i64,
+    task: i64,
+    /// The feature's copy, where the recipient owns the task's feature.
+    owned: Option<i64>,
+    copy: i64,
+}
+
+/// The copy message `message`, a task's words, is delivered into: the feature's its
+/// recipient owns, or the one its window works in.
+fn met(store: &Store, message: i64) -> Result<Option<Met>, LedgerError> {
     let found: Option<(i64, i64, Option<i64>, Option<i64>)> = store
         .db
         .query_row(
@@ -235,10 +253,97 @@ pub(crate) fn first_delivery(
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()?;
-    let Some((recipient, task, owned, window)) = found else {
+    Ok(found.and_then(|(recipient, task, owned, window)| {
+        owned.or(window).map(|copy| Met {
+            recipient,
+            task,
+            owned,
+            copy,
+        })
+    }))
+}
+
+/// The folder and branch of the feature's copy message `message` is delivered into, where
+/// it is a feature's and is made.
+pub(crate) fn feature_folder_of(
+    store: &Store,
+    message: i64,
+) -> Result<Option<(String, String)>, LedgerError> {
+    let Some(met) = met(store, message)? else {
         return Ok(None);
     };
-    let Some(copy) = owned.or(window) else {
+    if feature_in(store, met.copy)?.is_none() {
+        return Ok(None);
+    }
+    let row = self::copy(store, met.copy)?;
+    Ok(match (row.folder, row.branch, row.made_at) {
+        (Some(folder), Some(branch), Some(_)) => Some((folder, branch)),
+        _ => None,
+    })
+}
+
+/// The branch a feature's folder was last read to be on for message `message`.
+fn read_branch(
+    store: &Store,
+    project: i64,
+    message: i64,
+) -> Result<Option<Option<String>>, LedgerError> {
+    let data: Option<String> = store
+        .db
+        .query_row(
+            "SELECT data FROM event WHERE project_id = ?1 AND kind = 'copy.branch'
+                AND json_extract(data, '$.message') = ?2 ORDER BY id DESC LIMIT 1",
+            [project, message],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(match data {
+        Some(data) => Some(
+            serde_json::from_str::<serde_json::Value>(&data)?
+                .get("branch")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned),
+        ),
+        None => None,
+    })
+}
+
+fn project_of(store: &Store, message: i64) -> Result<i64, LedgerError> {
+    Ok(store.db.query_row(
+        "SELECT project_id FROM message WHERE id = ?",
+        [message],
+        |row| row.get(0),
+    )?)
+}
+
+/// Writes what the folder of the feature's copy message `message` goes into was read to be
+/// on (`branch`, none for a detached HEAD), so that the words are the same however often
+/// they are composed: nothing where that is what was written last.
+pub(crate) fn note_branch(
+    store: &mut Store,
+    message: i64,
+    branch: Option<&str>,
+) -> Result<(), LedgerError> {
+    store.write(|store| {
+        let project = project_of(store, message)?;
+        let read = read_branch(store, project, message)?;
+        if read.as_ref().map(Option::as_deref) == Some(branch) {
+            return Ok(());
+        }
+        store.log(
+            project,
+            "copy.branch",
+            serde_json::json!({ "message": message, "branch": branch }),
+        )
+    })
+}
+
+/// What message `message` says of the copy it is delivered into: all of it where it is the
+/// first such delivery (a task's words that are the first its recipient is given of a
+/// feature it owns, or the first any task gives a window that works in a copy), and, of a
+/// later one, only that a feature's folder is not on its branch. None for every other.
+pub(crate) fn copy_words(store: &Store, message: i64) -> Result<Option<CopyWords>, LedgerError> {
+    let Some(met) = met(store, message)? else {
         return Ok(None);
     };
     // Of an owned feature, its own earlier words; of a window's copy, any task's.
@@ -246,21 +351,27 @@ pub(crate) fn first_delivery(
         "SELECT EXISTS (SELECT 1 FROM message
                          WHERE recipient_id = ?1 AND kind = 'task' AND id < ?2
                            AND state IN ('delivered', 'read') AND (?3 IS NULL OR task_id = ?3))",
-        params![recipient, message, owned.map(|_| task)],
+        params![met.recipient, message, met.owned.map(|_| met.task)],
         |row| row.get(0),
     )?;
-    let row = self::copy(store, copy)?;
-    let (Some(folder), Some(branch), false, true) =
-        (row.folder, row.branch, earlier, row.made_at.is_some())
-    else {
+    let row = self::copy(store, met.copy)?;
+    let (Some(folder), Some(own), true) = (row.folder, row.branch, row.made_at.is_some()) else {
         return Ok(None);
     };
-    Ok(Some(CopyDelivery {
+    let on = read_branch(store, project_of(store, message)?, message)?
+        .unwrap_or_else(|| Some(own.clone()));
+    let lands = (on.as_deref() != Some(own.as_str()) && feature_in(store, met.copy)?.is_some())
+        .then_some(own);
+    if earlier {
+        return Ok(lands.map(|lands| CopyWords::Elsewhere { on, lands }));
+    }
+    Ok(Some(CopyWords::First(CopyDelivery {
         folder,
-        branch,
+        branch: on,
         carried: row.carried.into_iter().map(|file| file.path).collect(),
-        feature: owned.map(|_| row.task_number),
-    }))
+        feature: met.owned.map(|_| row.task_number),
+        lands,
+    })))
 }
 
 /// Whether copy `id` is a feature's own, or starts from one, and that one is not made.

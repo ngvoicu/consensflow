@@ -134,11 +134,7 @@ impl Dispatcher {
     /// `text`, message `message` as it is pasted, naming the copy where it is the first
     /// delivery into one.
     pub(crate) fn with_its_copy(&self, message: i64, text: String) -> Result<String, EngineError> {
-        let copy = self
-            .seams
-            .ledger
-            .borrow()
-            .first_delivery_into_a_copy(message)?;
+        let copy = self.seams.ledger.borrow().copy_words(message)?;
         Ok(match copy {
             Some(copy) => naming_the_copy(&text, &copy),
             None => text,

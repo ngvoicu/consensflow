@@ -183,9 +183,9 @@ meant = "the_first_delivery_into_a_copy_names_its_folder_branch_and_carried_file
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "the_first_delivery_into_a_copy_names_its_folder_branch_and_carried_files_and_no_later_one"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/copies.rs"
-find = '''        (row.folder, row.branch, earlier, row.made_at.is_some())
+find = '''    if earlier {
 '''
-replace = '''        (row.folder, row.branch, earlier && false, row.made_at.is_some())
+replace = '''    if earlier && false {
 '''
 
 [[plant]]
@@ -205,9 +205,9 @@ meant = "a_handed_features_first_delivery_names_its_folder_where_the_lead_change
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_handed_features_first_delivery_names_its_folder_where_the_lead_changes_its_code"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/copies.rs"
-find = '''        params![recipient, message, owned.map(|_| task)],
+find = '''        params![met.recipient, message, met.owned.map(|_| met.task)],
 '''
-replace = '''        params![recipient, message, owned.map(|_| task).filter(|_| false)],
+replace = '''        params![met.recipient, message, met.owned.map(|_| met.task).filter(|_| false)],
 '''
 
 [[plant]]
@@ -336,4 +336,37 @@ file = "crates/cf-ledger/src/views.rs"
 find = '''               AND u.state IN ('open', 'queued', 'paused')) END AS awaits_copy,
 '''
 replace = '''               AND u.state IN ('open', 'queued', 'paused', 'failed')) END AS awaits_copy,
+'''
+
+[[plant]]
+name = "leads join: a launch does not read the branch of a feature's folder"
+meant = "a_window_opened_in_a_features_folder_on_another_branch_is_told_which_it_is_on"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_window_opened_in_a_features_folder_on_another_branch_is_told_which_it_is_on"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/windows.rs"
+find = '''            self.note_the_branch(begun.message.id).await?;
+'''
+replace = '''            let _ = begun;
+'''
+
+[[plant]]
+name = "leads join: a feature owner's folder is not read at its brief"
+meant = "a_handed_brief_names_the_branch_the_features_folder_is_on"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_handed_brief_names_the_branch_the_features_folder_is_on"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/feature.rs"
+find = '''            // Made: its owner is told where its folder is now.
+            self.note_the_branch(message.id).await?;
+'''
+replace = ''''''
+
+[[plant]]
+name = "leads join: a later delivery into a switched folder says nothing"
+meant = "a_window_opened_again_in_a_features_folder_on_another_branch_is_told_in_one_line"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_window_opened_again_in_a_features_folder_on_another_branch_is_told_in_one_line"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = '''        return Ok(lands.map(|lands| CopyWords::Elsewhere { on, lands }));
+'''
+replace = '''        return Ok(lands.filter(|_| false).map(|lands| CopyWords::Elsewhere { on, lands }));
 '''

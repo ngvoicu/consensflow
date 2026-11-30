@@ -1497,6 +1497,11 @@ impl Dispatcher {
             }
             Err(Unready::Engine(cause)) => return Err(cause),
         };
+        // A feature's folder may have been switched to another branch since it was made:
+        // the first message says which it is on.
+        if let Some(begun) = &begun {
+            self.note_the_branch(begun.message.id).await?;
+        }
         // A session plays the role of the task it was started for; a member
         // or the chief its own.
         let text = begun
@@ -1805,7 +1810,7 @@ impl Dispatcher {
             .first_received(message.recipient_id, thread.task.id)?
             .map(|brief| {
                 let said = brief_first(&brief.message, &brief.carried, &cf);
-                match ledger.first_delivery_into_a_copy(brief.message.id)? {
+                match ledger.copy_words(brief.message.id)? {
                     Some(copy) => Ok(naming_the_copy(&said, &copy)),
                     None => Ok::<_, cf_ledger::LedgerError>(said),
                 }

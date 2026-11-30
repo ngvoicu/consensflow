@@ -172,6 +172,8 @@ impl Dispatcher {
             .borrow()
             .unmade_feature_copy(project.id, number)?;
         if owner.is_none_or(|(_, owner)| owner != participant.handle) {
+            // Made: its owner is told where its folder is now.
+            self.note_the_branch(message.id).await?;
             return Ok(true);
         }
         if let Err(why) = self.ready_feature_copy(&project, number).await? {
@@ -183,9 +185,47 @@ impl Dispatcher {
             )?;
         }
         self.changed();
+        self.note_the_branch(message.id).await?;
         // The making waited, and a failed one gave the task up: the brief may be gone.
         let now = self.seams.ledger.borrow().message(message.id)?;
         Ok(now.is_some_and(|message| message.state == "queued"))
+    }
+
+    /// Reads which branch the folder of the feature's copy message `message` goes into is
+    /// on, and writes it for the message's words; nothing for any other message, or where
+    /// git cannot say.
+    pub(crate) async fn note_the_branch(&self, message: i64) -> Result<(), EngineError> {
+        let folder = self.seams.ledger.borrow().feature_folder_of(message)?;
+        let Some((folder, _)) = folder else {
+            return Ok(());
+        };
+        let said = Git::new(&*self.seams.copies)
+            .ask(Path::new(&folder), &["symbolic-ref", "--quiet", "HEAD"])
+            .await;
+        let branch = match &said {
+            Ok(said) if said.code == 0 => {
+                let reference = said.out.trim();
+                Some(
+                    reference
+                        .strip_prefix("refs/heads/")
+                        .unwrap_or(reference)
+                        .to_owned(),
+                )
+            }
+            // 1: a detached HEAD.
+            Ok(said) if said.code == 1 => None,
+            _ => {
+                self.seams
+                    .log
+                    .warn(&format!("the branch of {folder} could not be read"));
+                return Ok(());
+            }
+        };
+        self.seams
+            .ledger
+            .borrow_mut()
+            .note_branch(message, branch.as_deref())?;
+        Ok(())
     }
 
     /// Makes the copy of feature `number`, if it has one that is not made, taking the

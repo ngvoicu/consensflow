@@ -19,7 +19,7 @@ use std::borrow::Cow;
 
 use cf_base::js;
 use cf_base::text::{utf16_len, window_text};
-use cf_ledger::CopyDelivery;
+use cf_ledger::{CopyDelivery, CopyWords};
 use cf_proto::carried::carried_line;
 use cf_proto::cf_word::CfWord;
 use cf_proto::ledger::MessageView;
@@ -79,31 +79,41 @@ pub fn delivery_text_beside(
     )
 }
 
-/// What the first delivery into a copy says of it, after its header: the folder and the
-/// branch, that what was not committed is not in it, and what was carried into it.
-pub fn copy_lines(copy: &CopyDelivery) -> String {
+/// What a delivery into a copy says of it, after its header. The first: the folder and the
+/// branch it is on, that what was not committed is not in it, and what was carried into it.
+/// A feature's folder that is not on the feature's branch is said so, in one line.
+pub fn copy_lines(words: &CopyWords) -> String {
+    let copy = match words {
+        CopyWords::Elsewhere { on, lands } => return elsewhere_line(on.as_deref(), lands),
+        CopyWords::First(copy) => copy,
+    };
     let CopyDelivery {
         folder,
         branch,
         carried,
         feature,
+        lands,
     } = copy;
+    let on = match branch {
+        Some(branch) => format!("on branch {branch}"),
+        None => "on no branch (a detached HEAD)".to_owned(),
+    };
     let (opening, there) = match feature {
         Some(number) => (
-            format!(
-                "T-{number}'s folder is {folder}, a copy of the project's code on branch {branch}"
-            ),
+            format!("T-{number}'s folder is {folder}, a copy of the project's code {on}"),
             ": change its code there, by that path, never in the project's folder",
         ),
         None => (
-            format!(
-                "Your window works in {folder}, a copy of the project's code on branch {branch}"
-            ),
+            format!("Your window works in {folder}, a copy of the project's code {on}"),
             "",
         ),
     };
     let mut lines =
         format!("{opening}{there}. What was not committed in the project's folder is not in it.");
+    if let Some(lands) = lands {
+        lines.push('\n');
+        lines.push_str(&elsewhere_line(branch.as_deref(), lands));
+    }
     if let Some(carried) = carried_line(carried) {
         lines.push('\n');
         lines.push_str(&carried);
@@ -111,8 +121,14 @@ pub fn copy_lines(copy: &CopyDelivery) -> String {
     lines
 }
 
-/// `text`, a message as it is pasted, with `copy`'s lines as its first after the header.
-pub fn naming_the_copy(text: &str, copy: &CopyDelivery) -> String {
+/// "The folder is on X; the feature lands its own branch Y."
+fn elsewhere_line(on: Option<&str>, lands: &str) -> String {
+    let on = on.unwrap_or("no branch (a detached HEAD)");
+    format!("The folder is on {on}; the feature lands its own branch {lands}.")
+}
+
+/// `text`, a message as it is pasted, with the copy's lines as its first after the header.
+pub fn naming_the_copy(text: &str, copy: &CopyWords) -> String {
     let (header, rest) = text.split_once('\n').unwrap_or((text, ""));
     format!("{header}\n{}\n\n{rest}", copy_lines(copy))
 }

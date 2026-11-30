@@ -2516,3 +2516,94 @@ fn a_child_of_a_handed_feature_whose_making_failed_fails_its_launch() {
     assert!(world.opened_in(&world.session(child)).is_empty());
     world.context.close();
 }
+
+#[test]
+fn a_window_opened_in_a_features_folder_on_another_branch_is_told_which_it_is_on() {
+    let world = carrying_world();
+    let feature = world.open_feature().unwrap().number;
+    let folder = PathBuf::from(world.feature_copy(feature).unwrap().folder.unwrap());
+    git(&folder, &["switch", "-q", "-c", "investigation"]);
+    let child = world.under("integrator", feature, &[]);
+    world.pass();
+    assert_eq!(
+        branch(&world.folder(child)),
+        "investigation",
+        "work is kept"
+    );
+    let given = world.given(&world.session(child)).join("\n");
+    let said = format!(
+        "a copy of the project's code on branch investigation. What was not committed in the project's folder is not in it.\nThe folder is on investigation; the feature lands its own branch cf/T-{feature}."
+    );
+    assert!(given.contains(&said), "{given}");
+    let state = &world.context.task(world.project.id, child).messages[0].state;
+    assert!(state == "delivered" || state == "read", "{state}");
+    world.context.close();
+}
+
+#[test]
+fn a_window_opened_again_in_a_features_folder_on_another_branch_is_told_in_one_line() {
+    let world = world();
+    world.context.host.exits_showing(Some(0), None, None);
+    let feature = world.open_feature().unwrap().number;
+    let folder = PathBuf::from(world.feature_copy(feature).unwrap().folder.unwrap());
+    let child = world.under("integrator", feature, &[]);
+    world.pass();
+    let handle = world.session(child);
+    world.context.adapter.answer(&handle, "Done");
+    world.pass();
+    world.context.exit(&handle);
+    world.pass();
+    git(&folder, &["switch", "-q", "--detach"]);
+    world
+        .context
+        .ledger
+        .borrow_mut()
+        .reopen_task(world.project.id, child, "chief", "Once more")
+        .unwrap();
+    world.pass();
+    let given = world.given(&handle);
+    let again = given
+        .iter()
+        .find(|text| text.contains("Once more"))
+        .unwrap_or_else(|| panic!("{given:?}"));
+    let said = format!(
+        "The folder is on no branch (a detached HEAD); the feature lands its own branch cf/T-{feature}."
+    );
+    assert!(again.contains(&said), "{again}");
+    assert!(!again.contains("Your window works in"), "{again}");
+    world.context.close();
+}
+
+#[test]
+fn a_handed_brief_names_the_branch_the_features_folder_is_on() {
+    let world = world();
+    let (lead, number) = world.hand();
+    world.pass();
+    let folder = PathBuf::from(world.feature_copy(number).unwrap().folder.unwrap());
+    world.context.adapter.answer(&lead, "Taken.");
+    world.pass();
+    git(&folder, &["switch", "-q", "-c", "aside"]);
+    let id = world.context.id(world.project.id, &lead);
+    world
+        .context
+        .ledger
+        .borrow_mut()
+        .record_result_by(world.project.id, number, id, "Built.")
+        .unwrap();
+    world.pass();
+    world
+        .context
+        .ledger
+        .borrow_mut()
+        .reopen_task(world.project.id, number, "chief", "Once more")
+        .unwrap();
+    world.pass();
+    let given = world.given(&lead);
+    let again = given
+        .iter()
+        .find(|text| text.contains("Once more"))
+        .unwrap_or_else(|| panic!("{given:?}"));
+    let said = format!("The folder is on aside; the feature lands its own branch cf/T-{number}.");
+    assert!(again.contains(&said), "{again}");
+    world.context.close();
+}

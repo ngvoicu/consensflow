@@ -1,7 +1,7 @@
 //! The copies' rows, as the engine reads and writes them while it makes a copy.
 
 use super::Ledger;
-use crate::copies::{self, Carried, CopyDelivery, CopyRow, Named};
+use crate::copies::{self, Carried, CopyRow, CopyWords, Named};
 use crate::model::LedgerError;
 
 impl Ledger {
@@ -30,13 +30,19 @@ impl Ledger {
         copies::need_heads(&self.store, project, number)
     }
 
-    /// What the delivery of message `message` is to say of a copy, where it is the first
-    /// into it.
-    pub fn first_delivery_into_a_copy(
-        &self,
-        message: i64,
-    ) -> Result<Option<CopyDelivery>, LedgerError> {
-        copies::first_delivery(&self.store, message)
+    /// What message `message` says of the copy it is delivered into.
+    pub fn copy_words(&self, message: i64) -> Result<Option<CopyWords>, LedgerError> {
+        copies::copy_words(&self.store, message)
+    }
+
+    /// The folder and branch of the made feature's copy message `message` goes into.
+    pub fn feature_folder_of(&self, message: i64) -> Result<Option<(String, String)>, LedgerError> {
+        copies::feature_folder_of(&self.store, message)
+    }
+
+    /// Writes what that folder was read to be on for the delivery of `message`.
+    pub fn note_branch(&mut self, message: i64, branch: Option<&str>) -> Result<(), LedgerError> {
+        copies::note_branch(&mut self.store, message, branch)
     }
 
     /// Whether copy `id` is, or starts from, a feature's copy that is not made.
