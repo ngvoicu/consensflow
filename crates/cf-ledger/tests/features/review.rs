@@ -395,31 +395,33 @@ fn reopened_work_that_fails_leaves_the_chiefs_result_and_notice() {
 
 #[test]
 fn what_the_person_does_after_leaves_the_chiefs_copy_even_at_the_gate() {
-    for does in ["accept", "reopen", "cancel"] {
-        let mut w = world_gated(true);
-        let feature = w.open(LEAD).number;
-        w.done(feature, LEAD, "It is built.").expect("finished");
-        assert_eq!(results(&w, feature)[0].state, "gated");
+    for (gate, state) in [(true, "gated"), (false, "queued")] {
+        for does in ["accept", "reopen", "cancel"] {
+            let mut w = world_gated(gate);
+            let feature = w.open(LEAD).number;
+            w.done(feature, LEAD, "It is built.").expect("finished");
+            assert_eq!(results(&w, feature)[0].state, state);
 
-        match does {
-            "accept" => {
-                w.ledger
-                    .accept_task(w.project, feature, "human")
-                    .expect("accepted");
+            match does {
+                "accept" => {
+                    w.ledger
+                        .accept_task(w.project, feature, "human")
+                        .expect("accepted");
+                }
+                "reopen" => {
+                    w.ledger
+                        .reopen_task(w.project, feature, "human", "Again")
+                        .expect("sent back");
+                }
+                _ => {
+                    w.ledger
+                        .cancel_task(w.project, feature, "human")
+                        .expect("cancelled");
+                }
             }
-            "reopen" => {
-                w.ledger
-                    .reopen_task(w.project, feature, "human", "Again")
-                    .expect("sent back");
-            }
-            _ => {
-                w.ledger
-                    .cancel_task(w.project, feature, "human")
-                    .expect("cancelled");
-            }
+
+            assert_eq!(results(&w, feature)[0].state, state, "{does}, gate {gate}");
         }
-
-        assert_eq!(results(&w, feature)[0].state, "gated", "{does}");
     }
 }
 
