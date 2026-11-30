@@ -1,12 +1,12 @@
-//! GitHub, as the publisher touches it: `gh`, a program the runner has, run as
-//! a process. [`Gh`] is what the publisher asks of it, so that the tests stand
-//! in a simulator of GitHub for the program; [`Runner`] is the publisher's way
-//! of asking: every call is logged, one that must succeed says what it was for
-//! when it does not, and a release's state is read the one way.
+//! GitHub, as the publisher touches it: `gh`, a program the runner has, run as a process. [`Gh`]
+//! is what the publisher asks of it, so that the tests stand in a simulator of GitHub for the
+//! program; [`Runner`] is the publisher's way of asking: every call is logged, and one that must
+//! succeed says what it was for when it does not.
+//!
+//! What `gh` answers is bytes: an asset of a release is a binary file, and nothing here turns
+//! an answer into text except the one place that reads JSON ([`crate::api`]).
 
 use std::path::Path;
-
-use serde_json::Value;
 
 use crate::failure::Failure;
 use crate::process;
@@ -15,8 +15,36 @@ use crate::process;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Answer {
     pub status: i32,
-    pub stdout: String,
+    pub stdout: Vec<u8>,
     pub stderr: String,
+}
+
+impl Answer {
+    /// What it printed, as text: for words, never for a file.
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.stdout).into_owned()
+    }
+
+    /// Whether GitHub said the thing asked for is not there (an HTTP 404).
+    pub fn is_not_found(&self) -> bool {
+        let said = self.stderr.to_lowercase();
+        self.status != 0 && (said.contains("http 404") || said.contains("not found"))
+    }
+
+    /// What it said when it failed, in a line.
+    pub fn said(&self) -> String {
+        let said = if self.stderr.trim().is_empty() {
+            self.text()
+        } else {
+            self.stderr.clone()
+        };
+        let said = said.trim();
+        if said.is_empty() {
+            format!("gh exited {}", self.status)
+        } else {
+            said.to_string()
+        }
+    }
 }
 
 /// One call of `gh`.
@@ -35,71 +63,20 @@ impl Gh for ProcessGh {
         match process::capture("gh", args, Some(cwd)) {
             Ok(output) => Answer {
                 status: output.code,
-                stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+                stdout: output.stdout,
                 stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
             },
             Err(cause) => Answer {
                 status: 1,
-                stdout: String::new(),
+                stdout: Vec::new(),
                 stderr: format!("gh could not be started: {cause}"),
             },
         }
     }
 }
 
-/// A file of a release, as `gh release view --json assets` lists it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Asset {
-    pub name: String,
-    pub size: Option<u64>,
-    pub state: Option<String>,
-    /// The address of the asset in GitHub's API, which is what renames it.
-    pub api_url: Option<String>,
-}
-
-impl Asset {
-    fn from_json(asset: &Value) -> Option<Self> {
-        Some(Self {
-            name: asset.get("name")?.as_str()?.to_string(),
-            size: asset.get("size").and_then(Value::as_u64),
-            state: asset
-                .get("state")
-                .and_then(Value::as_str)
-                .map(str::to_string),
-            api_url: asset
-                .get("apiUrl")
-                .and_then(Value::as_str)
-                .map(str::to_string),
-        })
-    }
-
-    /// Its number in GitHub's API: the end of its address.
-    fn id(&self) -> Option<&str> {
-        let (_, id) = self.api_url.as_deref()?.rsplit_once("/releases/assets/")?;
-        (!id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())).then_some(id)
-    }
-}
-
-/// What a release holds.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ReleaseState {
-    pub draft: bool,
-    pub assets: Vec<Asset>,
-}
-
-impl ReleaseState {
-    /// The file named `name`, if the release holds one.
-    pub fn asset(&self, name: &str) -> Option<&Asset> {
-        self.assets.iter().find(|asset| asset.name == name)
-    }
-
-    /// Whether the release holds a file named `name`.
-    pub fn has(&self, name: &str) -> bool {
-        self.asset(name).is_some()
-    }
-}
-
-/// The publisher's way of asking `gh`, in the folder the release was built in.
+/// The publisher's way of asking `gh`, in the folder the release was built in (or the scratch
+/// folder a feed command works in).
 pub struct Runner<'a> {
     gh: &'a dyn Gh,
     dir: &'a Path,
@@ -110,6 +87,11 @@ impl<'a> Runner<'a> {
     /// A runner of `gh` calls in `dir`, which says each call to `log`.
     pub fn new(gh: &'a dyn Gh, dir: &'a Path, log: &'a dyn Fn(&str)) -> Self {
         Self { gh, dir, log }
+    }
+
+    /// The folder its calls run in.
+    pub fn dir(&self) -> &Path {
+        self.dir
     }
 
     /// Says `line` to the log.
@@ -124,78 +106,18 @@ impl<'a> Runner<'a> {
         self.gh.run(&args, self.dir)
     }
 
-    /// The output of a call that must succeed, and what it was for when it did not.
-    pub fn must(&self, args: &[&str], what: &str) -> Result<String, Failure> {
+    /// What a call that must succeed printed, as bytes; and what it was for when it did not.
+    pub fn must_bytes(&self, args: &[&str], what: &str) -> Result<Vec<u8>, Failure> {
         let answer = self.ask(args);
         if answer.status != 0 {
-            let said = if answer.stderr.is_empty() {
-                answer.stdout.trim()
-            } else {
-                answer.stderr.trim()
-            };
-            return Err(Failure::new(if said.is_empty() {
-                format!("{what}: gh exited {}", answer.status)
-            } else {
-                format!("{what}: {said}")
-            }));
+            return Err(Failure::new(format!("{what}: {}", answer.said())));
         }
         Ok(answer.stdout)
     }
 
-    /// What a release holds, or none where there is none; any other failure is
-    /// not an absence.
-    pub fn state(&self, tag: &str) -> Result<Option<ReleaseState>, Failure> {
-        let answer = self.ask(&["release", "view", tag, "--json", "assets,isDraft"]);
-        if answer.status == 0 {
-            let document: Value = serde_json::from_str(&answer.stdout).map_err(|cause| {
-                Failure::new(format!(
-                    "could not look at the release {tag}: gh said something that is not JSON ({cause})"
-                ))
-            })?;
-            return Ok(Some(ReleaseState {
-                draft: document
-                    .get("isDraft")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false),
-                assets: document
-                    .get("assets")
-                    .and_then(Value::as_array)
-                    .map(|assets| assets.iter().filter_map(Asset::from_json).collect())
-                    .unwrap_or_default(),
-            }));
-        }
-        let said = answer.stderr.to_lowercase();
-        if said.contains("not found") || said.contains("http 404") {
-            return Ok(None);
-        }
-        Err(Failure::new(format!(
-            "could not look at the release {tag}: {}",
-            answer.stderr.trim()
-        )))
-    }
-
-    /// Renames a release's asset, which GitHub does in one call.
-    pub fn rename(&self, repo: &str, asset: Option<&Asset>, to: &str) -> Result<(), Failure> {
-        let Some(asset) = asset else {
-            return Err(Failure::new(format!("there is no file to rename to {to}")));
-        };
-        let Some(id) = asset.id() else {
-            return Err(Failure::new(format!(
-                "gh gave no address for {}, which cannot be renamed",
-                asset.name
-            )));
-        };
-        self.must(
-            &[
-                "api",
-                "--method",
-                "PATCH",
-                &format!("repos/{repo}/releases/assets/{id}"),
-                "-f",
-                &format!("name={to}"),
-            ],
-            &format!("renaming {} to {to}", asset.name),
-        )?;
-        Ok(())
+    /// The text of a call that must succeed, and what it was for when it did not.
+    pub fn must(&self, args: &[&str], what: &str) -> Result<String, Failure> {
+        self.must_bytes(args, what)
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
     }
 }

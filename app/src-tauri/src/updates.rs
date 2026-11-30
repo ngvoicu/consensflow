@@ -8,10 +8,15 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tauri_plugin_updater::Update;
 
 mod check;
+#[cfg(test)]
+mod differential;
+mod floor;
 pub(crate) mod local_network;
 #[cfg(target_os = "macos")]
 mod relaunch;
 
+#[cfg(all(test, target_os = "macos"))]
+use check::judge;
 use check::{check_by_page, check_in_app, Found};
 #[cfg(test)]
 use check::{describe_check_error, test_update_url, validate_release};
@@ -33,19 +38,23 @@ pub enum Channel {
 }
 
 impl Channel {
-    /// The feed this channel's apps read: the `latest.json` of a rolling
-    /// GitHub release, which the macOS updater and the Windows page both read
-    /// here. `app/feeds.json` names the feeds and `cf-publish`
-    /// (`tools/cf-publish`) moves them. The apps before the flip release read
-    /// `update-alpha` and `update-stable`; those stay pinned to the flip
-    /// release, with its assets, for the apps that read them still.
+    /// The feed this channel's apps read: one file of the repository's
+    /// `feeds` branch, served raw, which the macOS updater and the Windows page
+    /// both read here. `app/feeds.json` names the branch and the two paths, and
+    /// `cf-publish` (`tools/cf-publish`) moves a feed by one fast-forward of
+    /// that branch, so the address serves the earlier file or the new one and
+    /// never nothing. The `refs/heads/` form can't be taken for a tag of the
+    /// same name. The feeds of the apps before the bridges (`update-alpha`,
+    /// `feed-alpha` and `feed-stable`, releases of the repository that each hold
+    /// one `latest.json`) stay pinned for the apps that read them; no app from
+    /// the bridges on reads them.
     fn endpoint(self) -> url::Url {
-        let tag = if self == Self::Alpha {
-            "feed-alpha"
+        let path = if self == Self::Alpha {
+            "alpha/latest.json"
         } else {
-            "feed-stable"
+            "stable/latest.json"
         };
-        format!("https://github.com/ngvoicu/consensflow/releases/download/{tag}/latest.json")
+        format!("https://raw.githubusercontent.com/ngvoicu/consensflow/refs/heads/feeds/{path}")
             .parse()
             .unwrap()
     }
@@ -513,6 +522,17 @@ impl UpdateManager {
     /// What a check found becomes the state: available, or nothing newer.
     fn found(&self, found: Found) {
         let mut state = self.state();
+        if let Some(refusal) = found.refusal {
+            state.snapshot.phase = Phase::Error;
+            state.snapshot.error = Some(refusal);
+            state.pending = None;
+            state.snapshot.available = None;
+            state.snapshot.page = None;
+            state.snapshot.last_checked = time::OffsetDateTime::now_utc()
+                .format(&time::format_description::well_known::Rfc3339)
+                .ok();
+            return;
+        }
         state.snapshot.phase = if found.available.is_some() {
             Phase::Available
         } else {
@@ -663,8 +683,8 @@ mod tests {
     }
 
     /// What an installed app reads is a promise to it for as long as it is
-    /// installed: the two feeds, pinned here, and the same two the release
-    /// workflow moves (`app/feeds.json`, which `cf-publish` holds as it was built).
+    /// installed: the two feeds, pinned here, and the same two `cf-publish`
+    /// moves (`app/feeds.json`, which it holds as it was built).
     /// `windows-update-check-platform-not-found`: the feed's `latest.json` holds the
     /// Mac's signed archive alone, so a platform that took the updater's own check failed
     /// on it ("the platform `windows-x86_64` was not found in the response `platforms`
@@ -678,29 +698,48 @@ mod tests {
     }
 
     /// The macOS updater and the Windows page both take their address from
-    /// `Channel::endpoint`. The feeds of the apps before the flip release are
-    /// not among them.
+    /// `Channel::endpoint`: the channel's file on the `feeds` branch, served
+    /// raw, as `app/feeds.json` (which `cf-publish` holds as it was built) names
+    /// the branch and the path. No old feed, release download, is among them.
     #[test]
     fn each_channel_reads_its_own_feed_and_the_manifest_the_workflow_moves_names_the_same() {
-        let download = "https://github.com/ngvoicu/consensflow/releases/download";
+        let raw = "https://raw.githubusercontent.com/ngvoicu/consensflow/refs/heads";
         assert_eq!(
             Channel::Alpha.endpoint().as_str(),
-            format!("{download}/feed-alpha/latest.json")
+            format!("{raw}/feeds/alpha/latest.json")
         );
         assert_eq!(
             Channel::Stable.endpoint().as_str(),
-            format!("{download}/feed-stable/latest.json")
+            format!("{raw}/feeds/stable/latest.json")
         );
         let manifest: Value = serde_json::from_str(include_str!("../../feeds.json")).unwrap();
+        let branch = manifest["branch"].as_str().unwrap();
+        let old: Vec<&String> = manifest["old"].as_object().unwrap().keys().collect();
+        let never: Vec<&str> = manifest["never"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|name| name.as_str().unwrap())
+            .collect();
+        assert!(!old.is_empty() && !never.is_empty());
         for (channel, name) in [(Channel::Alpha, "alpha"), (Channel::Stable, "stable")] {
-            let feed = manifest["feeds"][name].as_str().unwrap();
-            let legacy = manifest["legacy"][name].as_str().unwrap();
+            let path = manifest["paths"][name].as_str().unwrap();
+            let endpoint = channel.endpoint();
             assert_eq!(
-                channel.endpoint().as_str(),
-                format!("{download}/{feed}/latest.json"),
+                endpoint.as_str(),
+                format!("{raw}/{branch}/{path}"),
                 "{name}"
             );
-            assert_ne!(feed, legacy, "{name}: the new feed is not the old one");
+            for feed in old
+                .iter()
+                .map(|feed| feed.as_str())
+                .chain(never.iter().copied())
+            {
+                assert!(
+                    !endpoint.path_segments().unwrap().any(|part| part == feed),
+                    "{name}: the app reads the old feed {feed}"
+                );
+            }
         }
     }
 
@@ -805,6 +844,55 @@ mod tests {
             "darwin-x86_64"
         )
         .is_err());
+    }
+
+    /// The app's side of the one file of cases that the publisher's test reads too
+    /// (`tests/fixtures/feed-validity/cases.json`; the publisher's side is
+    /// `tools/cf-publish/tests/feed_validity.rs`): a document is valid when the updater's checks
+    /// take it and the floor reads the macOS minimum it declares. A document the publisher passes
+    /// and the app refuses would be a feed no app can read; one it refuses and the app takes only
+    /// refuses a publication.
+    #[test]
+    fn every_document_the_publisher_accepts_in_the_feed_validity_file_is_taken_by_the_app() {
+        let file: Value = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/feed-validity/cases.json"
+        ))
+        .unwrap();
+        // The app holds an archive's address to this repository.
+        assert_eq!(file["repo"], "ngvoicu/consensflow");
+        let cases = file["cases"].as_array().unwrap();
+        assert!(!cases.is_empty());
+        let mut wrong = Vec::new();
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            let channel: Channel = serde_json::from_value(case["channel"].clone()).unwrap();
+            let installed = case["installed"].as_str().unwrap();
+            let valid = case["valid"].as_bool().unwrap();
+            let mut document = case["document"].clone();
+            if let Some(bytes) = case.get("notes_bytes") {
+                document["notes"] = "x".repeat(bytes.as_u64().unwrap() as usize).into();
+            }
+            // The Mac's updater, and the floor it reads for its own system.
+            let release = validate_release(installed, channel, &document, "darwin-aarch64");
+            let minimum = floor::refusal(&document, floor::MACOS, Some("999.0"));
+            // The Windows page: the body it reads, the release it checks, the floor it reads.
+            let mut body = serde_json::to_vec(&document).unwrap();
+            if let Some(size) = case.get("body_bytes") {
+                body.resize(size.as_u64().unwrap() as usize, b' ');
+            }
+            let page = crate::update_page::within_feed_limit(body.len())
+                && crate::update_page::newer_release(installed, channel, &document).is_ok()
+                && floor::refusal(&document, floor::WINDOWS, Some("999.0")).is_none();
+            // The publisher accepts only the documents ConsensFlow's tooling writes: a document it
+            // refuses may be one the app would take, but a document it accepts must be taken.
+            if valid && !(release.is_ok() && minimum.is_none() && page) {
+                wrong.push(format!(
+                    "{name}: the publisher accepts it; the Mac's release check says {:?}, its floor {minimum:?}, the Windows page {page}",
+                    release.map(|release| release.version),
+                ));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     #[test]
@@ -1248,6 +1336,148 @@ mod tests {
                     );
                 }
             });
+            server.join().unwrap();
+        }
+    }
+
+    /// A feed that names a minimum system, served once on a local port, and what the app does
+    /// with it on a system of `running` version. The server answers one request: a second
+    /// one (an archive) would find nobody.
+    #[cfg(target_os = "macos")]
+    fn check_against_feed(
+        minimum: Option<&str>,
+        running: Option<&str>,
+    ) -> (Found, UpdateManager, std::thread::JoinHandle<usize>) {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.config_mut().plugins.0.insert(
+            "updater".into(),
+            json!({"pubkey": conf["plugins"]["updater"]["pubkey"], "dangerousInsecureTransportProtocol": true}),
+        );
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_updater::Builder::new().build())
+            .build(context)
+            .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(false).unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let mut doc = release("9.0.0");
+        if let Some(minimum) = minimum {
+            doc["consensflow"]["minimum_system"] = json!({"macos": minimum, "windows": "99.0"});
+        }
+        let body = serde_json::to_vec(&doc).unwrap();
+        let server = std::thread::spawn(move || {
+            let mut served = 0;
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+                .unwrap();
+            let mut header = Vec::new();
+            while !header.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                socket.read_exact(&mut byte).unwrap();
+                header.push(byte[0]);
+            }
+            write!(socket, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n", body.len()).unwrap();
+            socket.write_all(&body).unwrap();
+            served += 1;
+            // Anything that asks again within a moment is a download.
+            listener.set_nonblocking(true).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            while listener.accept().is_ok() {
+                served += 1;
+            }
+            served
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let manager = UpdateManager::new("0.1.0", dir.path().join("prefs.json"));
+        let snapshot = manager.snapshot();
+        let found = tauri::async_runtime::block_on(async {
+            let pending = app
+                .updater_builder()
+                .target("darwin-aarch64")
+                .endpoints(vec![endpoint.parse().unwrap()])
+                .unwrap()
+                .no_proxy()
+                .executable_path(dir.path().join("Test.app/Contents/MacOS/app"))
+                .build()
+                .unwrap()
+                .check()
+                .await
+                .unwrap();
+            judge(pending, &snapshot, None, running).unwrap()
+        });
+        (found, manager, server)
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_update_that_needs_a_newer_macos_is_refused_before_anything_is_downloaded() {
+        let (found, manager, server) = check_against_feed(Some("15.4"), Some("14.6"));
+        assert!(found.pending.is_none() && found.available.is_none());
+        manager.found(found);
+        let snapshot = manager.snapshot();
+        assert_eq!(snapshot.phase, Phase::Error);
+        assert_eq!(
+            snapshot.error.as_deref(),
+            Some("This update needs macOS 15.4 or later. This Mac has macOS 14.6.")
+        );
+        assert!(snapshot.available.is_none());
+        // Nothing to download, and nothing was asked of the server but the feed.
+        let result = tauri::async_runtime::block_on(manager.download(|_| {}));
+        assert_eq!(result.unwrap_err(), "Check for updates before downloading");
+        assert_eq!(server.join().unwrap(), 1);
+        // It keeps working: a check again is allowed.
+        assert!(manager.begin_check());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_update_with_a_declared_minimum_is_refused_when_this_macs_version_cannot_be_read() {
+        let (found, manager, server) = check_against_feed(Some("15.4"), None);
+        assert!(found.pending.is_none() && found.available.is_none());
+        manager.found(found);
+        let snapshot = manager.snapshot();
+        assert_eq!(snapshot.phase, Phase::Error);
+        let said = snapshot.error.unwrap();
+        assert!(
+            said.contains("could not be read") && said.contains("releases/tag/v9.0.0"),
+            "{said}"
+        );
+        let result = tauri::async_runtime::block_on(manager.download(|_| {}));
+        assert_eq!(result.unwrap_err(), "Check for updates before downloading");
+        assert_eq!(server.join().unwrap(), 1);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_update_without_a_declared_minimum_is_offered_when_this_macs_version_cannot_be_read() {
+        let (found, manager, server) = check_against_feed(None, None);
+        assert!(found.refusal.is_none() && found.pending.is_some());
+        manager.found(found);
+        assert_eq!(manager.snapshot().phase, Phase::Available);
+        server.join().unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_update_a_mac_can_run_is_offered_whatever_the_minimum_names() {
+        for (minimum, running) in [
+            (Some("15.4"), "15.4"),
+            (Some("15.4"), "26.0"),
+            (Some("15.4"), "27.1"),
+            (None, "10.15"),
+        ] {
+            let (found, manager, server) = check_against_feed(minimum, Some(running));
+            assert!(found.refusal.is_none(), "{minimum:?} on {running}");
+            assert!(found.pending.is_some());
+            manager.found(found);
+            let snapshot = manager.snapshot();
+            assert_eq!(snapshot.phase, Phase::Available);
+            assert_eq!(snapshot.available.unwrap().version, "9.0.0");
             server.join().unwrap();
         }
     }

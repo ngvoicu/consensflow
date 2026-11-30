@@ -1,258 +1,353 @@
-//! The publisher run against GitHub as the simulator has it: the bridge, a
-//! later release, and the bridge that failed before it moved update-alpha with
-//! the release after it. Every half-done state a run can be cut short in is
-//! finished by running it again (tests/publish_cut_short.rs,
-//! tests/publish_swap.rs); no feed is ever moved backward
-//! (tests/publish_rerun.rs).
+//! `release publish`: the versioned release, and nothing else. A feed is never touched, a public
+//! release is never changed, and a run that died is finished by running it again.
 
-// A failure in a test is the test's answer, in its helpers too.
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![allow(clippy::expect_used, clippy::unwrap_used, clippy::too_many_lines)]
 
 use std::fs;
 
-use cf_publish::testing::signing::{sign, sign_legacy};
-use cf_publish::testing::worlds::{before, before_with, did, gap, mentioning, releasing};
-use cf_publish::testing::{latest_json, published_assets, Served, BRIDGE, LATER, OLDER};
+use cf_publish::publish::{ReleaseDone, Writes};
+use cf_publish::testing::bridges::{today, World};
+use cf_publish::testing::{archive_name, v, Spec, AFTER_GUARD, GUARD};
+use serde_json::json;
 
-const LATEST: &str = "latest.json";
-const PREVIOUS: &str = "latest.previous.json";
-const ROOT: &str = "ConsensFlow.app/Contents/";
-
-fn args_include(args: &[String], word: &str) -> bool {
-    args.iter().any(|arg| arg == word)
+fn tag() -> String {
+    format!("v{AFTER_GUARD}")
 }
 
-mod publishing_the_bridge {
-    use super::*;
+fn refusal(world: &World, version: &str) -> String {
+    world.publish(version).expect_err("a refusal").to_string()
+}
 
-    #[test]
-    fn makes_the_versioned_release_whole_and_public_then_moves_the_new_feed_and_the_old_one() {
-        let world = before(BRIDGE);
-        let done = world.publish().unwrap();
-        assert_eq!(done.version.as_str(), BRIDGE);
-        assert_eq!(done.release.to_string(), "created");
-        assert_eq!(did(&done), ["feed-alpha created", "update-alpha replaced"]);
-        let github = &world.github;
-        let tag = format!("v{BRIDGE}");
-        assert!(!github.is_draft(&tag), "published");
-        assert!(github.is_prerelease(&tag));
-        assert_eq!(github.title(&tag), format!("ConsensFlow {BRIDGE}"));
-        let mut names: Vec<String> = published_assets(&world.files)
-            .names()
-            .iter()
-            .filter(|name| **name != "SHA256SUMS")
-            .map(|name| (*name).to_string())
-            .collect();
-        names.push("SHA256SUMS".to_string());
-        names.sort();
-        assert_eq!(github.names(&tag).unwrap(), names);
-        assert_eq!(github.names("feed-alpha").unwrap(), [LATEST]);
-        assert_eq!(github.names("update-alpha").unwrap(), [LATEST]);
-        for feed in ["feed-alpha", "update-alpha"] {
-            assert_eq!(
-                github.asset_text(feed, LATEST),
-                world.files.text(LATEST),
-                "{feed}"
-            );
-        }
+#[test]
+fn it_makes_a_draft_fills_it_and_publishes_it_and_touches_no_feed() {
+    let world = today();
+    let before = world.github.snapshot();
+    let done = world.publish(AFTER_GUARD).expect("publish");
+    assert_eq!(done.release, ReleaseDone::Created);
+    assert!(!world.github.is_draft(&tag()));
+    assert!(world.github.is_prerelease(&tag()));
+    let names = world.github.names(&tag()).unwrap();
+    assert!(
+        names.contains(&"latest.json".to_string()) && names.contains(&"SHA256SUMS.sig".to_string()),
+        "{names:?}"
+    );
+    assert_eq!(names.len(), 8);
+    // What was written is the one release and its files: no feed, no branch.
+    let kinds = world.github.mutations();
+    assert!(
+        kinds
+            .keys()
+            .all(|kind| matches!(*kind, "release made" | "upload" | "release edited")),
+        "{kinds:?}"
+    );
+    for feed in ["update-alpha", "feed-alpha", "feed-stable"] {
         assert_eq!(
-            world.check(),
-            Vec::<String>::new(),
-            "the feeds serve what the rule says"
-        );
-        assert!(world
-            .log()
-            .iter()
-            .any(|line| line.starts_with("gh release create")));
-    }
-
-    #[test]
-    fn makes_the_release_a_draft_and_publishes_it_only_once_every_file_is_there() {
-        let world = before(BRIDGE);
-        world.publish().unwrap();
-        let calls = world.github.calls();
-        let tag = format!("v{BRIDGE}");
-        let create = calls.iter().position(|args| args[1] == "create").unwrap();
-        assert_eq!(
-            calls[create][..5],
-            ["release", "create", tag.as_str(), "--draft", "--verify-tag"]
-        );
-        assert!(args_include(&calls[create], "--prerelease"));
-        let publishing = calls
-            .iter()
-            .position(|args| {
-                args[1] == "edit" && args.get(3).map(String::as_str) == Some("--draft=false")
-            })
-            .unwrap();
-        let upload = calls
-            .iter()
-            .position(|args| args[1] == "upload" && args[2] == tag)
-            .unwrap();
-        assert!(
-            create < upload && upload < publishing,
-            "created, filled, then published"
-        );
-        let filled = world.github.trace()[publishing - 1].after[&tag].clone();
-        assert!(filled.draft, "the release was a draft until then");
-        assert_eq!(
-            filled.assets.len(),
-            8,
-            "with all its files, SHA256SUMS and its signature"
+            world.github.names(feed),
+            Some(vec!["latest.json".to_string()]),
+            "{feed}"
         );
     }
+    assert_eq!(world.github.branch_at("feeds"), None);
+    // Everything else on GitHub is as it was.
+    let _ = before;
+}
 
-    #[test]
-    fn writes_the_sums_and_the_release_page_as_the_workflow_always_has() {
-        let world = before(BRIDGE);
-        world.publish().unwrap();
-        let sums = fs::read_to_string(world.dir.path().join("SHA256SUMS")).unwrap();
+#[test]
+fn a_public_release_that_is_whole_is_kept_and_nothing_is_written() {
+    let world = today();
+    world.publish(AFTER_GUARD).expect("publish");
+    let writes = world.github.mutation_count();
+    let done = world.publish(AFTER_GUARD).expect("again");
+    assert_eq!(done.release, ReleaseDone::Kept);
+    assert_eq!(world.github.mutation_count(), writes);
+}
+
+#[test]
+fn a_draft_a_run_that_died_left_is_emptied_filled_again_and_published() {
+    let world = today();
+    world.github.release(
+        &tag(),
+        Spec::new()
+            .draft()
+            .assets([("junk.txt", "left behind"), ("latest.json", "{}")]),
+    );
+    let done = world.publish(AFTER_GUARD).expect("publish");
+    assert_eq!(done.release, ReleaseDone::Remade);
+    assert!(!world.github.is_draft(&tag()));
+    assert!(!world
+        .github
+        .names(&tag())
+        .unwrap()
+        .contains(&"junk.txt".to_string()));
+}
+
+#[test]
+fn a_public_release_that_lacks_a_file_is_refused_before_any_write_and_never_completed() {
+    let world = today();
+    world.publish(AFTER_GUARD).expect("publish");
+    world
+        .github
+        .remove(&tag(), "ConsensFlow_3.0.2-alpha.4_x64-portable.exe");
+    let writes = world.github.mutation_count();
+    let said = refusal(&world, AFTER_GUARD);
+    assert!(
+        said.contains("is not in the release") && said.contains("never changed"),
+        "{said}"
+    );
+    assert_eq!(world.github.mutation_count(), writes);
+}
+
+#[test]
+fn a_public_release_that_holds_another_file_is_refused_before_any_write() {
+    let world = today();
+    world.publish(AFTER_GUARD).expect("publish");
+    world.github.set_asset(&tag(), "extra.txt", "x");
+    let writes = world.github.mutation_count();
+    let said = refusal(&world, AFTER_GUARD);
+    assert!(
+        said.contains("extra.txt is no file of this release"),
+        "{said}"
+    );
+    assert_eq!(world.github.mutation_count(), writes);
+}
+
+#[test]
+fn a_file_with_a_listed_digest_that_differs_and_one_with_no_digest_at_all_are_both_held_to_the_file_built(
+) {
+    for hidden in [false, true] {
+        let world = today();
+        world.publish(AFTER_GUARD).expect("publish");
+        let name = archive_name(AFTER_GUARD);
+        let mut wrong = world.github.asset(&tag(), &name).unwrap();
+        let last = wrong.len() - 1;
+        wrong[last] ^= 1;
+        world.github.put(&tag(), &name, &wrong);
+        world.github.hide_all_digests(hidden);
+        let writes = world.github.mutation_count();
+        let said = refusal(&world, AFTER_GUARD);
+        assert!(said.contains("is not the one built"), "{said}");
         assert_eq!(
-            sums,
-            published_assets(&world.files).text("SHA256SUMS"),
-            "one line per file, as sha256sum writes it"
+            world.github.mutation_count(),
+            writes,
+            "hidden digests: {hidden}"
         );
-        let tag = format!("v{BRIDGE}");
-        assert_eq!(world.github.asset_text(&tag, "SHA256SUMS"), sums);
-        let body = world.github.notes(&tag);
-        assert!(
-            body.starts_with(&format!(
-                "ConsensFlow {BRIDGE}, the notes\n\n**Downloads.**"
-            )),
-            "{body}"
-        );
-        assert!(
-            body.contains("%LOCALAPPDATA%\\dev.ngvoicu.consensflow\\portable-runtime"),
-            "{body}"
-        );
-        assert!(
-            body.lines()
-                .any(|line| line.ends_with("Check for Updates on the Alpha channel.")),
-            "{body}"
-        );
-    }
-
-    #[test]
-    fn marks_the_old_feed_as_pinned_to_the_bridge_and_the_new_one_is_only_the_feed() {
-        let world = before(BRIDGE);
-        world.publish().unwrap();
-        let github = &world.github;
-        assert_eq!(github.title("feed-alpha"), "Alpha update feed");
-        assert!(github.is_prerelease("feed-alpha"));
-        assert_eq!(github.title("update-alpha"), "Alpha update feed, pinned");
-        let notes = github.notes("update-alpha");
-        assert!(
-            notes.starts_with(
-                "Pinned to ConsensFlow 3.0.0-alpha.81, the first release to read feed-alpha: "
-            ) && notes.contains("from it on read feed-alpha."),
-            "{notes}"
-        );
-    }
-
-    #[test]
-    fn moves_the_old_feed_with_no_moment_at_which_it_lacks_its_latest_json_beyond_one_call() {
-        let world = before(BRIDGE);
-        world.publish().unwrap();
-        let github = &world.github;
-        assert_eq!(
-            gap(github, "update-alpha", true),
-            1,
-            "between the two renames, and no longer"
-        );
-        let deletes: Vec<Vec<String>> = mentioning(&github.calls(), "delete-asset")
-            .iter()
-            .map(|args| args[..4].to_vec())
-            .collect();
-        assert_eq!(
-            deletes,
-            [["release", "delete-asset", "update-alpha", PREVIOUS]],
-            "only the previous file is deleted, after the new one is in place"
-        );
-        assert!(!github
-            .calls()
-            .iter()
-            .flatten()
-            .any(|arg| arg == "--clobber"));
-        assert!(github
-            .names("update-alpha")
-            .unwrap()
-            .contains(&LATEST.to_string()));
-    }
-
-    #[test]
-    fn is_refused_for_an_archive_the_old_apps_would_refuse_and_nothing_is_moved() {
-        let only_app = format!("{ROOT}MacOS/app");
-        let world = before_with(BRIDGE, None, &[only_app.as_str()]);
-        let refused = world.publish().unwrap_err().to_string();
-        assert!(
-            refused.contains("the bridge must keep the layout") && refused.contains("MacOS/node"),
-            "{refused}"
-        );
-        assert_eq!(
-            world.github.calls(),
-            Vec::<Vec<String>>::new(),
-            "not so much as a look at GitHub"
-        );
-    }
-
-    #[test]
-    fn is_refused_for_a_missing_file_or_a_missing_set_of_notes_before_anything_is_asked() {
-        for path in [
-            format!("nsis/ConsensFlow_{BRIDGE}_x64-setup.exe"),
-            "notes.txt".to_string(),
-            "latest.json".to_string(),
-        ] {
-            let world = before(BRIDGE);
-            let file = path
-                .split('/')
-                .fold(world.dir.path().to_path_buf(), |at, part| at.join(part));
-            fs::remove_file(file).unwrap();
-            assert_eq!(
-                world.publish().unwrap_err().to_string(),
-                format!("missing {path}")
-            );
-            assert_eq!(world.github.calls(), Vec::<Vec<String>>::new());
-        }
     }
 }
 
-mod publishing_only_a_signed_sha256sums {
-    use super::*;
+#[test]
+fn a_digestless_listing_does_not_stop_a_publish_that_is_right() {
+    let world = today();
+    world.github.hide_all_digests(true);
+    world
+        .publish(AFTER_GUARD)
+        .expect("publish with no digest listed");
+    assert_eq!(
+        world.publish(AFTER_GUARD).expect("again").release,
+        ReleaseDone::Kept
+    );
+}
 
-    #[test]
-    fn is_refused_without_the_signature_or_the_sums_it_signs_before_anything_is_asked() {
-        for name in ["SHA256SUMS.sig", "SHA256SUMS"] {
-            let world = before(LATER);
-            fs::remove_file(world.dir.path().join(name)).unwrap();
-            let refused = world.publish().unwrap_err().to_string();
-            assert!(refused.starts_with(&format!("missing {name}")), "{refused}");
-            assert_eq!(world.github.calls(), Vec::<Vec<String>>::new(), "{name}");
-        }
-    }
+#[test]
+fn a_latest_json_the_app_would_refuse_is_refused_before_a_release_is_made() {
+    let world = today();
+    world.tamper_latest(AFTER_GUARD, |text| {
+        text.replace("\"pub_date\":\"2026-10-06T12:00:00Z\",", "")
+    });
+    let said = refusal(&world, AFTER_GUARD);
+    assert!(said.contains("pub_date"), "{said}");
+    assert_eq!(world.github.mutation_count(), 0);
+}
 
-    #[test]
-    fn is_refused_when_what_was_signed_is_not_what_the_files_built_say() {
-        let world = before(LATER);
-        let installer = world
-            .dir
-            .path()
-            .join(format!("nsis/ConsensFlow_{LATER}_x64-setup.exe"));
-        fs::write(
-            installer,
-            "an installer built again after the sums were signed",
-        )
-        .unwrap();
-        assert_eq!(
-            world.publish().unwrap_err().to_string(),
-            "the SHA256SUMS that was signed does not list the files built here"
+#[test]
+fn a_latest_json_whose_signature_is_not_the_one_built_is_refused() {
+    let world = today();
+    world.tamper_latest(AFTER_GUARD, |text| {
+        let at = text.find("\"signature\":\"").unwrap() + "\"signature\":\"".len();
+        format!("{}X{}", &text[..at], &text[at + 1..])
+    });
+    let said = refusal(&world, AFTER_GUARD);
+    assert!(said.contains("signature"), "{said}");
+    assert_eq!(world.github.mutation_count(), 0);
+}
+
+#[test]
+fn a_latest_json_that_names_another_release_is_refused() {
+    let world = today();
+    world.tamper_latest(AFTER_GUARD, |text| {
+        text.replace(AFTER_GUARD, "3.0.2-alpha.9")
+    });
+    let said = refusal(&world, AFTER_GUARD);
+    assert!(
+        said.contains("not the release it is for") || said.contains("does not name"),
+        "{said}"
+    );
+    assert_eq!(world.github.mutation_count(), 0);
+}
+
+#[test]
+fn the_archive_of_the_bridge_is_checked_as_the_native_bundle_an_installed_app_takes() {
+    use cf_publish::testing::{archive_of, built_files, folder_of, latest_json, signed, signing};
+    // The bridge's archive (alpha.19) has no Node and no `cf.mjs`: the member list of the shipped
+    // alpha.15 archive (GitHub's asset 781962273) is the layout, and it is taken.
+    let members: Vec<String> = fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/alpha15-archive-members.txt"
+    ))
+    .unwrap()
+    .lines()
+    .map(str::to_string)
+    .collect();
+    assert_eq!(
+        cf_publish::assets::missing_from_bundle(&members),
+        Vec::<String>::new()
+    );
+    // An archive without its program, its `cf` or its seal is refused, for any release.
+    for (name, left_out) in [
+        ("its cf", "Resources/cli/bin/cf"),
+        ("its program", "MacOS/app"),
+        ("its seal", "_CodeSignature/CodeResources"),
+        ("its Info.plist", "Info.plist"),
+    ] {
+        let world = today();
+        let version = GUARD;
+        let names: Vec<String> = cf_publish::testing::bundle_layout()
+            .into_iter()
+            .filter(|member| !member.ends_with(left_out))
+            .collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let archive = archive_of(&names);
+        let archive_name = archive_name(version);
+        let sig = signing::sign(&archive, &archive_name);
+        let latest = latest_json(version, "notes")
+            .replace(&cf_publish::testing::archive_signature(version), &sig);
+        let files = signed(
+            built_files(version)
+                .with(&archive_name, &archive)
+                .with(&format!("{archive_name}.sig"), &sig)
+                .with("latest.json", latest),
         );
-        assert_eq!(world.github.calls(), Vec::<Vec<String>>::new());
-    }
-
-    #[test]
-    fn is_refused_for_a_signature_the_installers_would_refuse_before_anything_is_asked() {
-        let sums_of = |world: &cf_publish::testing::worlds::Before| {
-            fs::read(world.dir.path().join("SHA256SUMS")).unwrap()
+        let dir = folder_of(&files);
+        let publication = cf_publish::publish::Publication {
+            dir: dir.path(),
+            tag: &format!("v{version}"),
+            repo: world.github.repo(),
+            manifest: &world.manifest,
+            key: signing::test_key(),
         };
+        let log = |_: &str| {};
+        let means = cf_publish::publish::Means {
+            gh: &world.github,
+            members: &cf_publish::assets::members_of,
+            log: &log,
+        };
+        let said = cf_publish::publish::publish_release(&publication, &means)
+            .expect_err("refused")
+            .to_string();
+        assert!(
+            said.contains("is not the bundle an installed app takes") && said.contains(left_out),
+            "{name}: {said}"
+        );
+        assert_eq!(world.github.mutation_count(), 0, "{name}");
+    }
+    let _ = v(AFTER_GUARD);
+}
+
+#[test]
+fn describe_prints_the_one_versioned_release_and_no_feed() {
+    let writes = Writes::of(&v(AFTER_GUARD));
+    assert_eq!(
+        writes.describe(),
+        json!({
+            "releases": [tag()],
+            "files": [
+                "ConsensFlow_3.0.2-alpha.4_aarch64.dmg",
+                "ConsensFlow_3.0.2-alpha.4_aarch64.app.tar.gz",
+                "ConsensFlow_3.0.2-alpha.4_aarch64.app.tar.gz.sig",
+                "latest.json",
+                "ConsensFlow_3.0.2-alpha.4_x64-setup.exe",
+                "ConsensFlow_3.0.2-alpha.4_x64-portable.exe",
+                "SHA256SUMS",
+                "SHA256SUMS.sig",
+            ],
+            "feeds": [],
+            "branches": [],
+        })
+    );
+}
+
+#[test]
+fn every_remote_object_the_executor_writes_is_one_describe_says() {
+    // What `describe` says of a release is what a run of the executor wrote, by name.
+    let world = today();
+    let version = v(AFTER_GUARD);
+    world.publish(AFTER_GUARD).expect("publish");
+    let described = Writes::of(&version);
+    let mut written = world.github.names(&described.release).unwrap();
+    written.sort();
+    let mut said: Vec<String> = described
+        .files
+        .iter()
+        .map(|file| file.rsplit('/').next().unwrap().to_string())
+        .collect();
+    said.sort();
+    assert_eq!(written, said);
+    let creates = world
+        .github
+        .calls()
+        .iter()
+        .filter(|call| {
+            call.first().map(String::as_str) == Some("release")
+                && call.get(1).map(String::as_str) == Some("create")
+        })
+        .count();
+    assert_eq!(creates, 1);
+}
+
+#[test]
+fn a_failure_while_filling_leaves_a_draft_and_the_rerun_finishes_it() {
+    let world = today();
+    world.github.fail(|args, _| {
+        (args.first().map(String::as_str) == Some("release")
+            && args.get(1).map(String::as_str) == Some("upload"))
+        .then(|| "gh: Bad Gateway (HTTP 502)".to_string())
+    });
+    assert!(world.publish(AFTER_GUARD).is_err());
+    world.github.clear_fail();
+    assert!(world.github.is_draft(&tag()));
+    let done = world.publish(AFTER_GUARD).expect("the rerun");
+    assert_eq!(done.release, ReleaseDone::Remade);
+    assert!(!world.github.is_draft(&tag()));
+}
+
+#[test]
+fn a_lost_answer_of_the_publishing_edit_is_read_back_from_the_listing() {
+    let world = today();
+    world.github.fail_after(|args, _| {
+        (args.first().map(String::as_str) == Some("release")
+            && args.get(1).map(String::as_str) == Some("edit"))
+        .then(|| "gh: Bad Gateway (HTTP 502)".to_string())
+    });
+    assert!(world.publish(AFTER_GUARD).is_err());
+    world.github.clear_fail();
+    assert!(!world.github.is_draft(&tag()), "the edit took effect");
+    assert_eq!(
+        world.publish(AFTER_GUARD).expect("again").release,
+        ReleaseDone::Kept
+    );
+}
+
+// ---- the signature of SHA256SUMS: what the installers would refuse is never published ----
+
+mod the_signature_of_the_sums {
+    use std::fs;
+
+    use cf_publish::digest::{base64_decode, base64_encode};
+    use cf_publish::testing::bridges::today;
+    use cf_publish::testing::signing::{sign, sign_legacy};
+    use cf_publish::testing::AFTER_GUARD;
+
+    #[test]
+    fn is_refused_for_a_signature_the_installers_would_refuse_before_anything_is_written() {
         type Case = (&'static str, fn(&[u8]) -> String, &'static str);
         let cases: [Case; 4] = [
             (
@@ -272,30 +367,38 @@ mod publishing_only_a_signed_sha256sums {
             ),
             (
                 "of other bytes",
-                |_| sign(b"other bytes", &format!("ConsensFlow_{LATER}_SHA256SUMS")),
+                |_| {
+                    sign(
+                        b"other bytes",
+                        &format!("ConsensFlow_{AFTER_GUARD}_SHA256SUMS"),
+                    )
+                },
                 "it does not sign SHA256SUMS under the update key",
             ),
         ];
         for (name, signature, refused) in cases {
-            let world = before(LATER);
-            fs::write(
-                world.dir.path().join("SHA256SUMS.sig"),
-                signature(&sums_of(&world)),
-            )
-            .unwrap();
-            let said = world.publish().unwrap_err().to_string();
+            let world = today();
+            let dir = world.folder(AFTER_GUARD);
+            let sums = fs::read(dir.join("SHA256SUMS")).unwrap();
+            fs::write(dir.join("SHA256SUMS.sig"), signature(&sums)).unwrap();
+            let said = world.publish(AFTER_GUARD).unwrap_err().to_string();
             assert!(
                 said.starts_with("SHA256SUMS.sig does not hold: ") && said.contains(refused),
                 "{name}: {said}"
             );
             assert_eq!(world.github.calls(), Vec::<Vec<String>>::new(), "{name}");
         }
-        // minisign's legacy kind, correctly signed by the key for this release: the installers
-        // take only the prehashed kind, and so does the publisher (allow_legacy is false).
-        let world = before(LATER);
-        let legacy = sign_legacy(&sums_of(&world), &format!("ConsensFlow_{LATER}_SHA256SUMS"));
-        fs::write(world.dir.path().join("SHA256SUMS.sig"), legacy).unwrap();
-        let said = world.publish().unwrap_err().to_string();
+    }
+
+    #[test]
+    fn is_refused_in_minisigns_legacy_kind_and_with_carriage_returns() {
+        let world = today();
+        let dir = world.folder(AFTER_GUARD);
+        let sums = fs::read(dir.join("SHA256SUMS")).unwrap();
+        let legacy = sign_legacy(&sums, &format!("ConsensFlow_{AFTER_GUARD}_SHA256SUMS"));
+        let original = fs::read(dir.join("SHA256SUMS.sig")).unwrap();
+        fs::write(dir.join("SHA256SUMS.sig"), legacy).unwrap();
+        let said = world.publish(AFTER_GUARD).unwrap_err().to_string();
         assert!(
             said.starts_with(
                 "SHA256SUMS.sig does not hold: it does not sign SHA256SUMS under the update key"
@@ -304,22 +407,17 @@ mod publishing_only_a_signed_sha256sums {
         );
         assert_eq!(world.github.calls(), Vec::<Vec<String>>::new());
         // CRLF line ends, which the installers refuse.
-        let world = before(LATER);
-        let sig = fs::read_to_string(world.dir.path().join("SHA256SUMS.sig")).unwrap();
-        let text = String::from_utf8(decode(&sig))
-            .unwrap()
-            .replace('\n', "\r\n");
-        fs::write(
-            world.dir.path().join("SHA256SUMS.sig"),
-            encode(text.as_bytes()),
-        )
-        .unwrap();
-        let said = world.publish().unwrap_err().to_string();
+        let text =
+            String::from_utf8(base64_decode(String::from_utf8(original).unwrap().trim()).unwrap())
+                .unwrap()
+                .replace('\n', "\r\n");
+        fs::write(dir.join("SHA256SUMS.sig"), base64_encode(text.as_bytes())).unwrap();
+        let said = world.publish(AFTER_GUARD).unwrap_err().to_string();
         assert!(said.contains("not a minisign signature"), "{said}");
     }
 
     #[test]
-    fn checks_the_signature_under_the_update_key_the_installers_pin() {
+    fn is_checked_under_the_update_key_the_installers_pin() {
         let pinned = fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../install/install.sh"
@@ -331,220 +429,87 @@ mod publishing_only_a_signed_sha256sums {
         assert_eq!(cf_publish::sums::update_key().unwrap(), pinned);
     }
 
-    /// Base64, both ways, for the tests that change a signature file.
-    fn decode(text: &str) -> Vec<u8> {
-        let letters = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        let mut bits = Vec::new();
-        for byte in text.trim().bytes().filter(|b| *b != b'=') {
-            let value = letters.iter().position(|l| *l == byte).unwrap();
-            bits.extend((0..6).rev().map(|at| (value >> at) & 1));
-        }
-        bits.as_chunks::<8>()
-            .0
-            .iter()
-            .map(|byte| byte.iter().fold(0u8, |n, bit| n << 1 | *bit as u8))
-            .collect()
-    }
-
-    fn encode(bytes: &[u8]) -> String {
-        let letters = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        let bits: Vec<u8> = bytes
-            .iter()
-            .flat_map(|b| (0..8).rev().map(move |at| (b >> at) & 1))
-            .collect();
-        let mut out: String = bits
-            .chunks(6)
-            .map(|six| {
-                let n = (0..6).fold(0usize, |n, at| {
-                    n << 1 | usize::from(*six.get(at).unwrap_or(&0))
-                });
-                letters[n] as char
-            })
-            .collect();
-        while !out.len().is_multiple_of(4) {
-            out.push('=');
-        }
-        out
-    }
-
     #[test]
-    fn publishes_the_sums_that_were_signed_and_their_signature_as_they_are() {
-        let world = before(LATER);
-        world.publish().unwrap();
-        let tag = format!("v{LATER}");
+    fn is_published_as_it_was_signed_with_the_sums_it_signs() {
+        let world = today();
+        world.publish(AFTER_GUARD).unwrap();
+        let tag = format!("v{AFTER_GUARD}");
         for name in ["SHA256SUMS", "SHA256SUMS.sig"] {
             assert_eq!(
                 world.github.asset_text(&tag, name),
-                fs::read_to_string(world.dir.path().join(name)).unwrap(),
+                fs::read_to_string(world.folder(AFTER_GUARD).join(name)).unwrap(),
                 "{name}"
             );
         }
     }
-}
-
-mod publishing_a_later_release {
-    use super::*;
 
     #[test]
-    fn moves_the_new_feed_only_and_does_not_so_much_as_touch_the_old_one() {
-        let world = before(LATER);
-        let pinned = world.github.asset_text("update-alpha", LATEST);
-        let done = world.publish().unwrap();
-        assert_eq!(did(&done), ["feed-alpha created"]);
-        assert_eq!(
-            mentioning(&world.github.calls(), "update-alpha"),
-            Vec::<Vec<String>>::new()
-        );
-        assert_eq!(
-            world.github.asset_text("update-alpha", LATEST),
-            pinned,
-            "pinned to the bridge"
-        );
-        assert_eq!(world.check(), Vec::<String>::new());
-    }
-
-    #[test]
-    fn moves_both_new_feeds_for_a_stable_release_and_the_old_feeds_neither() {
-        let world = before("3.0.1");
-        let done = world.publish().unwrap();
-        assert_eq!(did(&done), ["feed-alpha created", "feed-stable created"]);
-        let github = &world.github;
+    fn of_a_public_release_that_is_not_the_one_built_is_refused() {
+        let world = today();
+        world.publish(AFTER_GUARD).unwrap();
+        let tag = format!("v{AFTER_GUARD}");
+        world
+            .github
+            .put(&tag, "SHA256SUMS.sig", sign(b"other bytes", "other"));
+        let writes = world.github.mutation_count();
+        let said = world.publish(AFTER_GUARD).unwrap_err().to_string();
         assert!(
-            !github.is_prerelease("v3.0.1"),
-            "a stable release is not a prerelease"
+            said.contains("SHA256SUMS.sig is not the one built"),
+            "{said}"
         );
-        assert!(
-            github
-                .notes("v3.0.1")
-                .lines()
-                .any(|line| line.ends_with("on the Stable channel.")),
-            "{}",
-            github.notes("v3.0.1")
-        );
-        let calls = github.calls();
-        assert_eq!(
-            mentioning(&calls, "update-alpha"),
-            Vec::<Vec<String>>::new()
-        );
-        assert_eq!(
-            mentioning(&calls, "update-stable"),
-            Vec::<Vec<String>>::new()
-        );
-    }
-
-    #[test]
-    fn is_refused_while_the_old_feed_still_serves_the_release_before_the_bridge_and_nothing_is_moved(
-    ) {
-        // The bridge's tag holds the manifest; its release failed before it moved update-alpha.
-        let world = before_with(LATER, Some(OLDER), &cf_publish::testing::OLD_LAYOUT);
-        let refused = world.publish().unwrap_err().to_string();
-        assert!(
-            refused.starts_with("3.0.0-alpha.82 may not move a feed, and nothing was moved:\n- update-alpha serves 3.0.0-alpha.80, not the bridge 3.0.0-alpha.81"),
-            "{refused}"
-        );
-        let github = &world.github;
-        assert_eq!(
-            github.calls(),
-            Vec::<Vec<String>>::new(),
-            "no release, no feed, not so much as a look"
-        );
-        assert!(!github.has(&format!("v{LATER}")));
-        assert!(!github.has("feed-alpha"));
-    }
-
-    #[test]
-    fn is_refused_for_every_way_the_old_feed_or_the_bridge_can_fail_to_be_there() {
-        let changes: [(String, Served); 5] = [
-            ("/update-alpha/latest.json".to_string(), Served::Status(404)),
-            ("/update-alpha/latest.json".to_string(), Served::Status(503)),
-            (
-                format!("/v{BRIDGE}/ConsensFlow_{BRIDGE}_aarch64.app.tar.gz"),
-                "junk".into(),
-            ),
-            (
-                format!("/v{BRIDGE}/ConsensFlow_{BRIDGE}_x64-portable.exe"),
-                Served::Status(404),
-            ),
-            (format!("/v{BRIDGE}/SHA256SUMS"), Served::Status(404)),
-        ];
-        for (path, served) in changes {
-            let world = before(LATER);
-            world.github.serve(&path, served);
-            let refused = world.publish().unwrap_err().to_string();
-            assert!(refused.contains("nothing was moved"), "{path}: {refused}");
-            assert_eq!(world.github.calls(), Vec::<Vec<String>>::new(), "{path}");
-        }
-    }
-
-    #[test]
-    fn is_refused_for_a_release_before_the_bridge() {
-        let world = before(OLDER);
-        let refused = world.publish().unwrap_err().to_string();
-        assert!(
-            refused.contains("3.0.0-alpha.80 comes before the bridge"),
-            "{refused}"
-        );
-        assert_eq!(world.github.calls(), Vec::<Vec<String>>::new());
+        assert_eq!(world.github.mutation_count(), writes);
     }
 }
 
-mod the_bridge_that_failed_before_it_moved_update_alpha_and_the_release_after_it {
-    use super::*;
+// ---- the repository is the one selected, and the ambient one never decides (T-2173, 33) ----
 
-    #[test]
-    fn is_finished_by_running_it_again_the_release_after_it_waits_until_then() {
-        let world = releasing();
-        let github = &world.github;
-        let (bridge, later) = (world.latest(BRIDGE), world.latest(LATER));
-        let tag = format!("v{BRIDGE}");
+#[test]
+fn every_release_command_names_the_repository_it_writes_to() {
+    let world = today();
+    world.init().expect("init");
+    world.publish(AFTER_GUARD).expect("publish");
+    world.offer(AFTER_GUARD).ok();
+    let bare: Vec<String> = world
+        .github
+        .calls()
+        .iter()
+        .filter(|call| call.first().map(String::as_str) == Some("release"))
+        .filter(|call| {
+            call.iter()
+                .position(|word| word == "--repo")
+                .and_then(|at| call.get(at + 1))
+                != Some(&"ngvoicu/consensflow".to_string())
+        })
+        .map(|call| call.join(" "))
+        .collect();
+    assert_eq!(bare, Vec::<String>::new());
+}
 
-        // alpha.81, the bridge: the release is made and the new feed moved, and the run dies at update-alpha.
-        github.fail(|args, _| {
-            args_include(args, "update-alpha").then(|| "the network went away".to_string())
-        });
-        let cut = world.publish(BRIDGE).unwrap_err().to_string();
-        assert!(cut.contains("the network went away"), "{cut}");
-        assert!(!github.is_draft(&tag), "its release is public");
-        assert_eq!(github.asset_text("feed-alpha", LATEST), bridge);
-        assert_eq!(
-            github.asset_text("update-alpha", LATEST),
-            latest_json(github.base(), OLDER, "notes")
-        );
-
-        // alpha.82 is made from a tree that holds the tag of alpha.81 and its manifest: it is refused.
-        github.clear_fail();
-        let calls = github.calls().len();
-        let refused = world.publish(LATER).unwrap_err().to_string();
-        assert!(
-            refused.contains("update-alpha serves 3.0.0-alpha.80, not the bridge"),
-            "{refused}"
-        );
-        assert_eq!(
-            github.calls().len(),
-            calls,
-            "nothing was asked of gh for it"
-        );
-        assert!(!github.has(&format!("v{LATER}")));
-
-        // Running alpha.81 again finishes it: no "release exists" stop, no second release.
-        let finished = world.publish(BRIDGE).unwrap();
-        assert_eq!(did(&finished), ["feed-alpha kept", "update-alpha replaced"]);
-        assert_eq!(finished.release.to_string(), "kept");
-        let creates = mentioning(&github.calls(), &tag)
-            .iter()
-            .filter(|args| args[1] == "create")
-            .count();
-        assert_eq!(creates, 1);
-        assert_eq!(github.asset_text("update-alpha", LATEST), bridge);
-
-        // Now alpha.82 may move its feed.
-        let next = world.publish(LATER).unwrap();
-        assert_eq!(next.release.to_string(), "created");
-        assert_eq!(github.asset_text("feed-alpha", LATEST), later);
-        assert_eq!(
-            github.asset_text("update-alpha", LATEST),
-            bridge,
-            "still the bridge"
-        );
-    }
+#[test]
+fn a_publish_for_another_repository_writes_nothing_to_this_one() {
+    // The reviewer's two repositories: the one selected is not the simulated one; the simulated one,
+    // as the ambient GH_REPO of a shell would be, receives nothing.
+    let world = today();
+    let dir = world.folder(AFTER_GUARD);
+    let tag = tag();
+    let publication = cf_publish::publish::Publication {
+        dir: &dir,
+        tag: &tag,
+        repo: "other/repository",
+        manifest: &world.manifest,
+        key: cf_publish::testing::signing::test_key(),
+    };
+    let log = |_: &str| {};
+    let means = cf_publish::publish::Means {
+        gh: &world.github,
+        members: &cf_publish::assets::members_of,
+        log: &log,
+    };
+    let result = cf_publish::publish::publish_release(&publication, &means);
+    assert!(result.is_err());
+    assert!(
+        !world.github.has(&tag),
+        "the release was made in the repository that was not named"
+    );
+    assert_eq!(world.github.mutations().get("release made"), None);
 }

@@ -1,361 +1,176 @@
-//! The rule of the feeds: the manifest it reads, which release comes before
-//! which, the feeds a release moves, and what the apps before the bridge
-//! require of an archive. (The plan from the command line is
-//! tests/feeds_plan.rs, the checks against GitHub are
-//! tests/feeds_prerequisites.rs, tests/feeds_check.rs and tests/feeds_cli.rs.)
+//! The rule for offering a release: which channels it serves, what it is held to by each
+//! channel's bridge, and what it declares.
 
-// A failure in a test is the test's answer, in its helpers too.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::fs;
-
-use cf_publish::assets::{members_of, missing_for_old_apps, ReleaseAssets};
 use cf_publish::manifest::Manifest;
-use cf_publish::rule::{feeds_moved, plan_feeds, role_of, Role};
-use cf_publish::testing::{
-    archive_of, latest_json, node_free_layout, old_apps_layout, rule, rule_with, v, TempDir,
-    BRIDGE, LATER, OLDER,
-};
-use cf_publish::version::{later_release, Channel, Version};
-use serde_json::{json, Value};
+use cf_publish::rule::{declared_problems, minimum_problems, Offer};
+use cf_publish::testing::{rule_bridged, v, AFTER_GUARD, AFTER_STABLE_GUARD, GUARD, STABLE_GUARD};
+use cf_publish::version::Channel;
+use serde_json::json;
 
-mod the_manifest_the_app_and_the_release_workflow_read {
-    use super::*;
-
-    #[test]
-    fn names_the_feeds_of_both_generations_as_an_installed_app_reads_them() {
-        let manifest = Manifest::embedded().unwrap();
-        assert_eq!(manifest.feeds.of(Channel::Alpha), "feed-alpha");
-        assert_eq!(manifest.feeds.of(Channel::Stable), "feed-stable");
-        assert_eq!(manifest.legacy.of(Channel::Alpha), "update-alpha");
-        assert_eq!(manifest.legacy.of(Channel::Stable), "update-stable");
-    }
-
-    #[test]
-    fn records_the_bridge_and_the_old_channels_in_use_alpha_for_stable_has_no_release_yet() {
-        let manifest = Manifest::embedded().unwrap();
-        let bridge = manifest.bridge.version.as_str();
-        let number = bridge.strip_prefix("3.0.0-alpha.").unwrap();
-        assert!(
-            !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()),
-            "{bridge}"
-        );
-        assert_eq!(manifest.bridge.legacy, [Channel::Alpha]);
-    }
-
-    #[test]
-    fn refuses_a_manifest_that_does_not_say_what_the_rule_needs() {
-        let made = |change: fn(&mut Value)| {
-            let mut manifest = json!({
-                "feeds": { "alpha": "feed-alpha", "stable": "feed-stable" },
-                "legacy": { "alpha": "update-alpha", "stable": "update-stable" },
-                "bridge": { "version": BRIDGE, "legacy": ["alpha"] },
-            });
-            change(&mut manifest);
-            manifest
-        };
-        type Change = fn(&mut Value);
-        let cases: [(Change, &str); 7] = [
-            (
-                |m| drop(m["feeds"].as_object_mut().unwrap().remove("stable")),
-                "feeds.stable names no feed",
-            ),
-            (
-                |m| drop(m["legacy"].as_object_mut().unwrap().remove("alpha")),
-                "legacy.alpha names no feed",
-            ),
-            (
-                |m| m["legacy"]["alpha"] = json!("feed-alpha"),
-                "a feed is named twice",
-            ),
-            (
-                |m| drop(m.as_object_mut().unwrap().remove("bridge")),
-                "bridge.version names no release",
-            ),
-            (
-                |m| m["bridge"]["version"] = json!("v3.0.0"),
-                "not a semantic version",
-            ),
-            (
-                |m| m["bridge"]["legacy"] = json!([]),
-                "bridge.legacy names the channels in use",
-            ),
-            (
-                |m| m["bridge"]["legacy"] = json!(["stable"]),
-                "bridge.legacy names the channels in use that 3.0.0-alpha.81 belongs to (alpha)",
-            ),
-        ];
-        for (change, says) in cases {
-            let refused = Manifest::from_json(&made(change)).unwrap_err().to_string();
-            assert!(refused.contains(says), "{refused} does not say {says}");
-        }
-        let whole = Manifest::from_json(&made(|_| {})).unwrap();
-        assert_eq!(whole.bridge.version.as_str(), BRIDGE);
-    }
+fn manifest() -> Manifest {
+    rule_bridged(GUARD, STABLE_GUARD)
 }
 
-mod which_release_comes_before_which {
-    use super::*;
-
-    #[test]
-    fn orders_versions_as_semantic_versioning_does() {
-        let ascending = [
-            "1.0.0-alpha",
-            "1.0.0-alpha.1",
-            "1.0.0-alpha.beta",
-            "1.0.0-beta",
-            "1.0.0-beta.2",
-            "1.0.0-beta.11",
-            "1.0.0-rc.1",
-            "1.0.0",
-            "1.0.1",
-            "1.1.0",
-            "2.0.0",
-            "10.0.0",
-        ];
-        for (at, version) in ascending.iter().enumerate() {
-            assert_eq!(v(version), v(version), "{version}");
-            for larger in &ascending[at + 1..] {
-                assert!(v(version) < v(larger), "{version} < {larger}");
-                assert!(v(larger) > v(version), "{larger} > {version}");
-            }
-        }
-        assert!(v("3.0.0-alpha.9") < v("3.0.0-alpha.10"));
-        assert!(v(BRIDGE) < v("3.0.0"));
-        assert!(v(OLDER) < v(BRIDGE), "the release before the bridge");
-        assert!(v(LATER) > v(BRIDGE), "the release after it");
-        assert!(Version::parse("3.0")
-            .unwrap_err()
-            .to_string()
-            .contains("not a semantic version"));
+fn with_minimum(minimum: Option<&str>) -> Vec<u8> {
+    let mut document = json!({"version": "x"});
+    if let Some(minimum) = minimum {
+        document["consensflow"] = json!({"minimum_system": {"macos": minimum}});
     }
-
-    #[test]
-    fn says_which_release_a_feed_names_where_that_one_is_after_a_given_release_and_none_where_it_is_not(
-    ) {
-        let feed = |version: &str| latest_json("http://example.test", version, "notes");
-        let later = |body: &str, version: &str| {
-            later_release(body.as_bytes(), &v(version)).map(|named| named.to_string())
-        };
-        assert_eq!(later(&feed(LATER), BRIDGE).as_deref(), Some(LATER));
-        assert_eq!(
-            later(&feed("3.0.0-alpha.10"), "3.0.0-alpha.9").as_deref(),
-            Some("3.0.0-alpha.10")
-        );
-        assert_eq!(
-            later(&feed("3.0.0"), "3.0.0-alpha.99").as_deref(),
-            Some("3.0.0"),
-            "a release is after its alphas"
-        );
-        assert_eq!(
-            later(&feed("3.1.0-alpha.1"), "3.0.1").as_deref(),
-            Some("3.1.0-alpha.1")
-        );
-        for (name, body, version) in [
-            ("the same release", feed(BRIDGE), BRIDGE),
-            ("an earlier one", feed(OLDER), BRIDGE),
-            (
-                "an alpha, for the release it leads to",
-                feed("3.0.0-alpha.99"),
-                "3.0.0",
-            ),
-            (
-                "an earlier alpha number",
-                feed("3.0.0-alpha.9"),
-                "3.0.0-alpha.10",
-            ),
-            (
-                "something that is not JSON",
-                "<html>an error page</html>".to_string(),
-                BRIDGE,
-            ),
-            ("an empty body", String::new(), BRIDGE),
-            ("JSON of nothing", "null".to_string(), BRIDGE),
-            ("JSON of a list", "[]".to_string(), BRIDGE),
-            (
-                "JSON with no version",
-                r#"{"notes":"none"}"#.to_string(),
-                BRIDGE,
-            ),
-            (
-                "a version that is not a string",
-                r#"{"version":9}"#.to_string(),
-                BRIDGE,
-            ),
-            (
-                "a version that is not a semantic one",
-                r#"{"version":"99"}"#.to_string(),
-                BRIDGE,
-            ),
-            (
-                "a version with a prefix",
-                r#"{"version":"v99.0.0"}"#.to_string(),
-                BRIDGE,
-            ),
-        ] {
-            assert_eq!(later(&body, version), None, "{name}");
-        }
-    }
+    document.to_string().into_bytes()
 }
 
-mod the_feeds_a_release_moves {
-    use super::*;
-
-    #[test]
-    fn takes_every_release_into_alpha_and_a_stable_one_into_stable_as_well() {
-        assert_eq!(v(BRIDGE).channels(), [Channel::Alpha]);
-        assert_eq!(v("3.0.0").channels(), [Channel::Alpha, Channel::Stable]);
-        for refused in ["v3.0.0", "3.0"] {
-            let said = Version::parse(refused).unwrap_err().to_string();
-            assert!(said.contains("not a semantic version"), "{said}");
-        }
-    }
-
-    #[test]
-    fn tells_the_bridge_from_a_later_release_and_refuses_one_before_it() {
-        let rule = rule();
-        assert_eq!(role_of(&v(BRIDGE), &rule).unwrap(), Role::Bridge);
-        assert_eq!(role_of(&v(LATER), &rule).unwrap(), Role::Later);
-        assert_eq!(role_of(&v("3.0.0"), &rule).unwrap(), Role::Later);
-        let refused = role_of(&v(OLDER), &rule).unwrap_err().to_string();
-        assert!(
-            refused.starts_with("3.0.0-alpha.80 comes before the bridge 3.0.0-alpha.81")
-                && refused.ends_with("set bridge.version to the first release made from this tree"),
-            "{refused}"
-        );
-    }
-
-    #[test]
-    fn moves_the_bridge_to_the_new_feed_and_the_old_feed_of_the_channel_in_use_the_new_first() {
-        assert_eq!(
-            plan_feeds(&v(BRIDGE), &[], &rule()).unwrap(),
-            ["feed-alpha", "update-alpha"]
-        );
-    }
-
-    #[test]
-    fn moves_a_later_release_to_the_new_feeds_only_no_old_feed_is_so_much_as_named() {
-        assert_eq!(plan_feeds(&v(LATER), &[], &rule()).unwrap(), ["feed-alpha"]);
-        assert_eq!(
-            feeds_moved(&v("3.0.1"), &rule()).unwrap(),
-            ["feed-alpha", "feed-stable"]
-        );
-    }
-
-    #[test]
-    fn moves_the_old_feeds_of_the_channels_in_use_only_even_where_the_bridge_is_a_stable_release() {
-        let stable = rule_with("3.0.0", &["alpha"]);
-        assert_eq!(
-            feeds_moved(&v("3.0.0"), &stable).unwrap(),
-            ["feed-alpha", "feed-stable", "update-alpha"]
-        );
-        let both = rule_with("3.0.0", &["alpha", "stable"]);
-        assert_eq!(
-            feeds_moved(&v("3.0.0"), &both).unwrap(),
-            ["feed-alpha", "feed-stable", "update-alpha", "update-stable"]
-        );
-    }
-
-    #[test]
-    fn refuses_a_release_before_the_bridge_nothing_is_planned_for_it() {
-        let refused = plan_feeds(&v(OLDER), &[], &rule()).unwrap_err().to_string();
-        assert!(refused.contains("comes before"), "{refused}");
-    }
-
-    #[test]
-    fn refuses_a_bridge_the_old_apps_would_download_and_then_refuse() {
-        let missing = missing_for_old_apps(&node_free_layout());
-        let refused = plan_feeds(&v(BRIDGE), &missing, &rule())
-            .unwrap_err()
-            .to_string();
-        assert!(
-            refused.contains("must keep the layout") && refused.contains("MacOS/node"),
-            "{refused}"
-        );
-        // A later release may be laid out any way: the old feeds are not its to move.
-        assert_eq!(
-            plan_feeds(&v("3.0.0-alpha.90"), &missing, &rule()).unwrap(),
-            ["feed-alpha"]
-        );
-    }
-
-    #[test]
-    fn names_the_files_a_release_publishes_in_the_order_it_uploads_them() {
-        let assets = ReleaseAssets::of(&v("3.0.0-alpha.81"));
-        assert_eq!(
-            assets.all(),
-            [
-                "ConsensFlow_3.0.0-alpha.81_aarch64.dmg",
-                "ConsensFlow_3.0.0-alpha.81_aarch64.app.tar.gz",
-                "ConsensFlow_3.0.0-alpha.81_aarch64.app.tar.gz.sig",
-                "latest.json",
-                "nsis/ConsensFlow_3.0.0-alpha.81_x64-setup.exe",
-                "portable/ConsensFlow_3.0.0-alpha.81_x64-portable.exe",
-            ]
-        );
-        assert_eq!(assets.metadata, "latest.json");
-    }
+#[test]
+fn an_alpha_serves_alpha_and_a_stable_serves_both() {
+    let manifest = manifest();
+    assert_eq!(
+        Offer::of(&v(AFTER_GUARD), &manifest).served(),
+        [Channel::Alpha]
+    );
+    let mut stable = Offer::of(&v(AFTER_STABLE_GUARD), &manifest).served();
+    stable.sort();
+    assert_eq!(stable, [Channel::Alpha, Channel::Stable]);
 }
 
-mod what_the_apps_before_the_bridge_require_of_an_archive {
-    use super::*;
-
-    #[test]
-    fn is_nothing_missing_from_the_layout_they_install() {
-        assert_eq!(
-            missing_for_old_apps(&old_apps_layout()),
-            Vec::<String>::new()
-        );
-        let listed: Vec<String> = old_apps_layout()
+#[test]
+fn a_release_at_or_below_a_bridge_needs_nothing_frozen_and_a_release_above_it_does() {
+    let manifest = manifest();
+    let at = Offer::of(&v(GUARD), &manifest);
+    assert!(at
+        .channels
+        .iter()
+        .all(|rule| !rule.needs_frozen && rule.at_or_below_bridge));
+    let above = Offer::of(&v(AFTER_GUARD), &manifest);
+    assert!(above
+        .channels
+        .iter()
+        .all(|rule| rule.needs_frozen && !rule.at_or_below_bridge));
+    // Stable's bridge is below Alpha's in version order: it serves Alpha too, at or below that bridge.
+    let stable_bridge = Offer::of(&v(STABLE_GUARD), &manifest);
+    assert!(stable_bridge.channels.iter().all(|rule| !rule.needs_frozen));
+    // A stable above both bridges needs both channels' old feeds frozen.
+    let later = Offer::of(&v(AFTER_STABLE_GUARD), &manifest);
+    assert_eq!(
+        later
+            .channels
             .iter()
-            .map(|name| format!("./{name}"))
-            .collect();
-        assert_eq!(
-            missing_for_old_apps(&listed),
-            Vec::<String>::new(),
-            "as tar lists them with a leading ./"
+            .filter(|rule| rule.needs_frozen)
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn at_or_below_a_bridge_a_release_declares_13_5_at_most_and_above_it_any_minimum_that_reads() {
+    let manifest = manifest();
+    let at = Offer::of(&v(GUARD), &manifest);
+    assert!(minimum_problems(&at, &manifest, &with_minimum(Some("13.5"))).is_empty());
+    assert!(minimum_problems(&at, &manifest, &with_minimum(Some("13"))).is_empty());
+    assert_eq!(
+        minimum_problems(&at, &manifest, &with_minimum(Some("14.0"))).len(),
+        1
+    );
+    let above = Offer::of(&v(AFTER_GUARD), &manifest);
+    assert!(minimum_problems(&above, &manifest, &with_minimum(Some("15.4"))).is_empty());
+}
+
+#[test]
+fn from_the_bridge_on_a_document_declares_a_minimum_that_reads_and_below_it_may_not() {
+    let manifest = manifest();
+    let bridge = Offer::of(&v(GUARD), &manifest);
+    assert_eq!(
+        minimum_problems(&bridge, &manifest, &with_minimum(None)).len(),
+        1
+    );
+    let above = Offer::of(&v(AFTER_GUARD), &manifest);
+    assert_eq!(
+        minimum_problems(&above, &manifest, &with_minimum(None)).len(),
+        1
+    );
+    assert_eq!(
+        declared_problems(&above, &manifest, Some(&json!("15.x"))).len(),
+        1,
+        "a minimum that does not read is refused"
+    );
+    let below = Offer::of(&v("3.0.2-alpha.1"), &manifest);
+    assert!(minimum_problems(&below, &manifest, &with_minimum(None)).is_empty());
+    // A stable bridge also serves Alpha, below Alpha's bridge: it may not declare above 13.5 either.
+    let stable_bridge = Offer::of(&v(STABLE_GUARD), &manifest);
+    assert_eq!(
+        minimum_problems(&stable_bridge, &manifest, &with_minimum(Some("15.4"))).len(),
+        1
+    );
+}
+
+#[test]
+fn the_real_manifest_says_what_the_design_says() {
+    let manifest = Manifest::embedded().expect("app/feeds.json");
+    assert_eq!(manifest.branch, "feeds");
+    assert_eq!(manifest.path(Channel::Alpha), "alpha/latest.json");
+    assert_eq!(manifest.path(Channel::Stable), "stable/latest.json");
+    assert_eq!(
+        manifest.bridge(Channel::Alpha).version.as_str(),
+        "3.0.7-alpha.19"
+    );
+    assert_eq!(manifest.bridge(Channel::Stable).version.as_str(), "3.0.6");
+    assert!(!manifest.bridge(Channel::Stable).signed_sums);
+    assert_eq!(manifest.never, ["update-stable"]);
+    assert_eq!(manifest.highest_minimum, "13.5");
+    let pins: Vec<(String, String)> = manifest
+        .old
+        .iter()
+        .map(|feed| (feed.name.clone(), manifest.pin_of(feed).to_string()))
+        .collect();
+    assert!(pins.contains(&("update-alpha".to_string(), "3.0.0-alpha.81".to_string())));
+    assert!(pins.contains(&("feed-alpha".to_string(), "3.0.7-alpha.19".to_string())));
+    assert!(pins.contains(&("feed-stable".to_string(), "3.0.6".to_string())));
+}
+
+/// The real manifest's Alpha bridge is the first release the new updater is in: alpha.18 was cut
+/// on the old publisher as alpha.17 was, so it is below the bridge, and alpha.20 is the first
+/// release above it.
+#[test]
+fn the_real_alpha_bridge_is_alpha_19_and_the_releases_around_it_are_ruled_by_it() {
+    let manifest = Manifest::embedded().expect("app/feeds.json");
+    let rule_of = |version: &str| {
+        let offer = Offer::of(&v(version), &manifest);
+        assert_eq!(offer.served(), [Channel::Alpha], "{version}");
+        offer.channels[0].clone()
+    };
+    for below in ["3.0.7-alpha.17", "3.0.7-alpha.18"] {
+        let rule = rule_of(below);
+        assert!(rule.at_or_below_bridge, "{below} is below the bridge");
+        assert!(!rule.needs_frozen, "{below}: the old feeds still serve it");
+        assert!(!rule.must_declare, "{below}: it declares no minimum");
+        let offer = Offer::of(&v(below), &manifest);
+        assert!(
+            minimum_problems(&offer, &manifest, &with_minimum(None)).is_empty(),
+            "{below}"
         );
     }
-
-    #[test]
-    fn names_each_file_or_folder_that_is_not_there() {
-        type Gone = fn(&str) -> bool;
-        let cases: [(&str, Gone); 6] = [
-            ("MacOS/node", |n| n != "ConsensFlow.app/Contents/MacOS/node"),
-            ("package.json", |n| !n.ends_with("/package.json")),
-            ("cf.mjs", |n| !n.ends_with("/cf.mjs")),
-            ("bin/cf", |n| !n.ends_with("/bin/cf")),
-            ("hosts", |n| !n.contains("/hosts/")),
-            ("src", |n| !n.contains("/src/")),
-        ];
-        for (name, gone) in cases {
-            let kept: Vec<String> = old_apps_layout().into_iter().filter(|n| gone(n)).collect();
-            let missing = missing_for_old_apps(&kept);
-            assert_eq!(missing.len(), 1, "{name}: {missing:?}");
-            assert!(
-                missing[0].ends_with(name) || missing[0].ends_with(&format!("{name}/")),
-                "{name}: {missing:?}"
-            );
-        }
-    }
-
-    #[test]
-    #[cfg_attr(windows, ignore = "the release pipeline is macOS and Linux")]
-    fn is_read_off_a_real_archive() {
-        let dir = TempDir::new("feeds");
-        let archive = |name: &str, files: &[String]| {
-            let names: Vec<&str> = files.iter().map(String::as_str).collect();
-            let target = dir.path().join(name);
-            fs::write(&target, archive_of(&names)).unwrap();
-            target
-        };
-        let old = archive("old.tar.gz", &old_apps_layout());
-        assert_eq!(
-            missing_for_old_apps(&members_of(&old).unwrap()),
-            Vec::<String>::new()
-        );
-        let free = archive("free.tar.gz", &node_free_layout());
-        let missing = missing_for_old_apps(&members_of(&free).unwrap());
-        assert_eq!(missing.len(), 5, "{missing:?}");
-    }
+    let bridge = rule_of("3.0.7-alpha.19");
+    assert!(bridge.at_or_below_bridge, "the bridge is at the bridge");
+    assert!(!bridge.needs_frozen, "the old feeds still serve the bridge");
+    assert!(bridge.must_declare, "the bridge declares a minimum");
+    let offer = Offer::of(&v("3.0.7-alpha.19"), &manifest);
+    assert_eq!(
+        minimum_problems(&offer, &manifest, &with_minimum(None)).len(),
+        1
+    );
+    assert!(minimum_problems(&offer, &manifest, &with_minimum(Some("13.5"))).is_empty());
+    assert_eq!(
+        minimum_problems(&offer, &manifest, &with_minimum(Some("26.0"))).len(),
+        1,
+        "the bridge stays at 13.5"
+    );
+    let above = rule_of("3.0.7-alpha.20");
+    assert!(!above.at_or_below_bridge, "alpha.20 is above the bridge");
+    assert!(
+        above.needs_frozen,
+        "the old Alpha feed must be frozen first"
+    );
+    assert!(above.must_declare, "alpha.20 declares a minimum");
+    let offer = Offer::of(&v("3.0.7-alpha.20"), &manifest);
+    assert!(minimum_problems(&offer, &manifest, &with_minimum(Some("26.0"))).is_empty());
 }
