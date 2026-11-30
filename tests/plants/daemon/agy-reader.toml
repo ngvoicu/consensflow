@@ -138,8 +138,8 @@ runs = ["agy-record"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
-find = '''} else if !words.trim().is_empty() && !turn.opening {'''
-replace = '''} else if !words.is_empty() && !turn.opening {'''
+find = '''if !words.trim().is_empty() || answers_a_result {'''
+replace = '''if !words.is_empty() || answers_a_result {'''
 
 [[plant]]
 name = "agy reader: an Escape's error step is an abort and no failure"

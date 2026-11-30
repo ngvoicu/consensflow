@@ -13,6 +13,8 @@ ki-lib-seal = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "door::k3_
 ki-lib-rule = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "door::rule::the_rule_finds"]
 ki-lib-kept = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "door::kept"]
 ki-lib-agy-doors = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::agy_home"]
+ki-lib-agy-file = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "door::k3_tests::agy_is"]
+ki-lib-rig-install = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "rig::install"]
 
 [[plant]]
 name = "K3: agy kept home: an override below the personal .gemini is taken"
@@ -90,7 +92,7 @@ runs = ["ki-lib-launcher"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/live/launcher.rs"
-find = '''        .chain(AGY_UPDATES_OFF)
+find = '''        .chain(AGY_SWITCHES)
 '''
 replace = ''''''
 
@@ -240,3 +242,121 @@ runs = ["ki-lib-agy-doors"]
 file = "crates/cf-e2e/src/live/agy_home.rs"
 find = '''            let _ = file.unlock();'''
 replace = '''            let _ = file;'''
+
+[[plant]]
+name = "K3: agy is started without being told to keep its login in a file"
+meant = "agy_is_never_started_without_its_login_kept_in_a_file"
+runs = ["ki-lib-agy-file"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/launcher.rs"
+find = '''pub const AGY_SWITCHES: [(&str, &str); 2] = [AGY_UPDATES_OFF, AGY_LOGIN_IN_FILE];'''
+replace = '''pub const AGY_SWITCHES: [(&str, &str); 2] = [AGY_UPDATES_OFF, AGY_UPDATES_OFF];'''
+
+[[plant]]
+name = "K3: a start of agy outside its confinement is made"
+meant = "the_copy_of_agy_without_its_confinement_is_not_started"
+runs = ["ki-lib-agy-home"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/process.rs"
+find = '''crate::door::confinement_held(&program, Path::new(&self.program), env)
+                    .and_then(|()| crate::door::spawn::has_update_switches(&program, env))'''
+replace = '''crate::door::spawn::has_update_switches(&program, env)'''
+
+[[plant]]
+name = "K3: a window on agy outside its confinement is opened"
+meant = "the_copy_of_agy_without_its_confinement_is_not_started"
+runs = ["ki-lib-agy-home"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/door.rs"
+find = '''            confinement_held(&program, Path::new(program_word), &env)?;
+'''
+replace = ''''''
+
+[[plant]]
+name = "K3: agy's confinement denies nothing"
+meant = "what_agy_runs_under_denies_running_the_program_and_nothing_else"
+runs = ["ki-lib-agy-home"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/agy_home.rs"
+find = '''(deny process-exec (literal \"{denied}\"))'''
+replace = '''(allow process-exec (literal \"{denied}\"))'''
+
+[[plant]]
+name = "K3: agy's confinement denies another program than the Keychain's"
+meant = "what_agy_runs_under_denies_running_the_program_and_nothing_else"
+runs = ["ki-lib-agy-home"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/agy_home.rs"
+find = '''        Path::new(crate::door::keychain::UTILITY),
+'''
+replace = '''        Path::new("/nowhere/security"),
+'''
+
+[[plant]]
+name = "K3: a direct read of agy runs the bare copy"
+meant = "a_direct_read_of_agy_runs_from_the_kits_copy_alone_with_the_updater_switch"
+runs = ["ki-lib-agents"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/agents.rs"
+find = '''super::agy_home::started_in(std::path::Path::new(folder))'''
+replace = '''std::path::Path::new(folder).join(super::agy_home::PROGRAM)'''
+
+[[plant]]
+name = "K3: the sign-in command lets agy use the Keychain"
+meant = "the_default_kept_home_is_the_users_own_and_its_command_makes_it"
+runs = ["ki-lib-agy-home"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/agy_home.rs"
+find = '''HOME={home} {name}={value} {confined}agy'''
+replace = '''HOME={home} {confined}agy'''
+
+[[plant]]
+name = "K3: a rig seats agy outside its confinement"
+meant = "a_rig_seating_agy_outside_its_confinement_is_not_made"
+runs = ["ki-lib-rig-install"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/rig/install.rs"
+find = '''        crate::door::confinement_held(&crate::door::program_in(agy, &[]), agy, &[])
+            .map_err(Error::Daemon)?;
+'''
+replace = ''''''
+
+[[plant]]
+name = "K3: agy is started by name outside its own file"
+meant = "the_rule_finds_a_read_in_the_ground_a_pi_start_outside_run_pi_and_npm_outside_its_caller"
+runs = ["ki-lib-rule"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/door/rule.rs"
+find = '''if file != KEPT_CALLER && names_harness(first, "agy", "Agy") {'''
+replace = '''if false && names_harness(first, "agy", "Agy") {'''
+
+[[plant]]
+name = "K3: any file may say a launcher confines"
+meant = "the_rule_finds_a_read_in_the_ground_a_pi_start_outside_run_pi_and_npm_outside_its_caller"
+runs = ["ki-lib-rule"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/door/rule.rs"
+find = '''"agy_run_lock" | "remove_conversation" | "register_confined"'''
+replace = '''"agy_run_lock" | "remove_conversation"'''
+
+[[plant]]
+name = "K3: any home may be a kept home, whoever's"
+meant = "no_start_of_agy_is_on_the_home_of_whoever_runs_the_kit"
+runs = ["ki-lib-agy-home"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/door.rs"
+find = '''            is_kept: &kept::is_kept,
+'''
+replace = '''            is_kept: &|_| true,
+'''
