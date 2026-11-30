@@ -2316,7 +2316,8 @@ fn a_tag_of_the_branchs_name_does_not_hide_the_projects_branch_from_the_count() 
     write(&world.repo, "elsewhere.txt", "main only\n");
     commit(&world.repo, "Main moved");
     git(&folder, &["merge", "-q", "--no-edit", "main"]);
-    git(&world.repo, &["tag", "main"]);
+    // At another commit than the branch of its name, which the short name would read.
+    git(&world.repo, &["tag", "main", "main~1"]);
     let change = world.change(feature).unwrap();
     assert_eq!(
         (change.files, change.added, change.removed),
@@ -2620,5 +2621,55 @@ fn a_handed_brief_names_the_branch_the_features_folder_is_on() {
         .unwrap_or_else(|| panic!("{given:?}"));
     let said = format!("The folder is on aside; the feature lands its own branch cf/T-{number}.");
     assert!(again.contains(&said), "{again}");
+    world.context.close();
+}
+
+#[test]
+fn no_writer_starts_from_the_branch_of_a_feature_cut_half_way_through_its_making() {
+    let world = world();
+    let feature = world.unmade_feature();
+    let copy = world.feature_copy(feature).unwrap().id;
+    // Cut after git made the branch and its worktree, before the copy was written as made.
+    let folder = world.root.join("1-aaaaaa").join(format!("T-{feature}"));
+    std::fs::create_dir_all(folder.parent().unwrap()).unwrap();
+    let name = format!("cf/T-{feature}");
+    let base = head(&world.repo);
+    world
+        .context
+        .ledger
+        .borrow_mut()
+        .copy_named(
+            copy,
+            &cf_ledger::Named {
+                folder: folder.to_string_lossy().into_owned(),
+                branch: name.clone(),
+                base: base.clone(),
+            },
+        )
+        .unwrap();
+    git(
+        &world.repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            &name,
+            &folder.to_string_lossy(),
+            &base,
+        ],
+    );
+    for role in ["worker", "integrator"] {
+        let child = world.under(role, feature, &[]);
+        world.pass();
+        assert_eq!(
+            world.state(child),
+            "failed",
+            "{role}: {}",
+            world.thread(child)
+        );
+        assert!(world.opened_in(&world.session(child)).is_empty(), "{role}");
+    }
+    assert!(world.feature_copy(feature).unwrap().made_at.is_none());
     world.context.close();
 }

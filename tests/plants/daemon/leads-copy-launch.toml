@@ -29,29 +29,6 @@ find = '''(Some(branch), _) => (branch.clone(), format!("refs/heads/{branch}")),
 replace = '''(Some(_), _) => ("HEAD".to_owned(), "HEAD".to_owned()),'''
 
 [[plant]]
-name = "leads launch: a copy of a feature not made starts from the project's head"
-meant = "a_writer_under_a_feature_whose_folder_is_not_made_yet_never_starts_from_the_projects_head"
-runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_writer_under_a_feature_whose_folder_is_not_made_yet_never_starts_from_the_projects_head"]]
-[[plant.edit]]
-file = "crates/cf-engine/src/copies/make.rs"
-find = '''            (None, Some(from)) => {
-                let branch = from.branch.clone().ok_or_else(|| {
-                    Failed::new(
-                        CopyFailure::SourceNotMade,
-                        "the copy it starts from has no branch",
-                    )
-                })?;
-                let reference = format!("refs/heads/{branch}");
-                (branch, reference)
-            }
-'''
-replace = '''            (None, Some(from)) => {
-                let branch = from.branch.clone().unwrap_or_else(|| "HEAD".to_owned());
-                (branch.clone(), branch)
-            }
-'''
-
-[[plant]]
 name = "leads launch: a need is not asked of the base"
 meant = "a_task_whose_needs_work_is_not_in_its_base_does_not_start"
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_task_whose_needs_work_is_not_in_its_base_does_not_start"]]

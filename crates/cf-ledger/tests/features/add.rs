@@ -320,4 +320,13 @@ fn a_task_under_a_handed_feature_waits_for_its_copy_until_it_is_made() {
     let own = w.open(LEAD).number;
     let under = w.under(LEAD, "reviewer", Some(own)).expect("a task").task;
     assert_eq!(under.awaits_copy, None);
+    // Nor one that failed in its making and was sent back: its tasks fail their launch.
+    w.ledger
+        .fail_unmade_feature(w.project, own, "git did not make it")
+        .expect("failed");
+    w.ledger
+        .reopen_task(w.project, own, "human", "Try again")
+        .expect("sent back");
+    let under = w.under(LEAD, "reviewer", Some(own)).expect("a task").task;
+    assert_eq!(under.awaits_copy, None);
 }

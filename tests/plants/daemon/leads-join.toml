@@ -297,8 +297,8 @@ replace = ''''''
 
 [[plant]]
 name = "leads join: a writer starts from a feature's half-made branch"
-meant = "no_task_under_a_feature_whose_making_was_cut_makes_its_copy_whatever_its_role"
-runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "no_task_under_a_feature_whose_making_was_cut_makes_its_copy_whatever_its_role"]]
+meant = "no_writer_starts_from_the_branch_of_a_feature_cut_half_way_through_its_making"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "no_writer_starts_from_the_branch_of_a_feature_cut_half_way_through_its_making"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/copies.rs"
 find = '''           JOIN feature f ON f.copy_id = c.id OR f.copy_id = c.from_copy_id
