@@ -1,0 +1,146 @@
+# Leads step 18 (T-2493): the feature on the board. Each plant is a bug the test it names was
+# written for.
+
+[[plant]]
+name = "leads board: a feature reads as its owner's own step"
+meant = "the_chiefs_own_feature_goes_to_the_person_and_is_not_its_own_step"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "the_chiefs_own_feature_goes_to_the_person_and_is_not_its_own_step"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/own_steps.rs"
+find = "task.assignee_id != Some(task.requester_id) || crate::features::is_feature(store, task.id)?"
+replace = "task.assignee_id != Some(task.requester_id) || !task.pool.is_none()"
+
+[[plant]]
+name = "leads board: a feature's result goes to its requester"
+meant = "a_leads_feature_gives_the_chief_one_result_and_stays_to_be_decided"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "a_leads_feature_gives_the_chief_one_result_and_stays_to_be_decided"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/finishing.rs"
+find = "            (overseer.id, crate::features::result_body(store, &task, &body)?)"
+replace = "            (task.requester_id, crate::features::result_body(store, &task, &body)?)"
+
+[[plant]]
+name = "leads board: the chief oversees its own feature"
+meant = "the_chiefs_own_feature_is_overseen_by_the_human"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "the_chiefs_own_feature_is_overseen_by_the_human"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/features.rs"
+find = "\" AND id IS NOT ?2 ORDER BY id DESC LIMIT 1\""
+replace = "\" AND ?2 IS NOT NULL ORDER BY id DESC LIMIT 1\""
+
+[[plant]]
+name = "leads board: a finish at another's word takes a feature's words"
+meant = "only_the_owner_finishes_a_feature_and_no_other_way_takes_its_words"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "only_the_owner_finishes_a_feature_and_no_other_way_takes_its_words"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/finishing.rs"
+find = """
+        if feature {
+            let Some(Checked::Assignee(window)) = &checked else {"""
+replace = """
+        if feature && matches!(checked, Some(Checked::Assignee(_))) {
+            let Some(Checked::Assignee(window)) = &checked else {"""
+
+[[plant]]
+name = "leads board: anybody finishes a feature"
+meant = "only_the_owner_finishes_a_feature_and_no_other_way_takes_its_words"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "only_the_owner_finishes_a_feature_and_no_other_way_takes_its_words"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/features.rs"
+find = "    if by.left_at.is_none() && task.assignee_id == Some(by.id) {"
+replace = "    if by.left_at.is_none() {"
+
+[[plant]]
+name = "leads board: a task is written under no feature"
+meant = "a_task_under_a_feature_gets_a_copy_from_and_into_the_features"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "a_task_under_a_feature_gets_a_copy_from_and_into_the_features"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/giving.rs"
+find = """
+                of.map(|of| of.id),
+                under,"""
+replace = """
+                of.map(|of| of.id),
+                under.filter(|_| false),"""
+
+[[plant]]
+name = "leads board: a lead's writer goes with no feature"
+meant = "a_leads_task_that_changes_files_goes_under_a_feature"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "a_leads_task_that_changes_files_goes_under_a_feature"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/giving.rs"
+find = "    if requester.seat() != Seat::Lead || under.is_some() || request.handed {"
+replace = "    if requester.seat() != Seat::Chief || under.is_some() || request.handed {"
+
+[[plant]]
+name = "leads board: --of with no copy is taken"
+meant = "of_a_task_with_no_copy_is_refused"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "of_a_task_with_no_copy_is_refused"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = """
+    if copy_of(store, task.id)?.is_some() {
+        return Ok(());
+    }"""
+replace = """
+    if copy_of(store, task.id)?.is_none() || true {
+        return Ok(());
+    }"""
+
+[[plant]]
+name = "leads board: a lead hands a feature"
+meant = "only_the_chief_hands_a_feature_and_only_to_a_lead_of_the_project"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "only_the_chief_hands_a_feature_and_only_to_a_lead_of_the_project"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/features.rs"
+find = "    if !requester.seat().is_chief() {"
+replace = "    if !requester.seat().coordinates() {"
+
+[[plant]]
+name = "leads board: a feature is handed to any participant"
+meant = "only_the_chief_hands_a_feature_and_only_to_a_lead_of_the_project"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "only_the_chief_hands_a_feature_and_only_to_a_lead_of_the_project"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/features.rs"
+find = "        .filter(|row| row.seat() == Seat::Lead);"
+replace = "        .filter(|_| true);"
+
+[[plant]]
+name = "leads board: a cancelled feature's owner hears nothing"
+meant = "a_handed_feature_cancelled_by_the_chief_tells_its_lead_once_and_touches_nothing_under_it"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "a_handed_feature_cancelled_by_the_chief_tells_its_lead_once_and_touches_nothing_under_it"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/finishing.rs"
+find = "        if let Some(owner) = owner.as_ref().filter(|owner| !told.contains(&owner.handle.as_str())) {"
+replace = "        if let Some(owner) = owner.as_ref().filter(|owner| told.contains(&owner.handle.as_str())) {"
+
+[[plant]]
+name = "leads board: a decision is delivered to its owner"
+meant = "a_decision_is_a_line_of_the_thread_delivered_to_nobody"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "a_decision_is_a_line_of_the_thread_delivered_to_nobody"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/features.rs"
+find = """
+                body: words,
+                from_window: true,"""
+replace = """
+                body: words,
+                from_window: false,"""
+
+[[plant]]
+name = "leads board: a feature's result counts every task as under it"
+meant = "the_boards_facts_stand_before_the_owners_words"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "the_boards_facts_stand_before_the_owners_words"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/features.rs"
+find = "WHERE feature_id = ? AND deleted_at IS NULL"
+replace = "WHERE ? > 0 AND deleted_at IS NULL"
+
+[[plant]]
+name = "leads board: a window's words are taken as its feature's result"
+meant = "a_coordinators_window_that_exits_with_a_feature_at_work_gives_no_result"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_coordinators_window_that_exits_with_a_feature_at_work_gives_no_result"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/turn_end.rs"
+find = "thread.task.state == \"working\" && !waiting && thread.task.feature.is_none()"
+replace = "thread.task.state == \"working\" && !waiting"
