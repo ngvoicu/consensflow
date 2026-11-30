@@ -1953,3 +1953,48 @@ fn a_plans_section_says_the_same_of_a_combination() {
         assert!(said.contains(said_to), "{flags}: {said}");
     }
 }
+
+#[test]
+fn a_handed_feature_with_a_role_says_every_flag_to_leave_out_and_is_taken_without_them() {
+    let said = refused_unsent(&[
+        "task", "add", "--lead", "lead-1", "--design", "--tier", "standard", "x",
+    ]);
+    assert!(
+        said.contains("--lead hands a new feature")
+            && said.contains("leave out --design and --tier"),
+        "{said}"
+    );
+    let said = refused_unsent(&[
+        "task",
+        "add",
+        "--lead",
+        "lead-1",
+        "--review",
+        "--purpose",
+        "audit",
+        "--of",
+        "T-2",
+        "x",
+    ]);
+    assert!(
+        said.contains("leave out --review, --purpose and --of"),
+        "{said}"
+    );
+    // Following it is taken.
+    let ran = cf(
+        &["task", "add", "--lead", "lead-1", "x"],
+        vec![created(
+            json!({ "number": 1, "assignee": "lead-1", "blockedBy": [] }),
+        )],
+    );
+    assert_eq!(ran.code.unwrap(), 0, "{}", ran.err);
+}
+
+#[test]
+fn a_plans_section_names_every_flag_of_a_handed_feature_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let plan = dir.path().join("plan.md");
+    std::fs::write(&plan, "=== a --lead lead-1 --design --tier standard\nx\n").unwrap();
+    let said = refused_unsent(&["task", "add", "--plan", plan.to_str().unwrap()]);
+    assert!(said.contains("leave out --design and --tier"), "{said}");
+}

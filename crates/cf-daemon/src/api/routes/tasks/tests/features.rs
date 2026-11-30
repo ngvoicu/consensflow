@@ -212,3 +212,25 @@ async fn a_placing_field_that_is_no_value_is_refused_and_makes_nothing() {
     }
     assert_eq!(count(), before);
 }
+
+#[tokio::test]
+async fn a_handed_feature_with_a_role_names_every_field_to_leave_out() {
+    let scene = scene();
+    let (handle, _) = lead(&scene);
+    let mut body = json!({ "lead": handle, "body": "x", "design": true, "tier": "standard" });
+
+    let said = post(&scene, &scene.chief, &body.to_string()).await;
+    assert_eq!(
+        refused(&said),
+        (
+            400,
+            "lead-takes-new-work",
+            "--lead hands a new feature, which takes its brief and --needs or --before alone: leave out --design and --tier"
+        )
+    );
+    let fields = body.as_object_mut().expect("a body");
+    fields.remove("design");
+    fields.remove("tier");
+    let said = post(&scene, &scene.chief, &body.to_string()).await;
+    assert_eq!(said.0, 201, "{said:?}");
+}

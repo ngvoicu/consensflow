@@ -45,8 +45,19 @@ fn require_available_for_new_task(
     Ok(())
 }
 
-/// What `--lead` takes, said wherever something else is asked with it.
-pub const LEAD_TAKES_NEW_WORK: &str = "--lead hands a new feature: give it its brief, and --needs or --before if it must wait or be waited for; no role, tier, --self, --after, --feature or --of";
+/// What `--lead` takes, with every flag asked beside it that is to be left out, in one
+/// sentence: following it is taken.
+pub fn lead_takes_new_work(leave_out: &[&str]) -> String {
+    format!(
+        "--lead hands a new feature, which takes its brief and --needs or --before alone: leave out {}",
+        said_together(
+            &leave_out
+                .iter()
+                .map(|flag| (*flag).to_owned())
+                .collect::<Vec<_>>()
+        )
+    )
+}
 
 /// What `--of` goes with, said wherever something else is asked with it.
 pub const OF_TAKES_A_NEW_WINDOW: &str = "--of is for a task that opens a new window: give it with --tier or a role (and --feature if it is under one), without --after, --self or --lead";
@@ -397,14 +408,22 @@ pub(crate) fn create_task(
         // window now or waits on the board for what it needs.
         let mut behind = Vec::new();
         // A combination that can't be made says what can, before anything else is looked for.
-        if request.handed
-            && (request.after.is_some() || request.feature.is_some() || request.of.is_some())
-        {
-            return Err(LedgerError::refused_with(
-                "lead-takes-new-work",
-                LEAD_TAKES_NEW_WORK,
-                400,
-            ));
+        if request.handed {
+            let beside: Vec<&str> = [
+                (request.after.is_some(), "--after"),
+                (request.feature.is_some(), "--feature"),
+                (request.of.is_some(), "--of"),
+            ]
+            .into_iter()
+            .filter_map(|(given, flag)| given.then_some(flag))
+            .collect();
+            if !beside.is_empty() {
+                return Err(LedgerError::refused_with(
+                    "lead-takes-new-work",
+                    lead_takes_new_work(&beside),
+                    400,
+                ));
+            }
         }
         if request.of.is_some() && (request.after.is_some() || request.to.is_some()) {
             return Err(LedgerError::refused_with(

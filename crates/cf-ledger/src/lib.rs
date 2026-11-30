@@ -100,8 +100,8 @@ pub use specs::SpecsChange;
 pub use staff::MemberEdit;
 pub use staff::{BackupCandidate, Candidate, HoldKind, StaffMember};
 pub use tasks::{
-    asked_role, reopen_or_accept, window_closed, NewTask, PlanCreated, PlanSection, PlanTask,
-    LEAD_TAKES_NEW_WORK, OF_TAKES_A_NEW_WINDOW, RESUME_WORDS, SAME_ERROR_WITHIN_MS,
+    asked_role, lead_takes_new_work, reopen_or_accept, window_closed, NewTask, PlanCreated,
+    PlanSection, PlanTask, OF_TAKES_A_NEW_WINDOW, RESUME_WORDS, SAME_ERROR_WITHIN_MS,
 };
 pub use tasks::{resumed_in_vain, RetryFact, RetryHold, RetryPlan, NEVER_BEGAN};
 pub use waiting_questions::{QuestionWait, Withheld};

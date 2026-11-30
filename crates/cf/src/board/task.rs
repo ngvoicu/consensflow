@@ -213,7 +213,7 @@ fn add(
     let before = task_numbers(words.each("--before"))?;
     let Placed { lead, feature, of } = placed(&words)?;
     let mine = words.on("--self");
-    refuse_combination(mine, lead.is_some(), of.is_some(), after.is_some())?;
+    refuse_combination(&words, lead.is_some())?;
     refuse_here_under(&words, feature)?;
     // Your own work needs no board while you are at it; on the board it is a
     // wake-up: the brief comes back to this window when what it waits for is accepted.
@@ -357,11 +357,25 @@ fn placed(words: &Split) -> Result<Placed<'_>, Failure> {
 
 /// A combination that can't be made, refused with what can be, before any other rule would
 /// point somewhere that doesn't help.
-fn refuse_combination(mine: bool, lead: bool, of: bool, after: bool) -> Result<(), Failure> {
-    if mine && lead {
-        return Err(Failure::Usage(cf_ledger::LEAD_TAKES_NEW_WORK.to_owned()));
+fn refuse_combination(words: &Split, lead: bool) -> Result<(), Failure> {
+    if lead {
+        // A handed feature takes no role and nothing of one: every flag to leave out, at once.
+        let beside: Vec<&str> = roles::all()
+            .iter()
+            .filter_map(|role| role.switch)
+            .filter(|switch| words.on(switch))
+            .chain(words.on("--self").then_some("--self"))
+            .chain(
+                ["--tier", "--purpose", "--after", "--feature", "--of"]
+                    .into_iter()
+                    .filter(|flag| words.given(flag)),
+            )
+            .collect();
+        if !beside.is_empty() {
+            return Err(Failure::Usage(cf_ledger::lead_takes_new_work(&beside)));
+        }
     }
-    if of && (mine || after) {
+    if words.given("--of") && (words.on("--self") || words.given("--after")) {
         return Err(Failure::Usage(cf_ledger::OF_TAKES_A_NEW_WINDOW.to_owned()));
     }
     Ok(())
@@ -650,7 +664,7 @@ fn plan_section(name: &str, flags: &[String], brief: &str) -> Result<Value, Fail
     let before = lists("--before")?;
     let Placed { lead, feature, of } = placed(&words)?;
     let mine = words.on("--self");
-    refuse_combination(mine, lead.is_some(), of.is_some(), after.is_some())?;
+    refuse_combination(&words, lead.is_some())?;
     if mine && switched.is_empty() && needs.is_empty() && before.is_empty() {
         return Err(Failure::Usage(
             "you are already at it: do it now, or give it --needs T-3".into(),

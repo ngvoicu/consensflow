@@ -476,9 +476,6 @@ fn decide(
 fn given(caller: &Caller, body: &Map<String, Value>, after: Option<f64>) -> Result<Value, Failure> {
     let handle = &caller.participant.handle;
     let flag = |name: &str| body.get(name) == Some(&Value::Bool(true));
-    let asked = cf_ledger::asked_role(body)?;
-    let mut task = Map::new();
-    task.insert("from".to_owned(), json!(handle));
     // A field that places the task and holds no value would send it somewhere else.
     for name in ["feature", "of"] {
         if body
@@ -503,20 +500,43 @@ fn given(caller: &Caller, body: &Map<String, Value>, after: Option<f64>) -> Resu
             ))
         }
     };
-    // `--lead` hands a new feature to a lead: it takes a brief, and nothing of a role.
-    if let Some(lead) = lead {
-        let role = asked.is_some()
-            || flag("self")
-            || ["after", "tier", "purpose"]
-                .iter()
-                .any(|name| body.contains_key(*name));
-        if role {
+    // A handed feature takes no role and nothing of one: said before a role is asked, with
+    // every flag to leave out at once.
+    if lead.is_some() {
+        let mut beside: Vec<&str> = cf_ledger::roles::asked(flag)
+            .into_iter()
+            .filter_map(|role| role.switch)
+            .collect();
+        for (name, switch) in [
+            ("self", "--self"),
+            ("tier", "--tier"),
+            ("purpose", "--purpose"),
+            ("after", "--after"),
+            ("feature", "--feature"),
+            ("of", "--of"),
+        ] {
+            let given = if name == "self" {
+                flag(name)
+            } else {
+                body.contains_key(name)
+            };
+            if given {
+                beside.push(switch);
+            }
+        }
+        if !beside.is_empty() {
             return Err(Failure::refuse(
                 400,
                 "lead-takes-new-work",
-                cf_ledger::LEAD_TAKES_NEW_WORK,
+                cf_ledger::lead_takes_new_work(&beside),
             ));
         }
+    }
+    let asked = cf_ledger::asked_role(body)?;
+    let mut task = Map::new();
+    task.insert("from".to_owned(), json!(handle));
+    // `--lead` hands a new feature to a lead: it takes a brief, and nothing of a role.
+    if let Some(lead) = lead {
         task.insert(
             "to".to_owned(),
             json!(lead.strip_prefix('@').unwrap_or(lead)),
