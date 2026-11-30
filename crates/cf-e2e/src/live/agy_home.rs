@@ -126,6 +126,17 @@ pub struct Hold {
     _file: Option<std::fs::File>,
 }
 
+impl Drop for Hold {
+    fn drop(&mut self) {
+        // Said, not left to the close: a program started by another thread meanwhile still
+        // holds the file between its fork and its exec, and the lock with it. A close that
+        // follows gives it back where this fails.
+        if let Some(file) = &self._file {
+            let _ = file.unlock();
+        }
+    }
+}
+
 /// Takes the kept home `kept` for one run: refused where another run holds it.
 pub fn hold(kept: &Path) -> Result<Hold> {
     crate::door::kept::register(kept)?;
@@ -454,6 +465,20 @@ pub(crate) mod tests {
         crate::door::symlink(own.join(".gemini"), default_in(&own).join(".gemini")).unwrap();
         let refused = kept_from(&own, None).unwrap_err().to_string();
         assert!(refused.contains("the default kept home is"), "{refused}");
+    }
+
+    /// A hold given back is given back whatever else still has the lock's file open: a program
+    /// another thread starts holds every open file of the run's between its fork and its exec,
+    /// and a lock that lasted as long as that refused the next run of the home.
+    #[test]
+    fn a_hold_given_back_is_free_though_its_file_is_still_open_elsewhere() {
+        let kept = crate::door::made("cf-agy-home-").unwrap();
+        let first = hold(kept.path()).unwrap();
+        // The same open file, as a forked child has it.
+        let elsewhere = first._file.as_ref().unwrap().try_clone().unwrap();
+        drop(first);
+        let _second = hold(kept.path()).unwrap();
+        drop(elsewhere);
     }
 
     /// T-1885 finding 14: an entry the run has no evidence of making stays, though it is not in

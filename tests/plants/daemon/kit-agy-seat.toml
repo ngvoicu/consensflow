@@ -230,3 +230,13 @@ file = "crates/cf-e2e/src/door.rs"
 find = '''        .custom_flags(nix::libc::O_NOFOLLOW)
 '''
 replace = ''''''
+
+[[plant]]
+name = "K3: agy kept home: a hold given back keeps its lock while the file is open elsewhere"
+meant = "a_hold_given_back_is_free_though_its_file_is_still_open_elsewhere"
+runs = ["ki-lib-agy-doors"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/agy_home.rs"
+find = '''            let _ = file.unlock();'''
+replace = '''            let _ = file;'''
