@@ -1,7 +1,7 @@
 //! The copies' rows, as the engine reads and writes them while it makes a copy.
 
 use super::Ledger;
-use crate::copies::{self, Carried, CopyRow, Named};
+use crate::copies::{self, Carried, CopyDelivery, CopyRow, Named};
 use crate::model::LedgerError;
 
 impl Ledger {
@@ -28,6 +28,15 @@ impl Ledger {
     /// For each need of task `number` that brought anything, its number and that commit.
     pub fn need_heads(&self, project: i64, number: i64) -> Result<Vec<(i64, String)>, LedgerError> {
         copies::need_heads(&self.store, project, number)
+    }
+
+    /// What the delivery of message `message` is to say of a copy, where it is the first
+    /// into it.
+    pub fn first_delivery_into_a_copy(
+        &self,
+        message: i64,
+    ) -> Result<Option<CopyDelivery>, LedgerError> {
+        copies::first_delivery(&self.store, message)
     }
 
     /// Writes a copy's folder, branch and base, once, before git is asked.

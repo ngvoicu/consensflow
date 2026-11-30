@@ -134,6 +134,9 @@ pub struct Scene {
     pub specs_folder: Rc<RefCell<Option<String>>>,
     /// Why the scene's engine says a feature can have no copy: none, where it can.
     pub no_copy_because: Rc<RefCell<Option<String>>>,
+    /// What the scene's engine carries into a feature it opens: where a test gives paths, the
+    /// copy is named and made with them.
+    pub carries: Rc<RefCell<Vec<String>>>,
     /// What the scene's engine counts of any feature's change: none, until a test says.
     pub change: Rc<RefCell<Option<cf_ledger::FeatureChange>>>,
     /// The features the scene's engine was asked to open, and the refusal it answers with
@@ -315,11 +318,13 @@ pub fn scene() -> Scene {
     let no_copy_because: Rc<RefCell<Option<String>>> = Rc::default();
     let openings: Rc<RefCell<Vec<cf_ledger::NewFeature>>> = Rc::default();
     let change: Rc<RefCell<Option<cf_ledger::FeatureChange>>> = Rc::default();
+    let carries: Rc<RefCell<Vec<String>>> = Rc::default();
     let opening_refusal: Rc<RefCell<Option<cf_base::refusal::Refusal>>> = Rc::default();
     let opens = (
         Rc::clone(&ledger),
         Rc::clone(&openings),
         Rc::clone(&opening_refusal),
+        Rc::clone(&carries),
     );
     let ordinary_specs: Rc<RefCell<Option<String>>> = Rc::default();
     let context = Rc::new(Context {
@@ -353,27 +358,56 @@ pub fn scene() -> Scene {
         },
         // The scene's engine makes no copy: it writes the rows.
         opening: Rc::new(move |project, feature| {
-            let (ledger, asked, refusal) = (
+            let (ledger, asked, refusal, carries) = (
                 Rc::clone(&opens.0),
                 Rc::clone(&opens.1),
                 Rc::clone(&opens.2),
+                Rc::clone(&opens.3),
             );
             Box::pin(async move {
                 asked.borrow_mut().push(feature.clone());
                 if let Some(refusal) = refusal.borrow().clone() {
                     return Err(refusal);
                 }
-                ledger
-                    .borrow_mut()
-                    .open_feature(project, &feature)
-                    .map_err(|failed| match failed {
-                        cf_ledger::LedgerError::Refused(refusal) => refusal,
-                        other => cf_base::refusal::Refusal::with_status(
-                            "ledger-failed",
-                            other.to_string(),
-                            500,
-                        ),
-                    })
+                let opened =
+                    ledger
+                        .borrow_mut()
+                        .open_feature(project, &feature)
+                        .map_err(|failed| match failed {
+                            cf_ledger::LedgerError::Refused(refusal) => refusal,
+                            other => cf_base::refusal::Refusal::with_status(
+                                "ledger-failed",
+                                other.to_string(),
+                                500,
+                            ),
+                        });
+                let carried = carries.borrow().clone();
+                if let (Ok(task), false) = (&opened, carried.is_empty()) {
+                    let mut ledger = ledger.borrow_mut();
+                    let copy = ledger
+                        .copies(project)
+                        .unwrap()
+                        .into_iter()
+                        .find(|copy| copy.task_number == task.number)
+                        .unwrap()
+                        .id;
+                    ledger
+                        .copy_named(
+                            copy,
+                            &cf_ledger::Named {
+                                folder: "/copies/T".to_owned(),
+                                branch: "cf/T".to_owned(),
+                                base: "abc".to_owned(),
+                            },
+                        )
+                        .unwrap();
+                    let carried: Vec<cf_ledger::Carried> = carried
+                        .into_iter()
+                        .map(|path| cf_ledger::Carried { path, sha256: None })
+                        .collect();
+                    ledger.copy_made(copy, &carried).unwrap();
+                }
+                opened
             })
         }),
         counting: {
@@ -420,6 +454,7 @@ pub fn scene() -> Scene {
         no_copy_because,
         openings,
         change,
+        carries,
         opening_refusal,
         ordinary_specs,
         project,

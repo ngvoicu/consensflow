@@ -359,3 +359,13 @@ async fn a_features_result_says_what_git_counted_of_its_change() {
         "{shown:?}"
     );
 }
+
+#[tokio::test]
+async fn an_opened_feature_answers_with_what_was_carried_into_its_copy() {
+    let scene = scene();
+    let (_, token) = lead(&scene);
+    *scene.carries.borrow_mut() = vec!["CLAUDE.md".to_owned()];
+    let said = post(&scene, &token, r#"{"openFeature":true,"body":"Resume"}"#).await;
+    assert_eq!(said.0, 201, "{said:?}");
+    assert_eq!(said.1["carried"], json!(["CLAUDE.md"]), "{said:?}");
+}

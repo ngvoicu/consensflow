@@ -178,6 +178,32 @@ pub(crate) fn unmade_copy(
         .optional()?)
 }
 
+/// The paths the standing making of feature `number`'s copy carried into it.
+pub(crate) fn carried(
+    store: &Store,
+    project: i64,
+    number: i64,
+) -> Result<Vec<String>, LedgerError> {
+    let copy: Option<i64> = store
+        .db
+        .query_row(
+            "SELECT f.copy_id FROM feature f JOIN task t ON t.id = f.task_id
+              WHERE t.project_id = ? AND t.number = ?",
+            params![project, number],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    Ok(match copy {
+        Some(copy) => crate::copies::copy(store, copy)?
+            .carried
+            .into_iter()
+            .map(|file| file.path)
+            .collect(),
+        None => Vec::new(),
+    })
+}
+
 /// Whether task `id` is a feature.
 pub(crate) fn is_feature(store: &Store, id: i64) -> Result<bool, LedgerError> {
     Ok(store

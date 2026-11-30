@@ -2064,3 +2064,155 @@ fn where_the_projects_branch_cannot_be_read_the_count_is_from_where_the_feature_
     );
     world.context.close();
 }
+
+impl World {
+    /// What the window of `handle` was given, as its record holds it, oldest first.
+    fn given(&self, handle: &str) -> Vec<String> {
+        self.context
+            .adapter
+            .agent(handle)
+            .items
+            .iter()
+            .filter(|item| item.role == cf_harness::records::Role::User)
+            .map(|item| item.text.to_string())
+            .collect()
+    }
+
+    /// A follow-up of task `number`, from the chief.
+    fn after(&self, number: i64) -> i64 {
+        self.context
+            .create_task(
+                self.project.id,
+                NewTask {
+                    from: "chief".to_owned(),
+                    after: Some(number),
+                    body: "And more".to_owned(),
+                    ..NewTask::default()
+                },
+            )
+            .task
+            .number
+    }
+}
+
+/// A repository with a file git does not track, which every copy is carried.
+fn carrying_world() -> World {
+    world_of("claude-code", |repo| {
+        write(repo, "CLAUDE.md", "rules\n");
+    })
+}
+
+#[test]
+fn the_first_delivery_into_a_copy_names_its_folder_branch_and_carried_files_and_no_later_one() {
+    let world = carrying_world().on();
+    world.context.host.exits_showing(Some(0), None, None);
+    let number = world.add("worker", &[]);
+    world.pass();
+    let folder = world.folder(number);
+    let handle = world.session(number);
+    let said = format!(
+        "Your window works in {}, a copy of the project's code on branch cf/T-{number}. What was not committed in the project's folder is not in it.\nCarried into it from the project's folder, and not to be committed: CLAUDE.md.\n\nDo the work",
+        folder.display()
+    );
+    let given = world.given(&handle);
+    assert!(given[0].contains(&said), "{given:?}");
+    world.context.adapter.answer(&handle, "Done");
+    world.pass();
+    world.context.accept_if_done(world.project.id, number);
+    let follow_up = world.after(number);
+    world.pass();
+    let given = world.given(&handle);
+    let brief = given
+        .iter()
+        .find(|text| text.contains(&format!("T-{follow_up} ")) && text.contains("And more"))
+        .unwrap_or_else(|| panic!("no follow-up in {given:?}"));
+    assert!(!brief.contains("Your window works in"), "{brief}");
+    world.context.close();
+}
+
+#[test]
+fn a_handed_features_first_delivery_names_its_folder_where_the_lead_changes_its_code() {
+    let world = carrying_world();
+    let (lead, number) = world.hand();
+    world.pass();
+    let folder = world.feature_copy(number).unwrap().folder.unwrap();
+    let said = format!(
+        "T-{number}'s folder is {folder}, a copy of the project's code on branch cf/T-{number}: change its code there, by that path, never in the project's folder. What was not committed in the project's folder is not in it.\nCarried into it from the project's folder, and not to be committed: CLAUDE.md.\n\nBuild the pages"
+    );
+    let given = world.given(&lead);
+    assert!(given[0].contains(&said), "{given:?}");
+    // A second handed to the same window names its own.
+    world.context.adapter.answer(&lead, "Taken.");
+    world.pass();
+    let second = world
+        .context
+        .create_task(
+            world.project.id,
+            NewTask {
+                from: "chief".to_owned(),
+                to: Some(lead.clone()),
+                handed: true,
+                body: "Build the rest".to_owned(),
+                ..NewTask::default()
+            },
+        )
+        .task
+        .number;
+    world.pass();
+    world.pass();
+    let given = world.given(&lead);
+    assert!(
+        given
+            .iter()
+            .any(|text| text.contains(&format!("T-{second}'s folder is "))),
+        "{given:?}"
+    );
+    world.context.close();
+}
+
+#[test]
+fn a_window_in_the_projects_folder_is_told_of_no_copy() {
+    let world = carrying_world();
+    let number = world.add("worker", &[]);
+    world.pass();
+    let given = world.given(&world.session(number));
+    assert!(!given[0].contains("a copy of the project"), "{given:?}");
+    world.context.close();
+}
+
+#[test]
+fn a_fresh_window_in_a_copy_is_given_the_brief_as_it_was_first_said_and_the_paste_is_known() {
+    let world = carrying_world().on();
+    world.context.host.exits_showing(Some(0), None, None);
+    let number = world.add("worker", &[]);
+    world.pass();
+    let handle = world.session(number);
+    world.context.adapter.answer(&handle, "Done");
+    world.pass();
+    // Its window goes, and its harness holds nothing of the conversation.
+    world.context.adapter.holds_nothing(&handle);
+    world.context.exit(&handle);
+    world.pass();
+    world
+        .context
+        .ledger
+        .borrow_mut()
+        .reopen_task(world.project.id, number, "chief", "Once more")
+        .unwrap();
+    world.pass();
+    world.pass();
+    let given = world.given(&handle);
+    let first = given.first().expect("something given");
+    assert!(first.contains("Your window works in "), "{given:?}");
+    assert!(first.contains("Once more"), "{given:?}");
+    let messages = world.context.task(world.project.id, number).messages;
+    let again = messages
+        .iter()
+        .find(|message| message.body.contains("Once more"))
+        .unwrap();
+    assert!(
+        again.state == "delivered" || again.state == "read",
+        "{messages:?}"
+    );
+    world.context.close();
+}

@@ -203,6 +203,66 @@ pub(crate) fn participant_copy(
         .flatten())
 }
 
+/// What the first delivery into a copy says of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopyDelivery {
+    pub folder: String,
+    pub branch: String,
+    /// The paths carried into it, as the making that stands carried them.
+    pub carried: Vec<String>,
+    /// The feature the recipient owns whose folder this is: it works there by its path, its
+    /// window staying in the project's folder. None where its own window works in the copy.
+    pub feature: Option<i64>,
+}
+
+/// What message `message` is to say of the copy it is delivered into, where it is the first
+/// such delivery: a task's words that are the first its recipient is given of a feature it
+/// owns, or the first any task gives a window that works in a copy. None for every other.
+pub(crate) fn first_delivery(
+    store: &Store,
+    message: i64,
+) -> Result<Option<CopyDelivery>, LedgerError> {
+    let found: Option<(i64, i64, Option<i64>, Option<i64>)> = store
+        .db
+        .query_row(
+            "SELECT m.recipient_id, m.task_id,
+                    (SELECT f.copy_id FROM feature f JOIN task t ON t.id = f.task_id
+                      WHERE f.task_id = m.task_id AND t.assignee_id = m.recipient_id),
+                    (SELECT copy_id FROM participant WHERE id = m.recipient_id)
+               FROM message m
+              WHERE m.id = ? AND m.kind = 'task' AND m.task_id IS NOT NULL",
+            [message],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()?;
+    let Some((recipient, task, owned, window)) = found else {
+        return Ok(None);
+    };
+    let Some(copy) = owned.or(window) else {
+        return Ok(None);
+    };
+    // Of an owned feature, its own earlier words; of a window's copy, any task's.
+    let earlier: bool = store.db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM message
+                         WHERE recipient_id = ?1 AND kind = 'task' AND id < ?2
+                           AND state IN ('delivered', 'read') AND (?3 IS NULL OR task_id = ?3))",
+        params![recipient, message, owned.map(|_| task)],
+        |row| row.get(0),
+    )?;
+    let row = self::copy(store, copy)?;
+    let (Some(folder), Some(branch), false, true) =
+        (row.folder, row.branch, earlier, row.made_at.is_some())
+    else {
+        return Ok(None);
+    };
+    Ok(Some(CopyDelivery {
+        folder,
+        branch,
+        carried: row.carried.into_iter().map(|file| file.path).collect(),
+        feature: owned.map(|_| row.task_number),
+    }))
+}
+
 /// Whether the project has a feature, finished or not.
 pub(crate) fn has_feature(store: &Store, project: i64) -> Result<bool, LedgerError> {
     Ok(store.db.query_row(

@@ -173,3 +173,58 @@ find = '''        change.as_ref(),
 '''
 replace = '''        change.as_ref().filter(|_| false),
 '''
+
+[[plant]]
+name = "leads join: a copy's lines are said of every delivery into it"
+meant = "the_first_delivery_into_a_copy_names_its_folder_branch_and_carried_files_and_no_later_one"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "the_first_delivery_into_a_copy_names_its_folder_branch_and_carried_files_and_no_later_one"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = '''        (row.folder, row.branch, earlier, row.made_at.is_some())
+'''
+replace = '''        (row.folder, row.branch, earlier && false, row.made_at.is_some())
+'''
+
+[[plant]]
+name = "leads join: what was carried is not named"
+meant = "the_first_delivery_into_a_copy_names_its_folder_branch_and_carried_files_and_no_later_one"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "the_first_delivery_into_a_copy_names_its_folder_branch_and_carried_files_and_no_later_one"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = '''        carried: row.carried.into_iter().map(|file| file.path).collect(),
+'''
+replace = '''        carried: Vec::new(),
+'''
+
+[[plant]]
+name = "leads join: a second feature's brief is told of no folder"
+meant = "a_handed_features_first_delivery_names_its_folder_where_the_lead_changes_its_code"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_handed_features_first_delivery_names_its_folder_where_the_lead_changes_its_code"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = '''        params![recipient, message, owned.map(|_| task)],
+'''
+replace = '''        params![recipient, message, owned.map(|_| task).filter(|_| false)],
+'''
+
+[[plant]]
+name = "leads join: a brief said again ahead of a fresh window's words leaves out its copy"
+meant = "a_fresh_window_in_a_copy_is_given_the_brief_as_it_was_first_said_and_the_paste_is_known"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_fresh_window_in_a_copy_is_given_the_brief_as_it_was_first_said_and_the_paste_is_known"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/windows.rs"
+find = '''                    Some(copy) => Ok(naming_the_copy(&said, &copy)),
+'''
+replace = '''                    Some(_) => Ok(said),
+'''
+
+[[plant]]
+name = "leads join: an opening says nothing of what was carried"
+meant = "an_opened_feature_answers_with_what_was_carried_into_its_copy"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "an_opened_feature_answers_with_what_was_carried_into_its_copy"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/tasks.rs"
+find = '''        answer["carried"] = json!(carried);
+'''
+replace = '''        answer["carried"] = json!(carried.len());
+'''

@@ -211,9 +211,16 @@ async fn open_feature(
     // A refusal too may have written: a feature that failed in its making is on the board.
     (context.kick)();
     let task = opened?;
-    Ok(Answer::created(
-        json!({ "task": value(&TaskSummary::from(&task))? }),
-    ))
+    // Its opening is its first delivery: the answer names what a commit must not take.
+    let carried = context
+        .ledger
+        .borrow()
+        .feature_carried(caller.project.id, task.number)?;
+    let mut answer = json!({ "task": value(&TaskSummary::from(&task))? });
+    if !carried.is_empty() {
+        answer["carried"] = json!(carried);
+    }
+    Ok(Answer::created(answer))
 }
 
 /// Put a section's name in every refusal without changing its code or status.

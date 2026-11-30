@@ -5,6 +5,7 @@ use std::io::Read;
 
 use cf_base::js;
 use cf_board::Board;
+use cf_proto::carried::carried_line;
 use serde_json::{json, Map, Value};
 
 use super::brief;
@@ -76,8 +77,17 @@ fn open(
         }
         (None, None) => String::new(),
     };
+    let carried: Vec<String> = created
+        .part("carried")
+        .ok()
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|path| path.as_str().map(str::to_owned))
+        .collect();
+    let carried = carried_line(&carried).map_or_else(String::new, |line| format!(" {line}"));
     let text = format!(
-        "T-{number} is your feature, on the board.{copy} Give its tasks with --feature T-{number}, note a decision with: {cf} feature decide T-{number} \"…\", and finish it with: {cf} task done T-{number} \"what you did and verified\".\n{sent}",
+        "T-{number} is your feature, on the board.{copy}{carried} Give its tasks with --feature T-{number}, note a decision with: {cf} feature decide T-{number} \"…\", and finish it with: {cf} task done T-{number} \"what you did and verified\".\n{sent}",
         cf = board.cf(),
         sent = brief::sent(&number, &brief)
     );

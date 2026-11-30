@@ -1998,3 +1998,26 @@ fn a_plans_section_names_every_flag_of_a_handed_feature_too() {
     let said = refused_unsent(&["task", "add", "--plan", plan.to_str().unwrap()]);
     assert!(said.contains("leave out --design and --tier"), "{said}");
 }
+
+#[test]
+fn cf_feature_open_names_its_folder_branch_and_what_was_carried_into_it() {
+    let ran = cf(
+        &["feature", "open", "Resume"],
+        vec![reply(
+            201,
+            json!({ "task": {
+                "number": 9, "title": "Resume", "assignee": "lead-1",
+                "feature": { "owner": "lead-1", "overseer": "chief",
+                    "copy": { "task": 9, "folder": "/copies/T-9", "branch": "cf/T-9" } },
+            }, "carried": ["CLAUDE.md", ".env"] }),
+        )],
+    );
+    assert_eq!(ran.code.unwrap(), 0, "{}", ran.err);
+    assert!(
+        ran.out.contains(
+            "Its branch cf/T-9 in /copies/T-9; what is not committed in the project's folder is not in it. Carried into it from the project's folder, and not to be committed: CLAUDE.md, .env."
+        ),
+        "{}",
+        ran.out
+    );
+}

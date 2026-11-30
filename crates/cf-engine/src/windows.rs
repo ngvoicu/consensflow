@@ -28,7 +28,7 @@ use crate::at_work::OnWork;
 use crate::chief_model::ChiefRuns;
 use crate::copies::{CopyFailure, Unready};
 use crate::deliveries::Delivering;
-use crate::delivery_text::brief_first;
+use crate::delivery_text::{brief_first, naming_the_copy};
 use crate::dispatcher::Dispatcher;
 use crate::host::{EngineHost, Killed, OpenPane, Opened};
 use crate::ownership::Kept;
@@ -1487,6 +1487,16 @@ impl Dispatcher {
         } else {
             ChiefRuns::picked(participant)
         };
+        // The folder the window works in, as the system names it: its copy, made ready, or
+        // the project's. Chosen once, before its first use (D1a decision 20).
+        let directory = match self.window_folder(project, participant, owner).await {
+            Ok(folder) => folder.to_string_lossy().into_owned(),
+            Err(Unready::Copy(failed)) => {
+                *uncopied = Some(failed.why);
+                return Err(EngineError::said("copy-failed", failed.said));
+            }
+            Err(Unready::Engine(cause)) => return Err(cause),
+        };
         // A session plays the role of the task it was started for; a member
         // or the chief its own.
         let text = begun
@@ -1515,16 +1525,6 @@ impl Dispatcher {
                 specs.as_ref().map(ChiefSpecs::setting),
             )
         });
-        // The folder the window works in, as the system names it: its copy, made ready, or
-        // the project's. Chosen once, before its first use (D1a decision 20).
-        let directory = match self.window_folder(project, participant, owner).await {
-            Ok(folder) => folder.to_string_lossy().into_owned(),
-            Err(Unready::Copy(failed)) => {
-                *uncopied = Some(failed.why);
-                return Err(EngineError::said("copy-failed", failed.said));
-            }
-            Err(Unready::Engine(cause)) => return Err(cause),
-        };
         let also = self.also_for(project, participant).await?;
         let also: Vec<&str> = also.iter().map(String::as_str).collect();
         // The program of the last window on its conversation was proven gone: nothing
@@ -1803,7 +1803,14 @@ impl Dispatcher {
         };
         Ok(ledger
             .first_received(message.recipient_id, thread.task.id)?
-            .map(|brief| brief_first(&brief.message, &brief.carried, &cf)))
+            .map(|brief| {
+                let said = brief_first(&brief.message, &brief.carried, &cf);
+                match ledger.first_delivery_into_a_copy(brief.message.id)? {
+                    Some(copy) => Ok(naming_the_copy(&said, &copy)),
+                    None => Ok::<_, cf_ledger::LedgerError>(said),
+                }
+            })
+            .transpose()?)
     }
 
     /// A launch that did not come up. A member's first message fails with

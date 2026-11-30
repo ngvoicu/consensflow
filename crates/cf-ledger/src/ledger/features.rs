@@ -58,6 +58,12 @@ impl Ledger {
         crate::tasks::record_feature_result_by(&mut self.store, project, number, by, body, change)
     }
 
+    /// The paths the standing making of feature `number`'s copy carried into it; none
+    /// where it has no copy.
+    pub fn feature_carried(&self, project: i64, number: i64) -> Result<Vec<String>, LedgerError> {
+        features::carried(&self.store, project, number)
+    }
+
     /// Notes a decision on a feature's thread (`cf feature decide`), delivered to nobody.
     pub fn decide_on_feature(
         &mut self,
