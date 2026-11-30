@@ -479,8 +479,31 @@ fn given(caller: &Caller, body: &Map<String, Value>, after: Option<f64>) -> Resu
     let asked = cf_ledger::asked_role(body)?;
     let mut task = Map::new();
     task.insert("from".to_owned(), json!(handle));
+    // A field that places the task and holds no value would send it somewhere else.
+    for name in ["feature", "of"] {
+        if body
+            .get(name)
+            .is_some_and(|value| value.as_i64().is_none_or(|number| number < 1))
+        {
+            return Err(Failure::refuse(
+                400,
+                "invalid-task",
+                format!("{name} is a task number"),
+            ));
+        }
+    }
+    let lead = match body.get("lead") {
+        None => None,
+        Some(Value::String(lead)) if !lead.trim_start_matches('@').is_empty() => Some(lead),
+        Some(_) => {
+            return Err(Failure::refuse(
+                400,
+                "invalid-lead",
+                "lead is a lead's name",
+            ))
+        }
+    };
     // `--lead` hands a new feature to a lead: it takes a brief, and nothing of a role.
-    let lead = body.get("lead").and_then(Value::as_str);
     if let Some(lead) = lead {
         let role = asked.is_some()
             || flag("self")
@@ -491,7 +514,7 @@ fn given(caller: &Caller, body: &Map<String, Value>, after: Option<f64>) -> Resu
             return Err(Failure::refuse(
                 400,
                 "lead-takes-new-work",
-                "--lead hands a new feature: give it its brief, and no role, tier, --self or --after",
+                cf_ledger::LEAD_TAKES_NEW_WORK,
             ));
         }
         task.insert(

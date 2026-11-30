@@ -183,3 +183,32 @@ async fn the_owner_decides_and_finishes_and_another_is_told_it_is_not_theirs() {
     assert_eq!(said.0, 200, "{said:?}");
     assert_eq!(said.1["task"]["state"], json!("done"));
 }
+
+#[tokio::test]
+async fn a_placing_field_that_is_no_value_is_refused_and_makes_nothing() {
+    let scene = scene();
+    let count = || {
+        scene
+            .context
+            .ledger
+            .borrow()
+            .board(scene.project.id)
+            .expect("the board")
+            .open
+            .len()
+    };
+    let before = count();
+    for body in [
+        json!({ "tier": "standard", "body": "x", "lead": 3 }),
+        json!({ "tier": "standard", "body": "x", "lead": "" }),
+        json!({ "tier": "standard", "body": "x", "lead": null }),
+        json!({ "tier": "standard", "body": "x", "feature": "T-1" }),
+        json!({ "tier": "standard", "body": "x", "feature": null }),
+        json!({ "tier": "standard", "body": "x", "of": 1.5 }),
+        json!({ "tier": "standard", "body": "x", "of": true }),
+    ] {
+        let said = post(&scene, &scene.chief, &body.to_string()).await;
+        assert_eq!(said.0, 400, "{body}: {said:?}");
+    }
+    assert_eq!(count(), before);
+}

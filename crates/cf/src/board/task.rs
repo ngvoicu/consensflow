@@ -213,6 +213,8 @@ fn add(
     let before = task_numbers(words.each("--before"))?;
     let Placed { lead, feature, of } = placed(&words)?;
     let mine = words.on("--self");
+    refuse_combination(mine, lead.is_some(), of.is_some(), after.is_some())?;
+    refuse_here_under(&words, feature)?;
     // Your own work needs no board while you are at it; on the board it is a
     // wake-up: the brief comes back to this window when what it waits for is accepted.
     // A role asked beside it is the board's to refuse in its words.
@@ -330,17 +332,49 @@ struct Placed<'a> {
 }
 
 fn placed(words: &Split) -> Result<Placed<'_>, Failure> {
-    let task = |flag| -> Result<Option<u64>, Failure> {
-        words
-            .value(flag)?
+    // A flag that places the task and has no value would send it somewhere else. The next
+    // flag is no value.
+    let value = |flag: &str, takes: &str| -> Result<Option<&str>, Failure> {
+        if !words.given(flag) {
+            return Ok(None);
+        }
+        match words.value(flag)? {
+            Some(value) if !value.is_empty() && !value.starts_with('-') => Ok(Some(value)),
+            _ => Err(Failure::Usage(format!("{flag} takes {takes}"))),
+        }
+    };
+    let task = |flag: &str| -> Result<Option<u64>, Failure> {
+        value(flag, "a task: write it as T-9")?
             .map(|value| task_number(Some(value)))
             .transpose()
     };
     Ok(Placed {
-        lead: words.value("--lead")?,
+        lead: value("--lead", "a lead's name: --lead @lead-1")?,
         feature: task("--feature")?,
         of: task("--of")?,
     })
+}
+
+/// A combination that can't be made, refused with what can be, before any other rule would
+/// point somewhere that doesn't help.
+fn refuse_combination(mine: bool, lead: bool, of: bool, after: bool) -> Result<(), Failure> {
+    if mine && lead {
+        return Err(Failure::Usage(cf_ledger::LEAD_TAKES_NEW_WORK.to_owned()));
+    }
+    if of && (mine || after) {
+        return Err(Failure::Usage(cf_ledger::OF_TAKES_A_NEW_WINDOW.to_owned()));
+    }
+    Ok(())
+}
+
+/// `--here` is no flag of a task under a feature, which works in its own copy.
+fn refuse_here_under(words: &Split, feature: Option<u64>) -> Result<(), Failure> {
+    match feature.filter(|_| words.stray_flag() == Some("--here")) {
+        Some(number) => Err(Failure::Usage(format!(
+            "a task under T-{number} works in its own copy of T-{number}: leave --here out"
+        ))),
+        None => Ok(()),
+    }
 }
 
 fn insert_placed(
@@ -566,6 +600,8 @@ fn plan_section(name: &str, flags: &[String], brief: &str) -> Result<Value, Fail
             ..ADD
         },
     );
+    let Placed { feature, .. } = placed(&words)?;
+    refuse_here_under(&words, feature)?;
     if let Some(flag) = words.stray_flag() {
         return Err(Failure::Usage(format!("unknown flag {}", quoted(flag))));
     }
@@ -614,6 +650,7 @@ fn plan_section(name: &str, flags: &[String], brief: &str) -> Result<Value, Fail
     let before = lists("--before")?;
     let Placed { lead, feature, of } = placed(&words)?;
     let mine = words.on("--self");
+    refuse_combination(mine, lead.is_some(), of.is_some(), after.is_some())?;
     if mine && switched.is_empty() && needs.is_empty() && before.is_empty() {
         return Err(Failure::Usage(
             "you are already at it: do it now, or give it --needs T-3".into(),

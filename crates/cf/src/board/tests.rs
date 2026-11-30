@@ -1886,3 +1886,70 @@ fn cf_task_get_says_whose_a_feature_is_and_what_a_task_is_under() {
         ran.out
     );
 }
+
+/// A `cf task add` that is refused before anything is asked of the board.
+fn refused_unsent(words: &[&str]) -> String {
+    let ran = cf(words, vec![]);
+    assert_eq!(ran.code.unwrap(), 2, "{words:?}: {}", ran.out);
+    assert!(ran.asked.is_empty(), "{words:?}");
+    ran.err
+}
+
+#[test]
+fn a_placing_flag_with_no_value_is_refused_and_named() {
+    for flag in ["--lead", "--feature", "--of"] {
+        let said = refused_unsent(&["task", "add", "--tier", "standard", "Do it", flag]);
+        assert!(said.contains(&format!("{flag} takes")), "{flag}: {said}");
+    }
+    // The next flag is no value of a lead's name.
+    let said = refused_unsent(&["task", "add", "--lead", "--of", "T-3", "Do it"]);
+    assert!(said.contains("--lead takes"), "{said}");
+}
+
+#[test]
+fn a_combination_that_cannot_be_made_says_what_can() {
+    let said = refused_unsent(&["task", "add", "--self", "--of", "T-1", "x"]);
+    assert!(
+        said.contains("--of is for a task that opens a new window") && !said.contains("--needs"),
+        "{said}"
+    );
+    let said = refused_unsent(&["task", "add", "--self", "--lead", "lead-1", "x"]);
+    assert!(
+        said.contains("--lead hands a new feature")
+            && !said.contains("give it --needs T-3 to be woken"),
+        "{said}"
+    );
+    let said = refused_unsent(&[
+        "task",
+        "add",
+        "--tier",
+        "standard",
+        "--feature",
+        "T-9",
+        "--here",
+        "x",
+    ]);
+    assert!(
+        said.contains("a task under T-9 works in its own copy of T-9: leave --here out"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_plans_section_says_the_same_of_a_combination() {
+    let dir = tempfile::tempdir().unwrap();
+    for (flags, said_to) in [
+        (
+            "--self --of T-1",
+            "--of is for a task that opens a new window",
+        ),
+        ("--self --lead lead-1", "--lead hands a new feature"),
+        ("--tier standard --feature T-9 --here", "leave --here out"),
+        ("--tier standard --of", "--of takes"),
+    ] {
+        let plan = dir.path().join("plan.md");
+        std::fs::write(&plan, format!("=== a {flags}\nx\n")).unwrap();
+        let said = refused_unsent(&["task", "add", "--plan", plan.to_str().unwrap()]);
+        assert!(said.contains(said_to), "{flags}: {said}");
+    }
+}
