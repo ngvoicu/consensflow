@@ -363,6 +363,9 @@ fn a_copy_carries_what_a_checkout_lacks_and_nothing_of_the_uncommitted_work() {
         write(repo, ".codex/config.toml", "k=1\n");
         write(repo, "README.md", "changed, not committed\n");
         write(repo, "notes.txt", "not committed\n");
+        // Staged and not committed: the project tracks it, and the copy's commit has it not.
+        write(repo, ".devin/staged.json", "{}\n");
+        git(repo, &["add", ".devin/staged.json"]);
     })
     .on();
     let number = world.add("worker", &[]);
@@ -375,6 +378,11 @@ fn a_copy_carries_what_a_checkout_lacks_and_nothing_of_the_uncommitted_work() {
         "the committed one"
     );
     assert_eq!(read("notes.txt"), None);
+    assert_eq!(
+        read(".devin/staged.json"),
+        None,
+        "uncommitted work is not carried"
+    );
     for (path, text) in [
         ("CLAUDE.md", "mine\n"),
         (".mcp.json", "{}\n"),
@@ -1471,7 +1479,8 @@ fn a_renamed_features_branch_is_never_replaced_by_a_tag_of_its_name() {
             git(&folder, &["tag", &name, &old]);
             worker = world.under("worker", feature, &[]);
         } else {
-            // The worker's copy written while the feature's had no branch yet.
+            // The worker's copy written while the feature's had no branch yet, and the
+            // feature's made since, as `cf feature open` makes it.
             worker = world.under("worker", feature, &[]);
             let member = world.context.id(world.project.id, "zeus");
             world
@@ -1480,11 +1489,57 @@ fn a_renamed_features_branch_is_never_replaced_by_a_tag_of_its_name() {
                 .borrow_mut()
                 .assign_task(world.project.id, worker, member)
                 .unwrap();
-            let integrator = world.under("integrator", feature, &[]);
+            let rows = world
+                .context
+                .ledger
+                .borrow()
+                .copies(world.project.id)
+                .unwrap();
+            let parent = rows
+                .iter()
+                .find(|row| row.task_number == feature)
+                .unwrap()
+                .id;
+            let child = rows.iter().find(|row| row.task_number == worker).unwrap();
+            assert_eq!(
+                (child.start_from.as_deref(), child.from_copy_id),
+                (None, Some(parent))
+            );
             let name = format!("cf/T-{feature}");
             let old = head(&world.repo);
-            world.pass();
-            let folder = world.folder(integrator);
+            let folder = world.root.join("1-aaaaaa").join(format!("T-{feature}"));
+            std::fs::create_dir_all(folder.parent().unwrap()).unwrap();
+            world
+                .context
+                .ledger
+                .borrow_mut()
+                .copy_named(
+                    parent,
+                    &cf_ledger::Named {
+                        folder: folder.to_string_lossy().into_owned(),
+                        branch: name.clone(),
+                        base: old.clone(),
+                    },
+                )
+                .unwrap();
+            git(
+                &world.repo,
+                &[
+                    "worktree",
+                    "add",
+                    "-q",
+                    "-b",
+                    &name,
+                    &folder.to_string_lossy(),
+                    &old,
+                ],
+            );
+            world
+                .context
+                .ledger
+                .borrow_mut()
+                .copy_made(parent, &[])
+                .unwrap();
             write(&folder, "feature.txt", "work\n");
             commit(&folder, "work");
             git(&folder, &["branch", "-m", "renamed-feature"]);
