@@ -150,7 +150,16 @@ fn pause_task_inner(
             require_task_state(&task, &pausable, "pause")?;
         }
         if let Some(assignee) = task.assignee_id {
-            if store.participant_row(assignee)?.seat().coordinates() {
+            let holder = store.participant_row(assignee)?;
+            if holder.seat().coordinates() && crate::features::is_feature(store, task.id)? {
+                let owner = holder.handle;
+                return Err(LedgerError::refused_with(
+                    "own-work",
+                    format!("T-{number} is @{owner}'s own: tell it (cf tell @{owner} \"…\") or cancel it"),
+                    409,
+                ));
+            }
+            if holder.seat().coordinates() {
                 return Err(LedgerError::refused_with(
                     "own-work",
                     format!("T-{number} is the chief's own: finish or cancel it"),

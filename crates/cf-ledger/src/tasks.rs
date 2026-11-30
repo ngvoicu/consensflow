@@ -528,7 +528,7 @@ fn task_row_by_id(store: &Store, id: i64) -> Result<TaskRow, LedgerError> {
         .query_row("SELECT * FROM task WHERE id = ?", [id], TaskRow::read)?)
 }
 
-fn task_by_id(store: &Store, id: i64) -> Result<TaskView, LedgerError> {
+pub(crate) fn task_by_id(store: &Store, id: i64) -> Result<TaskView, LedgerError> {
     Ok(store
         .db
         .query_row(&format!("{TASK_SELECT} WHERE t.id = ?"), [id], task_view)?)

@@ -21,7 +21,9 @@ use crate::views::TaskRow;
 
 /// Whether `task` is the chief's own step: the chief asked for it and has it.
 pub(super) fn is_own_step(store: &Store, task: &TaskRow) -> Result<bool, LedgerError> {
-    if task.assignee_id != Some(task.requester_id) {
+    // A feature's owner may be its requester, and it is no step: its result goes to who
+    // oversees it.
+    if task.assignee_id != Some(task.requester_id) || crate::features::is_feature(store, task.id)? {
         return Ok(false);
     }
     Ok(store

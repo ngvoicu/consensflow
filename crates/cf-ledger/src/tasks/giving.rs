@@ -4,11 +4,15 @@
 //! taken back to the board for another member of its tier.
 
 use cf_proto::ledger::{TaskCreated, TaskMoved, TaskPlaced, TaskReleased, TaskRetiered};
+use cf_proto::seat::Seat;
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Map, Value};
 
 use super::{delivery_body, m_list, release_ready, require_task_state, task_by_id, task_row_by_id};
-use crate::copies::{require_need_in_reach, require_of_in_feature, session_copy, work_of};
+use crate::copies::{
+    require_need_in_reach, require_of_has_copy, require_of_in_feature, session_copy, work_of,
+};
+use crate::features::{self, feature_to_add_to, handed_to};
 use crate::messages::{leave_pause_notes, transfer, Afterwards};
 use crate::model::{self, title_of, LedgerError, ACTIVE_TASK_STATES, MAX_BODY, PURPOSES};
 use crate::queue::{queue, send, Queued, Sent};
@@ -62,6 +66,15 @@ pub struct NewTask {
     /// where there is none, as every saved key was made.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub of: Option<i64>,
+    /// The feature it is under (`--feature`), which only that feature's owner adds to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feature: Option<i64>,
+    /// The chief hands `to`, a lead, a feature (`--lead`): the task is a feature of the
+    /// lead's. What its project can have no copy for is `no_copy_because`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub handed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_copy_because: Option<String>,
 }
 
 impl NewTask {
@@ -127,6 +140,7 @@ impl NewTask {
                 tier = Some(model::parse_tier(value.get("tier"))?.to_string());
             }
         }
+        let number = |field: &str| value.get(field).and_then(Value::as_i64);
         let task = Self {
             from: text("from").unwrap_or_default(),
             to,
@@ -137,7 +151,10 @@ impl NewTask {
             body,
             needs,
             before,
-            of: None,
+            of: number("of"),
+            feature: number("feature"),
+            handed: value.get("handedFeature") == Some(&Value::Bool(true)),
+            no_copy_because: None,
         };
         Ok(task)
     }
@@ -373,6 +390,13 @@ pub(crate) fn create_task(
         // named for a session is held to the free rule, whether it goes to the
         // window now or waits on the board for what it needs.
         let mut behind = Vec::new();
+        if request.handed && (request.after.is_some() || request.feature.is_some()) {
+            return Err(LedgerError::refused_with(
+                "lead-takes-new-work",
+                "--lead hands a new feature, under none: leave out --after and --feature",
+                400,
+            ));
+        }
         let assignee = match (request.after, &request.to) {
             (Some(after), _) => {
                 // A role asked for it is the window's own, or the follow-up starts nowhere.
@@ -383,6 +407,9 @@ pub(crate) fn create_task(
                 behind = follow_up.behind;
                 Some(follow_up.session)
             }
+            (None, Some(to)) if request.handed => {
+                Some(handed_to(store, project_id, &requester, to)?)
+            }
             (None, Some(to)) => {
                 let named = store.participant_by_handle(project_id, to)?;
                 require_available_for_new_task(store, &named)?;
@@ -391,6 +418,18 @@ pub(crate) fn create_task(
             }
             (None, None) => None,
         };
+        let under = under_which(store, project_id, &requester, request)?;
+        require_a_feature(store, project_id, &requester, request, under)?;
+        if let Some(of) = request.of {
+            if request.after.is_some() || request.to.is_some() {
+                return Err(LedgerError::refused_with(
+                    "of-takes-a-new-window",
+                    "--of is for a task that opens a new window: leave out --of, or --after and --self",
+                    400,
+                ));
+            }
+            require_of_has_copy(store, project_id, of)?;
+        }
         let needed = [needed.as_slice(), &behind]
             .concat()
             .into_iter()
@@ -439,8 +478,8 @@ pub(crate) fn create_task(
             .transpose()?;
         store.db.execute(
             "INSERT INTO task (project_id, number, title, body, requester_id, assignee_id, state,
-                           pool, tier, purpose, created_at, updated_at, copy_id, of_task)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                           pool, tier, purpose, created_at, updated_at, copy_id, of_task, feature_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             params![
                 project_id,
                 next,
@@ -456,9 +495,14 @@ pub(crate) fn create_task(
                 at,
                 work,
                 of.map(|of| of.id),
+                under,
             ],
         )?;
         let task_id = store.db.last_insert_rowid();
+        if request.handed {
+            let because = request.no_copy_because.as_deref();
+            features::write_row(store, project_id, task_id, next, because)?;
+        }
         require_of_in_feature(store, task_id)?;
         for number in &needed {
             let need = store.task_row(project_id, *number)?;
@@ -557,6 +601,77 @@ pub(crate) fn create_task(
             asked: moved,
         })
     })
+}
+
+/// The feature the new task is under (its id): what `--feature` names, which its requester
+/// owns, or the one of the task it follows, which stays.
+fn under_which(
+    store: &Store,
+    project_id: i64,
+    requester: &ParticipantRow,
+    request: &NewTask,
+) -> Result<Option<i64>, LedgerError> {
+    let Some(after) = request.after else {
+        return request
+            .feature
+            .map(|number| feature_to_add_to(store, project_id, number, requester).map(|f| f.id))
+            .transpose();
+    };
+    let followed = store.task_row(project_id, after)?;
+    if let Some(said) = request.feature {
+        if followed.feature_id != Some(store.task_row(project_id, said)?.id) {
+            let stays = match followed.feature_id {
+                Some(feature) => {
+                    let number: i64 = store.db.query_row(
+                        "SELECT number FROM task WHERE id = ?",
+                        [feature],
+                        |row| row.get(0),
+                    )?;
+                    format!("is under T-{number}: a follow-up of it stays there")
+                }
+                None => "is under no feature: a follow-up of it stays so".to_owned(),
+            };
+            return Err(LedgerError::refused_with(
+                "not-its-feature",
+                format!("T-{after} {stays}; leave --feature out"),
+                409,
+            ));
+        }
+    }
+    Ok(followed.feature_id)
+}
+
+/// A lead's task for a role that changes files goes under a feature of its own: its work has
+/// to be brought somewhere, and a lead brings nothing into the project's branch but a feature.
+fn require_a_feature(
+    store: &Store,
+    project_id: i64,
+    requester: &ParticipantRow,
+    request: &NewTask,
+    under: Option<i64>,
+) -> Result<(), LedgerError> {
+    if requester.seat() != Seat::Lead || under.is_some() || request.handed {
+        return Ok(());
+    }
+    let role = match (request.after, &request.to) {
+        (Some(after), _) => {
+            let window = store.task_row(project_id, after)?.assignee_id;
+            match window {
+                Some(window) => roles::find(&store.participant_row(window)?.role),
+                None => None,
+            }
+        }
+        (None, Some(_)) => None,
+        (None, None) => request.pool.as_deref().and_then(roles::find),
+    };
+    if !role.is_some_and(|role| role.own_copy) {
+        return Ok(());
+    }
+    Err(LedgerError::refused_with(
+        "needs-a-feature",
+        "a task that changes files goes under a feature: add --feature T-9, or open one (cf feature open \"…\")",
+        409,
+    ))
 }
 
 /// The refusal of a `--before` that names a task which is not on the board: only

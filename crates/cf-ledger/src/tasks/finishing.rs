@@ -270,6 +270,21 @@ fn record_counted(
     model::require_text(body, "body", MAX_BODY)?;
     store.write(|store| {
         let task = store.task_row(project_id, number)?;
+        // A feature is finished by its owner's own word alone: no finish at another's word,
+        // and nothing collected from its window.
+        let feature = crate::features::is_feature(store, task.id)?;
+        if feature {
+            let Some(Checked::Assignee(window)) = &checked else {
+                let owner = crate::features::owner_of(store, &task)?.handle;
+                return Err(LedgerError::refused_with(
+                    "own-work",
+                    format!("T-{number} is @{owner}'s own: it finishes it with cf task done"),
+                    409,
+                ));
+            };
+            let window = store.participant_row(*window)?;
+            crate::features::require_owner(store, &task, &window, "finish it")?;
+        }
         match &checked {
             Some(Checked::Assignee(window)) => {
                 // Always a window: the person's row is no assignee, and passes nothing here.
@@ -347,6 +362,13 @@ fn record_counted(
                 ));
             }
         }
+        // A feature's one result goes to who oversees it, the board's facts first.
+        let (to, body) = if feature {
+            let overseer = crate::features::overseer_of(store, &task)?;
+            (overseer.id, crate::features::result_body(store, &task, &body)?)
+        } else {
+            (task.requester_id, body)
+        };
         let body = body.as_str();
         // The chief may explicitly take a raised question as the result.
         // That withdraws unanswered questions without ending the holding or
@@ -361,7 +383,7 @@ fn record_counted(
             store,
             project_id,
             &Queued {
-                to: task.requester_id,
+                to,
                 from: task.assignee_id,
                 kind: "result",
                 task_id: Some(task.id),
@@ -779,8 +801,32 @@ pub(crate) fn cancel_task(
                 },
             )?;
         }
+        // A cancelled feature tells its owner, whose window is stopped for nothing.
+        let mut told: Vec<&str> = vec![by, &requester.handle];
+        let owner = if crate::features::is_feature(store, task.id)? {
+            Some(crate::features::owner_of(store, task)?)
+        } else {
+            None
+        };
+        if let Some(owner) = owner
+            .as_ref()
+            .filter(|owner| !told.contains(&owner.handle.as_str()))
+        {
+            send(
+                store,
+                project_id,
+                &Sent {
+                    to: &owner.handle,
+                    task: Some(number),
+                    kind: "note",
+                    body: &format!("{lead}.{}", off.dropped.said_to(&owner.handle)),
+                    ..Sent::default()
+                },
+            )?;
+            told.push(&owner.handle);
+        }
         off.dropped
-            .tell_the_others(store, task, &format!("{lead}."), &[by, &requester.handle])?;
+            .tell_the_others(store, task, &format!("{lead}."), &told)?;
         task_by_id(store, task.id)
     })
 }

@@ -279,6 +279,41 @@ fn copy_of(store: &Store, of: i64) -> Result<Option<i64>, LedgerError> {
     }
 }
 
+/// Refuses `--of` task `number` where there is no copy of it to work in: one that gets a copy
+/// once its window opens, and one that works in the project's folder. A feature, or a task
+/// under a feature whose project can have none, is read where its work is.
+pub(crate) fn require_of_has_copy(
+    store: &Store,
+    project: i64,
+    number: i64,
+) -> Result<(), LedgerError> {
+    let task = store.task_row(project, number)?;
+    if feature_copy(store, task.id)?.is_some() {
+        return Ok(());
+    }
+    if let Some(feature) = task.feature_id {
+        if feature_copy(store, feature)? == Some(None) {
+            return Ok(());
+        }
+    }
+    if copy_of(store, task.id)?.is_some() {
+        return Ok(());
+    }
+    let coming = match (task.assignee_id, role_of(store, &task)?) {
+        (None, Some(role)) => matches!(
+            place(store, &task, role)?,
+            Place::New(_) | Place::Existing(_)
+        ),
+        _ => false,
+    };
+    let words = if coming {
+        format!("T-{number} has no copy yet: add this once its window is open, or leave --of out")
+    } else {
+        format!("T-{number} works in the project's folder and has no copy: leave --of out")
+    };
+    Err(LedgerError::refused_with("of-no-copy", words, 409))
+}
+
 /// Where the window of a new session for `task`, of `role`, opens (D1a decisions 7 and 8,
 /// the features page's section 2).
 fn place(store: &Store, task: &TaskRow, role: &Role) -> Result<Place, LedgerError> {
