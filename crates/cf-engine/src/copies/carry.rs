@@ -524,11 +524,11 @@ impl Dest<'_> {
     }
 }
 
-/// The most names tried for a temporary file before the write is given up: one is taken only
+/// The most names tried for a temporary folder before the write is given up: one is taken only
 /// by chance.
 const MOST_NAMES: u32 = 16;
 
-/// A short name of its own for a temporary file, new each time it is asked for.
+/// A short name of its own for a temporary folder, new each time it is asked for.
 fn temporary_name() -> String {
     // The standard library's randomly keyed hasher: a new key, and so a new number, each time.
     format!(".cf-{:016x}", RandomState::new().build_hasher().finish())
@@ -539,34 +539,30 @@ fn write_whole(from: &Path, to: &Path) -> io::Result<()> {
     write_through(from, to, temporary_name)
 }
 
-/// Writes `from` into a temporary file beside `to`, named by `names`, then renames it to `to`.
-/// The file is made only where nothing is by that name (nothing that is there is opened or
-/// replaced), and only a file made here is ever deleted.
+/// Copies `from` into a temporary folder beside `to`, named by `names`, then renames the file
+/// to `to`. The folder is made only where nothing is by that name, so nothing that is there is
+/// opened or replaced, and only the folder made here and the file in it are ever deleted. The
+/// copy is the system's own (D1a decision 18), which clones the file where the volume can
+/// (APFS), taking no disk of its own.
 fn write_through(from: &Path, to: &Path, mut names: impl FnMut() -> String) -> io::Result<()> {
-    let mut source = fs::File::open(from)?;
-    let permissions = source.metadata()?.permissions();
     let mut taken = 0;
-    let (beside, mut made) = loop {
-        let beside = to.with_file_name(names());
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&beside)
-        {
-            Ok(made) => break (beside, made),
+    let folder = loop {
+        let folder = to.with_file_name(names());
+        match fs::create_dir(&folder) {
+            Ok(()) => break folder,
             Err(cause) if cause.kind() == io::ErrorKind::AlreadyExists && taken < MOST_NAMES => {
                 taken += 1;
             }
             Err(cause) => return Err(cause),
         }
     };
-    let written = io::copy(&mut source, &mut made).and_then(|_| made.set_permissions(permissions));
-    // Closed before it is renamed, which Windows asks.
-    drop(made);
-    let renamed = written.and_then(|()| fs::rename(&beside, to));
+    let beside = folder.join("f");
+    let renamed = fs::copy(from, &beside).and_then(|_| fs::rename(&beside, to));
     if renamed.is_err() {
         let _ = fs::remove_file(&beside);
     }
+    // Empty by now; one that is not stays, and what it holds with it.
+    let _ = fs::remove_dir(&folder);
     renamed
 }
 
@@ -705,6 +701,51 @@ mod tests {
         assert_eq!(gave_up.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read_to_string(at.join(".cf-theirs")).unwrap(), "theirs");
         assert!(!at.join("other").exists());
+    }
+
+    /// A clone keeps what it was cloned from has, its time of change included; bytes written
+    /// into a new file do not.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_file_is_carried_by_the_systems_own_copy() {
+        let folder = tempfile::tempdir().unwrap();
+        let at = folder.path();
+        fs::write(at.join("source"), "new").unwrap();
+        let then = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        fs::File::options()
+            .write(true)
+            .open(at.join("source"))
+            .unwrap()
+            .set_modified(then)
+            .unwrap();
+        write_whole(&at.join("source"), &at.join("to")).unwrap();
+        assert_eq!(
+            fs::metadata(at.join("to")).unwrap().modified().unwrap(),
+            then
+        );
+    }
+
+    #[test]
+    fn a_temporary_folder_that_is_there_is_not_written_into() {
+        let folder = tempfile::tempdir().unwrap();
+        let at = folder.path();
+        fs::write(at.join("source"), "new").unwrap();
+        fs::create_dir(at.join(".cf-theirs")).unwrap();
+        fs::write(at.join(".cf-theirs").join("f"), "theirs").unwrap();
+        let mut names = [".cf-theirs", ".cf-ours"].into_iter();
+        write_through(&at.join("source"), &at.join("to"), || {
+            names.next().unwrap_or(".cf-theirs").to_owned()
+        })
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(at.join(".cf-theirs").join("f")).unwrap(),
+            "theirs"
+        );
+        assert_eq!(fs::read_to_string(at.join("to")).unwrap(), "new");
+        assert!(
+            !at.join(".cf-ours").exists(),
+            "the folder of this write is gone"
+        );
     }
 
     #[test]
