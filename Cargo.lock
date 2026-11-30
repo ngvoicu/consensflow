@@ -60,6 +60,7 @@ dependencies = [
  "cf-portable",
  "cf-process",
  "cf-proto",
+ "cf-publish",
  "flate2",
  "libc",
  "objc2",

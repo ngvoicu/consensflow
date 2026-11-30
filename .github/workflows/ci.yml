@@ -25,9 +25,11 @@
 # macOS, the setup and the staging 2 to 4, and the rest 3. Now:
 #   checks         the Node tests, the CLI's and the app's tests, cf-e2e's own and
 #                  its live suites' offline cases, clippy, and cf-bridge's;
-#   workspace      the workspace's tests in two jobs a platform, cf-engine's and
-#                  cf-harness's in one, every other crate's in the other (its
-#                  comment below says why);
+#   workspace      the workspace's tests but cf-publish's, in two jobs a platform,
+#                  cf-engine's and cf-harness's in one, every other crate's in the
+#                  other (its comment below says why);
+#   publisher      cf-publish's tests but its sweep, on both platforms;
+#   sweep          cf-publish's sweep of the update feeds under faults, on Linux, in shards;
 #   daemons        the daemons' suites in six shards, a sixth of their cases
 #                  each (`cargo xtask test daemons` with CF_TEST_SHARD: suites.rs);
 #   live-matrix    the live matrix on the stand-ins, nextest's partitions of its
@@ -129,7 +131,7 @@ jobs:
   # whole run. `engine` runs cf-engine's and cf-harness's: the dispatcher's tests, N35's
   # model among them, and the harness's launch tests (about 20 minutes of tests on the Mac,
   # 16 on Windows, in main's runs of 2026-11-27 to 29); `rest`, every other crate but the
-  # app and cf-e2e (about 21 and 22), so that a crate added to the workspace runs there. Each
+  # app, cf-e2e and cf-publish (about 21 and 22), so that a crate added to the workspace runs there. Each
   # builds what it tests, again, about 4 to 6 minutes, and the two share the cache of one
   # job id. cargo runs the packages' binaries one after another whatever the job, so what a
   # job runs is what `cargo test --workspace` ran of its packages.
@@ -180,8 +182,61 @@ jobs:
         run: cargo test -p cf-engine -p cf-harness
         timeout-minutes: 45
       - if: matrix.part == 'rest'
-        run: cargo test --workspace --exclude app --exclude cf-e2e --exclude cf-engine --exclude cf-harness
+        run: cargo test --workspace --exclude app --exclude cf-e2e --exclude cf-engine --exclude cf-harness --exclude cf-publish
         timeout-minutes: 45
+
+  # The update feeds' publisher (cf-publish), apart from the workspace's tests, which with
+  # it passed their 55 minutes on both platforms (run 46297867612). All its tests but the
+  # sweep, which is the next job's; nextest, which can leave one test program out.
+  publisher:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: cargo install cargo-nextest --version 0.9.148 --locked
+      # The step took 1.9 to 3.5 minutes and the job 8 to 11 (runs 46309673439 and
+      # 46316779154, caches warm); the limits leave room for a build from nothing.
+      - name: The publisher's tests but its sweep
+        run: cargo nextest run -p cf-publish --no-fail-fast -E 'not binary(bridges_sweep)'
+        timeout-minutes: 15
+
+  # The publisher's sweep (tools/cf-publish/tests/bridges_sweep.rs): every step of the
+  # feeds under a fault at every remote call. On Linux, where the feeds are published from
+  # (feeds.yml): neither the sweep nor the publisher's code does anything by system, and
+  # no Mac runner is held for it (an account has five at once). It took 44 minutes whole on
+  # a Mac, four of its tests at once, so each big test is a shard of its own, and the last
+  # shard is every other test of the file. suites.rs's test holds that each test runs once.
+  sweep:
+    name: sweep (${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: before
+            filter: test(=stable_bridge_before_both_alphas_every_fault_converges)
+          - shard: between
+            filter: test(=stable_bridge_between_the_two_alphas_every_fault_converges)
+          - shard: after
+            filter: test(=stable_bridge_after_both_alphas_every_fault_converges)
+          - shard: close
+            filter: test(=close_under_every_fault_installs_no_other_document_and_the_attended_road_converges)
+          - shard: rest
+            filter: not (test(=stable_bridge_before_both_alphas_every_fault_converges) or test(=stable_bridge_between_the_two_alphas_every_fault_converges) or test(=stable_bridge_after_both_alphas_every_fault_converges) or test(=close_under_every_fault_installs_no_other_document_and_the_attended_road_converges))
+    runs-on: ubuntu-latest
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: cargo install cargo-nextest --version 0.9.148 --locked
+      # The slowest shard's step took 45 minutes (run 46316779154; 43 in 46309673439).
+      - name: A shard of the publisher's sweep
+        run: cargo nextest run -p cf-publish --test bridges_sweep --no-fail-fast -E '${{ matrix.filter }}'
+        timeout-minutes: 70
 
   daemons:
     strategy:
@@ -399,6 +454,26 @@ jobs:
       # workspace, checked before anything builds.
       - run: cargo fmt --all --check
       - run: npm run lint
+      # What a tag of this tree's version would write, as this commit's own publisher
+      # says it (`cf-publish release describe`, built with `--locked` as release.yml
+      # builds it): the one versioned release, and no feed. The answer is kept as the
+      # artifact publisher-plan.json, which `cargo xtask release alpha` and `release
+      # promote` read from the candidate's run before they push a branch or a tag: a
+      # commit whose publisher would write anything else, or that has no answer (a
+      # publisher from before the feeds branch), is refused there.
+      - name: What this commit's publisher would write for a tag of its version
+        run: |
+          set -euo pipefail
+          cargo build --release --locked -p cf-publish
+          app/src-tauri/target/release/cf-publish release describe \
+            --tag "v$(node -p "require('./package.json').version")" > "$RUNNER_TEMP/publisher-plan.json"
+          cat "$RUNNER_TEMP/publisher-plan.json"
+        timeout-minutes: 10
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: publisher-plan.json
+          path: ${{ runner.temp }}/publisher-plan.json
+          if-no-files-found: error
       # The page, and the native cf for the page's Playwright suite, built into bin/.
       - run: npm --prefix app run bundle:ui
       - run: npm --prefix app run prepare-sidecar
@@ -490,7 +565,7 @@ jobs:
   # cancelled or was skipped makes them red and not skipped, which a rule would
   # take for passed.
   gate:
-    needs: [checks, platform-free, workspace, daemons, live-matrix, packaged]
+    needs: [checks, platform-free, workspace, publisher, sweep, daemons, live-matrix, packaged]
     if: always()
     strategy:
       fail-fast: false

@@ -10,7 +10,8 @@ use serde_json::{json, Value};
 use super::*;
 use crate::process::Captured;
 
-const WORKSPACE_TESTS: &str = "Run cargo test --workspace --exclude app --exclude cf-e2e";
+const WORKSPACE_TESTS: &str =
+    "Run cargo test --workspace --exclude app --exclude cf-e2e --exclude cf-publish";
 
 const WORKFLOW: &str = r#"# A comment.
 name: CI
@@ -50,7 +51,7 @@ const CI: &str = "jobs:
   gate:
     timeout-minutes: 120
     steps:
-      - run: cargo test --workspace --exclude app --exclude cf-e2e
+      - run: cargo test --workspace --exclude app --exclude cf-e2e --exclude cf-publish
         timeout-minutes: 40
 ";
 
@@ -113,8 +114,8 @@ fn main_at_04bc9d66() -> Value {
 /// to a few of its binaries: the time before each line, a library's unit tests before
 /// the tests of its crate, a doc-test, and the step after.
 const LOG: &str = "2026-10-21T21:25:39.0000000Z ##[group]Run npm ci
-2026-10-21T21:25:40.1358729Z ##[group]Run cargo test --workspace --exclude app --exclude cf-e2e
-2026-10-21T21:25:40.1359441Z cargo test --workspace --exclude app --exclude cf-e2e
+2026-10-21T21:25:40.1358729Z ##[group]Run cargo test --workspace --exclude app --exclude cf-e2e --exclude cf-publish
+2026-10-21T21:25:40.1359441Z cargo test --workspace --exclude app --exclude cf-e2e --exclude cf-publish
 2026-10-21T21:25:40.1377173Z ##[endgroup]
 2026-10-21T21:25:40.6480722Z    Compiling cf-base v3.0.6-alpha.1 (D:\\a\\consensflow\\consensflow\\crates\\cf-base)
 2026-10-21T21:29:13.8305838Z     Finished `test` profile [unoptimized + debuginfo] target(s) in 3m 33s
@@ -229,10 +230,14 @@ fn a_job_and_a_step_are_found_by_the_name_github_shows_them_under() {
 /// The live matrix's step, by the name it is given (T-1184).
 const LIVE_MATRIX: &str = "The live matrix on the stand-ins";
 
-/// The workspace's tests, in each part, the gate's job and the live matrix's step are held to
-/// their limits: the matrix's, at 40 minutes, is about 1.5 times what the Mac's one job takes
-/// to run all its cases (23 to 27 minutes, three thirds' times of main's runs of 2026-11-27 to
-/// 29); a share of 80 % fails a run at 32.
+/// The steps of cf-publish's own jobs, by the names they are given.
+const PUBLISHER: &str = "The publisher's tests but its sweep";
+const SWEEP: &str = "A shard of the publisher's sweep";
+
+/// The workspace's tests, in each part, the publisher's two steps, the gate's job and the live
+/// matrix's step are held to their limits: the matrix's, at 40 minutes, is about 1.5 times what
+/// the Mac's one job takes to run all its cases (23 to 27 minutes, three thirds' times of main's
+/// runs of 2026-11-27 to 29); a share of 80 % fails a run at 32.
 #[test]
 fn the_workspace_tests_and_their_job_have_limits_in_the_ci_this_checkout_runs() {
     let file = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -248,12 +253,16 @@ fn the_workspace_tests_and_their_job_have_limits_in_the_ci_this_checkout_runs() 
     );
     for held in [
         Held::Job("gate".into()),
+        Held::Job("publisher".into()),
+        Held::Job("sweep".into()),
         Held::Step("Run cargo test -p cf-engine -p cf-harness".into()),
         Held::Step(
             "Run cargo test --workspace --exclude app --exclude cf-e2e --exclude cf-engine \
-             --exclude cf-harness"
+             --exclude cf-harness --exclude cf-publish"
                 .into(),
         ),
+        Held::Step(PUBLISHER.into()),
+        Held::Step(SWEEP.into()),
     ] {
         assert!(
             limits.iter().any(|limit| limit.held == held),

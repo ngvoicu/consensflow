@@ -12,7 +12,19 @@ use std::thread::{self, JoinHandle};
 pub struct Request {
     pub method: String,
     pub path: String,
+    /// The headers, names lowercased.
+    pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+}
+
+impl Request {
+    /// The value of the header `name` (lowercase), if it was sent.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(held, _)| held == name)
+            .map(|(_, value)| value.as_str())
+    }
 }
 
 /// What a handler answers.
@@ -96,10 +108,14 @@ fn read_request(stream: &mut TcpStream) -> Option<Request> {
     let mut request_line = lines.next()?.split(' ');
     let method = request_line.next()?.to_string();
     let path = request_line.next()?.to_string();
-    let length = lines
+    let headers: Vec<(String, String)> = lines
         .filter_map(|line| line.split_once(':'))
-        .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
-        .and_then(|(_, value)| value.trim().parse::<usize>().ok())
+        .map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim().to_string()))
+        .collect();
+    let length = headers
+        .iter()
+        .find(|(name, _)| name == "content-length")
+        .and_then(|(_, value)| value.parse::<usize>().ok())
         .unwrap_or(0);
     let mut body = bytes[head_end + 4..].to_vec();
     while body.len() < length {
@@ -109,7 +125,12 @@ fn read_request(stream: &mut TcpStream) -> Option<Request> {
         }
         body.extend_from_slice(&chunk[..read]);
     }
-    Some(Request { method, path, body })
+    Some(Request {
+        method,
+        path,
+        headers,
+        body,
+    })
 }
 
 fn serve(mut stream: TcpStream, handler: &Handler) {

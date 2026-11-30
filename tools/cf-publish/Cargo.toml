@@ -1,6 +1,6 @@
 [package]
 name = "cf-publish"
-description = "The release's publisher, one binary: the update feeds' rule and its checks (`feeds plan|prerequisites|check`), and `publish`, which makes a version's release and moves its feeds through `gh`."
+description = "The release's publisher, one binary: `release publish` makes a version's release and nothing else, and `feeds init|offer|freeze|prove` publish and prove the update feeds through `gh`."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

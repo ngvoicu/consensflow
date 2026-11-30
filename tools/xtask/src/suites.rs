@@ -747,6 +747,93 @@ mod tests {
         assert!(value("timeout-minutes").parse::<u64>().is_ok());
     }
 
+    /// cf-publish's tests run in jobs of their own, not in the workspace's: with them
+    /// the workspace's step passed its limit on both platforms (run 46297867612). All
+    /// of them but the sweep run on both platforms. The sweep reads nothing of one
+    /// system's and takes the longest, so it runs on Linux, where the feeds are
+    /// published from, in shards: each of its big tests alone, and the rest of the
+    /// file's tests in one that is said as "not those", so that a test added to the
+    /// file runs there.
+    #[test]
+    fn ci_runs_each_of_the_publishers_tests_once_in_jobs_of_their_own() {
+        let jobs = jobs(&workflow());
+        let job = |id: &str| {
+            jobs.iter()
+                .find(|(name, _)| name == id)
+                .map(|(_, lines)| lines)
+                .unwrap_or_else(|| panic!("ci.yml has no {id} job"))
+        };
+        let has = |id: &str, line: &str| job(id).iter().any(|each| each == line);
+
+        assert!(
+            has(
+                "workspace",
+                "run: cargo test --workspace --exclude app --exclude cf-e2e --exclude cf-engine --exclude cf-harness --exclude cf-publish"
+            ),
+            "the workspace's job leaves cf-publish to its own"
+        );
+
+        assert_eq!(
+            listed(job("publisher"), "os"),
+            ["macos-latest", "windows-latest"]
+        );
+        assert!(
+            has(
+                "publisher",
+                "run: cargo nextest run -p cf-publish --no-fail-fast -E 'not binary(bridges_sweep)'"
+            ),
+            "{:?}",
+            job("publisher")
+        );
+
+        assert!(has("sweep", "runs-on: ubuntu-latest"));
+        assert!(
+            has(
+                "sweep",
+                "run: cargo nextest run -p cf-publish --test bridges_sweep --no-fail-fast -E '${{ matrix.filter }}'"
+            ),
+            "{:?}",
+            job("sweep")
+        );
+        let filters: Vec<&str> = job("sweep")
+            .iter()
+            .filter_map(|line| line.strip_prefix("filter: "))
+            .collect();
+        let (rest, alone) = filters.split_last().expect("the sweep has shards");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let sweep =
+            fs::read_to_string(root.join("tools/cf-publish/tests/bridges_sweep.rs")).unwrap();
+        let named: Vec<&str> = alone
+            .iter()
+            .map(|filter| {
+                let name = filter
+                    .strip_prefix("test(=")
+                    .and_then(|filter| filter.strip_suffix(')'))
+                    .unwrap_or_else(|| panic!("a shard of one test says its name: {filter}"));
+                assert!(
+                    sweep.contains(&format!("#[test]\nfn {name}()")),
+                    "the sweep has no test {name}"
+                );
+                name
+            })
+            .collect();
+        assert_eq!(
+            named,
+            [
+                "stable_bridge_before_both_alphas_every_fault_converges",
+                "stable_bridge_between_the_two_alphas_every_fault_converges",
+                "stable_bridge_after_both_alphas_every_fault_converges",
+                "close_under_every_fault_installs_no_other_document_and_the_attended_road_converges",
+            ],
+            "each big test has a shard of its own"
+        );
+        assert_eq!(
+            *rest,
+            format!("not ({})", alone.join(" or ")),
+            "the last shard runs every other test of the file"
+        );
+    }
+
     /// The workspace's tests on Windows open their panes' consoles with the console host
     /// the app ships, which the key tests ask for: CI puts it beside the build before
     /// them, as the Windows runner does. Without it they ran on the system's own, which
@@ -793,7 +880,7 @@ mod tests {
 
     /// The workspace's tests run in two jobs a platform (T-2475: one job ran 50 minutes, the
     /// longest of the run). Between its parts, each on each platform, every package of the
-    /// workspace but the two with jobs of their own (the app's tests, cf-e2e's) runs once: a
+    /// workspace but the three with jobs of their own (the app, cf-e2e, cf-publish) runs once: a
     /// part names packages, and the other is the workspace without them, so that a crate
     /// added to the workspace runs in it, not in neither.
     #[test]
@@ -840,13 +927,13 @@ mod tests {
             panic!("one part is the workspace without the others' packages: {excluded:?}")
         };
         let mut left: Vec<String> = picked.clone();
-        left.extend(["app".to_owned(), "cf-e2e".to_owned()]);
+        left.extend(["app", "cf-e2e", "cf-publish"].map(str::to_owned));
         left.sort();
         let mut rest = rest.clone();
         rest.sort();
         assert_eq!(
             rest, left,
-            "the rest excludes just what the other parts run, and the two with jobs of their own"
+            "the rest excludes just what the other parts run, and the three with jobs of their own"
         );
         let mut once = picked.clone();
         once.sort();

@@ -381,6 +381,7 @@ mod tests {
             installs,
             BTreeMap::from([
                 ("actions/setup/action.yml", 1),
+                ("workflows/feeds.yml", 2),
                 ("workflows/release.yml", 4),
                 ("workflows/windows-build.yml", 1),
             ])

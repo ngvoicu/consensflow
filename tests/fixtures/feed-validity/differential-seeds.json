@@ -1,0 +1,88 @@
+[
+  {
+    "case": "empty-host",
+    "doc": {
+      "version": "3.0.2-alpha.4",
+      "notes": "notes",
+      "pub_date": "2026-10-06T12:00:00Z",
+      "platforms": {
+        "darwin-aarch64": {
+          "url": "https://github.com/ngvoicu/consensflow/releases/download/v3.0.2-alpha.4/ConsensFlow_3.0.2-alpha.4_aarch64.app.tar.gz",
+          "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRoZSB0ZXN0cycga2V5ClJVVFBmbGZBLys0QUFaTnpsTDB3c1AyYlJJYlhPUVdZeEZTbUdxT2xvZW9WVFp6MjZzWi95MkE1UFJUUllnY0s5allYcHZubTR6ME1QOGxYRHpvS050TEtyajZLS1JUREFnRT0KdHJ1c3RlZCBjb21tZW50OiB0aW1lc3RhbXA6MTc5MzAwMDAwMAlmaWxlOkNvbnNlbnNGbG93XzMuMC4yLWFscGhhLjRfYWFyY2g2NC5hcHAudGFyLmd6CnQ4QVdGbUgzTVdrRjZwYlllUkx5My9YeTNkMEdqVVBUMUJ0UFVlcFNJZlZNNnMydTN5OUorU3ZXUTdmemwzb2RHK09aTmRETTVqS1lORWJIeXlBUUFBPT0K"
+        },
+        "windows-x86_64": {
+          "url": "https://",
+          "signature": "unused"
+        }
+      },
+      "consensflow": {
+        "minimum_system": {
+          "macos": "13.5"
+        }
+      }
+    }
+  },
+  {
+    "case": "out-of-range-port",
+    "doc": {
+      "version": "3.0.2-alpha.4",
+      "notes": "notes",
+      "pub_date": "2026-10-06T12:00:00Z",
+      "platforms": {
+        "darwin-aarch64": {
+          "url": "https://github.com/ngvoicu/consensflow/releases/download/v3.0.2-alpha.4/ConsensFlow_3.0.2-alpha.4_aarch64.app.tar.gz",
+          "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRoZSB0ZXN0cycga2V5ClJVVFBmbGZBLys0QUFaTnpsTDB3c1AyYlJJYlhPUVdZeEZTbUdxT2xvZW9WVFp6MjZzWi95MkE1UFJUUllnY0s5allYcHZubTR6ME1QOGxYRHpvS050TEtyajZLS1JUREFnRT0KdHJ1c3RlZCBjb21tZW50OiB0aW1lc3RhbXA6MTc5MzAwMDAwMAlmaWxlOkNvbnNlbnNGbG93XzMuMC4yLWFscGhhLjRfYWFyY2g2NC5hcHAudGFyLmd6CnQ4QVdGbUgzTVdrRjZwYlllUkx5My9YeTNkMEdqVVBUMUJ0UFVlcFNJZlZNNnMydTN5OUorU3ZXUTdmemwzb2RHK09aTmRETTVqS1lORWJIeXlBUUFBPT0K"
+        },
+        "windows-x86_64": {
+          "url": "https://example.invalid:65536/download",
+          "signature": "unused"
+        }
+      },
+      "consensflow": {
+        "minimum_system": {
+          "macos": "13.5"
+        }
+      }
+    }
+  },
+  {
+    "case": "typed-url",
+    "doc": {
+      "version": "3.0.2-alpha.4",
+      "notes": "notes",
+      "pub_date": "2026-10-06T12:00:00Z",
+      "platforms": {
+        "darwin-aarch64": {
+          "url": "https://github.com/ngvoicu/consensflow/releases/download/v3.0.2-alpha.4/ConsensFlow_3.0.2-alpha.4_aarch64.app.tar.gz",
+          "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRoZSB0ZXN0cycga2V5ClJVVFBmbGZBLys0QUFaTnpsTDB3c1AyYlJJYlhPUVdZeEZTbUdxT2xvZW9WVFp6MjZzWi95MkE1UFJUUllnY0s5allYcHZubTR6ME1QOGxYRHpvS050TEtyajZLS1JUREFnRT0KdHJ1c3RlZCBjb21tZW50OiB0aW1lc3RhbXA6MTc5MzAwMDAwMAlmaWxlOkNvbnNlbnNGbG93XzMuMC4yLWFscGhhLjRfYWFyY2g2NC5hcHAudGFyLmd6CnQ4QVdGbUgzTVdrRjZwYlllUkx5My9YeTNkMEdqVVBUMUJ0UFVlcFNJZlZNNnMydTN5OUorU3ZXUTdmemwzb2RHK09aTmRETTVqS1lORWJIeXlBUUFBPT0K"
+        }
+      },
+      "consensflow": {
+        "minimum_system": {
+          "macos": "13.5"
+        }
+      },
+      "url": 42
+    }
+  },
+  {
+    "case": "name-alias",
+    "doc": {
+      "version": "3.0.2-alpha.4",
+      "notes": "notes",
+      "pub_date": "2026-10-06T12:00:00Z",
+      "platforms": {
+        "darwin-aarch64": {
+          "url": "https://github.com/ngvoicu/consensflow/releases/download/v3.0.2-alpha.4/ConsensFlow_3.0.2-alpha.4_aarch64.app.tar.gz",
+          "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRoZSB0ZXN0cycga2V5ClJVVFBmbGZBLys0QUFaTnpsTDB3c1AyYlJJYlhPUVdZeEZTbUdxT2xvZW9WVFp6MjZzWi95MkE1UFJUUllnY0s5allYcHZubTR6ME1QOGxYRHpvS050TEtyajZLS1JUREFnRT0KdHJ1c3RlZCBjb21tZW50OiB0aW1lc3RhbXA6MTc5MzAwMDAwMAlmaWxlOkNvbnNlbnNGbG93XzMuMC4yLWFscGhhLjRfYWFyY2g2NC5hcHAudGFyLmd6CnQ4QVdGbUgzTVdrRjZwYlllUkx5My9YeTNkMEdqVVBUMUJ0UFVlcFNJZlZNNnMydTN5OUorU3ZXUTdmemwzb2RHK09aTmRETTVqS1lORWJIeXlBUUFBPT0K"
+        }
+      },
+      "consensflow": {
+        "minimum_system": {
+          "macos": "13.5"
+        }
+      },
+      "name": "ConsensFlow"
+    }
+  }
+]
