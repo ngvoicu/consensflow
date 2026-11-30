@@ -254,6 +254,29 @@ mod tests {
         register(kept.path()).unwrap();
     }
 
+    /// T-2489 5: the lock's open follows no link, whatever stands at its name by the time it
+    /// opens: a link put there after the look at it would have been followed into the file it
+    /// names.
+    #[cfg(unix)]
+    #[test]
+    fn the_locks_open_follows_no_link() {
+        let folder = crate::door::made("cf-kept-lock-").unwrap();
+        let theirs = folder.path().join("theirs");
+        crate::door::write(&theirs, "theirs").unwrap();
+        for target in [theirs, folder.path().join("not-there")] {
+            let lock = folder.path().join("lock");
+            crate::door::symlink(&target, &lock).unwrap();
+            let opened = super::super::open_lock(&lock);
+            assert!(
+                opened.is_err(),
+                "the link to {} was followed",
+                target.display()
+            );
+            crate::door::remove(&lock).unwrap();
+        }
+        super::super::open_lock(&folder.path().join("lock")).unwrap();
+    }
+
     /// The seal takes `HOME` naming a kept home, and no other home variable naming it.
     #[test]
     fn the_seal_takes_home_alone_on_a_kept_home() {

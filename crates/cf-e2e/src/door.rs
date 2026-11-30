@@ -740,13 +740,6 @@ impl Door {
                 kept.display()
             )));
         }
-        // The lock is the home's own file: a link put at its name would be followed.
-        if fs::symlink_metadata(&path).is_ok_and(|found| found.file_type().is_symlink()) {
-            return Err(crate::Error::LiveApp(format!(
-                "{} is a link, and the lock of a kept home is its own file",
-                path.display()
-            )));
-        }
         if self.says_only() {
             self.say(
                 "open",
@@ -755,10 +748,7 @@ impl Door {
             );
             return Ok(None);
         }
-        fs::OpenOptions::new()
-            .append(true)
-            .create(true)
-            .open(&path)
+        open_lock(&path)
             .map(Some)
             .map_err(crate::Error::file("open", &path))
     }
@@ -870,6 +860,40 @@ impl Door {
         }
         remove_whole(&path)
     }
+}
+
+/// Opens the lock file at `path`, made where it is not there, and follows no link at its name:
+/// the lock of a kept home is the home's own file, and a link would open the file it names.
+#[cfg(unix)]
+fn open_lock(path: &Path) -> io::Result<fs::File> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .custom_flags(nix::libc::O_NOFOLLOW)
+        .open(path)
+}
+
+/// [`open_lock`] on Windows, which opens a link itself in place of what it names
+/// (`FILE_FLAG_OPEN_REPARSE_POINT`): what was opened is then asked whether it is one.
+#[cfg(windows)]
+fn open_lock(path: &Path) -> io::Result<fs::File> {
+    use std::os::windows::fs::{MetadataExt as _, OpenOptionsExt as _};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
+    };
+    let file = fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    if file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "it is a link, and the lock of a kept home is its own file",
+        ));
+    }
+    Ok(file)
 }
 
 /// Whether a switch's value says yes: anything but nothing or `0`.

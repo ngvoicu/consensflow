@@ -180,16 +180,6 @@ find = '''        if !inside {
 replace = '''        let _ = inside;'''
 
 [[plant]]
-name = "K3: agy kept ground: a lock that is a link is followed"
-meant = "nothing_is_taken_or_removed_outside_a_registered_kept_home"
-runs = ["ki-lib-agy-doors"]
-
-[[plant.edit]]
-file = "crates/cf-e2e/src/door.rs"
-find = '''        if fs::symlink_metadata(&path).is_ok_and(|found| found.file_type().is_symlink()) {'''
-replace = '''        if false {'''
-
-[[plant]]
 name = "K3: the kit's copy of agy has no mark, and the product does not offer it"
 meant = "the_live_kits_launcher_lifts_agys_gate_and_an_installed_agy_is_not_lifted_by_a_variable"
 runs = ["ki-harness-detect"]
@@ -229,3 +219,14 @@ runs = ["ki-lib-rule"]
 file = "crates/cf-e2e/src/door/rule.rs"
 find = '''    (held && file != KEPT_CALLER).then(|| {'''
 replace = '''    (false && held && file != KEPT_CALLER).then(|| {'''
+
+[[plant]]
+name = "K3: agy kept ground: the lock's open follows a link"
+meant = "the_locks_open_follows_no_link"
+runs = ["ki-lib-kept"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/door.rs"
+find = '''        .custom_flags(nix::libc::O_NOFOLLOW)
+'''
+replace = ''''''
