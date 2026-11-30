@@ -2,7 +2,9 @@
 //! each row it deletes, so every reference has an index, or a delete of N tasks reads the task
 //! table N times.
 
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::Instant;
 
 use cf_ledger::{migrate, MIGRATIONS};
 use rusqlite::Connection;
@@ -12,7 +14,9 @@ use crate::migration::at_the_predecessor;
 
 /// 12,000 cancelled tasks, copies off and no feature (the review's fixture). With the
 /// references indexed it takes a fraction of a second; with one of the task's two own
-/// references unindexed, half a minute. The bound sits between, for a slow runner.
+/// references unindexed, half a minute. Bounded by the work SQLite does, not by the clock:
+/// the clock says ten times more of a busy machine. Indexed it is under 5 million steps of
+/// its machine; with a reference unindexed, hundreds of millions.
 #[test]
 fn a_large_project_with_no_copy_deletes_quickly() {
     const TASKS: i64 = 12_000;
@@ -29,12 +33,29 @@ fn a_large_project_with_no_copy_deletes_quickly() {
         )
         .expect("the tasks");
     w.set("UPDATE project SET state = 'suspended'");
+    const STEPS_A_CALL: u64 = 1000;
+    let calls = Arc::new(AtomicU64::new(0));
+    let counted = Arc::clone(&calls);
+    w.ledger
+        .sqlite()
+        .progress_handler(
+            STEPS_A_CALL as i32,
+            Some(move || {
+                counted.fetch_add(1, Ordering::Relaxed);
+                false
+            }),
+        )
+        .expect("counting");
     let began = Instant::now();
     let deleted = w.ledger.delete_project(w.project).expect("deleted");
     let took = began.elapsed();
-    println!("{TASKS} tasks deleted in {took:?}");
+    let steps = calls.load(Ordering::Relaxed) * STEPS_A_CALL;
+    println!("{TASKS} tasks deleted in {took:?}, {steps} steps");
     assert_eq!(deleted.tasks, TASKS);
-    assert!(took < Duration::from_secs(5), "{took:?}");
+    assert!(
+        (1..20_000_000).contains(&steps),
+        "{steps} steps, in {took:?}"
+    );
 }
 
 /// Every reference the copies' migration made is found by an index, or by the table's key.
