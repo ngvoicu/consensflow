@@ -1350,6 +1350,8 @@ fn cut_state(context: &Context, lead: i64) -> String {
 
 #[test]
 fn newer_words_take_back_the_word_to_go_on_that_waits_to_be_pasted() {
+    // Every harness is run before any is judged: each one's failure is named.
+    let mut wrong = Vec::new();
     for harness in POST_LAUNCH {
         let (context, _, id, lead) = cut_held_for_typing(harness);
         assert_eq!(cut_state(&context, id), "delivering", "{harness}");
@@ -1368,23 +1370,21 @@ fn newer_words_take_back_the_word_to_go_on_that_waits_to_be_pasted() {
         // The box clears.
         *context.adapter.ready.borrow_mut() = None;
         passes(&context);
-        assert_eq!(
-            places(&context, &lead).0,
-            None,
-            "{harness}: {:?}",
-            given(&context, &lead)
-        );
-        assert_eq!(cut_state(&context, id), "cancelled", "{harness}");
+        if places(&context, &lead).0.is_some() {
+            wrong.push(format!("{harness}: told to go on after the newer words"));
+        }
+        let state = cut_state(&context, id);
+        if state != "cancelled" {
+            wrong.push(format!("{harness}: the word to go on is {state}"));
+        }
         // What waited behind it goes in.
-        assert!(
-            given(&context, &lead)
-                .iter()
-                .any(|text| text.contains("A result is in.")),
-            "{harness}: {:?}",
-            given(&context, &lead)
-        );
+        let given = given(&context, &lead);
+        if !given.iter().any(|text| text.contains("A result is in.")) {
+            wrong.push(format!("{harness}: what waited behind it never went in"));
+        }
         context.close();
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[test]
@@ -1399,47 +1399,85 @@ fn the_word_to_go_on_held_for_typing_goes_in_once_the_box_clears_with_nothing_ne
     }
 }
 
-#[test]
-fn words_that_arrive_while_the_window_is_made_ready_keep_the_word_to_go_on_out() {
-    // Both ways in: a launch's first message, and a message queued for an open window.
-    for first in [true, false] {
-        let (context, id, lead) = if first {
-            let (context, _, id, lead) = cut_held_for_typing("claude-code");
-            (context, id, lead)
-        } else {
-            let context = Context::new();
-            context.adapter.resumes_records.set(true);
-            let (project, id, lead) = cut_and_out(&context);
-            context.resume_project(project.id).unwrap();
-            passes(&context);
-            *context.adapter.ready.borrow_mut() =
-                Some(std::rc::Rc::new(|| Ok(Readiness::Held(Held::Unsent))));
-            context.back_from_quota(project.id, &lead).unwrap();
-            passes(&context);
-            assert_eq!(places(&context, &lead).0, None);
-            (context, id, lead)
-        };
-        // The person sends their words in the middle of the very look that finds it ready.
-        let adapter = std::rc::Rc::clone(&context.adapter);
-        let at = now(&context);
-        let handle = lead.clone();
-        let sent = std::cell::Cell::new(false);
-        *context.adapter.ready.borrow_mut() = Some(std::rc::Rc::new(move || {
-            if !sent.replace(true) {
-                adapter.begins_its_own_turn(&handle, TYPED, &at);
-                adapter.ends_its_own_turn(&handle, "Done instead.", &at);
-            }
-            Ok(Readiness::Ready)
-        }));
-        passes(&context);
-        passes(&context);
-        assert_eq!(
-            places(&context, &lead).0,
-            None,
-            "first {first}: {:?}",
-            given(&context, &lead)
-        );
-        assert_eq!(cut_state(&context, id), "cancelled", "first {first}");
-        context.close();
+/// Passes with the pacing's settle gone by between them.
+fn settled(context: &Context) {
+    for _ in 0..4 {
+        passes(context);
+        context.advance(4000);
     }
+}
+
+/// The person sends their words in the middle of the very look that finds the window ready.
+fn types_as_it_is_found_ready(context: &Context, lead: &str) {
+    let adapter = std::rc::Rc::clone(&context.adapter);
+    let at = now(context);
+    let handle = lead.to_owned();
+    let sent = std::cell::Cell::new(false);
+    *context.adapter.ready.borrow_mut() = Some(std::rc::Rc::new(move || {
+        if !sent.replace(true) {
+            adapter.begins_its_own_turn(&handle, TYPED, &at);
+            adapter.ends_its_own_turn(&handle, "Done instead.", &at);
+        }
+        Ok(Readiness::Ready)
+    }));
+}
+
+#[test]
+fn words_that_arrive_while_a_first_message_s_window_is_made_ready_keep_it_out() {
+    let (context, _, id, lead) = cut_held_for_typing("claude-code");
+    types_as_it_is_found_ready(&context, &lead);
+    passes(&context);
+    passes(&context);
+    assert_eq!(
+        places(&context, &lead).0,
+        None,
+        "{:?}",
+        given(&context, &lead)
+    );
+    assert_eq!(cut_state(&context, id), "cancelled");
+    context.close();
+}
+
+#[test]
+fn words_that_arrive_while_an_open_window_is_made_ready_keep_the_queued_word_out() {
+    // With the pacing's settle, as the product runs: its fresh look comes before the paste.
+    let context = Context::made(Made {
+        settle_ms: 3_000,
+        ..Made::default()
+    });
+    context.adapter.resumes_records.set(true);
+    let (project, leads) = staffed(&context, 1);
+    let (id, lead) = leads[0].clone();
+    context.note(project.id, "human", &lead, "Look at the report.");
+    settled(&context);
+    context.adapter.answer(&lead, "Read.");
+    settled(&context);
+    context.note(project.id, "human", &lead, "Long work.");
+    settled(&context);
+    context.adapter.busy(&lead);
+    context.close_project(project.id).unwrap();
+    context.adapter.turn_began_with(&lead, None, "Long work.");
+    context
+        .ledger
+        .borrow_mut()
+        .mark_out(id, &soon(&context, 1), "out of quota")
+        .unwrap();
+    context.resume_project(project.id).unwrap();
+    settled(&context);
+    *context.adapter.ready.borrow_mut() =
+        Some(std::rc::Rc::new(|| Ok(Readiness::Held(Held::Unsent))));
+    context.back_from_quota(project.id, &lead).unwrap();
+    settled(&context);
+    assert_eq!(places(&context, &lead).0, None);
+    assert_eq!(cut_state(&context, id), "queued");
+    types_as_it_is_found_ready(&context, &lead);
+    settled(&context);
+    assert_eq!(
+        places(&context, &lead).0,
+        None,
+        "{:?}",
+        given(&context, &lead)
+    );
+    assert_eq!(cut_state(&context, id), "cancelled");
+    context.close();
 }
