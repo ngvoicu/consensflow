@@ -25,8 +25,68 @@ pub const VARIABLE: &str = "CF_LIVE_KEPT_HOMES";
 
 static KEPT: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
+/// The most entries of a kept home's data that are looked at: a home of test files holds far
+/// fewer, and one that holds more is none.
+const MOST_ENTRIES: usize = 100_000;
+
+/// Why agy's data below `folder` (`.gemini`) leads into a store of the account's, where it does
+/// (T-2489 1): a kept home whose `.gemini`, `antigravity-cli`, login file or any other entry is
+/// a link into the account's own would run agy on the account's login and write in its store.
+/// Every link below `.gemini` is judged by where it leads: into a store, or to a folder that
+/// holds one. `.gemini` and `antigravity-cli` are read through a link as well; no other linked
+/// folder is read (what it holds is not the home's). A folder that cannot be listed leaves this
+/// unsaid, and refuses.
+fn leads_into_a_store(folder: &Path) -> Result<(), String> {
+    let said = |at: &Path, why: &str| format!("{} {why}", at.display());
+    let protected = account::protected();
+    let data = folder.join(".gemini");
+    let app = data.join("antigravity-cli");
+    let mut next = vec![data.clone()];
+    let mut looked = 0_usize;
+    while let Some(at) = next.pop() {
+        looked += 1;
+        if looked > MOST_ENTRIES {
+            return Err(said(&at, "is one entry too many for a home of test files"));
+        }
+        let found = match std::fs::symlink_metadata(&at) {
+            Ok(found) => found,
+            Err(why) if why.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(why) => return Err(said(&at, &format!("cannot be looked at: {why}"))),
+        };
+        let link = found.file_type().is_symlink();
+        if link {
+            if super::inside_protected(&at) {
+                return Err(said(
+                    &at,
+                    "leads into a store of a harness or of the account",
+                ));
+            }
+            match place::real(&at) {
+                Ok(real) if real.is_dir() => {
+                    place::tree_holds_no_root(&real, &protected).map_err(|why| {
+                        said(&at, &format!("leads to a folder that holds a store: {why}"))
+                    })?;
+                }
+                Ok(_) => {}
+                // A link that leads nowhere, in no store: nothing is below it.
+                Err(why) if why.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(why) => return Err(said(&at, &format!("cannot be followed: {why}"))),
+            }
+        }
+        let read_through = at == data || at == app;
+        if !(found.is_dir() || (link && read_through && at.is_dir())) {
+            continue;
+        }
+        let unlisted = |why: std::io::Error| said(&at, &format!("cannot be listed: {why}"));
+        for entry in std::fs::read_dir(&at).map_err(unlisted)? {
+            next.push(entry.map_err(unlisted)?.path());
+        }
+    }
+    Ok(())
+}
+
 /// Registers `folder` as a kept home of this run: a folder that is there, in no store of the
-/// account's and holding none. Why not, where it is not one.
+/// account's, holding none, and whose agy data leads into none. Why not, where it is not one.
 pub fn register(folder: &Path) -> crate::Result {
     let refused =
         |why: &str| crate::Error::LiveApp(format!("{} is no kept home: {why}", folder.display()));
@@ -44,6 +104,7 @@ pub fn register(folder: &Path) -> crate::Result {
     }
     place::tree_holds_no_root(&real, &account::protected())
         .map_err(|why| refused(&why.to_string()))?;
+    leads_into_a_store(folder).map_err(|why| refused(&why))?;
     let mut held = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
     if !held.iter().any(|kept| kept == folder) {
         held.push(folder.to_path_buf());
@@ -117,6 +178,80 @@ mod tests {
             assert!(said.contains("is no kept home"), "{said}");
             assert!(!is_kept(refused));
         }
+    }
+
+    /// Makes the folders from `top` down to `folder`, in a folder no door made.
+    #[cfg(unix)]
+    fn foreign_dirs(top: &Path, folder: &Path) {
+        let below: Vec<_> = folder.ancestors().take_while(|each| *each != top).collect();
+        for each in below.into_iter().rev() {
+            crate::standin_process::foreign_dir(each);
+        }
+    }
+
+    /// T-2489 1: a folder that is itself no store, and holds none, but leads into one from below
+    /// (`.gemini`, `.gemini/antigravity-cli`, the login file, any folder agy writes) is no kept
+    /// home: agy run with it as `HOME` would use the account's own login and write in its store.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_leads_into_a_store_from_below_is_no_kept_home() {
+        use std::os::unix::fs::symlink;
+        let around = crate::door::made("cf-kept-owner-").unwrap();
+        let store = around.path().join("owner/.gemini");
+        crate::door::make_dir(store.join("antigravity-cli/brain")).unwrap();
+        crate::door::write(
+            store.join("antigravity-cli/antigravity-oauth-token"),
+            "owner",
+        )
+        .unwrap();
+        let _root = crate::door::account::TestRoot::add(&store);
+        for (link, to) in [
+            (".gemini", ""),
+            (".gemini/antigravity-cli", "antigravity-cli"),
+            (
+                ".gemini/antigravity-cli/antigravity-oauth-token",
+                "antigravity-cli/antigravity-oauth-token",
+            ),
+            (".gemini/antigravity-cli/brain", "antigravity-cli/brain"),
+            (".gemini/config", "config-not-there-yet"),
+        ] {
+            // A folder no door made, as a kept home is.
+            let kept = crate::standin_process::unowned_tempdir();
+            let at = kept.path().join(link);
+            foreign_dirs(kept.path(), at.parent().unwrap());
+            let to = if to.is_empty() {
+                store.clone()
+            } else {
+                store.join(to)
+            };
+            symlink(&to, &at).unwrap();
+            let refused = register(kept.path());
+            assert!(
+                refused.is_err(),
+                "{link} leads into a store, and the folder was registered"
+            );
+            assert!(refused.unwrap_err().to_string().contains("is no kept home"));
+            assert!(!is_kept(kept.path()), "{link}");
+        }
+        // `.gemini` linked to a folder of test files whose `antigravity-cli` leads into it.
+        let elsewhere = crate::standin_process::unowned_tempdir();
+        symlink(
+            store.join("antigravity-cli"),
+            elsewhere.path().join("antigravity-cli"),
+        )
+        .unwrap();
+        let kept = crate::standin_process::unowned_tempdir();
+        symlink(elsewhere.path(), kept.path().join(".gemini")).unwrap();
+        assert!(
+            register(kept.path()).is_err(),
+            "a linked .gemini was not read"
+        );
+        // A kept home with plain folders, and a link that stays in it, is one.
+        let kept = crate::standin_process::unowned_tempdir();
+        let app = kept.path().join(".gemini/antigravity-cli");
+        foreign_dirs(kept.path(), &app.join("brain"));
+        symlink(app.join("brain"), app.join("latest")).unwrap();
+        register(kept.path()).unwrap();
     }
 
     /// The seal takes `HOME` naming a kept home, and no other home variable naming it.

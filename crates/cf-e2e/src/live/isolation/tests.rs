@@ -1425,7 +1425,10 @@ fn an_agy_home_whose_conversations_cannot_be_listed_refuses_the_run_and_loses_no
     crate::door::set_permissions(&brain, fs::Permissions::from_mode(0o111)).unwrap();
     let isolation = Isolation::agy(root.path(), &kept);
     let started = isolation.vars();
+    // The listing itself refuses too: a baseline that is not whole is never an empty one.
+    let listed = crate::live::agy_home::conversations(&kept);
     crate::door::set_permissions(&brain, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(listed.is_err(), "an unlisted baseline was read as one");
     let _ = isolation.finish();
     assert!(
         brain.join("old/logs/t.jsonl").is_file(),
