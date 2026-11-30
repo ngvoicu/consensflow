@@ -3,9 +3,9 @@
 //! its exit closes nothing else, it opens again when a message is due to it, no message due to
 //! it launches it while it is out of quota, and the Resume opens the chief, then each lead by id.
 
-use cf_engine::testing::Context;
+use cf_engine::testing::{Context, Made};
 use cf_engine::SwitchWhen;
-use cf_harness::contract::FirstMessage;
+use cf_harness::contract::{FirstMessage, Held, Readiness};
 use cf_harness::records::{Level, Quota, Role};
 use cf_ledger::{NewLead, NewTask, ProjectView};
 use serde_json::Value;
@@ -1303,4 +1303,147 @@ fn a_reopen_asked_before_a_close_ends_with_it() {
     assert!(!open(&context, id));
     assert_eq!(launches(&context, &lead).len(), launched);
     context.close();
+}
+
+/// The harnesses whose launch's first message is handed over once the window is up.
+const POST_LAUNCH: [&str; 4] = ["claude-code", "codex", "pi", "muse"];
+
+const TYPED: &str = "Drop that old work. The replacement task is final.";
+
+/// A lead on `harness` whose turn the Close cut, resumed in good quota, its window's first
+/// message (the word to go on) held for words the person has not sent. A note waits behind it.
+fn cut_held_for_typing(harness: &str) -> (Context, ProjectView, i64, String) {
+    let context = Context::made(Made {
+        harnesses: vec!["claude-code", "codex", "pi", "muse"],
+        ..Made::default()
+    });
+    context.adapter.resumes_records.set(true);
+    let project = context.with_staff(&["zeus"]);
+    context.pass().unwrap();
+    let (id, lead) = add_lead(&context, project.id, harness, "reports");
+    opened(&context, project.id, &lead);
+    context.note(project.id, "human", &lead, "Long work.");
+    passes(&context);
+    context.adapter.busy(&lead);
+    context.close_project(project.id).unwrap();
+    context
+        .adapter
+        .turn_began_with(&lead, None, "Long work.");
+    context.adapter.first.set(FirstMessage::Delivered);
+    *context.adapter.ready.borrow_mut() = Some(std::rc::Rc::new(|| {
+        Ok(Readiness::Held(Held::Unsent))
+    }));
+    context.resume_project(project.id).unwrap();
+    passes(&context);
+    context.note(project.id, "human", &lead, "A result is in.");
+    passes(&context);
+    assert!(open(&context, id), "{harness}");
+    assert_eq!(places(&context, &lead).0, None, "{harness}: held");
+    (context, project, id, lead)
+}
+
+fn cut_state(context: &Context, lead: i64) -> String {
+    context
+        .inbox(lead)
+        .into_iter()
+        .find(|message| message.body.starts_with(CUT))
+        .expect("the word to go on")
+        .state
+}
+
+#[test]
+fn newer_words_take_back_the_word_to_go_on_that_waits_to_be_pasted() {
+    for harness in POST_LAUNCH {
+        let (context, _, id, lead) = cut_held_for_typing(harness);
+        assert_eq!(cut_state(&context, id), "delivering", "{harness}");
+        context.advance(2000);
+        context
+            .adapter
+            .begins_its_own_turn(&lead, TYPED, &now(&context));
+        passes(&context);
+        context.advance(2000);
+        context.adapter.ends_its_own_turn(
+            &lead,
+            "I completed the replacement task.",
+            &now(&context),
+        );
+        passes(&context);
+        // The box clears.
+        *context.adapter.ready.borrow_mut() = None;
+        passes(&context);
+        assert_eq!(
+            places(&context, &lead).0,
+            None,
+            "{harness}: {:?}",
+            given(&context, &lead)
+        );
+        assert_eq!(cut_state(&context, id), "cancelled", "{harness}");
+        // What waited behind it goes in.
+        assert!(
+            given(&context, &lead)
+                .iter()
+                .any(|text| text.contains("A result is in.")),
+            "{harness}: {:?}",
+            given(&context, &lead)
+        );
+        context.close();
+    }
+}
+
+#[test]
+fn the_word_to_go_on_held_for_typing_goes_in_once_the_box_clears_with_nothing_newer() {
+    for harness in POST_LAUNCH {
+        let (context, _, id, lead) = cut_held_for_typing(harness);
+        *context.adapter.ready.borrow_mut() = None;
+        passes(&context);
+        assert!(places(&context, &lead).0.is_some(), "{harness}");
+        assert_ne!(cut_state(&context, id), "cancelled", "{harness}");
+        context.close();
+    }
+}
+
+#[test]
+fn words_that_arrive_while_the_window_is_made_ready_keep_the_word_to_go_on_out() {
+    // Both ways in: a launch's first message, and a message queued for an open window.
+    for first in [true, false] {
+        let (context, id, lead) = if first {
+            let (context, _, id, lead) = cut_held_for_typing("claude-code");
+            (context, id, lead)
+        } else {
+            let context = Context::new();
+            context.adapter.resumes_records.set(true);
+            let (project, id, lead) = cut_and_out(&context);
+            context.resume_project(project.id).unwrap();
+            passes(&context);
+            *context.adapter.ready.borrow_mut() = Some(std::rc::Rc::new(|| {
+                Ok(Readiness::Held(Held::Unsent))
+            }));
+            context.back_from_quota(project.id, &lead).unwrap();
+            passes(&context);
+            assert_eq!(places(&context, &lead).0, None);
+            (context, id, lead)
+        };
+        // The person sends their words in the middle of the very look that finds it ready.
+        let adapter = std::rc::Rc::clone(&context.adapter);
+        let at = now(&context);
+        let handle = lead.clone();
+        let sent = std::cell::Cell::new(false);
+        *context.adapter.ready.borrow_mut() = Some(std::rc::Rc::new(move || {
+            if !sent.replace(true) {
+                adapter.begins_its_own_turn(&handle, TYPED, &at);
+                adapter.ends_its_own_turn(&handle, "Done instead.", &at);
+            }
+            Ok(Readiness::Ready)
+        }));
+        passes(&context);
+        passes(&context);
+        assert_eq!(
+            places(&context, &lead).0,
+            None,
+            "first {first}: {:?}",
+            given(&context, &lead)
+        );
+        assert_eq!(cut_state(&context, id), "cancelled", "first {first}");
+        context.close();
+    }
 }
