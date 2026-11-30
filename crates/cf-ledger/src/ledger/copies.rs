@@ -15,6 +15,21 @@ impl Ledger {
         copies::copies(&self.store, project)
     }
 
+    /// The copy the window of `participant` works in; none: the project's folder.
+    pub fn participant_copy(&self, participant: i64) -> Result<Option<i64>, LedgerError> {
+        copies::participant_copy(&self.store, participant)
+    }
+
+    /// Whether the project has a feature.
+    pub fn has_feature(&self, project: i64) -> Result<bool, LedgerError> {
+        copies::has_feature(&self.store, project)
+    }
+
+    /// For each need of task `number` that brought anything, its number and that commit.
+    pub fn need_heads(&self, project: i64, number: i64) -> Result<Vec<(i64, String)>, LedgerError> {
+        copies::need_heads(&self.store, project, number)
+    }
+
     /// Writes a copy's folder, branch and base, once, before git is asked.
     pub fn copy_named(&mut self, id: i64, named: &Named) -> Result<CopyRow, LedgerError> {
         copies::copy_named(&mut self.store, id, named)

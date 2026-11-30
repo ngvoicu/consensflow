@@ -187,6 +187,56 @@ pub(crate) fn carried_paths(store: &Store, id: i64) -> Result<Vec<String>, Ledge
     Ok(paths)
 }
 
+/// The copy the window of `participant` works in; none: the project's folder.
+pub(crate) fn participant_copy(
+    store: &Store,
+    participant: i64,
+) -> Result<Option<i64>, LedgerError> {
+    Ok(store
+        .db
+        .query_row(
+            "SELECT copy_id FROM participant WHERE id = ?",
+            [participant],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten())
+}
+
+/// Whether the project has a feature, finished or not.
+pub(crate) fn has_feature(store: &Store, project: i64) -> Result<bool, LedgerError> {
+    Ok(store.db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM feature f JOIN task t ON t.id = f.task_id
+                         WHERE t.project_id = ?)",
+        [project],
+        |row| row.get(0),
+    )?)
+}
+
+/// What task `number`'s needs brought: for each need that brought anything, its number and
+/// the commit its work is at (a feature's: what its last landing took).
+pub(crate) fn need_heads(
+    store: &Store,
+    project: i64,
+    number: i64,
+) -> Result<Vec<(i64, String)>, LedgerError> {
+    Ok(store
+        .db
+        .prepare(
+            "SELECT d.number,
+                    COALESCE((SELECT l.head FROM feature_landing l
+                               WHERE l.feature_id = d.id ORDER BY l.id DESC LIMIT 1),
+                             d.brought_head) AS head
+               FROM task t
+               JOIN task_need n ON n.task_id = t.id
+               JOIN task d ON d.id = n.needs_id
+              WHERE t.project_id = ? AND t.number = ? AND head IS NOT NULL
+              ORDER BY d.number",
+        )?
+        .query_map([project, number], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
 /// Where a task's window would open, or where its work is.
 enum Place {
     /// The project's folder.

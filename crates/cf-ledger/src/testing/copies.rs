@@ -163,3 +163,26 @@ pub fn put_here(ledger: &Ledger, project: i64, number: i64) {
         params![task_id(ledger, project, number)],
     );
 }
+
+/// Records that task `number`'s accept brought its work at `head` into `into`, as an accept
+/// does.
+#[allow(clippy::panic)]
+pub fn put_brought(ledger: &Ledger, project: i64, number: i64, head: &str, into: &str) {
+    run(
+        ledger,
+        "UPDATE task SET brought_head = ?, brought_into = ?, brought_at = 'x' WHERE id = ?",
+        params![head, into, task_id(ledger, project, number)],
+    );
+}
+
+/// Records that feature `number` landed `head` on `branch`, as a landing does.
+#[allow(clippy::panic)]
+pub fn put_landed(ledger: &Ledger, project: i64, number: i64, head: &str, branch: &str) {
+    run(
+        ledger,
+        "INSERT INTO feature_landing (feature_id, head, branch, target_was, by_id, at)
+         VALUES (?, ?, ?, 'was',
+                 (SELECT id FROM participant WHERE project_id = ? AND role = 'chief'), 'x')",
+        params![task_id(ledger, project, number), head, branch, project],
+    );
+}
