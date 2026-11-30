@@ -106,13 +106,13 @@ pub(super) async fn create(
     }
     let body = request.json().await?;
     if body.contains_key("plan") {
-        return create_plan(context, caller, &body);
+        return create_plan(context, caller, &body).await;
     }
     if body.contains_key("action") {
         return decide(context, caller, &body);
     }
     if body.get("openFeature") == Some(&Value::Bool(true)) {
-        return open_feature(context, caller, &body);
+        return open_feature(context, caller, &body).await;
     }
     // `Number(body.after)`, read before anything is asked of the ledger.
     let after = match body.get("after") {
@@ -121,7 +121,7 @@ pub(super) async fn create(
         })?),
         None => None,
     };
-    let given = NewTask::from_json(&given(caller, &body, after)?)?;
+    let mut given = NewTask::from_json(&given(caller, &body, after)?)?;
     // A follow-up on a task that is no whole number names none: the ledger
     // would say so once it had checked what it checks first, as `from_json` has.
     if let Some(number) = after.filter(|number| whole(*number).is_none()) {
@@ -134,6 +134,11 @@ pub(super) async fn create(
                 caller.project.id
             ),
         ));
+    }
+    if given.handed {
+        // A feature the chief hands is as one its owner opens: the record says why where
+        // the project can have no copy.
+        given.no_copy_because = (context.copies_because)(caller.project.id).await?;
     }
     let created = context
         .ledger
@@ -184,13 +189,14 @@ pub(super) async fn create(
 }
 
 /// `cf feature open`: a feature the caller opens as its own.
-fn open_feature(
+async fn open_feature(
     context: &Context,
     caller: &Caller,
     body: &Map<String, Value>,
 ) -> Result<Answer, Failure> {
     let text = |name: &str| body.get(name).and_then(Value::as_str).map(str::to_owned);
     let handle = caller.participant.handle.clone();
+    let no_copy_because = (context.copies_because)(caller.project.id).await?;
     let task = context.ledger.borrow_mut().open_feature(
         caller.project.id,
         &cf_ledger::NewFeature {
@@ -198,8 +204,7 @@ fn open_feature(
             requester: handle,
             title: text("title"),
             brief: text("body").unwrap_or_default(),
-            // What git says of the project's folder is read where the copy is made.
-            no_copy_because: None,
+            no_copy_because,
         },
     )?;
     (context.kick)();
@@ -221,7 +226,7 @@ fn in_section(name: &str, error: Failure) -> Failure {
 
 /// Parse and validate each section as one ordinary task. Named references are
 /// held for the ledger, which resolves them inside the transaction.
-fn create_plan(
+async fn create_plan(
     context: &Context,
     caller: &Caller,
     body: &Map<String, Value>,
@@ -307,7 +312,7 @@ fn create_plan(
         };
         plan.push(parse().map_err(|error| in_section(name, error))?);
     }
-    let (plan, asked): (Vec<PlanTask>, Vec<Value>) = plan.into_iter().unzip();
+    let (mut plan, asked): (Vec<PlanTask>, Vec<Value>) = plan.into_iter().unzip();
     // Hash both what the server will create and the optional fingerprint of the
     // source file, so a key cannot silently substitute different task fields.
     let encoded = serde_json::to_vec(&json!({ "plan": sections, "source": body.get("source") }))
@@ -330,6 +335,12 @@ fn create_plan(
             for (section, asked) in plan.iter().zip(&asked) {
                 NewTask::check_plan_section(asked)
                     .map_err(|error| in_section(&section.name, error.into()))?;
+            }
+            if plan.iter().any(|section| section.task.handed) {
+                let because = (context.copies_because)(caller.project.id).await?;
+                for section in plan.iter_mut().filter(|section| section.task.handed) {
+                    section.task.no_copy_because.clone_from(&because);
+                }
             }
             context
                 .ledger

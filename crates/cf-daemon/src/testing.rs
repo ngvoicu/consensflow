@@ -132,6 +132,8 @@ pub struct Scene {
     /// Where the scene's engine says the project's specs are kept for its chief: none, where
     /// it has them off.
     pub specs_folder: Rc<RefCell<Option<String>>>,
+    /// Why the scene's engine says a feature can have no copy: none, where it can.
+    pub no_copy_because: Rc<RefCell<Option<String>>>,
     /// The complete ordinary specs section the scene's engine supplies.
     pub ordinary_specs: Rc<RefCell<Option<String>>>,
     /// The chief's window's token.
@@ -304,6 +306,7 @@ pub fn scene() -> Scene {
     let finishings = Rc::new(Finishings::default());
     let finishing = (Rc::clone(&finishings), Rc::clone(&ledger));
     let specs_folder: Rc<RefCell<Option<String>>> = Rc::default();
+    let no_copy_because: Rc<RefCell<Option<String>>> = Rc::default();
     let ordinary_specs: Rc<RefCell<Option<String>>> = Rc::default();
     let context = Rc::new(Context {
         ledger,
@@ -327,6 +330,13 @@ pub fn scene() -> Scene {
                 })
             })
         }),
+        copies_because: {
+            let because = Rc::clone(&no_copy_because);
+            Rc::new(move |_| {
+                let because = because.borrow().clone();
+                Box::pin(async move { Ok(because) })
+            })
+        },
         held: {
             let finishings = Rc::clone(&finishings);
             Rc::new(move |participant| {
@@ -361,6 +371,7 @@ pub fn scene() -> Scene {
         changes,
         finishings,
         specs_folder,
+        no_copy_because,
         ordinary_specs,
         project,
         chief,

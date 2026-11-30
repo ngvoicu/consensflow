@@ -82,6 +82,10 @@ pub type OrdinarySpecs = dyn Fn(&ProjectView, &ParticipantView) -> Result<Option
 /// it holds one; none for any other, and before the engine exists.
 pub type Holding = dyn Fn(i64) -> Option<(i64, usize, usize)>;
 
+/// Why a feature of project `project` can have no copy (`copies_because(project)`), none
+/// where it can: what git says of the project's folder, which only the engine asks.
+pub type CopiesBecause = dyn Fn(i64) -> Work<'static, Result<Option<String>, Refusal>>;
+
 /// What every handler of the agents' API is given.
 pub struct Context {
     /// The board's record: `borrow()` to read, `borrow_mut()` to write, for
@@ -97,6 +101,8 @@ pub struct Context {
     pub changed: Rc<dyn Fn()>,
     /// What the engine makes of a task the chief asks to finish ([`Finishing`]).
     pub finish: Rc<Finishing>,
+    /// Why a project's features can have no copy ([`CopiesBecause`]).
+    pub copies_because: Rc<CopiesBecause>,
     /// What the engine holds a window's task in the background for ([`Holding`]).
     pub held: Rc<Holding>,
     pub closing: Closing,

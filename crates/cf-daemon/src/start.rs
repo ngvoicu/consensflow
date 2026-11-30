@@ -459,6 +459,7 @@ async fn run(
         },
         changed: Rc::clone(&board_changed),
         finish: finishing::of(&engine, &spawn),
+        copies_because: finishing::copies_because(&engine, &spawn),
         held: finishing::held(&engine),
         closing: crate::api::context::Closing::new(),
         log: Rc::clone(&log),

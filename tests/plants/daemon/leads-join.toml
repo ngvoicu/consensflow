@@ -1,0 +1,38 @@
+# Leads steps 17 and 18 joined (T-2515): the feature's copy on the board and in its folder.
+# Each plant is a bug the test it names was written for.
+
+[[plant]]
+name = "leads join: a feature a coordinator opens is not asked whether it can have a copy"
+meant = "a_feature_of_a_project_that_can_have_no_copy_says_why_however_it_is_made"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "a_feature_of_a_project_that_can_have_no_copy_says_why_however_it_is_made"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/tasks.rs"
+find = "            no_copy_because,\n"
+replace = "            no_copy_because: no_copy_because.filter(|_| false),\n"
+
+[[plant]]
+name = "leads join: a handed feature is not asked whether it can have a copy"
+meant = "a_feature_of_a_project_that_can_have_no_copy_says_why_however_it_is_made"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "a_feature_of_a_project_that_can_have_no_copy_says_why_however_it_is_made"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/tasks.rs"
+find = "    if given.handed {\n"
+replace = "    if given.handed && given.from.is_empty() {\n"
+
+[[plant]]
+name = "leads join: a plan's handed feature is not asked whether it can have a copy"
+meant = "a_feature_of_a_project_that_can_have_no_copy_says_why_however_it_is_made"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "a_feature_of_a_project_that_can_have_no_copy_says_why_however_it_is_made"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/tasks.rs"
+find = "                    section.task.no_copy_because.clone_from(&because);\n"
+replace = "                    section.task.no_copy_because = None;\n"
+
+[[plant]]
+name = "leads join: every project is said to have copies"
+meant = "why_a_project_can_have_no_copy_is_what_git_says_of_its_folder"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "why_a_project_can_have_no_copy_is_what_git_says_of_its_folder"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/feature.rs"
+find = "        Ok(Some(failed.why.words()))\n"
+replace = "        Ok(Some(failed.why.words()).filter(|_| false))\n"

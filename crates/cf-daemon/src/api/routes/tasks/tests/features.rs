@@ -234,3 +234,45 @@ async fn a_handed_feature_with_a_role_names_every_field_to_leave_out() {
     let said = post(&scene, &scene.chief, &body.to_string()).await;
     assert_eq!(said.0, 201, "{said:?}");
 }
+
+#[tokio::test]
+async fn a_feature_of_a_project_that_can_have_no_copy_says_why_however_it_is_made() {
+    let scene = scene();
+    let (handle, token) = lead(&scene);
+    let why = "the project's folder is no git repository's root";
+    *scene.no_copy_because.borrow_mut() = Some(why.to_owned());
+
+    let opened = open(&scene, &token).await;
+    let handed = post(
+        &scene,
+        &scene.chief,
+        &json!({ "lead": handle, "body": "The pages" }).to_string(),
+    )
+    .await;
+    assert_eq!(handed.0, 201, "{handed:?}");
+    let planned = post(
+        &scene,
+        &scene.chief,
+        &json!({ "plan": [{ "name": "pages", "lead": handle, "body": "More pages" }] }).to_string(),
+    )
+    .await;
+    assert_eq!(planned.0, 201, "{planned:?}");
+
+    for number in [
+        opened,
+        handed.1["task"]["number"].as_i64().unwrap(),
+        planned.1["tasks"][0]["task"]["number"].as_i64().unwrap(),
+    ] {
+        let shown = api(
+            &scene,
+            Method::GET,
+            &format!("/api/tasks/{number}"),
+            &scene.chief,
+            "",
+        )
+        .await;
+        let feature = &shown.1["task"]["feature"];
+        assert_eq!(feature["noCopyBecause"], json!(why), "T-{number}");
+        assert!(feature.get("copy").is_none(), "T-{number}: {feature}");
+    }
+}

@@ -47,6 +47,7 @@ fn into_context(w: World) -> (Context, tempfile::TempDir) {
         kick: Rc::new(|| {}),
         changed: Rc::new(|| {}),
         finish: Rc::new(|_, _, _| panic!("unused finish")),
+        copies_because: Rc::new(|_| Box::pin(async { Ok(None) })),
         held: Rc::new(|_| None),
         closing: Default::default(),
         log: Rc::new(Log::new(dir.path())),

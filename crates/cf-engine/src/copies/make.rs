@@ -532,7 +532,7 @@ impl<'a> Making<'a> {
     }
 
     /// What every making asks of the project's folder (D1a decision 45).
-    async fn can_have_copies(&self) -> Result<(), Failed> {
+    pub(super) async fn can_have_copies(&self) -> Result<(), Failed> {
         let git = self.git();
         let version = git.read(&self.main, &["--version"]).await.map_err(no_git)?;
         if version_of(&version).is_none_or(|version| version < OLDEST) {

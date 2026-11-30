@@ -10,7 +10,7 @@ use cf_base::refusal::Refusal;
 use cf_engine::runtime::begin;
 use cf_engine::Dispatcher;
 
-use crate::api::context::Finishing;
+use crate::api::context::{CopiesBecause, Finishing};
 use crate::seams::DaemonSpawn;
 
 /// The API's finishing of a task (`cf task finish`): the engine's answer once `engine`
@@ -34,6 +34,34 @@ pub(super) fn of(engine: &Rc<OnceCell<Rc<Dispatcher>>>, spawn: &Rc<DaemonSpawn>)
             begun.await.map_err(|failed| failed.refusal())
         })
     })
+}
+
+/// Why a project's features can have no copy, as the engine, once it exists, asks git
+/// ([`CopiesBecause`]).
+pub(super) fn copies_because(
+    engine: &Rc<OnceCell<Rc<Dispatcher>>>,
+    spawn: &Rc<DaemonSpawn>,
+) -> Rc<CopiesBecause> {
+    let (engine, spawn) = (Rc::clone(engine), Rc::clone(spawn));
+    Rc::new(move |project| {
+        let (engine, spawn) = (engine.get().cloned(), Rc::clone(&spawn));
+        Box::pin(async move {
+            let Some(engine) = engine else {
+                return Err(starting());
+            };
+            let begun = begin(&*spawn, async move { engine.copies_because(project).await }).await;
+            begun.await.map_err(|failed| failed.refusal())
+        })
+    })
+}
+
+/// What a request asked before the engine exists is told.
+fn starting() -> Refusal {
+    Refusal::with_status(
+        "starting",
+        "the daemon is starting: try again in a moment",
+        503,
+    )
 }
 
 /// What the engine `engine` holds, once it does, holds a window's task in the background

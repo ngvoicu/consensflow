@@ -3,6 +3,7 @@
 //! engine's own fakes for the harnesses. Held to no trace: Node made no copy.
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use cf_engine::testing::{commit, git, git_in, repository, write, Context, Made};
 use cf_ledger::testing::{make_feature, put_brought, put_landed, put_of, put_under, switch_copies};
@@ -1664,6 +1665,34 @@ fn a_copy_made_again_asks_its_own_branch_of_submodules() {
     );
     assert!(
         world.told_chief().contains("submodules") || world.thread(number).contains("submodules")
+    );
+    world.context.close();
+}
+
+impl World {
+    /// Why the project's features can have no copy, as the daemon asks the engine.
+    fn copies_because(&self) -> Option<String> {
+        let (dispatcher, project) = (Rc::clone(&self.context.dispatcher), self.project.id);
+        self.context
+            .run(async move { dispatcher.copies_because(project).await })
+            .unwrap()
+    }
+}
+
+#[test]
+fn why_a_project_can_have_no_copy_is_what_git_says_of_its_folder() {
+    let world = world();
+    assert_eq!(world.copies_because(), None);
+    git(&world.repo, &["config", "core.sparseCheckout", "true"]);
+    assert_eq!(
+        world.copies_because().as_deref(),
+        Some("the repository has a sparse checkout")
+    );
+    git(&world.repo, &["config", "core.sparseCheckout", "false"]);
+    std::fs::rename(world.repo.join(".git"), world.dir.path().join("set-aside")).unwrap();
+    assert_eq!(
+        world.copies_because().as_deref(),
+        Some("the project's folder is no git repository's root")
     );
     world.context.close();
 }
