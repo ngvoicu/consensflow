@@ -288,3 +288,21 @@ runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher"
 file = "crates/cf-engine/src/turn_retry.rs"
 find = "if participant.seat().coordinates()\n            || !matches!(reported.as_deref(), Some(Quota::Usage { .. }))"
 replace = "if participant.seat().is_chief()\n            || !matches!(reported.as_deref(), Some(Quota::Usage { .. }))"
+
+[[plant]]
+name = "leads window: a word to go on owed to a launch is taken for pasted"
+meant = "newer_words_take_back_the_word_to_go_on_that_waits_to_be_pasted"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "(message.state == \"queued\" || owed == Some(message.id))"
+replace = "message.state == \"queued\""
+
+[[plant]]
+name = "leads window: an owed word to go on is withdrawn without going back to its queue"
+meant = "newer_words_take_back_the_word_to_go_on_that_waits_to_be_pasted"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "                self.give_back(note.id, because)?;\n            }\n            self.seams"
+replace = "            }\n            self.seams"

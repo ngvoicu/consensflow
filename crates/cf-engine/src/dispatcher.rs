@@ -1674,15 +1674,25 @@ impl Dispatcher {
         is_lead(participant) && self.is_out(&self.member_of(project, participant))
     }
 
-    /// A lead's note that its turn was cut, still waiting while its window shows newer words
+    /// A lead's note that its turn was cut, not pasted yet while its window shows newer words
     /// than it showed when the note was first seen waiting (the person typed there): its "go on
-    /// where you stopped" is no longer true, and it is withdrawn. A paste of ConsensFlow's own
-    /// (the note that says the role again) is no newer word of anyone's.
+    /// where you stopped" is no longer true, and it is withdrawn. Not pasted yet is queued, or
+    /// a launch's first message still owed to its window, which is begun and not handed over:
+    /// the step asks before it hands that over, and the fresh look before a paste hands nothing
+    /// to a window whose record changed since. A paste of ConsensFlow's own (the note that says
+    /// the role again) is no newer word of anyone's.
     fn withdraw_superseded_cut(
         &self,
         record: &Record,
         observed: &Observed,
     ) -> Result<(), EngineError> {
+        let owed = record
+            .delivery
+            .borrow()
+            .delivering
+            .as_ref()
+            .filter(|delivering| delivering.owed.is_some())
+            .map(|delivering| delivering.message);
         let note = self
             .seams
             .ledger
@@ -1690,7 +1700,7 @@ impl Dispatcher {
             .pending(record.id)?
             .into_iter()
             .find(|message| {
-                message.state == "queued"
+                (message.state == "queued" || owed == Some(message.id))
                     && message.sender.is_none()
                     && message.kind == "note"
                     && message.body.starts_with(CHIEF_CUT)
@@ -1709,10 +1719,16 @@ impl Dispatcher {
         let seen = record.window.borrow().cut_seen.clone();
         let newer = seen.is_some_and(|(id, item)| id == note.id && item != last.id.as_ref());
         if newer && Opening::began_with(&last.text, None).delivery.is_none() {
+            let because = "newer words reached the window";
+            if owed == Some(note.id) {
+                // Owed no more, and back in its queue, with what rode in it, to be withdrawn.
+                record.delivery.borrow_mut().delivering = None;
+                self.give_back(note.id, because)?;
+            }
             self.seams
                 .ledger
                 .borrow_mut()
-                .withdraw_note(&note, "newer words reached the window")?;
+                .withdraw_note(&note, because)?;
             record.window.borrow_mut().cut_seen = None;
             self.changed();
             return Ok(());

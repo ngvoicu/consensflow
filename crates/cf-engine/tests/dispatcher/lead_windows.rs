@@ -1326,13 +1326,10 @@ fn cut_held_for_typing(harness: &str) -> (Context, ProjectView, i64, String) {
     passes(&context);
     context.adapter.busy(&lead);
     context.close_project(project.id).unwrap();
-    context
-        .adapter
-        .turn_began_with(&lead, None, "Long work.");
+    context.adapter.turn_began_with(&lead, None, "Long work.");
     context.adapter.first.set(FirstMessage::Delivered);
-    *context.adapter.ready.borrow_mut() = Some(std::rc::Rc::new(|| {
-        Ok(Readiness::Held(Held::Unsent))
-    }));
+    *context.adapter.ready.borrow_mut() =
+        Some(std::rc::Rc::new(|| Ok(Readiness::Held(Held::Unsent))));
     context.resume_project(project.id).unwrap();
     passes(&context);
     context.note(project.id, "human", &lead, "A result is in.");
@@ -1415,9 +1412,8 @@ fn words_that_arrive_while_the_window_is_made_ready_keep_the_word_to_go_on_out()
             let (project, id, lead) = cut_and_out(&context);
             context.resume_project(project.id).unwrap();
             passes(&context);
-            *context.adapter.ready.borrow_mut() = Some(std::rc::Rc::new(|| {
-                Ok(Readiness::Held(Held::Unsent))
-            }));
+            *context.adapter.ready.borrow_mut() =
+                Some(std::rc::Rc::new(|| Ok(Readiness::Held(Held::Unsent))));
             context.back_from_quota(project.id, &lead).unwrap();
             passes(&context);
             assert_eq!(places(&context, &lead).0, None);
