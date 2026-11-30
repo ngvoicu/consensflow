@@ -25,17 +25,23 @@
 # macOS, the setup and the staging 2 to 4, and the rest 3. Now:
 #   checks         the Node tests, the CLI's and the app's tests, cf-e2e's own and
 #                  its live suites' offline cases, clippy, and cf-bridge's;
-#   workspace      the workspace's tests, whole (its limit below says why);
+#   workspace      the workspace's tests but cf-publish's, in two jobs a platform,
+#                  cf-engine's and cf-harness's in one, every other crate's in the
+#                  other (its comment below says why);
+#   publisher      cf-publish's tests but its sweep, on both platforms;
+#   sweep          cf-publish's sweep of the update feeds under faults, on Linux, in shards;
 #   daemons        the daemons' suites in six shards, a sixth of their cases
 #                  each (`cargo xtask test daemons` with CF_TEST_SHARD: suites.rs);
-#   live-matrix    the live matrix on the stand-ins in thirds, nextest's partitions
-#                  of its cases (T-1195, T-1207);
+#   live-matrix    the live matrix on the stand-ins, nextest's partitions of its
+#                  cases (T-1195, T-1207): thirds on Windows, one job on the Mac;
 #   platform-free  on Linux, once: the layout of the Rust, the linter, the page's
 #                  Playwright suite and the engine's paced kit, which read no code
 #                  of one system's (T-1161);
 #   packaged       the app built and smoked, on the Mac alone (T-904, T-1362).
 # GitHub runs five macOS jobs of an account at once, so what needs no Mac is not
-# on one.
+# on one, and a job of macOS is split only where it is worth the build that the part
+# makes again: the run's Mac jobs add up to about five hours (T-2475), so no split
+# alone makes the run shorter than about an hour.
 name: CI
 
 on:
@@ -120,11 +126,21 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # The workspace's tests in two jobs a platform (T-2475, 2026-11-29): in one they took 40
+  # to 50 minutes on each platform, the longest job of a run, and a landing waits for the
+  # whole run. `engine` runs cf-engine's and cf-harness's: the dispatcher's tests, N35's
+  # model among them, and the harness's launch tests (about 20 minutes of tests on the Mac,
+  # 16 on Windows, in main's runs of 2026-11-27 to 29); `rest`, every other crate but the
+  # app, cf-e2e and cf-publish (about 21 and 22), so that a crate added to the workspace runs there. Each
+  # builds what it tests, again, about 4 to 6 minutes, and the two share the cache of one
+  # job id. cargo runs the packages' binaries one after another whatever the job, so what a
+  # job runs is what `cargo test --workspace` ran of its packages.
   workspace:
     strategy:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]
+        part: [engine, rest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     steps:
@@ -141,32 +157,17 @@ jobs:
       # Unix-only and build empty on Windows. The black-box suites of
       # crates/cf-e2e run in the daemons' job and the CLI's step, each with a
       # limit of its own; what is left of that crate is the checks' job's.
-      # The limit is a bound over what the step takes on Windows' runner, with a
-      # margin, and `cargo xtask ci-times` fails when a run passes 80 % of it (32
-      # minutes). The step took 17.8 minutes there in the median (13 to 23) until
-      # 2026-10-18, 25 once on 2026-10-19, then grew run after run to 34 (main at
-      # 04bc9d66, 2026-10-21) and was cut at 40 in the Release run of
-      # 3.0.6-alpha.1, in the ledger's replay, which did not grow (203 s in the
-      # median before, 232 after): the clock ran out there. What grew, binary by
-      # binary: the dispatcher's schedule exploring (B5, 2026-10-18, +170 s, more
-      # since), the history viewer (2026-10-21: the daemon's tests +160 s, its
-      # whole-history tests +115 s) and the release commands' tests (2026-10-21,
-      # +60 s). Much of it was the commits of
-      # ledgers made for a test, each a flush on Windows, which wait for no disk
-      # now (cf-ledger's `synchronous`), and the replay of Node's recordings runs
-      # four at a time. On zeewin the binaries took 645 s before and 443 s after;
-      # applied binary by binary to CI's last three runs (30.7 minutes in the
-      # median), that is about 20 minutes: a floor of the saving, as zeewin's disk
-      # is quicker than the runner's. 40 stays, as it was: the slowest of the runs
-      # before the growth (25 minutes) was 1.4 times their median, and 1.4 times 20
-      # is 28, under the 32 the check allows. The runs after this one confirm it (`cargo xtask
-      # ci-times --step "cargo test --workspace" --binaries`). The step is not
-      # split by crate, for now: its job is the longest of Windows' (about 22
-      # minutes in all, 4 of them the build, and xtask's tests 3 to 4 of the
-      # tests' 14), and a part split off would build what it tests again.
+      # The limit is a bound over what a part takes on a runner, with a margin, and
+      # `cargo xtask ci-times` fails when a run passes 80 % of it. What grew until it was
+      # split, binary by binary: the dispatcher's schedule exploring (B5, 2026-10-18), the
+      # history viewer (2026-10-21) and the release commands' tests; the commits of ledgers
+      # made for a test wait for no disk now (cf-ledger's `synchronous`), and the replay of
+      # Node's recordings runs four at a time. To see what grows: `cargo xtask ci-times
+      # --step "cargo test" --binaries`.
       # nextest runs a plant's `cargo test` (tools/xtask's plants), and the plants'
       # own tests run it: built once, then the cache's (~/.cargo/bin).
-      - run: cargo install cargo-nextest --version 0.9.148 --locked
+      - if: matrix.part == 'rest'
+        run: cargo install cargo-nextest --version 0.9.148 --locked
       # On Windows the panes' tests open their consoles with the console host
       # the app ships (conpty.dll and OpenConsole.exe), found beside the build
       # as the Windows runner puts it (`cargo xtask windows`); the key tests
@@ -174,11 +175,68 @@ jobs:
       # (2026-10-27: a mark read as the Alt key carrying it).
       - if: runner.os == 'Windows'
         run: cargo xtask conpty --into app/src-tauri/target/debug
-      # 55 since 3.0.7-alpha.18's first batch: N35's model (400 seeds, one test, 135 s on a quick
-      # Mac) took 13 minutes on a hosted Mac in the dispatcher's own run, and the whole step
-      # finished everything green at 40:00 on the run (45919558645) that the old limit cut.
-      - run: cargo test --workspace --exclude app --exclude cf-e2e
-        timeout-minutes: 55
+      # 45 each: N35's model (400 seeds, one test, 135 s on a quick Mac) took 13 minutes on a
+      # hosted Mac in the dispatcher's own run (45919558645), the engine's part's tests about
+      # 20 and the rest's about 21 to 28 with the build (main's runs of 2026-11-27 to 29).
+      - if: matrix.part == 'engine'
+        run: cargo test -p cf-engine -p cf-harness
+        timeout-minutes: 45
+      - if: matrix.part == 'rest'
+        run: cargo test --workspace --exclude app --exclude cf-e2e --exclude cf-engine --exclude cf-harness --exclude cf-publish
+        timeout-minutes: 45
+
+  # The update feeds' publisher (cf-publish), apart from the workspace's tests, which with
+  # it passed their 55 minutes on both platforms (run 46297867612). All its tests but the
+  # sweep, which is the next job's; nextest, which can leave one test program out.
+  publisher:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: cargo install cargo-nextest --version 0.9.148 --locked
+      # The step took 1.9 to 3.5 minutes and the job 8 to 11 (runs 46309673439 and
+      # 46316779154, caches warm); the limits leave room for a build from nothing.
+      - name: The publisher's tests but its sweep
+        run: cargo nextest run -p cf-publish --no-fail-fast -E 'not binary(bridges_sweep)'
+        timeout-minutes: 10
+
+  # The publisher's sweep (tools/cf-publish/tests/bridges_sweep.rs): every step of the
+  # feeds under a fault at every remote call. On Linux, where the feeds are published from
+  # (feeds.yml): neither the sweep nor the publisher's code does anything by system, and
+  # no Mac runner is held for it (an account has five at once). It took 44 minutes whole on
+  # a Mac, four of its tests at once, so each big test is a shard of its own, and the last
+  # shard is every other test of the file. suites.rs's test holds that each test runs once.
+  sweep:
+    name: sweep (${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: before
+            filter: test(=stable_bridge_before_both_alphas_every_fault_converges)
+          - shard: between
+            filter: test(=stable_bridge_between_the_two_alphas_every_fault_converges)
+          - shard: after
+            filter: test(=stable_bridge_after_both_alphas_every_fault_converges)
+          - shard: close
+            filter: test(=close_under_every_fault_installs_no_other_document_and_the_attended_road_converges)
+          - shard: rest
+            filter: not (test(=stable_bridge_before_both_alphas_every_fault_converges) or test(=stable_bridge_between_the_two_alphas_every_fault_converges) or test(=stable_bridge_after_both_alphas_every_fault_converges) or test(=close_under_every_fault_installs_no_other_document_and_the_attended_road_converges))
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: cargo install cargo-nextest --version 0.9.148 --locked
+      # The slowest shard's step took 45 minutes (run 46316779154; 43 in 46309673439).
+      - name: A shard of the publisher's sweep
+        run: cargo nextest run -p cf-publish --test bridges_sweep --no-fail-fast -E '${{ matrix.filter }}'
+        timeout-minutes: 65
 
   daemons:
     strategy:
@@ -327,17 +385,21 @@ jobs:
   # cases take turns in one process (cf_e2e::serial); nextest runs each in a process of its
   # own, each on a board of its own (a home, a daemon, its ports), 4 at a time: a case mostly
   # waits on its board, and the runners have 3 processors (macOS) and 4 (Windows). 6 at a time
-  # lost cases on Windows (T-1195). Its cases run in thirds, nextest's partitions of them by
-  # count, a job each, so that a third stays under about 6 minutes (T-1207: halves passed it
-  # once the Devin and Codex seats came in). The step's limit is set with a margin until CI's
-  # own runs read it (`cargo xtask ci-times --step "The live matrix"`); suites.rs holds this
-  # job, ci_times' tests its limit.
+  # lost cases on Windows (T-1195). On Windows its cases run in thirds, nextest's partitions of
+  # them by count, a job each (T-1207). On the Mac they run in one job (T-2475): GitHub runs
+  # five Mac jobs at once, a part builds again (about 4 minutes), and the three parts' 8
+  # minutes of cases each fit in one job of under 30. The step's limit is set with a margin
+  # until CI's own runs read it (`cargo xtask ci-times --step "The live matrix"`);
+  # suites.rs holds this job, ci_times' tests its limit.
   live-matrix:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
-        part: ['1/3', '2/3', '3/3']
+        include:
+          - { os: macos-latest, part: '1/1' }
+          - { os: windows-latest, part: '1/3' }
+          - { os: windows-latest, part: '2/3' }
+          - { os: windows-latest, part: '3/3' }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -353,7 +415,7 @@ jobs:
       - run: cargo install cargo-nextest --version 0.9.148 --locked
       - name: The live matrix on the stand-ins
         run: cargo nextest run -p cf-e2e --test live_matrix --no-fail-fast --test-threads 4 --retries 1 --partition count:${{ matrix.part }}
-        timeout-minutes: 20
+        timeout-minutes: 40
       # The reports of the rigs its failed cases left, where the rig writes them: the
       # machine's temp folder, as the daemons' job finds it.
       - name: Where the matrix's rigs keep the reports of its failed cases
@@ -503,7 +565,7 @@ jobs:
   # cancelled or was skipped makes them red and not skipped, which a rule would
   # take for passed.
   gate:
-    needs: [checks, platform-free, workspace, daemons, live-matrix, packaged]
+    needs: [checks, platform-free, workspace, publisher, sweep, daemons, live-matrix, packaged]
     if: always()
     strategy:
       fail-fast: false
