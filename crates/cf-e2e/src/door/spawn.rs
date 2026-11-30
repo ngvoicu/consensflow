@@ -505,7 +505,7 @@ pub fn program_of(
 pub fn update_switches(harness: &str) -> &'static [(&'static str, &'static str)] {
     use crate::live::launcher::{CLAUDE_UPDATES_OFF, MUSE_UPDATES_OFF, PI_UPDATES_OFF};
     match harness {
-        "agy" => &crate::live::launcher::AGY_UPDATES_OFF,
+        "agy" => &crate::live::launcher::AGY_SWITCHES,
         "claude" => &CLAUDE_UPDATES_OFF,
         "muse" => &MUSE_UPDATES_OFF,
         "pi" => &PI_UPDATES_OFF,
@@ -524,8 +524,13 @@ pub fn has_update_switches(program: &Program, env: &[(OsString, OsString)]) -> R
             .find(|(held, _)| held.to_string_lossy().eq_ignore_ascii_case(name))
             .map(|(_, given)| given.as_os_str());
         if given != Some(OsStr::new(value)) {
+            let kept_from = if *name == crate::live::launcher::AGY_LOGIN_IN_FILE.0 {
+                "keeps its login out of the account's Keychain"
+            } else {
+                "keeps it from updating itself"
+            };
             return Err(format!(
-                "{harness}'s program is started without {name}={value}, which keeps it from updating itself"
+                "{harness}'s program is started without {name}={value}, which {kept_from}"
             ));
         }
     }

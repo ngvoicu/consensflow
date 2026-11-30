@@ -211,6 +211,38 @@ fn a_harness_window_without_its_update_switch_is_refused() {
     assert!(spawn::has_update_switches(&Program::Harness("claude"), &env).is_err());
 }
 
+/// agy keeps its login in a file of its home only when told to: without the variable it asks the
+/// account's Keychain through `/usr/bin/security`, so no start of agy's goes without it.
+#[test]
+fn agy_is_never_started_without_its_login_kept_in_a_file() {
+    let updater_only = vars(&[("AGY_CLI_DISABLE_AUTO_UPDATE", "1")]);
+    let refused = spawn::has_update_switches(&Program::Harness("agy"), &updater_only).unwrap_err();
+    assert!(
+        refused.contains("AGY_CLI_FORCE_FILE_TOKEN_STORAGE"),
+        "{refused}"
+    );
+    let env = vars(&[
+        ("AGY_CLI_DISABLE_AUTO_UPDATE", "1"),
+        ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1"),
+    ]);
+    assert_eq!(
+        spawn::has_update_switches(&Program::Harness("agy"), &env),
+        Ok(())
+    );
+    // A start of the door's own gives it.
+    let made = made("k3-agy-file-").unwrap();
+    let program = made.path().join("agy");
+    crate::door::write_executable(&program, "#!/bin/sh\n").unwrap();
+    let env = crate::process::Run::harness("agy", &program)
+        .environment()
+        .unwrap();
+    assert!(
+        env.iter()
+            .any(|(name, value)| name == "AGY_CLI_FORCE_FILE_TOKEN_STORAGE" && value == "1"),
+        "{env:?}"
+    );
+}
+
 #[test]
 fn a_window_asked_with_another_home_or_with_a_home_taken_away_is_not_opened() {
     let root = made("k3-window-").unwrap();
