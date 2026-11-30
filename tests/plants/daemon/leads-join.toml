@@ -36,3 +36,85 @@ runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher"
 file = "crates/cf-engine/src/copies/feature.rs"
 find = "        Ok(Some(failed.why.words()))\n"
 replace = "        Ok(Some(failed.why.words()).filter(|_| false))\n"
+
+[[plant]]
+name = "leads join: an opening makes no copy"
+meant = "a_feature_opened_has_its_copy_made_before_the_open_answers_and_its_tasks_start_from_it"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_feature_opened_has_its_copy_made_before_the_open_answers_and_its_tasks_start_from_it"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/feature.rs"
+find = '''        let Some((copy, _)) = unmade else {
+'''
+replace = '''        let Some((copy, _)) = unmade.filter(|_| false) else {
+'''
+
+[[plant]]
+name = "leads join: what is known before an opening is not asked"
+meant = "a_feature_whose_copy_cannot_even_be_begun_writes_nothing"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_feature_whose_copy_cannot_even_be_begun_writes_nothing"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/feature.rs"
+find = '''        if feature.no_copy_because.is_none() {
+'''
+replace = '''        if feature.no_copy_because.is_some() {
+'''
+
+[[plant]]
+name = "leads join: a failed making leaves the feature at work"
+meant = "a_making_that_fails_after_the_open_was_written_fails_the_feature_and_keeps_its_row"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_making_that_fails_after_the_open_was_written_fails_the_feature_and_keeps_its_row"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/feature.rs"
+find = '''                .fail_unmade_feature(project.id, task.number, &reason)?;
+'''
+replace = '''                .unmade_feature_copy(project.id, task.number)?;
+'''
+
+[[plant]]
+name = "leads join: a lead's first brief goes with no copy made"
+meant = "a_handed_features_copy_is_made_before_its_brief_is_given"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_handed_features_copy_is_made_before_its_brief_is_given"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/windows.rs"
+find = '''            if !self.ready_for_feature(participant, first).await? {
+'''
+replace = '''            if first.id < 0 && !self.ready_for_feature(participant, first).await? {
+'''
+
+[[plant]]
+name = "leads join: a brief to a lead's window goes with no copy made"
+meant = "a_second_feature_handed_to_a_lead_at_its_window_has_its_copy_made_before_its_brief"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_second_feature_handed_to_a_lead_at_its_window_has_its_copy_made_before_its_brief"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/deliveries.rs"
+find = '''            if !self.ready_for_feature(participant, &message).await? {
+'''
+replace = '''            if message.id < 0 && !self.ready_for_feature(participant, &message).await? {
+'''
+
+[[plant]]
+name = "leads join: a handed feature that has no copy is told all the same"
+meant = "a_handed_feature_whose_copy_cannot_be_made_fails_and_its_brief_is_never_given"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_handed_feature_whose_copy_cannot_be_made_fails_and_its_brief_is_never_given"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/feature.rs"
+find = '''            self.changed();
+            return Ok(false);
+'''
+replace = '''            self.changed();
+            return Ok(true);
+'''
+
+[[plant]]
+name = "leads join: cf feature open writes the rows itself"
+meant = "a_feature_is_opened_by_the_engine_which_makes_its_copy"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "a_feature_is_opened_by_the_engine_which_makes_its_copy"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/tasks.rs"
+find = '''    // A refusal too may have written: a feature that failed in its making is on the board.
+    (context.kick)();
+    let task = opened?;
+'''
+replace = '''    let task = opened?;
+    (context.kick)();
+'''

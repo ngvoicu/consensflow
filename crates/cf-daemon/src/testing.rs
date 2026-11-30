@@ -134,6 +134,10 @@ pub struct Scene {
     pub specs_folder: Rc<RefCell<Option<String>>>,
     /// Why the scene's engine says a feature can have no copy: none, where it can.
     pub no_copy_because: Rc<RefCell<Option<String>>>,
+    /// The features the scene's engine was asked to open, and the refusal it answers with
+    /// where a test gives one.
+    pub openings: Rc<RefCell<Vec<cf_ledger::NewFeature>>>,
+    pub opening_refusal: Rc<RefCell<Option<cf_base::refusal::Refusal>>>,
     /// The complete ordinary specs section the scene's engine supplies.
     pub ordinary_specs: Rc<RefCell<Option<String>>>,
     /// The chief's window's token.
@@ -307,6 +311,13 @@ pub fn scene() -> Scene {
     let finishing = (Rc::clone(&finishings), Rc::clone(&ledger));
     let specs_folder: Rc<RefCell<Option<String>>> = Rc::default();
     let no_copy_because: Rc<RefCell<Option<String>>> = Rc::default();
+    let openings: Rc<RefCell<Vec<cf_ledger::NewFeature>>> = Rc::default();
+    let opening_refusal: Rc<RefCell<Option<cf_base::refusal::Refusal>>> = Rc::default();
+    let opens = (
+        Rc::clone(&ledger),
+        Rc::clone(&openings),
+        Rc::clone(&opening_refusal),
+    );
     let ordinary_specs: Rc<RefCell<Option<String>>> = Rc::default();
     let context = Rc::new(Context {
         ledger,
@@ -337,6 +348,31 @@ pub fn scene() -> Scene {
                 Box::pin(async move { Ok(because) })
             })
         },
+        // The scene's engine makes no copy: it writes the rows.
+        opening: Rc::new(move |project, feature| {
+            let (ledger, asked, refusal) = (
+                Rc::clone(&opens.0),
+                Rc::clone(&opens.1),
+                Rc::clone(&opens.2),
+            );
+            Box::pin(async move {
+                asked.borrow_mut().push(feature.clone());
+                if let Some(refusal) = refusal.borrow().clone() {
+                    return Err(refusal);
+                }
+                ledger
+                    .borrow_mut()
+                    .open_feature(project, &feature)
+                    .map_err(|failed| match failed {
+                        cf_ledger::LedgerError::Refused(refusal) => refusal,
+                        other => cf_base::refusal::Refusal::with_status(
+                            "ledger-failed",
+                            other.to_string(),
+                            500,
+                        ),
+                    })
+            })
+        }),
         held: {
             let finishings = Rc::clone(&finishings);
             Rc::new(move |participant| {
@@ -372,6 +408,8 @@ pub fn scene() -> Scene {
         finishings,
         specs_folder,
         no_copy_because,
+        openings,
+        opening_refusal,
         ordinary_specs,
         project,
         chief,

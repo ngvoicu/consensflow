@@ -197,17 +197,20 @@ async fn open_feature(
     let text = |name: &str| body.get(name).and_then(Value::as_str).map(str::to_owned);
     let handle = caller.participant.handle.clone();
     let no_copy_because = (context.copies_because)(caller.project.id).await?;
-    let task = context.ledger.borrow_mut().open_feature(
+    let opened = (context.opening)(
         caller.project.id,
-        &cf_ledger::NewFeature {
+        cf_ledger::NewFeature {
             owner: handle.clone(),
             requester: handle,
             title: text("title"),
             brief: text("body").unwrap_or_default(),
             no_copy_because,
         },
-    )?;
+    )
+    .await;
+    // A refusal too may have written: a feature that failed in its making is on the board.
     (context.kick)();
+    let task = opened?;
     Ok(Answer::created(
         json!({ "task": value(&TaskSummary::from(&task))? }),
     ))

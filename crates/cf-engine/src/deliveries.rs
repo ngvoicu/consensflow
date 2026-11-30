@@ -648,6 +648,12 @@ impl Dispatcher {
         record: &Rc<Record>,
         message: MessageView,
     ) -> Result<(), EngineError> {
+        // A handed feature's brief waits for its copy.
+        if let Some(participant) = &self.participant_of(record)? {
+            if !self.ready_for_feature(participant, &message).await? {
+                return Ok(());
+            }
+        }
         let (Some(window), Some(pane)) = self.window_of(record) else {
             return Ok(());
         };

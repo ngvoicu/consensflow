@@ -169,23 +169,23 @@ impl World {
             .join("\n")
     }
 
-    /// A feature of the chief's own, with its copy's row, as `cf feature open` makes it.
+    /// A feature of the chief's own with its copy's row, named by nothing: opened in the
+    /// ledger alone, its copy made by the first window that opens in it.
     fn feature(&self) -> i64 {
-        let number = self
-            .context
-            .create_task(
+        self.context
+            .ledger
+            .borrow_mut()
+            .open_feature(
                 self.project.id,
-                NewTask {
-                    from: "chief".to_owned(),
-                    to: Some("chief".to_owned()),
-                    body: "A feature".to_owned(),
-                    ..NewTask::default()
+                &cf_ledger::NewFeature {
+                    owner: "chief".to_owned(),
+                    requester: "chief".to_owned(),
+                    brief: "A feature".to_owned(),
+                    ..cf_ledger::NewFeature::default()
                 },
             )
-            .task
-            .number;
-        make_feature(&self.context.ledger.borrow(), self.project.id, number, true);
-        number
+            .unwrap()
+            .number
     }
 
     fn under(&self, pool: &str, feature: i64, needs: &[u64]) -> i64 {
@@ -871,11 +871,12 @@ fn a_need_of_a_feature_that_landed_is_judged_by_what_it_landed() {
     );
     // A feature's own folder records a need of work outside the feature (step 16).
     let integrator = world.under("integrator", feature, &[u64::try_from(other).unwrap()]);
+    let chief = world.context.id(world.project.id, "chief");
     world
         .context
         .ledger
         .borrow_mut()
-        .record_finished(world.project.id, other, "Done", (0, 0))
+        .record_result_by(world.project.id, other, chief, "Done")
         .unwrap();
     world.context.accept_if_done(world.project.id, other);
     world.pass();
@@ -1694,5 +1695,276 @@ fn why_a_project_can_have_no_copy_is_what_git_says_of_its_folder() {
         world.copies_because().as_deref(),
         Some("the project's folder is no git repository's root")
     );
+    world.context.close();
+}
+
+impl World {
+    /// `cf feature open` by the chief, as the daemon asks the engine.
+    fn open_feature(&self) -> Result<cf_ledger::TaskView, cf_base::refusal::Refusal> {
+        let (dispatcher, project) = (Rc::clone(&self.context.dispatcher), self.project.id);
+        let feature = cf_ledger::NewFeature {
+            owner: "chief".to_owned(),
+            requester: "chief".to_owned(),
+            brief: "Resume".to_owned(),
+            ..cf_ledger::NewFeature::default()
+        };
+        self.context
+            .run(async move { dispatcher.open_feature(project, feature).await })
+            .map_err(|failed| failed.refusal())
+    }
+
+    /// A task of a worker's, under `feature`.
+    fn task_under(&self, feature: i64) -> i64 {
+        self.context
+            .create_task(
+                self.project.id,
+                NewTask {
+                    from: "chief".to_owned(),
+                    pool: Some("worker".to_owned()),
+                    tier: Some("standard".to_owned()),
+                    feature: Some(feature),
+                    body: "Do the work".to_owned(),
+                    ..NewTask::default()
+                },
+            )
+            .task
+            .number
+    }
+
+    /// The copy of feature `number`, as the ledger has it.
+    fn feature_copy(&self, number: i64) -> Option<CopyRow> {
+        let ledger = self.context.ledger.borrow();
+        let task = ledger.task(self.project.id, number).unwrap().unwrap().task;
+        let copy = task.feature.expect("a feature").copy?;
+        ledger
+            .copies(self.project.id)
+            .unwrap()
+            .into_iter()
+            .find(|row| row.task_number == copy.task)
+    }
+
+    /// A lead, and the number of a feature the chief hands it.
+    fn hand(&self) -> (String, i64) {
+        let lead = self
+            .context
+            .ledger
+            .borrow_mut()
+            .add_lead(
+                self.project.id,
+                &NewLead {
+                    harness: "claude-code".to_owned(),
+                    model: None,
+                    effort: None,
+                    model_name: None,
+                    scope: "the pages".to_owned(),
+                    own_hands: false,
+                },
+            )
+            .unwrap()
+            .handle;
+        let number = self
+            .context
+            .create_task(
+                self.project.id,
+                NewTask {
+                    from: "chief".to_owned(),
+                    to: Some(lead.clone()),
+                    handed: true,
+                    body: "Build the pages".to_owned(),
+                    ..NewTask::default()
+                },
+            )
+            .task
+            .number;
+        (lead, number)
+    }
+
+    fn rows(&self, sql: &str) -> i64 {
+        self.context
+            .ledger
+            .borrow()
+            .sqlite()
+            .query_row(sql, [], |row| row.get(0))
+            .unwrap()
+    }
+}
+
+#[test]
+fn a_feature_opened_has_its_copy_made_before_the_open_answers_and_its_tasks_start_from_it() {
+    let world = world_of("claude-code", |repo| {
+        write(repo, "CLAUDE.md", "rules\n");
+    });
+    let opened = world.open_feature().unwrap();
+    let number = opened.number;
+    let copy = world.feature_copy(number).unwrap();
+    assert!(copy.made_at.is_some(), "{copy:?}");
+    let folder = PathBuf::from(copy.folder.unwrap());
+    assert_eq!(branch(&folder), format!("cf/T-{number}"));
+    assert!(folder.join("CLAUDE.md").exists());
+    let shown = opened.feature.unwrap().copy.unwrap();
+    assert!(shown.made_at.is_some(), "the answer names the made copy");
+
+    write(&folder, "feature.txt", "x\n");
+    commit(&folder, "on the feature");
+    let worker = world.task_under(number);
+    world.pass();
+    assert_eq!(world.state(worker), "working", "{}", world.thread(worker));
+    assert_eq!(head(&world.folder(worker)), head(&folder));
+    world.context.close();
+}
+
+#[test]
+fn a_feature_whose_copy_cannot_even_be_begun_writes_nothing() {
+    let world = world();
+    world
+        .context
+        .copies
+        .keep_in(&world.repo.join(".consensflow").join("copies"));
+    let refused = world.open_feature().unwrap_err();
+    assert_eq!((refused.code, refused.status), ("copy-failed", 409));
+    assert!(
+        refused.message.contains("CONSENSFLOW_HOME"),
+        "{}",
+        refused.message
+    );
+    for table in ["task", "feature", "copy"] {
+        assert_eq!(
+            world.rows(&format!("SELECT COUNT(*) FROM {table}")),
+            0,
+            "{table}"
+        );
+    }
+    assert!(!world.repo.join(".consensflow").exists());
+    world.context.close();
+}
+
+#[test]
+fn a_making_that_fails_after_the_open_was_written_fails_the_feature_and_keeps_its_row() {
+    let world = world();
+    *world.context.copies.broken.borrow_mut() = Some("add".to_owned());
+    let refused = world.open_feature().unwrap_err();
+    assert_eq!((refused.code, refused.status), ("copy-failed", 409));
+    assert!(
+        refused
+            .message
+            .starts_with("T-1 is on the board as failed: its copy could not be made ready"),
+        "{}",
+        refused.message
+    );
+    assert!(!refused.message.contains("broken for the test"));
+    assert_eq!(world.state(1), "failed");
+    let copy = world.feature_copy(1).unwrap();
+    assert_eq!(copy.branch.as_deref(), Some("cf/T-1"));
+    assert!(copy.folder.is_some() && copy.made_at.is_none(), "{copy:?}");
+    // Nothing is reused: the next feature takes the next number.
+    *world.context.copies.broken.borrow_mut() = None;
+    assert_eq!(world.open_feature().unwrap().number, 2);
+    world.context.close();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_carry_that_fails_part_way_leaves_the_folder_the_row_names() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let world = world_of("claude-code", |repo| {
+        write(repo, "CLAUDE.md", "rules\n");
+    });
+    let unreadable = world.repo.join("CLAUDE.md");
+    std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0)).unwrap();
+    let refused = world.open_feature().unwrap_err();
+    std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(refused.code, "copy-failed", "{}", refused.message);
+    assert_eq!(world.state(1), "failed");
+    let copy = world.feature_copy(1).unwrap();
+    assert!(PathBuf::from(copy.folder.unwrap()).is_dir());
+    assert_eq!(
+        git(&world.repo, &["branch", "--list", "cf/T-1"]).trim_start_matches(['*', '+', ' ']),
+        "cf/T-1"
+    );
+    world.context.close();
+}
+
+#[test]
+fn a_handed_features_copy_is_made_before_its_brief_is_given() {
+    let world = world();
+    let (lead, number) = world.hand();
+    assert!(world.feature_copy(number).unwrap().made_at.is_none());
+    world.pass();
+    let copy = world.feature_copy(number).unwrap();
+    assert!(copy.made_at.is_some(), "{copy:?}");
+    assert_eq!(world.state(number), "working", "{}", world.thread(number));
+    // The lead's window works in the project's folder, and the feature's by its path.
+    assert_eq!(
+        world.opened_in(&lead).pop().unwrap(),
+        world.repo.to_string_lossy()
+    );
+    world.context.close();
+}
+
+#[test]
+fn a_handed_feature_whose_copy_cannot_be_made_fails_and_its_brief_is_never_given() {
+    let world = world();
+    *world.context.copies.broken.borrow_mut() = Some("add".to_owned());
+    let (lead, number) = world.hand();
+    world.pass();
+    assert_eq!(world.state(number), "failed", "{}", world.thread(number));
+    assert!(world.opened_in(&lead).is_empty(), "no window for the brief");
+    let told = world.told_chief();
+    assert!(told.contains("its copy could not be made ready"), "{told}");
+    assert!(!told.contains("broken for the test"), "{told}");
+    world.context.close();
+}
+
+#[test]
+fn a_failed_feature_sent_back_has_its_copy_made_before_it_is_told() {
+    let world = world();
+    *world.context.copies.broken.borrow_mut() = Some("add".to_owned());
+    world.open_feature().unwrap_err();
+    *world.context.copies.broken.borrow_mut() = None;
+    world
+        .context
+        .ledger
+        .borrow_mut()
+        .reopen_task(world.project.id, 1, "chief", "Try again")
+        .unwrap();
+    world.pass();
+    let copy = world.feature_copy(1).unwrap();
+    assert!(copy.made_at.is_some(), "{copy:?}");
+    assert_eq!(world.state(1), "working", "{}", world.thread(1));
+    world.context.close();
+}
+
+#[test]
+fn a_second_feature_handed_to_a_lead_at_its_window_has_its_copy_made_before_its_brief() {
+    let world = world();
+    let (lead, first) = world.hand();
+    world.pass();
+    world.context.adapter.answer(&lead, "Taken.");
+    world.pass();
+    assert_eq!(world.opened_in(&lead).len(), 1);
+    let second = world
+        .context
+        .create_task(
+            world.project.id,
+            NewTask {
+                from: "chief".to_owned(),
+                to: Some(lead.clone()),
+                handed: true,
+                body: "Build the rest".to_owned(),
+                ..NewTask::default()
+            },
+        )
+        .task
+        .number;
+    assert_ne!(first, second);
+    world.pass();
+    world.pass();
+    assert!(
+        world.context.task(world.project.id, second).messages[0].state != "queued",
+        "{:?}",
+        world.context.task(world.project.id, second).messages
+    );
+    assert!(world.feature_copy(second).unwrap().made_at.is_some());
+    assert_eq!(world.opened_in(&lead).len(), 1, "the same window");
     world.context.close();
 }

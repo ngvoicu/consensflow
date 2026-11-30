@@ -213,6 +213,7 @@ fn tooling(scene: &Scene, on: bool) -> Rc<context::Context> {
         changed: Rc::clone(&given.changed),
         finish: Rc::clone(&given.finish),
         copies_because: Rc::clone(&given.copies_because),
+        opening: Rc::clone(&given.opening),
         held: Rc::clone(&given.held),
         closing: given.closing.clone(),
         log: Rc::clone(&given.log),

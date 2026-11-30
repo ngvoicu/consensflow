@@ -157,6 +157,27 @@ pub(crate) fn handed_to(
     })
 }
 
+/// The copy of feature `number` that is not made yet, and its owner's handle; none for any
+/// other task, a feature with no branch, and one whose copy is made.
+pub(crate) fn unmade_copy(
+    store: &Store,
+    project: i64,
+    number: i64,
+) -> Result<Option<(i64, String)>, LedgerError> {
+    Ok(store
+        .db
+        .query_row(
+            "SELECT c.id, p.handle FROM task t
+               JOIN feature f ON f.task_id = t.id
+               JOIN copy c ON c.id = f.copy_id
+               JOIN participant p ON p.id = t.assignee_id
+              WHERE t.project_id = ? AND t.number = ? AND c.made_at IS NULL",
+            params![project, number],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?)
+}
+
 /// Whether task `id` is a feature.
 pub(crate) fn is_feature(store: &Store, id: i64) -> Result<bool, LedgerError> {
     Ok(store

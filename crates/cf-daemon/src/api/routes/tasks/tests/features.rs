@@ -276,3 +276,38 @@ async fn a_feature_of_a_project_that_can_have_no_copy_says_why_however_it_is_mad
         assert!(feature.get("copy").is_none(), "T-{number}: {feature}");
     }
 }
+
+#[tokio::test]
+async fn a_feature_is_opened_by_the_engine_which_makes_its_copy() {
+    let scene = scene();
+    let (handle, token) = lead(&scene);
+    *scene.no_copy_because.borrow_mut() = Some("the repository has submodules".to_owned());
+    let number = open(&scene, &token).await;
+    assert_eq!(
+        scene.openings.borrow().as_slice(),
+        [cf_ledger::NewFeature {
+            owner: handle.clone(),
+            requester: handle,
+            title: None,
+            brief: "Resume\nKeep the draft".to_owned(),
+            no_copy_because: Some("the repository has submodules".to_owned()),
+        }]
+    );
+    assert!(number > 0);
+
+    // What the engine refuses, the command is answered with, and the board is told: a
+    // feature may stand there as failed.
+    *scene.opening_refusal.borrow_mut() = Some(cf_base::refusal::Refusal::with_status(
+        "copy-failed",
+        "T-9 is on the board as failed: its copy could not be made ready: git did not make it",
+        409,
+    ));
+    let kicks = scene.kicks.get();
+    let said = post(&scene, &token, r#"{"openFeature":true,"body":"x"}"#).await;
+    assert_eq!(said.0, 409, "{said:?}");
+    assert!(
+        said.1.to_string().contains("is on the board as failed"),
+        "{said:?}"
+    );
+    assert_eq!(scene.kicks.get(), kicks + 1);
+}

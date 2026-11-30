@@ -10,7 +10,7 @@ use cf_base::refusal::Refusal;
 use cf_engine::runtime::begin;
 use cf_engine::Dispatcher;
 
-use crate::api::context::{CopiesBecause, Finishing};
+use crate::api::context::{CopiesBecause, Finishing, Opening};
 use crate::seams::DaemonSpawn;
 
 /// The API's finishing of a task (`cf task finish`): the engine's answer once `engine`
@@ -50,6 +50,28 @@ pub(super) fn copies_because(
                 return Err(starting());
             };
             let begun = begin(&*spawn, async move { engine.copies_because(project).await }).await;
+            begun.await.map_err(|failed| failed.refusal())
+        })
+    })
+}
+
+/// The API's `cf feature open` ([`Opening`]): begun apart from the request, so that a `cf`
+/// that gives up waiting stops no making half way.
+pub(super) fn opening(
+    engine: &Rc<OnceCell<Rc<Dispatcher>>>,
+    spawn: &Rc<DaemonSpawn>,
+) -> Rc<Opening> {
+    let (engine, spawn) = (Rc::clone(engine), Rc::clone(spawn));
+    Rc::new(move |project, feature| {
+        let (engine, spawn) = (engine.get().cloned(), Rc::clone(&spawn));
+        Box::pin(async move {
+            let Some(engine) = engine else {
+                return Err(starting());
+            };
+            let begun = begin(&*spawn, async move {
+                engine.open_feature(project, feature).await
+            })
+            .await;
             begun.await.map_err(|failed| failed.refusal())
         })
     })

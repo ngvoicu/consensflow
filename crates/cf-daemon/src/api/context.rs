@@ -15,9 +15,9 @@ use std::rc::Rc;
 use cf_base::refusal::Refusal;
 use cf_engine::Finished;
 use cf_harness::contract::Work;
-use cf_ledger::Ledger;
+use cf_ledger::{Ledger, NewFeature};
 use cf_proto::cf_word::CfWord;
-use cf_proto::ledger::{ParticipantView, ProjectView};
+use cf_proto::ledger::{ParticipantView, ProjectView, TaskView};
 use tokio::sync::watch;
 
 use super::credentials::Credentials;
@@ -86,6 +86,11 @@ pub type Holding = dyn Fn(i64) -> Option<(i64, usize, usize)>;
 /// where it can: what git says of the project's folder, which only the engine asks.
 pub type CopiesBecause = dyn Fn(i64) -> Work<'static, Result<Option<String>, Refusal>>;
 
+/// `cf feature open`, which only the engine can make: the ledger's rows and the feature's
+/// copy (`opening(project, feature)`). It answers with the feature, or with why none was
+/// opened, or with the one it opened and then failed.
+pub type Opening = dyn Fn(i64, NewFeature) -> Work<'static, Result<TaskView, Refusal>>;
+
 /// What every handler of the agents' API is given.
 pub struct Context {
     /// The board's record: `borrow()` to read, `borrow_mut()` to write, for
@@ -103,6 +108,8 @@ pub struct Context {
     pub finish: Rc<Finishing>,
     /// Why a project's features can have no copy ([`CopiesBecause`]).
     pub copies_because: Rc<CopiesBecause>,
+    /// A feature opened with its copy made ([`Opening`]).
+    pub opening: Rc<Opening>,
     /// What the engine holds a window's task in the background for ([`Holding`]).
     pub held: Rc<Holding>,
     pub closing: Closing,

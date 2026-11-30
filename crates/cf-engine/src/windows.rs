@@ -711,6 +711,11 @@ impl Dispatcher {
         participant: &ParticipantView,
         message: Option<MessageView>,
     ) -> Result<(), EngineError> {
+        if let Some(first) = &message {
+            if !self.ready_for_feature(participant, first).await? {
+                return Ok(());
+            }
+        }
         // A window whose open went unanswered is ended before another opens; until the
         // host says it has, the launch waits for the next step.
         if !self.end_abandoned(record).await? {

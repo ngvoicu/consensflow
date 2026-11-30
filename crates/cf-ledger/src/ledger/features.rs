@@ -16,6 +16,27 @@ impl Ledger {
         features::open_feature(&mut self.store, project, feature)
     }
 
+    /// The copy of feature `number` that is not made yet, and its owner's handle.
+    pub fn unmade_feature_copy(
+        &self,
+        project: i64,
+        number: i64,
+    ) -> Result<Option<(i64, String)>, LedgerError> {
+        features::unmade_copy(&self.store, project, number)
+    }
+
+    /// A feature its owner opened whose copy could not be made after it was written: it
+    /// fails, `reason` on its thread, and its row and its copy's stay, naming what git made.
+    /// Nobody is told: the command that opened it answers with the failure.
+    pub fn fail_unmade_feature(
+        &mut self,
+        project: i64,
+        number: i64,
+        reason: &str,
+    ) -> Result<TaskView, LedgerError> {
+        crate::tasks::fail_task(&mut self.store, project, number, reason)
+    }
+
     /// Notes a decision on a feature's thread (`cf feature decide`), delivered to nobody.
     pub fn decide_on_feature(
         &mut self,
