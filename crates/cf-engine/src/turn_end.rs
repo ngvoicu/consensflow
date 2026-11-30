@@ -552,7 +552,11 @@ impl Dispatcher {
         }) {
             self.report_turn_on_open_question(project, participant, thread, observed, watching)?;
         }
-        let Some(thread) = task.filter(|thread| thread.task.state == "working" && !waiting) else {
+        // A coordinator's window is never collected for a feature, at a pass, at a look for
+        // its quota or at its exit: only its owner's `cf task done` finishes one.
+        let Some(thread) = task.filter(|thread| {
+            thread.task.state == "working" && !waiting && thread.task.feature.is_none()
+        }) else {
             record.held.borrow_mut().drop_hold();
             if observed.failed {
                 self.tell_failed_turn(project, participant, record, observed)
