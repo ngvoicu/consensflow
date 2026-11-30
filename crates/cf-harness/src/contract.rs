@@ -326,8 +326,13 @@ pub struct Launch<'a> {
     /// `chief`, or a member's role as `cf_ledger::roles` names it: `worker`, `frontend`,
     /// `architect`, `researcher`, `advisor`, `reviewer`, `tester`, `integrator` or `designer`.
     pub role: &'a str,
-    /// The project's folder, where the window opens.
+    /// The folder the window opens in: the project's, or the copy its session works in.
     pub directory: &'a str,
+    /// Further folders of the window besides `directory`, which it works in by their paths:
+    /// a coordinator's, the folder the project's copies are in, where the project has a lead
+    /// or a feature; none for every other window. Each adapter gives them to its harness in the
+    /// harness's own way, or does nothing: every harness runs with its full permission.
+    pub also: &'a [&'a str],
     /// The conversation to open again, when the participant has one.
     pub resume: Option<&'a str>,
     /// The program of the participant's last window was proven gone when that

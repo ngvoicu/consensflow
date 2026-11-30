@@ -24,6 +24,7 @@ use serde_json::{json, Value};
 use super::adapter::FakeAdapter;
 use super::adapters::{FakeAdapters, FakeRecords};
 use super::background::FakeBackground;
+use super::copies::FakeCopies;
 use super::executor::Answer;
 use super::host::FakeHost;
 use super::operations::{answer, nothing};
@@ -152,6 +153,8 @@ pub struct Context {
     pub credentials: Rc<FakeCredentials>,
     /// What the machine says of computer use: none of it, unless a test says so.
     pub computer_use: Rc<FakeComputerUse>,
+    /// The machine that makes copies: no git at all, unless a test keeps copies somewhere.
+    pub copies: Rc<FakeCopies>,
     pub dispatcher: Rc<Dispatcher>,
     /// What the engine is made with, for the engines a restart makes.
     pub(super) seams: Seams,
@@ -250,6 +253,7 @@ impl Context {
             forgotten: RefCell::new(Vec::new()),
         });
         let computer_use = Rc::new(FakeComputerUse::default());
+        let copies = Rc::new(FakeCopies::default());
         let launch_ids = Rc::new(CountingLaunchIds::default());
         let credentials = Rc::new(FakeCredentials {
             recorder: recorder.clone(),
@@ -274,6 +278,7 @@ impl Context {
             launch_files: Rc::clone(&launch_files) as Rc<_>,
             spawn: Rc::clone(&executor) as Rc<_>,
             computer_use: Rc::clone(&computer_use) as Rc<_>,
+            copies: Rc::clone(&copies) as Rc<_>,
             limits: Limits {
                 arrival_ms: 30_000,
                 launch_ms: 120_000,
@@ -316,6 +321,7 @@ impl Context {
             launch_ids,
             credentials,
             computer_use,
+            copies,
             dispatcher,
             seams,
             restarted: RefCell::new(Vec::new()),

@@ -1,0 +1,1007 @@
+//! A copy made when its first window opens, and the window opened in it (leads step 17: D1a's
+//! C05 for the leads' features). Real git, on repositories made in temporary folders, and the
+//! engine's own fakes for the harnesses. Held to no trace: Node made no copy.
+
+use std::path::{Path, PathBuf};
+
+use cf_engine::testing::{commit, git, git_in, repository, write, Context, Made};
+use cf_ledger::testing::{make_feature, put_brought, put_landed, put_of, put_under, switch_copies};
+use cf_ledger::{CopyRow, NewLead, NewTask, ProjectView};
+use cf_proto::agents::Harness;
+use serde_json::json;
+use tempfile::TempDir;
+
+/// A project in a repository of its own, its copies kept beside it, its one member a worker
+/// (and integrator and reviewer) of `harness`, and its chief's window up.
+struct World {
+    context: Context,
+    project: ProjectView,
+    repo: PathBuf,
+    root: PathBuf,
+    dir: TempDir,
+}
+
+fn all() -> Vec<&'static str> {
+    Harness::ALL.into_iter().map(Harness::kind).collect()
+}
+
+fn world_of(harness: &str, prepare: impl FnOnce(&Path)) -> World {
+    let context = Context::made(Made {
+        harnesses: all(),
+        ..Made::default()
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let repo = repository(dir.path(), "app");
+    prepare(&repo);
+    let root = cf_base::file::real_path(dir.path()).join("copies");
+    context.copies.keep_in(&root);
+    let member = |role: &str| json!({ "agent": "zeus", "harness": harness, "role": role, "tier": "standard" });
+    let project = cf_ledger::testing::without_the_slot_rule(|| {
+        context.open_project(json!({
+            "directory": repo.to_string_lossy(),
+            "name": "app",
+            "chief": { "harness": harness, "model": "apollo" },
+            "staff": [member("worker"), member("integrator"), member("reviewer")],
+        }))
+    })
+    .unwrap()
+    .unwrap();
+    context.settle();
+    World {
+        context,
+        project,
+        repo,
+        root,
+        dir,
+    }
+}
+
+fn world() -> World {
+    world_of("claude-code", |_| {})
+}
+
+impl World {
+    /// The switch of copies on, for work under no feature.
+    fn on(self) -> Self {
+        switch_copies(&self.context.ledger.borrow(), self.project.id, true);
+        self
+    }
+
+    /// A task of `pool` from the chief, needing `needs`, as the board holds it.
+    fn add(&self, pool: &str, needs: &[u64]) -> i64 {
+        self.context
+            .create_task(
+                self.project.id,
+                NewTask {
+                    from: "chief".to_owned(),
+                    pool: Some(pool.to_owned()),
+                    tier: Some("standard".to_owned()),
+                    needs: needs.to_vec(),
+                    body: "Do the work".to_owned(),
+                    ..NewTask::default()
+                },
+            )
+            .task
+            .number
+    }
+
+    /// Passes until nothing more happens.
+    fn pass(&self) {
+        for _ in 0..3 {
+            self.context.pass().unwrap();
+            self.context.settle();
+        }
+    }
+
+    /// The session task `number` is with.
+    fn session(&self, number: i64) -> String {
+        self.context
+            .task(self.project.id, number)
+            .task
+            .assignee
+            .unwrap_or_else(|| panic!("T-{number} has no window"))
+    }
+
+    /// The folders every window of `handle` opened in, oldest first.
+    fn opened_in(&self, handle: &str) -> Vec<String> {
+        let pane = format!("p{}-{handle}", self.project.id);
+        self.context
+            .host
+            .opened()
+            .into_iter()
+            .filter(|open| open.pane.id == pane)
+            .map(|open| open.cwd)
+            .collect()
+    }
+
+    /// The folder the window of task `number` last opened in.
+    fn folder(&self, number: i64) -> PathBuf {
+        let handle = self.session(number);
+        PathBuf::from(
+            self.opened_in(&handle)
+                .pop()
+                .unwrap_or_else(|| panic!("no window of @{handle}")),
+        )
+    }
+
+    /// What the adapter was asked to prepare for `handle`, last.
+    fn prepared(&self, handle: &str) -> serde_json::Value {
+        self.context
+            .adapter
+            .prepared()
+            .into_iter()
+            .rfind(|launch| launch["participant"]["handle"] == handle)
+            .unwrap_or_else(|| panic!("no launch of @{handle}"))
+    }
+
+    fn copy_of(&self, number: i64) -> CopyRow {
+        let handle = self.session(number);
+        let participant = self.context.id(self.project.id, &handle);
+        let ledger = self.context.ledger.borrow();
+        let id = ledger.participant_copy(participant).unwrap().unwrap();
+        ledger.copy(id).unwrap()
+    }
+
+    fn state(&self, number: i64) -> String {
+        self.context.task(self.project.id, number).task.state
+    }
+
+    /// Every message of task `number`'s thread, as one text.
+    fn thread(&self, number: i64) -> String {
+        self.context
+            .task(self.project.id, number)
+            .messages
+            .iter()
+            .map(|message| message.body.clone())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// What the chief was told.
+    fn told_chief(&self) -> String {
+        let chief = self.context.id(self.project.id, "chief");
+        self.context
+            .inbox(chief)
+            .into_iter()
+            .map(|message| message.body)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// A feature of the chief's own, with its copy's row, as `cf feature open` makes it.
+    fn feature(&self) -> i64 {
+        let number = self
+            .context
+            .create_task(
+                self.project.id,
+                NewTask {
+                    from: "chief".to_owned(),
+                    to: Some("chief".to_owned()),
+                    body: "A feature".to_owned(),
+                    ..NewTask::default()
+                },
+            )
+            .task
+            .number;
+        make_feature(&self.context.ledger.borrow(), self.project.id, number, true);
+        number
+    }
+
+    fn under(&self, pool: &str, feature: i64, needs: &[u64]) -> i64 {
+        let number = self.add(pool, needs);
+        put_under(
+            &self.context.ledger.borrow(),
+            self.project.id,
+            number,
+            feature,
+        );
+        number
+    }
+}
+
+fn head(folder: &Path) -> String {
+    git(folder, &["rev-parse", "HEAD"])
+}
+
+fn branch(folder: &Path) -> String {
+    git(folder, &["rev-parse", "--abbrev-ref", "HEAD"])
+}
+
+#[test]
+fn two_tasks_open_in_two_copies_on_two_branches_from_one_commit_on_every_harness() {
+    for harness in all() {
+        let world = world_of(harness, |_| {}).on();
+        let base = head(&world.repo);
+        let (first, second) = (world.add("worker", &[]), world.add("worker", &[]));
+        world.pass();
+        let (one, two) = (world.folder(first), world.folder(second));
+        assert_ne!(one, two, "{harness}: two folders");
+        for (number, folder) in [(first, &one), (second, &two)] {
+            assert!(
+                folder.starts_with(&world.root),
+                "{harness}: {folder:?} is under the copies"
+            );
+            assert_eq!(branch(folder), format!("cf/T-{number}"), "{harness}");
+            assert_eq!(head(folder), base, "{harness}: from the project's commit");
+            let handle = world.session(number);
+            assert_eq!(
+                world.prepared(&handle)["directory"],
+                json!(folder.to_string_lossy()),
+                "{harness}: the launch is prepared for the copy"
+            );
+            let copy = world.copy_of(number);
+            assert_eq!(
+                copy.folder.as_deref(),
+                Some(&*folder.to_string_lossy()),
+                "{harness}"
+            );
+            assert_eq!(copy.base.as_deref(), Some(&*base), "{harness}");
+            assert!(copy.made_at.is_some(), "{harness}");
+        }
+        write(&one, "only-one.txt", "x");
+        assert!(!two.join("only-one.txt").exists(), "{harness}");
+        assert!(!world.repo.join("only-one.txt").exists(), "{harness}");
+        assert_eq!(
+            world.context.host.opened()[0].cwd,
+            world.repo.to_string_lossy(),
+            "{harness}: the chief's window stays in the project's folder"
+        );
+        world.context.close();
+    }
+}
+
+#[test]
+fn a_session_comes_back_to_its_copy_at_a_resume_and_a_restart() {
+    let world = world().on();
+    let number = world.add("worker", &[]);
+    world.pass();
+    let folder = world.folder(number);
+    assert!(folder.starts_with(&world.root), "a copy: {folder:?}");
+    let handle = world.session(number);
+    world.context.close_project(world.project.id).unwrap();
+    world.context.resume_project(world.project.id).unwrap();
+    world.pass();
+    let opened = world.opened_in(&handle);
+    assert!(opened.len() >= 2, "opened again: {opened:?}");
+    assert!(
+        opened.iter().all(|cwd| Path::new(cwd) == folder),
+        "{opened:?} are all {folder:?}"
+    );
+    assert_eq!(
+        world.prepared(&handle)["directory"],
+        json!(folder.to_string_lossy())
+    );
+    let restarted = world.context.make();
+    restarted.settle_after_restart().unwrap();
+    restarted.resume_project(world.project.id).unwrap();
+    restarted.pass().unwrap();
+    world.context.settle();
+    let opened = world.opened_in(&handle);
+    assert!(opened.len() >= 3, "opened after the restart: {opened:?}");
+    assert!(
+        opened.iter().all(|cwd| Path::new(cwd) == folder),
+        "{opened:?}"
+    );
+    world.context.close();
+}
+
+#[test]
+fn a_follow_up_a_reopen_and_a_resume_after_a_pause_open_in_the_same_copy() {
+    let world = world().on();
+    // The host proves each window's program gone as it ends, so a follow-up goes on in the
+    // conversation of the task it follows.
+    world.context.host.exits_showing(Some(0), None, None);
+    let number = world.add("worker", &[]);
+    world.pass();
+    let folder = world.folder(number);
+    let handle = world.session(number);
+    // Paused and resumed, with its window gone meanwhile.
+    world.context.pause_task(world.project.id, number);
+    world.pass();
+    world.context.exit(&handle);
+    world
+        .context
+        .resume_task(world.project.id, number, "Carry on");
+    world.pass();
+    // Done, accepted, and given a follow-up.
+    world.context.adapter.answer(&handle, "Done");
+    world.pass();
+    world.context.accept_if_done(world.project.id, number);
+    world.pass();
+    let follow_up = world
+        .context
+        .create_task(
+            world.project.id,
+            NewTask {
+                from: "chief".to_owned(),
+                after: Some(number),
+                body: "And more".to_owned(),
+                ..NewTask::default()
+            },
+        )
+        .task
+        .number;
+    world.pass();
+    assert_eq!(world.session(follow_up), handle);
+    world.context.adapter.answer(&handle, "More done");
+    world.pass();
+    assert_eq!(world.state(follow_up), "done");
+    // Sent back.
+    world
+        .context
+        .ledger
+        .borrow_mut()
+        .reopen_task(world.project.id, follow_up, "chief", "Once more")
+        .unwrap();
+    world.pass();
+    let opened = world.opened_in(&handle);
+    assert!(opened.len() >= 2, "windows again: {opened:?}");
+    assert!(
+        opened.iter().all(|cwd| Path::new(cwd) == folder),
+        "{opened:?} are all {folder:?}"
+    );
+    assert!(folder.starts_with(&world.root), "a copy: {folder:?}");
+    world.context.close();
+}
+
+#[test]
+fn a_copy_carries_what_a_checkout_lacks_and_nothing_of_the_uncommitted_work() {
+    let world = world_of("claude-code", |repo| {
+        write(
+            repo,
+            ".gitignore",
+            ".env\nnode_modules/\n.claude/settings.local.json\n",
+        );
+        write(repo, "AGENTS.md", "tracked\n");
+        write(repo, ".worktreeinclude", ".env\nnode_modules/\nREADME.md\n");
+        commit(repo, "setup");
+        write(repo, "CLAUDE.md", "mine\n");
+        write(repo, ".mcp.json", "{}\n");
+        write(repo, ".env", "SECRET=1\n");
+        write(repo, "node_modules/a/index.js", "1\n");
+        write(repo, ".claude/settings.local.json", "{\"x\":1}\n");
+        write(repo, ".codex/config.toml", "k=1\n");
+        write(repo, "README.md", "changed, not committed\n");
+        write(repo, "notes.txt", "not committed\n");
+    })
+    .on();
+    let number = world.add("worker", &[]);
+    world.pass();
+    let folder = world.folder(number);
+    let read = |path: &str| std::fs::read_to_string(folder.join(path)).ok();
+    assert_eq!(
+        read("README.md").as_deref(),
+        Some("a project\n"),
+        "the committed one"
+    );
+    assert_eq!(read("notes.txt"), None);
+    for (path, text) in [
+        ("CLAUDE.md", "mine\n"),
+        (".mcp.json", "{}\n"),
+        (".env", "SECRET=1\n"),
+        ("node_modules/a/index.js", "1\n"),
+        (".claude/settings.local.json", "{\"x\":1}\n"),
+        (".codex/config.toml", "k=1\n"),
+    ] {
+        assert_eq!(read(path).as_deref(), Some(text), "{path}");
+    }
+    let copy = world.copy_of(number);
+    let mut listed: Vec<(&str, bool)> = copy
+        .carried
+        .iter()
+        .map(|file| (file.path.as_str(), file.sha256.is_some()))
+        .collect();
+    listed.sort_unstable();
+    assert_eq!(
+        listed,
+        [
+            (".claude/settings.local.json", false),
+            (".codex/config.toml", true),
+            (".env", false),
+            (".mcp.json", true),
+            ("CLAUDE.md", true),
+            ("node_modules", false),
+        ],
+        "each carried file with its hash where git does not ignore it, an ignored folder as one line"
+    );
+    // What a file's bytes were: sha256 of "mine\n".
+    let claude = copy
+        .carried
+        .iter()
+        .find(|file| file.path == "CLAUDE.md")
+        .unwrap();
+    assert_eq!(
+        claude.sha256.as_deref(),
+        Some("fcbc800db3f1867000b852f1ce0044b8f1584f76ade1ed6e65189824f95c3cda")
+    );
+    world.context.close();
+}
+
+#[test]
+fn a_file_already_in_the_copy_is_not_overwritten() {
+    let world = world_of("claude-code", |repo| {
+        write(repo, "CLAUDE.md", "committed\n");
+        commit(repo, "it");
+        git(repo, &["rm", "-q", "--cached", "CLAUDE.md"]);
+        // Untracked now in the project, still in the commit a copy starts from.
+        write(repo, "CLAUDE.md", "local\n");
+    })
+    .on();
+    let number = world.add("worker", &[]);
+    world.pass();
+    let folder = world.folder(number);
+    assert_eq!(
+        std::fs::read_to_string(folder.join("CLAUDE.md")).unwrap(),
+        "committed\n"
+    );
+    assert!(world.copy_of(number).carried.is_empty());
+    world.context.close();
+}
+
+#[test]
+fn a_taken_folder_and_a_taken_branch_get_the_next_free_name() {
+    let world = world().on();
+    git(&world.repo, &["branch", "cf/T-1"]);
+    let number = world.add("worker", &[]);
+    world.pass();
+    let folder = world.folder(number);
+    assert_eq!(branch(&folder), "cf/T-1-2");
+    assert!(folder.ends_with("T-1-2"), "{folder:?}");
+    world.context.close();
+}
+
+#[test]
+fn a_checkout_hook_that_fails_after_the_copy_is_whole_leaves_it_made() {
+    let world = world().on();
+    let hook = world.repo.join(".git/hooks/post-checkout");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\necho a hook says no >&2\nexit 1\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let number = world.add("worker", &[]);
+    world.pass();
+    assert_eq!(branch(&world.folder(number)), "cf/T-1");
+    assert!(world.copy_of(number).made_at.is_some());
+    world.context.close();
+}
+
+#[test]
+fn a_making_stopped_after_its_names_were_written_is_taken_up_under_the_same_names() {
+    for whole in [true, false] {
+        let world = world().on();
+        let base = head(&world.repo);
+        let number = world.add("worker", &[]);
+        // A session and its copy's row, named, as a making that stopped left them.
+        let member = world.context.id(world.project.id, "zeus");
+        world
+            .context
+            .ledger
+            .borrow_mut()
+            .assign_task(world.project.id, number, member)
+            .unwrap();
+        let copy = world
+            .context
+            .ledger
+            .borrow()
+            .copies(world.project.id)
+            .unwrap()[0]
+            .id;
+        let folder = world.root.join("1-aaaaaa").join("T-1");
+        world
+            .context
+            .ledger
+            .borrow_mut()
+            .copy_named(
+                copy,
+                &cf_ledger::Named {
+                    folder: folder.to_string_lossy().into_owned(),
+                    branch: "cf/T-1".into(),
+                    base: base.clone(),
+                },
+            )
+            .unwrap();
+        if whole {
+            std::fs::create_dir_all(folder.parent().unwrap()).unwrap();
+            git(
+                &world.repo,
+                &[
+                    "worktree",
+                    "add",
+                    "-q",
+                    "-b",
+                    "cf/T-1",
+                    &folder.to_string_lossy(),
+                    &base,
+                ],
+            );
+        }
+        // Something committed meanwhile is not in the copy: it starts where it was named.
+        write(&world.repo, "later.txt", "x");
+        commit(&world.repo, "later");
+        world.pass();
+        assert_eq!(world.folder(number), folder, "whole: {whole}");
+        assert_eq!(head(&folder), base, "whole: {whole}");
+        assert!(world.copy_of(number).made_at.is_some(), "whole: {whole}");
+        let branches = git(&world.repo, &["branch", "--list", "cf/*"]);
+        assert_eq!(branches.lines().count(), 1, "whole: {whole}: {branches}");
+        world.context.close();
+    }
+}
+
+#[test]
+fn a_folder_removed_is_made_again_at_its_path_on_its_branch() {
+    let world = world().on();
+    let number = world.add("worker", &[]);
+    world.pass();
+    let folder = world.folder(number);
+    write(&folder, "work.txt", "done\n");
+    commit(&folder, "work");
+    let at = head(&folder);
+    let handle = world.session(number);
+    world.context.close_project(world.project.id).unwrap();
+    git(
+        &world.repo,
+        &["worktree", "remove", "--force", &folder.to_string_lossy()],
+    );
+    assert!(!folder.exists());
+    world.context.resume_project(world.project.id).unwrap();
+    world.pass();
+    assert_eq!(
+        world.opened_in(&handle).pop().map(PathBuf::from),
+        Some(folder.clone())
+    );
+    assert_eq!(head(&folder), at);
+    assert_eq!(branch(&folder), "cf/T-1");
+    world.context.close();
+}
+
+#[test]
+fn a_folder_that_is_not_the_copys_worktree_fails_the_launch_and_is_left_alone() {
+    let world = world().on();
+    let number = world.add("worker", &[]);
+    world.pass();
+    let folder = world.folder(number);
+    let handle = world.session(number);
+    world.context.close_project(world.project.id).unwrap();
+    git(
+        &world.repo,
+        &["worktree", "remove", "--force", &folder.to_string_lossy()],
+    );
+    write(&folder, "somebody-else.txt", "keep\n");
+    let before = world.opened_in(&handle).len();
+    world.context.resume_project(world.project.id).unwrap();
+    world.pass();
+    assert_eq!(world.opened_in(&handle).len(), before, "no window");
+    assert_eq!(
+        std::fs::read_to_string(folder.join("somebody-else.txt")).unwrap(),
+        "keep\n"
+    );
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+    assert!(
+        world.thread(number).contains("its copy"),
+        "{}",
+        world.thread(number)
+    );
+    world.context.close();
+}
+
+#[test]
+fn a_making_that_fails_says_why_and_none_of_gits_words() {
+    // A sparse checkout, and submodules, turned up after the project was opened.
+    for (name, brings, said) in [
+        (
+            "sparse",
+            (|repo: &Path| {
+                git(repo, &["config", "core.sparseCheckout", "true"]);
+            }) as fn(&Path),
+            "sparse",
+        ),
+        (
+            "submodules",
+            |repo: &Path| {
+                write(
+                    repo,
+                    ".gitmodules",
+                    "[submodule \"a\"]\n\tpath = a\n\turl = ./a\n",
+                );
+                commit(repo, "modules");
+            },
+            "submodules",
+        ),
+    ] {
+        let world = world().on();
+        brings(&world.repo);
+        let number = world.add("worker", &[]);
+        world.pass();
+        assert_eq!(world.state(number), "failed", "{name}");
+        let told = world.told_chief();
+        assert!(told.contains(said), "{name}: {told}");
+        assert!(!told.contains("fatal:"), "{name}: {told}");
+        assert!(world.opened_in(&world.session(number)).is_empty(), "{name}");
+        world.context.close();
+    }
+}
+
+#[test]
+fn a_git_that_fails_a_making_leaves_its_words_in_the_log_and_not_in_the_note() {
+    let world = world().on();
+    *world.context.copies.broken.borrow_mut() = Some("add".to_owned());
+    let number = world.add("worker", &[]);
+    world.pass();
+    assert_eq!(world.state(number), "failed");
+    let told = world.told_chief();
+    assert!(!told.contains("broken for the test"), "{told}");
+    assert!(
+        world
+            .context
+            .log
+            .warnings
+            .borrow()
+            .iter()
+            .any(|warning| warning.contains("broken for the test")),
+        "{:?}",
+        world.context.log.warnings.borrow()
+    );
+    world.context.close();
+}
+
+/// A commit that no branch of the project holds: what another copy's work is.
+fn elsewhere(repo: &Path) -> String {
+    git(
+        repo,
+        &[
+            "commit-tree",
+            "-m",
+            "elsewhere",
+            "-p",
+            "HEAD",
+            "HEAD^{tree}",
+        ],
+    )
+}
+
+#[test]
+fn a_task_whose_needs_work_is_not_in_its_base_does_not_start() {
+    for (name, broken) in [("not an ancestor", false), ("the test fails", true)] {
+        let world = world().on();
+        let need = world.add("reviewer", &[]);
+        world.pass();
+        let theirs = elsewhere(&world.repo);
+        put_brought(
+            &world.context.ledger.borrow(),
+            world.project.id,
+            need,
+            &theirs,
+            "main",
+        );
+        let handle = world.session(need);
+        world.context.adapter.answer(&handle, "Reviewed");
+        world.pass();
+        world.context.accept_if_done(world.project.id, need);
+        if broken {
+            *world.context.copies.broken.borrow_mut() = Some("merge-base".to_owned());
+        }
+        let number = world.add("worker", &[u64::try_from(need).unwrap()]);
+        world.pass();
+        assert_eq!(world.state(number), "failed", "{name}");
+        assert!(world.opened_in(&world.session(number)).is_empty(), "{name}");
+        let told = world.told_chief();
+        if broken {
+            assert!(told.contains(&format!("T-{need}")), "{name}: {told}");
+        } else {
+            assert!(
+                told.contains(&format!(
+                    "T-{number} could not start: the work of T-{need} is not in what its window would start from. Where T-{need} is under another feature, that feature lands first and T-{number}'s merges the project's branch; then give T-{number} again."
+                )),
+                "{name}: {told}"
+            );
+        }
+        // No name was written and no branch made for it.
+        assert!(world.copy_of(number).named_at.is_none(), "{name}");
+        world.context.close();
+    }
+}
+
+#[test]
+fn a_task_whose_needs_work_is_in_its_base_starts() {
+    let world = world().on();
+    let need = world.add("reviewer", &[]);
+    world.pass();
+    let ours = head(&world.repo);
+    cf_ledger::testing::put_brought(
+        &world.context.ledger.borrow(),
+        world.project.id,
+        need,
+        &ours,
+        "main",
+    );
+    world
+        .context
+        .adapter
+        .answer(&world.session(need), "Reviewed");
+    world.pass();
+    world.context.accept_if_done(world.project.id, need);
+    write(&world.repo, "more.txt", "x");
+    commit(&world.repo, "more");
+    let number = world.add("worker", &[u64::try_from(need).unwrap()]);
+    world.pass();
+    assert_eq!(world.state(number), "working");
+    assert_eq!(head(&world.folder(number)), head(&world.repo));
+    world.context.close();
+}
+
+#[test]
+fn under_a_feature_a_writer_starts_from_the_features_branch_and_the_rest_work_in_its_folder() {
+    let world = world();
+    let feature = world.feature();
+    // The integrator's window opens the feature's own folder, which is made for it.
+    let integrator = world.under("integrator", feature, &[]);
+    world.pass();
+    let features = world.folder(integrator);
+    assert_eq!(branch(&features), format!("cf/T-{feature}"));
+    assert_eq!(head(&features), head(&world.repo));
+    // The feature moves on; a writer's copy starts from where its branch is now.
+    write(&features, "feature.txt", "x\n");
+    commit(&features, "on the feature");
+    let at = head(&features);
+    let worker = world.under("worker", feature, &[]);
+    let reviewer = world.under("reviewer", feature, &[]);
+    world.pass();
+    let theirs = world.folder(worker);
+    assert_ne!(theirs, features);
+    assert_eq!(branch(&theirs), format!("cf/T-{worker}"));
+    assert_eq!(head(&theirs), at);
+    assert_eq!(
+        world.folder(reviewer),
+        features,
+        "a reviewer reads the feature's folder"
+    );
+    assert_eq!(head(&world.repo), git(&world.repo, &["rev-parse", "main"]));
+    world.context.close();
+}
+
+#[test]
+fn a_writer_under_a_feature_whose_folder_is_not_made_yet_never_starts_from_the_projects_head() {
+    // The feature's copy has no branch yet: a copy of the project's checked-out commit would be
+    // silently the wrong one.
+    let world = world();
+    let feature = world.feature();
+    let worker = world.under("worker", feature, &[]);
+    world.pass();
+    assert_eq!(world.state(worker), "failed");
+    assert!(world.opened_in(&world.session(worker)).is_empty());
+    assert_eq!(git(&world.repo, &["branch", "--list", "cf/*"]), "");
+    world.context.close();
+}
+
+#[test]
+fn a_need_of_a_feature_that_landed_is_judged_by_what_it_landed() {
+    let world = world();
+    let (other, feature) = (world.feature(), world.feature());
+    let landed = elsewhere(&world.repo);
+    put_landed(
+        &world.context.ledger.borrow(),
+        world.project.id,
+        other,
+        &landed,
+        "main",
+    );
+    // A feature's own folder records a need of work outside the feature (step 16).
+    let integrator = world.under("integrator", feature, &[u64::try_from(other).unwrap()]);
+    world
+        .context
+        .ledger
+        .borrow_mut()
+        .record_finished(world.project.id, other, "Done", (0, 0))
+        .unwrap();
+    world.context.accept_if_done(world.project.id, other);
+    world.pass();
+    assert_eq!(world.state(integrator), "failed", "{}", world.told_chief());
+    assert!(world
+        .told_chief()
+        .contains(&format!("the work of T-{other} is not in")));
+    world.context.close();
+}
+
+#[test]
+fn only_a_coordinator_of_a_project_with_a_lead_or_a_feature_is_given_the_copies_folder() {
+    for harness in all() {
+        // No lead and no feature: today's launch.
+        let world = world_of(harness, |_| {});
+        assert!(
+            world.prepared("chief").get("also").is_none(),
+            "{harness}: {}",
+            world.prepared("chief")
+        );
+        world.context.close();
+    }
+    let world = world();
+    world.context.close_project(world.project.id).unwrap();
+    let lead = world
+        .context
+        .ledger
+        .borrow_mut()
+        .add_lead(
+            world.project.id,
+            &NewLead {
+                harness: "claude-code".to_owned(),
+                model: None,
+                effort: None,
+                model_name: None,
+                scope: "the site".to_owned(),
+                own_hands: false,
+            },
+        )
+        .unwrap()
+        .handle;
+    world.context.resume_project(world.project.id).unwrap();
+    world.pass();
+    let given = world.prepared("chief")["also"].clone();
+    let folder = PathBuf::from(given[0].as_str().expect("the copies folder"));
+    assert!(folder.is_dir(), "{folder:?}");
+    assert!(folder.starts_with(&world.root), "{folder:?}");
+    assert_eq!(
+        world.prepared("chief")["directory"],
+        json!(world.repo.to_string_lossy())
+    );
+    // A lead's window is the other coordinator's, and a member's is given none.
+    world
+        .context
+        .note(world.project.id, "human", &lead, "Look at the site.");
+    world.pass();
+    assert_eq!(world.prepared(&lead)["also"], given, "the same folder");
+    let number = world.add("reviewer", &[]);
+    world.pass();
+    assert!(world.prepared(&world.session(number)).get("also").is_none());
+    // Every copy the project makes is under it.
+    let feature = world.feature();
+    let integrator = world.under("integrator", feature, &[]);
+    world.pass();
+    assert!(
+        world.folder(integrator).starts_with(&folder),
+        "{:?}",
+        world.folder(integrator)
+    );
+    world.context.close();
+}
+
+#[test]
+fn with_no_copy_row_no_git_is_run_and_every_window_works_in_the_projects_folder() {
+    let world = world();
+    let number = world.add("worker", &[]);
+    world.pass();
+    assert_eq!(world.folder(number), world.repo);
+    let handle = world.session(number);
+    world.context.close_project(world.project.id).unwrap();
+    world.context.resume_project(world.project.id).unwrap();
+    world.pass();
+    assert_eq!(
+        world.opened_in(&handle).pop().map(PathBuf::from),
+        Some(world.repo.clone())
+    );
+    assert_eq!(world.context.copies.words(), Vec::<Vec<String>>::new());
+    assert!(!world.root.exists());
+    assert!(
+        git_in(&world.repo, &["worktree", "list"])
+            .out
+            .lines()
+            .count()
+            == 1
+    );
+    let _ = &world.dir;
+    world.context.close();
+}
+
+#[test]
+fn two_features_and_three_tasks_work_in_five_folders_on_five_branches() {
+    // The two leads' rows of the proof table, with the chief's features standing in for theirs:
+    // who owns a feature says nothing of where its work is.
+    let world = world();
+    let (one, two) = (world.feature(), world.feature());
+    let first = world.under("integrator", one, &[]);
+    let second = world.under("integrator", two, &[]);
+    world.pass();
+    let tasks = [
+        world.under("worker", one, &[]),
+        world.under("worker", one, &[]),
+        world.under("worker", two, &[]),
+    ];
+    world.pass();
+    let folders: Vec<PathBuf> = [first, second]
+        .iter()
+        .chain(&tasks)
+        .map(|number| world.folder(*number))
+        .collect();
+    let mut branches: Vec<String> = folders.iter().map(|folder| branch(folder)).collect();
+    branches.sort();
+    branches.dedup();
+    assert_eq!(branches.len(), 5, "{branches:?}");
+    for (index, folder) in folders.iter().enumerate() {
+        write(folder, &format!("file-{index}.txt"), "x");
+    }
+    for (index, folder) in folders.iter().enumerate() {
+        for other in (0..folders.len()).filter(|other| *other != index) {
+            assert!(
+                !folder.join(format!("file-{other}.txt")).exists(),
+                "{folder:?}"
+            );
+        }
+        assert!(!world.repo.join(format!("file-{index}.txt")).exists());
+    }
+    // A review `--of` a feature's task opens in the feature's folder, whoever gave it.
+    let review = world.add("reviewer", &[]);
+    put_of(
+        &world.context.ledger.borrow(),
+        world.project.id,
+        review,
+        one,
+    );
+    world.pass();
+    assert_eq!(world.folder(review), folders[0]);
+    world.context.close();
+}
+
+#[test]
+fn a_need_of_work_brought_into_another_feature_that_has_not_landed_does_not_start() {
+    let world = world();
+    let (one, two) = (world.feature(), world.feature());
+    let theirs = world.under("integrator", one, &[]);
+    world.pass();
+    let folder = world.folder(theirs);
+    write(&folder, "theirs.txt", "x");
+    let brought = commit(&folder, "theirs");
+    put_brought(
+        &world.context.ledger.borrow(),
+        world.project.id,
+        theirs,
+        &brought,
+        "cf/T-1",
+    );
+    world.context.adapter.answer(&world.session(theirs), "Done");
+    world.pass();
+    world.context.accept_if_done(world.project.id, theirs);
+    let mine = world.under("integrator", two, &[u64::try_from(theirs).unwrap()]);
+    world.pass();
+    assert_eq!(world.state(mine), "failed", "{}", world.told_chief());
+    assert!(world.opened_in(&world.session(mine)).is_empty());
+    assert!(
+        world.told_chief().contains(&format!(
+            "the work of T-{theirs} is not in what its window would start from"
+        )),
+        "{}",
+        world.told_chief()
+    );
+    world.context.close();
+}
+
+#[test]
+fn a_task_under_a_feature_with_no_copy_opens_in_the_projects_folder_and_no_git_runs() {
+    let world = world();
+    let number = world
+        .context
+        .create_task(
+            world.project.id,
+            NewTask {
+                from: "chief".to_owned(),
+                to: Some("chief".to_owned()),
+                body: "A feature".to_owned(),
+                ..NewTask::default()
+            },
+        )
+        .task
+        .number;
+    make_feature(
+        &world.context.ledger.borrow(),
+        world.project.id,
+        number,
+        false,
+    );
+    let worker = world.under("worker", number, &[]);
+    world.pass();
+    assert_eq!(world.folder(worker), world.repo);
+    assert_eq!(world.context.copies.words(), Vec::<Vec<String>>::new());
+    world.context.close();
+}

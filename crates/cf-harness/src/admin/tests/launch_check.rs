@@ -165,6 +165,7 @@ impl World {
             handle: "w-1",
             role: "worker",
             directory: "/work",
+            also: &[],
             resume: None,
             previous_gone: true,
             message: Some("Do it."),

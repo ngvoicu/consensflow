@@ -1,0 +1,155 @@
+# Leads step 17 (T-2492): a copy made and a window opened in it. Each plant is a bug the test it
+# names was written for.
+
+[[plant]]
+name = "leads launch: a session's window opens in the project's folder"
+meant = "two_tasks_open_in_two_copies_on_two_branches_from_one_commit_on_every_harness"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "two_tasks_open_in_two_copies_on_two_branches_from_one_commit_on_every_harness"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies.rs"
+find = "        if participant.copy.is_none() {\n"
+replace = "        if participant.copy.is_some() {\n"
+
+[[plant]]
+name = "leads launch: a pane opens in the project's folder"
+meant = "two_tasks_open_in_two_copies_on_two_branches_from_one_commit_on_every_harness"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "two_tasks_open_in_two_copies_on_two_branches_from_one_commit_on_every_harness"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/windows.rs"
+find = "            cwd: planned.directory.clone(),\n"
+replace = "            cwd: crate::copies::project_folder(project).to_string_lossy().into_owned(),\n"
+
+[[plant]]
+name = "leads launch: a writer under a feature starts from the project's head"
+meant = "under_a_feature_a_writer_starts_from_the_features_branch_and_the_rest_work_in_its_folder"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "under_a_feature_a_writer_starts_from_the_features_branch_and_the_rest_work_in_its_folder"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/make.rs"
+find = "            (Some(start), _) => start.clone(),\n"
+replace = "            (Some(_), _) => \"HEAD\".to_owned(),\n"
+
+[[plant]]
+name = "leads launch: a copy of a feature not made starts from the project's head"
+meant = "a_writer_under_a_feature_whose_folder_is_not_made_yet_never_starts_from_the_projects_head"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_writer_under_a_feature_whose_folder_is_not_made_yet_never_starts_from_the_projects_head"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/make.rs"
+find = "            (None, Some(from)) => from.branch.clone().ok_or_else(|| {\n                Failed::new(\n                    CopyFailure::SourceNotMade,\n                    \"the copy it starts from has no branch\",\n                )\n            })?,\n"
+replace = "            (None, Some(from)) => from.branch.clone().unwrap_or_else(|| \"HEAD\".to_owned()),\n"
+
+[[plant]]
+name = "leads launch: a need is not asked of the base"
+meant = "a_task_whose_needs_work_is_not_in_its_base_does_not_start"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_task_whose_needs_work_is_not_in_its_base_does_not_start"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/make.rs"
+find = "                Ok(false) => {\n                    return Err(Failed::new(\n                        CopyFailure::NeedNotInBase { task, need },\n                        format!(\"{head} is not in {start}\"),\n                    )\n                    .into())\n                }\n"
+replace = "                Ok(false) => {}\n"
+
+[[plant]]
+name = "leads launch: an ancestor test that fails passes"
+meant = "a_task_whose_needs_work_is_not_in_its_base_does_not_start"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_task_whose_needs_work_is_not_in_its_base_does_not_start"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/git.rs"
+find = "            1 => Ok(false),\n"
+replace = "            1 => Ok(false),\n            128 => Ok(true),\n"
+
+[[plant]]
+name = "leads launch: a feature's landed work is not what a need of it brought"
+meant = "a_need_of_a_feature_that_landed_is_judged_by_what_it_landed"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_need_of_a_feature_that_landed_is_judged_by_what_it_landed"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "                               WHERE l.feature_id = d.id ORDER BY l.id DESC LIMIT 1),\n"
+replace = "                               WHERE l.feature_id = -1 ORDER BY l.id DESC LIMIT 1),\n"
+
+[[plant]]
+name = "leads launch: a copy that is not the folder's worktree is used"
+meant = "a_folder_that_is_not_the_copys_worktree_fails_the_launch_and_is_left_alone"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_folder_that_is_not_the_copys_worktree_fails_the_launch_and_is_left_alone"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/make.rs"
+find = "            if self.worktree_at(folder).await?.is_none() {\n"
+replace = "            if self.worktree_at(folder).await?.is_none() && !made {\n"
+
+[[plant]]
+name = "leads launch: a file already in a copy is written over"
+meant = "a_file_already_in_the_copy_is_not_overwritten"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_file_already_in_the_copy_is_not_overwritten"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/carry.rs"
+find = "                if to.symlink_metadata().is_ok() {\n"
+replace = "                if to.symlink_metadata().is_ok() && !from.is_file() {\n"
+
+[[plant]]
+name = "leads launch: a tracked file is carried"
+meant = "a_copy_carries_what_a_checkout_lacks_and_nothing_of_the_uncommitted_work"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_copy_carries_what_a_checkout_lacks_and_nothing_of_the_uncommitted_work"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/carry.rs"
+find = "        } else if tracked.is_empty() {\n"
+replace = "        } else {\n"
+
+[[plant]]
+name = "leads launch: an ignored file carries its hash"
+meant = "a_copy_carries_what_a_checkout_lacks_and_nothing_of_the_uncommitted_work"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_copy_carries_what_a_checkout_lacks_and_nothing_of_the_uncommitted_work"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/carry.rs"
+find = "                    sha256: if *ignored { None } else { hash(&to) },\n"
+replace = "                    sha256: hash(&to),\n"
+
+[[plant]]
+name = "leads launch: a taken branch is not skipped"
+meant = "a_taken_folder_and_a_taken_branch_get_the_next_free_name"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_taken_folder_and_a_taken_branch_get_the_next_free_name"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/make.rs"
+find = "                .map_err(no_git)?\n            {\n                continue;\n"
+replace = "                .map_err(no_git)?\n                && taken > 1\n            {\n                continue;\n"
+
+[[plant]]
+name = "leads launch: a coordinator with no lead and no feature is given the copies folder"
+meant = "only_a_coordinator_of_a_project_with_a_lead_or_a_feature_is_given_the_copies_folder"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "only_a_coordinator_of_a_project_with_a_lead_or_a_feature_is_given_the_copies_folder"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies.rs"
+find = "        if !has_lead && !self.seams.ledger.borrow().has_feature(project.id)? {\n"
+replace = "        if false {\n"
+
+[[plant]]
+name = "leads launch: a member is given the copies folder"
+meant = "only_a_coordinator_of_a_project_with_a_lead_or_a_feature_is_given_the_copies_folder"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "only_a_coordinator_of_a_project_with_a_lead_or_a_feature_is_given_the_copies_folder"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies.rs"
+find = "        if !participant.seat().coordinates() {\n"
+replace = "        if participant.seat().is_member() && false {\n"
+
+[[plant]]
+name = "leads launch: Claude is not given the further folders"
+meant = "adds_a_launchs_further_folders_after_its_own_and_a_launch_with_none_as_it_was"
+runs = [["cargo", "test", "--offline", "-p", "cf-harness", "--test", "launch", "adds_a_launchs_further_folders_after_its_own_and_a_launch_with_none_as_it_was"]]
+[[plant.edit]]
+file = "crates/cf-harness/src/claude/adapter.rs"
+find = "            argv.extend(also);\n"
+replace = "            let _ = also;\n"
+
+[[plant]]
+name = "leads launch: the daemon's git is aimed elsewhere by the environment"
+meant = "git_runs_in_the_folder_it_is_given_whatever_the_environment_aims_it_at"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "git_runs_in_the_folder_it_is_given_whatever_the_environment_aims_it_at"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/seams/git.rs"
+find = "            .without_vars(|name| AIMING.contains(&name))\n"
+replace = "            .without_vars(|_| false)\n"
+
+[[plant]]
+name = "leads launch: the daemon's git that ends otherwise than with 0 has not answered"
+meant = "a_git_that_ends_otherwise_than_with_0_has_answered_with_its_code"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "a_git_that_ends_otherwise_than_with_0_has_answered_with_its_code"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/seams/git.rs"
+find = "                    Some(code) if !failed.killed => Ok(GitSaid {\n"
+replace = "                    Some(code) if failed.killed => Ok(GitSaid {\n"

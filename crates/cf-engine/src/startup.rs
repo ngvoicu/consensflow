@@ -14,6 +14,8 @@
 
 use cf_base::startup::StartFailure;
 
+use crate::copies::CopyFailure;
+
 /// How far a launch got before it failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Stage {
@@ -25,6 +27,8 @@ pub(crate) enum Stage {
     Up,
     /// The window came up and could not take its first message.
     FirstMessage,
+    /// The copy its window opens in could not be had.
+    Copy,
 }
 
 /// What is known of why, besides the stage.
@@ -41,6 +45,8 @@ pub(crate) enum Why {
     /// A step of the launch's plan did not end in its time (T-2232): the step is one of
     /// `cf_harness`'s own fixed words, with the seconds it was given.
     Late(&'static str, u64),
+    /// A copy could not be had, for one of its closed list of reasons.
+    Copy(CopyFailure),
     /// Words of an adapter or of a harness that no note carries.
     Unsaid,
 }
@@ -64,8 +70,14 @@ impl Startup {
             Stage::Open => "the window did not open",
             Stage::Up => "the window never came up",
             Stage::FirstMessage => "the window could not take its first message",
+            Stage::Copy => "its copy could not be made ready",
         };
         match self.why {
+            // A need's reason is a sentence of its own.
+            Why::Copy(
+                why @ (CopyFailure::NeedNotInBase { .. } | CopyFailure::NeedUnread { .. }),
+            ) => why.words(),
+            Why::Copy(why) => format!("{stage}: {}", why.words()),
             Why::Program(failure) => format!("{stage}: {}", failure.words(who)),
             Why::HostRefused => format!("{stage}: the host would not open it"),
             Why::HostSilent => format!("{stage}: the host did not answer in time"),

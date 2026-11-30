@@ -166,6 +166,7 @@ struct Request {
     folder: &'static str,
     /// The project's folder, where the window opens.
     directory: String,
+    also: Vec<&'static str>,
 }
 
 impl Default for Request {
@@ -188,6 +189,7 @@ impl Default for Request {
             advisor_off: false,
             suggestion_off: false,
             folder: ".specs",
+            also: Vec::new(),
             directory: "/work/app".to_owned(),
         }
     }
@@ -226,6 +228,7 @@ fn prepare(adapter: &ClaudeAdapter, request: &Request) -> Result<Prepared, Strin
         handle: request.handle,
         role: request.role,
         directory: &request.directory,
+        also: &request.also,
         resume: request.resume.as_deref(),
         previous_gone: request.previous_gone,
         message: request.message.as_deref(),
@@ -425,6 +428,44 @@ fn gives_the_chief_claude_s_own_question_dialog_no_hook_puts_its_questions_on_th
     let settings: Value =
         serde_json::from_str(&fs::read_to_string(&chief.argv[at + 1]).unwrap()).unwrap();
     assert_eq!(settings["hooks"]["PreToolUse"], json!([]));
+}
+
+/// Each folder named with `--add-dir`, in order.
+fn added(prepared: &Prepared) -> Vec<String> {
+    prepared
+        .argv
+        .windows(2)
+        .filter(|pair| pair[0] == "--add-dir")
+        .map(|pair| pair[1].clone())
+        .collect()
+}
+
+#[test]
+fn adds_a_launchs_further_folders_after_its_own_and_a_launch_with_none_as_it_was() {
+    let home = Home::new();
+    let adapter = home.adapter();
+    // On one conversation, so that no session id differs.
+    let chief = || Request {
+        resume: Some("0b1c2d3e-4f50-4617-8a9b-0c1d2e3f4a5b".to_owned()),
+        ..Request::chief()
+    };
+    let plain = prepare(&adapter, &chief()).unwrap();
+    let request = Request {
+        also: vec!["/copies/1-abcdef"],
+        ..chief()
+    };
+    let given = prepare(&adapter, &request).unwrap();
+    let mut expected = added(&plain);
+    expected.push("/copies/1-abcdef".to_owned());
+    assert_eq!(added(&given), expected);
+    // Everything else of the command line is the same.
+    let mut without = given.argv.clone();
+    let at = without
+        .iter()
+        .position(|word| word == "/copies/1-abcdef")
+        .unwrap();
+    without.drain(at - 1..=at);
+    assert_eq!(without, plain.argv);
 }
 
 #[test]

@@ -193,5 +193,6 @@ pub(super) fn plain_copy(request: &Request) -> Request {
         suggestion_off: request.suggestion_off,
         folder: request.folder,
         directory: request.directory.clone(),
+        also: request.also.clone(),
     }
 }

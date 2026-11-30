@@ -509,6 +509,7 @@ dependencies = [
  "cf-engine",
  "cf-harness",
  "cf-ledger",
+ "cf-process",
  "cf-proto",
  "flate2",
  "futures-util",

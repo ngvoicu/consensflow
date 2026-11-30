@@ -59,8 +59,8 @@ use crate::pass::{throttle, PassLoop};
 use crate::screens::network::HttpsFeed;
 use crate::screens::Screens;
 use crate::seams::{
-    DaemonRecords, DaemonSpawn, DaemonTime, HarnessAdapters, LaunchFolders, RandomLaunchIds,
-    RoleTexts, WindowEnv,
+    DaemonCopies, DaemonRecords, DaemonSpawn, DaemonTime, HarnessAdapters, LaunchFolders,
+    RandomLaunchIds, RoleTexts, WindowEnv,
 };
 use crate::stop::{arm, Latch, Stopping};
 
@@ -554,6 +554,7 @@ async fn run(
         launch_files: Rc::new(LaunchFolders::new(home.clone(), Rc::clone(&errors))),
         spawn: Rc::clone(&spawn) as _,
         computer_use: Rc::clone(&computer_use) as _,
+        copies: Rc::new(DaemonCopies::new(&home, &env)),
         limits,
     };
     let dispatcher = Dispatcher::new(seams);

@@ -26,6 +26,7 @@ use serde_json::{json, Value};
 
 use crate::at_work::OnWork;
 use crate::chief_model::ChiefRuns;
+use crate::copies::{CopyFailure, Unready};
 use crate::deliveries::Delivering;
 use crate::delivery_text::brief_first;
 use crate::dispatcher::Dispatcher;
@@ -546,6 +547,8 @@ fn owe(mut delivering: Delivering, planned: &Planned) -> Delivering {
 /// had asked when the first message was begun, which the new window owes nothing
 /// for.
 struct Planned {
+    /// The folder the window works in (`copies`).
+    directory: String,
     window: Rc<dyn Window>,
     keys: Interrupt,
     input: Input,
@@ -828,6 +831,8 @@ impl Dispatcher {
         // The stops the plan read as it began its first message, which a failed plan tells a
         // later pause by: none where it failed before that.
         let mut asked_before = None;
+        // Why its copy could not be had, where the plan failed so.
+        let mut uncopied = None;
         // Boxed, so that the work of an operation that launches stays small
         // (`dispatcher::tests`): the plan asks the harness and prepares the window,
         // and what it comes to is held on the heap through the waits after it.
@@ -842,6 +847,7 @@ impl Dispatcher {
             role,
             prelude,
             &mut asked_before,
+            &mut uncopied,
         ))
         .await
         {
@@ -863,18 +869,22 @@ impl Dispatcher {
                     );
                 }
                 // What the adapter said is its own: the log has it, and a note says the stage.
-                let why = if cause.refusal().code == "no-adapter" {
+                let stage = if uncopied.is_some() {
+                    Stage::Copy
+                } else {
+                    Stage::Prepare
+                };
+                let why = if let Some(failure) = uncopied {
+                    Why::Copy(failure)
+                } else if cause.refusal().code == "no-adapter" {
                     Why::NoAdapter
                 } else if let Some((step, seconds)) = cf_harness::late_step(&cause.to_string()) {
                     Why::Late(step, seconds)
                 } else {
                     Why::Unsaid
                 };
-                let said = self.startup_words(
-                    participant,
-                    Startup::new(Stage::Prepare, why),
-                    &cause.to_string(),
-                );
+                let said =
+                    self.startup_words(participant, Startup::new(stage, why), &cause.to_string());
                 // A pause or a withdrawal while the plan was made ends the launch with no
                 // failure, as where the plan was made (T-2263); a project closed meanwhile
                 // is `launch_failed`'s to see.
@@ -1027,7 +1037,7 @@ impl Dispatcher {
         // the host's answer.
         let opened = returning(self.seams.host.open(OpenPane {
             pane: pane.clone(),
-            cwd: workspace(project),
+            cwd: planned.directory.clone(),
             argv: planned.argv.clone(),
             env,
             drop_env: planned.drop_env.clone(),
@@ -1140,7 +1150,7 @@ impl Dispatcher {
         // The window's own process: an adapter may find the harness's own
         // status by it from its first look.
         planned.window.opened(pid);
-        self.home_note(project, participant, home.as_deref(), &workspace(project));
+        self.home_note(project, participant, home.as_deref(), &planned.directory);
         if self.forgotten(record) {
             {
                 let mut part = record.window.borrow_mut();
@@ -1325,6 +1335,7 @@ impl Dispatcher {
         role: Option<RoleText>,
         prelude: Option<Prelude>,
         asked_before: &mut Option<Option<Stop>>,
+        uncopied: &mut Option<CopyFailure>,
     ) -> Result<Option<Planned>, EngineError> {
         // A member the update could not run on what it ran on (T-1202) opens no window on
         // its harness's default: its work goes back to the board, and the human hears why.
@@ -1499,8 +1510,18 @@ impl Dispatcher {
                 specs.as_ref().map(ChiefSpecs::setting),
             )
         });
-        // The folder the window works in, as the system names it.
-        let directory = workspace(project);
+        // The folder the window works in, as the system names it: its copy, made ready, or
+        // the project's. Chosen once, before its first use (D1a decision 20).
+        let directory = match self.window_folder(project, participant, owner).await {
+            Ok(folder) => folder.to_string_lossy().into_owned(),
+            Err(Unready::Copy(failed)) => {
+                *uncopied = Some(failed.why);
+                return Err(EngineError::said("copy-failed", failed.said));
+            }
+            Err(Unready::Engine(cause)) => return Err(cause),
+        };
+        let also = self.also_for(project, participant).await?;
+        let also: Vec<&str> = also.iter().map(String::as_str).collect();
         // The program of the last window on its conversation was proven gone: nothing
         // of it writes on.
         let previous_gone = match &conversation {
@@ -1513,6 +1534,7 @@ impl Dispatcher {
             handle: &participant.handle,
             role: &participant.role,
             directory: &directory,
+            also: &also,
             resume,
             previous_gone,
             message: text.as_deref().filter(|_| !delivered),
@@ -1566,6 +1588,7 @@ impl Dispatcher {
             self.chief_launched(participant, &runs)?;
         }
         Ok(Some(Planned {
+            directory,
             window: prepared.window,
             keys: adapter.interrupt(),
             input: adapter.input(),
@@ -2595,21 +2618,6 @@ impl Dispatcher {
         }
         Ok(true)
     }
-}
-
-/// The folder a window of `project` works in: the project's, as the system names it, its
-/// links resolved (a Mac's `/var/folders/…` is `/private/var/folders/…`, and `/tmp` is
-/// `/private/tmp`). ConsensFlow's folder for a window is so the folder its harness has:
-/// a window's program is given its folder only as its working folder, which the system
-/// resolves (no `PWD` reaches it), so every harness already saw, and wrote in its records,
-/// the real path (T-783, T-1036). The launch is prepared for that folder too. It changes
-/// nothing a harness sees, and fixes no screen of Devin's (T-724's finding 1, T-1038). On
-/// Windows a folder is as the project names it, its real path being a verbatim one
-/// programs do not take (`cf_base::file::real_path`).
-fn workspace(project: &ProjectView) -> String {
-    cf_base::file::real_path(std::path::Path::new(&project.directory))
-        .to_string_lossy()
-        .into_owned()
 }
 
 #[cfg(test)]
