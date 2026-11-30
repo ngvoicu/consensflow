@@ -240,12 +240,12 @@ replace = "    Ok(is_feature(store, task.id)? && owner_of(store, task)?.handle !
 
 [[plant]]
 name = "leads board: a later cancel takes the chief's result"
-meant = "a_cancel_after_the_owner_sent_its_feature_back_still_leaves_the_chiefs_result"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "a_cancel_after_the_owner_sent_its_feature_back_still_leaves_the_chiefs_result"]]
+meant = "a_cancel_after_a_reopen_leaves_the_chief_both_notices_in_order"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "a_cancel_after_a_reopen_leaves_the_chief_both_notices_in_order"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/tasks/finishing.rs"
-find = "         AND NOT (? AND kind = 'result')\n"
-replace = "         AND NOT (? AND kind = 'nothing')\n"
+find = "                crate::queue::others_feature_mail_sql(\"message\"),\n                crate::waiting_questions::other_holding_sql("
+replace = "                \"0\",\n                crate::waiting_questions::other_holding_sql("
 
 [[plant]]
 name = "leads board: the chief is not told what the owner decided"
@@ -308,3 +308,57 @@ runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "a_placing_fi
 file = "crates/cf-daemon/src/api/routes/tasks.rs"
 find = ".is_some_and(|value| value.as_i64().is_none_or(|number| number < 1))"
 replace = ".is_some_and(|value| value.as_i64().is_some_and(|number| number < 1))"
+
+[[plant]]
+name = "leads board: failed reopened work takes the chief's result and notice"
+meant = "reopened_work_that_fails_leaves_the_chiefs_result_and_notice"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "reopened_work_that_fails_leaves_the_chiefs_result_and_notice"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/queue.rs"
+find = "                  WHERE mine.id = {table}.task_id AND {table}.recipient_id IS NOT mine.assignee_id\n"
+replace = "                  WHERE mine.id = {table}.task_id AND {table}.recipient_id IS mine.assignee_id\n"
+
+[[plant]]
+name = "leads board: the person's decision takes the chief's result"
+meant = "what_the_person_does_after_leaves_the_chiefs_copy_even_at_the_gate"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "what_the_person_does_after_leaves_the_chiefs_copy_even_at_the_gate"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/features.rs"
+find = "    Ok(is_feature(store, task.id)? && overseer_of(store, task)?.handle != by)"
+replace = "    Ok(is_feature(store, task.id)? && overseer_of(store, task)?.handle != by && by != \"human\")"
+
+[[plant]]
+name = "leads board: a later cancel takes the failure note"
+meant = "a_later_cancel_leaves_the_chief_the_note_of_a_handed_features_failure"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "a_later_cancel_leaves_the_chief_the_note_of_a_handed_features_failure"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/pauses.rs"
+find = "            crate::queue::others_feature_mail_sql(\"message\")\n        ))?"
+replace = "            \"0\"\n        ))?"
+
+[[plant]]
+name = "leads board: the overseer's own decision keeps its unread result"
+meant = "the_overseers_own_decision_still_takes_its_unread_result"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "the_overseers_own_decision_still_takes_its_unread_result"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/features.rs"
+find = "    Ok(is_feature(store, task.id)? && overseer_of(store, task)?.handle != by)"
+replace = "    Ok(is_feature(store, task.id)? && (overseer_of(store, task)?.handle != by || true))"
+
+[[plant]]
+name = "leads board: a withdrawal by id takes the chief's note"
+meant = "a_later_cancel_leaves_the_chief_the_note_of_a_handed_features_failure"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "a_later_cancel_leaves_the_chief_the_note_of_a_handed_features_failure"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/queue.rs"
+find = "            \"UPDATE message SET state = 'cancelled', reason = ? WHERE id = ? AND NOT {}\",\n            others_feature_mail_sql(\"message\")"
+replace = "            \"UPDATE message SET state = 'cancelled', reason = ? WHERE id = ? AND NOT 0 * {}\",\n            \"0\""
+
+[[plant]]
+name = "leads board: a feature's failure joins a group of failures"
+meant = "a_feature_failing_beside_other_tasks_keeps_a_note_of_its_own"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "a_feature_failing_beside_other_tasks_keeps_a_note_of_its_own"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/outage.rs"
+find = "    if crate::features::is_feature(store, task.id)? {"
+replace = "    if crate::features::is_feature(store, task.id)? && cause.is_empty() {"
