@@ -280,8 +280,7 @@ export function scriptedRelease(
   // The release's SHA256SUMS lists its latest.json, as the publisher's does (the installers judge
   // what a release needs of the machine by it). Sums given as text are as given, plus that line
   // unless `listsLatest` is false.
-  const listed =
-    document !== null && listsLatest ? sumsOf({ 'latest.json': document }) : ''
+  const listed = document !== null && listsLatest ? sumsOf({ 'latest.json': document }) : ''
   // (A list a release really published already names it: never twice.)
   const text =
     sums === undefined
