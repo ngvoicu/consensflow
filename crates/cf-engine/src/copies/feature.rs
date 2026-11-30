@@ -111,6 +111,19 @@ impl Dispatcher {
         }
     }
 
+    /// Refuses a window whose copy `copy` is, or starts from, a feature's copy that is not
+    /// made.
+    pub(crate) fn require_features_made(&self, copy: i64) -> Result<(), Unready> {
+        if self.seams.ledger.borrow().awaits_a_features_making(copy)? {
+            return Err(Failed::new(
+                CopyFailure::SourceNotMade,
+                format!("copy {copy} needs a feature's copy that is not made"),
+            )
+            .into());
+        }
+        Ok(())
+    }
+
     /// Whether a feature's copy of `project` can be begun: its branch is not barred by a
     /// branch `cf`, nothing but a folder stands where the project's copies go, and the
     /// copies are kept outside the project (that folder made, and no other).

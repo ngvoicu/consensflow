@@ -94,6 +94,11 @@ pub(crate) const TASK_SELECT: &str = concat!(
     copy_json!("c"),
     " AS copy_view,
          CASE WHEN u.number IS NULL THEN NULL ELSE 'T-' || u.number END AS under,
+         CASE WHEN t.state = 'open' AND t.assignee_id IS NULL THEN
+           (SELECT u.number FROM feature wf JOIN copy wc ON wc.id = wf.copy_id
+             WHERE wf.task_id = u.id AND wc.made_at IS NULL
+               AND u.requester_id IS NOT u.assignee_id
+               AND u.state IN ('open', 'queued', 'paused')) END AS awaits_copy,
          (SELECT json_object('owner', a.handle,
                   'overseer', coalesce(
                     (SELECT o.handle FROM participant o
@@ -417,6 +422,7 @@ pub(crate) fn task_view(row: &Row<'_>) -> rusqlite::Result<TaskView> {
             None => None,
         },
         under: row.get("under")?,
+        awaits_copy: row.get("awaits_copy")?,
         feature: stored_view(row, "feature_view")?,
         // A paused task whose member left the staff says so, as a new chief's handoff does,
         // never a hold with that member, though its hold is kept to its end (T-1517's note).

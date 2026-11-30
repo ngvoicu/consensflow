@@ -263,6 +263,18 @@ pub(crate) fn first_delivery(
     }))
 }
 
+/// Whether copy `id` is a feature's own, or starts from one, and that one is not made.
+pub(crate) fn awaits_a_features_making(store: &Store, id: i64) -> Result<bool, LedgerError> {
+    Ok(store.db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM copy c
+           JOIN feature f ON f.copy_id = c.id OR f.copy_id = c.from_copy_id
+           JOIN copy of_feature ON of_feature.id = f.copy_id
+          WHERE c.id = ? AND of_feature.made_at IS NULL)",
+        [id],
+        |row| row.get(0),
+    )?)
+}
+
 /// Whether the project has a feature, finished or not.
 pub(crate) fn has_feature(store: &Store, project: i64) -> Result<bool, LedgerError> {
     Ok(store.db.query_row(

@@ -184,6 +184,7 @@ pub fn task(number: i64, title: &str, assignee: Option<&str>, state: &str) -> Ta
         here: false,
         brought: None,
         under: None,
+        awaits_copy: None,
         feature: None,
     }
 }

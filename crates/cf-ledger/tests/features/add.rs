@@ -299,3 +299,25 @@ fn a_writer_works_of_another_writers_copy_under_the_same_feature() {
     };
     assert_eq!(copy(&window), copy(&theirs));
 }
+
+#[test]
+fn a_task_under_a_handed_feature_waits_for_its_copy_until_it_is_made() {
+    let mut w = world();
+    let feature = w.hand(LEAD).expect("handed").task.number;
+    let under = w
+        .under(LEAD, "reviewer", Some(feature))
+        .expect("a task")
+        .task;
+    assert_eq!(under.awaits_copy, Some(feature));
+    let board = w.ledger.board(w.project).expect("the board");
+    let card = board
+        .open
+        .iter()
+        .find(|card| card.number == under.number)
+        .expect("its card");
+    assert_eq!(card.awaits_copy, Some(feature));
+    // A feature its owner opened waits for nobody: its making was the open.
+    let own = w.open(LEAD).number;
+    let under = w.under(LEAD, "reviewer", Some(own)).expect("a task").task;
+    assert_eq!(under.awaits_copy, None);
+}

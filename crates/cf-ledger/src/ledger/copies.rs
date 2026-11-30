@@ -39,6 +39,11 @@ impl Ledger {
         copies::first_delivery(&self.store, message)
     }
 
+    /// Whether copy `id` is, or starts from, a feature's copy that is not made.
+    pub fn awaits_a_features_making(&self, id: i64) -> Result<bool, LedgerError> {
+        copies::awaits_a_features_making(&self.store, id)
+    }
+
     /// Writes a copy's folder, branch and base, once, before git is asked.
     pub fn copy_named(&mut self, id: i64, named: &Named) -> Result<CopyRow, LedgerError> {
         copies::copy_named(&mut self.store, id, named)

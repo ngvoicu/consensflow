@@ -284,3 +284,56 @@ find = '''        if barred {
 '''
 replace = '''        if barred && main.as_os_str().is_empty() {
 '''
+
+[[plant]]
+name = "leads join: a task's window makes its feature's copy"
+meant = "no_task_under_a_feature_whose_making_was_cut_makes_its_copy_whatever_its_role"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "no_task_under_a_feature_whose_making_was_cut_makes_its_copy_whatever_its_role"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies.rs"
+find = '''        self.require_features_made(copy)?;
+'''
+replace = ''''''
+
+[[plant]]
+name = "leads join: a writer starts from a feature's half-made branch"
+meant = "no_task_under_a_feature_whose_making_was_cut_makes_its_copy_whatever_its_role"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "no_task_under_a_feature_whose_making_was_cut_makes_its_copy_whatever_its_role"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = '''           JOIN feature f ON f.copy_id = c.id OR f.copy_id = c.from_copy_id
+'''
+replace = '''           JOIN feature f ON f.copy_id = c.id
+'''
+
+[[plant]]
+name = "leads join: a child is given a window before its feature's copy"
+meant = "a_child_of_a_handed_feature_waits_for_its_copy_which_only_its_brief_makes"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_child_of_a_handed_feature_waits_for_its_copy_which_only_its_brief_makes"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/scheduler.rs"
+find = ''' || task.awaits_copy.is_some() {
+'''
+replace = ''' {
+'''
+
+[[plant]]
+name = "leads join: a task waits for a copy its owner's opening was to make"
+meant = "a_task_under_a_handed_feature_waits_for_its_copy_until_it_is_made"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "a_task_under_a_handed_feature_waits_for_its_copy_until_it_is_made"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/views.rs"
+find = '''               AND u.requester_id IS NOT u.assignee_id
+'''
+replace = ''''''
+
+[[plant]]
+name = "leads join: a child of a failed feature waits for good"
+meant = "a_child_of_a_handed_feature_whose_making_failed_fails_its_launch"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_child_of_a_handed_feature_whose_making_failed_fails_its_launch"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/views.rs"
+find = '''               AND u.state IN ('open', 'queued', 'paused')) END AS awaits_copy,
+'''
+replace = '''               AND u.state IN ('open', 'queued', 'paused', 'failed')) END AS awaits_copy,
+'''

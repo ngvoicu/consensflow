@@ -54,11 +54,14 @@ pub fn a_pool(pool: Option<&Value>, tier: Option<&Value>) -> String {
 /// and `cf task edit T-3 --needs -T-1` lets it go of one (T-798).
 pub fn task_line(task: &Value) -> String {
     let blocked_by = list(task.get("blockedBy"));
-    let blocked = if blocked_by.is_empty() {
+    let mut blocked = if blocked_by.is_empty() {
         String::new()
     } else {
         format!("blocked by {} · ", tasks(numbers(blocked_by)))
     };
+    if let Some(feature) = task.get("awaitsCopy").and_then(Value::as_i64) {
+        blocked = format!("{blocked}waits for T-{feature}'s copy · ");
+    }
     let whose = match task.get("assignee") {
         Some(Value::Null) => format!(
             "{blocked}for {}",
@@ -307,6 +310,16 @@ mod tests {
         assert_eq!(
             task_line(&held),
             "T-7 [open] blocked by T-1, T-2 · @chief ← @chief: Release notes"
+        );
+    }
+
+    #[test]
+    fn a_task_that_waits_for_its_features_copy_says_so_as_it_says_a_need() {
+        let waits = json!({ "number": 8, "state": "open", "assignee": null, "requester": "lead-1",
+            "title": "Read it", "blockedBy": [3], "awaitsCopy": 5, "pool": "reviewer", "tier": "standard" });
+        assert_eq!(
+            task_line(&waits),
+            "T-8 [open] blocked by T-3 · waits for T-5's copy · for a standard reviewer ← @lead-1: Read it"
         );
     }
 

@@ -210,6 +210,9 @@ impl Dispatcher {
         };
         let turn = self.copies.turn(project.id);
         let _taken = turn.lock().await;
+        // A feature's copy is made by its own making alone (`feature`): a task's window
+        // neither makes it nor starts from it before that.
+        self.require_features_made(copy)?;
         make::Making::new(self, project).ready(copy, task).await
     }
 

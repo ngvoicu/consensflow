@@ -595,6 +595,10 @@ pub struct TaskView {
     /// What it says as a feature, where it is one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub feature: Option<FeatureView>,
+    /// The handed feature it is under whose copy is not made yet: it waits on the board, as
+    /// for a need, and no window is given it until the feature's brief has made the copy.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub awaits_copy: Option<i64>,
 }
 
 /// A retry on its way for a task's window.
@@ -829,6 +833,9 @@ pub struct TaskCard {
     /// The retry its window has on its way ([`TaskView::retry`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retry: Option<TaskRetry>,
+    /// The feature whose copy it waits for ([`TaskView::awaits_copy`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub awaits_copy: Option<i64>,
 }
 
 impl TaskCard {
@@ -857,6 +864,7 @@ impl TaskCard {
             result,
             aside: task.aside,
             retry: task.retry,
+            awaits_copy: task.awaits_copy,
         }
     }
 }

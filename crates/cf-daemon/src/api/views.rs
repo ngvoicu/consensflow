@@ -48,6 +48,9 @@ pub struct TaskSummary {
     pub under: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub feature: Option<cf_proto::ledger::FeatureView>,
+    /// The feature whose copy it waits for, as it would for a need.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub awaits_copy: Option<i64>,
 }
 
 impl From<&TaskView> for TaskSummary {
@@ -66,6 +69,7 @@ impl From<&TaskView> for TaskSummary {
             aside: task.aside.clone(),
             retry: task.retry.clone(),
             under: task.under.clone(),
+            awaits_copy: task.awaits_copy,
             feature: task.feature.clone(),
         }
     }
@@ -88,6 +92,7 @@ impl From<&TaskCard> for TaskSummary {
             aside: card.aside.clone(),
             retry: card.retry.clone(),
             under: None,
+            awaits_copy: card.awaits_copy,
             feature: None,
         }
     }
@@ -219,6 +224,7 @@ mod tests {
             here: false,
             brought: None,
             under: None,
+            awaits_copy: None,
             feature: None,
         }
     }

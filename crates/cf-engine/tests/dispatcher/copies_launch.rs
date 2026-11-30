@@ -169,9 +169,14 @@ impl World {
             .join("\n")
     }
 
-    /// A feature of the chief's own with its copy's row, named by nothing: opened in the
-    /// ledger alone, its copy made by the first window that opens in it.
+    /// A feature of the chief's own, as `cf feature open` makes it: its copy made.
     fn feature(&self) -> i64 {
+        self.open_feature().unwrap().number
+    }
+
+    /// A feature of the chief's own with its copy's row, named by nothing: what a daemon
+    /// that stopped between the open's write and the making leaves.
+    fn unmade_feature(&self) -> i64 {
         self.context
             .ledger
             .borrow_mut()
@@ -817,7 +822,7 @@ fn a_task_whose_needs_work_is_in_its_base_starts() {
 fn under_a_feature_a_writer_starts_from_the_features_branch_and_the_rest_work_in_its_folder() {
     let world = world();
     let feature = world.feature();
-    // The integrator's window opens the feature's own folder, which is made for it.
+    // The integrator's window opens the feature's own folder, made at the opening.
     let integrator = world.under("integrator", feature, &[]);
     world.pass();
     let features = world.folder(integrator);
@@ -848,7 +853,7 @@ fn a_writer_under_a_feature_whose_folder_is_not_made_yet_never_starts_from_the_p
     // The feature's copy has no branch yet: a copy of the project's checked-out commit would be
     // silently the wrong one.
     let world = world();
-    let feature = world.feature();
+    let feature = world.unmade_feature();
     let worker = world.under("worker", feature, &[]);
     world.pass();
     assert_eq!(world.state(worker), "failed");
@@ -1302,7 +1307,7 @@ fn a_coordinator_is_given_no_folder_inside_the_project() {
     let world = world();
     world.context.copies.keep_in(&world.repo.join("copies"));
     world.context.close_project(world.project.id).unwrap();
-    world.feature();
+    world.unmade_feature();
     world.context.resume_project(world.project.id).unwrap();
     world.pass();
     assert!(world.prepared("chief").get("also").is_none());
@@ -1537,7 +1542,11 @@ fn a_tracked_file_the_checkout_supplied_is_not_recorded_as_carried() {
 fn a_renamed_features_branch_is_never_replaced_by_a_tag_of_its_name() {
     for start_written in [true, false] {
         let world = world();
-        let feature = world.feature();
+        let feature = if start_written {
+            world.feature()
+        } else {
+            world.unmade_feature()
+        };
         let worker;
         if start_written {
             let integrator = world.under("integrator", feature, &[]);
@@ -2381,5 +2390,129 @@ fn an_opening_where_a_branch_is_in_the_way_of_every_feature_branch_writes_nothin
     let refused = world.open_feature().unwrap_err();
     assert_eq!((refused.code, refused.status), ("copy-failed", 409));
     world.nothing_was_written();
+    world.context.close();
+}
+
+#[test]
+fn no_task_under_a_feature_whose_making_was_cut_makes_its_copy_whatever_its_role() {
+    for role in ["integrator", "reviewer", "worker"] {
+        let world = world();
+        let feature = world.unmade_feature();
+        let child = world.under(role, feature, &[]);
+        world.pass();
+        assert_eq!(world.state(child), "failed", "{role}");
+        let told = world.told_chief();
+        assert!(
+            told.contains("its copy could not be made ready: the copy it starts from is not made"),
+            "{role}: {told}"
+        );
+        assert!(world.opened_in(&world.session(child)).is_empty(), "{role}");
+        assert!(
+            world.feature_copy(feature).unwrap().named_at.is_none(),
+            "{role}"
+        );
+        assert_eq!(
+            git(&world.repo, &["branch", "--list", "cf/*"]),
+            "",
+            "{role}"
+        );
+        world.context.close();
+    }
+}
+
+#[test]
+fn a_child_of_a_handed_feature_waits_for_its_copy_which_only_its_brief_makes() {
+    let world = world();
+    let (lead, _) = world.hand();
+    world.pass();
+    world.context.adapter.answer(&lead, "Taken.");
+    world.pass();
+    let need = world.add("worker", &[]);
+    let parent = world
+        .context
+        .create_task(
+            world.project.id,
+            NewTask {
+                from: "chief".to_owned(),
+                to: Some(lead.clone()),
+                handed: true,
+                needs: vec![u64::try_from(need).unwrap()],
+                body: "Hand after the other work".to_owned(),
+                ..NewTask::default()
+            },
+        )
+        .task
+        .number;
+    let child = world
+        .context
+        .create_task(
+            world.project.id,
+            NewTask {
+                from: lead.clone(),
+                feature: Some(parent),
+                pool: Some("reviewer".to_owned()),
+                tier: Some("standard".to_owned()),
+                body: "Test the feature".to_owned(),
+                ..NewTask::default()
+            },
+        )
+        .task
+        .number;
+    world.pass();
+    let waiting = world.context.task(world.project.id, child).task;
+    assert_eq!(
+        (waiting.state.as_str(), waiting.assignee.as_deref()),
+        ("open", None)
+    );
+    assert_eq!(waiting.awaits_copy, Some(parent));
+    assert!(world.feature_copy(parent).unwrap().named_at.is_none());
+    // The need is accepted: the brief is given, its copy made, and the child goes.
+    world.context.adapter.answer(&world.session(need), "Done");
+    world.pass();
+    world.context.accept_if_done(world.project.id, need);
+    world.pass();
+    world.pass();
+    assert!(world.feature_copy(parent).unwrap().made_at.is_some());
+    let gone = world.context.task(world.project.id, child).task;
+    assert_eq!(gone.awaits_copy, None);
+    assert_eq!(
+        world.folder(child),
+        PathBuf::from(world.feature_copy(parent).unwrap().folder.unwrap())
+    );
+    world.context.close();
+}
+
+#[test]
+fn a_child_of_a_handed_feature_whose_making_failed_fails_its_launch() {
+    let world = world();
+    let (lead, parent) = world.hand();
+    let child = world
+        .context
+        .create_task(
+            world.project.id,
+            NewTask {
+                from: lead,
+                feature: Some(parent),
+                pool: Some("reviewer".to_owned()),
+                tier: Some("standard".to_owned()),
+                body: "Test the feature".to_owned(),
+                ..NewTask::default()
+            },
+        )
+        .task
+        .number;
+    *world.context.copies.broken.borrow_mut() = Some("add".to_owned());
+    world.pass();
+    world.pass();
+    assert_eq!(world.state(parent), "failed");
+    assert_eq!(world.state(child), "failed", "{}", world.thread(child));
+    assert!(
+        world
+            .thread(child)
+            .contains("the copy it starts from is not made"),
+        "{}",
+        world.thread(child)
+    );
+    assert!(world.opened_in(&world.session(child)).is_empty());
     world.context.close();
 }
