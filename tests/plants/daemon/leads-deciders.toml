@@ -167,8 +167,8 @@ meant = "a_window_removed_while_its_cf_task_done_is_on_its_way_finishes_nothing"
 runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--test", "lead_deciders"]]
 [[plant.edit]]
 file = "crates/cf-daemon/src/api/routes/task.rs"
-find = "    let done = context.ledger.borrow_mut().record_result_by(\n        caller.project.id,\n        task.task.number,\n        caller.participant.id,\n"
-replace = "    let done = context.ledger.borrow_mut().record_result(\n        caller.project.id,\n        task.task.number,\n"
+find = "    let done = context.ledger.borrow_mut().record_feature_result_by(\n        caller.project.id,\n        task.task.number,\n        caller.participant.id,\n        words,\n        change.as_ref(),\n    )?;\n"
+replace = "    let _ = change;\n    let done = context.ledger.borrow_mut().record_result(\n        caller.project.id,\n        task.task.number,\n        words,\n    )?;\n"
 
 [[plant]]
 name = "leads deciders: a finish at a word is not checked in the write"
