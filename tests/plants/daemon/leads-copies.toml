@@ -106,8 +106,8 @@ meant = "a_follow_up_a_reopen_and_the_switch_turned_off_keep_the_sessions_copy"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_follow_up_a_reopen_and_the_switch_turned_off_keep_the_sessions_copy"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/tasks/giving.rs"
-find = "                work,\n            ],"
-replace = "                None::<i64>,\n            ],"
+find = "                work,\n                of.map"
+replace = "                None::<i64>,\n                of.map"
 
 [[plant]]
 name = "leads copies: a new task's need is not held to the copy"
@@ -387,3 +387,66 @@ runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a
 file = "crates/cf-ledger/src/copies.rs"
 find = "        if of_it != Some(feature) {"
 replace = "        if of_it.is_some() || of_it != Some(feature) {"
+
+[[plant]]
+name = "leads copies: a blank carried path is kept for good"
+meant = "a_copy_is_made_of_paths_that_say_something"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_copy_is_made_of_paths_that_say_something"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "        model::require_text(&file.path, \"a carried path\", MAX_BODY)?;\n"
+replace = "        let _ = file;\n"
+
+[[plant]]
+name = "leads copies: a writer is added --of another feature's folder"
+meant = "a_writer_under_no_feature_cannot_work_of_a_feature_or_a_task_under_one"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_writer_under_no_feature_cannot_work_of_a_feature_or_a_task_under_one"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/giving.rs"
+find = "        require_of_in_feature(store, task_id)?;\n"
+replace = ""
+
+[[plant]]
+name = "leads copies: --of a feature itself is not that feature's"
+meant = "a_writer_under_no_feature_cannot_work_of_a_feature_or_a_task_under_one"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_writer_under_no_feature_cannot_work_of_a_feature_or_a_task_under_one"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "map_or(named.feature_id, |_| Some(named.id));\n    if under == task.feature_id {"
+replace = "map_or(named.feature_id, |_| None);\n    if under == task.feature_id {"
+
+[[plant]]
+name = "leads copies: a reader is held to the writer's --of rule"
+meant = "a_reader_works_of_any_task_and_a_writer_of_one_under_no_feature_as_it_is"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_reader_works_of_any_task_and_a_writer_of_one_under_no_feature_as_it_is"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "    if !role_of(store, &task)?.is_some_and(|role| role.own_copy) {\n        return Ok(());\n    }\n    let named"
+replace = "    if role_of(store, &task)?.is_none() {\n        return Ok(());\n    }\n    let named"
+
+[[plant]]
+name = "leads copies: an add's --of is not written"
+meant = "a_reader_works_of_any_task_and_a_writer_of_one_under_no_feature_as_it_is"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_reader_works_of_any_task_and_a_writer_of_one_under_no_feature_as_it_is"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/giving.rs"
+find = "of.map(|of| of.id),"
+replace = "of.map(|_| None::<i64>),"
+
+[[plant]]
+name = "leads copies: a write takes a row away to write one"
+meant = "only_the_ledgers_named_operations_write_a_copys_and_a_features_rows"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copy_rows_writers", "only_the_ledgers_named_operations_write_a_copys_and_a_features_rows"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "\"UPDATE copy SET folder = ?,"
+replace = "\"UPDATE OR REPLACE copy SET folder = ?,"
+
+[[plant]]
+name = "leads copies: a write moves a copy's id"
+meant = "only_the_ledgers_named_operations_write_a_copys_and_a_features_rows"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copy_rows_writers", "only_the_ledgers_named_operations_write_a_copys_and_a_features_rows"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "named_at = ? WHERE id = ?\","
+replace = "named_at = ?, id = id WHERE id = ?\","
