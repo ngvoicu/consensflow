@@ -8,6 +8,7 @@
 
 mod brief;
 mod cut;
+mod feature;
 mod lines;
 mod task;
 mod transcript;
@@ -273,6 +274,7 @@ fn command(
     match verb {
         "help" | "--help" | "-h" => Ok(Said::usage(usage().to_string())),
         "task" => task::command(rest, given, board, input),
+        "feature" => feature::command(rest, given, board, input),
         "inbox" => inbox(rest, board),
         "note" => note(rest, given, board, input),
         "ask" => ask(rest, given, board, input),

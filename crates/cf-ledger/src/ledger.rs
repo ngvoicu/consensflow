@@ -5,6 +5,7 @@
 
 mod conversations;
 mod copies;
+mod features;
 mod messages;
 mod model_lists;
 mod page_reads;

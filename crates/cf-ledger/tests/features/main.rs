@@ -1,0 +1,13 @@
+//! A feature on the board (leads step 18): a coordinator's task with an owner and a branch,
+//! opened by its owner or handed by the chief, with tasks under it that only its owner adds,
+//! one result to its overseer, and the ways it can't be moved.
+
+#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+
+mod add;
+mod decide;
+mod done;
+mod fixture;
+mod moves;
+mod open;
+mod review;

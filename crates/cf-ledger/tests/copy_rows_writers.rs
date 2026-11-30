@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 const TABLES: [&str; 4] = ["copy", "feature", "feature_landing", "feature_check"];
 
 /// File (from the repository's root), function, statement with its words in single spaces.
-const ALLOWED: [(&str, &str, &str); 3] = [
+const ALLOWED: [(&str, &str, &str); 5] = [
     (
         "crates/cf-ledger/src/copies.rs",
         "copy_made",
@@ -32,6 +32,16 @@ const ALLOWED: [(&str, &str, &str); 3] = [
         "crates/cf-ledger/src/copies.rs",
         "session_copy",
         "INSERT INTO copy (project_id, task_number, from_copy_id, into_copy_id, start_from, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+    ),
+    (
+        "crates/cf-ledger/src/features.rs",
+        "write_row",
+        "INSERT INTO copy (project_id, task_number, created_at) VALUES (?, ?, ?)",
+    ),
+    (
+        "crates/cf-ledger/src/features.rs",
+        "write_row",
+        "INSERT INTO feature (task_id, copy_id, no_copy_because) VALUES (?, ?, ?)",
     ),
 ];
 

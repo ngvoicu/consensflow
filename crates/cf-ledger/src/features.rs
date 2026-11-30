@@ -1,0 +1,560 @@
+//! A feature: a task with an owner, a coordinator, and a branch of its own (the leads'
+//! features design). The ledger's half of what a coordinator's commands do with one: it is
+//! opened by its owner or handed by the chief, a task under it is its owner's to add, a
+//! decision is noted on its thread, and its owner finishes it with one result to its
+//! overseer. A feature is no coordinator's own step, though its owner may be its requester.
+
+use cf_proto::ledger::{MessageView, TaskView};
+use cf_proto::seat::Seat;
+use rusqlite::{params, OptionalExtension};
+use serde_json::json;
+
+use crate::model::{self, title_of, LedgerError, MAX_BODY};
+use crate::queue::{queue, send, Queued, Sent};
+use crate::store::Store;
+use crate::tasks::{require_task_state, task_by_id};
+use crate::views::{ParticipantRow, TaskRow};
+
+/// A feature to open: who owns it and who asked for it (itself, where the person asked for it
+/// in its terminal; the chief, where it was handed one), what it is, and why the project can
+/// have no copy, where it can have none.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NewFeature {
+    pub owner: String,
+    pub requester: String,
+    pub title: Option<String>,
+    pub brief: String,
+    pub no_copy_because: Option<String>,
+}
+
+/// The states a feature may still be added to: not one that is over for good.
+const GOING: [&str; 7] = [
+    "open", "queued", "working", "waiting", "paused", "done", "failed",
+];
+
+/// A feature its owner opens, at work from the moment it is written: nobody is sent its
+/// brief, the person asked for it in the owner's own terminal.
+pub(crate) fn open_feature(
+    store: &mut Store,
+    project: i64,
+    feature: &NewFeature,
+) -> Result<TaskView, LedgerError> {
+    model::require_text(&feature.brief, "body", MAX_BODY)?;
+    let title = match &feature.title {
+        Some(title) => model::checked_title(title)?,
+        None => title_of(&feature.brief),
+    };
+    store.write(|store| {
+        let owner = store.participant_by_handle(project, &feature.owner)?;
+        if !owner.seat().coordinates() || feature.requester != feature.owner {
+            return Err(LedgerError::refused_with(
+                "not-a-coordinator",
+                format!(
+                    "@{} is a {}: a coordinator opens a feature of its own",
+                    owner.handle, owner.role
+                ),
+                403,
+            ));
+        }
+        model::require_active(&owner)?;
+        let number: i64 = store.db.query_row(
+            "SELECT COALESCE(MAX(number), 0) + 1 AS next FROM task WHERE project_id = ?",
+            [project],
+            |row| row.get("next"),
+        )?;
+        let at = store.at();
+        store.db.execute(
+            "INSERT INTO task (project_id, number, title, body, requester_id, assignee_id, state,
+                               created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, 'working', ?, ?)",
+            params![
+                project,
+                number,
+                title,
+                feature.brief,
+                owner.id,
+                owner.id,
+                at,
+                at
+            ],
+        )?;
+        let id = store.db.last_insert_rowid();
+        write_row(
+            store,
+            project,
+            id,
+            number,
+            feature.no_copy_because.as_deref(),
+        )?;
+        store.log(
+            project,
+            "feature.opened",
+            json!({ "task": number, "owner": owner.handle }),
+        )?;
+        task_by_id(store, id)
+    })
+}
+
+/// The row beside task `id`, and its copy's where the project can have one (named by nothing
+/// until the engine makes it).
+pub(crate) fn write_row(
+    store: &mut Store,
+    project: i64,
+    id: i64,
+    number: i64,
+    no_copy_because: Option<&str>,
+) -> Result<(), LedgerError> {
+    let copy = match no_copy_because {
+        Some(_) => None,
+        None => {
+            let at = store.at();
+            store.db.execute(
+                "INSERT INTO copy (project_id, task_number, created_at) VALUES (?, ?, ?)",
+                params![project, number, at],
+            )?;
+            Some(store.db.last_insert_rowid())
+        }
+    };
+    store.db.execute(
+        "INSERT INTO feature (task_id, copy_id, no_copy_because) VALUES (?, ?, ?)",
+        params![id, copy, no_copy_because],
+    )?;
+    Ok(())
+}
+
+/// The lead the chief hands a feature to: `name` must be a lead still in the project, and
+/// only the chief hands one.
+pub(crate) fn handed_to(
+    store: &Store,
+    project: i64,
+    requester: &ParticipantRow,
+    name: &str,
+) -> Result<ParticipantRow, LedgerError> {
+    if !requester.seat().is_chief() {
+        return Err(LedgerError::refused_with(
+            "not-the-chief",
+            "only the chief hands a lead a feature",
+            403,
+        ));
+    }
+    let lead = store
+        .db
+        .query_row(
+            "SELECT id FROM participant WHERE project_id = ? AND handle = ? AND left_at IS NULL",
+            params![project, name],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()?
+        .map(|id| store.participant_row(id))
+        .transpose()?
+        .filter(|row| row.seat() == Seat::Lead);
+    lead.ok_or_else(|| {
+        LedgerError::refused_with(
+            "unknown-lead",
+            format!("no lead @{name} in this project (cf staff lists them)"),
+            404,
+        )
+    })
+}
+
+/// Whether task `id` is a feature.
+pub(crate) fn is_feature(store: &Store, id: i64) -> Result<bool, LedgerError> {
+    Ok(store
+        .db
+        .prepare("SELECT 1 FROM feature WHERE task_id = ?")?
+        .exists([id])?)
+}
+
+/// The handle of a feature's owner, its assignee.
+pub(crate) fn owner_of(store: &Store, feature: &TaskRow) -> Result<ParticipantRow, LedgerError> {
+    store.participant_of(feature.assignee_id)
+}
+
+/// Refuses `by` unless it owns the feature `task`; `may` says what only the owner may do.
+pub(crate) fn require_owner(
+    store: &Store,
+    task: &TaskRow,
+    by: &ParticipantRow,
+    may: &str,
+) -> Result<(), LedgerError> {
+    if by.left_at.is_none() && task.assignee_id == Some(by.id) {
+        return Ok(());
+    }
+    let owner = owner_of(store, task)?.handle;
+    Err(LedgerError::refused_with(
+        "not-your-feature",
+        format!(
+            "T-{} is @{owner}'s feature: only @{owner} may {may}",
+            task.number
+        ),
+        403,
+    ))
+}
+
+/// The feature named by `number`, which `by` owns and which still takes work.
+pub(crate) fn feature_to_add_to(
+    store: &Store,
+    project: i64,
+    number: i64,
+    by: &ParticipantRow,
+) -> Result<TaskRow, LedgerError> {
+    let task = feature_row(store, project, number)?;
+    require_takes_work(store, &task, by)?;
+    Ok(task)
+}
+
+/// The one rule of a task's way under a feature (a new task, a follow-up, one sent back):
+/// the feature is the author's, the person's own passing, and it still takes work.
+pub(crate) fn require_takes_work(
+    store: &Store,
+    feature: &TaskRow,
+    by: &ParticipantRow,
+) -> Result<(), LedgerError> {
+    if by.seat() != Seat::Human {
+        require_owner(store, feature, by, "add to it")?;
+    }
+    require_task_state(feature, &GOING, "add work under")
+}
+
+/// Whether `by` owns the feature `task`: its decision withdraws no copy of the feature's
+/// result that another is to read.
+pub(crate) fn owner_decides(store: &Store, task: &TaskRow, by: &str) -> Result<bool, LedgerError> {
+    Ok(is_feature(store, task.id)? && owner_of(store, task)?.handle == by)
+}
+
+/// Whether the decision of `by` on the feature `task` leaves the copy of its result that is
+/// not theirs to decide: every decision but the overseer's own, which answers it.
+pub(crate) fn keeps_the_overseers(
+    store: &Store,
+    task: &TaskRow,
+    by: &str,
+) -> Result<bool, LedgerError> {
+    Ok(is_feature(store, task.id)? && overseer_of(store, task)?.handle != by)
+}
+
+/// Tells, once, each other who has a copy of the feature's result what its owner then
+/// decided (`word`); nothing where `by` is not the owner, or nobody else has one.
+pub(crate) fn tell_what_the_owner_decided(
+    store: &mut Store,
+    task: &TaskRow,
+    by: &str,
+    word: &str,
+) -> Result<(), LedgerError> {
+    if !owner_decides(store, task, by)? {
+        return Ok(());
+    }
+    let readers: Vec<String> = store
+        .db
+        .prepare(
+            "SELECT DISTINCT p.handle FROM message m JOIN participant p ON p.id = m.recipient_id
+              WHERE m.task_id = ? AND m.kind = 'result' AND m.state != 'cancelled'
+                AND p.handle != ?",
+        )?
+        .query_map(params![task.id, by], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let number = task.number;
+    for reader in readers {
+        send(
+            store,
+            task.project_id,
+            &Sent {
+                to: &reader,
+                task: Some(number),
+                kind: "note",
+                body: &format!("@{by} {word} T-{number}, whose result is yours to read."),
+                ..Sent::default()
+            },
+        )?;
+    }
+    Ok(())
+}
+
+/// A failed feature accepted: it has no result, which is its owner's words alone. What
+/// `author` checked is a note of theirs on the thread, to the owner (a note to oneself where
+/// the author is the owner), and the overseer, where it is neither, hears that it was
+/// accepted.
+pub(crate) fn keep_what_was_checked(
+    store: &mut Store,
+    task: &TaskRow,
+    author: &ParticipantRow,
+    checked: &str,
+) -> Result<(), LedgerError> {
+    let owner = owner_of(store, task)?;
+    let number = task.number;
+    let by = &author.handle;
+    queue(
+        store,
+        task.project_id,
+        &Queued {
+            to: owner.id,
+            from: Some(author.id),
+            kind: "note",
+            task_id: Some(task.id),
+            body: &format!("@{by} accepted T-{number}, which had failed. Checked: {checked}"),
+            from_window: owner.id == author.id,
+            ..Queued::default()
+        },
+    )?;
+    let overseer = overseer_of(store, task)?;
+    if overseer.id != author.id && overseer.id != owner.id {
+        send(
+            store,
+            task.project_id,
+            &Sent {
+                to: &overseer.handle,
+                task: Some(number),
+                kind: "note",
+                body: &format!(
+                    "@{by} accepted T-{number}, which had failed: it has no result (cf task get T-{number})."
+                ),
+                ..Sent::default()
+            },
+        )?;
+    }
+    Ok(())
+}
+
+/// Whether the brief of the handed feature `task` never reached its owner past the person's
+/// gate, or the project's Close: its title and words are its author's alone until it does.
+pub(crate) fn brief_held(store: &Store, task: &TaskRow) -> Result<bool, LedgerError> {
+    if task.assignee_id == Some(task.requester_id) || !is_feature(store, task.id)? {
+        return Ok(false);
+    }
+    let states: Vec<String> = store
+        .db
+        .prepare(
+            "SELECT state FROM message WHERE task_id = ? AND recipient_id = ? AND kind = 'task'",
+        )?
+        .query_map(params![task.id, task.assignee_id], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    if states.iter().any(|state| state == "gated") {
+        return Ok(true);
+    }
+    let project = store.project_row(task.project_id)?;
+    if states
+        .iter()
+        .any(|state| matches!(state.as_str(), "delivering" | "delivered" | "read"))
+    {
+        return Ok(false);
+    }
+    // Queued, it passed the gate; with no message yet, nothing has.
+    let waits = states.iter().any(|state| state == "queued");
+    Ok(project.state == "suspended" || (!waits && project.gate == 1))
+}
+
+/// Whether the owner of the feature `task` was ever given words about it in its window.
+pub(crate) fn owner_was_given(store: &Store, task: &TaskRow) -> Result<bool, LedgerError> {
+    Ok(store
+        .db
+        .prepare(
+            "SELECT 1 FROM message WHERE task_id = ? AND recipient_id = ? AND kind = 'task'
+              AND state IN ('delivered', 'read')",
+        )?
+        .exists(params![task.id, task.assignee_id])?)
+}
+
+/// Task `number` where it is a feature.
+fn feature_row(store: &Store, project: i64, number: i64) -> Result<TaskRow, LedgerError> {
+    let task = store.task_row(project, number)?;
+    if !is_feature(store, task.id)? {
+        return Err(LedgerError::refused_with(
+            "not-a-feature",
+            format!("T-{number} is no feature (cf task list shows them)"),
+            409,
+        ));
+    }
+    Ok(task)
+}
+
+/// A decision of the owner's, a line of the feature's thread: written read, delivered to
+/// nobody, for whoever reads the task.
+pub(crate) fn decide_on_feature(
+    store: &mut Store,
+    project: i64,
+    number: i64,
+    by: &str,
+    words: &str,
+) -> Result<MessageView, LedgerError> {
+    model::require_text(words, "body", MAX_BODY)?;
+    store.write(|store| {
+        let task = feature_row(store, project, number)?;
+        let owner = store.participant_by_handle(project, by)?;
+        require_owner(store, &task, &owner, "add a decision to it")?;
+        require_task_state(&task, &GOING, "add a decision to")?;
+        let id = queue(
+            store,
+            project,
+            &Queued {
+                to: owner.id,
+                from: Some(owner.id),
+                kind: "note",
+                task_id: Some(task.id),
+                body: words,
+                from_window: true,
+                ..Queued::default()
+            },
+        )?;
+        store.log(
+            project,
+            "feature.decided",
+            json!({ "task": number, "by": owner.handle, "message": id }),
+        )?;
+        store.message(id)?.ok_or_else(|| {
+            LedgerError::refused_with("unknown-message", format!("no message {id}"), 404)
+        })
+    })
+}
+
+/// Who oversees a feature now: the chief where the project has one and it is not the owner,
+/// else the person. Read when asked, never stored.
+pub(crate) fn overseer_of(store: &Store, feature: &TaskRow) -> Result<ParticipantRow, LedgerError> {
+    let chief: Option<i64> = store
+        .db
+        .query_row(
+            concat!(
+                "SELECT id FROM participant WHERE project_id = ?1 AND left_at IS NULL
+                   AND role = ",
+                cf_proto::chief_role_sql!(),
+                " AND id IS NOT ?2 ORDER BY id DESC LIMIT 1"
+            ),
+            params![feature.project_id, feature.assignee_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    match chief {
+        Some(id) => store.participant_row(id),
+        None => store.participant_by_handle(feature.project_id, "human"),
+    }
+}
+
+/// The feature's one result: what the board holds of it, then the owner's words, so that
+/// every owner's result has the same shape.
+pub(crate) fn result_body(
+    store: &Store,
+    feature: &TaskRow,
+    words: &str,
+) -> Result<String, LedgerError> {
+    let owner = owner_of(store, feature)?.handle;
+    let number = feature.number;
+    let title: String =
+        store
+            .db
+            .query_row("SELECT title FROM task WHERE id = ?", [feature.id], |row| {
+                row.get(0)
+            })?;
+    Ok(format!(
+        "@{owner}'s feature T-{number}: {title}\n\
+         Asked: its brief and decisions are on the task (cf task get T-{number}).\n\
+         Changed: {changed}\n\
+         Tasks under it: {under}.\n\
+         Landed: {landed}.\n\
+         Checked: {checked}.\n\
+         \n\
+         {words}",
+        changed = changed(store, feature)?,
+        under = tasks_under(store, feature)?,
+        landed = landed(store, feature)?,
+        checked = checked(store, feature)?,
+    ))
+}
+
+/// Where the feature's change is. Its files and lines are the engine's to count in git.
+fn changed(store: &Store, feature: &TaskRow) -> Result<String, LedgerError> {
+    let (folder, branch, because): (Option<String>, Option<String>, Option<String>) =
+        store.db.query_row(
+            "SELECT c.folder, c.branch, f.no_copy_because FROM feature f
+               LEFT JOIN copy c ON c.id = f.copy_id WHERE f.task_id = ?",
+            [feature.id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?;
+    Ok(match (because, folder, branch) {
+        (Some(because), _, _) => format!("no branch: {because}."),
+        (None, Some(folder), Some(branch)) => {
+            format!("on {branch} in {folder} (its files and lines: not read).")
+        }
+        (None, _, _) => "not read (its branch and folder are not made yet).".to_owned(),
+    })
+}
+
+/// The tasks under a feature by state, by number: no title of one, which may be held.
+fn tasks_under(store: &Store, feature: &TaskRow) -> Result<String, LedgerError> {
+    const ORDER: [&str; 9] = [
+        "accepted",
+        "done",
+        "working",
+        "waiting",
+        "queued",
+        "paused",
+        "open",
+        "failed",
+        "cancelled",
+    ];
+    let under: Vec<(i64, String)> = store
+        .db
+        .prepare(
+            "SELECT number, state FROM task WHERE feature_id = ? AND deleted_at IS NULL
+             ORDER BY number",
+        )?
+        .query_map([feature.id], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let said: Vec<String> = ORDER
+        .iter()
+        .filter_map(|state| {
+            let numbers: Vec<String> = under
+                .iter()
+                .filter(|(_, now)| now == state)
+                .map(|(number, _)| format!("T-{number}"))
+                .collect();
+            (!numbers.is_empty())
+                .then(|| format!("{} {state} ({})", numbers.len(), numbers.join(", ")))
+        })
+        .collect();
+    Ok(if said.is_empty() {
+        "none".to_owned()
+    } else {
+        said.join(", ")
+    })
+}
+
+/// The commit that landed last and its branch.
+fn landed(store: &Store, feature: &TaskRow) -> Result<String, LedgerError> {
+    Ok(store
+        .db
+        .query_row(
+            "SELECT head, branch FROM feature_landing WHERE feature_id = ? ORDER BY id DESC LIMIT 1",
+            [feature.id],
+            |row| {
+                Ok(format!(
+                    "{} on {}",
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?
+                ))
+            },
+        )
+        .optional()?
+        .unwrap_or_else(|| "not landed".to_owned()))
+}
+
+/// Each check's commit, result and checker, oldest first.
+fn checked(store: &Store, feature: &TaskRow) -> Result<String, LedgerError> {
+    let checks: Vec<String> = store
+        .db
+        .prepare(
+            "SELECT c.head, c.result, p.handle FROM feature_check c
+               JOIN participant p ON p.id = c.by_id WHERE c.feature_id = ? ORDER BY c.id",
+        )?
+        .query_map([feature.id], |row| {
+            Ok(format!(
+                "{} {} by @{}",
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(if checks.is_empty() {
+        "not checked".to_owned()
+    } else {
+        checks.join("; ")
+    })
+}

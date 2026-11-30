@@ -1696,3 +1696,305 @@ fn bkv05_staff_says_the_backup_and_each_vacation() {
     assert_eq!(ran.code.unwrap(), 0, "{}", ran.err);
     assert_eq!(ran.out, "@zeus · worker · standard · Claude Code · on Vacation\n  @hera · backup of @zeus · Codex · gpt-6-astra · on Vacation\n");
 }
+
+/// The words of a run's request bodies.
+fn sent(ran: &Ran) -> Vec<Value> {
+    ran.asked
+        .iter()
+        .filter_map(|(_, _, body)| body.clone())
+        .collect()
+}
+
+/// A task as `POST /api/tasks` answers it.
+fn created(task: Value) -> Reply {
+    reply(201, json!({ "task": task, "message": 4, "gated": false }))
+}
+
+#[test]
+fn a_feature_handed_to_a_lead_is_sent_with_its_lead_and_no_tier() {
+    let ran = cf(
+        &["task", "add", "--lead", "@lead-1", "Build Resume"],
+        vec![created(json!({
+            "number": 9, "assignee": "lead-1", "blockedBy": [],
+            "feature": { "owner": "lead-1", "overseer": "chief" },
+        }))],
+    );
+    assert_eq!(ran.code.unwrap(), 0, "{}", ran.err);
+    assert_eq!(
+        sent(&ran),
+        [json!({ "lead": "@lead-1", "body": "Build Resume" })]
+    );
+    assert!(
+        ran.out.starts_with(
+            "T-9 is @lead-1's feature: its brief goes to @lead-1, and its one result comes to you."
+        ),
+        "{}",
+        ran.out
+    );
+}
+
+#[test]
+fn feature_and_of_are_sent_as_task_numbers() {
+    let ran = cf(
+        &[
+            "task",
+            "add",
+            "--review",
+            "--tier",
+            "standard",
+            "--feature",
+            "T-9",
+            "--of",
+            "T-3",
+            "Review it",
+        ],
+        vec![created(json!({
+            "number": 10, "pool": "reviewer", "tier": "standard", "assignee": null,
+            "blockedBy": [], "under": "T-9",
+        }))],
+    );
+    assert_eq!(ran.code.unwrap(), 0, "{}", ran.err);
+    let body = &sent(&ran)[0];
+    assert_eq!(
+        (body["feature"].clone(), body["of"].clone()),
+        (json!(9), json!(3))
+    );
+}
+
+#[test]
+fn a_plans_sections_take_feature_of_and_lead() {
+    let dir = tempfile::tempdir().unwrap();
+    let plan = dir.path().join("plan.md");
+    std::fs::write(
+        &plan,
+        "=== a --tier standard --feature T-9\nBuild it\n=== b --lead lead-1\nAnd that\n",
+    )
+    .unwrap();
+    let ran = cf(
+        &["task", "add", "--plan", plan.to_str().unwrap()],
+        vec![reply(
+            201,
+            json!({ "tasks": [{ "task": { "number": 1 } }, { "task": { "number": 2 } }], "gated": false }),
+        )],
+    );
+    assert_eq!(ran.code.unwrap(), 0, "{}", ran.err);
+    let body = &sent(&ran)[0];
+    assert_eq!(body["plan"][0]["feature"], json!(9));
+    assert_eq!(body["plan"][1]["lead"], json!("lead-1"));
+}
+
+#[test]
+fn cf_feature_open_opens_a_feature_and_says_how_it_is_finished() {
+    let ran = cf(
+        &["feature", "open", "Resume"],
+        vec![reply(
+            201,
+            json!({ "task": {
+                "number": 9, "title": "Resume", "assignee": "lead-1",
+                "feature": { "owner": "lead-1", "overseer": "chief" },
+            } }),
+        )],
+    );
+    assert_eq!(ran.code.unwrap(), 0, "{}", ran.err);
+    assert_eq!(asked(&ran), [("POST", "/api/tasks")]);
+    assert_eq!(
+        sent(&ran),
+        [json!({ "openFeature": true, "body": "Resume" })]
+    );
+    assert!(
+        ran.out.contains("T-9 is your feature")
+            && ran.out.contains("cf task done T-9")
+            && ran.out.contains("--feature T-9"),
+        "{}",
+        ran.out
+    );
+}
+
+#[test]
+fn cf_feature_decide_notes_a_decision_on_the_feature() {
+    let ran = cf(
+        &["feature", "decide", "T-9", "Keep the draft"],
+        vec![reply(
+            201,
+            json!({ "message": { "id": 21, "kind": "note", "state": "read" } }),
+        )],
+    );
+    assert_eq!(ran.code.unwrap(), 0, "{}", ran.err);
+    assert_eq!(asked(&ran), [("POST", "/api/tasks/9/decide")]);
+    assert_eq!(sent(&ran), [json!({ "body": "Keep the draft" })]);
+    assert!(ran.out.starts_with("m-21 noted on T-9"), "{}", ran.out);
+}
+
+#[test]
+fn cf_feature_with_no_command_or_another_says_its_usage() {
+    for words in [&["feature"][..], &["feature", "land", "T-9"][..]] {
+        let ran = cf(words, vec![]);
+        assert!(
+            ran.out.contains("cf feature open") || ran.err.contains("cf feature open"),
+            "{words:?}: {} {}",
+            ran.out,
+            ran.err
+        );
+        assert!(asked(&ran).is_empty(), "{words:?}");
+    }
+}
+
+#[test]
+fn cf_task_get_says_whose_a_feature_is_and_what_a_task_is_under() {
+    let mut thread = thread();
+    thread["task"]["under"] = json!("T-9");
+    thread["task"]["copy"] = json!({ "task": 3, "folder": "/copies/T-3", "branch": "cf/T-3" });
+    let ran = cf(
+        &["task", "get", "T-3"],
+        vec![reply(200, thread), reply(200, json!({}))],
+    );
+    assert!(ran.out.contains("Under the feature T-9."), "{}", ran.out);
+    assert!(
+        ran.out.contains("Its copy: branch cf/T-3 in /copies/T-3."),
+        "{}",
+        ran.out
+    );
+
+    let mut thread = self::thread();
+    thread["task"]["feature"] = json!({
+        "owner": "lead-1", "overseer": "chief",
+        "copy": { "task": 3, "folder": "/copies/T-3", "branch": "cf/T-3" },
+    });
+    let ran = cf(
+        &["task", "get", "T-3"],
+        vec![reply(200, thread), reply(200, json!({}))],
+    );
+    assert!(
+        ran.out
+            .contains("A feature of @lead-1's, overseen by @chief: branch cf/T-3 in /copies/T-3."),
+        "{}",
+        ran.out
+    );
+
+    let mut thread = self::thread();
+    thread["task"]["feature"] = json!({
+        "owner": "lead-1", "overseer": "human", "noCopyBecause": "no git",
+    });
+    let ran = cf(
+        &["task", "get", "T-3"],
+        vec![reply(200, thread), reply(200, json!({}))],
+    );
+    assert!(
+        ran.out
+            .contains("A feature of @lead-1's, overseen by @human: no branch: no git."),
+        "{}",
+        ran.out
+    );
+}
+
+/// A `cf task add` that is refused before anything is asked of the board.
+fn refused_unsent(words: &[&str]) -> String {
+    let ran = cf(words, vec![]);
+    assert_eq!(ran.code.unwrap(), 2, "{words:?}: {}", ran.out);
+    assert!(ran.asked.is_empty(), "{words:?}");
+    ran.err
+}
+
+#[test]
+fn a_placing_flag_with_no_value_is_refused_and_named() {
+    for flag in ["--lead", "--feature", "--of"] {
+        let said = refused_unsent(&["task", "add", "--tier", "standard", "Do it", flag]);
+        assert!(said.contains(&format!("{flag} takes")), "{flag}: {said}");
+    }
+    // The next flag is no value of a lead's name.
+    let said = refused_unsent(&["task", "add", "--lead", "--of", "T-3", "Do it"]);
+    assert!(said.contains("--lead takes"), "{said}");
+}
+
+#[test]
+fn a_combination_that_cannot_be_made_says_what_can() {
+    let said = refused_unsent(&["task", "add", "--self", "--of", "T-1", "x"]);
+    assert!(
+        said.contains("--of is for a task that opens a new window") && !said.contains("--needs"),
+        "{said}"
+    );
+    let said = refused_unsent(&["task", "add", "--self", "--lead", "lead-1", "x"]);
+    assert!(
+        said.contains("--lead hands a new feature")
+            && !said.contains("give it --needs T-3 to be woken"),
+        "{said}"
+    );
+    let said = refused_unsent(&[
+        "task",
+        "add",
+        "--tier",
+        "standard",
+        "--feature",
+        "T-9",
+        "--here",
+        "x",
+    ]);
+    assert!(
+        said.contains("a task under T-9 works in its own copy of T-9: leave --here out"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_plans_section_says_the_same_of_a_combination() {
+    let dir = tempfile::tempdir().unwrap();
+    for (flags, said_to) in [
+        (
+            "--self --of T-1",
+            "--of is for a task that opens a new window",
+        ),
+        ("--self --lead lead-1", "--lead hands a new feature"),
+        ("--tier standard --feature T-9 --here", "leave --here out"),
+        ("--tier standard --of", "--of takes"),
+    ] {
+        let plan = dir.path().join("plan.md");
+        std::fs::write(&plan, format!("=== a {flags}\nx\n")).unwrap();
+        let said = refused_unsent(&["task", "add", "--plan", plan.to_str().unwrap()]);
+        assert!(said.contains(said_to), "{flags}: {said}");
+    }
+}
+
+#[test]
+fn a_handed_feature_with_a_role_says_every_flag_to_leave_out_and_is_taken_without_them() {
+    let said = refused_unsent(&[
+        "task", "add", "--lead", "lead-1", "--design", "--tier", "standard", "x",
+    ]);
+    assert!(
+        said.contains("--lead hands a new feature")
+            && said.contains("leave out --design and --tier"),
+        "{said}"
+    );
+    let said = refused_unsent(&[
+        "task",
+        "add",
+        "--lead",
+        "lead-1",
+        "--review",
+        "--purpose",
+        "audit",
+        "--of",
+        "T-2",
+        "x",
+    ]);
+    assert!(
+        said.contains("leave out --review, --purpose and --of"),
+        "{said}"
+    );
+    // Following it is taken.
+    let ran = cf(
+        &["task", "add", "--lead", "lead-1", "x"],
+        vec![created(
+            json!({ "number": 1, "assignee": "lead-1", "blockedBy": [] }),
+        )],
+    );
+    assert_eq!(ran.code.unwrap(), 0, "{}", ran.err);
+}
+
+#[test]
+fn a_plans_section_names_every_flag_of_a_handed_feature_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let plan = dir.path().join("plan.md");
+    std::fs::write(&plan, "=== a --lead lead-1 --design --tier standard\nx\n").unwrap();
+    let said = refused_unsent(&["task", "add", "--plan", plan.to_str().unwrap()]);
+    assert!(said.contains("leave out --design and --tier"), "{said}");
+}

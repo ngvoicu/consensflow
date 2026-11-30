@@ -128,6 +128,20 @@ pub(crate) fn require_decider(
         return Ok(());
     }
     let author = author_of(store, task)?;
+    // What a feature its owner opened is for is changed by nobody but the person.
+    if matches!(action, "cancel" | "edit")
+        && task.assignee_id == Some(task.requester_id)
+        && crate::features::is_feature(store, task.id)?
+    {
+        return Err(LedgerError::refused_with(
+            "not-yours-to-decide",
+            format!(
+                "T-{} is @{}'s own feature: a change of what it is for is the person's",
+                task.number, decider.handle
+            ),
+            403,
+        ));
+    }
     Err(LedgerError::refused_with(
         "not-yours-to-decide",
         format!(

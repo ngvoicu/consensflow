@@ -64,11 +64,25 @@ async fn a_window_removed_while_its_cf_task_done_is_on_its_way_finishes_nothing(
         )
         .unwrap()
         .handle;
+    let feature = w
+        .ledger
+        .open_feature(
+            w.project,
+            &cf_ledger::NewFeature {
+                owner: lead.clone(),
+                requester: lead.clone(),
+                brief: "The site".into(),
+                ..cf_ledger::NewFeature::default()
+            },
+        )
+        .unwrap()
+        .number;
     let task = w
         .ledger
         .create_task(
             w.project,
             &NewTask {
+                feature: Some(feature),
                 from: lead,
                 pool: Some("worker".into()),
                 tier: Some("standard".into()),

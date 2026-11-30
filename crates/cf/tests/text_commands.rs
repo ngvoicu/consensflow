@@ -123,9 +123,28 @@ fn filled(word: &str, before: Option<&str>) -> String {
     }
 }
 
-/// The commands of the table that end in a text: a line of the list that begins `cf `, with the
+/// The commands of the table that end in a text, and those it does not name yet: a line of the list that begins `cf `, with the
 /// text `"…"` standing outside any `[ ]`. What follows the text is the command's description.
 fn commands() -> Vec<Command> {
+    listed().into_iter().chain(unlisted()).collect()
+}
+
+/// The commands that read a text and that `cf help` does not name yet: a feature's, which the
+/// texts name with the leads' step 9. They are run as the table's are.
+fn unlisted() -> Vec<Command> {
+    [
+        (vec!["feature", "open"], vec!["feature", "open"]),
+        (vec!["feature", "decide"], vec!["feature", "decide", "T-9"]),
+    ]
+    .into_iter()
+    .map(|(name, words)| Command {
+        name: name.into_iter().map(str::to_owned).collect(),
+        words: words.into_iter().map(str::to_owned).collect(),
+    })
+    .collect()
+}
+
+fn listed() -> Vec<Command> {
     usage()
         .lines()
         .filter_map(|line| line.trim_start().strip_prefix("cf "))

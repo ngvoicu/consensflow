@@ -26,11 +26,27 @@ fn with_a_lead(w: &mut World) -> String {
 
 /// A task `from` gave the standard workers, at work in a session of zeus, its brief delivered.
 fn at_work(w: &mut World, from: &str) -> (i64, String) {
+    // A lead's task that changes files goes under a feature of its own.
+    let feature = from.starts_with("lead-").then(|| {
+        w.ledger
+            .open_feature(
+                w.project,
+                &cf_ledger::NewFeature {
+                    owner: from.into(),
+                    requester: from.into(),
+                    brief: "The site".into(),
+                    ..cf_ledger::NewFeature::default()
+                },
+            )
+            .expect("its feature")
+            .number
+    });
     let created = w
         .ledger
         .create_task(
             w.project,
             &NewTask {
+                feature,
                 from: from.into(),
                 pool: Some("worker".into()),
                 tier: Some("standard".into()),

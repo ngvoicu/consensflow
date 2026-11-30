@@ -33,7 +33,26 @@ fn lead_with_a_window(scene: &Scene) -> (String, String) {
     (made.handle, token)
 }
 
+/// A worker's task from `from`; a lead's goes under a feature of its own, which a lead's
+/// task that changes files must.
 fn open_for(scene: &Scene, from: &str) -> i64 {
+    let feature = from.starts_with("lead-").then(|| {
+        scene
+            .context
+            .ledger
+            .borrow_mut()
+            .open_feature(
+                scene.project.id,
+                &cf_ledger::NewFeature {
+                    owner: from.to_owned(),
+                    requester: from.to_owned(),
+                    brief: "The pages".to_owned(),
+                    ..cf_ledger::NewFeature::default()
+                },
+            )
+            .expect("its feature")
+            .number
+    });
     scene
         .context
         .ledger
@@ -41,6 +60,7 @@ fn open_for(scene: &Scene, from: &str) -> i64 {
         .create_task(
             scene.project.id,
             &NewTask {
+                feature,
                 from: from.to_owned(),
                 pool: Some("worker".to_owned()),
                 tier: Some("standard".to_owned()),

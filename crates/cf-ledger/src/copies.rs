@@ -329,6 +329,41 @@ fn copy_of(store: &Store, of: i64) -> Result<Option<i64>, LedgerError> {
     }
 }
 
+/// Refuses `--of` task `number` where there is no copy of it to work in: one that gets a copy
+/// once its window opens, and one that works in the project's folder. A feature, or a task
+/// under a feature whose project can have none, is read where its work is.
+pub(crate) fn require_of_has_copy(
+    store: &Store,
+    project: i64,
+    number: i64,
+) -> Result<(), LedgerError> {
+    let task = store.task_row(project, number)?;
+    if feature_copy(store, task.id)?.is_some() {
+        return Ok(());
+    }
+    if let Some(feature) = task.feature_id {
+        if feature_copy(store, feature)? == Some(None) {
+            return Ok(());
+        }
+    }
+    if copy_of(store, task.id)?.is_some() {
+        return Ok(());
+    }
+    let coming = match (task.assignee_id, role_of(store, &task)?) {
+        (None, Some(role)) => matches!(
+            place(store, &task, role)?,
+            Place::New(_) | Place::Existing(_)
+        ),
+        _ => false,
+    };
+    let words = if coming {
+        format!("T-{number} has no copy yet: add this once its window is open, or leave --of out")
+    } else {
+        format!("T-{number} works in the project's folder and has no copy: leave --of out")
+    };
+    Err(LedgerError::refused_with("of-no-copy", words, 409))
+}
+
 /// Where the window of a new session for `task`, of `role`, opens (D1a decisions 7 and 8,
 /// the features page's section 2).
 fn place(store: &Store, task: &TaskRow, role: &Role) -> Result<Place, LedgerError> {
@@ -466,14 +501,31 @@ pub(crate) fn require_of_in_feature(store: &Store, id: i64) -> Result<(), Ledger
             409,
         ));
     }
+    // The window opens in the copy `--of` resolves to, which may be another feature's though
+    // the task named is under this one (a review that reads another's work): judged by whose
+    // the copy is.
+    // One with no window yet is judged by where its window would open.
+    let resolved = match copy_of(store, named.id)? {
+        Some(copy) => Some(copy),
+        None => works_in(store, &named)?,
+    };
+    if let Some(copy) = resolved {
+        if feature_of_copy(store, copy)? != task.feature_id {
+            let (new, named) = (task.number, named.number);
+            return Err(LedgerError::refused_with(
+                "of-across-features",
+                format!(
+                    "T-{named} works in a copy of another feature than T-{new}'s: a writing role works --of a copy of its own feature only. Leave --of out, and name T-{named}'s head in the brief"
+                ),
+                409,
+            ));
+        }
+    }
     // Only an integrator's task works in a feature's folder.
     if role.works_on_the_feature {
         return Ok(());
     }
-    let folder = match feature_copy(store, named.id)? {
-        Some(copy) => copy,
-        None => works_in(store, &named)?,
-    };
+    let folder = resolved;
     let Some(folder) = folder else {
         return Ok(());
     };
@@ -488,6 +540,17 @@ pub(crate) fn require_of_in_feature(store: &Store, id: i64) -> Result<(), Ledger
         ),
         409,
     ))
+}
+
+/// The feature `copy` belongs to: the one whose own it is, else the one it is brought into.
+fn feature_of_copy(store: &Store, copy: i64) -> Result<Option<i64>, LedgerError> {
+    if let Some(feature) = feature_in(store, copy)? {
+        return Ok(Some(feature));
+    }
+    Ok(match row(store, copy)?.into {
+        Some(into) => feature_in(store, into)?,
+        None => None,
+    })
 }
 
 /// The role of the work of `task`: its window's, else the one it asks for.

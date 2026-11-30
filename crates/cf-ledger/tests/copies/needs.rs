@@ -191,7 +191,8 @@ fn a_need_of_work_outside_the_feature_is_recorded_for_its_launch_to_judge() {
 #[test]
 fn a_follow_up_of_a_tasks_copy_cannot_need_work_of_another_feature() {
     let mut w = world();
-    let (a, _) = w.feature(true);
+    // The chief's own: only its owner follows up under a feature.
+    let (a, _) = w.owned_feature("chief", true);
     let (b, _) = w.owned_feature("chief", true);
     let part = w.under("worker", a);
     w.assign(part);

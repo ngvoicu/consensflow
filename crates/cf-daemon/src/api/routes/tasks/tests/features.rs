@@ -1,0 +1,236 @@
+//! What `cf feature open`, `--lead`, `--feature`, `--of` and `cf feature decide` send, and
+//! what the routes answer.
+
+use cf_ledger::NewLead;
+use hyper::Method;
+use serde_json::{json, Value};
+
+use super::{post, refused};
+use crate::api::routes::tests::support::api;
+use crate::testing::{scene, Scene};
+
+/// A lead of the scene's project, and its window's token.
+fn lead(scene: &Scene) -> (String, String) {
+    let mut ledger = scene.context.ledger.borrow_mut();
+    let made = ledger
+        .add_lead(
+            scene.project.id,
+            &NewLead {
+                harness: "claude-code".into(),
+                model: None,
+                effort: None,
+                model_name: None,
+                scope: "the pages".into(),
+                own_hands: false,
+            },
+        )
+        .expect("a lead");
+    let token = scene
+        .context
+        .credentials
+        .issue(scene.project.id, made.id)
+        .expect("a token");
+    (made.handle, token)
+}
+
+async fn task(scene: &Scene, token: &str, number: i64, route: &str, body: Value) -> (u16, Value) {
+    api(
+        scene,
+        Method::POST,
+        &format!("/api/tasks/{number}/{route}"),
+        token,
+        &body.to_string(),
+    )
+    .await
+}
+
+async fn open(scene: &Scene, token: &str) -> i64 {
+    let said = post(
+        scene,
+        token,
+        &json!({ "openFeature": true, "body": "Resume\nKeep the draft" }).to_string(),
+    )
+    .await;
+    assert_eq!(said.0, 201, "{said:?}");
+    said.1["task"]["number"].as_i64().expect("a number")
+}
+
+#[tokio::test]
+async fn a_coordinator_opens_a_feature_and_a_member_does_not() {
+    let scene = scene();
+    let (handle, token) = lead(&scene);
+    let number = open(&scene, &token).await;
+
+    let shown = api(
+        &scene,
+        Method::GET,
+        &format!("/api/tasks/{number}"),
+        &scene.chief,
+        "",
+    )
+    .await;
+    let view = &shown.1["task"];
+    assert_eq!(view["feature"]["owner"], json!(handle));
+    assert_eq!(view["feature"]["overseer"], json!("chief"));
+    assert_eq!(view["title"], json!("Resume"));
+    assert_eq!(view["state"], json!("working"));
+
+    let said = post(&scene, &scene.zeus, r#"{"openFeature":true,"body":"x"}"#).await;
+    assert_eq!(said.0, 403, "{said:?}");
+}
+
+#[tokio::test]
+async fn the_chief_hands_a_lead_a_feature_with_lead_and_nothing_of_a_role() {
+    let scene = scene();
+    let (handle, _) = lead(&scene);
+
+    let said = post(
+        &scene,
+        &scene.chief,
+        &json!({ "lead": format!("@{handle}"), "body": "Build it" }).to_string(),
+    )
+    .await;
+    assert_eq!(said.0, 201, "{said:?}");
+    assert_eq!(said.1["task"]["assignee"], json!(handle));
+    assert_eq!(said.1["task"]["feature"]["owner"], json!(handle));
+
+    for body in [
+        json!({ "lead": handle, "body": "x", "tier": "standard" }),
+        json!({ "lead": handle, "body": "x", "review": true }),
+        json!({ "lead": handle, "body": "x", "self": true }),
+        json!({ "lead": handle, "body": "x", "after": 1 }),
+    ] {
+        let said = post(&scene, &scene.chief, &body.to_string()).await;
+        assert_eq!(
+            (said.0, said.1["error"].as_str()),
+            (400, Some("lead-takes-new-work")),
+            "{body}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn feature_and_of_reach_the_ledger_which_holds_a_lead_to_its_features() {
+    let scene = scene();
+    let (_, token) = lead(&scene);
+    let number = open(&scene, &token).await;
+
+    let said = post(&scene, &token, r#"{"tier":"standard","body":"Lexer"}"#).await;
+    assert_eq!(refused(&said).1, "needs-a-feature", "{said:?}");
+
+    let said = post(
+        &scene,
+        &token,
+        &json!({ "tier": "standard", "body": "Lexer", "feature": number }).to_string(),
+    )
+    .await;
+    assert_eq!(said.0, 201, "{said:?}");
+    assert_eq!(said.1["task"]["under"], json!(format!("T-{number}")));
+
+    let said = post(
+        &scene,
+        &token,
+        &json!({ "tier": "standard", "body": "x", "feature": number, "of": number }).to_string(),
+    )
+    .await;
+    assert_eq!(refused(&said).1, "of-feature-folder", "{said:?}");
+}
+
+#[tokio::test]
+async fn the_owner_decides_and_finishes_and_another_is_told_it_is_not_theirs() {
+    let scene = scene();
+    let (handle, token) = lead(&scene);
+    let number = open(&scene, &token).await;
+
+    let said = task(
+        &scene,
+        &scene.chief,
+        number,
+        "decide",
+        json!({ "body": "x" }),
+    )
+    .await;
+    assert_eq!(
+        refused(&said),
+        (
+            403,
+            "not-your-feature",
+            format!("T-{number} is @{handle}'s feature: only @{handle} may add a decision to it")
+                .as_str()
+        )
+    );
+    let said = task(
+        &scene,
+        &token,
+        number,
+        "decide",
+        json!({ "body": "Keep the draft" }),
+    )
+    .await;
+    assert_eq!(said.0, 201, "{said:?}");
+    assert_eq!(said.1["message"]["state"], json!("read"));
+
+    let said = task(&scene, &scene.chief, number, "done", json!({ "body": "x" })).await;
+    assert_eq!(
+        refused(&said),
+        (
+            403,
+            "not-your-feature",
+            format!("T-{number} is @{handle}'s feature: only @{handle} may finish it").as_str()
+        )
+    );
+    let said = task(&scene, &token, number, "done", json!({ "body": "Done" })).await;
+    assert_eq!(said.0, 200, "{said:?}");
+    assert_eq!(said.1["task"]["state"], json!("done"));
+}
+
+#[tokio::test]
+async fn a_placing_field_that_is_no_value_is_refused_and_makes_nothing() {
+    let scene = scene();
+    let count = || {
+        scene
+            .context
+            .ledger
+            .borrow()
+            .board(scene.project.id)
+            .expect("the board")
+            .open
+            .len()
+    };
+    let before = count();
+    for body in [
+        json!({ "tier": "standard", "body": "x", "lead": 3 }),
+        json!({ "tier": "standard", "body": "x", "lead": "" }),
+        json!({ "tier": "standard", "body": "x", "lead": null }),
+        json!({ "tier": "standard", "body": "x", "feature": "T-1" }),
+        json!({ "tier": "standard", "body": "x", "feature": null }),
+        json!({ "tier": "standard", "body": "x", "of": 1.5 }),
+        json!({ "tier": "standard", "body": "x", "of": true }),
+    ] {
+        let said = post(&scene, &scene.chief, &body.to_string()).await;
+        assert_eq!(said.0, 400, "{body}: {said:?}");
+    }
+    assert_eq!(count(), before);
+}
+
+#[tokio::test]
+async fn a_handed_feature_with_a_role_names_every_field_to_leave_out() {
+    let scene = scene();
+    let (handle, _) = lead(&scene);
+    let mut body = json!({ "lead": handle, "body": "x", "design": true, "tier": "standard" });
+
+    let said = post(&scene, &scene.chief, &body.to_string()).await;
+    assert_eq!(
+        refused(&said),
+        (
+            400,
+            "lead-takes-new-work",
+            "--lead hands a new feature, which takes its brief and --needs or --before alone: leave out --design and --tier"
+        )
+    );
+    let fields = body.as_object_mut().expect("a body");
+    fields.remove("design");
+    fields.remove("tier");
+    let said = post(&scene, &scene.chief, &body.to_string()).await;
+    assert_eq!(said.0, 201, "{said:?}");
+}
