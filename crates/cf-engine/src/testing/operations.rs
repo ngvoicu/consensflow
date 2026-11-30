@@ -290,6 +290,18 @@ impl Context {
         self.run(opening)
     }
 
+    /// The person reopens a lead's window on its pane (the page's `lead.reopen`).
+    pub fn reopen_lead(&self, project: i64, lead: i64) -> Result<(), EngineError> {
+        let dispatcher = Rc::clone(&self.dispatcher);
+        let reopening = self.operation(
+            "reopenLead",
+            json!([project, lead]),
+            |_: &()| Value::Null,
+            async move { dispatcher.reopen_lead(project, lead).await },
+        );
+        self.run(reopening)
+    }
+
     /// `by` (the chief's handle, or `human`) finishes T-`number` (`cf task finish`, the
     /// board's Finish): an operation Node's dispatcher had none of.
     pub fn finish_task(

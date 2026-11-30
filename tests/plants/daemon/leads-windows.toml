@@ -1,0 +1,308 @@
+# Leads step 8 (T-2477): a lead's window, launched, ended, resumed and held out of quota. Each
+# plant is a bug the test it names was written for, in crates/cf-engine/tests/dispatcher/lead_windows.rs.
+
+[[plant]]
+name = "leads window: the exit's collector takes a lead's words as a result"
+meant = "a_lead_that_said_words_and_whose_window_exits_by_itself_gives_no_result"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "if is_lead(participant) {\n            return Ok(());\n        }\n        let owner = self.member_of(&project, participant);"
+replace = "let owner = self.member_of(&project, participant);"
+
+[[plant]]
+name = "leads window: the pass collects a coordinator as a member"
+meant = "a_lead_with_features_at_work_ends_twenty_turns_and_no_result_is_queued"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "        if participant.seat().is_member() {\n            returning(self.settle_stop(project, participant, record, &observed, starting)).await?;\n            if self.forgotten(record) {\n                return Ok(());\n            }\n            // A held task's window"
+replace = "        if !participant.seat().is_chief() {\n            returning(self.settle_stop(project, participant, record, &observed, starting)).await?;\n            if self.forgotten(record) {\n                return Ok(());\n            }\n            // A held task's window"
+
+[[plant]]
+name = "leads window: the chief's hand-over is a lead's first message"
+meant = "a_lead_s_first_launch_is_given_its_own_message_and_never_the_chief_s_hand_over"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/windows.rs"
+find = "let first = if participant.seat().is_chief() {\n                self.chief_first"
+replace = "let first = if participant.seat().coordinates() {\n                self.chief_first"
+
+[[plant]]
+name = "leads window: a message due to a lead that is out launches it"
+meant = "nothing_is_launched_for_a_lead_that_is_closed_and_out_and_it_opens_when_back"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "        if !asked && self.lead_is_out(project, participant) {\n            return Ok(());\n        }\n        // A chief whose window keeps failing"
+replace = "        // A chief whose window keeps failing"
+
+[[plant]]
+name = "leads window: a lead that is out is given a first message"
+meant = "a_lead_out_of_quota_is_opened_by_the_resume_with_no_first_message"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/windows.rs"
+find = ".filter(|_| !self.lead_is_out(project, participant));"
+replace = ";"
+
+[[plant]]
+name = "leads window: the Resume opens no lead"
+meant = "the_resume_opens_the_chief_then_each_lead_by_id_then_the_members_at_work"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/resume.rs"
+find = "let leads = resumed.participants.iter().filter(|p| is_lead(p));"
+replace = "let leads = resumed.participants.iter().filter(|p| is_lead(p) && p.id < 0);"
+
+[[plant]]
+name = "leads window: the Resume opens the leads newest first"
+meant = "the_resume_opens_the_chief_then_each_lead_by_id_then_the_members_at_work"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/resume.rs"
+find = "let leads = resumed.participants.iter().filter(|p| is_lead(p));"
+replace = "let leads = resumed.participants.iter().rev().filter(|p| is_lead(p));"
+
+[[plant]]
+name = "leads window: a lead is brought back as a window of one task"
+meant = "a_lead_whose_launch_fails_at_the_resume_is_asked_once_and_keeps_its_features_at_work"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/resume.rs"
+find = ".filter(|lane| lane.participant.seat().is_member())"
+replace = ".filter(|lane| !lane.participant.seat().is_chief())"
+
+[[plant]]
+name = "leads window: a lead's features are paused at the Resume"
+meant = "the_resume_opens_the_chief_then_each_lead_by_id_then_the_members_at_work"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/pausing.rs"
+find = "WHERE p.project_id = ? AND p.role NOT IN \",\n                cf_proto::non_member_roles_sql!(),"
+replace = "WHERE p.project_id = ? AND p.role NOT IN \",\n                \"('human', 'chief')\","
+
+[[plant]]
+name = "leads window: a lead's own exit tells the human nothing"
+meant = "a_lead_s_window_that_exits_by_itself_closes_nothing_else_and_the_human_is_told_once"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "self.tell_lead_closed(&project, &participant, &left)?;"
+replace = "let _ = &left;"
+
+[[plant]]
+name = "leads window: the note of a closed lead names nothing that waits"
+meant = "what_waits_for_a_lead_whose_window_closed_is_named_and_opens_it_once_on_its_conversation"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/unstarted.rs"
+find = "if !waiting.is_empty() {"
+replace = "if waiting.is_empty() {"
+
+[[plant]]
+name = "leads window: a lead's exit closes the project as the chief's does"
+meant = "a_lead_s_window_that_exits_by_itself_closes_nothing_else_and_the_human_is_told_once"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "if project.state == \"open\" && !own && !launch_owed && participant.seat().is_chief() {"
+replace = "if project.state == \"open\" && !own && !launch_owed && participant.seat().coordinates() {"
+
+[[plant]]
+name = "leads window: a lead's launch that never came up is taken for a closed seat"
+meant = "a_lead_s_window_that_went_before_it_came_up_is_tried_again_at_the_backoff"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "if !up && (at_launch || asked) {"
+replace = "if !up && asked {"
+
+[[plant]]
+name = "leads window: a seat the person closed keeps its retry at rest"
+meant = "a_lead_whose_window_was_given_up_and_came_up_after_all_is_a_closed_seat_when_it_goes"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "record.window.borrow_mut().relaunch = None;\n                let left = leaving"
+replace = "let left = leaving"
+
+[[plant]]
+name = "leads window: a lead's gone model is told as the chief's"
+meant = "a_lead_whose_model_is_gone_starts_on_the_default_and_the_note_names_it"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/chief_model.rs"
+find = "let lead = is_lead(chief).then(|| format!(\"@{}\", chief.handle));"
+replace = "let lead: Option<String> = None;"
+
+[[plant]]
+name = "leads window: a lead's launch with no prompt is told as the chief's"
+meant = "a_lead_s_window_that_shows_no_prompt_is_told_by_its_name"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/trust/notes.rs"
+find = "let whose = if is_lead(participant) {"
+replace = "let whose = if is_lead(participant) && participant.id < 0 {"
+
+[[plant]]
+name = "leads window: a lead held at work sends the human to the chief's inbox"
+meant = "a_lead_read_at_work_at_its_prompt_sends_the_human_to_its_inbox"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/deliveries.rs"
+find = ".filter(is_lead)\n"
+replace = ".filter(|p| is_lead(p) && p.id < 0)\n"
+
+[[plant]]
+name = "leads window: a lead's busy turn is told as the chief's"
+meant = "a_busy_model_s_refusal_of_a_lead_s_turn_holds_nothing_and_the_human_is_told"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/deliveries.rs"
+find = "body: match is_lead(participant) {"
+replace = "body: match false {"
+
+[[plant]]
+name = "leads window: a lead that could not start is told as the chief"
+meant = "a_lead_s_launch_that_never_came_up_is_tried_ever_more_slowly_and_a_closed_seat_is_not"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/windows.rs"
+find = "let lead = is_lead(participant).then(|| format!(\"@{}\", participant.handle));"
+replace = "let lead: Option<String> = None;"
+
+[[plant]]
+name = "leads window: a lead's word to go on keeps its place by age"
+meant = "a_lead_back_from_quota_is_told_its_turn_was_cut_before_what_waited"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/delivery.rs"
+find = "if seat.coordinates() && !seat.is_chief() {"
+replace = "if seat.coordinates() && !seat.is_chief() && participant_id < 0 {"
+
+[[plant]]
+name = "leads window: the person's newer words take back no word to go on"
+meant = "the_person_s_newer_words_in_the_terminal_take_back_the_word_to_go_on"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "self.withdraw_superseded_cut(record, &observed)?;"
+replace = "let _ = &observed;"
+
+[[plant]]
+name = "leads window: a paste of ConsensFlow's own takes back the word to go on"
+meant = "the_role_note_typed_into_a_lead_s_window_takes_back_no_word_to_go_on"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "if newer && Opening::began_with(&last.text, None).delivery.is_none() {"
+replace = "if newer {"
+
+[[plant]]
+name = "leads window: a person's reopen is not kept"
+meant = "a_reopen_the_host_refused_is_tried_again_with_nothing_queued"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "record.window.borrow_mut().asked_open = true;"
+replace = ""
+
+[[plant]]
+name = "leads window: a kept reopen launches nothing with nothing queued"
+meant = "a_reopen_the_host_refused_is_tried_again_with_nothing_queued"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "if first.is_some() || reopens || asked {"
+replace = "if first.is_some() || reopens {"
+
+[[plant]]
+name = "leads window: a kept reopen waits for the quota"
+meant = "a_reopen_that_keeps_failing_is_tried_ever_more_slowly_even_while_the_lead_is_out"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "if !asked && self.lead_is_out(project, participant) {"
+replace = "if self.lead_is_out(project, participant) {"
+
+[[plant]]
+name = "leads window: a reopen seen up is still kept"
+meant = "a_reopen_the_host_refused_is_tried_again_with_nothing_queued"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "window.coming = None;\n            window.asked_open = false;"
+replace = "window.coming = None;"
+
+[[plant]]
+name = "leads window: a reopened window that goes before it is seen up is a closed seat"
+meant = "a_reopened_window_that_goes_before_it_is_seen_up_is_tried_again"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "if !up && (at_launch || asked) {"
+replace = "if !up && (at_launch || (asked && own)) {"
+
+[[plant]]
+name = "leads window: a reopen outlives a Close"
+meant = "a_reopen_asked_before_a_close_ends_with_it"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/resume.rs"
+find = "record.window.borrow_mut().asked_open = false;"
+replace = ""
+
+[[plant]]
+name = "leads window: a lead's one exit earns two notices"
+meant = "one_exit_of_a_lead_s_window_that_left_work_running_is_one_notice"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "if !is_lead(&participant) {\n                self.tell_human_left_running("
+replace = "if !participant.handle.is_empty() {\n                self.tell_human_left_running("
+
+[[plant]]
+name = "leads window: a lead's closed note says nothing of what was left running"
+meant = "one_exit_of_a_lead_s_window_that_left_work_running_is_one_notice"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "self.tell_lead_closed(&project, &participant, &left)?;"
+replace = "let _ = left;\n                self.tell_lead_closed(&project, &participant, \"\")?;"
+
+[[plant]]
+name = "leads window: a second failed start loses what was left running"
+meant = "a_second_failed_start_still_tells_what_that_window_left_running"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "self.launch_failed(record, project, lead, None, cause)?;\n        self.tell_human_left_running(project, lead, shown.left_running(), shown.possibly_left())"
+replace = "self.launch_failed(record, project, lead, None, cause)"
+
+[[plant]]
+name = "leads window: a lead's answer is collected at a count at its limit"
+meant = "a_lead_s_proven_answer_is_not_collected_at_a_count_at_its_limit"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/turn_retry.rs"
+find = "if participant.seat().coordinates()\n            || !matches!(reported.as_deref(), Some(Quota::Usage { .. }))"
+replace = "if participant.seat().is_chief()\n            || !matches!(reported.as_deref(), Some(Quota::Usage { .. }))"
+
+[[plant]]
+name = "leads window: a word to go on owed to a launch is taken for pasted"
+meant = "newer_words_take_back_the_word_to_go_on_that_waits_to_be_pasted"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "(message.state == \"queued\" || owed == Some(message.id))"
+replace = "message.state == \"queued\""
+
+[[plant]]
+name = "leads window: an owed word to go on is withdrawn without going back to its queue"
+meant = "newer_words_take_back_the_word_to_go_on_that_waits_to_be_pasted"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "                self.give_back(note.id, because)?;\n            }\n            self.seams"
+replace = "            }\n            self.seams"

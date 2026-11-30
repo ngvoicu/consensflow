@@ -4,7 +4,7 @@
 use cf_harness::contract::Question;
 use cf_ledger::{NewNote, ParticipantView, ProjectView};
 
-use crate::dispatcher::Dispatcher;
+use crate::dispatcher::{is_lead, Dispatcher};
 use crate::handoff::is_handoff;
 use crate::record::Record;
 use crate::seams::EngineError;
@@ -270,6 +270,7 @@ impl Dispatcher {
     pub(super) fn tell_no_prompt(
         &self,
         project: &ProjectView,
+        participant: &ParticipantView,
         record: &Record,
     ) -> Result<(), EngineError> {
         let owed = record
@@ -287,10 +288,15 @@ impl Dispatcher {
         } else {
             "the message for it"
         };
+        let whose = if is_lead(participant) {
+            format!("@{}'s", participant.handle)
+        } else {
+            "The chief's".to_owned()
+        };
         self.note_to_human(
             project,
             format!(
-                "The chief's window has shown no prompt for 2 minutes; {what} is waiting. Look at its terminal."
+                "{whose} window has shown no prompt for 2 minutes; {what} is waiting. Look at its terminal."
             ),
         )
     }
