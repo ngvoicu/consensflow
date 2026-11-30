@@ -7,8 +7,8 @@ meant = "the_chiefs_own_feature_goes_to_the_person_and_is_not_its_own_step"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "the_chiefs_own_feature_goes_to_the_person_and_is_not_its_own_step"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/tasks/own_steps.rs"
-find = "task.assignee_id != Some(task.requester_id) || crate::features::is_feature(store, task.id)?"
-replace = "task.assignee_id != Some(task.requester_id) || !task.pool.is_none()"
+find = "    if crate::features::is_feature(store, task.id)? {\n        return Ok(false);\n    }"
+replace = "    if task.pool.is_some() {\n        return Ok(false);\n    }"
 
 [[plant]]
 name = "leads board: a feature's result goes to its requester"
@@ -21,8 +21,8 @@ replace = "            (task.requester_id, crate::features::result_body(store, &
 
 [[plant]]
 name = "leads board: the chief oversees its own feature"
-meant = "the_chiefs_own_feature_is_overseen_by_the_human"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "the_chiefs_own_feature_is_overseen_by_the_human"]]
+meant = "the_chiefs_own_feature_goes_to_the_person_and_is_not_its_own_step"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "the_chiefs_own_feature_goes_to_the_person_and_is_not_its_own_step"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/features.rs"
 find = "\" AND id IS NOT ?2 ORDER BY id DESC LIMIT 1\""
@@ -111,8 +111,8 @@ meant = "a_handed_feature_cancelled_by_the_chief_tells_its_lead_once_and_touches
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "a_handed_feature_cancelled_by_the_chief_tells_its_lead_once_and_touches_nothing_under_it"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/tasks/finishing.rs"
-find = "        if let Some(owner) = owner.as_ref().filter(|owner| !told.contains(&owner.handle.as_str())) {"
-replace = "        if let Some(owner) = owner.as_ref().filter(|owner| told.contains(&owner.handle.as_str())) {"
+find = ".filter(|owner| !told.contains(&owner.handle.as_str()))"
+replace = ".filter(|owner| told.contains(&owner.handle.as_str()))"
 
 [[plant]]
 name = "leads board: a decision is delivered to its owner"
@@ -142,5 +142,5 @@ meant = "a_coordinators_window_that_exits_with_a_feature_at_work_gives_no_result
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_coordinators_window_that_exits_with_a_feature_at_work_gives_no_result"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/turn_end.rs"
-find = "thread.task.state == \"working\" && !waiting && thread.task.feature.is_none()"
-replace = "thread.task.state == \"working\" && !waiting"
+find = "        let task = task.filter(|thread| thread.task.feature.is_none());\n"
+replace = ""

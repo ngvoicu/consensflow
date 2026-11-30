@@ -222,15 +222,11 @@ fn add(
                 .into(),
         ));
     }
-    let untiered = switched.iter().any(|role| !role.tiered());
+    // A feature handed with `--lead` has no tier either: a tier beside it is the board's to
+    // refuse.
+    let untiered = lead.is_some() || switched.iter().any(|role| !role.tiered());
     // Two roles are the board's to refuse, in words that name both.
-    if tier.is_none()
-        && after.is_none()
-        && lead.is_none()
-        && !mine
-        && !untiered
-        && switched.len() < 2
-    {
+    if tier.is_none() && after.is_none() && !mine && !untiered && switched.len() < 2 {
         return Err(Failure::Usage(ADD_USAGE.into()));
     }
     let brief = require_text(brief::brief_of(&words, given, input)?, ADD_USAGE)?;
