@@ -228,3 +228,27 @@ fn a_copy_made_again_keeps_every_path_it_was_ever_given() {
         ["A.txt", "B.txt"]
     );
 }
+
+/// What the history is made of: text that says a path. A `null` or a number is no `Carried`
+/// at all, and a blank is refused before anything is written.
+#[test]
+fn a_copy_is_made_of_paths_that_say_something() {
+    let (mut w, _, id) = with_a_copy();
+    w.ledger.copy_named(id, &named("cf/T-1")).expect("named");
+    w.ledger.copy_made(id, &[file("A.txt", "a")]).expect("made");
+    for blank in ["", "  "] {
+        let refused = w
+            .ledger
+            .copy_made(id, &[file("B.txt", "b"), file(blank, "c")]);
+        assert_eq!(code(refused), Some("invalid-text"), "{blank:?}");
+    }
+    let copy = w.ledger.copy(id).expect("the row");
+    assert_eq!(copy.carried, [file("A.txt", "a")]);
+    assert_eq!(w.ledger.carried_paths(id).expect("paths"), ["A.txt"]);
+    for not_text in [r#"{"path":null}"#, r#"{"path":7}"#, "null", r#"{}"#] {
+        assert!(
+            serde_json::from_str::<Carried>(not_text).is_err(),
+            "{not_text}"
+        );
+    }
+}

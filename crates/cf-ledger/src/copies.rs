@@ -137,6 +137,10 @@ pub(crate) fn copy_made(
     id: i64,
     carried: &[Carried],
 ) -> Result<CopyRow, LedgerError> {
+    // A path is text that says something: the history below is added to for good.
+    for file in carried {
+        model::require_text(&file.path, "a carried path", MAX_BODY)?;
+    }
     store.write(|store| {
         let before = copy(store, id)?;
         if before.named_at.is_none() {
