@@ -1007,15 +1007,18 @@ fn path_call(segments: &[String], xtask: bool) -> Option<(Class, String)> {
 }
 
 /// The one file that makes a folder a kept home of the run's, takes its lock and clears its
-/// conversations ([`crate::door::kept`]): agy's.
+/// conversations ([`crate::door::kept`]), starts agy by its name and says which launcher confines
+/// it (T-2495): agy's.
 const KEPT_CALLER: &str = "src/live/agy_home.rs";
 
 /// What a use of `name`, after `before` where a path says so, in the file `file` is of the kept
 /// ground's three doors: `kept::register`, `Door::agy_run_lock` and `Door::remove_conversation`,
-/// each held to its one caller.
+/// and `register_confined`, each held to its one caller.
 fn kept_call(before: Option<&str>, name: &str, file: &str) -> Option<(Class, String)> {
-    let held = matches!(name, "agy_run_lock" | "remove_conversation")
-        || (name == "register" && before == Some("kept"));
+    let held = matches!(
+        name,
+        "agy_run_lock" | "remove_conversation" | "register_confined"
+    ) || (name == "register" && before == Some("kept"));
     (held && file != KEPT_CALLER).then(|| {
         (
             Class::Operation,
@@ -1024,9 +1027,26 @@ fn kept_call(before: Option<&str>, name: &str, file: &str) -> Option<(Class, Str
     })
 }
 
+/// Whether `first`, the first argument of a harness's start, names the harness `word`
+/// (`Harness::{variant}.name()` or its text).
+fn names_harness(first: Option<&Expr>, word: &str, variant: &str) -> bool {
+    match first {
+        Some(Expr::Lit(literal)) => {
+            matches!(&literal.lit, syn::Lit::Str(text) if text.value() == word)
+        }
+        Some(Expr::MethodCall(call)) => {
+            call.method == "name"
+                && matches!(&*call.receiver, Expr::Path(path)
+                    if path.path.segments.last().is_some_and(|segment| segment.ident == variant))
+        }
+        _ => false,
+    }
+}
+
 /// What a call of `segments`, its first argument `first`, in the file `file` is of Pi's two doors
-/// (K4): a start of Pi that is not `Run::pi` (the door's `Run::pi_start`, or a harness's start
-/// named `pi`), or the npm door's install called anywhere but in the run's Pi's own file.
+/// (K4) and of agy's start: a start of Pi that is not `Run::pi` (the door's `Run::pi_start`, or a
+/// harness's start named `pi`), the npm door's install called anywhere but in the run's Pi's own
+/// file, or a harness's start named `agy` outside agy's own file.
 fn pi_call(segments: &[String], first: Option<&Expr>, file: &str) -> Option<(Class, String)> {
     let last = segments.last().map(String::as_str).unwrap_or_default();
     let before = segments.iter().rev().nth(1).map(String::as_str);
@@ -1037,18 +1057,13 @@ fn pi_call(segments: &[String], first: Option<&Expr>, file: &str) -> Option<(Cla
         ));
     }
     if before == Some("Run") && last == "harness" {
-        let names_pi = match first {
-            Some(Expr::Lit(literal)) => {
-                matches!(&literal.lit, syn::Lit::Str(text) if text.value() == "pi")
-            }
-            Some(Expr::MethodCall(call)) => {
-                call.method == "name"
-                    && matches!(&*call.receiver, Expr::Path(path)
-                        if path.path.segments.last().is_some_and(|segment| segment.ident == "Pi"))
-            }
-            _ => false,
-        };
-        if names_pi {
+        if file != KEPT_CALLER && names_harness(first, "agy", "Agy") {
+            return Some((
+                Class::Start,
+                "Run::harness(\"agy\", …) (a start of agy outside agy's own file)".into(),
+            ));
+        }
+        if names_harness(first, "pi", "Pi") {
             return Some((
                 Class::Start,
                 "Run::harness(\"pi\", …) (a start of Pi made outside Run::pi)".into(),
@@ -2204,6 +2219,24 @@ fn the_rule_finds_a_read_in_the_ground_a_pi_start_outside_run_pi_and_npm_outside
             "{code}: the kept ground's one caller"
         );
     }
+    // agy is started by name in one file, which runs it as the kit does, and there alone is a
+    // launcher said to confine it (T-2495).
+    for code in [
+        "fn f() { let _ = Run::harness(\"agy\", program); }",
+        "fn f() { let _ = Run::harness(Harness::Agy.name(), program); }",
+    ] {
+        assert!(
+            classes("src/live/machine.rs", code).contains(&Class::Start),
+            "{code} is not found"
+        );
+        assert!(
+            classes("src/live/agy_home.rs", code).is_empty(),
+            "{code}: agy's one caller"
+        );
+    }
+    let confined = "fn f() { crate::door::register_confined(launcher, \"agy\"); }";
+    assert!(classes("src/live/machine.rs", confined).contains(&Class::Operation));
+    assert!(classes("src/live/agy_home.rs", confined).is_empty());
 }
 
 #[test]

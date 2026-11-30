@@ -568,7 +568,10 @@ fn list_route(
 /// The homes a direct read of `harness`'s models names: only what `home` says of the run-owned
 /// folders its isolation names, never a folder that is not the run's; the seal of the question
 /// that carries them ([`super::ask::question_sealed`]) gives the rest.
-fn isolated_env(harness: Harness, home: &[(String, String)]) -> Result<BTreeMap<String, String>> {
+pub(crate) fn isolated_env(
+    harness: Harness,
+    home: &[(String, String)],
+) -> Result<BTreeMap<String, String>> {
     let names: &[&str] = match harness {
         Harness::Claude => &["CLAUDE_CONFIG_DIR"],
         Harness::Agy => &["HOME"],
@@ -637,12 +640,12 @@ fn isolated_env(harness: Harness, home: &[(String, String)]) -> Result<BTreeMap<
         super::launcher::updates_off().map(|(name, value)| (name.to_owned(), value.to_owned())),
     );
     if harness == Harness::Agy {
-        // The program the launcher in its PATH folder runs: the copy beside it.
+        // The program the launcher in its PATH folder runs: the copy beside it, on a Mac
+        // under its confinement.
         if let Some(folder) = value("PATH") {
             env.insert(
                 super::agy_home::LAUNCHER_VARIABLE.to_owned(),
-                std::path::Path::new(folder)
-                    .join(super::agy_home::PROGRAM)
+                super::agy_home::started_in(std::path::Path::new(folder))
                     .to_string_lossy()
                     .into_owned(),
             );
@@ -1003,6 +1006,17 @@ mod tests {
         assert_eq!(env["PATH"], copy.path().to_string_lossy());
         assert_eq!(env["HOME"], home.path().to_string_lossy());
         assert_eq!(env["AGY_CLI_DISABLE_AUTO_UPDATE"], "1");
+        assert_eq!(env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"], "1");
+        // The launcher the search path finds runs the confined one, never the bare copy.
+        let started = if cfg!(target_os = "macos") {
+            "agy-confined"
+        } else {
+            "agy-program"
+        };
+        assert_eq!(
+            env["CF_TEST_AGY"],
+            copy.path().join(started).to_string_lossy()
+        );
         for refused in [
             vec![var("HOME", home.path())],
             vec![

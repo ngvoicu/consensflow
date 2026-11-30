@@ -122,3 +122,51 @@ fn an_agy_chief_runs_cf_in_its_shell_and_the_task_it_gives_reaches_its_worker() 
     rig.close()?;
     Ok(())
 }
+
+/// The route of a live run's window, on the stand-in: the kit's copy of the program, started only
+/// through its confined launcher (T-2495). The chief runs on it, finds itself confined (a process
+/// under a sandbox cannot put another over itself) and gives the task with `cf`, which the worker,
+/// confined too, answers.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_agy_run_from_the_kits_confined_launcher_is_confined_and_does_its_work() -> Outcome {
+    const SANDBOX: &str = "/usr/bin/sandbox-exec -p '(version 1)(allow default)' /bin/echo";
+    // Where the test itself is under no sandbox, the one the window finds is the kit's.
+    let unconfined = cf_e2e::process::Run::new("/usr/bin/sandbox-exec")
+        .args(["-p", "(version 1)(allow default)", "/bin/echo"])
+        .run()?;
+    assert_eq!(unconfined.code, Some(0), "{unconfined}");
+    let (_copy, confined) = cf_e2e::live::agy_home::own_copy(std::path::Path::new(FAKE_AGY))?;
+    let rig = Rig::start(config().agy(confined))?;
+    rig.stand_ins(&json!({
+        "schemaVersion": 1,
+        "agents": [
+            { "id": "chief", "kind": "agy", "model": "gpt-oss-120b-medium" },
+            { "id": "agy-worker", "kind": "agy", "model": "gpt-oss-120b-medium", "workTier": "standard" },
+        ],
+    }))?;
+    let project = Project::open(&rig, "chief", json!({}))?;
+    project.add_member("agy-worker")?;
+    rig.tell(
+        project.id(),
+        &format!(
+            "RUN: if {SANDBOX}; then held=OPEN; else held=CONFINED; fi; cf task add --tier standard \"Reply with exactly: AGY_$held\""
+        ),
+    )?;
+    rig.wait_for("the worker to answer the chief's task", secs(120), || {
+        Ok(matches!(
+            project.task(1)?["state"].as_str(),
+            Some("done" | "accepted" | "failed" | "paused")
+        ))
+    })?;
+    let task = project.task(1)?;
+    assert!(
+        matches!(task["state"].as_str(), Some("done" | "accepted")),
+        "T-1: {task}\n{}\n{}",
+        rig.log(),
+        rig.failure_report()
+    );
+    assert!(task.to_string().contains("AGY_CONFINED"), "{task}");
+    rig.close()?;
+    Ok(())
+}

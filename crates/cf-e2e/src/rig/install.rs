@@ -330,6 +330,10 @@ pub(super) fn write_fake_install(
         write_shim(&own, "devin", "CF_TEST_DEVIN", devin)?;
     }
     if let Some(agy) = &config.agy {
+        // The daemon's own reads of agy go through the shim too, past the window's door: a
+        // real agy of the kit's must be the confined one (T-2495).
+        crate::door::confinement_held(&crate::door::program_in(agy, &[]), agy, &[])
+            .map_err(Error::Daemon)?;
         write_shim(&own, "agy", "CF_TEST_AGY", agy)?;
         // The mark that says this launcher is the rig's, which alone lifts agy's gate
         // (`cf_proto::agents::stand_in_mark`).
@@ -939,6 +943,26 @@ mod tests {
         assert!(!root.path().join("consensflow/agents.json").exists());
         assert_eq!(roster["agents"][0]["id"], "chief");
         assert_eq!(roster["agents"][1]["model"], "fake");
+    }
+
+    /// The daemon of a rig reads agy through the rig's launcher, past the window's door: a rig
+    /// given the kit's copy of agy outside its confinement is not made, one given the confined
+    /// launcher is.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_rig_seating_agy_outside_its_confinement_is_not_made() {
+        let folder = crate::door::made("cf-test-").unwrap();
+        let owner = folder.path().join("agy-stand-in");
+        crate::door::write_executable(&owner, "#!/bin/sh\n").unwrap();
+        let (copy, started) = crate::live::agy_home::own_copy(&owner).unwrap();
+        let rig = |agy: PathBuf| {
+            let root = crate::door::made("cf-test-").unwrap();
+            write_fake_install(root.path(), &Config::new("/the/stand-in").agy(agy), &[]).map(drop)
+        };
+        let bare = copy.path().join(crate::live::agy_home::PROGRAM);
+        let said = rig(bare).unwrap_err().to_string();
+        assert!(said.contains("only way the kit starts agy"), "{said}");
+        rig(started).unwrap();
     }
 
     /// A rig with a stand-in Devin keeps Devin's folders in its own home, over the machine's a

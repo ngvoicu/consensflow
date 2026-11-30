@@ -24,6 +24,20 @@ use crate::{Error, Result};
 /// The name of the copy of agy's program in the kit's folder; `agy` there is the launcher.
 pub const PROGRAM: &str = "agy-program";
 
+/// The name of the file that runs the copy under what denies it the Keychain's utility, on a
+/// Mac ([`confined_launcher`]).
+#[cfg(target_os = "macos")]
+const CONFINED: &str = "agy-confined";
+
+/// The program in `folder`, a folder of [`own_copy`], that every start of agy there runs: on a
+/// Mac the launcher that denies it `/usr/bin/security`, elsewhere the copy itself.
+pub fn started_in(folder: &Path) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    return folder.join(CONFINED);
+    #[cfg(not(target_os = "macos"))]
+    folder.join(PROGRAM)
+}
+
 /// The variable the launcher runs the program by, and the rig gives its daemon.
 pub const LAUNCHER_VARIABLE: &str = "CF_TEST_AGY";
 
@@ -154,7 +168,8 @@ pub fn hold(kept: &Path) -> Result<Hold> {
 
 /// The copy of `owner`'s agy program the kit runs: in a folder of its own made for the run
 /// through the door (taken away with the run), made before any probe. The owner's program is
-/// only read. An update of agy can replace the copy and nothing of the owner's.
+/// only read. An update of agy can replace the copy and nothing of the owner's. What it gives
+/// beside the folder is the program every start runs ([`started_in`]).
 pub fn own_copy(owner: &Path) -> Result<(crate::door::Made, PathBuf)> {
     let folder = crate::door::made("consensflow-live-agy-").map_err(|source| Error::File {
         action: "make a folder in",
@@ -165,8 +180,17 @@ pub fn own_copy(owner: &Path) -> Result<(crate::door::Made, PathBuf)> {
     Account::this()
         .program(owner, Purpose::Seed)
         .clone_into(&copy)?;
-    // The copy is agy, whatever its name: a window that starts it is asked for agy's switches.
+    // The copy is agy, whatever its name: a window that starts it is asked for agy's switches,
+    // and on a Mac it is refused, for only its confined launcher starts it there.
     crate::door::register_wrapper(&copy, "agy");
+    #[cfg(target_os = "macos")]
+    let started = confined_launcher(
+        folder.path(),
+        &copy,
+        Path::new(crate::door::keychain::UTILITY),
+    )?;
+    #[cfg(not(target_os = "macos"))]
+    let started = copy.clone();
     // The launcher the product's daemon finds as `agy` there: a script that runs the program by
     // the variable the rig's stand-ins use, with the mark beside it that names that program, which
     // is how the product tells the kit's own launcher from an installation's (a variable alone
@@ -178,9 +202,49 @@ pub fn own_copy(owner: &Path) -> Result<(crate::door::Made, PathBuf)> {
     )?;
     crate::door::write(
         crate::rig::stand_in_mark(&launcher),
-        copy.to_string_lossy().into_owned(),
+        started.to_string_lossy().into_owned(),
     )?;
-    Ok((folder, copy))
+    Ok((folder, started))
+}
+
+/// The profile `sandbox-exec` runs agy under: everything but running `denied`, which no process
+/// it starts can run either, a confinement going down to every child. agy runs `/usr/bin/security`
+/// by its whole path (T-2495); a `PATH` stand-in would not reach it.
+fn confinement(denied: &str) -> String {
+    format!("(version 1)(allow default)(deny process-exec (literal \"{denied}\"))")
+}
+
+/// `text` as one word of a Unix shell.
+fn quoted(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+/// A file in `folder` that runs `program` under [`confinement`] of `denied`, in its own place
+/// (`exec`: the process a window or a probe started stays the one that runs agy), registered
+/// with the door as the kit's confined launcher of agy.
+#[cfg(target_os = "macos")]
+fn confined_launcher(folder: &Path, program: &Path, denied: &Path) -> Result<PathBuf> {
+    // The profile names the path in a string of its own language, which a quote would end.
+    let denied = denied
+        .to_str()
+        .filter(|path| path.starts_with('/') && !path.contains(['"', '\\']))
+        .ok_or_else(|| {
+            Error::Daemon(format!(
+                "agy's confinement cannot name {}",
+                denied.display()
+            ))
+        })?;
+    let launcher = folder.join(CONFINED);
+    crate::door::write_executable(
+        &launcher,
+        format!(
+            "#!/bin/sh\nexec /usr/bin/sandbox-exec -p {} {} \"$@\"\n",
+            quoted(&confinement(denied)),
+            quoted(&program.to_string_lossy()),
+        ),
+    )?;
+    crate::door::register_confined(&launcher, "agy");
+    Ok(launcher)
 }
 
 /// Whether agy, the program `program`, is signed in on `kept` as its own `HOME`: what `agy
@@ -254,16 +318,27 @@ pub fn clear_since(
 }
 
 /// What the person types to make `home` and sign agy in on it (Google OAuth, then `/exit`): in
-/// a terminal on the Mac, in PowerShell on Windows.
+/// a terminal on the Mac, in PowerShell on Windows. The login goes to a file of that home
+/// ([`super::launcher::AGY_LOGIN_IN_FILE`]), and on a Mac agy runs where it cannot run
+/// `/usr/bin/security`, as the kit's own starts of it do.
 pub fn sign_in(home: &Path) -> String {
+    let (name, value) = super::launcher::AGY_LOGIN_IN_FILE;
     if cfg!(windows) {
         let home = home.display().to_string().replace('\'', "''");
         format!(
-            "New-Item -ItemType Directory -Force '{home}' | Out-Null; $env:USERPROFILE='{home}'; $env:HOME='{home}'; agy"
+            "New-Item -ItemType Directory -Force '{home}' | Out-Null; $env:USERPROFILE='{home}'; $env:HOME='{home}'; $env:{name}='{value}'; agy"
         )
     } else {
-        let home = home.display().to_string().replace('\'', "'\\''");
-        format!("mkdir -p '{home}' && HOME='{home}' agy")
+        let home = quoted(&home.display().to_string());
+        let confined = if cfg!(target_os = "macos") {
+            format!(
+                "/usr/bin/sandbox-exec -p {} ",
+                quoted(&confinement(crate::door::keychain::UTILITY))
+            )
+        } else {
+            String::new()
+        };
+        format!("mkdir -p {home} && HOME={home} {name}={value} {confined}agy")
     }
 }
 
@@ -279,6 +354,7 @@ pub fn missing(home: &Path) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::door::keychain::UTILITY;
 
     #[cfg(unix)]
     /// A shell program standing in for agy: `models` lists a model where the home it runs on holds
@@ -303,10 +379,23 @@ pub(crate) mod tests {
         let command = sign_in(Path::new("/home/o'p/kept"));
         if cfg!(windows) {
             assert!(command.contains("'/home/o''p/kept'"), "{command}");
+            assert!(
+                command.contains("$env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE='1';"),
+                "{command}"
+            );
         } else {
+            let confined = if cfg!(target_os = "macos") {
+                format!(
+                    r#"/usr/bin/sandbox-exec -p '(version 1)(allow default)(deny process-exec (literal "{UTILITY}"))' "#
+                )
+            } else {
+                String::new()
+            };
             assert_eq!(
                 command,
-                r"mkdir -p '/home/o'\''p/kept' && HOME='/home/o'\''p/kept' agy"
+                format!(
+                    r"mkdir -p '/home/o'\''p/kept' && HOME='/home/o'\''p/kept' AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 {confined}agy"
+                )
             );
         }
     }
@@ -346,9 +435,13 @@ pub(crate) mod tests {
         let programs = crate::door::made("cf-agy-home-").unwrap();
         let owner = stand_in(programs.path());
         let before = std::fs::read(&owner).unwrap();
-        let (_folder, copy) = own_copy(&owner).unwrap();
+        let (folder, started) = own_copy(&owner).unwrap();
+        let copy = folder.path().join(PROGRAM);
         assert_ne!(copy, owner);
-        let ran = Run::harness("agy", &copy).arg("--version").run().unwrap();
+        let ran = Run::harness("agy", &started)
+            .arg("--version")
+            .run()
+            .unwrap();
         assert!(ran.stdout.contains("1.5.99"));
         assert_eq!(
             std::fs::read_to_string(&copy).unwrap(),
@@ -360,6 +453,117 @@ pub(crate) mod tests {
             before,
             "the owner's program is as it was"
         );
+    }
+
+    /// On a Mac the kit's agy runs under a file of its own that denies it the Keychain's utility:
+    /// the copy by itself, which would run without it, is no start of the door's.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_copy_of_agy_without_its_confinement_is_not_started() {
+        let programs = crate::door::made("cf-agy-home-").unwrap();
+        let owner = stand_in(programs.path());
+        let (folder, started) = own_copy(&owner).unwrap();
+        let bare = folder.path().join(PROGRAM);
+        assert_ne!(started, bare, "the kit starts the copy itself");
+        let refused = Run::harness("agy", &bare).arg("--version").run();
+        let said = refused.map(|ran| ran.stdout).unwrap_err().to_string();
+        assert!(said.contains(UTILITY), "{said}");
+        // Nor does a window open on it.
+        let body = serde_json::json!({ "id": "p-1", "argv": [bare], "env": {} });
+        let host: Vec<(std::ffi::OsString, std::ffi::OsString)> =
+            Run::harness("agy", &started).environment().unwrap();
+        let window = crate::door::window_admitted(&host, &body).unwrap_err();
+        assert!(window.contains(UTILITY), "{window}");
+        let body = serde_json::json!({ "id": "p-2", "argv": [started], "env": {} });
+        assert_eq!(crate::door::window_admitted(&host, &body), Ok(()));
+    }
+
+    /// What agy runs under refuses the program it is told to deny, in agy and in what agy starts,
+    /// and runs every other: asked of a stand-in `security` of the test's own, and of a program of
+    /// the system's that does nothing, as `/usr/bin/security` is one.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn what_agy_runs_under_denies_running_the_program_and_nothing_else() {
+        let folder = crate::door::made("cf-agy-home-").unwrap();
+        let ran_marker = folder.path().join("security-ran");
+        let denied = folder.path().join("security");
+        crate::door::write_executable(
+            &denied,
+            format!("#!/bin/sh\n: > '{}'\n", ran_marker.display()),
+        )
+        .unwrap();
+        // agy starting a child, which starts the program: the confinement goes down with it.
+        let program = folder.path().join("agy-stand-in");
+        crate::door::write_executable(
+            &program,
+            "#!/bin/sh\n/bin/sh -c '\"$0\"' \"$1\"; echo \"denied:$?\"\n/bin/echo other\n",
+        )
+        .unwrap();
+        let run = |denied_path: &Path, asked: &Path| {
+            let launcher = confined_launcher(folder.path(), &program, denied_path).unwrap();
+            Run::harness("agy", &launcher).arg(asked).run().unwrap()
+        };
+        let ran = run(&denied, &denied);
+        assert!(ran.stdout.contains("denied:126"), "{ran}");
+        assert!(ran.stdout.contains("other"), "{ran}");
+        assert!(!ran_marker.exists(), "the denied program ran");
+        // A program of the system's volume, as `/usr/bin/security` is one.
+        let system = &Path::new("/usr/bin").join("true");
+        let ran = run(system, system);
+        assert!(ran.stdout.contains("denied:126"), "{ran}");
+        // What the kit's launcher denies is the Keychain's utility, by its whole path.
+        let copy = folder.path().join("agy-program");
+        crate::door::write_executable(&copy, "#!/bin/sh\n").unwrap();
+        let (_own, started) = own_copy(&copy).unwrap();
+        let text = std::fs::read_to_string(&started).unwrap();
+        let denied = format!("(deny process-exec (literal \"{UTILITY}\"))");
+        assert!(text.contains(&denied), "{text}");
+    }
+
+    /// No start of agy is on the home of whoever runs the kit: a start through the door, a
+    /// version read, a direct model read and a window each refuse it, and agy never runs. The
+    /// program is a stand-in of the test's own, which leaves a mark where it runs.
+    #[cfg(unix)]
+    #[test]
+    fn no_start_of_agy_is_on_the_home_of_whoever_runs_the_kit() {
+        // The account's own, not this process's `HOME`, which the tests are given of their own.
+        let theirs = nix::unistd::User::from_uid(nix::unistd::Uid::current())
+            .unwrap()
+            .expect("an account")
+            .dir;
+        assert!(!crate::door::is_made_or_below(&theirs));
+        let folder = crate::door::made("cf-agy-home-").unwrap();
+        let mark = folder.path().join("ran");
+        let owner = folder.path().join("agy-stand-in");
+        crate::door::write_executable(
+            &owner,
+            format!("#!/bin/sh\n: > '{}'\necho 1.5.20\n", mark.display()),
+        )
+        .unwrap();
+        let (_copy, started) = own_copy(&owner).unwrap();
+        let ran = Run::harness("agy", &started)
+            .arg("models")
+            .var("HOME", &theirs)
+            .run();
+        let said = ran.map(|ran| ran.stdout).unwrap_err().to_string();
+        assert!(said.contains("HOME is"), "{said}");
+        assert_eq!(
+            crate::live::machine::Installed::at(crate::live::Harness::Agy, &started, &theirs)
+                .version(),
+            "unknown"
+        );
+        let path = started.parent().unwrap().to_string_lossy().into_owned();
+        let home = theirs.to_string_lossy().into_owned();
+        let direct = crate::live::agents::isolated_env(
+            crate::live::Harness::Agy,
+            &[("HOME".to_owned(), home.clone()), ("PATH".to_owned(), path)],
+        );
+        assert!(direct.is_err(), "{direct:?}");
+        let host = Run::harness("agy", &started).environment().unwrap();
+        let body = serde_json::json!({ "id": "p-1", "argv": [started], "env": { "HOME": home } });
+        let window = crate::door::window_admitted(&host, &body).unwrap_err();
+        assert!(window.contains("HOME is"), "{window}");
+        assert!(!mark.exists(), "agy ran");
     }
 
     /// What a run leaves of its conversations is cleared and nothing else.

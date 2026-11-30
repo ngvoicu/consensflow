@@ -1163,7 +1163,7 @@ fn a_missing_kept_home_is_said_with_how_to_make_it_and_how_to_name_another() {
     for needed in [
         kept.clone(),
         "which the kit does not make".to_owned(),
-        format!("mkdir -p '{kept}' && HOME='{kept}' agy"),
+        format!("mkdir -p '{kept}' && HOME='{kept}' AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 "),
         "CF_AGY_HOME".to_owned(),
     ] {
         assert!(said.contains(&needed), "{needed:?} is not said: {said}");

@@ -1329,7 +1329,10 @@ pub fn window_admitted_in(
                 crate::live::Harness::from_name(other).unwrap_or(crate::live::Harness::Claude);
             Err(crate::live::pi_said::PiSaid::MixedAtRelay { other: harness }.to_string())
         }
-        program => spawn::has_update_switches(&program, &env),
+        program => {
+            confinement_held(&program, Path::new(program_word), &env)?;
+            spawn::has_update_switches(&program, &env)
+        }
     }
 }
 
@@ -1486,6 +1489,9 @@ enum Starts {
     /// The kit's wrapper of a harness (`claude-isolated`, `claude-shimmed`), which starts the
     /// harness's own program.
     Wrapper(&'static str),
+    /// The kit's launcher of a harness that denies what it starts something of the account's:
+    /// agy's on a Mac, which is the only way the kit starts it there ([`confinement_held`]).
+    Confined(&'static str),
 }
 
 /// The files the run made that start another program, by their real paths.
@@ -1511,6 +1517,60 @@ fn starter_of(real: &Path) -> Option<Starts> {
 /// starts it starts `harness` ([`program_in`]).
 pub fn register_wrapper(wrapper: &Path, harness: &'static str) {
     register_starter(wrapper, Starts::Wrapper(harness));
+}
+
+/// Registers `launcher`, a file the run made, as the kit's confined launcher of `harness`
+/// ([`crate::live::agy_home`]).
+pub fn register_confined(launcher: &Path, harness: &'static str) {
+    register_starter(launcher, Starts::Confined(harness));
+}
+
+/// Whether `program`, followed through the files the run made that start another one, is a
+/// confined launcher.
+fn confined_within(
+    program: &Path,
+    env: &[(std::ffi::OsString, std::ffi::OsString)],
+    depth: usize,
+) -> bool {
+    let found = found_on(program, env);
+    let real = found.as_deref().and_then(canonical);
+    let judged = real.as_deref().or(found.as_deref()).unwrap_or(program);
+    match starter_of(judged) {
+        Some(Starts::Confined(_)) => true,
+        Some(Starts::Shim {
+            var,
+            program: written,
+        }) if depth < STARTERS_DEEP => {
+            let next = var
+                .as_deref()
+                .and_then(|wanted| env_value(env, wanted))
+                .filter(|value| !value.is_empty())
+                .map_or(written, PathBuf::from);
+            confined_within(&next, env, depth + 1)
+        }
+        _ => false,
+    }
+}
+
+/// On a Mac agy is started only through the kit's launcher that denies it `/usr/bin/security`,
+/// whatever it starts (T-2495): a start of agy's program by any other file is refused, the
+/// kit's own copy and the owner's launcher included. `judged` is what the program is
+/// ([`program_in`]).
+pub fn confinement_held(
+    judged: &spawn::Program,
+    program: &Path,
+    env: &[(std::ffi::OsString, std::ffi::OsString)],
+) -> Result<(), String> {
+    if cfg!(target_os = "macos")
+        && *judged == spawn::Program::Harness("agy")
+        && !confined_within(program, env, 0)
+    {
+        return Err(format!(
+            "agy's program {} is started without the kit's launcher that denies it /usr/bin/security, the only way the kit starts agy on a Mac",
+            program.display()
+        ));
+    }
+    Ok(())
 }
 
 /// Registers `shim`, a file the run made, as a rig's shim: a window that starts it starts the
@@ -1623,7 +1683,9 @@ fn program_within(
     let judged = real.as_deref().or(found.as_deref()).unwrap_or(program);
     if depth < STARTERS_DEEP {
         match starter_of(judged) {
-            Some(Starts::Wrapper(harness)) => return spawn::Program::Harness(harness),
+            Some(Starts::Wrapper(harness) | Starts::Confined(harness)) => {
+                return spawn::Program::Harness(harness)
+            }
             Some(Starts::Shim {
                 var,
                 program: written,
