@@ -1148,6 +1148,29 @@ fn a_pi_key_charged_by_use_is_taken_only_where_the_case_named_its_model() {
     );
 }
 
+/// T-2489 4: with no `CF_AGY_HOME`, agy's kept home is a folder of the user's own, in no
+/// layout of any one person's; where it is missing the refusal says which folder, that the kit
+/// does not make it, the command that signs agy in there and the variable that names another.
+#[cfg(unix)]
+#[test]
+fn a_missing_kept_home_is_said_with_how_to_make_it_and_how_to_name_another() {
+    let user = crate::door::made("cf-agy-user-").unwrap();
+    let programs = crate::door::made("cf-agy-programs-").unwrap();
+    let owner = crate::live::agy_home::tests::stand_in(programs.path());
+    let said = agy_installed(owner, user.path()).unwrap_err().to_string();
+    let kept = user.path().join("consensflow-kit-homes").join("agy-mac");
+    let kept = kept.display().to_string();
+    for needed in [
+        kept.clone(),
+        "which the kit does not make".to_owned(),
+        format!("mkdir -p '{kept}' && HOME='{kept}' agy"),
+        "CF_AGY_HOME".to_owned(),
+    ] {
+        assert!(said.contains(&needed), "{needed:?} is not said: {said}");
+    }
+    assert!(!user.path().join("consensflow-kit-homes").exists());
+}
+
 /// Blocker 1 and 2 at the machine: agy is found signed in by asking agy in the kept home, whatever
 /// the owner's home holds, and its program is a copy of the owner's.
 #[cfg(unix)]

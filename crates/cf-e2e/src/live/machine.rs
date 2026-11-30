@@ -141,7 +141,7 @@ impl Harness {
             Self::Devin => "log in with `devin auth login`",
             Self::Codex => "log in with `codex login`, or name its home in CODEX_HOME",
             Self::Muse => "log in with `muse login`",
-            Self::Agy => "sign in with `agy` in the kept home (live::agy_home)",
+            Self::Agy => "sign in with `agy` in its kept home (CF_AGY_HOME names it)",
         }
     }
 }
@@ -984,7 +984,7 @@ fn is_a_folder(kept: &Path) -> bool {
 fn agy_installed(owner: PathBuf, user: &Path) -> Result<Installed> {
     let kept = super::agy_home::kept(user)?;
     let (folder, copy) = super::agy_home::own_copy(&owner)?;
-    if !is_a_folder(&kept) || !super::agy_home::signed_in(&copy, &kept) {
+    if !is_a_folder(&kept) || !super::agy_home::signed_in(&copy, &kept)? {
         return Err(no_login(Harness::Agy, &[kept]));
     }
     let isolation = Isolation::agy(Account::this().named(user, Purpose::Guard), &kept);
@@ -1140,10 +1140,8 @@ pub fn lacks(harness: Harness) -> Option<String> {
         let signed = command(harness.name()).and_then(|found| {
             let kept = super::agy_home::kept(&self::home()?)?;
             let (_copy_folder, copy) = super::agy_home::own_copy(&found)?;
-            Ok((
-                is_a_folder(&kept) && super::agy_home::signed_in(&copy, &kept),
-                kept,
-            ))
+            let signed = is_a_folder(&kept) && super::agy_home::signed_in(&copy, &kept)?;
+            Ok((signed, kept))
         });
         return match signed {
             Ok((true, _)) => None,
@@ -1289,6 +1287,12 @@ fn has_login(places: &[PathBuf]) -> bool {
 /// A machine that has no login for `harness`: the places it keeps one in, the
 /// first named and the others after it, and what to do.
 fn no_login(harness: Harness, places: &[PathBuf]) -> Error {
+    // agy's login is in a home the person makes: the words say how.
+    if harness == Harness::Agy {
+        return Error::Daemon(super::agy_home::missing(
+            places.first().map_or(Path::new(""), PathBuf::as_path),
+        ));
+    }
     let others: Vec<String> = places
         .iter()
         .skip(1)

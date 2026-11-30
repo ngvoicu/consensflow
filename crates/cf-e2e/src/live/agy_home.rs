@@ -3,8 +3,8 @@
 //! runs of the kit run agy **in that home as it stands**, `HOME` pointed at it: the kit copies,
 //! reads and prints no login, and never looks at the owner's own `~/.gemini` (review T-1881).
 //! Whether agy is signed in is asked of agy itself in the kept home (`agy models`). The kept home
-//! lives outside every `.runs` folder, which a landing deletes. This is the one place that
-//! names it; nothing else spells the path.
+//! is a folder of test files of the person's own, which the kit never makes ([`default_in`], or
+//! the one `CF_AGY_HOME` names). This is the one place that names it; nothing else spells it.
 //!
 //! The program is run from a copy of the owner's, in a folder of the kit's own beside the kept
 //! home ([`own_copy`]): agy updates itself (1.5.13 became 1.5.14 on the owner's Mac during a
@@ -27,12 +27,20 @@ pub const PROGRAM: &str = "agy-program";
 /// The variable the launcher runs the program by, and the rig gives its daemon.
 pub const LAUNCHER_VARIABLE: &str = "CF_TEST_AGY";
 
-/// The folder of the kept homes, beside the trees, under the person's `consensflow-trees`.
-pub const KEPT_HOMES: &str = ".kit-homes";
+/// The folder of the kit's kept homes, in the user's home.
+pub const KEPT_HOMES: &str = "consensflow-kit-homes";
 
-/// The kept home the kit's runs use for agy: `CF_AGY_HOME` where it is set, else the Mac's
-/// under the `consensflow-trees` folder of `user`'s home. A home that is `user`'s own, or holds
-/// the `.gemini` of it, is refused ([`kept_from`]).
+/// The name of agy's kept home in it, the platform's own.
+const KEPT_NAME: &str = if cfg!(windows) { "agy-win" } else { "agy-mac" };
+
+/// agy's kept home where `CF_AGY_HOME` names none: below `user`'s own home.
+pub fn default_in(user: &Path) -> PathBuf {
+    user.join(KEPT_HOMES).join(KEPT_NAME)
+}
+
+/// The kept home the kit's runs use for agy: `CF_AGY_HOME` where it is set, else
+/// [`default_in`] `user`'s home. A home that is `user`'s own, or holds the `.gemini` of it, is
+/// refused ([`kept_from`]).
 pub fn kept(user: &Path) -> Result<PathBuf> {
     kept_from(
         user,
@@ -46,12 +54,12 @@ pub fn kept(user: &Path) -> Result<PathBuf> {
 /// home, or a place whose `.gemini` is the one of `user`'s own, by any spelling or link
 /// (T-1885 finding 1: an override naming the personal home became the window's `HOME`).
 pub fn kept_from(user: &Path, over: Option<PathBuf>) -> Result<PathBuf> {
-    let Some(over) = over else {
-        return Ok(mac(&user
-            .join("Projects")
-            .join("ngvoicu")
-            .join("consensflow-trees")));
+    let named = if over.is_some() {
+        "CF_AGY_HOME names"
+    } else {
+        "the default kept home is"
     };
+    let over = over.unwrap_or_else(|| default_in(user));
     let real = |path: &Path| PathBuf::from(resolved(path).name().to_lowercase());
     let (theirs, kept) = (real(user), real(&over));
     // The personal home itself has the personal `.gemini` in it, which is what the second test
@@ -59,7 +67,7 @@ pub fn kept_from(user: &Path, over: Option<PathBuf>) -> Result<PathBuf> {
     let personal = theirs.join(".gemini");
     if kept.starts_with(&personal) || real(&over.join(".gemini")) == real(&user.join(".gemini")) {
         return Err(Error::Daemon(format!(
-            "CF_AGY_HOME names {}, which is the owner's own home or holds the owner's own .gemini: a kept home is a folder of test files only",
+            "{named} {}, which is the owner's own home or holds the owner's own .gemini: a kept home is a folder of test files only",
             over.display()
         )));
     }
@@ -168,20 +176,18 @@ pub fn own_copy(owner: &Path) -> Result<(crate::door::Made, PathBuf)> {
 /// models` says there, which lists models only for a signed-in agy and says "Please sign in to
 /// view available models" otherwise (1.5.13). The login is never opened; nothing of the owner's
 /// home is looked at.
-pub fn signed_in(program: &Path, kept: &Path) -> bool {
-    if crate::door::kept::register(kept).is_err() {
-        return false;
-    }
+pub fn signed_in(program: &Path, kept: &Path) -> Result<bool> {
+    crate::door::kept::register(kept)?;
     let ran = Run::harness("agy", program)
         .arg("models")
         .var("HOME", kept)
         .limit(Duration::from_secs(60))
         .run();
-    ran.is_ok_and(|ran| {
+    Ok(ran.is_ok_and(|ran| {
         ran.code == Some(0)
             && !ran.stdout.trim().is_empty()
             && !ran.output().to_lowercase().contains("sign in")
-    })
+    }))
 }
 
 /// The entries of the conversation folders of `kept` (`folder/name`), as they are now. A folder
@@ -236,26 +242,26 @@ pub fn clear_since(
         .collect())
 }
 
-/// The Mac's kept home for agy, under `trees`.
-pub fn mac(trees: &Path) -> PathBuf {
-    trees.join(KEPT_HOMES).join("agy-mac")
+/// What the person types to make `home` and sign agy in on it (Google OAuth, then `/exit`): in
+/// a terminal on the Mac, in PowerShell on Windows.
+pub fn sign_in(home: &Path) -> String {
+    if cfg!(windows) {
+        let home = home.display().to_string().replace('\'', "''");
+        format!(
+            "New-Item -ItemType Directory -Force '{home}' | Out-Null; $env:USERPROFILE='{home}'; $env:HOME='{home}'; agy"
+        )
+    } else {
+        let home = home.display().to_string().replace('\'', "'\\''");
+        format!("mkdir -p '{home}' && HOME='{home}' agy")
+    }
 }
 
-/// The Windows kept home for agy, in the profile of the machine's user (`profile`, as
-/// `%USERPROFILE%`): a folder of test files only, apart from the person's own `%USERPROFILE%`.
-pub fn windows(profile: &str) -> String {
-    format!(r"{profile}\consensflow-kit-homes\agy-win")
-}
-
-/// What the person types in Terminal on the Mac to sign agy in on `home`: Google OAuth, then `/exit`.
-pub fn mac_sign_in(home: &Path) -> String {
-    format!("HOME='{}' agy", home.display())
-}
-
-/// What the person types in PowerShell on Windows to sign agy in on `home`.
-pub fn windows_sign_in(home: &str) -> String {
+/// Why no run starts on the kept home `home`, which is missing or holds no login.
+pub fn missing(home: &Path) -> String {
     format!(
-        "New-Item -ItemType Directory -Force '{home}' | Out-Null; $env:USERPROFILE='{home}'; $env:HOME='{home}'; agy"
+        "agy is not signed in on its kept home {}, which the kit does not make: make it and sign agy in there with `{}`, or name another folder of test files with CF_AGY_HOME",
+        home.display(),
+        sign_in(home)
     )
 }
 
@@ -276,19 +282,22 @@ pub(crate) mod tests {
         program
     }
 
+    /// The default is the platform's own folder in the user's home; the command makes it and
+    /// signs agy in there, with a quote in the path kept a character of it.
     #[test]
-    fn the_kept_homes_are_outside_every_runs_folder_and_the_commands_name_them() {
-        let home = mac(Path::new("/t/consensflow-trees"));
-        assert_eq!(home, Path::new("/t/consensflow-trees/.kit-homes/agy-mac"));
-        assert!(!home.to_string_lossy().contains(".runs"));
-        assert_eq!(
-            mac_sign_in(&home).replace('\\', "/"),
-            "HOME='/t/consensflow-trees/.kit-homes/agy-mac' agy"
-        );
-        let win = windows(r"C:\Users\AGV");
-        assert_eq!(win, r"C:\Users\AGV\consensflow-kit-homes\agy-win");
-        assert!(windows_sign_in(&win).ends_with("; agy"));
-        assert!(windows_sign_in(&win).contains(&win));
+    fn the_default_kept_home_is_the_users_own_and_its_command_makes_it() {
+        let name = if cfg!(windows) { "agy-win" } else { "agy-mac" };
+        let home = default_in(Path::new("/home/p"));
+        assert_eq!(home, Path::new("/home/p/consensflow-kit-homes").join(name));
+        let command = sign_in(Path::new("/home/o'p/kept"));
+        if cfg!(windows) {
+            assert!(command.contains("'/home/o''p/kept'"), "{command}");
+        } else {
+            assert_eq!(
+                command,
+                r"mkdir -p '/home/o'\''p/kept' && HOME='/home/o'\''p/kept' agy"
+            );
+        }
     }
 
     /// Blocker 1: signed in is what agy says in the kept home, and the owner's home is never
@@ -310,13 +319,13 @@ pub(crate) mod tests {
         .unwrap();
         let kept = crate::door::made("cf-agy-home-").unwrap();
         assert!(
-            !signed_in(&program, kept.path()),
+            !signed_in(&program, kept.path()).unwrap(),
             "the owner's login is not the kept home's"
         );
         let app = kept.path().join(".gemini/antigravity-cli");
         crate::door::make_dir(&app).unwrap();
         crate::door::write(app.join("antigravity-oauth-token"), "x").unwrap();
-        assert!(signed_in(&program, kept.path()));
+        assert!(signed_in(&program, kept.path()).unwrap());
     }
 
     /// Blocker 2: the program the kit runs is a copy, so that an update can only replace it.
@@ -433,9 +442,18 @@ pub(crate) mod tests {
             kept_from(user.path(), Some(other.path().join("kit"))).unwrap(),
             other.path().join("kit")
         );
-        assert!(kept_from(user.path(), None)
-            .unwrap()
-            .ends_with(".kit-homes/agy-mac"));
+        assert_eq!(
+            kept_from(user.path(), None).unwrap(),
+            default_in(user.path())
+        );
+        // A default whose `.gemini` is the personal one is refused as an override is.
+        let linked = crate::door::made("cf-agy-home-").unwrap();
+        let own = linked.path().join("owner");
+        crate::door::make_dir(own.join(".gemini")).unwrap();
+        crate::door::make_dir(default_in(&own)).unwrap();
+        crate::door::symlink(own.join(".gemini"), default_in(&own).join(".gemini")).unwrap();
+        let refused = kept_from(&own, None).unwrap_err().to_string();
+        assert!(refused.contains("the default kept home is"), "{refused}");
     }
 
     /// T-1885 finding 14: an entry the run has no evidence of making stays, though it is not in
