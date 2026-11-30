@@ -145,7 +145,7 @@ runs = ["ledger-approval"]
 
 [[plant.edit]]
 file = "crates/cf-ledger/src/tasks/finishing.rs"
-find = '    withdraw_result(store, task, "was accepted")?;'
+find = '    withdraw_result(store, task, "was accepted", owners)?;'
 replace = ''
 
 [[plant]]
@@ -397,7 +397,7 @@ builds = true
 
 [[plant.edit]]
 file = "crates/cf-ledger/src/tasks/finishing.rs"
-find = '    withdraw_result(store, task, "was accepted")?;'
+find = '    withdraw_result(store, task, "was accepted", owners)?;'
 replace = ''
 
 [[plant]]
