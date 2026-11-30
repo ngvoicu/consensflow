@@ -152,10 +152,12 @@ fn the_kits_own_variables_are_the_doors_and_no_callers() {
     changed.push((super::account::PROTECTED_FILE.into(), "/elsewhere".into()));
     assert!(spawn::seal(changed, &judges).is_err());
     assert!(spawn::seal(env.clone(), &judges).is_err(), "taken away");
-    let mut given = env;
-    given.push((super::MADE_ROOTS.into(), "/owner".into()));
     let none = Judges { kit: &[], ..judges };
-    assert!(spawn::seal(given, &none).is_err(), "a caller's MADE_ROOTS");
+    for owned in [super::MADE_ROOTS, super::kept::VARIABLE] {
+        let mut given = env.clone();
+        given.push((owned.into(), "/owner".into()));
+        assert!(spawn::seal(given, &none).is_err(), "a caller's {owned}");
+    }
 }
 
 // ---- Correction 3: a window is judged by its program and its update switches. ----

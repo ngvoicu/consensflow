@@ -9,6 +9,7 @@ ki-lib-launcher = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live:
 ki-lib-machine = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::machine"]
 ki-lib-window = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::window"]
 ki-test-history = ["cargo", "test", "--offline", "-p", "cf-e2e", "--test", "live_history_items"]
+ki-lib-seal = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "door::k3_tests::the_kits_own"]
 ki-lib-kept = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "door::kept"]
 ki-lib-agy-doors = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::agy_home"]
 
@@ -206,3 +207,14 @@ runs = ["ki-lib-kept"]
 file = "crates/cf-e2e/src/door/kept.rs"
 find = '''    leads_into_a_store(folder).map_err(|why| refused(&why))?;'''
 replace = '''    let _ = leads_into_a_store;'''
+
+[[plant]]
+name = "K3: agy kept ground: a caller names the kept homes"
+meant = "the_kits_own_variables_are_the_doors_and_no_callers"
+runs = ["ki-lib-seal"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/door/spawn.rs"
+find = '''        super::kept::VARIABLE,
+    ] {'''
+replace = '''    ] {'''

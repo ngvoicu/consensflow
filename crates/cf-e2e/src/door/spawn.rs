@@ -269,6 +269,7 @@ pub fn seal(
         super::MADE_ROOTS,
         super::account::PROTECTED_FILE,
         super::account::PROTECTED_DIGEST,
+        super::kept::VARIABLE,
     ] {
         if get(owned).is_some() && !judges.kit.iter().any(|(name, _)| name == owned) {
             return Err(format!(
