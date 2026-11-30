@@ -1870,7 +1870,7 @@ fn a_carry_that_fails_part_way_leaves_the_folder_the_row_names() {
         write(repo, "CLAUDE.md", "rules\n");
     });
     let unreadable = world.repo.join("CLAUDE.md");
-    std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0)).unwrap();
+    std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o000)).unwrap();
     let refused = world.open_feature().unwrap_err();
     std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o644)).unwrap();
     assert_eq!(refused.code, "copy-failed", "{}", refused.message);
