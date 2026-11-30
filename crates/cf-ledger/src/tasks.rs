@@ -31,7 +31,7 @@ pub(crate) use finishing::{
     record_result_by, release_ready, reopen_task, result_queued_for, results_queued_for,
     tell_stranded_waiters, tell_waiting_for_failed, waiting_for_it_of, Ending,
 };
-pub use giving::{asked_role, NewTask};
+pub use giving::{asked_role, NewTask, LEAD_TAKES_NEW_WORK, OF_TAKES_A_NEW_WINDOW};
 pub(crate) use giving::{
     assign_task, check_release, check_taker, create_task, hand_task_on, release_inside,
     release_task, retier_open_task,

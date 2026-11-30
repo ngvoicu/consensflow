@@ -10,7 +10,7 @@ use rusqlite::{params, OptionalExtension};
 use serde_json::json;
 
 use crate::model::{self, title_of, LedgerError, MAX_BODY};
-use crate::queue::{queue, Queued};
+use crate::queue::{queue, send, Queued, Sent};
 use crate::store::Store;
 use crate::tasks::{require_task_state, task_by_id};
 use crate::views::{ParticipantRow, TaskRow};
@@ -199,9 +199,148 @@ pub(crate) fn feature_to_add_to(
     by: &ParticipantRow,
 ) -> Result<TaskRow, LedgerError> {
     let task = feature_row(store, project, number)?;
-    require_owner(store, &task, by, "add to it")?;
-    require_task_state(&task, &GOING, "add to")?;
+    require_takes_work(store, &task, by)?;
     Ok(task)
+}
+
+/// The one rule of a task's way under a feature (a new task, a follow-up, one sent back):
+/// the feature is the author's, the person's own passing, and it still takes work.
+pub(crate) fn require_takes_work(
+    store: &Store,
+    feature: &TaskRow,
+    by: &ParticipantRow,
+) -> Result<(), LedgerError> {
+    if by.seat() != Seat::Human {
+        require_owner(store, feature, by, "add to it")?;
+    }
+    require_task_state(feature, &GOING, "add work under")
+}
+
+/// Whether `by` owns the feature `task`: its decision withdraws no copy of the feature's
+/// result that another is to read.
+pub(crate) fn owner_decides(store: &Store, task: &TaskRow, by: &str) -> Result<bool, LedgerError> {
+    Ok(is_feature(store, task.id)? && owner_of(store, task)?.handle == by)
+}
+
+/// Tells, once, each other who has a copy of the feature's result what its owner then
+/// decided (`word`); nothing where `by` is not the owner, or nobody else has one.
+pub(crate) fn tell_what_the_owner_decided(
+    store: &mut Store,
+    task: &TaskRow,
+    by: &str,
+    word: &str,
+) -> Result<(), LedgerError> {
+    if !owner_decides(store, task, by)? {
+        return Ok(());
+    }
+    let readers: Vec<String> = store
+        .db
+        .prepare(
+            "SELECT DISTINCT p.handle FROM message m JOIN participant p ON p.id = m.recipient_id
+              WHERE m.task_id = ? AND m.kind = 'result' AND m.state != 'cancelled'
+                AND p.handle != ?",
+        )?
+        .query_map(params![task.id, by], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let number = task.number;
+    for reader in readers {
+        send(
+            store,
+            task.project_id,
+            &Sent {
+                to: &reader,
+                task: Some(number),
+                kind: "note",
+                body: &format!("@{by} {word} T-{number}, whose result is yours to read."),
+                ..Sent::default()
+            },
+        )?;
+    }
+    Ok(())
+}
+
+/// A failed feature accepted: it has no result, which is its owner's words alone. What
+/// `author` checked is a note of theirs on the thread, to the owner (a note to oneself where
+/// the author is the owner), and the overseer, where it is neither, hears that it was
+/// accepted.
+pub(crate) fn keep_what_was_checked(
+    store: &mut Store,
+    task: &TaskRow,
+    author: &ParticipantRow,
+    checked: &str,
+) -> Result<(), LedgerError> {
+    let owner = owner_of(store, task)?;
+    let number = task.number;
+    let by = &author.handle;
+    queue(
+        store,
+        task.project_id,
+        &Queued {
+            to: owner.id,
+            from: Some(author.id),
+            kind: "note",
+            task_id: Some(task.id),
+            body: &format!("@{by} accepted T-{number}, which had failed. Checked: {checked}"),
+            from_window: owner.id == author.id,
+            ..Queued::default()
+        },
+    )?;
+    let overseer = overseer_of(store, task)?;
+    if overseer.id != author.id && overseer.id != owner.id {
+        send(
+            store,
+            task.project_id,
+            &Sent {
+                to: &overseer.handle,
+                task: Some(number),
+                kind: "note",
+                body: &format!(
+                    "@{by} accepted T-{number}, which had failed: it has no result (cf task get T-{number})."
+                ),
+                ..Sent::default()
+            },
+        )?;
+    }
+    Ok(())
+}
+
+/// Whether the brief of the handed feature `task` never reached its owner past the person's
+/// gate, or the project's Close: its title and words are its author's alone until it does.
+pub(crate) fn brief_held(store: &Store, task: &TaskRow) -> Result<bool, LedgerError> {
+    if task.assignee_id == Some(task.requester_id) || !is_feature(store, task.id)? {
+        return Ok(false);
+    }
+    let states: Vec<String> = store
+        .db
+        .prepare(
+            "SELECT state FROM message WHERE task_id = ? AND recipient_id = ? AND kind = 'task'",
+        )?
+        .query_map(params![task.id, task.assignee_id], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    if states.iter().any(|state| state == "gated") {
+        return Ok(true);
+    }
+    let project = store.project_row(task.project_id)?;
+    if states
+        .iter()
+        .any(|state| matches!(state.as_str(), "delivering" | "delivered" | "read"))
+    {
+        return Ok(false);
+    }
+    // Queued, it passed the gate; with no message yet, nothing has.
+    let waits = states.iter().any(|state| state == "queued");
+    Ok(project.state == "suspended" || (!waits && project.gate == 1))
+}
+
+/// Whether the owner of the feature `task` was ever given words about it in its window.
+pub(crate) fn owner_was_given(store: &Store, task: &TaskRow) -> Result<bool, LedgerError> {
+    Ok(store
+        .db
+        .prepare(
+            "SELECT 1 FROM message WHERE task_id = ? AND recipient_id = ? AND kind = 'task'
+              AND state IN ('delivered', 'read')",
+        )?
+        .exists(params![task.id, task.assignee_id])?)
 }
 
 /// Task `number` where it is a feature.

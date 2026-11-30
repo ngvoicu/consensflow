@@ -243,10 +243,7 @@ fn of_goes_with_no_follow_up_and_no_own_step() {
     ] {
         let (code, words) = refused(w.create(request));
         assert_eq!(code, "of-takes-a-new-window");
-        assert_eq!(
-            words,
-            "--of is for a task that opens a new window: leave out --of, or --after and --self"
-        );
+        assert_eq!(words, cf_ledger::OF_TAKES_A_NEW_WINDOW);
     }
 }
 

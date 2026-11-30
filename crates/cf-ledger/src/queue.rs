@@ -274,7 +274,18 @@ pub(crate) fn withdraw_gated_for_reopen(
 /// asks for is not put again to the one who took it. A result being pasted or
 /// already given stays, as the requester has it; one held at the gate is
 /// [`withdraw_gated`]'s.
-pub(crate) fn withdraw_result(store: &Store, task: &TaskRow, why: &str) -> Result<(), LedgerError> {
+///
+/// `owners` says the owner of a feature decides it: nothing is withdrawn, as the copy of the
+/// feature's result is another's to read, and an owner has none of its own.
+pub(crate) fn withdraw_result(
+    store: &Store,
+    task: &TaskRow,
+    why: &str,
+    owners: bool,
+) -> Result<(), LedgerError> {
+    if owners {
+        return Ok(());
+    }
     store.db.execute(
         "UPDATE message SET state = 'cancelled', reason = ?
        WHERE task_id = ? AND kind = 'result' AND state = 'queued'",

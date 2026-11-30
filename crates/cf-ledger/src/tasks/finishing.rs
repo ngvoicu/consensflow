@@ -32,7 +32,7 @@ use super::outage;
 use super::pausing::{shut_doors, shut_tracked_doors};
 use super::{
     carrier_body, delivery_body, own_steps, require_on_board, require_task_state, resume_words,
-    task_by_id,
+    task_by_id, task_row_by_id,
 };
 use crate::actor::{require_assignee, require_decider_by, Actor};
 use crate::messages::{
@@ -457,6 +457,13 @@ pub(crate) fn accept_failed_task(
                 ),
             ));
         }
+        if crate::features::is_feature(store, task.id)? {
+            // A feature's result is its owner's words: the decider writes none for it.
+            model::require_text(checked, "body", MAX_BODY)?;
+            let done = accepted(store, project_id, &task, by, None)?;
+            crate::features::keep_what_was_checked(store, &task, &author, checked)?;
+            return Ok(done);
+        }
         model::require_text(checked, "body", MAX_BODY)?;
         accepted(store, project_id, &task, by, Some((author.id, checked)))
     })
@@ -480,8 +487,9 @@ fn accepted(
         task,
         Some(&format!("T-{} is accepted.", task.number)),
     )?;
+    let owners = crate::features::owner_decides(store, task, by)?;
     withdraw_gated(store, task.id, &format!("accepted by @{by}"))?;
-    withdraw_result(store, task, "was accepted")?;
+    withdraw_result(store, task, "was accepted", owners)?;
     // What is still on its way to the member (an answer that came after its
     // result, say, or words told to a window that failed before it had them)
     // has no window left to take it.
@@ -525,6 +533,9 @@ fn accepted(
     };
     store.move_task(task, "accepted", detail)?;
     release_ready(store, project_id)?;
+    if task.state == "done" {
+        crate::features::tell_what_the_owner_decided(store, task, by, "accepted")?;
+    }
     // A question the window asked through its harness's tool, still open at its
     // door, is not answered any more (`answer` refuses it): the door is told so at
     // once, as a pause tells it, and not when its poll gives up.
@@ -708,6 +719,11 @@ pub(crate) fn reopen_task(
         require_decider_by(store, project_id, &task, by, "reopen")?;
         require_task_state(&task, &["done", "failed"], "reopen")?;
         require_result_received(store, &task, by)?;
+        // A task under a feature is sent back only while the feature takes work.
+        if let Some(feature) = task.feature_id {
+            let feature = task_row_by_id(store, feature)?;
+            crate::features::require_takes_work(store, &feature, &author)?;
+        }
         let found = store.participant_of(task.assignee_id)?;
         if found.member_id.is_some() && !can_continue(store, &found)? {
             return Err(LedgerError::refused_with(
@@ -735,7 +751,8 @@ pub(crate) fn reopen_task(
         } else {
             withdraw_gated(store, task.id, &format!("sent back by @{by}"))?;
         }
-        withdraw_result(store, &task, "was sent back")?;
+        let owners = crate::features::owner_decides(store, &task, by)?;
+        withdraw_result(store, &task, "was sent back", owners)?;
         let words = carrier_body(store, &task, assignee.id, body)?;
         let message_id = queue(
             store,
@@ -752,6 +769,7 @@ pub(crate) fn reopen_task(
         fold(store, &task, assignee.id, message_id)?;
         store.move_task(&task, "queued", json!({ "by": by, "message": message_id }))?;
         tell_sent_back(store, &task, assignee.id, by)?;
+        crate::features::tell_what_the_owner_decided(store, &task, by, "sent back")?;
         Ok(TaskMoved {
             task: task_by_id(store, task.id)?,
             message: store.message(message_id)?,
@@ -780,10 +798,18 @@ pub(crate) fn cancel_task(
         // The gate's decline (`call_off` too) is the person's own and checks no decider.
         let asked = store.task_row(project_id, number)?;
         require_decider_by(store, project_id, &asked, by, "cancel")?;
+        // Read before the cancel takes the brief away.
+        let held = crate::features::brief_held(store, &asked)?;
         let off = call_off(store, project_id, number, by, Ending::Cancelled)?;
         let task = &off.task;
         let requester = store.participant_row(task.requester_id)?;
         let lead = format!("@{by} cancelled T-{number} ({})", task.title);
+        // A held brief's title is its author's alone: anyone else is told the number.
+        let untitled = if held {
+            format!("@{by} cancelled T-{number}")
+        } else {
+            lead.clone()
+        };
         if requester.handle != by {
             let stopped = off.window.as_ref().map_or_else(String::new, |window| {
                 format!(": @{}'s window was stopped", window.handle)
@@ -819,14 +845,15 @@ pub(crate) fn cancel_task(
                     to: &owner.handle,
                     task: Some(number),
                     kind: "note",
-                    body: &format!("{lead}.{}", off.dropped.said_to(&owner.handle)),
+                    body: &format!("{untitled}.{}", off.dropped.said_to(&owner.handle)),
                     ..Sent::default()
                 },
             )?;
             told.push(&owner.handle);
         }
         off.dropped
-            .tell_the_others(store, task, &format!("{lead}."), &told)?;
+            .tell_the_others(store, task, &format!("{untitled}."), &told)?;
+        crate::features::tell_what_the_owner_decided(store, task, by, "cancelled")?;
         task_by_id(store, task.id)
     })
 }
@@ -919,7 +946,8 @@ pub(crate) fn call_off(
         // decision goes, what is on its way to the window is not delivered, and
         // what the requester was given, or is being given, stays as it was.
         withdraw_gated(store, task.id, &format!("cancelled by @{by}"))?;
-        withdraw_result(store, &task, "was cancelled")?;
+        let owners = crate::features::owner_decides(store, &task, by)?;
+        withdraw_result(store, &task, "was cancelled", owners)?;
         if let Some(window) = task.assignee_id {
             store.db.execute(
                 "UPDATE message SET state = 'cancelled', reason = ?
@@ -946,6 +974,7 @@ pub(crate) fn call_off(
                 "UPDATE message SET state = 'cancelled', reason = ?
        WHERE task_id = ? AND state IN ('queued', 'delivering', 'gated')
          AND id NOT IN (SELECT value FROM json_each(?))
+         AND NOT (? AND kind = 'result')
          AND NOT (kind = 'note' AND sender_id IS NULL AND handed_at IS NOT NULL
                   AND substr(body, 1, length(?)) = ?)
          AND NOT {}",
@@ -955,6 +984,7 @@ pub(crate) fn call_off(
                 format!("cancelled by @{by}"),
                 task.id,
                 json!(on_their_way).to_string(),
+                crate::features::owner_decides(store, &task, by)?,
                 format!("T-{} has been working in the background for ", task.number),
                 format!("T-{} has been working in the background for ", task.number)
             ],

@@ -45,6 +45,12 @@ fn require_available_for_new_task(
     Ok(())
 }
 
+/// What `--lead` takes, said wherever something else is asked with it.
+pub const LEAD_TAKES_NEW_WORK: &str = "--lead hands a new feature: give it its brief, and --needs or --before if it must wait or be waited for; no role, tier, --self, --after, --feature or --of";
+
+/// What `--of` goes with, said wherever something else is asked with it.
+pub const OF_TAKES_A_NEW_WINDOW: &str = "--of is for a task that opens a new window: give it with --tier or a role (and --feature if it is under one), without --after, --self or --lead";
+
 /// A task from the chief or the human: to a participant by name (`to`), a
 /// follow-up for the session that did task `after`, or, given neither, for
 /// a `pool` and `tier` of the staff, critical work naming its `purpose`;
@@ -390,10 +396,20 @@ pub(crate) fn create_task(
         // named for a session is held to the free rule, whether it goes to the
         // window now or waits on the board for what it needs.
         let mut behind = Vec::new();
-        if request.handed && (request.after.is_some() || request.feature.is_some()) {
+        // A combination that can't be made says what can, before anything else is looked for.
+        if request.handed
+            && (request.after.is_some() || request.feature.is_some() || request.of.is_some())
+        {
             return Err(LedgerError::refused_with(
                 "lead-takes-new-work",
-                "--lead hands a new feature, under none: leave out --after and --feature",
+                LEAD_TAKES_NEW_WORK,
+                400,
+            ));
+        }
+        if request.of.is_some() && (request.after.is_some() || request.to.is_some()) {
+            return Err(LedgerError::refused_with(
+                "of-takes-a-new-window",
+                OF_TAKES_A_NEW_WINDOW,
                 400,
             ));
         }
@@ -421,13 +437,6 @@ pub(crate) fn create_task(
         let under = under_which(store, project_id, &requester, request)?;
         require_a_feature(store, project_id, &requester, request, under)?;
         if let Some(of) = request.of {
-            if request.after.is_some() || request.to.is_some() {
-                return Err(LedgerError::refused_with(
-                    "of-takes-a-new-window",
-                    "--of is for a task that opens a new window: leave out --of, or --after and --self",
-                    400,
-                ));
-            }
             require_of_has_copy(store, project_id, of)?;
         }
         let needed = [needed.as_slice(), &behind]
@@ -637,6 +646,10 @@ fn under_which(
                 409,
             ));
         }
+    }
+    if let Some(feature) = followed.feature_id {
+        let feature = task_row_by_id(store, feature)?;
+        features::require_takes_work(store, &feature, requester)?;
     }
     Ok(followed.feature_id)
 }
