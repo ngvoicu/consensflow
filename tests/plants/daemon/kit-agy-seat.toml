@@ -10,6 +10,7 @@ ki-lib-machine = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::
 ki-lib-window = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::window"]
 ki-test-history = ["cargo", "test", "--offline", "-p", "cf-e2e", "--test", "live_history_items"]
 ki-lib-seal = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "door::k3_tests::the_kits_own"]
+ki-lib-rule = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "door::rule::the_rule_finds"]
 ki-lib-kept = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "door::kept"]
 ki-lib-agy-doors = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::agy_home"]
 
@@ -218,3 +219,13 @@ file = "crates/cf-e2e/src/door/spawn.rs"
 find = '''        super::kept::VARIABLE,
     ] {'''
 replace = '''    ] {'''
+
+[[plant]]
+name = "K3: agy kept ground: the audit holds no caller of its three doors"
+meant = "the_rule_finds_a_read_in_the_ground_a_pi_start_outside_run_pi_and_npm_outside_its_caller"
+runs = ["ki-lib-rule"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/door/rule.rs"
+find = '''    (held && file != KEPT_CALLER).then(|| {'''
+replace = '''    (false && held && file != KEPT_CALLER).then(|| {'''

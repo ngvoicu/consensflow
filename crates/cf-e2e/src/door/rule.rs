@@ -1006,6 +1006,24 @@ fn path_call(segments: &[String], xtask: bool) -> Option<(Class, String)> {
     None
 }
 
+/// The one file that makes a folder a kept home of the run's, takes its lock and clears its
+/// conversations ([`crate::door::kept`]): agy's.
+const KEPT_CALLER: &str = "src/live/agy_home.rs";
+
+/// What a use of `name`, after `before` where a path says so, in the file `file` is of the kept
+/// ground's three doors: `kept::register`, `Door::agy_run_lock` and `Door::remove_conversation`,
+/// each held to its one caller.
+fn kept_call(before: Option<&str>, name: &str, file: &str) -> Option<(Class, String)> {
+    let held = matches!(name, "agy_run_lock" | "remove_conversation")
+        || (name == "register" && before == Some("kept"));
+    (held && file != KEPT_CALLER).then(|| {
+        (
+            Class::Operation,
+            format!("{name}(…) (the kept ground's door, called outside its one caller)"),
+        )
+    })
+}
+
 /// What a call of `segments`, its first argument `first`, in the file `file` is of Pi's two doors
 /// (K4): a start of Pi that is not `Run::pi` (the door's `Run::pi_start`, or a harness's start
 /// named `pi`), or the npm door's install called anywhere but in the run's Pi's own file.
@@ -1214,13 +1232,16 @@ impl Reader {
                         found = Some((Class::End, format!("{name}(…) in a macro")));
                     } else if after_dot {
                         found = method_call(&name, arguments)
+                            .or_else(|| kept_call(None, &name, &self.file))
                             .map(|(class, _)| (class, format!(".{name}(…) in a macro")));
                     }
                     if let (None, Some(before)) = (&found, before) {
                         let segments = [before.clone(), name.clone()];
                         if writes_raw(&segments) {
                             found = Some((Class::Write, format!("{before}::{name}(…) in a macro")));
-                        } else if let Some((class, _)) = path_call(&segments, self.xtask) {
+                        } else if let Some((class, _)) = path_call(&segments, self.xtask)
+                            .or_else(|| kept_call(Some(before.as_str()), &name, &self.file))
+                        {
                             found = Some((class, format!("{before}::{name}(…) in a macro")));
                         }
                     }
@@ -1348,6 +1369,9 @@ impl<'ast> Visit<'ast> for Reader {
             if named.is_none() {
                 named = pi_call(&segments, call.args.first(), &self.file);
             }
+            if named.is_none() {
+                named = kept_call(before, last, &self.file);
+            }
             if let Some((class, what)) = named {
                 self.flag(class, what);
             }
@@ -1374,7 +1398,9 @@ impl<'ast> Visit<'ast> for Reader {
                 }
             }
         }
-        if let Some((class, what)) = method_call(&method, call.args.len()) {
+        if let Some((class, what)) =
+            method_call(&method, call.args.len()).or_else(|| kept_call(None, &method, &self.file))
+        {
             self.flag(class, what);
         }
         if call.args.is_empty()
@@ -1492,6 +1518,13 @@ impl<'ast> Visit<'ast> for Reader {
             );
         }
         for imported in imports(&item.tree, Vec::new()) {
+            let mut named = imported.iter().rev();
+            if let (Some(last), before) = (named.next(), named.next()) {
+                if let Some((class, what)) = kept_call(before.map(String::as_str), last, &self.file)
+                {
+                    self.flag(class, what);
+                }
+            }
             if let Some(name) = imported
                 .iter()
                 .find(|name| PTY_STARTS.contains(&name.as_str()))
@@ -2151,6 +2184,26 @@ fn the_rule_finds_a_read_in_the_ground_a_pi_start_outside_run_pi_and_npm_outside
         classes("src/live/own_pi.rs", npm).is_empty(),
         "the npm door's one caller"
     );
+    // agy's kept ground: a folder is made a kept home, locked and cleared by one file.
+    for code in [
+        "fn f() { crate::door::kept::register(folder)?; }",
+        "fn f() { kept::register(folder)?; }",
+        "use crate::door::kept::register;",
+        "fn f() { let _ = Door::of_run().agy_run_lock(folder); }",
+        "fn f() { let _ = Door::agy_run_lock(&door, folder); }",
+        "fn f() { door.remove_conversation(folder, entry, &before, since); }",
+        "fn f() { say!(door.remove_conversation(folder, entry, &before, since)); }",
+        "fn f() { say!(kept::register(folder)); }",
+    ] {
+        assert!(
+            classes("src/live/machine.rs", code).contains(&Class::Operation),
+            "{code} is not found"
+        );
+        assert!(
+            classes("src/live/agy_home.rs", code).is_empty(),
+            "{code}: the kept ground's one caller"
+        );
+    }
 }
 
 #[test]

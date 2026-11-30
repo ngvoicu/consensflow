@@ -579,12 +579,12 @@ fn agys_records_are_read_in_the_kept_home_and_in_no_other_folder_the_run_did_not
     let var = |home: &Path| vec![("HOME".to_owned(), home.display().to_string())];
     // A folder made by no one's door is no home of the run's, unless it is a kept home.
     assert!(!record_homes_safe(Harness::Agy, &var(foreign.path())));
-    crate::door::kept::register(foreign.path()).unwrap();
+    let _foreign = crate::live::agy_home::hold(foreign.path()).unwrap();
     assert!(record_homes_safe(Harness::Agy, &var(foreign.path())));
     // Made by the run, as before.
     assert!(record_homes_safe(Harness::Agy, &var(&kept)));
     // A link among the records refuses the home, kept or made.
     crate::door::symlink(Path::new("/etc"), brain.join("link")).unwrap();
-    crate::door::kept::register(&kept).unwrap();
+    let _kept = crate::live::agy_home::hold(&kept).unwrap();
     assert!(!record_homes_safe(Harness::Agy, &var(&kept)));
 }
