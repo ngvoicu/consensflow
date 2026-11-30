@@ -142,6 +142,7 @@ fn member_run(
             format!("{done:?}"),
         ));
     }
+    cases::keep_files(&members, timeline);
     members.close()
 }
 
@@ -196,6 +197,7 @@ fn chief_run(log: &Log, timeline: &Timeline, checks: &mut Vec<Check>, version: &
         given.is_some(),
         version.to_owned(),
     ));
+    cases::keep_files(&members, timeline);
     members.close()
 }
 

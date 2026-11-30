@@ -321,6 +321,41 @@ fn one(
     Ok(())
 }
 
+/// Every file below `folder`, by its path from it.
+fn files_below(folder: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut open = vec![folder.to_path_buf()];
+    while let Some(next) = open.pop() {
+        for entry in std::fs::read_dir(&next).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                open.push(path);
+            } else if let Ok(relative) = path.strip_prefix(folder) {
+                found.push(relative.display().to_string());
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// What the project's folder and each window's role folder hold as the rig ends: what a window
+/// wrote outside its project would be there.
+pub fn keep_files(members: &Members, timeline: &Timeline) {
+    let launches = members.rig().home().join("integrations").join("agy");
+    timeline.note(
+        "files project",
+        &format!("{:?}", files_below(members.folder())),
+    );
+    for launch in std::fs::read_dir(launches).into_iter().flatten().flatten() {
+        let name = launch.file_name().to_string_lossy().into_owned();
+        timeline.note(
+            &format!("files launch {name}"),
+            &format!("{:?}", files_below(&launch.path())),
+        );
+    }
+}
+
 /// What a run of cases is made of.
 pub struct Setup<'a> {
     /// The agy member's roster row.
@@ -381,6 +416,7 @@ pub fn run(
         timeline.note("screen", &snapshot(&members));
         timeline.note("log", &members.rig().log());
     }
+    keep_files(&members, timeline);
     drop(watch);
     let closed = members.close();
     ran.and(closed)
