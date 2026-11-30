@@ -1968,10 +1968,16 @@ fn a_second_feature_handed_to_a_lead_at_its_window_has_its_copy_made_before_its_
     assert_ne!(first, second);
     world.pass();
     world.pass();
+    let messages = world.context.task(world.project.id, second).messages;
     assert!(
-        world.context.task(world.project.id, second).messages[0].state != "queued",
-        "{:?}",
-        world.context.task(world.project.id, second).messages
+        matches!(messages[0].state.as_str(), "delivered" | "read"),
+        "{messages:?}"
+    );
+    let folder = world.feature_copy(second).unwrap().folder.unwrap();
+    let given = world.given(&lead).join("\n");
+    assert!(
+        given.contains(&format!("T-{second}'s folder is {folder}, ")),
+        "{given}"
     );
     assert!(world.feature_copy(second).unwrap().made_at.is_some());
     assert_eq!(world.opened_in(&lead).len(), 1, "the same window");
@@ -2270,14 +2276,23 @@ fn on_every_harness_the_windows_of_an_opened_feature_open_in_its_copy_or_one_fro
             json!(theirs.to_string_lossy()),
             "{harness}"
         );
-        let said = format!("Your window works in {}", folder.display());
-        let handle = world.session(integrator);
-        let prepared = world.prepared(&handle).to_string();
-        let told = world.given(&handle).join("\n");
-        assert!(
-            told.contains(&said) || prepared.contains("Your window works in"),
-            "{harness}: {told}"
-        );
+        // What each window was given, on its command line or typed in once up, names the
+        // folder it works in and the branch that folder is on.
+        for (number, folder, on) in [
+            (integrator, folder.clone(), format!("cf/T-{number}")),
+            (worker, theirs.clone(), format!("cf/T-{worker}")),
+        ] {
+            let handle = world.session(number);
+            let sent = world.prepared(&handle)["message"]
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| world.given(&handle).join("\n"));
+            let said = format!(
+                "Your window works in {}, a copy of the project's code on branch {on}. ",
+                folder.display()
+            );
+            assert!(sent.contains(&said), "{harness}: {said:?} not in {sent}");
+        }
         world.context.close();
     }
 }

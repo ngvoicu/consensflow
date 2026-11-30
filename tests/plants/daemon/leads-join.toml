@@ -109,7 +109,7 @@ replace = '''            let _ = copy_words(why);
 '''
 
 [[plant]]
-name = "leads join: cf feature open writes the rows itself"
+name = "leads join: a refused opening does not tell the board"
 meant = "a_feature_is_opened_by_the_engine_which_makes_its_copy"
 runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "a_feature_is_opened_by_the_engine_which_makes_its_copy"]]
 [[plant.edit]]
@@ -381,3 +381,37 @@ find = '''            let kept = |ender| self.processes.keep(ender);
             match capture'''
 replace = '''            let kept = drop;
             match capture'''
+
+[[plant]]
+name = "leads join: cf feature open writes the rows itself"
+meant = "a_feature_is_opened_by_the_engine_which_makes_its_copy"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "a_feature_is_opened_by_the_engine_which_makes_its_copy"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/tasks.rs"
+find = '''    let opened = (context.opening)(
+        caller.project.id,
+        cf_ledger::NewFeature {
+            owner: handle.clone(),
+            requester: handle,
+            title: text("title"),
+            brief: text("body").unwrap_or_default(),
+            no_copy_because,
+        },
+    )
+    .await;
+'''
+replace = '''    let opened = context
+        .ledger
+        .borrow_mut()
+        .open_feature(
+            caller.project.id,
+            &cf_ledger::NewFeature {
+                owner: handle.clone(),
+                requester: handle,
+                title: text("title"),
+                brief: text("body").unwrap_or_default(),
+                no_copy_because,
+            },
+        )
+        .map_err(Failure::from);
+'''

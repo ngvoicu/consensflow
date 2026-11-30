@@ -304,9 +304,16 @@ async fn a_feature_is_opened_by_the_engine_which_makes_its_copy() {
     ));
     let kicks = scene.kicks.get();
     let said = post(&scene, &token, r#"{"openFeature":true,"body":"x"}"#).await;
-    assert_eq!(said.0, 409, "{said:?}");
-    assert!(
-        said.1.to_string().contains("is on the board as failed"),
+    assert_eq!(
+        (said.0, said.1["error"].as_str()),
+        (409, Some("copy-failed")),
+        "{said:?}"
+    );
+    assert_eq!(
+        said.1["message"].as_str(),
+        Some(
+            "T-9 is on the board as failed: its copy could not be made ready: git did not make it"
+        ),
         "{said:?}"
     );
     assert_eq!(scene.kicks.get(), kicks + 1);
