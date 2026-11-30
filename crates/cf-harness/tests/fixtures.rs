@@ -423,6 +423,30 @@ fn no_fixture_of_any_harness_holds_a_folder_of_the_owner_or_a_fragment_of_one() 
                 "https://github.com/example/consensflow/releases",
             );
         }
+        // The update feeds' documents name the repository's release downloads, as the
+        // releases themselves do: with another scheme, port or host where a case refuses it.
+        if path == root.join("tests/fixtures/feed-validity/cases.json")
+            || path == root.join("tests/fixtures/feed-validity/differential-seeds.json")
+            || [
+                "real-3.0.5-latest.json",
+                "real-alpha16-latest.json",
+                "real-alpha81-latest.json",
+            ]
+            .iter()
+            .any(|name| path == root.join("tools/cf-publish/tests/fixtures").join(name))
+        {
+            text = text.replace(
+                concat!("/ngvoi", "cu/consensflow/releases/"),
+                "/example/consensflow/releases/",
+            );
+        }
+        // The shared cases name the repository the apps read releases from.
+        if path == root.join("tests/fixtures/feed-validity/cases.json") {
+            text = text.replace(
+                concat!(r#""repo": "ngvoi"#, r#"cu/consensflow""#),
+                r#""repo": "example/consensflow""#,
+            );
+        }
         for (found, pattern) in &folders {
             if found.is_match(&text) {
                 offences.push(format!("{} matches {pattern}", path.display()));

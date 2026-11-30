@@ -1,13 +1,17 @@
-//! The Mac job of the release workflow (.github/workflows/release.yml), the
-//! steps that ask the rule of the feeds run as written, as a hand run and as a
-//! tag run: the early question to the old feeds, and the plan of the feeds from
-//! the archive. The release jobs run on macOS and Linux: so do these.
+//! The Mac job of the release workflow (.github/workflows/release.yml): the step that asks the
+//! feeds whether they would take the build, run as written as a hand run and as a tag run
+//! (`cf-publish feeds offer --dry-run --latest`, with a `gh` that is GitHub as the simulator has
+//! it), the notes a hand run writes, and the smoke of the bundle it ships. The release jobs run on
+//! macOS and Linux: so do these.
 #![cfg(unix)]
 // A failure in a test is the test's answer, in its helpers too.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use cf_publish::testing::workflow::release::{DOWNLOADS, NOTES, PREREQUISITES};
+use cf_publish::testing::workflow::release::NOTES;
 use cf_publish::testing::workflow::{job, read, step};
+
+/// The Mac job's step that asks whether the feeds would take the build.
+const OFFER: &str = "The feeds would take this build";
 
 /// The release run smokes the bundle it ships, not a copy: the one place the app signed under
 /// the Developer ID with its hardened runtime is run (the smoke starts it on GitHub's runner
@@ -40,171 +44,193 @@ fn the_release_run_smokes_the_bundle_it_ships_and_checks_its_seal_after() {
 }
 
 mod the_mac_job_as_a_hand_run_and_as_a_tag_run {
+    use std::collections::BTreeMap;
     use std::fs;
     use std::path::Path;
 
-    use cf_publish::manifest::Manifest;
-    use cf_publish::testing::workflow::bash;
-    use cf_publish::testing::worlds::feed;
+    use cf_publish::testing::bridges::{today, World};
+    use cf_publish::testing::workflow::{bash, expand};
     use cf_publish::testing::{
-        archive_of, built_files, folder_of, latest_json, published_assets, Github, Ran, Spec,
-        TempDir,
+        gh_dir, manifest_json, signing::test_key, Ran, TempDir, AFTER_GUARD, GUARD, STABLE_GUARD,
     };
+    use cf_publish::version::Channel;
 
     use super::*;
 
-    /// A version that comes after the bridge the repository records, and one before it.
-    const LATER: &str = "99.0.0-alpha.1";
-    const BEFORE: &str = "1.0.0";
+    /// The Mac job's runner: a checkout of nothing but the version `package.json` says, the built
+    /// cf-publish where the job's build leaves it, the latest.json the notes step made where it
+    /// leaves it, and a `gh` that asks the world's GitHub.
+    struct Mac {
+        checkout: TempDir,
+        runner_temp: TempDir,
+        tmp: TempDir,
+        gh: TempDir,
+    }
 
-    /// A checkout of nothing but the version `package.json` says, and the built cf-publish
-    /// where the Mac job's build leaves it.
-    fn project(version: &str) -> TempDir {
-        let root = TempDir::new("mac");
-        fs::write(
-            root.path().join("package.json"),
-            format!("{{\"version\":\"{version}\"}}"),
-        )
-        .unwrap();
-        let release = root
-            .path()
-            .join("app")
-            .join("src-tauri")
-            .join("target")
-            .join("release");
-        fs::create_dir_all(&release).unwrap();
-        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_cf-publish"), release.join("cf-publish"))
+    impl Mac {
+        /// The runner of a build of `version`, whose latest.json is the one `world` builds for it.
+        fn building(world: &World, version: &str) -> Self {
+            let checkout = TempDir::new("mac");
+            fs::write(
+                checkout.path().join("package.json"),
+                format!("{{\"version\":\"{version}\"}}"),
+            )
             .unwrap();
-        root
-    }
+            let release = checkout.path().join("app/src-tauri/target/release");
+            fs::create_dir_all(&release).unwrap();
+            std::os::unix::fs::symlink(
+                env!("CARGO_BIN_EXE_cf-publish"),
+                release.join("cf-publish"),
+            )
+            .unwrap();
+            let runner_temp = TempDir::new("runner");
+            let out = runner_temp.path().join("release");
+            fs::create_dir(&out).unwrap();
+            fs::write(out.join("latest.json"), world.latest(version)).unwrap();
+            Self {
+                checkout,
+                runner_temp,
+                tmp: TempDir::new("tmp"),
+                gh: gh_dir(Path::new(env!("CARGO_BIN_EXE_fake-gh"))),
+            }
+        }
 
-    fn run(script: &str, root: &Path, event: &str, github: &Github) -> Ran {
-        bash(
-            script,
-            root,
-            &[
+        /// Runs the step as written, as a run of `event`, with the environment the step gives
+        /// itself; `without` names what it is run without.
+        fn ask(&self, world: &World, event: &str, without: &[&str]) -> Ran {
+            let mac = job(&read("release.yml"), "mac");
+            let asking = step(&mac, OFFER);
+            let runner_temp = self.runner_temp.path().to_string_lossy().into_owned();
+            let tmp = self.tmp.path().to_string_lossy().into_owned();
+            let manifest = manifest_json(GUARD, STABLE_GUARD);
+            let known = [
+                ("github.token", "a-token"),
+                ("github.repository", world.github.repo()),
+            ];
+            let mut vars: BTreeMap<String, String> = [
                 ("GITHUB_EVENT_NAME", event),
-                ("GITHUB_REPOSITORY", github.repo()),
-            ],
-            &[],
-        )
+                ("GITHUB_REPOSITORY", world.github.repo()),
+                ("RUNNER_TEMP", runner_temp.as_str()),
+                ("TMPDIR", tmp.as_str()),
+                ("GH_SIM", world.github.base()),
+                ("CF_PUBLISH_TEST_KEY", test_key()),
+                ("CF_PUBLISH_TEST_MANIFEST", manifest.as_str()),
+            ]
+            .iter()
+            .map(|(name, value)| ((*name).to_string(), (*value).to_string()))
+            .collect();
+            for (variable, value) in asking.env() {
+                vars.insert(variable, expand(&value, &known));
+            }
+            for variable in without {
+                vars.remove(*variable);
+            }
+            let vars: Vec<(&str, &str)> =
+                vars.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+            bash(
+                &asking.script(),
+                self.checkout.path(),
+                &vars,
+                &[self.gh.path()],
+            )
+        }
     }
 
     #[test]
-    fn asks_the_old_feeds_before_the_build_a_tag_is_refused_a_hand_run_is_told_what_a_tag_would_be()
-    {
-        let github = Github::start();
-        let bridge = Manifest::embedded().unwrap().bridge.version.to_string();
-        // The bridge's tag is made and its release failed: update-alpha serves the release before it.
-        feed(
-            &github,
-            "update-alpha",
-            latest_json(github.base(), "3.0.0-alpha.1", "notes"),
-        );
-        let files = built_files(github.base(), &bridge);
-        github.release(
-            &format!("v{bridge}"),
-            Spec::new().assets(published_assets(&files).iter()),
-        );
-        // The workflow gives the command no patience of its own: a read that does not serve the bridge is read again for a minute.
-        let mac = job(&read("release.yml"), "mac");
-        let script = step(&mac, PREREQUISITES)
-            .script()
-            .replace(DOWNLOADS, github.base());
-        let quick = script.replace(
-            "cf-publish feeds prerequisites",
-            "cf-publish feeds prerequisites --attempts 2 --wait 1",
-        );
-        assert_ne!(
-            quick, script,
-            "the step does not run cf-publish feeds prerequisites"
-        );
-        let root = project(LATER);
-
-        let tag = run(&quick, root.path(), "push", &github);
-        assert_eq!(tag.status, 1, "{}", tag.said());
-        assert!(
-            tag.stderr
-                .lines()
-                .any(|line| line
-                    .starts_with("feeds: update-alpha serves 3.0.0-alpha.1, not the bridge")),
-            "{}",
-            tag.stderr
-        );
-
-        let hand = run(&quick, root.path(), "workflow_dispatch", &github);
-        assert_eq!(hand.status, 0, "{}", hand.said());
-        assert!(
-            hand.stderr.lines().any(|line| line
-                .starts_with("feeds (a tag would be refused): update-alpha serves 3.0.0-alpha.1")),
-            "{}",
-            hand.stderr
-        );
-
-        // The bridge itself has nothing to ask, whatever the feeds serve.
-        fs::write(
-            root.path().join("package.json"),
-            format!("{{\"version\":\"{bridge}\"}}"),
-        )
-        .unwrap();
-        let itself = run(&quick, root.path(), "push", &github);
-        assert_eq!(itself.status, 0, "{}", itself.said());
-        assert!(
-            itself.stdout.contains("it is the bridge"),
-            "{}",
-            itself.stdout
-        );
-    }
-
-    #[test]
-    fn plans_the_feeds_from_the_archive_a_tag_is_refused_for_a_release_before_the_bridge_a_hand_run_is_told(
-    ) {
-        let github = Github::start();
-        let dir = folder_of(&cf_publish::testing::Files::default().with(
-            "archive.tar.gz",
-            archive_of(&["ConsensFlow.app/Contents/MacOS/app"]),
-        ));
-        let mac = job(&read("release.yml"), "mac");
-        let notes = step(&mac, NOTES).script();
-        let plan = &notes[notes
-            .find("dry=()")
-            .expect("the step plans after it sets dry")..];
-        assert!(
-            plan.contains("cf-publish feeds plan"),
-            "the step plans the feeds"
-        );
-        let root = project(BEFORE);
-        let planned = |event: &str, version: &str| {
-            let script = format!(
-                "set -euo pipefail\nversion={version}\nout={}\narchive=archive.tar.gz\n{plan}",
-                dir.path().display()
+    fn takes_the_bridge_reading_only_and_says_what_main_would_offer() {
+        let world = today();
+        world.init().expect("init");
+        let mac = Mac::building(&world, GUARD);
+        let before = world.github.mutation_count();
+        for event in ["push", "workflow_dispatch"] {
+            let ran = mac.ask(&world, event, &[]);
+            assert_eq!(ran.status, 0, "{event}: {}", ran.said());
+            let lines: Vec<&str> = ran.stdout.lines().collect();
+            assert!(
+                lines.contains(&"feeds: alpha/latest.json: Write"),
+                "{}",
+                ran.stdout
             );
-            run(&script, root.path(), event, &github)
-        };
+            assert!(
+                lines.contains(&format!("feeds: v{GUARD} would be offered (a dry run)").as_str()),
+                "{}",
+                ran.stdout
+            );
+            assert!(lines.contains(&"feeds: wrote nothing"), "{}", ran.stdout);
+        }
+        assert_eq!(world.github.mutation_count(), before, "the question wrote");
+        assert_eq!(world.served_new(Channel::Alpha), world.served("feed-alpha"));
+    }
 
-        let tag = planned("push", BEFORE);
+    #[test]
+    fn refuses_a_tag_above_the_bridge_before_the_old_feed_is_frozen_and_tells_a_hand_run() {
+        let world = today();
+        world.init().expect("init");
+        world.declares(AFTER_GUARD, "15.4");
+        let mac = Mac::building(&world, AFTER_GUARD);
+        let frozen_first = format!("feed-alpha is not frozen at {GUARD}");
+        let before = world.github.mutation_count();
+
+        let tag = mac.ask(&world, "push", &[]);
         assert_eq!(tag.status, 1, "{}", tag.said());
         assert!(
-            tag.stderr
-                .lines()
-                .any(|line| line.starts_with("feeds: 1.0.0 comes before the bridge")),
+            tag.stderr.lines().any(|line| line
+                == format!("feeds: {AFTER_GUARD} is not offered, and nothing was written:")),
             "{}",
             tag.stderr
         );
-        assert_eq!(tag.stdout, "");
+        assert!(tag.stderr.contains(&frozen_first), "{}", tag.stderr);
+        assert!(!tag.stdout.contains("::warning::"), "{}", tag.stdout);
 
-        let hand = planned("workflow_dispatch", BEFORE);
+        let hand = mac.ask(&world, "workflow_dispatch", &[]);
         assert_eq!(hand.status, 0, "{}", hand.said());
+        assert!(hand.stderr.contains(&frozen_first), "{}", hand.stderr);
         assert!(
-            hand.stderr.lines().any(|line| line
-                .starts_with("feeds (a tag would be refused): 1.0.0 comes before the bridge")),
+            hand.stdout.lines().any(|line| line
+                == format!("::warning::a tag of v{AFTER_GUARD} would be refused: the feeds would not take this build, for what is said above")),
             "{}",
-            hand.stderr
+            hand.stdout
         );
+        assert_eq!(world.github.mutation_count(), before, "the question wrote");
+    }
 
-        let later = planned("push", LATER);
-        assert_eq!(later.status, 0, "{}", later.said());
-        assert_eq!(later.stdout, "feed-alpha\n");
+    #[test]
+    fn takes_a_release_above_the_bridge_once_the_old_feed_is_frozen() {
+        let world = today();
+        world.declares(AFTER_GUARD, "15.4");
+        world.init().expect("init");
+        world.publish(GUARD).expect("publish the bridge");
+        world.offer(GUARD).expect("offer the bridge");
+        world.freeze(Channel::Alpha).expect("freeze");
+        let mac = Mac::building(&world, AFTER_GUARD);
+        let before = world.github.mutation_count();
+        let tag = mac.ask(&world, "push", &[]);
+        assert_eq!(tag.status, 0, "{}", tag.said());
+        assert!(
+            tag.stdout.contains(&format!(
+                "feeds: v{AFTER_GUARD} would be offered (a dry run)"
+            )),
+            "{}",
+            tag.stdout
+        );
+        assert_eq!(world.github.mutation_count(), before);
+    }
+
+    #[test]
+    fn asks_with_the_token_and_the_repository_the_step_gives_gh_and_a_tag_run_without_them_fails() {
+        let world = today();
+        world.init().expect("init");
+        let mac = Mac::building(&world, GUARD);
+        let calls = world.github.calls().len();
+        for missing in ["GH_TOKEN", "GH_REPO"] {
+            let ran = mac.ask(&world, "push", &[missing]);
+            assert_eq!(ran.status, 1, "{missing}: {}", ran.said());
+            assert_eq!(
+                world.github.calls().len(),
+                calls,
+                "{missing}: gh reached GitHub"
+            );
+        }
     }
 }
 
@@ -218,7 +244,7 @@ mod the_notes_a_hand_run_writes {
     use std::fs;
     use std::path::Path;
 
-    use cf_publish::testing::workflow::{bash, job, read, step};
+    use cf_publish::testing::workflow::bash;
     use cf_publish::testing::{Ran, TempDir};
 
     use super::*;

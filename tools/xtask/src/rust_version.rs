@@ -381,6 +381,7 @@ mod tests {
             installs,
             BTreeMap::from([
                 ("actions/setup/action.yml", 1),
+                ("workflows/feeds.yml", 2),
                 ("workflows/release.yml", 4),
                 ("workflows/windows-build.yml", 1),
             ])
@@ -407,7 +408,7 @@ mod tests {
             at("      - run: cargo xtask rust-version").expect("the workspace job checks the Rust");
         let setup = at("      - uses: ./.github/actions/setup").unwrap();
         let tests =
-            at("      - run: cargo test --workspace --exclude app --exclude cf-e2e").unwrap();
+            at("      - run: cargo test --workspace --exclude app --exclude cf-e2e --exclude cf-publish").unwrap();
         assert!(setup < check && check < tests, "{job:#?}");
     }
 }

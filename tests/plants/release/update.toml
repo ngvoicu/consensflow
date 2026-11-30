@@ -325,7 +325,7 @@ runs = ["prepare-update"]
 
 [[plant.edit]]
 file = "tools/cf-release/src/update.rs"
-find = "let asset = archive::inspect(&options.archive, &bundle).map_err(failed)?;"
+find = "let asset = archive::inspect(&options.archive, &bundle, &minimum).map_err(failed)?;"
 replace = "let asset = options.archive.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();"
 
 # The signature's shape.
@@ -476,3 +476,33 @@ replace = '''
       # lockfile names with the key in reach. --locked: the lockfile's build, or none.
       - name: Build the release tool
         run: cargo build --release -p cf-release'''
+
+[[plant]]
+name = "update: a program that needs more than the configuration says is taken"
+meant = "refuses_a_program_that_needs_more_than_the_configuration_and_the_plist_say"
+runs = ["prepare-update"]
+
+[[plant.edit]]
+file = "tools/cf-release/src/update/archive.rs"
+find = "    if highest > configured {"
+replace = "    if false {"
+
+[[plant]]
+name = "update: a Mach-O's own minimum is not collected"
+meant = "refuses_a_program_that_needs_more_than_the_configuration_and_the_plist_say"
+runs = ["prepare-update"]
+
+[[plant.edit]]
+file = "tools/cf-release/src/update/archive.rs"
+find = "                    self.macho.push((name.to_string(), version));"
+replace = "                    let _ = version;"
+
+[[plant]]
+name = "update: an architecture entry of the plist is not counted"
+meant = "refuses_an_architecture_entry_of_the_plist_above_the_configuration"
+runs = ["prepare-update"]
+
+[[plant.edit]]
+file = "tools/cf-release/src/update/info.rs"
+find = "        let Some(value) = self.0.get(MINIMUM_BY_ARCHITECTURE) else {"
+replace = "        let Some(value) = self.0.get(\"NoSuchKey\") else {"
