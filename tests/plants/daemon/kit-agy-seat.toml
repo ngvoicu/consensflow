@@ -298,6 +298,17 @@ replace = '''        Path::new("/nowhere/security"),
 '''
 
 [[plant]]
+name = "K3: the copy folder's own launcher is not agy to the door"
+meant = "the_launcher_in_the_copys_folder_is_held_to_agys_guards"
+runs = ["ki-lib-agy-home"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/agy_home.rs"
+find = '''    crate::door::register_shim(&launcher, Some(LAUNCHER_VARIABLE), &started);
+'''
+replace = ''''''
+
+[[plant]]
 name = "K3: a direct read of agy runs the bare copy"
 meant = "a_direct_read_of_agy_runs_from_the_kits_copy_alone_with_the_updater_switch"
 runs = ["ki-lib-agents"]

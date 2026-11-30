@@ -204,6 +204,9 @@ pub fn own_copy(owner: &Path) -> Result<(crate::door::Made, PathBuf)> {
         crate::rig::stand_in_mark(&launcher),
         started.to_string_lossy().into_owned(),
     )?;
+    // It starts agy too: the door follows it to what its variable names, as it follows a rig's
+    // shim, so a start of it is held to agy's switches and confinement (T-2511, 6).
+    crate::door::register_shim(&launcher, Some(LAUNCHER_VARIABLE), &started);
     Ok((folder, started))
 }
 
@@ -564,6 +567,57 @@ pub(crate) mod tests {
         let window = crate::door::window_admitted(&host, &body).unwrap_err();
         assert!(window.contains("HOME is"), "{window}");
         assert!(!mark.exists(), "agy ran");
+    }
+
+    /// The launcher the product's daemon finds as `agy` in the copy's folder is a start of agy
+    /// too (T-2511, 6): it is followed to what its variable names, so it is held to agy's
+    /// switches, and on a Mac to the confinement.
+    #[cfg(unix)]
+    #[test]
+    fn the_launcher_in_the_copys_folder_is_held_to_agys_guards() {
+        let programs = crate::door::made("cf-agy-home-").unwrap();
+        let owner = stand_in(programs.path());
+        let (folder, started) = own_copy(&owner).unwrap();
+        let launcher = folder.path().join("agy");
+        // It is agy: no plain start of it.
+        let plain = Run::new(&launcher).var(LAUNCHER_VARIABLE, &started).run();
+        let said = plain.map(|ran| ran.stdout).unwrap_err().to_string();
+        assert!(said.contains("agy's program"), "{said}");
+        // A window on it is asked for agy's switches.
+        let host = Run::harness("agy", &started).environment().unwrap();
+        let window = |env: serde_json::Value| {
+            let body = serde_json::json!({ "id": "p-1", "argv": [launcher], "env": env });
+            crate::door::window_admitted(&host, &body)
+        };
+        let (login, _) = crate::live::launcher::AGY_LOGIN_IN_FILE;
+        let without = window(serde_json::json!({ LAUNCHER_VARIABLE: started, login: "0" }));
+        let said = without.unwrap_err();
+        assert!(said.contains(login), "{said}");
+        // Told to run the copy by itself, which would run without the confinement, it is
+        // refused as the copy is, at a start and at a window.
+        #[cfg(target_os = "macos")]
+        {
+            let bare = folder.path().join(PROGRAM);
+            let ran = Run::harness("agy", &launcher)
+                .var(LAUNCHER_VARIABLE, &bare)
+                .arg("--version")
+                .run();
+            let said = ran.map(|ran| ran.stdout).unwrap_err().to_string();
+            assert!(said.contains(UTILITY), "{said}");
+            let said = window(serde_json::json!({ LAUNCHER_VARIABLE: bare })).unwrap_err();
+            assert!(said.contains(UTILITY), "{said}");
+        }
+        // Told to run what every start runs, it runs it.
+        assert_eq!(
+            window(serde_json::json!({ LAUNCHER_VARIABLE: started })),
+            Ok(())
+        );
+        let ran = Run::harness("agy", &launcher)
+            .var(LAUNCHER_VARIABLE, &started)
+            .arg("--version")
+            .run()
+            .unwrap();
+        assert!(ran.stdout.contains("1.5.99"), "{ran}");
     }
 
     /// What a run leaves of its conversations is cleared and nothing else.
