@@ -2272,3 +2272,15 @@ fn on_every_harness_the_windows_of_an_opened_feature_open_in_its_copy_or_one_fro
         world.context.close();
     }
 }
+
+#[test]
+fn a_renamed_file_counts_as_one_file_as_git_counts_it() {
+    let world = world();
+    let feature = world.open_feature().unwrap().number;
+    let folder = PathBuf::from(world.feature_copy(feature).unwrap().folder.unwrap());
+    git(&folder, &["mv", "README.md", "guide.md"]);
+    commit(&folder, "Move the guide");
+    let change = world.change(feature).unwrap();
+    assert_eq!((change.files, change.added, change.removed), (1, 0, 0));
+    world.context.close();
+}

@@ -232,7 +232,8 @@ async fn commit(git: Git<'_>, main: &Path, name: &str) -> Result<String, crate::
         .await
 }
 
-/// The files, lines added and lines removed of `target...head`; a binary file is a file
+/// The files, lines added and lines removed of `target...head`, renames found as
+/// `git diff --stat` finds them (a renamed file is one file); a binary file is a file
 /// with no lines.
 async fn numstat(
     git: Git<'_>,
@@ -242,17 +243,7 @@ async fn numstat(
 ) -> Result<(u64, u64, u64), crate::git::Failed> {
     let range = format!("{target}...{head}");
     let said = git
-        .read(
-            main,
-            &[
-                "diff",
-                "--numstat",
-                "--no-renames",
-                "--no-ext-diff",
-                &range,
-                "--",
-            ],
-        )
+        .read(main, &["diff", "--numstat", "--no-ext-diff", &range, "--"])
         .await?;
     Ok(said
         .lines()

@@ -231,3 +231,12 @@ find = '''        answer["carried"] = json!(carried);
 '''
 replace = '''        answer["carried"] = json!(carried.len());
 '''
+
+[[plant]]
+name = "leads join: a renamed file is counted as two"
+meant = "a_renamed_file_counts_as_one_file_as_git_counts_it"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_renamed_file_counts_as_one_file_as_git_counts_it"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/feature.rs"
+find = '''"--numstat", '''
+replace = '''"--numstat", "--no-renames", '''
