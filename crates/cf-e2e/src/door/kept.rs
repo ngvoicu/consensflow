@@ -293,10 +293,10 @@ mod tests {
             env.push((home_of.into(), kept.path().into()));
             env
         };
-        assert!(crate::door::sealed(vars("HOME"), &[], false).is_err());
+        assert!(crate::door::sealed(vars("HOME"), &[], cfg!(windows)).is_err());
         register(kept.path()).unwrap();
-        crate::door::sealed(vars("HOME"), &[], false).unwrap();
-        let refused = crate::door::sealed(vars("CODEX_HOME"), &[], false).unwrap_err();
+        crate::door::sealed(vars("HOME"), &[], cfg!(windows)).unwrap();
+        let refused = crate::door::sealed(vars("CODEX_HOME"), &[], cfg!(windows)).unwrap_err();
         assert!(refused.contains("CODEX_HOME"), "{refused}");
     }
 }

@@ -882,7 +882,10 @@ fn open_lock(path: &Path) -> io::Result<fs::File> {
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
     };
+    // Read too: Windows locks a file only through a handle that may read or write it, and a
+    // handle that may only append is neither.
     let file = fs::OpenOptions::new()
+        .read(true)
         .append(true)
         .create(true)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
