@@ -784,6 +784,19 @@ replace = '''            if !self.resumed && !self.drawn.get() && false {
 '''
 
 [[plant]]
+name = "agy reader: a footer anywhere on the screen is the box"
+meant = "a_fresh_window_takes_no_paste_until_its_input_box_has_been_drawn"
+runs = ["agy-window"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/window.rs"
+find = '''    let last = screen.iter().rev().find(|line| !line.trim().is_empty());
+    last.is_some_and(|line| {
+'''
+replace = '''    screen.iter().any(|line| {
+'''
+
+[[plant]]
 name = "agy reader: agy is not handed the project's folder"
 meant = "agy::the_project_is_the_first_folder_agy_is_handed"
 runs = ["agy-launch"]

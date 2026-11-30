@@ -220,7 +220,18 @@ fn a_fresh_window_takes_no_paste_until_its_input_box_has_been_drawn() {
         "    [Previous]    >  Done",
         "  ↑/↓ Navigate · enter Confirm",
     ];
-    for lines in [&trusting[..], &consent[..], &[][..]] {
+    // The box and its footer with a dialog drawn under them: the footer is not the last line, and
+    // an Enter would answer the dialog.
+    let covered = [
+        RULE,
+        ">",
+        RULE,
+        "? for shortcuts                 auto · GPT-OSS 120B",
+        "",
+        "    [Previous]    >  Done",
+        "  ↑/↓ Navigate · enter Confirm",
+    ];
+    for lines in [&trusting[..], &consent[..], &covered[..], &[][..]] {
         let host = ScriptedHost::default();
         host.answer("pane.snapshot", [drawn(lines)]);
         assert_eq!(
