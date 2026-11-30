@@ -22,14 +22,14 @@ use super::{help_of, Failure, Said};
 const ADD: Shape<'static> = Shape {
     switches: &["--self"],
     valued: &[
+        "--lead",
+        "--feature",
+        "--of",
         "--tier",
         "--purpose",
         "--after",
         "--needs",
         "--before",
-        "--lead",
-        "--feature",
-        "--of",
         brief::FILE,
         "--plan",
         "--key",
