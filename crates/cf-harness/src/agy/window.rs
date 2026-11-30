@@ -3,9 +3,12 @@
 //!
 //! **agy's own record decides** (T-1906): its transcript and its hooks say whether the window is
 //! at work, whether a message arrived and whether a turn ended ([`super::record`]); the screen is
-//! read for one thing only, agy's folder trust dialog on a fresh window, before any conversation
-//! exists. A window therefore takes no paste until its hook has named the conversation it
-//! shows, and its delivery is one paste and one Enter ([`Window::sent_once`]): the input box is
+//! read for two things only, both on a fresh window: agy's folder trust dialog, before any
+//! conversation exists, and whether its input box has been drawn at all, before its first paste.
+//! A window therefore takes no paste until its hook has named the conversation it shows, and a
+//! fresh one none until its box is there: on a first start in a folder agy answers its opening
+//! prompt while the screen still shows the answered dialog, and drops what is pasted then
+//! (T-2495). Its delivery is one paste and one Enter ([`Window::sent_once`]): the box's words are
 //! never read, and a paste the record never showed is held, not sent again.
 
 use std::cell::{Cell, RefCell};
@@ -50,6 +53,22 @@ const HOLD: &str = "agy has not said yet which conversation its window shows";
 /// command line is no proof (T-1885, 8).
 const HOLD_RESUMED: &str =
     "agy has not said yet whether its window shows the conversation it was resumed on";
+
+/// What a fresh window is held for until its input box has been drawn.
+const HOLD_UNDRAWN: &str = "agy has not drawn its input box yet";
+
+/// What agy draws under its input box, at rest and at work (1.5.13, 1.5.20).
+const BOX_FOOTERS: [&str; 2] = ["? for shortcuts", "esc to cancel"];
+
+/// Whether the last thing `screen` shows is the footer of agy's input box.
+fn shows_box(screen: &[String]) -> bool {
+    let last = screen.iter().rev().find(|line| !line.trim().is_empty());
+    last.is_some_and(|line| {
+        BOX_FOOTERS
+            .iter()
+            .any(|footer| line.trim_start().starts_with(footer))
+    })
+}
 
 /// How often a window that names no conversation yet is looked at.
 const LOOK_EVERY: Duration = Duration::from_millis(250);
@@ -166,6 +185,8 @@ pub(super) struct AgyWindow {
     resumed: bool,
     /// How long a fresh window has to name its conversation.
     first_message_ms: i64,
+    /// Whether a fresh window's input box has been drawn once.
+    drawn: Cell<bool>,
     pid: Cell<Option<u32>>,
     /// What a yes to its folder trust question trusts: the project's folder.
     trusts: Trusts,
@@ -192,6 +213,7 @@ impl AgyWindow {
             resumed: session.is_some(),
             events,
             first_message_ms,
+            drawn: Cell::default(),
             pid: Cell::default(),
             input: RefCell::new(None),
             trusts: Trusts {
@@ -360,10 +382,17 @@ impl Window for AgyWindow {
                 return Ok(Readiness::Held(Held::Because(NO_LOOK.to_owned())));
             };
             self.input.replace(look.human_input());
-            // The pane has drawn, and no paste of the host's is on its way. Nothing else of the
-            // screen is read: the record says whether the window is at work.
+            // No paste of the host's is on its way. A fresh window has drawn its input box at
+            // least once. Nothing else of the screen is read: the record says whether the window
+            // is at work.
             if look.paste_in_flight() {
                 return Ok(Readiness::Held(Held::Unsaid));
+            }
+            if !self.resumed && !self.drawn.get() {
+                if !shows_box(look.lines()) {
+                    return Ok(Readiness::Held(Held::Because(HOLD_UNDRAWN.to_owned())));
+                }
+                self.drawn.set(true);
             }
             Ok(Readiness::Ready)
         })

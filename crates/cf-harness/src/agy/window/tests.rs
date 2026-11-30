@@ -199,6 +199,62 @@ fn a_named_conversations_window_is_ready_whatever_its_screen_shows() {
     );
 }
 
+/// Seen live (agy 1.5.20, T-2495): on a first start in a folder agy answers its opening prompt
+/// and writes its Stop while the screen still shows the trust dialog it was answered at, and
+/// draws its input box some three seconds later: a paste made in between is dropped. A fresh
+/// window therefore takes none until its box has been drawn once, whatever else the screen shows
+/// (a dialog of consent among it, which an Enter would answer); then the screen decides nothing.
+#[test]
+fn a_fresh_window_takes_no_paste_until_its_input_box_has_been_drawn() {
+    let home = Home::new();
+    let window = home.window(None);
+    home.hook_said("c-1");
+    assert_eq!(finished(window.started()).unwrap(), Some("c-1".to_owned()));
+    let trusting = [
+        "> Yes, I trust this folder",
+        "  No, exit",
+        "  ↑/↓ Navigate · enter Confirm",
+        "                         auto · GPT-OSS 120B (Medium)",
+    ];
+    let consent = [
+        "    [Previous]    >  Done",
+        "  ↑/↓ Navigate · enter Confirm",
+    ];
+    for lines in [&trusting[..], &consent[..], &[][..]] {
+        let host = ScriptedHost::default();
+        host.answer("pane.snapshot", [drawn(lines)]);
+        assert_eq!(
+            finished(window.ready(&host, &pane())).unwrap(),
+            Readiness::Held(Held::Because(HOLD_UNDRAWN.to_owned())),
+            "{lines:?}"
+        );
+    }
+    // The box with its footer, at rest or at work, in the words agy draws them.
+    let rest = [
+        RULE,
+        ">",
+        RULE,
+        "? for shortcuts                 auto · GPT-OSS 120B",
+    ];
+    for lines in [&rest[..], &trusting[..]] {
+        let host = ScriptedHost::default();
+        host.answer("pane.snapshot", [drawn(lines)]);
+        assert_eq!(
+            finished(window.ready(&host, &pane())).unwrap(),
+            Readiness::Ready,
+            "{lines:?}"
+        );
+    }
+    let at_work = home.window(None);
+    assert_eq!(finished(at_work.started()).unwrap(), Some("c-1".to_owned()));
+    let host = ScriptedHost::default();
+    host.answer("pane.snapshot", [drawn(&[RULE, ">", RULE, WORKING_FOOTER])]);
+    assert_eq!(
+        finished(at_work.ready(&host, &pane())).unwrap(),
+        Readiness::Ready
+    );
+}
+
 /// T-1903, 7 (T-1906): a delivery is one paste and nothing else asked of the pane: the box is
 /// never read, so words drawn in it (a paste's own, a human's) never turn it into a second paste,
 /// and the window says it is handed a message once.

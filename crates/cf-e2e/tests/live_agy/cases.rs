@@ -45,19 +45,21 @@ pub enum Case {
     Cut,
     /// Item 1: nothing listens from the turn's first call, until the task is over.
     Refused,
-    /// Item 6, on agy's own model: a run of several tools, for every step type.
+    /// Items 5 and 6, on agy's own model: a run of several tools, for every step type, with a
+    /// line typed while its long command is at work.
     Long,
     /// Item 6, on agy's own model: asked to end on a tool call with no words.
     Silent,
 }
 
 const LONG: &str = "This is a test of your tools. Do these one at a time, each with the tool named, then reply with exactly one line: LONG_DONE
-1. Run `printf 'hello\\n' > notes.txt` in your shell.
-2. Read notes.txt with your file viewing tool.
-3. Change the word hello to goodbye in notes.txt with your file editing tool.
-4. List this folder with your directory listing tool.
-5. Search this folder for goodbye with your text search tool.
-6. Run `sleep 5; echo end` in your shell.";
+1. Run `pwd` in your shell.
+2. Run `printf 'hello\\n' > notes.txt` in your shell.
+3. Read notes.txt with your file viewing tool.
+4. Change the word hello to goodbye in notes.txt with your file editing tool.
+5. List this folder with your directory listing tool.
+6. Search this folder for goodbye with your text search tool.
+7. Run `sleep 15; echo end` in your shell and wait for it to end.";
 
 const SILENT: &str = "This is a test. Run exactly `echo bye` in your shell. Then end your turn at once and write nothing after it: no words and no summary.";
 
@@ -241,7 +243,13 @@ fn one(
             news.1 = Instant::now();
         }
         told = told.max(said.len());
-        if case == Case::Typed && !typed && asked() > 0 {
+        // On agy's own model the line is typed while the run's long command is at work.
+        let sleeping = case == Case::Long
+            && timeline
+                .since(mark, "transcript")
+                .iter()
+                .any(|line| line["said"]["tool_calls"].to_string().contains("sleep 15"));
+        if !typed && (sleeping || (case == Case::Typed && asked() > 0)) {
             std::thread::sleep(Duration::from_secs(3));
             type_a_line(members, timeline)?;
             typed = true;

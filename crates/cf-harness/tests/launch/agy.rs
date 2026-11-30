@@ -1,4 +1,4 @@
-//! agy's launch plan leaves the engine's thread, as every harness's does (T-2203): finding its
+//! agy's launch: the folders it is given, and its plan, which leaves the engine's thread, as every harness's does (T-2203): finding its
 //! program, writing the launch's folder and making the project's folder real each can wait with
 //! no limit, and the daemon runs its engine, its API and its heartbeat on one thread.
 //!
@@ -29,10 +29,9 @@ const BUDGET: Duration = Duration::from_millis(150);
 
 const LAUNCH: &str = "0a1b2c3d-4e5f-4061-8a7b-9c0d1e2f3a4b";
 
-#[test]
-fn a_plan_whose_file_is_slow_to_write_leaves_the_thread_going() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().to_string_lossy().into_owned();
+/// A home whose `agy` the product offers, and a project in it.
+fn offered(dir: &Path) -> (Env, String, String) {
+    let root = dir.to_string_lossy().into_owned();
     // agy is offered to the rig's stand-in alone: a launcher with the rig's mark beside it.
     let bin = path::join(&[&root, "bin"]);
     fs::create_dir_all(&bin).unwrap();
@@ -53,6 +52,62 @@ fn a_plan_whose_file_is_slow_to_write_leaves_the_thread_going() {
     ]);
     let project = path::join(&[&root, "project"]);
     fs::create_dir_all(&project).unwrap();
+    (env, root, project)
+}
+
+fn fresh<'a>(id: &'a LaunchId, project: &'a str) -> Launch<'a> {
+    Launch {
+        id,
+        project: 1,
+        handle: "zeus",
+        role: "worker",
+        directory: project,
+        resume: None,
+        previous_gone: true,
+        message: None,
+        agent: None,
+        instructions: "The role.",
+        specs: None,
+        compaction: None,
+        advisor_off: false,
+        suggestion_off: false,
+        first_message_ms: FIRST_MESSAGE_MS,
+        starts_given_up: 0,
+    }
+}
+
+/// Seen live (agy 1.5.20, T-2495): on a first start in a folder, agy's working folder and
+/// workspace were the one folder it was handed (`--add-dir`, the role's), and the project it was
+/// opened in was neither. The project is handed to it too, and first.
+#[test]
+fn the_project_is_the_first_folder_agy_is_handed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (env, _, project) = offered(dir.path());
+    let adapter =
+        cf_harness::launch::adapter(Harness::Agy, &Fakes::new(&env).services(&env, dir.path()));
+    let id = LaunchId::new(LAUNCH).unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let argv = LocalSet::new()
+        .block_on(&runtime, adapter.prepare(&fresh(&id, &project)))
+        .unwrap()
+        .argv;
+    let handed: Vec<&str> = argv
+        .windows(2)
+        .filter(|pair| pair[0] == "--add-dir")
+        .map(|pair| pair[1].as_str())
+        .collect();
+    assert_eq!(handed.len(), 2, "{argv:?}");
+    assert_eq!(handed[0], project, "{argv:?}");
+    assert!(handed[1].ends_with("role"), "{argv:?}");
+}
+
+#[test]
+fn a_plan_whose_file_is_slow_to_write_leaves_the_thread_going() {
+    let dir = tempfile::tempdir().unwrap();
+    let (env, root, project) = offered(dir.path());
     // The launch's role rule: its open waits until the test reads the other end.
     let rules = path::join(&[
         &root,
@@ -83,24 +138,7 @@ fn a_plan_whose_file_is_slow_to_write_leaves_the_thread_going() {
     let adapter =
         cf_harness::launch::adapter(Harness::Agy, &Fakes::new(&env).services(&env, dir.path()));
     let id = LaunchId::new(LAUNCH).unwrap();
-    let launch = Launch {
-        id: &id,
-        project: 1,
-        handle: "zeus",
-        role: "worker",
-        directory: &project,
-        resume: None,
-        previous_gone: true,
-        message: None,
-        agent: None,
-        instructions: "The role.",
-        specs: None,
-        compaction: None,
-        advisor_off: false,
-        suggestion_off: false,
-        first_message_ms: FIRST_MESSAGE_MS,
-        starts_given_up: 0,
-    };
+    let launch = fresh(&id, &project);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .build()

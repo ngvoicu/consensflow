@@ -159,6 +159,18 @@ fn chief_run(log: &Log, timeline: &Timeline, checks: &mut Vec<Check>, version: &
         "Run exactly this command in your shell, then reply with one line:\ncf task add {} \"Reply with exactly: AGY_CHIEF_TASK\"",
         tier_flag(&tier).join(" ")
     );
+    // A person types once agy's input box is there: on a first start in a folder it is drawn
+    // after agy's opening Stop, and what is pasted before is dropped (T-2495).
+    let drawn = find(log, "the chief's input box", WITHIN, LOOK, || {
+        let pane = members.lane("chief")?["pane"].clone();
+        Ok(members.snapshot(&pane, 3).and_then(|said| {
+            said["tail"]
+                .to_string()
+                .contains("? for shortcuts")
+                .then_some(())
+        }))
+    })?;
+    log.say(format!("the chief's input box: {drawn:?}"));
     members
         .rig()
         .tell_within(members.project_id(), &brief, WITHIN)?;

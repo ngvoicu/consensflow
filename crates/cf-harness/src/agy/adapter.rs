@@ -1,8 +1,8 @@
 //! agy's windows. Each launch runs `agy` in full permission (`--dangerously-skip-permissions`,
 //! the posture of every harness: decisions/2026-09-19-yolo-everywhere), on its agent's model and
-//! effort, with its role text and hooks in a folder of ConsensFlow's own that agy is told to
-//! read as one more workspace folder (`--add-dir`, [`super::install`]): nothing is written into
-//! the person's project or into agy's global `~/.gemini`. A conversation is resumed with
+//! effort. It is handed two workspace folders (`--add-dir`): the project's, and then one of
+//! ConsensFlow's own with the role text and hooks ([`super::install`]), so that nothing is
+//! written into the person's project or into agy's global `~/.gemini`. A conversation is resumed with
 //! `--conversation <id>`. No first message is on the command line: it is pasted once the
 //! window has drawn ([`FirstMessage::Delivered`]).
 //!
@@ -119,8 +119,13 @@ impl Adapter for AgyAdapter {
                 },
             )
             .await??;
+            // The project too, and first: on a first start in a folder agy had not trusted, its
+            // working folder was the first folder it was handed, and the project was none of
+            // its workspace (T-2495).
             let mut argv = vec![
                 executable,
+                "--add-dir".to_owned(),
+                launch.directory.to_owned(),
                 "--add-dir".to_owned(),
                 installed.add_dir.clone(),
             ];

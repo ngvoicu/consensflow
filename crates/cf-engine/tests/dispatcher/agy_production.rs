@@ -891,7 +891,7 @@ fn resumed_chief(show_dialog: bool, different: bool) {
     let root = launched
         .argv
         .windows(2)
-        .find(|pair| pair[0] == "--add-dir")
+        .find(|pair| pair[0] == "--add-dir" && pair[1].ends_with("role"))
         .unwrap()[1]
         .clone();
     let events = Path::new(&root).parent().unwrap().join("events.jsonl");
