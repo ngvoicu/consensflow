@@ -203,7 +203,7 @@ jobs:
       # 46316779154, caches warm); the limits leave room for a build from nothing.
       - name: The publisher's tests but its sweep
         run: cargo nextest run -p cf-publish --no-fail-fast -E 'not binary(bridges_sweep)'
-        timeout-minutes: 15
+        timeout-minutes: 10
 
   # The publisher's sweep (tools/cf-publish/tests/bridges_sweep.rs): every step of the
   # feeds under a fault at every remote call. On Linux, where the feeds are published from
@@ -228,7 +228,7 @@ jobs:
           - shard: rest
             filter: not (test(=stable_bridge_before_both_alphas_every_fault_converges) or test(=stable_bridge_between_the_two_alphas_every_fault_converges) or test(=stable_bridge_after_both_alphas_every_fault_converges) or test(=close_under_every_fault_installs_no_other_document_and_the_attended_road_converges))
     runs-on: ubuntu-latest
-    timeout-minutes: 85
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
@@ -236,7 +236,7 @@ jobs:
       # The slowest shard's step took 45 minutes (run 46316779154; 43 in 46309673439).
       - name: A shard of the publisher's sweep
         run: cargo nextest run -p cf-publish --test bridges_sweep --no-fail-fast -E '${{ matrix.filter }}'
-        timeout-minutes: 70
+        timeout-minutes: 65
 
   daemons:
     strategy:
