@@ -144,3 +144,34 @@ runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher"
 file = "crates/cf-engine/src/turn_end.rs"
 find = "        let task = task.filter(|thread| thread.task.feature.is_none());\n"
 replace = ""
+
+[[plant]]
+name = "leads board: an accepted feature takes new work"
+meant = "nothing_new_goes_under_an_accepted_or_deleted_feature_and_a_done_one_still_takes_work"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "nothing_new_goes_under_an_accepted_or_deleted_feature_and_a_done_one_still_takes_work"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/features.rs"
+find = "\"paused\", \"done\", \"failed\",\n];"
+replace = "\"paused\", \"done\", \"accepted\",\n];"
+
+[[plant]]
+name = "leads board: a writer may work --of no other writer in its feature"
+meant = "a_writer_works_of_another_writers_copy_under_the_same_feature"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "a_writer_works_of_another_writers_copy_under_the_same_feature"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "    if under != task.feature_id {"
+replace = "    if under.is_some() {"
+
+[[plant]]
+name = "leads board: a handed feature comes before nothing"
+meant = "a_handed_feature_may_come_before_another_task"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "a_handed_feature_may_come_before_another_task"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/giving.rs"
+find = """
+        for number in &blocking {
+            let waits"""
+replace = """
+        for number in blocking.iter().filter(|_| !request.handed) {
+            let waits"""

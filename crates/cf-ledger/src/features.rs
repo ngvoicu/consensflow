@@ -321,9 +321,9 @@ fn changed(store: &Store, feature: &TaskRow) -> Result<String, LedgerError> {
     Ok(match (because, folder, branch) {
         (Some(because), _, _) => format!("no branch: {because}."),
         (None, Some(folder), Some(branch)) => {
-            format!("on {branch} in {folder} (its files and lines are not counted).")
+            format!("on {branch} in {folder} (its files and lines: not read).")
         }
-        (None, _, _) => "not counted (its branch and folder are not made yet).".to_owned(),
+        (None, _, _) => "not read (its branch and folder are not made yet).".to_owned(),
     })
 }
 

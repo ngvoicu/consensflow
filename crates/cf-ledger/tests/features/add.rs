@@ -249,3 +249,56 @@ fn of_goes_with_no_follow_up_and_no_own_step() {
         );
     }
 }
+
+#[test]
+fn nothing_new_goes_under_an_accepted_or_deleted_feature_and_a_done_one_still_takes_work() {
+    let mut w = world();
+    let feature = w.open("chief").number;
+    w.done(feature, "chief", "Built.").expect("finished");
+    w.under("chief", "researcher", Some(feature))
+        .expect("a done feature still takes work, which a landing may need");
+
+    w.ledger
+        .accept_task(w.project, feature, "chief")
+        .expect("accepted");
+    let (code, _) = refused(w.under("chief", "researcher", Some(feature)));
+    assert_eq!(code, "invalid-transition");
+    w.ledger
+        .delete_tasks(w.project, &[feature])
+        .expect("deleted");
+    let (code, words) = refused(w.under("chief", "researcher", Some(feature)));
+    assert_eq!(code, "task-deleted", "{words}");
+}
+
+#[test]
+fn a_writer_works_of_another_writers_copy_under_the_same_feature() {
+    let mut w = world();
+    let feature = w.open(LEAD).number;
+    let first = w.under(LEAD, "worker", Some(feature)).expect("a task");
+    let window = w.assign(first.task.number);
+
+    let second = w
+        .create(NewTask {
+            from: LEAD.into(),
+            pool: Some("worker".into()),
+            tier: Some("standard".into()),
+            feature: Some(feature),
+            of: Some(first.task.number),
+            body: "Go on in its copy".into(),
+            ..NewTask::default()
+        })
+        .expect("taken");
+
+    let theirs = w.assign(second.task.number);
+    let copy = |handle: &str| -> i64 {
+        w.ledger
+            .sqlite()
+            .query_row(
+                "SELECT copy_id FROM participant WHERE handle = ?",
+                [handle],
+                |row| row.get(0),
+            )
+            .expect("a copy")
+    };
+    assert_eq!(copy(&window), copy(&theirs));
+}

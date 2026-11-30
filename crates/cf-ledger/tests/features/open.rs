@@ -147,3 +147,32 @@ fn only_the_chief_hands_a_feature_and_only_to_a_lead_of_the_project() {
     }
     assert_eq!(w.count("SELECT count(*) FROM task"), 0);
 }
+
+#[test]
+fn a_handed_feature_may_come_before_another_task() {
+    let mut w = world();
+    let later = w
+        .create(NewTask {
+            from: "chief".into(),
+            pool: Some("researcher".into()),
+            tier: Some("standard".into()),
+            needs: Vec::new(),
+            body: "After it".into(),
+            ..NewTask::default()
+        })
+        .expect("a task")
+        .task
+        .number;
+    let handed = w
+        .create(NewTask {
+            from: "chief".into(),
+            to: Some(LEAD.into()),
+            handed: true,
+            before: vec![u64::try_from(later).expect("positive")],
+            body: "Build Resume".into(),
+            ..NewTask::default()
+        })
+        .expect("handed");
+
+    assert_eq!(w.thread(later).task.blocked_by, [handed.task.number]);
+}

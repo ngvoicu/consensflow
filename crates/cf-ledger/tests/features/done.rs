@@ -88,7 +88,7 @@ fn the_boards_facts_stand_before_the_owners_words() {
     let expected = format!(
         "@lead-1's feature T-{feature}: Resume, as lead-1 understood it\n\
          Asked: its brief and decisions are on the task (cf task get T-{feature}).\n\
-         Changed: not counted (its branch and folder are not made yet).\n\
+         Changed: not read (its branch and folder are not made yet).\n\
          Tasks under it: 1 accepted (T-{a}), 1 open (T-{o}).\n\
          Landed: not landed.\n\
          Checked: not checked.\n\
