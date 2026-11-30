@@ -9,6 +9,9 @@
 //! terminal raw: a bracketed paste followed by Enter is one message, Control-U empties its box, and
 //! Escape alone stops a turn at work (`ERROR_MESSAGE` "The stream was interrupted").
 //!
+//! With `AGY_LLM_GATEWAY_URL` set it asks that endpoint instead, as agy does in gateway mode
+//! (`gateway.rs`): the answer, the tool call and the failure are the endpoint's.
+//!
 //! What it answers: the word a message asks for (`exactly the word: X`, `exactly one line: X`,
 //! `exactly: X`), else `ok`. `SLEEP <seconds>` in a message makes the turn last that long, and
 //! `RUN: <command>` runs the command in its shell, as agy's `run_command` tool, and answers its
@@ -29,6 +32,8 @@ use cf_e2e::door::spawn::Window;
 use cf_e2e::process::Run;
 use serde_json::{json, Value};
 
+#[path = "fake_agy/gateway.rs"]
+mod gateway;
 #[path = "fake_agent/terminal.rs"]
 #[allow(dead_code)]
 mod terminal;
@@ -133,6 +138,32 @@ impl Agy {
         }
     }
 
+    /// Runs `command` as agy's `run_command` tool, with its two rows: what it printed.
+    fn run_command(&mut self, command: &str) -> String {
+        self.step("PLANNER_RESPONSE", "MODEL", json!({ "tool_calls": [{ "name": "run_command", "args": { "CommandLine": command } }], "content": "" }));
+        let ran = Run::shell_line(command)
+            .as_this_window(Window::this())
+            .cwd(&self.cwd)
+            .run();
+        let output = ran.map(|ran| ran.stdout).unwrap_or_default();
+        self.step("GENERIC", "MODEL", json!({ "content": output }));
+        output
+    }
+
+    /// What agy's hooks are told as a turn ends: `error` where it ends on one.
+    fn stop(&self, error: &str) {
+        self.hook(
+            "PostInvocation",
+            json!({ "invocationNum": 0, "initialNumSteps": self.steps }),
+        );
+        let reason = if error.is_empty() {
+            "NO_TOOL_CALL"
+        } else {
+            "ERROR"
+        };
+        self.hook("Stop", json!({ "terminationReason": reason, "fullyIdle": true, "error": error, "continuationActive": false }));
+    }
+
     fn draw(&self, footer: &str, above: &str) {
         let rule = "─".repeat(100);
         let mut out = std::io::stdout();
@@ -165,10 +196,17 @@ fn main() {
         return;
     }
     if args.first().map(String::as_str) == Some("models") {
+        let mut out = std::io::stdout();
         let _ = writeln!(
-            std::io::stdout(),
+            out,
             "gemini-3.8-flash-medium\tGemini 3.8 Flash (Medium)\ngpt-oss-120b-medium\tGPT-OSS 120B (Medium)"
         );
+        // A member the rig seats on the stand-in's model is named by its agent.
+        if let Some(home) = std::env::var_os("CONSENSFLOW_HOME") {
+            for model in cf_e2e::stand_in_lists::listed("agy", Path::new(&home)) {
+                let _ = writeln!(out, "{}\t{}", model.id, model.id);
+            }
+        }
         return;
     }
     let mut agy = Agy {
@@ -294,6 +332,10 @@ fn turn(agy: &mut Agy, said: &str, input: &mpsc::Receiver<u8>) {
         json!({ "invocationNum": 0, "initialNumSteps": agy.steps }),
     );
     agy.draw(WORK, "⣷  Generating...");
+    if let Some(url) = std::env::var_os("AGY_LLM_GATEWAY_URL") {
+        gateway::turn(agy, &url.to_string_lossy(), said);
+        return;
+    }
     let mut answer = answer_to(said);
     if let Some(at) = said.find("RUN:") {
         let command = said[at + 4..]
@@ -302,14 +344,7 @@ fn turn(agy: &mut Agy, said: &str, input: &mpsc::Receiver<u8>) {
             .unwrap_or("")
             .trim()
             .to_owned();
-        agy.step("PLANNER_RESPONSE", "MODEL", json!({ "tool_calls": [{ "name": "run_command", "args": { "CommandLine": command } }], "content": "" }));
-        let ran = Run::shell_line(&command)
-            .as_this_window(Window::this())
-            .cwd(&agy.cwd)
-            .run();
-        let output = ran.map(|ran| ran.stdout).unwrap_or_default();
-        agy.step("GENERIC", "MODEL", json!({ "content": output }));
-        answer = output.trim().to_owned();
+        answer = agy.run_command(&command).trim().to_owned();
     }
     let seconds = said
         .split("SLEEP ")
@@ -330,10 +365,6 @@ fn turn(agy: &mut Agy, said: &str, input: &mpsc::Receiver<u8>) {
         "MODEL",
         json!({ "content": answer, "model": agy.model }),
     );
-    agy.hook(
-        "PostInvocation",
-        json!({ "invocationNum": 0, "initialNumSteps": agy.steps }),
-    );
-    agy.hook("Stop", json!({ "terminationReason": "NO_TOOL_CALL", "fullyIdle": true, "error": "", "continuationActive": false }));
+    agy.stop("");
     agy.draw(REST, &format!("  {answer}"));
 }

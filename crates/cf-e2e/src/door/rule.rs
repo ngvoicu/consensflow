@@ -554,9 +554,9 @@ const WAIVERS: &[(&str, &str, Class, &str)] = &[
     ),
     (
         "src/bin/fake_agy.rs",
-        "turn",
+        "run_command",
         Class::Operation,
-        "the command a message asks agy's stand-in to run, started as agy's `run_command` does: `Run::shell_line` on the window's environment",
+        "the command a message, or the endpoint's tool call, asks agy's stand-in to run, started as agy's `run_command` does: `Run::shell_line` on the window's environment",
     ),
     (
         "src/bin/fake_devin/command.rs",

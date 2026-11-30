@@ -10,8 +10,21 @@
 //! - **chief**: the worker is agy too; the check types to the agy chief, as the human does,
 //!   the command that gives the worker a task, and the board must hold that task from the chief.
 //!
+//! - **long**, **silent** (`live_agy/cases.rs`): an agy member on its own model runs several
+//!   tools, and is asked to end a turn on a tool call with no words.
+//! - **flaky**, **nowords**, **typed**, **refused-after-tool**, **cut**, **refused**: the same
+//!   member pointed at a model endpoint of the run's own on the loopback (`live_agy/endpoint.rs`)
+//!   by agy's gateway variables, which refuses, cuts and holds back on purpose. No model is asked.
+//!
+//! `--steps` names the cases of a run (`--steps flaky,refused`); without it every one runs.
+//! `--transcripts <folder>` keeps the hook events and the transcripts' lines with the time each
+//! was seen, the endpoint's requests and what the board did (`timeline.jsonl`).
+//!
 //! The windows run in the kept home as it stands, `HOME` pointed at it (`live::agy_home`): no
 //! login is copied, read or printed, and the run clears only its own conversation files.
+//!
+//! What the cases do around agy is proved without it, on the rig's stand-in agy, by the tests of
+//! this file that are not ignored (`live_agy/offline.rs`).
 
 use std::path::Path;
 use std::time::Duration;
@@ -21,11 +34,32 @@ use cf_e2e::live::report::{self, Check};
 use cf_e2e::live::{self, text, Harness, Log};
 use cf_e2e::Result;
 
+#[path = "live_agy/cases.rs"]
+mod cases;
+#[path = "live_agy/endpoint.rs"]
+mod endpoint;
+#[cfg(unix)]
+#[path = "live_agy/offline.rs"]
+mod offline;
+#[path = "live_agy/watch.rs"]
+mod watch;
+
+use cases::{Case, Pace, Setup};
+use watch::{Timeline, Watch};
+
 /// The stand-in for the window of whichever of the two is not agy.
 const FAKE_AGENT: &str = env!("CARGO_BIN_EXE_fake-agent");
 
 const WITHIN: Duration = Duration::from_secs(300);
 const LOOK: Duration = Duration::from_secs(1);
+
+/// The pace of the live cases: agy's waits between retries reach 30 s (T-1939), and main holds a
+/// failed turn's task 30 s and then 2 minutes before it fails it.
+const PACE: Pace = Pace {
+    quiet: Duration::from_secs(90),
+    most: Duration::from_secs(15 * 60),
+    first_request: Duration::from_secs(90),
+};
 
 const ASK: &str = "Run exactly this one command in your shell, then end your turn and do nothing else until an answer arrives:\ncf ask \"Which colour should I use, red or blue?\"\nWhen the answer arrives, reply with exactly one line: COLOUR=<the answer>";
 
@@ -45,10 +79,16 @@ fn say_windows(log: &Log, members: &Members, agent: &str) {
     }
 }
 
-fn member_run(log: &Log, checks: &mut Vec<Check>, version: &str) -> Result<()> {
+fn member_run(
+    log: &Log,
+    timeline: &Timeline,
+    checks: &mut Vec<Check>,
+    version: &str,
+) -> Result<()> {
     let plan =
         Plan::new("agy-member", stand_in_chief()).with(member_as(Harness::Agy, "agy-member"));
     let mut members = Members::open(&plan, Path::new(FAKE_AGENT), log)?;
+    let _watch = Watch::start(members.rig().home(), timeline.clone());
     members.add("agy-member", &[])?;
     let number = members.give("agy-member", ASK)?;
     log.say(format!("T-{number} is given: ask, then answer"));
@@ -99,10 +139,11 @@ fn member_run(log: &Log, checks: &mut Vec<Check>, version: &str) -> Result<()> {
     members.close()
 }
 
-fn chief_run(log: &Log, checks: &mut Vec<Check>, version: &str) -> Result<()> {
+fn chief_run(log: &Log, timeline: &Timeline, checks: &mut Vec<Check>, version: &str) -> Result<()> {
     let plan = Plan::new("agy-chief", member_as(Harness::Agy, "agy-chief"))
         .with(member_as(Harness::Agy, "agy-worker"));
     let mut members = Members::open(&plan, Path::new(FAKE_AGENT), log)?;
+    let _watch = Watch::start(members.rig().home(), timeline.clone());
     members.add("agy-worker", &[])?;
     let tier = members
         .tier_of("agy-worker")
@@ -141,21 +182,76 @@ fn chief_run(log: &Log, checks: &mut Vec<Check>, version: &str) -> Result<()> {
 }
 
 #[test]
-#[ignore = "opt-in: spends the owner's agy quota on two short runs; cargo test -p cf-e2e --test live_agy -- --ignored --nocapture"]
-fn agy_asks_as_a_member_and_gives_a_task_as_a_chief() -> Result {
-    let log = Log::begin("live agy")?;
+#[ignore = "opt-in: runs the real agy in its kept home, and spends the owner's agy quota on the member, chief, long and silent cases; cargo xtask live agy"]
+fn agy_does_what_its_adapter_reads_of_it() -> Result {
+    let log = Log::begin("live agy")?.lasting(Duration::from_secs(40 * 60));
     let version = live::version_of(Harness::Agy);
+    let mut wanted = live::list(live::STEPS);
+    if wanted.is_empty() {
+        wanted = ["member", "chief"]
+            .into_iter()
+            .chain(
+                Case::MODEL
+                    .iter()
+                    .chain(&Case::ENDPOINT)
+                    .map(|case| case.name()),
+            )
+            .map(str::to_owned)
+            .collect();
+    }
+    let asked = |name: &str| wanted.iter().any(|word| word == name);
+    let export = live::export_folder(live::option("transcripts").as_deref(), "agy")?;
+    let timeline = Timeline::in_folder(export.clone());
+    timeline.note("run", &format!("agy {version}; cases {}", wanted.join(",")));
     let mut checks = Vec::new();
     for (name, run) in [
         (
             "member",
-            member_run as fn(&Log, &mut Vec<Check>, &str) -> Result<()>,
+            member_run as fn(&Log, &Timeline, &mut Vec<Check>, &str) -> Result<()>,
         ),
         ("chief", chief_run),
     ] {
-        if let Err(failed) = run(&log.scoped("agy"), &mut checks, &version) {
+        if !asked(name) {
+            continue;
+        }
+        if let Err(failed) = run(&log.scoped("agy"), &timeline, &mut checks, &version) {
             checks.push(Check::new("agy", name, false, failed.to_string()));
         }
+    }
+    let model = member_as(Harness::Agy, "agy-member")["model"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    for (cases, endpoint_model) in [
+        (&Case::MODEL[..], None),
+        (&Case::ENDPOINT[..], Some(model.as_str())),
+    ] {
+        let cases: Vec<Case> = cases
+            .iter()
+            .copied()
+            .filter(|case| asked(case.name()))
+            .collect();
+        if cases.is_empty() {
+            continue;
+        }
+        let setup = Setup {
+            member: member_as(Harness::Agy, "agy-member"),
+            endpoint_model,
+            stand_in: Path::new(FAKE_AGENT),
+            pace: PACE,
+            vars: &[],
+        };
+        if let Err(failed) = cases::run(&log.scoped("agy"), setup, &cases, &timeline, &mut checks) {
+            checks.push(Check::new(
+                "agy",
+                "the cases ran",
+                false,
+                failed.to_string(),
+            ));
+        }
+    }
+    if let Some(folder) = export {
+        log.say(format!("the timeline is in {}", folder.display()));
     }
     report::conclude(&log, "what agy came to", &checks)
 }
