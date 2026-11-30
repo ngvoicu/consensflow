@@ -26,6 +26,7 @@ import path from 'node:path'
 import { after, before, describe, test } from 'node:test'
 
 import {
+  documentOf,
   feedOf,
   INSTALL_PS1,
   makeKey,
@@ -47,6 +48,9 @@ const UNINSTALL_ENTRY =
   "'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ConsensFlow'"
 const MACHINE_ENTRIES =
   "$machineEntries = @('HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ConsensFlow', 'HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ConsensFlow')"
+// The line that reads this PC's Windows version: the cases' copies say another in its place.
+const RUNNING =
+  "$running = try { [string](Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).Version } catch { '' }"
 // Where the cases keep the uninstall entries they make, each under a name of its own.
 const TEST_KEYS = 'HKCU\\Software\\ConsensFlow-installer-tests'
 
@@ -138,6 +142,123 @@ for (const [label, shell] of shells) {
       const said = ran.stdout.trim().split(/\r?\n/)
       VERSION_ORDER.forEach(([a, b, newer], at) => {
         assert.equal(said[at], newer ? 'True' : 'False', `${a} after ${b}`)
+      })
+    } finally {
+      rmSync(work, { recursive: true, force: true })
+    }
+  })
+
+  // The floor the app holds an update to (app/src-tauri/src/updates/floor.rs), as install.ps1
+  // holds a release to it, and the version it reads of a document: run on any machine that has
+  // the shell, Windows or not, from the script's own marked lines.
+  test(`install.ps1 holds a release to the Windows its latest.json declares, and reads the document's own version, in ${label}`, async () => {
+    const lines = readFileSync(INSTALL_PS1, 'utf8').split('\n')
+    const from = lines.findIndex((line) => line.trim() === '# system floor: begin')
+    const to = lines.findIndex((line) => line.trim() === '# system floor: end')
+    assert.ok(from >= 0 && to > from, 'install.ps1 marks its floor')
+    const needs = (windows) => ({ consensflow: { minimum_system: { windows } } })
+    const UNREADABLE =
+      /^the oldest Windows ConsensFlow 3\.0\.7 runs on could not be read from the feed\. See the page/
+    const floors = [
+      [{}, '10.0.19045', 'ok'],
+      [{ consensflow: {} }, '10.0.19045', 'ok'],
+      [{ consensflow: { minimum_system: {} } }, '', 'ok'],
+      [{ consensflow: { minimum_system: { macos: '99.0' } } }, '10.0.19045', 'ok'],
+      [needs('10.0.19045'), '10.0.19045', 'ok'],
+      [needs('10.0'), '10.0.19045', 'ok'],
+      [needs('10.0.26100'), '10.0.26100.1', 'ok'],
+      [needs('10.0.9'), '10.0.10', 'ok'],
+      [needs('10.0.26100'), '10.0.26100-beta', 'ok'],
+      [
+        needs('10.0.22000'),
+        '10.0.19045',
+        /^ConsensFlow 3\.0\.7 needs Windows 10\.0\.22000 or later, as the feed says\. This PC has Windows 10\.0\.19045\.$/,
+      ],
+      [needs('99.0'), '10.0.19045', /needs Windows 99\.0 or later/],
+      [
+        needs('10.0'),
+        '',
+        /needs Windows 10\.0 or later, as the feed says, and this PC's Windows version could not be read/,
+      ],
+      [needs('10.0'), 'unknown', /this PC's Windows version could not be read \('unknown'\)/],
+      ...[
+        needs(10),
+        needs('10.0-beta'),
+        needs('1.2.3.4'),
+        needs(''),
+        needs('1234567890'),
+        needs({ version: '10.0' }),
+        needs(null),
+        { consensflow: { minimum_system: '10.0' } },
+        { consensflow: { minimum_system: [{ windows: '10.0' }] } },
+        { consensflow: '10.0' },
+        { consensflow: null },
+        { consensflow: [{ minimum_system: { windows: '99.0' } }] },
+      ].map((declared) => [declared, '10.0.19045', UNREADABLE]),
+    ]
+    const versions = [
+      [
+        JSON.stringify({
+          ...JSON.parse(documentOf('3.0.7')),
+          extension: { version: '3.0.7-alpha.2' },
+        }),
+        '3.0.7',
+      ],
+      [
+        JSON.stringify({
+          extension: { version: '3.0.7-alpha.2' },
+          ...JSON.parse(documentOf('3.0.7')),
+        }),
+        '3.0.7',
+      ],
+      ['{"notes":"none","extension":{"version":"3.0.7-alpha.2"}}', ''],
+      [`[${documentOf('3.0.7-alpha.2')}]`, ''],
+      [` \n [${documentOf('3.0.7-alpha.2')}]`, ''],
+      ['{"version":3.07}', ''],
+      ['{"Version":"3.0.7"}', ''],
+      ['not json', ''],
+    ]
+    const work = mkdtempSync(path.join(os.tmpdir(), 'cf-system-floor-'))
+    try {
+      const quoted = (text) => `'${text.replaceAll("'", "''")}'`
+      const calls = []
+      floors.forEach(([declared, running], at) => {
+        const file = path.join(work, `floor-${at}.json`)
+        writeFileSync(file, documentOf('3.0.7', declared))
+        calls.push(
+          `$p = Get-CfFloorProblem (Read-CfDocument ${quoted(file)}) '3.0.7' 'the feed' ${quoted(running)} 'the page'; if ($p) { $p } else { 'ok' }`,
+        )
+      })
+      versions.forEach(([text], at) => {
+        const file = path.join(work, `version-${at}.json`)
+        writeFileSync(file, text)
+        calls.push(`'version=' + (Get-CfDocumentVersion (Read-CfDocument ${quoted(file)}))`)
+      })
+      const script = path.join(work, 'floor.ps1')
+      writeFileSync(
+        script,
+        `$ErrorActionPreference = 'Stop'\n${lines.slice(from + 1, to).join('\n')}\n${calls.join('\n')}\n`,
+      )
+      const ran = await boundSync(shell, () =>
+        spawnSync(
+          shell,
+          ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script],
+          {
+            encoding: 'utf8',
+            env: pwshEnvironment({ ...process.env, XDG_CACHE_HOME: path.join(work, 'ps-cache') }),
+          },
+        ),
+      )
+      assert.equal(ran.status, 0, ran.stderr)
+      const said = ran.stdout.trim().split(/\r?\n/)
+      assert.equal(said.length, floors.length + versions.length, ran.stdout)
+      floors.forEach(([declared, running, expected], at) => {
+        const what = `${JSON.stringify(declared)} on ${JSON.stringify(running)}`
+        if (expected === 'ok') assert.equal(said[at], 'ok', what)
+        else assert.match(said[at], expected, what)
+      })
+      versions.forEach(([text, version], at) => {
+        assert.equal(said[floors.length + at], `version=${version}`, text)
       })
     } finally {
       rmSync(work, { recursive: true, force: true })
@@ -237,6 +358,7 @@ for (const [label, shell] of shells) {
             LOCALAPPDATA: at.local,
             CF_TEST_STOPPED: at.stopped,
             CONSENSFLOW_RELEASES_URL: `${server.url}/releases`,
+            CONSENSFLOW_FEEDS_URL: `${server.url}/feeds`,
             CONSENSFLOW_CHANNEL: '',
             CONSENSFLOW_VERSION: '',
             ...env,
@@ -296,8 +418,8 @@ for (const [label, shell] of shells) {
       key = makeKey()
       Object.assign(
         files,
-        feedOf('/releases', 'stable', '3.0.7'),
-        feedOf('/releases', 'alpha', '3.0.7-alpha.2'),
+        feedOf('/feeds', 'stable', '3.0.7'),
+        feedOf('/feeds', 'alpha', '3.0.7-alpha.2'),
       )
       for (const version of ['3.0.7-alpha.1', '3.0.7-alpha.2', '3.0.7']) publish(version)
       server = await serve(files)
@@ -365,7 +487,7 @@ for (const [label, shell] of shells) {
     describe('on Windows', { skip: !windows && 'the rest runs on Windows' }, () => {
       /** The release a case downloaded, by what it asked the server for. */
       function downloaded(from) {
-        return server.asked.slice(from).filter((asked) => !asked.includes('/feed-'))
+        return server.asked.slice(from).filter((asked) => !asked.includes('/feeds/'))
       }
 
       test('an installer that cannot start reports the spawn error', async () => {
@@ -434,11 +556,12 @@ for (const [label, shell] of shells) {
               new RegExp(`${setupName(version).replaceAll('.', '\\.')} was changed`),
             )
             assert.equal(
-              server.asked.slice(from).some((asked) => asked.includes('/feed-')),
+              server.asked.slice(from).some((asked) => asked.includes('/feeds/')),
               feed,
               `${args} ${JSON.stringify(env)}: a feed read`,
             )
             assert.deepEqual(downloaded(from), [
+              `/releases/download/v${version}/latest.json`,
               `/releases/download/v${version}/SHA256SUMS`,
               `/releases/download/v${version}/SHA256SUMS.sig`,
               `/releases/download/v${version}/${setupName(version)}`,
@@ -446,6 +569,148 @@ for (const [label, shell] of shells) {
           }
         } finally {
           for (const version of ['3.0.7-alpha.1', '3.0.7-alpha.2', '3.0.7']) publish(version)
+        }
+      })
+
+      test('a release is held to the Windows its latest.json declares, before anything of it is downloaded', async () => {
+        const needs = (windows) => ({ consensflow: { minimum_system: { windows } } })
+        const onPc = (version) => [[RUNNING, `$running = '${version}'`]]
+        Object.assign(files, feedOf('/feeds', 'stable', '3.0.7', needs('99.0')))
+        publish('3.0.7', { latest: documentOf('3.0.7', needs('99.0')) })
+        try {
+          const own = '/releases/download/v3.0.7/latest.json'
+          const checked = [
+            own,
+            '/releases/download/v3.0.7/SHA256SUMS',
+            '/releases/download/v3.0.7/SHA256SUMS.sig',
+          ]
+          for (const [args, env, asked] of [
+            [[], {}, ['/feeds/stable/latest.json', ...checked]],
+            [['--version', '3.0.7'], {}, checked],
+            [[], { CONSENSFLOW_VERSION: '3.0.7' }, checked],
+          ]) {
+            const at = freshCase(onPc('10.0.19045'))
+            const from = server.asked.length
+            assertRefused(
+              at,
+              await install(at, args, { env }),
+              new RegExp(
+                `ConsensFlow 3\\.0\\.7 needs Windows 99\\.0 or later, as .*\\/releases\\/download\\/v3\\.0\\.7\\/latest\\.json says\\. This PC has Windows 10\\.0\\.19045\\.`,
+              ),
+            )
+            assert.deepEqual(server.asked.slice(from), asked, 'no installer was downloaded')
+          }
+          // At the minimum, the release goes on to its checks (here it stops at the installer's hash).
+          Object.assign(files, feedOf('/feeds', 'stable', '3.0.7', needs('10.0.19045')))
+          publish('3.0.7', {
+            latest: documentOf('3.0.7', needs('10.0.19045')),
+            sums: sumsOf({ [setupName('3.0.7')]: 'other bytes' }),
+          })
+          const at = freshCase(onPc('10.0.19045'))
+          assertRefused(at, await install(at), /ConsensFlow_3\.0\.7_x64-setup\.exe was changed/)
+          // A Windows whose version cannot be read is refused where a minimum is declared.
+          const unknown = freshCase(onPc(''))
+          assertRefused(
+            unknown,
+            await install(unknown),
+            /needs Windows 10\.0\.19045 or later, as .* says, and this PC's Windows version could not be read/,
+          )
+        } finally {
+          Object.assign(files, feedOf('/feeds', 'stable', '3.0.7'))
+          publish('3.0.7')
+        }
+      })
+
+      test("a release the feed says runs on this PC is held to its own signed latest.json's minimum on the default route too", async () => {
+        const needs = (windows) => ({ consensflow: { minimum_system: { windows } } })
+        Object.assign(files, feedOf('/feeds', 'stable', '3.0.7', needs('10.0.19045')))
+        publish('3.0.7', { latest: documentOf('3.0.7', needs('10.0.26100')) })
+        try {
+          const at = freshCase([[RUNNING, `$running = '10.0.19045'`]])
+          const from = server.asked.length
+          assertRefused(
+            at,
+            await install(at),
+            /ConsensFlow 3\.0\.7 needs Windows 10\.0\.26100 or later, as .*\/releases\/download\/v3\.0\.7\/latest\.json says\. This PC has Windows 10\.0\.19045\./,
+          )
+          assert.ok(
+            !server.asked.slice(from).some((asked) => asked.endsWith('-setup.exe')),
+            'no installer was downloaded',
+          )
+          // A latest.json the signed list does not list as it is judges nothing.
+          publish('3.0.7', {
+            latest: documentOf('3.0.7', needs('10.0.26100')),
+            sums: sumsOf({
+              [setupName('3.0.7')]: 'other bytes',
+              'latest.json': documentOf('3.0.7', needs('10.0.19045')),
+            }),
+            listsLatest: false,
+          })
+          const swapped = freshCase([[RUNNING, `$running = '10.0.19045'`]])
+          assertRefused(
+            swapped,
+            await install(swapped),
+            /latest\.json is not the file 3\.0\.7's SHA256SUMS lists/,
+          )
+          publish('3.0.7', {
+            sums: sumsOf({ [setupName('3.0.7')]: 'other bytes' }),
+            listsLatest: false,
+          })
+          const unlisted = freshCase([[RUNNING, `$running = '10.0.19045'`]])
+          assertRefused(
+            unlisted,
+            await install(unlisted),
+            /3\.0\.7's SHA256SUMS lists no latest\.json/,
+          )
+        } finally {
+          Object.assign(files, feedOf('/feeds', 'stable', '3.0.7'))
+          publish('3.0.7')
+        }
+      })
+
+      test("the feed's version is the one at the top of its document, never one inside another field", async () => {
+        publish('3.0.7', { sums: sumsOf({ [setupName('3.0.7')]: 'other bytes' }) })
+        try {
+          for (const document of [
+            JSON.stringify({
+              ...JSON.parse(documentOf('3.0.7')),
+              extension: { version: '3.0.7-alpha.2' },
+            }),
+            JSON.stringify({
+              extension: { version: '3.0.7-alpha.2' },
+              ...JSON.parse(documentOf('3.0.7')),
+            }),
+          ]) {
+            files['/feeds/stable/latest.json'] = document
+            const at = freshCase()
+            assertRefused(at, await install(at), /ConsensFlow_3\.0\.7_x64-setup\.exe was changed/)
+          }
+          for (const document of [`[${documentOf('3.0.7')}]`, '{"version":3.07}']) {
+            files['/feeds/stable/latest.json'] = document
+            const at = freshCase()
+            assertRefused(at, await install(at), /the stable update feed at .* names no version/)
+          }
+        } finally {
+          Object.assign(files, feedOf('/feeds', 'stable', '3.0.7'))
+          publish('3.0.7')
+        }
+      })
+
+      test('a named release whose latest.json is not there, or names another release, is refused', async () => {
+        try {
+          for (const [latest, words] of [
+            [null, /could not download .*\/releases\/download\/v3\.0\.7\/latest\.json/],
+            [
+              documentOf('3.0.7-alpha.1'),
+              /\/releases\/download\/v3\.0\.7\/latest\.json names 3\.0\.7-alpha\.1, not 3\.0\.7/,
+            ],
+          ]) {
+            publish('3.0.7', { latest })
+            const at = freshCase()
+            assertRefused(at, await install(at, ['--version', '3.0.7']), words)
+          }
+        } finally {
+          publish('3.0.7')
         }
       })
 
@@ -624,7 +889,7 @@ for (const [label, shell] of shells) {
             await install(at),
             /ConsensFlow 3\.0\.8 is installed, newer than 3\.0\.7, which the stable channel names\. To go back to 3\.0\.7, run this with --version 3\.0\.7/,
           )
-          assert.deepEqual(server.asked.slice(from), ['/releases/download/feed-stable/latest.json'])
+          assert.deepEqual(server.asked.slice(from), ['/feeds/stable/latest.json'])
           stopAtHash('3.0.7')
           try {
             assertRefused(

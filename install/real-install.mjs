@@ -49,7 +49,7 @@ import {
   watchReady,
 } from '../tests/support/powershell-start-lock.mjs'
 import {
-  feedOf,
+  documentOf,
   INSTALL_PS1,
   INSTALL_SH,
   makeKey,
@@ -60,6 +60,8 @@ import {
 import { endListedProcesses } from './real-install-processes.mjs'
 
 const GITHUB = 'https://github.com/ngvoicu/consensflow/releases'
+/** Where the update feeds are served: the feeds branch, raw. */
+const FEEDS = 'https://raw.githubusercontent.com/ngvoicu/consensflow/refs/heads/feeds'
 const API = 'https://api.github.com/repos/ngvoicu/consensflow/releases?per_page=30'
 const mac = process.platform === 'darwin'
 
@@ -104,7 +106,10 @@ function artifactOf(version) {
 
 const fetched = new Map()
 
-/** The release `version`'s SHA256SUMS and file, from GitHub, held to each other (downloaded once a run). */
+/**
+ * The release `version`'s SHA256SUMS and file, from GitHub, held to each other, and its
+ * latest.json where it has one (downloaded once a run).
+ */
 async function releaseFiles(version) {
   if (!fetched.has(version)) fetched.set(version, await fetchRelease(version))
   return fetched.get(version)
@@ -122,7 +127,8 @@ async function fetchRelease(version) {
   const hash = crypto.createHash('sha256').update(file).digest('hex')
   if (!listed?.startsWith(hash))
     fail(`${name} from GitHub does not hash to what ${version}'s SHA256SUMS lists`)
-  return { sums: sums.toString('latin1'), name, file }
+  const latest = await download(`${GITHUB}/download/v${version}/latest.json`)
+  return { sums: sums.toString('latin1'), name, file, latest: latest?.toString('utf8') }
 }
 
 /** The release before `version` that has this platform's file, by GitHub's list of releases. */
@@ -303,16 +309,28 @@ function closeApp(dir) {
   }
 }
 
-/** A mirror on this machine of the releases `versions`, signed by `key`, with the feed naming the last. */
+/**
+ * A mirror on this machine of the releases `versions`, signed by `key`, with the feed naming the
+ * last: each release's own latest.json, so the oldest system it declares is held to this machine's
+ * as the published script holds it (one with none, from before the feeds, is given a document of
+ * its version that declares none), and the feed a copy of the last one's.
+ */
 async function mirror(versions, key, tamper) {
   const files = {}
   for (const version of versions) {
-    const { sums, name, file } = await releaseFiles(version)
+    const { sums, name, file, latest } = await releaseFiles(version)
     const served = Buffer.from(file)
     if (tamper && version === versions.at(-1)) served[Math.floor(served.length / 2)] ^= 1
-    Object.assign(files, scriptedRelease('/releases', version, { [name]: served }, key, { sums }))
+    Object.assign(
+      files,
+      scriptedRelease('/releases', version, { [name]: served }, key, { sums, latest }),
+    )
   }
-  Object.assign(files, feedOf('/releases', options.channel, versions.at(-1)))
+  const last = versions.at(-1)
+  Object.assign(files, {
+    [`/feeds/${options.channel}/latest.json`]:
+      files[`/releases/download/v${last}/latest.json`] ?? documentOf(last),
+  })
   return serve(files)
 }
 
@@ -341,8 +359,7 @@ if (dir) mkdirSync(dir, { recursive: true })
 const installEnv = mac ? { CONSENSFLOW_INSTALL_DIR: dir } : {}
 
 const feed = JSON.parse(
-  (await download(`${GITHUB}/download/feed-${options.channel}/latest.json`))?.toString('utf8') ??
-    'null',
+  (await download(`${FEEDS}/${options.channel}/latest.json`))?.toString('utf8') ?? 'null',
 )
 if (!feed?.version) fail(`the ${options.channel} feed on GitHub names no version`)
 const version = feed.version
@@ -367,6 +384,7 @@ try {
     const ran = await runScript(copy, {
       ...installEnv,
       CONSENSFLOW_RELEASES_URL: `${tampered.url}/releases`,
+      CONSENSFLOW_FEEDS_URL: `${tampered.url}/feeds`,
       CONSENSFLOW_CHANNEL: options.channel,
       CONSENSFLOW_VERSION: '',
     })
@@ -390,6 +408,7 @@ try {
       const first = await runScript(copy, {
         ...installEnv,
         CONSENSFLOW_RELEASES_URL: `${local.url}/releases`,
+        CONSENSFLOW_FEEDS_URL: `${local.url}/feeds`,
         CONSENSFLOW_VERSION: previous,
       })
       if (first.status !== 0) fail(`the install of ${previous} failed`)
@@ -399,6 +418,7 @@ try {
         runScript(copy, {
           ...installEnv,
           CONSENSFLOW_RELEASES_URL: `${local.url}/releases`,
+          CONSENSFLOW_FEEDS_URL: `${local.url}/feeds`,
           CONSENSFLOW_CHANNEL: options.channel,
           CONSENSFLOW_VERSION: '',
         })
@@ -435,6 +455,7 @@ try {
       const first = await runScript(copy, {
         ...installEnv,
         CONSENSFLOW_RELEASES_URL: `${newer.url}/releases`,
+        CONSENSFLOW_FEEDS_URL: `${newer.url}/feeds`,
         CONSENSFLOW_VERSION: version,
       })
       if (first.status !== 0) fail(`the install of ${version} failed`)
@@ -447,6 +468,7 @@ try {
       const kept = await runScript(copy, {
         ...installEnv,
         CONSENSFLOW_RELEASES_URL: `${older.url}/releases`,
+        CONSENSFLOW_FEEDS_URL: `${older.url}/feeds`,
         CONSENSFLOW_CHANNEL: options.channel,
         CONSENSFLOW_VERSION: '',
       })
@@ -457,6 +479,7 @@ try {
       const back = await runScript(copy, {
         ...installEnv,
         CONSENSFLOW_RELEASES_URL: `${older.url}/releases`,
+        CONSENSFLOW_FEEDS_URL: `${older.url}/feeds`,
         CONSENSFLOW_VERSION: previous,
       })
       if (back.status !== 0) fail(`the install of ${previous} named with --version failed`)
@@ -481,6 +504,7 @@ try {
         CONSENSFLOW_CHANNEL: options.channel,
         CONSENSFLOW_VERSION: '',
         CONSENSFLOW_RELEASES_URL: '',
+        CONSENSFLOW_FEEDS_URL: '',
       },
       [],
     )
@@ -491,6 +515,7 @@ try {
       const ran = await runScript(copy, {
         ...installEnv,
         CONSENSFLOW_RELEASES_URL: `${local.url}/releases`,
+        CONSENSFLOW_FEEDS_URL: `${local.url}/feeds`,
         CONSENSFLOW_CHANNEL: options.channel,
         CONSENSFLOW_VERSION: '',
       })
