@@ -118,8 +118,15 @@ runs = ["e2e-live"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/live/agents.rs"
-find = "    let mut chosen = Harness::ALL.map(Model::cheap);"
-replace = "    let mut chosen = Harness::ALL.map(|_| Model::cheap(Harness::Codex));"
+find = '''    let mut chosen = [
+        Model::cheap(Harness::Claude),
+        Model::cheap(Harness::Pi),
+        Model::cheap(Harness::Devin),
+        Model::cheap(Harness::Codex),
+        Model::cheap(Harness::Muse),
+        Model::cheap(Harness::Agy),
+    ];'''
+replace = '''    let mut chosen = [Harness::Codex; 6].map(Model::cheap);'''
 
 [[plant]]
 name = "live models: the efforts Codex takes drift from the catalog's"

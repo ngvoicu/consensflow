@@ -10,7 +10,8 @@ use std::rc::Rc;
 
 use cf_base::js;
 use cf_harness::contract::{
-    Admission, Held, HostError, Observed, Over, Pane, PaneHost, Readiness, Work, SETTLING_WORDS_MS,
+    Admission, Held, HostError, Observed, Over, Pane, PaneHost, Readiness, Window, Work,
+    SETTLING_WORDS_MS,
 };
 use cf_harness::records::{Reading, Role};
 use cf_harness::PasteLicence;
@@ -67,6 +68,9 @@ pub(crate) struct Delivering {
     pub(crate) queued: bool,
     /// Enter was pressed once more for it.
     pub(crate) entered_again: bool,
+    /// Its window sends once ([`cf_harness::contract::Window::sent_once`]) and its record never
+    /// showed it in the arrival window: whoever can act was told, once (`arrival`).
+    pub(crate) receipt_told: bool,
     /// The rows its paste was begun with, which an Enter pressed once more for it
     /// sends with it (`arrival`). None for a launch's first message that went in
     /// as its window opened, which is never pressed for.
@@ -898,14 +902,23 @@ impl Dispatcher {
         // open and nothing of the paste was withdrawn since it was begun.
         let admitting = Admitting::handing(self, message.id, carried.clone());
         let awaiting_report = AwaitingBriefReport::new(record, &pane, message.id);
-        let outcome =
-            match returning(window.deliver_on(&admitting, &pane, &text, licence.as_ref())).await {
-                Ok(admission) => admission,
-                // An adapter that failed never handed it over, and its error must show.
-                Err(error) => Admission::Refused {
-                    reason: format!("the delivery failed: {error}"),
-                },
-            };
+        let outcome = match self
+            .hand_over(
+                &*window,
+                &admitting,
+                &pane,
+                &text,
+                licence.as_ref(),
+                message.id,
+            )
+            .await
+        {
+            Ok(admission) => admission,
+            // An adapter that failed never handed it over, and its error must show.
+            Err(error) => Admission::Refused {
+                reason: format!("the delivery failed: {error}"),
+            },
+        };
         let reported = record
             .delivery
             .borrow()
@@ -1160,7 +1173,16 @@ impl Dispatcher {
         let admitting = Admitting::handing(self, first.message, first.carried.clone());
         let awaiting_report = AwaitingBriefReport::new(record, &pane, first.message);
         let licence = self.first_licence(record, &window, &pane);
-        let handed = returning(window.deliver_on(&admitting, &pane, &text, licence.as_ref())).await;
+        let handed = self
+            .hand_over(
+                &*window,
+                &admitting,
+                &pane,
+                &text,
+                licence.as_ref(),
+                first.message,
+            )
+            .await;
         let reported = record
             .delivery
             .borrow()
@@ -1311,6 +1333,51 @@ impl Dispatcher {
         Ok(Enter::Withheld)
     }
 
+    /// Hands `text`, message `message`, to `window`: its own `deliver_on`, with the licence of the
+    /// look it goes in on. A window whose harness is
+    /// handed a message once ([`Window::sent_once`]) is handed it once and never again, whatever
+    /// gave it back to its queue after (a Close and Resume, a restart, any re-delivery): the
+    /// second time nothing is written, and the message is waited for in the window's record as it
+    /// was the first, where it is confirmed if it shows (T-1929, 7).
+    async fn hand_over(
+        &self,
+        window: &dyn Window,
+        host: &dyn PaneHost,
+        pane: &Pane,
+        text: &str,
+        licence: Option<&PasteLicence>,
+        message: i64,
+    ) -> Result<Admission, String> {
+        let once = window.sent_once();
+        if once
+            && self
+                .seams
+                .ledger
+                .borrow()
+                .handed_once(message)
+                .unwrap_or(false)
+        {
+            self.seams.log.warn(&format!(
+                "m-{message} was handed to its window once already: it is not pasted again, and is waited for in the window's record"
+            ));
+            return Ok(Admission::Admitted { queued: false });
+        }
+        let handed = returning(window.deliver_on(host, pane, text, licence)).await;
+        if once
+            && matches!(
+                handed,
+                Ok(Admission::Admitted { .. } | Admission::Uncertain { .. })
+            )
+        {
+            self.seams
+                .ledger
+                .borrow_mut()
+                .note_handed_once(message)
+                .map_err(|error| error.to_string())?;
+        }
+        handed
+    }
+
     /// `message`, begun with the rows `carried`, as it goes into `record`'s window
     /// now: handed over at this moment, the window at rest.
     fn delivering(&self, record: &Record, message: i64, carried: Vec<i64>) -> Delivering {
@@ -1326,6 +1393,7 @@ impl Dispatcher {
             chief: self.begins(record, message),
             queued: false,
             entered_again: false,
+            receipt_told: false,
             carried,
             session: None,
             owed: None,

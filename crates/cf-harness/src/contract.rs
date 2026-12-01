@@ -827,7 +827,7 @@ pub trait Window {
             // The engine asks the look's licence after the readiness: a test's readiness is both.
             let pasted = matches!(
                 self.harness(),
-                Harness::Claude | Harness::Devin | Harness::Muse
+                Harness::Claude | Harness::Devin | Harness::Muse | Harness::Agy
             );
             let (Readiness::Ready, Ok(look), true) = (&ready, &look, pasted) else {
                 return Ok(ready);
@@ -859,7 +859,7 @@ pub trait Window {
             // A window whose harness takes its messages through a channel has no look.
             if !matches!(
                 self.harness(),
-                Harness::Claude | Harness::Devin | Harness::Muse
+                Harness::Claude | Harness::Devin | Harness::Muse | Harness::Agy
             ) {
                 return self.deliver_on(host, pane, text, None).await;
             }
@@ -900,6 +900,16 @@ pub trait Window {
     /// work: until then, its record has had no time to show it. Once the turn ends,
     /// its record has the whole wait any record has. Asked at the hand-over too.
     fn held(&self) -> bool {
+        false
+    }
+    /// Whether the window's harness is handed a message once, by one paste and one Enter, and
+    /// never again: its record alone says whether it arrived (agy: the screen's input box is
+    /// read for nothing, and a paste its record never showed is not pasted or entered again).
+    /// A delivery that has waited its arrival window with no receipt is held, the chief told
+    /// once, and it is confirmed whenever the record shows it. False for every other harness
+    /// (the default): theirs is pressed Enter for once more, and pasted again, by the rule of
+    /// `arrival`.
+    fn sent_once(&self) -> bool {
         false
     }
     /// The engine pressed the interrupt keys into the window, and the host

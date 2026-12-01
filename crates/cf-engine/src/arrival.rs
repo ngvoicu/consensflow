@@ -90,7 +90,7 @@ use cf_base::{js, time};
 use cf_harness::contract::{Input, Observed, Pane};
 use cf_harness::records::{Item, Reading, Role, Settlement};
 use cf_harness::{after_wait, licence_enter, AfterWait, EnterFor, EnterLicence, Look};
-use cf_ledger::NewNote;
+use cf_ledger::{NewNote, ParticipantView, ProjectView};
 use cf_proto::ledger::MessageView;
 use cf_proto::panes::{SCREEN_QUIET_MS, TAIL_LINES};
 use cf_proto::trace::WindowEvent;
@@ -231,6 +231,11 @@ impl Dispatcher {
             return Ok(());
         };
         self.watched(record, &delivering);
+        // A window that is handed a message once is waited on for its record alone: never
+        // pasted again, and never pressed Enter for again (T-1906).
+        if delivering.owed.is_none() && self.sent_once(record) {
+            return self.wait_for_receipt(record, observed, &delivering);
+        }
         if delivering.launch {
             // A first message waits as long as its window asks one of the questions its
             // harness asks as it starts (its folder's trust, its folder's grants, the
@@ -885,6 +890,207 @@ impl Dispatcher {
         matches!(record.window.borrow().input, Input::Pasted { .. })
     }
 
+    /// Whether the window's harness is handed a message once, and never again.
+    fn sent_once(&self, record: &Record) -> bool {
+        self.window_of(record)
+            .0
+            .is_some_and(|window| window.sent_once())
+    }
+
+    /// The wait of a message handed once to a window whose record alone says whether it arrived
+    /// (`Window::sent_once`): it is confirmed by that record whenever the record shows it (the
+    /// look before this one asked), and until then it is neither pasted again nor pressed Enter
+    /// for. Once the arrival window has passed with no receipt, whoever gave the task is told
+    /// once; the message stays on its way, held, as a record that is late is.
+    fn wait_for_receipt(
+        &self,
+        record: &Record,
+        observed: &Observed,
+        delivering: &Delivering,
+    ) -> Result<(), EngineError> {
+        // A look that could not read the record says nothing of the paste, and the deadline
+        // runs all the same: a record that stays unreadable still ends in the one note.
+        if observed
+            .reading
+            .as_deref()
+            .is_some_and(Reading::read_failed)
+        {
+            self.unknown(record, "its record could not be read");
+        }
+        if delivering.receipt_told || self.now() - delivering.since <= self.seams.limits.arrival_ms
+        {
+            return Ok(());
+        }
+        let message = self.seams.ledger.borrow().message(delivering.message)?;
+        let Some(message) = message.filter(|found| found.state == "delivering") else {
+            return Ok(());
+        };
+        let told = self.receipt_notes(&message)?;
+        {
+            let mut ledger = self.seams.ledger.borrow_mut();
+            for note in &told {
+                ledger.note(message.project_id, note)?;
+            }
+        }
+        if let Some(delivering) = record
+            .delivery
+            .borrow_mut()
+            .delivering
+            .as_mut()
+            .filter(|now| now.message == message.id)
+        {
+            delivering.receipt_told = true;
+        }
+        self.seams.log.warn(&format!(
+            "m-{} was handed over once and its window's record never showed it in {} s: it is held, and not pasted or entered again",
+            message.id,
+            self.seams.limits.arrival_ms / 1000
+        ));
+        self.changed();
+        Ok(())
+    }
+
+    /// A harness's own end of a turn that its record cannot tie to a message (agy's Stop whose
+    /// words match none of the record's messages): the turn stays in flight, nothing is pasted
+    /// again, and the chief (the human, for the chief's own window) is told once for each, so
+    /// that a task never reads "working" for good in silence (T-1906, round 2).
+    pub(crate) fn tell_unmatched_end(
+        &self,
+        project: &ProjectView,
+        participant: &ParticipantView,
+        observed: &Observed,
+    ) -> Result<(), EngineError> {
+        let (stops, unfinished) = match observed.reading.as_deref() {
+            Some(Reading::Known(known)) => (
+                known.lines.unmatched_stops.clone(),
+                known.lines.ended_without_result.clone(),
+            ),
+            _ => return Ok(()),
+        };
+        if stops.is_empty() && unfinished.is_empty() {
+            return Ok(());
+        }
+        let task = self
+            .seams
+            .ledger
+            .borrow()
+            .active_task(participant.id, false)?;
+        let (to, number) = match &task {
+            Some(thread) => (thread.task.requester.clone(), Some(thread.task.number)),
+            None => ("human".to_owned(), None),
+        };
+        let recipient = project
+            .participants
+            .iter()
+            .find(|each| each.handle == to)
+            .map(|each| each.id);
+        let what = number.map_or_else(String::new, |number| format!(" on T-{number}"));
+        let Some(recipient) = recipient else {
+            return Ok(());
+        };
+        let mut told_now = false;
+        for stop in unfinished {
+            let opening = format!("agy's Stop {} ended the turn", stop_tag(&stop));
+            let told = self
+                .seams
+                .ledger
+                .borrow()
+                .newest_own_note(recipient, &opening)?
+                .is_some();
+            if told {
+                continue;
+            }
+            let body = format!(
+                "{opening} of @{who}'s window{what} with no result: a line typed in the window was answered while the task was at work, and agy runs one turn at a time. Look at the window, where the answer is. The task has no result to finish with: cancel it with `cf task cancel` and add it again with `cf task add`, so that it starts in a fresh window.",
+                who = participant.handle,
+            );
+            self.seams.ledger.borrow_mut().note(
+                project.id,
+                &NewNote {
+                    from: None,
+                    to: to.clone(),
+                    task: number,
+                    body,
+                },
+            )?;
+            told_now = true;
+        }
+        for stop in stops {
+            // One note for each Stop, ever: the ledger holds the ones told (before a restart too).
+            let opening = format!("agy's Stop {} ended a turn", stop_tag(&stop));
+            let told = self
+                .seams
+                .ledger
+                .borrow()
+                .newest_own_note(recipient, &opening)?
+                .is_some();
+            if told {
+                continue;
+            }
+            let body = format!(
+                "{opening} of @{who}'s window{what} that ConsensFlow cannot tie to the message it was given. The task stays working and nothing is pasted again. Look at the window. If the work is not done, cancel the task with `cf task cancel` and add it again with `cf task add`, so that it starts in a fresh window.",
+                who = participant.handle,
+            );
+            self.seams.ledger.borrow_mut().note(
+                project.id,
+                &NewNote {
+                    from: None,
+                    to: to.clone(),
+                    task: number,
+                    body,
+                },
+            )?;
+            told_now = true;
+        }
+        if told_now {
+            self.changed();
+        }
+        Ok(())
+    }
+
+    /// The notes that say `message` is held with no receipt: to its task's requester where that
+    /// is another than its recipient, else to the chief ([`Dispatcher::unproven_notes`]'s
+    /// readers).
+    fn receipt_notes(&self, message: &MessageView) -> Result<Vec<NewNote>, EngineError> {
+        let requester = match message.task_number {
+            Some(number) => self
+                .seams
+                .ledger
+                .borrow()
+                .task(message.project_id, number)?
+                .map(|thread| thread.task.requester),
+            None => None,
+        };
+        let to = requester
+            .filter(|requester| *requester != message.recipient)
+            .unwrap_or_else(|| "chief".to_owned());
+        // A note to the chief's own window would queue behind the very message it tells of: the
+        // human is told (T-1989, 26).
+        let to = if to == message.recipient && message.recipient_seat().is_chief() {
+            "human".to_owned()
+        } else {
+            to
+        };
+        // The way on that never pastes twice: the task, called off and added again, begins in a
+        // fresh window (a cancel stops the window a task's brief went into).
+        let way = message.task_number.map_or_else(String::new, |number| {
+            format!(
+                " If the message did not go in, cancel the task with `cf task cancel T-{number}` and add it again with `cf task add`: it starts in a fresh window."
+            )
+        });
+        Ok(vec![NewNote {
+            from: None,
+            to,
+            task: message.task_number,
+            body: format!(
+                "m-{id} was pasted into @{who}'s window once and its record has not shown it; it is held, and is not pasted or entered again. It is confirmed when the record shows it. Look at the window.{way}",
+                id = message.id,
+                who = message.recipient,
+                way = way,
+            ),
+        }])
+    }
+
     /// Whether the window's harness says its agent has the message on its way.
     fn took(&self, record: &Record) -> bool {
         self.window_of(record).0.is_some_and(|window| window.took())
@@ -1208,5 +1414,17 @@ fn item_ms(item: &Item) -> Option<i64> {
         Value::String(at) => time::parse(at),
         Value::Number(ms) => ms.as_i64(),
         _ => None,
+    }
+}
+
+/// A Stop's identity as a note says it: its launch's last eight characters and its line in that
+/// launch's events (`launch:line`, as the reader gives it).
+fn stop_tag(stop: &str) -> String {
+    match stop.rsplit_once(':') {
+        Some((launch, line)) => {
+            let from = launch.len().saturating_sub(8);
+            format!("{}:{line}", launch.get(from..).unwrap_or(launch))
+        }
+        None => stop.to_owned(),
     }
 }

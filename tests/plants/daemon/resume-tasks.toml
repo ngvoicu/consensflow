@@ -545,9 +545,16 @@ runs = ["engine-resume-tasks"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/deliveries.rs"
-find = """let outcome =
-            match returning(window.deliver_on(&admitting, &pane, &text, licence.as_ref())).await {"""
-replace = """let outcome = match returning(window.deliver_on(&*self.seams.host, &pane, &text, licence.as_ref())).await {"""
+find = """        let outcome = match self
+            .hand_over(
+                &*window,
+                &admitting,
+"""
+replace = """        let outcome = match self
+            .hand_over(
+                &*window,
+                &*self.seams.host,
+"""
 
 [[plant]]
 name = "resume tasks: a switch that waited for the chief's turn goes in a closed project"
@@ -592,9 +599,16 @@ runs = ["engine-closed-given-nothing"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/deliveries.rs"
-find = """let outcome =
-            match returning(window.deliver_on(&admitting, &pane, &text, licence.as_ref())).await {"""
-replace = """let outcome = match returning(window.deliver_on(&*self.seams.host, &pane, &text, licence.as_ref())).await {"""
+find = """        let outcome = match self
+            .hand_over(
+                &*window,
+                &admitting,
+"""
+replace = """        let outcome = match self
+            .hand_over(
+                &*window,
+                &*self.seams.host,
+"""
 
 [[plant]]
 name = "resume tasks: a hand-over the closed project turned away is a refusal, and costs its message an attempt"
@@ -1545,9 +1559,11 @@ runs = ["engine-closed-given-nothing"]
 file = "crates/cf-engine/src/deliveries.rs"
 find = '''
             entered_again: false,
+            receipt_told: false,
             carried,'''
 replace = '''
             entered_again: false,
+            receipt_told: false,
             carried: Vec::new(),'''
 
 [[plant]]

@@ -108,9 +108,9 @@ find = '''
             crate::codex::memories::memories_folders(env),
             crate::codex::memories::WORDS,
         )),
-        Harness::Claude | Harness::Devin | Harness::Pi | Harness::Muse => None,'''
+        Harness::Claude | Harness::Devin | Harness::Pi | Harness::Muse | Harness::Agy => None,'''
 replace = '''
-        Harness::Codex | Harness::Claude | Harness::Devin | Harness::Pi | Harness::Muse => {
+        Harness::Codex | Harness::Claude | Harness::Devin | Harness::Pi | Harness::Muse | Harness::Agy => {
             let _ = env;
             None
         }'''

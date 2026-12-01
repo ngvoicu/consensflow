@@ -7685,6 +7685,7 @@ test('the chief is picked as a harness, then a model it lists, then an effort it
       ['Pi', false],
       ['Devin', false],
       ['Muse Code', false],
+      ['agy', false],
     ])
     await expect(harness).toHaveValue('')
     await expect(models).toBeDisabled()
@@ -7979,6 +7980,7 @@ test("adds a member on a model its harness lists, the harness's own listing, nev
     ['Pi', false],
     ['Devin', false],
     ['Muse Code', false],
+    ['agy', false],
   ])
   await expect(models).toBeDisabled()
   await harness.selectOption({ label: 'Claude Code' })
@@ -8084,7 +8086,7 @@ test("Refresh beside the chief's model reads the picked harness's models again, 
     await expect(models.locator('option')).toHaveText(['Pick a model', 'swe-2', 'swe-3'])
     // Every installed harness was read as the dialog opened, and Devin once more at Refresh.
     expect(await calls(page, 'models.get')).toEqual([
-      ...['claude', 'codex', 'pi', 'devin', 'muse'].map((harness) => ({ harness })),
+      ...['claude', 'codex', 'pi', 'devin', 'muse', 'agy'].map((harness) => ({ harness })),
       { harness: 'devin', refresh: true },
     ])
     await page.evaluate(() => {
@@ -8452,6 +8454,7 @@ test('an image designer is picked on Codex alone, and Add member says so when Co
     ['Pi', false],
     ['Devin', false],
     ['Muse Code', false],
+    ['agy', false],
   ])
 })
 
@@ -8530,7 +8533,7 @@ test('takes a member off the staff once the human confirms', async ({ page }) =>
   await expect(page.locator('#status')).toHaveText('@zeus left the staff.')
 })
 
-const HARNESSES = ['claude', 'codex', 'devin', 'muse', 'pi']
+const HARNESSES = ['agy', 'claude', 'codex', 'devin', 'muse', 'pi']
 const harnessesAsked = async (page) =>
   (await calls(page, 'models.get')).map((body) => body.harness).sort()
 
@@ -10186,6 +10189,7 @@ test("offers a new project's chief only the harnesses installed here, and its st
     ['Codex', false],
     ['Pi', false],
     ['Muse Code', false],
+    ['agy', false],
   ])
   // Only the member on Codex, which is installed: the first the draft numbers.
   expect(await holdersShown(dialog)).toEqual([['worker:light', '1']])
@@ -10195,6 +10199,7 @@ test("offers a new project's chief only the harnesses installed here, and its st
     ['Codex', false],
     ['Pi', false],
     ['Muse Code', false],
+    ['agy', false],
   ])
 })
 
@@ -10225,7 +10230,7 @@ test('refuses a new project when no harness is installed here, and says where to
   page,
 }) => {
   const data = model()
-  data.missing = ['claude', 'codex', 'pi', 'devin', 'muse']
+  data.missing = ['claude', 'codex', 'pi', 'devin', 'muse', 'agy']
   await open(page, data)
   await page.getByRole('button', { name: 'New project' }).click()
   await expect(page.locator('#status')).toHaveText(
@@ -11707,7 +11712,7 @@ test('opens Harnesses from Settings in a dialog where a check runs against the d
     const harnesses = await openScreen(page, 'Harnesses')
     await expect(harnesses).toBeVisible()
     const screen = harnesses.frameLocator('iframe')
-    await expect(screen.locator('.host')).toHaveCount(5)
+    await expect(screen.locator('.host')).toHaveCount(6)
     await expect(
       screen.locator('.host').filter({ has: screen.locator('strong', { hasText: /^Pi$/ }) }),
     ).toContainText('Version 1.2.3')
@@ -16768,6 +16773,7 @@ test('switches the chief from its card to a harness installed here and a model o
     ['Codex', false],
     ['Pi', false],
     ['Muse Code', false],
+    ['agy', false],
   ])
   // Only the harness and model the chief is on are no switch: another model of its
   // harness is a fresh conversation with the handoff.
@@ -16897,7 +16903,7 @@ test('refuses Switch chief when no harness is installed here, and says where to 
   page,
 }) => {
   const data = model()
-  data.missing = ['claude', 'codex', 'pi', 'devin', 'muse']
+  data.missing = ['claude', 'codex', 'pi', 'devin', 'muse', 'agy']
   await open(page, data)
   await page.getByRole('button', { name: 'Switch the chief to another harness or model' }).click()
   await expect(page.locator('#status')).toHaveText(
@@ -25170,4 +25176,30 @@ test('T-2405 an older Fill ending does not release the hold of the Fill of a new
   await letGo(page, 'member.add')
   await expect(page.locator('#status')).toContainText('from the suggested staff')
   await expect(refresh).toBeEnabled()
+})
+
+/**
+ * T-1861's screenshots, where `CF_T1861_SHOTS` names a folder: New project and a member's editor with
+ * their harness lists open (a native pop-up is no part of a page's shot).
+ */
+test('T-1861 shots: the harness lists of New project and a member editor', async ({ page }) => {
+  const dir = process.env.CF_T1861_SHOTS
+  test.skip(!dir, 'CF_T1861_SHOTS names where the shots go')
+  mkdirSync(dir, { recursive: true })
+  await page.setViewportSize({ width: 1280, height: 1000 })
+  await open(page)
+  const listed = (select) =>
+    select.evaluate((element) => {
+      element.size = element.options.length
+    })
+  await page.getByRole('button', { name: 'New project' }).click()
+  const made = page.getByRole('dialog', { name: 'New project' })
+  await listed(made.locator('[name="chiefHarness"]'))
+  await made.screenshot({ path: join(dir, 'new-project.png') })
+  await made.getByRole('button', { name: 'Cancel' }).click()
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  await listed(settings.locator('[name="memberHarness"]'))
+  await settings.locator('[name="memberHarness"]').scrollIntoViewIfNeeded()
+  await settings.screenshot({ path: join(dir, 'member-editor.png') })
 })

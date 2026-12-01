@@ -352,6 +352,7 @@ fn no_fixture_of_any_harness_holds_a_folder_of_the_owner_or_a_fragment_of_one() 
     );
     files.sort();
     for required in [
+        harness_fixtures.join("agy"),
         harness_fixtures.join("claude"),
         harness_fixtures.join("muse"),
         harness_fixtures.join("history-items"),
