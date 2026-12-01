@@ -608,7 +608,19 @@ mod tests {
                 .unwrap()
         };
         let (first, second) = (read(&red.evidence.folder), read(&again.evidence.folder));
-        assert_eq!(second["replayOf"], first["run"]);
+        // What identifies a run is written as it was made, not masked (T-2473): its id is its
+        // folder's name, its source is the checkout's, and a replay names the red it ran.
+        let id = |outcome: &Outcome| {
+            let name = outcome.evidence.folder.file_name().unwrap();
+            serde_json::json!(name.to_string_lossy())
+        };
+        assert_eq!(first["run"], id(&red));
+        assert_eq!(
+            first["source"]["commit"],
+            cf_e2e::matrix::run::source()["commit"]
+        );
+        assert_eq!(second["replayOf"], id(&red));
+        assert_eq!(second["run"], id(&again));
         assert_eq!(second["seating"], first["seating"]);
         assert_eq!(second["scenario"]["name"], "cancel");
         assert_eq!(second["scenario"]["version"], first["scenario"]["version"]);

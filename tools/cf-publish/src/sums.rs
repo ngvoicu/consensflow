@@ -25,7 +25,7 @@ use std::path::Path;
 use minisign_verify::{PublicKey, Signature};
 
 use crate::assets::{name_of, on_disk, ReleaseAssets};
-use crate::digest::sha256_hex;
+use crate::digest::{base64_decode as base64, sha256_hex};
 use crate::failure::Failure;
 use crate::version::Version;
 
@@ -200,53 +200,19 @@ pub fn check_signature(key: &str, sig: &[u8], bytes: &[u8], name: &str) -> Resul
     }
 }
 
-/// `text` as strict base64: padded, of its 64 letters alone, and the encoding
-/// of what it decodes to (no stray bits), or None.
-fn base64(text: &str) -> Option<Vec<u8>> {
-    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let bytes = text.as_bytes();
-    if !bytes.len().is_multiple_of(4) {
-        return None;
-    }
-    let pad = bytes.iter().rev().take_while(|b| **b == b'=').count();
-    if pad > 2 {
-        return None;
-    }
-    let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
-    for chunk in bytes.chunks(4) {
-        let mut n: u32 = 0;
-        for byte in chunk {
-            let value = match byte {
-                b'=' => 0,
-                _ => LETTERS.iter().position(|letter| letter == byte)? as u32,
-            };
-            n = (n << 6) | value;
-        }
-        out.extend_from_slice(&[(n >> 16) as u8, (n >> 8) as u8, n as u8]);
-    }
-    out.truncate(out.len() - pad);
-    // The padding only at the end, and the encoding of what it decodes to.
-    if bytes[..bytes.len() - pad].contains(&b'=') || encode(&out) != text {
-        return None;
-    }
-    Some(out)
-}
-
-fn encode(bytes: &[u8]) -> String {
-    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for chunk in bytes.chunks(3) {
-        let n = chunk
-            .iter()
-            .enumerate()
-            .fold(0u32, |n, (at, byte)| n | u32::from(*byte) << (16 - 8 * at));
-        for at in 0..4 {
-            if at <= chunk.len() {
-                out.push(LETTERS[(n >> (18 - 6 * at) & 63) as usize] as char);
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
+/// Whether `sig` (the text of a `.sig` file beside an update archive, as Tauri's signer leaves
+/// it) verifies the archive's `bytes` under `key`, a minisign key line, in minisign's prehashed
+/// kind, as the app's updater checks it. The trusted comment is not looked at: the app does not.
+pub fn check_archive_signature(key: &str, sig: &[u8], bytes: &[u8]) -> Result<(), String> {
+    let not_minisign = || "the signature is not a minisign signature".to_string();
+    let text = std::str::from_utf8(sig)
+        .ok()
+        .and_then(|text| base64(text.trim()))
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .ok_or_else(not_minisign)?;
+    let signature = Signature::decode(&text).map_err(|_| not_minisign())?;
+    let key =
+        PublicKey::from_base64(key).map_err(|_| "the key is not a minisign key".to_string())?;
+    key.verify(bytes, &signature, false)
+        .map_err(|cause| cause.to_string())
 }

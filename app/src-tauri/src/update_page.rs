@@ -15,6 +15,11 @@ use crate::updates::{feed_unavailable, Channel, ReleaseInfo};
 /// The most a feed may hold: one release's metadata, its notes bounded.
 const FEED_MAX_BYTES: usize = 1024 * 1024;
 
+/// Whether a feed of `length` bytes is one the page reads.
+pub(crate) fn within_feed_limit(length: usize) -> bool {
+    length <= FEED_MAX_BYTES
+}
+
 /// The feed at `endpoint`, read over HTTPS within 20 seconds. One that is
 /// not there is said as the updater says it.
 pub async fn read_feed(endpoint: url::Url, channel: Channel) -> Result<Value, String> {
@@ -27,7 +32,7 @@ pub async fn read_feed(endpoint: url::Url, channel: Channel) -> Result<Value, St
         return Err(feed_unavailable(channel));
     }
     let body = response.bytes().await.map_err(|e| e.to_string())?;
-    if body.len() > FEED_MAX_BYTES {
+    if !within_feed_limit(body.len()) {
         return Err("The update feed is larger than a release's metadata".into());
     }
     serde_json::from_slice(&body).map_err(|e| e.to_string())

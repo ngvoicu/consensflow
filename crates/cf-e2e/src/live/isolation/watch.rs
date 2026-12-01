@@ -16,8 +16,51 @@ use super::super::login::digest;
 #[derive(Debug, Clone, PartialEq)]
 enum Observed {
     Content(Option<String>),
-    Metadata(Option<cf_base::file::Stat>),
+    Metadata(Option<Entry>),
     Unreadable,
+}
+
+/// A watched entry looked at by its metadata: itself, a link as a link, and what it leads to.
+/// A new or replaced link is a change though nothing it leads to is, and a write through a link
+/// is one though the link is not.
+#[derive(Debug, Clone, PartialEq)]
+struct Entry {
+    link: bool,
+    size: u64,
+    modified: Option<std::time::SystemTime>,
+    /// The entry's own device and number, where the system says them.
+    number: Option<(u64, u64)>,
+    /// What it leads to, as `stat` says it: none for a link that dangles.
+    through: Option<cf_base::file::Stat>,
+}
+
+/// What is at `file`: none where nothing is, an error where it cannot be looked at.
+fn entry(file: &Source) -> std::io::Result<Option<Entry>> {
+    let found = match file.lstat() {
+        Ok(found) => found,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    // On Windows stat opens a handle for FILE_READ_ATTRIBUTES only, never bytes.
+    let through = match file.stat() {
+        Ok(stat) => Some(stat),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    #[cfg(unix)]
+    let number = {
+        use std::os::unix::fs::MetadataExt as _;
+        Some((found.dev(), found.ino()))
+    };
+    #[cfg(not(unix))]
+    let number = None;
+    Ok(Some(Entry {
+        link: found.file_type().is_symlink(),
+        size: found.len(),
+        modified: found.modified().ok(),
+        number,
+        through,
+    }))
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -38,12 +81,8 @@ impl Seen {
             .map(|file| {
                 file.require_home("harness isolation file lookup");
                 if login_files.contains(file) {
-                    // On Windows stat opens a handle for FILE_READ_ATTRIBUTES only, never bytes.
-                    let seen = match file.stat() {
-                        Ok(stat) => Observed::Metadata(Some(stat)),
-                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                            Observed::Metadata(None)
-                        }
+                    let seen = match entry(file) {
+                        Ok(found) => Observed::Metadata(found),
                         Err(_) => Observed::Unreadable,
                     };
                     return (file.clone(), seen);

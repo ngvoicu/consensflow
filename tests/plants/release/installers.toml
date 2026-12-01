@@ -15,7 +15,7 @@ verifiers = ["node", "--test", "tests/install-verifiers.test.mjs"]
 # Windows' script against a scripted feed, in Windows PowerShell and PowerShell 7.
 ps1 = ["node", "--test", "tests/install-ps1.test.mjs"]
 # The publisher's signed SHA256SUMS: what it publishes, what it checks after, and `cf-publish sums`.
-signed-sums = ["cargo", "test", "--offline", "--no-fail-fast", "-p", "cf-publish", "--test", "publish_release", "--test", "feeds_check", "--test", "sums_cli"]
+signed-sums = ["cargo", "test", "--offline", "--no-fail-fast", "-p", "cf-publish", "--test", "publish_release", "--test", "sums_cli"]
 # The one-line installers' own real run, as a faked Windows and a Mac outside GitHub Actions (what it refuses before it reads).
 real-install = ["node", "--test", "tests/real-install.test.mjs"]
 # The rule over every workflow: a downloaded binary runs only where the job that built it ran.
@@ -508,23 +508,25 @@ replace = "    if signed.is_empty() {"
 
 [[plant]]
 name = "installers: the publisher leaves the signature out of the release"
-meant = "publishes_the_sums_that_were_signed_and_their_signature_as_they_are"
+meant = "is_published_as_it_was_signed_with_the_sums_it_signs"
 runs = ["signed-sums"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/publish.rs"
-find = "    files.extend([SUMS, SIGNATURE]);"
-replace = "    files.extend([SUMS]);"
+find = '        files.extend([SUMS.to_string(), SIGNATURE.to_string()]);'
+replace = '        files.extend([SUMS.to_string()]);'
 
 [[plant]]
 name = "installers: the check after publishing does not read the signature back"
-meant = "finds_a_file_of_the_release_that_does_not_download_as_the_one_built_whichever_it_is"
+meant = "of_a_public_release_that_is_not_the_one_built_is_refused"
 runs = ["signed-sums"]
 
 [[plant.edit]]
-file = "tools/cf-publish/src/checks.rs"
-find = "    for path in assets.all().into_iter().chain([SUMS, SIGNATURE]) {"
-replace = "    for path in assets.all().into_iter().chain([SUMS]) {"
+file = "tools/cf-publish/src/publish.rs"
+find = '''    for (name, wanted) in built {
+        match release.asset(name) {'''
+replace = '''    for (name, wanted) in built.iter().filter(|(name, _)| name.as_str() != SIGNATURE) {
+        match release.asset(name) {'''
 
 [[plant]]
 name = "installers: the copy that is signed is named for no release"
@@ -766,14 +768,34 @@ find = "        .nth(1)"
 replace = "        .nth(0)"
 
 [[plant]]
-name = "installers: the real install runs after any Release run"
-meant = "installs_a_real_release_only_after_a_tags_release_run_that_succeeded"
+name = "installers: the real install runs after any Feeds run"
+meant = "installs_a_real_release_only_after_a_feeds_run_that_succeeded_and_was_no_dry_run"
 runs = ["sign-job"]
 
 [[plant.edit]]
 file = ".github/workflows/installers.yml"
-find = "    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')\n"
+find = "    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_branch == 'main' && !endsWith(github.event.workflow_run.display_title, '(dry run)'))\n"
 replace = ""
+
+[[plant]]
+name = "installers: the real install runs after a dry run of the feeds"
+meant = "installs_a_real_release_only_after_a_feeds_run_that_succeeded_and_was_no_dry_run"
+runs = ["sign-job"]
+
+[[plant.edit]]
+file = ".github/workflows/installers.yml"
+find = " && !endsWith(github.event.workflow_run.display_title, '(dry run)')"
+replace = ""
+
+[[plant]]
+name = "installers: the real install follows the tag's Release run, which offers nothing"
+meant = "installs_a_real_release_only_after_a_feeds_run_that_succeeded_and_was_no_dry_run"
+runs = ["sign-job"]
+
+[[plant.edit]]
+file = ".github/workflows/installers.yml"
+find = "    workflows: [Feeds]"
+replace = "    workflows: [Release]"
 
 [[plant]]
 name = "installers: the release workflow's check of install.sh's verifier ignores its exit"
@@ -831,10 +853,10 @@ platforms = ["macos"]
 [[plant.edit]]
 file = "install/install.sh"
 find = '''    if checked=$("$osascript" -l JavaScript "$tmp/verify.js" "$key" "$("$cat" "$tmp/SHA256SUMS.sig")" \
-        "$("$od" -An -tx1 -v "$tmp/SHA256SUMS" | "$tr" -d ' \n')" "$signed" "$dmg" 2>&1 </dev/null); then'''
+        "$("$od" -An -tx1 -v "$tmp/SHA256SUMS" | "$tr" -d ' \n')" "$signed" latest.json "$dmg" 2>&1 </dev/null); then'''
 replace = '''    if checked=$("$osascript" -l JavaScript "$tmp/verify.js" "$key" "$("$cat" "$tmp/SHA256SUMS.sig")" \
-        "$("$od" -An -tx1 -v "$tmp/SHA256SUMS" | "$tr" -d ' \n')" "$signed" "$dmg" 2>&1 </dev/null) || true; then
-        [ "$checked" = ok ] && checked="ok $("$awk" -v name="$dmg" 'NF == 2 && $2 == name { print $1 }' "$tmp/SHA256SUMS")"'''
+        "$("$od" -An -tx1 -v "$tmp/SHA256SUMS" | "$tr" -d ' \n')" "$signed" latest.json "$dmg" 2>&1 </dev/null) || true; then
+        [ "$checked" = ok ] && checked="ok $("$awk" -v name=latest.json 'NF == 2 && $2 == name { print $1 }' "$tmp/SHA256SUMS") $("$awk" -v name="$dmg" 'NF == 2 && $2 == name { print $1 }' "$tmp/SHA256SUMS")"'''
 
 [[plant]]
 name = "installers: install.sh reads the DMG's hash from SHA256SUMS again, after its signature was checked"
@@ -845,7 +867,7 @@ platforms = ["macos"]
 [[plant.edit]]
 file = "install/install.sh"
 find = '''        "0:ok "*) expected=${checked#ok } ;;'''
-replace = '''        "0:ok "*) expected=$("$awk" -v name="$dmg" 'NF == 2 && ($2 == name || $2 == "*" name) { print $1 }' "$tmp/SHA256SUMS") ;;'''
+replace = '''        "0:ok "*) expected="$("$awk" -v name=latest.json 'NF == 2 && ($2 == name || $2 == "*" name) { print $1 }' "$tmp/SHA256SUMS") $("$awk" -v name="$dmg" 'NF == 2 && ($2 == name || $2 == "*" name) { print $1 }' "$tmp/SHA256SUMS")" ;;'''
 
 [[plant]]
 name = "installers: install.sh's check takes the first of two lines that name the DMG"
@@ -1210,13 +1232,15 @@ replace = '''          # those out unless told, and the sign job would refuse a 
 
 [[plant]]
 name = "installers: the publisher takes minisign's legacy kind"
-meant = "is_refused_for_a_signature_the_installers_would_refuse_before_anything_is_asked"
+meant = "is_refused_in_minisigns_legacy_kind_and_with_carriage_returns"
 runs = ["signed-sums"]
 
 [[plant.edit]]
 file = "tools/cf-publish/src/sums.rs"
-find = "    key.verify(bytes, &signature, false)"
-replace = "    key.verify(bytes, &signature, true)"
+find = '''    key.verify(bytes, &signature, false)
+        .map_err(|cause| format!("it does not sign SHA256SUMS under the update key ({cause})"))?;'''
+replace = '''    key.verify(bytes, &signature, true)
+        .map_err(|cause| format!("it does not sign SHA256SUMS under the update key ({cause})"))?;'''
 
 [[plant]]
 name = "installers: a release build of cf-publish takes the key CF_PUBLISH_TEST_KEY names"
@@ -2060,3 +2084,150 @@ platforms = ["macos"]
 file = "install/install.sh"
 find = "\"$hdiutil\" attach -nobrowse -readonly"
 replace = "\"$hdiutil\" attach -readonly -nobrowse"
+
+# --- the oldest system a release opens on, and the feed's own version (T-2173 finding 34) ---
+
+[[plant]]
+name = "installers: install.sh installs a release on a Mac older than the macOS it declares"
+meant = "a release whose feed and app both need a newer macOS than this Mac's is refused, and the installed app kept"
+runs = [["node", "--test", "--test-name-pattern", "the macOS a release needs", "tests/install-sh.test.mjs"]]
+platforms = ["macos"]
+
+[[plant.edit]]
+file = "install/install.sh"
+find = '''    if at_least "$host" "$1"; then return 0; else floor=$?; fi'''
+replace = '''    return 0'''
+
+[[plant]]
+name = "installers: install.sh takes the first version its feed's text holds, nested or not"
+meant = "the feed's version is the one at the top of its document, never one inside another field"
+runs = [["node", "--test", "--test-name-pattern", "top of its document", "tests/install-sh.test.mjs"]]
+platforms = ["macos"]
+
+[[plant.edit]]
+file = "install/install.sh"
+find = '''        version=$(text_at version "$tmp/latest.json")'''
+replace = '''        version=$("$sed" -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$tmp/latest.json" | "$head" -n 1)'''
+
+[[plant]]
+name = "installers: install.ps1 reads an array feed's item as the document"
+meant = "install.ps1 holds a release to the Windows its latest.json declares, and reads the document's own version, in PowerShell 7"
+runs = [["node", "--test", "--test-name-pattern", "holds a release to the Windows", "tests/install-ps1.test.mjs"]]
+platforms = ["macos"]
+
+[[plant.edit]]
+file = "install/install.ps1"
+find = '''        if (-not $text.TrimStart().StartsWith('{')) { return $null }'''
+replace = ''''''
+
+# --- the release's own latest.json, and the bundle's own minimum ---
+
+[[plant]]
+name = "installers: install.sh judges the minimum by the feed's copy of latest.json, not the release's"
+meant = "a release the feed says needs 13.5 is held to its own signed latest.json's minimum, on the default route too"
+runs = [["node", "--test", "--test-name-pattern", "held to its own signed latest.json", "tests/install-sh.test.mjs"]]
+platforms = ["macos"]
+
+[[plant.edit]]
+file = "install/install.sh"
+find = '''    minimum=$(declared_minimum "$tmp/release.json")'''
+replace = '''    minimum=$(declared_minimum "$tmp/latest.json")'''
+
+[[plant]]
+name = "installers: install.sh does not hold latest.json to the hash the signed SHA256SUMS lists"
+meant = "a latest.json that the signed SHA256SUMS does not list as it is, or does not list, judges nothing: the install is refused"
+runs = [["node", "--test", "--test-name-pattern", "judges nothing", "tests/install-sh.test.mjs"]]
+platforms = ["macos"]
+
+[[plant.edit]]
+file = "install/install.sh"
+find = '''    [ "$got" = "$listed_document" ] || refuse'''
+replace = '''    [ "$got" = "$got" ] || refuse'''
+
+[[plant]]
+name = "installers: install.sh does not read the deployment target of the app's programs"
+meant = "an app whose program needs more than its plists say is refused, whatever the feed says: the floor is the highest of what the bundle holds"
+runs = [["node", "--test", "--test-name-pattern", "program needs more than its plists", "tests/install-sh.test.mjs"]]
+platforms = ["macos"]
+
+[[plant.edit]]
+file = "install/install.sh"
+find = '''        macho_targets "$file" > "$tmp/targets" || true'''
+replace = '''        : > "$tmp/targets"'''
+
+[[plant]]
+name = "installers: install.sh reads only the first slice of a fat program"
+meant = "an app whose program needs more than its plists say is refused, whatever the feed says: the floor is the highest of what the bundle holds"
+runs = [["node", "--test", "--test-name-pattern", "program needs more than its plists", "tests/install-sh.test.mjs"]]
+platforms = ["macos"]
+
+[[plant.edit]]
+file = "install/install.sh"
+find = '''            "slice "*) slice_targets "$1" "${line#slice }" 1 ;;'''
+replace = '''            "slice "*) [ -n "${first:-}" ] || { first=1; slice_targets "$1" "${line#slice }" 1; } ;;'''
+
+[[plant]]
+name = "installers: install.sh does not read the per-architecture minimums"
+meant = "an app whose program needs more than its plists say is refused, whatever the feed says: the floor is the highest of what the bundle holds"
+runs = [["node", "--test", "--test-name-pattern", "program needs more than its plists", "tests/install-sh.test.mjs"]]
+platforms = ["macos"]
+
+[[plant.edit]]
+file = "install/install.sh"
+find = '''    if architectures=$("$plistbuddy" -c 'Print :LSMinimumSystemVersionByArchitecture' "$plist" 2>/dev/null); then'''
+replace = '''    if false; then architectures=""'''
+
+[[plant]]
+name = "installers: install.ps1 judges the minimum by the feed's copy of latest.json"
+meant = "install.ps1 in Windows PowerShell › on Windows › a release the feed says runs on this PC is held to its own signed latest.json's minimum on the default route too"
+runs = ["ps1"]
+platforms = ["windows"]
+
+[[plant.edit]]
+file = "install/install.ps1"
+find = '''        $floor = Get-CfFloorProblem (Read-CfDocument $document) $version'''
+replace = '''        $floor = Get-CfFloorProblem (Read-CfDocument (Join-Path $tmp 'latest.json')) $version'''
+
+[[plant]]
+name = "installers: install.ps1 does not hold latest.json to the hash the signed SHA256SUMS lists"
+meant = "install.ps1 in Windows PowerShell › on Windows › a release the feed says runs on this PC is held to its own signed latest.json's minimum on the default route too"
+runs = ["ps1"]
+platforms = ["windows"]
+
+[[plant.edit]]
+file = "install/install.ps1"
+find = '''        if (-not [string]::Equals($documentHash, $listedDocument, [StringComparison]::Ordinal)) {'''
+replace = '''        if ($false) {'''
+
+[[plant]]
+name = "installers: install.sh lists the bundle's files with a bare find"
+meant = "no system tool is called by a bare name, whether the script declares it or not"
+runs = [["node", "--test", "--test-name-pattern", "no system tool is called by a bare name", "tests/install-sh.test.mjs"]]
+platforms = ["macos"]
+
+[[plant.edit]]
+file = "install/install.sh"
+find = '''    "$find" "$1" -type f > "$tmp/bundle-files"'''
+replace = '''    find "$1" -type f > "$tmp/bundle-files"'''
+
+[[plant]]
+name = "installers: install.sh does not look for tr among the tools it needs up front"
+meant = "a system tool the install needs that this Mac lacks is named, and the installed app is left as it was"
+runs = [["node", "--test", "--test-name-pattern", "this Mac lacks is named", "tests/install-sh.test.mjs"]]
+platforms = ["macos"]
+
+[[plant.edit]]
+file = "install/install.sh"
+find = '''"$sw_vers" "$find" "$tr"; do'''
+replace = '''"$sw_vers" "$find"; do'''
+
+[[plant]]
+name = "installers: install.sh asks the host's macOS version by a bare sw_vers, whose failure it tolerates"
+meant = "no system tool is called by a bare name, whether the script declares it or not"
+runs = [["node", "--test", "--test-name-pattern", "no system tool is called by a bare name", "tests/install-sh.test.mjs"]]
+platforms = ["macos"]
+
+[[plant.edit]]
+file = "install/install.sh"
+find = '''    host=$("$sw_vers" -productVersion 2>/dev/null || true)'''
+replace = '''    host=$(sw_vers -productVersion 2>/dev/null || true)'''

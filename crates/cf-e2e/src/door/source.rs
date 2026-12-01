@@ -60,6 +60,16 @@ impl fmt::Display for Source {
     }
 }
 
+/// The places the table of stores gives `whose` for this process's account, as spelled: names
+/// to keep a search away from, never read through this.
+pub fn places_of(whose: stores::Whose) -> Vec<PathBuf> {
+    stores::roots(&account::lookup_in_this_process)
+        .into_iter()
+        .filter(|root| root.store.whose == whose)
+        .map(|root| root.path)
+        .collect()
+}
+
 /// The account that started the run, as the kit asks it for files to read.
 #[derive(Debug, Clone, Copy)]
 pub struct Account(());

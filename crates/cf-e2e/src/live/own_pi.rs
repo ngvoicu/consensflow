@@ -322,9 +322,19 @@ impl Tools {
     /// files; Node no older than `engines` (the lock's `engines.node`, `>=22.19.0`). No `pi` is
     /// looked for.
     pub fn found(path: &str, engines: &str, pin: &str) -> std::result::Result<Tools, PiSaid> {
+        Self::found_outside(path, engines, pin, &crate::live::machine::pi_places())
+    }
+
+    /// [`Tools::found`], with the owner's Pi's places `pi`, none of which is looked at.
+    pub fn found_outside(
+        path: &str,
+        engines: &str,
+        pin: &str,
+        pi: &[PathBuf],
+    ) -> std::result::Result<Tools, PiSaid> {
         let extensions = ".COM;.EXE;.BAT;.CMD";
         let find = |program: &'static str| -> std::result::Result<PathBuf, PiSaid> {
-            crate::process::first_on_path(program, path, extensions)
+            crate::live::machine::find_outside(program, path, Some(extensions), pi)
                 .and_then(|found| crate::door::reads::canonicalize(found).ok())
                 .ok_or(PiSaid::NoProgram { program })
         };
@@ -590,7 +600,7 @@ impl OwnPi {
 
     /// Step 5's question: the launcher asked `--version` once, in a ground, saying the pin's
     /// version.
-    fn say_its_version(own: &Arc<OwnPi>) -> Result<()> {
+    pub(crate) fn say_its_version(own: &Arc<OwnPi>) -> Result<()> {
         let ground = own.ground()?;
         let ran = Run::pi(own, &ground).arg("--version").run()?;
         let said = ran.stdout.lines().next().unwrap_or_default().trim();
@@ -683,11 +693,14 @@ impl Drop for OwnPi {
     /// login in it, and the run says where; else it goes with the last holder of the root.
     fn drop(&mut self) {
         if super::keep_requested() {
-            if let Some(kept) = self.root.keep_without_logins() {
-                super::said(&format!(
+            match self.root.keep_without_logins() {
+                Some(kept) => super::said(&format!(
                     "pi: --keep kept the run's Pi root, marked kept and without the login's copy, in {}",
                     kept.display()
-                ));
+                )),
+                None => super::said(
+                    "pi: --keep did not keep the run's Pi root: it could not be cleaned of a copy of the login and of every unmasked file, so it goes with the run",
+                ),
             }
         }
     }

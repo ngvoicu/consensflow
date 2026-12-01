@@ -7403,12 +7403,18 @@ const replaying = (page, printed, width) =>
       window.replay?.dispose()
       const host = document.getElementById('replay-host')
       host.innerHTML = ''
+      // No pointer reaches the terminal while it is empty. A browser moves the mouse by itself over
+      // what appears under it (Linux CI, now and then, at the page's corner), and xterm keeps that
+      // line's answer, "no link", until the pointer leaves the line: the hover after never titles.
+      host.style.pointerEvents = 'none'
       window.replayOpened = []
       window.replay = new XtermEmulator(host, { onLink: (url) => window.replayOpened.push(url) })
       window.replay.resizeObserver.disconnect()
       clearTimeout(window.replay.settling)
       window.replay.terminal.resize(width, 24)
+      await window.__beforeWrite?.()
       await new Promise((done) => window.replay.terminal.write(printed, done))
+      host.style.pointerEvents = ''
       // Focus redraws xterm's cursor row. Settle it before measuring hover/click timing;
       // the separate unfocused-click check below covers the first click into a terminal.
       window.replay.terminal.focus()
@@ -7467,6 +7473,17 @@ async function clickingCell(page, place, row, column, wanted, saw) {
   const opened = await page.evaluate(() => window.replayOpened.splice(0))
   return { opened, title }
 }
+
+test('a replay hears no pointer before its words are written', async ({ page }) => {
+  await replayPage(page)
+  const url = 'https://example.org/after-the-pointer'
+  // The pointer is on the first row while it is still empty, as a browser's own move put it on
+  // Linux CI. xterm keeps a line's answer, "no link", until the pointer leaves the line.
+  await page.exposeFunction('__beforeWrite', () => page.mouse.move(3, 7))
+  const place = await replaying(page, `${hyperlink(url, 'Source')} end`, 80)
+  await page.mouse.move(place.left + 3.5 * place.cell, place.top + 0.5 * place.row)
+  await expect.poll(() => page.evaluate(() => window.replay.terminal.element.title)).toContain(url)
+})
 
 test.describe('B36 real provider during output', () => {
   test.use({ userAgent: MAC_AGENT, viewport: { width: 1400, height: 800 } })
