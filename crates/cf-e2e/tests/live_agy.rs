@@ -42,7 +42,6 @@ use cf_e2e::Result;
 mod cases;
 #[path = "live_agy/endpoint.rs"]
 mod endpoint;
-#[cfg(unix)]
 #[path = "live_agy/offline.rs"]
 mod offline;
 #[path = "live_agy/probe.rs"]

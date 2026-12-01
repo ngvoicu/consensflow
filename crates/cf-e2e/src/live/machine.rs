@@ -1015,6 +1015,11 @@ fn is_a_folder(kept: &Path) -> bool {
 fn agy_installed(owner: PathBuf, user: &Path) -> Result<Installed> {
     let kept = super::agy_home::kept(user)?;
     let (folder, copy) = super::agy_home::own_copy(&owner)?;
+    // The copy itself is asked, never the launcher that confines it.
+    let program = folder.path().join(super::agy_home::PROGRAM);
+    if !super::agy_home::knows_file_login(&program)? {
+        return Err(Error::Daemon(super::agy_home::without_file_login(&program)));
+    }
     if !is_a_folder(&kept) || !super::agy_home::signed_in(&copy, &kept)? {
         return Err(no_login(Harness::Agy, &[kept]));
     }
@@ -1236,7 +1241,11 @@ fn lacks_with(
         // Asked of agy itself, on a copy that goes with this call, in the kept home.
         let signed = command(harness.name()).and_then(|found| {
             let kept = super::agy_home::kept(&self::home()?)?;
-            let (_copy_folder, copy) = super::agy_home::own_copy(&found)?;
+            let (copy_folder, copy) = super::agy_home::own_copy(&found)?;
+            let program = copy_folder.path().join(super::agy_home::PROGRAM);
+            if !super::agy_home::knows_file_login(&program)? {
+                return Err(Error::Daemon(super::agy_home::without_file_login(&program)));
+            }
             let signed = is_a_folder(&kept) && super::agy_home::signed_in(&copy, &kept)?;
             Ok((signed, kept))
         });

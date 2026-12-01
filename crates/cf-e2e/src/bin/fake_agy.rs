@@ -41,6 +41,21 @@ mod terminal;
 const REST: &str = "? for shortcuts";
 const WORK: &str = "esc to cancel";
 
+/// A command line as agy runs it: by `/bin/sh -c` where it is Unix, and on Windows by
+/// `cmd.exe /d /s /c "<line>"`, which is how agy 1.5.21 runs a hook there (read from its binary,
+/// T-2523); its own `run_command` tool is PowerShell's there, and cmd.exe is what the stand-in's
+/// words need of it.
+fn shell(command: &str) -> Run {
+    #[cfg(windows)]
+    {
+        Run::new("cmd.exe")
+            .args(["/d", "/s", "/c"])
+            .raw_arg(format!("\"{command}\""))
+    }
+    #[cfg(not(windows))]
+    Run::shell_line(command)
+}
+
 struct Agy {
     home: PathBuf,
     cwd: PathBuf,
@@ -131,7 +146,7 @@ impl Agy {
                     let Some(command) = handler["command"].as_str() else {
                         continue;
                     };
-                    let _ = Run::shell_line(command)
+                    let _ = shell(command)
                         .as_this_window(Window::this())
                         .input(payload.to_string())
                         .run();
@@ -143,7 +158,7 @@ impl Agy {
     /// Runs `command` as agy's `run_command` tool, with its two rows: what it printed.
     fn run_command(&mut self, command: &str) -> String {
         self.step("PLANNER_RESPONSE", "MODEL", json!({ "tool_calls": [{ "name": "run_command", "args": { "CommandLine": command } }], "content": "" }));
-        let ran = Run::shell_line(command)
+        let ran = shell(command)
             .as_this_window(Window::this())
             .cwd(&self.cwd)
             .run();

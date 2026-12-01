@@ -21,8 +21,14 @@ use crate::door::AGY_CONVERSATION_FOLDERS as CONVERSATION_FOLDERS;
 use crate::process::Run;
 use crate::{Error, Result};
 
-/// The name of the copy of agy's program in the kit's folder; `agy` there is the launcher.
-pub const PROGRAM: &str = "agy-program";
+/// The name of the copy of agy's program in the kit's folder; `agy` there is the launcher, on
+/// Windows the copy itself (`agy.exe`: a program there is found by its extension, and agy starts
+/// as a native program, so it needs no launcher of a script's kind).
+pub const PROGRAM: &str = if cfg!(windows) {
+    "agy.exe"
+} else {
+    "agy-program"
+};
 
 /// The name of the file that runs the copy under what denies it the Keychain's utility, on a
 /// Mac ([`confined_launcher`]).
@@ -191,22 +197,33 @@ pub fn own_copy(owner: &Path) -> Result<(crate::door::Made, PathBuf)> {
     )?;
     #[cfg(not(target_os = "macos"))]
     let started = copy.clone();
+    // On Windows the copy is the launcher: `agy.exe` in the folder, with the mark beside it that
+    // names it. Nothing runs it under a confinement there (no sandbox of the kind a Mac has), and
+    // its program is the one the variable names.
+    #[cfg(windows)]
+    crate::door::write(
+        crate::rig::stand_in_mark(&copy),
+        started.to_string_lossy().into_owned(),
+    )?;
     // The launcher the product's daemon finds as `agy` there: a script that runs the program by
     // the variable the rig's stand-ins use, with the mark beside it that names that program, which
     // is how the product tells the kit's own launcher from an installation's (a variable alone
     // lifts nothing, T-1903 finding 16).
-    let launcher = folder.path().join("agy");
-    crate::door::write_executable(
-        &launcher,
-        format!("#!/bin/sh\nexec \"${LAUNCHER_VARIABLE}\" \"$@\"\n"),
-    )?;
-    crate::door::write(
-        crate::rig::stand_in_mark(&launcher),
-        started.to_string_lossy().into_owned(),
-    )?;
-    // It starts agy too: the door follows it to what its variable names, as it follows a rig's
-    // shim, so a start of it is held to agy's switches and confinement (T-2511, 6).
-    crate::door::register_shim(&launcher, Some(LAUNCHER_VARIABLE), &started);
+    #[cfg(not(windows))]
+    {
+        let launcher = folder.path().join("agy");
+        crate::door::write_executable(
+            &launcher,
+            format!("#!/bin/sh\nexec \"${LAUNCHER_VARIABLE}\" \"$@\"\n"),
+        )?;
+        crate::door::write(
+            crate::rig::stand_in_mark(&launcher),
+            started.to_string_lossy().into_owned(),
+        )?;
+        // It starts agy too: the door follows it to what its variable names, as it follows a
+        // rig's shim, so a start of it is held to agy's switches and confinement (T-2511, 6).
+        crate::door::register_shim(&launcher, Some(LAUNCHER_VARIABLE), &started);
+    }
     Ok((folder, started))
 }
 
@@ -266,6 +283,54 @@ pub fn signed_in(program: &Path, kept: &Path) -> Result<bool> {
             && !ran.stdout.trim().is_empty()
             && !ran.output().to_lowercase().contains("sign in")
     }))
+}
+
+/// Whether the program `program` carries the word that keeps its login in a file
+/// ([`super::launcher::AGY_LOGIN_IN_FILE`]): a string of agy's binary, read as bytes, never run
+/// and never a login. The guard of the kit's runs on Windows (T-2523): there agy's login is the
+/// Credential Manager's, which no program can be denied, and the one thing that keeps agy off it
+/// is the program honouring that variable. agy 1.5.14 has no such word and 1.5.21 has it; a
+/// program without it is refused, wherever it runs.
+pub fn knows_file_login(program: &Path) -> Result<bool> {
+    use std::io::Read as _;
+    let word = super::launcher::AGY_LOGIN_IN_FILE.0.as_bytes();
+    let mut file = Account::this()
+        .program(program, Purpose::Guard)
+        .open()
+        .map_err(|source| Error::File {
+            action: "read",
+            path: program.to_path_buf(),
+            source,
+        })?;
+    let mut held: Vec<u8> = Vec::new();
+    let mut chunk = vec![0_u8; 1 << 20];
+    loop {
+        let got = file.read(&mut chunk).map_err(|source| Error::File {
+            action: "read",
+            path: program.to_path_buf(),
+            source,
+        })?;
+        if got == 0 {
+            return Ok(false);
+        }
+        held.extend_from_slice(&chunk[..got]);
+        if held.windows(word.len()).any(|window| window == word) {
+            return Ok(true);
+        }
+        // What may begin the word at the end of this chunk is kept for the next.
+        let keep = held.len().min(word.len() - 1);
+        held.drain(..held.len() - keep);
+    }
+}
+
+/// Why no run starts on agy's program `program`, which does not know the word that keeps its login
+/// in a file ([`knows_file_login`]).
+pub fn without_file_login(program: &Path) -> String {
+    format!(
+        "{} does not carry {}, the word that keeps agy's login in a file of its home: on Windows its login would be the Credential Manager's, which the kit cannot keep it from; update agy (`agy update`) and run again",
+        program.display(),
+        super::launcher::AGY_LOGIN_IN_FILE.0
+    )
 }
 
 /// The entries of the conversation folders of `kept` (`folder/name`), as they are now. A folder
@@ -366,7 +431,7 @@ pub(crate) mod tests {
     pub(crate) fn stand_in(folder: &Path) -> PathBuf {
         use std::os::unix::fs::PermissionsExt as _;
         let program = folder.join("agy");
-        let text = "#!/bin/sh\ncase \"$1\" in\n  models) if [ -f \"$HOME/.gemini/antigravity-cli/antigravity-oauth-token\" ]; then echo 'gpt-oss-120b-medium'; else echo 'Please sign in to view available models'; fi ;;\n  --version) printf '#!/bin/sh\\necho updated\\n' > \"$0\"; echo 'agy 1.5.99' ;;\nesac\n";
+        let text = "#!/bin/sh\n# AGY_CLI_FORCE_FILE_TOKEN_STORAGE\ncase \"$1\" in\n  models) if [ -f \"$HOME/.gemini/antigravity-cli/antigravity-oauth-token\" ]; then echo 'gpt-oss-120b-medium'; else echo 'Please sign in to view available models'; fi ;;\n  --version) printf '#!/bin/sh\\necho updated\\n' > \"$0\"; echo 'agy 1.5.99' ;;\nesac\n";
         crate::door::write(&program, text).unwrap();
         crate::door::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
         program
@@ -789,5 +854,34 @@ pub(crate) mod tests {
         let linked = crate::door::made("cf-agy-lock-").unwrap();
         crate::door::symlink(&outside, linked.path().join(crate::door::AGY_RUN_LOCK)).unwrap();
         assert!(hold(linked.path()).is_err());
+    }
+
+    /// The program is asked for the word that keeps its login in a file, by its bytes, wherever
+    /// the word falls in the file (also split by the end of a read).
+    #[test]
+    fn a_program_is_known_to_keep_its_login_in_a_file_by_a_word_of_its_bytes() {
+        let folder = crate::door::made("cf-agy-word-").unwrap();
+        let word = crate::live::launcher::AGY_LOGIN_IN_FILE.0;
+        let write = |name: &str, bytes: Vec<u8>| {
+            let path = folder.path().join(name);
+            crate::door::write(&path, bytes).unwrap();
+            path
+        };
+        assert!(!knows_file_login(&write("none", vec![b'x'; 10])).unwrap());
+        assert!(!knows_file_login(&write("empty", Vec::new())).unwrap());
+        assert!(!knows_file_login(&write(
+            "partial",
+            format!("{}x", &word[..word.len() - 1]).into_bytes()
+        ))
+        .unwrap());
+        assert!(knows_file_login(&write("only", word.as_bytes().to_vec())).unwrap());
+        // The word split by the end of a megabyte read.
+        let mut split = vec![b'x'; (1 << 20) - 5];
+        split.extend_from_slice(word.as_bytes());
+        split.extend_from_slice(&[b'y'; 100]);
+        assert!(knows_file_login(&write("split", split)).unwrap());
+        // Not there at all in a larger file.
+        assert!(!knows_file_login(&write("large", vec![b'z'; 3 << 20])).unwrap());
+        assert!(without_file_login(Path::new("agy")).contains(word));
     }
 }

@@ -15,6 +15,7 @@ ki-lib-kept = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "door::kep
 ki-lib-agy-doors = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::agy_home"]
 ki-lib-agy-file = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "door::k3_tests::agy_is"]
 ki-lib-rig-install = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "rig::install"]
+ki-harness-agy-install = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "agy::install"]
 
 [[plant]]
 name = "K3: agy kept home: an override below the personal .gemini is taken"
@@ -133,8 +134,8 @@ runs = ["ki-lib-kept"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/door/spawn.rs"
-find = '''        if !(judges.is_runs)(path) && !(name == "HOME" && (judges.is_kept)(path)) {'''
-replace = '''        if !(judges.is_runs)(path) && !(judges.is_kept)(path) {'''
+find = '''            && !(kept_home_name(name, judges.windows) && (judges.is_kept)(path))'''
+replace = '''            && !(judges.is_kept)(path)'''
 
 [[plant]]
 name = "K3: agy kept ground: a folder in a store is registered as a kept home"
@@ -395,3 +396,59 @@ find = '''    Harness::Agy,
     "windows",'''
 replace = '''    Harness::Agy,
     "none",'''
+
+[[plant]]
+name = "K3: agy without the word that keeps its login in a file is run"
+meant = "an_agy_without_the_word_that_keeps_its_login_in_a_file_is_refused"
+runs = ["ki-lib-machine"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/machine.rs"
+find = '''    if !super::agy_home::knows_file_login(&program)? {
+        return Err(Error::Daemon(super::agy_home::without_file_login(&program)));
+    }
+    if !is_a_folder'''
+replace = '''    if false {
+        return Err(Error::Daemon(super::agy_home::without_file_login(&program)));
+    }
+    if !is_a_folder'''
+
+[[plant]]
+name = "K3: the word is looked for only within one read of the program"
+meant = "a_program_is_known_to_keep_its_login_in_a_file_by_a_word_of_its_bytes"
+runs = ["ki-lib-agy-home"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/agy_home.rs"
+find = '''        let keep = held.len().min(word.len() - 1);'''
+replace = '''        let keep = 0;'''
+
+[[plant]]
+name = "K3: agy's hooks on Windows are single-quoted for a shell cmd.exe is not"
+meant = "on_windows_a_hook_is_double_quoted_for_cmd_exe_and_a_word_it_would_read_as_its_own_is_refused"
+runs = ["ki-harness-agy-install"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/install.rs"
+find = '''        let command = if windows {'''
+replace = '''        let command = if windows && false {'''
+
+[[plant]]
+name = "K3: agy's hook takes a word cmd.exe would read as its own"
+meant = "on_windows_a_hook_is_double_quoted_for_cmd_exe_and_a_word_it_would_read_as_its_own_is_refused"
+runs = ["ki-harness-agy-install"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/shared/shell.rs"
+find = '''matches!(c, '"' | '%' | '^' | '&' | '|' | '<' | '>' | '!')'''
+replace = '''matches!(c, '"')'''
+
+[[plant]]
+name = "K3: agy on Windows is not looked for in its installer's folder"
+meant = "agy_is_found_on_windows_where_its_installer_puts_it_in_local_app_data"
+runs = ["ki-harness-detect"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/detect.rs"
+find = '''        Harness::Agy => &["agy", "bin"],'''
+replace = '''        Harness::Agy => return None,'''

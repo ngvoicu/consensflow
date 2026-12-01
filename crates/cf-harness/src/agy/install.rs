@@ -17,7 +17,7 @@ use serde_json::{json, Map, Value};
 
 use crate::contract::LaunchId;
 use crate::shared::launch_files::launch_folder;
-use crate::shared::shell::cf_hook;
+use crate::shared::shell::{cf_hook, cf_hook_cmd};
 
 /// The events whose payloads the capture hook writes down (agy's hook events, docs/hooks).
 pub(crate) const EVENTS: [&str; 6] = [
@@ -55,19 +55,26 @@ pub(crate) fn rule_text(role: &str, instructions: &str) -> String {
 
 /// The `hooks.json` of a launch: each event runs `cf hook capture <events file> <event>` of the
 /// window's own `cf` (`pane_cf`, in full), which writes the event's payload down and says nothing.
-pub(crate) fn hooks_json(pane_cf: &str, events: &str) -> Value {
+/// On Windows agy runs a hook through `cmd.exe /d /s /c` (read from its binary, 1.5.21), so the
+/// words are double-quoted there and single-quoted for the shell of the others (`windows`).
+pub(crate) fn hooks_json(pane_cf: &str, events: &str, windows: bool) -> Result<Value, String> {
     let mut group = Map::new();
     for event in EVENTS {
+        let command = if windows {
+            cf_hook_cmd(pane_cf, "capture", &[events, event])?
+        } else {
+            cf_hook(pane_cf, "capture", &[events, event])
+        };
         group.insert(
             event.to_owned(),
             json!([{
                 "type": "command",
-                "command": cf_hook(pane_cf, "capture", &[events, event]),
+                "command": command,
                 "timeout": HOOK_SECONDS,
             }]),
         );
     }
-    json!({ GROUP: Value::Object(group) })
+    Ok(json!({ GROUP: Value::Object(group) }))
 }
 
 /// Writes the launch's folder: its role as a rule, its hooks, both private to this user.
@@ -95,7 +102,7 @@ pub(crate) fn write(
         0o600,
     )
     .map_err(said)?;
-    let hooks = serde_json::to_vec_pretty(&hooks_json(pane_cf, &events))
+    let hooks = serde_json::to_vec_pretty(&hooks_json(pane_cf, &events, env.on_windows())?)
         .map_err(|error| error.to_string())?;
     write_file(
         Path::new(&path::join(&[&agents, "hooks.json"])),

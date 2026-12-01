@@ -21,6 +21,29 @@ pub(crate) fn cf_hook(pane_cf: &str, hook: &str, args: &[&str]) -> String {
     command
 }
 
+/// `value` as one word of the line `cmd.exe` is given (`cmd.exe /d /s /c "<line>"`, how agy runs
+/// a hook on Windows, read from its binary): double-quoted. A word with a character `cmd.exe`
+/// would read as its own (`"`, `%`, `^`, `&`, `|`, `<`, `>`, `!`) is refused, as agy itself
+/// refuses to pass it ("can't be passed through cmd.exe"), for a path never has to hold one.
+pub(crate) fn cmd_quote(value: &str) -> Result<String, String> {
+    match value.chars().find(|c| matches!(c, '"' | '%' | '^' | '&' | '|' | '<' | '>' | '!')) {
+        Some(bad) => Err(format!(
+            "{value} holds {bad:?}, which cmd.exe reads as its own and a hook of agy's cannot be given"
+        )),
+        None => Ok(format!("\"{value}\"")),
+    }
+}
+
+/// [`cf_hook`] for a harness whose hooks `cmd.exe` runs (agy's, on Windows).
+pub(crate) fn cf_hook_cmd(pane_cf: &str, hook: &str, args: &[&str]) -> Result<String, String> {
+    let mut command = format!("{} hook {hook}", cmd_quote(pane_cf)?);
+    for arg in args {
+        command.push(' ');
+        command.push_str(&cmd_quote(arg)?);
+    }
+    Ok(command)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
