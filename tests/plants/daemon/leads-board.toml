@@ -203,9 +203,9 @@ replace = """
 """
 
 [[plant]]
-name = "leads board: anybody follows up under a feature"
-meant = "a_follow_up_under_a_done_feature_is_taken_and_only_its_owner_adds_one"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "a_follow_up_under_a_done_feature_is_taken_and_only_its_owner_adds_one"]]
+name = "leads board: anybody adds a task under a feature"
+meant = "only_a_features_owner_adds_to_it"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "only_a_features_owner_adds_to_it"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/features.rs"
 find = "    if by.seat() != Seat::Human {"
