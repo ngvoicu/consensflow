@@ -453,16 +453,12 @@ fn an_older_build_refuses_the_whole_home_with_or_without_a_lead() {
         (
             Some("ledger-newer"),
             format!(
-                "this home was written by a newer ConsensFlow (schema {SCHEMA_VERSION}; this build knows {})",
+                "this home was written by a newer ConsensFlow (schema {LEADS}; this build knows {})",
                 LEADS - 1
             )
         )
     );
-    assert_eq!(
-        version(&db),
-        SCHEMA_VERSION as i64,
-        "and leaves it as it is"
-    );
+    assert_eq!(version(&db), LEADS as i64, "and leaves it as it is");
     // With a lead.
     let home = tempfile::tempdir().expect("a home");
     let file = home.path().join("consensflow.db");
