@@ -430,11 +430,7 @@ pub fn clear_since(
 pub fn sign_in(home: &Path, program: &Path) -> String {
     let (name, value) = super::launcher::AGY_LOGIN_IN_FILE;
     if cfg!(windows) {
-        let home = home.display().to_string().replace('\'', "''");
-        let program = program.display().to_string().replace('\'', "''");
-        format!(
-            "$p='{program}'; if (Select-String -Path $p -SimpleMatch -Quiet -Pattern '{name}') {{ New-Item -ItemType Directory -Force '{home}' | Out-Null; $env:USERPROFILE='{home}'; $env:HOME='{home}'; $env:{name}='{value}'; & $p }} else {{ \"$p does not keep its login in a file: run & '$p' update first, then this again\" }}"
-        )
+        powershell_sign_in(home, program)
     } else {
         let home = quoted(&home.display().to_string());
         let program = quoted(&program.display().to_string());
@@ -450,6 +446,19 @@ pub fn sign_in(home: &Path, program: &Path) -> String {
             "if grep -qaF {name} {program}; then mkdir -p {home} && HOME={home} {name}={value} {confined}{program}; else echo {program} 'does not keep its login in a file: run it with update first, then this again'; fi"
         )
     }
+}
+
+/// The PowerShell form of [`sign_in`]. The program is looked at by `-LiteralPath` (a `[` or `]`
+/// in its path is a character of it, not a wildcard) and `-CaseSensitive` (the exact bytes, as the
+/// Rust scan of the kit's copy reads them), on one absolute path.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn powershell_sign_in(home: &Path, program: &Path) -> String {
+    let (name, value) = super::launcher::AGY_LOGIN_IN_FILE;
+    let home = home.display().to_string().replace('\'', "''");
+    let program = program.display().to_string().replace('\'', "''");
+    format!(
+        "$p='{program}'; if (Select-String -LiteralPath $p -SimpleMatch -CaseSensitive -Quiet -Pattern '{name}') {{ New-Item -ItemType Directory -Force '{home}' | Out-Null; $env:USERPROFILE='{home}'; $env:HOME='{home}'; $env:{name}='{value}'; & $p }} else {{ \"$p does not keep its login in a file: run & '$p' update first, then this again\" }}"
+    )
 }
 
 /// Why no run starts on the kept home `home`, which is missing or holds no login; `program` is the
@@ -537,6 +546,44 @@ pub(crate) mod tests {
             !command.contains(" agy;") && !command.ends_with(" agy"),
             "{command}"
         );
+    }
+
+    /// T-2526, 2: the PowerShell command looks at the program literally and by exact case, so a
+    /// path with `[` `]` is that path and lowercase marker text is not the marker.
+    #[test]
+    fn the_powershell_sign_in_looks_at_the_program_literally_and_by_exact_case() {
+        let command = powershell_sign_in(Path::new("C:/kept"), Path::new("C:/a/test[1].exe"));
+        assert!(
+            command.contains(
+                "Select-String -LiteralPath $p -SimpleMatch -CaseSensitive -Quiet -Pattern 'AGY_CLI_FORCE_FILE_TOKEN_STORAGE'"
+            ),
+            "{command}"
+        );
+    }
+
+    /// The same, run by PowerShell on Windows against fixtures that only print: a bracketed path
+    /// holding the marker is accepted; a file holding only lowercase marker text is refused.
+    #[cfg(windows)]
+    #[test]
+    fn the_powershell_sign_in_accepts_a_bracketed_path_and_refuses_lowercase_marker_text() {
+        let folder = crate::door::made("cf-ps-").unwrap();
+        let word = super::super::launcher::AGY_LOGIN_IN_FILE.0;
+        let run = |name: &str, text: &str| {
+            let program = folder.path().join(name);
+            crate::door::write(&program, text).unwrap();
+            let command = powershell_sign_in(&folder.path().join("kept"), &program)
+                .replace("& $p }", "'started' }");
+            let out = Run::script_in(
+                "powershell.exe",
+                &["-NoProfile", "-NonInteractive", "-Command"],
+                command,
+            )
+            .run()
+            .unwrap();
+            out.stdout
+        };
+        assert!(run("test[1].exe", word).contains("started"));
+        assert!(run("lower.exe", &word.to_lowercase()).contains("does not keep its login"));
     }
 
     /// T-2524, 2: the sign-in command starts a program only when its bytes carry the word that

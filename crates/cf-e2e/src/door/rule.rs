@@ -697,6 +697,12 @@ const WAIVERS: &[(&str, &str, Class, &str)] = &[
         "an offline fixture's own script, started through `Run::fixture_script`",
     ),
     (
+        "src/live/agy_home.rs",
+        "the_powershell_sign_in_accepts_a_bracketed_path_and_refuses_lowercase_marker_text",
+        Class::Operation,
+        "a script of the kit's own or a fixture's, started through `Run::script_in`",
+    ),
+    (
         "tests/live_terminal.rs",
         "console_hosts",
         Class::Operation,
