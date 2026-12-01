@@ -555,7 +555,8 @@ mod jobs {
             let named = unproved_under(&all, identity);
             if named
                 .iter()
-                .any(|(one, _)| one.command.contains("ping -n 29"))
+                // `cmd` gives its ping the line `ping  -n 29 127.0.0.1`, two spaces in it.
+                .any(|(one, _)| one.command.contains("-n 29 127.0.0.1"))
             {
                 found = Some((descending_from(&all, identity), named));
                 break;
