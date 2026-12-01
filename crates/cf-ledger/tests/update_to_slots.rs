@@ -44,7 +44,7 @@ const TRIES: [&str; 11] = [
     "retry_hold",
     "turn_retry_at",
     "added_by_id",
-    // And the copy's and the feature's (0050).
+    // And the copy's and the feature's (0051).
     "copy_id",
     "here",
     "brought_head",

@@ -1,4 +1,4 @@
-# Leads step 16 (T-2484): the copy's rows and the feature's (migration 0050) and who works where:
+# Leads step 16 (T-2484): the copy's rows and the feature's (migration 0051) and who works where:
 # each plant is a bug the test it names was written for.
 
 [[plant]]
@@ -213,7 +213,7 @@ name = "leads copies: a session changes folder"
 meant = "a_sessions_copy_is_never_changed_given_or_taken"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_sessions_copy_is_never_changed_given_or_taken"]]
 [[plant.edit]]
-file = "crates/cf-ledger/migrations/0050.sql"
+file = "crates/cf-ledger/migrations/0051.sql"
 find = "  WHEN NEW.copy_id IS NOT OLD.copy_id\n  BEGIN"
 replace = "  WHEN NEW.copy_id IS NOT OLD.copy_id AND OLD.copy_id IS NULL\n  BEGIN"
 
@@ -222,7 +222,7 @@ name = "leads copies: a named copy's base changes"
 meant = "a_copy_is_named_once_and_keeps_where_it_is_brought_into"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_copy_is_named_once_and_keeps_where_it_is_brought_into"]]
 [[plant.edit]]
-file = "crates/cf-ledger/migrations/0050.sql"
+file = "crates/cf-ledger/migrations/0051.sql"
 find = "BEFORE UPDATE OF folder, branch, base, named_at ON copy"
 replace = "BEFORE UPDATE OF folder, branch, named_at ON copy"
 
@@ -231,7 +231,7 @@ name = "leads copies: a copy's target changes"
 meant = "a_copy_is_named_once_and_keeps_where_it_is_brought_into"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_copy_is_named_once_and_keeps_where_it_is_brought_into"]]
 [[plant.edit]]
-file = "crates/cf-ledger/migrations/0050.sql"
+file = "crates/cf-ledger/migrations/0051.sql"
 find = "  WHEN NEW.into_copy_id IS NOT OLD.into_copy_id\n"
 replace = "  WHEN NEW.into_copy_id IS NULL\n"
 
@@ -240,7 +240,7 @@ name = "leads copies: a check's words change with its evidence"
 meant = "a_landing_and_a_check_are_kept_as_they_happened"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_landing_and_a_check_are_kept_as_they_happened"]]
 [[plant.edit]]
-file = "crates/cf-ledger/migrations/0050.sql"
+file = "crates/cf-ledger/migrations/0051.sql"
 find = "AND NEW.result IS OLD.result AND NEW.by_id IS OLD.by_id AND NEW.words IS OLD.words\n"
 replace = "AND NEW.result IS OLD.result AND NEW.by_id IS OLD.by_id\n"
 
@@ -249,7 +249,7 @@ name = "leads copies: a project with an old review cannot be deleted"
 meant = "a_project_with_copies_a_feature_and_a_check_deletes_whole"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_project_with_copies_a_feature_and_a_check_deletes_whole"]]
 [[plant.edit]]
-file = "crates/cf-ledger/migrations/0050.sql"
+file = "crates/cf-ledger/migrations/0051.sql"
 find = "WHEN NOT (OLD.evidence_task_id IS NOT NULL AND NEW.evidence_task_id IS NULL"
 replace = "WHEN NOT (0"
 
@@ -258,7 +258,7 @@ name = "leads copies: a landing's row is deleted"
 meant = "a_landing_and_a_check_go_only_with_their_feature"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_landing_and_a_check_go_only_with_their_feature"]]
 [[plant.edit]]
-file = "crates/cf-ledger/migrations/0050.sql"
+file = "crates/cf-ledger/migrations/0051.sql"
 find = "CREATE TRIGGER feature_landing_stays BEFORE DELETE ON feature_landing\n  WHEN EXISTS"
 replace = "CREATE TRIGGER feature_landing_stays BEFORE DELETE ON feature_landing\n  WHEN NOT EXISTS"
 
@@ -267,7 +267,7 @@ name = "leads copies: a check's row is deleted"
 meant = "a_landing_and_a_check_go_only_with_their_feature"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_landing_and_a_check_go_only_with_their_feature"]]
 [[plant.edit]]
-file = "crates/cf-ledger/migrations/0050.sql"
+file = "crates/cf-ledger/migrations/0051.sql"
 find = "CREATE TRIGGER feature_check_stays BEFORE DELETE ON feature_check\n  WHEN EXISTS"
 replace = "CREATE TRIGGER feature_check_stays BEFORE DELETE ON feature_check\n  WHEN NOT EXISTS"
 
@@ -276,7 +276,7 @@ name = "leads copies: a project's delete reads every task once for each task"
 meant = "a_large_project_with_no_copy_deletes_quickly"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_large_project_with_no_copy_deletes_quickly"]]
 [[plant.edit]]
-file = "crates/cf-ledger/migrations/0050.sql"
+file = "crates/cf-ledger/migrations/0051.sql"
 find = "CREATE INDEX task_of_task ON task (of_task) WHERE of_task IS NOT NULL;\n"
 replace = ""
 
@@ -285,7 +285,7 @@ name = "leads copies: a session's copy has no index"
 meant = "every_new_reference_has_an_index"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "every_new_reference_has_an_index"]]
 [[plant.edit]]
-file = "crates/cf-ledger/migrations/0050.sql"
+file = "crates/cf-ledger/migrations/0051.sql"
 find = "CREATE INDEX participant_copy ON participant (copy_id) WHERE copy_id IS NOT NULL;\n"
 replace = ""
 
@@ -303,7 +303,7 @@ name = "leads copies: the history of carried paths can be cut"
 meant = "a_copys_history_of_carried_paths_only_grows"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_copys_history_of_carried_paths_only_grows"]]
 [[plant.edit]]
-file = "crates/cf-ledger/migrations/0050.sql"
+file = "crates/cf-ledger/migrations/0051.sql"
 find = "WHERE had.value NOT IN (SELECT value FROM json_each(NEW.carried_ever)))"
 replace = "WHERE had.value IS NULL)"
 
@@ -312,7 +312,7 @@ name = "leads copies: a landing is replaced"
 meant = "a_landing_and_a_check_are_never_written_over"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_landing_and_a_check_are_never_written_over"]]
 [[plant.edit]]
-file = "crates/cf-ledger/migrations/0050.sql"
+file = "crates/cf-ledger/migrations/0051.sql"
 find = "WHEN EXISTS (SELECT 1 FROM feature_landing WHERE id = NEW.id)"
 replace = "WHEN NEW.id IS NULL"
 
@@ -321,7 +321,7 @@ name = "leads copies: a check is replaced"
 meant = "a_landing_and_a_check_are_never_written_over"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_landing_and_a_check_are_never_written_over"]]
 [[plant.edit]]
-file = "crates/cf-ledger/migrations/0050.sql"
+file = "crates/cf-ledger/migrations/0051.sql"
 find = "WHEN EXISTS (SELECT 1 FROM feature_check WHERE id = NEW.id)"
 replace = "WHEN NEW.id IS NULL"
 
@@ -330,7 +330,7 @@ name = "leads copies: a copy is replaced"
 meant = "a_copy_keeps_where_it_starts_from_and_that_it_was_named"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_copy_keeps_where_it_starts_from_and_that_it_was_named"]]
 [[plant.edit]]
-file = "crates/cf-ledger/migrations/0050.sql"
+file = "crates/cf-ledger/migrations/0051.sql"
 find = "WHEN EXISTS (SELECT 1 FROM copy WHERE id = NEW.id)"
 replace = "WHEN NEW.id IS NULL"
 
@@ -339,7 +339,7 @@ name = "leads copies: a copy's source copy changes"
 meant = "a_copy_keeps_where_it_starts_from_and_that_it_was_named"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_copy_keeps_where_it_starts_from_and_that_it_was_named"]]
 [[plant.edit]]
-file = "crates/cf-ledger/migrations/0050.sql"
+file = "crates/cf-ledger/migrations/0051.sql"
 find = "WHEN NEW.from_copy_id IS NOT OLD.from_copy_id OR"
 replace = "WHEN"
 
@@ -348,7 +348,7 @@ name = "leads copies: a copy's start changes"
 meant = "a_copy_keeps_where_it_starts_from_and_that_it_was_named"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_copy_keeps_where_it_starts_from_and_that_it_was_named"]]
 [[plant.edit]]
-file = "crates/cf-ledger/migrations/0050.sql"
+file = "crates/cf-ledger/migrations/0051.sql"
 find = " OR NEW.start_from IS NOT OLD.start_from\n"
 replace = "\n"
 
@@ -357,7 +357,7 @@ name = "leads copies: a naming is taken back"
 meant = "a_copy_keeps_where_it_starts_from_and_that_it_was_named"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_copy_keeps_where_it_starts_from_and_that_it_was_named"]]
 [[plant.edit]]
-file = "crates/cf-ledger/migrations/0050.sql"
+file = "crates/cf-ledger/migrations/0051.sql"
 find = "\n        OR NEW.named_at IS NOT OLD.named_at)"
 replace = ")"
 

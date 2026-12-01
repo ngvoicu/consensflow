@@ -3,7 +3,7 @@
 
 use std::fs;
 
-use cf_ledger::testing::undo_migration_0050;
+use cf_ledger::testing::undo_migration_0051;
 use cf_ledger::{migrate, open_ledger, Ledger, NewTask, Options, MIGRATIONS, SCHEMA_VERSION};
 use rusqlite::Connection;
 use serde_json::{json, Value};
@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use crate::fixture::{numbers, world};
 
 /// The step's migration is the 50th.
-pub const COPIES: usize = 50;
+pub const COPIES: usize = 51;
 
 /// A ledger as the build before left it, with what a populated one holds: two projects (one
 /// with a lead), members, a backup, a session, tasks in several states with needs, messages,
@@ -281,7 +281,7 @@ fn the_undo_is_the_predecessors_schema_object_by_object() {
     let tables = tables_of(&db);
     let rows = every_row(&db, &tables);
     migrate(&db, &MIGRATIONS[..COPIES]).expect("migrated");
-    undo_migration_0050(&db).expect("undone");
+    undo_migration_0051(&db).expect("undone");
     db.execute_batch(&format!("PRAGMA user_version = {}", COPIES - 1))
         .expect("the predecessor's version");
     assert_eq!(schema(&db, "'table', 'index', 'trigger'"), wanted);
@@ -340,7 +340,7 @@ fn a_rich_ledger_migrates_with_no_difference_in_a_row_or_a_view() {
     w.ledger.close_in_place().expect("closed");
 
     let raw = Connection::open(&file).expect("opens");
-    undo_migration_0050(&raw).expect("undone");
+    undo_migration_0051(&raw).expect("undone");
     raw.execute_batch(&format!("PRAGMA user_version = {}", COPIES - 1))
         .expect("the predecessor's version");
     let tables = tables_of(&raw);

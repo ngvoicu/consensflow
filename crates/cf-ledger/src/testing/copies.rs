@@ -5,7 +5,7 @@ use rusqlite::{params, OptionalExtension};
 
 use crate::Ledger;
 
-/// The tables, triggers and indexes migration 0050 made.
+/// The tables, triggers and indexes migration 0051 made.
 pub(super) const MADE: [&str; 30] = [
     "copy",
     "feature",
@@ -39,7 +39,7 @@ pub(super) const MADE: [&str; 30] = [
     "feature_check_evidence",
 ];
 
-/// Each column migration 0050 added: its table, its name and its text as the migration wrote
+/// Each column migration 0051 added: its table, its name and its text as the migration wrote
 /// it, which SQLite puts into the table's own after a comma.
 pub(super) fn added() -> Vec<(&'static str, &'static str, &'static str)> {
     let migration = crate::MIGRATIONS
@@ -67,13 +67,13 @@ fn run(ledger: &Ledger, sql: &str, values: impl rusqlite::Params) {
     assert!(changed > 0, "{sql}: no row");
 }
 
-/// Whether the schema object `name` is one migration 0050 made, and not a column it added.
-pub fn made_by_0050(name: &str) -> bool {
+/// Whether the schema object `name` is one migration 0051 made, and not a column it added.
+pub fn made_by_0051(name: &str) -> bool {
     MADE.contains(&name)
 }
 
-/// The text of table `table` as it was before migration 0050 added its columns to it.
-pub fn before_0050(table: &str, sql: &str) -> String {
+/// The text of table `table` as it was before migration 0051 added its columns to it.
+pub fn before_0051(table: &str, sql: &str) -> String {
     added()
         .into_iter()
         .filter(|(added_to, _, _)| *added_to == table)

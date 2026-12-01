@@ -12,7 +12,7 @@ use serde_json::json;
 
 use crate::model::LedgerError;
 
-pub const MIGRATIONS: [&str; 50] = [
+pub const MIGRATIONS: [&str; 51] = [
     include_str!("../migrations/0001.sql"),
     include_str!("../migrations/0002.sql"),
     include_str!("../migrations/0003.sql"),
@@ -63,6 +63,7 @@ pub const MIGRATIONS: [&str; 50] = [
     include_str!("../migrations/0048.sql"),
     include_str!("../migrations/0049.sql"),
     include_str!("../migrations/0050.sql"),
+    include_str!("../migrations/0051.sql"),
 ];
 
 pub const SCHEMA_VERSION: usize = MIGRATIONS.len();

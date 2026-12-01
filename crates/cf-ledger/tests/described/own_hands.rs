@@ -33,7 +33,7 @@ fn migration_0038_keeps_the_0037_ledger_and_defaults_every_project_off() {
     // account hold's closed form (0048).
     migrate(&db, &MIGRATIONS).unwrap();
     let latest = tables.map(|table| rows(&db, &format!("SELECT * FROM {table} ORDER BY rowid")));
-    // Every project also gains (0050) the switch of copies, off, and no build folder.
+    // Every project also gains (0051) the switch of copies, off, and no build folder.
     assert_eq!(
         latest[0],
         after[0]
@@ -50,7 +50,7 @@ fn migration_0038_keeps_the_0037_ledger_and_defaults_every_project_off() {
     );
     assert_eq!(&latest[2..3], &after[2..3]);
     // Every task also gains the count of its tries in a row (0047), reading zero, and no
-    // retry hold, (0049) no one who added it, and (0050) no copy, not `--here`, nothing
+    // retry hold, (0049) no one who added it, and (0051) no copy, not `--here`, nothing
     // brought, no other task's copy and no feature.
     assert_eq!(
         latest[3],
