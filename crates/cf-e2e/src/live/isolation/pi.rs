@@ -16,7 +16,7 @@
 //! neither the key nor a variable's name is said.
 //!
 //! **No renewal.** The kit starts no Pi on an account's own folder: a login that runs short is
-//! refused, in fixed words ([`PiSaid::Short`]); the person renews it by running `pi` once.
+//! refused, in fixed words ([`PiSaid::Short`]); the person renews it by sending one message on that provider in `pi`.
 
 use std::time::Duration;
 
@@ -139,6 +139,9 @@ pub fn seed(
             let remaining = Duration::from_millis(u64::try_from(ends - now).unwrap_or(0));
             if remaining < left {
                 return Err(PiSaid::Short {
+                    provider: catalog
+                        .provider(provider)
+                        .ok_or(PiSaid::ModelNotInCatalog)?,
                     left: remaining,
                     needs: left,
                 });

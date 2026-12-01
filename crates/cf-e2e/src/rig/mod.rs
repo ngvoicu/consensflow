@@ -218,6 +218,12 @@ impl Config {
         self
     }
 
+    /// The homes a rig built of this runs on, for a test of what they come to.
+    #[cfg(all(test, unix))]
+    pub(crate) fn isolated_homes(&self) -> &[Arc<dyn HarnessHome>] {
+        &self.isolated
+    }
+
     /// With the report of a rig a case leaves unclosed kept in `folder`, not beside
     /// the rig's home in the machine's temp folder: for a rig whose windows are a
     /// real harness's, whose screens the person's login drew and no masker is sure
@@ -1092,6 +1098,8 @@ impl Drop for Rig {
         // what the run did in the person's setup, which the homes say loudly.
         let _ = self.finish_homes();
         if !self.keep_root {
+            // A login copy in the rig's home (Muse's) goes by its path first.
+            crate::live::copies::end(&crate::live::copies::below(&self.root));
             let _ = crate::door::Door::of_run().remove_made(&self.root);
         }
     }

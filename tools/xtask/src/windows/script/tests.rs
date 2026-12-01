@@ -405,7 +405,7 @@ fn a_run_on_an_unmarked_machine_gives_its_command_no_test_machine_marker() {
 
 #[test]
 fn a_run_tells_its_command_which_machine_it_is_on_before_the_steps_and_the_command_run() {
-    // The live kit renews the logins of Claude Code and Pi on a machine that has this variable,
+    // The live kit renews Claude Code's login on a machine that has this variable,
     // and nowhere else (T-1067): nothing but this runner sets it, so it is the signal that a
     // program was started on a machine that is there to test on.
     let text = script(&BUILD, "npm run test:integration", &[]);

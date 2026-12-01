@@ -960,6 +960,63 @@ fn a_harness_the_run_is_told_to_do_without_is_left_out_of_every_seat_though_the_
 
 /// T-931 P2-2: a run with no home to look for a login in cannot run a harness, as
 /// `installed` refuses it; it is not taken for one that can.
+/// T-2462 finding 15 and T-2471: a machine lacks Pi where Node or npm is not there, with nothing
+/// of the home looked at then, or where its login file keeps no entry for the provider of the run's
+/// Pi model, so that a rotating-seat run leaves Pi out. That read of the login file is the run's
+/// one: the install takes it and opens it no more.
+#[cfg(unix)]
+#[test]
+fn whether_a_machine_lacks_pi_asks_for_node_npm_and_the_providers_login() {
+    const OPENAI: &str = "openai/gpt-5.6-luna";
+    let all_there = |_: &str| None;
+    let no_environment = |name: &str| -> Option<String> {
+        panic!("{name} was asked of the environment for Pi");
+    };
+    let no_npm = |program: &str| (program == "npm").then(|| "no npm".to_owned());
+    assert_eq!(
+        lacks_with(Harness::Pi, &no_npm, &no_environment, false, OPENAI),
+        Some(crate::live::pi_said::PiSaid::NoProgram { program: "npm" }.to_string())
+    );
+    // A decoy home whose login file holds `auth`, where one is given: one home a run, for a run
+    // reads its login file once.
+    let decoy = |auth: Option<&str>| {
+        let home = crate::door::made("t-pi-owner-").unwrap();
+        if let Some(auth) = auth {
+            crate::door::write(home.path().join(".pi/agent/auth.json"), auth).unwrap();
+        }
+        home
+    };
+    let lacks = |home: &crate::door::Made, model: &str| {
+        let var = |name: &str| (name == "HOME").then(|| home.path().display().to_string());
+        lacks_with(Harness::Pi, &all_there, &var, false, model)
+    };
+    let none = lacks(&decoy(None), OPENAI).expect("no login at all");
+    assert!(none.starts_with("Pi keeps no login"), "{none}");
+    let anothers = r#"{"openrouter":{"type":"api_key","key":"sk-or-decoy-key"}}"#;
+    assert!(lacks(&decoy(Some(anothers)), OPENAI)
+        .expect("another's")
+        .starts_with("Pi keeps no login"));
+    assert_eq!(lacks(&decoy(Some(anothers)), "openrouter/x"), None);
+    // Found, asked again, then installed: one open of the login file in all.
+    let home = decoy(Some(
+        r#"{"openai":{"type":"api_key","key":"sk-decoy-openai-key"}}"#,
+    ));
+    super::super::isolation::LOGIN_OPENS.with(|opens| opens.set(0));
+    assert_eq!(lacks(&home, OPENAI), None);
+    assert_eq!(lacks(&home, OPENAI), None);
+    Isolation::pi_before_on(
+        home.path(),
+        home.path().join(".pi/agent"),
+        &[OPENAI.to_owned()],
+        Duration::from_secs(3600),
+    )
+    .unwrap();
+    assert_eq!(
+        super::super::isolation::LOGIN_OPENS.with(std::cell::Cell::get),
+        1
+    );
+}
+
 #[test]
 fn a_harness_with_no_home_to_log_in_at_is_one_the_machine_lacks() {
     let why = login_lacks(Harness::Muse, None, None, false).expect("lacking");
@@ -1145,5 +1202,61 @@ fn a_pi_key_charged_by_use_is_taken_only_where_the_case_named_its_model() {
     assert_eq!(
         own.to_string(),
         "The kit's Pi runs on Pi's own `openai` login, an OAuth login"
+    );
+}
+
+/// T-2471 finding 3: the owner's guard lives until the rig is torn down, a case that is its own
+/// home included (`live_pi_parity`): its end look and its line come when the rig's homes are
+/// finished, and a change made meanwhile is in it.
+#[cfg(unix)]
+#[test]
+fn a_case_on_its_own_home_keeps_the_owners_guard_until_the_rig_ends() {
+    let home = crate::door::made("t-pi-owner-").unwrap();
+    crate::door::write(
+        home.path().join(".pi/agent/auth.json"),
+        r#"{"openrouter":{"type":"api_key","key":"sk-or-decoy-key"}}"#,
+    )
+    .unwrap();
+    let model = "openrouter/x".to_owned();
+    let lasting = std::time::Duration::from_secs(3600);
+    let recording = crate::live::own_pi::tests::Recording::new();
+    let (config, said) = crate::live::capturing(|| {
+        let before = Isolation::pi_before_on(
+            home.path(),
+            home.path().join(".pi/agent"),
+            std::slice::from_ref(&model),
+            lasting,
+        )
+        .unwrap();
+        let installed = installed_with(
+            || Ok(std::sync::Arc::clone(&recording.own)),
+            before,
+            home.path(),
+            crate::door::source::Source::from(home.path()),
+            model.clone(),
+            lasting,
+        )
+        .unwrap()
+        .on_own_home();
+        let config = rig(std::slice::from_ref(&installed), "stand-in");
+        drop(installed);
+        config
+    });
+    assert!(
+        !said.iter().any(|line| line.contains("guard found")),
+        "the guard's line came before the rig ended: {said:?}"
+    );
+    crate::door::write(home.path().join(".pi/agent/settings.json"), "meanwhile").unwrap();
+    let ended: Vec<String> = config
+        .isolated_homes()
+        .iter()
+        .filter_map(|home| home.finish().err())
+        .map(|failed| failed.to_string())
+        .collect();
+    assert!(
+        ended
+            .iter()
+            .any(|failed| failed.contains("settings.json was made")),
+        "{ended:?}"
     );
 }

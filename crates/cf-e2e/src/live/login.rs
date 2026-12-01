@@ -507,6 +507,13 @@ struct Made {
     folder: crate::door::Made,
 }
 
+impl Drop for Made {
+    /// The login copy goes first, by its path, and the folder after it (T-2473).
+    fn drop(&mut self) {
+        super::copies::end(&[self.folder.path().join(".credentials.json")]);
+    }
+}
+
 /// What lets a login renew itself, and is never given to a run's copy: the refresh token and when it
 /// ends. A copy that holds only the access token cannot renew it, so it cannot use up the refresh
 /// token the machine keeps (T-1067, measured on zeewin2: Claude Code 2.1.316 runs on such a copy,
@@ -892,6 +899,7 @@ impl Login {
         let copy = without_renewal(&oauth);
         let credentials = json!({ "claudeAiOauth": copy }).to_string();
         write_private(&folder.path().join(".credentials.json"), &credentials)?;
+        super::copies::made(&folder.path().join(".credentials.json"));
         write_private(&folder.path().join(".claude.json"), CLAUDE_JSON)?;
         // The live folders trusted as the owner's own config trusts them (T-629).
         self.seed_trust(folder.path())?;

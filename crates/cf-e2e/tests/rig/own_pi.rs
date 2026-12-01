@@ -6,9 +6,14 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
+use cf_e2e::live::ask;
 use cf_e2e::live::ground::{Base, Looks, Root};
+use cf_e2e::live::machine::Installed;
 use cf_e2e::live::own_pi::{pin, OwnPi, OwnPiHome};
+use cf_e2e::live::window::{Member, Open};
+use cf_e2e::live::{Harness, Log};
 use cf_e2e::rig::Rig;
 use serde_json::json;
 
@@ -92,6 +97,96 @@ fn the_daemons_model_read_and_its_refresh_start_the_runs_pi_in_its_ground() -> O
         closed.contains("A refresh of Pi's catalogs was asked in a kit run"),
         "{closed}"
     );
+    Ok(())
+}
+
+/// Row 12, the rig's own call (T-2463's note): a rig of the run's Pi whose daemon is given a
+/// variable that configures npm or preloads code into Node is refused before the daemon starts, so
+/// no Pi is started either.
+#[test]
+fn a_pi_rig_whose_daemon_is_given_npm_config_or_a_node_preload_is_refused() -> Outcome {
+    let (_made, own, log) = run_pi()?;
+    for (name, words) in [
+        (
+            "npm_config_prefix",
+            "a variable that configures npm is given",
+        ),
+        (
+            "NODE_OPTIONS",
+            "a variable that preloads code into Node is given",
+        ),
+    ] {
+        let Err(refused) = Rig::start(
+            config()
+                .isolated(Arc::new(OwnPiHome(Arc::clone(&own))))
+                .also_on_path(own.bin())
+                .var("PI_OFFLINE", "1")
+                .daemon_var(name, "/somewhere"),
+        ) else {
+            panic!("a rig started whose daemon was given {name}");
+        };
+        let refused = refused.to_string();
+        assert!(
+            refused.contains("the daemon of a run with a Pi is not started")
+                && refused.contains(words),
+            "{name}: {refused:?}"
+        );
+        assert!(!refused.contains("somewhere"), "{refused}");
+    }
+    assert_eq!(lines(&log), Vec::<String>::new());
+    Ok(())
+}
+
+/// A Pi member's window opens on the run's Pi: asking how a harness reads a paste starts nothing,
+/// and needs no launcher (T-2471, on main since the kit's own Pi: the question carries no
+/// environment and was refused as a start of Pi's).
+#[test]
+fn a_pi_members_window_opens_on_the_runs_pi() -> Outcome {
+    ask::prepare()?;
+    let (_made, own, log) = run_pi()?;
+    let rig = Rig::start(
+        config()
+            .isolated(Arc::new(OwnPiHome(Arc::clone(&own))))
+            .also_on_path(own.bin())
+            .var("PI_OFFLINE", "1"),
+    )?;
+    let home = rig.var("HOME").unwrap_or_default().to_owned();
+    let install = Installed::at(Harness::Pi, own.launcher(), &home);
+    let window = Open::new(&rig, &install, "member", "member-pi")
+        .agent(json!({ "kind": "pi" }))
+        .member(Member::new("worker", "# ConsensFlow worker\nSay hello."))
+        .open(&Log::new("live member"))?;
+    let argv = window.argv().to_vec();
+    assert!(argv[0].ends_with("pi"), "{argv:?}");
+    // The run's Pi was started in its window, by the product's own launch.
+    rig.wait_for("the run's Pi to start", Duration::from_secs(30), || {
+        Ok(!lines(&log).is_empty())
+    })?;
+    window.kill();
+    drop(window);
+    rig.close()?;
+    Ok(())
+}
+
+/// T-2473: a question that reads a screen or a snapshot of Pi's starts nothing and looks for no
+/// launcher: what a screen asks of folder trust, what its input box holds and what an unsent look
+/// licenses, each asked with no environment.
+#[test]
+fn a_question_that_reads_a_screen_of_pis_needs_no_pi() -> Outcome {
+    ask::prepare()?;
+    let screen = json!(["", "> "]);
+    let snapshot = json!({
+        "ok": true, "unsent": true, "typed": 4, "bottom": screen, "seen": "00000000000000aa",
+        "cursor": { "row": 1, "col": 2 },
+    });
+    for body in [
+        json!({ "op": "trust", "kind": "pi", "screen": screen }),
+        json!({ "op": "input_box", "kind": "pi", "screen": screen, "cursor": null }),
+        json!({ "op": "unsent", "kind": "pi", "snapshot": snapshot }),
+    ] {
+        ask::question(&body)
+            .map_err(|refused| cf_e2e::Error::Daemon(format!("{}: {refused}", body["op"])))?;
+    }
     Ok(())
 }
 

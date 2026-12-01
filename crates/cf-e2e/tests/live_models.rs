@@ -259,7 +259,7 @@ fn each_harness_lists_its_models_with_no_model_turn_and_no_login_of_the_owner_s_
         });
         let kept = installed.finish_homes();
         drop(installed);
-        let removed = cf_e2e::door::Door::of_run().remove_made(&scratch);
+        let removed = taken_away(&scratch);
         // The run's Pi's folders are no path outside its root to say (K4 section 6).
         log.say(format!(
             "{}: its throwaway{} removed: {}",
@@ -269,7 +269,7 @@ fn each_harness_lists_its_models_with_no_model_turn_and_no_login_of_the_owner_s_
             } else {
                 format!(" {}", scratch.display())
             },
-            removed.is_gone()
+            removed
         ));
         checks.push(Check::new(
             harness.name(),
@@ -294,6 +294,16 @@ fn each_harness_lists_its_models_with_no_model_turn_and_no_login_of_the_owner_s_
     concluded
 }
 
+/// Takes the scratch folder `scratch` away, where it is still there, and says whether it is gone,
+/// whoever took it: the run's Pi takes its root, the scratch with it, before this is asked (T-2468).
+fn taken_away(scratch: &Path) -> bool {
+    cf_e2e::door::Door::of_run().remove_made(scratch);
+    matches!(
+        cf_e2e::door::reads::symlink_metadata(scratch),
+        Err(failed) if failed.kind() == std::io::ErrorKind::NotFound
+    )
+}
+
 /// What the run says of a read of `harness` that failed with `failed`: for Pi, a refusal of the
 /// kit's own is its own fixed sentence, which says which gate stopped the run, and any other
 /// failure (what the helper or Pi said) is the fixed sentence of a read that gave no list, never
@@ -315,6 +325,28 @@ mod tests {
 
     /// A harness whose plan names only its own folder (Codex's `CODEX_HOME`) is read on the run's
     /// own home for the rest, never the caller's `HOME`, profile, AppData or XDG folders.
+    /// T-2468: the run's Pi takes its root, the scratch with it, before the suite takes the
+    /// scratch away, and the line said `removed: false` of a folder that was gone.
+    #[test]
+    fn a_scratch_that_is_gone_already_is_said_as_removed() {
+        let root = cf_e2e::door::made("t-").unwrap();
+        let scratch = cf_e2e::door::made_in(root.path(), "pi-").unwrap().hand_on();
+        assert!(cf_e2e::door::Door::of_run()
+            .remove_made(root.path())
+            .is_gone());
+        assert!(
+            taken_away(&scratch),
+            "a folder that is gone is said as not removed"
+        );
+        // One still there is taken, and one the run did not make stays and is said as there.
+        let root = cf_e2e::door::made("t-").unwrap();
+        let scratch = cf_e2e::door::made_in(root.path(), "pi-").unwrap().hand_on();
+        assert!(taken_away(&scratch) && !scratch.exists());
+        let not_made = root.path().join("not-made");
+        cf_e2e::door::make_dir(&not_made).unwrap();
+        assert!(!taken_away(&not_made) && not_made.exists());
+    }
+
     #[test]
     fn a_read_whose_plan_names_only_its_own_folder_has_no_home_of_the_callers() {
         let machine = |name: &str| match name {

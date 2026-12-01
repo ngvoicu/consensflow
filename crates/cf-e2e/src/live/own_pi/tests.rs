@@ -629,6 +629,59 @@ fn a_failed_version_read_keeps_pis_code_and_streams_masked_in_the_report_folder(
     assert!(!kept.contains("T2459MARK"), "{kept}");
 }
 
+/// T-2462 finding 16: an install that fails at its version read, after the guard's first look,
+/// ends the run on the guard's line, though no home of Pi's was made.
+#[test]
+fn a_version_read_that_fails_ends_the_run_on_the_guards_line() {
+    // A decoy home of the test's own, inside its stand-in run, which the guard looks at.
+    let home = crate::door::made("t-pi-owner-").unwrap();
+    crate::door::write(
+        home.path().join(".pi/agent/auth.json"),
+        "{\"openrouter\":{\"type\":\"api_key\",\"key\":\"sk-or-decoy-key\"}}",
+    )
+    .unwrap();
+    let (made, base) = test_base();
+    let root = Root::made_in(&base, "t-pi-root").unwrap();
+    let script = made.path().join("cli.sh");
+    crate::door::write(&script, "echo 0.0.1\nexit 3\n").unwrap();
+    let model = "openrouter/x".to_owned();
+    let lasting = std::time::Duration::from_secs(3600);
+    let reports = made.path().join("reports");
+    let (failed, said) = crate::live::capturing(|| {
+        crate::live::pi_kept::keeping_in(&reports, || {
+            let before = crate::live::isolation::Isolation::pi_before_on(
+                home.path(),
+                home.path().join(".pi/agent"),
+                std::slice::from_ref(&model),
+                lasting,
+            )
+            .unwrap();
+            crate::live::machine::installed_with(
+                || {
+                    let own =
+                        OwnPi::with_launcher(pin(), root.clone(), Path::new("/bin/sh"), &script)?;
+                    OwnPi::say_its_version(&own)?;
+                    Ok(own)
+                },
+                before,
+                home.path(),
+                crate::door::source::Source::from(home.path()),
+                model.clone(),
+                lasting,
+            )
+            .map(|_| ())
+            .unwrap_err()
+            .to_string()
+        })
+    });
+    assert!(failed.contains("did not say"), "{failed}");
+    let guard: Vec<&String> = said
+        .iter()
+        .filter(|line| line.contains("the guard found the owner's Pi folder as it was"))
+        .collect();
+    assert_eq!(guard.len(), 1, "{said:?}");
+}
+
 /// T-2455 finding 14: with `--keep` the run's Pi root stays, marked kept so that no sweep takes it,
 /// and no copy of a login is left in it: the windows' home and the install's own login are gone.
 #[test]
@@ -654,6 +707,120 @@ fn a_kept_pi_root_is_marked_kept_and_holds_no_copy_of_a_login() {
     crate::door::Door::of_run().remove_left_pi_root(&kept, true);
     assert!(kept.is_dir(), "the sweep took a kept root");
     assert!(crate::door::Door::of_run().remove_made(&kept).is_gone());
+}
+
+/// A root as a failed step leaves it, for `--keep`: a windows' home holding a login copy, a file
+/// of the step's own beside the kit's, and the program's.
+fn a_root_to_keep() -> (crate::door::Made, Root, PathBuf) {
+    let (made, base) = test_base();
+    let root = Root::made_in(&base, crate::live::ground::PREFIX).unwrap();
+    let home = crate::door::made_in(root.path(), crate::live::isolation::PREFIX).unwrap();
+    crate::door::write(home.path().join("pi/agent/auth.json"), "{\"openai\":{}}").unwrap();
+    let home = home.hand_on();
+    crate::door::write(root.path().join("program/release.json"), "{}").unwrap();
+    crate::door::write(root.path().join("npm/cache/index"), "tarball bytes").unwrap();
+    (made, root, home)
+}
+
+/// T-2471 finding 2: a clean-up that cannot list the root is a failure, not an empty one.
+#[test]
+fn a_root_that_cannot_be_listed_is_not_kept() {
+    let (_made, root, home) = a_root_to_keep();
+    let mode = |mode: u32| {
+        crate::door::set_permissions(root.path(), std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    // Written and traversed, but not listed: the login copy cannot be found.
+    mode(0o300);
+    let kept = root.keep_without_logins();
+    mode(0o700);
+    assert_eq!(kept, None, "an unlisted root was kept");
+    assert!(!root.path().join(crate::door::KEPT).is_file());
+    assert!(home.join("pi/agent/auth.json").is_file());
+}
+
+/// T-2471 finding 2: a file the step wrote outside the kit's own places is masked, never kept
+/// byte for byte; one that cannot be read or is no text fails the keep.
+#[test]
+fn a_kept_roots_other_files_are_masked_or_the_keep_fails() {
+    const HELD: &str = "zq-root-held-value-with-no-shape";
+    crate::live::pi_kept::hold(HELD);
+    let (_made, root, _home) = a_root_to_keep();
+    let log = root.path().join("npm/logs/step.log");
+    crate::door::write(&log, format!("said {HELD} password=\"two words\"\n")).unwrap();
+    let program = std::fs::read(root.path().join("program/release.json")).unwrap();
+    assert_eq!(root.keep_without_logins().as_deref(), Some(root.path()));
+    let kept = std::fs::read_to_string(&log).unwrap();
+    assert!(
+        !kept.contains(HELD) && !kept.contains("two words"),
+        "{kept}"
+    );
+    assert_eq!(
+        std::fs::metadata(&log).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        std::fs::read(root.path().join("program/release.json")).unwrap(),
+        program
+    );
+    drop(root);
+
+    for broken in ["no text", "unreadable"] {
+        let (_made, root, _home) = a_root_to_keep();
+        let file = root.path().join("tmp/left");
+        if broken == "no text" {
+            crate::door::write(&file, [0xff_u8, 0xfe, 0x00]).unwrap();
+        } else {
+            crate::door::write(&file, "words").unwrap();
+            crate::door::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        }
+        assert_eq!(root.keep_without_logins(), None, "{broken}");
+        assert!(!root.path().join(crate::door::KEPT).is_file(), "{broken}");
+        if broken == "unreadable" {
+            crate::door::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+    }
+}
+
+/// T-2471 finding 5: the install's own search for Node and npm finds none inside the owner's Pi:
+/// a decoy node and npm there are not looked at, and none is started.
+#[test]
+fn the_installs_search_for_node_finds_none_inside_the_owners_pi() {
+    let home = crate::door::made("t-pi-owner-").unwrap();
+    let pi = home.path().join(".pi");
+    let bin = pi.join("agent/bin");
+    for program in ["node", "npm"] {
+        crate::door::write_executable(bin.join(program), "#!/bin/sh\necho v99.0.0\n").unwrap();
+    }
+    let path = bin.display().to_string();
+    let found = Tools::found_outside(&path, ">=22.19.0", &version(), &[pi]);
+    assert!(
+        matches!(found, Err(PiSaid::NoProgram { program: "node" })),
+        "{found:?}"
+    );
+}
+
+/// T-2473: the install's search for Node and npm skips a relative entry of the path.
+#[test]
+fn the_installs_search_for_node_skips_a_relative_entry_of_the_path() {
+    let home = crate::door::made("t-pi-owner-").unwrap();
+    let bin = home.path().join("bin");
+    for program in ["node", "npm"] {
+        crate::door::write_executable(bin.join(program), "#!/bin/sh\necho v99.0.0\n").unwrap();
+    }
+    let here = std::env::current_dir().unwrap();
+    let up: PathBuf = here.components().skip(1).map(|_| "..").collect();
+    let relative = up.join(bin.strip_prefix("/").unwrap());
+    assert!(relative.join("node").is_file());
+    let found = Tools::found_outside(
+        &relative.display().to_string(),
+        ">=22.19.0",
+        &version(),
+        &[],
+    );
+    assert!(
+        matches!(found, Err(PiSaid::NoProgram { program: "node" })),
+        "{found:?}"
+    );
 }
 
 // ----------------------------------------------------- row 2: the Admin daemon's path

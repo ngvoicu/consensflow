@@ -234,9 +234,11 @@ compares your harness setups:
 - login files by size, change time and file identity, without reading them
   (a Keychain login is read again and compared in memory);
 - settings and config files by a hash;
-- records folders (Claude Code's projects and history, Pi's sessions) for names
-  the run added;
+- records folders (Claude Code's projects and history) for names the run added,
+  and Pi's sessions folder by its change time;
 - the installed harness programs, their links and version folders, by a hash.
+  The machine's Pi launcher (`~/.local/bin/pi`) is looked at as a link alone and
+  never followed: the kit starts a Pi of its own.
 
 A difference fails the run and names the path, never a login value. The full
 list of what each case reads is in `cargo xtask live --help` and in the first
@@ -246,9 +248,10 @@ lines of a say-only run's audit file.
 
 A few controls must use the login store of the account itself, not a copy:
 
-- **The login renewal** (Claude Code and Pi). When a login has run short, the
-  kit runs the harness once on the account's own login, with a one-word prompt,
-  no tools and no saved session, so the harness renews its own token.
+- **The login renewal** (Claude Code alone). When its login has run short, the
+  kit runs Claude Code once on the account's own login, with a one-word prompt,
+  no tools and no saved session, so it renews its own token. A Pi login that has
+  run short refuses the run; send one message on the provider the refusal names, in `pi`.
 - **The Keychain control** (macOS, `cargo xtask live keychain`). It checks what
   Claude Code leaves in the login Keychain, by making items of its own and
   deleting them. It spends no quota: Claude Code talks to a model server of the

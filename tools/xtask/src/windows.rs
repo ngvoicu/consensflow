@@ -18,7 +18,7 @@
 //! the checkout changed, whatever time the Mac kept of it. The command then runs
 //! in that folder with Node and Cargo on PATH, and, on a machine whose account is a test account of
 //! its own, `CONSENSFLOW_TEST_MACHINE` set to the machine's name (the one signal that a program was
-//! started on a machine to test on: the live kit renews the logins of Claude Code and Pi where it is
+//! started on a machine to test on: the live kit renews Claude Code's login where it is
 //! set, T-1067; zeewin2's account is its owner's, so it is given none, T-2007), its output streamed back; its exit
 //! status is this one's, as the machine says it in the last line of the output
 //! (below). One run at a time: a second is refused
