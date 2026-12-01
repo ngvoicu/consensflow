@@ -122,9 +122,9 @@ pub fn rig_for_seats(
     }
 }
 
-/// `config` with the rig's stand-ins of Devin and Codex where `roster` seats one: a row of
+/// `config` with the rig's stand-ins of Devin, Codex and agy where `roster` seats one: a row of
 /// that kind on the stand-in's fake model (the matrix's seats, T-1207). They are the crate's
-/// `fake-devin` and `fake-codex`, beside `stand_in` (the `fake-agent` binary).
+/// `fake-devin`, `fake-codex` and `fake-agy`, beside `stand_in` (the `fake-agent` binary).
 fn with_shaped_stand_ins(config: Config, roster: &[Value], stand_in: &Path) -> Config {
     let shaped = |kind: &str| {
         roster.iter().any(|row| {
@@ -135,6 +135,11 @@ fn with_shaped_stand_ins(config: Config, roster: &[Value], stand_in: &Path) -> C
     };
     let beside =
         |name: &str| stand_in.with_file_name(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    let config = if shaped("agy") {
+        config.agy(beside("fake-agy"))
+    } else {
+        config
+    };
     let config = if shaped("devin") {
         config.devin(beside("fake-devin"))
     } else {
@@ -587,8 +592,7 @@ impl Members {
         rig.kill_daemon();
         rig.wait_for_daemon_exit(GONE)?;
         // Real harnesses' windows: a window stopped in a command takes its time to leave.
-        let root = rig.close_keeping_the_root_within(closing::EXIT)?;
-        let mut rig = Rig::start(config.clone().existing_root(root))?;
+        let mut rig = rig.restart_within(config.clone(), closing::EXIT)?;
         if super::keep_requested() {
             rig.keep_home();
         }

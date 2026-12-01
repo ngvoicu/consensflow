@@ -109,7 +109,10 @@ fn kept_if_a_pi_question_failed(
     ran: &crate::process::Ran,
     answer: Result<Value>,
 ) -> Result<Value> {
-    if answer.is_err() && pi_question(body).is_some() {
+    if pi_question(body).is_none() {
+        return answer;
+    }
+    answer.map_err(|failed| {
         super::pi_kept::keep(
             "question",
             &[(
@@ -117,8 +120,9 @@ fn kept_if_a_pi_question_failed(
                 &super::pi_kept::ended(ran.code, &ran.stdout, &ran.stderr),
             )],
         );
-    }
-    answer
+        // The error is a window case's to print, and the helper's words are in it.
+        Error::Daemon(super::pi_kept::masked(&failed.to_string()))
+    })
 }
 
 /// [`pi_helper`] of `run` for the question `body`, for a test of the helper's two environments:
@@ -136,11 +140,27 @@ pub(crate) fn pi_helper_for(run: Run, body: &Value) -> Result<Run> {
     })
 }
 
+/// The questions that start nothing and need no program: what the adapter declares of a kind
+/// (how its window reads a paste, what empties its box, the key that stops its turn), every
+/// question that reads a screen or a snapshot it is given (folder trust, the input box, what an
+/// unsent look licenses), and `found`, the lookup itself.
+const STARTS_NOTHING: [&str; 7] = [
+    "silent_paste",
+    "input",
+    "interrupt",
+    "trust",
+    "input_box",
+    "unsent",
+    "found",
+];
+
 /// Whether `body` is a question whose answer starts Pi or names its program (a model read, a
 /// window's launch): its kind is Pi's, or it is Pi's launch.
 fn pi_question(body: &Value) -> Option<&'static str> {
-    // `found` is the lookup itself: it starts nothing, and is asked of no lookup first.
-    (body["op"] != "found" && (body["kind"] == "pi" || body["op"] == "pi_launch")).then_some("pi")
+    let starts_nothing = body["op"]
+        .as_str()
+        .is_some_and(|op| STARTS_NOTHING.contains(&op));
+    (!starts_nothing && (body["kind"] == "pi" || body["op"] == "pi_launch")).then_some("pi")
 }
 
 /// The helper of a Pi question, bound to the run's Pi (K4 section 2): the question's own final
@@ -257,7 +277,7 @@ pub fn question_sealed(body: &mut Value) -> Result {
     // version, a record): whichever it is, none of them may update or install anything itself
     // on the way (T-2086 N5: Pi's `PI_OFFLINE` and Claude Code's `DISABLE_AUTOUPDATER` were not
     // there). The switches of every harness are given, over what the caller said.
-    for harness in ["claude", "codex", "devin", "muse", "pi"] {
+    for harness in ["agy", "claude", "codex", "devin", "muse", "pi"] {
         for (name, value) in crate::door::spawn::update_switches(harness) {
             env.retain(|(held, _)| !held.to_string_lossy().eq_ignore_ascii_case(name));
             env.push(((*name).into(), (*value).into()));
@@ -790,9 +810,12 @@ mod tests {
     fn a_failed_pi_question_keeps_the_helpers_words_masked_and_another_harnesss_keeps_none() {
         const MARK: &str = "sk-T2459MARKabcdefghij0123";
         let reports = crate::door::made("t-").unwrap();
+        // A value of the run's login with no shape a masker knows (T-2471 finding 1).
+        const HELD: &str = "zq-ask-held-value-with-no-shape";
+        crate::live::pi_kept::hold(HELD);
         let ran = crate::process::Ran {
             code: Some(1),
-            stdout: format!("{{\"threw\":\"pi ended with 1; it said:\\nbearer {MARK}\"}}\n"),
+            stdout: format!("{{\"threw\":\"pi ended with 1; {HELD} password=\\\"two words\\\"; it said:\\nbearer {MARK}\"}}\n"),
             stderr: format!("Pi: refused {MARK}\n"),
             timed_out: false,
             held: false,
@@ -811,7 +834,12 @@ mod tests {
         assert!(crate::door::reads::read_dir(reports.path())
             .unwrap()
             .is_empty());
-        assert!(asked("pi").is_err());
+        // The error the question returns is a window case's to print, so it is masked too.
+        let returned = asked("pi").unwrap_err().to_string();
+        assert!(returned.contains("pi ended with 1"), "{returned}");
+        for part in [HELD, "two words", "T2459MARK"] {
+            assert!(!returned.contains(part), "{returned}");
+        }
         let folders = crate::door::reads::read_dir(reports.path()).unwrap();
         assert_eq!(folders.len(), 1, "{folders:?}");
         let kept = std::fs::read_to_string(folders[0].join("question-helper.txt")).unwrap();

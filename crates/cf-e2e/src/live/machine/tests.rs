@@ -960,6 +960,63 @@ fn a_harness_the_run_is_told_to_do_without_is_left_out_of_every_seat_though_the_
 
 /// T-931 P2-2: a run with no home to look for a login in cannot run a harness, as
 /// `installed` refuses it; it is not taken for one that can.
+/// T-2462 finding 15 and T-2471: a machine lacks Pi where Node or npm is not there, with nothing
+/// of the home looked at then, or where its login file keeps no entry for the provider of the run's
+/// Pi model, so that a rotating-seat run leaves Pi out. That read of the login file is the run's
+/// one: the install takes it and opens it no more.
+#[cfg(unix)]
+#[test]
+fn whether_a_machine_lacks_pi_asks_for_node_npm_and_the_providers_login() {
+    const OPENAI: &str = "openai/gpt-5.6-luna";
+    let all_there = |_: &str| None;
+    let no_environment = |name: &str| -> Option<String> {
+        panic!("{name} was asked of the environment for Pi");
+    };
+    let no_npm = |program: &str| (program == "npm").then(|| "no npm".to_owned());
+    assert_eq!(
+        lacks_with(Harness::Pi, &no_npm, &no_environment, false, OPENAI),
+        Some(crate::live::pi_said::PiSaid::NoProgram { program: "npm" }.to_string())
+    );
+    // A decoy home whose login file holds `auth`, where one is given: one home a run, for a run
+    // reads its login file once.
+    let decoy = |auth: Option<&str>| {
+        let home = crate::door::made("t-pi-owner-").unwrap();
+        if let Some(auth) = auth {
+            crate::door::write(home.path().join(".pi/agent/auth.json"), auth).unwrap();
+        }
+        home
+    };
+    let lacks = |home: &crate::door::Made, model: &str| {
+        let var = |name: &str| (name == "HOME").then(|| home.path().display().to_string());
+        lacks_with(Harness::Pi, &all_there, &var, false, model)
+    };
+    let none = lacks(&decoy(None), OPENAI).expect("no login at all");
+    assert!(none.starts_with("Pi keeps no login"), "{none}");
+    let anothers = r#"{"openrouter":{"type":"api_key","key":"sk-or-decoy-key"}}"#;
+    assert!(lacks(&decoy(Some(anothers)), OPENAI)
+        .expect("another's")
+        .starts_with("Pi keeps no login"));
+    assert_eq!(lacks(&decoy(Some(anothers)), "openrouter/x"), None);
+    // Found, asked again, then installed: one open of the login file in all.
+    let home = decoy(Some(
+        r#"{"openai":{"type":"api_key","key":"sk-decoy-openai-key"}}"#,
+    ));
+    super::super::isolation::LOGIN_OPENS.with(|opens| opens.set(0));
+    assert_eq!(lacks(&home, OPENAI), None);
+    assert_eq!(lacks(&home, OPENAI), None);
+    Isolation::pi_before_on(
+        home.path(),
+        home.path().join(".pi/agent"),
+        &[OPENAI.to_owned()],
+        Duration::from_secs(3600),
+    )
+    .unwrap();
+    assert_eq!(
+        super::super::isolation::LOGIN_OPENS.with(std::cell::Cell::get),
+        1
+    );
+}
+
 #[test]
 fn a_harness_with_no_home_to_log_in_at_is_one_the_machine_lacks() {
     let why = login_lacks(Harness::Muse, None, None, false).expect("lacking");
@@ -1145,5 +1202,198 @@ fn a_pi_key_charged_by_use_is_taken_only_where_the_case_named_its_model() {
     assert_eq!(
         own.to_string(),
         "The kit's Pi runs on Pi's own `openai` login, an OAuth login"
+    );
+}
+
+/// T-2489 4: with no `CF_AGY_HOME`, agy's kept home is a folder of the user's own, in no
+/// layout of any one person's; where it is missing the refusal says which folder, that the kit
+/// does not make it, the command that signs agy in there and the variable that names another.
+#[cfg(unix)]
+#[test]
+fn a_missing_kept_home_is_said_with_how_to_make_it_and_how_to_name_another() {
+    let user = crate::door::made("cf-agy-user-").unwrap();
+    let programs = crate::door::made("cf-agy-programs-").unwrap();
+    let owner = crate::live::agy_home::tests::stand_in(programs.path());
+    let said = agy_installed(owner, user.path()).unwrap_err().to_string();
+    let kept = user.path().join("consensflow-kit-homes").join("agy-mac");
+    let kept = kept.display().to_string();
+    for needed in [
+        kept.clone(),
+        "which the kit does not make".to_owned(),
+        format!("mkdir -p '{kept}' && HOME='{kept}' AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 "),
+        "CF_AGY_HOME".to_owned(),
+    ] {
+        assert!(said.contains(&needed), "{needed:?} is not said: {said}");
+    }
+    assert!(!user.path().join("consensflow-kit-homes").exists());
+}
+
+/// Blocker 1 and 2 at the machine: agy is found signed in by asking agy in the kept home, whatever
+/// the owner's home holds, and its program is a copy of the owner's.
+#[cfg(unix)]
+#[test]
+fn agy_is_signed_in_by_the_kept_home_alone_and_runs_from_a_copy_of_the_program() {
+    let user = crate::door::made("cf-agy-").unwrap();
+    let owner_gemini = user.path().join(".gemini/antigravity-cli");
+    crate::door::make_dir(&owner_gemini).unwrap();
+    crate::door::write(owner_gemini.join("antigravity-oauth-token"), "owner").unwrap();
+    let programs = crate::door::made("cf-agy-").unwrap();
+    let owner = crate::live::agy_home::tests::stand_in(programs.path());
+    let kept = crate::live::agy_home::kept(user.path()).unwrap();
+    // The owner's home holds a login and the kept home none: agy is not signed in.
+    let refused = agy_installed(owner.clone(), user.path());
+    assert!(refused.is_err(), "the owner's login made agy signed in");
+    let app = kept.join(".gemini/antigravity-cli");
+    crate::door::make_dir(&app).unwrap();
+    crate::door::write(app.join("antigravity-oauth-token"), "kept").unwrap();
+    let found = agy_installed(owner.clone(), user.path()).unwrap();
+    assert_ne!(
+        found.command(),
+        owner,
+        "agy is run from the owner's program"
+    );
+    assert_eq!(found.home(), kept);
+    assert_eq!(
+        found.watched_launcher().0,
+        owner,
+        "the guard looks at the owner's launcher"
+    );
+    let isolation = found.isolation().expect("a home to run in");
+    let vars = isolation.vars().unwrap();
+    let home = vars
+        .iter()
+        .find(|(name, _)| name == "HOME")
+        .expect("a HOME");
+    assert_eq!(
+        fs::canonicalize(&home.1).unwrap(),
+        fs::canonicalize(&kept).unwrap(),
+        "{vars:?}"
+    );
+    // Nothing was copied: the kept home holds what it held, and the owner's folder too.
+    assert_eq!(
+        fs::read_to_string(app.join("antigravity-oauth-token")).unwrap(),
+        "kept"
+    );
+    assert_eq!(
+        fs::read_to_string(owner_gemini.join("antigravity-oauth-token")).unwrap(),
+        "owner"
+    );
+}
+
+/// T-1885 finding 2: the kit's copy of agy lasts as long as the rig's configuration, however
+/// many times it is cloned, and the rig's path holds the copy's folder and never the owner's.
+#[cfg(unix)]
+#[test]
+fn the_copy_of_agy_outlasts_the_installs_it_was_made_with_and_the_owners_folder_is_not_on_the_path()
+{
+    let programs = crate::door::made("cf-agy-").unwrap();
+    let owner = crate::live::agy_home::tests::stand_in(programs.path());
+    let kept = crate::door::made("cf-agy-").unwrap();
+    let (folder, copy) = crate::live::agy_home::own_copy(&owner).unwrap();
+    let installed = Installed::at(Harness::Agy, &copy, kept.path()).running_a_copy_of(
+        owner.clone(),
+        kept.path().to_path_buf(),
+        folder,
+    );
+    let config = rig(std::slice::from_ref(&installed), "stand-in");
+    let again = config.clone();
+    drop(installed);
+    assert!(
+        copy.is_file(),
+        "the copy went with the install it was made with"
+    );
+    drop(config);
+    assert!(
+        copy.is_file(),
+        "the copy went with a clone of the configuration"
+    );
+    // Its search path is the copy's folder alone: the owner's is only watched, never on it.
+    let shown = format!("{again:?}");
+    let path = format!("path: [{:?}]", copy.parent().unwrap());
+    assert!(
+        shown.contains(&path),
+        "the rig's path is not the copy's folder alone: {shown}"
+    );
+    drop(again);
+    assert!(
+        !copy.exists(),
+        "the copy stays after the last configuration"
+    );
+}
+
+/// agy's direct reads (the model check, the version) are given the kept home as `HOME` and the
+/// updater switch, never the caller's own home: the same variables the rig's windows are given.
+#[cfg(unix)]
+#[test]
+fn a_direct_read_of_agy_is_given_the_kept_home_and_the_updater_switch() {
+    let root = crate::door::made("cf-agy-direct-").unwrap();
+    let kept = root.path().join("agy-mac");
+    crate::door::make_dir(&kept).unwrap();
+    let agy = Installed::at(Harness::Agy, "agy", &kept).with_isolation(Arc::new(
+        super::super::isolation::Isolation::agy(root.path(), &kept),
+    ));
+    let vars = agy.home_vars().unwrap();
+    assert!(
+        vars.iter()
+            .any(|(name, value)| name == "HOME" && Path::new(value) == kept),
+        "{vars:?}"
+    );
+    assert!(super::super::launcher::updates_off()
+        .any(|(name, _)| name == "AGY_CLI_DISABLE_AUTO_UPDATE"));
+}
+
+/// T-2471 finding 3: the owner's guard lives until the rig is torn down, a case that is its own
+/// home included (`live_pi_parity`): its end look and its line come when the rig's homes are
+/// finished, and a change made meanwhile is in it.
+#[cfg(unix)]
+#[test]
+fn a_case_on_its_own_home_keeps_the_owners_guard_until_the_rig_ends() {
+    let home = crate::door::made("t-pi-owner-").unwrap();
+    crate::door::write(
+        home.path().join(".pi/agent/auth.json"),
+        r#"{"openrouter":{"type":"api_key","key":"sk-or-decoy-key"}}"#,
+    )
+    .unwrap();
+    let model = "openrouter/x".to_owned();
+    let lasting = std::time::Duration::from_secs(3600);
+    let recording = crate::live::own_pi::tests::Recording::new();
+    let (config, said) = crate::live::capturing(|| {
+        let before = Isolation::pi_before_on(
+            home.path(),
+            home.path().join(".pi/agent"),
+            std::slice::from_ref(&model),
+            lasting,
+        )
+        .unwrap();
+        let installed = installed_with(
+            || Ok(std::sync::Arc::clone(&recording.own)),
+            before,
+            home.path(),
+            crate::door::source::Source::from(home.path()),
+            model.clone(),
+            lasting,
+        )
+        .unwrap()
+        .on_own_home();
+        let config = rig(std::slice::from_ref(&installed), "stand-in");
+        drop(installed);
+        config
+    });
+    assert!(
+        !said.iter().any(|line| line.contains("guard found")),
+        "the guard's line came before the rig ended: {said:?}"
+    );
+    crate::door::write(home.path().join(".pi/agent/settings.json"), "meanwhile").unwrap();
+    let ended: Vec<String> = config
+        .isolated_homes()
+        .iter()
+        .filter_map(|home| home.finish().err())
+        .map(|failed| failed.to_string())
+        .collect();
+    assert!(
+        ended
+            .iter()
+            .any(|failed| failed.contains("settings.json was made")),
+        "{ended:?}"
     );
 }

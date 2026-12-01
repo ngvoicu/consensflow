@@ -953,6 +953,251 @@ fn the_pi_guards_first_look_is_before_the_install_and_the_login_file_is_opened_o
     );
 }
 
+/// The guard's line, said once: that the owner's Pi folder was as it was.
+const AS_IT_WAS: &str = "pi: the guard found the owner's Pi folder as it was";
+
+/// The lines of `said` the guard's own.
+fn guard_lines(said: &[String]) -> Vec<&String> {
+    said.iter()
+        .filter(|line| {
+            line.starts_with("pi: ") && line.to_ascii_lowercase().contains("the guard found")
+        })
+        .collect()
+}
+
+/// T-2462 finding 16: once the guard took its first look, its end look and its line run on every
+/// way out. An install that fails at its version read leaves the run before any home of Pi's is
+/// made, with the first look alone held.
+#[test]
+fn a_run_that_ends_before_its_pi_home_is_made_still_says_the_guards_line() {
+    let owner = Owner::new();
+    let ((), said) = crate::live::capturing(|| {
+        let before = owner.pi_before("openrouter/x", hours(1));
+        drop(before);
+    });
+    let lines = guard_lines(&said);
+    assert_eq!(lines.len(), 1, "{said:?}");
+    assert!(lines[0].starts_with(AS_IT_WAS), "{said:?}");
+}
+
+/// T-2462 finding 16: a first look whose seed is refused ends on the guard's line too.
+#[test]
+fn a_refused_seed_ends_on_the_guards_line() {
+    let owner = Owner::new();
+    // No login of the run's provider is kept: the one read of the login file refuses.
+    crate::door::write(owner.path(".pi/agent/auth.json"), "{}").unwrap();
+    let ((), said) = crate::live::capturing(|| {
+        assert!(Isolation::pi_before_on(
+            owner.home.path(),
+            owner.path(".pi/agent"),
+            &["openrouter/x".to_owned()],
+            hours(1),
+        )
+        .is_err());
+    });
+    assert_eq!(guard_lines(&said).len(), 1, "{said:?}");
+}
+
+/// T-2466, seen live: a login with no time left is refused at the seed's time check, after the
+/// first look and before anything is installed, and that way out ends on the guard's line too.
+#[test]
+fn a_login_that_has_run_short_ends_on_the_guards_line() {
+    let owner = Owner::new();
+    let now = jiff::Timestamp::now().as_millisecond();
+    crate::door::write(
+        owner.path(".pi/agent/auth.json"),
+        json!({ "openai": { "type": "oauth", "access": ACCESS, "refresh": REFRESH, "expires": now } })
+            .to_string(),
+    )
+    .unwrap();
+    let (refused, said) = crate::live::capturing(|| {
+        Isolation::pi_before_on(
+            owner.home.path(),
+            owner.path(".pi/agent"),
+            &["openai/gpt".to_owned()],
+            Duration::from_secs(10 * 60),
+        )
+        .map(|_| ())
+        .unwrap_err()
+        .to_string()
+    });
+    assert!(
+        refused.contains("Pi's login for openai has 0 min left, and the run needs 20 min"),
+        "{refused}"
+    );
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(said[0], PI_FOLDER_AS_IT_WAS);
+}
+
+/// T-2462 finding 16: a home of the windows' that cannot be made (its folder's place is a file)
+/// ends on the guard's line, said once, though no home was made to compare.
+#[test]
+fn a_windows_home_that_cannot_be_made_ends_on_the_guards_line() {
+    let owner = Owner::new();
+    let (ended, said) = crate::live::capturing(|| {
+        let before = owner.pi_before("openrouter/x", hours(1));
+        let mut isolation = owner.pi_seen(before, "openrouter/x", hours(1));
+        let in_the_way = owner.parent.path().join("a-file");
+        crate::door::write(&in_the_way, "").unwrap();
+        isolation.parent = in_the_way;
+        assert!(isolation.vars().is_err(), "the home was made");
+        let ended = isolation.finish();
+        drop(isolation);
+        ended
+    });
+    assert!(ended.is_ok(), "{ended:?}");
+    let lines = guard_lines(&said);
+    assert_eq!(lines.len(), 1, "{said:?}");
+    assert!(lines[0].starts_with(AS_IT_WAS), "{said:?}");
+}
+
+/// T-2462 finding 16: a run whose home could not be made still fails on a change the guard finds:
+/// [`Isolation::finish`] says it and ends in an error naming it.
+#[test]
+fn a_change_found_where_no_home_was_made_fails_the_run() {
+    let owner = Owner::new();
+    let before = owner.pi_before("openrouter/x", hours(1));
+    let mut isolation = owner.pi_seen(before, "openrouter/x", hours(1));
+    let in_the_way = owner.parent.path().join("a-file");
+    crate::door::write(&in_the_way, "").unwrap();
+    isolation.parent = in_the_way;
+    assert!(isolation.vars().is_err(), "the home was made");
+    crate::door::write(owner.path(".pi/agent/settings.json"), "written meanwhile").unwrap();
+    let said = isolation.finish().unwrap_err().to_string();
+    assert!(said.contains("settings.json is not as it was"), "{said}");
+}
+
+/// T-2462 finding 16: a panic between the first look and the run's end says the guard's line as it
+/// unwinds, and a change made meanwhile is in it.
+#[test]
+fn a_panic_after_the_first_look_still_says_what_the_guard_found() {
+    let owner = Owner::new();
+    let (caught, said) = crate::live::capturing(|| {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _before = owner.pi_before("openrouter/x", hours(1));
+            crate::door::write(owner.path(".pi/agent/settings.json"), "written meanwhile").unwrap();
+            panic!("a case that panics");
+        }))
+    });
+    assert!(caught.is_err());
+    let lines = guard_lines(&said);
+    assert_eq!(lines.len(), 1, "{said:?}");
+    assert!(
+        lines[0].contains("settings.json is not as it was"),
+        "{said:?}"
+    );
+}
+
+/// T-2462 finding 16: a run that ends on [`Isolation::finish`] says the guard's line once: its
+/// drop adds none.
+#[test]
+fn a_finished_pi_home_says_the_guards_line_once() {
+    let owner = Owner::new();
+    let ((), said) = crate::live::capturing(|| {
+        let before = owner.pi_before("openrouter/x", hours(1));
+        let isolation = owner.pi_seen(before, "openrouter/x", hours(1));
+        isolation.made_at(at(NOW)).unwrap();
+        isolation.finish().unwrap();
+        drop(isolation);
+    });
+    assert_eq!(said, [PI_AS_IT_WAS], "{said:?}");
+}
+
+/// T-2471 finding 4: the five entries are looked at as entries, so a new dangling link where
+/// nothing was is a change.
+#[test]
+fn a_new_dangling_link_among_the_owners_pi_entries_is_a_change() {
+    let owner = Owner::new();
+    let models = owner.path(".pi/agent/models.json");
+    crate::door::rename(&models, owner.path(".pi/agent/models.taken")).unwrap();
+    let before = owner.pi_before("openrouter/x", hours(1));
+    crate::door::symlink(owner.path("nowhere"), &models).unwrap();
+    let isolation = owner.pi_seen(before, "openrouter/x", hours(1));
+    let said = isolation.finish().unwrap_err().to_string();
+    assert!(said.contains("models.json was made"), "{said}");
+}
+
+/// The run's Pi and its windows' home with the login copy in it, as a case that seats Pi has
+/// them: the Pi, the isolation and the copy's path.
+fn a_seated_pi(owner: &Owner) -> (crate::live::own_pi::tests::Recording, Isolation, PathBuf) {
+    let recording = crate::live::own_pi::tests::Recording::new();
+    let before = owner.pi_before("openrouter/x", hours(1));
+    let isolation = Isolation::of_own_pi(
+        std::sync::Arc::clone(&recording.own),
+        owner.home.path(),
+        before,
+        &["openrouter/x".to_owned()],
+        hours(1),
+    );
+    let home = isolation.made_at(at(NOW)).unwrap();
+    let copy = home.join("pi/agent/auth.json");
+    assert!(copy.is_file());
+    (recording, isolation, copy)
+}
+
+fn permit(path: &Path, mode: u32) {
+    let _ = crate::door::set_permissions(path, fs::Permissions::from_mode(mode));
+}
+
+/// T-2473: the login copy is removed by its path first, whether or not any folder of the run's
+/// can be listed: the root and the windows' own home denied listing through teardown.
+#[test]
+fn a_login_copy_goes_by_its_path_where_no_folder_can_be_listed() {
+    let owner = Owner::new();
+    let (recording, isolation, copy) = a_seated_pi(&owner);
+    let root = recording.own.root().path().to_path_buf();
+    let home = copy.ancestors().nth(3).unwrap().to_path_buf();
+    // The install's own login too, which the root takes with it.
+    let installs = root.join("agent/auth.json");
+    crate::door::write(&installs, "{}").unwrap();
+    permit(&home, 0o300);
+    permit(&root, 0o300);
+    drop(isolation);
+    drop(recording);
+    let there: Vec<&PathBuf> = [&copy, &installs]
+        .into_iter()
+        .filter(|path| fs::symlink_metadata(path).is_ok())
+        .collect();
+    permit(&root, 0o700);
+    permit(&home, 0o700);
+    assert!(there.is_empty(), "still there: {there:?}");
+}
+
+/// T-2473: a keep that is refused has removed the login copy by its path first.
+#[test]
+fn a_refused_keep_has_removed_the_login_copy_by_its_path() {
+    let owner = Owner::new();
+    let (recording, _isolation, copy) = a_seated_pi(&owner);
+    let root = recording.own.root().path().to_path_buf();
+    permit(&root, 0o300);
+    let kept = recording.own.root().keep_without_logins();
+    let there = fs::symlink_metadata(&copy).is_ok();
+    permit(&root, 0o700);
+    assert_eq!(kept, None);
+    assert!(!there, "the login copy is still there: {}", copy.display());
+}
+
+/// T-2473: a login copy that cannot be removed fails the run, naming where it still is: the
+/// destructor does not swallow it.
+#[test]
+fn a_login_copy_that_cannot_be_removed_fails_the_run_naming_it() {
+    let owner = Owner::new();
+    let (_recording, isolation, copy) = a_seated_pi(&owner);
+    let agent = copy.parent().unwrap().to_path_buf();
+    // No write in its folder: the file cannot be unlinked.
+    permit(&agent, 0o500);
+    let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(isolation)));
+    permit(&agent, 0o700);
+    let said = ended
+        .expect_err("a copy left behind said nothing")
+        .downcast::<String>()
+        .map_or_else(|_| String::new(), |said| *said);
+    assert!(
+        said.contains(&copy.display().to_string()) && said.contains("still holds a login"),
+        "{said}"
+    );
+}
+
 #[test]
 fn t1744_codex_guard_names_changed_tables_and_compares_the_runs_config_without_values() {
     let owner = Owner::new();
@@ -1214,8 +1459,7 @@ fn a_short_pi_login_is_refused_in_the_fixed_words_and_no_pi_starts() {
         .unwrap_err()
         .to_string();
     assert!(
-        said.contains("has 30 min left")
-            && said.contains("send one message on that provider in pi"),
+        said.contains("has 30 min left") && said.contains("send one message on openai in pi"),
         "{said}"
     );
     assert!(!log.exists(), "a Pi was started");
@@ -1253,10 +1497,7 @@ fn a_pi_login_with_forty_two_minutes_left_runs_a_case_of_ten_minutes_and_not_one
     // sending one message on that provider in pi (the kit renews no Pi login).
     assert!(said.contains("has 42 min left"), "{said}");
     assert!(said.contains("the run needs 1 h 10 min"), "{said}");
-    assert!(
-        said.contains("send one message on that provider in pi"),
-        "{said}"
-    );
+    assert!(said.contains("send one message on openai in pi"), "{said}");
     assert!(!said_anywhere(&said), "{said}");
 }
 
@@ -1401,6 +1642,61 @@ fn t1744_review_guard_does_not_open_any_owner_login_file() {
         "guard opened a login file or failed: {}",
         ran.output()
     );
+}
+
+/// A kept home for agy with one earlier conversation in it (`brain/old`) and a login marker.
+fn agy_kept_home() -> (crate::door::Made, std::path::PathBuf) {
+    let root = crate::door::made("cf-agy-kept-").unwrap();
+    let kept = root.path().join("agy-mac");
+    let app = kept.join(".gemini/antigravity-cli");
+    crate::door::make_dir(app.join("brain/old/logs")).unwrap();
+    crate::door::make_dir(app.join("conversations")).unwrap();
+    crate::door::write(app.join("antigravity-oauth-token"), "login").unwrap();
+    crate::door::write(app.join("brain/old/logs/t.jsonl"), "{}").unwrap();
+    crate::door::write(app.join("conversations/old.db"), "old").unwrap();
+    (root, kept)
+}
+
+/// T-1885 finding 14: a baseline that cannot be listed is no empty baseline. The brain folder
+/// allows traversal but not listing; the run is refused, and what was there before it stays.
+#[test]
+fn an_agy_home_whose_conversations_cannot_be_listed_refuses_the_run_and_loses_nothing() {
+    let (root, kept) = agy_kept_home();
+    let brain = kept.join(".gemini/antigravity-cli/brain");
+    crate::door::set_permissions(&brain, fs::Permissions::from_mode(0o111)).unwrap();
+    let isolation = Isolation::agy(root.path(), &kept);
+    let started = isolation.vars();
+    // The listing itself refuses too: a baseline that is not whole is never an empty one.
+    let listed = crate::live::agy_home::conversations(&kept);
+    crate::door::set_permissions(&brain, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(listed.is_err(), "an unlisted baseline was read as one");
+    let _ = isolation.finish();
+    assert!(
+        brain.join("old/logs/t.jsonl").is_file(),
+        "an earlier conversation was deleted by a run that never listed it"
+    );
+    assert!(started.is_err(), "the run started on an unlisted baseline");
+}
+
+/// T-1885 finding 14: two runs on one kept home at once. The second is refused, so that the
+/// first's clean-up can never take the second's conversations.
+#[test]
+fn a_kept_agy_home_is_one_runs_at_a_time_and_one_runs_end_takes_only_its_own() {
+    let (root, kept) = agy_kept_home();
+    let first = Isolation::agy(root.path(), &kept);
+    let second = Isolation::agy(root.path(), &kept);
+    first.vars().unwrap();
+    let refused = second.vars();
+    assert!(refused.is_err(), "two runs shared one kept home");
+    let app = kept.join(".gemini/antigravity-cli");
+    crate::door::write(app.join("conversations/mine.db"), "mine").unwrap();
+    first.finish().unwrap();
+    assert!(!app.join("conversations/mine.db").exists());
+    assert!(app.join("conversations/old.db").is_file());
+    assert!(app.join("antigravity-oauth-token").is_file());
+    // Once the first is gone the home is free to the next.
+    drop(first);
+    Isolation::agy(root.path(), &kept).vars().unwrap();
 }
 
 /// B15, B23: a change of the owner's config during a run is a failure that says how sure the kit

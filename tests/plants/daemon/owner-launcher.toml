@@ -189,8 +189,8 @@ platforms = ["macos", "linux"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/live/launcher.rs"
-find = '''        let ends_at = path.real().ok();'''
-replace = '''        let ends_at = path.real().ok().or_else(|| path.link_target().ok().map(|_| path.clone()));'''
+find = '''            .and_then(|_| there(path, path.real(), unseen));'''
+replace = '''            .and_then(|_| there(path, path.real(), unseen).or_else(|| path.link_target().ok().map(|_| path.clone())));'''
 
 [[plant]]
 name = "owner launcher: the guard looks again at the start of every rig, and so holds the look of the last"

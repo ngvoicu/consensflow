@@ -43,7 +43,7 @@ pub const EXIT_MARK: &str = "== exit ";
 /// The variable the run script gives the process, with the name of the machine as the runner calls
 /// it (`zeewin2`): the one signal that a program on a Windows machine was started by this runner,
 /// there to test on. Nothing else sets it: no machine's own shell does, and a Mac has no runner to.
-/// The live kit renews the logins of Claude Code and Pi on a machine that has it, and nowhere else
+/// The live kit renews Claude Code's login on a machine that has it, and nowhere else
 /// (T-1067, `cf-e2e`'s `live::renew`, which spells the same name).
 pub const TEST_MACHINE: &str = "CONSENSFLOW_TEST_MACHINE";
 

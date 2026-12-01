@@ -52,7 +52,9 @@ pub fn signal(pid: u32, signal: Signal) -> io::Result<()> {
 
 /// Stops the process `pid` where it is and lets it go on after `span`: what a machine
 /// too loaded to run it does for a moment. A request made of it meanwhile is answered
-/// when it goes on, as late as the stop was long. It is stopped when this returns.
+/// when it goes on, as late as the stop was long. It is stopped when this returns, if it is
+/// the program it is to be: macOS can lose a stop that comes while a program is still
+/// starting or `exec`ing, so a case stalls one that has answered it once.
 #[cfg(unix)]
 pub fn stall(pid: u32, span: std::time::Duration) -> io::Result<()> {
     signal(pid, Signal::Stop)?;

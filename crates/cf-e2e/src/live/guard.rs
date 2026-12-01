@@ -136,7 +136,9 @@ fn copy_muse_login_text(text: &str, to: &Path) -> io::Result<()> {
     }
     crate::door::create_new_private(to)
         .map_err(|error| io::Error::other(error.to_string()))?
-        .write_all(copy.as_bytes())
+        .write_all(copy.as_bytes())?;
+    super::copies::made(to);
+    Ok(())
 }
 
 /// What a run of Muse's reads copies of the human's folders into `scratch`: the login file

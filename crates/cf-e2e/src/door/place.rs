@@ -18,6 +18,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, Instant};
 
 /// What a caller is about to do at a place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,18 +71,61 @@ fn unresolved(at: &Path, failed: &io::Error) -> io::Error {
     ))
 }
 
+/// Whether `said`, a real path as Windows says it, is where it keeps a file that was deleted
+/// while a program still had it open: `$Extend\$Deleted` at the root of its volume.
+fn kept_as_deleted(said: &str) -> bool {
+    let mut parts = said.strip_prefix(r"\\?\").unwrap_or(said).split('\\');
+    parts
+        .next()
+        .is_some_and(|volume| volume.ends_with(':') || volume.starts_with("Volume{"))
+        && parts
+            .next()
+            .is_some_and(|name| name.eq_ignore_ascii_case("$Extend"))
+        && parts
+            .next()
+            .is_some_and(|name| name.eq_ignore_ascii_case("$Deleted"))
+        && parts.next().is_some_and(|name| !name.is_empty())
+}
+
 /// The real path of `path`, with Windows' `\\?\` taken off.
 pub(crate) fn real(path: &Path) -> io::Result<PathBuf> {
     let found = path.canonicalize()?;
     let said = found.to_string_lossy();
+    // The file was there to be opened and was deleted before the system said where it is: its
+    // name leads nowhere now.
+    if cfg!(windows) && kept_as_deleted(&said) {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("{} was deleted as it was looked at", path.display()),
+        ));
+    }
     Ok(match said.strip_prefix(r"\\?\") {
         Some(plain) if !plain.starts_with("UNC\\") => PathBuf::from(plain),
         _ => found,
     })
 }
 
-/// How often [`resolve`] asks again of a name that others are making as it looks.
+/// How often [`resolve`] asks again of a name that others are making or taking as it looks.
 const ASKED_AGAIN: usize = 16;
+
+/// How long [`resolve`] asks again of a name that answers as one being deleted does. By time and
+/// not by a count: a loaded machine can keep a deleter off its processor between its deletion and
+/// its close for longer than any few asks take (16 were not enough on Windows' runner).
+const BEING_DELETED: Duration = Duration::from_secs(1);
+
+/// Whether `failed` may be no more than a deletion under way, and is to be asked again: Windows
+/// answers "access denied" of a name until its deleter's last handle is closed. Waits the moment
+/// before the next ask; `since` is when the first such answer came. A name still denied after
+/// [`BEING_DELETED`] is one that is denied.
+fn being_deleted(failed: &io::Error, since: &mut Option<Instant>) -> bool {
+    let again = cfg!(windows)
+        && failed.kind() == io::ErrorKind::PermissionDenied
+        && since.get_or_insert_with(Instant::now).elapsed() < BEING_DELETED;
+    if again {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    again
+}
 
 /// Every way `path` resolves: one, or more where a link on the way leads nowhere (its own name,
 /// and where it points). An error where a name of the absent part is `..`, where a link chain is
@@ -102,6 +146,7 @@ fn resolve_within(path: &Path, depth: usize) -> io::Result<Vec<Resolved>> {
     let mut at = path.clone();
     // How often a name that came to be between the two looks below is asked of again.
     let mut asked_again = 0;
+    let mut denied_since = None;
     loop {
         match real(&at) {
             Ok(there) => {
@@ -118,6 +163,8 @@ fn resolve_within(path: &Path, depth: usize) -> io::Result<Vec<Resolved>> {
                 return Ok(vec![Resolved { there, absent }]);
             }
             Err(failed) if failed.kind() == io::ErrorKind::NotFound => {}
+            // Asked again, and refused where it is still denied: a place that is.
+            Err(failed) if being_deleted(&failed, &mut denied_since) => continue,
             Err(failed) => return Err(unresolved(&at, &failed)),
         }
         match fs::symlink_metadata(&at) {
@@ -156,6 +203,7 @@ fn resolve_within(path: &Path, depth: usize) -> io::Result<Vec<Resolved>> {
                 )))
             }
             Err(failed) if failed.kind() == io::ErrorKind::NotFound => {}
+            Err(failed) if being_deleted(&failed, &mut denied_since) => continue,
             Err(failed) => {
                 return Err(refused(format!(
                     "{} cannot be read ({failed})",
@@ -584,6 +632,68 @@ pub fn judge_with(
         }));
     }
     Ok(place)
+}
+
+#[cfg(test)]
+mod deleted_open_tests {
+    use super::*;
+
+    #[test]
+    fn where_windows_keeps_a_deleted_file_that_is_still_open_is_no_name_of_it() {
+        for kept in [
+            r"C:\$Extend\$Deleted\0009000000154F8F06BE319A",
+            r"\\?\Volume{8a5d1f3c-0000-0000-0000-100000000000}\$Extend\$Deleted\00090000",
+            r"d:\$extend\$deleted\0009",
+        ] {
+            assert!(kept_as_deleted(kept), "{kept}");
+        }
+        for a_name in [
+            r"C:\run\$Extend\$Deleted\0009",
+            r"C:\$Extend\$Deleted",
+            r"C:\$Extend\$Quota\0009",
+            r"C:\Users\Public\h-1\cli\sessions.db-shm",
+            "/run/$Extend/$Deleted/0009",
+        ] {
+            assert!(!kept_as_deleted(a_name), "{a_name}");
+        }
+    }
+
+    /// SQLite deletes a `-shm` while another window opens it. The system had opened it for the
+    /// judge by then, and Windows says of a file deleted and still open that it is under
+    /// `$Extend\$Deleted`: the judge took that for its place, and refused the run's own store.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_deleted_as_it_is_judged_is_not_refused_for_where_windows_keeps_it() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let run = super::super::made("deleted-open-").unwrap();
+        let file = run.path().join("sessions.db-shm");
+        let stop = AtomicBool::new(false);
+        let mut refusals = Vec::new();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !stop.load(Ordering::Relaxed) {
+                    // Held open while it is deleted, as a window's SQLite holds it. A name
+                    // that could not be made or taken this time round is the next round's.
+                    let held = fs::File::create(&file);
+                    let _ = fs::remove_file(&file);
+                    drop(held);
+                }
+            });
+            for _ in 0..1_500 {
+                if let Err(refused) = super::super::judge(&file, Act::Write) {
+                    refusals.push(refused.to_string());
+                }
+            }
+            stop.store(true, Ordering::Relaxed);
+        });
+        assert!(
+            refusals.is_empty(),
+            "{} of 1500 refused, the first: {:?}",
+            refusals.len(),
+            refusals.first()
+        );
+    }
 }
 
 #[cfg(test)]

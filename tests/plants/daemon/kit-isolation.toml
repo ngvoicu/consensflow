@@ -753,8 +753,12 @@ runs = ["ki-lib-door"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/door.rs"
-find = '''        program => spawn::has_update_switches(&program, &env),'''
-replace = '''        _program => Ok(()),'''
+find = '''            confinement_held(&program, Path::new(program_word), &env)?;
+            spawn::has_update_switches(&program, &env)
+'''
+replace = '''            confinement_held(&program, Path::new(program_word), &env)?;
+            Ok(())
+'''
 
 [[plant]]
 name = "K3 doors: the kit's Claude wrapper is taken for a plain program (T-2086 C2)"
@@ -763,8 +767,12 @@ runs = ["ki-lib-door"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/door.rs"
-find = '''            Some(Starts::Wrapper(harness)) => return spawn::Program::Harness(harness),'''
-replace = '''            Some(Starts::Wrapper(_)) => return spawn::Program::Plain,'''
+find = '''            Some(Starts::Wrapper(harness) | Starts::Confined(harness)) => {
+                return spawn::Program::Harness(harness)
+            }
+'''
+replace = '''            Some(Starts::Wrapper(_) | Starts::Confined(_)) => return spawn::Program::Plain,
+'''
 
 [[plant]]
 name = "K3 doors: a rig's shim is judged as itself, not as what it starts (T-2086 C2)"
@@ -784,10 +792,8 @@ platforms = ["macos", "linux"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/door/place.rs"
-find = '''            Err(failed) if failed.kind() == io::ErrorKind::NotFound => {}
-            Err(failed) => return Err(unresolved(&at, &failed)),'''
-replace = '''            Err(failed) if failed.kind() == io::ErrorKind::NotFound => {}
-            Err(_) => {}'''
+find = '''            Err(failed) => return Err(unresolved(&at, &failed)),'''
+replace = '''            Err(_) => {}'''
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/door/place.rs"

@@ -564,3 +564,27 @@ fn a_muse_window_starts_on_the_rigs_launcher_and_every_other_on_the_program_foun
         "/opt/bin/codex"
     );
 }
+
+/// agy's records are read from its kept home, which no run makes: a registered kept home is the
+/// one home outside a made folder its records are read in, and no other folder is; a link among
+/// its records refuses it.
+#[cfg(unix)]
+#[test]
+fn agys_records_are_read_in_the_kept_home_and_in_no_other_folder_the_run_did_not_make() {
+    let made = crate::door::made("agy-records-").unwrap();
+    let kept = made.path().join("kept");
+    let brain = kept.join(".gemini/antigravity-cli/brain/c1");
+    crate::door::make_dir(&brain).unwrap();
+    let foreign = crate::standin_process::unowned_tempdir();
+    let var = |home: &Path| vec![("HOME".to_owned(), home.display().to_string())];
+    // A folder made by no one's door is no home of the run's, unless it is a kept home.
+    assert!(!record_homes_safe(Harness::Agy, &var(foreign.path())));
+    let _foreign = crate::live::agy_home::hold(foreign.path()).unwrap();
+    assert!(record_homes_safe(Harness::Agy, &var(foreign.path())));
+    // Made by the run, as before.
+    assert!(record_homes_safe(Harness::Agy, &var(&kept)));
+    // A link among the records refuses the home, kept or made.
+    crate::door::symlink(Path::new("/etc"), brain.join("link")).unwrap();
+    let _kept = crate::live::agy_home::hold(&kept).unwrap();
+    assert!(!record_homes_safe(Harness::Agy, &var(&kept)));
+}

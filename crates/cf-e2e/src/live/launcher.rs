@@ -32,6 +32,11 @@
 //! The link and where it ends are recorded as well as the bytes of the file, because the
 //! updater's copy of the version the owner already ran is the same file.
 //!
+//! **Pi's is looked at as a link alone** (T-2462 finding 15). The kit never starts the machine's
+//! `pi` (it runs a Pi of its own, K4), and the installer's link ends inside `~/.pi`, so nothing it
+//! ends at is resolved, opened or hashed: only the link itself, by `lstat` (which still notices an
+//! updater that re-points it).
+//!
 //! **The Keychain** is the owner's too (T-1102): the guard of Claude Code also lists the names of
 //! the login Keychain's items of `Claude Code-credentials` around the run, and an item gained fails
 //! the rig that ends ([`super::keychain`] says what writes one, and what keeps a run from it).
@@ -65,9 +70,23 @@ pub const MUSE_UPDATES_OFF: [(&str, &str); 1] = [("MUSE_NO_AUTO_UPDATE", "1")];
 /// settings name and has not got, or whose version drifted, before it applies `--no-extensions`
 /// (`dist/core/package-manager.js`: `installMissing` returns before installing when `PI_OFFLINE`
 /// is set, line 1069; it also skips Pi's update check and catalog refresh). Every Pi the kit
-/// starts has it: a rig's windows, the version probe and the login renewal, which runs on the
-/// owner's own agent folder (T-1378).
+/// starts has it: a rig's windows, the version probe and its other starts. No Pi runs on the
+/// owner's own agent folder: the kit renews no Pi login (K4).
 pub const PI_UPDATES_OFF: [(&str, &str); 1] = [("PI_OFFLINE", "1")];
+
+/// What agy is told: a string of its binary that asks it not to update itself (T-1861), never
+/// seen to change what it does, which is why the kit also runs it from a copy of its own.
+pub const AGY_UPDATES_OFF: (&str, &str) = ("AGY_CLI_DISABLE_AUTO_UPDATE", "1");
+
+/// What agy is told so that it keeps its sign-in token in a file of its home: without it, it asks
+/// the account's Keychain through `/usr/bin/security`, which on a home of its own has no default
+/// keychain and raises a dialog on the owner's screen (T-2495). Read from the 1.5.20 binary
+/// (`forceFileFromEnv`), not run. Its plugins' secret store does not read it; the Mac's
+/// confinement ([`super::agy_home`]) covers that.
+pub const AGY_LOGIN_IN_FILE: (&str, &str) = ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1");
+
+/// What every agy of the kit's is told.
+pub const AGY_SWITCHES: [(&str, &str); 2] = [AGY_UPDATES_OFF, AGY_LOGIN_IN_FILE];
 
 /// The variables that keep `harness` from updating or installing anything itself, as the kit
 /// gives them to it. Codex and Devin have none here: they are told by their own configuration
@@ -77,6 +96,8 @@ pub const fn updates_off_of(harness: Harness) -> &'static [(&'static str, &'stat
         Harness::Claude => &CLAUDE_UPDATES_OFF,
         Harness::Muse => &MUSE_UPDATES_OFF,
         Harness::Pi => &PI_UPDATES_OFF,
+        // agy's switch is a string of its binary, never seen to change what it does (T-1861).
+        Harness::Agy => &AGY_SWITCHES,
         Harness::Codex | Harness::Devin => &[],
     }
 }
@@ -88,6 +109,7 @@ pub fn updates_off() -> impl Iterator<Item = (&'static str, &'static str)> {
         .into_iter()
         .chain(MUSE_UPDATES_OFF)
         .chain(PI_UPDATES_OFF)
+        .chain(AGY_SWITCHES)
 }
 
 /// What to look at for one harness.
@@ -97,6 +119,8 @@ pub struct Watch {
     harness: Harness,
     /// The launchers: each is looked at as a link and as the file it ends at.
     launchers: Vec<Owned>,
+    /// The launchers looked at as a link alone, never followed: the machine's Pi's.
+    links: Vec<Owned>,
     /// The folders where the harness installs its versions, whose entries are listed, those that
     /// begin with the word where there is one.
     folders: Vec<(Owned, Option<&'static str>)>,
@@ -120,10 +144,15 @@ impl Watch {
         let account = Account::this();
         let command_source = account.program(command, Purpose::Guard);
         let mut launchers = vec![command_source.clone()];
+        let mut links = Vec::new();
         if harness != Harness::Codex {
-            // Where the harness's own installer puts it: the link it re-points.
+            // Where the harness's own installer puts it: the link it re-points. Pi's ends in the
+            // owner's `.pi`, and the kit starts no Pi of the machine's: the link alone.
             let installed = home.join(&format!(".local/bin/{program}"));
-            if !launchers.contains(&installed) {
+            if harness == Harness::Pi {
+                launchers.retain(|launcher| *launcher != installed);
+                links.push(installed);
+            } else if !launchers.contains(&installed) {
                 launchers.push(installed);
             }
         }
@@ -159,12 +188,13 @@ impl Watch {
                     files.push(install.join(".muse-version"));
                 }
             }
-            Harness::Codex | Harness::Pi => {}
+            Harness::Codex | Harness::Pi | Harness::Agy => {}
         }
         Self {
             home: home.clone(),
             harness,
             launchers,
+            links,
             folders,
             files,
             keychain: None,
@@ -183,35 +213,79 @@ impl Watch {
     pub fn look(&self) -> Seen {
         self.home
             .require_home(&format!("{} launcher home lookup", self.harness.name()));
+        // What could not be looked at, which is no absence: the guard fails with it.
+        let mut unseen = Vec::new();
         Seen {
             keychain: self.keychain.and_then(|names| names()),
             launchers: self
                 .launchers
                 .iter()
-                .map(|path| (path.clone(), Launcher::look(path)))
+                // Pi's is the run's own command, which is followed nowhere: a link in its place
+                // can lead into the owner's files.
+                .map(|path| {
+                    let follow = self.harness != Harness::Pi;
+                    (path.clone(), Launcher::look(path, follow, &mut unseen))
+                })
+                .collect(),
+            links: self
+                .links
+                .iter()
+                .map(|path| (path.clone(), Link::look(path, &mut unseen)))
                 .collect(),
             folders: self
                 .folders
                 .iter()
-                .map(|(folder, prefix)| (folder.clone(), entries(folder, *prefix)))
+                .map(|(folder, prefix)| (folder.clone(), entries(folder, *prefix, &mut unseen)))
                 .collect(),
             files: self
                 .files
                 .iter()
                 .map(|file| {
                     file.require_watch_path("launcher version lookup");
-                    (file.clone(), file.hash().ok())
+                    // A version file that is no regular file is not opened: its type is what
+                    // is compared.
+                    let held = match there(file, file.meta(), &mut unseen) {
+                        Some(found) => match not_regular(found.file_type()) {
+                            Some(kind) => Some(format!("a {kind}")),
+                            None => there(file, file.hash(), &mut unseen),
+                        },
+                        None => None,
+                    };
+                    (file.clone(), held)
                 })
                 .collect(),
+            unseen,
+        }
+    }
+}
+
+/// What `looked` found at `path`: none where nothing is there, and what could not be looked at
+/// is noted in `unseen`.
+fn there<T>(
+    path: &Owned,
+    looked: std::io::Result<T>,
+    unseen: &mut Vec<(Owned, std::io::ErrorKind)>,
+) -> Option<T> {
+    match looked {
+        Ok(found) => Some(found),
+        Err(error) => {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                unseen.push((path.clone(), error.kind()));
+            }
+            None
         }
     }
 }
 
 /// The names in `folder`, those that begin with `prefix` where there is one; none for a folder
 /// that is not there.
-fn entries(folder: &Owned, prefix: Option<&str>) -> Option<BTreeSet<String>> {
+fn entries(
+    folder: &Owned,
+    prefix: Option<&str>,
+    unseen: &mut Vec<(Owned, std::io::ErrorKind)>,
+) -> Option<BTreeSet<String>> {
     folder.require_watch_path("launcher versions lookup");
-    let names = folder.names().ok()?;
+    let names = there(folder, folder.names(), unseen)?;
     Some(
         names
             .into_iter()
@@ -230,14 +304,14 @@ struct Bytes {
 
 impl Bytes {
     /// The file `path`'s, read once through (the binary of a harness is hundreds of megabytes).
-    fn of(path: impl Into<Owned>) -> Option<Self> {
+    fn of(path: impl Into<Owned>, unseen: &mut Vec<(Owned, std::io::ErrorKind)>) -> Option<Self> {
         let path = path.into();
-        let mut file = path.open().ok()?;
+        let mut file = there(&path, path.open(), unseen)?;
         let mut hasher = Sha256::new();
         let mut buffer = vec![0_u8; 1 << 20];
         let mut size = 0_u64;
         loop {
-            let read = file.read(&mut buffer).ok()?;
+            let read = there(&path, file.read(&mut buffer), unseen)?;
             if read == 0 {
                 break;
             }
@@ -262,6 +336,10 @@ struct Launcher {
     present: bool,
     /// The link the path reads, where it is one.
     link: Option<PathBuf>,
+    /// A link where the kit follows none: neither where it ends nor its bytes are looked at.
+    unfollowed: bool,
+    /// What it ends at is neither a file nor a folder, by its type: never opened.
+    special: Option<&'static str>,
     /// Where it ends, every link followed; none for one that dangles.
     ends_at: Option<Owned>,
     /// The bytes of the file it ends at.
@@ -269,26 +347,109 @@ struct Launcher {
 }
 
 impl Launcher {
-    fn look(path: &Owned) -> Self {
+    fn look(path: &Owned, follow: bool, unseen: &mut Vec<(Owned, std::io::ErrorKind)>) -> Self {
         path.require_watch_path("launcher lookup");
-        let present = path.present();
-        let ends_at = path.real().ok();
+        let found = there(path, path.lstat(), unseen);
+        let link = match &found {
+            Some(found) if found.file_type().is_symlink() => {
+                there(path, path.link_target(), unseen)
+            }
+            _ => None,
+        };
+        let unfollowed = !follow && link.is_some();
+        let ends_at = found
+            .as_ref()
+            .filter(|_| !unfollowed)
+            .and_then(|_| there(path, path.real(), unseen));
+        // Only a regular file is opened and hashed: a FIFO would wait for a writer, and a device
+        // is no launcher. What it ends at otherwise is said by its type.
+        let mut special = None;
+        let bytes = match &ends_at {
+            // A file it ends at; one that cannot be looked at is noted, as everything is.
+            Some(real) => match there(path, real.meta(), unseen) {
+                Some(end) => match not_regular(end.file_type()) {
+                    Some(kind) => {
+                        special = Some(kind);
+                        None
+                    }
+                    None if end.file_type().is_dir() => None,
+                    None => Bytes::of(real, unseen),
+                },
+                None => None,
+            },
+            None => None,
+        };
         Self {
-            present,
-            link: path.link_target().ok(),
-            bytes: ends_at
-                .as_ref()
-                .filter(|real| real.is_a_file())
-                .and_then(Bytes::of),
+            present: found.is_some(),
+            unfollowed,
+            special,
+            link,
+            bytes,
             ends_at,
         }
     }
+}
+
+/// A launcher looked at as a link alone, as `lstat` says it: never followed, so nothing it ends
+/// at is touched. A re-point makes another link (another number, time or length).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Link {
+    is_link: bool,
+    size: u64,
+    modified: Option<std::time::SystemTime>,
+    /// The file's device and number, where the system says them.
+    number: Option<(u64, u64)>,
+}
+
+impl Link {
+    /// What is at `path`, none where nothing is.
+    fn look(path: &Owned, unseen: &mut Vec<(Owned, std::io::ErrorKind)>) -> Option<Self> {
+        path.require_watch_path("launcher link lookup");
+        let found = there(path, path.lstat(), unseen)?;
+        #[cfg(unix)]
+        let number = {
+            use std::os::unix::fs::MetadataExt as _;
+            Some((found.dev(), found.ino()))
+        };
+        #[cfg(not(unix))]
+        let number = None;
+        Some(Self {
+            is_link: found.file_type().is_symlink(),
+            size: found.len(),
+            modified: found.modified().ok(),
+            number,
+        })
+    }
+}
+
+/// The name of a type that is neither a file nor a folder; none for those two.
+fn not_regular(kind: std::fs::FileType) -> Option<&'static str> {
+    if std::fs::FileType::is_file(&kind) || kind.is_dir() {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileTypeExt as _;
+        if kind.is_fifo() {
+            return Some("FIFO");
+        }
+        if kind.is_socket() {
+            return Some("socket");
+        }
+        if kind.is_char_device() || kind.is_block_device() {
+            return Some("device");
+        }
+    }
+    Some("special file")
 }
 
 /// The owner's launchers and install folders at a moment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Seen {
     launchers: BTreeMap<Owned, Launcher>,
+    links: BTreeMap<Owned, Option<Link>>,
+    /// What could not be looked at, and why.
+    unseen: Vec<(Owned, std::io::ErrorKind)>,
     folders: BTreeMap<Owned, Option<BTreeSet<String>>>,
     files: BTreeMap<Owned, Option<String>>,
     /// The names of Claude Code's Keychain items; none where they were not listed.
@@ -325,8 +486,14 @@ impl Seen {
                     .map_or("none", |bytes| &bytes.hash[..12.min(bytes.hash.len())]);
                 format!("{} {hash}", shown(path, home))
             })
+            .chain(
+                self.links
+                    .iter()
+                    .filter(|(_, link)| link.is_some())
+                    .map(|(path, _)| format!("{} (as a link, never followed)", shown(path, home))),
+            )
             .collect::<Vec<_>>();
-        if present.is_empty() {
+        if present.is_empty() && self.unseen.is_empty() {
             "none is installed".to_owned()
         } else {
             present.join(", ")
@@ -337,6 +504,12 @@ impl Seen {
     /// for a link that moved; nothing where nothing does. `home` is the owner's.
     pub fn changes_to(&self, after: &Self, home: &Owned) -> Vec<String> {
         let mut found = Vec::new();
+        for (path, why) in self.unseen.iter().chain(&after.unseen) {
+            let said = format!("{} could not be looked at ({why})", shown(path, home));
+            if !found.contains(&said) {
+                found.push(said);
+            }
+        }
         for (path, was) in &self.launchers {
             let Some(now) = after.launchers.get(path) else {
                 continue;
@@ -353,6 +526,16 @@ impl Seen {
                     continue;
                 }
                 (true, true) => {}
+            }
+            if let Some(kind) = now.special.filter(|_| was.special != now.special) {
+                found.push(format!("{name} is a {kind} now, which is never opened"));
+                continue;
+            }
+            if now.unfollowed && !was.unfollowed {
+                found.push(format!(
+                    "{name} is a link now, and was a file (the kit does not follow it)"
+                ));
+                continue;
             }
             match (&was.link, &now.link) {
                 (Some(old), Some(new)) if old != new => found.push(format!(
@@ -389,6 +572,21 @@ impl Seen {
             } else if was.ends_at == now.ends_at && was.bytes != now.bytes {
                 let end = now.ends_at.as_ref().unwrap_or(path);
                 found.push(format!("{} is not as it was", shown(end, home)));
+            }
+        }
+        for (path, was) in &self.links {
+            let Some(now) = after.links.get(path) else {
+                continue;
+            };
+            let name = shown(path, home);
+            match (was, now) {
+                (None, None) => {}
+                (Some(_), None) => found.push(format!("{name} is gone")),
+                (None, Some(_)) => found.push(format!("{name} was made")),
+                (Some(was), Some(now)) if was != now => found.push(format!(
+                    "{name} is not the link it was (looked at as a link alone, never followed)"
+                )),
+                (Some(_), Some(_)) => {}
             }
         }
         for (folder, was) in &self.folders {

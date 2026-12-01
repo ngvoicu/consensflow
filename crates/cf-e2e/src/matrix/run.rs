@@ -184,7 +184,7 @@ pub fn run(matrix: &Matrix, log: &Log) -> Result<Outcome> {
         "ownerBefore": owner.manifest(),
         "startedAt": jiff::Timestamp::now().to_string(),
     });
-    evidence.json("manifest.json", &manifest)?;
+    evidence.manifest(&manifest)?;
     log.say(format!(
         "the run's evidence goes to {}",
         evidence.folder.display()
@@ -359,7 +359,7 @@ pub fn run(matrix: &Matrix, log: &Log) -> Result<Outcome> {
         "nudges": said.iter().filter(|said| said.step == "nudge").count(),
     });
     manifest["project"] = json!(members.folder());
-    evidence.json("manifest.json", &manifest)?;
+    evidence.manifest(&manifest)?;
     evidence.json(
         "human.json",
         &Value::Array(said.iter().map(super::human::Said::manifest).collect()),

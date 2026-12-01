@@ -60,7 +60,8 @@ pub enum Error {
 /// variant's name and the text escaped into one.
 impl fmt::Debug for Error {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Display::fmt(self, formatter)
+        // What is printed of a failed step holds no value of the run's login (K4 section 6).
+        formatter.write_str(&crate::live::pi_kept::masked_report(&self.to_string()))
     }
 }
 
@@ -101,6 +102,21 @@ mod tests {
             format!("Error: {error:?}"),
             "Error: the daemon never did it:\n  its log:\n    a \"line\""
         );
+    }
+
+    /// T-2471 finding 1: an error a case returns is printed by `Debug`, so what it carries of a
+    /// failed step is masked there.
+    #[test]
+    fn an_error_a_case_returns_prints_no_login_value_and_no_named_value() {
+        const HELD: &str = "zq-error-held-value-with-no-shape";
+        crate::live::pi_kept::hold(HELD);
+        let error = Error::Daemon(format!("the window said {HELD} and password=\"two words\""));
+        let printed = format!("{error:?}");
+        assert!(
+            printed.starts_with("the window said ") && !printed.contains(HELD),
+            "{printed}"
+        );
+        assert!(!printed.contains("two words"), "{printed}");
     }
 
     #[test]

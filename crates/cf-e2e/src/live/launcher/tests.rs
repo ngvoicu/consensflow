@@ -66,6 +66,14 @@ fn the_switches_are_claude_codes_two_and_muses_one_and_every_window_has_all_thre
     // Pi installs a package its settings name and has not got at its start (Pi 1.5.0's
     // `dist/core/package-manager.js`, T-1378): every Pi the kit starts is told not to.
     assert_eq!(updates_off_of(Harness::Pi), [("PI_OFFLINE", "1")]);
+    // agy is also told to keep its login out of the account's Keychain (T-2495).
+    assert_eq!(
+        updates_off_of(Harness::Agy),
+        [
+            ("AGY_CLI_DISABLE_AUTO_UPDATE", "1"),
+            ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1"),
+        ]
+    );
     for other in [Harness::Codex, Harness::Devin] {
         assert!(updates_off_of(other).is_empty(), "{other:?}");
     }
@@ -77,6 +85,8 @@ fn the_switches_are_claude_codes_two_and_muses_one_and_every_window_has_all_thre
             ("DISABLE_UPDATES", "1"),
             ("MUSE_NO_AUTO_UPDATE", "1"),
             ("PI_OFFLINE", "1"),
+            ("AGY_CLI_DISABLE_AUTO_UPDATE", "1"),
+            ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1"),
         ]
     );
 }
@@ -246,11 +256,14 @@ fn the_hash_of_a_big_file_reads_it_whole_and_tells_two_files_of_one_size_apart()
     crate::door::write(&a, &bytes).unwrap();
     *bytes.last_mut().unwrap() = 8;
     crate::door::write(&b, &bytes).unwrap();
-    let (a, b) = (Bytes::of(&a).unwrap(), Bytes::of(&b).unwrap());
+    let (a, b) = (
+        Bytes::of(&a, &mut Vec::new()).unwrap(),
+        Bytes::of(&b, &mut Vec::new()).unwrap(),
+    );
     assert_eq!(a.size, b.size);
     assert_ne!(a.hash, b.hash);
     assert_eq!(a.hash.len(), 64);
-    assert!(Bytes::of(folder.path().join("missing")).is_none());
+    assert!(Bytes::of(folder.path().join("missing"), &mut Vec::new()).is_none());
 }
 
 #[test]
