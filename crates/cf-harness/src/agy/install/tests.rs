@@ -91,6 +91,7 @@ fn on_windows_a_hook_is_double_quoted_for_cmd_a_path_with_spaces_and_and_or_care
 /// hook as it was written, a path with spaces, `&` and `^` among them (T-2524).
 #[cfg(windows)]
 #[test]
+#[allow(clippy::disallowed_methods)] // The test's own `cmd`, which it waits for.
 fn native_cmd_gives_a_program_each_word_of_the_hook_as_written() {
     use std::os::windows::process::CommandExt as _;
     let folder = tempfile::tempdir().unwrap();

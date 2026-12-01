@@ -26,7 +26,7 @@ use crate::contract::{
 };
 use crate::detect::executable;
 use crate::seams::Services;
-use crate::shared::paths::{agents_skills, home};
+use crate::shared::paths::agents_skills;
 use crate::shared::{specmint, window_args};
 
 /// The key that empties agy's input box: Control-U, the line editors' own. Unproven in agy.
