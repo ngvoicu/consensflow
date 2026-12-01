@@ -61,8 +61,9 @@ use windows_sys::Wdk::System::Threading::{
     NtQueryInformationProcess, ProcessBasicInformation, ProcessCommandLineInformation,
 };
 use windows_sys::Win32::Foundation::{
-    CloseHandle, LocalFree, SetLastError, ERROR_ALREADY_EXISTS, ERROR_INVALID_PARAMETER,
-    ERROR_MORE_DATA, FILETIME, HANDLE, INVALID_HANDLE_VALUE, UNICODE_STRING, WAIT_OBJECT_0,
+    CloseHandle, LocalFree, SetLastError, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS,
+    ERROR_INVALID_PARAMETER, ERROR_MORE_DATA, FILETIME, HANDLE, INVALID_HANDLE_VALUE,
+    UNICODE_STRING, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
@@ -141,18 +142,30 @@ impl JobObject {
         // is the maker's.
         let handle = unsafe { CreateJobObjectW(&attributes, wide.as_ptr()) };
         drop(security);
+        let there_already = || {
+            io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("a job named {name} was there already: the window's is not another's"),
+            )
+        };
         if handle.is_null() {
-            return Err(io::Error::last_os_error());
+            let failed = io::Error::last_os_error();
+            // A job of that name made with this security refuses the full open that a create of
+            // an existing name asks for: it is another's all the same.
+            return Err(
+                if failed.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) {
+                    there_already()
+                } else {
+                    failed
+                },
+            );
         }
         // A job of that name was there already: it is another's, and is not adopted (§3.8 of the
         // owned-process design). The handle to it is let go, and the window does not open.
         if io::Error::last_os_error().raw_os_error() == Some(ERROR_ALREADY_EXISTS as i32) {
             // SAFETY: the handle was just returned and is closed once.
             unsafe { CloseHandle(handle) };
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                format!("a job named {name} was there already: the window's is not another's"),
-            ));
+            return Err(there_already());
         }
         let births = Arc::new(Mutex::new(births));
         let port = listen_for_births(handle, &births);
