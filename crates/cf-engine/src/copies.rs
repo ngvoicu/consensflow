@@ -197,6 +197,11 @@ impl Dispatcher {
         participant: &ParticipantView,
         task: Option<i64>,
     ) -> Result<PathBuf, Unready> {
+        // A feature's copy is made by its own making alone: a task under one whose copy is
+        // not made fails its launch, wherever it is placed (`--of` another copy included).
+        if let Some(number) = task {
+            self.require_its_feature_made(project.id, number)?;
+        }
         if participant.copy.is_none() {
             return Ok(project_folder(project));
         }

@@ -111,6 +111,28 @@ impl Dispatcher {
         }
     }
 
+    /// Refuses the launch of a window for task `number` that is under a feature whose copy is
+    /// not made.
+    pub(crate) fn require_its_feature_made(
+        &self,
+        project: i64,
+        number: i64,
+    ) -> Result<(), Unready> {
+        if self
+            .seams
+            .ledger
+            .borrow()
+            .under_an_unmade_feature(project, number)?
+        {
+            return Err(Failed::new(
+                CopyFailure::SourceNotMade,
+                format!("T-{number}'s feature has no copy made"),
+            )
+            .into());
+        }
+        Ok(())
+    }
+
     /// Refuses a window whose copy `copy` is, or starts from, a feature's copy that is not
     /// made.
     pub(crate) fn require_features_made(&self, copy: i64) -> Result<(), Unready> {

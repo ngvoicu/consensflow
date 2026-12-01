@@ -376,6 +376,21 @@ pub(crate) fn copy_words(store: &Store, message: i64) -> Result<Option<CopyWords
     })))
 }
 
+/// Whether task `number` is under a feature whose copy is not made.
+pub(crate) fn under_an_unmade_feature(
+    store: &Store,
+    project: i64,
+    number: i64,
+) -> Result<bool, LedgerError> {
+    Ok(store.db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM task t JOIN feature f ON f.task_id = t.feature_id
+                          JOIN copy c ON c.id = f.copy_id
+                         WHERE t.project_id = ? AND t.number = ? AND c.made_at IS NULL)",
+        params![project, number],
+        |row| row.get(0),
+    )?)
+}
+
 /// Whether copy `id` is a feature's own, or starts from one, and that one is not made.
 pub(crate) fn awaits_a_features_making(store: &Store, id: i64) -> Result<bool, LedgerError> {
     Ok(store.db.query_row(

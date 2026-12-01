@@ -456,3 +456,14 @@ file = "crates/cf-ledger/src/copies.rs"
 find = '''        crate::tasks::release_ready(store, before.project_id)?;
 '''
 replace = ''''''
+
+[[plant]]
+name = "leads join: a child's own feature is not asked at its launch"
+meant = "a_child_of_a_cut_feature_fails_its_launch_wherever_it_is_placed"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_child_of_a_cut_feature_fails_its_launch_wherever_it_is_placed"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies.rs"
+find = '''            self.require_its_feature_made(project.id, number)?;
+'''
+replace = '''            let _ = number;
+'''

@@ -45,6 +45,11 @@ impl Ledger {
         copies::note_branch(&mut self.store, message, branch)
     }
 
+    /// Whether task `number` is under a feature whose copy is not made.
+    pub fn under_an_unmade_feature(&self, project: i64, number: i64) -> Result<bool, LedgerError> {
+        copies::under_an_unmade_feature(&self.store, project, number)
+    }
+
     /// Whether copy `id` is, or starts from, a feature's copy that is not made.
     pub fn awaits_a_features_making(&self, id: i64) -> Result<bool, LedgerError> {
         copies::awaits_a_features_making(&self.store, id)

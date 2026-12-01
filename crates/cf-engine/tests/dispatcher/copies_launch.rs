@@ -2749,3 +2749,38 @@ fn a_task_given_by_name_or_to_its_owner_under_a_handed_feature_waits_for_its_cop
     }
     world.context.close();
 }
+
+#[test]
+fn a_child_of_a_cut_feature_fails_its_launch_wherever_it_is_placed() {
+    let world = world();
+    let other = world.feature();
+    let cut = world.unmade_feature();
+    let child = world
+        .context
+        .create_task(
+            world.project.id,
+            NewTask {
+                from: "chief".to_owned(),
+                feature: Some(cut),
+                of: Some(other),
+                pool: Some("reviewer".to_owned()),
+                tier: Some("standard".to_owned()),
+                body: "Compare the other feature's work".to_owned(),
+                ..NewTask::default()
+            },
+        )
+        .task
+        .number;
+    world.pass();
+    assert_eq!(world.state(child), "failed", "{}", world.thread(child));
+    assert!(
+        world
+            .thread(child)
+            .contains("the copy it starts from is not made"),
+        "{}",
+        world.thread(child)
+    );
+    assert!(world.opened_in(&world.session(child)).is_empty());
+    assert!(world.feature_copy(cut).unwrap().named_at.is_none());
+    world.context.close();
+}
