@@ -26,7 +26,7 @@ use crate::contract::{
 };
 use crate::detect::executable;
 use crate::seams::Services;
-use crate::shared::paths::{agents_skills, home};
+use crate::shared::paths::agents_skills;
 use crate::shared::{specmint, window_args};
 
 /// The key that empties agy's input box: Control-U, the line editors' own. Unproven in agy.
@@ -59,7 +59,7 @@ impl AgyAdapter {
 /// Specmint in where it is there (docs: `~/.gemini/skills`, `~/.gemini/antigravity-cli/skills`).
 fn skill_roots(env: &Env) -> Vec<String> {
     let mut roots = Vec::new();
-    if let Ok(home) = home(env) {
+    if let Ok(home) = super::record::agy_home(env) {
         for parts in [
             [".gemini", "skills"].as_slice(),
             [".gemini", "antigravity-cli", "skills"].as_slice(),

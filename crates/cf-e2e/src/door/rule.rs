@@ -481,6 +481,12 @@ const WAIVERS: &[(&str, &str, Class, &str)] = &[
         "a unit test takes away a program it built in a folder of its own, in the crate's own builder",
     ),
     (
+        "src/live/agy_home.rs",
+        "the_sign_in_command_starts_only_a_program_that_has_the_word_by_its_whole_path",
+        Class::Operation,
+        "the person's sign-in command, run as the person runs it in a terminal, on stand-in programs of the test's own folder: the command is the thing under test",
+    ),
+    (
         "src/door/keychain.rs",
         "start_claude",
         Class::Operation,
@@ -548,15 +554,9 @@ const WAIVERS: &[(&str, &str, Class, &str)] = &[
     ),
     (
         "src/bin/fake_agy.rs",
-        "hook",
+        "shell",
         Class::Operation,
-        "agy's hooks, run as agy runs them: `Run::shell_line` on the window's environment",
-    ),
-    (
-        "src/bin/fake_agy.rs",
-        "run_command",
-        Class::Operation,
-        "the command a message, or the endpoint's tool call, asks agy's stand-in to run, started as agy's `run_command` does: `Run::shell_line` on the window's environment",
+        "agy's hooks and the command a message, or the endpoint's tool call, asks agy's stand-in to run (its `run_command` tool), started as agy starts a hook: `Run::shell_line` on Unix and `cmd /s /c` on Windows, on the window's environment",
     ),
     (
         "src/bin/fake_devin/command.rs",
