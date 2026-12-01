@@ -27,6 +27,7 @@ fn created(process: Running) -> Running {
             by: process.ppid,
             described: None,
             held: false,
+            jobs: Jobs::NONE,
         },
         ..process
     }
@@ -39,7 +40,7 @@ fn not_held(listed: Vec<Running>, ps: impl Fn(&str) -> Option<String>) -> Vec<Ru
 
 /// `process` as the Git Bash listing described its parent, and nothing else of it changed.
 fn described(process: Running, parent: u32) -> Running {
-    let Link::Created { by, .. } = process.link else {
+    let Link::Created { by, jobs, .. } = process.link else {
         panic!("a row read on Windows");
     };
     Running {
@@ -47,6 +48,7 @@ fn described(process: Running, parent: u32) -> Running {
             by,
             described: Some(parent),
             held: false,
+            jobs,
         },
         ..process
     }

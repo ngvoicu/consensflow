@@ -1180,6 +1180,7 @@ mod tests {
             id: serde_json::json!("p1-worker-1"),
             generation: serde_json::json!(generation),
             identity: Some(Identity { pid, started }),
+            job: None,
         };
         let roots = [root(1, 100, 10), root(2, 200, 20)];
         assert_eq!(
@@ -1210,6 +1211,7 @@ mod tests {
             id: json!(id),
             generation: json!(generation),
             identity,
+            job: None,
         };
         // The window p1-zeus's first process was this test's number, begun long before this
         // test: it has gone, and the number is this test's process now. A look that read the
