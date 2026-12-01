@@ -216,6 +216,25 @@ pub(crate) fn carried(
     })
 }
 
+/// The SQL of whether the feature `feature` (a task's id) is a handed one whose copy is not
+/// made yet and may still be: what a task under it waits for, named or not.
+pub(crate) const AWAITS_ITS_COPY: &str = "EXISTS (SELECT 1 FROM task u
+           JOIN feature wf ON wf.task_id = u.id JOIN copy wc ON wc.id = wf.copy_id
+          WHERE u.id = ?1 AND wc.made_at IS NULL AND u.requester_id IS NOT u.assignee_id
+            AND u.state IN ('open', 'queued', 'paused'))";
+
+/// Whether a task under feature `feature` waits for the feature's copy to be made.
+pub(crate) fn awaits_its_copy(store: &Store, feature: Option<i64>) -> Result<bool, LedgerError> {
+    let Some(feature) = feature else {
+        return Ok(false);
+    };
+    Ok(store
+        .db
+        .query_row(&format!("SELECT {AWAITS_ITS_COPY}"), [feature], |row| {
+            row.get(0)
+        })?)
+}
+
 /// Whether task `id` is a feature.
 pub(crate) fn is_feature(store: &Store, id: i64) -> Result<bool, LedgerError> {
     Ok(store

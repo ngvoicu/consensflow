@@ -167,6 +167,8 @@ pub(crate) fn copy_made(
                 id
             ],
         )?;
+        // What waited for a feature's copy to be made goes now.
+        crate::tasks::release_ready(store, before.project_id)?;
         copy(store, id)
     })
 }

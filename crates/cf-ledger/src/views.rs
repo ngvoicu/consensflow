@@ -94,7 +94,7 @@ pub(crate) const TASK_SELECT: &str = concat!(
     copy_json!("c"),
     " AS copy_view,
          CASE WHEN u.number IS NULL THEN NULL ELSE 'T-' || u.number END AS under,
-         CASE WHEN t.state = 'open' AND t.assignee_id IS NULL THEN
+         CASE WHEN t.state = 'open' THEN
            (SELECT u.number FROM feature wf JOIN copy wc ON wc.id = wf.copy_id
              WHERE wf.task_id = u.id AND wc.made_at IS NULL
                AND u.requester_id IS NOT u.assignee_id

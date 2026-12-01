@@ -631,6 +631,10 @@ pub(crate) fn release_ready(store: &mut Store, project_id: i64) -> Result<(), Le
         .query_map([project_id], TaskRow::read)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for task in waiting {
+        // One under a handed feature waits for its copy, as for a need, named or not.
+        if crate::features::awaits_its_copy(store, task.feature_id)? {
+            continue;
+        }
         let mut assignee = store.participant_of(task.assignee_id)?;
         // Never queued for a member's window that has left, which nothing opens: the
         // session the human deleted comes back for it, as for any follow-up, and a

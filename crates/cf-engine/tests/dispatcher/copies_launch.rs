@@ -2673,3 +2673,79 @@ fn no_writer_starts_from_the_branch_of_a_feature_cut_half_way_through_its_making
     assert!(world.feature_copy(feature).unwrap().made_at.is_none());
     world.context.close();
 }
+
+#[test]
+fn a_task_given_by_name_or_to_its_owner_under_a_handed_feature_waits_for_its_copy_like_any_child() {
+    let world = world();
+    let (lead, _) = world.hand();
+    world.pass();
+    world.context.adapter.answer(&lead, "Taken.");
+    world.pass();
+    let need = world.add("worker", &[]);
+    let own_need = world.add("reviewer", &[]);
+    world.pass();
+    let parent = world
+        .context
+        .create_task(
+            world.project.id,
+            NewTask {
+                from: "chief".to_owned(),
+                to: Some(lead.clone()),
+                handed: true,
+                needs: vec![u64::try_from(need).unwrap()],
+                body: "After the build".to_owned(),
+                ..NewTask::default()
+            },
+        )
+        .task
+        .number;
+    // Named for its owner, needing another task; and named with no need at all.
+    let given = |needs: Vec<u64>| {
+        world
+            .context
+            .create_task(
+                world.project.id,
+                NewTask {
+                    from: lead.clone(),
+                    to: Some(lead.clone()),
+                    feature: Some(parent),
+                    needs,
+                    body: "Use the review to plan this feature".to_owned(),
+                    ..NewTask::default()
+                },
+            )
+            .task
+            .number
+    };
+    let (with_need, with_none) = (given(vec![u64::try_from(own_need).unwrap()]), given(vec![]));
+    world.pass();
+    for child in [with_need, with_none] {
+        let task = world.context.task(world.project.id, child).task;
+        assert_eq!(task.awaits_copy, Some(parent), "T-{child}");
+        assert_eq!(task.state, "open", "T-{child}");
+    }
+    world
+        .context
+        .adapter
+        .answer(&world.session(own_need), "Reviewed.");
+    world.pass();
+    world.context.accept_if_done(world.project.id, own_need);
+    world.pass();
+    assert!(world.feature_copy(parent).unwrap().made_at.is_none());
+    assert_eq!(world.state(with_need), "open");
+    assert!(!world
+        .given(&lead)
+        .iter()
+        .any(|text| text.contains("Use the review to plan this feature")));
+    // The feature's brief makes its copy; then they go.
+    world.context.adapter.answer(&world.session(need), "Done");
+    world.pass();
+    world.context.accept_if_done(world.project.id, need);
+    world.pass();
+    world.pass();
+    assert!(world.feature_copy(parent).unwrap().made_at.is_some());
+    for child in [with_need, with_none] {
+        assert_ne!(world.state(child), "open", "T-{child}");
+    }
+    world.context.close();
+}

@@ -486,6 +486,8 @@ pub(crate) fn create_task(
                     break;
                 }
             }
+            // And while the handed feature it is under has no copy made yet.
+            blocked = blocked || features::awaits_its_copy(store, under)?;
         }
         let next: i64 = store.db.query_row(
             "SELECT COALESCE(MAX(number), 0) + 1 AS next FROM task WHERE project_id = ?",

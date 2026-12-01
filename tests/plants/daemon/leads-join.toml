@@ -415,3 +415,44 @@ replace = '''    let opened = context
         )
         .map_err(Failure::from);
 '''
+
+[[plant]]
+name = "leads join: a named task is not shown waiting for its feature's copy"
+meant = "a_task_given_by_name_or_to_its_owner_under_a_handed_feature_waits_for_its_copy_like_any_child"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_task_given_by_name_or_to_its_owner_under_a_handed_feature_waits_for_its_copy_like_any_child"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/views.rs"
+find = '''CASE WHEN t.state = 'open' THEN'''
+replace = '''CASE WHEN t.state = 'open' AND t.assignee_id IS NULL THEN'''
+
+[[plant]]
+name = "leads join: a named task is queued as its needs are accepted"
+meant = "a_task_given_by_name_or_to_its_owner_under_a_handed_feature_waits_for_its_copy_like_any_child"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_task_given_by_name_or_to_its_owner_under_a_handed_feature_waits_for_its_copy_like_any_child"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/finishing.rs"
+find = '''        if crate::features::awaits_its_copy(store, task.feature_id)? {
+            continue;
+        }
+'''
+replace = ''''''
+
+[[plant]]
+name = "leads join: a named task is queued at once where it has no need"
+meant = "a_task_given_by_name_or_to_its_owner_under_a_handed_feature_waits_for_its_copy_like_any_child"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_task_given_by_name_or_to_its_owner_under_a_handed_feature_waits_for_its_copy_like_any_child"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/giving.rs"
+find = '''            blocked = blocked || features::awaits_its_copy(store, under)?;
+'''
+replace = ''''''
+
+[[plant]]
+name = "leads join: a made copy releases nothing"
+meant = "a_task_given_by_name_or_to_its_owner_under_a_handed_feature_waits_for_its_copy_like_any_child"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_task_given_by_name_or_to_its_owner_under_a_handed_feature_waits_for_its_copy_like_any_child"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = '''        crate::tasks::release_ready(store, before.project_id)?;
+'''
+replace = ''''''
