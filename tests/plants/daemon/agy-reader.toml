@@ -342,8 +342,8 @@ find = '''            args.extend(words(&["-i", AGY_OPENING]));
 replace = ''''''
 
 [[plant]]
-name = "agy reader: agy is offered on both platforms"
-meant = "agy_is_offered_on_neither_platform_until_its_live_check_passes"
+name = "agy reader: agy is offered on Windows too"
+meant = "agy_is_held_on_windows_until_its_windows_live_check_passes"
 runs = ["agy-detect"]
 
 [[plant.edit]]
@@ -353,7 +353,7 @@ replace = '''        return found;'''
 
 [[plant]]
 name = "agy reader: a variable in the environment lifts the gate"
-meant = "agy_is_offered_on_neither_platform_until_its_live_check_passes"
+meant = "agy_is_held_on_windows_until_its_windows_live_check_passes"
 runs = ["agy-detect"]
 
 [[plant.edit]]
@@ -365,7 +365,7 @@ replace = '''    let _ = (stand_in_mark(launcher), program);
 
 [[plant]]
 name = "agy reader: a stand-in that is no file lifts the gate"
-meant = "agy_is_offered_on_neither_platform_until_its_live_check_passes"
+meant = "agy_is_held_on_windows_until_its_windows_live_check_passes"
 runs = ["agy-detect"]
 
 [[plant.edit]]
@@ -601,7 +601,7 @@ replace = '''if false && self.record_holds(&session, text).await {'''
 
 [[plant]]
 name = "agy reader: a launcher with a mark that names no program is the rig's"
-meant = "agy_is_offered_on_neither_platform_until_its_live_check_passes"
+meant = "agy_is_held_on_windows_until_its_windows_live_check_passes"
 runs = ["agy-detect"]
 
 [[plant.edit]]

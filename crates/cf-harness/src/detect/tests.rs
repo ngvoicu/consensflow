@@ -114,9 +114,6 @@ fn the_installed_and_the_missing_are_told_apart_each_in_the_order_of_the_list() 
     );
 }
 
-/// agy is offered on neither platform until its live check passes: it is not found whatever is
-/// installed, its refusal says why, and only the rig's stand-in (its variable in the
-/// environment) lifts that (T-1887).
 const HELD_ON_WINDOWS: &str =
     "agy is not offered on Windows yet: its Windows live check is pending";
 
@@ -174,6 +171,9 @@ fn the_gate_holds_agy_on_windows_and_nowhere_else() {
     }
 }
 
+/// agy is held on Windows until its Windows live check passes: it is not found whatever is
+/// installed, its refusal says why, and only the rig's stand-in (its variable in the environment
+/// and the mark beside its launcher) lifts that (T-1887). Asked of the Windows rows on any system.
 #[test]
 fn agy_is_held_on_windows_until_its_windows_live_check_passes() {
     let dir = tempfile::tempdir().unwrap();

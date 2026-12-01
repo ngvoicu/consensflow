@@ -3,10 +3,10 @@
 //! SessionStart hook names, its transcript read by the daemon), and an agy chief runs `cf` in its
 //! shell. What the stand-in cannot say is agy's own: the real thing is the live kit's, which has no agy seat yet (K3, T-1887).
 
-// agy is offered on neither platform yet (`Harness::unavailable`); the stand-in's variable lifts
-// the gate for these cases on the Mac. Nothing of agy has run on Windows, so the cases stay off
-// there; the gate's own case is in cf-harness (`agy_is_offered_on_neither_platform_until_its_live_check_passes`),
-// which Windows CI runs.
+// agy is offered on the Mac and held on Windows (`Harness::unavailable`): the stand-in's variable
+// lifts the gate where it holds. Nothing of agy has run on Windows, so the cases stay off there;
+// the gate's own cases are in cf-harness (`agy_is_held_on_windows_until_its_windows_live_check_passes`
+// and `agy_is_offered_on_the_mac_with_an_installed_unmarked_launcher`), which Windows CI runs.
 #![cfg(not(windows))]
 
 use cf_e2e::rig::{Project, Rig};
