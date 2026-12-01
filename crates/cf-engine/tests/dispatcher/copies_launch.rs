@@ -2820,3 +2820,29 @@ fn a_branch_with_refs_below_its_name_is_taken_for_a_handed_features_and_a_tasks_
     assert_eq!(branch(&world.folder(worker)), format!("cf/T-{worker}-2"));
     world.context.close();
 }
+
+#[test]
+fn a_reader_of_no_feature_given_a_cut_features_copy_does_not_make_it() {
+    let world = world();
+    let cut = world.unmade_feature();
+    let reader = world
+        .context
+        .create_task(
+            world.project.id,
+            NewTask {
+                from: "chief".to_owned(),
+                of: Some(cut),
+                pool: Some("reviewer".to_owned()),
+                tier: Some("standard".to_owned()),
+                body: "Read what is there".to_owned(),
+                ..NewTask::default()
+            },
+        )
+        .task
+        .number;
+    world.pass();
+    assert_eq!(world.state(reader), "failed", "{}", world.thread(reader));
+    assert!(world.opened_in(&world.session(reader)).is_empty());
+    assert!(world.feature_copy(cut).unwrap().named_at.is_none());
+    world.context.close();
+}
