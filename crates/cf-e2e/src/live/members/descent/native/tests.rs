@@ -624,21 +624,33 @@ mod jobs {
             .expect("it is there");
         saw_window(root, Some(&job.name));
         helper.send(b"go\n".to_vec());
-        // What the helper says, read as it says it: its test harness's own lines, then the ping's.
-        let mut said = helper.take_output().expect("the helper's output");
-        let ping: u32 = {
+        // What the helper says, read on a thread of the test's as it says it: its test harness's own
+        // lines, then the ping's. A helper that says nothing for 30 s fails the test with what it
+        // said on its error output.
+        let said = helper.take_output().expect("the helper's output");
+        let (lines, heard) = std::sync::mpsc::channel::<String>();
+        std::thread::spawn(move || {
             use std::io::BufRead;
-            let mut line = String::new();
-            loop {
-                line.clear();
-                assert_ne!(
-                    said.read_line(&mut line).unwrap(),
-                    0,
-                    "the helper ended first: {}",
-                    helper.errors()
-                );
-                if let Some(number) = line.strip_prefix("CF-T2522-PING ") {
-                    break number.trim().parse().unwrap();
+            for line in said.lines() {
+                let Ok(line) = line else { break };
+                if lines.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut seen = Vec::new();
+        let ping: u32 = loop {
+            match heard.recv_timeout(Duration::from_secs(30)) {
+                Ok(line) => {
+                    if let Some(number) = line.strip_prefix("CF-T2522-PING ") {
+                        break number.trim().parse().unwrap();
+                    }
+                    seen.push(line);
+                }
+                Err(_) => {
+                    let errors = helper.errors();
+                    helper.kill();
+                    panic!("the helper said no ping: {seen:?}; its errors: {errors}");
                 }
             }
         };
