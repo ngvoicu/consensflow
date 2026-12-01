@@ -15,6 +15,9 @@ ld-tests = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::member
 ld-native = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::members::descent::native"]
 ld-door = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "door::tests::what_"]
 ld-left = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "rig::left::tests::"]
+ld-jobs = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::members::descent::native::tests::jobs::"]
+ld-panes-job = ["cargo", "test", "--offline", "-p", "cf-panes", "--lib", "job_object::tests::an_open_of_a_windows_job_by_its_name"]
+ld-rig-job = ["cargo", "test", "--offline", "-p", "cf-e2e", "--test", "rig", "a_real_windows_root_and_its_tree_are_in_the_job_the_host_named"]
 ld-later = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "door::tests::a_process_chosen_by_a_later_look"]
 
 [[plant]]
@@ -300,9 +303,9 @@ runs = ["ld-recorded"]
 [[plant.edit]]
 file = "crates/cf-e2e/src/live/members/descent.rs"
 find = '''                if jobs.of & window.of == 0 {
-                    Made::No'''
+                    // Outside the job:'''
 replace = '''                if jobs.of & window.of == u64::MAX {
-                    Made::No'''
+                    // Outside the job:'''
 
 [[plant]]
 name = "live descent: a window whose job could not be asked proves what is under it"
@@ -347,3 +350,86 @@ runs = ["ld-recorded"]
 file = "crates/cf-e2e/src/live/members/descent.rs"
 find = '''                if tied || described {'''
 replace = '''                if tied || (described && false) {'''
+
+# --- The review T-2525's round: the job's security, the kit's handle, the 64 windows, the right
+# asked, the name's road, and two misses made loud ---
+
+[[plant]]
+name = "live descent: a window's job is made with the default security, which lets an open by its name do anything"
+meant = "an_open_of_a_windows_job_by_its_name_may_ask_it_and_is_refused_every_other_right"
+runs = ["ld-panes-job"]
+platforms = ["windows"]
+
+[[plant.edit]]
+file = "crates/cf-panes/src/job_object.rs"
+find = '''        let handle = unsafe { CreateJobObjectW(&attributes, wide.as_ptr()) };'''
+replace = '''        let handle = unsafe { CreateJobObjectW(ptr::null(), wide.as_ptr()) };
+        let _ = &attributes;'''
+
+[[plant]]
+name = "live descent: a reading keeps its handles to the windows' jobs"
+meant = "a_reading_keeps_no_handle_to_a_windows_job"
+runs = ["ld-jobs"]
+platforms = ["windows"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/members/descent/native.rs"
+find = '''        drop(jobs);
+        drop(held);'''
+replace = '''        std::mem::forget(jobs);
+        drop(held);'''
+
+[[plant]]
+name = "live descent: a reading asks more windows' jobs than it has bits for"
+meant = "a_window_past_the_64_newest_proves_nothing_and_says_so"
+runs = ["ld-jobs"]
+platforms = ["windows"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/members/descent/native.rs"
+find = '''                    if said.opened.len() >= 64 {'''
+replace = '''                    if said.opened.len() >= 65 {'''
+
+[[plant]]
+name = "live descent: the kit opens a window's job with the right to put a process in it"
+meant = "the_kit_opens_a_windows_job_with_the_right_to_ask_only"
+runs = ["ld-jobs"]
+platforms = ["windows"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/members/descent/native.rs"
+find = '''OpenJobObjectW(JOB_OBJECT_QUERY, 0, wide.as_ptr())'''
+replace = '''OpenJobObjectW(JOB_OBJECT_QUERY | 1, 0, wide.as_ptr())'''
+
+[[plant]]
+name = "live descent: the pane host's open does not name the window's job"
+meant = "a_real_windows_root_and_its_tree_are_in_the_job_the_host_named"
+runs = ["ld-rig-job"]
+platforms = ["windows"]
+
+[[plant.edit]]
+file = "crates/cf-panes/src/pane_handlers.rs"
+find = '''            opened["job"] = json!(job);'''
+replace = '''            let _ = job;'''
+
+[[plant]]
+name = "live descent: a child the window's job would not answer for is taken for a stranger's"
+meant = "a_child_the_windows_job_would_not_answer_for_is_named_not_ended"
+runs = ["ld-recorded"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/members/descent.rs"
+find = '''                    if jobs.unread {'''
+replace = '''                    if jobs.unread && false {'''
+
+[[plant]]
+name = "live descent: a child a window's process made outside the window's job goes unsaid"
+meant = "a_child_a_windows_process_made_that_the_windows_job_does_not_hold_is_named_not_ended"
+runs = ["ld-recorded"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/members/descent.rs"
+find = '''                    } else if by == parent.identity.pid {
+                        Made::Unproved(format!('''
+replace = '''                    } else if by == parent.identity.pid && false {
+                        Made::Unproved(format!('''

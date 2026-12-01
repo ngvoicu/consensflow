@@ -95,11 +95,14 @@ pub enum Link {
 /// two rows of one reading compare, and rows of two readings do not), and `unasked` says the process
 /// is a window's own process whose job the reading could not ask: the window's open named none (a
 /// host of before the job's name, a host that is not Windows'), or the job was not found (every
-/// process of it has ended) or would not be asked. Nothing under such a window is proved.
+/// process of it has ended) or would not be asked. Nothing under such a window is proved. `unread`
+/// says a job the reading asked would not say whether it holds the process: it is no window's by
+/// that job, and is named, never taken for a stranger.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Jobs {
     pub of: u64,
     pub unasked: bool,
+    pub unread: bool,
 }
 
 impl Jobs {
@@ -107,7 +110,14 @@ impl Jobs {
     pub const NONE: Self = Self {
         of: 0,
         unasked: false,
+        unread: false,
     };
+
+    /// Whether these jobs say the process is outside the window's (`window`, the root's): a window's
+    /// job holds the root, none of the jobs asked holds the process, and each asked said so.
+    fn outside(self, window: Self) -> bool {
+        window.of != 0 && self.of & window.of == 0 && !self.unread
+    }
 }
 
 /// A process of the machine as a check reads it: which it is, the number of the process
@@ -385,7 +395,22 @@ fn proof(all: &[Running], root: &Running, parent: &Running, child: &Running) -> 
                 // The window's job holds the root: the child is the window's only where it holds
                 // the child too.
                 if jobs.of & window.of == 0 {
-                    Made::No
+                    // Outside the job: no stranger's process is the window's. One the job would
+                    // not answer for, or one a process of the window made by its held creator edge
+                    // and that the job does not hold, is named: it is not ended.
+                    if jobs.unread {
+                        Made::Unproved(format!(
+                            "the job of the window of process {} would not say whether it holds it",
+                            root.identity.pid
+                        ))
+                    } else if by == parent.identity.pid {
+                        Made::Unproved(format!(
+                            "process {} of the window made it, and the window's job does not hold it",
+                            parent.identity.pid
+                        ))
+                    } else {
+                        Made::No
+                    }
                 } else if by == parent.identity.pid || by_git_bash {
                     Made::Yes
                 } else {
@@ -484,7 +509,7 @@ fn tree_of(all: &[Running], root: Identity) -> (Vec<Running>, Vec<Unproved>) {
             ..
         } = process.link
         {
-            let outside = window.of != 0 && jobs.of & window.of == 0;
+            let outside = jobs.outside(window);
             if parent != 0
                 && !outside
                 && (parent == first.identity.pid
@@ -526,7 +551,7 @@ fn tree_of(all: &[Running], root: Identity) -> (Vec<Running>, Vec<Unproved>) {
                     row.link,
                     Link::Created { described: Some(said), jobs, .. }
                         if said == process.identity.pid
-                            && !(window.of != 0 && jobs.of & window.of == 0)
+                            && !jobs.outside(window)
                 );
                 if tied || described {
                     let how = if tied {
@@ -882,14 +907,14 @@ pub fn with_cygwin_parents(
 /// among those that hold it: a window whose job is not asked proves nothing under it.
 pub fn with_jobs(
     mut listed: Vec<Running>,
-    in_jobs: impl Fn(u32) -> u64,
+    in_jobs: impl Fn(u32) -> (u64, bool),
     windows: &[(Identity, Option<u64>)],
 ) -> Vec<Running> {
     for process in &mut listed {
         let Link::Created { ref mut jobs, .. } = process.link else {
             continue;
         };
-        jobs.of = in_jobs(process.identity.pid);
+        (jobs.of, jobs.unread) = in_jobs(process.identity.pid);
         jobs.unasked = windows.iter().any(|(root, bit)| {
             *root == process.identity && bit.is_none_or(|bit| jobs.of & bit == 0)
         });

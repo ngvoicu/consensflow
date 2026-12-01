@@ -384,7 +384,7 @@ mod win {
             |pid| {
                 held.borrow()
                     .get(&pid)
-                    .map_or(0, |handle| jobs.holding(handle))
+                    .map_or((0, false), |handle| jobs.holding(handle))
             },
             &jobs.windows,
         );
@@ -397,13 +397,13 @@ mod win {
     /// where the job was opened by its name (none where its open named none, or the job was not
     /// found or would not be opened), and the jobs opened, a bit each, at most 64 (the newest
     /// windows': an older window past them proves nothing under it, and is named).
-    struct WindowJobs {
-        windows: Vec<(Identity, Option<u64>)>,
-        opened: Vec<(u64, Job)>,
+    pub(super) struct WindowJobs {
+        pub(super) windows: Vec<(Identity, Option<u64>)>,
+        pub(super) opened: Vec<(u64, Job)>,
     }
 
     impl WindowJobs {
-        fn open(seen: &[(Identity, Option<String>)]) -> Self {
+        pub(super) fn open(seen: &[(Identity, Option<String>)]) -> Self {
             let mut said = Self {
                 windows: Vec::new(),
                 opened: Vec::new(),
@@ -423,19 +423,24 @@ mod win {
             said
         }
 
-        /// The bits of the jobs that hold the process `process` holds: 0 where none does, or
-        /// where a job would not say.
-        fn holding(&self, process: &Handle) -> u64 {
+        /// The bits of the jobs that hold the process `process` holds (0 where none does), and
+        /// whether a job would not say.
+        fn holding(&self, process: &Handle) -> (u64, bool) {
             self.opened
                 .iter()
-                .filter(|(_, job)| job.holds(process))
-                .fold(0, |bits, (bit, _)| bits | bit)
+                .fold((0, false), |(bits, unread), (bit, job)| {
+                    match job.holds(process) {
+                        Some(true) => (bits | bit, unread),
+                        Some(false) => (bits, unread),
+                        None => (bits, true),
+                    }
+                })
         }
     }
 
     /// A window's job, opened by its name with the right to ask only (`JOB_OBJECT_QUERY`), and
     /// closed when dropped.
-    struct Job(HANDLE);
+    pub(super) struct Job(pub(super) HANDLE);
 
     impl Job {
         /// The job named `name`: none where no job has the name (every process of it has ended,
@@ -449,14 +454,14 @@ mod win {
         }
 
         /// Whether the job holds the process `process` holds (in it, or in a job made inside it):
-        /// false where the system would not say.
-        fn holds(&self, process: &Handle) -> bool {
+        /// none where the system would not say.
+        fn holds(&self, process: &Handle) -> Option<bool> {
             let mut inside = 0;
             #[allow(unsafe_code)]
             // SAFETY: both handles are open (the process's with the right to query it, the job's
             // with the right to ask), and `inside` is writable.
             let asked = unsafe { IsProcessInJob(process.0, self.0, &mut inside) };
-            asked != 0 && inside != 0
+            (asked != 0).then_some(inside != 0)
         }
     }
 

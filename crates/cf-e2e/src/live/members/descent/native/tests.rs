@@ -307,7 +307,7 @@ mod jobs {
     };
 
     use super::super::super::{descending_from, saw_window, unproved_under, Identity, Link};
-    use super::super::win::{cygwin_ps, processes_with};
+    use super::super::win::{cygwin_ps, processes_with, WindowJobs};
     use super::{Machine, ThisMachine};
     use crate::process::{Run, Spawned};
 
@@ -526,6 +526,151 @@ mod jobs {
     }
 
     use super::super::super::Running;
+
+    /// Whether a job of the name `name` is there: opened to ask, and closed at once.
+    fn job_is_there(name: &str) -> bool {
+        use windows_sys::Win32::System::JobObjects::OpenJobObjectW;
+        let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+        #[allow(unsafe_code)]
+        // SAFETY: a NUL-terminated name; a handle returned is closed below.
+        let handle = unsafe { OpenJobObjectW(4, 0, wide.as_ptr()) };
+        if handle.is_null() {
+            return false;
+        }
+        #[allow(unsafe_code)]
+        // SAFETY: opened above, closed once.
+        unsafe {
+            CloseHandle(handle)
+        };
+        true
+    }
+
+    /// The kit keeps no handle to a window's job past one reading (T-2525, note 2): a job whose
+    /// maker has closed its handle is gone once a reading that asked it is over, so a host that
+    /// died has its window's job ended by kill-on-close as it would with no kit. Another test's
+    /// reading in this process may hold the job for a moment, so the test waits up to 5 s for it to
+    /// go; a reading that kept its handle would keep it for ever.
+    #[test]
+    fn a_reading_keeps_no_handle_to_a_windows_job() {
+        let job = NamedJob::new("kept");
+        // A window no process is, so that no row of any reading is marked by it.
+        saw_window(
+            Identity {
+                pid: u32::MAX - 2522,
+                started: 1,
+            },
+            Some(&job.name),
+        );
+        let _ = ThisMachine.processes().unwrap();
+        assert!(
+            job_is_there(&job.name),
+            "the job is there while its maker holds it"
+        );
+        let name = job.name.clone();
+        drop(job);
+        let gone = (0..50).any(|_| {
+            let there = job_is_there(&name);
+            if there {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            !there
+        });
+        assert!(gone, "a reading kept a handle to the window's job {name}");
+    }
+
+    /// A reading asks at most the 64 newest windows' jobs; an older window is marked as one whose
+    /// job was not asked, and what is under it is named with words that say so (T-2525, note 2).
+    #[test]
+    fn a_window_past_the_64_newest_proves_nothing_and_says_so() {
+        let jobs: Vec<NamedJob> = (0..65).map(|_| NamedJob::new("many")).collect();
+        let root = |at: u32| Identity {
+            pid: u32::MAX - 3000 - at,
+            started: 1,
+        };
+        // Newest first, as the kit's record gives them.
+        let seen: Vec<(Identity, Option<String>)> = jobs
+            .iter()
+            .enumerate()
+            .map(|(at, job)| (root(at as u32), Some(job.name.clone())))
+            .collect();
+        let asked = WindowJobs::open(&seen);
+        assert_eq!(asked.opened.len(), 64);
+        assert_eq!(asked.windows.len(), 65);
+        let bits: Vec<u64> = asked.windows[..64]
+            .iter()
+            .map(|(_, bit)| bit.unwrap())
+            .collect();
+        assert!(
+            bits.iter().enumerate().all(|(at, bit)| *bit == 1u64 << at),
+            "{bits:?}"
+        );
+        assert_eq!(asked.windows[64], (root(64), None));
+        // The oldest window's process and its child, read as Windows reads them.
+        let oldest = root(64);
+        let created = |pid: u32, ppid: u32, started: u64| Running {
+            identity: Identity { pid, started },
+            ppid,
+            command: "row".to_owned(),
+            exe: None,
+            link: Link::Created {
+                by: ppid,
+                described: None,
+                held: false,
+                jobs: super::super::super::Jobs::NONE,
+            },
+        };
+        let rows = super::super::super::with_jobs(
+            vec![created(oldest.pid, 1, 1), created(7, oldest.pid, 2)],
+            |_| (0, false),
+            &asked.windows,
+        );
+        assert!(descending_from(&rows, oldest).is_empty());
+        let named = unproved_under(&rows, oldest);
+        assert_eq!(named.len(), 1, "{named:?}");
+        assert!(named[0].1.contains("could not be asked"), "{}", named[0].1);
+    }
+
+    /// The kit opens a window's job with the right to ask only (`JOB_OBJECT_QUERY`, T-2525 note 2):
+    /// on a job whose own security would allow more (a test's job, made with the default), the
+    /// kit's handle still can't put a process in it.
+    #[test]
+    fn the_kit_opens_a_windows_job_with_the_right_to_ask_only() {
+        use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
+        let job = NamedJob::new("rights");
+        let asked = WindowJobs::open(&[(
+            Identity {
+                pid: u32::MAX - 4000,
+                started: 1,
+            },
+            Some(job.name.clone()),
+        )]);
+        let (_, kits) = asked.opened.first().expect("the kit opened the job");
+        let (mut program, _) = window_program();
+        #[allow(unsafe_code)]
+        // SAFETY: plain values; the handle is closed below.
+        let process =
+            unsafe { OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, program.id()) };
+        assert!(!process.is_null(), "{}", std::io::Error::last_os_error());
+        #[allow(unsafe_code)]
+        // SAFETY: both handles are open.
+        let assigned = unsafe { AssignProcessToJobObject(kits.0, process) };
+        let refused = std::io::Error::last_os_error();
+        #[allow(unsafe_code)]
+        // SAFETY: opened above, closed once.
+        unsafe {
+            CloseHandle(process)
+        };
+        program.kill();
+        assert_eq!(
+            assigned, 0,
+            "the kit's handle could put a process in the job"
+        );
+        assert_eq!(
+            refused.raw_os_error(),
+            Some(ERROR_ACCESS_DENIED as i32),
+            "{refused}"
+        );
+    }
 
     /// A window whose job is not found by its name (every process of it has ended, or its open
     /// named another) proves nothing under it, and its child is named.

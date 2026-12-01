@@ -61,9 +61,13 @@ use windows_sys::Wdk::System::Threading::{
     NtQueryInformationProcess, ProcessBasicInformation, ProcessCommandLineInformation,
 };
 use windows_sys::Win32::Foundation::{
-    CloseHandle, SetLastError, ERROR_ALREADY_EXISTS, ERROR_INVALID_PARAMETER, ERROR_MORE_DATA,
-    FILETIME, HANDLE, INVALID_HANDLE_VALUE, UNICODE_STRING, WAIT_OBJECT_0,
+    CloseHandle, LocalFree, SetLastError, ERROR_ALREADY_EXISTS, ERROR_INVALID_PARAMETER,
+    ERROR_MORE_DATA, FILETIME, HANDLE, INVALID_HANDLE_VALUE, UNICODE_STRING, WAIT_OBJECT_0,
 };
+use windows_sys::Win32::Security::Authorization::{
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+};
+use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::System::JobObjects::{
     CreateJobObjectW, IsProcessInJob, JobObjectAssociateCompletionPortInformation,
     JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation, QueryInformationJobObject,
@@ -126,9 +130,17 @@ impl JobObject {
         // The call says an existing name only by the thread's last error, which is cleared first.
         // SAFETY: sets this thread's last error.
         unsafe { SetLastError(0) };
-        // SAFETY: no attributes, and a NUL-terminated name: the window's job, with the default
-        // rights of this user's objects.
-        let handle = unsafe { CreateJobObjectW(ptr::null(), wide.as_ptr()) };
+        let security = Descriptor::ask_only()?;
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: security.0,
+            bInheritHandle: 0,
+        };
+        // SAFETY: the attributes and their descriptor live across the call, and the name is
+        // NUL-terminated. The handle returned has every right whatever the descriptor says: it
+        // is the maker's.
+        let handle = unsafe { CreateJobObjectW(&attributes, wide.as_ptr()) };
+        drop(security);
         if handle.is_null() {
             return Err(io::Error::last_os_error());
         }
@@ -168,9 +180,11 @@ impl JobObject {
     }
 
     /// The job's name: `Local\ConsensFlow-pane-` and 128 random bits, which no other window's job
-    /// has and nobody can guess. The live test kit opens the job by it, with the right to ask only,
-    /// to prove a process is the window's (`cf-e2e`'s descent): the job holds what the window
-    /// started, and nothing joins it otherwise. The name is random until the writer key of the
+    /// has and nobody can take first. It is no secret: the session's object directory lists it to
+    /// any process of the session. What an open by the name may do is the job's security's
+    /// ([`ASK_ONLY_SDDL`]): ask it, and nothing more. The live test kit opens the job by it to prove
+    /// a process is the window's (`cf-e2e`'s descent): the job holds what the window started, and
+    /// an open by its name can put nothing in it. The name is random until the writer key of the
     /// owned-process design (§3.8, P21f) is built, which may take its place.
     pub fn name(&self) -> &str {
         &self.name
@@ -344,6 +358,50 @@ impl JobObject {
                 .map(|id| *id as u32)
                 .collect());
         }
+    }
+}
+
+/// The security a window's job is made with: a protected list of one entry,
+/// the owner's right to read its security and to ask it (`READ_CONTROL | JOB_OBJECT_QUERY`). An open
+/// by the job's name can then only ask it (`IsProcessInJob`, its list of processes): it can't put a
+/// process in it, change its limits (kill-on-close among them) or end it. The maker's own handle,
+/// returned by `CreateJobObjectW`, keeps every right. **Limit:** the entry is the owner's, and an
+/// elevated process's objects are owned by the Administrators group, so the job of an elevated host
+/// can be asked only by an elevated reader (the live kit starts its own host, so they match).
+const ASK_ONLY_SDDL: &str = "D:P(A;;0x20004;;;OW)";
+
+/// A security descriptor the system made from text, freed when dropped.
+struct Descriptor(*mut std::ffi::c_void);
+
+impl Descriptor {
+    /// [`ASK_ONLY_SDDL`] as a descriptor.
+    fn ask_only() -> io::Result<Self> {
+        let text: Vec<u16> = ASK_ONLY_SDDL
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let mut made = ptr::null_mut();
+        // SAFETY: a NUL-terminated text and a place for the pointer the system allocates, freed
+        // by `Drop` with `LocalFree`; the size is not asked.
+        let converted = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                text.as_ptr(),
+                SDDL_REVISION_1,
+                &mut made,
+                ptr::null_mut(),
+            )
+        };
+        if converted == 0 || made.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self(made))
+    }
+}
+
+impl Drop for Descriptor {
+    fn drop(&mut self) {
+        // SAFETY: the pointer was allocated by the conversion above and is freed once.
+        unsafe { LocalFree(self.0) };
     }
 }
 

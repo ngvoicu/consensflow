@@ -219,7 +219,7 @@ fn in_jobs(rows: Vec<Running>, outside: &[u32], job: Option<u64>) -> Vec<Running
     let held = job.unwrap_or(0);
     with_jobs(
         rows,
-        |pid| if outside.contains(&pid) { 0 } else { held },
+        |pid| (if outside.contains(&pid) { 0 } else { held }, false),
         &[(id(W, at(90)), job)],
     )
 }
@@ -584,7 +584,7 @@ fn where_no_windows_job_holds_the_root_git_bashs_parent_number_proves_nothing_an
     // A root that is no window's (the kit's own process): its children by their creator's handle
     // are its own, and a Git Bash edge, which only Git Bash's number ties, is named.
     let (w, table, git) = stranger_after_exec();
-    let rows = with_jobs(win_rows(&table, git), |_| 0, &[]);
+    let rows = with_jobs(win_rows(&table, git), |_| (0, false), &[]);
     assert_eq!(numbers(&descending_from(&rows, w)), [S]);
     let named = unproved_under(&rows, w);
     assert_eq!(named.len(), 1, "{named:?}");
@@ -630,4 +630,56 @@ fn a_process_git_bash_describes_under_an_unproved_one_is_named_too() {
         "{}",
         named[1].1
     );
+}
+
+#[test]
+fn a_child_a_windows_process_made_that_the_windows_job_does_not_hold_is_named_not_ended() {
+    // P's handle names the window's S as its creator, both held in one reading, and the window's
+    // job does not hold P: no start in ordinary use does that, so it is named (the review T-2525's
+    // row b), never ended.
+    let w = id(W, at(90));
+    let table = [
+        win_row(W, 0, w.started, None),
+        win_row(S, W, at(100), None),
+        win_row(P, S, at(150), None),
+    ];
+    let rows = in_jobs(
+        win_rows(&table, "PID PPID PGID WINPID\n"),
+        &[P],
+        Some(WINDOW_JOB),
+    );
+    assert_eq!(numbers(&descending_from(&rows, w)), [S]);
+    assert!(!ended_of(&rows, w, &[]).contains(&P));
+    let named = unproved_under(&rows, w);
+    assert_eq!(named.len(), 1, "{named:?}");
+    assert_eq!(named[0].0.identity.pid, P);
+    assert!(
+        named[0].1.contains("the window's job does not hold it"),
+        "{}",
+        named[0].1
+    );
+}
+
+#[test]
+fn a_child_the_windows_job_would_not_answer_for_is_named_not_ended() {
+    // The job would not say whether it holds the sleep (`IsProcessInJob` failed for it): it is
+    // neither the window's nor a stranger's, and is named (the review T-2525's row c).
+    let (w, table, git) = stranger_after_exec();
+    let rows = with_jobs(
+        win_rows(&table, git),
+        |pid| {
+            if pid == P {
+                (0, true)
+            } else {
+                (WINDOW_JOB, false)
+            }
+        },
+        &[(w, Some(WINDOW_JOB))],
+    );
+    assert_eq!(numbers(&descending_from(&rows, w)), [S]);
+    assert!(!ended_of(&rows, w, &[]).contains(&P));
+    let named = unproved_under(&rows, w);
+    assert_eq!(named.len(), 1, "{named:?}");
+    assert_eq!(named[0].0.identity.pid, P);
+    assert!(named[0].1.contains("would not say"), "{}", named[0].1);
 }
