@@ -455,6 +455,20 @@ impl<'a> Making<'a> {
             {
                 continue;
             }
+            // A name with refs below it is taken too: git can't make the ref a folder of
+            // refs already stands where.
+            let below = format!("refs/heads/{branch}/");
+            let held = self
+                .git()
+                .read(
+                    &self.main,
+                    &["for-each-ref", "--count=1", "--format=%(refname)", &below],
+                )
+                .await
+                .map_err(no_git)?;
+            if !held.is_empty() {
+                continue;
+            }
             return Ok((folder, branch));
         }
         Err(Failed::new(CopyFailure::NotTheCopy, "no free name for it").into())

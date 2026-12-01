@@ -467,3 +467,25 @@ find = '''            self.require_its_feature_made(project.id, number)?;
 '''
 replace = '''            let _ = number;
 '''
+
+[[plant]]
+name = "leads join: a branch name with refs below it is free"
+meant = "a_branch_with_refs_below_its_name_is_taken_for_an_opened_feature"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_branch_with_refs_below_its_name_is_taken_for_an_opened_feature"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/make.rs"
+find = '''            if !held.is_empty() {
+'''
+replace = '''            if held.is_empty() && false {
+'''
+
+[[plant]]
+name = "leads join: a task's copy takes a branch name with refs below it"
+meant = "a_branch_with_refs_below_its_name_is_taken_for_a_handed_features_and_a_tasks_copy"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_branch_with_refs_below_its_name_is_taken_for_a_handed_features_and_a_tasks_copy"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/make.rs"
+find = '''            let below = format!("refs/heads/{branch}/");
+'''
+replace = '''            let below = format!("refs/heads/{branch}/{branch}/");
+'''

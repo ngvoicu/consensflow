@@ -2784,3 +2784,39 @@ fn a_child_of_a_cut_feature_fails_its_launch_wherever_it_is_placed() {
     assert!(world.feature_copy(cut).unwrap().named_at.is_none());
     world.context.close();
 }
+
+#[test]
+fn a_branch_with_refs_below_its_name_is_taken_for_an_opened_feature() {
+    let world = world();
+    git(&world.repo, &["branch", "cf/T-1/topic"]);
+    // The preflight lets it through: the allocator takes the next free name.
+    let opened = world.open_feature().unwrap();
+    assert_eq!(opened.number, 1);
+    let copy = world.feature_copy(1).unwrap();
+    assert_eq!(copy.branch.as_deref(), Some("cf/T-1-2"));
+    assert!(copy.made_at.is_some());
+    assert_eq!(world.rows("SELECT COUNT(*) FROM task"), 1);
+    assert_eq!(
+        git(&world.repo, &["branch", "--list", "cf/T-1/topic"]).trim_start_matches(['*', '+', ' ']),
+        "cf/T-1/topic"
+    );
+    world.context.close();
+}
+
+#[test]
+fn a_branch_with_refs_below_its_name_is_taken_for_a_handed_features_and_a_tasks_copy() {
+    let world = world();
+    git(&world.repo, &["branch", "cf/T-1/topic"]);
+    let (_, feature) = world.hand();
+    let worker = world.under("worker", feature, &[]);
+    git(&world.repo, &["branch", &format!("cf/T-{worker}/topic")]);
+    world.pass();
+    world.pass();
+    assert_eq!(world.state(feature), "working", "{}", world.thread(feature));
+    assert_eq!(
+        world.feature_copy(feature).unwrap().branch.as_deref(),
+        Some("cf/T-1-2")
+    );
+    assert_eq!(branch(&world.folder(worker)), format!("cf/T-{worker}-2"));
+    world.context.close();
+}
