@@ -94,8 +94,9 @@ fn a_follow_up_under_a_done_feature_is_taken_and_only_its_owner_adds_one() {
     let child = finished_child(&mut w, LEAD, feature);
     w.done(feature, LEAD, "Ready.").expect("finished");
 
+    // Another lead is not the child's decider, which a follow-up asks before the feature.
     let (code, _) = refused(follow_up(&mut w, OTHER, child));
-    assert_eq!(code, "not-your-feature");
+    assert_eq!(code, "not-yours-to-decide");
     follow_up(&mut w, LEAD, child).expect("a done feature takes it");
 }
 
