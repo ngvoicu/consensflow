@@ -320,3 +320,24 @@ fn the_table_is_reads_json_whole() {
         assert!(listed.contains(&name), "{name} is not looked for");
     }
 }
+
+/// A contributor whose temp folder is inside their home meets one of these refusals: each says to
+/// set TMPDIR outside it.
+#[test]
+fn a_refusal_of_what_is_above_the_base_says_to_set_tmpdir_outside_the_home() {
+    for refusal in [
+        PiSaid::AboveUnreadable { folders: 5 },
+        PiSaid::Above {
+            name: ".claude",
+            folders: 5,
+        },
+    ] {
+        let said = refusal.to_string();
+        assert!(
+            said.ends_with(
+                ". If your temp folder is inside your home, set TMPDIR to one outside it"
+            ),
+            "{said}"
+        );
+    }
+}

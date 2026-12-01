@@ -150,6 +150,87 @@ pub(super) fn runs(found: PathBuf, name: &str, probe: &[&str]) -> Result<PathBuf
     })
 }
 
+/// [`find`] for a program the kit looks for outside the owner's Pi (`node`, `npm`): no folder of
+/// `path`, and no file, that is or leads into one of `pi`'s places is looked at.
+pub(crate) fn find_outside(
+    command: &str,
+    path: &str,
+    extensions: Option<&str>,
+    pi: &[PathBuf],
+) -> Option<PathBuf> {
+    candidates_outside(command, path, extensions, true, Some(pi))
+        .into_iter()
+        .next()
+}
+
+/// The places of the owner's Pi, as the table of stores has them for this process's account.
+pub(crate) fn pi_places() -> Vec<PathBuf> {
+    crate::door::source::places_of(crate::live::stores::Whose::Pi)
+}
+
+/// Whether `candidate` is, or leads into, one of `pi`'s places. Each part of it is looked at
+/// from the top, a link read for where it leads, and nothing at or below one of the places is
+/// looked at at all: the text decides. One that cannot be told is said to reach it.
+pub(crate) fn reaches_pi(candidate: &Path, pi: &[PathBuf]) -> bool {
+    use std::collections::VecDeque;
+    use std::path::Component;
+    // A place by the real name of the folder it is in as well (a Mac's `/var` is a link).
+    let places: Vec<PathBuf> = pi
+        .iter()
+        .flat_map(|place| {
+            let real = place
+                .parent()
+                .zip(place.file_name())
+                .and_then(|(folder, name)| Some(std::fs::canonicalize(folder).ok()?.join(name)));
+            std::iter::once(place.clone()).chain(real)
+        })
+        .collect();
+    let parts = |path: &Path| -> VecDeque<std::ffi::OsString> {
+        path.components()
+            .map(|part| part.as_os_str().to_owned())
+            .collect()
+    };
+    let mut left = parts(candidate);
+    let mut at = PathBuf::new();
+    let mut links = 0;
+    while let Some(part) = left.pop_front() {
+        match Path::new(&part).components().next() {
+            Some(Component::CurDir) | None => continue,
+            Some(Component::ParentDir) => {
+                at.pop();
+                continue;
+            }
+            _ => at.push(&part),
+        }
+        if places.iter().any(|place| at.starts_with(place)) {
+            return true;
+        }
+        match std::fs::symlink_metadata(&at) {
+            Ok(found) if found.file_type().is_symlink() => {
+                links += 1;
+                let Ok(target) = std::fs::read_link(&at) else {
+                    return true;
+                };
+                if links > 40 {
+                    return true;
+                }
+                at.pop();
+                if target.is_absolute() {
+                    at = PathBuf::new();
+                }
+                for part in parts(&target).into_iter().rev() {
+                    left.push_front(part);
+                }
+            }
+            Ok(_) => {}
+            // What is not there leads nowhere: the rest of the text decides.
+            Err(failed) if failed.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => return true,
+        }
+    }
+    false
+}
+
 /// [`command`] on the `path` and the extensions it is given.
 pub(crate) fn find(command: &str, path: &str, extensions: Option<&str>) -> Option<PathBuf> {
     candidates(command, path, extensions, true)
@@ -167,6 +248,19 @@ pub(crate) fn find_muse_install(path: &str) -> Option<PathBuf> {
 /// Every file a shell would take for `command` on the `path`, in the order it looks: in
 /// each folder, the first of the extensions it is given (on Windows) that names a file.
 fn candidates(command: &str, path: &str, extensions: Option<&str>, check: bool) -> Vec<PathBuf> {
+    // Node and npm are looked for outside the owner's Pi, whose files the kit does not look at.
+    let pi = ["node", "npm"].contains(&command).then(pi_places);
+    candidates_outside(command, path, extensions, check, pi.as_deref())
+}
+
+/// [`candidates`], none of them in or leading into one of `pi`'s places where those are given.
+fn candidates_outside(
+    command: &str,
+    path: &str,
+    extensions: Option<&str>,
+    check: bool,
+    pi: Option<&[PathBuf]>,
+) -> Vec<PathBuf> {
     let suffixes: Vec<&str> = if cfg!(windows) {
         extensions
             .unwrap_or(".COM;.EXE;.BAT;.CMD")
@@ -178,12 +272,18 @@ fn candidates(command: &str, path: &str, extensions: Option<&str>, check: bool) 
     };
     std::env::split_paths(path)
         .filter(|folder| !folder.as_os_str().is_empty())
+        // A search kept out of the owner's Pi takes no relative entry: what it leads to depends
+        // on the folder the run is in, and could be anywhere.
+        .filter(|folder| pi.is_none() || folder.is_absolute())
         .filter(|folder| !holds_no_harness(folder))
         .filter_map(|folder| {
             suffixes
                 .iter()
                 .map(|suffix| folder.join(format!("{command}{suffix}")))
                 .find(|candidate| {
+                    if pi.is_some_and(|pi| reaches_pi(candidate, pi)) {
+                        return false;
+                    }
                     if !check && !crate::standin_process::outside_inherited_harness_homes(candidate)
                     {
                         return false;
@@ -237,6 +337,46 @@ mod tests {
             .unwrap()
             .to_string_lossy()
             .into_owned()
+    }
+
+    /// T-2471 finding 5: the search for Node and npm looks at nothing that is, or leads into,
+    /// the owner's Pi: a folder of the path inside it, and a link on the path to one.
+    #[cfg(unix)]
+    #[test]
+    fn a_search_for_node_looks_at_nothing_inside_the_owners_pi() {
+        let (home, other) = (
+            crate::door::made("t-").unwrap(),
+            crate::door::made("t-").unwrap(),
+        );
+        let pi = home.path().join(".pi");
+        let bin = pi.join("agent/bin");
+        crate::door::write(bin.join("node"), "the owner's").unwrap();
+        let linked = home.path().join("tools");
+        crate::door::symlink(&bin, &linked).unwrap();
+        let pointing = other.path().join("node");
+        crate::door::symlink(bin.join("node"), &pointing).unwrap();
+        let roots = [pi.clone()];
+        for folder in [bin.clone(), linked.clone(), other.path().to_path_buf()] {
+            assert_eq!(
+                find_outside("node", &path_of(&[&folder]), None, &roots),
+                None,
+                "{}",
+                folder.display()
+            );
+        }
+        // A folder named in the path but not there, inside the Pi home, is not looked at either.
+        assert!(reaches_pi(&pi.join("absent/node"), &roots));
+        // One outside it is found, whatever stands before it.
+        crate::door::write(other.path().join("yes/node"), "a node").unwrap();
+        assert_eq!(
+            find_outside(
+                "node",
+                &path_of(&[&bin, &other.path().join("yes")]),
+                None,
+                &roots
+            ),
+            Some(other.path().join("yes/node"))
+        );
     }
 
     #[test]
@@ -399,6 +539,32 @@ mod tests {
                 "could not find `no-such-program-for-the-live-tests`: it is in no folder"
             ),
             "{failed}"
+        );
+    }
+
+    /// A folder as the path from this process's folder leads to it, for a search path.
+    #[cfg(unix)]
+    fn relative_to_here(folder: &Path) -> PathBuf {
+        let here = std::env::current_dir().unwrap();
+        let up: PathBuf = here.components().skip(1).map(|_| "..").collect();
+        up.join(folder.strip_prefix("/").unwrap())
+    }
+
+    /// T-2473: a relative entry of the path is skipped by the search for Node and npm, never
+    /// resolved against the folder the run is in, where it could lead into the owner's Pi.
+    #[cfg(unix)]
+    #[test]
+    fn a_search_for_node_skips_a_relative_entry_of_the_path() {
+        let home = crate::door::made("t-").unwrap();
+        let bin = home.path().join("bin");
+        crate::door::write(bin.join("node"), "a node").unwrap();
+        let relative = relative_to_here(&bin);
+        assert!(relative.join("node").is_file(), "{}", relative.display());
+        let path = path_of(&[&relative]);
+        assert_eq!(find_outside("node", &path, None, &[]), None);
+        assert_eq!(
+            find_outside("node", &path_of(&[&relative, &bin]), None, &[]),
+            Some(bin.join("node"))
         );
     }
 }

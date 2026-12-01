@@ -592,8 +592,7 @@ impl Members {
         rig.kill_daemon();
         rig.wait_for_daemon_exit(GONE)?;
         // Real harnesses' windows: a window stopped in a command takes its time to leave.
-        let root = rig.close_keeping_the_root_within(closing::EXIT)?;
-        let mut rig = Rig::start(config.clone().existing_root(root))?;
+        let mut rig = rig.restart_within(config.clone(), closing::EXIT)?;
         if super::keep_requested() {
             rig.keep_home();
         }

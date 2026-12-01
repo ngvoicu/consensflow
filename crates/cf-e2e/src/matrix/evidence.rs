@@ -193,33 +193,73 @@ impl Evidence {
     /// unique, so a folder of that name is another run's and is never written into).
     pub fn under(reports: &Path, run: &str) -> Result<Self> {
         let folder = reports.join(run);
-        crate::door::made_dir(&folder)?;
+        // The account's alone: it holds what the windows showed and what the harnesses wrote.
+        crate::door::made_dir_private(&folder)?;
         Ok(Self { folder })
     }
 
-    /// Writes `value` as `name` (pretty JSON), the folder made first.
-    pub fn json(&self, name: &str, value: &Value) -> Result {
-        let text = serde_json::to_string_pretty(value)
-            .map_err(|failed| Error::Daemon(format!("{name}: {failed}")))?;
-        crate::door::write(self.folder.join(name), format!("{text}\n"))
+    /// Writes the run's manifest: what the kit itself records of the run (its id, its source,
+    /// its seats, its scenario, its counts), which a replay reads back as written, so with no
+    /// masking but of a value of the run's login ([`crate::live::pi_kept::without_login_values`]).
+    pub fn manifest(&self, value: &Value) -> Result {
+        let mut value = value.clone();
+        crate::live::pi_kept::without_login_values_in(&mut value);
+        self.write_json("manifest.json", &value)
     }
 
-    /// Writes `text` as `name`.
+    fn write_json(&self, name: &str, value: &Value) -> Result {
+        let text = serde_json::to_string_pretty(value)
+            .map_err(|failed| Error::Daemon(format!("{name}: {failed}")))?;
+        self.write(name, &format!("{text}\n"))
+    }
+
+    /// Writes `value` as `name` (pretty JSON), the folder made first, its texts masked
+    /// ([`crate::live::pi_kept::mask_value`]).
+    pub fn json(&self, name: &str, value: &Value) -> Result {
+        let mut value = value.clone();
+        crate::live::pi_kept::mask_value(&mut value);
+        self.write_json(name, &value)
+    }
+
+    /// Writes `text` as `name`, masked ([`crate::live::pi_kept::masked_report`]).
     pub fn text(&self, name: &str, text: &str) -> Result {
-        crate::door::write(self.folder.join(name), text)
+        self.write(name, &crate::live::pi_kept::masked_report(text))
+    }
+
+    fn write(&self, name: &str, text: &str) -> Result {
+        let file = self.folder.join(name);
+        if let Some(folder) = file.parent() {
+            crate::door::make_dir_private(folder)?;
+        }
+        crate::live::pi_kept::write_private(&file, text.as_bytes())
     }
 
     /// Writes the checks, as JSON and as the table a person reads: `known` are the checks that
     /// fail on today's main by design (each until the work its detail names lands), said apart
     /// and never as passes.
     pub fn checks(&self, checks: &[Check], known: &[Check]) -> Result {
+        // What a check saw is free text, and masked; whose it was and which it was are the
+        // case's own names, written as they are.
+        let seen = |checks: &[Check]| -> Vec<Check> {
+            checks
+                .iter()
+                .map(|check| Check {
+                    detail: crate::live::pi_kept::masked_report(&check.detail),
+                    ..check.clone()
+                })
+                .collect()
+        };
+        let (checks, known) = (seen(checks), seen(known));
+        let (checks, known) = (checks.as_slice(), known.as_slice());
         let row = |check: &Check, known: bool| json!({ "who": check.who, "what": check.what, "ok": check.ok, "known": known, "detail": check.detail });
         let rows: Vec<Value> = checks
             .iter()
             .map(|check| row(check, false))
             .chain(known.iter().map(|check| row(check, true)))
             .collect();
-        self.json("checks.json", &Value::Array(rows))?;
+        let mut rows = Value::Array(rows);
+        crate::live::pi_kept::without_login_values_in(&mut rows);
+        self.write_json("checks.json", &rows)?;
         let failed = checks.iter().filter(|check| !check.ok).count();
         let mut text = format!(
             "{}: {} of {} checks held{}\n\n{}\n",
@@ -243,7 +283,10 @@ impl Evidence {
                 crate::live::report::table(known)
             ));
         }
-        self.text("verdict.txt", &text)
+        self.write(
+            "verdict.txt",
+            &crate::live::pi_kept::without_login_values(&text),
+        )
     }
 }
 
@@ -318,6 +361,9 @@ pub fn ledger_snapshot(db: &Path, to: &Path) -> Result {
     let check: String = crate::door::database::read(to)?
         .query_row("PRAGMA integrity_check", [], |row| row.get(0))
         .map_err(failed)?;
+    // It holds the conversations' words, and cannot be masked: it is the account's alone.
+    #[cfg(unix)]
+    crate::door::set_permissions(to, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
     if check != "ok" {
         return Err(Error::Daemon(format!(
             "the copy of the ledger is not whole: {check}"
@@ -530,6 +576,109 @@ mod tests {
             "{verdict}"
         );
         assert!(reports.path().join("r1/manifest.json").is_file());
+    }
+
+    /// T-2471 finding 1: what the matrix keeps of a run holds no value of the run's login and no
+    /// value after a credential's name, in its texts and its JSON, and is the account's alone.
+    #[test]
+    fn the_evidence_is_masked_and_private_to_the_account() {
+        const HELD: &str = "zq-evidence-held-value-with-no-shape";
+        crate::live::pi_kept::hold(HELD);
+        let reports = crate::door::made("cf-test-").unwrap();
+        let evidence = Evidence::under(reports.path(), "r1").unwrap();
+        evidence
+            .text(
+                "windows/w.txt",
+                &format!("screen {HELD} password=\"two words\"\n"),
+            )
+            .unwrap();
+        evidence
+            .json(
+                "records/a.json",
+                &json!([{ "said": format!("it said {HELD}"), "access": "two words", "n": 3 }]),
+            )
+            .unwrap();
+        // The evidence's folder itself, whatever stands below it.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let folder = reports.path().join("r1");
+            let mode = std::fs::metadata(&folder).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "{}", folder.display());
+        }
+        for name in ["windows/w.txt", "records/a.json"] {
+            let file = reports.path().join("r1").join(name);
+            let kept = std::fs::read_to_string(&file).unwrap();
+            assert!(
+                !kept.contains(HELD) && !kept.contains("two words"),
+                "{kept}"
+            );
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                let mode =
+                    |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+                assert_eq!(mode(&file), 0o600, "{}", file.display());
+                assert_eq!(mode(file.parent().unwrap()), 0o700);
+            }
+        }
+        let rows: Value = serde_json::from_str(
+            &std::fs::read_to_string(reports.path().join("r1/records/a.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(rows[0]["n"], 3, "{rows}");
+    }
+
+    /// T-2473: what identifies a run is written as it is, in its manifest and its checks, for a
+    /// replay reads it back: a run id, a commit, a case's name, a count. A value of the run's
+    /// login is taken out of them all the same, and the free text of a check is masked.
+    #[test]
+    fn a_runs_identity_is_written_as_it_is_and_its_free_text_is_masked() {
+        const HELD: &str = "zq-identity-held-value-with-no-shape";
+        crate::live::pi_kept::hold(HELD);
+        let reports = crate::door::made("cf-test-").unwrap();
+        let evidence = Evidence::under(reports.path(), "r1").unwrap();
+        let run = "20261129T145437Z-stand-ins-field-recap-not-typed-55361-49-4744ei";
+        let commit = "6cdf6cd6fe8a2abb5eaa3d5b9bb7c82338fe3211";
+        let manifest = json!({
+            "run": run,
+            "replayOf": run,
+            "source": { "commit": commit, "changed": false },
+            "scenario": { "name": "field-recap-not-typed", "version": 3 },
+            "turns": 7,
+            "project": HELD,
+        });
+        evidence.manifest(&manifest).unwrap();
+        let read = |name: &str| -> Value {
+            serde_json::from_str(
+                &std::fs::read_to_string(reports.path().join("r1").join(name)).unwrap(),
+            )
+            .unwrap()
+        };
+        let written = read("manifest.json");
+        for field in ["run", "replayOf", "source", "scenario", "turns"] {
+            assert_eq!(written[field], manifest[field], "{field}");
+        }
+        assert!(!written["project"].to_string().contains(HELD), "{written}");
+        let long = "the-field-recap-case-with-a-long-name-and-a-count-24-of-it";
+        evidence
+            .checks(
+                &[Check::failed(
+                    long,
+                    long,
+                    format!("said password=\"two words\" {HELD}"),
+                )],
+                &[],
+            )
+            .unwrap();
+        let rows = read("checks.json");
+        assert_eq!(rows[0]["who"], long);
+        assert_eq!(rows[0]["what"], long);
+        let detail = rows[0]["detail"].to_string();
+        assert!(
+            !detail.contains(HELD) && !detail.contains("two words"),
+            "{detail}"
+        );
     }
 
     #[test]

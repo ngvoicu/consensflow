@@ -42,8 +42,8 @@ use crate::process::{own_var, Run};
 use crate::rig::{ClaudeConfig, Config, HarnessHome};
 use crate::{checkout, Error, Result};
 
-pub(crate) use path::find_muse_install;
 pub use path::{command, working_command};
+pub(crate) use path::{find_muse_install, find_outside, pi_places};
 pub use wrapper::{
     isolated_claude, shimmed_claude, shimmed_claude_for, shimmed_claude_with_servers,
     windows_wrapper, ISOLATION,
@@ -217,6 +217,10 @@ pub struct Installed {
     /// agy: the owner's program and home, which the run watches and never runs (`command` is a
     /// copy of it in a folder of the run's own, held here so that it lasts as long as this).
     owner_program: Option<Arc<OwnProgram>>,
+    /// The guard of the owner's Pi folder, owed from its first look until the rig is torn down
+    /// ([`OwnerGuard`]): set by the install alone, and nothing takes it away, so that no case can
+    /// end it early (T-2471 finding 3).
+    pi_guard: Option<Arc<Isolation>>,
 }
 
 /// The kit's copy of a harness's program, kept by a rig's configuration so that it is there as
@@ -260,6 +264,7 @@ impl Installed {
             isolation: None,
             own_pi: None,
             owner_program: None,
+            pi_guard: None,
         }
     }
 
@@ -447,6 +452,7 @@ impl Installed {
         let home = self
             .isolation
             .as_ref()
+            .or(self.pi_guard.as_ref())
             .map_or(Ok(()), |isolation| isolation.finish());
         config.and(home)
     }
@@ -742,6 +748,26 @@ pub fn rig_with_claude_config(
     rig_keeping_claude_in(installs, stand_in, Some(folder))
 }
 
+/// The guard of the owner's Pi folder of a rig whose windows run on a case's own home: no
+/// variable and no folder of its own, and its end look, with its line, when the rig's homes are
+/// finished, which is after its windows are gone.
+#[derive(Debug)]
+struct OwnerGuard(Arc<Isolation>);
+
+impl HarnessHome for OwnerGuard {
+    fn vars(&self) -> Result<Vec<(String, String)>> {
+        Ok(Vec::new())
+    }
+
+    fn described(&self) -> String {
+        "the guard of the owner's Pi folder".to_owned()
+    }
+
+    fn finish(&self) -> Result {
+        self.0.finish()
+    }
+}
+
 /// [`rig`], whose Claude windows keep their config in `claude_config` where it names a
 /// folder.
 fn rig_keeping_claude_in(
@@ -781,6 +807,11 @@ fn rig_keeping_claude_in(
         } else if let Some(own) = install.own_pi() {
             // A case that is its own home still runs the run's Pi, and its rig is held to it.
             config = config.isolated(Arc::new(super::own_pi::OwnPiHome(Arc::clone(own))));
+        }
+        // A case that is its own home still owes the owner the guard's end look, after the rig's
+        // windows are gone.
+        if let (None, Some(guard)) = (install.isolation(), &install.pi_guard) {
+            config = config.isolated(Arc::new(OwnerGuard(Arc::clone(guard))));
         }
         // The owner's launcher of every harness the rig seats is looked at when the rig starts
         // and when it ends, whatever home the harness runs on (T-1082).
@@ -1074,15 +1105,17 @@ pub fn installed_pi(seated: &super::seats::Seated, planned: Duration) -> Result<
     // nothing). Held weakly, so the root still goes with the last case that holds it.
     static INSTALLED: std::sync::Mutex<std::sync::Weak<OwnPi>> =
         std::sync::Mutex::new(std::sync::Weak::new());
-    let mut held = INSTALLED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let reused = held
-        .upgrade()
-        .filter(|own| own.version() == pin.version && own.verify().is_ok());
-    let own = match reused {
-        Some(own) => own,
-        None => {
+    installed_with(
+        || {
+            let mut held = INSTALLED
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let reused = held
+                .upgrade()
+                .filter(|own| own.version() == pin.version && own.verify().is_ok());
+            if let Some(own) = reused {
+                return Ok(own);
+            }
             let base = super::ground::Base::of_run()?;
             let root = super::ground::Root::made_in(
                 &base,
@@ -1095,15 +1128,52 @@ pub fn installed_pi(seated: &super::seats::Seated, planned: Duration) -> Result<
             let tools = Tools::found(&own_var("PATH").unwrap_or_default(), &engines, &pin.version)?;
             let own = OwnPi::install(pin, root, &tools)?;
             *held = Arc::downgrade(&own);
-            own
-        }
-    };
-    drop(held);
-    let isolation = Isolation::of_own_pi(Arc::clone(&own), owner, before, &[model], planned);
+            Ok(own)
+        },
+        before,
+        &home,
+        owner,
+        model,
+        planned,
+    )
+}
+
+/// The run's Pi `own` and its windows' home, given the seed `before` took of the owner's Pi folder.
+fn installed_as(
+    own: Arc<super::own_pi::OwnPi>,
+    before: super::isolation::PiBefore,
+    home: &Path,
+    owner: Owned,
+    model: String,
+    planned: Duration,
+) -> Installed {
+    let isolation = Arc::new(Isolation::of_own_pi(
+        Arc::clone(&own),
+        owner,
+        before,
+        &[model],
+        planned,
+    ));
     let mut installed =
-        Installed::at(Harness::Pi, own.launcher(), &home).with_isolation(Arc::new(isolation));
+        Installed::at(Harness::Pi, own.launcher(), home).with_isolation(Arc::clone(&isolation));
+    installed.pi_guard = Some(isolation);
     installed.own_pi = Some(own);
-    Ok(installed)
+    installed
+}
+
+/// The run's Pi installed by `install` after the guard's first look at the owner's Pi folder
+/// (`before`), then made the run's: a way out of this that did not make it drops `before`, which
+/// says what the guard found (T-2462 finding 16).
+pub(crate) fn installed_with(
+    install: impl FnOnce() -> Result<Arc<super::own_pi::OwnPi>>,
+    before: super::isolation::PiBefore,
+    home: &Path,
+    owner: Owned,
+    model: String,
+    planned: Duration,
+) -> Result<Installed> {
+    let own = install()?;
+    Ok(installed_as(own, before, home, owner, model, planned))
 }
 
 /// The sentence that says which of Pi's logins a run is on (`provider`'s, of `kind`), said
@@ -1122,18 +1192,45 @@ pub fn login_of_the_run(
 }
 
 /// Why this machine cannot run `harness`'s windows, in words: its program is in no
-/// folder of the `PATH`, or it keeps no login where it reads one. None where it can
-/// ([`installed`] finds it then).
+/// folder of the `PATH`, or it keeps no login where it reads one (for Pi: Node or npm is not
+/// there, and its login is judged by [`installed`]). None where it can ([`installed`] finds it
+/// then).
 pub fn lacks(harness: Harness) -> Option<String> {
-    // The run's Pi is installed by the kit: a machine needs Node and npm, never a `pi` (K4).
+    // The model a Pi seat of the run would run: its provider's login is what Pi needs.
+    let pi_model = match super::agents::asked_for(Harness::Pi) {
+        Ok(models) => models.of(Harness::Pi).name.clone(),
+        Err(wrong) => return Some(wrong.to_string()),
+    };
+    lacks_with(
+        harness,
+        &|program| command(program).err().map(|missing| missing.to_string()),
+        &own_var,
+        cfg!(windows),
+        &pi_model,
+    )
+}
+
+/// [`lacks`], on the machine as `missing` finds a program on it (why it is not there; none where
+/// it is) and as `var` reads this process's environment.
+fn lacks_with(
+    harness: Harness,
+    missing: &dyn Fn(&str) -> Option<String>,
+    var: &dyn Fn(&str) -> Option<String>,
+    windows: bool,
+    pi_model: &str,
+) -> Option<String> {
+    // The run's Pi is installed by the kit: a machine needs Node and npm, never a `pi` (K4), and
+    // no login of its Pi's is looked for here: a run reads the one entry it takes before it
+    // installs, and nothing else of `~/.pi` is touched (T-2462 finding 15).
     if harness == Harness::Pi {
-        for program in ["node", "npm"] {
-            if command(program).is_err() {
-                return Some(super::pi_said::PiSaid::NoProgram { program }.to_string());
-            }
-        }
-    } else if let Err(missing) = command(harness.name()) {
-        return Some(missing.to_string());
+        return ["node", "npm"]
+            .into_iter()
+            .find(|program| missing(program).is_some())
+            .map(|program| super::pi_said::PiSaid::NoProgram { program }.to_string())
+            .or_else(|| pi_login_lacks(var, pi_model));
+    }
+    if let Some(missing) = missing(harness.name()) {
+        return Some(missing);
     }
     if harness == Harness::Agy {
         // Asked of agy itself, on a copy that goes with this call, in the kept home.
@@ -1151,10 +1248,59 @@ pub fn lacks(harness: Harness) -> Option<String> {
     }
     let home = home_of(
         harness,
-        own_var("CODEX_HOME"),
-        own_var("HOME").or_else(|| own_var("USERPROFILE")),
+        var("CODEX_HOME"),
+        var("HOME").or_else(|| var("USERPROFILE")),
     );
-    login_lacks(harness, home, own_var("APPDATA").as_deref(), cfg!(windows))
+    login_lacks(harness, home, var("APPDATA").as_deref(), windows)
+}
+
+/// Why Pi cannot be seated for want of a login: the owner's login file keeps no entry for the
+/// provider of `pi_model`. The one read of it is the run's, which the install takes
+/// ([`super::isolation::look_for_login`]); an entry's shape and how long it lasts are the install's
+/// to judge.
+fn pi_login_lacks(var: &dyn Fn(&str) -> Option<String>, pi_model: &str) -> Option<String> {
+    use super::pi_said::PiSaid;
+    let provider = super::isolation::provider_of(pi_model)?;
+    let none = || {
+        PiSaid::NoLogin {
+            providers: Vec::new(),
+            others: 0,
+        }
+        .to_string()
+    };
+    let Some(home) = home_of(
+        Harness::Pi,
+        None,
+        var("HOME").or_else(|| var("USERPROFILE")),
+    ) else {
+        return Some(none());
+    };
+    let agent = var("PI_CODING_AGENT_DIR")
+        .filter(|folder| !folder.is_empty())
+        .map_or_else(|| home.join(".pi/agent"), PathBuf::from);
+    let file = Account::this().named(agent.join("auth.json"), Purpose::Seed);
+    let Some(text) = super::isolation::look_for_login(&file) else {
+        return Some(none());
+    };
+    let Ok(serde_json::Value::Object(held)) = serde_json::from_str(&text) else {
+        return Some(PiSaid::LoginShape.to_string());
+    };
+    if held.contains_key(&provider) {
+        return None;
+    }
+    let catalog = &super::own_pi::pin().catalog;
+    let mut providers: Vec<&'static str> = held
+        .keys()
+        .filter_map(|name| catalog.provider(name))
+        .collect();
+    providers.sort_unstable();
+    Some(
+        PiSaid::NoLogin {
+            others: held.len() - providers.len(),
+            providers,
+        }
+        .to_string(),
+    )
 }
 
 /// Why `harness` cannot run for want of a login, its home `home` (none where the run has

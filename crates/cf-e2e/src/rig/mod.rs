@@ -221,6 +221,12 @@ impl Config {
         self
     }
 
+    /// The homes a rig built of this runs on, for a test of what they come to.
+    #[cfg(all(test, unix))]
+    pub(crate) fn isolated_homes(&self) -> &[Arc<dyn HarnessHome>] {
+        &self.isolated
+    }
+
     /// With the report of a rig a case leaves unclosed kept in `folder`, not beside
     /// the rig's home in the machine's temp folder: for a rig whose windows are a
     /// real harness's, whose screens the person's login drew and no masker is sure
@@ -526,7 +532,7 @@ pub struct Rig {
     close_expected_to_fail: AtomicBool,
     /// Whether the case ends the rig as a drop does, on purpose ([`Rig::close_as_dropped`]).
     dropped_on_purpose: bool,
-    _turn: MutexGuard<'static, ()>,
+    turn: Option<MutexGuard<'static, ()>>,
 }
 
 impl Rig {
@@ -945,6 +951,19 @@ impl Rig {
         Ok(self.root.clone())
     }
 
+    /// The app quit and started again: this rig is closed, and one of `config` resumes on its
+    /// home, the daemon and the pane host of this one each given `within` to end
+    /// ([`Rig::close_keeping_the_root_within`]). The new one runs in this one's turn
+    /// ([`serial`]): given up between the two, it went to any case waiting for it, and the
+    /// restarted case's own deadline went on meanwhile.
+    pub fn restart_within(mut self, config: Config, within: Duration) -> Result<Self> {
+        self.keep_root = true;
+        self.shutdown(within)?;
+        let (turn, root) = (self.turn.take(), self.root.clone());
+        drop(self);
+        Self::start_in_turn(config.existing_root(root), turn)
+    }
+
     /// For a case that holds the close to fail (the rig's checks of what the pane host
     /// ended, of what a window left running): a close that fails keeps no report of
     /// the rig, since the failure is what the case is about and it says it. That is
@@ -1090,6 +1109,8 @@ impl Drop for Rig {
         // what the run did in the person's setup, which the homes say loudly.
         let _ = self.finish_homes();
         if !self.keep_root {
+            // A login copy in the rig's home (Muse's) goes by its path first.
+            crate::live::copies::end(&crate::live::copies::below(&self.root));
             let _ = crate::door::Door::of_run().remove_made(&self.root);
         }
     }

@@ -54,6 +54,7 @@ pub fn seed_live_home(rig_home: &Path, real_home: &Path) -> Result {
         .write_all(sanitized.as_bytes())
         .map_err(Error::file("write", &staged))?;
     crate::door::rename(&staged, &copy)?;
+    crate::live::copies::made(&copy);
     let catalog = real_home.join(".local/share/muse/model-catalog");
     if catalog.is_a_folder() {
         catalog.copy_tree_into(rig_home.join(".local/share/muse/model-catalog"), &|_| false)?;

@@ -115,6 +115,8 @@ portable-pty.workspace = true
 tungstenite.workspace = true
 # The conversation id a live test opens a Claude Code or Pi window on.
 uuid.workspace = true
+# A Codex rollout kept compressed (`.jsonl.zst`) is read, masked and compressed again.
+zstd = { version = "0.13.3", default-features = false }
 # The product's own masker of a harness's words, which a failed step of the run's Pi passes what
 # it keeps through (`live/pi_kept.rs`); the release-engine contract runs against the engine as a
 # dependency too, without its test-support.

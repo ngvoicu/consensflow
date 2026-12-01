@@ -284,18 +284,21 @@ export function createDeliveryExtension(
   // A file written under another name and moved into place: a reader never finds half of it,
   // and a rename replaces a file a reader has open (Rust opens a file sharing delete) on
   // Windows too, with a few tries where it is refused for a moment.
-  const put = async (file, text) => {
-    await mkdir(settled, { recursive: true })
-    await writeFile(`${file}.tmp`, text, 'utf8')
+  const moveIntoPlace = async (temporary, file) => {
     for (let attempt = 1; ; attempt += 1) {
       try {
-        await rename(`${file}.tmp`, file)
+        await rename(temporary, file)
         return
       } catch (cause) {
         if (attempt >= 4 || !['EPERM', 'EBUSY', 'EACCES'].includes(cause?.code)) throw cause
         await new Promise((resolve) => setTimeout(resolve, 25 * attempt))
       }
     }
+  }
+  const put = async (file, text) => {
+    await mkdir(settled, { recursive: true })
+    await writeFile(`${file}.tmp`, text, 'utf8')
+    await moveIntoPlace(`${file}.tmp`, file)
   }
 
   const runOn = () => begun > ended
@@ -425,7 +428,9 @@ export function createDeliveryExtension(
     try {
       await mkdir(ack, { recursive: true })
       await writeFile(temporary, `${JSON.stringify(response)}\n`, 'utf8')
-      await rename(temporary, ackPath)
+      // A verdict is given once: a move refused for a moment and given up left the message
+      // with no answer at all.
+      await moveIntoPlace(temporary, ackPath)
       if (archive === null) await unlink(entry.path)
       else await rename(entry.path, await uniquePath(archive, entry.file))
       pending.delete(id)

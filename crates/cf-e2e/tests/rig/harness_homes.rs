@@ -325,7 +325,7 @@ fn a_pi_login_that_will_not_last_the_run_stops_the_rig_before_anything_starts() 
         "{failed}"
     );
     assert!(
-        failed.contains("send one message on that provider in pi"),
+        failed.contains("send one message on openai in pi"),
         "{failed}"
     );
     assert!(

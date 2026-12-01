@@ -41,9 +41,9 @@
 //! - [`human`] plays the human at a project whose chief is a real harness (the
 //!   page's calls, and the keys typed into the chief's window).
 //! - [`wire`] says Devin's wire log in runs of what its records are, and how it ends.
-//! - [`renew`] runs Claude Code and Pi once as the owner, on a test machine only, when their
-//!   logins have run short, so that they renew their own tokens before [`login`] and
-//!   [`isolation`] copy them (T-1067).
+//! - [`renew`] runs Claude Code once as the owner, on a test machine only, when its login has
+//!   run short, so that it renews its own token before [`login`] copies it (T-1067). Pi's login
+//!   is never renewed: [`isolation`] refuses one that runs short (K4).
 //! - [`report`] says what each check of a run came to, and ends the run with
 //!   them ([`report::conclude`]).
 //!
@@ -94,6 +94,7 @@ pub mod ask;
 pub mod calls;
 pub mod claude;
 pub mod codex;
+pub mod copies;
 pub mod folders;
 pub mod ground;
 pub mod guard;
@@ -200,14 +201,19 @@ pub fn list(flag: &str) -> Vec<String> {
 }
 
 /// The words of a list a flag was given: the pieces between commas, trimmed,
-/// without the empty ones.
+/// without the empty ones, each once (a harness named twice is one run of it).
 fn words(value: &str) -> Vec<String> {
-    value
+    let mut found: Vec<String> = Vec::new();
+    for word in value
         .split(',')
         .map(str::trim)
         .filter(|word| !word.is_empty())
-        .map(str::to_owned)
-        .collect()
+    {
+        if !found.iter().any(|held| held == word) {
+            found.push(word.to_owned());
+        }
+    }
+    found
 }
 
 /// Whether the run is to leave what it made: [`KEEP`] is set to something that
@@ -231,7 +237,8 @@ pub fn export_folder(named: Option<&str>, stem: &str) -> Result<Option<std::path
         return Ok(None);
     };
     let child = Path::new(named).join(crate::door::own_stem(stem));
-    crate::door::made_dir(&child)?;
+    // What a run keeps there are its windows' records: the account's alone, from its making.
+    crate::door::made_dir_private(&child)?;
     Ok(Some(child))
 }
 
@@ -477,6 +484,8 @@ impl Log {
 /// Writes `line` on the error output, where a live run says what it does; a test that captures
 /// the run's sink ([`capturing`]) holds it too.
 pub fn said(line: &str) {
+    // What a run says as it goes is masked: a line can quote a failed step (K4 section 6).
+    let line = &pi_kept::masked_report(line);
     #[cfg(any(test, feature = "test-support"))]
     CAPTURED.with(|held| {
         if let Some(lines) = held.borrow_mut().as_mut() {

@@ -288,6 +288,8 @@ fn a_flag_sets_the_variable_of_its_name_in_capitals_with_underscores_for_dashes(
 #[test]
 fn a_flag_given_more_than_once_or_with_commas_is_a_list_in_the_order_given() {
     assert_eq!(words("claude,devin"), ["claude", "devin"]);
+    // A word given twice is one (T-2471 finding 5: `live models pi pi` read Pi's login twice).
+    assert_eq!(words("pi,pi, claude ,pi"), ["pi", "claude"]);
     assert_eq!(words(" claude , ,devin,"), ["claude", "devin"]);
     assert_eq!(words("8000"), ["8000"]);
     assert!(words("").is_empty());
@@ -582,4 +584,32 @@ fn a_runs_first_line_and_report_name_a_pi_model_only_where_the_pins_catalog_has_
         named.join("\n").contains("pi openai/gpt-5.6-luna"),
         "{named:?}"
     );
+}
+
+/// T-2471 finding 1: what a live run says as it goes holds no value of the run's login and no
+/// value after a credential's name.
+#[test]
+fn what_a_run_says_holds_no_login_value_and_no_named_value() {
+    const HELD: &str = "zq-said-held-value-with-no-shape";
+    crate::live::pi_kept::hold(HELD);
+    let (_, said) = capturing(|| said(&format!("FAIL pi  the window said {HELD} cookie: 'a b'")));
+    assert_eq!(said.len(), 1);
+    assert!(
+        said[0].starts_with("FAIL pi  the window said ") && !said[0].contains(HELD),
+        "{said:?}"
+    );
+    assert!(!said[0].contains("a b"), "{said:?}");
+}
+
+/// T-2473: the folder a run makes for what it keeps is the account's alone from its making.
+#[cfg(unix)]
+#[test]
+fn an_export_folder_is_private_from_its_making() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let named = crate::door::made("t-export-").unwrap();
+    let child = export_folder(Some(&named.path().display().to_string()), "claude")
+        .unwrap()
+        .unwrap();
+    let mode = std::fs::metadata(&child).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o700, "{}", child.display());
 }
