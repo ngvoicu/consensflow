@@ -56,26 +56,26 @@ fn a_role_with_no_text_is_refused() {
     assert!(refused.contains("needs its role text"), "{refused}");
 }
 
-/// On Windows agy runs a hook through `cmd.exe /d /s /c` (T-2523, read from agy 1.5.21's binary),
-/// which does not read a single quote as one: every word is double-quoted, and a word cmd.exe
-/// would read as its own is refused rather than written.
+/// On Windows agy runs a hook through `cmd /s /c "<line>"` (T-2524, read from agy 1.5.21's
+/// binary), which does not read a single quote as one: every word is double-quoted. A path with
+/// spaces, `&` or `^` is given as it is, which native `cmd` keeps inside double quotes; a word with
+/// `%` or `"`, which it does not, is refused rather than written.
 #[test]
-fn on_windows_a_hook_is_double_quoted_for_cmd_exe_and_a_word_it_would_read_as_its_own_is_refused() {
-    let hooks = hooks_json(
+fn on_windows_a_hook_is_double_quoted_for_cmd_a_path_with_spaces_and_and_or_caret_is_kept_and_percent_is_refused(
+) {
+    for cf in [
         r"C:\Program Files\ConsensFlow\cf.exe",
-        r"C:\Users\x\events.jsonl",
-        true,
-    )
-    .unwrap();
-    for event in EVENTS {
-        assert_eq!(
-            hooks[GROUP][event][0]["command"],
-            format!(
-                r#""C:\Program Files\ConsensFlow\cf.exe" hook capture "C:\Users\x\events.jsonl" "{event}""#
-            )
-        );
+        r"C:\R&D ^x\Con sens\cf.exe",
+    ] {
+        let hooks = hooks_json(cf, r"C:\Users\a&b ^c\events.jsonl", true).unwrap();
+        for event in EVENTS {
+            assert_eq!(
+                hooks[GROUP][event][0]["command"],
+                format!(r#""{cf}" hook capture "C:\Users\a&b ^c\events.jsonl" "{event}""#)
+            );
+        }
     }
-    for bad in ["100%", "a&b", "a\"b", "a^b"] {
+    for bad in ["100%", "a\"b", "%PATH%"] {
         let refused = hooks_json(r"C:\cf.exe", bad, true).unwrap_err();
         assert!(refused.contains("cmd.exe"), "{refused}");
     }
@@ -84,5 +84,41 @@ fn on_windows_a_hook_is_double_quoted_for_cmd_exe_and_a_word_it_would_read_as_it
     assert_eq!(
         posix[GROUP]["Stop"][0]["command"],
         "'/app/cf' hook capture '/e/events.jsonl' 'Stop'"
+    );
+}
+
+/// Native `cmd`, as agy 1.5.21 starts it (`cmd /s /c "<line>"`), gives a program every word of a
+/// hook as it was written, a path with spaces, `&` and `^` among them (T-2524).
+#[cfg(windows)]
+#[test]
+fn native_cmd_gives_a_program_each_word_of_the_hook_as_written() {
+    use std::os::windows::process::CommandExt as _;
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path().join("R&D ^x y");
+    fs::create_dir_all(&dir).unwrap();
+    let out = dir.join("said.txt");
+    let program = dir.join("cf.cmd");
+    fs::write(
+        &program,
+        "@echo off\r\n>\"%~dp0said.txt\" echo %1;%2;%3;%4\r\n",
+    )
+    .unwrap();
+    let events = dir.join("ev&ents ^.jsonl");
+    let line = cf_hook_cmd(
+        &program.to_string_lossy(),
+        "capture",
+        &[&events.to_string_lossy(), "Stop"],
+    )
+    .unwrap();
+    let ran = std::process::Command::new("cmd")
+        .args(["/s", "/c"])
+        .raw_arg(format!("\"{line}\""))
+        .status()
+        .unwrap();
+    assert!(ran.success());
+    let said = fs::read_to_string(out).unwrap();
+    assert_eq!(
+        said.trim(),
+        format!("hook;capture;\"{}\";\"Stop\"", events.display())
     );
 }

@@ -541,7 +541,7 @@ impl Installed {
         // agy is asked on its kept home, never the owner's: it makes its folders in the home it
         // is run in.
         if self.harness == Harness::Agy {
-            probe = probe.var("HOME", &self.home);
+            probe = probe.vars(super::agy_home::home_vars(&self.home));
         }
         let ran = probe.run().ok().filter(|ran| ran.code == Some(0));
         let line = ran
@@ -1021,7 +1021,7 @@ fn agy_installed(owner: PathBuf, user: &Path) -> Result<Installed> {
         return Err(Error::Daemon(super::agy_home::without_file_login(&program)));
     }
     if !is_a_folder(&kept) || !super::agy_home::signed_in(&copy, &kept)? {
-        return Err(no_login(Harness::Agy, &[kept]));
+        return Err(no_agy_login(&owner, kept));
     }
     let isolation = Isolation::agy(Account::this().named(user, Purpose::Guard), &kept);
     Ok(Installed::at(Harness::Agy, copy, kept)
@@ -1251,7 +1251,9 @@ fn lacks_with(
         });
         return match signed {
             Ok((true, _)) => None,
-            Ok((false, kept)) => Some(no_login(harness, &[kept]).to_string()),
+            Ok((false, kept)) => {
+                Some(no_agy_login(&command(harness.name()).unwrap_or_default(), kept).to_string())
+            }
             Err(why) => Some(why.to_string()),
         };
     }
@@ -1441,11 +1443,18 @@ fn has_login(places: &[PathBuf]) -> bool {
 
 /// A machine that has no login for `harness`: the places it keeps one in, the
 /// first named and the others after it, and what to do.
+/// agy is not signed in on `kept`: the words name the owner's program `owner` by its whole path.
+fn no_agy_login(owner: &Path, kept: PathBuf) -> Error {
+    Error::Daemon(super::agy_home::missing(&kept, Some(owner)))
+}
+
 fn no_login(harness: Harness, places: &[PathBuf]) -> Error {
     // agy's login is in a home the person makes: the words say how.
     if harness == Harness::Agy {
+        let program = command(harness.name()).ok();
         return Error::Daemon(super::agy_home::missing(
             places.first().map_or(Path::new(""), PathBuf::as_path),
+            program.as_deref(),
         ));
     }
     let others: Vec<String> = places

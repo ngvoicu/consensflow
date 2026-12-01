@@ -324,6 +324,13 @@ mod tests {
         };
         register(kept.path()).unwrap();
         crate::door::sealed(vars(&["HOME", "USERPROFILE"]), &[], true).unwrap();
+        // With the profile's two halves given, joined as the kept home is (T-2524).
+        let mut halves = vars(&["HOME", "USERPROFILE"]);
+        if let Some((drive, path)) = crate::standin_process::drive_and_path(kept.path()) {
+            halves.push(("HOMEDRIVE".into(), drive.into()));
+            halves.push(("HOMEPATH".into(), path.into()));
+        }
+        crate::door::sealed(halves, &[], true).unwrap();
         let refused = crate::door::sealed(vars(&["APPDATA"]), &[], true).unwrap_err();
         assert!(refused.contains("APPDATA"), "{refused}");
         let refused = crate::door::sealed(vars(&["LOCALAPPDATA"]), &[], true).unwrap_err();

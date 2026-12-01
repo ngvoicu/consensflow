@@ -55,7 +55,7 @@ pub(crate) fn rule_text(role: &str, instructions: &str) -> String {
 
 /// The `hooks.json` of a launch: each event runs `cf hook capture <events file> <event>` of the
 /// window's own `cf` (`pane_cf`, in full), which writes the event's payload down and says nothing.
-/// On Windows agy runs a hook through `cmd.exe /d /s /c` (read from its binary, 1.5.21), so the
+/// On Windows agy runs a hook through `cmd /s /c "<line>"` (read from its binary, 1.5.21), so the
 /// words are double-quoted there and single-quoted for the shell of the others (`windows`).
 pub(crate) fn hooks_json(pane_cf: &str, events: &str, windows: bool) -> Result<Value, String> {
     let mut group = Map::new();

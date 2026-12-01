@@ -201,6 +201,7 @@ fn an_agy_run_from_the_kits_copy_on_windows_does_its_work() -> Outcome {
         rig.log(),
         rig.failure_report()
     );
+    assert!(task.to_string().contains("AGY_COPY_DONE"), "{task}");
     rig.close()?;
     Ok(())
 }

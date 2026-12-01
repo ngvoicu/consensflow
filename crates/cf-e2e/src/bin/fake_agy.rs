@@ -42,14 +42,14 @@ const REST: &str = "? for shortcuts";
 const WORK: &str = "esc to cancel";
 
 /// A command line as agy runs it: by `/bin/sh -c` where it is Unix, and on Windows by
-/// `cmd.exe /d /s /c "<line>"`, which is how agy 1.5.21 runs a hook there (read from its binary,
-/// T-2523); its own `run_command` tool is PowerShell's there, and cmd.exe is what the stand-in's
+/// `cmd /s /c "<line>"` (no `/d`), which is how agy 1.5.21 runs a hook there (read from its
+/// binary, T-2524); its own `run_command` tool is PowerShell's there, and cmd.exe is what the stand-in's
 /// words need of it.
 fn shell(command: &str) -> Run {
     #[cfg(windows)]
     {
         Run::new("cmd.exe")
-            .args(["/d", "/s", "/c"])
+            .args(["/s", "/c"])
             .raw_arg(format!("\"{command}\""))
     }
     #[cfg(not(windows))]
@@ -209,6 +209,25 @@ fn answer_to(text: &str) -> String {
     "ok".to_owned()
 }
 
+/// The folder agy keeps its home in: its profile on Windows (agy ignores `HOME` there, seen on
+/// zeewin2, T-2523), `HOME` elsewhere.
+fn home() -> PathBuf {
+    let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    PathBuf::from(std::env::var_os(name).unwrap_or_default())
+}
+
+/// Whether this stand-in asks for a login as agy does: a file `<program>.needs-login` beside it
+/// says so, and then `models` lists models only where the home holds the login file (and says
+/// "Please sign in to view available models" otherwise), as the real one. Without the file it
+/// lists them always, as the rig's cases expect.
+fn needs_login() -> bool {
+    std::env::current_exe().is_ok_and(|exe| {
+        let mut marker = exe.into_os_string();
+        marker.push(".needs-login");
+        Path::new(&marker).exists()
+    })
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("--version") {
@@ -217,6 +236,14 @@ fn main() {
     }
     if args.first().map(String::as_str) == Some("models") {
         let mut out = std::io::stdout();
+        if needs_login()
+            && !home()
+                .join(".gemini/antigravity-cli/antigravity-oauth-token")
+                .exists()
+        {
+            let _ = writeln!(out, "Please sign in to view available models");
+            return;
+        }
         let _ = writeln!(
             out,
             "gemini-3.8-flash-medium\tGemini 3.8 Flash (Medium)\ngpt-oss-120b-medium\tGPT-OSS 120B (Medium)"
@@ -230,7 +257,7 @@ fn main() {
         return;
     }
     let mut agy = Agy {
-        home: PathBuf::from(std::env::var_os("HOME").unwrap_or_default()),
+        home: home(),
         cwd: std::env::current_dir().unwrap_or_default(),
         folders: Vec::new(),
         model: "GPT-OSS 120B (Medium)".to_owned(),
