@@ -116,6 +116,16 @@ pub(super) async fn handle(
     let body = request.json().await?;
     let words = body.get("body").and_then(Value::as_str);
     let title = asked_title(body.get("title"))?;
+    // A window decides only what is its own to decide: said before any work is done, and said
+    // again by the write. A caller that may not move the task at all is refused as it was.
+    if action != TaskAction::Done && may_move(caller, &task.task.requester) {
+        context.ledger.borrow().check_decider(
+            caller.project.id,
+            task.task.number,
+            &caller.participant.handle,
+            word(action),
+        )?;
+    }
     match action {
         TaskAction::Done => done(context, caller, &task, words.unwrap_or_default()),
         _ if !may_move(caller, &task.task.requester) => Err(Failure::refuse(
@@ -258,11 +268,12 @@ fn done(
             ),
         ));
     }
-    let done =
-        context
-            .ledger
-            .borrow_mut()
-            .record_result(caller.project.id, task.task.number, words)?;
+    let done = context.ledger.borrow_mut().record_result_by(
+        caller.project.id,
+        task.task.number,
+        caller.participant.id,
+        words,
+    )?;
     (context.kick)();
     let mut answer = Map::new();
     answer.insert("task".to_owned(), value(&TaskSummary::from(&done.task))?);
@@ -713,7 +724,7 @@ fn links(asked: Option<&Value>, field: &str) -> Result<Option<Links>, Failure> {
 /// Whether the window may do what only the chief or the one who gave the task
 /// may: read what it did, and move it.
 pub(super) fn may_move(caller: &Caller, requester: &str) -> bool {
-    caller.participant.role == "chief" || requester == caller.participant.handle
+    caller.participant.seat().coordinates() || requester == caller.participant.handle
 }
 
 /// A task route's last word, as the path spells it.

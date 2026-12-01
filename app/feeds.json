@@ -1,5 +1,15 @@
 {
-  "feeds": { "alpha": "feed-alpha", "stable": "feed-stable" },
-  "legacy": { "alpha": "update-alpha", "stable": "update-stable" },
-  "bridge": { "version": "3.0.0-alpha.81", "legacy": ["alpha"] }
+  "branch": "feeds",
+  "paths": { "alpha": "alpha/latest.json", "stable": "stable/latest.json" },
+  "bridge": {
+    "alpha": { "version": "3.0.7-alpha.19" },
+    "stable": { "version": "3.0.6", "signed_sums": false }
+  },
+  "old": {
+    "update-alpha": { "channel": "alpha", "pin": "3.0.0-alpha.81" },
+    "feed-alpha": { "channel": "alpha", "pin": "bridge" },
+    "feed-stable": { "channel": "stable", "pin": "bridge" }
+  },
+  "never": ["update-stable"],
+  "highest_minimum_without_check": { "macos": "13.5" }
 }

@@ -521,7 +521,7 @@ pub struct Rig {
     close_expected_to_fail: AtomicBool,
     /// Whether the case ends the rig as a drop does, on purpose ([`Rig::close_as_dropped`]).
     dropped_on_purpose: bool,
-    _turn: MutexGuard<'static, ()>,
+    turn: Option<MutexGuard<'static, ()>>,
 }
 
 impl Rig {
@@ -938,6 +938,19 @@ impl Rig {
         self.keep_root = true;
         self.shutdown(within)?;
         Ok(self.root.clone())
+    }
+
+    /// The app quit and started again: this rig is closed, and one of `config` resumes on its
+    /// home, the daemon and the pane host of this one each given `within` to end
+    /// ([`Rig::close_keeping_the_root_within`]). The new one runs in this one's turn
+    /// ([`serial`]): given up between the two, it went to any case waiting for it, and the
+    /// restarted case's own deadline went on meanwhile.
+    pub fn restart_within(mut self, config: Config, within: Duration) -> Result<Self> {
+        self.keep_root = true;
+        self.shutdown(within)?;
+        let (turn, root) = (self.turn.take(), self.root.clone());
+        drop(self);
+        Self::start_in_turn(config.existing_root(root), turn)
     }
 
     /// For a case that holds the close to fail (the rig's checks of what the pane host

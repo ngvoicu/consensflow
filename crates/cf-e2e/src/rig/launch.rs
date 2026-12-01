@@ -5,7 +5,7 @@ use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::process::ChildStdout;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use regex::Regex;
@@ -40,6 +40,15 @@ impl Rig {
     /// pane host under test if they are not built; refuses a daemon whose start
     /// line says it is not the native one.
     pub fn start(config: Config) -> Result<Self> {
+        Self::start_in_turn(config, None)
+    }
+
+    /// [`Rig::start`] in `held`, the turn of a rig that has just ended, where there is one
+    /// ([`Rig::restart_within`]); else the turn is waited for.
+    pub(super) fn start_in_turn(
+        config: Config,
+        held: Option<MutexGuard<'static, ()>>,
+    ) -> Result<Self> {
         crate::door::Door::init();
         // A real Muse window on a Mac runs only on a machine marked as a test machine (K3: Muse
         // on the Mac is its echo stand-in).
@@ -55,7 +64,7 @@ impl Rig {
                 .unwrap_or("an unnamed thread")
                 .to_owned()
         });
-        let turn = serial::turn();
+        let turn = held.unwrap_or_else(serial::turn);
         // The homes of the real harnesses the case runs on (its Claude config folder, a
         // Pi's, a Codex's) are made (or refused) before anything else is: nothing is spent
         // on a login that cannot be used.
@@ -193,7 +202,7 @@ impl Rig {
             close_failed: false,
             close_expected_to_fail: AtomicBool::new(false),
             dropped_on_purpose: false,
-            _turn: turn,
+            turn: Some(turn),
         })
     }
 }

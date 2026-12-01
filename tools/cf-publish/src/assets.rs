@@ -11,18 +11,18 @@ use crate::version::Version;
 /// The platform a latest.json names the Mac archive under.
 pub const TARGET: &str = "darwin-aarch64";
 
-/// What the updater of the apps before the bridge asks of an archive
-/// (`validate_bundle` in app/src-tauri/src/update_install.rs at
-/// v3.0.0-alpha.79, which 3.0.0-alpha.80 shares, in every app already
-/// installed): these files, and something in these folders. An archive without
-/// them is one those apps download and refuse.
-const OLD_APPS_REQUIRE: [&str; 6] = [
-    "ConsensFlow.app/Contents/MacOS/node",
-    "ConsensFlow.app/Contents/Resources/cli/package.json",
-    "ConsensFlow.app/Contents/Resources/cli/bin/cf.mjs",
+/// What an installed app asks of an update archive (`validate_bundle` in
+/// app/src-tauri/src/update_install.rs): the native bundle, with its identity (`Info.plist`), its
+/// program, the `cf` a window runs, and its code signature. Nothing of Node's is asked for, and
+/// none is shipped: the apps from alpha.81 on take a bundle that has none by this same check, and
+/// the apps before alpha.81 read `update-alpha`, which is pinned to alpha.81 and never written.
+/// The member list of the shipped alpha.15 archive (`tests/fixtures/alpha15-archive-members.txt`,
+/// GitHub's asset 781962273) is what this is held to.
+const BUNDLE_REQUIRES: [&str; 4] = [
+    "ConsensFlow.app/Contents/Info.plist",
+    "ConsensFlow.app/Contents/MacOS/app",
     "ConsensFlow.app/Contents/Resources/cli/bin/cf",
-    "ConsensFlow.app/Contents/Resources/cli/hosts/",
-    "ConsensFlow.app/Contents/Resources/cli/src/",
+    "ConsensFlow.app/Contents/_CodeSignature/CodeResources",
 ];
 
 /// The files a release publishes, where the folder that was built holds each:
@@ -62,12 +62,6 @@ impl ReleaseAssets {
             &self.portable,
         ]
     }
-
-    /// The bridge's files the old apps still need: the Mac archive, and the
-    /// Windows installer and portable they send people to.
-    pub fn retained(&self) -> Vec<&str> {
-        vec![&self.archive, &self.installer, &self.portable]
-    }
 }
 
 /// The file name at the end of a `/` path.
@@ -81,22 +75,16 @@ pub fn on_disk(dir: &Path, path: &str) -> PathBuf {
         .fold(dir.to_path_buf(), |at, part| at.join(part))
 }
 
-/// What the old apps require of an archive that it lacks: the members of
-/// `names`, as `tar -t` lists them.
-pub fn missing_for_old_apps(names: &[String]) -> Vec<String> {
+/// What an installed app requires of an archive that it lacks: the members of `names`, as
+/// `tar -t` lists them.
+pub fn missing_from_bundle(names: &[String]) -> Vec<String> {
     let listed: Vec<&str> = names
         .iter()
         .map(|name| name.strip_prefix("./").unwrap_or(name))
         .collect();
-    OLD_APPS_REQUIRE
+    BUNDLE_REQUIRES
         .iter()
-        .filter(|required| {
-            if required.ends_with('/') {
-                !listed.iter().any(|name| name.starts_with(**required))
-            } else {
-                !listed.contains(required)
-            }
-        })
+        .filter(|required| !listed.contains(required))
         .map(|required| (*required).to_string())
         .collect()
 }

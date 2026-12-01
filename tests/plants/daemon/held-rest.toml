@@ -10,6 +10,8 @@
 # - a paste its window did not send is pressed Enter again (devin-chief-launch-message-left-unsubmitted);
 # - a window whose own question dialog is open is a window waiting (no-waiting-for-input-marker);
 # - the Pi extension sends a message id it settled no more (pi-extension-double-send);
+# - and its verdict is moved into place with a few tries, as Windows refuses a move for a moment
+#   (a-pi-compaction-real-channel-test-saw-admission-unknown-once-on-windows-ci);
 # - a queue removal names the message whose envelope has other attributes (results-held-at-the-gate);
 # - a page of a list is cut at half a frame (state-list-grows-toward-frame-cap);
 # - a terminal takes a size once it has held, and its card is its own width (terminal-resize-cascade);
@@ -40,6 +42,7 @@ rest-engine-still-there = ["cargo", "test", "--offline", "-p", "cf-engine", "--t
 # What a record says a window waits for.
 rest-record-state = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "shared::record_state::tests::"]
 # The Pi extension's followups, sent by Rust.
+rest-pi-extension = ["node", "--test", "--test-reporter=tap", "tests/pi-extension.test.mjs"]
 rest-pi-message = ["node", "--test", "--test-reporter=tap", "tests/pi-message.test.mjs"]
 # Claude's record read across the queue's operations.
 rest-claude-queues = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "claude::record::tests::queues::"]
@@ -166,6 +169,16 @@ runs = ["rest-pi-message"]
 file = "hosts/pi-extension/consensflow-delivery.mjs"
 find = "        if (settledIds.has(id)) {"
 replace = "        if (false && settledIds.has(id)) {"
+
+[[plant]]
+name = "held-rest: the Pi extension gives up its verdict at the first move the system refuses"
+meant = "writes its verdict although the system refuses the move into place for a moment"
+runs = ["rest-pi-extension"]
+
+[[plant.edit]]
+file = "hosts/pi-extension/consensflow-delivery.mjs"
+find = "      await moveIntoPlace(temporary, ackPath)\n"
+replace = "      await rename(temporary, ackPath)\n"
 
 [[plant]]
 name = "held-rest: a queue removal names a message by its exact words, and one whose envelope has other attributes stays queued"

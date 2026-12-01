@@ -396,28 +396,28 @@ fn the_largest_paste_goes_in_whole() {
 /// reads the rest (`count` bytes in all): the reader's first byte proves its writer is
 /// writing, and the test, not a timer, decides when the program reads on. The last is the
 /// way to let it go.
+///
+/// The program is let go by a file it looks for, never by a pipe's end: macOS can lose the
+/// wakeup of a FIFO's reader whose writer opens and closes at once, and the reader then
+/// waits for good (21 of 50 runs of this binary hung so).
 #[allow(
     clippy::unwrap_used,
     reason = "a test fixture failure must fail the test"
 )]
-#[allow(clippy::disallowed_methods, reason = "a test's own FIFO")]
 fn begun_reader(
     panes: &Arc<PaneTable>,
     arbiter: &Arc<InputArbiter>,
     inputs: &InputQueue,
     count: usize,
 ) -> (PaneKey, mpsc::Receiver<u8>, mpsc::Receiver<Vec<u8>>, Hold) {
-    static FIFOS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let hold = std::env::temp_dir().join(format!(
+    static HOLDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let go = std::env::temp_dir().join(format!(
         "cf-panes-hold-{}-{}",
         std::process::id(),
-        FIFOS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        HOLDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
-    assert!(std::process::Command::new("/usr/bin/mkfifo")
-        .arg(&hold)
-        .status()
-        .unwrap()
-        .success());
+    // A program number that an earlier run had may have left its file.
+    let _ = std::fs::remove_file(&go);
     let opened = panes
         .open(
             Path::new("/tmp"),
@@ -427,9 +427,11 @@ fn begun_reader(
                 if count == 1 {
                     "stty raw -echo; printf READY; dd bs=1 count=1 2>/dev/null".to_owned()
                 } else {
+                    // It looks at its owner too, so a test that is gone leaves no program behind
+                    // that looks for good.
                     format!(
-                        "stty raw -echo; printf READY; dd bs=1 count=1 2>/dev/null; cat '{}' >/dev/null; head -c {}",
-                        hold.display(),
+                        "stty raw -echo; printf READY; dd bs=1 count=1 2>/dev/null; while [ ! -e '{}' ] && kill -0 $PPID 2>/dev/null; do /bin/sleep 0.01; done; head -c {}",
+                        go.display(),
                         count - 1
                     )
                 },
@@ -459,30 +461,19 @@ fn begun_reader(
         reader.read_exact(&mut bytes[1..]).unwrap();
         done.send(bytes).unwrap();
     });
-    (
-        key,
-        begun,
-        finished,
-        Hold {
-            path: hold,
-            writes: count > 1,
-        },
-    )
+    (key, begun, finished, Hold { path: go })
 }
 
-/// The FIFO a reader waits on: letting it go writes what the reader waits for, and the FIFO is
-/// removed when this goes, whether the test passed or failed.
+/// The file a reader looks for: letting it go makes it, and it is removed when this goes,
+/// whether the test passed or failed.
 struct Hold {
     path: std::path::PathBuf,
-    writes: bool,
 }
 
 impl Hold {
     #[allow(clippy::unwrap_used, reason = "a test step must succeed")]
     fn release(&self) {
-        if self.writes {
-            std::fs::write(&self.path, b"").unwrap();
-        }
+        std::fs::write(&self.path, b"").unwrap();
     }
 }
 

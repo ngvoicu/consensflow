@@ -3,7 +3,7 @@
 # refused for login too. Every name holds `login retry`, so `cargo xtask plants daemon "login retry"`
 # runs them all.
 #
-# Not planted: the chief's own window (`participant.role == "chief"`): a chief has no task to hold,
+# Not planted: the chief's own window (`participant.seat().coordinates()`): a chief has no task to hold,
 # so it is guarded three ways (`login_tried_again`, `failed_end`, and no task to find); its case is
 # a test only.
 
@@ -22,8 +22,8 @@ runs = ["login-dispatcher", "login-model"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/turn_retry.rs"
-find = "        if participant.role == \"chief\" || !login_refused(because) {"
-replace = "        if participant.role == \"chief\" || true {"
+find = "        if participant.seat().coordinates() || !login_refused(because) {"
+replace = "        if participant.seat().coordinates() || true {"
 
 [[plant]]
 name = "login retry: a billing refusal is tried again"
@@ -32,8 +32,8 @@ runs = ["login-dispatcher"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/turn_retry.rs"
-find = "        if participant.role == \"chief\" || !login_refused(because) {"
-replace = "        if participant.role == \"chief\" {"
+find = "        if participant.seat().coordinates() || !login_refused(because) {"
+replace = "        if participant.seat().coordinates() {"
 
 [[plant]]
 name = "login retry: the last try's refusal fails the task and holds no member"
@@ -134,8 +134,8 @@ runs = ["login-model"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/turn_retry.rs"
-find = "        if participant.role == \"chief\" || !login_refused(because) {"
-replace = "        if participant.role == \"chief\" || true {"
+find = "        if participant.seat().coordinates() || !login_refused(because) {"
+replace = "        if participant.seat().coordinates() || true {"
 
 [[plant]]
 name = "login retry: the last try's refusal fails the task, found by the model"

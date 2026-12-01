@@ -784,10 +784,8 @@ platforms = ["macos", "linux"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/door/place.rs"
-find = '''            Err(failed) if failed.kind() == io::ErrorKind::NotFound => {}
-            Err(failed) => return Err(unresolved(&at, &failed)),'''
-replace = '''            Err(failed) if failed.kind() == io::ErrorKind::NotFound => {}
-            Err(_) => {}'''
+find = '''            Err(failed) => return Err(unresolved(&at, &failed)),'''
+replace = '''            Err(_) => {}'''
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/door/place.rs"

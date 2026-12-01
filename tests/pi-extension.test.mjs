@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
-import { access, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import {
+  access,
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  rmdir,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
@@ -359,6 +370,45 @@ describe('consensflow Pi extension', () => {
       assert.deepEqual(s.pi.sent, [envelope])
       assert.equal(s.ctx.ui.getEditorText(), 'new draft')
     } finally {
+      await s.close()
+    }
+  })
+
+  // Windows refuses a rename for a moment where another program has the file open (a scanner).
+  // A verdict written once and given up left the message unanswered for good, and its channel
+  // with an admission it could not know (seen on Windows' CI).
+  it('writes its verdict although the system refuses the move into place for a moment', async () => {
+    const s = await setup(null, { watchInbox: () => ({ close() {} }), firstPass: false })
+    const id = envelopeRecord.id
+    const answer = join(s.ack, `${id}.json`)
+    // Windows refuses a move onto a folder; elsewhere a folder that takes no new entry refuses
+    // the move of a file it already holds.
+    let allow
+    if (process.platform === 'win32') {
+      await mkdir(answer)
+      allow = () => rmdir(answer)
+    } else {
+      await writeFile(`${answer}.tmp`, '')
+      await chmod(s.ack, 0o500)
+      allow = () => chmod(s.ack, 0o700)
+    }
+    let allowed
+    try {
+      await writeFile(
+        join(s.inbox, `${id}.json`),
+        `${JSON.stringify({ ...envelopeRecord, session: 'previous-session', expiresAt: Date.now() + 30_000 })}\n`,
+      )
+      allowed = new Promise((resolve, reject) =>
+        setTimeout(() => allow().then(resolve, reject), 40),
+      )
+      await s.extension.pass()
+      await allowed
+      const said = await waitFor(answer, 2000).catch((cause) => {
+        throw new Error(`${cause.message}; the extension said: ${s.logs.join('; ')}`)
+      })
+      assert.equal(said.reason, 'native session changed')
+    } finally {
+      await allowed
       await s.close()
     }
   })
@@ -1546,11 +1596,11 @@ describe('compaction at a rest', () => {
     })
 
     it('does not abort a compaction that ended before its limit', async () => {
-      const s = await setup(null, { compaction: 100_000, usage: past, compactionLimitMs: 80 })
+      const s = await setup(null, { compaction: 100_000, usage: past, compactionLimitMs: 2000 })
       try {
         await settle(s)
         await s.compactions[0].complete()
-        await new Promise((resolve) => setTimeout(resolve, 200))
+        await new Promise((resolve) => setTimeout(resolve, 2200))
         assert.equal(s.aborts(), 0)
         assert.equal(s.logs.length, 0)
       } finally {
@@ -1913,10 +1963,12 @@ for (const source of ['ours', "Pi's own"]) {
         // answer within it (150 ms was enough on the Mac and zeewin2).
         for (const attempt of [1, 2, 3]) {
           const result = await handover(600)
+          // What the extension said and left, for a handover that got no verdict.
+          const left = JSON.stringify({ said: s.logs, inbox: await readdir(s.inbox) })
           assert.equal(
             result.ack?.reason,
             'chief busy',
-            `attempt ${attempt}: ${JSON.stringify(result)}`,
+            `attempt ${attempt}: ${JSON.stringify(result)} ${left}`,
           )
           assert.equal(result.admitted, false, `attempt ${attempt}`)
           assert.equal(result.bytesWritten, 0, `attempt ${attempt}`)

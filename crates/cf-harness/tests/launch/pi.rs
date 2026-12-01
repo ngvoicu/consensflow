@@ -115,6 +115,7 @@ struct Request {
     message: Option<String>,
     instructions: String,
     role: &'static str,
+    handle: &'static str,
     /// The Specmint variant a chief is given, where its project has specs on.
     specs: Option<Variant>,
     /// The folder its project keeps its specs in, relative to the project.
@@ -132,6 +133,7 @@ struct Request {
 impl Default for Request {
     fn default() -> Self {
         Self {
+            handle: "zeus",
             resume: None,
             message: Some(TASK.to_owned()),
             instructions: ROLE.to_owned(),
@@ -154,7 +156,7 @@ fn prepare(adapter: &PiAdapter, request: &Request) -> Result<Prepared, String> {
     let launch = Launch {
         id: &id,
         project: 1,
-        handle: "zeus",
+        handle: request.handle,
         role: request.role,
         directory: &request.directory,
         resume: request.resume.as_deref(),
@@ -765,3 +767,32 @@ mod failed;
 mod install;
 mod resumed;
 mod roles;
+
+#[test]
+fn a_leads_pi_window_is_opened_as_the_chiefs() {
+    // Pi's window is told its role by its role text alone: a lead's and the chief's launches
+    // are the same but for the role's name in the path of its file. Each on a home of its
+    // own, so that what a launch draws (a session) is the same.
+    let shape = |role: &'static str| {
+        let home = Home::new();
+        let (adapter, _fakes) = adapter(&home);
+        let handle = if role == "lead" { "lead-1" } else { "chief" };
+        let plan = prepare(
+            &adapter,
+            &Request {
+                role,
+                handle,
+                message: None,
+                ..Request::default()
+            },
+        )
+        .unwrap();
+        // Pi names its fresh session by the participant's handle, which is the one thing that
+        // differs by who the window is.
+        cf_harness::testing::shape_of(&plan, role, &home.root)
+            .into_iter()
+            .map(|line| line.replace(&format!("cf-1-{handle}-"), "cf-1-HANDLE-"))
+            .collect::<Vec<_>>()
+    };
+    cf_harness::testing::assert_same_shape(&shape("lead"), &shape("chief"));
+}
