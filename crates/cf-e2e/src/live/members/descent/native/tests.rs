@@ -561,8 +561,10 @@ mod jobs {
                 break;
             }
             last = format!(
-                "root {:?}; its children {:?}; named {named:?}",
-                all.iter().find(|one| one.identity == identity),
+                "root {identity:?} now {:?}, exited {:?}, listed {:?}; its children {:?}; named {named:?}",
+                ThisMachine.identity(identity.pid).ok().flatten(),
+                root.status(),
+                all.iter().find(|one| one.identity.pid == identity.pid),
                 all.iter()
                     .filter(|one| one.ppid == identity.pid)
                     .collect::<Vec<_>>()
