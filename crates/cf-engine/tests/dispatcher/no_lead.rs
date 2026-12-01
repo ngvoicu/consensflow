@@ -138,10 +138,6 @@ fn past_the_arrival(context: &Context) {
 const COULDNT: &str = "'s arrival couldn't be proven from the record; it was not pasted again.";
 const COULDNT_YOURS: &str =
     "'s arrival couldn't be proven from your window's record; it was not pasted again.";
-// The human's brief to a member's window is not pinned here: a fresh window's first brief
-// arrives with its launch, and a follow-up for a session whose window closed waits paused,
-// so no stand-in reaches an unproven brief to a member (reported with the baselines).
-
 /// Notes of `handle` that say an arrival was not proved, in order.
 fn unproven_notes(context: &Context, project: i64, handle: &str) -> Vec<String> {
     told(context, project, handle)
@@ -214,4 +210,71 @@ fn a_result_to_the_chief_that_arrived_unproven_tells_the_chief_once_and_no_one_e
         Vec::<String>::new()
     );
     assert_eq!(logged(&context, "delivery.unproven").len(), 1);
+}
+
+/// A fresh window's first brief arrives with its launch, and a task given by name has no window
+/// of its own to follow, so the case is a brief sent back to a window still open: the member's
+/// result is in, and the human sends the task back before the window is looked at again.
+#[test]
+fn a_brief_the_human_gave_a_member_that_arrived_unproven_tells_the_human_then_the_member() {
+    let context = Context::new();
+    let project = context.with_staff(&["zeus"]);
+    context.pass().unwrap();
+    let number = human_gives(&context, project.id, "zeus", "Parser");
+    context.pass().unwrap();
+    context.pass().unwrap();
+    let session = context
+        .task(project.id, number)
+        .task
+        .assignee
+        .expect("a session");
+    context
+        .ledger
+        .borrow_mut()
+        .record_result(project.id, number, "Parsed")
+        .unwrap();
+    context.adapter.with("zeus", |agent| {
+        agent.arrive = false;
+        agent.settled = true;
+    });
+    let brief = context
+        .ledger
+        .borrow_mut()
+        .reopen_task(project.id, number, "human", "Now the lexer")
+        .unwrap()
+        .message
+        .expect("its words")
+        .id;
+    context.pass().unwrap();
+    assert_eq!(context.message(brief).state, "delivering");
+    header_behind_words(&context, "zeus", brief);
+    past_the_arrival(&context);
+    assert_eq!(context.message(brief).receipt["unproven"], json!(true));
+    assert_eq!(
+        unproven_notes(&context, project.id, "human"),
+        [format!(
+            "m-{brief}{COULDNT} @{session} can read it with `cf inbox read m-{brief}`."
+        )]
+    );
+    assert_eq!(
+        unproven_notes(&context, project.id, &session),
+        [format!(
+            "m-{brief}{COULDNT_YOURS} Read it with `cf inbox read m-{brief}`."
+        )]
+    );
+    assert_eq!(
+        unproven_notes(&context, project.id, "chief"),
+        Vec::<String>::new()
+    );
+    let note_of = |handle: &str, said: &str| {
+        context
+            .inbox(context.id(project.id, handle))
+            .into_iter()
+            .find(|message| message.body.contains(said))
+            .map(|message| message.id)
+    };
+    assert!(
+        note_of("human", COULDNT) < note_of(&session, COULDNT_YOURS),
+        "the human is told, then the member"
+    );
 }

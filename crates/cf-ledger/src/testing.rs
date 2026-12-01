@@ -113,9 +113,9 @@ pub use slots::{
 };
 pub use staff_rules::undo_migration_0026;
 
-/// Put back the ledger before 0050, the copy's and the feature's rows, when a fixture
+/// Put back the ledger before 0051, the copy's and the feature's rows, when a fixture
 /// reconstructs one (before any older undo). A row of them goes with its table.
-pub fn undo_migration_0050(db: &rusqlite::Connection) -> rusqlite::Result<()> {
+pub fn undo_migration_0051(db: &rusqlite::Connection) -> rusqlite::Result<()> {
     db.execute_batch("PRAGMA foreign_keys = OFF")?;
     let undone = db.execute_batch(
         "BEGIN IMMEDIATE;
@@ -145,6 +145,12 @@ pub fn undo_migration_0050(db: &rusqlite::Connection) -> rusqlite::Result<()> {
     }
     db.execute_batch("PRAGMA foreign_keys = ON")?;
     undone
+}
+
+/// Remove the closed-question waits' own going-on when a fixture reconstructs a ledger before
+/// 0050.
+pub fn undo_migration_0050(db: &rusqlite::Connection) -> rusqlite::Result<()> {
+    db.execute_batch("ALTER TABLE question_wait DROP COLUMN goes_on")
 }
 
 /// Put back the ledger before 0049, the leads' migration, when a fixture reconstructs one: the

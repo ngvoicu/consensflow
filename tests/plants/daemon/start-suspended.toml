@@ -306,8 +306,9 @@ runs = ["engine-resume"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/resume.rs"
-find = '''            self.open_soon(chief.id, Some(Coming::Chief)).await;'''
-replace = '''            self.open_soon(chief.id, None).await;'''
+find = '''            self.open_soon(coordinator.id, Some(Coming::Coordinator))
+                .await;'''
+replace = '''            self.open_soon(coordinator.id, None).await;'''
 
 [[plant]]
 name = "start suspended: the note of a worker's cut turn is about no task"

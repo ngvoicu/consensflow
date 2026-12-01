@@ -1227,11 +1227,11 @@ fn require_unawaited(store: &Store, task: &TaskRow, ending: Ending) -> Result<()
     ))
 }
 
-/// The chief is told, once, that the open or paused task `number` waits for a
-/// cancelled task and will never start: a note that names what it waits on,
-/// and the log keeps that it was (`task.stranded`, in the same step), so no
-/// removal and no opening says it twice. Nothing is said of a task that waits
-/// for no cancelled one, of one already told, or in a project with no chief.
+/// The task's decider (the chief, but a lead for a task it asked for) is told, once, that
+/// the open or paused task `number` waits for a cancelled task and will never start: a
+/// note that names what it waits on, and the log keeps that it was (`task.stranded`, in the
+/// same step), so no removal and no opening says it twice. Nothing is said of a task that
+/// waits for no cancelled one, of one already told, or in a project with no decider.
 pub(crate) fn tell_stranded(
     store: &mut Store,
     project_id: i64,
@@ -1244,15 +1244,6 @@ pub(crate) fn tell_stranded(
        WHERE kind = 'task.stranded' AND project_id = ? AND json_extract(data, '$.task') = ?",
         )?
         .exists(params![project_id, number])?;
-    let chief: Option<String> = store
-        .db
-        .prepare(
-            "SELECT handle FROM participant
-       WHERE project_id = ? AND role = 'chief' AND left_at IS NULL ORDER BY id DESC",
-        )?
-        .query_map([project_id], |row| row.get(0))?
-        .next()
-        .transpose()?;
     let cancelled: Vec<i64> = store
         .db
         .prepare(
@@ -1262,14 +1253,20 @@ pub(crate) fn tell_stranded(
         )?
         .query_map(params![project_id, number], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    let Some(chief) = chief.filter(|_| !told && !cancelled.is_empty()) else {
+    if told || cancelled.is_empty() {
         return Ok(());
+    }
+    let task = store.task_row(project_id, number)?;
+    let decider = match crate::actor::decider_of(store, &task) {
+        Ok(decider) => decider.handle,
+        Err(refused) if refused.code() == Some("chief-gone") => return Ok(()),
+        Err(failed) => return Err(failed),
     };
     let told = send(
         store,
         project_id,
         &Sent {
-            to: &chief,
+            to: &decider,
             task: Some(number),
             kind: "note",
             body: &format!(
@@ -1286,7 +1283,7 @@ pub(crate) fn tell_stranded(
     )
 }
 
-/// The chief is told of each task that waits for `task`, which a step that
+/// The decider of each task that waits for `task` is told of it, which a step that
 /// does not refuse for its waiters has just cancelled (a member's removal).
 /// Called after all the step's cancels, so a waiter of several is told once,
 /// naming each.
@@ -1304,7 +1301,7 @@ pub(crate) fn tell_stranded_waiters(
 /// What a ledger an older build left with a task waiting for a cancelled one
 /// says at its opening: up to 3.0.5 a cancel was never refused for the tasks
 /// that waited for it, and the waiter read "blocked by" it for good. Each such
-/// open or paused task is told to its project's chief once (`tell_stranded`).
+/// open or paused task is told to its decider once (`tell_stranded`).
 pub(crate) fn note_stranded_waits(store: &mut Store) -> Result<(), LedgerError> {
     store.write(|store| {
         let stranded: Vec<(i64, i64)> = store

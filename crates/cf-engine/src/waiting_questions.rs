@@ -56,7 +56,18 @@ impl Dispatcher {
             {
                 continue;
             }
-            let next = if let Some(number) = wait.held_task {
+            // A recipient that no longer decides the task of an open question it holds is
+            // offered no move on it. A closed question's wait is the decider's already.
+            let others = match wait.held_task {
+                Some(number) => self
+                    .decider_handle(project, number)?
+                    .filter(|decider| *decider != wait.recipient)
+                    .map(|decider| (number, decider)),
+                None => None,
+            };
+            let next = if let Some((number, decider)) = &others {
+                format!("T-{number} is @{decider}'s to decide: only @{decider} may tell its member or finish it. If only the person can answer, ask them at the top of your reply.")
+            } else if let Some(number) = wait.held_task {
                 format!("If only the person can, ask them at the top of your reply, and don't keep the member waiting: finish the task with `cf task finish T-{number}`, and once they answer, give the next step as a new task with their answer.")
             } else {
                 "If only the person can, ask them at the top of your reply, and don't keep the member waiting; once they answer, give the next step as a new task with their answer.".to_owned()

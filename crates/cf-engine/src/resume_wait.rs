@@ -1,4 +1,4 @@
-//! What a task's resume words wait for, and the chief's one notice when that
+//! What a task's resume words wait for, and its decider's one notice when that
 //! wait outlasts a paid stop. This reports existing delivery state; it does
 //! not decide when a window may take input.
 
@@ -128,7 +128,7 @@ impl Dispatcher {
         })))
     }
 
-    /// Tell the chief once when resume words still wait two minutes after this
+    /// Tell the task's decider once when resume words still wait two minutes after this
     /// task's stop was paid. The first look gives even a late resume its ordinary
     /// chance to go in before a notice; the next look uses the stop's clock.
     pub(crate) fn tell_resume_wait(
@@ -172,14 +172,13 @@ impl Dispatcher {
         if self.now().saturating_sub(paid) < RESUME_WAIT_NOTICE_MS {
             return Ok(());
         }
-        let Some(chief) = project
-            .participants
-            .iter()
-            .find(|member| member.role == "chief")
-        else {
+        let Some(decider) = self.decider_handle(project, task.number)? else {
             return Ok(());
         };
-        if self.resume_wait_was_told(&message, chief.id)? {
+        let Some(decider) = project.participants.iter().find(|p| p.handle == decider) else {
+            return Ok(());
+        };
+        if self.resume_wait_was_told(&message, decider.id)? {
             return Ok(());
         }
         let head = notice_head(task.number, message.id);
@@ -188,7 +187,7 @@ impl Dispatcher {
             project.id,
             &NewNote {
                 from: None,
-                to: chief.handle.clone(),
+                to: decider.handle.clone(),
                 task: Some(task.number),
                 body: format!(
                     "{head} were still waiting for @{} when checked: {}.",

@@ -9,6 +9,7 @@ use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Map, Value};
 
 use super::{delivery_body, m_list, release_ready, require_task_state, task_by_id, task_row_by_id};
+use crate::actor::{require_follower, require_waiter, Actor};
 use crate::copies::{
     require_need_in_reach, require_of_has_copy, require_of_in_feature, session_copy, work_of,
 };
@@ -434,6 +435,10 @@ pub(crate) fn create_task(
         }
         let assignee = match (request.after, &request.to) {
             (Some(after), _) => {
+                // The followed task's window and its context are its decider's: checked before
+                // its session is looked for.
+                let followed = store.task_row(project_id, after)?;
+                require_follower(store, &followed, Actor::of(&requester))?;
                 // A role asked for it is the window's own, or the follow-up starts nowhere.
                 if let Some(asked) = request.pool.as_deref().and_then(roles::find) {
                     require_window_of(store, project_id, after, asked)?;
@@ -559,6 +564,8 @@ pub(crate) fn create_task(
         }
         for number in &blocking {
             let waits = store.task_row(project_id, *number)?;
+            // What another task waits for is its decider's to change.
+            require_waiter(store, &waits, Actor::of(&requester))?;
             if waits.state != "open" {
                 return Err(cannot_wait_for_a_new_one(store, &waits)?);
             }

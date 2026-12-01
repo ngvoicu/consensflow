@@ -19,7 +19,7 @@ use cf_harness::contract::{Adapter, Agent, NoDefault, Used};
 use cf_ledger::{NewNote, ParticipantView, ProjectView};
 
 use crate::deliveries::Delivering;
-use crate::dispatcher::Dispatcher;
+use crate::dispatcher::{is_lead, Dispatcher};
 use crate::handoff::name_of;
 use crate::record::Record;
 use crate::seams::EngineError;
@@ -233,15 +233,18 @@ impl Dispatcher {
         adapter: &dyn Adapter,
         delivering: Option<&Delivering>,
     ) -> Result<Option<ParticipantView>, EngineError> {
+        // What the notes call it: a lead is named, and the person edits that lead.
+        let lead = is_lead(chief).then(|| format!("@{}", chief.handle));
+        let gone_and_no_other = match &lead {
+            Some(lead) => format!("{lead}'s model is gone and its harness has no other"),
+            None => "the chief's model is gone and its harness has no other".to_owned(),
+        };
         let Some(gone) = record.window.borrow_mut().gone.take() else {
             // Held since a launch before this one, a restart's or a Resume's included: no
             // window, and the human was told then.
             if held_for_no_default(chief) {
                 if let Some(delivering) = delivering {
-                    self.give_back(
-                        delivering.message,
-                        "the chief's model is gone and its harness has no other",
-                    )?;
+                    self.give_back(delivering.message, &gone_and_no_other)?;
                 }
                 return Ok(None);
             }
@@ -257,24 +260,41 @@ impl Dispatcher {
             started => started,
         };
         let body = match &started {
-            Ok(Some(model)) => format!(
-                "The chief's model, {gone}, is no longer available in {harness}: the chief starts on {model}, {harness}'s default model, instead. Switch the chief to pick another."
-            ),
-            Ok(None) => format!(
-                "The chief's model, {gone}, is no longer available in {harness}: the chief starts on {harness}'s own default model instead. Switch the chief to pick another."
-            ),
+            Ok(Some(model)) => match &lead {
+                Some(lead) => format!(
+                    "{lead}'s model, {gone}, is no longer available in {harness}: it starts on {model}, {harness}'s default model, instead. Edit {lead} to pick another."
+                ),
+                None => format!(
+                    "The chief's model, {gone}, is no longer available in {harness}: the chief starts on {model}, {harness}'s default model, instead. Switch the chief to pick another."
+                ),
+            },
+            Ok(None) => match &lead {
+                Some(lead) => format!(
+                    "{lead}'s model, {gone}, is no longer available in {harness}: it starts on {harness}'s own default model instead. Edit {lead} to pick another."
+                ),
+                None => format!(
+                    "The chief's model, {gone}, is no longer available in {harness}: the chief starts on {harness}'s own default model instead. Switch the chief to pick another."
+                ),
+            },
             // What the harness said (a Pi read that failed quotes Pi's error stream) can carry
             // a credential it was given, and so can the path of its program: the note says the
             // kind of failure and its code, and no word of a program's (`NoDefault`, T-1328).
             // The full words stay on the page, where the person reads them.
-            Err(why) => format!(
-                "The chief's model, {gone}, is no longer available in {harness}, and ConsensFlow found no other to start it on ({}): switch the chief to another model.",
-                match why {
+            Err(why) => {
+                let found = match why {
                     NoDefault::NoneOffered(words) => (*words).to_owned(),
                     NoDefault::Unread(Some(failure)) => failure.words(harness),
                     NoDefault::Unread(None) => format!("{harness}'s model list could not be read"),
+                };
+                match &lead {
+                    Some(lead) => format!(
+                        "{lead}'s model, {gone}, is no longer available in {harness}, and ConsensFlow found no other to start it on ({found}): edit {lead} to pick another model."
+                    ),
+                    None => format!(
+                        "The chief's model, {gone}, is no longer available in {harness}, and ConsensFlow found no other to start it on ({found}): switch the chief to another model."
+                    ),
                 }
-            ),
+            }
         };
         self.seams.ledger.borrow_mut().note(
             project.id,
@@ -294,10 +314,7 @@ impl Dispatcher {
                 .borrow_mut()
                 .chief_gone(chief.id, &gone, Some(&gone))?;
             if let Some(delivering) = delivering {
-                self.give_back(
-                    delivering.message,
-                    "the chief's model is gone and its harness has no other",
-                )?;
+                self.give_back(delivering.message, &gone_and_no_other)?;
             }
             self.changed();
             return Ok(None);

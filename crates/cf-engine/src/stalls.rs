@@ -124,7 +124,8 @@ impl Dispatcher {
         Ok(())
     }
 
-    /// A project Resume also tells the chief when the human gave the task.
+    /// A project Resume also tells the task's decider where that is another than its
+    /// requester: the chief, when the human gave the task.
     pub(crate) fn tell_resume_failure(
         &self,
         project: &ProjectView,
@@ -132,21 +133,39 @@ impl Dispatcher {
         because: &str,
     ) -> Result<(), EngineError> {
         self.tell_stall(project, task, because, because, None)?;
-        if let Some(chief) = project
-            .participants
-            .iter()
-            .find(|p| p.role == "chief" && task.requester != p.handle)
+        if let Some(decider) = self
+            .decider_handle(project, task.number)?
+            .filter(|decider| *decider != task.requester)
         {
             let gone_harness = self.harness_gone(project, task);
             self.seams.ledger.borrow_mut().note_pause_to(
                 project.id,
                 task.number,
-                &chief.handle,
+                &decider,
                 because,
                 gone_harness,
             )?;
         }
         Ok(())
+    }
+
+    /// The handle of the decider of T-`number`; none in a project that has no one to
+    /// decide it.
+    pub(crate) fn decider_handle(
+        &self,
+        project: &ProjectView,
+        number: i64,
+    ) -> Result<Option<String>, EngineError> {
+        match self
+            .seams
+            .ledger
+            .borrow()
+            .task_decider(project.id, Some(number))
+        {
+            Ok(decider) => Ok(Some(decider)),
+            Err(refused) if refused.code() == Some("chief-gone") => Ok(None),
+            Err(failed) => Err(failed.into()),
+        }
     }
 
     /// Whether `task`'s member runs on a harness this build has no adapter for, as

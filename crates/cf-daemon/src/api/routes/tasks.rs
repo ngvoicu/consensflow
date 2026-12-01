@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 
 use cf_ledger::TaskCard;
 
-use super::task::{brief_waits, may_move, whole};
+use super::task::{brief_waits, coordinates_or_gave, whole};
 use super::{Answer, Caller, Context, Failure, Request};
 use crate::api::views::{value, TaskSummary};
 use crate::api::waits::Waits;
@@ -41,7 +41,14 @@ pub(super) async fn list(
         .results_queued_for(caller.project.id, &caller.participant.handle)?;
     let summary = |card: &TaskCard| -> Result<Value, Failure> {
         let mut summary = TaskSummary::from(card);
-        if held && GIVEN.contains(&card.state.as_str()) && !may_move(caller, &card.requester) {
+        if held
+            && GIVEN.contains(&card.state.as_str())
+            && !context.ledger.borrow().sees_brief(
+                caller.project.id,
+                card.number,
+                &caller.participant.handle,
+            )?
+        {
             let task = context
                 .ledger
                 .borrow()
@@ -434,7 +441,7 @@ fn decide(
                 format!("no task T-{number} in this project"),
             )
         })?;
-        if !may_move(caller, &thread.task.requester) {
+        if !coordinates_or_gave(caller, &thread.task.requester) {
             return Err(Failure::refuse(
                 403,
                 "not-a-coordinator",

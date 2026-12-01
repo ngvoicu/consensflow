@@ -7,6 +7,7 @@ use cf_proto::ledger::{HistoryItem, ItemDetail, TaskTranscript, TranscriptItem};
 use rusqlite::params;
 
 use super::drawn::detail_of;
+use crate::actor::Actor;
 use crate::model::LedgerError;
 use crate::store::Store;
 
@@ -103,6 +104,46 @@ pub(crate) fn transcript(
             })
             .collect(),
     })
+}
+
+/// Whether the window `by` may read task `number`'s transcript (design `leads`, section 4): every
+/// coordinator reads what a member's window did; what a coordinator's own window did on a task
+/// is that coordinator's alone. *Why:* its copy is cut by task headers and, with none, is its
+/// whole conversation, with the person's words to it and briefs still waiting for approval.
+/// The person passes; a member is refused at the route in main's words before it is asked.
+pub(crate) fn require_reader(
+    store: &Store,
+    project_id: i64,
+    number: i64,
+    by: Actor<'_>,
+) -> Result<(), LedgerError> {
+    let task = store.task_row(project_id, number)?;
+    let Actor::Window(reader) = by else {
+        return Ok(());
+    };
+    // The windows the transcript is made of ([`transcript`]): each one a brief of the task went to.
+    let windows = store
+        .db
+        .prepare(
+            "SELECT recipient_id FROM message WHERE task_id = ? AND kind = 'task'
+       GROUP BY recipient_id ORDER BY MIN(id)",
+        )?
+        .query_map([task.id], |row| row.get::<_, i64>("recipient_id"))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for id in windows {
+        let window = store.participant_row(id)?;
+        if window.id != reader.id && window.seat().coordinates() {
+            let whose = &window.handle;
+            return Err(LedgerError::refused_with(
+                "not-yours-to-read",
+                format!(
+                    "T-{number} is in @{whose}'s own conversation: ask it (cf ask @{whose} \"…\")"
+                ),
+                403,
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The part of a window's copy that is task `task_id`'s. A window may hold
