@@ -62,11 +62,13 @@ find = '''            process.link = Link::Created {
                 by,
                 described: Some(parent),
                 held: both_held,
+                jobs,
             };'''
 replace = '''            process.link = Link::Created {
                 by: parent,
                 described: Some(parent),
                 held: both_held,
+                jobs,
             };
             process.ppid = parent;'''
 
@@ -199,8 +201,8 @@ runs = ["ld-recorded"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/live/members/descent.rs"
-find = '''            if twice(&|row| row.identity.pid == parent.identity.pid) {'''
-replace = '''            if false {'''
+find = '''            } else if twice(&|row| row.identity.pid == parent.identity.pid) {'''
+replace = '''            } else if false {'''
 
 # --- Windows lists processes through the system's own table, with no program (T-2366) ---
 #
@@ -281,3 +283,67 @@ runs = ["ld-left"]
 file = "crates/cf-e2e/src/rig/left.rs"
 find = "    command.is_some_and(|command| !command.is_empty() && !names(command, program))"
 replace = "    command.is_some_and(|command| !names(command, program))"
+
+# --- The window's job is the proof on Windows (T-2522) ---
+#
+# Git Bash keeps the Cygwin number of a parent ended by force in its child's row, and after the child
+# `exec`s its program's Windows creator is gone: a stranger's program can name a number a window's
+# process took since, with both ends held and born in order. Only the window's job, which holds what
+# the window started and nothing else, tells them apart. A window whose job could not be asked proves
+# nothing under it; a root no window's job holds takes no Git Bash edge.
+
+[[plant]]
+name = "live descent: a Git Bash child proved by its parent number alone"
+meant = "a_strangers_git_bash_program_naming_a_parent_number_the_window_took_is_not_the_windows"
+runs = ["ld-recorded"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/members/descent.rs"
+find = '''                if jobs.of & window.of == 0 {
+                    Made::No'''
+replace = '''                if jobs.of & window.of == u64::MAX {
+                    Made::No'''
+
+[[plant]]
+name = "live descent: a window whose job could not be asked proves what is under it"
+meant = "a_window_whose_job_was_not_found_proves_nothing_under_it_and_names_what_git_bash_showed_there"
+runs = ["ld-recorded"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/members/descent.rs"
+find = '''            if window.unasked {'''
+replace = '''            if window.unasked && false {'''
+
+[[plant]]
+name = "live descent: a window's process whose job was not asked is not marked"
+meant = "a_window_whose_job_was_not_found_proves_nothing_under_it_and_names_what_git_bash_showed_there"
+runs = ["ld-recorded"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/members/descent.rs"
+find = '''            *root == process.identity && bit.is_none_or(|bit| jobs.of & bit == 0)'''
+replace = '''            *root == process.identity && bit.is_some_and(|bit| jobs.of & bit == 0)'''
+
+[[plant]]
+name = "live descent: a Git Bash edge proves a child where no window's job holds the root"
+meant = "where_no_windows_job_holds_the_root_git_bashs_parent_number_proves_nothing_and_is_named"
+runs = ["ld-recorded"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/members/descent.rs"
+find = '''            } else if by == parent.identity.pid {
+                Made::Yes
+            } else if by_git_bash {'''
+replace = '''            } else if by == parent.identity.pid || by_git_bash {
+                Made::Yes
+            } else if by_git_bash {'''
+
+[[plant]]
+name = "live descent: what Git Bash describes under an unproved process is not named"
+meant = "a_process_git_bash_describes_under_an_unproved_one_is_named_too"
+runs = ["ld-recorded"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/members/descent.rs"
+find = '''                if tied || described {'''
+replace = '''                if tied || (described && false) {'''

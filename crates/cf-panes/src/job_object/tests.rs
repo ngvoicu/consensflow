@@ -402,3 +402,23 @@ fn under_load_the_forked_shell_that_started_a_scripts_sleep_may_outlive_the_firs
         broken.len()
     );
 }
+
+/// The job has a name no other has (`Local\ConsensFlow-pane-` and 128 random bits), by which a
+/// reader outside the host opens it to ask whether it holds a process (T-2522); a name that is
+/// there already is refused, and the job is not adopted.
+#[test]
+fn a_windows_job_has_a_name_of_its_own_and_a_name_that_is_there_already_is_refused() {
+    let first = JobObject::new().unwrap();
+    let second = JobObject::new().unwrap();
+    for job in [&first, &second] {
+        let hex = job.name().strip_prefix(r"Local\ConsensFlow-pane-").unwrap();
+        assert_eq!(hex.len(), 32, "{}", job.name());
+        assert!(hex.chars().all(|c| c.is_ascii_hexdigit()), "{}", job.name());
+    }
+    assert_ne!(first.name(), second.name());
+    let again = JobObject::named(Births::default(), first.name().to_owned());
+    let refused = again
+        .err()
+        .expect("a name that is there already is refused");
+    assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists, "{refused}");
+}

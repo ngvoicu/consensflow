@@ -36,6 +36,9 @@ use crate::process::Run;
 use crate::Error;
 use crate::Result;
 
+pub use jobs::saw_window;
+
+mod jobs;
 mod native;
 #[cfg(test)]
 pub(crate) mod testing;
@@ -74,11 +77,37 @@ pub enum Link {
     /// that the process and the parent described were both held open, with the creation times they
     /// were read with, before the `ps -W` reading and again after it, so that the number Git Bash
     /// names is that very process (a held handle's number is no other process's).
+    ///
+    /// `jobs` says which windows' jobs hold it ([`Jobs`]). On Windows the job is the proof that a
+    /// process is a window's: everything a window starts is in the window's job from its first
+    /// instruction, and nothing else joins it. The two numbers above only choose, within the job,
+    /// what is under which process.
     Created {
         by: u32,
         described: Option<u32>,
         held: bool,
+        jobs: Jobs,
     },
+}
+
+/// Which of the windows' jobs hold a process, as one reading of Windows' table asked them, on the
+/// handle it held ([`jobs`]): `of` is a set of the reading's own (a bit for each job it asked, so
+/// two rows of one reading compare, and rows of two readings do not), and `unasked` says the process
+/// is a window's own process whose job the reading could not ask: the window's open named none (a
+/// host of before the job's name, a host that is not Windows'), or the job was not found (every
+/// process of it has ended) or would not be asked. Nothing under such a window is proved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Jobs {
+    pub of: u64,
+    pub unasked: bool,
+}
+
+impl Jobs {
+    /// A set of no job.
+    pub const NONE: Self = Self {
+        of: 0,
+        unasked: false,
+    };
 }
 
 /// A process of the machine as a check reads it: which it is, the number of the process
@@ -295,14 +324,19 @@ enum Made {
 }
 
 /// Whether `parent` is proved to be the process that made `child`, which names its number as its
-/// parent's. The proof is the link both rows were read with:
-/// on a Mac the child's forker is the parent's own unique identifier; on Windows the creator the
-/// child's handle names is the parent's number, both held open in one reading, with the parent
-/// born no later than the child. A link of any other kind than the parent's, a link the system
-/// would not say, and a parent two rows could be (one number or one identifier twice in a
-/// reading) prove nothing. Only a table with no better link (Linux's) goes by the number and the
-/// order they began in.
-fn proof(all: &[Running], parent: &Running, child: &Running) -> Made {
+/// parent's, in the tree of `root`. The proof is the link both rows were read with:
+/// on a Mac the child's forker is the parent's own unique identifier. On Windows the child is in a
+/// job of a window that holds `root` (the job is what proves a process the window's: Git Bash's
+/// parent number proves nothing by itself, for Git Bash keeps the number of a parent that was ended
+/// by force, and a stranger's program may name a number that a process of the window took since),
+/// and within it the creator the child's handle names is the parent's number, both held open in one
+/// reading, or Git Bash says so of both ends held across its reading, with the parent born no later
+/// than the child. A root no window's job holds proves only what its creator's handle says: no
+/// Git Bash edge; and a window whose job could not be asked ([`Jobs::unasked`]) proves nothing. A
+/// link of any other kind than the parent's, a link the system would not say, and a parent two rows
+/// could be (one number or one identifier twice in a reading) prove nothing. Only a table with no
+/// better link (Linux's) goes by the number and the order they began in.
+fn proof(all: &[Running], root: &Running, parent: &Running, child: &Running) -> Made {
     if child.identity.started < parent.identity.started {
         return Made::No;
     }
@@ -329,16 +363,41 @@ fn proof(all: &[Running], parent: &Running, child: &Running) -> Made {
                 by,
                 described,
                 held,
+                jobs,
             },
         ) => {
-            if twice(&|row| row.identity.pid == parent.identity.pid) {
+            let window = match root.link {
+                Link::Created { jobs, .. } => jobs,
+                _ => Jobs::NONE,
+            };
+            let by_git_bash = held && described == Some(parent.identity.pid);
+            if window.unasked {
+                Made::Unproved(format!(
+                    "the job of the window of process {} could not be asked (its open named none, or it was not found): nothing under it is proved",
+                    root.identity.pid
+                ))
+            } else if twice(&|row| row.identity.pid == parent.identity.pid) {
                 Made::Unproved(format!(
                     "two processes of one reading are number {}",
                     parent.identity.pid
                 ))
-            } else if by == parent.identity.pid || (held && described == Some(parent.identity.pid))
-            {
+            } else if window.of != 0 {
+                // The window's job holds the root: the child is the window's only where it holds
+                // the child too.
+                if jobs.of & window.of == 0 {
+                    Made::No
+                } else if by == parent.identity.pid || by_git_bash {
+                    Made::Yes
+                } else {
+                    Made::No
+                }
+            } else if by == parent.identity.pid {
                 Made::Yes
+            } else if by_git_bash {
+                Made::Unproved(format!(
+                    "only Git Bash's parent number ties it to process {}, and no window's job holds process {}",
+                    parent.identity.pid, root.identity.pid
+                ))
             } else {
                 Made::No
             }
@@ -384,7 +443,7 @@ fn tree_of(all: &[Running], root: Identity) -> (Vec<Running>, Vec<Unproved>) {
             if !named {
                 continue;
             }
-            match proof(all, &parent, process) {
+            match proof(all, first, &parent, process) {
                 Made::Yes => {
                     parents.push(process.clone());
                     found.push(process.clone());
@@ -411,14 +470,23 @@ fn tree_of(all: &[Running], root: Identity) -> (Vec<Running>, Vec<Unproved>) {
             left.push((process.clone(), why));
         }
     };
-    // What Git Bash described, later, as under a process of the window, and no table proved.
+    // What Git Bash described, later, as under a process of the window, and no table proved. One
+    // that the window's job does not hold, where a job holds the root, is proved none of the
+    // window's: everything the window starts is in its job.
+    let window = match first.link {
+        Link::Created { jobs, .. } => jobs,
+        _ => Jobs::NONE,
+    };
     for process in all {
         if let Link::Created {
             described: Some(parent),
+            jobs,
             ..
         } = process.link
         {
+            let outside = window.of != 0 && jobs.of & window.of == 0;
             if parent != 0
+                && !outside
                 && (parent == first.identity.pid
                     || found.iter().any(|seen| seen.identity.pid == parent))
             {
@@ -431,29 +499,53 @@ fn tree_of(all: &[Running], root: Identity) -> (Vec<Running>, Vec<Unproved>) {
             }
         }
     }
-    for (process, why) in refused {
-        add(&mut left, &process, why.clone());
-        // What descends from it by number alone is named too, with the same why.
-        let mut under = vec![process.identity];
-        while let Some(parent) = under.pop() {
-            for child in all.iter().filter(|row| {
-                row.ppid == parent.pid
-                    && row.identity.started >= parent.started
-                    && row.identity != root
-            }) {
-                if !left.iter().any(|(seen, _)| seen.identity == child.identity) {
-                    under.push(child.identity);
-                }
-                add(
-                    &mut left,
-                    child,
-                    format!(
-                        "it is under process {}, which is not proved the window's: {why}",
-                        parent.pid
-                    ),
+    // Each named process, with what descends from it by number alone and what Git Bash describes
+    // under it (outside the window's job, where a job holds the root, is none of the window's),
+    // until nothing more is named: a process Git Bash describes under an unproved one is named too.
+    // Each entry: the process, what is said of it, and the first reason, which what is under it
+    // carries.
+    let mut named: Vec<(Running, String, String)> = refused
+        .into_iter()
+        .map(|(process, why)| (process, why.clone(), why))
+        .collect();
+    while !named.is_empty() {
+        let mut next: Vec<(Running, String, String)> = Vec::new();
+        for (process, said, why) in named {
+            if left
+                .iter()
+                .any(|(seen, _)| seen.identity == process.identity)
+                || found.iter().any(|seen| seen.identity == process.identity)
+            {
+                continue;
+            }
+            add(&mut left, &process, said);
+            for row in all.iter().filter(|row| row.identity != root) {
+                let tied = row.ppid == process.identity.pid
+                    && row.identity.started >= process.identity.started;
+                let described = matches!(
+                    row.link,
+                    Link::Created { described: Some(said), jobs, .. }
+                        if said == process.identity.pid
+                            && !(window.of != 0 && jobs.of & window.of == 0)
                 );
+                if tied || described {
+                    let how = if tied {
+                        "it is under"
+                    } else {
+                        "Git Bash said it was made by"
+                    };
+                    next.push((
+                        row.clone(),
+                        format!(
+                            "{how} process {}, which is not proved the window's: {why}",
+                            process.identity.pid
+                        ),
+                        why.clone(),
+                    ));
+                }
             }
         }
+        named = next;
     }
     (found, left)
 }
@@ -656,6 +748,7 @@ pub(crate) fn refined_by_handle(
                         by,
                         described: None,
                         held: false,
+                        jobs: Jobs::NONE,
                     },
                     _ => Link::Unread,
                 };
@@ -744,7 +837,7 @@ pub fn with_cygwin_parents(
     let mut tables: std::collections::HashMap<String, Vec<CygwinRow>> =
         std::collections::HashMap::new();
     for process in &mut listed {
-        let Link::Created { by, .. } = process.link else {
+        let Link::Created { by, jobs, .. } = process.link else {
             continue;
         };
         if process.ppid == 0 || began.contains_key(&process.ppid) {
@@ -774,8 +867,32 @@ pub fn with_cygwin_parents(
                 by,
                 described: Some(parent),
                 held: both_held,
+                jobs,
             };
         }
+    }
+    listed
+}
+
+/// `listed` (one reading of Windows' table) with the windows' jobs that hold each process it read on
+/// a handle ([`Link::Created`]): `in_jobs` says the jobs of the reading that hold the process held
+/// under a number (a bit for each job asked, 0 where none holds it). Each window's own process
+/// (`windows`: the process the window's open named, and the bit of its job in the reading, none
+/// where the job could not be asked) is marked [`Jobs::unasked`] where its own job's bit is not
+/// among those that hold it: a window whose job is not asked proves nothing under it.
+pub fn with_jobs(
+    mut listed: Vec<Running>,
+    in_jobs: impl Fn(u32) -> u64,
+    windows: &[(Identity, Option<u64>)],
+) -> Vec<Running> {
+    for process in &mut listed {
+        let Link::Created { ref mut jobs, .. } = process.link else {
+            continue;
+        };
+        jobs.of = in_jobs(process.identity.pid);
+        jobs.unasked = windows.iter().any(|(root, bit)| {
+            *root == process.identity && bit.is_none_or(|bit| jobs.of & bit == 0)
+        });
     }
     listed
 }

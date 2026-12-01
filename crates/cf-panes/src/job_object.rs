@@ -61,8 +61,8 @@ use windows_sys::Wdk::System::Threading::{
     NtQueryInformationProcess, ProcessBasicInformation, ProcessCommandLineInformation,
 };
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_INVALID_PARAMETER, ERROR_MORE_DATA, FILETIME, HANDLE, INVALID_HANDLE_VALUE,
-    UNICODE_STRING, WAIT_OBJECT_0,
+    CloseHandle, SetLastError, ERROR_ALREADY_EXISTS, ERROR_INVALID_PARAMETER, ERROR_MORE_DATA,
+    FILETIME, HANDLE, INVALID_HANDLE_VALUE, UNICODE_STRING, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::System::JobObjects::{
     CreateJobObjectW, IsProcessInJob, JobObjectAssociateCompletionPortInformation,
@@ -90,6 +90,9 @@ pub(crate) type Ps<'a> = &'a dyn Fn(&Path) -> Option<String>;
 
 pub(crate) struct JobObject {
     handle: HANDLE,
+    /// The job's name, unguessable, which the window's open says (`pane.open`'s `job`) so that a
+    /// reader outside the host can ask the job whether it holds a process ([`JobObject::name`]).
+    name: String,
     /// How each process that joined the job began, and whether a shell started it: read as it
     /// joined, from the job's completion port, while its starter lived ([`Births`]), and let
     /// go of when it exits. The listener that writes it ends when the job is dropped ([`Drop`]).
@@ -113,15 +116,37 @@ impl JobObject {
     /// A job whose processes' births are kept in `births` (a test gives one with a bound of
     /// its own).
     pub(crate) fn with_births(births: Births) -> io::Result<Self> {
-        // SAFETY: no attributes and no name: a private job for this pane.
-        let handle = unsafe { CreateJobObjectW(ptr::null(), ptr::null()) };
+        Self::named(births, job_name()?)
+    }
+
+    /// A job named `name` (a test gives a name of its own): refused where a job of that name is
+    /// there already.
+    pub(crate) fn named(births: Births, name: String) -> io::Result<Self> {
+        let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+        // The call says an existing name only by the thread's last error, which is cleared first.
+        // SAFETY: sets this thread's last error.
+        unsafe { SetLastError(0) };
+        // SAFETY: no attributes, and a NUL-terminated name: the window's job, with the default
+        // rights of this user's objects.
+        let handle = unsafe { CreateJobObjectW(ptr::null(), wide.as_ptr()) };
         if handle.is_null() {
             return Err(io::Error::last_os_error());
+        }
+        // A job of that name was there already: it is another's, and is not adopted (§3.8 of the
+        // owned-process design). The handle to it is let go, and the window does not open.
+        if io::Error::last_os_error().raw_os_error() == Some(ERROR_ALREADY_EXISTS as i32) {
+            // SAFETY: the handle was just returned and is closed once.
+            unsafe { CloseHandle(handle) };
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("a job named {name} was there already: the window's is not another's"),
+            ));
         }
         let births = Arc::new(Mutex::new(births));
         let port = listen_for_births(handle, &births);
         let job = Self {
             handle,
+            name,
             births,
             port,
         };
@@ -140,6 +165,15 @@ impl JobObject {
             return Err(io::Error::last_os_error());
         }
         Ok(job)
+    }
+
+    /// The job's name: `Local\ConsensFlow-pane-` and 128 random bits, which no other window's job
+    /// has and nobody can guess. The live test kit opens the job by it, with the right to ask only,
+    /// to prove a process is the window's (`cf-e2e`'s descent): the job holds what the window
+    /// started, and nothing joins it otherwise. The name is random until the writer key of the
+    /// owned-process design (§3.8, P21f) is built, which may take its place.
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
     /// The job's handle, which a program is started in (`pty::conpty`): open for as long
@@ -311,6 +345,17 @@ impl JobObject {
                 .collect());
         }
     }
+}
+
+/// A name for a window's job that no other has: `Local\ConsensFlow-pane-` and 128 random bits, in
+/// the session's own namespace.
+fn job_name() -> io::Result<String> {
+    let mut unguessable = [0u8; 16];
+    getrandom::fill(&mut unguessable).map_err(|error| io::Error::other(error.to_string()))?;
+    Ok(format!(
+        r"Local\ConsensFlow-pane-{:032x}",
+        u128::from_le_bytes(unguessable)
+    ))
 }
 
 impl JobObject {

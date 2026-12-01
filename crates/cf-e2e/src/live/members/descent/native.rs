@@ -320,9 +320,13 @@ mod win {
         PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
     };
 
+    use windows_sys::Win32::System::JobObjects::{IsProcessInJob, OpenJobObjectW};
+    use windows_sys::Win32::System::SystemServices::JOB_OBJECT_QUERY;
+
+    use super::super::jobs::seen;
     use super::super::{
-        refined_by_handle, table_of_system, text_in_buffer, with_cygwin_parents, Identity, Opened,
-        Running,
+        refined_by_handle, table_of_system, text_in_buffer, with_cygwin_parents, with_jobs,
+        Identity, Opened, Running,
     };
     use crate::process::Run;
     use crate::{Error, Result};
@@ -334,6 +338,12 @@ mod win {
     /// process's before the end of it: one reading, with exact creation times, which the edges of
     /// the window's tree are proved by ([`super::super::descending_from`]).
     pub(in super::super) fn processes() -> Result<Vec<Running>> {
+        processes_with(&cygwin_ps)
+    }
+
+    /// [`processes`], with `ps` saying what Git Bash's `ps -W` of a folder says (a test gives one
+    /// that changes a row of the real listing).
+    pub(super) fn processes_with(ps: &dyn Fn(&str) -> Option<String>) -> Result<Vec<Running>> {
         let held: std::cell::RefCell<std::collections::HashMap<u32, Handle>> =
             std::cell::RefCell::new(std::collections::HashMap::new());
         let listed = refined_by_handle(system_table()?, |pid| {
@@ -360,13 +370,104 @@ mod win {
                 process
             })
             .collect();
-        let rows = with_cygwin_parents(listed, cygwin_ps, |pid| {
+        let rows = with_cygwin_parents(listed, ps, |pid| {
             held.borrow()
                 .get(&pid)
                 .and_then(|handle| handle.created().ok().flatten())
         });
+        // The windows' jobs, opened by name with the right to ask only, are asked of the handles
+        // still held, and closed with this reading: no handle to a job outlives one look, so that a
+        // job whose host has gone is ended by its kill-on-close as it would be with no kit.
+        let jobs = WindowJobs::open(&seen());
+        let rows = with_jobs(
+            rows,
+            |pid| {
+                held.borrow()
+                    .get(&pid)
+                    .map_or(0, |handle| jobs.holding(handle))
+            },
+            &jobs.windows,
+        );
+        drop(jobs);
         drop(held);
         Ok(rows)
+    }
+
+    /// The windows' jobs one reading asks: each window the kit saw open, with the bit of its job
+    /// where the job was opened by its name (none where its open named none, or the job was not
+    /// found or would not be opened), and the jobs opened, a bit each, at most 64 (the newest
+    /// windows': an older window past them proves nothing under it, and is named).
+    struct WindowJobs {
+        windows: Vec<(Identity, Option<u64>)>,
+        opened: Vec<(u64, Job)>,
+    }
+
+    impl WindowJobs {
+        fn open(seen: &[(Identity, Option<String>)]) -> Self {
+            let mut said = Self {
+                windows: Vec::new(),
+                opened: Vec::new(),
+            };
+            for (root, name) in seen {
+                let bit = name.as_deref().and_then(|name| {
+                    if said.opened.len() >= 64 {
+                        return None;
+                    }
+                    let job = Job::open(name)?;
+                    let bit = 1u64 << said.opened.len();
+                    said.opened.push((bit, job));
+                    Some(bit)
+                });
+                said.windows.push((*root, bit));
+            }
+            said
+        }
+
+        /// The bits of the jobs that hold the process `process` holds: 0 where none does, or
+        /// where a job would not say.
+        fn holding(&self, process: &Handle) -> u64 {
+            self.opened
+                .iter()
+                .filter(|(_, job)| job.holds(process))
+                .fold(0, |bits, (bit, _)| bits | bit)
+        }
+    }
+
+    /// A window's job, opened by its name with the right to ask only (`JOB_OBJECT_QUERY`), and
+    /// closed when dropped.
+    struct Job(HANDLE);
+
+    impl Job {
+        /// The job named `name`: none where no job has the name (every process of it has ended,
+        /// and its last handle closed) or it would not be opened.
+        fn open(name: &str) -> Option<Self> {
+            let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+            #[allow(unsafe_code)]
+            // SAFETY: a NUL-terminated name; the handle is not inherited, and is closed by `Drop`.
+            let handle = unsafe { OpenJobObjectW(JOB_OBJECT_QUERY, 0, wide.as_ptr()) };
+            (!handle.is_null()).then_some(Self(handle))
+        }
+
+        /// Whether the job holds the process `process` holds (in it, or in a job made inside it):
+        /// false where the system would not say.
+        fn holds(&self, process: &Handle) -> bool {
+            let mut inside = 0;
+            #[allow(unsafe_code)]
+            // SAFETY: both handles are open (the process's with the right to query it, the job's
+            // with the right to ask), and `inside` is writable.
+            let asked = unsafe { IsProcessInJob(process.0, self.0, &mut inside) };
+            asked != 0 && inside != 0
+        }
+    }
+
+    impl Drop for Job {
+        fn drop(&mut self) {
+            #[allow(unsafe_code)]
+            // SAFETY: the handle is this value's, closed once.
+            unsafe {
+                CloseHandle(self.0)
+            };
+        }
     }
 
     // The table's offsets are of a 64-bit Windows: a build for another is refused here.
@@ -423,7 +524,7 @@ mod win {
 
     /// What `ps -W` of the folder `folder` says (Git Bash's own, which lists the Cygwin
     /// parent of each of its programs): none where no `ps` is there or it did not answer.
-    fn cygwin_ps(folder: &str) -> Option<String> {
+    pub(super) fn cygwin_ps(folder: &str) -> Option<String> {
         let folder = std::path::Path::new(folder);
         let ps = folder.join("ps.exe");
         // Git Bash's `ps` runs on a Cygwin layer that sits beside it: one without is not run.

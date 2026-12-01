@@ -203,7 +203,25 @@ fn win_rows_by(
                 creator: Some(creator(pid, row["ppid"].as_u64().unwrap() as u32)),
             }))
     });
-    with_cygwin_parents(opened, |_| Some(git.to_owned()), held)
+    let rows = with_cygwin_parents(opened, |_| Some(git.to_owned()), held);
+    // Every row of the table is in the window's job, as everything the window started is: the
+    // cases below are of what the job does not decide (which process of the window made which).
+    in_jobs(rows, &[], Some(WINDOW_JOB))
+}
+
+/// The bit of the window's job in a recorded reading.
+const WINDOW_JOB: u64 = 1;
+
+/// `rows` as a reading that asked the windows' jobs says them: every row the window's job holds but
+/// those in `outside`, and the window W (begun at 90 s) whose job has the bit `job`, none where its
+/// job could not be asked.
+fn in_jobs(rows: Vec<Running>, outside: &[u32], job: Option<u64>) -> Vec<Running> {
+    let held = job.unwrap_or(0);
+    with_jobs(
+        rows,
+        |pid| if outside.contains(&pid) { 0 } else { held },
+        &[(id(W, at(90)), job)],
+    )
 }
 
 /// As [`win_rows_by`], every handle held and saying after the reading what it said before.
@@ -491,4 +509,125 @@ fn one_number_twice_in_a_windows_reading_proves_no_edge_and_is_named() {
     let rows = win_rows(&table, "PID PPID PGID WINPID\n");
     assert!(!ended_of(&rows, w, &[]).contains(&L));
     assert!(numbers(&unproved_of(&rows, w)).contains(&L));
+}
+
+// --- The window's job is the proof on Windows (T-2522) ---
+//
+// Git Bash keeps the Cygwin number of a parent ended by force in its child's row (T-2231's probe on
+// zeewin2: PPID 662 before the end, 662 four seconds after). A stranger's Cygwin program whose parent
+// was ended by force names that number; a process of the window takes the number later; the stranger
+// then `exec`s, so its Windows process is newer than the window's. Git Bash names the window's
+// process as its parent, both ends are held, the times agree and the order of birth passes. Only the
+// window's job tells them apart: the stranger is not in it.
+
+/// The table of that corner: the window W, its shell S (which took the number Git Bash's row of the
+/// stranger still names), and the stranger's program P (begun at 300 s by an `exec`, its creator gone).
+fn stranger_after_exec() -> (Identity, [serde_json::Value; 3], &'static str) {
+    let w = id(W, at(90));
+    let table = [
+        win_row(W, 0, w.started, None),
+        win_row(S, W, at(100), None),
+        win_row(P, 9080, at(300), Some(SH)),
+    ];
+    // Cygwin's 101 is S (a native start: its Cygwin number is its Windows number's place), and the
+    // stranger's row still names 101, the number of its parent that was ended by force.
+    let git = "PID PPID PGID WINPID\n101 1 101 5020\n303 101 303 5040\n";
+    (w, table, git)
+}
+
+#[test]
+fn a_strangers_git_bash_program_naming_a_parent_number_the_window_took_is_not_the_windows() {
+    let (w, table, git) = stranger_after_exec();
+    let rows = in_jobs(win_rows(&table, git), &[P], Some(WINDOW_JOB));
+    let ended = ended_of(&rows, w, &[]);
+    assert!(
+        !ended.contains(&P),
+        "the stranger's program, outside the window's job, was ended: {ended:?}"
+    );
+    assert_eq!(numbers(&descending_from(&rows, w)), [S]);
+    // Outside the window's job it is proved none of the window's: not named either.
+    assert!(
+        unproved_under(&rows, w).is_empty(),
+        "{:?}",
+        unproved_under(&rows, w)
+    );
+}
+
+#[test]
+fn a_git_bash_program_in_the_windows_job_whose_both_ends_were_held_is_the_windows() {
+    let (w, table, git) = stranger_after_exec();
+    let rows = win_rows(&table, git);
+    assert_eq!(numbers(&descending_from(&rows, w)), [S, P]);
+    assert_eq!(ended_of(&rows, w, &[]), [S, P]);
+}
+
+#[test]
+fn a_window_whose_job_was_not_found_proves_nothing_under_it_and_names_what_git_bash_showed_there() {
+    let (w, table, git) = stranger_after_exec();
+    // The job of the window could not be opened by its name (every process of it ended, or the
+    // open named none): no row is in it.
+    let rows = in_jobs(win_rows(&table, git), &[], None);
+    assert!(descending_from(&rows, w).is_empty());
+    assert!(ended_of(&rows, w, &[]).is_empty());
+    let named = unproved_under(&rows, w);
+    assert_eq!(
+        numbers(&named.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>()),
+        [S, P],
+        "{named:?}"
+    );
+    assert!(named[0].1.contains("could not be asked"), "{}", named[0].1);
+    assert!(named[1].1.contains("Git Bash said"), "{}", named[1].1);
+}
+
+#[test]
+fn where_no_windows_job_holds_the_root_git_bashs_parent_number_proves_nothing_and_is_named() {
+    // A root that is no window's (the kit's own process): its children by their creator's handle
+    // are its own, and a Git Bash edge, which only Git Bash's number ties, is named.
+    let (w, table, git) = stranger_after_exec();
+    let rows = with_jobs(win_rows(&table, git), |_| 0, &[]);
+    assert_eq!(numbers(&descending_from(&rows, w)), [S]);
+    let named = unproved_under(&rows, w);
+    assert_eq!(named.len(), 1, "{named:?}");
+    assert_eq!(named[0].0.identity.pid, P);
+    assert!(named[0].1.contains("only Git Bash"), "{}", named[0].1);
+}
+
+#[test]
+fn a_process_git_bash_describes_under_an_unproved_one_is_named_too() {
+    // The window's S made N, whose handle names another creator (unproved); Git Bash says N made the
+    // sleep P, whose own creator has gone. P is named under N (the page's item 4: two hops).
+    const N: u32 = 5100;
+    let w = id(W, at(90));
+    let table = [
+        win_row(W, 0, w.started, None),
+        win_row(S, W, at(100), None),
+        win_row(N, S, at(150), Some(SH)),
+        win_row(P, 9080, at(300), Some(SH)),
+    ];
+    let git = "PID PPID PGID WINPID\n101 1 101 5020\n151 101 101 5100\n303 151 101 5040\n";
+    let rows = win_rows_by(
+        &table,
+        |pid, ppid| if pid == N { 77 } else { ppid },
+        git,
+        |pid| {
+            table
+                .iter()
+                .find(|row| row["pid"] == pid)
+                .map(|row| row["started"].as_u64().unwrap())
+        },
+    );
+    assert_eq!(numbers(&descending_from(&rows, w)), [S]);
+    let named = unproved_under(&rows, w);
+    assert_eq!(
+        numbers(&named.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>()),
+        [N, P],
+        "{named:?}"
+    );
+    assert!(
+        named[1]
+            .1
+            .contains("Git Bash said it was made by process 5100"),
+        "{}",
+        named[1].1
+    );
 }
