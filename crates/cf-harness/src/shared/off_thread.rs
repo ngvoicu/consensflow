@@ -83,6 +83,24 @@ thread_local! {
     static WANTED: RefCell<Option<Wanted>> = const { RefCell::new(None) };
     /// Whether a poll on this thread found a call made off it still unanswered.
     static AWAITING: Cell<bool> = const { Cell::new(false) };
+    /// How many calls made off this thread are waited for on it now.
+    static UNDER_WAY: Cell<usize> = const { Cell::new(0) };
+}
+
+/// One call waited for, counted from its start to the end of its wait, however it ends.
+struct UnderWay;
+
+impl UnderWay {
+    fn begin() -> Self {
+        UNDER_WAY.with(|count| count.set(count.get() + 1));
+        Self
+    }
+}
+
+impl Drop for UnderWay {
+    fn drop(&mut self) {
+        UNDER_WAY.with(|count| count.set(count.get().saturating_sub(1)));
+    }
 }
 
 /// Whether the launch being prepared is still wanted: true outside [`while_wanted`].
@@ -116,6 +134,13 @@ pub async fn while_wanted<T>(wanted: Wanted, work: impl Future<Output = T>) -> T
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn took_awaiting() -> bool {
     AWAITING.with(|awaiting| awaiting.replace(false))
+}
+
+/// Whether a call made off this thread is still waited for on it: what a test's engine, which
+/// runs its work by hand, waits out before it calls itself still.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn under_way() -> bool {
+    UNDER_WAY.with(Cell::get) > 0
 }
 
 /// The answer's way back: the call's, or that it was late, whichever comes first.
@@ -170,6 +195,7 @@ async fn apart<T: Send + 'static>(
         return Err("the launch's files could not be made: no thread to time them".to_owned());
     }
     let mut answer_of = answer_of;
+    let _under_way = UnderWay::begin();
     let answered = poll_fn(|context| {
         let polled = Pin::new(&mut answer_of).poll(context);
         if polled.is_pending() {

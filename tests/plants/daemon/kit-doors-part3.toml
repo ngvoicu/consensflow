@@ -191,11 +191,9 @@ runs = ["kd3-lib-door"]
 file = "crates/cf-e2e/src/door/spawn.rs"
 find = '''        super::account::PROTECTED_FILE,
         super::account::PROTECTED_DIGEST,
-    ] {
-        if get(owned)'''
+        super::kept::VARIABLE,'''
 replace = '''        super::account::PROTECTED_DIGEST,
-    ] {
-        if get(owned)'''
+        super::kept::VARIABLE,'''
 
 [[plant]]
 name = "K3 part 3: the seal lets a caller give the roots digest"
@@ -205,10 +203,8 @@ runs = ["kd3-lib-door"]
 [[plant.edit]]
 file = "crates/cf-e2e/src/door/spawn.rs"
 find = '''        super::account::PROTECTED_DIGEST,
-    ] {
-        if get(owned)'''
-replace = '''    ] {
-        if get(owned)'''
+        super::kept::VARIABLE,'''
+replace = '''        super::kept::VARIABLE,'''
 
 [[plant]]
 name = "K3 part 3: the seal lets one profile half stand alone"

@@ -197,6 +197,7 @@ impl Dispatcher {
             free_since: None,
             turned: false,
             entered_again: false,
+            receipt_told: false,
             // A launch's first message is never pressed for.
             carried: Vec::new(),
             session: None,

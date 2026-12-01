@@ -37,7 +37,7 @@ pub(crate) const CODEX_FOLDER: &str = "codex";
 /// The harness folders a launch's files are in, in the order Node goes through
 /// them. Codex's, which Node had no files for, comes after them, and Muse's, which
 /// came after Node, last.
-const FOLDERS: [&str; 5] = ["claude", "pi", "devin", CODEX_FOLDER, "muse"];
+const FOLDERS: [&str; 6] = ["claude", "pi", "devin", CODEX_FOLDER, "muse", "agy"];
 
 /// The folders a removal could not take, each with why: every other went.
 #[derive(Debug)]
@@ -75,6 +75,7 @@ pub(crate) fn harness_folder(harness: Harness) -> Option<&'static str> {
         Harness::Pi => Some("pi"),
         Harness::Devin => Some("devin"),
         Harness::Muse => Some("muse"),
+        Harness::Agy => Some("agy"),
         Harness::Codex => None,
     }
 }

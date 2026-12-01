@@ -168,6 +168,15 @@ struct Style {
     rest: &'static str,
 }
 
+/// What a corpus asks of a harness whose screens are not recorded (agy's, T-1861): it is not in
+/// [`HARNESSES`], so nothing asks.
+fn unrecorded(harness: Harness) -> ! {
+    panic!(
+        "no screens of {} are recorded in the corpus",
+        harness.as_str()
+    )
+}
+
 fn style(harness: Harness) -> Style {
     match harness {
         Harness::Codex => Style {
@@ -195,6 +204,8 @@ fn style(harness: Harness) -> Style {
             user: " ",
             rest: " ",
         },
+        // No screen of agy's is recorded yet, and `HARNESSES` leaves it out.
+        Harness::Agy => unrecorded(harness),
     }
 }
 
@@ -453,6 +464,7 @@ fn bottoms(harness: Harness) -> Vec<(&'static str, Vec<String>)> {
                 ),
             ]
         }
+        Harness::Agy => unrecorded(harness),
         Harness::Pi => {
             let rule = "────────────────────────────────────────────────────────────────────────────────────────";
             let stats = "↑5.5k ↓555 R55k CH55.5% $5.555 5.5%/5.5M (auto)                       meta/muse-spark-1.3 • low";
@@ -552,6 +564,7 @@ fn name_of(harness: Harness) -> &'static str {
         Harness::Muse => "muse",
         Harness::Pi => "pi",
         Harness::Claude => "claude",
+        Harness::Agy => "agy",
     }
 }
 

@@ -63,6 +63,12 @@ struct Expect {
 
 fn expect(harness: Harness) -> Expect {
     match harness {
+        // agy's items the history draws are not asserted: its record was read in T-1861.
+        Harness::Agy => Expect {
+            status: false,
+            diff: false,
+            compaction: false,
+        },
         Harness::Claude | Harness::Codex | Harness::Pi | Harness::Muse => Expect {
             status: true,
             diff: true,
@@ -115,6 +121,8 @@ fn record_folders(harness: Harness) -> &'static [(&'static str, &'static str)] {
         Harness::Pi => &[("PI_CODING_AGENT_DIR", "sessions")],
         Harness::Devin => &[("XDG_DATA_HOME", "devin")],
         Harness::Muse => &[("XDG_DATA_HOME", "muse"), ("XDG_STATE_HOME", "muse")],
+        // Its conversations' records only: the folder above them holds its login.
+        Harness::Agy => &[("HOME", ".gemini/antigravity-cli/brain")],
     }
 }
 
@@ -435,6 +443,48 @@ fn each_readers_history_of_a_real_chief_holds_its_calls_thinking_and_compaction(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// T-1885 finding 1: what is exported of agy's home is its conversations' records, never the
+    /// folder that holds its login. The home here is one this run made (so the guard of the
+    /// export lets it be read), with the login marker agy keeps beside the records.
+    #[test]
+    fn agys_exported_records_are_its_conversations_and_never_its_login() {
+        let home = cf_e2e::door::made("cf-agy-export-").unwrap();
+        let app = home.path().join(".gemini/antigravity-cli");
+        let logs = app.join("brain/c1/.system_generated/logs");
+        cf_e2e::door::make_dir(&logs).unwrap();
+        cf_e2e::door::write(logs.join("transcript_full.jsonl"), "{}").unwrap();
+        cf_e2e::door::write(app.join("antigravity-oauth-token"), "LOGIN-MARKER").unwrap();
+        cf_e2e::door::write(app.join("settings.json"), "{}").unwrap();
+        let into = cf_e2e::door::made("cf-agy-exported-").unwrap();
+        for (variable, below) in record_folders(Harness::Agy) {
+            assert_eq!(*variable, "HOME");
+            let _ = copy_tree(&home.path().join(below), &into.path().join(below));
+        }
+        let mut files = Vec::new();
+        let mut folders = vec![into.path().to_path_buf()];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap().flatten() {
+                if entry.file_type().unwrap().is_dir() {
+                    folders.push(entry.path());
+                } else {
+                    files.push(entry.path());
+                }
+            }
+        }
+        assert!(
+            files
+                .iter()
+                .any(|file| file.ends_with("transcript_full.jsonl")),
+            "no record was exported: {files:?}"
+        );
+        assert!(
+            files.iter().all(|file| !std::fs::read_to_string(file)
+                .unwrap_or_default()
+                .contains("LOGIN-MARKER")),
+            "the login was exported: {files:?}"
+        );
+    }
 
     #[test]
     fn kit_round3_history_export_refuses_a_foreign_record_folder() {

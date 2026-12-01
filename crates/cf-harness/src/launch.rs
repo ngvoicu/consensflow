@@ -8,6 +8,7 @@ use cf_base::env::Env;
 use cf_proto::agents::Harness;
 use futures_util::future::LocalBoxFuture;
 
+use crate::agy::AgyAdapter;
 use crate::claude::ClaudeAdapter;
 use crate::codex::CodexAdapter;
 use crate::contract::Adapter;
@@ -25,6 +26,7 @@ pub fn adapter(harness: Harness, services: &Services) -> Rc<dyn Adapter> {
         Harness::Devin => Rc::new(DevinAdapter::new(services)),
         Harness::Pi => Rc::new(PiAdapter::new(services)),
         Harness::Muse => Rc::new(MuseAdapter::new(services)),
+        Harness::Agy => Rc::new(AgyAdapter::new(services)),
     }
 }
 
@@ -39,7 +41,7 @@ pub(crate) fn background_work(harness: Harness, env: &Env) -> Option<(Vec<PathBu
             crate::codex::memories::memories_folders(env),
             crate::codex::memories::WORDS,
         )),
-        Harness::Claude | Harness::Devin | Harness::Pi | Harness::Muse => None,
+        Harness::Claude | Harness::Devin | Harness::Pi | Harness::Muse | Harness::Agy => None,
     }
 }
 
@@ -98,6 +100,7 @@ pub(crate) fn release_of(harness: Harness, said: &str) -> Option<&str> {
         Harness::Devin => crate::devin::declared::release(said),
         Harness::Muse => crate::muse::declared::release(said)
             .or_else(|| crate::muse::declared::pin_release(said)),
+        Harness::Agy => crate::agy::declared::release(said),
     }
 }
 
@@ -153,11 +156,12 @@ pub(crate) fn declared(harness: Harness) -> (&'static str, Option<String>) {
             crate::muse::declared::NEWEST_TESTED,
             Some(crate::muse::version::minimum()),
         ),
+        Harness::Agy => (crate::agy::declared::NEWEST_TESTED, None),
     }
 }
 
 /// The check `harness`'s launch makes of the CLI at `executable`, through the questions
-/// `asking` carries: none for a harness whose launch makes none (Claude Code, Pi). The
+/// `asking` carries: none for a harness whose launch makes none (Claude Code, Pi, agy). The
 /// Admin page calls this, so that its verdict is the launch's own.
 pub async fn check(harness: Harness, asking: &Asking<'_>, executable: &str) -> Option<Check> {
     check_with(harness, asking, executable, None).await
@@ -179,6 +183,6 @@ pub(crate) async fn check_with(
         }),
         Harness::Devin => Some(crate::devin::install::version_check(asking, executable).await),
         Harness::Muse => Some(crate::muse::launch::pinned(asking, executable).await.check),
-        Harness::Claude | Harness::Pi => None,
+        Harness::Claude | Harness::Pi | Harness::Agy => None,
     }
 }

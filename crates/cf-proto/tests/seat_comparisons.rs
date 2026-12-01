@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("crates/cf-daemon/src/api/routes/notes.rs", ".map_or(\"chief\", |thread| thread.task.requester.as_str())", 1, "address: the chief as a note or question's recipient"),
     ("crates/cf-daemon/src/page/projects.rs", "\"chief\".to_owned(),", 1, "creation: the request's key for the chief's pick"),
-    ("crates/cf-engine/src/arrival.rs", ".unwrap_or_else(|| \"chief\".to_owned());", 1, "step 5: the unproven arrival's first notice, the requester else a coordinator's own window else the chief (design section 3)"),
+    ("crates/cf-engine/src/arrival.rs", ".unwrap_or_else(|| \"chief\".to_owned());", 2, "step 5: the unproven arrival's first notice, and agy's held-receipt notice that follows it, the requester else a coordinator's own window else the chief (design section 3)"),
     ("crates/cf-engine/src/chief_switch.rs", "to: \"chief\".to_owned(),", 2, "address: the chief as a note or question's recipient"),
     ("crates/cf-engine/src/roles/chief.rs", "marked_part(LEAD, \"lead\", slot)", 1, "argument: the marker's role word handed to a text helper"),
     ("crates/cf-engine/src/resume_wait.rs", ".find(|member| member.role == \"chief\")", 1, "step 5: the task's decider"),
