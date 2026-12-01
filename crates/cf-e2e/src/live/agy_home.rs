@@ -272,9 +272,14 @@ fn confined_launcher(folder: &Path, program: &Path, denied: &Path) -> Result<Pat
 /// agy finds its home by (`USERPROFILE`, with its two halves, which the process builder would
 /// otherwise fill from scratch for a folder it did not make: T-2524, 1).
 pub fn home_vars(kept: &Path) -> Vec<(&'static str, String)> {
+    home_vars_on(kept, cfg!(windows))
+}
+
+/// [`home_vars`] for a program of the system `windows` says (what the tests ask on any system).
+pub fn home_vars_on(kept: &Path, windows: bool) -> Vec<(&'static str, String)> {
     let text = |path: &Path| path.to_string_lossy().into_owned();
     let mut vars = vec![("HOME", text(kept))];
-    if cfg!(windows) {
+    if windows {
         vars.push(("USERPROFILE", text(kept)));
         if let Some((drive, path)) = crate::standin_process::drive_and_path(kept) {
             vars.push(("HOMEDRIVE", drive));

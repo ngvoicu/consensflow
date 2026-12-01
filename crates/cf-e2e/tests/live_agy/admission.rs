@@ -49,26 +49,22 @@ fn a_signed_in_kept_home_of_the_persons_own_is_seen_as_signed_in() -> Result {
     Ok(())
 }
 
-/// Every home variable the kit names for a kept home agrees on it.
+/// Every home variable the kit names for a kept home agrees on it: on Windows the profile agy
+/// reads, with its two halves; asked of either system on any machine.
 #[test]
 fn the_kept_home_is_named_by_the_profile_agy_reads_on_windows() {
-    let kept = Path::new(if cfg!(windows) {
-        r"C:\kept\agy-win"
-    } else {
-        "/kept/agy-mac"
-    });
-    let vars = agy_home::home_vars(kept);
+    let kept = Path::new(r"C:\kept\agy-win");
+    let vars = agy_home::home_vars_on(kept, true);
     let get = |name: &str| {
         vars.iter()
             .find(|(held, _)| *held == name)
-            .map(|(_, v)| v.as_str())
+            .map(|(_, value)| value.as_str())
     };
     assert_eq!(get("HOME"), kept.to_str());
-    if cfg!(windows) {
-        assert_eq!(get("USERPROFILE"), kept.to_str());
-        assert_eq!(get("HOMEDRIVE"), Some("C:"));
-        assert_eq!(get("HOMEPATH"), Some(r"\kept\agy-win"));
-    } else {
-        assert_eq!(vars.len(), 1);
-    }
+    assert_eq!(get("USERPROFILE"), kept.to_str());
+    assert_eq!(get("HOMEDRIVE"), Some("C:"));
+    assert_eq!(get("HOMEPATH"), Some(r"\kept\agy-win"));
+    // Elsewhere agy reads `HOME` alone.
+    let elsewhere = agy_home::home_vars_on(Path::new("/kept/agy-mac"), false);
+    assert_eq!(elsewhere, vec![("HOME", "/kept/agy-mac".to_owned())]);
 }

@@ -15,6 +15,7 @@ ki-lib-kept = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "door::kep
 ki-lib-agy-doors = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live::agy_home"]
 ki-lib-agy-file = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "door::k3_tests::agy_is"]
 ki-lib-rig-install = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "rig::install"]
+ki-test-admission = ["cargo", "test", "--offline", "-p", "cf-e2e", "--test", "live_agy", "admission"]
 ki-harness-agy-install = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "agy::install"]
 
 [[plant]]
@@ -326,8 +327,8 @@ runs = ["ki-lib-agy-home"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/live/agy_home.rs"
-find = '''HOME={home} {name}={value} {confined}agy'''
-replace = '''HOME={home} {confined}agy'''
+find = '''HOME={home} {name}={value} {confined}{program};'''
+replace = '''HOME={home} {confined}{program};'''
 
 [[plant]]
 name = "K3: a rig seats agy outside its confinement"
@@ -425,7 +426,7 @@ replace = '''        let keep = 0;'''
 
 [[plant]]
 name = "K3: agy's hooks on Windows are single-quoted for a shell cmd.exe is not"
-meant = "on_windows_a_hook_is_double_quoted_for_cmd_exe_and_a_word_it_would_read_as_its_own_is_refused"
+meant = "on_windows_a_hook_is_double_quoted_for_cmd_a_path_with_spaces_and_and_or_caret_is_kept_and_percent_is_refused"
 runs = ["ki-harness-agy-install"]
 
 [[plant.edit]]
@@ -435,12 +436,12 @@ replace = '''        let command = if windows && false {'''
 
 [[plant]]
 name = "K3: agy's hook takes a word cmd.exe would read as its own"
-meant = "on_windows_a_hook_is_double_quoted_for_cmd_exe_and_a_word_it_would_read_as_its_own_is_refused"
+meant = "on_windows_a_hook_is_double_quoted_for_cmd_a_path_with_spaces_and_and_or_caret_is_kept_and_percent_is_refused"
 runs = ["ki-harness-agy-install"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/shared/shell.rs"
-find = '''matches!(c, '"' | '%' | '^' | '&' | '|' | '<' | '>' | '!')'''
+find = '''matches!(c, '"' | '%')'''
 replace = '''matches!(c, '"')'''
 
 [[plant]]
@@ -452,3 +453,35 @@ runs = ["ki-harness-detect"]
 file = "crates/cf-harness/src/detect.rs"
 find = '''        Harness::Agy => &["agy", "bin"],'''
 replace = '''        Harness::Agy => return None,'''
+
+[[plant]]
+name = "T-2524: agy's kept home is named by no profile on Windows"
+meant = "the_kept_home_is_named_by_the_profile_agy_reads_on_windows"
+runs = ["ki-test-admission"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/agy_home.rs"
+find = '''    let mut vars = vec![("HOME", text(kept))];
+    if windows {'''
+replace = '''    let mut vars = vec![("HOME", text(kept))];
+    if windows && false {'''
+
+[[plant]]
+name = "T-2524: the sign-in command starts a program without the word"
+meant = "the_sign_in_command_starts_only_a_program_that_has_the_word_by_its_whole_path"
+runs = ["ki-lib-agy-home"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/agy_home.rs"
+find = '''            "if grep -qaF {name} {program}; then mkdir -p'''
+replace = '''            "if true || grep -qaF {name} {program}; then mkdir -p'''
+
+[[plant]]
+name = "T-2524: the sign-in command starts the bare name of a search path"
+meant = "the_default_kept_home_is_the_users_own_and_its_command_makes_it"
+runs = ["ki-lib-agy-home"]
+
+[[plant.edit]]
+file = "crates/cf-e2e/src/live/agy_home.rs"
+find = '''{confined}{program}; else echo'''
+replace = '''{confined}agy; else echo'''
