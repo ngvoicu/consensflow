@@ -117,8 +117,65 @@ fn the_installed_and_the_missing_are_told_apart_each_in_the_order_of_the_list() 
 /// agy is offered on neither platform until its live check passes: it is not found whatever is
 /// installed, its refusal says why, and only the rig's stand-in (its variable in the
 /// environment) lifts that (T-1887).
+const HELD_ON_WINDOWS: &str =
+    "agy is not offered on Windows yet: its Windows live check is pending";
+
+/// The Mac's live check of agy has passed (T-2512): an installed agy is found like any harness's,
+/// whatever the environment carries, and the gate has no row for it here.
+#[cfg(not(windows))]
 #[test]
-fn agy_is_offered_on_neither_platform_until_its_live_check_passes() {
+fn agy_is_offered_on_the_mac_with_an_installed_unmarked_launcher() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    startable(&bin.join("agy"));
+    let env = Env::from_vars([
+        ("HOME", dir.path().to_str().unwrap()),
+        ("PATH", bin.to_str().unwrap()),
+    ]);
+    assert_eq!(Harness::Agy.unavailable_on("macos"), None);
+    assert_eq!(Harness::Agy.unavailable(), None);
+    assert_eq!(harness_path(Harness::Agy, &env), Some(bin.join("agy")));
+    assert_eq!(
+        executable(Harness::Agy, &env),
+        Ok(bin.join("agy").to_string_lossy().into_owned())
+    );
+    assert!(!missing_harnesses(&env).contains(&Harness::Agy));
+}
+
+/// Windows' live check is pending: agy is held there, with the words that say so.
+#[cfg(windows)]
+#[test]
+fn agy_is_still_held_on_windows_with_an_installed_launcher() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    startable(&bin.join("agy.exe"));
+    let env = Env::from_vars([
+        ("HOME", dir.path().to_str().unwrap()),
+        ("PATH", bin.to_str().unwrap()),
+        ("OS", "Windows_NT"),
+    ]);
+    assert_eq!(Harness::Agy.unavailable(), Some(HELD_ON_WINDOWS));
+    assert_eq!(harness_path(Harness::Agy, &env), None);
+    assert_eq!(
+        executable(Harness::Agy, &env),
+        Err(HELD_ON_WINDOWS.to_owned())
+    );
+    assert!(missing_harnesses(&env).contains(&Harness::Agy));
+}
+
+#[test]
+fn the_gate_holds_agy_on_windows_and_nowhere_else() {
+    assert_eq!(
+        Harness::Agy.unavailable_on("windows"),
+        Some(HELD_ON_WINDOWS)
+    );
+    for os in ["macos", "linux"] {
+        assert_eq!(Harness::Agy.unavailable_on(os), None, "{os}");
+    }
+}
+
+#[test]
+fn agy_is_held_on_windows_until_its_windows_live_check_passes() {
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("bin");
     startable(&bin.join("agy"));
@@ -132,13 +189,16 @@ fn agy_is_offered_on_neither_platform_until_its_live_check_passes() {
     };
     for os in ["Darwin", "Windows_NT"] {
         let env = vars(os);
-        assert_eq!(harness_path(Harness::Agy, &env), None, "{os}");
+        assert_eq!(harness_path_on(Harness::Agy, &env, "windows"), None, "{os}");
         assert_eq!(
-            executable(Harness::Agy, &env),
-            Err("agy is not offered yet: its live check is pending".to_owned()),
+            executable_on(Harness::Agy, &env, "windows"),
+            Err(HELD_ON_WINDOWS.to_owned()),
             "{os}"
         );
-        assert!(missing_harnesses(&env).contains(&Harness::Agy), "{os}");
+        assert!(
+            harness_path_on(Harness::Agy, &env, "windows").is_none(),
+            "{os}"
+        );
     }
     // An environment variable alone lifts nothing (T-1903, 16): empty, naming nothing, or naming a
     // file, an installed agy is no stand-in, on either platform.
@@ -152,14 +212,18 @@ fn agy_is_offered_on_neither_platform_until_its_live_check_passes() {
             "1",
         ] {
             let env = vars(os).with_var("CF_TEST_AGY", value);
-            assert_eq!(harness_path(Harness::Agy, &env), None, "{os} {value:?}");
             assert_eq!(
-                executable(Harness::Agy, &env),
-                Err("agy is not offered yet: its live check is pending".to_owned()),
+                harness_path_on(Harness::Agy, &env, "windows"),
+                None,
+                "{os} {value:?}"
+            );
+            assert_eq!(
+                executable_on(Harness::Agy, &env, "windows"),
+                Err(HELD_ON_WINDOWS.to_owned()),
                 "{os} {value:?}"
             );
             assert!(
-                missing_harnesses(&env).contains(&Harness::Agy),
+                harness_path_on(Harness::Agy, &env, "windows").is_none(),
                 "{os} {value:?}"
             );
         }
@@ -176,13 +240,14 @@ fn agy_is_offered_on_neither_platform_until_its_live_check_passes() {
         ("CF_TEST_AGY", program.to_str().unwrap()),
     ]);
     // A launcher with no mark of the rig's beside it is none, whatever it runs.
-    assert_eq!(harness_path(Harness::Agy, &rig), None);
+    assert_eq!(harness_path_on(Harness::Agy, &rig, "windows"), None);
     std::fs::write(
         stand_in_mark(&launcher),
         program.to_string_lossy().as_bytes(),
     )
     .unwrap();
-    let found = harness_path(Harness::Agy, &rig).expect("the stand-in's launcher is found");
+    let found =
+        harness_path_on(Harness::Agy, &rig, "windows").expect("the stand-in's launcher is found");
     assert_eq!(found.parent(), Some(rig_bin.as_path()));
     assert_eq!(
         found.file_stem().and_then(|name| name.to_str()),
@@ -192,7 +257,7 @@ fn agy_is_offered_on_neither_platform_until_its_live_check_passes() {
     let other = dir.path().join("other-program");
     startable(&other);
     std::fs::write(stand_in_mark(&launcher), other.to_string_lossy().as_bytes()).unwrap();
-    assert_eq!(harness_path(Harness::Agy, &rig), None);
+    assert_eq!(harness_path_on(Harness::Agy, &rig, "windows"), None);
     std::fs::write(
         stand_in_mark(&launcher),
         program.to_string_lossy().as_bytes(),
@@ -208,7 +273,10 @@ fn agy_is_offered_on_neither_platform_until_its_live_check_passes() {
         ("OS", "Darwin"),
         ("CF_TEST_AGY", missing),
     ]);
-    assert_eq!(harness_path(Harness::Agy, &named_missing), None);
+    assert_eq!(
+        harness_path_on(Harness::Agy, &named_missing, "windows"),
+        None
+    );
     std::fs::write(
         stand_in_mark(&launcher),
         program.to_string_lossy().as_bytes(),
@@ -224,13 +292,18 @@ fn agy_is_offered_on_neither_platform_until_its_live_check_passes() {
         if let Some(value) = value {
             env = env.with_var("CF_TEST_AGY", value);
         }
-        assert_eq!(harness_path(Harness::Agy, &env), None, "{value:?}");
+        assert_eq!(
+            harness_path_on(Harness::Agy, &env, "windows"),
+            None,
+            "{value:?}"
+        );
     }
     // Every other harness is offered wherever it is installed.
     assert!(Harness::ALL
         .into_iter()
         .filter(|harness| *harness != Harness::Agy)
-        .all(|harness| harness.unavailable().is_none()));
+        .all(|harness| harness.unavailable_on("windows").is_none()
+            && harness.unavailable_on("macos").is_none()));
 }
 
 /// K3: the kit's own launcher for its copy of agy lifts the gate where the rig names the copy;
@@ -249,7 +322,7 @@ fn the_live_kits_launcher_lifts_agys_gate_and_an_installed_agy_is_not_lifted_by_
         ("CF_TEST_AGY", copy.to_str().unwrap()),
     ]);
     assert_eq!(
-        harness_path(Harness::Agy, &lifted).as_deref(),
+        harness_path_on(Harness::Agy, &lifted, "windows").as_deref(),
         Some(folder.path().join("agy").as_path())
     );
     // The same variable, even empty or naming a file, on an installation's own launcher.
@@ -260,6 +333,10 @@ fn the_live_kits_launcher_lifts_agys_gate_and_an_installed_agy_is_not_lifted_by_
             ("PATH", own.as_str()),
             ("CF_TEST_AGY", variable),
         ]);
-        assert_eq!(harness_path(Harness::Agy, &real), None, "{variable:?}");
+        assert_eq!(
+            harness_path_on(Harness::Agy, &real, "windows"),
+            None,
+            "{variable:?}"
+        );
     }
 }

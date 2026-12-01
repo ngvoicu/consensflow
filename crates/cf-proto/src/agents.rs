@@ -25,12 +25,14 @@ pub enum Harness {
     Agy,
 }
 
-/// The harnesses not offered yet, on either platform, each with why and the variable the rig's
-/// stand-in for it sets ([`Harness::unavailable`]): data, so that no code tells one harness from
-/// another for it.
-const NOT_OFFERED: &[(Harness, &str, &str)] = &[(
+/// The harnesses not offered yet, each with the system it is held on (`std::env::consts::OS`),
+/// why, and the variable the rig's stand-in for it sets ([`Harness::unavailable`]): data, so that
+/// no code tells one harness from another for it. A harness whose live check has passed on a
+/// system has no row for it.
+const NOT_OFFERED: &[(Harness, &str, &str, &str)] = &[(
     Harness::Agy,
-    "agy is not offered yet: its live check is pending",
+    "windows",
+    "agy is not offered on Windows yet: its Windows live check is pending",
     "CF_TEST_AGY",
 )];
 
@@ -58,13 +60,19 @@ impl Harness {
         Harness::Agy,
     ];
 
-    /// Why this harness is not offered, where it is not: agy's live check is pending (the owner's
-    /// word, T-1887), so it is offered on neither platform until one passes.
+    /// Why this harness is not offered on this system, where it is not: agy's live check has
+    /// passed on the Mac and is pending on Windows (the owner's word, T-1887), so it is held on
+    /// Windows until one passes there.
     pub fn unavailable(self) -> Option<&'static str> {
+        self.unavailable_on(std::env::consts::OS)
+    }
+
+    /// [`Harness::unavailable`] on the system `os` (`std::env::consts::OS`).
+    pub fn unavailable_on(self, os: &str) -> Option<&'static str> {
         NOT_OFFERED
             .iter()
-            .find(|(held, _, _)| *held == self)
-            .map(|(_, why, _)| *why)
+            .find(|(held, held_on, _, _)| *held == self && *held_on == os)
+            .map(|(_, _, why, _)| *why)
     }
 
     /// The variable whose presence in the environment says a stand-in runs in this harness's
@@ -72,8 +80,8 @@ impl Harness {
     pub fn stand_in_variable(self) -> Option<&'static str> {
         NOT_OFFERED
             .iter()
-            .find(|(held, _, _)| *held == self)
-            .map(|(_, _, variable)| *variable)
+            .find(|(held, _, _, _)| *held == self)
+            .map(|(_, _, _, variable)| *variable)
     }
 
     /// The CLI's own name (`claude`), as the page and the launcher say it.

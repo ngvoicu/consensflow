@@ -867,8 +867,8 @@ fn three_leads_with_the_longest_scopes_each_open_on_all_five_harnesses() {
         "binary",
     )
     .unwrap();
-    // agy is not offered yet: only a launcher that carries the rig's mark for its stand-in
-    // opens a window.
+    // agy is held on Windows until its live check passes there: only a launcher that carries the
+    // rig's mark for its stand-in opens a window on it, and the Mac finds it either way.
     let agy_program = cf_harness::testing::fake_executable(&home.path().join("stand-in-agy"));
     let agy = fake_window_executable(&bin.join("agy"));
     std::fs::write(

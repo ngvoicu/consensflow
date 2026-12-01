@@ -163,6 +163,12 @@ fn managed(harness: Harness, env: &Env) -> Vec<PathBuf> {
 /// CLI is found where one was: a Pi in npm's folder is still the Pi found when
 /// a managed one is there too.
 pub fn harness_path(harness: Harness, env: &Env) -> Option<PathBuf> {
+    harness_path_on(harness, env, std::env::consts::OS)
+}
+
+/// [`harness_path`] on the system `os` (`std::env::consts::OS`), whose rows of the gate of
+/// [`Harness::unavailable_on`] hold.
+fn harness_path_on(harness: Harness, env: &Env, os: &str) -> Option<PathBuf> {
     let command = harness.as_str();
     let found = cf_process::on_search_path(command, env).or_else(|| {
         let folders = homed(harness, env).into_iter().chain(npm_global(env));
@@ -171,15 +177,15 @@ pub fn harness_path(harness: Harness, env: &Env) -> Option<PathBuf> {
         let folders = folders.chain(managed(harness, env));
         cf_process::find_in(command, folders, env)
     });
-    if harness.unavailable().is_some() {
+    if harness.unavailable_on(os).is_some() {
         return found.filter(|launcher| stands_in(harness, launcher, env));
     }
     found
 }
 
 /// Whether `launcher` is the rig's stand-in for `harness`, which alone lifts the gate of
-/// [`Harness::unavailable`] (on neither platform is a harness offered until its live check has
-/// passed; **the seam for that check is [`Harness::unavailable`]'s one table**, `NOT_OFFERED` in
+/// [`Harness::unavailable`] (a harness is offered on a system once its live check has passed
+/// there; **the seam for that check is [`Harness::unavailable`]'s one table**, `NOT_OFFERED` in
 /// `cf-proto/src/agents.rs`: a run that has passed it takes its row out). A variable in the
 /// environment is no proof: an installation's environment may carry one (set or empty, a shell's
 /// export) and its own launcher may run the very program it names (T-1903, 16; T-1929, 16). What
@@ -227,10 +233,15 @@ pub fn detect_harnesses(env: &Env) -> Vec<Detected> {
 /// The program a window of `harness` opens on: its CLI's absolute path here, or
 /// the refusal that names it.
 pub(crate) fn executable(harness: Harness, env: &Env) -> Result<String, String> {
-    harness_path(harness, env)
+    executable_on(harness, env, std::env::consts::OS)
+}
+
+/// [`executable`] on the system `os` (`std::env::consts::OS`).
+fn executable_on(harness: Harness, env: &Env, os: &str) -> Result<String, String> {
+    harness_path_on(harness, env, os)
         .map(|path| path.to_string_lossy().into_owned())
         .ok_or_else(|| {
-            harness.unavailable().map_or_else(
+            harness.unavailable_on(os).map_or_else(
                 || format!("{} is not installed on this machine", harness.as_str()),
                 str::to_owned,
             )

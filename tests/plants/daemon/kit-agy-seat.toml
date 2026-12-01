@@ -371,3 +371,27 @@ find = '''            is_kept: &kept::is_kept,
 '''
 replace = '''            is_kept: &|_| true,
 '''
+
+[[plant]]
+name = "T-2513: agy held on the Mac"
+meant = "agy_is_offered_on_the_mac_with_an_installed_unmarked_launcher"
+runs = ["ki-harness-detect"]
+
+[[plant.edit]]
+file = "crates/cf-proto/src/agents.rs"
+find = '''    Harness::Agy,
+    "windows",'''
+replace = '''    Harness::Agy,
+    "macos",'''
+
+[[plant]]
+name = "T-2513: agy offered on Windows"
+meant = "the_gate_holds_agy_on_windows_and_nowhere_else"
+runs = ["ki-harness-detect"]
+
+[[plant.edit]]
+file = "crates/cf-proto/src/agents.rs"
+find = '''    Harness::Agy,
+    "windows",'''
+replace = '''    Harness::Agy,
+    "none",'''

@@ -826,9 +826,9 @@ fn rig_keeping_claude_in(
             guard
         };
         config = config.isolated(Arc::new(guard));
-        // agy is not offered by the product yet: the kit's own launcher for its copy (the rig's
-        // `agy` shim, run by the copy) is what lifts the gate for this run, never a variable
-        // alone (T-1903 finding 16).
+        // agy is held on Windows by the product until its live check passes there: the kit's own
+        // launcher for its copy (the rig's `agy` shim, run by the copy) is what lifts that gate
+        // for this run, never a variable alone (T-1903 finding 16); on the Mac it is no gate.
         if install.harness == Harness::Agy {
             config = config.agy(&install.command);
         }
