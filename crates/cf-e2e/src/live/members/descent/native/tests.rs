@@ -548,17 +548,31 @@ mod jobs {
                 unique()
             )),
         );
-        let (tree, named) = wait_for(
-            || {
-                let all = ThisMachine.processes().ok()?;
-                let named = unproved_under(&all, identity);
-                named
-                    .iter()
-                    .any(|(one, _)| one.command.contains("ping -n 29"))
-                    .then(|| (descending_from(&all, identity), named))
-            },
-            "the window's child, named",
-        );
+        let mut last = String::new();
+        let mut found = None;
+        for _ in 0..150 {
+            let all = ThisMachine.processes().unwrap();
+            let named = unproved_under(&all, identity);
+            if named
+                .iter()
+                .any(|(one, _)| one.command.contains("ping -n 29"))
+            {
+                found = Some((descending_from(&all, identity), named));
+                break;
+            }
+            last = format!(
+                "root {:?}; its children {:?}; named {named:?}",
+                all.iter().find(|one| one.identity == identity),
+                all.iter()
+                    .filter(|one| one.ppid == identity.pid)
+                    .collect::<Vec<_>>()
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let Some((tree, named)) = found else {
+            root.kill();
+            panic!("the window's child was not named within 15 s: {last}");
+        };
         root.kill();
         assert!(tree.is_empty(), "{tree:?}");
         assert!(
@@ -642,7 +656,7 @@ mod jobs {
         let ping: u32 = loop {
             match heard.recv_timeout(Duration::from_secs(30)) {
                 Ok(line) => {
-                    if let Some(number) = line.strip_prefix("CF-T2522-PING ") {
+                    if let Some((_, number)) = line.split_once("CF-T2522-PING ") {
                         break number.trim().parse().unwrap();
                     }
                     seen.push(line);
