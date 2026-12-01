@@ -30,11 +30,13 @@ fn with_a_lead(w: &mut World) -> String {
 
 /// A task `from` gave the standard workers, at work in a session of zeus, its brief delivered.
 fn at_work(w: &mut World, from: &str) -> (i64, String) {
+    let feature = w.feature_of(from);
     let task = w
         .ledger
         .create_task(
             w.project,
             &NewTask {
+                feature,
                 from: from.into(),
                 pool: Some("worker".into()),
                 tier: Some("standard".into()),
@@ -139,10 +141,12 @@ fn a_task_stranded_by_a_cancelled_prerequisite_tells_its_own_decider() {
     let lead = with_a_lead(&mut w);
     // The blocker is zeus's by name; one waiter is the lead's, one the chief's, one the human's.
     let mut give = |from: &str, to: Option<&str>, needs: &[u64], body: &str| {
+        let feature = w.feature_of(from);
         w.ledger
             .create_task(
                 w.project,
                 &NewTask {
+                    feature,
                     from: from.into(),
                     to: to.map(str::to_owned),
                     pool: to.is_none().then(|| "worker".to_owned()),
