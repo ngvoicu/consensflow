@@ -108,15 +108,6 @@ impl Records for WithAgyRecords {
     }
 }
 
-/// The mark the rig writes beside a stand-in's launcher, which alone lifts agy's gate.
-fn mark(launcher: &Path, program: &Path) {
-    fs::write(
-        cf_proto::agents::stand_in_mark(launcher),
-        program.to_string_lossy().as_bytes(),
-    )
-    .expect("the stand-in's mark written");
-}
-
 /// The environment of a home `root` that holds the rig's stand-in for agy the way the rig seats
 /// it: a launcher on the PATH that runs the program `CF_TEST_AGY` names.
 pub fn stand_in_env(root: &Path) -> Env {
@@ -130,12 +121,10 @@ pub fn stand_in_env(root: &Path) -> Env {
             format!("@echo off\r\n\"{}\" %*\r\n", program.display()),
         )
         .expect("a launcher written");
-        mark(&launcher, &program);
     } else {
         let launcher = bin.join("agy");
         fs::write(&launcher, "#!/bin/sh\nexec \"$CF_TEST_AGY\" \"$@\"\n")
             .expect("a launcher written");
-        mark(&launcher, &program);
         #[cfg(unix)]
         fs::set_permissions(
             &launcher,

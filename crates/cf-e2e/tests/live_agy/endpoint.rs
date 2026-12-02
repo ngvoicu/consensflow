@@ -15,6 +15,9 @@ use serde_json::{json, Value};
 
 use super::watch::Timeline;
 
+/// The one model the endpoint lists and answers as: its own, so it costs nothing.
+pub const MODEL: &str = "gpt-oss-120b-medium";
+
 /// A request answered with 503, then one cut mid-answer, then answers.
 pub const FLAKY: &str = "CF_AGY_FLAKY";
 /// A tool call, then an answer with no words.
@@ -344,7 +347,7 @@ fn answer(
             json_response(
                 &mut stream,
                 "200 OK",
-                &json!({ "object": "list", "data": [{ "id": "gpt-oss-120b-medium", "object": "model", "owned_by": "cf" }] }),
+                &json!({ "object": "list", "data": [{ "id": MODEL, "object": "model", "owned_by": "cf" }] }),
             )
         } else {
             json_response(

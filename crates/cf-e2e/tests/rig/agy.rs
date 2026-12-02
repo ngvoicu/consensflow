@@ -166,8 +166,7 @@ fn an_agy_run_from_the_kits_confined_launcher_is_confined_and_does_its_work() ->
 }
 
 /// The route of a live run's window on Windows, on the stand-in: the kit's copy of the program, an
-/// `agy.exe` in a folder of the kit's own with the mark beside it that lifts the product's gate,
-/// started as it is (no sandbox there). The chief gives the task with `cf`, which the worker
+/// `agy.exe` in a folder of the kit's own, started as it is (no sandbox there). The chief gives the task with `cf`, which the worker
 /// answers (T-2523).
 #[cfg(windows)]
 #[test]

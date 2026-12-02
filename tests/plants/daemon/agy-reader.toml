@@ -9,7 +9,6 @@
 
 [run]
 agy-args = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "shared::window_args::tests::"]
-agy-detect = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "detect::tests::"]
 agy-record = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "agy::record::tests::"]
 agy-window = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "agy::window::tests::"]
 agy-dispatcher = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::"]
@@ -342,38 +341,6 @@ find = '''            args.extend(words(&["-i", AGY_OPENING]));
 replace = ''''''
 
 [[plant]]
-name = "agy reader: agy is offered on Windows too"
-meant = "agy_is_held_on_windows_until_its_windows_live_check_passes"
-runs = ["agy-detect"]
-
-[[plant.edit]]
-file = "crates/cf-harness/src/detect.rs"
-find = '''        return found.filter(|launcher| stands_in(harness, launcher, env));'''
-replace = '''        return found;'''
-
-[[plant]]
-name = "agy reader: a variable in the environment lifts the gate"
-meant = "agy_is_held_on_windows_until_its_windows_live_check_passes"
-runs = ["agy-detect"]
-
-[[plant.edit]]
-file = "crates/cf-harness/src/detect.rs"
-find = '''    std::fs::read_to_string(stand_in_mark(launcher))
-        .is_ok_and(|named| named.trim() == program.to_string_lossy())'''
-replace = '''    let _ = (stand_in_mark(launcher), program);
-    true'''
-
-[[plant]]
-name = "agy reader: a stand-in that is no file lifts the gate"
-meant = "agy_is_held_on_windows_until_its_windows_live_check_passes"
-runs = ["agy-detect"]
-
-[[plant.edit]]
-file = "crates/cf-harness/src/detect.rs"
-find = '''.filter(|program| program.is_file()) else {'''
-replace = '''.filter(|_| true) else {'''
-
-[[plant]]
 name = "agy reader: a delivery to a window that sends once is pasted again"
 meant = "a_plain_note_is_pasted_and_entered_once"
 runs = ["agy-dispatcher"]
@@ -598,16 +565,6 @@ runs = ["agy-window"]
 file = "crates/cf-harness/src/agy/window.rs"
 find = '''if self.record_holds(&session, text).await {'''
 replace = '''if false && self.record_holds(&session, text).await {'''
-
-[[plant]]
-name = "agy reader: a launcher with a mark that names no program is the rig's"
-meant = "agy_is_held_on_windows_until_its_windows_live_check_passes"
-runs = ["agy-detect"]
-
-[[plant.edit]]
-file = "crates/cf-harness/src/detect.rs"
-find = '''.is_ok_and(|named| named.trim() == program.to_string_lossy())'''
-replace = '''.is_ok()'''
 
 [[plant]]
 name = "agy reader: a message handed once is handed again"

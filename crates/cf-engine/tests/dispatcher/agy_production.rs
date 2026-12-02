@@ -1137,7 +1137,11 @@ fn an_installed_agy_is_offered_on_both_platforms_whatever_the_variable_names() {
             .clone()
             .with_var("CF_TEST_AGY", vendor.to_str().unwrap());
         for env in [&base, &named] {
-            assert_eq!(harness_path(Harness::Agy, env), Some(launcher.clone()), "{os}");
+            assert_eq!(
+                harness_path(Harness::Agy, env),
+                Some(launcher.clone()),
+                "{os}"
+            );
             assert!(!missing_harnesses(env).contains(&Harness::Agy), "{os}");
         }
     }
