@@ -563,6 +563,9 @@ pub(crate) mod tests {
 
     /// The same, run by PowerShell on Windows against fixtures that only print: a bracketed path
     /// holding the marker is accepted; a file holding only lowercase marker text is refused.
+    /// Each PowerShell is given [`crate::process::POWERSHELL_LIMIT`]: under the load of the whole
+    /// test program on GitHub's Windows runner one took past the default [`crate::process::LIMIT`]
+    /// to start, was ended there and printed nothing (main's CI, T-2528).
     #[cfg(windows)]
     #[test]
     fn the_powershell_sign_in_accepts_a_bracketed_path_and_refuses_lowercase_marker_text() {
@@ -573,17 +576,27 @@ pub(crate) mod tests {
             crate::door::write(&program, text).unwrap();
             let command = powershell_sign_in(&folder.path().join("kept"), &program)
                 .replace("& $p }", "'started' }");
-            let out = Run::script_in(
+            Run::script_in(
                 "powershell.exe",
                 &["-NoProfile", "-NonInteractive", "-Command"],
                 command,
             )
+            .limit(crate::process::POWERSHELL_LIMIT)
             .run()
-            .unwrap();
-            out.stdout
+            .unwrap()
         };
-        assert!(run("test[1].exe", word).contains("started"));
-        assert!(run("lower.exe", &word.to_lowercase()).contains("does not keep its login"));
+        let accepted = run("test[1].exe", word);
+        assert!(
+            accepted.code == Some(0) && accepted.stdout.contains("started"),
+            "{accepted}"
+        );
+        let refused = run("lower.exe", &word.to_lowercase());
+        assert!(
+            refused.code == Some(0)
+                && refused.stdout.contains("does not keep its login")
+                && !refused.stdout.contains("started"),
+            "{refused}"
+        );
     }
 
     /// T-2524, 2: the sign-in command starts a program only when its bytes carry the word that
