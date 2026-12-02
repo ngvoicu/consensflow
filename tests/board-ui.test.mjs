@@ -56,7 +56,8 @@ describe('a task no lane has', () => {
   ]
 
   it("is on its requester's row, in the column of its state", () => {
-    const cards = rowTasks(chief, { open: unlaned, lanes: [] })
+    // The chief's own lane is on the board: these are its own tasks, not a removed lead's.
+    const cards = rowTasks(chief, { open: unlaned, lanes: [chief] })
     assert.deepEqual(
       cards.map((card) => [card.number, columnOf(card), stateLabel(card)]),
       [

@@ -319,9 +319,9 @@ runs = ["meeting-page", "meeting-proto"]
 
 [[plant.edit]]
 file = "crates/cf-proto/src/page.rs"
-find = '''                | Self::ModelsGet
+find = '''                | Self::CopiesBecause
         )'''
-replace = '''                | Self::ModelsGet
+replace = '''                | Self::CopiesBecause
                 | Self::ProjectMeeting
         )'''
 
@@ -390,8 +390,8 @@ prepare = [["node", "app/scripts/bundle-ui.mjs"]]
 
 [[plant.edit]]
 file = "app/ui/core/board.js"
-find = '''    if (!gated && !held && acts(board)) {'''
-replace = '''    if (!gated && acts(board)) {'''
+find = '''    } else if (!gated && !held && acts(board)) {'''
+replace = '''    } else if (!gated && acts(board)) {'''
 
 [[plant]]
 name = "meeting page ui: For you does not list what the meeting holds"

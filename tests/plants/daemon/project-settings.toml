@@ -582,8 +582,8 @@ runs = ["page-new-project"]
 
 [[plant.edit]]
 file = "app/ui/core/dialogs.js"
-find = "    if (this.#starting || !this.#chief.picked()) return\n"
-replace = "    if (!this.#chief.picked()) return\n"
+find = "    if (this.#starting || (setup !== 'leads' && !this.#chief.picked())) return\n"
+replace = "    if (setup !== 'leads' && !this.#chief.picked()) return\n"
 
 [[plant]]
 name = "project settings: a start refused after the human left the dialog is said nowhere"

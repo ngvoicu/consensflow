@@ -638,8 +638,8 @@ runs = ["page-drop"]
 
 [[plant.edit]]
 file = "app/ui/core/terminals.js"
-find = "    if (card !== null) return `${laneName(this.#windowless.participant)}'s window is not running`"
-replace = "    if (card !== null) return null"
+find = "      if (seat !== undefined) return `${laneName(seat.participant)}'s window is not running`"
+replace = "      if (seat !== undefined) return null"
 
 [[plant]]
 name = "file drop: the words of a drop meant for a window that has none are not the page's"
@@ -700,8 +700,8 @@ runs = ["page-drop"]
 
 [[plant.edit]]
 file = "app/ui/core/terminals.js"
-find = "'s window has closed"
-replace = "'s window is gone"
+find = "    return there ? `${this.#gone.name}'s window has closed` : null"
+replace = "    return there ? `${this.#gone.name}'s window is gone` : null"
 
 [[plant]]
 name = "file drop: a window that closed while its short names were read is typed into all the same"

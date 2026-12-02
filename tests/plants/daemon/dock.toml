@@ -38,8 +38,8 @@ runs = ["dock-folded"]
 
 [[plant.edit]]
 file = "app/ui/page.css"
-find = "calc((100% - 8px) * 3 / 4)"
-replace = "calc((100% - 8px) * 2 / 3)"
+find = "  .main[data-board=\"hidden\"] .stage > .terminal-card[data-role=\"chief\"] {\n    flex-basis: max(min(100%, 320px), calc((100% - 8px) * 3 / 4));"
+replace = "  .main[data-board=\"hidden\"] .stage > .terminal-card[data-role=\"chief\"] {\n    flex-basis: max(min(100%, 320px), calc((100% - 8px) * 2 / 3));"
 
 [[plant]]
 name = "dock: with the board folded, each card beside the chief's keeps a third of the row"

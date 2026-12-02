@@ -572,10 +572,10 @@ runs = ["no-low-hold-page-holds"]
 [[plant.edit]]
 file = "app/ui/core/terminals.js"
 find = '''
-  if (state === 'out' && !lane.busy) {
+  if (state === 'out' && !lane.busy && !short) {
 '''
 replace = '''
-  if (state === 'out') {
+  if (state === 'out' && !short) {
 '''
 
 [[plant]]

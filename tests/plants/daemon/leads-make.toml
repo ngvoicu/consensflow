@@ -1,0 +1,93 @@
+# Leads step 13a (T-2534): a lead made from the page, changed under its window and opened again:
+# the ledger's `change_lead` and `require_present_lead`, the engine's `add_lead` and
+# `reopen_lead`, and the page's `lead.add`: each plant is a bug the test it names was written for.
+
+[[plant]]
+name = "leads make: a lead's change writes another lead's row"
+meant = "a_leads_own_hands_is_its_own_and_not_the_chiefs_nor_another_leads"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "lead_change", "a_leads_own_hands_is_its_own_and_not_the_chiefs_nor_another_leads"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/leads.rs"
+find = "                \"UPDATE lead SET own_hands = ? WHERE participant_id = ?\",\n                params![i64::from(own_hands), lead],"
+replace = "                \"UPDATE lead SET own_hands = ? WHERE participant_id IN (SELECT id FROM participant WHERE project_id = ? AND role = 'lead')\",\n                params![i64::from(own_hands), project],"
+
+[[plant]]
+name = "leads make: a lead's change is not logged"
+meant = "what_a_lead_leads_changes_trimmed_and_nothing_else_does"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "lead_change", "what_a_lead_leads_changes_trimmed_and_nothing_else_does"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/leads.rs"
+find = "        if said.len() > 1 {\n            store.log(project, \"lead.changed\""
+replace = "        if said.len() > 9 {\n            store.log(project, \"lead.changed\""
+
+[[plant]]
+name = "leads make: a change to what it already is is logged"
+meant = "a_change_to_what_it_already_is_writes_no_event"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "lead_change", "a_change_to_what_it_already_is_writes_no_event"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/leads.rs"
+find = "        if let Some(scope) = scope.filter(|scope| *scope != was_scope) {"
+replace = "        if let Some(scope) = scope.filter(|_| !was_scope.is_empty()) {"
+
+[[plant]]
+name = "leads make: a removed lead is changed"
+meant = "a_removed_lead_is_refused_in_the_contracts_words"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "lead_change", "a_removed_lead_is_refused_in_the_contracts_words"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/leads.rs"
+find = "    if left_at.is_some() {\n        return Err(LedgerError::refused_with(\n            \"lead-removed\","
+replace = "    if left_at.is_some() && false {\n        return Err(LedgerError::refused_with(\n            \"lead-removed\","
+
+[[plant]]
+name = "leads make: another project's lead is changed"
+meant = "an_id_that_is_no_lead_of_the_project_is_refused"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "lead_change", "an_id_that_is_no_lead_of_the_project_is_refused"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/leads.rs"
+find = "             WHERE p.id = ? AND p.project_id = ? AND p.role = 'lead'\","
+replace = "             WHERE p.id = ?1 AND ?2 = ?2 AND p.role = 'lead'\","
+
+[[plant]]
+name = "leads make: a lead added to a closed project is launched"
+meant = "a_lead_added_to_a_closed_project_opens_at_the_resume_after_the_chief"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_lead_added_to_a_closed_project_opens_at_the_resume_after_the_chief"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "        self.changed();\n        if found.state == \"open\" {\n            // Launched with it (design section 9)"
+replace = "        self.changed();\n        if found.state == \"open\" || found.state == \"suspended\" {\n            // Launched with it (design section 9)"
+
+[[plant]]
+name = "leads make: a lead added to an open project waits for a message"
+meant = "a_lead_added_to_an_open_project_is_launched_with_it_on_its_harness_and_nothing_else_moves"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_lead_added_to_an_open_project_is_launched_with_it_on_its_harness_and_nothing_else_moves"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "            self.record_of(added.id).window.borrow_mut().asked_open = true;\n            self.open_soon(added.id, None).await;"
+replace = "            self.record_of(added.id).window.borrow_mut().asked_open = false;"
+
+[[plant]]
+name = "leads make: a removed lead is opened again"
+meant = "the_person_s_reopen_of_a_removed_lead_is_refused_lead_removed_and_opens_nothing"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "the_person_s_reopen_of_a_removed_lead_is_refused_lead_removed_and_opens_nothing"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "        self.seams\n            .ledger\n            .borrow()\n            .require_present_lead(project, lead)?;"
+replace = "        let _ = self.seams.ledger.borrow().require_present_lead(project, lead);"
+
+[[plant]]
+name = "leads make: the page's lead.add drops its own hands"
+meant = "a_lead_added_on_each_harness_holds_its_pick_what_it_leads_and_its_own_hands_and_opens"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "a_lead_added_on_each_harness_holds_its_pick_what_it_leads_and_its_own_hands_and_opens"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/page/leads.rs"
+find = "        own_hands: own_hands_given(body)?.unwrap_or(false),"
+replace = "        own_hands: own_hands_given(body)?.is_some() && false,"
+
+[[plant]]
+name = "leads make: the page's lead.add keeps the model's name for the harness's"
+meant = "a_lead_added_on_each_harness_holds_its_pick_what_it_leads_and_its_own_hands_and_opens"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "a_lead_added_on_each_harness_holds_its_pick_what_it_leads_and_its_own_hands_and_opens"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/page/leads.rs"
+find = "        model_name: picked.model_name,\n        scope:"
+replace = "        model_name: None,\n        scope:"

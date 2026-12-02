@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -27045,6 +27046,65 @@ test("LEAD-02 a closed lead that is out says why in its card's closed form, with
  * T-2424's two screens, shot (`CF_LEADS_SHOTS=<folder>`): a removed lead's task's drawer, and a
  * closed lead that is out, beside a closed one that is not. Shot on a head before them too.
  */
+/**
+ * Step 13a's screens, shot where `CF_LEADS_13A_SHOTS` names a folder: the page as this tree
+ * draws it, or, where `CF_LEADS_13A_BEFORE` names a commit, the page of that commit (its
+ * `app/ui` served in place of this tree's), each shot named `before-` or `after-`.
+ */
+test('LEAD-13a the screens of making a lead, shot', async ({ page }) => {
+  const folder = process.env.CF_LEADS_13A_SHOTS ?? null
+  test.skip(folder === null, 'shots are taken only where CF_LEADS_13A_SHOTS names a folder')
+  test.setTimeout(120_000)
+  const commit = process.env.CF_LEADS_13A_BEFORE ?? null
+  const before = commit !== null
+  if (before) {
+    await page.route(/\/(core\/[\w-]+\.js|[\w-]+\.(js|css|html))$/, (route) => {
+      const path = new URL(route.request().url()).pathname.replace(/^\//, '')
+      let body
+      try {
+        body = execFileSync('git', ['show', `${commit}:app/ui/${path}`], { maxBuffer: 1 << 26 })
+      } catch {
+        return route.continue()
+      }
+      const type = path.endsWith('.css') ? 'text/css' : path.endsWith('.html') ? 'text/html' : 'text/javascript'
+      return route.fulfill({ contentType: `${type}; charset=utf-8`, body })
+    })
+  }
+  const shot = async (target, name) => {
+    mkdirSync(folder, { recursive: true })
+    await target.screenshot({ path: join(folder, `${before ? 'before' : 'after'}-${name}.png`) })
+  }
+  const scene = async (data) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await open(page, { ...data, realTerminals: true })
+    await printSeats(page, data)
+  }
+  const chief = page.locator('#stage .terminal-card[data-handle="chief"]')
+  // The chief's top bar: Add lead is the one change a project with no lead sees.
+  await scene(model())
+  await shot(chief.locator('.terminal-head'), 'chief-pane')
+  await shot(page, 'no-lead')
+  if (before) return
+  // Add lead, with what a feature's branch and folder will be.
+  await chief.getByRole('button', { name: /^Add a lead/ }).click()
+  const add = page.getByRole('dialog', { name: 'Add a lead' })
+  await add.getByLabel('What it leads').fill('the checkout redesign')
+  await add.locator('[name="leadHarness"]').selectOption({ label: 'Claude Code' })
+  await expect(add.locator('[name="leadModel"]')).toBeEnabled()
+  await add.locator('[name="leadModel"]').selectOption('claude-opus-5-5')
+  await shot(add, 'add-lead')
+  // Two leads beside the chief, with tasks of three owners on the board.
+  await scene(leadsModel({ count: 2 }))
+  await shot(page, 'two-leads')
+  // A lead's Edit: what it leads and its own hands.
+  await leadCard(page, 1).getByRole('button', { name: /^Edit Lead 1/ }).click()
+  await shot(page.getByRole('dialog', { name: 'Edit Lead 1' }), 'edit-lead')
+  await page.keyboard.press('Escape')
+  // A feature's drawer: whose it is, what landed and what was checked.
+  await page.locator('.card[data-task="9"]').click()
+  await shot(page.locator('#task-drawer'), 'feature-drawer')
+})
+
 test('LEAD-02 a removed lead and a closed lead that is out, shot', async ({ page }) => {
   await laterSteps(page)
   test.skip(LEAD_SHOTS === null, 'shots are taken only where CF_LEADS_SHOTS names a folder')
