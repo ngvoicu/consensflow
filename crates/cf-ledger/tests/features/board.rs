@@ -99,7 +99,7 @@ fn the_page_reads_the_boards_own_cards_of_a_feature() {
         serde_json::to_string_pretty(&serde_json::json!({ "cards": cards })).expect("json") + "\n";
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../app/tests/fixtures/lead-board.json");
-    if std::env::var_os("CF_WRITE_GOLDENS").is_some() {
+    if writing_goldens() {
         std::fs::write(&path, &written).expect("written");
     }
     let held = std::fs::read_to_string(&path).unwrap_or_default();
@@ -108,4 +108,10 @@ fn the_page_reads_the_boards_own_cards_of_a_feature() {
         "the board's cards of a feature moved: if they are meant to, run again with CF_WRITE_GOLDENS=1 and read the diff of {}",
         path.display()
     );
+}
+
+/// Whether this run writes the golden again (a test's own switch, read where it is used).
+#[allow(clippy::disallowed_methods)]
+fn writing_goldens() -> bool {
+    std::env::var_os("CF_WRITE_GOLDENS").is_some()
 }
