@@ -166,8 +166,8 @@ runs = ["engine-resume", "daemon-lib-start"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/resume.rs"
-find = "        let settled = returning(self.settle_in_flight()).await;\n        self.seams\n            .ledger\n            .borrow_mut()\n            .close_questions_of_ended_engine()?;\n        settled\n    }"
-replace = "        let settled = returning(self.settle_in_flight()).await;\n        self.seams\n            .ledger\n            .borrow_mut()\n            .close_questions_of_ended_engine()?;\n        settled?;\n        drop(_settling);\n        let suspended: Vec<i64> = self.seams.ledger.borrow().projects()?.into_iter()\n            .filter(|project| project.state == \"suspended\").map(|project| project.id).collect();\n        for project in suspended { self.resume_project(project).await?; }\n        Ok(())\n    }"
+find = "        let settled = returning(self.settle_in_flight()).await;\n        self.seams\n            .ledger\n            .borrow_mut()\n            .close_questions_of_ended_engine()?;\n        // An accept a stop cut short is told once, never repaired (D1a decision 30).\n        if let Err(failed) = self.tell_stopped_accepts().await {\n            self.seams\n                .log\n                .warn(&format!(\"a stopped accept could not be told: {failed}\"));\n        }\n        settled\n    }"
+replace = "        let settled = returning(self.settle_in_flight()).await;\n        self.seams\n            .ledger\n            .borrow_mut()\n            .close_questions_of_ended_engine()?;\n        // An accept a stop cut short is told once, never repaired (D1a decision 30).\n        if let Err(failed) = self.tell_stopped_accepts().await {\n            self.seams\n                .log\n                .warn(&format!(\"a stopped accept could not be told: {failed}\"));\n        }\n        settled?;\n        drop(_settling);\n        let suspended: Vec<i64> = self.seams.ledger.borrow().projects()?.into_iter()\n            .filter(|project| project.state == \"suspended\").map(|project| project.id).collect();\n        for project in suspended { self.resume_project(project).await?; }\n        Ok(())\n    }"
 
 [[plant]]
 name = "start suspended: a start settles nothing of what was on its way"
@@ -176,8 +176,8 @@ runs = ["engine-dispatcher"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/resume.rs"
-find = "        let settled = returning(self.settle_in_flight()).await;\n        self.seams\n            .ledger\n            .borrow_mut()\n            .close_questions_of_ended_engine()?;\n        settled\n    }"
-replace = "        let settled = Ok(());\n        self.seams\n            .ledger\n            .borrow_mut()\n            .close_questions_of_ended_engine()?;\n        settled\n    }"
+find = "        let settled = returning(self.settle_in_flight()).await;\n        self.seams\n            .ledger\n            .borrow_mut()\n            .close_questions_of_ended_engine()?;\n        // An accept a stop cut short is told once, never repaired (D1a decision 30).\n        if let Err(failed) = self.tell_stopped_accepts().await {\n            self.seams\n                .log\n                .warn(&format!(\"a stopped accept could not be told: {failed}\"));\n        }\n        settled\n    }"
+replace = "        let settled = Ok(());\n        self.seams\n            .ledger\n            .borrow_mut()\n            .close_questions_of_ended_engine()?;\n        // An accept a stop cut short is told once, never repaired (D1a decision 30).\n        if let Err(failed) = self.tell_stopped_accepts().await {\n            self.seams\n                .log\n                .warn(&format!(\"a stopped accept could not be told: {failed}\"));\n        }\n        settled\n    }"
 
 [[plant]]
 name = "start suspended: a suspended project's windows are stepped by the pass"
@@ -368,8 +368,8 @@ builds = true
 
 [[plant.edit]]
 file = "crates/cf-engine/src/resume.rs"
-find = "        let settled = returning(self.settle_in_flight()).await;\n        self.seams\n            .ledger\n            .borrow_mut()\n            .close_questions_of_ended_engine()?;\n        settled\n    }"
-replace = "        let settled = returning(self.settle_in_flight()).await;\n        self.seams\n            .ledger\n            .borrow_mut()\n            .close_questions_of_ended_engine()?;\n        settled?;\n        drop(_settling);\n        let suspended: Vec<i64> = self.seams.ledger.borrow().projects()?.into_iter()\n            .filter(|project| project.state == \"suspended\").map(|project| project.id).collect();\n        for project in suspended { self.resume_project(project).await?; }\n        Ok(())\n    }"
+find = "        let settled = returning(self.settle_in_flight()).await;\n        self.seams\n            .ledger\n            .borrow_mut()\n            .close_questions_of_ended_engine()?;\n        // An accept a stop cut short is told once, never repaired (D1a decision 30).\n        if let Err(failed) = self.tell_stopped_accepts().await {\n            self.seams\n                .log\n                .warn(&format!(\"a stopped accept could not be told: {failed}\"));\n        }\n        settled\n    }"
+replace = "        let settled = returning(self.settle_in_flight()).await;\n        self.seams\n            .ledger\n            .borrow_mut()\n            .close_questions_of_ended_engine()?;\n        // An accept a stop cut short is told once, never repaired (D1a decision 30).\n        if let Err(failed) = self.tell_stopped_accepts().await {\n            self.seams\n                .log\n                .warn(&format!(\"a stopped accept could not be told: {failed}\"));\n        }\n        settled?;\n        drop(_settling);\n        let suspended: Vec<i64> = self.seams.ledger.borrow().projects()?.into_iter()\n            .filter(|project| project.state == \"suspended\").map(|project| project.id).collect();\n        for project in suspended { self.resume_project(project).await?; }\n        Ok(())\n    }"
 
 [[plant]]
 name = "start suspended rig: a Resume tells no window its turn was cut"

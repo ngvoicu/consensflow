@@ -18,8 +18,8 @@ runs = ["ledger-receipt"]
 
 [[plant.edit]]
 file = "crates/cf-ledger/src/tasks/finishing.rs"
-find = "        if js::trim(checked).is_empty() {"
-replace = "        if js::trim(checked).is_empty() && false {"
+find = "    if js::trim(checked).is_empty() {"
+replace = "    if js::trim(checked).is_empty() && false {"
 
 [[plant]]
 name = "accept failed: the words of what was checked have no bound"
@@ -29,9 +29,12 @@ runs = ["ledger-receipt"]
 [[plant.edit]]
 file = "crates/cf-ledger/src/tasks/finishing.rs"
 find = '''
-        model::require_text(checked, "body", MAX_BODY)?;
-        accepted(store, project_id, &task, by, Some((author.id, checked)))'''
-replace = "        accepted(store, project_id, &task, by, Some((author.id, checked)))"
+    model::require_text(checked, "body", MAX_BODY)?;
+    accepted(
+        store,'''
+replace = '''
+    accepted(
+        store,'''
 
 [[plant]]
 name = "accept failed: a task that has not failed is accepted on the words of a check"
@@ -40,8 +43,8 @@ runs = ["ledger-receipt"]
 
 [[plant.edit]]
 file = "crates/cf-ledger/src/tasks/finishing.rs"
-find = '''        require_task_state(&task, &["failed"], "accept")?;'''
-replace = '''        require_task_state(&task, &["failed", "done"], "accept")?;'''
+find = '''    require_task_state(&task, &["failed"], "accept")?;'''
+replace = '''    require_task_state(&task, &["failed", "done"], "accept")?;'''
 
 [[plant]]
 name = "accept failed: the words are kept as a note, not as the task's result"
@@ -118,8 +121,14 @@ runs = ["daemon-lib-routes-task"]
 
 [[plant.edit]]
 file = "crates/cf-daemon/src/api/routes/task.rs"
-find = '''.is_some_and(|thread| thread.task.state == "failed");'''
-replace = '''.is_some_and(|thread| thread.task.state == "never");'''
+find = '''            // Read in the same borrow as the accept: nothing moves between.
+            let failed = ledger
+                .task(project, number)?
+                .is_some_and(|thread| thread.task.state == "failed");'''
+replace = '''            // Read in the same borrow as the accept: nothing moves between.
+            let failed = ledger
+                .task(project, number)?
+                .is_some_and(|thread| thread.task.state == "never");'''
 
 [[plant]]
 name = "accept failed: the daemon takes a done task for one that needs words"
@@ -128,8 +137,14 @@ runs = ["daemon-lib-routes-task"]
 
 [[plant.edit]]
 file = "crates/cf-daemon/src/api/routes/task.rs"
-find = '''.is_some_and(|thread| thread.task.state == "failed");'''
-replace = '''.is_some_and(|thread| thread.task.state == "done");'''
+find = '''            // Read in the same borrow as the accept: nothing moves between.
+            let failed = ledger
+                .task(project, number)?
+                .is_some_and(|thread| thread.task.state == "failed");'''
+replace = '''            // Read in the same borrow as the accept: nothing moves between.
+            let failed = ledger
+                .task(project, number)?
+                .is_some_and(|thread| thread.task.state == "done");'''
 
 [[plant]]
 name = "accept failed: the daemon gives the ledger no words"
