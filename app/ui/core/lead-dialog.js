@@ -1,5 +1,6 @@
 import { HARNESS_NAMES } from './board.js'
 import { ChiefPicker, ModelLists, readEveryHarness } from './dialogs.js'
+import { LATER } from './lead-steps.js'
 import { chiefLane, leadName, ownHandsOf, roomForALead, scopeOf, TOO_MANY_LEADS } from './leads.js'
 import { holdEnter } from './project-sections.js'
 
@@ -67,6 +68,8 @@ export class LeadDialog {
   #scope
   #ownHands
   #afresh
+  /** What it runs on: picked to make one; in an edit, only where a lead may start afresh. */
+  #pick
   #refusal
   #submit
   #remove
@@ -95,6 +98,7 @@ export class LeadDialog {
     this.#features = dialog.querySelector('.lead-features')
     this.#featuresWords = dialog.querySelector('.lead-features-words')
     this.#scope = dialog.querySelector('.lead-scope')
+    this.#pick = dialog.querySelector('.lead-pick')
     this.#ownHands = dialog.querySelector('.lead-own-hands')
     this.#afresh = dialog.querySelector('.lead-afresh')
     this.#refusal = dialog.querySelector('.dialog-refusal')
@@ -148,8 +152,15 @@ export class LeadDialog {
   }
 
   async #open(opened) {
-    const { missing } = await this.#page.daemon('harnesses.missing')
     const { kind, lead } = opened
+    // Where its features will be built, as git says it for this project (`copies.because`):
+    // asked only to make a lead of a project that exists.
+    const [{ missing }, { noCopyBecause = null }] = await Promise.all([
+      this.#page.daemon('harnesses.missing'),
+      kind === 'add'
+        ? this.#page.daemon('copies.because', { project: opened.project })
+        : Promise.resolve({}),
+    ])
     const editing = lead !== null
     const chief = kind === 'newChief'
     const name = kind === 'draft' ? `Lead ${opened.number}` : editing ? leadName(lead) : null
@@ -160,7 +171,7 @@ export class LeadDialog {
     this.#help.textContent = chief
       ? "The chief keeps the whole picture: it reads every lead's evidence, may send a feature back with a defect, and takes what comes to you now for want of a chief. Adding it takes no work from the leads: their features, tasks and questions stay theirs."
       : editing
-        ? `What ${name} leads and whether it works with its own hands change in its open window: it is told at its next rest.`
+        ? `Whether ${name} works with its own hands changes in its open window, which is told at its next rest; what it leads is said to its next window.`
         : kind === 'draft'
           ? LEAD_IS.draft
           : chiefLane(shown) === null && shown !== null
@@ -168,7 +179,7 @@ export class LeadDialog {
             : LEAD_IS.chief
     // Before a lead is made: where each of its features will be built.
     this.#features.hidden = chief || kind === 'edit'
-    this.#featuresWords.textContent = featuresSaid(shown?.project.noCopyBecause ?? null)
+    this.#featuresWords.textContent = featuresSaid(noCopyBecause)
     this.#scope.hidden = chief
     this.#ownHands.textContent = chief
       ? 'Do with your own hands: the chief does the work itself and uses the board only when you ask'
@@ -183,7 +194,13 @@ export class LeadDialog {
         : chief
           ? 'Add chief'
           : 'Add lead'
-    this.#remove.hidden = kind !== 'edit'
+    // Remove is the handover, step 10c's (`lead-steps.js`).
+    this.#remove.hidden = kind !== 'edit' || !LATER.removal
+    // Another harness, model or effort starts a lead afresh, step 11d's (`lead-steps.js`): until
+    // then an edit changes what it leads and its own hands alone.
+    const picks = kind !== 'edit' || LATER.leadSwitch
+    this.#pick.hidden = !picks
+    this.#pick.disabled = !picks
     if (kind === 'edit') {
       this.#remove.textContent = `Remove ${name}`
       this.#remove.setAttribute('aria-label', `Remove ${name}`)
@@ -194,14 +211,17 @@ export class LeadDialog {
     form.elements.leadOwnHands.checked = editing
       ? (lead.ownHands ?? ownHandsOf(lead)) === true
       : false
-    readEveryHarness(this.#lists, missing)
-    this.#picker.fill(missing)
+    // Each harness's models are read only where there is a pick to make from them.
+    if (picks) {
+      readEveryHarness(this.#lists, missing)
+      this.#picker.fill(missing)
+    }
     this.#initial = null
     this.#sayAfresh()
     this.#dialog.showModal()
     if (chief) form.elements.leadHarness.focus()
     else form.elements.leadScope.focus()
-    if (editing) {
+    if (editing && picks) {
       const runs = {
         harness: lead.harness,
         model: lead.ranOn ?? lead.model,
@@ -224,7 +244,7 @@ export class LeadDialog {
 
   /** Whether an edit's pick differs from what the lead runs on: Save starts it afresh. */
   #afreshNow() {
-    if (this.#opened?.kind !== 'edit' || this.#initial === null) return false
+    if (!LATER.leadSwitch || this.#opened?.kind !== 'edit' || this.#initial === null) return false
     const now = this.#runs()
     return ['harness', 'model', 'effort'].some((part) => now[part] !== this.#initial[part])
   }
@@ -254,9 +274,10 @@ export class LeadDialog {
       form.elements.leadScope.focus()
       return
     }
-    if (!this.#picker.picked()) return
+    const picks = opened.kind !== 'edit' || LATER.leadSwitch
+    if (picks && !this.#picker.picked()) return
     const ownHands = form.elements.leadOwnHands.checked
-    const picked = this.#picker.values()
+    const picked = picks ? this.#picker.values() : null
     if (opened.kind === 'draft') {
       opened.save({ ...picked, scope, ownHands })
       this.#dialog.close()
@@ -317,8 +338,10 @@ export class LeadDialog {
       this.#page.note(
         `${name} starts afresh on ${runsSaid(picked)}: its features and tasks are still its own, and its first message says where they are.`,
       )
-    } else if (Object.keys(change).length > 0) {
+    } else if (change.ownHands !== undefined) {
       this.#page.note(`${name} is told at its next rest.`)
+    } else if (change.scope !== undefined) {
+      this.#page.note(`What ${name} leads is changed: its next window is told.`)
     }
   }
 }

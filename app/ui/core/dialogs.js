@@ -10,6 +10,7 @@ import {
   vacationButton,
 } from './board.js'
 import { harnessesOf } from './computer-use.js'
+import { LATER } from './lead-steps.js'
 import { harnessOf, modelOf, modelOptionText } from './model-option.js'
 import { holdEnter, ProjectSections } from './project-sections.js'
 import {
@@ -1347,7 +1348,12 @@ export class NewProjectDialog {
     this.#form.elements.chiefHarness.addEventListener('change', () => this.#drawComputerUse())
     // Who coordinates: a chief, leads, or both (LEAD-02). The chief's pick shows where there is
     // a chief, the Leads section where there are leads, under it: both answer the setup's choice.
-    dialog.querySelector('.chief-pick').after(dialog.querySelector('.leads-section'))
+    // Both are step 13b's (`lead-steps.js`): until then New project makes a chief alone.
+    if (LATER.leadsSettings) {
+      dialog.querySelector('.chief-pick').after(dialog.querySelector('.leads-section'))
+    } else {
+      dialog.querySelector('.setup-pick').remove()
+    }
     for (const radio of this.#form.querySelectorAll('[name="setup"]')) {
       radio.addEventListener('change', () => this.#drawSetup())
     }
@@ -1387,7 +1393,7 @@ export class NewProjectDialog {
     this.#sections.reset()
     this.#say('')
     this.#form.elements.directory.value = directory
-    this.#form.elements.setup.value = 'solo'
+    if (this.#form.elements.setup) this.#form.elements.setup.value = 'solo'
     this.#drawSetup()
     this.#drawComputerUse()
     this.#dialog.showModal()
@@ -1395,7 +1401,7 @@ export class NewProjectDialog {
 
   /** The setup picked: `solo` (a chief alone, as always), `leads`, or `both`. */
   get #setup() {
-    return this.#form.elements.setup.value || 'solo'
+    return this.#form.elements.setup?.value || 'solo'
   }
 
   /** The chief's pick where the setup has a chief, the Leads section where it has leads. */
@@ -2156,7 +2162,9 @@ export class ProjectSettingsDialog {
     )
     this.#leads = sections.leads
     // Who coordinates comes before the staff they give work to, as in New project.
-    dialog.querySelector('.staff-section').before(dialog.querySelector('.leads-section'))
+    if (LATER.leadsSettings) {
+      dialog.querySelector('.staff-section').before(dialog.querySelector('.leads-section'))
+    }
     this.#gate = sections.gate
     this.#wakeUp = sections.wakeUp
     this.#specs = sections.specs

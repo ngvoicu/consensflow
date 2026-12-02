@@ -12,6 +12,7 @@ import {
   tryAgain,
 } from './board.js'
 import { DockStrip } from './dock-strip.js'
+import { LATER } from './lead-steps.js'
 import {
   CHIEF_HUE,
   chiefless,
@@ -843,7 +844,10 @@ export class TerminalsView {
       (() => {
         const group = element('span', 'terminal-tools')
         group.append(
-          button('Add chief', 'quiet-button', () => this.#onAddChief(project.projectId)),
+          // Add chief is `chief.add`, step 23b's (`lead-steps.js`).
+          ...(LATER.chiefAdd
+            ? [button('Add chief', 'quiet-button', () => this.#onAddChief(project.projectId))]
+            : []),
           button('Project settings', 'quiet-button', () =>
             this.#onProjectSettings(project.projectId),
           ),
@@ -858,7 +862,9 @@ export class TerminalsView {
         'seat-closed-about',
         "Its leads own its features and land them. What a chief would take comes to you: questions with no task, results of features, what needs a decision, in For you. A chief added keeps the whole picture and checks the leads' work; it takes nothing from them.",
       ),
-      button('Add chief', 'primary-button', () => this.#onAddChief(project.projectId)),
+      ...(LATER.chiefAdd
+        ? [button('Add chief', 'primary-button', () => this.#onAddChief(project.projectId))]
+        : []),
     ])
     return this.#empty.card
   }
@@ -893,6 +899,11 @@ export class TerminalsView {
       ]
     }
     const chief = isChief(lane.participant)
+    // The chief's window opened again at the person's word is `chief.reopen`, step 22's
+    // (`lead-steps.js`): until then its card says only that it closed.
+    if (chief && !LATER.chiefReopen) {
+      return [element('p', 'seat-closed-words', `${name}'s window has closed.`)]
+    }
     return [
       element('p', 'seat-closed-words', `${name}'s window has closed.`),
       element(

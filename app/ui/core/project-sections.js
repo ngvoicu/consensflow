@@ -1,6 +1,7 @@
 import { AdvisorTool } from './advisor-tool.js'
 import { Compaction } from './compaction.js'
 import { ComputerUseSection } from './computer-use.js'
+import { LATER } from './lead-steps.js'
 import { LeadsSection } from './leads-section.js'
 import { OwnHands } from './own-hands.js'
 import { PromptSuggestion } from './prompt-suggestion.js'
@@ -77,7 +78,11 @@ export class ProjectSections {
    */
   constructor(mount, page = null, app = () => null, screen = null, leads = {}) {
     const sections = document.querySelector('#project-sections').content.cloneNode(true)
-    this.#leads = new LeadsSection(sections.querySelector('.leads-section'), leads)
+    const leadsSection = sections.querySelector('.leads-section')
+    this.#leads = new LeadsSection(leadsSection, leads)
+    // The Leads section is step 13b's (`lead-steps.js`): until then no dialog has it, and a
+    // new project starts with no lead.
+    if (!LATER.leadsSettings) leadsSection.remove()
     this.#rules = new StaffRules(sections.querySelector('.staff-rules'), page)
     this.#compaction = new Compaction(sections.querySelector('.members-compaction'), page)
     this.#advisorTool = new AdvisorTool(sections.querySelector('.members-advisor-tool'), page)

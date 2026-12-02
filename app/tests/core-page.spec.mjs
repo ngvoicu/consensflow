@@ -639,6 +639,14 @@ async function open(page, given = model(), { ready = true } = {}) {
       // the project ever had, with `lead: { scope, ownHands }`; three at most; each operation
       // names it by its participant's id. A refusal a test names (`leadRefusals[operation]`) is
       // the daemon's, and changes nothing.
+      // Why a project's features could have no branch of their own (`copies.because`), as git
+      // says it: none where they can.
+      'copies.because': ({ project }) =>
+        answer(
+          data.noCopyBecause?.[project] === undefined
+            ? {}
+            : { noCopyBecause: data.noCopyBecause[project] },
+        ),
       'lead.add': (body) => {
         const refused = data.leadRefusals?.['lead.add']
         if (refused !== undefined) return { ok: false, error: refused }
@@ -9592,8 +9600,7 @@ test('New project has Staff, the rules for the staff, compaction, the advisor to
   await open(page, data)
   const made = await newProject(page)
   const { dialog } = made
-  // The folder, who coordinates, the chief, and then the sections of Project settings, in its
-  // order: the leads, then the staff.
+  // The folder, the chief, and then the sections of Project settings, in its order.
   expect(
     await dialog
       .locator('form > label, form > fieldset')
@@ -9606,9 +9613,7 @@ test('New project has Staff, the rules for the staff, compaction, the advisor to
       ),
   ).toEqual([
     'directory',
-    'Who coordinates',
     'The chief',
-    'Leads',
     'Staff',
     'Rules for the staff',
     'Compaction',
@@ -9663,33 +9668,29 @@ test('New project has Staff, the rules for the staff, compaction, the advisor to
   const markup = (id) =>
     page.evaluate(
       (id) =>
-        // Every section but Staff, which each dialog draws for itself, and the Leads section,
-        // whose list and setup each draws from what it has (New project's draft and its choice
-        // of who coordinates, Project settings' board): one markup for the rest.
-        [...document.querySelectorAll(`#${id} .project-section`)]
-          .filter((section) => !section.matches('.staff-section, .staff-pick, .leads-section'))
-          .map((section) => {
-            const copy = section.cloneNode(true)
-            // What each dialog gives its own: the rules' counter's id, and the field's reference to it.
-            copy.querySelector('.staff-rules-count')?.removeAttribute('id')
-            copy.querySelector('[name="staff-rules"]')?.removeAttribute('aria-describedby')
-            // What the section draws from what it reads, which is the dialog's own.
-            for (const drawn of copy.querySelectorAll(
-              '.computer-use-harnesses, .computer-use-apps, .computer-use-grants, .computer-use-grants-of',
-            )) {
-              drawn.replaceChildren()
-            }
-            const variant = copy.querySelector('[name="specsVariant"]')
-            if (variant !== null) {
-              const [first] = variant.options
-              first.textContent = ''
-              variant.replaceChildren(first)
-              copy.querySelector('[name="specs"] [value="follow"]').textContent = ''
-              copy.querySelector('[name="specsFolder"]').removeAttribute('placeholder')
-              copy.querySelector('.specs-version').textContent = ''
-            }
-            return copy.outerHTML.replaceAll(' hidden=""', '')
-          }),
+        // Every section but Staff, which each dialog draws for itself: one markup for the rest.
+        [...document.querySelectorAll(`#${id} .project-section`)].slice(1).map((section) => {
+          const copy = section.cloneNode(true)
+          // What each dialog gives its own: the rules' counter's id, and the field's reference to it.
+          copy.querySelector('.staff-rules-count')?.removeAttribute('id')
+          copy.querySelector('[name="staff-rules"]')?.removeAttribute('aria-describedby')
+          // What the section draws from what it reads, which is the dialog's own.
+          for (const drawn of copy.querySelectorAll(
+            '.computer-use-harnesses, .computer-use-apps, .computer-use-grants, .computer-use-grants-of',
+          )) {
+            drawn.replaceChildren()
+          }
+          const variant = copy.querySelector('[name="specsVariant"]')
+          if (variant !== null) {
+            const [first] = variant.options
+            first.textContent = ''
+            variant.replaceChildren(first)
+            copy.querySelector('[name="specs"] [value="follow"]').textContent = ''
+            copy.querySelector('[name="specsFolder"]').removeAttribute('placeholder')
+            copy.querySelector('.specs-version').textContent = ''
+          }
+          return copy.outerHTML.replaceAll(' hidden=""', '')
+        }),
       id,
     )
   const [here, there] = [
@@ -10240,7 +10241,7 @@ test('New project holds every section Project settings holds, in its order, but 
     expect(reason.length, `${legend} has no reason`).toBeGreaterThan(20)
   }
   expect(made).toEqual(settings.filter((legend) => !(legend in NEW_PROJECT_LACKS)))
-  expect(made).toHaveLength(11)
+  expect(made).toHaveLength(10)
 })
 
 test('New project: the rules for the staff and the compaction are written as they are in Project settings, counted and checked as typed, and start with the project', async ({
@@ -10623,7 +10624,6 @@ test("names the board's button and its dialog Project settings, with Staff, Rule
   await expect(dialog.getByRole('heading', { name: 'Project settings' })).toBeVisible()
   // Computer use is last, and there since the project has Claude Code members.
   await expect(dialog.locator('fieldset.project-section > legend')).toHaveText([
-    'Leads',
     'Staff',
     'Rules for the staff',
     'Compaction',
@@ -13412,7 +13412,6 @@ test('project menu: Project settings… opens the dialog of the board’s Projec
   // The same dialog the button opens: its sections, and the project's own staff and calls.
   // Computer use is last, and there since the project has Claude Code members.
   await expect(dialog.locator('fieldset.project-section > legend')).toHaveText([
-    'Leads',
     'Staff',
     'Rules for the staff',
     'Compaction',
@@ -14318,7 +14317,6 @@ test('Project settings: the sections are the same distance apart and spaced alik
     })
   })
   expect(sections.map(({ name }) => name)).toEqual([
-    'Leads',
     'Staff',
     'Rules for the staff',
     'Compaction',
@@ -25201,10 +25199,11 @@ const dockBoxes = (page) =>
   )
 
 /**
- * What the page adds with no lead (the design's exceptions, leads.md section 1, point 4): the
- * chief's Add lead, the Leads section, and New project's choice of who coordinates.
+ * What the page adds with no lead (the design's exceptions, leads.md section 1, point 4), as
+ * step 13a lands it: the chief's Add lead alone. The Leads section and New project's choice of
+ * who coordinates are step 13b's, and no dialog has them until then.
  */
-const NO_LEAD_ADDITIONS = ['.add-lead', 'fieldset.leads-section', 'fieldset.setup-pick']
+const NO_LEAD_ADDITIONS = ['.add-lead']
 
 /**
  * Today's page, as a person sees it with the default model at a laptop's size: the command bar,
@@ -25243,9 +25242,23 @@ async function todaysPage(page) {
   return seen
 }
 
+/**
+ * The page with every leads' control on, as each later step of the build will turn its own on in
+ * `core/lead-steps.js` (11d, 10c, 13b, 22, 23b): for the tests of the screens those steps land,
+ * built with 13a's (`wt/leads-screens`). Asked before the page is opened.
+ */
+async function laterSteps(page) {
+  const file = readFileSync(new URL('../ui/core/lead-steps.js', import.meta.url), 'utf8')
+  const on = file.replaceAll(': false,', ': true,')
+  expect(on, 'lead-steps.js lists the later controls, each off').not.toBe(file)
+  await page.route('**/core/lead-steps.js', (route) =>
+    route.fulfill({ contentType: 'text/javascript; charset=utf-8', body: on }),
+  )
+}
+
 const NO_LEAD_PAGE = new URL('./fixtures/no-lead-page.json', import.meta.url)
 
-test("LEAD-02 a project with no lead is today's page, but for the chief's Add lead and the Leads section", async ({
+test("LEAD-02 a project with no lead is today's page, but for the chief's Add lead", async ({
   page,
 }) => {
   const seen = await todaysPage(page)
@@ -25448,6 +25461,7 @@ async function printSeats(page, data) {
  * With `CF_LEADS_SHOTS_BEFORE=1` the same scenes with no lead, as the page was before them.
  */
 test('LEAD-02 the leads screens, shot', async ({ page }) => {
+  await laterSteps(page)
   test.skip(LEAD_SHOTS === null, 'shots are taken only where CF_LEADS_SHOTS names a folder')
   test.setTimeout(120_000)
   const before = process.env.CF_LEADS_SHOTS_BEFORE === '1'
@@ -25593,6 +25607,7 @@ function chieflessModel() {
  * screens' page before the direction, the same scenes as that page drew them.
  */
 test("LEAD-02 the leads' screens to the owner's direction, shot", async ({ page }) => {
+  await laterSteps(page)
   test.skip(DIRECTION_SHOTS === null, 'shots are taken only where CF_LEADS_SHOTS_2 names a folder')
   test.setTimeout(240_000)
   const before = process.env.CF_LEADS_SHOTS_BEFORE === '1'
@@ -25825,6 +25840,120 @@ test("LEAD-02 makes a lead from the chief's card: one dialog says first that eac
   ])
 })
 
+test("LEAD-13a Add lead says first why this project's features get no branch of their own, as the daemon read it for the project", async ({
+  page,
+}) => {
+  const data = model()
+  data.noCopyBecause = { 1: "this project's folder is no git repository's root" }
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await open(page, data)
+  await page
+    .locator('#stage .terminal-card[data-handle="chief"]')
+    .getByRole('button', { name: /^Add a lead/ })
+    .click()
+  const dialog = page.getByRole('dialog', { name: 'Add a lead' })
+  await expect(dialog.getByRole('note', { name: 'Its features' })).toHaveText(
+    "Its features get no branch or folder of their own here: this project's folder is no git repository's root. It and its tasks work in the project's folder, and ConsensFlow lands nothing for it.",
+  )
+  // Asked of the daemon for the project the dialog is for, once, as it opens.
+  expect(await calls(page, 'copies.because')).toEqual([{ project: 1 }])
+})
+
+test('LEAD-13a a lead is edited in what it leads and its own hands alone: no harness, model or effort to pick and no Remove until their steps, and each change says who is told when', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 2560, height: 1440 })
+  await open(page, leadsModel())
+  const edit = async () => {
+    await leadCard(page, 1).getByRole('button', { name: /^Edit Lead 1/ }).click()
+    const dialog = page.getByRole('dialog', { name: 'Edit Lead 1' })
+    await expect(dialog).toBeVisible()
+    return dialog
+  }
+  let dialog = await edit()
+  await expect(dialog.locator('.lead-dialog-help')).toHaveText(
+    'Whether Lead 1 works with its own hands changes in its open window, which is told at its next rest; what it leads is said to its next window.',
+  )
+  await expect(dialog.getByRole('group', { name: 'What it runs on' })).toBeHidden()
+  await expect(dialog.getByRole('button', { name: 'Remove Lead 1' })).toBeHidden()
+  await expect(dialog.getByRole('note', { name: 'Its features' })).toBeHidden()
+  // No model is read: nothing is picked here.
+  expect(await calls(page, 'models.get')).toEqual([])
+  await dialog.getByLabel('What it leads').fill('the checkout and the cart')
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect
+    .poll(() => calls(page, 'lead.change'))
+    .toEqual([{ project: 1, lead: 20, scope: 'the checkout and the cart' }])
+  await expect(dialog).toBeHidden()
+  await expect(page.locator('#status')).toHaveText(
+    'What Lead 1 leads is changed: its next window is told.',
+  )
+  dialog = await edit()
+  await dialog.getByRole('checkbox', { name: /^Do with your own hands/ }).check()
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect
+    .poll(() => calls(page, 'lead.change'))
+    .toEqual([
+      { project: 1, lead: 20, scope: 'the checkout and the cart' },
+      { project: 1, lead: 20, ownHands: true },
+    ])
+  await expect(page.locator('#status')).toHaveText('Lead 1 is told at its next rest.')
+  expect(await calls(page, 'lead.switch')).toEqual([])
+})
+
+test("LEAD-13a until their steps the page draws none of the later steps' controls: New project and Project settings have no Leads, a done feature no Send back, the chief beside a lead no Open, a removed lead no History, the person's question no Answer, an empty chief's place no Add chief", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  // New project and Project settings: no choice of who coordinates and no Leads section (13b).
+  await open(page, leadsModel())
+  const fresh = await newProject(page)
+  await expect(fresh.dialog).toBeVisible()
+  await expect(fresh.dialog.locator('fieldset.setup-pick, fieldset.leads-section')).toHaveCount(0)
+  await fresh.dialog.getByRole('button', { name: 'Cancel' }).click()
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  await expect(settings).toBeVisible()
+  await expect(settings.locator('fieldset.leads-section')).toHaveCount(0)
+  await settings.getByRole('button', { name: 'Close' }).first().click()
+  // A done feature: its drawer says what landed and what was checked, and has no Send back (23b).
+  const done = leadsModel()
+  const t9 = done.boards[1].lanes
+    .find((lane) => lane.participant.handle === 'lead-1')
+    .tasks.find((each) => each.number === 9)
+  t9.state = 'done'
+  done.tasks['1:9'].state = 'done'
+  await open(page, done)
+  await page.locator('.card[data-task="9"]').click()
+  const drawer = page.locator('#task-drawer')
+  await expect(drawer).toBeVisible()
+  await expect(drawer.getByRole('button', { name: /^Send back/ })).toHaveCount(0)
+  // The chief's window down beside a lead: its card says so, with no Open (22).
+  const closed = leadsModel({ count: 1 })
+  Object.assign(
+    closed.boards[1].lanes.find((lane) => lane.participant.handle === 'chief'),
+    { pane: null, activity: { state: 'closed' } },
+  )
+  await open(page, closed)
+  const chief = page.locator('#stage .terminal-card[data-handle="chief"]')
+  await expect(chief.locator('.seat-closed')).toHaveText("Chief of Staff's window has closed.")
+  await expect(chief.getByRole('button', { name: /terminal again/ })).toHaveCount(0)
+  // A removed lead: whose the task was is said, and there is no History of it (13b).
+  await open(page, removedLeadModel())
+  await page.locator('.card[data-task="12"]').click()
+  await expect(drawer.locator('.drawer-owner-about')).toHaveText('added by @lead-1, which was removed')
+  await expect(drawer.getByRole('button', { name: /conversations$/ })).toHaveCount(0)
+  // No chief (23a, 23b): the empty place has no Add chief, and a question to the person no Answer.
+  const chiefless = chieflessModel()
+  chiefless.inbox[1] = [
+    message(61, 'question', 'zeus', 'human', 'Keep the old coupon field?', 2, { state: 'queued' }),
+  ]
+  await open(page, chiefless)
+  const place = page.getByRole('region', { name: "The chief's place: this project has no chief" })
+  await expect(place.getByRole('button')).toHaveText(['Add lead', 'Project settings'])
+  await expect(page.getByRole('button', { name: /^Answer m-61/ })).toHaveCount(0)
+})
+
 test("LEAD-02 a lead's pane is as big as the chief's, full height, beside the board and folded, wide and on a laptop; a lead or a member coming in resizes no card", async ({
   page,
 }) => {
@@ -26030,6 +26159,7 @@ test("LEAD-02 each lead's own hands is its own switch on its card, as the chief'
 test('LEAD-02 a lead is changed in the same dialog: what it leads in its open window, another harness, model or effort afresh, which is said before Save', async ({
   page,
 }) => {
+  await laterSteps(page)
   await page.setViewportSize({ width: 2560, height: 1440 })
   await open(page, leadsModel())
   const edit = async () => {
@@ -26054,7 +26184,9 @@ test('LEAD-02 a lead is changed in the same dialog: what it leads in its open wi
     .poll(() => calls(page, 'lead.change'))
     .toEqual([{ project: 1, lead: 20, scope: 'the checkout and the cart' }])
   await expect(dialog).toBeHidden()
-  await expect(page.locator('#status')).toHaveText('Lead 1 is told at its next rest.')
+  await expect(page.locator('#status')).toHaveText(
+    'What Lead 1 leads is changed: its next window is told.',
+  )
   await expect(leadCard(page, 1).locator('.terminal-scope')).toHaveText('the checkout and the cart')
   // Another model starts it afresh: said under the picks, and on Save, before it is pressed.
   dialog = await edit()
@@ -26102,6 +26234,7 @@ test('LEAD-02 a lead is changed in the same dialog: what it leads in its open wi
 test("LEAD-02 removing a lead is a handover: who takes each feature it owns and the rest, the chief by default, its conversation kept private in History, all or nothing", async ({
   page,
 }) => {
+  await laterSteps(page)
   const data = leadsModel()
   const lead = data.boards[1].lanes.find((lane) => lane.participant.handle === 'lead-1')
   // Beside its feature at work (T-9, with T-12 under it), a step of its own (T-15), and what the
@@ -26193,6 +26326,7 @@ test("LEAD-02 removing a lead is a handover: who takes each feature it owns and 
 test('LEAD-02 a coordinator with nothing open leaves at once, the chief too is removed by a handover, the last coordinator stays, and New project drops a lead of its own with no question', async ({
   page,
 }) => {
+  await laterSteps(page)
   await page.setViewportSize({ width: 1440, height: 1100 })
   await open(page, leadsModel())
   await page.getByRole('button', { name: 'Project settings' }).click()
@@ -26374,6 +26508,7 @@ test("LEAD-02 the board shows each feature with its owner, the tasks under it, a
 test('LEAD-02 the person sends a done feature back to its owner with what is wrong, and a feature with no branch of its own says why', async ({
   page,
 }) => {
+  await laterSteps(page)
   const data = leadsModel()
   const t9 = data.boards[1].lanes
     .find((lane) => lane.participant.handle === 'lead-1')
@@ -26466,6 +26601,7 @@ test('LEAD-02 For you holds what every coordinator waits for: the chief and each
 test('LEAD-02 New project offers who coordinates (a chief, leads, or both) and starts with its leads, from the same dialog, and Project settings has the same section', async ({
   page,
 }) => {
+  await laterSteps(page)
   await page.setViewportSize({ width: 1440, height: 1100 })
   const data = model()
   data.openMakesBoard = true
@@ -26579,6 +26715,7 @@ test('LEAD-02 New project offers who coordinates (a chief, leads, or both) and s
 test('LEAD-02 New project with leads only sends no chief: its first leads alone, and the chief\'s pick is not asked for', async ({
   page,
 }) => {
+  await laterSteps(page)
   await page.setViewportSize({ width: 1440, height: 1100 })
   await open(page)
   const made = await newProject(page)
@@ -26608,8 +26745,9 @@ test('LEAD-02 New project with leads only sends no chief: its first leads alone,
 test("LEAD-02 a project with no chief has the chief's place empty, with Add lead, Add chief and Project settings, and what waits for the person in For you, a question answered there", async ({
   page,
 }) => {
+  await laterSteps(page)
   const data = chieflessModel()
-  data.boards[1].project.noCopyBecause = "this project's folder is no git repository's root"
+  data.noCopyBecause = { 1: "this project's folder is no git repository's root" }
   data.inbox[1] = [
     message(60, 'note', 'lead-2', 'human', 'The docs index is landed on main.', 5, { state: 'queued', taskNumber: 11 }),
     message(61, 'question', 'zeus', 'human', 'Keep the old coupon field?', 2, { state: 'queued' }),
@@ -26690,6 +26828,7 @@ test("LEAD-02 a project with no chief has the chief's place empty, with Add lead
 test("LEAD-02 the chief's window that closed by itself beside a lead keeps its card, which opens it again (chief.reopen); with no lead, the chief's card is as before", async ({
   page,
 }) => {
+  await laterSteps(page)
   const data = leadsModel({ count: 1 })
   Object.assign(
     data.boards[1].lanes.find((lane) => lane.participant.handle === 'chief'),
@@ -26805,6 +26944,7 @@ function removedLeadModel() {
 test("LEAD-02 a removed lead's history opens from a task's drawer, where it says whose the task was", async ({
   page,
 }) => {
+  await laterSteps(page)
   await page.setViewportSize({ width: 1600, height: 1000 })
   await open(page, removedLeadModel())
   const drawer = page.locator('#task-drawer')
@@ -26906,6 +27046,7 @@ test("LEAD-02 a closed lead that is out says why in its card's closed form, with
  * closed lead that is out, beside a closed one that is not. Shot on a head before them too.
  */
 test('LEAD-02 a removed lead and a closed lead that is out, shot', async ({ page }) => {
+  await laterSteps(page)
   test.skip(LEAD_SHOTS === null, 'shots are taken only where CF_LEADS_SHOTS names a folder')
   await page.setViewportSize({ width: 1600, height: 1000 })
   await open(page, removedLeadModel())

@@ -1,5 +1,6 @@
 import { button, element, icon, iconButton, redraw } from '../dom.js'
 import { notePanes } from './computer-use.js'
+import { LATER } from './lead-steps.js'
 import {
   checkedSaid,
   checkedShort,
@@ -1315,7 +1316,8 @@ export class BoardView {
       )
     }
     // A question put to the person: answered here, and the answer goes to who asked.
-    if (asksThePerson(message) && !gated && !held) {
+    // Answered in place by `question.answer`, step 23b's (`lead-steps.js`).
+    if (LATER.questionAnswer && asksThePerson(message) && !gated && !held) {
       item.append(this.#answer(message))
     } else if (!gated && !held && acts(board)) {
       actions.append(
@@ -2082,7 +2084,8 @@ export class TaskDrawer {
     }
     const actions = element('div', 'drawer-actions')
     if (!closed) actions.append(...this.#taskActions(task, wait))
-    if (!closed && task.feature && SENDABLE.includes(task.state)) {
+    // The person's Send back is `feature.reopen`, step 23b's (`lead-steps.js`).
+    if (LATER.featureReopen && !closed && task.feature && SENDABLE.includes(task.state)) {
       actions.append(this.#sendBack(task, owner))
     }
     if (actions.childElementCount > 0) top.push(actions)
@@ -2373,7 +2376,8 @@ function ownerLine({ name, hue, scope, doneBy, removed, feature, overseer, under
     )
     line.append(way)
   }
-  if (removed) {
+  // A removed coordinator's History is step 13b's (`lead-steps.js`): `history.get` refuses one.
+  if (removed && LATER.removedHistory) {
     const history = button(
       'History',
       'quiet-button drawer-owner-history',
