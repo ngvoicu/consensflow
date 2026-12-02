@@ -85,9 +85,10 @@ async fn a_lead_added_on_each_harness_holds_its_pick_what_it_leads_and_its_own_h
                     (
                         lead.harness.as_deref(),
                         lead.model.as_deref(),
-                        lead.model_name.as_deref()
+                        lead.model_name.as_deref(),
+                        lead.effort.as_deref()
                     ),
-                    (Some(*harness), Some(*held), Some(*listed)),
+                    (Some(*harness), Some(*held), Some(*listed), Some(*effort)),
                     "{harness}"
                 );
                 assert_eq!(staffing.launched("lead-1"), 1, "{harness}: launched with it");

@@ -1008,7 +1008,8 @@ export class TerminalsView {
           'Edit lead',
           'quiet-button',
           () => this.#onEditLead(entry.participant),
-          `Edit ${name}: what it leads and runs on, or remove it`,
+          // Says what Edit changes now: what it runs on is step 11d's, Remove step 10c's.
+          `Edit ${name}: what it leads${LATER.leadSwitch ? ' and runs on' : ''}${LATER.removal ? ', or remove it' : ''}`,
         ),
       )
       return group
