@@ -16,7 +16,7 @@ meant = "accept_brought_is_refused_unless_the_mark_names_this_task_and_this_resu
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "accept_brought_is_refused_unless_the_mark_names_this_task_and_this_result"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/copies/accept.rs"
-find = "        if marked != (Some(\"accept\".to_owned()), Some(brought.number), brought.result) {"
+find = "        if marked\n            != (\n                Some(\"accept\".to_owned()),\n                Some(brought.number),\n                brought.result,\n            )\n        {"
 replace = "        if marked.0.is_none() {"
 
 [[plant]]
@@ -61,7 +61,7 @@ meant = "an_accept_brings_the_copys_work_into_the_features_branch_and_not_the_pr
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "an_accept_brings_the_copys_work_into_the_features_branch_and_not_the_projects"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/copies/accept.rs"
-find = "                folder: feature.folder.as_deref().map_or_else(PathBuf::new, PathBuf::from),"
+find = "                folder: feature\n                    .folder\n                    .as_deref()\n                    .map_or_else(PathBuf::new, PathBuf::from),"
 replace = "                folder: main.clone(),"
 
 [[plant]]
