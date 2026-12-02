@@ -269,12 +269,19 @@ impl Adapter for ClaudeAdapter {
                     // writer, and the launch's further folders, can be approved in Claude's
                     // added-directory dialog. A further folder is the project's copies folder,
                     // which the engine gives a coordinator alone (`Launch::also`): a copy is
-                    // trusted as its project is (leads step 17b).
+                    // trusted as its project is (leads step 17b), where no repository holds the
+                    // folder; one inside a git work tree is the person's.
                     let mut added: Vec<String> = role
                         .windows(2)
                         .filter(|pair| pair[0] == "--add-dir")
                         .map(|pair| pair[1].clone())
-                        .chain(launch.also.iter().map(|folder| (*folder).to_owned()))
+                        .chain(
+                            launch
+                                .also
+                                .iter()
+                                .filter(|folder| !trust::in_a_repository(folder))
+                                .map(|folder| (*folder).to_owned()),
+                        )
                         .collect();
                     let real: Vec<String> = added
                         .iter()

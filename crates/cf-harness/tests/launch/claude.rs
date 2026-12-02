@@ -1117,3 +1117,34 @@ fn a_coordinators_further_folder_is_answered_in_the_added_directory_dialog_and_n
     let plain = window(&adapter, &Request::chief());
     assert_eq!(plain.toward_trust(&adding(given)), None);
 }
+
+#[test]
+fn a_further_folder_inside_a_git_work_tree_is_left_to_the_person() {
+    // A yes to a folder in a repository lets that repository's git settings run: the copies
+    // folder of a home kept in git, or of a CONSENSFLOW_HOME inside a checkout, is answered
+    // by the person, as the project's folder is where its repository's root is above it.
+    let home = Home::new();
+    let adapter = home.adapter();
+    for marker in ["folder", "file"] {
+        let made = tempfile::tempdir().unwrap();
+        let git = made.path().join(".git");
+        if marker == "folder" {
+            std::fs::create_dir(&git).unwrap();
+        } else {
+            std::fs::write(&git, "gitdir: elsewhere\n").unwrap();
+        }
+        let copies = made.path().join("home").join("copies").join("1-abcdef");
+        std::fs::create_dir_all(&copies).unwrap();
+        let given: &'static str = Box::leak(copies.to_string_lossy().into_owned().into_boxed_str());
+        let request = Request {
+            also: vec![given],
+            ..Request::chief()
+        };
+        let coordinator = window(&adapter, &request);
+        assert_eq!(
+            coordinator.toward_trust(&adding(given)),
+            None,
+            "a .git {marker} above {given}: answered"
+        );
+    }
+}

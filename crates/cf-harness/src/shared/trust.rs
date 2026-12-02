@@ -60,6 +60,22 @@ pub(crate) fn trusts(directory: &str) -> Trusts {
     }
 }
 
+/// Whether `folder` or a folder above it holds a `.git`, a file or a folder, as the folder is
+/// given or as the system names it: a yes to Claude Code's "Adding a new directory" for it lets
+/// that repository's git settings run, so it is the person's, as a project's folder whose
+/// repository's root is above it is ([`trusts`]).
+pub(crate) fn in_a_repository(folder: &str) -> bool {
+    let real = real_path(folder).ok();
+    [Some(folder.to_owned()), real]
+        .into_iter()
+        .flatten()
+        .any(|named| {
+            Path::new(&named)
+                .ancestors()
+                .any(|above| above.join(".git").symlink_metadata().is_ok())
+        })
+}
+
 /// The servers a `.mcp.json` names: none where it is not there, or is no JSON, which
 /// Claude Code reads as naming none.
 fn servers_in(file: &Path) -> Vec<String> {

@@ -41,6 +41,7 @@ replace = "            None => Trusts {\n                inside: true,\n        
 [[plant]]
 name = "leads trust: the folders are compared as written"
 meant = "a_project_chosen_through_a_link_is_trusted_in_its_copy"
+platforms = ["macos", "linux"]
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "trust::tests::copies::a_project_chosen_through_a_link_is_trusted_in_its_copy"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/copies.rs"
@@ -62,8 +63,8 @@ meant = "a_coordinators_further_folder_is_answered_in_the_added_directory_dialog
 runs = [["cargo", "test", "--offline", "-p", "cf-harness", "--test", "launch", "a_coordinators_further_folder_is_answered_in_the_added_directory_dialog_and_no_other_folder_is"]]
 [[plant.edit]]
 file = "crates/cf-harness/src/claude/adapter.rs"
-find = "                        .chain(launch.also.iter().map(|folder| (*folder).to_owned()))\n"
-replace = ""
+find = "                                .map(|folder| (*folder).to_owned()),\n"
+replace = "                                .map(|_| String::new()),\n"
 
 [[plant]]
 name = "leads trust: any added directory is answered"
@@ -73,3 +74,22 @@ runs = [["cargo", "test", "--offline", "-p", "cf-harness", "--test", "launch", "
 file = "crates/cf-harness/src/claude/trust.rs"
 find = "    if path.is_empty() || !allowed.iter().any(|expected| path_matches(path, expected)) {\n"
 replace = "    if path.is_empty() {\n"
+
+[[plant]]
+name = "leads trust: the folders are compared as written, on Windows"
+meant = "a_project_named_in_windows_other_forms_is_trusted_in_its_copy"
+platforms = ["windows"]
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "trust::tests::copies::a_project_named_in_windows_other_forms_is_trusted_in_its_copy"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies.rs"
+find = "                match (std::fs::canonicalize(root), std::fs::canonicalize(chosen)) {\n"
+replace = "                match (Ok::<_, ()>(root), Ok::<_, ()>(chosen)) {\n"
+
+[[plant]]
+name = "leads trust: a copies folder inside a git work tree is answered"
+meant = "a_further_folder_inside_a_git_work_tree_is_left_to_the_person"
+runs = [["cargo", "test", "--offline", "-p", "cf-harness", "--test", "launch", "a_further_folder_inside_a_git_work_tree_is_left_to_the_person"]]
+[[plant.edit]]
+file = "crates/cf-harness/src/claude/adapter.rs"
+find = "                                .filter(|folder| !trust::in_a_repository(folder))\n"
+replace = ""
