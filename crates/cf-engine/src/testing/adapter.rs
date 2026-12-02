@@ -418,10 +418,17 @@ impl FakeAdapter {
     /// naming the question's choices where a line holds one of the three or
     /// `TRUST_QUOTED`: a conversation that quotes them.
     pub fn asks_to_trust(&self, folder: &str, inside: bool) {
+        self.asks_to_trust_below(folder, inside, None);
+    }
+
+    /// The same, a folder above the window's (`servers_above`) naming servers of its own
+    /// in its `.mcp.json`, which the dialog of new servers asks of with the project's
+    /// ([`TRUST_SERVERS`](super::TRUST_SERVERS)).
+    pub fn asks_to_trust_below(&self, folder: &str, inside: bool, servers_above: Option<&str>) {
         *self.trusts.borrow_mut() = Some(Trusts {
             folder: folder.to_owned(),
             inside,
-            servers_above: None,
+            servers_above: servers_above.map(str::to_owned),
         });
     }
 

@@ -187,6 +187,14 @@ pub(crate) fn copies_folder(root: &std::path::Path, project: &ProjectView) -> Pa
     root.join(format!("{}-{hex}", project.id))
 }
 
+/// A window's copy, as the trust its harness asks of reads it (D1a decision 21).
+pub(crate) struct InCopy {
+    /// The copy's folder, where the window works.
+    pub(crate) folder: String,
+    /// Whether a yes to its harness's question there trusts no more than the project's folder.
+    pub(crate) as_project: bool,
+}
+
 impl Dispatcher {
     /// The folder a window of `participant` works in, resolved once, before its first use: its
     /// session's copy, made ready, or the project's folder (D1a decision 20). `task` is the one
@@ -219,6 +227,49 @@ impl Dispatcher {
         // neither makes it nor starts from it before that.
         self.require_features_made(copy)?;
         make::Making::new(self, project).ready(copy, task).await
+    }
+
+    /// The copy `participant`'s window works in, where its session has one this ledger made of
+    /// `project`'s repository, and whether a yes that trusts `root` there trusts no more than the
+    /// project's folder: `root` is the project's folder, both as the system names them (D1a
+    /// decision 21; copy-per-task's question 5, the owner's: a copy is trusted as its project is).
+    /// Any other root is not, whatever the harness's adapter said of it: another repository's,
+    /// or a folder above the project's. None where the window works in the project's folder,
+    /// whose questions are answered as they always were.
+    pub(crate) async fn in_copy(
+        &self,
+        project: &ProjectView,
+        participant: &ParticipantView,
+        root: &str,
+    ) -> Result<Option<InCopy>, EngineError> {
+        if participant.copy.is_none() {
+            return Ok(None);
+        }
+        let row = {
+            let ledger = self.seams.ledger.borrow();
+            match ledger.participant_copy(participant.id)? {
+                Some(copy) => ledger.copy(copy)?,
+                None => return Ok(None),
+            }
+        };
+        let folder = match (row.folder, row.made_at) {
+            (Some(folder), Some(_)) if row.project_id == project.id => folder,
+            _ => return Ok(None),
+        };
+        // Read off the engine's thread: a folder that stops answering holds no other window
+        // (T-2232). One that cannot be named trusts nothing.
+        let (root, chosen) = (PathBuf::from(root), PathBuf::from(&project.directory));
+        let as_project = carry::apart(&*self.seams.copies, move || {
+            Ok(
+                match (std::fs::canonicalize(root), std::fs::canonicalize(chosen)) {
+                    (Ok(root), Ok(chosen)) => root == chosen,
+                    _ => false,
+                },
+            )
+        })
+        .await
+        .unwrap_or(false);
+        Ok(Some(InCopy { folder, as_project }))
     }
 
     /// The refusal of a path inside the project, where a copy or its folder would go.
