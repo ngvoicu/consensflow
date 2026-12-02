@@ -203,8 +203,8 @@ meant = "a_sibling_lead_and_the_chief_are_refused_every_decision_on_a_lead_s_tas
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_deciders::"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/tasks/finishing.rs"
-find = "        let author = store.participant_by_handle(project_id, by)?;\n        let task = store.task_row(project_id, number)?;\n        require_decider_by(store, project_id, &task, by, \"accept\")?;\n"
-replace = "        let author = store.participant_by_handle(project_id, by)?;\n        let task = store.task_row(project_id, number)?;\n"
+find = "    let author = store.participant_by_handle(project_id, by)?;\n    let task = store.task_row(project_id, number)?;\n    require_decider_by(store, project_id, &task, by, \"accept\")?;\n"
+replace = "    let author = store.participant_by_handle(project_id, by)?;\n    let task = store.task_row(project_id, number)?;\n"
 
 [[plant]]
 name = "leads deciders: a reopen is not checked in the write"
