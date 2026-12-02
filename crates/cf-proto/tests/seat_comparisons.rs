@@ -56,7 +56,10 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("app/ui/core/app.js", "focus: 'chief',", 1, "page: a handle or a label, no role"),
     ("app/ui/core/app.js", "state.focus = 'chief'", 4, "page: a handle or a label, no role"),
     ("app/ui/core/app.js", "if (!lanes.some((lane) => lane.participant.handle === state.focus)) state.focus = 'chief'", 1, "page: a handle or a label, no role"),
-    ("app/ui/core/board.js", "element('span', 'strip-number', 'chief'),", 1, "page: a handle or a label, no role"),
+    ("app/ui/core/board.js", "element('span', 'strip-number', lead ? leadName(participant).toLowerCase() : 'chief'),", 1, "page: a handle or a label, no role"),
+    ("app/ui/core/dialogs.js", "{ fields = 'chief', who = { a: 'the chief', its: \"the chief's\" }, switchHelp = true } = {},", 1, "page: the prefix of a form's field names (chiefHarness), no role"),
+    ("app/ui/core/lead-dialog.js", "fields: 'lead',", 1, "page: the prefix of a form's field names (leadHarness), no role"),
+    ("app/ui/core/leads.js", "export const CHIEF_HUE = 'chief'", 1, "page: the chief's colour, a token of the page's styles, no role"),
 ];
 
 /// The folders and files the scan skips by name's convention (`tests`, `migrations`, `target`,

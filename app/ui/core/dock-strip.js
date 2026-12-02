@@ -72,13 +72,13 @@ export class DockStrip {
   }
 
   /**
-   * The cards now in the row, in its order: `{ card, name, label }`, the label being the short
-   * one its chip shows.
+   * The cards now in the row, in its order: `{ card, name, label, hue }`, the label being the
+   * short one its chip shows, and the hue a seat's colour where the project has leads.
    */
   update(cards) {
     this.#cards = cards
     if (this.#map === null) return
-    const chips = cards.map(({ card, name, label }) => {
+    const chips = cards.map(({ card, name, label, hue }) => {
       let chip = this.#chips.get(card)
       if (chip === undefined) {
         chip = element('button', 'dock-chip')
@@ -92,6 +92,8 @@ export class DockStrip {
       }
       chip.setAttribute('aria-label', `Go to ${name}'s terminal`)
       chip.dataset.name = name
+      if (hue === undefined) delete chip.dataset.hue
+      else chip.dataset.hue = hue
       chip.lastElementChild.textContent = label
       return chip
     })
