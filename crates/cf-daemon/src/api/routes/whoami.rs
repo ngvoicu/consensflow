@@ -1,7 +1,7 @@
-//! `GET /api/whoami`: who the window is: its project, its participant, and the
-//! task it has in progress.
+//! `GET /api/whoami`: who the window is: its project, its participant, the copy it works in
+//! where it works in one, and the task it has in progress.
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use super::{Answer, Caller, Context, Failure, Request};
 use crate::api::views::{value, TaskSummary};
@@ -11,25 +11,50 @@ pub(super) async fn handle(
     caller: &Caller,
     _request: Request,
 ) -> Result<Answer, Failure> {
-    let task = context
-        .ledger
-        .borrow()
-        .active_task(caller.participant.id, false)?;
-    Ok(Answer::ok(json!({
-        "project": {
+    let (task, copy) = {
+        let ledger = context.ledger.borrow();
+        let task = ledger.active_task(caller.participant.id, false)?;
+        // The copy the window works in, where its session has one made: named beside the
+        // project's folder (D1a decision 22). A window in the project's folder is told as before.
+        let copy = match caller.participant.copy {
+            Some(_) => match ledger.participant_copy(caller.participant.id)? {
+                Some(copy) => Some(ledger.copy(copy)?),
+                None => None,
+            },
+            None => None,
+        };
+        (task, copy.filter(|copy| copy.made_at.is_some()))
+    };
+    let mut answer = Map::new();
+    answer.insert(
+        "project".to_owned(),
+        json!({
             "id": caller.project.id,
             "name": caller.project.name,
             "directory": caller.project.directory,
-        },
-        "participant": {
+        }),
+    );
+    answer.insert(
+        "participant".to_owned(),
+        json!({
             "handle": caller.participant.handle,
             "role": caller.participant.role,
-        },
-        "task": match &task {
+        }),
+    );
+    if let Some(copy) = copy {
+        answer.insert(
+            "copy".to_owned(),
+            json!({ "folder": copy.folder, "branch": copy.branch }),
+        );
+    }
+    answer.insert(
+        "task".to_owned(),
+        match &task {
             Some(thread) => value(&TaskSummary::from(&thread.task))?,
             None => Value::Null,
         },
-    })))
+    );
+    Ok(Answer::ok(Value::Object(answer)))
 }
 
 #[cfg(test)]
