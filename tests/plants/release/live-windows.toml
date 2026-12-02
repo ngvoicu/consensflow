@@ -248,8 +248,9 @@ find = """            process.link = Link::Created {
                 by,
                 described: Some(parent),
                 held: both_held,
+                jobs,
             };"""
-replace = "            let _ = (by, parent, both_held);"
+replace = "            let _ = (by, parent, both_held, jobs);"
 
 [[plant]]
 name = "live windows: Git Bash is asked of every process whose parent runs"

@@ -93,6 +93,7 @@ pub(super) fn name(harness: Harness) -> &'static str {
         Harness::Pi => "Pi",
         Harness::Devin => "Devin",
         Harness::Muse => "Muse Code",
+        Harness::Agy => "agy",
     }
 }
 
@@ -105,6 +106,8 @@ fn feed(harness: Harness) -> &'static str {
         Harness::Devin => "https://static.devin.ai/cli/current/manifest.json",
         // The manifest of the channel its launcher follows; read by [`muse_source`].
         Harness::Muse => MUSE_CHANNELS,
+        // agy updates itself (`agy update`) from a feed ConsensFlow does not read.
+        Harness::Agy => "",
     }
 }
 
@@ -114,7 +117,7 @@ fn npm_package(harness: Harness) -> Option<&'static str> {
         Harness::Claude => Some("@anthropic-ai/claude-code"),
         Harness::Codex => Some("@openai/codex"),
         Harness::Pi => Some("@earendil-works/pi-coding-agent"),
-        Harness::Devin | Harness::Muse => None,
+        Harness::Devin | Harness::Muse | Harness::Agy => None,
     }
 }
 
@@ -159,7 +162,7 @@ fn own_installer(harness: Harness) -> &'static [(Place, &'static [&'static str])
         ],
         Harness::Devin => &[(Place::Folder("/devin/cli/"), &["update"])],
         // Muse's launcher updates itself ([`muse_source`]).
-        Harness::Claude | Harness::Muse => &[],
+        Harness::Claude | Harness::Muse | Harness::Agy => &[],
     }
 }
 

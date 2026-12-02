@@ -14,10 +14,10 @@
 //! harnesses those are: the ones that are installed here, and the ones that are
 //! not.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use cf_base::env::Env;
-use cf_proto::agents::Harness;
+use cf_proto::agents::{stand_in_mark, Harness};
 use serde::Serialize;
 
 use crate::pi::paths::agent_dir;
@@ -26,12 +26,13 @@ use crate::shared::paths::{home, set};
 /// Every harness, in the order Node's harness list had them: the order
 /// detection answers in and the Harnesses page lists its rows in. It is not
 /// [`Harness::ALL`]'s, the roster's.
-const DETECTION_ORDER: [Harness; 5] = [
+const DETECTION_ORDER: [Harness; 6] = [
     Harness::Devin,
     Harness::Claude,
     Harness::Codex,
     Harness::Pi,
     Harness::Muse,
+    Harness::Agy,
 ];
 
 /// A harness whose CLI is installed here, as `detectHarnesses` lists it.
@@ -55,6 +56,9 @@ fn locations(harness: Harness) -> &'static [&'static [&'static str]] {
         // Muse's installer (`install.sh`): its launcher and the binaries it runs, in
         // `.local/bin` on macOS and Linux. On Windows it is elsewhere ([`windows_programs`]).
         Harness::Muse => &[&[".local", "bin"]],
+        // agy 1.5.13 installed itself in `.local/bin` on macOS; on Windows it is elsewhere
+        // ([`windows_programs`]).
+        Harness::Agy => &[&[".local", "bin"]],
     }
 }
 
@@ -94,19 +98,26 @@ fn npm_global(env: &Env) -> Option<PathBuf> {
     Some(PathBuf::from(set(env, "APPDATA")?).join("npm"))
 }
 
-/// The folder a harness's own installer puts its CLI in on Windows, outside the home,
-/// which only Muse has: `%LOCALAPPDATA%\Programs\muse` (`install.ps1`), holding the
-/// `muse.cmd` that starts its launcher. It comes from the `LOCALAPPDATA` of the
-/// environment given; one that is missing or empty adds nothing, and so does any other
-/// system and any other harness.
+/// The folder a harness's own installer puts its CLI in on Windows, outside the home: Muse's
+/// `%LOCALAPPDATA%\Programs\muse` (`install.ps1`), holding the `muse.cmd` that starts its
+/// launcher, and agy's `%LOCALAPPDATA%\agy\bin` (its `agy.exe`, seen on agy 1.5.14, T-2523). It
+/// comes from the `LOCALAPPDATA` of the environment given; one that is missing or empty adds
+/// nothing, and so does any other system and any other harness.
 fn windows_programs(harness: Harness, env: &Env) -> Option<PathBuf> {
-    if harness != Harness::Muse || !env.on_windows() {
+    const FOLDERS: [(Harness, &[&str]); 2] = [
+        (Harness::Muse, &["Programs", "muse"]),
+        (Harness::Agy, &["agy", "bin"]),
+    ];
+    let below = FOLDERS.iter().find(|(named, _)| *named == harness)?.1;
+    if !env.on_windows() {
         return None;
     }
     Some(
-        PathBuf::from(set(env, "LOCALAPPDATA")?)
-            .join("Programs")
-            .join("muse"),
+        below
+            .iter()
+            .fold(PathBuf::from(set(env, "LOCALAPPDATA")?), |folder, part| {
+                folder.join(part)
+            }),
     )
 }
 
@@ -160,18 +171,48 @@ fn managed(harness: Harness, env: &Env) -> Vec<PathBuf> {
 /// CLI is found where one was: a Pi in npm's folder is still the Pi found when
 /// a managed one is there too.
 pub fn harness_path(harness: Harness, env: &Env) -> Option<PathBuf> {
+    harness_path_on(harness, env, std::env::consts::OS)
+}
+
+/// [`harness_path`] on the system `os` (`std::env::consts::OS`), whose rows of the gate of
+/// [`Harness::unavailable_on`] hold.
+fn harness_path_on(harness: Harness, env: &Env, os: &str) -> Option<PathBuf> {
     let command = harness.as_str();
-    cf_process::on_search_path(command, env).or_else(|| {
+    let found = cf_process::on_search_path(command, env).or_else(|| {
         let folders = homed(harness, env).into_iter().chain(npm_global(env));
         let folders = folders.chain(windows_programs(harness, env));
         let folders = folders.chain(env.tool_folders().iter().cloned());
         let folders = folders.chain(managed(harness, env));
         cf_process::find_in(command, folders, env)
-    })
+    });
+    if harness.unavailable_on(os).is_some() {
+        return found.filter(|launcher| stands_in(harness, launcher, env));
+    }
+    found
+}
+
+/// Whether `launcher` is the rig's stand-in for `harness`, which alone lifts the gate of
+/// [`Harness::unavailable`] (a harness is offered on a system once its live check has passed
+/// there; **the seam for that check is [`Harness::unavailable`]'s one table**, `NOT_OFFERED` in
+/// `cf-proto/src/agents.rs`: a run that has passed it takes its row out). A variable in the
+/// environment is no proof: an installation's environment may carry one (set or empty, a shell's
+/// export) and its own launcher may run the very program it names (T-1903, 16; T-1929, 16). What
+/// the rig does and an installation never does is write a mark beside the launcher it seats
+/// ([`stand_in_mark`]) that names the program, which is also the one the variable names and
+/// which exists.
+fn stands_in(harness: Harness, launcher: &Path, env: &Env) -> bool {
+    let Some(variable) = harness.stand_in_variable() else {
+        return false;
+    };
+    let Some(program) = env.path(variable).filter(|program| program.is_file()) else {
+        return false;
+    };
+    std::fs::read_to_string(stand_in_mark(launcher))
+        .is_ok_and(|named| named.trim() == program.to_string_lossy())
 }
 
 /// All supported harnesses, whether installed or not (`knownHarnesses`).
-pub fn known_harnesses() -> [Harness; 5] {
+pub fn known_harnesses() -> [Harness; 6] {
     DETECTION_ORDER
 }
 
@@ -200,9 +241,19 @@ pub fn detect_harnesses(env: &Env) -> Vec<Detected> {
 /// The program a window of `harness` opens on: its CLI's absolute path here, or
 /// the refusal that names it.
 pub(crate) fn executable(harness: Harness, env: &Env) -> Result<String, String> {
-    harness_path(harness, env)
+    executable_on(harness, env, std::env::consts::OS)
+}
+
+/// [`executable`] on the system `os` (`std::env::consts::OS`).
+fn executable_on(harness: Harness, env: &Env, os: &str) -> Result<String, String> {
+    harness_path_on(harness, env, os)
         .map(|path| path.to_string_lossy().into_owned())
-        .ok_or_else(|| format!("{} is not installed on this machine", harness.as_str()))
+        .ok_or_else(|| {
+            harness.unavailable_on(os).map_or_else(
+                || format!("{} is not installed on this machine", harness.as_str()),
+                str::to_owned,
+            )
+        })
 }
 
 #[cfg(test)]

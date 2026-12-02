@@ -334,6 +334,7 @@ impl PaneTable {
             .then(|| Arc::new(Journal::new((size.rows, size.cols))));
         #[cfg(target_os = "macos")]
         let tree;
+        let job_name: Option<String>;
         let (pid, screen, ended, terminal, counts) = {
             let mut panes = self.lock_panes()?;
             let pane = panes
@@ -344,6 +345,15 @@ impl PaneTable {
             #[cfg(target_os = "macos")]
             {
                 tree = pane.process_tree.clone();
+            }
+            // The window's job's name, which the open says (Windows only).
+            #[cfg(windows)]
+            {
+                job_name = Some(pane.job.name().to_owned());
+            }
+            #[cfg(not(windows))]
+            {
+                job_name = None;
             }
             (
                 pane.child.process_id(),
@@ -396,6 +406,7 @@ impl PaneTable {
         Ok(StreamedPane {
             key,
             pid,
+            job: job_name,
             output,
             screen,
             counts,

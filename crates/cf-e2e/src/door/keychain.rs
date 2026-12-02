@@ -25,7 +25,7 @@ use crate::process::{own_var, Ran, Run};
 use crate::{Error, Result};
 
 /// The Keychain's utility, which no other start of the kit's starts.
-const UTILITY: &str = "/usr/bin/security";
+pub(crate) const UTILITY: &str = "/usr/bin/security";
 
 /// `/usr/bin/security` with `args`, the machine's variables and the account's home by name. A
 /// stand-in cannot reach the real program: an accidental call fails naming its caller.

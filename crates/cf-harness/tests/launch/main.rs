@@ -8,6 +8,8 @@
 // The goldens' own reading: a failure in it is the test's.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[cfg(unix)]
+mod agy;
 mod claude;
 mod codex;
 mod coverage;

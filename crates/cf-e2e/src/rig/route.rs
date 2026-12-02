@@ -86,6 +86,8 @@ pub(super) struct Root {
     pub generation: Value,
     /// None where the host said no process, or it had gone by the time it was read.
     pub identity: Option<Identity>,
+    /// The name of the window's job, where the host said one (Windows').
+    pub job: Option<String>,
 }
 
 /// What a window printed: the last [`KEPT`] bytes of it or so, from the start of a line,
@@ -142,6 +144,7 @@ fn root_of(frame: &Value, read: impl FnOnce(u32) -> Option<Identity>) -> Option<
         id: body["id"].clone(),
         generation: body["generation"].clone(),
         identity: pid.and_then(read),
+        job: body["job"].as_str().map(str::to_owned),
     })
 }
 
@@ -734,6 +737,12 @@ impl Shared {
             let mut seen = self.seen();
             seen.host += 1;
             if let Some(root) = root {
+                // The window's job is what proves a process of it on Windows: a reading of the
+                // machine's table asks it (`descent::with_jobs`). A window whose answer named no
+                // job is recorded too, and nothing under it is proved.
+                if let Some(identity) = root.identity {
+                    crate::live::members::saw_window(identity, root.job.as_deref());
+                }
                 seen.roots.push(root);
             }
             if frame["kind"] == "res" {
@@ -1635,11 +1644,13 @@ mod tests {
                     id: json!("p1-chief"),
                     generation: json!(1),
                     identity: ThisMachine.identity(own).unwrap(),
+                    job: None,
                 },
                 Root {
                     id: json!("p1-zeus"),
                     generation: json!(1),
                     identity: None,
+                    job: None,
                 },
             ]
         );

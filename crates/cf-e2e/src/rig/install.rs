@@ -121,6 +121,9 @@ pub(super) fn environment(
             ("CF_TEST_CODEX_THREADS".to_owned(), "unique".to_owned()),
         ]);
     }
+    if let Some(agy) = &config.agy {
+        env.push(("CF_TEST_AGY".to_owned(), text(agy)));
+    }
     if let Some(devin) = &config.devin {
         env.push(("CF_TEST_DEVIN".to_owned(), text(devin)));
         // A run of the suite on another Devin's wire log (T-1417): the shape the test's own
@@ -326,6 +329,28 @@ pub(super) fn write_fake_install(
     if let Some(devin) = &config.devin {
         write_shim(&own, "devin", "CF_TEST_DEVIN", devin)?;
     }
+    if let Some(agy) = &config.agy {
+        // The daemon's own reads of agy go through the shim too, past the window's door: a
+        // real agy of the kit's must be the confined one (T-2495).
+        crate::door::confinement_held(&crate::door::program_in(agy, &[]), agy, &[])
+            .map_err(Error::Daemon)?;
+        if cfg!(windows) {
+            // agy is a native program, which no stand-in's own-file-first shim fits: the daemon
+            // starts the program alone, as it reads a shim that quotes one (`cf_process`).
+            let shim = own.join(stand_in::program_name("agy"));
+            crate::door::write_executable(
+                &shim,
+                format!("@echo off\r\n\"{}\" %*\r\n", agy.display()),
+            )?;
+            crate::door::register_shim(&shim, None, agy);
+        } else {
+            write_shim(&own, "agy", "CF_TEST_AGY", agy)?;
+        }
+        // The mark that says this launcher is the rig's, which alone lifts agy's gate
+        // (`cf_proto::agents::stand_in_mark`).
+        let launcher = own.join(stand_in::program_name("agy"));
+        crate::door::write(stand_in_mark(&launcher), agy.to_string_lossy().into_owned())?;
+    }
     if let Some(codex) = &config.codex {
         write_shim(&system, "codex", "CF_TEST_CODEX", codex)?;
     }
@@ -359,6 +384,16 @@ pub(super) fn write_fake_install(
         None => {}
     }
     Ok(fake_bin)
+}
+
+/// What follows a stand-in launcher's name for the file that marks it as the rig's own
+/// (`cf_proto::agents::STAND_IN_MARK`, which a test of this file holds it to).
+const STAND_IN_MARK: &str = ".cf-stand-in";
+
+pub(crate) fn stand_in_mark(launcher: &Path) -> PathBuf {
+    let mut mark = launcher.as_os_str().to_owned();
+    mark.push(STAND_IN_MARK);
+    PathBuf::from(mark)
 }
 
 /// The folder of the rig's own commands under `root`: its stand-ins, and the launcher of a
@@ -477,6 +512,15 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
+
+    #[test]
+    fn the_stand_in_mark_is_the_one_the_product_looks_for() {
+        let launcher = Path::new("/a/bin/agy");
+        assert_eq!(
+            stand_in_mark(launcher),
+            cf_proto::agents::stand_in_mark(launcher)
+        );
+    }
 
     fn config() -> Config {
         Config::new("/the/stand-in").var("CF_TEST_QUOTA_OUT", "worker")
@@ -910,6 +954,26 @@ mod tests {
         assert!(!root.path().join("consensflow/agents.json").exists());
         assert_eq!(roster["agents"][0]["id"], "chief");
         assert_eq!(roster["agents"][1]["model"], "fake");
+    }
+
+    /// The daemon of a rig reads agy through the rig's launcher, past the window's door: a rig
+    /// given the kit's copy of agy outside its confinement is not made, one given the confined
+    /// launcher is.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_rig_seating_agy_outside_its_confinement_is_not_made() {
+        let folder = crate::door::made("cf-test-").unwrap();
+        let owner = folder.path().join("agy-stand-in");
+        crate::door::write_executable(&owner, "#!/bin/sh\n").unwrap();
+        let (copy, started) = crate::live::agy_home::own_copy(&owner).unwrap();
+        let rig = |agy: PathBuf| {
+            let root = crate::door::made("cf-test-").unwrap();
+            write_fake_install(root.path(), &Config::new("/the/stand-in").agy(agy), &[]).map(drop)
+        };
+        let bare = copy.path().join(crate::live::agy_home::PROGRAM);
+        let said = rig(bare).unwrap_err().to_string();
+        assert!(said.contains("only way the kit starts agy"), "{said}");
+        rig(started).unwrap();
     }
 
     /// A rig with a stand-in Devin keeps Devin's folders in its own home, over the machine's a

@@ -27,6 +27,7 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("crates/cf-daemon/src/page/projects.rs", "\"chief\".to_owned(),", 1, "creation: the request's key for the chief's pick"),
     ("crates/cf/src/board/task.rs", "body.insert(\"lead\".into(), lead.into());", 1, "request: the field --lead names a lead in, no role"),
     ("crates/cf-engine/src/arrival.rs", "None => \"chief\".to_owned(),", 1, "address: the chief as an unproven arrival's recipient where no coordinator window was it"),
+    ("crates/cf-engine/src/arrival.rs", ".unwrap_or_else(|| \"chief\".to_owned());", 1, "agy's held-receipt notice: the requester else the chief"),
     ("crates/cf-engine/src/chief_switch.rs", "to: \"chief\".to_owned(),", 2, "address: the chief as a note or question's recipient"),
     ("crates/cf-engine/src/roles/chief.rs", "marked_part(LEAD, \"lead\", slot)", 1, "argument: the marker's role word handed to a text helper"),
     ("crates/cf-engine/src/roles/news.rs", "with_staff_rules(String::new(), \"chief\", Some(now))", 1, "argument: the role word handed to a text helper"),
