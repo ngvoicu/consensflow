@@ -21,8 +21,14 @@ use crate::door::AGY_CONVERSATION_FOLDERS as CONVERSATION_FOLDERS;
 use crate::process::Run;
 use crate::{Error, Result};
 
-/// The name of the copy of agy's program in the kit's folder; `agy` there is the launcher.
-pub const PROGRAM: &str = "agy-program";
+/// The name of the copy of agy's program in the kit's folder; `agy` there is the launcher, on
+/// Windows the copy itself (`agy.exe`: a program there is found by its extension, and agy starts
+/// as a native program, so it needs no launcher of a script's kind).
+pub const PROGRAM: &str = if cfg!(windows) {
+    "agy.exe"
+} else {
+    "agy-program"
+};
 
 /// The name of the file that runs the copy under what denies it the Keychain's utility, on a
 /// Mac ([`confined_launcher`]).
@@ -191,22 +197,33 @@ pub fn own_copy(owner: &Path) -> Result<(crate::door::Made, PathBuf)> {
     )?;
     #[cfg(not(target_os = "macos"))]
     let started = copy.clone();
+    // On Windows the copy is the launcher: `agy.exe` in the folder, with the mark beside it that
+    // names it. Nothing runs it under a confinement there (no sandbox of the kind a Mac has), and
+    // its program is the one the variable names.
+    #[cfg(windows)]
+    crate::door::write(
+        crate::rig::stand_in_mark(&copy),
+        started.to_string_lossy().into_owned(),
+    )?;
     // The launcher the product's daemon finds as `agy` there: a script that runs the program by
     // the variable the rig's stand-ins use, with the mark beside it that names that program, which
     // is how the product tells the kit's own launcher from an installation's (a variable alone
     // lifts nothing, T-1903 finding 16).
-    let launcher = folder.path().join("agy");
-    crate::door::write_executable(
-        &launcher,
-        format!("#!/bin/sh\nexec \"${LAUNCHER_VARIABLE}\" \"$@\"\n"),
-    )?;
-    crate::door::write(
-        crate::rig::stand_in_mark(&launcher),
-        started.to_string_lossy().into_owned(),
-    )?;
-    // It starts agy too: the door follows it to what its variable names, as it follows a rig's
-    // shim, so a start of it is held to agy's switches and confinement (T-2511, 6).
-    crate::door::register_shim(&launcher, Some(LAUNCHER_VARIABLE), &started);
+    #[cfg(not(windows))]
+    {
+        let launcher = folder.path().join("agy");
+        crate::door::write_executable(
+            &launcher,
+            format!("#!/bin/sh\nexec \"${LAUNCHER_VARIABLE}\" \"$@\"\n"),
+        )?;
+        crate::door::write(
+            crate::rig::stand_in_mark(&launcher),
+            started.to_string_lossy().into_owned(),
+        )?;
+        // It starts agy too: the door follows it to what its variable names, as it follows a
+        // rig's shim, so a start of it is held to agy's switches and confinement (T-2511, 6).
+        crate::door::register_shim(&launcher, Some(LAUNCHER_VARIABLE), &started);
+    }
     Ok((folder, started))
 }
 
@@ -250,22 +267,105 @@ fn confined_launcher(folder: &Path, program: &Path, denied: &Path) -> Result<Pat
     Ok(launcher)
 }
 
-/// Whether agy, the program `program`, is signed in on `kept` as its own `HOME`: what `agy
-/// models` says there, which lists models only for a signed-in agy and says "Please sign in to
-/// view available models" otherwise (1.5.13). The login is never opened; nothing of the owner's
-/// home is looked at.
+/// The variables that name the kept home `kept` to agy, in every start of it that reads the
+/// home (the signed-in look, the version read, a model read): `HOME`, and on Windows the profile
+/// agy finds its home by (`USERPROFILE`, with its two halves, which the process builder would
+/// otherwise fill from scratch for a folder it did not make: T-2524, 1).
+pub fn home_vars(kept: &Path) -> Vec<(&'static str, String)> {
+    home_vars_on(kept, cfg!(windows))
+}
+
+/// [`home_vars`] for a program of the system `windows` says (what the tests ask on any system).
+pub fn home_vars_on(kept: &Path, windows: bool) -> Vec<(&'static str, String)> {
+    let text = |path: &Path| path.to_string_lossy().into_owned();
+    let mut vars = vec![("HOME", text(kept))];
+    if windows {
+        vars.push(("USERPROFILE", text(kept)));
+        if let Some((drive, path)) = crate::standin_process::drive_and_path(kept) {
+            vars.push(("HOMEDRIVE", drive));
+            vars.push(("HOMEPATH", path));
+        }
+    }
+    vars
+}
+
+/// What `agy models` printed says agy is signed in: it lists models, a row each (`slug<TAB>label`),
+/// and does not ask to sign in.
+fn lists_models(output: &str, stdout: &str) -> bool {
+    stdout.lines().any(|line| line.contains('\t')) && !output.to_lowercase().contains("sign in")
+}
+
+/// Whether agy, the program `program`, is signed in on `kept` as its own home ([`home_vars`]):
+/// what `agy models` says there, which lists models only for a signed-in agy and says "Please
+/// sign in to view available models" otherwise (1.5.13). The login is never opened; nothing of the
+/// owner's home is looked at. A program that cannot be started, or that fails with no word about
+/// signing in, is an error and no "not signed in": the person is not sent to sign in again for it.
 pub fn signed_in(program: &Path, kept: &Path) -> Result<bool> {
     crate::door::kept::register(kept)?;
     let ran = Run::harness("agy", program)
         .arg("models")
-        .var("HOME", kept)
+        .vars(home_vars(kept))
         .limit(Duration::from_secs(60))
-        .run();
-    Ok(ran.is_ok_and(|ran| {
-        ran.code == Some(0)
-            && !ran.stdout.trim().is_empty()
-            && !ran.output().to_lowercase().contains("sign in")
-    }))
+        .run()?;
+    if lists_models(&ran.output(), &ran.stdout) && ran.code == Some(0) {
+        return Ok(true);
+    }
+    if ran.output().to_lowercase().contains("sign in") {
+        return Ok(false);
+    }
+    Err(Error::Daemon(format!(
+        "agy models did not list models and did not ask to sign in (exit {:?}): {}",
+        ran.code,
+        ran.output().lines().next().unwrap_or("")
+    )))
+}
+
+/// Whether the program `program` carries the word that keeps its login in a file
+/// ([`super::launcher::AGY_LOGIN_IN_FILE`]): a string of agy's binary, read as bytes, never run
+/// and never a login. The guard of the kit's runs on Windows (T-2523): there agy's login is the
+/// Credential Manager's, which no program can be denied, and the one thing that keeps agy off it
+/// is the program honouring that variable. agy 1.5.14 has no such word and 1.5.21 has it; a
+/// program without it is refused, wherever it runs.
+pub fn knows_file_login(program: &Path) -> Result<bool> {
+    use std::io::Read as _;
+    let word = super::launcher::AGY_LOGIN_IN_FILE.0.as_bytes();
+    let mut file = Account::this()
+        .program(program, Purpose::Guard)
+        .open()
+        .map_err(|source| Error::File {
+            action: "read",
+            path: program.to_path_buf(),
+            source,
+        })?;
+    let mut held: Vec<u8> = Vec::new();
+    let mut chunk = vec![0_u8; 1 << 20];
+    loop {
+        let got = file.read(&mut chunk).map_err(|source| Error::File {
+            action: "read",
+            path: program.to_path_buf(),
+            source,
+        })?;
+        if got == 0 {
+            return Ok(false);
+        }
+        held.extend_from_slice(&chunk[..got]);
+        if held.windows(word.len()).any(|window| window == word) {
+            return Ok(true);
+        }
+        // What may begin the word at the end of this chunk is kept for the next.
+        let keep = held.len().min(word.len() - 1);
+        held.drain(..held.len() - keep);
+    }
+}
+
+/// Why no run starts on agy's program `program`, which does not know the word that keeps its login
+/// in a file ([`knows_file_login`]).
+pub fn without_file_login(program: &Path) -> String {
+    format!(
+        "{} does not carry {}, the word that keeps agy's login in a file of its home: on Windows its login would be the Credential Manager's, which the kit cannot keep it from; update agy (`agy update`) and run again",
+        program.display(),
+        super::launcher::AGY_LOGIN_IN_FILE.0
+    )
 }
 
 /// The entries of the conversation folders of `kept` (`folder/name`), as they are now. A folder
@@ -320,19 +420,20 @@ pub fn clear_since(
         .collect())
 }
 
-/// What the person types to make `home` and sign agy in on it (Google OAuth, then `/exit`): in
-/// a terminal on the Mac, in PowerShell on Windows. The login goes to a file of that home
-/// ([`super::launcher::AGY_LOGIN_IN_FILE`]), and on a Mac agy runs where it cannot run
-/// `/usr/bin/security`, as the kit's own starts of it do.
-pub fn sign_in(home: &Path) -> String {
+/// What the person types to make `home` and sign agy in on it with `program` (Google OAuth, then
+/// `/exit`): in a terminal on the Mac, in PowerShell on Windows. It looks for the word that keeps
+/// agy's login in a file ([`super::launcher::AGY_LOGIN_IN_FILE`]) in that exact program first, and
+/// says to update agy where it is not there, starting nothing; then it starts that program by its
+/// whole path (never the bare `agy` of a search path), the login going to a file of that home, and
+/// on a Mac agy runs where it cannot run `/usr/bin/security`, as the kit's own starts of it do
+/// (T-2524, 2).
+pub fn sign_in(home: &Path, program: &Path) -> String {
     let (name, value) = super::launcher::AGY_LOGIN_IN_FILE;
     if cfg!(windows) {
-        let home = home.display().to_string().replace('\'', "''");
-        format!(
-            "New-Item -ItemType Directory -Force '{home}' | Out-Null; $env:USERPROFILE='{home}'; $env:HOME='{home}'; $env:{name}='{value}'; agy"
-        )
+        powershell_sign_in(home, program)
     } else {
         let home = quoted(&home.display().to_string());
+        let program = quoted(&program.display().to_string());
         let confined = if cfg!(target_os = "macos") {
             format!(
                 "/usr/bin/sandbox-exec -p {} ",
@@ -341,17 +442,52 @@ pub fn sign_in(home: &Path) -> String {
         } else {
             String::new()
         };
-        format!("mkdir -p {home} && HOME={home} {name}={value} {confined}agy")
+        format!(
+            "if grep -qaF {name} {program}; then mkdir -p {home} && HOME={home} {name}={value} {confined}{program}; else echo {program} 'does not keep its login in a file: run it with update first, then this again'; fi"
+        )
     }
 }
 
-/// Why no run starts on the kept home `home`, which is missing or holds no login.
-pub fn missing(home: &Path) -> String {
+/// The PowerShell form of [`sign_in`]. The program is looked at by `-LiteralPath` (a `[` or `]`
+/// in its path is a character of it, not a wildcard) and `-CaseSensitive` (the exact bytes, as the
+/// Rust scan of the kit's copy reads them), on one absolute path.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn powershell_sign_in(home: &Path, program: &Path) -> String {
+    let (name, value) = super::launcher::AGY_LOGIN_IN_FILE;
+    let home = home.display().to_string().replace('\'', "''");
+    let program = program.display().to_string().replace('\'', "''");
     format!(
-        "agy is not signed in on its kept home {}, which the kit does not make: make it and sign agy in there with `{}`, or name another folder of test files with CF_AGY_HOME",
-        home.display(),
-        sign_in(home)
+        "$p='{program}'; if (Select-String -LiteralPath $p -SimpleMatch -CaseSensitive -Quiet -Pattern '{name}') {{ New-Item -ItemType Directory -Force '{home}' | Out-Null; $env:USERPROFILE='{home}'; $env:HOME='{home}'; $env:{name}='{value}'; & $p }} else {{ \"$p does not keep its login in a file: run & '$p' update first, then this again\" }}"
     )
+}
+
+/// Why no run starts on the kept home `home`, which is missing or holds no login; `program` is the
+/// agy the person signs in with, where one is found.
+pub fn missing(home: &Path, program: Option<&Path>) -> String {
+    let how = match program {
+        Some(program) => format!(
+            "make it and sign agy in there with `{}` (agy kept at its whole path; update it first with `{}`)",
+            sign_in(home, program),
+            update_command(program)
+        ),
+        None => "install agy, then run this again for the command that makes it".to_owned(),
+    };
+    format!(
+        "agy is not signed in on its kept home {}, which the kit does not make: {how}, or name another folder of test files with CF_AGY_HOME",
+        home.display(),
+    )
+}
+
+/// What the person types to update agy's own program, by its whole path.
+pub fn update_command(program: &Path) -> String {
+    if cfg!(windows) {
+        format!(
+            "& '{}' update",
+            program.display().to_string().replace('\'', "''")
+        )
+    } else {
+        format!("{} update", quoted(&program.display().to_string()))
+    }
 }
 
 #[cfg(test)]
@@ -366,22 +502,25 @@ pub(crate) mod tests {
     pub(crate) fn stand_in(folder: &Path) -> PathBuf {
         use std::os::unix::fs::PermissionsExt as _;
         let program = folder.join("agy");
-        let text = "#!/bin/sh\ncase \"$1\" in\n  models) if [ -f \"$HOME/.gemini/antigravity-cli/antigravity-oauth-token\" ]; then echo 'gpt-oss-120b-medium'; else echo 'Please sign in to view available models'; fi ;;\n  --version) printf '#!/bin/sh\\necho updated\\n' > \"$0\"; echo 'agy 1.5.99' ;;\nesac\n";
+        let text = "#!/bin/sh\n# AGY_CLI_FORCE_FILE_TOKEN_STORAGE\ncase \"$1\" in\n  models) if [ -f \"$HOME/.gemini/antigravity-cli/antigravity-oauth-token\" ]; then printf 'gpt-oss-120b-medium\\tGPT-OSS 120B\\n'; else echo 'Please sign in to view available models'; fi ;;\n  --version) printf '#!/bin/sh\\necho updated\\n' > \"$0\"; echo 'agy 1.5.99' ;;\nesac\n";
         crate::door::write(&program, text).unwrap();
         crate::door::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
         program
     }
 
     /// The default is the platform's own folder in the user's home; the command makes it and
-    /// signs agy in there, with a quote in the path kept a character of it.
+    /// signs agy in there, by the whole path of a program it has looked at first, with a quote in
+    /// either path kept a character of it.
     #[test]
     fn the_default_kept_home_is_the_users_own_and_its_command_makes_it() {
         let name = if cfg!(windows) { "agy-win" } else { "agy-mac" };
         let home = default_in(Path::new("/home/p"));
         assert_eq!(home, Path::new("/home/p/consensflow-kit-homes").join(name));
-        let command = sign_in(Path::new("/home/o'p/kept"));
+        let command = sign_in(Path::new("/home/o'p/kept"), Path::new("/bin/o'p/agy"));
         if cfg!(windows) {
             assert!(command.contains("'/home/o''p/kept'"), "{command}");
+            assert!(command.contains("$p='/bin/o''p/agy';"), "{command}");
+            assert!(command.contains("& $p }"), "{command}");
             assert!(
                 command.contains("$env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE='1';"),
                 "{command}"
@@ -394,13 +533,113 @@ pub(crate) mod tests {
             } else {
                 String::new()
             };
-            assert_eq!(
-                command,
-                format!(
-                    r"mkdir -p '/home/o'\''p/kept' && HOME='/home/o'\''p/kept' AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 {confined}agy"
-                )
+            let (home, program) = (r"'/home/o'\''p/kept'", r"'/bin/o'\''p/agy'");
+            assert!(
+                command.starts_with(&format!(
+                    "if grep -qaF AGY_CLI_FORCE_FILE_TOKEN_STORAGE {program}; then mkdir -p {home} && HOME={home} AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 {confined}{program};"
+                )),
+                "{command}"
             );
         }
+        // Never the bare name of a search path.
+        assert!(
+            !command.contains(" agy;") && !command.ends_with(" agy"),
+            "{command}"
+        );
+    }
+
+    /// T-2526, 2: the PowerShell command looks at the program literally and by exact case, so a
+    /// path with `[` `]` is that path and lowercase marker text is not the marker.
+    #[test]
+    fn the_powershell_sign_in_looks_at_the_program_literally_and_by_exact_case() {
+        let command = powershell_sign_in(Path::new("C:/kept"), Path::new("C:/a/test[1].exe"));
+        assert!(
+            command.contains(
+                "Select-String -LiteralPath $p -SimpleMatch -CaseSensitive -Quiet -Pattern 'AGY_CLI_FORCE_FILE_TOKEN_STORAGE'"
+            ),
+            "{command}"
+        );
+    }
+
+    /// The same, run by PowerShell on Windows against fixtures that only print: a bracketed path
+    /// holding the marker is accepted; a file holding only lowercase marker text is refused.
+    #[cfg(windows)]
+    #[test]
+    fn the_powershell_sign_in_accepts_a_bracketed_path_and_refuses_lowercase_marker_text() {
+        let folder = crate::door::made("cf-ps-").unwrap();
+        let word = super::super::launcher::AGY_LOGIN_IN_FILE.0;
+        let run = |name: &str, text: &str| {
+            let program = folder.path().join(name);
+            crate::door::write(&program, text).unwrap();
+            let command = powershell_sign_in(&folder.path().join("kept"), &program)
+                .replace("& $p }", "'started' }");
+            let out = Run::script_in(
+                "powershell.exe",
+                &["-NoProfile", "-NonInteractive", "-Command"],
+                command,
+            )
+            .run()
+            .unwrap();
+            out.stdout
+        };
+        assert!(run("test[1].exe", word).contains("started"));
+        assert!(run("lower.exe", &word.to_lowercase()).contains("does not keep its login"));
+    }
+
+    /// T-2524, 2: the sign-in command starts a program only when its bytes carry the word that
+    /// keeps agy's login in a file, and starts nothing else: run for a program that lacks the word
+    /// it says to update first and the program never starts; run for one that has it, it starts
+    /// that program by its whole path.
+    #[cfg(unix)]
+    #[test]
+    fn the_sign_in_command_starts_only_a_program_that_has_the_word_by_its_whole_path() {
+        let folder = crate::door::made("cf-agy-signin-").unwrap();
+        let home = folder.path().join("kept");
+        let started = folder.path().join("started");
+        let program = |name: &str, word: &str| {
+            let path = folder.path().join(name);
+            crate::door::write(
+                &path,
+                format!(
+                    "#!/bin/sh\n# {word}\necho started > '{}'\n",
+                    started.display()
+                ),
+            )
+            .unwrap();
+            crate::door::set_permissions(
+                &path,
+                std::os::unix::fs::PermissionsExt::from_mode(0o755),
+            )
+            .unwrap();
+            path
+        };
+        let without = program("prog-old", "nothing");
+        // The command stands for the person's terminal; the confinement of a Mac is left out of
+        // it (the command text has it, the test runs the part before it).
+        let unconfined = |command: String| {
+            command.replace(
+                "/usr/bin/sandbox-exec -p '(version 1)(allow default)(deny process-exec (literal \"/usr/bin/security\"))' ",
+                "",
+            )
+        };
+        let said = Run::fixture_script(unconfined(sign_in(&home, &without)))
+            .run()
+            .unwrap();
+        assert!(said.stdout.contains("update first"), "{said}");
+        assert!(!started.exists(), "a program without the word was started");
+        assert!(
+            !home.exists(),
+            "the kept home was made for a program without the word"
+        );
+        let with = program("prog-new", super::super::launcher::AGY_LOGIN_IN_FILE.0);
+        Run::fixture_script(unconfined(sign_in(&home, &with)))
+            .run()
+            .unwrap();
+        assert!(
+            started.exists(),
+            "the program with the word was not started"
+        );
+        assert!(home.exists());
     }
 
     /// Blocker 1: signed in is what agy says in the kept home, and the owner's home is never
@@ -789,5 +1028,34 @@ pub(crate) mod tests {
         let linked = crate::door::made("cf-agy-lock-").unwrap();
         crate::door::symlink(&outside, linked.path().join(crate::door::AGY_RUN_LOCK)).unwrap();
         assert!(hold(linked.path()).is_err());
+    }
+
+    /// The program is asked for the word that keeps its login in a file, by its bytes, wherever
+    /// the word falls in the file (also split by the end of a read).
+    #[test]
+    fn a_program_is_known_to_keep_its_login_in_a_file_by_a_word_of_its_bytes() {
+        let folder = crate::door::made("cf-agy-word-").unwrap();
+        let word = crate::live::launcher::AGY_LOGIN_IN_FILE.0;
+        let write = |name: &str, bytes: Vec<u8>| {
+            let path = folder.path().join(name);
+            crate::door::write(&path, bytes).unwrap();
+            path
+        };
+        assert!(!knows_file_login(&write("none", vec![b'x'; 10])).unwrap());
+        assert!(!knows_file_login(&write("empty", Vec::new())).unwrap());
+        assert!(!knows_file_login(&write(
+            "partial",
+            format!("{}x", &word[..word.len() - 1]).into_bytes()
+        ))
+        .unwrap());
+        assert!(knows_file_login(&write("only", word.as_bytes().to_vec())).unwrap());
+        // The word split by the end of a megabyte read.
+        let mut split = vec![b'x'; (1 << 20) - 5];
+        split.extend_from_slice(word.as_bytes());
+        split.extend_from_slice(&[b'y'; 100]);
+        assert!(knows_file_login(&write("split", split)).unwrap());
+        // Not there at all in a larger file.
+        assert!(!knows_file_login(&write("large", vec![b'z'; 3 << 20])).unwrap());
+        assert!(without_file_login(Path::new("agy")).contains(word));
     }
 }

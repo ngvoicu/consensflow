@@ -334,9 +334,15 @@ impl Plan {
     /// touched: the kept home is the run's. What the run leaves of its own conversations in it is
     /// cleared when it ends ([`super::agy_home::clear_since`]).
     fn agy(kept: &Path) -> Self {
+        // On Windows agy finds its home by the profile (`USERPROFILE`, and its halves, which
+        // `vars_in` gives from it); `HOME` is what it is told on the Mac.
+        let mut vars = vec![("HOME", kept.to_path_buf())];
+        if cfg!(windows) {
+            vars.push(("USERPROFILE", kept.to_path_buf()));
+        }
         Self {
             folders: Vec::new(),
-            vars: vec![("HOME", kept.to_path_buf())],
+            vars,
             set: Vec::new(),
             seeds: Vec::new(),
             watched: Vec::new(),
@@ -1232,6 +1238,21 @@ impl fmt::Debug for Isolation {
 impl Isolation {
     /// The variables of the harness's windows, below the home `home`.
     fn vars_in(&self, home: &Path) -> Vec<(String, String)> {
+        // A kept home run in place is the profile on Windows, in its two halves too: the seal
+        // judges them joined against `USERPROFILE`.
+        let halves = self
+            .plan
+            .in_place
+            .as_deref()
+            .filter(|_| cfg!(windows))
+            .and_then(crate::standin_process::drive_and_path)
+            .into_iter()
+            .flat_map(|(drive, path)| {
+                [
+                    ("HOMEDRIVE".to_owned(), drive),
+                    ("HOMEPATH".to_owned(), path),
+                ]
+            });
         self.plan
             .vars
             .iter()
@@ -1241,6 +1262,7 @@ impl Isolation {
                     home.join(below).to_string_lossy().into_owned(),
                 )
             })
+            .chain(halves)
             .chain(
                 self.plan
                     .set

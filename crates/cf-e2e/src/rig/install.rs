@@ -334,7 +334,18 @@ pub(super) fn write_fake_install(
         // real agy of the kit's must be the confined one (T-2495).
         crate::door::confinement_held(&crate::door::program_in(agy, &[]), agy, &[])
             .map_err(Error::Daemon)?;
-        write_shim(&own, "agy", "CF_TEST_AGY", agy)?;
+        if cfg!(windows) {
+            // agy is a native program, which no stand-in's own-file-first shim fits: the daemon
+            // starts the program alone, as it reads a shim that quotes one (`cf_process`).
+            let shim = own.join(stand_in::program_name("agy"));
+            crate::door::write_executable(
+                &shim,
+                format!("@echo off\r\n\"{}\" %*\r\n", agy.display()),
+            )?;
+            crate::door::register_shim(&shim, None, agy);
+        } else {
+            write_shim(&own, "agy", "CF_TEST_AGY", agy)?;
+        }
         // The mark that says this launcher is the rig's, which alone lifts agy's gate
         // (`cf_proto::agents::stand_in_mark`).
         let launcher = own.join(stand_in::program_name("agy"));

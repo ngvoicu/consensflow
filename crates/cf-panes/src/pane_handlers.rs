@@ -238,6 +238,11 @@ fn register(
         if let Some(pid) = streamed.pid {
             opened["pid"] = json!(pid);
         }
+        // The window's job, on Windows: whoever reads the answer may ask it whether it holds a
+        // process. No answer of the Mac's or Linux's has it.
+        if let Some(job) = &streamed.job {
+            opened["job"] = json!(job);
+        }
         stream_to_page(
             streamed,
             bridge,
@@ -786,6 +791,7 @@ fn stream_to_page(
         let StreamedPane {
             key,
             pid,
+            job: _,
             output: stream,
             screen,
             counts: _,

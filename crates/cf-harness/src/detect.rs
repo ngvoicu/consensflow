@@ -56,7 +56,8 @@ fn locations(harness: Harness) -> &'static [&'static [&'static str]] {
         // Muse's installer (`install.sh`): its launcher and the binaries it runs, in
         // `.local/bin` on macOS and Linux. On Windows it is elsewhere ([`windows_programs`]).
         Harness::Muse => &[&[".local", "bin"]],
-        // agy 1.5.13 installed itself in `.local/bin` on macOS; Windows is not probed.
+        // agy 1.5.13 installed itself in `.local/bin` on macOS; on Windows it is elsewhere
+        // ([`windows_programs`]).
         Harness::Agy => &[&[".local", "bin"]],
     }
 }
@@ -97,19 +98,26 @@ fn npm_global(env: &Env) -> Option<PathBuf> {
     Some(PathBuf::from(set(env, "APPDATA")?).join("npm"))
 }
 
-/// The folder a harness's own installer puts its CLI in on Windows, outside the home,
-/// which only Muse has: `%LOCALAPPDATA%\Programs\muse` (`install.ps1`), holding the
-/// `muse.cmd` that starts its launcher. It comes from the `LOCALAPPDATA` of the
-/// environment given; one that is missing or empty adds nothing, and so does any other
-/// system and any other harness.
+/// The folder a harness's own installer puts its CLI in on Windows, outside the home: Muse's
+/// `%LOCALAPPDATA%\Programs\muse` (`install.ps1`), holding the `muse.cmd` that starts its
+/// launcher, and agy's `%LOCALAPPDATA%\agy\bin` (its `agy.exe`, seen on agy 1.5.14, T-2523). It
+/// comes from the `LOCALAPPDATA` of the environment given; one that is missing or empty adds
+/// nothing, and so does any other system and any other harness.
 fn windows_programs(harness: Harness, env: &Env) -> Option<PathBuf> {
-    if harness != Harness::Muse || !env.on_windows() {
+    const FOLDERS: [(Harness, &[&str]); 2] = [
+        (Harness::Muse, &["Programs", "muse"]),
+        (Harness::Agy, &["agy", "bin"]),
+    ];
+    let below = FOLDERS.iter().find(|(named, _)| *named == harness)?.1;
+    if !env.on_windows() {
         return None;
     }
     Some(
-        PathBuf::from(set(env, "LOCALAPPDATA")?)
-            .join("Programs")
-            .join("muse"),
+        below
+            .iter()
+            .fold(PathBuf::from(set(env, "LOCALAPPDATA")?), |folder, part| {
+                folder.join(part)
+            }),
     )
 }
 

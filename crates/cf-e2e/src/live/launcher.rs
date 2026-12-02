@@ -148,7 +148,13 @@ impl Watch {
         if harness != Harness::Codex {
             // Where the harness's own installer puts it: the link it re-points. Pi's ends in the
             // owner's `.pi`, and the kit starts no Pi of the machine's: the link alone.
-            let installed = home.join(&format!(".local/bin/{program}"));
+            let mut installed = home.join(&format!(".local/bin/{program}"));
+            // agy's Windows installer puts it in `%LOCALAPPDATA%\agy\bin` (T-2523).
+            if harness == Harness::Agy && cfg!(windows) {
+                if let Some(local) = account.variable("LOCALAPPDATA", Purpose::Guard) {
+                    installed = local.join("agy").join("bin").join(&program);
+                }
+            }
             if harness == Harness::Pi {
                 launchers.retain(|launcher| *launcher != installed);
                 links.push(installed);
