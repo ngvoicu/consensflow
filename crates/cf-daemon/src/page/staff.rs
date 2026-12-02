@@ -18,17 +18,12 @@ use super::Page;
 /// `harnesses.missing`: the harnesses not installed here, which the pickers leave out; and
 /// the staff's roles in their order, which the pickers offer and the board names
 /// (`cf_ledger::roles`): the page reads both as it starts and whenever a picker opens, and
-/// holds no list of roles of its own; and the suggested staff the release ships
-/// (`suggested_staff`), or `null` where it cannot be offered.
+/// holds no list of roles of its own.
 pub(super) async fn missing(page: &Page) -> Result<Fields, Said> {
     let missing = missing_harnesses(&page.env);
     let mut fields = Fields::new();
     fields.insert("missing".to_owned(), serde_json::to_value(&missing)?);
     fields.insert("roles".to_owned(), cf_ledger::roles::page_view());
-    fields.insert(
-        "suggestedStaff".to_owned(),
-        super::suggested_staff::shipped(),
-    );
     Ok(fields)
 }
 
@@ -274,7 +269,7 @@ pub(super) fn tier_of(value: Option<&Value>) -> Result<WorkTier, Said> {
 }
 
 /// Whether an image designer may run on `harness`: Codex draws, no other does. The one place
-/// the staff pages ask it (the suggested staff's entries too).
+/// the staff pages ask it.
 pub(super) fn draws_images(harness: Harness) -> bool {
     harness == Harness::Codex
 }
