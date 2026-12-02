@@ -1039,6 +1039,7 @@ const handover = new HandoverDialog($('#handover-dialog'), {
 })
 const leadDialog = new LeadDialog($('#lead-dialog'), {
   board: () => state.board,
+  selected: () => state.selected,
   daemon,
   act,
   note,

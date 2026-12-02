@@ -162,9 +162,10 @@ export class LeadDialog {
         : Promise.resolve({}),
     ])
     const board = this.#page.board()
-    // Asked for a project the page no longer shows (the person switched while it read): it is
-    // not opened over the other project, where its Save would go to the first.
-    if (opened.project !== null && board?.project.id !== opened.project) return
+    // Asked for a project the person has gone on from while it read (another chosen, its board
+    // loaded yet or not): it is not opened over the other project, where its Save would go to
+    // the first.
+    if (!this.#isShown(opened.project)) return
     const editing = lead !== null
     const chief = kind === 'newChief'
     const name = kind === 'draft' ? `Lead ${opened.number}` : editing ? leadName(lead) : null
@@ -239,6 +240,16 @@ export class LeadDialog {
     }
   }
 
+  /**
+   * Whether `project` is the one the page has chosen and the board it shows, as Project
+   * settings asks (`dialogs.js`): the choice changes before the new board is drawn. A draft
+   * (no project yet) is New project's, always shown.
+   */
+  #isShown(project) {
+    if (project === null) return true
+    return this.#page.selected() === project && this.#page.board()?.project.id === project
+  }
+
   /** The harness, model and effort picked now. */
   #runs() {
     const { harness, model, effort = null } = this.#picker.values()
@@ -283,6 +294,12 @@ export class LeadDialog {
     const picked = picks ? this.#picker.values() : null
     if (opened.kind === 'draft') {
       opened.save({ ...picked, scope, ownHands })
+      this.#dialog.close()
+      return
+    }
+    // Its project is no longer the one chosen and shown: nothing is sent, to it or to the
+    // other, and the dialog goes; the person asks again where they are.
+    if (!this.#isShown(opened.project)) {
       this.#dialog.close()
       return
     }
