@@ -161,10 +161,13 @@ export class LeadDialog {
         ? this.#page.daemon('copies.because', { project: opened.project })
         : Promise.resolve({}),
     ])
+    const board = this.#page.board()
+    // Asked for a project the page no longer shows (the person switched while it read): it is
+    // not opened over the other project, where its Save would go to the first.
+    if (opened.project !== null && board?.project.id !== opened.project) return
     const editing = lead !== null
     const chief = kind === 'newChief'
     const name = kind === 'draft' ? `Lead ${opened.number}` : editing ? leadName(lead) : null
-    const board = this.#page.board()
     const shown = board?.project.id === opened.project ? board : null
     this.#opened = opened
     this.#title.textContent = chief ? 'Add a chief' : editing ? `Edit ${name}` : 'Add a lead'

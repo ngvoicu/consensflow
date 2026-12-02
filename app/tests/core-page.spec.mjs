@@ -26007,6 +26007,31 @@ test("LEAD-13a Open terminal on another project's lead reopens that project's le
   await expect.poll(() => calls(page, 'lead.reopen')).toEqual([{ project: 2, lead: 201 }])
 })
 
+test('LEAD-13a Add lead whose project was switched while it read is not opened over the other project, and nothing is added to either', async ({
+  page,
+}) => {
+  await open(page, twoOpen())
+  await hold(page, 'copies.because')
+  await page.locator('#stage .add-lead').click()
+  await expect.poll(() => calls(page, 'copies.because')).toEqual([{ project: 1 }])
+  await chooseProject(page, 'foundry')
+  await expect(page.locator('#project-title')).toHaveText('foundry')
+  await letGo(page, 'copies.because')
+  await settled(page)
+  await expect(page.getByRole('dialog', { name: 'Add a lead' })).toBeHidden()
+  // Asked again on project 2, it is project 2's.
+  await page.locator('#stage .add-lead').click()
+  const dialog = page.getByRole('dialog', { name: 'Add a lead' })
+  await expect(dialog).toBeVisible()
+  await dialog.getByLabel('What it leads').fill('Reports for Foundry')
+  await dialog.locator('[name="leadHarness"]').selectOption({ label: 'Claude Code' })
+  await expect(dialog.locator('[name="leadModel"]')).toBeEnabled()
+  await dialog.locator('[name="leadModel"]').selectOption('claude-opus-5-5')
+  await dialog.getByRole('button', { name: 'Add lead' }).click()
+  await expect.poll(() => calls(page, 'lead.add')).toHaveLength(1)
+  expect((await calls(page, 'lead.add'))[0].project).toBe(2)
+})
+
 test("LEAD-13a a project with no lead has its own chief's card: another project's out-of-quota words and Try again do not stay on it", async ({
   page,
 }) => {
