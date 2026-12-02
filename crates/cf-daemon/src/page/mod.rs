@@ -36,6 +36,7 @@ mod chief;
 mod computer_use;
 mod engine;
 mod history;
+mod leads;
 mod messages;
 mod models;
 mod operations;

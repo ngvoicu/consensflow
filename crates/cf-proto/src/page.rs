@@ -14,7 +14,9 @@ use serde::{Deserialize, Serialize};
 pub fn request_deadline_ms(operation: &str) -> Option<u64> {
     match operation {
         "models.get" | "project.open" | "chief.switch" | "member.add" | "member.edit"
-        | "backup.add" | "backup.change" => Some(crate::models::PAGE_MODEL_REQUEST_TIMEOUT_MS),
+        | "backup.add" | "backup.change" | "lead.add" => {
+            Some(crate::models::PAGE_MODEL_REQUEST_TIMEOUT_MS)
+        }
         _ => None,
     }
 }
@@ -132,12 +134,22 @@ pub enum PageOperation {
     /// Send a member on Vacation or bring it back.
     MemberVacation,
     MemberVacationBack,
+    /// The person makes a lead (leads step 13a): its harness, model and effort as a chief's,
+    /// what it leads and its own hands; its window opens with it.
+    LeadAdd,
+    /// What a lead leads, its own hands, or both, changed under its open window.
+    LeadChange,
+    /// The person opens a lead's window again on its pane.
+    LeadReopen,
+    /// Why a project's features could have no branch and folder of their own, said before a
+    /// lead is made: read and never written.
+    CopiesBecause,
 }
 
 impl PageOperation {
     /// Every operation, in the order Node's page listed them, then those this
     /// build added, in the order it added them.
-    pub const ALL: [PageOperation; 57] = [
+    pub const ALL: [PageOperation; 61] = [
         Self::ProjectsList,
         Self::ProjectOpen,
         Self::ProjectResume,
@@ -195,6 +207,10 @@ impl PageOperation {
         Self::BackupRemove,
         Self::MemberVacation,
         Self::MemberVacationBack,
+        Self::LeadAdd,
+        Self::LeadChange,
+        Self::LeadReopen,
+        Self::CopiesBecause,
     ];
 
     /// The name the page, the app and the bridge say it by (`project.open`).
@@ -257,6 +273,10 @@ impl PageOperation {
             Self::BackupRemove => "backup.remove",
             Self::MemberVacation => "member.vacation",
             Self::MemberVacationBack => "member.vacation_back",
+            Self::LeadAdd => "lead.add",
+            Self::LeadChange => "lead.change",
+            Self::LeadReopen => "lead.reopen",
+            Self::CopiesBecause => "copies.because",
         }
     }
 
@@ -292,6 +312,7 @@ impl PageOperation {
                 | Self::ComputerUseGet
                 | Self::ComputerUseOpen
                 | Self::ModelsGet
+                | Self::CopiesBecause
         )
     }
 }
@@ -341,6 +362,7 @@ mod tests {
             "member.edit",
             "backup.add",
             "backup.change",
+            "lead.add",
         ] {
             assert!(
                 request_deadline_ms(operation).is_some_and(|ms| ms >= two_refreshes + 15_000),
@@ -360,7 +382,7 @@ mod tests {
             .unwrap();
         let mut forwarded: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
         let mut named: Vec<&str> = PageOperation::ALL.map(PageOperation::as_str).to_vec();
-        assert_eq!(named.len(), 57);
+        assert_eq!(named.len(), 61);
         forwarded.sort_unstable();
         named.sort_unstable();
         assert_eq!(named, forwarded);
@@ -416,7 +438,7 @@ mod tests {
             "message.approve",
             "message.decline",
         ];
-        const ADDED: [&str; 29] = [
+        const ADDED: [&str; 33] = [
             "wakeup.get",
             "wakeup.set",
             "project.specs",
@@ -446,6 +468,10 @@ mod tests {
             "backup.remove",
             "member.vacation",
             "member.vacation_back",
+            "lead.add",
+            "lead.change",
+            "lead.reopen",
+            "copies.because",
         ];
         let listed: Vec<&str> = PageOperation::ALL.map(PageOperation::as_str).to_vec();
         assert_eq!(listed[..RECORDED.len()], RECORDED);
@@ -480,6 +506,7 @@ mod tests {
                 "computer_use.get",
                 "computer_use.open",
                 "models.get",
+                "copies.because",
             ]
         );
     }
