@@ -142,6 +142,11 @@ pub struct Scene {
     /// The features the scene's engine was asked to open, and the refusal it answers with
     /// where a test gives one.
     pub openings: Rc<RefCell<Vec<cf_ledger::NewFeature>>>,
+    /// Each accept the API asked of the engine, as the task's number and who accepts; the
+    /// scene's engine brings the copy in as the ledger's own two writes, at the head
+    /// `brought-head`, or refuses with the refusal it is given.
+    pub accepts: Rc<RefCell<Vec<(i64, String)>>>,
+    pub accept_refusal: Rc<RefCell<Option<cf_base::refusal::Refusal>>>,
     pub opening_refusal: Rc<RefCell<Option<cf_base::refusal::Refusal>>>,
     /// The complete ordinary specs section the scene's engine supplies.
     pub ordinary_specs: Rc<RefCell<Option<String>>>,
@@ -317,6 +322,9 @@ pub fn scene() -> Scene {
     let specs_folder: Rc<RefCell<Option<String>>> = Rc::default();
     let no_copy_because: Rc<RefCell<Option<String>>> = Rc::default();
     let openings: Rc<RefCell<Vec<cf_ledger::NewFeature>>> = Rc::default();
+    let accepts: Rc<RefCell<Vec<(i64, String)>>> = Rc::default();
+    let accepted_on = Rc::clone(&ledger);
+    let accept_refusal: Rc<RefCell<Option<cf_base::refusal::Refusal>>> = Rc::default();
     let change: Rc<RefCell<Option<cf_ledger::FeatureChange>>> = Rc::default();
     let carries: Rc<RefCell<Vec<String>>> = Rc::default();
     let opening_refusal: Rc<RefCell<Option<cf_base::refusal::Refusal>>> = Rc::default();
@@ -410,6 +418,52 @@ pub fn scene() -> Scene {
                 opened
             })
         }),
+        accepting: {
+            let (ledger, asked, refusal) = (
+                Rc::clone(&accepted_on),
+                Rc::clone(&accepts),
+                Rc::clone(&accept_refusal),
+            );
+            Rc::new(move |project, number, by, checked| {
+                let (ledger, asked, refusal) =
+                    (Rc::clone(&ledger), Rc::clone(&asked), Rc::clone(&refusal));
+                Box::pin(async move {
+                    asked.borrow_mut().push((number, by.clone()));
+                    let plan = ledger
+                        .borrow_mut()
+                        .begin_accept(project, number, &by, checked.as_deref())
+                        .map_err(scene_refusal)?;
+                    let cf_ledger::AcceptPlan::Bring(bring) = plan else {
+                        let mut ledger = ledger.borrow_mut();
+                        let done = match checked.as_deref() {
+                            Some(words) => ledger.accept_failed_task(project, number, &by, words),
+                            None => ledger.accept_task(project, number, &by),
+                        };
+                        return done.map_err(scene_refusal);
+                    };
+                    if let Some(refused) = refusal.borrow().clone() {
+                        ledger.borrow_mut().end_accept(bring.copy.id).unwrap();
+                        return Err(refused);
+                    }
+                    let into = bring
+                        .into
+                        .as_ref()
+                        .and_then(|into| into.branch.clone())
+                        .unwrap_or_else(|| "main".to_owned());
+                    let brought = ledger.borrow_mut().accept_brought(&cf_ledger::Brought {
+                        project,
+                        number,
+                        by,
+                        checked,
+                        copy: bring.copy.id,
+                        result: bring.result,
+                        head: "brought-head".to_owned(),
+                        into,
+                    });
+                    brought.map_err(scene_refusal)
+                })
+            })
+        },
         counting: {
             let change = Rc::clone(&change);
             Rc::new(move |_, _| {
@@ -453,6 +507,8 @@ pub fn scene() -> Scene {
         specs_folder,
         no_copy_because,
         openings,
+        accepts,
+        accept_refusal,
         change,
         carries,
         opening_refusal,
@@ -541,5 +597,13 @@ mod tests {
             "the home of the scene is gone, the ledger held or not: {home:?}"
         );
         drop(held);
+    }
+}
+
+/// A ledger's refusal as the scene's engine answers it.
+fn scene_refusal(failed: cf_ledger::LedgerError) -> cf_base::refusal::Refusal {
+    match failed {
+        cf_ledger::LedgerError::Refused(refusal) => refusal,
+        other => cf_base::refusal::Refusal::with_status("ledger-failed", other.to_string(), 500),
     }
 }

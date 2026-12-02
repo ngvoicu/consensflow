@@ -203,6 +203,31 @@ pub(crate) fn carried_paths(store: &Store, id: i64) -> Result<Vec<String>, Ledge
     Ok(paths)
 }
 
+/// The copies of `project` whose folder git was asked to make and the person has not removed:
+/// what a project's delete leaves on disk.
+pub(crate) fn left_on_disk(
+    store: &Store,
+    project: i64,
+) -> Result<Vec<cf_proto::ledger::CopyView>, LedgerError> {
+    Ok(store
+        .db
+        .prepare(
+            "SELECT task_number, folder, branch, base, made_at FROM copy
+              WHERE project_id = ? AND folder IS NOT NULL AND removed_at IS NULL ORDER BY id",
+        )?
+        .query_map([project], |row| {
+            Ok(cf_proto::ledger::CopyView {
+                task: row.get(0)?,
+                folder: row.get(1)?,
+                branch: row.get(2)?,
+                base: row.get(3)?,
+                made_at: row.get(4)?,
+                removed_at: None,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
 /// The copy the window of `participant` works in; none: the project's folder.
 pub(crate) fn participant_copy(
     store: &Store,

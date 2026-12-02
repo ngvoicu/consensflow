@@ -94,3 +94,43 @@ fn references(db: &Connection) -> Vec<(String, String)> {
     .map(Result::unwrap)
     .collect()
 }
+
+/// A project's delete removes no copy: what it leaves on disk, a named copy whose folder the
+/// person did not remove, is listed with it (D1a decision 42); a copy never named, and one
+/// removed, are not.
+#[test]
+fn a_projects_delete_lists_the_copies_it_leaves_on_disk() {
+    let mut w = world().on();
+    let (first, _) = w.at_work("worker");
+    let (second, _) = w.at_work("worker");
+    let (third, _) = w.at_work("worker");
+    let [one, two, three] = [first, second, third].map(|number| w.work(number).expect("a copy"));
+    w.name(one, "cf/T-1", true);
+    w.name(two, "cf/T-2", true);
+    w.set(&format!(
+        "UPDATE copy SET removed_at = 'x' WHERE id = {two}"
+    ));
+    let _ = three;
+    w.set("UPDATE project SET state = 'suspended'");
+    let deleted = w.ledger.delete_project(w.project).expect("deleted");
+    let left: Vec<(i64, Option<String>)> = deleted
+        .copies
+        .iter()
+        .map(|copy| (copy.task, copy.branch.clone()))
+        .collect();
+    assert_eq!(left, vec![(first, Some("cf/T-1".to_owned()))]);
+    let said = serde_json::to_value(&deleted).expect("json");
+    assert_eq!(said["copies"][0]["folder"], "/copies/cf/T-1");
+}
+
+/// With no copy, the delete's line is today's: no `copies`.
+#[test]
+fn a_projects_delete_with_no_copy_says_none() {
+    let mut w = world();
+    w.set("UPDATE project SET state = 'suspended'");
+    let deleted = w.ledger.delete_project(w.project).expect("deleted");
+    assert!(serde_json::to_value(&deleted)
+        .expect("json")
+        .get("copies")
+        .is_none());
+}

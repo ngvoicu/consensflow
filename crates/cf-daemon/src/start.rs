@@ -462,6 +462,7 @@ async fn run(
         copies_because: finishing::copies_because(&engine, &spawn),
         opening: finishing::opening(&engine, &spawn),
         counting: finishing::counting(&engine, &spawn),
+        accepting: finishing::accepting(&engine, &spawn),
         held: finishing::held(&engine),
         closing: crate::api::context::Closing::new(),
         log: Rc::clone(&log),

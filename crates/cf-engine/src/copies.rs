@@ -4,6 +4,7 @@
 //! checkout lacks carried in ([`carry`]). The ledger says which window works where; nothing here
 //! runs git for a session that has no copy, which opens in the project's folder as before.
 
+mod accept;
 mod carry;
 mod feature;
 mod make;

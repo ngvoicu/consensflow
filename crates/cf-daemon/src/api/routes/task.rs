@@ -155,6 +155,21 @@ pub(super) async fn handle(
         }
         TaskAction::Finish => finish(context, caller, &task).await,
         TaskAction::Edit => edit(context, caller, &task, &body, title.as_deref()),
+        TaskAction::Accept
+            if context
+                .ledger
+                .borrow()
+                .needs_bring_in(caller.project.id, task.task.number)? =>
+        {
+            bring_in(
+                context,
+                caller,
+                &task,
+                words.unwrap_or_default(),
+                title.as_deref(),
+            )
+            .await
+        }
         _ => moved(
             context,
             caller,
@@ -634,6 +649,59 @@ fn moved(
     }
     if !dropped.is_empty() {
         answer.insert("dropped".to_owned(), json!(dropped));
+    }
+    if result_queued {
+        answer.insert("resultQueued".to_owned(), json!(true));
+    }
+    if running != (0, 0) {
+        answer.insert(
+            "running".to_owned(),
+            json!({ "jobs": running.0, "agents": running.1 }),
+        );
+    }
+    Ok(Answer::ok(Value::Object(answer)))
+}
+
+/// The accept of a task whose work is in a copy: the engine brings it into its target (the
+/// feature's branch, or the project's), and the task is accepted once it is there; a refusal
+/// changes nothing on the board. The answer is the plain accept's, with what was brought.
+async fn bring_in(
+    context: &Context,
+    caller: &Caller,
+    task: &TaskThread,
+    words: &str,
+    title: Option<&str>,
+) -> Result<Answer, Failure> {
+    let (project, number) = (caller.project.id, task.task.number);
+    let by = caller.participant.handle.clone();
+    let (result_queued, running, failed) = {
+        let ledger = context.ledger.borrow();
+        let failed = ledger
+            .task(project, number)?
+            .is_some_and(|thread| thread.task.state == "failed");
+        (
+            ledger.result_queued_for(project, number, &by)?,
+            ledger.left_running(project, number)?,
+            failed,
+        )
+    };
+    let checked = failed.then(|| words.to_owned());
+    let accepted = (context.accepting)(project, number, by.clone(), checked).await;
+    (context.kick)();
+    let mut moved = accepted?;
+    if let Some(title) = title {
+        moved = context
+            .ledger
+            .borrow_mut()
+            .retitle_task(project, number, &by, title)?;
+    }
+    let mut answer = Map::new();
+    answer.insert("task".to_owned(), value(&TaskSummary::from(&moved))?);
+    if let Some(brought) = &moved.brought {
+        answer.insert(
+            "brought".to_owned(),
+            json!({ "head": brought.head, "into": brought.into }),
+        );
     }
     if result_queued {
         answer.insert("resultQueued".to_owned(), json!(true));

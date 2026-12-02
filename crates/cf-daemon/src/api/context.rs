@@ -95,6 +95,13 @@ pub type Opening = dyn Fn(i64, NewFeature) -> Work<'static, Result<TaskView, Ref
 /// none where it has no copy or git cannot say.
 pub type Counting = dyn Fn(i64, i64) -> Work<'static, Result<Option<FeatureChange>, Refusal>>;
 
+/// `cf task accept` of a task with work in a copy (`accepting(project, number, by, checked)`),
+/// which only the engine can do: the work brought into its target, then the accept. It answers
+/// with the task accepted, or with why nothing was. Begun apart from the request, so that a
+/// `cf` that gives up stops no merge half way.
+pub type Accepting =
+    dyn Fn(i64, i64, String, Option<String>) -> Work<'static, Result<TaskView, Refusal>>;
+
 /// What every handler of the agents' API is given.
 pub struct Context {
     /// The board's record: `borrow()` to read, `borrow_mut()` to write, for
@@ -116,6 +123,8 @@ pub struct Context {
     pub opening: Rc<Opening>,
     /// A feature's change as git counts it ([`Counting`]).
     pub counting: Rc<Counting>,
+    /// An accept that brings a copy's work in first ([`Accepting`]).
+    pub accepting: Rc<Accepting>,
     /// What the engine holds a window's task in the background for ([`Holding`]).
     pub held: Rc<Holding>,
     pub closing: Closing,

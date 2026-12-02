@@ -143,6 +143,7 @@ fn write(trace: &Trace, entry: &Value) {
                     sessions: data["sessions"].as_i64().unwrap(),
                     tasks: data["tasks"].as_i64().unwrap(),
                     messages: data["messages"].as_i64().unwrap(),
+                    copies: Vec::new(),
                 }),
             });
         }

@@ -250,6 +250,10 @@ pub struct DeletedProject {
     pub sessions: i64,
     pub tasks: i64,
     pub messages: i64,
+    /// The copies it leaves on disk: deleting a project removes no folder and no branch (D1a
+    /// decision 42).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub copies: Vec<CopyView>,
 }
 
 /// One event of a project's log.

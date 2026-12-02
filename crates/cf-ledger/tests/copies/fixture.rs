@@ -156,10 +156,34 @@ impl World {
             .expect("finished");
     }
 
+    /// The chief accepts task `number`: a task with work in a copy through the two writes the
+    /// engine's bring-in makes, as if git had brought it in.
     pub fn accept(&mut self, number: i64) {
-        self.ledger
-            .accept_task(self.project, number, "chief")
-            .expect("accepted");
+        let plan = self
+            .ledger
+            .begin_accept(self.project, number, "chief", None)
+            .expect("begun");
+        match plan {
+            cf_ledger::AcceptPlan::Plain => {
+                self.ledger
+                    .accept_task(self.project, number, "chief")
+                    .expect("accepted");
+            }
+            cf_ledger::AcceptPlan::Bring(bring) => {
+                self.ledger
+                    .accept_brought(&cf_ledger::Brought {
+                        project: self.project,
+                        number,
+                        by: "chief".into(),
+                        checked: None,
+                        copy: bring.copy.id,
+                        result: bring.result,
+                        head: format!("head-of-T-{number}"),
+                        into: "main".into(),
+                    })
+                    .expect("accepted");
+            }
+        }
     }
 
     pub fn release(&mut self, number: i64) {

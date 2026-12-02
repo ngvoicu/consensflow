@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 const TABLES: [&str; 4] = ["copy", "feature", "feature_landing", "feature_check"];
 
 /// File (from the repository's root), function, statement with its words in single spaces.
-const ALLOWED: [(&str, &str, &str); 5] = [
+const ALLOWED: [(&str, &str, &str); 7] = [
     (
         "crates/cf-ledger/src/copies.rs",
         "copy_made",
@@ -32,6 +32,17 @@ const ALLOWED: [(&str, &str, &str); 5] = [
         "crates/cf-ledger/src/copies.rs",
         "session_copy",
         "INSERT INTO copy (project_id, task_number, from_copy_id, into_copy_id, start_from, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+    ),
+    // Step 19: the accept's mark, set by one write and cleared by its every end.
+    (
+        "crates/cf-ledger/src/copies/accept.rs",
+        "begin_accept",
+        "UPDATE copy SET busy = 'accept', busy_task = ?, busy_result = ?, busy_by = ?, busy_since = ? WHERE id = ?",
+    ),
+    (
+        "crates/cf-ledger/src/copies/accept.rs",
+        "clear",
+        "UPDATE copy SET busy = NULL, busy_task = NULL, busy_result = NULL, busy_by = NULL, busy_since = NULL WHERE id = ? AND busy = 'accept'",
     ),
     (
         "crates/cf-ledger/src/features.rs",

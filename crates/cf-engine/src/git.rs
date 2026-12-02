@@ -69,6 +69,16 @@ impl<'h> Git<'h> {
         self.run(folder, args, CHANGE).await
     }
 
+    /// A change waited `limit`: the target's merge, which ConsensFlow never ends.
+    pub(crate) async fn change_waited(
+        &self,
+        folder: &Path,
+        args: &[&str],
+        limit: Duration,
+    ) -> Result<GitSaid, Failed> {
+        self.run(folder, args, limit).await
+    }
+
     /// What a read of names, NUL between them, wrote.
     pub(crate) async fn names(&self, folder: &Path, args: &[&str]) -> Result<Vec<String>, Failed> {
         let said = self.ask(folder, args).await?;

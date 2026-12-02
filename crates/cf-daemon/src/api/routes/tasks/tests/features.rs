@@ -376,3 +376,181 @@ async fn an_opened_feature_answers_with_what_was_carried_into_its_copy() {
     assert_eq!(said.0, 201, "{said:?}");
     assert_eq!(said.1["carried"], json!(["CLAUDE.md"]), "{said:?}");
 }
+
+/// A worker's task of the lead's under its feature `feature`, given to zeus, its copy and the
+/// feature's made, and its result in: its number.
+fn done_under(scene: &Scene, lead: &str, feature: i64) -> i64 {
+    let mut ledger = scene.context.ledger.borrow_mut();
+    let project = scene.project.id;
+    let number = ledger
+        .create_task(
+            project,
+            &cf_ledger::NewTask {
+                from: lead.into(),
+                pool: Some("worker".into()),
+                tier: Some("standard".into()),
+                feature: Some(feature),
+                body: "Build it".into(),
+                ..cf_ledger::NewTask::default()
+            },
+        )
+        .expect("added")
+        .task
+        .number;
+    let zeus = scene.id("zeus");
+    let session = ledger
+        .assign_task(project, number, zeus)
+        .expect("assigned")
+        .task
+        .assignee
+        .expect("a session");
+    let copy = |sql: &str, number: i64| -> Option<i64> {
+        ledger
+            .sqlite()
+            .query_row(sql, [number], |row| row.get(0))
+            .expect(sql)
+    };
+    let own = copy("SELECT copy_id FROM task WHERE number = ?", number).expect("its copy");
+    let features = copy(
+        "SELECT f.copy_id FROM feature f JOIN task t ON t.id = f.task_id WHERE t.number = ?",
+        feature,
+    )
+    .expect("the feature's copy");
+    for (id, branch) in [
+        (features, format!("cf/T-{feature}")),
+        (own, format!("cf/T-{number}")),
+    ] {
+        if ledger.copy(id).expect("read").named_at.is_none() {
+            ledger
+                .copy_named(
+                    id,
+                    &cf_ledger::Named {
+                        folder: format!("/copies/{branch}"),
+                        branch,
+                        base: "b0".into(),
+                    },
+                )
+                .expect("named");
+            ledger.copy_made(id, &[]).expect("made");
+        }
+    }
+    let brief = ledger
+        .task(project, number)
+        .expect("read")
+        .expect("the task")
+        .messages
+        .iter()
+        .find(|message| message.kind == "task" && message.state == "queued")
+        .expect("its brief")
+        .id;
+    ledger.begin_delivery(brief).expect("begins");
+    ledger.confirm_delivery(brief, None).expect("confirmed");
+    let session = ledger
+        .sqlite()
+        .query_row(
+            "SELECT id FROM participant WHERE handle = ?",
+            [&session],
+            |row| row.get(0),
+        )
+        .expect("the session");
+    ledger
+        .record_result_by(project, number, session, "Built")
+        .expect("done");
+    number
+}
+
+#[tokio::test]
+async fn an_accept_of_a_task_with_a_copy_goes_to_the_engines_bring_in_and_says_what_was_brought() {
+    let scene = scene();
+    let (handle, token) = lead(&scene);
+    let feature = open(&scene, &token).await;
+    let number = done_under(&scene, &handle, feature);
+    let said = task(&scene, &token, number, "accept", json!({})).await;
+    assert_eq!(said.0, 200, "{said:?}");
+    assert_eq!(said.1["task"]["state"], json!("accepted"));
+    assert_eq!(
+        said.1["brought"],
+        json!({ "head": "brought-head", "into": format!("cf/T-{feature}") })
+    );
+    assert_eq!(*scene.accepts.borrow(), vec![(number, handle.clone())]);
+    // The chief is not its decider: refused before the engine is asked.
+    let other = done_under(&scene, &handle, feature);
+    let said = task(&scene, &scene.chief, other, "accept", json!({})).await;
+    assert_eq!(refused(&said).1, "not-yours-to-decide", "{said:?}");
+    assert_eq!(scene.accepts.borrow().len(), 1);
+}
+
+#[tokio::test]
+async fn an_engines_refusal_leaves_the_task_done_and_is_said_in_its_words() {
+    let scene = scene();
+    let (handle, token) = lead(&scene);
+    let feature = open(&scene, &token).await;
+    let number = done_under(&scene, &handle, feature);
+    *scene.accept_refusal.borrow_mut() = Some(cf_base::refusal::Refusal::with_status(
+        "merge-conflict",
+        "T-2's work conflicts with T-1's branch in README.md",
+        409,
+    ));
+    let said = task(&scene, &token, number, "accept", json!({})).await;
+    assert_eq!(refused(&said).1, "merge-conflict", "{said:?}");
+    let state = scene
+        .context
+        .ledger
+        .borrow()
+        .task(scene.project.id, number)
+        .expect("read")
+        .expect("the task")
+        .task
+        .state;
+    assert_eq!(state, "done");
+}
+
+#[tokio::test]
+async fn several_accepts_with_a_copy_among_them_go_one_by_one_in_the_order_named() {
+    let scene = scene();
+    let (handle, token) = lead(&scene);
+    let feature = open(&scene, &token).await;
+    let (first, second) = (
+        done_under(&scene, &handle, feature),
+        done_under(&scene, &handle, feature),
+    );
+    let said = post(
+        &scene,
+        &token,
+        &json!({ "action": "accept", "tasks": [second, first] }).to_string(),
+    )
+    .await;
+    assert_eq!(said.0, 200, "{said:?}");
+    assert_eq!(
+        *scene.accepts.borrow(),
+        vec![(second, handle.clone()), (first, handle.clone())]
+    );
+    // The first refusal stops the rest and says which went.
+    let (third, fourth) = (
+        done_under(&scene, &handle, feature),
+        done_under(&scene, &handle, feature),
+    );
+    *scene.accept_refusal.borrow_mut() = Some(cf_base::refusal::Refusal::with_status(
+        "merge-conflict",
+        "it conflicts",
+        409,
+    ));
+    let said = post(
+        &scene,
+        &token,
+        &json!({ "action": "accept", "tasks": [third, fourth] }).to_string(),
+    )
+    .await;
+    let (status, code, words) = refused(&said);
+    assert_eq!((status, code), (409, "merge-conflict"), "{said:?}");
+    assert!(
+        words.contains(&format!("T-{third} was not"))
+            && words.contains(&format!("T-{fourth} left")),
+        "{words}"
+    );
+    assert_eq!(
+        scene.accepts.borrow().len(),
+        3,
+        "the fourth was never asked"
+    );
+}
