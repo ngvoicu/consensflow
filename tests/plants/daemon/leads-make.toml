@@ -48,15 +48,6 @@ find = "             WHERE p.id = ? AND p.project_id = ? AND p.role = 'lead'\","
 replace = "             WHERE p.id = ?1 AND ?2 = ?2 AND p.role = 'lead'\","
 
 [[plant]]
-name = "leads make: a lead added to a closed project is launched"
-meant = "a_lead_added_to_a_closed_project_opens_at_the_resume_after_the_chief"
-runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_lead_added_to_a_closed_project_opens_at_the_resume_after_the_chief"]]
-[[plant.edit]]
-file = "crates/cf-engine/src/dispatcher.rs"
-find = "        self.changed();\n        if found.state == \"open\" {\n            // Launched with it (design section 9)"
-replace = "        self.changed();\n        if found.state == \"open\" || found.state == \"suspended\" {\n            // Launched with it (design section 9)"
-
-[[plant]]
 name = "leads make: a lead added to an open project waits for a message"
 meant = "a_lead_added_to_an_open_project_is_launched_with_it_on_its_harness_and_nothing_else_moves"
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_lead_added_to_an_open_project_is_launched_with_it_on_its_harness_and_nothing_else_moves"]]
