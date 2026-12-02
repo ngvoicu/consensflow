@@ -20,6 +20,13 @@ fn own_hands_given(body: Body<'_>) -> Result<Option<bool>, Said> {
         .transpose()
 }
 
+/// What a lead leads, as the body gives it: words, or nothing the ledger takes. A scope that is
+/// no string (left out, null, a number, an object) is handed on as no words, which the ledger
+/// refuses as a blank one (`blank-scope`), where coercing it would make a lead leading "null".
+fn scope_words(given: Option<&Value>) -> &str {
+    given.and_then(Value::as_str).unwrap_or_default()
+}
+
 /// `lead.add`: `{ project, harness, model, effort?, read?, scope, ownHands }`. A pick is checked
 /// as a chief's is, in its words; a blank scope and a fourth lead are the ledger's to refuse.
 pub(super) async fn add(page: &Page, body: Body<'_>) -> Result<Fields, Said> {
@@ -30,8 +37,8 @@ pub(super) async fn add(page: &Page, body: Body<'_>) -> Result<Fields, Said> {
         model: Some(picked.model),
         effort: picked.effort,
         model_name: picked.model_name,
-        scope: body.text("scope").into_owned(),
-        own_hands: own_hands_given(body)?.unwrap_or(false),
+        scope: scope_words(body.get("scope")).to_owned(),
+        own_hands: cf_ledger::parse_own_hands(body.get("ownHands"))?,
     };
     one("lead", page.engine.add_lead(project, lead).await?)
 }
@@ -40,11 +47,7 @@ pub(super) async fn add(page: &Page, body: Body<'_>) -> Result<Fields, Said> {
 pub(super) async fn change(page: &Page, body: Body<'_>) -> Result<Fields, Said> {
     let project = body.whole("project")?;
     let lead = body.whole("lead")?;
-    let scope = match body.get("scope") {
-        None => None,
-        Some(Value::String(scope)) => Some(scope.as_str()),
-        Some(_) => return Err(Said::from("what a lead leads is words")),
-    };
+    let scope = body.get("scope").map(|given| scope_words(Some(given)));
     let own_hands = own_hands_given(body)?;
     let changed = page
         .ledger

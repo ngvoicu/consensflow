@@ -116,7 +116,7 @@ async fn lead_add_is_refused_in_the_words_of_a_chief_s_pick_and_of_the_contracts
             let lead = staffing.add_lead(fields).await;
             assert_eq!(lead, chief, "the pick's words are the chief's");
             let blank = staffing
-                .add_lead(json!({ "harness": "claude-code", "model": "claude-opus-5-5", "effort": "high", "scope": "  " }))
+                .add_lead(json!({ "harness": "claude-code", "model": "claude-opus-5-5", "effort": "high", "scope": "  " , "ownHands": false }))
                 .await;
             assert_eq!(
                 blank,
@@ -125,12 +125,12 @@ async fn lead_add_is_refused_in_the_words_of_a_chief_s_pick_and_of_the_contracts
             assert!(staffing.lead("lead-1").is_none(), "nothing made");
             for scope in ["a", "b", "c"] {
                 let made = staffing
-                    .add_lead(json!({ "harness": "claude-code", "model": "claude-opus-5-5", "effort": "high", "scope": scope }))
+                    .add_lead(json!({ "harness": "claude-code", "model": "claude-opus-5-5", "effort": "high", "scope": scope , "ownHands": false }))
                     .await;
                 assert_eq!(made["ok"], true, "{made}");
             }
             let fourth = staffing
-                .add_lead(json!({ "harness": "claude-code", "model": "claude-opus-5-5", "effort": "high", "scope": "d" }))
+                .add_lead(json!({ "harness": "claude-code", "model": "claude-opus-5-5", "effort": "high", "scope": "d" , "ownHands": false }))
                 .await;
             assert_eq!(
                 fourth,
@@ -147,7 +147,7 @@ async fn lead_change_changes_what_it_leads_and_its_own_hands_and_refuses_a_remov
         .run_until(async {
             let staffing = staffing();
             let made = staffing
-                .add_lead(json!({ "harness": "codex", "model": "gpt-6.1-sol", "effort": "ultra", "scope": "docs" }))
+                .add_lead(json!({ "harness": "codex", "model": "gpt-6.1-sol", "effort": "ultra", "scope": "docs" , "ownHands": false }))
                 .await;
             let id = made["lead"]["id"].as_i64().unwrap();
             let scope = staffing
@@ -180,7 +180,7 @@ async fn lead_reopen_opens_a_closed_lead_s_window_and_refuses_a_removed_one() {
         .run_until(async {
             let staffing = staffing();
             let made = staffing
-                .add_lead(json!({ "harness": "pi", "model": "anthropic/claude-fable-5", "effort": "max", "scope": "docs" }))
+                .add_lead(json!({ "harness": "pi", "model": "anthropic/claude-fable-5", "effort": "max", "scope": "docs" , "ownHands": false }))
                 .await;
             let id = made["lead"]["id"].as_i64().unwrap();
             assert_eq!(staffing.launched("lead-1"), 1);
@@ -211,7 +211,7 @@ async fn member_back_brings_a_lead_that_is_out_back_as_it_brings_the_chief() {
         .run_until(async {
             let staffing = staffing();
             let made = staffing
-                .add_lead(json!({ "harness": "claude-code", "model": "claude-opus-5-5", "effort": "high", "scope": "docs" }))
+                .add_lead(json!({ "harness": "claude-code", "model": "claude-opus-5-5", "effort": "high", "scope": "docs" , "ownHands": false }))
                 .await;
             let id = made["lead"]["id"].as_i64().unwrap();
             staffing
@@ -256,6 +256,54 @@ async fn copies_because_says_why_a_project_s_features_can_have_no_branch_of_thei
                     .await
                     .unwrap(),
                 "the engine's own words"
+            );
+        })
+        .await;
+}
+
+/// What a lead leads is words: a scope left out, null, a number or an object is refused in the
+/// blank scope's words, by `lead.add` and by `lead.change`, and nothing is made, launched or
+/// changed (the review of T-2537: each was made a lead leading "undefined", "null" or "[object
+/// Object]"). `lead.add` needs `ownHands`, on or off, as the contracts' body has it.
+#[tokio::test]
+async fn a_scope_that_is_no_words_and_an_add_with_no_own_hands_are_refused_and_nothing_is_made() {
+    LocalSet::new()
+        .run_until(async {
+            let staffing = staffing();
+            let pick = json!({ "harness": "claude-code", "model": "claude-opus-5-5", "effort": "high" });
+            let blank = json!({ "ok": false, "error": "a lead needs its scope: what it leads" });
+            for scope in [None, Some(json!(null)), Some(json!(7)), Some(json!({ "a": 1 })), Some(json!(["x"]))] {
+                let mut fields = pick.clone();
+                fields["ownHands"] = json!(false);
+                if let Some(scope) = scope.clone() {
+                    fields["scope"] = scope;
+                }
+                let answer = staffing.add_lead(fields).await;
+                assert_eq!(answer, blank, "lead.add with scope {scope:?}");
+            }
+            let mut fields = pick.clone();
+            fields["scope"] = json!("docs");
+            let no_hands = staffing.add_lead(fields).await;
+            assert_eq!(
+                no_hands,
+                json!({ "ok": false, "error": "Do with your own hands is on (true) or off (false)" })
+            );
+            assert!(staffing.lead("lead-1").is_none(), "nothing made");
+            assert_eq!(staffing.launched("lead-1"), 0, "nothing launched");
+            let mut fields = pick.clone();
+            fields["scope"] = json!("docs");
+            fields["ownHands"] = json!(true);
+            let made = staffing.add_lead(fields).await;
+            let id = made["lead"]["id"].as_i64().unwrap();
+            for scope in [json!(null), json!(7), json!({ "a": 1 })] {
+                let answer = staffing
+                    .driven("lead.change", json!({ "project": staffing.project, "lead": id, "scope": scope }))
+                    .await;
+                assert_eq!(answer, blank, "lead.change with scope {scope}");
+            }
+            assert_eq!(
+                staffing.lead("lead-1").unwrap().lead.map(|lead| lead.scope),
+                Some("docs".to_owned())
             );
         })
         .await;

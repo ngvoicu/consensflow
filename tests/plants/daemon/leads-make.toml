@@ -71,8 +71,8 @@ meant = "a_lead_added_on_each_harness_holds_its_pick_what_it_leads_and_its_own_h
 runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "a_lead_added_on_each_harness_holds_its_pick_what_it_leads_and_its_own_hands_and_opens"]]
 [[plant.edit]]
 file = "crates/cf-daemon/src/page/leads.rs"
-find = "        own_hands: own_hands_given(body)?.unwrap_or(false),"
-replace = "        own_hands: own_hands_given(body)?.is_some() && false,"
+find = "        own_hands: cf_ledger::parse_own_hands(body.get(\"ownHands\"))?,"
+replace = "        own_hands: cf_ledger::parse_own_hands(body.get(\"ownHands\")).is_ok() && false,"
 
 [[plant]]
 name = "leads make: the page's lead.add keeps the model's name for the harness's"
@@ -82,3 +82,21 @@ runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "a_lead_added
 file = "crates/cf-daemon/src/page/leads.rs"
 find = "        model_name: picked.model_name,\n        scope:"
 replace = "        model_name: None,\n        scope:"
+
+[[plant]]
+name = "leads make: the page's lead.add makes a scope of words from what is none"
+meant = "a_scope_that_is_no_words_and_an_add_with_no_own_hands_are_refused_and_nothing_is_made"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "a_scope_that_is_no_words_and_an_add_with_no_own_hands_are_refused_and_nothing_is_made"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/page/leads.rs"
+find = "        scope: scope_words(body.get(\"scope\")).to_owned(),"
+replace = "        scope: body.text(\"scope\").into_owned(),"
+
+[[plant]]
+name = "leads make: the page's lead.add takes no own hands as off"
+meant = "a_scope_that_is_no_words_and_an_add_with_no_own_hands_are_refused_and_nothing_is_made"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "a_scope_that_is_no_words_and_an_add_with_no_own_hands_are_refused_and_nothing_is_made"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/page/leads.rs"
+find = "        own_hands: cf_ledger::parse_own_hands(body.get(\"ownHands\"))?,"
+replace = "        own_hands: cf_ledger::parse_own_hands(body.get(\"ownHands\")).unwrap_or(false),"
