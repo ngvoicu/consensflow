@@ -1562,6 +1562,55 @@ mod tests {
         assert!(notes.iter().any(|note| note.contains("--models muse=")));
     }
 
+    /// agy's model in a run is the first of the kit's no-credit candidates its own `agy models`
+    /// lists: agy's list of 2026-12-01 dropped `gpt-oss-120b-medium` and holds
+    /// `gemini-4-hydrogen-low` (T-2518, T-2530). With none listed the row is refused with the
+    /// list; a model the run names is never replaced.
+    #[test]
+    fn agys_model_is_the_first_no_credit_candidate_its_own_list_holds() {
+        let rows = [row_on(&Model::cheap(Harness::Agy), "standard")];
+        // What agy 1.5.22 listed on zeewin2 on 2026-12-02 (T-2530's first run), but one id.
+        let today = listing(&[
+            ("gemini-4-hydrogen-high", &[]),
+            ("gemini-4-hydrogen-low", &[]),
+            ("gemini-4-hydrogen-xhigh", &[]),
+        ]);
+        let chosen = with_least_efforts(&rows, |_| Ok(today.clone()), |_| {});
+        assert_eq!(chosen[0]["model"], "gemini-4-hydrogen-low");
+        validate_rows(&chosen, |_| Ok(today.clone())).unwrap();
+        // The list of 2026-11-21, which had the older one and not the newer.
+        let older = listing(&[
+            ("gemini-3.8-flash-medium", &[]),
+            ("gpt-oss-120b-medium", &[]),
+        ]);
+        let chosen = with_least_efforts(&rows, |_| Ok(older.clone()), |_| {});
+        assert_eq!(chosen[0]["model"], "gpt-oss-120b-medium");
+        validate_rows(&chosen, |_| Ok(older.clone())).unwrap();
+        // A candidate the list marks disabled is not picked.
+        let mut disabled = today.clone();
+        disabled.iter_mut().for_each(|item| item.disabled = item.name == "gemini-4-hydrogen-low");
+        disabled.extend(listing(&[("gpt-oss-120b-medium", &[])]));
+        let chosen = with_least_efforts(&rows, |_| Ok(disabled.clone()), |_| {});
+        assert_eq!(chosen[0]["model"], "gpt-oss-120b-medium");
+        // None of them listed: refused with the list, before any window.
+        let none = listing(&[("gemini-3.8-flash-medium", &[])]);
+        let kept = with_least_efforts(&rows, |_| Ok(none.clone()), |_| {});
+        let refused = validate_rows(&kept, |_| Ok(none.clone()))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("is not enabled in this run's own list; closest listed ids: gemini-3.8-flash-medium"),
+            "{refused}"
+        );
+        // A model a run names is its own, listed or not.
+        let named = [row_on(
+            &model_of(Harness::Agy, "gemini-4-hydrogen-high", "--models").unwrap(),
+            "standard",
+        )];
+        let kept = with_least_efforts(&named, |_| Ok(today.clone()), |_| {});
+        assert_eq!(kept[0]["model"], "gemini-4-hydrogen-high");
+    }
+
     #[test]
     fn t1744_direct_muse_probes_choose_a_fresh_account_list_and_refuse_unusable_lists() {
         let answer = json!({ "stale": false, "models": [

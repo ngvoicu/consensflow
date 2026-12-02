@@ -340,3 +340,49 @@ fn the_live_kits_launcher_lifts_agys_gate_and_an_installed_agy_is_not_lifted_by_
         );
     }
 }
+
+/// agy's live checks have passed on the Mac (T-2512) and on Windows (T-2530, 2026-12-02): an
+/// installed agy is found like any harness's on both platforms, whatever the environment
+/// carries, and its refusal where none is installed is the one every harness has.
+#[test]
+fn an_installed_agy_is_offered_on_both_platforms_whatever_the_environment_carries() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    let launcher = bin.join(if cfg!(windows) { "agy.exe" } else { "agy" });
+    startable(&launcher);
+    let program = dir.path().join("some-program");
+    startable(&program);
+    let base = Env::from_vars([
+        ("HOME", dir.path().to_str().unwrap()),
+        ("PATH", bin.to_str().unwrap()),
+    ]);
+    for os in ["windows", "macos"] {
+        for value in [None, Some(""), Some("1"), Some(program.to_str().unwrap())] {
+            let env = match value {
+                Some(value) => base.clone().with_var("CF_TEST_AGY", value),
+                None => base.clone(),
+            };
+            assert_eq!(
+                harness_path_on(Harness::Agy, &env, os).as_deref(),
+                Some(launcher.as_path()),
+                "{os} {value:?}"
+            );
+            assert_eq!(
+                executable_on(Harness::Agy, &env, os),
+                Ok(launcher.to_string_lossy().into_owned()),
+                "{os} {value:?}"
+            );
+        }
+    }
+    let nothing = Env::from_vars([
+        ("HOME", dir.path().to_str().unwrap()),
+        ("PATH", dir.path().join("empty").to_str().unwrap()),
+    ]);
+    for os in ["windows", "macos"] {
+        assert_eq!(
+            executable_on(Harness::Agy, &nothing, os),
+            Err("agy is not installed on this machine".to_owned()),
+            "{os}"
+        );
+    }
+}
