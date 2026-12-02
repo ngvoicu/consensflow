@@ -767,17 +767,15 @@ mod jobs {
     #[test]
     fn a_child_that_puts_itself_in_a_job_of_its_own_is_still_the_windows() {
         let job = NamedJob::new("nested");
-        let mut helper = Run::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "live::members::descent::native::tests::jobs::nested_job_helper",
-                "--ignored",
-                "--nocapture",
-                "--test-threads=1",
-            ])
-            .var("CF_T2522_NESTED", "1")
-            .spawn()
-            .expect("the helper starts");
+        let mut helper = crate::process::case_of(
+            std::env::current_exe().unwrap(),
+            "live::members::descent::native::tests::jobs::nested_job_helper",
+            Duration::from_secs(120),
+        )
+        .args(["--ignored", "--nocapture", "--test-threads=1"])
+        .var("CF_T2522_NESTED", "1")
+        .spawn()
+        .expect("the helper starts");
         // In the window's job before it makes its own.
         job.take(helper.id());
         let root = ThisMachine
