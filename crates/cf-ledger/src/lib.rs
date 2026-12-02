@@ -22,7 +22,6 @@ mod copies;
 mod features;
 pub mod handles;
 mod holding;
-#[cfg(feature = "test-support")]
 mod leads;
 mod ledger;
 mod meeting;
@@ -70,7 +69,6 @@ pub use conversations::{
 pub use copies::{Carried, CopyDelivery, CopyRow, CopyWords, Named};
 pub use features::{ChangeBasis, FeatureChange, NewFeature};
 pub use holding::{QuestionStamp, WindowHolding};
-#[cfg(feature = "test-support")]
 pub use leads::{NewLead, MOST_LEADS, MOST_SCOPE_CHARS};
 #[cfg(feature = "test-support")]
 pub use ledger::Watcher;

@@ -58,8 +58,14 @@ fn two_leads() -> Made {
     let mut ledger =
         open_ledger(&home.path().join("consensflow.db"), Options::default()).expect("a ledger");
     let project = project(&mut ledger, "/work/app").id;
-    let first = ledger.add_lead(project, &lead("the docs")).expect("a lead").id;
-    let second = ledger.add_lead(project, &lead("the site")).expect("a lead").id;
+    let first = ledger
+        .add_lead(project, &lead("the docs"))
+        .expect("a lead")
+        .id;
+    let second = ledger
+        .add_lead(project, &lead("the site"))
+        .expect("a lead")
+        .id;
     Made {
         _home: home,
         ledger,
@@ -97,7 +103,12 @@ fn what_a_lead_leads_changes_trimmed_and_nothing_else_does() {
     let (before, _) = everyone(&made.ledger, made.project);
     let changed = made
         .ledger
-        .change_lead(made.project, made.first, Some("  the docs and the API  "), None)
+        .change_lead(
+            made.project,
+            made.first,
+            Some("  the docs and the API  "),
+            None,
+        )
         .expect("changed");
     assert_eq!(changed.handle, "lead-1");
     assert_eq!(
@@ -130,16 +141,30 @@ fn a_leads_own_hands_is_its_own_and_not_the_chiefs_nor_another_leads() {
         .change_lead(made.project, made.second, None, Some(true))
         .expect("changed");
     assert_eq!(
-        changed.lead.as_ref().map(|lead| (lead.scope.as_str(), lead.own_hands)),
+        changed
+            .lead
+            .as_ref()
+            .map(|lead| (lead.scope.as_str(), lead.own_hands)),
         Some(("the site", true))
     );
     let (after, own_hands) = everyone(&made.ledger, made.project);
     assert!(!own_hands, "the chief's own hands untouched");
-    let first = after.iter().find(|p| p["id"] == made.first).expect("lead-1");
-    assert_eq!(first["lead"], json!({ "scope": "the docs", "ownHands": false }));
+    let first = after
+        .iter()
+        .find(|p| p["id"] == made.first)
+        .expect("lead-1");
+    assert_eq!(
+        first["lead"],
+        json!({ "scope": "the docs", "ownHands": false })
+    );
     // Both at once, then back: an event for each write that changed something.
     made.ledger
-        .change_lead(made.project, made.second, Some("the site's pages"), Some(false))
+        .change_lead(
+            made.project,
+            made.second,
+            Some("the site's pages"),
+            Some(false),
+        )
         .expect("changed");
     assert_eq!(
         changes(&made.ledger, made.project),
@@ -158,7 +183,9 @@ fn a_change_to_what_it_already_is_writes_no_event() {
         .change_lead(made.project, made.first, Some("the docs"), Some(false))
         .expect("answered");
     assert_eq!(
-        same.lead.as_ref().map(|lead| (lead.scope.as_str(), lead.own_hands)),
+        same.lead
+            .as_ref()
+            .map(|lead| (lead.scope.as_str(), lead.own_hands)),
         Some(("the docs", false))
     );
     assert!(changes(&made.ledger, made.project).is_empty());
@@ -168,14 +195,17 @@ fn a_change_to_what_it_already_is_writes_no_event() {
 fn a_change_of_nothing_a_blank_scope_or_a_long_one_is_refused_and_nothing_is_written() {
     let mut made = two_leads();
     let before = everyone(&made.ledger, made.project);
-    let events = made.ledger.events(made.project, 0, 500).expect("events").len();
+    let events = made
+        .ledger
+        .events(made.project, 0, 500)
+        .expect("events")
+        .len();
     let long = "x".repeat(301);
     for (scope, own_hands, code) in [
         (None, None, "nothing-to-change"),
         (Some("   "), Some(true), "blank-scope"),
         (Some(long.as_str()), None, "scope-too-long"),
-    ]
-    {
+    ] {
         let refused = made
             .ledger
             .change_lead(made.project, made.first, scope, own_hands)
@@ -184,7 +214,10 @@ fn a_change_of_nothing_a_blank_scope_or_a_long_one_is_refused_and_nothing_is_wri
     }
     assert_eq!(everyone(&made.ledger, made.project), before);
     assert_eq!(
-        made.ledger.events(made.project, 0, 500).expect("events").len(),
+        made.ledger
+            .events(made.project, 0, 500)
+            .expect("events")
+            .len(),
         events
     );
 }
@@ -215,7 +248,11 @@ fn a_removed_lead_is_refused_in_the_contracts_words() {
 fn an_id_that_is_no_lead_of_the_project_is_refused() {
     let mut made = two_leads();
     let other = project(&mut made.ledger, "/work/other").id;
-    let elsewhere = made.ledger.add_lead(other, &lead("theirs")).expect("a lead").id;
+    let elsewhere = made
+        .ledger
+        .add_lead(other, &lead("theirs"))
+        .expect("a lead")
+        .id;
     let chief = everyone(&made.ledger, made.project)
         .0
         .into_iter()
@@ -235,7 +272,11 @@ fn an_id_that_is_no_lead_of_the_project_is_refused() {
         );
     }
     assert_eq!(everyone(&made.ledger, made.project), before);
-    let theirs = made.ledger.project(other).expect("read").expect("a project");
+    let theirs = made
+        .ledger
+        .project(other)
+        .expect("read")
+        .expect("a project");
     assert!(
         theirs
             .participants

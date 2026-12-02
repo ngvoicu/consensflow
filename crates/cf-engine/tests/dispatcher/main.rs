@@ -97,6 +97,7 @@ mod later_quota_reset;
 mod launch_stops;
 mod launch_wait;
 mod launched_harness;
+mod lead_added;
 mod lead_deciders;
 mod lead_notices;
 mod lead_questions;

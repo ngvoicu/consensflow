@@ -19,9 +19,7 @@ impl Ledger {
     }
 
     /// Adds a lead to a project: the lowest `lead-N` never any participant's, and at most three
-    /// at once. **Reached by no route, command or page operation**: it is compiled only for tests and the
-    /// `test-support` feature (until the page's step), so the shipped build holds no such symbol.
-    #[cfg(feature = "test-support")]
+    /// at once. The page's `lead.add` reaches it through the engine, which launches its window.
     pub fn add_lead(
         &mut self,
         project: i64,
@@ -30,9 +28,14 @@ impl Ledger {
         crate::leads::add_lead(&mut self.store, project, lead)
     }
 
+    /// Refuses an id that is no lead of `project` (`no-lead`) or a lead that was removed
+    /// (`lead-removed`), in the contracts' words; answers the lead's handle otherwise.
+    pub fn require_present_lead(&self, project: i64, lead: i64) -> Result<String, LedgerError> {
+        crate::leads::present_lead(&self.store, project, lead).map(|(handle, _, _)| handle)
+    }
+
     /// Changes what lead `lead` leads, its own-hands switch, or both, under its open window:
-    /// it is told at its next rest, as a role's news is.
-    #[cfg(feature = "test-support")]
+    /// it is told at its next rest, as a role's news is (the page's `lead.change`).
     pub fn change_lead(
         &mut self,
         project: i64,
