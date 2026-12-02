@@ -44,12 +44,13 @@ fn lead(scope: &str) -> NewLead {
     }
 }
 
+/// The home goes last: Windows removes no folder under the ledger's open file.
 struct Made {
-    _home: tempfile::TempDir,
     ledger: Ledger,
     project: i64,
     first: i64,
     second: i64,
+    _home: tempfile::TempDir,
 }
 
 /// A project with two leads, the first on "the docs", the second on "the site".
@@ -67,11 +68,11 @@ fn two_leads() -> Made {
         .expect("a lead")
         .id;
     Made {
-        _home: home,
         ledger,
         project,
         first,
         second,
+        _home: home,
     }
 }
 
