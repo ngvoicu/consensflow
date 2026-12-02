@@ -467,8 +467,8 @@ runs = ["e2e-live"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/live/agents.rs"
-find = "            if model.effort.is_some() && !choose_muse {"
-replace = "            if false && model.effort.is_some() && !choose_muse {"
+find = "            if model.effort.is_some() && !choose_muse && !choose_agy {"
+replace = "            if false && model.effort.is_some() && !choose_muse && !choose_agy {"
 
 [[plant]]
 name = "live models: effort rows, an image designer's row is given an effort"

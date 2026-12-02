@@ -18,7 +18,7 @@ use cf_base::env::Env;
 use cf_base::path;
 use cf_harness::contract::{Launch, LaunchId};
 use cf_harness::testing::{fake_executable, Fakes, FIRST_MESSAGE_MS};
-use cf_proto::agents::{stand_in_mark, Harness};
+use cf_proto::agents::Harness;
 use tokio::task::LocalSet;
 
 /// How long the file is slow.
@@ -32,18 +32,13 @@ const LAUNCH: &str = "0a1b2c3d-4e5f-4061-8a7b-9c0d1e2f3a4b";
 /// A home whose `agy` the product offers, and a project in it.
 fn offered(dir: &Path) -> (Env, String, String) {
     let root = dir.to_string_lossy().into_owned();
-    // agy is offered to the rig's stand-in alone: a launcher with the rig's mark beside it.
+    // agy's launcher, as the rig seats it: a script that runs the program `CF_TEST_AGY` names.
     let bin = path::join(&[&root, "bin"]);
     fs::create_dir_all(&bin).unwrap();
     let program = fake_executable(&Path::new(&root).join("stand-in-agy"));
     let launcher = Path::new(&bin).join("agy");
     fs::write(&launcher, "#!/bin/sh\nexec \"$CF_TEST_AGY\" \"$@\"\n").unwrap();
     fs::set_permissions(&launcher, fs::Permissions::from_mode(0o755)).unwrap();
-    fs::write(
-        stand_in_mark(&launcher),
-        program.to_string_lossy().as_bytes(),
-    )
-    .unwrap();
     let env = Env::from_vars([
         ("HOME", root.as_str()),
         ("CONSENSFLOW_HOME", root.as_str()),

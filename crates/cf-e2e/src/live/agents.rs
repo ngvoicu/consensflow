@@ -123,10 +123,18 @@ fn cheap(harness: Harness) -> (&'static str, Option<&'static str>) {
         // A preferred inexpensive non-contributor model. The roster picks it (or the older
         // Spark) only from Muse's fresh account listing before it opens a window.
         Harness::Muse => ("muse-spark-1.3", Some("minimal")),
-        // The owner's model for agy's runs (T-1861): `agy models` lists it for his account.
-        Harness::Agy => ("gpt-oss-120b-medium", None),
+        // The first of agy's candidates; the roster takes the first its own list holds
+        // ([`preferred_agy`]).
+        Harness::Agy => (AGY_CANDIDATES[0], None),
     }
 }
+
+/// agy's models a run may use without credits, in the kit's order of choice: the first that the
+/// run's own `agy models` lists is the one a run that names none runs on ([`preferred_agy`]).
+/// agy's list changes under the kit (`gpt-oss-120b-medium` left it on 2026-12-01; T-2518,
+/// T-2530): with none of them listed the row is refused with the list, and `--models agy=…`
+/// names another.
+const AGY_CANDIDATES: [&str; 2] = ["gemini-4-hydrogen-low", "gpt-oss-120b-medium"];
 
 /// The effort levels `harness` takes, as the product's catalog has them
 /// (as each CLI's own
@@ -138,7 +146,7 @@ fn efforts(harness: Harness) -> &'static [&'static str] {
         Harness::Pi => &["off", "minimal", "low", "medium", "high", "xhigh", "max"],
         Harness::Devin => &["low", "medium", "high", "xhigh", "max"],
         Harness::Muse => &["minimal", "low", "medium", "high", "xhigh", "max", "ultra"],
-        // Its efforts are in its model ids (`gpt-oss-120b-medium`).
+        // Its efforts are in its model ids (`gemini-4-hydrogen-low`).
         Harness::Agy => &[],
     }
 }
@@ -712,6 +720,15 @@ pub(crate) struct Listed {
     disabled: bool,
 }
 
+/// The first of [`AGY_CANDIDATES`] that agy's list holds, enabled.
+fn preferred_agy(listed: &[Listed]) -> Option<&Listed> {
+    AGY_CANDIDATES.iter().find_map(|name| {
+        listed
+            .iter()
+            .find(|item| !item.disabled && item.name == *name)
+    })
+}
+
 /// The account's preferred enabled Spark, used for both roster and direct probes.
 fn preferred_muse(listed: &[Listed]) -> Option<Model> {
     let chosen = ["muse-spark-1.3", "muse-spark-1.2"]
@@ -858,7 +875,11 @@ fn with_least_efforts(
     mut say: impl FnMut(String),
 ) -> Vec<Value> {
     let mut lists: Vec<(Harness, Vec<Listed>)> = Vec::new();
-    let named_muse = asked_of(requested).is_ok_and(|models| models.named.contains(&Harness::Muse));
+    let named = asked_of(requested)
+        .map(|models| models.named)
+        .unwrap_or_default();
+    let named_muse = named.contains(&Harness::Muse);
+    let named_agy = named.contains(&Harness::Agy);
     rows.iter()
         .map(|row| {
             let mut row = row.clone();
@@ -869,7 +890,10 @@ fn with_least_efforts(
             let choose_muse = model.harness == Harness::Muse
                 && model.name == cheap(Harness::Muse).0
                 && !named_muse;
-            if model.effort.is_some() && !choose_muse {
+            let choose_agy = model.harness == Harness::Agy
+                && model.name == cheap(Harness::Agy).0
+                && !named_agy;
+            if model.effort.is_some() && !choose_muse && !choose_agy {
                 return row;
             }
             if !lists.iter().any(|(harness, _)| *harness == model.harness) {
@@ -902,6 +926,18 @@ fn with_least_efforts(
                             say("Muse's account lists no enabled Spark model the kit knows; choose one with --models muse=…".to_owned());
                         }
                     }
+                }
+                return row;
+            }
+            if choose_agy {
+                // None listed: the row keeps the first, which the list's check refuses with the
+                // list (`validate_rows`).
+                let chosen = lists
+                    .iter()
+                    .find(|(harness, _)| *harness == Harness::Agy)
+                    .and_then(|(_, listed)| preferred_agy(listed));
+                if let (Some(listed), Some(fields)) = (chosen, row.as_object_mut()) {
+                    fields.insert("model".to_owned(), json!(listed.name));
                 }
                 return row;
             }
@@ -1303,7 +1339,7 @@ mod tests {
                 on("swe-2", Some("max")),
                 on("gpt-6.1-sol", Some("high")),
                 on("muse-spark-1.3", Some("minimal")),
-                on("gpt-oss-120b-medium", None),
+                on("gemini-4-hydrogen-low", None),
             ]
         );
         // Spaces around a piece, a harness, a model or an effort are let be, and so is
@@ -1461,7 +1497,7 @@ mod tests {
             models.line(),
             "the models --models and the cheap ones give: claude claude-sonnet-5-5; \
              pi openai/gpt-6-luna; devin swe-2, effort medium; codex gpt-6.1-sol, effort high; \
-             muse muse-spark-1.3, effort minimal; agy gpt-oss-120b-medium"
+             muse muse-spark-1.3, effort minimal; agy gemini-4-hydrogen-low"
         );
         // What a window launched on an agent runs on is the agent's: Pi's effort is its
         // thinking, and the stand-in agent's windows run on nothing of a harness.
@@ -1560,6 +1596,61 @@ mod tests {
         assert!(no_choice[0].get("model").is_none());
         assert!(no_choice[0].get("effort").is_none());
         assert!(notes.iter().any(|note| note.contains("--models muse=")));
+    }
+
+    /// agy's model in a run is the first of the kit's no-credit candidates its own `agy models`
+    /// lists: agy's list of 2026-12-01 dropped `gpt-oss-120b-medium` and holds
+    /// `gemini-4-hydrogen-low` (T-2518, T-2530). With none listed the row is refused with the
+    /// list; a model the run names is never replaced.
+    #[test]
+    fn agys_model_is_the_first_no_credit_candidate_its_own_list_holds() {
+        let rows = [row_on(&Model::cheap(Harness::Agy), "standard")];
+        // What agy 1.5.22 listed on zeewin2 on 2026-12-02 (T-2530's first run), but one id.
+        let today = listing(&[
+            ("gemini-4-hydrogen-high", &[]),
+            ("gemini-4-hydrogen-low", &[]),
+            ("gemini-4-hydrogen-xhigh", &[]),
+        ]);
+        let chosen = with_least_efforts(&rows, |_| Ok(today.clone()), |_| {});
+        assert_eq!(chosen[0]["model"], "gemini-4-hydrogen-low");
+        validate_rows(&chosen, |_| Ok(today.clone())).unwrap();
+        // The list of 2026-11-21, which had the older one and not the newer.
+        let older = listing(&[
+            ("gemini-3.8-flash-medium", &[]),
+            ("gpt-oss-120b-medium", &[]),
+        ]);
+        let chosen = with_least_efforts(&rows, |_| Ok(older.clone()), |_| {});
+        assert_eq!(chosen[0]["model"], "gpt-oss-120b-medium");
+        validate_rows(&chosen, |_| Ok(older.clone())).unwrap();
+        // Both listed: the first of the kit's order.
+        let both = listing(&[("gpt-oss-120b-medium", &[]), ("gemini-4-hydrogen-low", &[])]);
+        let chosen = with_least_efforts(&rows, |_| Ok(both.clone()), |_| {});
+        assert_eq!(chosen[0]["model"], "gemini-4-hydrogen-low");
+        // A candidate the list marks disabled is not picked.
+        let mut disabled = today.clone();
+        disabled
+            .iter_mut()
+            .for_each(|item| item.disabled = item.name == "gemini-4-hydrogen-low");
+        disabled.extend(listing(&[("gpt-oss-120b-medium", &[])]));
+        let chosen = with_least_efforts(&rows, |_| Ok(disabled.clone()), |_| {});
+        assert_eq!(chosen[0]["model"], "gpt-oss-120b-medium");
+        // None of them listed: refused with the list, before any window.
+        let none = listing(&[("gemini-3.8-flash-medium", &[])]);
+        let kept = with_least_efforts(&rows, |_| Ok(none.clone()), |_| {});
+        let refused = validate_rows(&kept, |_| Ok(none.clone()))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("is not enabled in this run's own list; closest listed ids: gemini-3.8-flash-medium"),
+            "{refused}"
+        );
+        // A model a run names is its own, listed or not.
+        let named = [row_on(
+            &model_of(Harness::Agy, "gemini-4-hydrogen-high", "--models").unwrap(),
+            "standard",
+        )];
+        let kept = with_least_efforts(&named, |_| Ok(today.clone()), |_| {});
+        assert_eq!(kept[0]["model"], "gemini-4-hydrogen-high");
     }
 
     #[test]

@@ -127,8 +127,8 @@ runs = ["detect-unit"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/detect.rs"
-find = "    let found = cf_process::on_search_path(command, env).or_else(|| {"
-replace = "    let found = cf_process::on_path(command, env).or_else(|| {"
+find = "    cf_process::on_search_path(command, env).or_else(|| {"
+replace = "    cf_process::on_path(command, env).or_else(|| {"
 
 [[plant]]
 name = "detect: a harness is looked for on the PATH with the system's folders after it, by the rig's daemon"
@@ -138,8 +138,8 @@ builds = true
 
 [[plant.edit]]
 file = "crates/cf-harness/src/detect.rs"
-find = "    let found = cf_process::on_search_path(command, env).or_else(|| {"
-replace = "    let found = cf_process::on_path(command, env).or_else(|| {"
+find = "    cf_process::on_search_path(command, env).or_else(|| {"
+replace = "    cf_process::on_path(command, env).or_else(|| {"
 
 # What a program needs is found on the PATH it runs on, the system's folders and all
 # (the second reviews of 2026-10-16: an npm shim's Node only in one was not found).
