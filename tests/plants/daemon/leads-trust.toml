@@ -1,0 +1,56 @@
+# Leads step 17b (T-2533): a copy is trusted as its project is (D1a's C06). Each plant is a bug the
+# test it names was written for, in crates/cf-engine/src/trust/tests/copies.rs.
+
+[[plant]]
+name = "leads trust: a copy's yes trusts whatever its root"
+meant = "a_question_in_a_copy_whose_yes_trusts_another_repository_is_held_though_the_adapter_said_inside"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "trust::tests::copies::a_question_in_a_copy_whose_yes_trusts"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies.rs"
+find = "                    (Ok(root), Ok(chosen)) => root == chosen,\n"
+replace = "                    (Ok(_), Ok(_)) => true,\n"
+
+[[plant]]
+name = "leads trust: the adapter's inside stands in a copy"
+meant = "a_question_in_a_copy_whose_yes_trusts_another_repository_is_held_though_the_adapter_said_inside"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "trust::tests::copies::a_question_in_a_copy_whose_yes_trusts_another_repository_is_held_though_the_adapter_said_inside"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/trust.rs"
+find = "                inside: copy.as_project,\n"
+replace = "                inside: copy.as_project || trusts.inside,\n"
+
+[[plant]]
+name = "leads trust: a copy is judged as the project's folder never is"
+meant = "a_question_in_a_copy_of_the_project_is_answered_as_in_the_projects_folder"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "trust::tests::copies::a_question_in_a_copy_of_the_project_is_answered_as_in_the_projects_folder"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies.rs"
+find = "        if participant.copy.is_none() {\n            return Ok(None);\n        }\n"
+replace = "        if participant.copy.is_some() {\n            return Ok(None);\n        }\n"
+
+[[plant]]
+name = "leads trust: a window in the project's folder is trusted as a copy"
+meant = "with_no_copy_the_adapters_word_stands"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "trust::tests::copies::with_no_copy_the_adapters_word_stands"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/trust.rs"
+find = "            None => trusts,\n"
+replace = "            None => Trusts {\n                inside: true,\n                ..trusts\n            },\n"
+
+[[plant]]
+name = "leads trust: the folders are compared as written"
+meant = "a_project_chosen_through_a_link_is_trusted_in_its_copy"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "trust::tests::copies::a_project_chosen_through_a_link_is_trusted_in_its_copy"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies.rs"
+find = "                match (std::fs::canonicalize(root), std::fs::canonicalize(chosen)) {\n"
+replace = "                match (Ok::<_, ()>(root), Ok::<_, ()>(chosen)) {\n"
+
+[[plant]]
+name = "leads trust: a copy's servers dialog is answered with servers above it"
+meant = "the_servers_in_a_copy_are_answered_and_held_where_a_folder_above_the_copy_names_its_own"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "trust::tests::copies::the_servers_in_a_copy_are_answered_and_held_where_a_folder_above_the_copy_names_its_own"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/trust/watch.rs"
+find = "            Question::Servers(Some(key)) if self.inside && self.servers_above.is_none() => {\n"
+replace = "            Question::Servers(Some(key)) if self.inside => {\n"
