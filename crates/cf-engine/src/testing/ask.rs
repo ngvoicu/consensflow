@@ -66,7 +66,7 @@ fn cut_note(question: &Value) -> Result<Value, String> {
         .map(|tasks| tasks.iter().filter_map(Value::as_i64).collect())
         .unwrap_or_default();
     let coming = match tasks.as_slice() {
-        [] => Coming::Chief,
+        [] => Coming::Coordinator,
         [task] => Coming::Member {
             task: *task,
             paid: None,

@@ -205,8 +205,8 @@ runs = ["fcn-engine-resume"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/resume.rs"
-find = '''            (Coming::Chief, Some(turn)) => format!("{CHIEF_CUT}: {turn}. {RESUME_WORDS}"),'''
-replace = '''            (Coming::Chief, Some(_)) => format!("{CHIEF_CUT}. {RESUME_WORDS}"),'''
+find = '''            (Coming::Coordinator, Some(turn)) => format!("{CHIEF_CUT}: {turn}. {RESUME_WORDS}"),'''
+replace = '''            (Coming::Coordinator, Some(_)) => format!("{CHIEF_CUT}. {RESUME_WORDS}"),'''
 
 [[plant]]
 name = "false cut note: a member's continuation does not name the turn"
@@ -324,8 +324,8 @@ runs = ["fcn-engine-resume"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/resume.rs"
-find = '''            Coming::Chief => body.starts_with(CHIEF_CUT),'''
-replace = '''            Coming::Chief => body == format!("{CHIEF_CUT}. {RESUME_WORDS}"),'''
+find = '''            Coming::Coordinator => body.starts_with(CHIEF_CUT),'''
+replace = '''            Coming::Coordinator => body == format!("{CHIEF_CUT}. {RESUME_WORDS}"),'''
 
 [[plant]]
 name = "false cut note: a Resume withdraws a note of a participant's"

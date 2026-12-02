@@ -19,7 +19,7 @@ use super::{
     brief_before_slots, delivery_body, release_inside, release_ready, require_on_board,
     require_task_state, task_by_id, task_row_by_id,
 };
-use crate::actor::require_decider_by;
+use crate::actor::{require_decider_by, require_edges, Actor};
 use crate::model::{self, title_of, LedgerError, MAX_BODY, PURPOSES};
 use crate::roles;
 use crate::staff::{holders_of_tier, may_take_slot, place, Placed};
@@ -228,6 +228,16 @@ fn relink(
     };
     let needs_now = wanted(&edit.needs, &needs);
     let waiters_now = wanted(&edit.before, &waiters);
+    // Every edge that changes is on a waiter the editor decides, the edges taken away as the
+    // edges added: replacing one's own `--before` list must not drop another owner's need.
+    let editor = store.participant_by_handle(project_id, by)?;
+    require_edges(
+        store,
+        project_id,
+        &waiters,
+        waiters_now.as_deref().unwrap_or(&waiters),
+        Actor::of(&editor),
+    )?;
     for other in needs
         .iter()
         .filter(|n| needs_now.as_ref().is_some_and(|now| !now.contains(n)))

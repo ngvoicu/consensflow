@@ -583,8 +583,8 @@ meant = "t1859_restart_before_question_received"
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "t1859_restart_before_question_received"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/holding.rs"
-find = "= notice\n    {"
-replace = "= notice.filter(|_| false)\n    {"
+find = "        notice\n    {\n        // Whose it is to settle now"
+replace = "        notice.filter(|_| false)\n    {\n        // Whose it is to settle now"
 
 [[plant]]
 name = "T1859: no notice after project Close"
@@ -601,8 +601,8 @@ meant = "t1859_restart_before_question_received"
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "t1859_restart_before_question_received"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/holding.rs"
-find = "let detail = if received && chief == original_chief {"
-replace = "let detail = if true || (received && chief == original_chief) {"
+find = "let detail = if received && decider.id == asked_of {"
+replace = "let detail = if true || (received && decider.id == asked_of) {"
 
 [[plant]]
 name = "T1859: whole early inbox read forgotten"
@@ -637,7 +637,7 @@ meant = "t1859_restart_returns_answer_without_second_notice"
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "t1859_restart_returns_answer_without_second_notice"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/holding.rs"
-find = "let way_on = question_way_on(store, question, place)?"
+find = "let way_on = question_way_on(store, question, place, recipient.id)?"
 replace = "let way_on = None::<String>"
 
 [[plant]]
@@ -799,7 +799,7 @@ meant = "t1859_state_paused_question_offers_resume_only"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "t1859_state_paused_question_offers_resume_only"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/holding.rs"
-find = "let way_on = question_way_on(store, question, location)?"
+find = "let way_on = question_way_on(store, question, location, decider.id)?"
 replace = "let way_on = None::<String>"
 
 [[plant]]

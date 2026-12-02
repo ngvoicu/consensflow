@@ -131,6 +131,8 @@ mod kept_config;
 mod kit_efforts;
 #[path = "rig/layout.rs"]
 mod layout;
+#[path = "rig/lead_windows.rs"]
+mod lead_windows;
 #[path = "rig/live_base.rs"]
 mod live_base;
 #[path = "rig/live_member.rs"]

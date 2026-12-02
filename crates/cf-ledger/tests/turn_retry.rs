@@ -795,12 +795,13 @@ fn the_migration_keeps_every_row_and_every_older_task_reads_zero() {
     let file = dir.path().join("ledger.db");
     // As a build before 0047 left it (0048 undone first): no count, no table, the version before.
     let raw = rusqlite::Connection::open(&file).expect("raw");
+    cf_ledger::testing::undo_migration_0050(&raw).expect("0050 undone");
     cf_ledger::testing::undo_migration_0049(&raw).expect("0049 undone");
     cf_ledger::testing::undo_migration_0048(&raw).expect("0048 undone");
     cf_ledger::testing::undo_migration_0047(&raw).expect("0047 undone");
     raw.execute_batch(&format!(
         "PRAGMA user_version = {}",
-        cf_ledger::SCHEMA_VERSION - 3
+        cf_ledger::SCHEMA_VERSION - 4
     ))
     .expect("version");
     let before = dump(&raw);

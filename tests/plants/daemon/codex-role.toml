@@ -955,8 +955,10 @@ runs = ["engine-role-change"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/windows.rs"
-find = '''        let message = message.filter(|message| !settled.contains(&message.id));'''
-replace = '''        let _ = &settled;'''
+find = '''            .filter(|message| !settled.contains(&message.id))
+'''
+replace = '''            .filter(|_| !settled.is_empty() || settled.is_empty())
+'''
 
 # Whether a window goes on with its conversation is decided before the role is compared with the
 # conversation's (the harness's no opens it afresh, which begins with the role it has).
@@ -1194,11 +1196,8 @@ runs = ["engine-role-change"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/dispatcher.rs"
-find = '''        if let Some(prelude) = owed {
-            let own = record.window.borrow().own_exit_of(pane).is_some();
-            self.settle_exited_launch(&record, &project, &participant, &prelude, &because, own)?;
-        }'''
-replace = '''        let _ = owed;'''
+find = '''            self.settle_exited_launch(&record, &project, &participant, &prelude, &said, own)?;'''
+replace = '''            let _ = (&prelude, &said, own);'''
 
 [[plant]]
 name = "codex role: a chief's window that exits before the role was told closes its project"

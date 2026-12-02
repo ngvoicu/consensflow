@@ -230,7 +230,7 @@ fn same_refusal(handled: Option<&Arc<Quota>>, quota: &Arc<Quota>) -> bool {
 }
 
 /// What a message is, as the human is told of it: the result of a task, its words.
-fn what_it_is(kind: &str, task: Option<i64>) -> String {
+pub(crate) fn what_it_is(kind: &str, task: Option<i64>) -> String {
     match (kind, task) {
         ("result", Some(number)) => format!("the result of T-{number}"),
         ("task", Some(number)) => format!("the words of T-{number}"),
@@ -2160,7 +2160,7 @@ impl Dispatcher {
     }
 
     /// The work a participant holds and has not finished: queued, working or waiting.
-    fn active_work(
+    pub(crate) fn active_work(
         &self,
         project: &ProjectView,
         participant: &ParticipantView,

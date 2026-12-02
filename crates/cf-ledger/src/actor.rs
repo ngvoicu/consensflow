@@ -18,6 +18,9 @@ use crate::model::LedgerError;
 use crate::store::Store;
 use crate::views::{ParticipantRow, TaskRow};
 
+mod edges;
+pub(crate) use edges::{require_edges, require_follower, require_waiter};
+
 /// Who acts: the person at the page, ConsensFlow itself, or a window on the board.
 #[derive(Clone, Copy)]
 pub(crate) enum Actor<'a> {
@@ -85,6 +88,23 @@ pub(crate) fn decider_of(store: &Store, task: &TaskRow) -> Result<ParticipantRow
     }
 }
 
+/// [`decider_of`] as SQL, the decider's id, for a query that reads task `t` and asks who
+/// decides it row by row (a closed question's wait, `waiting_questions.rs`).
+macro_rules! decider_sql {
+    () => {
+        concat!(
+            "COALESCE((SELECT d.id FROM participant d WHERE d.id=t.requester_id
+                 AND d.left_at IS NULL AND d.role IN ",
+            cf_proto::coordinator_roles_sql!(),
+            "), (SELECT d.id FROM participant d WHERE d.project_id=t.project_id
+                 AND d.left_at IS NULL AND d.role IN ",
+            cf_proto::chief_roles_sql!(),
+            " ORDER BY d.id DESC LIMIT 1))"
+        )
+    };
+}
+pub(crate) use decider_sql;
+
 /// The handle a question bound to `task` is put to: the task's decider, or the chief for a
 /// question bound to none.
 pub(crate) fn question_recipient(
@@ -110,6 +130,23 @@ pub(crate) fn question_recipient(
 /// Who wrote a task's brief: `added_by` where the requester changed, else the requester.
 pub(crate) fn author_of(store: &Store, task: &TaskRow) -> Result<ParticipantRow, LedgerError> {
     store.participant_row(task.added_by_id.unwrap_or(task.requester_id))
+}
+
+/// Whether a held brief (waiting for approval, or for the Resume) is shown to `by`: the person
+/// and ConsensFlow see it; a window sees it where it wrote it, and the chief also where no lead
+/// did (the human's, a chief's of old). *Why:* the gate's promise is that one agent's words reach
+/// no other agent before the person lets them go; a chief that inherits a removed lead's task
+/// sees its number and state, and its words once approved.
+pub(crate) fn sees_brief(
+    store: &Store,
+    task: &TaskRow,
+    by: Actor<'_>,
+) -> Result<bool, LedgerError> {
+    let Actor::Window(window) = by else {
+        return Ok(true);
+    };
+    let author = author_of(store, task)?;
+    Ok(author.id == window.id || (window.seat().is_chief() && author.seat() != Seat::Lead))
 }
 
 /// Passes the person and ConsensFlow; a window must be in the project and the task's decider.

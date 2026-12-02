@@ -28,7 +28,7 @@ use crate::at_work::OnWork;
 use crate::chief_model::ChiefRuns;
 use crate::deliveries::Delivering;
 use crate::delivery_text::brief_first;
-use crate::dispatcher::Dispatcher;
+use crate::dispatcher::{is_lead, Dispatcher};
 use crate::host::{EngineHost, Killed, OpenPane, Opened};
 use crate::ownership::Kept;
 use crate::privacy::PrivacyPart;
@@ -307,6 +307,13 @@ pub(crate) struct WindowPart {
     /// Whether its last look said its turn settled.
     pub(crate) settled: bool,
     pub(crate) relaunch: Option<Relaunch>,
+    /// The person asked for this lead's window (`reopen_lead`) and it has not been seen up
+    /// since: a launch that fails, or a window that goes before then, is tried again whatever
+    /// waits for the lead and whether or not it is out. It outlasts the window.
+    pub(crate) asked_open: bool,
+    /// The last words of the person's or another's its record showed while its lead's note
+    /// that its turn was cut waited: that note's id and the item's (`withdraw_superseded_cut`).
+    pub(crate) cut_seen: Option<(i64, String)>,
     /// How many moves of its task to another member wait for this participant's step: a launch
     /// in progress is called off by one, and a window it ends gives back what it was handed
     /// instead of failing it (T-2307).
@@ -441,6 +448,8 @@ impl Default for WindowPart {
             hidden: false,
             settled: false,
             relaunch: None,
+            asked_open: false,
+            cut_seen: None,
             moving: 0,
             gone: None,
             starts_given_up: 0,
@@ -621,6 +630,7 @@ impl Dispatcher {
             window.told_waiting = None;
             window.found_free = None;
             window.compaction_seen = None;
+            window.cut_seen = None;
             window.activity = Activity::of(ActivityState::Closed);
             window.trust = Trusting::Past;
             window.trust_keys = 0;
@@ -757,7 +767,12 @@ impl Dispatcher {
         if self.forgotten(record) {
             return Ok(());
         }
-        let message = message.filter(|message| !settled.contains(&message.id));
+        // A lead that is out of quota is given no first message: it waits in its queue. Asked
+        // here as well as before the launch, as it may have gone out while the launch waited,
+        // and as Devin is given its first message in the launch's own file.
+        let message = message
+            .filter(|message| !settled.contains(&message.id))
+            .filter(|_| !self.lead_is_out(project, participant));
         // A chief's first message is its handoff or not by the conversation it goes
         // on with, so that is looked into first, and then the role its window is
         // given is compared with the one that conversation was told: a conversation
@@ -773,8 +788,13 @@ impl Dispatcher {
         };
         if participant.seat().coordinates() {
             conversation = self.conversation_to_go_on_with(participant).await?;
-            let first =
-                self.chief_first(project, participant, conversation.as_ref(), compared.first)?;
+            // The hand-over a chief that starts afresh is given is the chief's alone: a lead
+            // whose conversation its harness holds nothing of opens afresh with none.
+            let first = if participant.seat().is_chief() {
+                self.chief_first(project, participant, conversation.as_ref(), compared.first)?
+            } else {
+                compared.first
+            };
             let resumed = conversation
                 .as_ref()
                 .filter(|conversation| conversation.native_session.is_some());
@@ -1884,7 +1904,8 @@ impl Dispatcher {
         let wait = RELAUNCH_MS
             .saturating_mul(2_i64.saturating_pow(failures - 1))
             .min(RELAUNCH_MAX_MS);
-        let resuming = matches!(record.window.borrow().coming, Some(Coming::Chief));
+        let resuming = matches!(record.window.borrow().coming, Some(Coming::Coordinator));
+        let lead = is_lead(participant).then(|| format!("@{}", participant.handle));
         // A chief given up after it opened is retried even with nothing queued;
         // `give_up_unstarted` marks `reopens` just after this call.
         let retries_at_rest = reopens || before.is_some_and(|relaunch| relaunch.reopens);
@@ -1898,15 +1919,28 @@ impl Dispatcher {
                 record,
                 Activity::because(
                     ActivityState::Closed,
-                    format!("The chief's window could not be opened: {because}"),
+                    match &lead {
+                        Some(lead) => format!("{lead}'s window could not be opened: {because}"),
+                        None => format!("The chief's window could not be opened: {because}"),
+                    },
                 ),
             )?;
         }
         if failures == 1 {
-            let retry = if resuming && !retries_at_rest {
-                "What comes for the chief waits for it; ConsensFlow tries again when something comes for it. Close then Resume the project to try now, or switch the chief."
-            } else {
-                "What comes for the chief waits for it, and ConsensFlow tries again; you may also switch the chief."
+            let later = resuming && !retries_at_rest;
+            let body = match (&lead, later) {
+                (Some(lead), true) => format!(
+                    "{lead} could not start: {because}. What comes for it waits; ConsensFlow tries again when something comes for it. Close then Resume the project to try now, or edit {lead}."
+                ),
+                (Some(lead), false) => format!(
+                    "{lead} could not start: {because}. What comes for it waits, and ConsensFlow tries again; you may also edit {lead}."
+                ),
+                (None, true) => format!(
+                    "The chief could not start: {because}. What comes for the chief waits for it; ConsensFlow tries again when something comes for it. Close then Resume the project to try now, or switch the chief."
+                ),
+                (None, false) => format!(
+                    "The chief could not start: {because}. What comes for the chief waits for it, and ConsensFlow tries again; you may also switch the chief."
+                ),
             };
             self.seams.ledger.borrow_mut().note(
                 project.id,
@@ -1914,7 +1948,7 @@ impl Dispatcher {
                     from: None,
                     to: "human".to_owned(),
                     task: None,
-                    body: format!("The chief could not start: {because}. {retry}"),
+                    body,
                 },
             )?;
         }
@@ -2087,6 +2121,7 @@ impl Dispatcher {
             let mut window = record.window.borrow_mut();
             window.relaunch = None;
             window.coming = None;
+            window.asked_open = false;
         }
     }
 

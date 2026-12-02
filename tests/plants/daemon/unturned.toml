@@ -89,11 +89,17 @@ runs = ["engine-resumable"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/windows.rs"
-find = '''            let first =
-                self.chief_first(project, participant, conversation.as_ref(), compared.first)?;'''
+find = '''            let first = if participant.seat().is_chief() {
+                self.chief_first(project, participant, conversation.as_ref(), compared.first)?
+            } else {
+                compared.first
+            };'''
 replace = '''            let current = self.seams.ledger.borrow().current_conversation(participant.id)?;
-            let first =
-                self.chief_first(project, participant, current.as_ref(), compared.first)?;'''
+            let first = if participant.seat().is_chief() {
+                self.chief_first(project, participant, current.as_ref(), compared.first)?
+            } else {
+                compared.first
+            };'''
 
 # --- the engine: a pause that comes while a member's harness is asked ---
 

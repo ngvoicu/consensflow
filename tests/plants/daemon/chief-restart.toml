@@ -256,12 +256,13 @@ replace = "            reopens: false,"
 [[plant]]
 name = "chief restart: a chief opened again after a give-up is not told its turn was cut"
 meant = "a_chief_window_given_up_after_it_began_a_turn_on_its_result_opens_again_told_the_turn_was_cut_and_goes_on"
-runs = ["engine-dispatcher"]
+# Its one case: the whole dispatcher suite ran past the limit with this applied (T-2477).
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_chief_window_given_up_after_it_began_a_turn"]]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/dispatcher.rs"
 find = '''
-            self.cut_note(project, participant, &Coming::Chief)
+            self.cut_note(project, participant, &Coming::Coordinator)
                 .await?
                 .or(next)'''
 replace = '''

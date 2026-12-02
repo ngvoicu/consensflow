@@ -26,7 +26,7 @@ use serde_json::{json, Value};
 
 use crate::at_work::OnWork;
 use crate::delivery_text::{is_paste_of, marker_of};
-use crate::dispatcher::Dispatcher;
+use crate::dispatcher::{is_lead, Dispatcher};
 use crate::pacing::{Frontier, Pace};
 use crate::record::Record;
 use crate::role_change::Prelude;
@@ -1653,8 +1653,17 @@ impl Dispatcher {
                 _ => None,
             }
         };
+        // The inbox the human reads on the board: the chief's, or the lead's the window is.
+        let whose = self
+            .project_of(record.id)?
+            .and_then(|project| project.participants.into_iter().find(|p| p.id == record.id))
+            .filter(is_lead)
+            .map_or_else(
+                || "the chief's".to_owned(),
+                |lead| format!("@{}'s", lead.handle),
+            );
         let misread = |shows: &str| {
-            format!("its window reads at work, though {shows}: ConsensFlow may be misreading it, and the chief's inbox on the board shows what waits")
+            format!("its window reads at work, though {shows}: ConsensFlow may be misreading it, and {whose} inbox on the board shows what waits")
         };
         let reason = if drawing {
             "its window has not drawn its screen".to_owned()
@@ -1811,7 +1820,10 @@ impl Dispatcher {
                 from: None,
                 to: "human".to_owned(),
                 task: None,
-                body: format!("The chief's turn failed: {}.", why.said),
+                body: match is_lead(participant) {
+                    true => format!("@{}'s turn failed: {}.", participant.handle, why.said),
+                    false => format!("The chief's turn failed: {}.", why.said),
+                },
             },
         )?;
         // Settled once written: a note the ledger refused is told at the next look.

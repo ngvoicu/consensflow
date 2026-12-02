@@ -699,9 +699,9 @@ impl Dispatcher {
     }
 
     /// The notes that say `message` arrived unproven: to its task's requester where that
-    /// is another than its recipient, else to the chief, who for its own window is the
-    /// recipient, and reads it there; and to a member recipient's own window, which may
-    /// not have it (T-842's P3).
+    /// is another than its recipient; else to the recipient itself where it coordinates,
+    /// and reads it there; else to the chief; and to a recipient's own window, which may
+    /// not have it, where it is not the chief's and was not told (T-842's P3).
     fn unproven_notes(&self, message: &MessageView) -> Result<Vec<NewNote>, EngineError> {
         let requester = match message.task_number {
             Some(number) => self
@@ -712,9 +712,11 @@ impl Dispatcher {
                 .map(|thread| thread.task.requester),
             None => None,
         };
-        let to = requester
-            .filter(|requester| *requester != message.recipient)
-            .unwrap_or_else(|| "chief".to_owned());
+        let to = match requester.filter(|requester| *requester != message.recipient) {
+            Some(requester) => requester,
+            None if message.recipient_seat().coordinates() => message.recipient.clone(),
+            None => "chief".to_owned(),
+        };
         let mut notes = vec![NewNote {
             from: None,
             to: to.clone(),

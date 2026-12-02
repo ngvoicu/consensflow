@@ -323,7 +323,7 @@ runs = ["fm-engine-delivered"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/trust/watch.rs"
-find = '            self.tell_no_prompt(w.project, w.record)?;'
+find = '            self.tell_no_prompt(w.project, w.participant, w.record)?;'
 replace = '            let _ = (w.project, w.record);'
 
 [[plant]]
