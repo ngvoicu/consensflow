@@ -25986,6 +25986,47 @@ test("LEAD-13a the board's own cards tell a feature the chief handed a lead as t
   )
 })
 
+test("LEAD-13a Open terminal on another project's lead reopens that project's lead, by keyboard too", async ({
+  page,
+}) => {
+  const data = twoOpen()
+  data.boards[1].lanes.push(leadLane(101, 1, 'Alpha', { open: false }))
+  const other = leadLane(201, 1, 'Beta', { open: false })
+  other.participant.projectId = 2
+  data.boards[2].lanes.push(other)
+  await open(page, data)
+  const reopen = page
+    .locator('#stage [data-handle="lead-1"]')
+    .getByRole('button', { name: "Open Lead 1's terminal again" })
+  await expect(reopen).toBeVisible()
+  await chooseProject(page, 'foundry')
+  await expect(page.locator('#project-title')).toHaveText('foundry')
+  await expect(page.locator('#stage [data-handle="lead-1"] .terminal-scope')).toHaveText('Beta')
+  await reopen.focus()
+  await page.keyboard.press('Enter')
+  await expect.poll(() => calls(page, 'lead.reopen')).toEqual([{ project: 2, lead: 201 }])
+})
+
+test("LEAD-13a a project with no lead has its own chief's card: another project's out-of-quota words and Try again do not stay on it", async ({
+  page,
+}) => {
+  const data = twoOpen()
+  data.boards[1].lanes.push(leadLane(101, 1, 'Alpha', { open: false }))
+  for (const id of [1, 2]) {
+    const chief = data.boards[id].lanes.find((lane) => lane.participant.handle === 'chief')
+    Object.assign(chief, { pane: null, activity: { state: 'closed' } })
+    if (id === 1) chief.participant.outUntil = at(-90)
+  }
+  await open(page, data)
+  const closed = page.locator('#stage [data-handle="chief"] .seat-closed')
+  await expect(closed).toBeVisible()
+  await chooseProject(page, 'foundry')
+  await expect(page.locator('#project-title')).toHaveText('foundry')
+  await settled(page)
+  await expect(closed).toHaveCount(0)
+  await expect(page.locator('#stage [data-handle="chief"]').getByRole('button', { name: /Try again/ })).toHaveCount(0)
+})
+
 for (const [platform, userAgent] of [
   ['Mac', MAC_AGENT],
   ['Windows', WINDOWS_AGENT],

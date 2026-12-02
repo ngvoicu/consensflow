@@ -51,6 +51,10 @@ const chipLabel = (participant) =>
         ? participant.session
         : `@${participant.handle}`
 
+/** Which seat a lane is, across projects: its project's id and its handle. */
+const seatKey = (lane, board) =>
+  `${lane.participant.projectId ?? board.project.id}:${lane.participant.handle}`
+
 /**
  * What the chief is doing, then what it runs on: the line under its name on
  * its card; out of quota, with the human's way to try it again now. A closed lead's card
@@ -582,12 +586,16 @@ export class TerminalsView {
     if (chiefless(board) && ordered.length > 0) {
       placed.unshift({ entry: null, lane: null, card: this.#emptyChief(board), empty: true })
     }
-    for (const handle of [...this.#windowless.keys()]) {
+    // A seat is its project's: one the board no longer places, another project's after a
+    // switch too, goes with its card.
+    for (const key of [...this.#windowless.keys()]) {
       if (
-        !placed.some(({ entry, lane }) => entry === null && lane?.participant.handle === handle)
+        !placed.some(
+          ({ entry, lane }) => entry === null && lane !== null && seatKey(lane, board) === key,
+        )
       ) {
-        this.#windowless.get(handle).card.remove()
-        this.#windowless.delete(handle)
+        this.#windowless.get(key).card.remove()
+        this.#windowless.delete(key)
       }
     }
     placed.push(
@@ -797,22 +805,28 @@ export class TerminalsView {
    * when a message is due to it, and opens it again at the person's word (LEAD-02, section 6).
    */
   #windowlessCard(lane, board) {
-    const handle = lane.participant.handle
-    let seat = this.#windowless.get(handle)
+    // Kept by project and handle: two projects each have a lead-1, and a chief.
+    const key = seatKey(lane, board)
+    let seat = this.#windowless.get(key)
     if (seat === undefined) {
       const card = element('section', 'terminal-card')
       const head = element('header', 'terminal-head')
       card.append(head)
       seat = { card, head, participant: null }
-      this.#windowless.set(handle, seat)
+      this.#windowless.set(key, seat)
     }
     this.#head(seat, lane, board)
     // A lead's, and the chief's where the project has a lead: its window that ended by itself
-    // closes its own lane alone (design section 6), and its card says how it opens again.
+    // closes its own lane alone (design section 6), and its card says how it opens again. A
+    // chief's in a project with no lead has its head alone, as it always had: a body it had
+    // beside a lead goes.
+    const body = seat.card.querySelector('.seat-closed')
     if (isLead(lane.participant) || (isChief(lane.participant) && hasLeads(board))) {
-      const body = seat.card.querySelector('.seat-closed') ?? element('div', 'seat-closed')
-      redraw(body, this.#closedWords(lane, board))
-      if (!body.isConnected) seat.card.append(body)
+      const words = body ?? element('div', 'seat-closed')
+      redraw(words, this.#closedWords(seat, lane, board))
+      if (!words.isConnected) seat.card.append(words)
+    } else {
+      body?.remove()
     }
     return seat.card
   }
@@ -875,7 +889,7 @@ export class TerminalsView {
    * it is out (design section 6), so it has no Open terminal; or that its window ended, and the
    * way to open it again on its conversation.
    */
-  #closedWords(lane, board) {
+  #closedWords(seat, lane, board) {
     const name = laneName(lane.participant)
     const [state, said] = laneStatus(lane, board, Date.now()) ?? ['closed', '']
     // Opening, or opening again on what was picked (Switch chief, a lead started afresh): its
@@ -890,7 +904,7 @@ export class TerminalsView {
         // A busy model is tried again after a back-off no press shortens (T-1357).
         ...(lane.busy
           ? []
-          : [tryAgain(lane.participant, () => this.#onTryAgain(lane.participant))]),
+          : [tryAgain(lane.participant, () => this.#onTryAgain(seat.participant))]),
         element(
           'p',
           'seat-closed-about',
@@ -914,8 +928,9 @@ export class TerminalsView {
       button(
         'Open terminal',
         'primary-button',
+        // A button kept across redraws acts on the participant as it is now (`#head`).
         () =>
-          chief ? this.#onReopenChief(lane.participant) : this.#onReopenLead(lane.participant),
+          chief ? this.#onReopenChief(seat.participant) : this.#onReopenLead(seat.participant),
         `Open ${name}'s terminal again`,
       ),
     ]
