@@ -25955,6 +25955,65 @@ test("LEAD-13a until their steps the page draws none of the later steps' control
   await expect(page.getByRole('button', { name: /^Answer m-61/ })).toHaveCount(0)
 })
 
+/** The board's own cards of a feature the chief handed Lead 1 (T-1), a task under it (T-2) and a
+ * chief's task (T-3), as `cf-ledger`'s `features::board` test holds them to the board's read. */
+const LEAD_BOARD = JSON.parse(
+  readFileSync(new URL('./fixtures/lead-board.json', import.meta.url), 'utf8'),
+).cards
+
+test("LEAD-13a the board's own cards tell a feature the chief handed a lead as the lead's, and a task under it as under it", async ({
+  page,
+}) => {
+  const data = leadsModel({ count: 1 })
+  const board = data.boards[1]
+  for (const lane of board.lanes) lane.tasks = []
+  const [feature, child, plain] = structuredClone(LEAD_BOARD)
+  board.lanes.find((lane) => lane.participant.handle === 'lead-1').tasks = [feature]
+  board.open = [child, plain]
+  await open(page, data)
+  await expect(page.locator('.card[data-task="1"]').first()).toHaveAttribute(
+    'aria-label',
+    /, Lead 1's feature/,
+  )
+  await expect(page.locator('.card[data-task="2"]').first()).toHaveAttribute(
+    'aria-label',
+    /under T-1/,
+  )
+  // The chief's own task is the chief's, as it always was.
+  await expect(page.locator('.card[data-task="3"]').first()).not.toHaveAttribute(
+    'aria-label',
+    /feature|under/,
+  )
+})
+
+for (const [platform, userAgent] of [
+  ['Mac', MAC_AGENT],
+  ['Windows', WINDOWS_AGENT],
+]) {
+  test.describe(`LEAD-13a a lead's pane on ${platform}`, () => {
+    test.use({ userAgent, viewport: { width: 1440, height: 900 } })
+    test('fills the stage as the chief does, and its switch writes what it shows', async ({ page }) => {
+      await open(page, leadsModel({ count: 1 }))
+      const heights = await page.locator('#stage').evaluate((stage) => {
+        const style = getComputedStyle(stage)
+        const room = stage.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
+        return [
+          room,
+          ...['chief', 'lead-1'].map(
+            (handle) => stage.querySelector(`[data-handle="${handle}"]`).getBoundingClientRect().height,
+          ),
+        ]
+      })
+      for (const height of heights.slice(1)) expect(Math.abs(height - heights[0])).toBeLessThan(1.5)
+      const own = leadCard(page, 1).getByRole('switch', { name: 'Do with your own hands' })
+      await expect(own).toHaveAttribute('aria-checked', 'false')
+      await own.click()
+      await expect(own).toHaveAttribute('aria-checked', 'true')
+      expect(await calls(page, 'lead.change')).toEqual([{ project: 1, lead: 20, ownHands: true }])
+    })
+  })
+}
+
 test("LEAD-02 a lead's pane is as big as the chief's, full height, beside the board and folded, wide and on a laptop; a lead or a member coming in resizes no card", async ({
   page,
 }) => {

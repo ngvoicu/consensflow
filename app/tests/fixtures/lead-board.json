@@ -1,0 +1,79 @@
+{
+  "cards": [
+    {
+      "id": 1,
+      "projectId": 1,
+      "number": 1,
+      "title": "Build Resume",
+      "state": "queued",
+      "requester": "chief",
+      "assignee": "lead-1",
+      "pool": null,
+      "tier": null,
+      "purpose": null,
+      "session": null,
+      "needs": [],
+      "blockedBy": [],
+      "heldUntil": null,
+      "pausedAt": null,
+      "deletedAt": null,
+      "createdAt": "2026-09-19T12:00:00.000Z",
+      "updatedAt": "2026-09-19T12:00:00.000Z",
+      "stateSince": "2026-09-19T12:00:00.000Z",
+      "result": null,
+      "feature": {
+        "owner": "lead-1",
+        "overseer": "chief",
+        "copy": {
+          "task": 1
+        }
+      }
+    },
+    {
+      "id": 2,
+      "projectId": 1,
+      "number": 2,
+      "title": "A worker's task",
+      "state": "open",
+      "requester": "lead-1",
+      "assignee": null,
+      "pool": "worker",
+      "tier": "standard",
+      "purpose": null,
+      "session": null,
+      "needs": [],
+      "blockedBy": [],
+      "heldUntil": null,
+      "pausedAt": null,
+      "deletedAt": null,
+      "createdAt": "2026-09-19T12:00:00.000Z",
+      "updatedAt": "2026-09-19T12:00:00.000Z",
+      "stateSince": "2026-09-19T12:00:00.000Z",
+      "result": null,
+      "awaitsCopy": 1,
+      "under": "T-1"
+    },
+    {
+      "id": 3,
+      "projectId": 1,
+      "number": 3,
+      "title": "A researcher's task",
+      "state": "open",
+      "requester": "chief",
+      "assignee": null,
+      "pool": "researcher",
+      "tier": "standard",
+      "purpose": null,
+      "session": null,
+      "needs": [],
+      "blockedBy": [],
+      "heldUntil": null,
+      "pausedAt": null,
+      "deletedAt": null,
+      "createdAt": "2026-09-19T12:00:00.000Z",
+      "updatedAt": "2026-09-19T12:00:00.000Z",
+      "stateSince": "2026-09-19T12:00:00.000Z",
+      "result": null
+    }
+  ]
+}

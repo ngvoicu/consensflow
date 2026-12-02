@@ -5,6 +5,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
 mod add;
+mod board;
 mod decide;
 mod done;
 mod fixture;
