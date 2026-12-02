@@ -454,13 +454,21 @@ pub(crate) fn accept_task(
     number: i64,
     by: &str,
 ) -> Result<TaskView, LedgerError> {
-    store.write(|store| {
-        store.participant_by_handle(project_id, by)?;
-        let task = store.task_row(project_id, number)?;
-        require_decider_by(store, project_id, &task, by, "accept")?;
-        require_task_state(&task, &["done"], "accept")?;
-        accepted(store, project_id, &task, by, None)
-    })
+    store.write(|store| accept_done(store, project_id, number, by, false))
+}
+
+fn accept_done(
+    store: &mut Store,
+    project_id: i64,
+    number: i64,
+    by: &str,
+    brought: bool,
+) -> Result<TaskView, LedgerError> {
+    store.participant_by_handle(project_id, by)?;
+    let task = store.task_row(project_id, number)?;
+    require_decider_by(store, project_id, &task, by, "accept")?;
+    require_task_state(&task, &["done"], "accept")?;
+    accepted(store, project_id, &task, by, None, brought)
 }
 
 /// A coordinator accepts a failed task whose work they checked (T-1111: a designer's
@@ -476,29 +484,61 @@ pub(crate) fn accept_failed_task(
     by: &str,
     checked: &str,
 ) -> Result<TaskView, LedgerError> {
-    store.write(|store| {
-        let author = store.participant_by_handle(project_id, by)?;
-        let task = store.task_row(project_id, number)?;
-        require_decider_by(store, project_id, &task, by, "accept")?;
-        require_task_state(&task, &["failed"], "accept")?;
-        if js::trim(checked).is_empty() {
-            return Err(LedgerError::refused(
-                "checked-needed",
-                format!(
-                    "T-{number} failed: accepting it takes the words of what you checked, which are its result: cf task accept T-{number} \"what I checked\""
-                ),
-            ));
-        }
-        if crate::features::is_feature(store, task.id)? {
-            // A feature's result is its owner's words: the decider writes none for it.
-            model::require_text(checked, "body", MAX_BODY)?;
-            let done = accepted(store, project_id, &task, by, None)?;
-            crate::features::keep_what_was_checked(store, &task, &author, checked)?;
-            return Ok(done);
-        }
+    store.write(|store| accept_failed(store, project_id, number, by, checked, false))
+}
+
+fn accept_failed(
+    store: &mut Store,
+    project_id: i64,
+    number: i64,
+    by: &str,
+    checked: &str,
+    brought: bool,
+) -> Result<TaskView, LedgerError> {
+    let author = store.participant_by_handle(project_id, by)?;
+    let task = store.task_row(project_id, number)?;
+    require_decider_by(store, project_id, &task, by, "accept")?;
+    require_task_state(&task, &["failed"], "accept")?;
+    if js::trim(checked).is_empty() {
+        return Err(LedgerError::refused(
+            "checked-needed",
+            format!(
+                "T-{number} failed: accepting it takes the words of what you checked, which are its result: cf task accept T-{number} \"what I checked\""
+            ),
+        ));
+    }
+    if crate::features::is_feature(store, task.id)? {
+        // A feature's result is its owner's words: the decider writes none for it.
         model::require_text(checked, "body", MAX_BODY)?;
-        accepted(store, project_id, &task, by, Some((author.id, checked)))
-    })
+        let done = accepted(store, project_id, &task, by, None, brought)?;
+        crate::features::keep_what_was_checked(store, &task, &author, checked)?;
+        return Ok(done);
+    }
+    model::require_text(checked, "body", MAX_BODY)?;
+    accepted(
+        store,
+        project_id,
+        &task,
+        by,
+        Some((author.id, checked)),
+        brought,
+    )
+}
+
+/// The accept of a task whose copy's work the engine has brought in: as the plain one, or a
+/// failed task's on what `checked` says, inside the write that ends the bring-in
+/// ([`crate::copies::accept_brought`]).
+pub(crate) fn accept_brought_task(
+    store: &mut Store,
+    project_id: i64,
+    number: i64,
+    by: &str,
+    checked: Option<&str>,
+) -> Result<TaskView, LedgerError> {
+    match checked {
+        Some(checked) => accept_failed(store, project_id, number, by, checked, true),
+        None => accept_done(store, project_id, number, by, true),
+    }
 }
 
 /// What both accepts do once `task` may be accepted: what the human has not passed on, and
@@ -512,7 +552,12 @@ fn accepted(
     task: &TaskRow,
     by: &str,
     checked: Option<(i64, &str)>,
+    brought: bool,
 ) -> Result<TaskView, LedgerError> {
+    // A task with work in a copy is accepted only through its bring-in (D1a decision 23).
+    if !brought {
+        crate::copies::require_no_bring_in(store, task)?;
+    }
     require_result_received(store, task, by)?;
     crate::holding::close_task(
         store,
@@ -579,7 +624,11 @@ fn accepted(
 
 /// A result still waiting for the human's approval has not reached the
 /// chief: deciding it is the human's alone, who may accept it or send it back.
-fn require_result_received(store: &Store, task: &TaskRow, by: &str) -> Result<(), LedgerError> {
+pub(crate) fn require_result_received(
+    store: &Store,
+    task: &TaskRow,
+    by: &str,
+) -> Result<(), LedgerError> {
     if by == "human" {
         return Ok(());
     }
@@ -633,6 +682,11 @@ pub(crate) fn release_ready(store: &mut Store, project_id: i64) -> Result<(), Le
     for task in waiting {
         // One under a handed feature waits for its copy, as for a need, named or not.
         if crate::features::awaits_its_copy(store, task.feature_id)? {
+            continue;
+        }
+        // Nothing goes into a copy while an accept is bringing its work in: it goes when the
+        // mark clears, whose write releases what waits.
+        if crate::copies::held_by_an_accept(store, &task)?.is_some() {
             continue;
         }
         let mut assignee = store.participant_of(task.assignee_id)?;
@@ -755,6 +809,8 @@ pub(crate) fn reopen_task(
         require_decider_by(store, project_id, &task, by, "reopen")?;
         require_task_state(&task, &["done", "failed"], "reopen")?;
         require_result_received(store, &task, by)?;
+        // Nothing goes into a copy while an accept is bringing its work in.
+        crate::copies::require_not_held(store, &task)?;
         // A task under a feature is sent back only while the feature takes work.
         if let Some(feature) = task.feature_id {
             let feature = task_row_by_id(store, feature)?;
@@ -834,6 +890,7 @@ pub(crate) fn cancel_task(
         // The gate's decline (`call_off` too) is the person's own and checks no decider.
         let asked = store.task_row(project_id, number)?;
         require_decider_by(store, project_id, &asked, by, "cancel")?;
+        crate::copies::require_not_accepting(store, &asked)?;
         // Read before the cancel takes the brief away.
         let held = crate::features::brief_held(store, &asked)?;
         let off = call_off(store, project_id, number, by, Ending::Cancelled)?;

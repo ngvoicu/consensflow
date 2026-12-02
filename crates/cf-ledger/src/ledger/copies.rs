@@ -1,8 +1,9 @@
 //! The copies' rows, as the engine reads and writes them while it makes a copy.
 
 use super::Ledger;
-use crate::copies::{self, Carried, CopyRow, CopyWords, Named};
+use crate::copies::{self, AcceptPlan, Brought, Carried, CopyRow, CopyWords, Named, Seen};
 use crate::model::LedgerError;
+use cf_proto::ledger::TaskView;
 
 impl Ledger {
     /// A copy's row.
@@ -76,5 +77,50 @@ impl Ledger {
     /// The paths carried into a copy and into every copy it started from.
     pub fn carried_paths(&self, copy: i64) -> Result<Vec<String>, LedgerError> {
         copies::carried_paths(&self.store, copy)
+    }
+
+    /// Whether task `number`'s accept has work in a copy to bring in first: then the engine
+    /// accepts it ([`Ledger::begin_accept`]); else today's accept does.
+    pub fn needs_bring_in(&self, project: i64, number: i64) -> Result<bool, LedgerError> {
+        let task = self.store.task_row(project, number)?;
+        Ok(copies::accept::work_to_bring(&self.store, &task)?.is_some())
+    }
+
+    /// Opens the accept of task `number` by `by`, marking its copy (D1a decision 24);
+    /// `checked`: what the one who accepts a failed task checked.
+    pub fn begin_accept(
+        &mut self,
+        project: i64,
+        number: i64,
+        by: &str,
+        checked: Option<&str>,
+    ) -> Result<AcceptPlan, LedgerError> {
+        copies::begin_accept(&mut self.store, project, number, by, checked)
+    }
+
+    /// Ends an accept whose work is brought in: the head, the cleared mark and the accept.
+    pub fn accept_brought(&mut self, brought: &Brought) -> Result<TaskView, LedgerError> {
+        copies::accept_brought(&mut self.store, brought)
+    }
+
+    /// Ends an accept that brought nothing in.
+    pub fn end_accept(&mut self, copy: i64) -> Result<(), LedgerError> {
+        copies::end_accept(&mut self.store, copy)
+    }
+
+    /// The accepts a stop left marked.
+    pub fn stopped(&self) -> Result<Vec<CopyRow>, LedgerError> {
+        copies::stopped(&self.store)
+    }
+
+    /// Tells, once, of the accept a stop left marked on `copy`, and clears the mark.
+    pub fn tell_stopped(&mut self, copy: i64, seen: &Seen) -> Result<(), LedgerError> {
+        copies::tell_stopped(&mut self.store, copy, seen)
+    }
+
+    /// Whether task `number` would work in a copy an accept holds: the task whose accept.
+    pub fn held_by_an_accept(&self, project: i64, number: i64) -> Result<Option<i64>, LedgerError> {
+        let task = self.store.task_row(project, number)?;
+        copies::held_by_an_accept(&self.store, &task)
     }
 }

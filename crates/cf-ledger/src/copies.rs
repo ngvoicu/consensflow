@@ -6,6 +6,14 @@
 //! Nothing a person or a window can do switches copies on or makes a feature yet, so with no
 //! such row every task works in the project's folder, as before.
 
+pub(crate) mod accept;
+
+pub(crate) use accept::{
+    accept_brought, begin_accept, end_accept, held_by_an_accept, require_no_bring_in,
+    require_not_accepting, require_not_held, stopped, tell_stopped,
+};
+pub use accept::{AcceptPlan, Bring, Brought, Seen};
+
 use rusqlite::{params, OptionalExtension};
 
 use crate::model::{self, LedgerError, MAX_BODY};
@@ -38,6 +46,10 @@ pub struct CopyRow {
     pub carried_ever: Vec<String>,
     pub removed_at: Option<String>,
     pub created_at: String,
+    /// What is being done to it now: `accept`, `remove` or `land`; none: nothing.
+    pub busy: Option<String>,
+    /// The task whose accept marked it.
+    pub busy_task: Option<i64>,
 }
 
 /// A copy's names, chosen once.
@@ -84,6 +96,8 @@ fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<CopyRow> {
         carried_ever: json(row, "carried_ever")?,
         removed_at: row.get("removed_at")?,
         created_at: row.get("created_at")?,
+        busy: row.get("busy")?,
+        busy_task: row.get("busy_task")?,
     })
 }
 
