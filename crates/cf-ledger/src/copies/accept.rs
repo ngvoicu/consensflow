@@ -27,7 +27,7 @@ pub enum AcceptPlan {
     /// The task has no work in a copy to bring in: today's accept.
     Plain,
     /// The task's copy, marked for this accept.
-    Bring(Bring),
+    Bring(Box<Bring>),
 }
 
 /// A copy's work to bring in, as the engine is given it.
@@ -262,14 +262,14 @@ pub(crate) fn begin_accept(
                 }
             }
         }
-        Ok(AcceptPlan::Bring(Bring {
+        Ok(AcceptPlan::Bring(Box::new(Bring {
             copy: copy(store, row.id)?,
             into,
             number,
             title: task.title.clone(),
             result,
             carried,
-        }))
+        })))
     })
 }
 

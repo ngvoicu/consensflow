@@ -485,9 +485,12 @@ fn a_carried_file_in_the_branch_is_refused_and_reaches_no_branch() {
     world.context.close();
 }
 
+/// A leftover's name and how it is made in a copy.
+type Leftover = (&'static str, fn(&Path));
+
 #[test]
 fn leftovers_a_commit_would_lose_or_misplace_refuse_and_leave_the_copy_as_it_was() {
-    let cases: [(&str, fn(&Path)); 3] = [
+    let cases: [Leftover; 3] = [
         ("staged, then changed again", |copy| {
             write(copy, "README.md", "staged\n");
             git(copy, &["add", "README.md"]);

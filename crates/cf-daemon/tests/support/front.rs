@@ -64,6 +64,7 @@ impl Front {
             copies_because: Rc::new(|_| Box::pin(async { Ok(None) })),
             opening: Rc::new(|_, _| panic!("unused opening")),
             counting: Rc::new(|_, _| Box::pin(async { Ok(None) })),
+            accepting: Rc::new(|_, _, _, _| panic!("this case brings no copy in")),
             held: Rc::new(|_| None),
             closing: Closing::new(),
             log,

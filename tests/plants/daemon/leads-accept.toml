@@ -106,8 +106,8 @@ meant = "leftovers_a_commit_would_lose_or_misplace_refuse_and_leave_the_copy_as_
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "leftovers_a_commit_would_lose_or_misplace_refuse_and_leave_the_copy_as_it_was"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/copies/accept.rs"
-find = "                if repository || (staged != '.' && changed != '.') {"
-replace = "                if repository {"
+find = "                let half = changed != '.' || is_carried(&path, &plan.carried);"
+replace = "                let half = is_carried(&path, &plan.carried);"
 
 [[plant]]
 name = "leads accept: the target's branch moved after it was read is fast-forwarded"

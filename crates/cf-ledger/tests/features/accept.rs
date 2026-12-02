@@ -75,7 +75,7 @@ fn begin(world: &mut World, number: i64, by: &str) -> cf_ledger::Bring {
         .begin_accept(world.project, number, by, None)
         .expect("begun")
     {
-        AcceptPlan::Bring(bring) => bring,
+        AcceptPlan::Bring(bring) => *bring,
         AcceptPlan::Plain => panic!("T-{number} has work to bring in"),
     }
 }

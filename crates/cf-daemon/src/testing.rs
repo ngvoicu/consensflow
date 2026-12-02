@@ -575,6 +575,14 @@ pub fn said(answer: Result<Answer, Failure>) -> (u16, serde_json::Value) {
     }
 }
 
+/// A ledger's refusal as the scene's engine answers it.
+fn scene_refusal(failed: cf_ledger::LedgerError) -> cf_base::refusal::Refusal {
+    match failed {
+        cf_ledger::LedgerError::Refused(refusal) => refusal,
+        other => cf_base::refusal::Refusal::with_status("ledger-failed", other.to_string(), 500),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -597,13 +605,5 @@ mod tests {
             "the home of the scene is gone, the ledger held or not: {home:?}"
         );
         drop(held);
-    }
-}
-
-/// A ledger's refusal as the scene's engine answers it.
-fn scene_refusal(failed: cf_ledger::LedgerError) -> cf_base::refusal::Refusal {
-    match failed {
-        cf_ledger::LedgerError::Refused(refusal) => refusal,
-        other => cf_base::refusal::Refusal::with_status("ledger-failed", other.to_string(), 500),
     }
 }

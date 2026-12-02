@@ -489,9 +489,10 @@ async fn leftovers(git: Git<'_>, copy: &Path, plan: &Bring) -> Result<(), Refuse
                 changed,
                 repository,
             } => {
-                if repository || (staged != '.' && changed != '.') {
-                    need_you.push(path);
-                } else if staged != '.' && is_carried(&path, &plan.carried) {
+                // A staged file changed again, or a carried file staged, a commit would
+                // take half of or carry: it is the person's.
+                let half = changed != '.' || is_carried(&path, &plan.carried);
+                if repository || (staged != '.' && half) {
                     need_you.push(path);
                 } else if changed != '.' && !is_carried(&path, &plan.carried) {
                     stage.push(path);
@@ -663,7 +664,7 @@ async fn git_refused(
     let mut shown = Vec::new();
     for field in status.split('\0').filter(|field| !field.is_empty()) {
         let path = match field.split(' ').next() {
-            Some("?" | "!") => field.splitn(2, ' ').nth(1),
+            Some("?" | "!") => field.split_once(' ').map(|(_, path)| path),
             Some("1") => field.splitn(9, ' ').nth(8),
             Some("2") => field.splitn(10, ' ').nth(9),
             Some("u") => field.splitn(11, ' ').nth(10),
