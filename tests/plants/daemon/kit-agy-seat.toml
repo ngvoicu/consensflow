@@ -451,8 +451,8 @@ runs = ["ki-harness-detect"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/detect.rs"
-find = '''        Harness::Agy => &["agy", "bin"],'''
-replace = '''        Harness::Agy => return None,'''
+find = '''        (Harness::Agy, &["agy", "bin"]),'''
+replace = '''        (Harness::Agy, &["agy", "nowhere"]),'''
 
 [[plant]]
 name = "T-2524: agy's kept home is named by no profile on Windows"
