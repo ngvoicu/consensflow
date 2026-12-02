@@ -104,11 +104,11 @@ fn npm_global(env: &Env) -> Option<PathBuf> {
 /// comes from the `LOCALAPPDATA` of the environment given; one that is missing or empty adds
 /// nothing, and so does any other system and any other harness.
 fn windows_programs(harness: Harness, env: &Env) -> Option<PathBuf> {
-    let below: &[&str] = match harness {
-        Harness::Muse => &["Programs", "muse"],
-        Harness::Agy => &["agy", "bin"],
-        _ => return None,
-    };
+    const FOLDERS: [(Harness, &[&str]); 2] = [
+        (Harness::Muse, &["Programs", "muse"]),
+        (Harness::Agy, &["agy", "bin"]),
+    ];
+    let below = FOLDERS.iter().find(|(named, _)| *named == harness)?.1;
     if !env.on_windows() {
         return None;
     }

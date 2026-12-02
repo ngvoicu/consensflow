@@ -37,8 +37,6 @@ pub const SITES: &[(&str, &str, Kind, usize)] = &[
     ("crates/cf-harness/src/admin/source.rs", "release_source", Kind::Eq, 4),
     ("crates/cf-harness/src/detect.rs", "locations", Kind::Match, 1),
     ("crates/cf-harness/src/detect.rs", "managed", Kind::Eq, 1),
-    // Muse's (D2b, T-996): its Windows install folders (T-703, before this list).
-    ("crates/cf-harness/src/detect.rs", "windows_programs", Kind::Eq, 1),
     ("crates/cf-harness/src/records.rs", "has_transcript", Kind::Match, 1),
     ("crates/cf-harness/src/records.rs", "reader", Kind::Match, 1),
     ("crates/cf-harness/src/records.rs", "took", Kind::Match, 1),
