@@ -176,6 +176,11 @@ fn given_by(w: &mut World, from: &str, gated: bool) -> (i64, String, i64) {
                     owner: from.into(),
                     requester: from.into(),
                     brief: "The site".into(),
+                    // Who a question goes to is asked here, not git: no copy, so its tasks
+                    // are accepted on today's route.
+                    no_copy_because: Some(
+                        "this project's folder is no git repository's root".into(),
+                    ),
                     ..cf_ledger::NewFeature::default()
                 },
             )
