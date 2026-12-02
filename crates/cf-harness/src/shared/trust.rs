@@ -300,6 +300,59 @@ mod tests {
         );
     }
 
+    /// Git run in `folder`, which must succeed.
+    #[allow(clippy::disallowed_methods)] // The test's own git, which ends of itself.
+    fn git(folder: &Path, args: &[&str]) {
+        let ran = std::process::Command::new("git")
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "core.hooksPath=",
+            ])
+            .args(args)
+            .current_dir(folder)
+            .output()
+            .unwrap();
+        assert!(
+            ran.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+    }
+
+    #[test]
+    fn a_copy_git_made_beside_the_project_trusts_the_projects_folder_and_is_not_inside_it() {
+        // What ConsensFlow's engine answers a copy's question by (D1a decision 21): Claude Code
+        // keeps a yes in a linked worktree for the checkout it belongs to, the project's folder,
+        // as the system names it, Windows's long and short names alike.
+        let home = tempfile::tempdir().unwrap();
+        let project = made(home.path(), "app");
+        git(Path::new(&project), &["init", "-q", "-b", "main"]);
+        fs::write(Path::new(&project).join("README.md"), "a project\n").unwrap();
+        git(Path::new(&project), &["add", "-A"]);
+        git(Path::new(&project), &["commit", "-qm", "first"]);
+        let copy = home.path().join("copies").join("app");
+        git(
+            Path::new(&project),
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "cf/T-1",
+                &copy.to_string_lossy(),
+            ],
+        );
+        let trusted = trusts(&copy.to_string_lossy());
+        assert_eq!(trusted.folder, project);
+        assert!(!trusted.inside, "a copy is outside the project's folder");
+        let below = made(&copy, "src");
+        assert_eq!(trusts(&below).folder, project);
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_link_in_the_projects_path_leads_to_the_repository_the_system_finds() {
