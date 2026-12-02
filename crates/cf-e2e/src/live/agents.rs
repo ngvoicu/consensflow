@@ -574,6 +574,7 @@ pub(crate) fn isolated_env(
 ) -> Result<BTreeMap<String, String>> {
     let names: &[&str] = match harness {
         Harness::Claude => &["CLAUDE_CONFIG_DIR"],
+        Harness::Agy if cfg!(windows) => &["USERPROFILE", "HOME"],
         Harness::Agy => &["HOME"],
         Harness::Codex => &["CODEX_HOME"],
         Harness::Pi => &["PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR"],
@@ -612,7 +613,7 @@ pub(crate) fn isolated_env(
             path.is_absolute()
                 && (crate::door::is_made_or_below(path)
                     || (harness == Harness::Agy
-                        && *name == "HOME"
+                        && (*name == "HOME" || (cfg!(windows) && *name == "USERPROFILE"))
                         && crate::door::kept::is_kept(path)))
         });
         if !safe {
@@ -669,7 +670,8 @@ pub(crate) fn isolated_env(
         .and_then(|name| value(name))
         .ok_or_else(|| Error::Daemon("the run has no harness home".to_owned()))?;
     env.insert("HOME".to_owned(), owned_home.to_owned());
-    // agy's kept home is its HOME alone: its other home folders are the seal's scratch.
+    // agy's kept home is its HOME alone (its profile on Windows): its other home folders are
+    // the seal's scratch.
     if !env.contains_key("USERPROFILE") && harness != Harness::Agy {
         env.insert("USERPROFILE".to_owned(), owned_home.to_owned());
     }
@@ -998,18 +1000,28 @@ mod tests {
         let var = |name: &str, value: &std::path::Path| {
             (name.to_owned(), value.to_string_lossy().into_owned())
         };
-        let env = isolated_env(
-            Harness::Agy,
-            &[var("HOME", home.path()), var("PATH", copy.path())],
-        )
-        .unwrap();
+        // On Windows agy's home is its profile, named beside `HOME`.
+        let profile = || cfg!(windows).then(|| var("USERPROFILE", home.path()));
+        let given = |path: Option<(String, String)>| -> Vec<(String, String)> {
+            [var("HOME", home.path())]
+                .into_iter()
+                .chain(profile())
+                .chain(path)
+                .collect()
+        };
+        let env = isolated_env(Harness::Agy, &given(Some(var("PATH", copy.path())))).unwrap();
         assert_eq!(env["PATH"], copy.path().to_string_lossy());
         assert_eq!(env["HOME"], home.path().to_string_lossy());
+        if cfg!(windows) {
+            assert_eq!(env["USERPROFILE"], home.path().to_string_lossy());
+        }
         assert_eq!(env["AGY_CLI_DISABLE_AUTO_UPDATE"], "1");
         assert_eq!(env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"], "1");
         // The launcher the search path finds runs the confined one, never the bare copy.
         let started = if cfg!(target_os = "macos") {
             "agy-confined"
+        } else if cfg!(windows) {
+            "agy.exe"
         } else {
             "agy-program"
         };
@@ -1018,11 +1030,11 @@ mod tests {
             copy.path().join(started).to_string_lossy()
         );
         for refused in [
-            vec![var("HOME", home.path())],
-            vec![
-                var("HOME", home.path()),
-                ("PATH".to_owned(), "/usr/local/bin:/usr/bin".to_owned()),
-            ],
+            given(None),
+            given(Some((
+                "PATH".to_owned(),
+                "/usr/local/bin:/usr/bin".to_owned(),
+            ))),
         ] {
             let said = isolated_env(Harness::Agy, &refused)
                 .unwrap_err()

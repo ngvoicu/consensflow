@@ -402,3 +402,85 @@ fn under_load_the_forked_shell_that_started_a_scripts_sleep_may_outlive_the_firs
         broken.len()
     );
 }
+
+/// The job has a name no other has (`Local\ConsensFlow-pane-` and 128 random bits), by which a
+/// reader outside the host opens it to ask whether it holds a process (T-2522); a name that is
+/// there already is refused, and the job is not adopted.
+#[test]
+fn a_windows_job_has_a_name_of_its_own_and_a_name_that_is_there_already_is_refused() {
+    let first = JobObject::new().unwrap();
+    let second = JobObject::new().unwrap();
+    for job in [&first, &second] {
+        let hex = job.name().strip_prefix(r"Local\ConsensFlow-pane-").unwrap();
+        assert_eq!(hex.len(), 32, "{}", job.name());
+        assert!(hex.chars().all(|c| c.is_ascii_hexdigit()), "{}", job.name());
+    }
+    assert_ne!(first.name(), second.name());
+    let again = JobObject::named(Births::default(), first.name().to_owned());
+    let refused = again
+        .err()
+        .expect("a name that is there already is refused");
+    assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists, "{refused}");
+}
+
+/// An open of a window's job by its name may ask it and nothing more (T-2522, the review T-2525):
+/// it reads whether a process is in it, and is refused the rights to put a process in it, change
+/// its limits, end it, or all of them. The host's own handle keeps every right (every test that
+/// puts a program in a job through `handle()` and ends it says so).
+#[test]
+fn an_open_of_a_windows_job_by_its_name_may_ask_it_and_is_refused_every_other_right() {
+    use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
+    use windows_sys::Win32::System::JobObjects::OpenJobObjectW;
+    use windows_sys::Win32::System::SystemServices::{
+        JOB_OBJECT_ASSIGN_PROCESS, JOB_OBJECT_QUERY, JOB_OBJECT_SET_ATTRIBUTES,
+        JOB_OBJECT_TERMINATE,
+    };
+    // `JOB_OBJECT_ALL_ACCESS`, which windows-sys does not name: the standard rights, `SYNCHRONIZE`
+    // and the job's six.
+    const JOB_OBJECT_ALL_ACCESS: u32 = 0x001F_003F;
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+    let job = JobObject::new().unwrap();
+    let name: Vec<u16> = job
+        .name()
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let open = |rights: u32| {
+        // SAFETY: a NUL-terminated name; a handle returned is closed below.
+        let handle = unsafe { OpenJobObjectW(rights, 0, name.as_ptr()) };
+        if handle.is_null() {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(handle)
+        }
+    };
+    let asking = open(JOB_OBJECT_QUERY).expect("an open by the name may ask");
+    let mut inside = 1;
+    // SAFETY: both handles are open, and `inside` is writable.
+    let asked = unsafe { IsProcessInJob(GetCurrentProcess(), asking, &mut inside) };
+    let failed = io::Error::last_os_error();
+    // SAFETY: opened above, closed once.
+    unsafe { CloseHandle(asking) };
+    assert_ne!(asked, 0, "the job answers an open by its name: {failed}");
+    assert_eq!(inside, 0, "this test's process is in no window's job");
+    for (what, rights) in [
+        ("put a process in it", JOB_OBJECT_ASSIGN_PROCESS),
+        ("change its limits", JOB_OBJECT_SET_ATTRIBUTES),
+        ("end it", JOB_OBJECT_TERMINATE),
+        ("every right", JOB_OBJECT_ALL_ACCESS),
+    ] {
+        match open(rights) {
+            Ok(handle) => {
+                // SAFETY: opened above, closed once.
+                unsafe { CloseHandle(handle) };
+                panic!("an open by the job's name may {what}");
+            }
+            Err(refused) => assert_eq!(
+                refused.raw_os_error(),
+                Some(ERROR_ACCESS_DENIED as i32),
+                "{what}: {refused}"
+            ),
+        }
+    }
+}

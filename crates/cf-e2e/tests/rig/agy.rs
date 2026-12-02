@@ -1,13 +1,7 @@
 //! agy's windows against the stand-in (`fake-agy`, T-1861): a worker on agy takes a task and
 //! answers it through the product's own adapter (its role folder and hooks, the conversation its
 //! SessionStart hook names, its transcript read by the daemon), and an agy chief runs `cf` in its
-//! shell. What the stand-in cannot say is agy's own: the real thing is the live kit's, which has no agy seat yet (K3, T-1887).
-
-// agy is offered on the Mac and held on Windows (`Harness::unavailable`): the stand-in's variable
-// lifts the gate where it holds. Nothing of agy has run on Windows, so the cases stay off there;
-// the gate's own cases are in cf-harness (`agy_is_held_on_windows_until_its_windows_live_check_passes`
-// and `agy_is_offered_on_the_mac_with_an_installed_unmarked_launcher`), which Windows CI runs.
-#![cfg(not(windows))]
+//! shell. What the stand-in cannot say is agy's own: the real thing is the live kit's.
 
 use cf_e2e::rig::{Project, Rig};
 use serde_json::json;
@@ -167,6 +161,47 @@ fn an_agy_run_from_the_kits_confined_launcher_is_confined_and_does_its_work() ->
         rig.failure_report()
     );
     assert!(task.to_string().contains("AGY_CONFINED"), "{task}");
+    rig.close()?;
+    Ok(())
+}
+
+/// The route of a live run's window on Windows, on the stand-in: the kit's copy of the program, an
+/// `agy.exe` in a folder of the kit's own with the mark beside it that lifts the product's gate,
+/// started as it is (no sandbox there). The chief gives the task with `cf`, which the worker
+/// answers (T-2523).
+#[cfg(windows)]
+#[test]
+fn an_agy_run_from_the_kits_copy_on_windows_does_its_work() -> Outcome {
+    let (copy, started) = cf_e2e::live::agy_home::own_copy(std::path::Path::new(FAKE_AGY))?;
+    assert_eq!(started, copy.path().join("agy.exe"));
+    let rig = Rig::start(config().agy(started))?;
+    rig.stand_ins(&json!({
+        "schemaVersion": 1,
+        "agents": [
+            { "id": "chief", "kind": "agy", "model": "gpt-oss-120b-medium" },
+            { "id": "agy-worker", "kind": "agy", "model": "gpt-oss-120b-medium", "workTier": "standard" },
+        ],
+    }))?;
+    let project = Project::open(&rig, "chief", json!({}))?;
+    project.add_member("agy-worker")?;
+    rig.tell(
+        project.id(),
+        "RUN: cf task add --tier standard \"Reply with exactly: AGY_COPY_DONE\"",
+    )?;
+    rig.wait_for("the worker to answer the chief's task", secs(120), || {
+        Ok(matches!(
+            project.task(1)?["state"].as_str(),
+            Some("done" | "accepted" | "failed" | "paused")
+        ))
+    })?;
+    let task = project.task(1)?;
+    assert!(
+        matches!(task["state"].as_str(), Some("done" | "accepted")),
+        "T-1: {task}\n{}\n{}",
+        rig.log(),
+        rig.failure_report()
+    );
+    assert!(task.to_string().contains("AGY_COPY_DONE"), "{task}");
     rig.close()?;
     Ok(())
 }

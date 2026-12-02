@@ -299,4 +299,41 @@ mod tests {
         let refused = crate::door::sealed(vars("CODEX_HOME"), &[], cfg!(windows)).unwrap_err();
         assert!(refused.contains("CODEX_HOME"), "{refused}");
     }
+
+    /// On Windows agy finds its home by `USERPROFILE` (seen on zeewin2, T-2523: a start with
+    /// `USERPROFILE` named made its `.gemini` there, whatever `HOME` said), so the seal takes
+    /// `USERPROFILE` naming a kept home as well, and still no other variable.
+    #[cfg(windows)]
+    #[test]
+    fn the_seal_takes_the_profile_of_a_kept_home_on_windows() {
+        use std::ffi::OsString;
+        let kept = crate::standin_process::unowned_tempdir();
+        let run = crate::door::made("cf-kept-run-").unwrap();
+        let vars = |home_of: &[&str]| -> Vec<(OsString, OsString)> {
+            super::super::spawn::HOME_VARS
+                .iter()
+                .map(|name| {
+                    let at = if home_of.contains(name) {
+                        kept.path()
+                    } else {
+                        run.path()
+                    };
+                    ((*name).into(), at.into())
+                })
+                .collect()
+        };
+        register(kept.path()).unwrap();
+        crate::door::sealed(vars(&["HOME", "USERPROFILE"]), &[], true).unwrap();
+        // With the profile's two halves given, joined as the kept home is (T-2524).
+        let mut halves = vars(&["HOME", "USERPROFILE"]);
+        if let Some((drive, path)) = crate::standin_process::drive_and_path(kept.path()) {
+            halves.push(("HOMEDRIVE".into(), drive.into()));
+            halves.push(("HOMEPATH".into(), path.into()));
+        }
+        crate::door::sealed(halves, &[], true).unwrap();
+        let refused = crate::door::sealed(vars(&["APPDATA"]), &[], true).unwrap_err();
+        assert!(refused.contains("APPDATA"), "{refused}");
+        let refused = crate::door::sealed(vars(&["LOCALAPPDATA"]), &[], true).unwrap_err();
+        assert!(refused.contains("LOCALAPPDATA"), "{refused}");
+    }
 }

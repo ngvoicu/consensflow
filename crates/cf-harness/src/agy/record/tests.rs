@@ -930,3 +930,22 @@ fn a_later_turns_own_stop_ends_the_task_turn_with_no_result() {
     assert!(done.lines.ended_without_result.is_empty());
     assert!(done.items.last().unwrap().complete);
 }
+
+/// agy's home is its profile on Windows (where `HOME` is ignored) and `HOME` elsewhere: the root
+/// the kit guards and the root the daemon reads are the same (T-2524, 5).
+#[test]
+fn agys_home_is_its_profile_on_windows_and_home_elsewhere() {
+    let vars = |os: &str| {
+        Env::from_vars([
+            ("OS", os),
+            ("HOME", "/the/home"),
+            ("USERPROFILE", "/the/profile"),
+        ])
+    };
+    assert_eq!(agy_home(&vars("Windows_NT")).unwrap(), "/the/profile");
+    #[cfg(not(windows))]
+    assert_eq!(agy_home(&vars("Darwin")).unwrap(), "/the/home");
+    // A Windows environment with no profile falls back to what the home says.
+    let bare = Env::from_vars([("OS", "Windows_NT"), ("HOME", "/the/home")]);
+    assert_eq!(agy_home(&bare).unwrap(), "/the/home");
+}

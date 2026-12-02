@@ -38,11 +38,12 @@ use cf_e2e::live::report::{self, Check};
 use cf_e2e::live::{self, text, Harness, Log};
 use cf_e2e::Result;
 
+#[path = "live_agy/admission.rs"]
+mod admission;
 #[path = "live_agy/cases.rs"]
 mod cases;
 #[path = "live_agy/endpoint.rs"]
 mod endpoint;
-#[cfg(unix)]
 #[path = "live_agy/offline.rs"]
 mod offline;
 #[path = "live_agy/probe.rs"]

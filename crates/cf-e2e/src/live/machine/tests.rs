@@ -1228,6 +1228,25 @@ fn a_missing_kept_home_is_said_with_how_to_make_it_and_how_to_name_another() {
     assert!(!user.path().join("consensflow-kit-homes").exists());
 }
 
+/// T-2523: an agy that does not carry the word that keeps its login in a file (1.5.14 on Windows
+/// has none) is refused, whatever the kept home holds: its login would be the Credential Manager's.
+#[cfg(unix)]
+#[test]
+fn an_agy_without_the_word_that_keeps_its_login_in_a_file_is_refused() {
+    let user = crate::door::made("cf-agy-").unwrap();
+    let programs = crate::door::made("cf-agy-").unwrap();
+    let owner = programs.path().join("agy");
+    crate::door::write(&owner, "#!/bin/sh\necho 'gpt-oss-120b-medium'\n").unwrap();
+    crate::door::set_permissions(&owner, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        .unwrap();
+    let kept = crate::live::agy_home::kept(user.path()).unwrap();
+    let app = kept.join(".gemini/antigravity-cli");
+    crate::door::make_dir(&app).unwrap();
+    crate::door::write(app.join("antigravity-oauth-token"), "kept").unwrap();
+    let said = agy_installed(owner, user.path()).unwrap_err().to_string();
+    assert!(said.contains("AGY_CLI_FORCE_FILE_TOKEN_STORAGE"), "{said}");
+}
+
 /// Blocker 1 and 2 at the machine: agy is found signed in by asking agy in the kept home, whatever
 /// the owner's home holds, and its program is a copy of the owner's.
 #[cfg(unix)]

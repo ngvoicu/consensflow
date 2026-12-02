@@ -62,6 +62,18 @@ pub(crate) fn transcript_in(home: &Path, session: &str) -> PathBuf {
         .join(".system_generated/logs/transcript_full.jsonl")
 }
 
+/// The home agy keeps its folders in, as agy finds it: on Windows its profile (`USERPROFILE`
+/// alone, `HOME` is ignored there: seen on zeewin2, T-2523), elsewhere `HOME` (T-2524, 5: the
+/// kit's guard looks at one root and the fallback must read the same).
+pub(crate) fn agy_home(env: &Env) -> Result<String, String> {
+    if env.on_windows() {
+        if let Some(profile) = env.os("USERPROFILE") {
+            return Ok(profile.to_string_lossy().into_owned());
+        }
+    }
+    home(env)
+}
+
 /// The transcript of `session`: where a hook of one of ConsensFlow's launches said it is
 /// (`transcriptPath` of an event naming the conversation, in the launch's events file under
 /// `integrations/agy`), else where agy keeps it under the home `env` names. The hook's word comes
@@ -70,7 +82,7 @@ fn transcript(session: &str, env: &Env) -> Result<Option<PathBuf>, String> {
     if let Some(said) = said_by_hooks(session, env) {
         return Ok(Some(said));
     }
-    let file = transcript_in(Path::new(&home(env)?), session);
+    let file = transcript_in(Path::new(&agy_home(env)?), session);
     Ok(file.is_file().then_some(file))
 }
 

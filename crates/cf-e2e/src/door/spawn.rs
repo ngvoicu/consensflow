@@ -4,7 +4,7 @@
 //! question). It holds when:
 //!
 //! - every home variable is there, each spelled by its canonical name, and each names a folder
-//!   this run made, by where it resolves, but `HOME`, which may name a kept home of the run's
+//!   this run made, by where it resolves, but `HOME` (and on Windows `USERPROFILE`), which may name a kept home of the run's
 //!   ([`super::kept`], agy's); on Windows the profile's two halves (`HOMEDRIVE` and
 //!   `HOMEPATH`) are judged joined, against `USERPROFILE`, and never each alone;
 //! - no other variable but the search path names a path inside a protected root;
@@ -61,6 +61,12 @@ pub struct Judges<'a> {
     pub in_protected: &'a dyn Fn(&Path) -> bool,
     /// The kit's own variables the door gives (`CF_LIVE_*`), each with its value.
     pub kit: &'a [(String, String)],
+}
+
+/// The variables that may name a kept home: `HOME`, and on Windows the profile too, which is
+/// where agy finds its home there.
+fn kept_home_name(name: &str, windows: bool) -> bool {
+    name == "HOME" || (windows && name == "USERPROFILE")
 }
 
 fn canonical_home_name(name: &str) -> Option<&'static str> {
@@ -181,7 +187,9 @@ pub fn seal(
                 path.display()
             ));
         }
-        if !(judges.is_runs)(path) && !(name == "HOME" && (judges.is_kept)(path)) {
+        if !(judges.is_runs)(path)
+            && !(kept_home_name(name, judges.windows) && (judges.is_kept)(path))
+        {
             return Err(format!(
                 "{name} is {}, which is no folder this run made",
                 path.display()

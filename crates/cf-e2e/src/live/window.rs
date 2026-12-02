@@ -442,7 +442,13 @@ pub(super) fn record_homes_safe(harness: Harness, env: &[(String, String)]) -> b
             let named = env
                 .iter()
                 .rev()
-                .find(|(key, _)| key == "HOME")
+                .find(|(key, _)| {
+                    if cfg!(windows) {
+                        key.eq_ignore_ascii_case("USERPROFILE")
+                    } else {
+                        key == "HOME"
+                    }
+                })
                 .map(|(_, value)| PathBuf::from(value))
                 .filter(|path| path.is_absolute());
             named.is_some_and(|home| {
