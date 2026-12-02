@@ -1,5 +1,6 @@
 # Leads step 17b (T-2533): a copy is trusted as its project is (D1a's C06). Each plant is a bug the
-# test it names was written for, in crates/cf-engine/src/trust/tests/copies.rs.
+# test it names was written for, in crates/cf-engine/src/trust/tests/copies.rs and (the coordinator's
+# copies folder) crates/cf-harness/tests/launch/claude.rs.
 
 [[plant]]
 name = "leads trust: a copy's yes trusts whatever its root"
@@ -54,3 +55,21 @@ runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "trust::tests
 file = "crates/cf-engine/src/trust/watch.rs"
 find = "            Question::Servers(Some(key)) if self.inside && self.servers_above.is_none() => {\n"
 replace = "            Question::Servers(Some(key)) if self.inside => {\n"
+
+[[plant]]
+name = "leads trust: a coordinator's copies folder is left to the person"
+meant = "a_coordinators_further_folder_is_answered_in_the_added_directory_dialog_and_no_other_folder_is"
+runs = [["cargo", "test", "--offline", "-p", "cf-harness", "--test", "launch", "a_coordinators_further_folder_is_answered_in_the_added_directory_dialog_and_no_other_folder_is"]]
+[[plant.edit]]
+file = "crates/cf-harness/src/claude/adapter.rs"
+find = "                        .chain(launch.also.iter().map(|folder| (*folder).to_owned()))\n"
+replace = ""
+
+[[plant]]
+name = "leads trust: any added directory is answered"
+meant = "a_coordinators_further_folder_is_answered_in_the_added_directory_dialog_and_no_other_folder_is"
+runs = [["cargo", "test", "--offline", "-p", "cf-harness", "--test", "launch", "a_coordinators_further_folder_is_answered_in_the_added_directory_dialog_and_no_other_folder_is"]]
+[[plant.edit]]
+file = "crates/cf-harness/src/claude/trust.rs"
+find = "    if path.is_empty() || !allowed.iter().any(|expected| path_matches(path, expected)) {\n"
+replace = "    if path.is_empty() {\n"

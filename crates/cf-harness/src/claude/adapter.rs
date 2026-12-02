@@ -266,11 +266,15 @@ impl Adapter for ClaudeAdapter {
                     )?;
                     let role = install::role(env, launch)?;
                     // Only the directories made by this launch's role writer and Specmint
-                    // writer can be approved in Claude's added-directory dialog.
+                    // writer, and the launch's further folders, can be approved in Claude's
+                    // added-directory dialog. A further folder is the project's copies folder,
+                    // which the engine gives a coordinator alone (`Launch::also`): a copy is
+                    // trusted as its project is (leads step 17b).
                     let mut added: Vec<String> = role
                         .windows(2)
                         .filter(|pair| pair[0] == "--add-dir")
                         .map(|pair| pair[1].clone())
+                        .chain(launch.also.iter().map(|folder| (*folder).to_owned()))
                         .collect();
                     let real: Vec<String> = added
                         .iter()
@@ -356,9 +360,9 @@ impl Adapter for ClaudeAdapter {
             let invocation = open(Harness::Claude, agent, Some(&session), None)
                 .ok_or_else(|| "a Claude window opens on a session id".to_owned())?;
             // The window's further folders (a coordinator's project copies): Claude Code is told
-            // of each with `--add-dir`, and asks about it as about any; ConsensFlow answers only
-            // for the folders it adds for the role and Specmint (`added`), so this question is
-            // left to the person.
+            // of each with `--add-dir`, and asks about it as about any; ConsensFlow answers it
+            // as it answers for the folders it adds for the role and Specmint (`added`), for
+            // that exact folder alone.
             let also = launch
                 .also
                 .iter()
