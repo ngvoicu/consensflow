@@ -30,6 +30,19 @@ impl Ledger {
         crate::leads::add_lead(&mut self.store, project, lead)
     }
 
+    /// Changes what lead `lead` leads, its own-hands switch, or both, under its open window:
+    /// it is told at its next rest, as a role's news is.
+    #[cfg(feature = "test-support")]
+    pub fn change_lead(
+        &mut self,
+        project: i64,
+        lead: i64,
+        scope: Option<&str>,
+        own_hands: Option<bool>,
+    ) -> Result<ParticipantView, LedgerError> {
+        crate::leads::change_lead(&mut self.store, project, lead, scope, own_hands)
+    }
+
     /// Add a dedicated backup for a member.
     pub fn add_backup(
         &mut self,
