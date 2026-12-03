@@ -1,0 +1,164 @@
+# Leads step 20 (T-2547): a feature's look and landing. Each plant is a bug the test it names
+# was written for: the rule taken out, the test red.
+
+[[plant]]
+name = "leads land: the end of a landing writes for a copy not marked for it"
+meant = "a_landing_marks_the_copy_and_its_end_writes_one_row_a_line_and_clears_the_look"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "a_landing_marks_the_copy_and_its_end_writes_one_row_a_line_and_clears_the_look"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies/land.rs"
+find = "        if row.busy.as_deref() != Some(\"land\") || row.busy_task != Some(landed.number) {"
+replace = "        if row.busy.is_none() && row.busy_task == Some(-1) {"
+
+[[plant]]
+name = "leads land: a landing keeps the look it landed"
+meant = "a_landing_marks_the_copy_and_its_end_writes_one_row_a_line_and_clears_the_look"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "a_landing_marks_the_copy_and_its_end_writes_one_row_a_line_and_clears_the_look"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies/land.rs"
+find = "\"UPDATE feature SET looked_head = NULL, looked_target = NULL, looked_branch = NULL, looked_at = NULL\n              WHERE task_id = ?\""
+replace = "\"UPDATE feature SET looked_at = looked_at WHERE task_id = ?\""
+
+[[plant]]
+name = "leads land: a landing begins while an accept brings work into the feature"
+meant = "an_accept_into_the_feature_and_its_landing_keep_each_other_out"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "an_accept_into_the_feature_and_its_landing_keep_each_other_out"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies/land.rs"
+find = "        if let Some(other) = accepting {"
+replace = "        if let Some(other) = accepting.filter(|_| false) {"
+
+[[plant]]
+name = "leads land: with approval on a landing lands at once"
+meant = "with_approval_on_a_landing_waits_at_the_gate_once_and_the_persons_approval_lands_it"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "with_approval_on_a_landing_waits_at_the_gate_once_and_the_persons_approval_lands_it"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies/land.rs"
+find = "        if gate && !approved {"
+replace = "        if gate && approved {"
+
+[[plant]]
+name = "leads land: a landing given again while held writes a second held note"
+meant = "with_approval_on_a_landing_waits_at_the_gate_once_and_the_persons_approval_lands_it"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "with_approval_on_a_landing_waits_at_the_gate_once_and_the_persons_approval_lands_it"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies/land.rs"
+find = "            if let Some(id) = held_landing(store, &task)? {"
+replace = "            if let Some(id) = held_landing(store, &task)?.filter(|_| false) {"
+
+[[plant]]
+name = "leads land: the plain approval delivers a held landing as a note"
+meant = "with_approval_on_a_landing_waits_at_the_gate_once_and_the_persons_approval_lands_it"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "with_approval_on_a_landing_waits_at_the_gate_once_and_the_persons_approval_lands_it"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/gate.rs"
+find = "        if crate::copies::land::is_held_landing(store, message_id)? {\n            // Its approval lands"
+replace = "        if crate::copies::land::is_held_landing(store, message_id)? && false {\n            // Its approval lands"
+
+[[plant]]
+name = "leads land: a landing's mark lets a task into the feature's folder"
+meant = "the_landings_mark_keeps_a_task_out_of_the_features_folder"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "the_landings_mark_keeps_a_task_out_of_the_features_folder"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies/accept.rs"
+find = "            if kind == \"accept\" || kind == \"land\" {"
+replace = "            if kind == \"accept\" {"
+
+[[plant]]
+name = "leads land: a landing a stop left marked is never told"
+meant = "a_stop_in_the_middle_of_a_landing_is_told_once_to_the_person_and_the_owner_and_keeps_the_look"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "a_stop_in_the_middle_of_a_landing_is_told_once_to_the_person_and_the_owner_and_keeps_the_look"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies/accept.rs"
+find = "WHERE busy IN ('accept', 'land') ORDER BY id"
+replace = "WHERE busy = 'accept' ORDER BY id"
+
+[[plant]]
+name = "leads land: a stop's note of a landing does not reach its owner"
+meant = "a_stop_in_the_middle_of_a_landing_is_told_once_to_the_person_and_the_owner_and_keeps_the_look"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "a_stop_in_the_middle_of_a_landing_is_told_once_to_the_person_and_the_owner_and_keeps_the_look"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies/land.rs"
+find = "    if owner != \"human\" {\n        told.push(owner);\n    }"
+replace = "    let _ = owner;"
+
+[[plant]]
+name = "leads land: a landing goes on after the feature's branch moved since the look"
+meant = "a_landing_with_no_look_and_after_either_branch_moved_is_refused_and_touches_nothing"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_landing_with_no_look_and_after_either_branch_moved_is_refused_and_touches_nothing"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/land.rs"
+find = "    if x != look.head {"
+replace = "    if x != look.head && x.is_empty() {"
+
+[[plant]]
+name = "leads land: a landing goes on after the project's branch moved since the look"
+meant = "two_leads_on_overlapping_code_the_second_is_refused_merges_looks_again_and_lands_both_parents_in"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "two_leads_on_overlapping_code_the_second_is_refused_merges_looks_again_and_lands_both_parents_in"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/land.rs"
+find = "    if h != look.target {"
+replace = "    if h != look.target && h.is_empty() {"
+
+[[plant]]
+name = "leads land: a look of a feature behind the project is taken"
+meant = "a_landing_with_no_look_and_after_either_branch_moved_is_refused_and_touches_nothing"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_landing_with_no_look_and_after_either_branch_moved_is_refused_and_touches_nothing"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/land.rs"
+find = "    if !git\n        .yes(main, &[\"merge-base\", \"--is-ancestor\", &h, &x])"
+replace = "    if false && !git\n        .yes(main, &[\"merge-base\", \"--is-ancestor\", &h, &x])"
+
+[[plant]]
+name = "leads land: the landing's fast-forward stashes the person's edit"
+meant = "the_persons_own_uncommitted_and_untracked_files_in_the_way_make_git_refuse_and_stay"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "the_persons_own_uncommitted_and_untracked_files_in_the_way_make_git_refuse_and_stay"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/land.rs"
+find = "                \"--no-autostash\",\n                &x,"
+replace = "                &x,"
+
+[[plant]]
+name = "leads land: a carried file in the feature's history is landed"
+meant = "a_carried_file_in_the_features_history_its_own_or_a_brought_tasks_is_refused"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_carried_file_in_the_features_history_its_own_or_a_brought_tasks_is_refused"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/land.rs"
+find = "        let touched = git.read(main, &args).await.map_err(&unread)?;"
+replace = "        let touched = String::new();\n        let _ = &args;"
+
+[[plant]]
+name = "leads land: a look takes files not committed in the feature's folder"
+meant = "files_not_committed_in_the_features_folder_refuse_the_look_and_are_named"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "files_not_committed_in_the_features_folder_refuse_the_look_and_are_named"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/land.rs"
+find = "        .filter(|path| !is_carried(path, &to.carried))"
+replace = "        .filter(|path| path.is_empty())"
+
+[[plant]]
+name = "leads land: a landing given again after a stop past the fast-forward is refused"
+meant = "a_stop_after_the_fast_forward_is_told_once_and_the_landing_given_again_writes_its_row_with_no_second_merge"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_stop_after_the_fast_forward_is_told_once_and_the_landing_given_again_writes_its_row_with_no_second_merge"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/land.rs"
+find = "    if h == look.head && h != look.target {"
+replace = "    if h == look.head && h != look.target && h.is_empty() {"
+
+[[plant]]
+name = "leads land: the person's approval of a landing does not tell its owner"
+meant = "with_approval_on_a_landing_is_held_then_lands_once_approved"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "with_approval_on_a_landing_is_held_then_lands_once_approved"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/land.rs"
+find = "            .tell_landing_owner(project, number, &words)?;"
+replace = "            .tell_landing_owner(project, number, \"\")?;"
+
+[[plant]]
+name = "leads land: the page's approval of a held landing is the ledger's plain one"
+meant = "the_persons_approval_of_a_held_landing_is_the_engines_landing_and_its_owner_is_told"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "the_persons_approval_of_a_held_landing_is_the_engines_landing_and_its_owner_is_told"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/page/messages.rs"
+find = "    if page.ledger.borrow().is_held_landing(id)? {"
+replace = "    if page.ledger.borrow().is_held_landing(id)? && id < 0 {"

@@ -565,32 +565,36 @@ fn files_not_committed_in_the_features_folder_refuse_the_look_and_are_named() {
 
 #[test]
 fn the_persons_own_uncommitted_and_untracked_files_in_the_way_make_git_refuse_and_stay() {
-    let world = world();
-    let (feature, folder) = world.feature(LEAD);
-    write(&folder, "src/app.rs", "one\ntwo\nthree\nfour\n");
-    write(&folder, "src/new.rs", "fn new() {}\n");
-    git(&folder, &["add", "-A"]);
-    git(&folder, &["commit", "-qm", "four"]);
-    world.look(LEAD, feature).expect("looked");
-    // The person's own edit of a file the landing changes, and an untracked file where one
-    // would be written; `merge.autoStash` on.
-    write(&world.repo, "src/app.rs", "the person's edit\n");
-    write(&world.repo, "src/new.rs", "the person's own new file\n");
-    git(&world.repo, &["config", "merge.autoStash", "true"]);
-    let before = bytes(&world.repo);
-    let words = refused_with(
-        &world,
-        feature,
-        world.land(LEAD, feature),
-        "git-refused",
-        &before,
-    );
-    assert!(words.contains("src/app.rs"), "{words}");
-    assert!(
-        !words.to_lowercase().contains("error"),
-        "no words of git's: {words}"
-    );
-    world.context.close();
+    // The person's own edit of a file the landing changes, with `merge.autoStash` on; and an
+    // untracked file where the landing would write one.
+    for (path, words) in [
+        ("src/app.rs", "the person's edit\n"),
+        ("src/new.rs", "the person's own new file\n"),
+    ] {
+        let world = world();
+        let (feature, folder) = world.feature(LEAD);
+        write(&folder, "src/app.rs", "one\ntwo\nthree\nfour\n");
+        write(&folder, "src/new.rs", "fn new() {}\n");
+        git(&folder, &["add", "-A"]);
+        git(&folder, &["commit", "-qm", "four"]);
+        world.look(LEAD, feature).expect("looked");
+        write(&world.repo, path, words);
+        git(&world.repo, &["config", "merge.autoStash", "true"]);
+        let before = bytes(&world.repo);
+        let said = refused_with(
+            &world,
+            feature,
+            world.land(LEAD, feature),
+            "git-refused",
+            &before,
+        );
+        assert!(said.contains(path), "{path}: {said}");
+        assert!(
+            !said.to_lowercase().contains("error"),
+            "no words of git's: {said}"
+        );
+        world.context.close();
+    }
 }
 
 #[test]
