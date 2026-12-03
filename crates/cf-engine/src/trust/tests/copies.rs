@@ -339,7 +339,7 @@ fn the_copys_own_folder_in_windows_other_forms_is_answered() {
 }
 
 #[test]
-fn a_yes_to_the_copies_folder_or_a_folder_beside_or_above_the_copy_is_held() {
+fn a_yes_to_the_copies_folder_a_folder_beside_or_above_the_copy_or_another_copy_is_held() {
     let world = world();
     world.copies_on();
     asks_of_its_own_folder(&world, TRUST_QUESTION);
@@ -349,16 +349,12 @@ fn a_yes_to_the_copies_folder_or_a_folder_beside_or_above_the_copy_is_held() {
     let copies = copy.parent().unwrap().to_path_buf();
     let beside = copies.join("beside");
     std::fs::create_dir_all(&beside).unwrap();
-    let inside_the_copy = copy.join("deeper");
-    std::fs::create_dir_all(&inside_the_copy).unwrap();
     for root in [
         copies.clone(),
         copies.parent().unwrap().to_path_buf(),
         beside,
         // Another copy's folder: the first window's, asked of by a second.
         copy.clone(),
-        // A folder inside the copy is not the copy's own folder either.
-        inside_the_copy,
     ] {
         asks(&world, &root, true, None, TRUST_QUESTION);
         let record = world.worker_task(None);
@@ -376,6 +372,31 @@ fn a_yes_to_the_copies_folder_or_a_folder_beside_or_above_the_copy_is_held() {
             world.opened_in().display()
         );
     }
+}
+
+#[test]
+fn a_yes_to_a_folder_inside_the_windows_own_copy_is_held() {
+    // Not the copy's own folder: a folder below it, which a yes would trust alone.
+    let world = world();
+    world.copies_on();
+    asks_of_its_own_folder(&world, TRUST_QUESTION);
+    world
+        .context
+        .adapter
+        .trusts_own_folder_as
+        .set(Some(|folder: &str| {
+            let deeper = Path::new(folder).join("deeper");
+            std::fs::create_dir_all(&deeper).unwrap();
+            deeper.to_string_lossy().into_owned()
+        }));
+    let record = world.worker_task(None);
+    assert_ne!(world.opened_in(), world.repo, "the window works in a copy");
+    world.looks_on();
+    assert_eq!(
+        keys(&record),
+        0,
+        "a yes to a folder inside the window's copy was pressed"
+    );
 }
 
 #[test]
