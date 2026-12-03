@@ -498,7 +498,7 @@ platforms = ["macos"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/windows.rs"
-find = "        self.home_note(project, participant, home.as_deref(), &workspace(project));"
+find = "        self.home_note(project, participant, home.as_deref(), &planned.directory);"
 replace = "        let _ = &home;"
 
 [[plant]]

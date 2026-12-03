@@ -1,0 +1,154 @@
+//! The kit's machine for copies ([`crate::seams::CopyHost`]): by default no git at all, every
+//! ask written down, so a test with no copy sees that none was run; and, once a test gives it a
+//! folder for the copies ([`FakeCopies::keep_in`]), the real git, run as the daemon runs it, on
+//! the repositories a test makes in temporary folders.
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use cf_harness::contract::Work;
+use cf_process::Run;
+
+use crate::seams::{CopyHost, GitSaid};
+
+/// Who commits in a test's repository, and nothing of the person's own configuration.
+const IDENTITY: [(&str, &str); 4] = [
+    ("GIT_AUTHOR_NAME", "Test"),
+    ("GIT_AUTHOR_EMAIL", "test@example.invalid"),
+    ("GIT_COMMITTER_NAME", "Test"),
+    ("GIT_COMMITTER_EMAIL", "test@example.invalid"),
+];
+
+/// Runs git in `folder`, as a test's own: with none of the person's settings and no variable
+/// that aims it elsewhere.
+pub fn git_in(folder: &Path, args: &[&str]) -> GitSaid {
+    let run = Run {
+        program: PathBuf::from("git"),
+        args: args.iter().map(|arg| (*arg).into()).collect(),
+        verbatim: false,
+    };
+    let mut command = run.command();
+    command.current_dir(folder);
+    for name in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_NAMESPACE",
+    ] {
+        command.env_remove(name);
+    }
+    command
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", folder.join(".no-such-config"))
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .envs(IDENTITY);
+    let output = command.output().expect("git runs");
+    GitSaid {
+        code: output.status.code().unwrap_or(-1),
+        out: String::from_utf8_lossy(&output.stdout).into_owned(),
+        err: String::from_utf8_lossy(&output.stderr).into_owned(),
+    }
+}
+
+/// [`git_in`] where git must succeed: what it wrote, its last line break off.
+#[track_caller]
+pub fn git(folder: &Path, args: &[&str]) -> String {
+    let said = git_in(folder, args);
+    assert_eq!(said.code, 0, "git {args:?} in {folder:?}: {}", said.err);
+    said.out.trim_end().to_owned()
+}
+
+/// Writes `text` as the file `path` under `folder`, its folders made.
+#[track_caller]
+pub fn write(folder: &Path, path: &str, text: &str) {
+    let file = folder.join(path);
+    if let Some(above) = file.parent() {
+        std::fs::create_dir_all(above).expect("the folders above");
+    }
+    std::fs::write(file, text).expect("the file");
+}
+
+/// A repository in a new folder `name` under `root`, with one commit of `README.md`; its real
+/// path.
+pub fn repository(root: &Path, name: &str) -> PathBuf {
+    let folder = root.join(name);
+    std::fs::create_dir(&folder).expect("the project's folder");
+    let folder = cf_base::file::real_path(&folder);
+    git(&folder, &["init", "-q", "-b", "main"]);
+    write(&folder, "README.md", "a project\n");
+    commit(&folder, "first");
+    folder
+}
+
+/// Commits everything in `folder` as `message`: the new head.
+#[track_caller]
+pub fn commit(folder: &Path, message: &str) -> String {
+    git(folder, &["add", "-A"]);
+    git(folder, &["commit", "-qm", message]);
+    git(folder, &["rev-parse", "HEAD"])
+}
+
+/// The machine a test's engine makes copies with.
+#[derive(Default)]
+pub struct FakeCopies {
+    root: RefCell<Option<PathBuf>>,
+    /// Each git asked, as its folder and its words, whether or not it ran.
+    pub asked: RefCell<Vec<(PathBuf, Vec<String>)>>,
+    /// A git subcommand that answers with code 128 in place of running: a git that failed.
+    pub broken: RefCell<Option<String>>,
+}
+
+impl FakeCopies {
+    /// Copies are kept under `root`, and git runs for real.
+    pub fn keep_in(&self, root: &Path) {
+        *self.root.borrow_mut() = Some(root.to_path_buf());
+    }
+
+    /// The words of every git asked so far.
+    pub fn words(&self) -> Vec<Vec<String>> {
+        self.asked
+            .borrow()
+            .iter()
+            .map(|(_, words)| words.clone())
+            .collect()
+    }
+}
+
+impl CopyHost for FakeCopies {
+    fn root(&self) -> Option<PathBuf> {
+        self.root.borrow().clone()
+    }
+
+    fn git<'a>(
+        &'a self,
+        folder: &'a Path,
+        args: &'a [&'a str],
+        _limit: Duration,
+    ) -> Work<'a, Result<GitSaid, String>> {
+        self.asked.borrow_mut().push((
+            folder.to_path_buf(),
+            args.iter().map(|arg| (*arg).to_owned()).collect(),
+        ));
+        let broken = self.broken.borrow().clone();
+        let answer = if self.root.borrow().is_none() {
+            Err("this test has no git".to_owned())
+        } else if broken.is_some_and(|word| args.contains(&word.as_str())) {
+            Ok(GitSaid {
+                code: 128,
+                out: String::new(),
+                err: "fatal: broken for the test".to_owned(),
+            })
+        } else {
+            Ok(git_in(folder, args))
+        };
+        Box::pin(async move { answer })
+    }
+
+    fn off_thread(&self, job: Box<dyn FnOnce() + Send>) -> Work<'static, Result<(), String>> {
+        job();
+        Box::pin(async { Ok(()) })
+    }
+}

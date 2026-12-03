@@ -33,22 +33,32 @@ fn migration_0038_keeps_the_0037_ledger_and_defaults_every_project_off() {
     // account hold's closed form (0048).
     migrate(&db, &MIGRATIONS).unwrap();
     let latest = tables.map(|table| rows(&db, &format!("SELECT * FROM {table} ORDER BY rowid")));
-    assert_eq!(latest[0], after[0]);
+    // Every project also gains (0051) the switch of copies, off, and no build folder.
+    assert_eq!(
+        latest[0],
+        after[0]
+            .iter()
+            .map(|row| format!("{row}|Integer(0)|Text(\"[]\")"))
+            .collect::<Vec<_>>()
+    );
     assert_eq!(
         latest[1],
         after[1]
             .iter()
-            .map(|row| format!("{row}|Null|Null|Null|Null"))
+            .map(|row| format!("{row}|Null|Null|Null|Null|Null"))
             .collect::<Vec<_>>()
     );
     assert_eq!(&latest[2..3], &after[2..3]);
     // Every task also gains the count of its tries in a row (0047), reading zero, and no
-    // retry hold, and (0049) no one who added it.
+    // retry hold, (0049) no one who added it, and (0051) no copy, not `--here`, nothing
+    // brought, no other task's copy and no feature.
     assert_eq!(
         latest[3],
         after[3]
             .iter()
-            .map(|row| format!("{row}|Integer(0)|Null|Null|Null"))
+            .map(|row| format!(
+                "{row}|Integer(0)|Null|Null|Null|Null|Integer(0)|Null|Null|Null|Null|Null"
+            ))
             .collect::<Vec<_>>()
     );
     assert_eq!(&latest[4..], &after[4..]);

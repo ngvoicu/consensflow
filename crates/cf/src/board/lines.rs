@@ -54,11 +54,14 @@ pub fn a_pool(pool: Option<&Value>, tier: Option<&Value>) -> String {
 /// and `cf task edit T-3 --needs -T-1` lets it go of one (T-798).
 pub fn task_line(task: &Value) -> String {
     let blocked_by = list(task.get("blockedBy"));
-    let blocked = if blocked_by.is_empty() {
+    let mut blocked = if blocked_by.is_empty() {
         String::new()
     } else {
         format!("blocked by {} · ", tasks(numbers(blocked_by)))
     };
+    if let Some(feature) = task.get("awaitsCopy").and_then(Value::as_i64) {
+        blocked = format!("{blocked}waits for T-{feature}'s copy · ");
+    }
     let whose = match task.get("assignee") {
         Some(Value::Null) => format!(
             "{blocked}for {}",
@@ -96,14 +99,54 @@ fn state_with_aside(task: &Value) -> String {
 /// What `cf task get` heads a task with: its line, and when the human
 /// deleted it from the board, if they did.
 pub fn task_head(task: &Value) -> String {
-    match task.get("deletedAt") {
+    let head = match task.get("deletedAt") {
         Some(Value::Null) => task_line(task),
         deleted => format!(
             "{}\nDeleted from the board by the human at {}.",
             task_line(task),
             js::text(deleted)
         ),
+    };
+    std::iter::once(head)
+        .chain(feature_lines(task))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// What a task says of its feature: that it is under one, what it is as one, and the copy a
+/// member's task works in. Nothing of a task that has none of these.
+fn feature_lines(task: &Value) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some(feature) = task.get("feature").filter(|feature| feature.is_object()) {
+        let owner = js::text(feature.get("owner"));
+        let overseer = js::text(feature.get("overseer"));
+        let place = match (
+            copy_words(feature),
+            feature.get("noCopyBecause").and_then(Value::as_str),
+        ) {
+            (_, Some(because)) => format!(": no branch: {because}."),
+            (Some(copy), None) => format!(": {copy}."),
+            (None, None) => ".".to_owned(),
+        };
+        lines.push(format!(
+            "A feature of @{owner}'s, overseen by @{overseer}{place}"
+        ));
     }
+    if let Some(under) = task.get("under").and_then(Value::as_str) {
+        lines.push(format!("Under the feature {under}."));
+    }
+    if let Some(copy) = copy_words(task) {
+        lines.push(format!("Its copy: {copy}."));
+    }
+    lines
+}
+
+/// "branch cf/T-3 in /copies/T-3" of the copy `of` holds, once it is named.
+pub fn copy_words(of: &Value) -> Option<String> {
+    let copy = of.get("copy")?;
+    let branch = copy.get("branch").and_then(Value::as_str)?;
+    let folder = copy.get("folder").and_then(Value::as_str)?;
+    Some(format!("branch {branch} in {folder}"))
 }
 
 /// One message: its id and state, its kind and task, who sent it, and its
@@ -267,6 +310,16 @@ mod tests {
         assert_eq!(
             task_line(&held),
             "T-7 [open] blocked by T-1, T-2 · @chief ← @chief: Release notes"
+        );
+    }
+
+    #[test]
+    fn a_task_that_waits_for_its_features_copy_says_so_as_it_says_a_need() {
+        let waits = json!({ "number": 8, "state": "open", "assignee": null, "requester": "lead-1",
+            "title": "Read it", "blockedBy": [3], "awaitsCopy": 5, "pool": "reviewer", "tier": "standard" });
+        assert_eq!(
+            task_line(&waits),
+            "T-8 [open] blocked by T-3 · waits for T-5's copy · for a standard reviewer ← @lead-1: Read it"
         );
     }
 

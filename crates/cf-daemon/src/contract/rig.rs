@@ -31,7 +31,7 @@ use crate::api::credentials::Credentials;
 use crate::errors::Errors;
 use crate::files::{Log, Trace};
 use crate::host::{daemon_bridge, watch_exits, BridgeHost};
-use crate::seams::{DaemonSpawn, LaunchFolders, RoleTexts, WindowEnv};
+use crate::seams::{DaemonCopies, DaemonSpawn, LaunchFolders, RoleTexts, WindowEnv};
 
 /// What the bridge runs over.
 #[derive(Clone, Copy)]
@@ -252,6 +252,11 @@ impl Rig {
             computer_use: Rc::new(crate::computer_use::MachineComputerUse::granting(
                 env.clone(),
                 std::sync::Arc::new(|| None),
+            )),
+            copies: Rc::new(DaemonCopies::new(
+                home,
+                &env,
+                Rc::new(cf_harness::seams::SystemProcesses::new(env.clone())),
             )),
             limits: Limits::default(),
         };

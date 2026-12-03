@@ -36,6 +36,7 @@ fn chief(model: Option<&str>, launched: Option<&str>) -> ParticipantView {
         member: None,
         session: None,
         lead: None,
+        copy: None,
     }
 }
 

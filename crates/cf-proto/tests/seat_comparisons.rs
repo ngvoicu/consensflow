@@ -23,7 +23,9 @@ use std::path::{Path, PathBuf};
 /// steps of the leads build that convert them (the leads contracts' section 6).
 const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("crates/cf-daemon/src/api/routes/notes.rs", ".map_or(\"chief\", |thread| thread.task.requester.as_str())", 1, "address: the chief as a note or question's recipient"),
+    ("crates/cf-daemon/src/api/routes/tasks.rs", "let lead = match body.get(\"lead\") {", 1, "request: the field --lead names a lead in, no role"),
     ("crates/cf-daemon/src/page/projects.rs", "\"chief\".to_owned(),", 1, "creation: the request's key for the chief's pick"),
+    ("crates/cf/src/board/task.rs", "body.insert(\"lead\".into(), lead.into());", 1, "request: the field --lead names a lead in, no role"),
     ("crates/cf-engine/src/arrival.rs", "None => \"chief\".to_owned(),", 1, "address: the chief as an unproven arrival's recipient where no coordinator window was it"),
     ("crates/cf-engine/src/arrival.rs", ".unwrap_or_else(|| \"chief\".to_owned());", 1, "agy's held-receipt notice: the requester else the chief"),
     ("crates/cf-engine/src/chief_switch.rs", "to: \"chief\".to_owned(),", 2, "address: the chief as a note or question's recipient"),

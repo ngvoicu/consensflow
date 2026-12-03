@@ -114,8 +114,10 @@ impl SystemProcesses {
 
     /// Keeps `ender`, a child that has started, until it has ended: the ones
     /// that have are let go of as one comes in, so that what is kept is what is
-    /// running now, and a pid that is another's by then is never sent a signal.
-    fn keep(&self, ender: Ender) {
+    /// running now, and a pid that is another's by then is never sent a signal. A caller
+    /// that runs a program of its own for this process (the daemon's git of a copy) gives
+    /// its ender here.
+    pub fn keep(&self, ender: Ender) {
         let mut started = self.started.borrow_mut();
         started.retain(Ender::running);
         started.push(ender);

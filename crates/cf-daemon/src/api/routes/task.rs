@@ -124,8 +124,11 @@ pub(super) async fn handle(
     let words = body.get("body").and_then(Value::as_str);
     let title = asked_title(body.get("title"))?;
     // A window decides only what is its own to decide: said before any work is done, and said
-    // again by the write. A caller that may not move the task at all is refused as it was.
-    if action != TaskAction::Done && coordinates_or_gave(caller, &task.task.requester) {
+    // again by the write. A caller that may not move the task at all is refused as it was. A
+    // decision on a feature is its owner's, which the ledger says.
+    if !matches!(action, TaskAction::Done | TaskAction::Decide)
+        && coordinates_or_gave(caller, &task.task.requester)
+    {
         context.ledger.borrow().check_decider(
             caller.project.id,
             task.task.number,
@@ -134,7 +137,8 @@ pub(super) async fn handle(
         )?;
     }
     match action {
-        TaskAction::Done => done(context, caller, &task, words.unwrap_or_default()),
+        TaskAction::Done => done(context, caller, &task, words.unwrap_or_default()).await,
+        TaskAction::Decide => decide(context, caller, &task, words.unwrap_or_default()),
         _ if !coordinates_or_gave(caller, &task.task.requester) => Err(Failure::refuse(
             403,
             "not-a-coordinator",
@@ -258,18 +262,41 @@ fn items_of(asked: Option<&str>) -> usize {
     return number.clamp(1.0, MOST_ITEMS).ceil() as usize;
 }
 
-/// `POST /api/tasks/<n>/done`: the assignee's answer finishes the task. Only
-/// its assignee may finish it. The chief's own step is accepted with it, and
-/// the answer names what was still on its way and is withdrawn (`withdrawn`:
-/// its brief, and any answer or note carried on it), and its brief if it was
-/// being typed in and may still land once (`landing`), each as a message.
-fn done(
+/// `POST /api/tasks/<n>/decide`: a decision of the feature's owner, a line of its thread
+/// that is delivered to nobody.
+fn decide(
     context: &Context,
     caller: &Caller,
     task: &TaskThread,
     words: &str,
 ) -> Result<Answer, Failure> {
-    if task.task.assignee.as_deref() != Some(caller.participant.handle.as_str()) {
+    let noted = context.ledger.borrow_mut().decide_on_feature(
+        caller.project.id,
+        task.task.number,
+        &caller.participant.handle,
+        words,
+    )?;
+    (context.changed)();
+    let mut answer = Map::new();
+    answer.insert("message".to_owned(), value(&MessageSummary::from(&noted))?);
+    Ok(Answer::created(Value::Object(answer)))
+}
+
+/// `POST /api/tasks/<n>/done`: the assignee's answer finishes the task. Only
+/// its assignee may finish it. The chief's own step is accepted with it, and
+/// the answer names what was still on its way and is withdrawn (`withdrawn`:
+/// its brief, and any answer or note carried on it), and its brief if it was
+/// being typed in and may still land once (`landing`), each as a message.
+async fn done(
+    context: &Context,
+    caller: &Caller,
+    task: &TaskThread,
+    words: &str,
+) -> Result<Answer, Failure> {
+    // Whose a feature is, the ledger says in the write.
+    if task.task.feature.is_none()
+        && task.task.assignee.as_deref() != Some(caller.participant.handle.as_str())
+    {
         return Err(Failure::refuse(
             403,
             "not-yours",
@@ -280,11 +307,17 @@ fn done(
             ),
         ));
     }
-    let done = context.ledger.borrow_mut().record_result_by(
+    // A feature's one result says what git counts of its change, which only the engine asks.
+    let change = match task.task.feature {
+        Some(_) => (context.counting)(caller.project.id, task.task.number).await?,
+        None => None,
+    };
+    let done = context.ledger.borrow_mut().record_feature_result_by(
         caller.project.id,
         task.task.number,
         caller.participant.id,
         words,
+        change.as_ref(),
     )?;
     (context.kick)();
     let mut answer = Map::new();
@@ -753,6 +786,7 @@ fn word(action: TaskAction) -> &'static str {
         TaskAction::Finish => "finish",
         TaskAction::Tell => "tell",
         TaskAction::Transcript => "transcript",
+        TaskAction::Decide => "decide",
     }
 }
 

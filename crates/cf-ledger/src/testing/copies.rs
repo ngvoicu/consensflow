@@ -1,0 +1,213 @@
+//! What only a later step's operation writes of copies and features (leads steps 18 to 20
+//! and copy-per-task's switch), written for a test through the ledger's own connection.
+
+use rusqlite::{params, OptionalExtension};
+
+use crate::Ledger;
+
+/// The tables, triggers and indexes migration 0051 made.
+pub(super) const MADE: [&str; 30] = [
+    "copy",
+    "feature",
+    "feature_landing",
+    "feature_check",
+    "participant_copy_fixed",
+    "copy_named_once",
+    "copy_target_fixed",
+    "feature_landing_kept",
+    "feature_landing_stays",
+    "feature_check_kept",
+    "feature_check_stays",
+    "copy_source_fixed",
+    "copy_carried_kept",
+    "copy_written_once",
+    "feature_landing_written_once",
+    "feature_check_written_once",
+    "task_of_task",
+    "task_feature",
+    "task_copy",
+    "participant_copy",
+    "copy_project",
+    "copy_from",
+    "copy_into",
+    "feature_copy",
+    "feature_landing_feature",
+    "feature_landing_by",
+    "feature_check_feature",
+    "feature_check_by",
+    "feature_check_recorded",
+    "feature_check_evidence",
+];
+
+/// Each column migration 0051 added: its table, its name and its text as the migration wrote
+/// it, which SQLite puts into the table's own after a comma.
+pub(super) fn added() -> Vec<(&'static str, &'static str, &'static str)> {
+    let migration = crate::MIGRATIONS
+        .iter()
+        .find(|sql| sql.contains("CREATE TABLE copy ("))
+        .copied()
+        .unwrap_or_default();
+    migration
+        .split("\nALTER TABLE ")
+        .skip(1)
+        .filter_map(|statement| {
+            let (table, rest) = statement.split_once(" ADD COLUMN ")?;
+            let (text, _) = rest.split_once(';')?;
+            let column = text.split_whitespace().next()?;
+            Some((table, column, text))
+        })
+        .collect()
+}
+
+fn run(ledger: &Ledger, sql: &str, values: impl rusqlite::Params) {
+    let changed = ledger
+        .sqlite()
+        .execute(sql, values)
+        .unwrap_or_else(|failed| panic!("{sql}: {failed}"));
+    assert!(changed > 0, "{sql}: no row");
+}
+
+/// Whether the schema object `name` is one migration 0051 made, and not a column it added.
+pub fn made_by_0051(name: &str) -> bool {
+    MADE.contains(&name)
+}
+
+/// The text of table `table` as it was before migration 0051 added its columns to it.
+pub fn before_0051(table: &str, sql: &str) -> String {
+    added()
+        .into_iter()
+        .filter(|(added_to, _, _)| *added_to == table)
+        .fold(sql.to_owned(), |sql, (_, _, text)| {
+            sql.replace(&format!(", {text}"), "")
+        })
+}
+
+/// The project's switch, which copy-per-task's page sets.
+#[allow(clippy::panic)]
+pub fn switch_copies(ledger: &Ledger, project: i64, on: bool) {
+    run(
+        ledger,
+        "UPDATE project SET copies = ? WHERE id = ?",
+        params![i64::from(on), project],
+    );
+}
+
+fn task_id(ledger: &Ledger, project: i64, number: i64) -> i64 {
+    ledger
+        .sqlite()
+        .query_row(
+            "SELECT id FROM task WHERE project_id = ? AND number = ?",
+            params![project, number],
+            |row| row.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .unwrap_or(-1)
+}
+
+/// Makes task `number` a feature, with its copy's row (named by nothing) where `with_copy`,
+/// as opening a feature does; the copy's id.
+#[allow(clippy::panic)]
+pub fn make_feature(ledger: &Ledger, project: i64, number: i64, with_copy: bool) -> Option<i64> {
+    let task = task_id(ledger, project, number);
+    let copy = with_copy.then(|| {
+        run(
+            ledger,
+            "INSERT INTO copy (project_id, task_number, created_at) VALUES (?, ?, 'x')",
+            params![project, number],
+        );
+        ledger.sqlite().last_insert_rowid()
+    });
+    let because = (!with_copy).then_some("this project's folder is no git repository's root");
+    run(
+        ledger,
+        "INSERT INTO feature (task_id, copy_id, no_copy_because) VALUES (?, ?, ?)",
+        params![task, copy, because],
+    );
+    copy
+}
+
+/// Puts task `number` under feature `feature`, as `--feature` does.
+#[allow(clippy::panic)]
+pub fn put_under(ledger: &Ledger, project: i64, number: i64, feature: i64) {
+    run(
+        ledger,
+        "UPDATE task SET feature_id = ? WHERE id = ?",
+        params![
+            task_id(ledger, project, feature),
+            task_id(ledger, project, number)
+        ],
+    );
+}
+
+/// Has task `number` work in the copy of task `of`, as `--of` does.
+#[allow(clippy::panic)]
+pub fn put_of(ledger: &Ledger, project: i64, number: i64, of: i64) {
+    run(
+        ledger,
+        "UPDATE task SET of_task = ? WHERE id = ?",
+        params![
+            task_id(ledger, project, of),
+            task_id(ledger, project, number)
+        ],
+    );
+}
+
+/// Has task `number` work in the project's folder, as `--here` does.
+#[allow(clippy::panic)]
+pub fn put_here(ledger: &Ledger, project: i64, number: i64) {
+    run(
+        ledger,
+        "UPDATE task SET here = 1 WHERE id = ?",
+        params![task_id(ledger, project, number)],
+    );
+}
+
+/// Records that task `number`'s accept brought its work at `head` into `into`, as an accept
+/// does.
+#[allow(clippy::panic)]
+pub fn put_brought(ledger: &Ledger, project: i64, number: i64, head: &str, into: &str) {
+    run(
+        ledger,
+        "UPDATE task SET brought_head = ?, brought_into = ?, brought_at = 'x' WHERE id = ?",
+        params![head, into, task_id(ledger, project, number)],
+    );
+}
+
+/// [`put_landed`], saying what the branch was before it.
+#[allow(clippy::panic)]
+pub fn put_landed_from(
+    ledger: &Ledger,
+    project: i64,
+    number: i64,
+    head: &str,
+    branch: &str,
+    target_was: &str,
+) {
+    run(
+        ledger,
+        "INSERT INTO feature_landing (feature_id, head, branch, target_was, by_id, at)
+         VALUES (?, ?, ?, ?,
+                 (SELECT id FROM participant WHERE project_id = ? AND role = 'chief'), 'x')",
+        params![
+            task_id(ledger, project, number),
+            head,
+            branch,
+            target_was,
+            project
+        ],
+    );
+}
+
+/// Records that feature `number` landed `head` on `branch`, as a landing does.
+#[allow(clippy::panic)]
+pub fn put_landed(ledger: &Ledger, project: i64, number: i64, head: &str, branch: &str) {
+    run(
+        ledger,
+        "INSERT INTO feature_landing (feature_id, head, branch, target_was, by_id, at)
+         VALUES (?, ?, ?, 'was',
+                 (SELECT id FROM participant WHERE project_id = ? AND role = 'chief'), 'x')",
+        params![task_id(ledger, project, number), head, branch, project],
+    );
+}

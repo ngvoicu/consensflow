@@ -24,8 +24,10 @@ use cf_proto::cf_word::{CfWord, Shell, ENV as CF_ENV};
 use crate::errors::{contain, Errors};
 
 mod boundary;
+mod git;
 
 pub use boundary::{DaemonRecords, DaemonTime};
+pub use git::DaemonCopies;
 
 /// The environment a window's pane starts with before its harness's own (as
 /// Node's daemon gave it): what the app took of a terminal's environment for its

@@ -37,6 +37,12 @@ pub struct Role {
     /// designer's images do; advice, a review and a test change none of them (a test's
     /// own script aside, where its task asks for one).
     pub changes_files: bool,
+    /// Whether a task of it takes a copy of the project's code to work in, where there are
+    /// copies. Not the same as `changes_files`: an image drawn is written where it is told.
+    pub own_copy: bool,
+    /// Whether its work under a feature is the feature's branch itself, so that it works in
+    /// the feature's own copy and takes none.
+    pub works_on_the_feature: bool,
 }
 
 impl Role {
@@ -88,6 +94,8 @@ pub const WORKER: Role = Role {
     home: "standard",
     image_agent: false,
     changes_files: true,
+    own_copy: true,
+    works_on_the_feature: false,
 };
 
 /// The frontend designer: how the product looks, feels and moves, designed and built, with
@@ -101,6 +109,8 @@ pub const FRONTEND: Role = Role {
     home: "standard",
     image_agent: false,
     changes_files: true,
+    own_copy: true,
+    works_on_the_feature: false,
 };
 
 /// The architect: the software's design written down as files (documents, contracts and the
@@ -114,6 +124,8 @@ pub const ARCHITECT: Role = Role {
     home: "complex",
     image_agent: false,
     changes_files: true,
+    own_copy: true,
+    works_on_the_feature: false,
 };
 
 /// The researcher: what the code, the project's documents and the web say, looked up and
@@ -127,6 +139,8 @@ pub const RESEARCHER: Role = Role {
     home: "standard",
     image_agent: false,
     changes_files: false,
+    own_copy: false,
+    works_on_the_feature: false,
 };
 
 /// The advisor: advice for the chief, which only the chief asks for.
@@ -139,6 +153,8 @@ pub const ADVISOR: Role = Role {
     home: "standard",
     image_agent: false,
     changes_files: false,
+    own_copy: false,
+    works_on_the_feature: false,
 };
 
 /// The reviewer: a review of finished work.
@@ -151,6 +167,8 @@ pub const REVIEWER: Role = Role {
     home: "standard",
     image_agent: false,
     changes_files: false,
+    own_copy: false,
+    works_on_the_feature: false,
 };
 
 /// The tester: finished work checked by running it.
@@ -163,6 +181,8 @@ pub const TESTER: Role = Role {
     home: "standard",
     image_agent: false,
     changes_files: false,
+    own_copy: false,
+    works_on_the_feature: false,
 };
 
 /// The integrator: accepted work merged, checked and landed.
@@ -175,6 +195,8 @@ pub const INTEGRATOR: Role = Role {
     home: "standard",
     image_agent: false,
     changes_files: true,
+    own_copy: true,
+    works_on_the_feature: true,
 };
 
 /// The image designer: an image drawn on Codex's image tool, with no tier.
@@ -187,6 +209,8 @@ pub const IMAGE_DESIGNER: Role = Role {
     home: "standard",
     image_agent: true,
     changes_files: true,
+    own_copy: false,
+    works_on_the_feature: false,
 };
 
 /// The roles in their order: the ones that make the work (the worker, the frontend designer,
@@ -379,6 +403,8 @@ pub mod seam {
         home: "standard",
         image_agent: false,
         changes_files: false,
+        own_copy: false,
+        works_on_the_feature: false,
     };
 
     /// The five roles the table began with (the registry's, FD-03), with the scout in its
@@ -428,6 +454,24 @@ mod tests {
     #[test]
     fn the_seats_member_words_are_the_roles_ids() {
         assert_eq!(ids(), cf_proto::seat::MEMBER_ROLES);
+    }
+
+    /// The roles whose tasks take a copy of the code (an image is written where it is told),
+    /// and the one whose work under a feature is the feature's branch itself.
+    #[test]
+    fn the_writing_roles_take_a_copy_and_the_integrator_works_on_the_feature() {
+        let ids = |pick: fn(&Role) -> bool| {
+            ROLES
+                .iter()
+                .filter(|role| pick(role))
+                .map(|role| role.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ids(|role| role.own_copy),
+            ["worker", "frontend", "architect", "integrator"]
+        );
+        assert_eq!(ids(|role| role.works_on_the_feature), ["integrator"]);
     }
 
     #[test]
@@ -613,6 +657,8 @@ mod tests {
                 home: "standard",
                 image_agent: false,
                 changes_files: false,
+                own_copy: false,
+                works_on_the_feature: false,
             },
         ];
         seam::with_table(&SIX, || {

@@ -22,6 +22,9 @@ use super::{help_of, Failure, Said};
 const ADD: Shape<'static> = Shape {
     switches: &["--self"],
     valued: &[
+        "--lead",
+        "--feature",
+        "--of",
         "--tier",
         "--purpose",
         "--after",
@@ -208,7 +211,10 @@ fn add(
         .transpose()?;
     let needs = task_numbers(words.each("--needs"))?;
     let before = task_numbers(words.each("--before"))?;
+    let Placed { lead, feature, of } = placed(&words)?;
     let mine = words.on("--self");
+    refuse_combination(&words, lead.is_some())?;
+    refuse_here_under(&words, feature)?;
     // Your own work needs no board while you are at it; on the board it is a
     // wake-up: the brief comes back to this window when what it waits for is accepted.
     // A role asked beside it is the board's to refuse in its words.
@@ -218,7 +224,9 @@ fn add(
                 .into(),
         ));
     }
-    let untiered = switched.iter().any(|role| !role.tiered());
+    // A feature handed with `--lead` has no tier either: a tier beside it is the board's to
+    // refuse.
+    let untiered = lead.is_some() || switched.iter().any(|role| !role.tiered());
     // Two roles are the board's to refuse, in words that name both.
     if tier.is_none() && after.is_none() && !mine && !untiered && switched.len() < 2 {
         return Err(Failure::Usage(ADD_USAGE.into()));
@@ -250,6 +258,7 @@ fn add(
     if let Some(before) = &before {
         body.insert("before".into(), json!(before));
     }
+    insert_placed(&mut body, lead, feature, of);
     body.insert("body".into(), brief.clone().into());
 
     let created = board.post("/api/tasks", &Value::Object(body))?;
@@ -276,7 +285,12 @@ fn add(
             format!(" {} {verb} for it.", tasks(before))
         }
     };
-    let text = if mine {
+    let text = if let Some(lead) = lead {
+        let lead = lead.strip_prefix('@').unwrap_or(lead);
+        format!(
+            "T-{number} is @{lead}'s feature: its brief goes to @{lead}, and its one result comes to you.{gated}{waits}"
+        )
+    } else if mine {
         format!(
             "T-{number} is yours; finish it with: {} task done T-{number} \"what you did\".{waits}",
             board.cf()
@@ -309,6 +323,91 @@ fn add(
     Ok(Said::new(created.into_value(), format!("{text}\n{sent}")))
 }
 
+/// Where a task goes among features: the lead it is handed to (`--lead`), the feature it is
+/// under (`--feature`) and the task whose copy it works in (`--of`).
+struct Placed<'a> {
+    lead: Option<&'a str>,
+    feature: Option<u64>,
+    of: Option<u64>,
+}
+
+fn placed(words: &Split) -> Result<Placed<'_>, Failure> {
+    // A flag that places the task and has no value would send it somewhere else. The next
+    // flag is no value.
+    let value = |flag: &str, takes: &str| -> Result<Option<&str>, Failure> {
+        if !words.given(flag) {
+            return Ok(None);
+        }
+        match words.value(flag)? {
+            Some(value) if !value.is_empty() && !value.starts_with('-') => Ok(Some(value)),
+            _ => Err(Failure::Usage(format!("{flag} takes {takes}"))),
+        }
+    };
+    let task = |flag: &str| -> Result<Option<u64>, Failure> {
+        value(flag, "a task: write it as T-9")?
+            .map(|value| task_number(Some(value)))
+            .transpose()
+    };
+    Ok(Placed {
+        lead: value("--lead", "a lead's name: --lead @lead-1")?,
+        feature: task("--feature")?,
+        of: task("--of")?,
+    })
+}
+
+/// A combination that can't be made, refused with what can be, before any other rule would
+/// point somewhere that doesn't help.
+fn refuse_combination(words: &Split, lead: bool) -> Result<(), Failure> {
+    if lead {
+        // A handed feature takes no role and nothing of one: every flag to leave out, at once.
+        let beside: Vec<&str> = roles::all()
+            .iter()
+            .filter_map(|role| role.switch)
+            .filter(|switch| words.on(switch))
+            .chain(words.on("--self").then_some("--self"))
+            .chain(
+                ["--tier", "--purpose", "--after", "--feature", "--of"]
+                    .into_iter()
+                    .filter(|flag| words.given(flag)),
+            )
+            .collect();
+        if !beside.is_empty() {
+            return Err(Failure::Usage(cf_ledger::lead_takes_new_work(&beside)));
+        }
+    }
+    if words.given("--of") && (words.on("--self") || words.given("--after")) {
+        return Err(Failure::Usage(cf_ledger::OF_TAKES_A_NEW_WINDOW.to_owned()));
+    }
+    Ok(())
+}
+
+/// `--here` is no flag of a task under a feature, which works in its own copy.
+fn refuse_here_under(words: &Split, feature: Option<u64>) -> Result<(), Failure> {
+    match feature.filter(|_| words.stray_flag() == Some("--here")) {
+        Some(number) => Err(Failure::Usage(format!(
+            "a task under T-{number} works in its own copy of T-{number}: leave --here out"
+        ))),
+        None => Ok(()),
+    }
+}
+
+fn insert_placed(
+    body: &mut Map<String, Value>,
+    lead: Option<&str>,
+    feature: Option<u64>,
+    of: Option<u64>,
+) {
+    if let Some(lead) = lead {
+        body.insert("lead".into(), lead.into());
+    }
+    if let Some(feature) = feature {
+        body.insert("feature".into(), feature.into());
+    }
+    if let Some(of) = of {
+        body.insert("of".into(), of.into());
+    }
+}
+
 /// A plan file is read as a file of its own, preserving each brief as written.
 fn add_plan(words: &Split, given: &[OsString], board: &Board) -> Result<Said, Failure> {
     let name = words
@@ -330,6 +429,9 @@ fn add_plan(words: &Split, given: &[OsString], board: &Board) -> Result<Said, Fa
             "--after",
             "--needs",
             "--before",
+            "--lead",
+            "--feature",
+            "--of",
             brief::FILE,
         ]
         .iter()
@@ -512,6 +614,8 @@ fn plan_section(name: &str, flags: &[String], brief: &str) -> Result<Value, Fail
             ..ADD
         },
     );
+    let Placed { feature, .. } = placed(&words)?;
+    refuse_here_under(&words, feature)?;
     if let Some(flag) = words.stray_flag() {
         return Err(Failure::Usage(format!("unknown flag {}", quoted(flag))));
     }
@@ -558,7 +662,9 @@ fn plan_section(name: &str, flags: &[String], brief: &str) -> Result<Value, Fail
     };
     let needs = lists("--needs")?;
     let before = lists("--before")?;
+    let Placed { lead, feature, of } = placed(&words)?;
     let mine = words.on("--self");
+    refuse_combination(&words, lead.is_some())?;
     if mine && switched.is_empty() && needs.is_empty() && before.is_empty() {
         return Err(Failure::Usage(
             "you are already at it: do it now, or give it --needs T-3".into(),
@@ -603,6 +709,7 @@ fn plan_section(name: &str, flags: &[String], brief: &str) -> Result<Value, Fail
     if !before.is_empty() {
         body.insert("before".into(), json!(before));
     }
+    insert_placed(&mut body, lead, feature, of);
     body.insert("body".into(), text.into());
     Ok(Value::Object(body))
 }

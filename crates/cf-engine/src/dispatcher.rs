@@ -43,6 +43,7 @@ use crate::background::leaving;
 use crate::chief_model::held_for_no_default;
 use crate::chief_switch::SwitchTo;
 use crate::computer_use::ComputerUseState;
+use crate::copies::CopiesState;
 use crate::pacing::{self, Frontier};
 use crate::privacy::PrivacyState;
 use crate::record::Record;
@@ -131,6 +132,8 @@ pub struct Dispatcher {
     pub(crate) steps: StepsState,
     /// What was told of macOS privacy dialogs raised in the app's name (`privacy`).
     pub(crate) privacy: PrivacyState,
+    /// The turns the makings of each project's copies take (`copies`).
+    pub(crate) copies: CopiesState,
 }
 
 impl Dispatcher {
@@ -152,6 +155,7 @@ impl Dispatcher {
             computer_use: ComputerUseState::default(),
             steps: StepsState::default(),
             privacy: PrivacyState::default(),
+            copies: CopiesState::default(),
         })
     }
 

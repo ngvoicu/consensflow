@@ -129,6 +129,7 @@ fn prepared(harness: Harness, question: &Value, services: &Services) -> Result<V
         handle: "live",
         role: text(question, "role")?,
         directory: text(question, "directory")?,
+        also: &[],
         resume: optional(question, "resume"),
         previous_gone: false,
         message: optional(question, "message"),

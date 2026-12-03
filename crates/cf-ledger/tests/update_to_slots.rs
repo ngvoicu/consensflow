@@ -39,7 +39,20 @@ fn rows(db: &Connection, table: &str, skip: &[&str]) -> Vec<Vec<String>> {
 
 /// The columns the later migration of the turn retries gives every task: this update does not
 /// write them, and a ledger opened by this build gains them.
-const TRIES: [&str; 4] = ["turn_retries", "retry_hold", "turn_retry_at", "added_by_id"];
+const TRIES: [&str; 11] = [
+    "turn_retries",
+    "retry_hold",
+    "turn_retry_at",
+    "added_by_id",
+    // And the copy's and the feature's (0051).
+    "copy_id",
+    "here",
+    "brought_head",
+    "brought_into",
+    "brought_at",
+    "of_task",
+    "feature_id",
+];
 
 /// What the update must leave exactly as it was: every task, message, need and conversation,
 /// and every participant but its tier (assignee, `member_id`, `backup_of` included) and the closed
@@ -51,7 +64,7 @@ fn kept(db: &Connection) -> Vec<Vec<Vec<String>>> {
         rows(db, "message", &[]),
         rows(db, "task_need", &[]),
         rows(db, "conversation", &[]),
-        rows(db, "participant", &["tier", "out_form"]),
+        rows(db, "participant", &["tier", "out_form", "copy_id"]),
     ]
 }
 

@@ -53,10 +53,32 @@ fn gives(context: &Context, project: i64, from: &str, to: &str, body: &str) -> i
 
 /// A task `from` gave the standard workers.
 fn gives_by_tier(context: &Context, project: i64, from: &str, body: &str) -> i64 {
+    // A lead's task that changes files goes under a feature of its own.
+    let feature = from.starts_with("lead-").then(|| {
+        context
+            .ledger
+            .borrow_mut()
+            .open_feature(
+                project,
+                &cf_ledger::NewFeature {
+                    owner: from.to_owned(),
+                    requester: from.to_owned(),
+                    brief: "Parser".to_owned(),
+                    // The kit's project is no repository: its features have no copy.
+                    no_copy_because: Some(
+                        "the project's folder is no git repository's root".to_owned(),
+                    ),
+                    ..cf_ledger::NewFeature::default()
+                },
+            )
+            .expect("its feature")
+            .number
+    });
     context
         .create_task(
             project,
             NewTask {
+                feature,
                 from: from.to_owned(),
                 pool: Some("worker".to_owned()),
                 tier: Some("standard".to_owned()),
