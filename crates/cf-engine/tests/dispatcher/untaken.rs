@@ -140,7 +140,7 @@ fn a_brief_handed_over_that_its_window_never_shows_is_told_once_to_the_chief_tha
     );
     assert_eq!(
         told(&context, project, "chief", "was handed to"),
-        [said.clone()]
+        std::slice::from_ref(&said)
     );
     // Its card says so, on zeus's lane.
     let lane = context.id(project, &zeus);
