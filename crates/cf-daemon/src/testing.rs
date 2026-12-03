@@ -590,31 +590,6 @@ fn scene_refusal(failed: cf_ledger::LedgerError) -> cf_base::refusal::Refusal {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Windows will not remove a folder from under a file that is open, and the scene's closures
-    /// and a task left in a local set hold its ledger when the scene goes: the home stayed for
-    /// good, with its `consensflow.db` (T-1333). The ledger lets go of its file with the scene.
-    #[test]
-    fn a_scene_leaves_nothing_of_its_home_though_something_still_holds_its_ledger() {
-        let scene = scene();
-        let home = scene._home.path().to_path_buf();
-        assert!(
-            home.join("consensflow.db").exists(),
-            "the ledger's file is there"
-        );
-        let held = Rc::clone(&scene.context.ledger);
-        drop(scene);
-        assert!(
-            !home.exists(),
-            "the home of the scene is gone, the ledger held or not: {home:?}"
-        );
-        drop(held);
-    }
-}
-
 /// A look and a landing as the scene's engine makes them: the ledger's halves, with no git. A
 /// look sees the feature's head `feature-head` on `main` at `main-head`; a landing lands it.
 fn landed_by_the_ledger(
@@ -683,5 +658,30 @@ fn landed_by_the_ledger(
                 }))
             }
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Windows will not remove a folder from under a file that is open, and the scene's closures
+    /// and a task left in a local set hold its ledger when the scene goes: the home stayed for
+    /// good, with its `consensflow.db` (T-1333). The ledger lets go of its file with the scene.
+    #[test]
+    fn a_scene_leaves_nothing_of_its_home_though_something_still_holds_its_ledger() {
+        let scene = scene();
+        let home = scene._home.path().to_path_buf();
+        assert!(
+            home.join("consensflow.db").exists(),
+            "the ledger's file is there"
+        );
+        let held = Rc::clone(&scene.context.ledger);
+        drop(scene);
+        assert!(
+            !home.exists(),
+            "the home of the scene is gone, the ledger held or not: {home:?}"
+        );
+        drop(held);
     }
 }
