@@ -463,6 +463,7 @@ async fn run(
         opening: finishing::opening(&engine, &spawn),
         counting: finishing::counting(&engine, &spawn),
         accepting: finishing::accepting(&engine, &spawn),
+        landing: finishing::landing(&engine, &spawn),
         held: finishing::held(&engine),
         closing: crate::api::context::Closing::new(),
         log: Rc::clone(&log),

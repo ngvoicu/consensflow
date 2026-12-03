@@ -554,3 +554,123 @@ async fn several_accepts_with_a_copy_among_them_go_one_by_one_in_the_order_named
         "the fourth was never asked"
     );
 }
+
+/// A feature of the lead with `token`, its copy made by the scene's engine.
+async fn made(scene: &Scene, token: &str) -> i64 {
+    scene.carries.borrow_mut().push(".env".to_owned());
+    open(scene, token).await
+}
+
+#[tokio::test]
+async fn the_owner_looks_then_lands_through_the_routes_and_no_one_else_does() {
+    let scene = scene();
+    let (handle, token) = lead(&scene);
+    let number = made(&scene, &token).await;
+    let not_yours =
+        |verb: &str| format!("T-{number} is @{handle}'s feature: only @{handle} may {verb}");
+    for who in [&scene.chief, &scene.zeus] {
+        let said = task(&scene, who, number, "look", json!({})).await;
+        assert_eq!(
+            refused(&said),
+            (403, "not-your-feature", not_yours("look at it").as_str())
+        );
+        let said = task(&scene, who, number, "land", json!({})).await;
+        assert_eq!(
+            refused(&said),
+            (403, "not-your-feature", not_yours("land it").as_str())
+        );
+    }
+    let said = task(&scene, &token, number, "land", json!({})).await;
+    assert_eq!(
+        refused(&said),
+        (
+            409,
+            "look-again",
+            format!("you have not looked at T-{number} yet: cf feature look T-{number}").as_str()
+        )
+    );
+    let said = task(&scene, &token, number, "look", json!({})).await;
+    assert_eq!(said.0, 200, "{said:?}");
+    assert_eq!(said.1["look"]["head"], json!("feature-head"));
+    assert_eq!(said.1["look"]["branch"], json!("main"));
+    let said = task(&scene, &token, number, "land", json!({})).await;
+    assert_eq!(said.0, 200, "{said:?}");
+    assert_eq!(
+        said.1["landed"],
+        json!({ "head": "feature-head", "branch": "main", "targetWas": "main-head" })
+    );
+    let shown = api(
+        &scene,
+        Method::GET,
+        &format!("/api/tasks/{number}"),
+        &scene.chief,
+        "",
+    )
+    .await;
+    let landed = &shown.1["task"]["feature"]["landed"];
+    assert_eq!(landed.as_array().map(Vec::len), Some(1), "{shown:?}");
+    assert_eq!(landed[0]["by"], json!(handle));
+    assert!(shown.1["task"]["feature"].get("looked").is_none());
+}
+
+#[tokio::test]
+async fn a_task_that_is_no_feature_is_neither_looked_at_nor_landed() {
+    let scene = scene();
+    let said = post(
+        &scene,
+        &scene.chief,
+        r#"{"tier":"standard","body":"Lexer"}"#,
+    )
+    .await;
+    assert_eq!(said.0, 201, "{said:?}");
+    for route in ["look", "land"] {
+        let said = task(&scene, &scene.chief, 1, route, json!({})).await;
+        assert_eq!(
+            refused(&said),
+            (
+                409,
+                "not-a-feature",
+                "T-1 is no feature (cf task list shows them)"
+            ),
+            "{route}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn with_approval_on_a_landing_is_held_and_answered_as_held() {
+    let scene = scene();
+    let (_, token) = lead(&scene);
+    let number = made(&scene, &token).await;
+    scene
+        .context
+        .ledger
+        .borrow()
+        .sqlite()
+        .execute("UPDATE project SET gate = 1", [])
+        .unwrap();
+    let said = task(&scene, &token, number, "look", json!({})).await;
+    assert_eq!(said.0, 200, "{said:?}");
+    let said = task(&scene, &token, number, "land", json!({})).await;
+    assert_eq!(said.0, 200, "{said:?}");
+    assert_eq!(said.1["held"]["state"], json!("gated"), "{said:?}");
+    assert!(said.1.get("landed").is_none());
+}
+
+#[tokio::test]
+async fn a_leads_integrate_under_its_feature_is_taken() {
+    // The old step 12's refusal of a lead's --integrate was never built: this pins it.
+    let scene = scene();
+    let (_, token) = lead(&scene);
+    let feature = open(&scene, &token).await;
+    let said = post(
+        &scene,
+        &token,
+        &json!({ "integrate": true, "tier": "standard", "feature": feature, "body": "Merge main in" })
+            .to_string(),
+    )
+    .await;
+    assert_eq!(said.0, 201, "{said:?}");
+    assert_eq!(said.1["task"]["pool"], json!("integrator"));
+    assert_eq!(said.1["task"]["under"], json!(format!("T-{feature}")));
+}

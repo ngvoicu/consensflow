@@ -9,7 +9,7 @@ use super::fixture::{refused, world, world_gated, World, LEAD, OTHER};
 
 /// A feature of `LEAD`'s with its copy made, and a worker's task under it whose window has
 /// its own copy, made, and whose result is in: the feature's and the task's numbers.
-fn done_under(world: &mut World) -> (i64, i64) {
+pub(super) fn done_under(world: &mut World) -> (i64, i64) {
     let feature = world.open(LEAD).number;
     let fcopy = world.feature_copy(feature).expect("its copy");
     make(world, fcopy, &format!("cf/T-{feature}"));
@@ -26,7 +26,7 @@ fn done_under(world: &mut World) -> (i64, i64) {
     (feature, task)
 }
 
-fn make(world: &mut World, copy: i64, branch: &str) {
+pub(super) fn make(world: &mut World, copy: i64, branch: &str) {
     world
         .ledger
         .copy_named(
@@ -41,7 +41,7 @@ fn make(world: &mut World, copy: i64, branch: &str) {
     world.ledger.copy_made(copy, &[]).expect("made");
 }
 
-fn work(world: &World, number: i64) -> Option<i64> {
+pub(super) fn work(world: &World, number: i64) -> Option<i64> {
     world
         .ledger
         .sqlite()
@@ -53,7 +53,7 @@ fn work(world: &World, number: i64) -> Option<i64> {
         .expect("the task")
 }
 
-fn mark(world: &World, copy: i64) -> (Option<String>, Option<i64>) {
+pub(super) fn mark(world: &World, copy: i64) -> (Option<String>, Option<i64>) {
     world
         .ledger
         .sqlite()
@@ -69,7 +69,7 @@ fn state(world: &World, number: i64) -> String {
     world.thread(number).task.state
 }
 
-fn begin(world: &mut World, number: i64, by: &str) -> cf_ledger::Bring {
+pub(super) fn begin(world: &mut World, number: i64, by: &str) -> cf_ledger::Bring {
     match world
         .ledger
         .begin_accept(world.project, number, by, None)

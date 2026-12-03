@@ -1826,8 +1826,77 @@ fn cf_feature_decide_notes_a_decision_on_the_feature() {
 }
 
 #[test]
+fn cf_feature_look_says_what_would_land_and_how_to_land_it() {
+    let ran = cf(
+        &["feature", "look", "T-9"],
+        vec![reply(
+            200,
+            json!({ "look": {
+                "task": 9, "head": "e4f5a6b0000", "target": "a1b2c3d0000", "branch": "main",
+                "featureBranch": "cf/T-9", "folder": "/copies/T-9", "commits": 2,
+                "subjects": ["Add four", "Say what it is"],
+                "files": [
+                    { "path": "src/a.rs", "added": 3, "removed": 1 },
+                    { "path": "logo.png", "added": null, "removed": null },
+                ],
+                "unaccepted": [{ "number": 12, "state": "done" }],
+            } }),
+        )],
+    );
+    assert_eq!(ran.code.unwrap(), 0, "{}", ran.err);
+    assert_eq!(asked(&ran), [("POST", "/api/tasks/9/look")]);
+    assert_eq!(
+        ran.out.trim_end(),
+        "T-9 would land 2 commits on main, from a1b2c3d to e4f5a6b, by a fast-forward:\n  Add four\n  Say what it is\n2 files changed, 3 lines added, 1 removed:\n  src/a.rs +3 -1\n  logo.png (binary)\nNot accepted into it yet: T-12 (done).\nThe whole change: git diff a1b2c3d0000 e4f5a6b0000, in /copies/T-9.\nLand exactly this: cf feature land T-9"
+    );
+}
+
+#[test]
+fn cf_feature_land_says_what_landed_or_that_it_waits_for_the_person() {
+    let ran = cf(
+        &["feature", "land", "T-9"],
+        vec![reply(
+            200,
+            json!({ "task": { "number": 9 }, "landed": { "head": "e4f5a6b0000", "branch": "main", "targetWas": "a1b2c3d0000" } }),
+        )],
+    );
+    assert_eq!(ran.code.unwrap(), 0, "{}", ran.err);
+    assert_eq!(asked(&ran), [("POST", "/api/tasks/9/land")]);
+    assert_eq!(
+        ran.out.trim_end(),
+        "T-9 landed: main is at e4f5a6b now, from a1b2c3d."
+    );
+    let ran = cf(
+        &["feature", "land", "T-9"],
+        vec![reply(
+            200,
+            json!({ "held": { "id": 31, "state": "gated" } }),
+        )],
+    );
+    assert_eq!(ran.code.unwrap(), 0, "{}", ran.err);
+    assert!(
+        ran.out
+            .starts_with("T-9's landing waits for the person's approval (m-31)"),
+        "{}",
+        ran.out
+    );
+}
+
+#[test]
+fn cf_feature_land_takes_one_feature() {
+    for words in [
+        &["feature", "land"][..],
+        &["feature", "land", "T-9", "T-10"][..],
+    ] {
+        let ran = cf(words, vec![]);
+        assert_ne!(ran.code.unwrap(), 0, "{words:?}");
+        assert!(asked(&ran).is_empty(), "{words:?}");
+    }
+}
+
+#[test]
 fn cf_feature_with_no_command_or_another_says_its_usage() {
-    for words in [&["feature"][..], &["feature", "land", "T-9"][..]] {
+    for words in [&["feature"][..], &["feature", "merge", "T-9"][..]] {
         let ran = cf(words, vec![]);
         assert!(
             ran.out.contains("cf feature open") || ran.err.contains("cf feature open"),

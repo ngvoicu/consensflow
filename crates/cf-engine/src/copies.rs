@@ -7,8 +7,11 @@
 mod accept;
 mod carry;
 mod feature;
+mod land;
 mod make;
 mod paths;
+
+pub use land::LandAnswer;
 
 use std::cell::RefCell;
 use std::collections::HashMap;

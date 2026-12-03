@@ -979,7 +979,11 @@ fn known_message(store: &Store, id: i64) -> Result<MessageView, LedgerError> {
 }
 
 /// A message in `state`, or a refusal saying which state it is in.
-fn require_message(store: &Store, id: i64, state: &str) -> Result<MessageView, LedgerError> {
+pub(crate) fn require_message(
+    store: &Store,
+    id: i64,
+    state: &str,
+) -> Result<MessageView, LedgerError> {
     let message = known_message(store, id)?;
     if message.state != state {
         return Err(LedgerError::refused_with(

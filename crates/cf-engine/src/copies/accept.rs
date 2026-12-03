@@ -47,7 +47,7 @@ pub(crate) struct Refused {
     pub(crate) said: String,
 }
 
-fn refused(kind: &'static str, words: impl Into<String>) -> Refused {
+pub(super) fn refused(kind: &'static str, words: impl Into<String>) -> Refused {
     Refused {
         kind,
         words: words.into(),
@@ -91,10 +91,10 @@ const GROUP: usize = 200;
 /// How long the target's merge is waited: for ever, a limit of nothing being none to the
 /// daemon's runner (D1a decision 32). The engine runs the bring-in apart from its caller, so
 /// one that gives up stops nothing.
-const NEVER: Duration = Duration::ZERO;
+pub(super) const NEVER: Duration = Duration::ZERO;
 
 /// The paths a refusal names, the first ten and how many more.
-fn named(paths: &[String]) -> String {
+pub(super) fn named(paths: &[String]) -> String {
     let mut words = paths
         .iter()
         .take(10)
@@ -108,7 +108,7 @@ fn named(paths: &[String]) -> String {
 }
 
 /// Whether `path` is a carried path or below a carried folder.
-fn is_carried(path: &str, carried: &[String]) -> bool {
+pub(super) fn is_carried(path: &str, carried: &[String]) -> bool {
     carried.iter().any(|carried| {
         let carried = carried.trim_end_matches('/');
         path == carried || path.starts_with(&format!("{carried}/"))
@@ -116,7 +116,7 @@ fn is_carried(path: &str, carried: &[String]) -> bool {
 }
 
 /// Whether two paths are one folder, as the system names them where both are there.
-fn same_folder(one: &Path, other: &Path) -> bool {
+pub(super) fn same_folder(one: &Path, other: &Path) -> bool {
     match (std::fs::canonicalize(one), std::fs::canonicalize(other)) {
         (Ok(one), Ok(other)) => one == other,
         _ => one == other,
@@ -125,7 +125,7 @@ fn same_folder(one: &Path, other: &Path) -> bool {
 
 /// An entry of `git status --porcelain=v2 -z`, as the leftover commit reads it.
 #[derive(Debug, PartialEq)]
-enum Entry {
+pub(super) enum Entry {
     /// A tracked path: its staged and its working tree's change (`.` none), whether it is a
     /// submodule or a link to one (mode 160000).
     Tracked {
@@ -138,7 +138,7 @@ enum Entry {
     Untracked(String),
 }
 
-fn entries(said: &str) -> Vec<Entry> {
+pub(super) fn entries(said: &str) -> Vec<Entry> {
     let mut fields = said.split('\0').filter(|field| !field.is_empty());
     let mut found = Vec::new();
     while let Some(field) = fields.next() {
@@ -203,33 +203,11 @@ pub(crate) async fn bring_in(
         )
     };
     // a: the copy is its registered worktree, on its own branch, in no operation.
-    let registered = git
-        .names(main, &["worktree", "list", "--porcelain", "-z"])
-        .await
-        .map_err(&unread)?;
-    let mut listed = false;
-    let mut prunable = false;
-    let mut here = false;
-    for field in registered {
-        if let Some(path) = field.strip_prefix("worktree ") {
-            here = same_folder(Path::new(path), &copy);
-            listed |= here;
-        } else if here && field.split(' ').next() == Some("prunable") {
-            prunable = true;
-        }
-    }
-    if !listed || prunable || !copy.is_dir() {
-        return Err(moved());
-    }
-    let top = git
-        .ask(&copy, &["rev-parse", "--show-toplevel"])
-        .await
-        .map_err(&unread)?;
-    if top.code != 0 || !same_folder(Path::new(top.out.trim_end()), &copy) {
-        return Err(moved());
-    }
     let full = format!("refs/heads/{branch}");
-    if checked_out(git, &copy).await.map_err(&unread)?.as_deref() != Some(full.as_str()) {
+    if !is_its_worktree(git, main, &copy, branch)
+        .await
+        .map_err(&unread)?
+    {
         return Err(moved());
     }
     if let Some(what) = under_way(git, &copy).await.map_err(&unread)? {
@@ -421,8 +399,44 @@ pub(crate) async fn bring_in(
     })
 }
 
+/// Whether `copy` is a worktree `main`'s repository has registered and not prunable, whose top
+/// is the folder itself, with `branch` checked out.
+pub(super) async fn is_its_worktree(
+    git: Git<'_>,
+    main: &Path,
+    copy: &Path,
+    branch: &str,
+) -> Result<bool, git::Failed> {
+    let registered = git
+        .names(main, &["worktree", "list", "--porcelain", "-z"])
+        .await?;
+    let mut listed = false;
+    let mut prunable = false;
+    let mut here = false;
+    for field in registered {
+        if let Some(path) = field.strip_prefix("worktree ") {
+            here = same_folder(Path::new(path), copy);
+            listed |= here;
+        } else if here && field.split(' ').next() == Some("prunable") {
+            prunable = true;
+        }
+    }
+    if !listed || prunable || !copy.is_dir() {
+        return Ok(false);
+    }
+    let top = git.ask(copy, &["rev-parse", "--show-toplevel"]).await?;
+    if top.code != 0 || !same_folder(Path::new(top.out.trim_end()), copy) {
+        return Ok(false);
+    }
+    let full = format!("refs/heads/{branch}");
+    Ok(checked_out(git, copy).await?.as_deref() == Some(full.as_str()))
+}
+
 /// The reference checked out in `folder`; none: no branch.
-async fn checked_out(git: Git<'_>, folder: &Path) -> Result<Option<String>, git::Failed> {
+pub(super) async fn checked_out(
+    git: Git<'_>,
+    folder: &Path,
+) -> Result<Option<String>, git::Failed> {
     let said = git.ask(folder, &["symbolic-ref", "-q", "HEAD"]).await?;
     Ok(match said.code {
         0 => Some(said.out.trim_end().to_owned()),
@@ -432,7 +446,10 @@ async fn checked_out(git: Git<'_>, folder: &Path) -> Result<Option<String>, git:
 }
 
 /// The operation `folder` is in the middle of, as a refusal names it.
-async fn under_way(git: Git<'_>, folder: &Path) -> Result<Option<&'static str>, git::Failed> {
+pub(super) async fn under_way(
+    git: Git<'_>,
+    folder: &Path,
+) -> Result<Option<&'static str>, git::Failed> {
     let mut args = vec!["rev-parse"];
     for file in UNDER_WAY {
         args.push("--git-path");
@@ -643,6 +660,37 @@ async fn git_refused(
     number: i64,
     into: &Target,
 ) -> Refused {
+    let left = left_by_git(git, target, h, candidate).await;
+    let way = if left.in_the_way.is_empty() {
+        String::new()
+    } else {
+        format!(" Files in the way there: {}.", named(&left.in_the_way))
+    };
+    Refused {
+        kind: "git-refused",
+        words: format!(
+            "git did not bring T-{number}'s work into {}: its folder {} shows {} files changed{}, as git left it, and nothing was undone.{way} T-{number} stays done: mend the folder, then accept again",
+            into.name,
+            target.display(),
+            left.shown,
+            if left.lock { " and a lock file" } else { "" }
+        ),
+        said: String::from("the fast-forward was refused"),
+    }
+}
+
+/// What git's refusal of a fast-forward of `target` from `h` to `candidate` left, as
+/// ConsensFlow reads it.
+pub(super) struct Left {
+    /// How many files the folder shows changed, untracked or ignored.
+    pub(super) shown: usize,
+    /// Those of them that the fast-forward changes.
+    pub(super) in_the_way: Vec<String>,
+    /// Whether git's index lock is there.
+    pub(super) lock: bool,
+}
+
+pub(super) async fn left_by_git(git: Git<'_>, target: &Path, h: &str, candidate: &str) -> Left {
     let changes = git
         .names(target, &["diff", "--name-only", "-z", h, candidate])
         .await
@@ -692,26 +740,15 @@ async fn git_refused(
             }
         })
         .is_some_and(|path| path.exists());
-    let way = if in_the_way.is_empty() {
-        String::new()
-    } else {
-        format!(" Files in the way there: {}.", named(&in_the_way))
-    };
-    Refused {
-        kind: "git-refused",
-        words: format!(
-            "git did not bring T-{number}'s work into {}: its folder {} shows {} files changed{}, as git left it, and nothing was undone.{way} T-{number} stays done: mend the folder, then accept again",
-            into.name,
-            target.display(),
-            shown.len(),
-            if lock { " and a lock file" } else { "" }
-        ),
-        said: String::from("the fast-forward was refused"),
+    Left {
+        shown: shown.len(),
+        in_the_way,
+        lock,
     }
 }
 
 /// What a start says it saw of a folder: ConsensFlow's own reading, never git's words.
-async fn looked_at(git: Git<'_>, folder: Option<&Path>) -> String {
+pub(super) async fn looked_at(git: Git<'_>, folder: Option<&Path>) -> String {
     let Some(folder) = folder.filter(|folder| folder.is_dir()) else {
         return "no folder".to_owned();
     };

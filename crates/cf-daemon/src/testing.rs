@@ -464,6 +464,13 @@ pub fn scene() -> Scene {
                 })
             })
         },
+        landing: {
+            let ledger = Rc::clone(&accepted_on);
+            Rc::new(move |project, number, by, step| {
+                let ledger = Rc::clone(&ledger);
+                Box::pin(async move { landed_by_the_ledger(&ledger, project, number, &by, step) })
+            })
+        },
         counting: {
             let change = Rc::clone(&change);
             Rc::new(move |_, _| {
@@ -605,5 +612,76 @@ mod tests {
             "the home of the scene is gone, the ledger held or not: {home:?}"
         );
         drop(held);
+    }
+}
+
+/// A look and a landing as the scene's engine makes them: the ledger's halves, with no git. A
+/// look sees the feature's head `feature-head` on `main` at `main-head`; a landing lands it.
+fn landed_by_the_ledger(
+    ledger: &RefCell<cf_ledger::Ledger>,
+    project: i64,
+    number: i64,
+    by: &str,
+    step: crate::api::context::Step,
+) -> Result<crate::api::context::Stepped, cf_base::refusal::Refusal> {
+    use crate::api::context::{Step, Stepped};
+    let mut ledger = ledger.borrow_mut();
+    match step {
+        Step::Look => {
+            let to = ledger
+                .feature_to_look(project, number, by)
+                .map_err(scene_refusal)?;
+            let look = cf_ledger::Look {
+                head: "feature-head".to_owned(),
+                target: "main-head".to_owned(),
+                branch: "main".to_owned(),
+            };
+            ledger
+                .looked(project, number, by, &look)
+                .map_err(scene_refusal)?;
+            Ok(Stepped::Looked(Box::new(cf_proto::ledger::FeatureLook {
+                task: number,
+                head: look.head,
+                target: look.target,
+                branch: look.branch,
+                feature_branch: to.copy.branch.unwrap_or_default(),
+                folder: to.copy.folder.unwrap_or_default(),
+                commits: 1,
+                subjects: vec!["Build it".to_owned()],
+                files: vec![cf_proto::ledger::LookFile {
+                    path: "src/a.rs".to_owned(),
+                    added: Some(3),
+                    removed: Some(1),
+                }],
+                unaccepted: Vec::new(),
+            })))
+        }
+        Step::Land => match ledger
+            .begin_landing(project, number, by, false)
+            .map_err(scene_refusal)?
+        {
+            cf_ledger::LandingPlan::Held { message } => {
+                Ok(Stepped::Land(cf_engine::LandAnswer::Held(message)))
+            }
+            cf_ledger::LandingPlan::Land { copy, look, .. } => {
+                let task = ledger
+                    .landed(&cf_ledger::Landed {
+                        project,
+                        number,
+                        by: by.to_owned(),
+                        copy: copy.id,
+                        head: look.head.clone(),
+                        branch: look.branch.clone(),
+                        target_was: look.target.clone(),
+                    })
+                    .map_err(scene_refusal)?;
+                Ok(Stepped::Land(cf_engine::LandAnswer::Landed {
+                    task: Box::new(task),
+                    head: look.head,
+                    branch: look.branch,
+                    target_was: look.target,
+                }))
+            }
+        },
     }
 }

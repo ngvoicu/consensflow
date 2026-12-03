@@ -1,0 +1,846 @@
+//! A feature's look and landing (leads step 20; the features page, section 4). Real git, on
+//! repositories made in temporary folders, and the engine's own fakes for the harnesses. A look
+//! shows what would land against the project's branch as it is now; a landing is one
+//! fast-forward of exactly that, refused with nothing touched where either branch moved. The
+//! design's check 3: two leads change overlapping code; after the first lands, the second's
+//! landing is refused, it merges, looks at what would now merge, and lands; neither accepts or
+//! lands the other's work. Held to no trace: Node made no copy.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use cf_engine::testing::{commit, git, git_in, repository, write, Context, Made};
+use cf_engine::LandAnswer;
+use cf_ledger::{NewFeature, NewLead, NewTask, ProjectView};
+use cf_proto::agents::Harness;
+use cf_proto::ledger::FeatureLook;
+use serde_json::json;
+use tempfile::TempDir;
+
+const LEAD: &str = "lead-1";
+const OTHER: &str = "lead-2";
+
+struct World {
+    context: Context,
+    project: ProjectView,
+    repo: PathBuf,
+    _dir: TempDir,
+}
+
+fn world() -> World {
+    world_gated(false)
+}
+
+fn world_gated(gate: bool) -> World {
+    let context = Context::made(Made {
+        harnesses: Harness::ALL.into_iter().map(Harness::kind).collect(),
+        ..Made::default()
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let repo = repository(dir.path(), "app");
+    write(&repo, ".gitignore", "*.log\nsecret.env\n");
+    write(&repo, "src/app.rs", "one\ntwo\nthree\n");
+    commit(&repo, "the app");
+    let root = cf_base::file::real_path(dir.path()).join("copies");
+    context.copies.keep_in(&root);
+    let member = |role: &str| json!({ "agent": "zeus", "harness": "claude-code", "role": role, "tier": "standard" });
+    let project = cf_ledger::testing::without_the_slot_rule(|| {
+        context.open_project(json!({
+            "directory": repo.to_string_lossy(),
+            "name": "app",
+            "chief": { "harness": "claude-code", "model": "apollo" },
+            "staff": [member("worker"), member("integrator"), member("reviewer")],
+            "gate": gate,
+        }))
+    })
+    .unwrap()
+    .unwrap();
+    context.settle();
+    for expected in [LEAD, OTHER] {
+        let lead = context
+            .ledger
+            .borrow_mut()
+            .add_lead(
+                project.id,
+                &NewLead {
+                    harness: "claude-code".to_owned(),
+                    model: Some("claude-opus-5".to_owned()),
+                    effort: None,
+                    model_name: None,
+                    scope: "the app".to_owned(),
+                    own_hands: false,
+                },
+            )
+            .unwrap();
+        assert_eq!(lead.handle, expected);
+    }
+    World {
+        context,
+        project,
+        repo,
+        _dir: dir,
+    }
+}
+
+/// What a folder holds, every file's bytes but git's own, and what git says of its branch,
+/// head, index and stashes.
+#[derive(Debug, PartialEq)]
+struct Bytes {
+    files: BTreeMap<String, Vec<u8>>,
+    head: String,
+    branch: String,
+    index: Vec<u8>,
+    stashes: String,
+}
+
+fn files_under(top: &Path, at: &Path, files: &mut BTreeMap<String, Vec<u8>>) {
+    for entry in std::fs::read_dir(at).unwrap() {
+        let path = entry.unwrap().path();
+        if path.file_name().is_some_and(|name| name == ".git") {
+            continue;
+        }
+        if path.is_dir() {
+            files_under(top, &path, files);
+        } else {
+            let name = path
+                .strip_prefix(top)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            files.insert(name, std::fs::read(&path).unwrap());
+        }
+    }
+}
+
+fn bytes(folder: &Path) -> Bytes {
+    let mut files = BTreeMap::new();
+    files_under(folder, folder, &mut files);
+    let index = PathBuf::from(git(
+        folder,
+        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+    ));
+    Bytes {
+        files,
+        head: git(folder, &["rev-parse", "HEAD"]),
+        branch: git_in(folder, &["symbolic-ref", "-q", "HEAD"]).out,
+        index: std::fs::read(index).unwrap_or_default(),
+        stashes: git(folder, &["stash", "list"]),
+    }
+}
+
+fn head(folder: &Path) -> String {
+    git(folder, &["rev-parse", "HEAD"])
+}
+
+fn main_head(world: &World) -> String {
+    git(&world.repo, &["rev-parse", "refs/heads/main"])
+}
+
+type Refused = (String, String);
+
+fn refusal(failed: cf_engine::seams::EngineError) -> Refused {
+    let refusal = failed.refusal();
+    (refusal.code.to_string(), refusal.to_string())
+}
+
+impl World {
+    /// `owner` opens a feature of its own, its copy made: its number and its folder.
+    fn feature(&self, owner: &str) -> (i64, PathBuf) {
+        let (dispatcher, project) = (Rc::clone(&self.context.dispatcher), self.project.id);
+        let feature = NewFeature {
+            owner: owner.to_owned(),
+            requester: owner.to_owned(),
+            brief: "Resume".to_owned(),
+            ..NewFeature::default()
+        };
+        let number = self
+            .context
+            .run(async move { dispatcher.open_feature(project, feature).await })
+            .unwrap()
+            .number;
+        let view = self.context.task(self.project.id, number).task;
+        let folder = PathBuf::from(view.feature.unwrap().copy.unwrap().folder.unwrap());
+        (number, folder)
+    }
+
+    fn look(&self, by: &str, number: i64) -> Result<FeatureLook, Refused> {
+        let (dispatcher, project, by) = (
+            Rc::clone(&self.context.dispatcher),
+            self.project.id,
+            by.to_owned(),
+        );
+        self.context
+            .run(async move { dispatcher.look_at_feature(project, number, &by).await })
+            .map_err(refusal)
+    }
+
+    fn land(&self, by: &str, number: i64) -> Result<LandAnswer, Refused> {
+        let (dispatcher, project, by) = (
+            Rc::clone(&self.context.dispatcher),
+            self.project.id,
+            by.to_owned(),
+        );
+        self.context
+            .run(async move { dispatcher.land_feature(project, number, &by).await })
+            .map_err(refusal)
+    }
+
+    fn landings(&self, number: i64) -> Vec<(String, String, String)> {
+        self.context
+            .task(self.project.id, number)
+            .task
+            .feature
+            .unwrap()
+            .landed
+            .into_iter()
+            .map(|landing| (landing.head, landing.branch, landing.target_was))
+            .collect()
+    }
+
+    fn busy(&self) -> i64 {
+        self.context
+            .ledger
+            .borrow()
+            .sqlite()
+            .query_row(
+                "SELECT count(*) FROM copy WHERE busy IS NOT NULL",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap()
+    }
+
+    fn told(&self, handle: &str, starts: &str) -> Vec<String> {
+        let id = self.context.id(self.project.id, handle);
+        self.context
+            .inbox(id)
+            .into_iter()
+            .filter(|message| message.body.starts_with(starts))
+            .map(|message| message.body)
+            .collect()
+    }
+
+    /// A worker's task of `owner`'s under `feature`, its window open in its copy and done:
+    /// its number.
+    fn done_under(&self, owner: &str, feature: i64, file: &str, text: &str) -> i64 {
+        let number = self
+            .context
+            .create_task(
+                self.project.id,
+                NewTask {
+                    from: owner.to_owned(),
+                    pool: Some("worker".to_owned()),
+                    tier: Some("standard".to_owned()),
+                    feature: Some(feature),
+                    body: "Build it".to_owned(),
+                    ..NewTask::default()
+                },
+            )
+            .task
+            .number;
+        self.pass();
+        let handle = self
+            .context
+            .task(self.project.id, number)
+            .task
+            .assignee
+            .expect("a window");
+        let pane = format!("p{}-{handle}", self.project.id);
+        let copy = self
+            .context
+            .host
+            .opened()
+            .into_iter()
+            .rfind(|open| open.pane.id == pane)
+            .map(|open| PathBuf::from(open.cwd))
+            .expect("its window");
+        write(&copy, file, text);
+        self.context.adapter.answer(&handle, "Done");
+        self.pass();
+        number
+    }
+
+    fn pass(&self) {
+        for _ in 0..3 {
+            self.context.pass().unwrap();
+            self.context.settle();
+        }
+    }
+}
+
+/// A refusal of `kind` that touched nothing: the project's folder byte for byte as `before`,
+/// no landing's row, no mark.
+#[track_caller]
+fn refused_with(
+    world: &World,
+    number: i64,
+    said: Result<LandAnswer, Refused>,
+    kind: &str,
+    before: &Bytes,
+) -> String {
+    let (code, words) = said.expect_err("refused");
+    assert_eq!(code, kind, "{words}");
+    assert_eq!(
+        &bytes(&world.repo),
+        before,
+        "the project's folder is as it was"
+    );
+    assert!(world.landings(number).is_empty(), "no landing's row");
+    assert_eq!(world.busy(), 0, "the mark is cleared");
+    words
+}
+
+fn landed(answer: LandAnswer) -> (String, String, String) {
+    match answer {
+        LandAnswer::Landed {
+            head,
+            branch,
+            target_was,
+            ..
+        } => (head, branch, target_was),
+        LandAnswer::Held(message) => panic!("held: {}", message.body),
+    }
+}
+
+#[test]
+fn a_clean_look_then_a_landing_fast_forwards_the_projects_branch_with_one_row() {
+    let world = world();
+    let (feature, folder) = world.feature(LEAD);
+    let h = main_head(&world);
+    write(&folder, "src/app.rs", "one\ntwo\nthree\nfour\n");
+    write(&folder, "src/new.rs", "fn new() {}\n");
+    git(&folder, &["add", "-A"]);
+    git(&folder, &["commit", "-qm", "Add four"]);
+    write(&folder, "README.md", "the app\n");
+    git(&folder, &["add", "-A"]);
+    git(&folder, &["commit", "-qm", "Say what it is"]);
+    let x = head(&folder);
+    let project_before = bytes(&world.repo);
+    let look = world.look(LEAD, feature).expect("looked");
+    assert_eq!(
+        (
+            look.head.as_str(),
+            look.target.as_str(),
+            look.branch.as_str()
+        ),
+        (x.as_str(), h.as_str(), "main")
+    );
+    assert_eq!(look.commits, 2);
+    assert_eq!(look.subjects, ["Add four", "Say what it is"]);
+    let files: Vec<(String, Option<u64>, Option<u64>)> = look
+        .files
+        .iter()
+        .map(|file| (file.path.clone(), file.added, file.removed))
+        .collect();
+    assert_eq!(
+        files,
+        vec![
+            ("README.md".to_owned(), Some(1), Some(1)),
+            ("src/app.rs".to_owned(), Some(1), Some(0)),
+            ("src/new.rs".to_owned(), Some(1), Some(0)),
+        ]
+    );
+    assert_eq!(look.folder, folder.to_string_lossy());
+    // A look reads; the project's folder is as it was.
+    assert_eq!(bytes(&world.repo), project_before);
+    let (head_landed, branch, was) = landed(world.land(LEAD, feature).expect("landed"));
+    assert_eq!(
+        (head_landed.as_str(), branch.as_str(), was.as_str()),
+        (x.as_str(), "main", h.as_str())
+    );
+    assert_eq!(main_head(&world), x);
+    assert_eq!(head(&world.repo), x, "checked out at the feature's head");
+    assert_eq!(
+        git(
+            &world.repo,
+            &["rev-list", "--count", "--merges", &format!("{h}..{x}")]
+        ),
+        "0",
+        "no merge commit"
+    );
+    assert_eq!(
+        std::fs::read_to_string(world.repo.join("src/new.rs")).unwrap(),
+        "fn new() {}\n"
+    );
+    assert_eq!(
+        world.landings(feature),
+        vec![(x.clone(), "main".to_owned(), h)]
+    );
+    assert_eq!(world.busy(), 0);
+    world.context.close();
+}
+
+#[test]
+fn a_landing_with_no_look_and_after_either_branch_moved_is_refused_and_touches_nothing() {
+    let world = world();
+    let (feature, folder) = world.feature(LEAD);
+    write(&folder, "src/a.rs", "a\n");
+    git(&folder, &["add", "-A"]);
+    git(&folder, &["commit", "-qm", "a"]);
+    let before = bytes(&world.repo);
+    let words = refused_with(
+        &world,
+        feature,
+        world.land(LEAD, feature),
+        "look-again",
+        &before,
+    );
+    assert_eq!(
+        words,
+        format!("you have not looked at T-{feature} yet: cf feature look T-{feature}")
+    );
+    // The feature's branch moved after the look.
+    let x = head(&folder);
+    world.look(LEAD, feature).expect("looked");
+    write(&folder, "src/b.rs", "b\n");
+    git(&folder, &["add", "-A"]);
+    git(&folder, &["commit", "-qm", "b"]);
+    let words = refused_with(
+        &world,
+        feature,
+        world.land(LEAD, feature),
+        "look-again",
+        &before,
+    );
+    assert_eq!(
+        words,
+        format!(
+            "T-{feature}'s branch moved from {} to {} since you looked at it: cf feature look T-{feature}",
+            &x[..7],
+            &head(&folder)[..7]
+        )
+    );
+    // The project's branch moved after the look.
+    world.look(LEAD, feature).expect("looked");
+    let h = main_head(&world);
+    write(&world.repo, "notes.md", "the person's\n");
+    commit(&world.repo, "the person's own");
+    let before = bytes(&world.repo);
+    let words = refused_with(
+        &world,
+        feature,
+        world.land(LEAD, feature),
+        "look-again",
+        &before,
+    );
+    assert_eq!(
+        words,
+        format!(
+            "main moved from {} to {} since you looked at T-{feature}: cf feature look T-{feature}",
+            &h[..7],
+            &main_head(&world)[..7]
+        )
+    );
+    // Its look now says it is behind.
+    let (code, words) = world.look(LEAD, feature).expect_err("behind");
+    assert_eq!(code, "behind-the-project");
+    assert_eq!(
+        words,
+        format!(
+            "main has 1 commit T-{feature}'s branch does not: merge main into it in {}, run your checks, then look again",
+            folder.display()
+        )
+    );
+    world.context.close();
+}
+
+#[test]
+fn two_leads_on_overlapping_code_the_second_is_refused_merges_looks_again_and_lands_both_parents_in(
+) {
+    let world = world();
+    let (first, one) = world.feature(LEAD);
+    let (second, two) = world.feature(OTHER);
+    let h0 = main_head(&world);
+    // Both change the same line of the same file.
+    write(&one, "src/app.rs", "one\nTWO by lead-1\nthree\n");
+    git(&one, &["commit", "-qam", "lead-1's two"]);
+    write(&two, "src/app.rs", "one\nTWO by lead-2\nthree\n");
+    git(&two, &["commit", "-qam", "lead-2's two"]);
+    // Neither lands the other's.
+    world.look(LEAD, first).expect("looked");
+    world.look(OTHER, second).expect("looked");
+    for (by, number) in [(OTHER, first), (LEAD, second), ("chief", first)] {
+        let (code, _) = world.land(by, number).expect_err("not its own");
+        assert_eq!(code, "not-your-feature", "{by} on T-{number}");
+        let (code, _) = world.look(by, number).expect_err("not its own");
+        assert_eq!(code, "not-your-feature", "{by} on T-{number}");
+    }
+    let x1 = head(&one);
+    landed(world.land(LEAD, first).expect("the first lands"));
+    assert_eq!(main_head(&world), x1);
+    // The second's landing is refused: main moved since its look.
+    let before = bytes(&world.repo);
+    let (code, words) = world.land(OTHER, second).expect_err("look again");
+    assert_eq!(code, "look-again", "{words}");
+    assert_eq!(bytes(&world.repo), before);
+    assert!(world.landings(second).is_empty());
+    let (code, _) = world.look(OTHER, second).expect_err("behind");
+    assert_eq!(code, "behind-the-project");
+    // Its owner merges main into its feature, mends the conflict, and looks again.
+    let merged = git_in(&two, &["merge", "-q", "--no-edit", "main"]);
+    assert_ne!(merged.code, 0, "the two overlap");
+    write(&two, "src/app.rs", "one\nTWO by both\nthree\n");
+    git(&two, &["commit", "-qam", "Merge main into T-2"]);
+    let x2 = head(&two);
+    let look = world.look(OTHER, second).expect("looked again");
+    assert_eq!(look.target, x1, "against main as it is now");
+    // What would now merge: its own change, and its merge, on top of the first's.
+    assert_eq!(look.subjects, ["lead-2's two", "Merge main into T-2"]);
+    assert_eq!(look.files.len(), 1);
+    assert_eq!(look.files[0].path, "src/app.rs");
+    let (head_landed, _, was) = landed(world.land(OTHER, second).expect("the second lands"));
+    assert_eq!(
+        (head_landed.as_str(), was.as_str()),
+        (x2.as_str(), x1.as_str())
+    );
+    assert_eq!(main_head(&world), x2);
+    let parents = git(&world.repo, &["rev-list", "--parents", "-n", "1", &x2]);
+    let parents: Vec<&str> = parents.split_whitespace().skip(1).collect();
+    assert_eq!(parents.len(), 2, "the merge of both");
+    for (parent, of) in [(&x1, "the first's"), (&head(&two), "the second's")] {
+        assert!(
+            git_in(
+                &world.repo,
+                &["merge-base", "--is-ancestor", parent, "main"]
+            )
+            .code
+                == 0,
+            "{of} is in main"
+        );
+    }
+    assert!(git_in(&world.repo, &["merge-base", "--is-ancestor", &h0, "main"]).code == 0);
+    assert_eq!(
+        std::fs::read_to_string(world.repo.join("src/app.rs")).unwrap(),
+        "one\nTWO by both\nthree\n"
+    );
+    assert_eq!(world.landings(first).len(), 1);
+    assert_eq!(world.landings(second).len(), 1);
+    world.context.close();
+}
+
+#[test]
+fn neither_lead_accepts_the_others_work_into_its_feature() {
+    let world = world();
+    let (first, _) = world.feature(LEAD);
+    let task = world.done_under(LEAD, first, "worker.txt", "x\n");
+    for by in [OTHER, "chief"] {
+        let refused = world
+            .context
+            .accept_task(world.project.id, task, by, None)
+            .expect_err("not its decider");
+        assert_eq!(refused.refusal().code, "not-yours-to-decide", "{by}");
+    }
+    assert_eq!(
+        world.context.task(world.project.id, task).task.state,
+        "done"
+    );
+    world.context.close();
+}
+
+#[test]
+fn files_not_committed_in_the_features_folder_refuse_the_look_and_are_named() {
+    let world = world();
+    let (feature, folder) = world.feature(LEAD);
+    write(&folder, "src/app.rs", "changed\n");
+    write(&folder, "src/loose.rs", "loose\n");
+    let (code, words) = world.look(LEAD, feature).expect_err("uncommitted");
+    assert_eq!(code, "feature-uncommitted");
+    assert_eq!(
+        words,
+        format!(
+            "2 files in T-{feature}'s folder are not committed (src/app.rs, src/loose.rs): commit them, then look"
+        )
+    );
+    assert!(world
+        .context
+        .task(world.project.id, feature)
+        .task
+        .feature
+        .unwrap()
+        .looked
+        .is_none());
+    world.context.close();
+}
+
+#[test]
+fn the_persons_own_uncommitted_and_untracked_files_in_the_way_make_git_refuse_and_stay() {
+    let world = world();
+    let (feature, folder) = world.feature(LEAD);
+    write(&folder, "src/app.rs", "one\ntwo\nthree\nfour\n");
+    write(&folder, "src/new.rs", "fn new() {}\n");
+    git(&folder, &["add", "-A"]);
+    git(&folder, &["commit", "-qm", "four"]);
+    world.look(LEAD, feature).expect("looked");
+    // The person's own edit of a file the landing changes, and an untracked file where one
+    // would be written; `merge.autoStash` on.
+    write(&world.repo, "src/app.rs", "the person's edit\n");
+    write(&world.repo, "src/new.rs", "the person's own new file\n");
+    git(&world.repo, &["config", "merge.autoStash", "true"]);
+    let before = bytes(&world.repo);
+    let words = refused_with(
+        &world,
+        feature,
+        world.land(LEAD, feature),
+        "git-refused",
+        &before,
+    );
+    assert!(words.contains("src/app.rs"), "{words}");
+    assert!(
+        !words.to_lowercase().contains("error"),
+        "no words of git's: {words}"
+    );
+    world.context.close();
+}
+
+#[test]
+fn the_project_detached_at_the_same_commit_is_refused_before_git() {
+    let world = world();
+    let (feature, folder) = world.feature(LEAD);
+    write(&folder, "src/a.rs", "a\n");
+    git(&folder, &["add", "-A"]);
+    git(&folder, &["commit", "-qm", "a"]);
+    world.look(LEAD, feature).expect("looked");
+    let h = main_head(&world);
+    git(&world.repo, &["checkout", "-q", "--detach", &h]);
+    let before = bytes(&world.repo);
+    let words = refused_with(
+        &world,
+        feature,
+        world.land(LEAD, feature),
+        "no-branch",
+        &before,
+    );
+    assert!(words.contains("no branch checked out"), "{words}");
+    world.context.close();
+}
+
+#[test]
+fn a_carried_file_in_the_features_history_its_own_or_a_brought_tasks_is_refused() {
+    for whose in ["the feature's own", "a task's brought into it"] {
+        let world = world();
+        let (feature, folder) = world.feature(LEAD);
+        let copy = if whose == "the feature's own" {
+            world
+                .context
+                .ledger
+                .borrow()
+                .copies(world.project.id)
+                .unwrap()
+                .into_iter()
+                .find(|row| row.task_number == feature)
+                .unwrap()
+                .id
+        } else {
+            let task = world.done_under(LEAD, feature, "worker.txt", "x\n");
+            world
+                .context
+                .accept_task(world.project.id, task, LEAD, None)
+                .expect("accepted");
+            world
+                .context
+                .ledger
+                .borrow()
+                .copies(world.project.id)
+                .unwrap()
+                .into_iter()
+                .find(|row| row.task_number == task)
+                .unwrap()
+                .id
+        };
+        world
+            .context
+            .ledger
+            .borrow()
+            .sqlite()
+            .execute(
+                "UPDATE copy SET carried_ever = '[\"secret.env\"]' WHERE id = ?",
+                [copy],
+            )
+            .unwrap();
+        // Added and removed again on the feature's branch: still in its history.
+        write(&folder, "secret.env", "TOKEN=1\n");
+        git(&folder, &["add", "-f", "secret.env"]);
+        git(&folder, &["commit", "-qm", "with the secret"]);
+        git(&folder, &["rm", "-q", "--cached", "secret.env"]);
+        git(&folder, &["commit", "-qm", "without it"]);
+        std::fs::remove_file(folder.join("secret.env")).unwrap();
+        world.look(LEAD, feature).expect("looked");
+        let before = bytes(&world.repo);
+        let words = refused_with(
+            &world,
+            feature,
+            world.land(LEAD, feature),
+            "carried-in-branch",
+            &before,
+        );
+        assert!(words.contains("secret.env"), "{whose}: {words}");
+        world.context.close();
+    }
+}
+
+#[test]
+fn with_approval_on_a_landing_is_held_then_lands_once_approved() {
+    let world = world_gated(true);
+    let (feature, folder) = world.feature(LEAD);
+    write(&folder, "src/a.rs", "a\n");
+    git(&folder, &["add", "-A"]);
+    git(&folder, &["commit", "-qm", "a"]);
+    let x = head(&folder);
+    let h = main_head(&world);
+    world.look(LEAD, feature).expect("looked");
+    let held = match world.land(LEAD, feature).expect("held") {
+        LandAnswer::Held(message) => message,
+        LandAnswer::Landed { .. } => panic!("the gate holds it"),
+    };
+    assert_eq!(held.state, "gated");
+    assert_eq!(main_head(&world), h, "nothing landed while held");
+    let dispatcher = Rc::clone(&world.context.dispatcher);
+    let id = held.id;
+    let approved = world
+        .context
+        .run(async move { dispatcher.approve_landing(id).await })
+        .expect("approved");
+    assert_eq!(approved.state, "read");
+    assert_eq!(main_head(&world), x);
+    assert_eq!(
+        world.landings(feature),
+        vec![(x.clone(), "main".to_owned(), h.clone())]
+    );
+    assert_eq!(
+        world.told(LEAD, "The person approved"),
+        vec![format!(
+            "The person approved T-{feature}'s landing: main is at {} now, from {}.",
+            &x[..7],
+            &h[..7]
+        )]
+    );
+    world.context.close();
+}
+
+#[test]
+fn with_approval_on_a_landing_approved_after_the_project_moved_lands_nothing_and_says_look_again() {
+    let world = world_gated(true);
+    let (feature, folder) = world.feature(LEAD);
+    write(&folder, "src/a.rs", "a\n");
+    git(&folder, &["add", "-A"]);
+    git(&folder, &["commit", "-qm", "a"]);
+    world.look(LEAD, feature).expect("looked");
+    let LandAnswer::Held(held) = world.land(LEAD, feature).expect("held") else {
+        panic!("held");
+    };
+    write(&world.repo, "notes.md", "the person's\n");
+    commit(&world.repo, "the person's own");
+    let before = bytes(&world.repo);
+    let dispatcher = Rc::clone(&world.context.dispatcher);
+    let id = held.id;
+    world
+        .context
+        .run(async move { dispatcher.approve_landing(id).await })
+        .expect("approved");
+    assert_eq!(bytes(&world.repo), before);
+    assert!(world.landings(feature).is_empty());
+    assert_eq!(world.busy(), 0);
+    let told = world.told(LEAD, "The person approved");
+    assert_eq!(told.len(), 1);
+    assert!(
+        told[0].contains("nothing landed") && told[0].contains("cf feature look"),
+        "{}",
+        told[0]
+    );
+    world.context.close();
+}
+
+#[test]
+fn a_stop_after_the_fast_forward_is_told_once_and_the_landing_given_again_writes_its_row_with_no_second_merge(
+) {
+    let world = world();
+    let (feature, folder) = world.feature(LEAD);
+    write(&folder, "src/a.rs", "a\n");
+    git(&folder, &["add", "-A"]);
+    git(&folder, &["commit", "-qm", "a"]);
+    let x = head(&folder);
+    let h = main_head(&world);
+    world.look(LEAD, feature).expect("looked");
+    // The landing began and git's fast-forward ran, then the daemon stopped before the row.
+    let plan = world
+        .context
+        .ledger
+        .borrow_mut()
+        .begin_landing(world.project.id, feature, LEAD, false)
+        .unwrap();
+    assert!(matches!(plan, cf_ledger::LandingPlan::Land { .. }));
+    git(&world.repo, &["merge", "-q", "--ff-only", &x]);
+    let reflog = git(&world.repo, &["reflog", "--format=%H", "main"]);
+    let dispatcher = Rc::clone(&world.context.dispatcher);
+    world
+        .context
+        .run(async move { dispatcher.tell_stopped_accepts().await })
+        .unwrap();
+    let starts = "ConsensFlow stopped while it was landing";
+    assert_eq!(
+        (
+            world.told("human", starts).len(),
+            world.told(LEAD, starts).len()
+        ),
+        (1, 1)
+    );
+    assert_eq!(world.busy(), 0);
+    let dispatcher = Rc::clone(&world.context.dispatcher);
+    world
+        .context
+        .run(async move { dispatcher.tell_stopped_accepts().await })
+        .unwrap();
+    assert_eq!(world.told("human", starts).len(), 1, "told once");
+    // Given again: the row, with what main was before, and no second merge.
+    let (head_landed, _, was) = landed(world.land(LEAD, feature).expect("landed"));
+    assert_eq!(
+        (head_landed.as_str(), was.as_str()),
+        (x.as_str(), h.as_str())
+    );
+    assert_eq!(git(&world.repo, &["reflog", "--format=%H", "main"]), reflog);
+    assert_eq!(world.landings(feature).len(), 1);
+    world.context.close();
+}
+
+#[test]
+fn a_leads_integrator_task_under_its_feature_is_taken_and_opens_in_the_features_folder() {
+    let world = world();
+    let (feature, folder) = world.feature(LEAD);
+    let number = world
+        .context
+        .create_task(
+            world.project.id,
+            NewTask {
+                from: LEAD.to_owned(),
+                pool: Some("integrator".to_owned()),
+                tier: Some("standard".to_owned()),
+                feature: Some(feature),
+                body: "Merge main in and run the suites".to_owned(),
+                ..NewTask::default()
+            },
+        )
+        .task
+        .number;
+    world.pass();
+    let handle = world
+        .context
+        .task(world.project.id, number)
+        .task
+        .assignee
+        .expect("a window");
+    let pane = format!("p{}-{handle}", world.project.id);
+    let cwd = world
+        .context
+        .host
+        .opened()
+        .into_iter()
+        .rfind(|open| open.pane.id == pane)
+        .map(|open| PathBuf::from(open.cwd))
+        .expect("its window");
+    assert_eq!(
+        cf_base::file::real_path(&cwd),
+        cf_base::file::real_path(&folder)
+    );
+    world.context.close();
+}

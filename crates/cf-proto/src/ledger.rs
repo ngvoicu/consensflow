@@ -153,6 +153,61 @@ pub struct FeatureView {
     pub no_copy_because: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub looked: Option<Looked>,
+    /// Each landing, oldest first: left out where it never landed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub landed: Vec<Landing>,
+}
+
+/// What `cf feature look` saw: what a landing would bring onto the project's branch as it is
+/// now (`target..head`), and what is not accepted under the feature yet.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FeatureLook {
+    /// The feature's number.
+    pub task: i64,
+    /// The feature's branch head, which would land.
+    pub head: String,
+    /// The project's branch head now.
+    pub target: String,
+    /// The project's branch.
+    pub branch: String,
+    /// The feature's own branch and folder.
+    pub feature_branch: String,
+    pub folder: String,
+    /// How many commits would land, and the subjects of the first 30, oldest first.
+    pub commits: u64,
+    pub subjects: Vec<String>,
+    /// Each file that would change, with its lines added and removed (none for a binary).
+    pub files: Vec<LookFile>,
+    /// The tasks under the feature not accepted yet: number and state.
+    pub unaccepted: Vec<UnderTask>,
+}
+
+/// A file a landing would change.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LookFile {
+    pub path: String,
+    pub added: Option<u64>,
+    pub removed: Option<u64>,
+}
+
+/// A task under a feature, by number and state.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UnderTask {
+    pub number: i64,
+    pub state: String,
+}
+
+/// A feature's landing: the commit that landed, on which branch, what the branch was before,
+/// who landed it and when. Written once, by the landing alone.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Landing {
+    pub head: String,
+    pub branch: String,
+    pub target_was: String,
+    pub by: String,
+    pub at: String,
 }
 
 /// What a lead leads, and whether it works with its own hands.

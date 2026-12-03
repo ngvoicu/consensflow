@@ -65,6 +65,7 @@ impl Front {
             opening: Rc::new(|_, _| panic!("unused opening")),
             counting: Rc::new(|_, _| Box::pin(async { Ok(None) })),
             accepting: Rc::new(|_, _, _, _| panic!("this case brings no copy in")),
+            landing: Rc::new(|_, _, _, _| panic!("this case lands no feature")),
             held: Rc::new(|_| None),
             closing: Closing::new(),
             log,

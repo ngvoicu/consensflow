@@ -26,8 +26,10 @@ use hyper::Method;
 use serde_json::{json, Map, Value};
 
 use super::{Answer, Caller, Context, Failure, Request, TaskAction};
+use crate::api::context::{Step, Stepped};
 use crate::api::views::{value, MessageSummary, TaskSummary};
 use crate::api::waits::{Waits, WAITS};
+use cf_engine::LandAnswer;
 use pages::Asked;
 
 /// A task in one of these states has a window a `tell` reaches.
@@ -126,8 +128,10 @@ pub(super) async fn handle(
     // A window decides only what is its own to decide: said before any work is done, and said
     // again by the write. A caller that may not move the task at all is refused as it was. A
     // decision on a feature is its owner's, which the ledger says.
-    if !matches!(action, TaskAction::Done | TaskAction::Decide)
-        && coordinates_or_gave(caller, &task.task.requester)
+    if !matches!(
+        action,
+        TaskAction::Done | TaskAction::Decide | TaskAction::Look | TaskAction::Land
+    ) && coordinates_or_gave(caller, &task.task.requester)
     {
         context.ledger.borrow().check_decider(
             caller.project.id,
@@ -139,6 +143,8 @@ pub(super) async fn handle(
     match action {
         TaskAction::Done => done(context, caller, &task, words.unwrap_or_default()).await,
         TaskAction::Decide => decide(context, caller, &task, words.unwrap_or_default()),
+        TaskAction::Look => step(context, caller, &task, Step::Look).await,
+        TaskAction::Land => step(context, caller, &task, Step::Land).await,
         _ if !coordinates_or_gave(caller, &task.task.requester) => Err(Failure::refuse(
             403,
             "not-a-coordinator",
@@ -295,6 +301,46 @@ fn decide(
     let mut answer = Map::new();
     answer.insert("message".to_owned(), value(&MessageSummary::from(&noted))?);
     Ok(Answer::created(Value::Object(answer)))
+}
+
+/// `POST /api/tasks/<n>/look` and `/land`: a feature's owner looks at what would land, or
+/// lands it. Whose a feature is, the ledger says; git, the engine alone reads.
+async fn step(
+    context: &Context,
+    caller: &Caller,
+    task: &TaskThread,
+    step: Step,
+) -> Result<Answer, Failure> {
+    let stepped = (context.landing)(
+        caller.project.id,
+        task.task.number,
+        caller.participant.handle.clone(),
+        step,
+    )
+    .await;
+    (context.kick)();
+    let mut answer = Map::new();
+    match stepped? {
+        Stepped::Looked(look) => {
+            answer.insert("look".to_owned(), value(&*look)?);
+        }
+        Stepped::Land(LandAnswer::Landed {
+            task,
+            head,
+            branch,
+            target_was,
+        }) => {
+            answer.insert("task".to_owned(), value(&TaskSummary::from(&*task))?);
+            answer.insert(
+                "landed".to_owned(),
+                json!({ "head": head, "branch": branch, "targetWas": target_was }),
+            );
+        }
+        Stepped::Land(LandAnswer::Held(message)) => {
+            answer.insert("held".to_owned(), value(&MessageSummary::from(&*message))?);
+        }
+    }
+    Ok(Answer::ok(Value::Object(answer)))
 }
 
 /// `POST /api/tasks/<n>/done`: the assignee's answer finishes the task. Only
@@ -855,6 +901,8 @@ fn word(action: TaskAction) -> &'static str {
         TaskAction::Tell => "tell",
         TaskAction::Transcript => "transcript",
         TaskAction::Decide => "decide",
+        TaskAction::Look => "look",
+        TaskAction::Land => "land",
     }
 }
 

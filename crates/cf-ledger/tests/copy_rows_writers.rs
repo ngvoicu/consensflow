@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 const TABLES: [&str; 4] = ["copy", "feature", "feature_landing", "feature_check"];
 
 /// File (from the repository's root), function, statement with its words in single spaces.
-const ALLOWED: [(&str, &str, &str); 7] = [
+const ALLOWED: [(&str, &str, &str); 12] = [
     (
         "crates/cf-ledger/src/copies.rs",
         "copy_made",
@@ -43,6 +43,32 @@ const ALLOWED: [(&str, &str, &str); 7] = [
         "crates/cf-ledger/src/copies/accept.rs",
         "clear",
         "UPDATE copy SET busy = NULL, busy_task = NULL, busy_result = NULL, busy_by = NULL, busy_since = NULL WHERE id = ? AND busy = 'accept'",
+    ),
+    // Step 20: the landing's mark, its row written once, and the owner's look.
+    (
+        "crates/cf-ledger/src/copies/land.rs",
+        "begin_landing",
+        "UPDATE copy SET busy = 'land', busy_task = ?, busy_result = NULL, busy_by = ?, busy_since = ? WHERE id = ?",
+    ),
+    (
+        "crates/cf-ledger/src/copies/land.rs",
+        "clear",
+        "UPDATE copy SET busy = NULL, busy_task = NULL, busy_result = NULL, busy_by = NULL, busy_since = NULL WHERE id = ? AND busy = 'land'",
+    ),
+    (
+        "crates/cf-ledger/src/copies/land.rs",
+        "landed",
+        "INSERT INTO feature_landing (feature_id, head, branch, target_was, by_id, at) VALUES (?, ?, ?, ?, ?, ?)",
+    ),
+    (
+        "crates/cf-ledger/src/copies/land.rs",
+        "landed",
+        "UPDATE feature SET looked_head = NULL, looked_target = NULL, looked_branch = NULL, looked_at = NULL WHERE task_id = ?",
+    ),
+    (
+        "crates/cf-ledger/src/copies/land.rs",
+        "looked",
+        "UPDATE feature SET looked_head = ?, looked_target = ?, looked_branch = ?, looked_at = ? WHERE task_id = ?",
     ),
     (
         "crates/cf-ledger/src/features.rs",

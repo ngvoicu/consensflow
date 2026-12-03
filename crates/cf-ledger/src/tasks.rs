@@ -523,7 +523,7 @@ pub(crate) fn task_given(
     )
 }
 
-fn task_row_by_id(store: &Store, id: i64) -> Result<TaskRow, LedgerError> {
+pub(crate) fn task_row_by_id(store: &Store, id: i64) -> Result<TaskRow, LedgerError> {
     Ok(store
         .db
         .query_row("SELECT * FROM task WHERE id = ?", [id], TaskRow::read)?)

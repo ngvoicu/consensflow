@@ -81,6 +81,20 @@ fn busy(task: i64, of: i64) -> LedgerError {
     )
 }
 
+/// The refusal of a move into a copy that `kind` (an accept or a landing) of T-`task` holds.
+fn held(kind: &str, task: i64, of: i64) -> LedgerError {
+    if kind == "land" {
+        return LedgerError::refused_with(
+            "copy-busy",
+            format!(
+                "T-{of}'s copy is held by the landing of T-{task}, which is landing it: try again once it ends"
+            ),
+            409,
+        );
+    }
+    busy(task, of)
+}
+
 /// The copy task `task`'s accept has work to bring in from; none where it has none.
 pub(crate) fn work_to_bring(store: &Store, task: &TaskRow) -> Result<Option<CopyRow>, LedgerError> {
     let Some(id) = task.copy_id else {
@@ -107,9 +121,14 @@ pub(crate) fn require_no_bring_in(store: &Store, task: &TaskRow) -> Result<(), L
     ))
 }
 
-/// The copy marked by an accept that holds the copy task `task` works in, or would open in;
-/// the task whose accept it is.
+/// The copy marked by an accept or a landing that holds the copy task `task` works in, or
+/// would open in; the task whose accept or landing it is.
 pub(crate) fn held_by_an_accept(store: &Store, task: &TaskRow) -> Result<Option<i64>, LedgerError> {
+    Ok(held_by(store, task)?.map(|(_, by)| by))
+}
+
+/// [`held_by_an_accept`], with what holds it: `accept` or `land`.
+fn held_by(store: &Store, task: &TaskRow) -> Result<Option<(String, i64)>, LedgerError> {
     let window = match task.assignee_id {
         Some(window) => store.participant_row(window)?.copy_id,
         None => None,
@@ -128,8 +147,8 @@ pub(crate) fn held_by_an_accept(store: &Store, task: &TaskRow) -> Result<Option<
             )
             .optional()?;
         if let Some((Some(kind), Some(by))) = held {
-            if kind == "accept" {
-                return Ok(Some(by));
+            if kind == "accept" || kind == "land" {
+                return Ok(Some((kind, by)));
             }
         }
     }
@@ -139,8 +158,8 @@ pub(crate) fn held_by_an_accept(store: &Store, task: &TaskRow) -> Result<Option<
 /// Refuses a move of `task` into a copy an accept holds (D1a decision 25): a follow-up given
 /// now, a reopen, a resume.
 pub(crate) fn require_not_held(store: &Store, task: &TaskRow) -> Result<(), LedgerError> {
-    match held_by_an_accept(store, task)? {
-        Some(by) => Err(busy(by, task.number)),
+    match held_by(store, task)? {
+        Some((kind, by)) => Err(held(&kind, by, task.number)),
         None => Ok(()),
     }
 }
@@ -383,11 +402,11 @@ pub(crate) fn end_accept(store: &mut Store, copy_id: i64) -> Result<(), LedgerEr
     })
 }
 
-/// The accepts a stop left marked: read only, at the start.
+/// The accepts and landings a stop left marked: read only, at the start.
 pub(crate) fn stopped(store: &Store) -> Result<Vec<CopyRow>, LedgerError> {
     Ok(store
         .db
-        .prepare("SELECT * FROM copy WHERE busy = 'accept' ORDER BY id")?
+        .prepare("SELECT * FROM copy WHERE busy IN ('accept', 'land') ORDER BY id")?
         .query_map([], super::read)?
         .collect::<rusqlite::Result<_>>()?)
 }
@@ -402,6 +421,9 @@ pub(crate) fn tell_stopped(
 ) -> Result<(), LedgerError> {
     store.write(|store| {
         let row = copy(store, copy_id)?;
+        if row.busy.as_deref() == Some("land") {
+            return super::land::tell_stopped_landing(store, &row, &seen.copy, &seen.target);
+        }
         let Some(number) = row.busy_task.filter(|_| row.busy.as_deref() == Some("accept")) else {
             return Ok(());
         };

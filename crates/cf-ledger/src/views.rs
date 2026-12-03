@@ -114,7 +114,13 @@ pub(crate) const TASK_SELECT: &str = concat!(
                   'noCopyBecause', f.no_copy_because,
                   'looked', json(CASE WHEN f.looked_head IS NULL THEN NULL
                      ELSE json_object('head', f.looked_head, 'target', f.looked_target,
-                                      'branch', f.looked_branch, 'at', f.looked_at) END))
+                                      'branch', f.looked_branch, 'at', f.looked_at) END),
+                  'landed', json((SELECT json_group_array(json_object('head', l.head,
+                                    'branch', l.branch, 'targetWas', l.target_was, 'by', l.handle,
+                                    'at', l.at))
+                               FROM (SELECT fl.*, lp.handle FROM feature_landing fl
+                                       JOIN participant lp ON lp.id = fl.by_id
+                                      WHERE fl.feature_id = t.id ORDER BY fl.id) l)))
             FROM feature f LEFT JOIN copy fc ON fc.id = f.copy_id
            WHERE f.task_id = t.id) AS feature_view
   FROM task t

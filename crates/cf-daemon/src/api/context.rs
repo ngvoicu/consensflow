@@ -13,11 +13,11 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use cf_base::refusal::Refusal;
-use cf_engine::Finished;
+use cf_engine::{Finished, LandAnswer};
 use cf_harness::contract::Work;
 use cf_ledger::{FeatureChange, Ledger, NewFeature};
 use cf_proto::cf_word::CfWord;
-use cf_proto::ledger::{ParticipantView, ProjectView, TaskView};
+use cf_proto::ledger::{FeatureLook, ParticipantView, ProjectView, TaskView};
 use tokio::sync::watch;
 
 use super::credentials::Credentials;
@@ -102,6 +102,25 @@ pub type Counting = dyn Fn(i64, i64) -> Work<'static, Result<Option<FeatureChang
 pub type Accepting =
     dyn Fn(i64, i64, String, Option<String>) -> Work<'static, Result<TaskView, Refusal>>;
 
+/// A feature's look or landing, which only the engine can make (`landing(project, number,
+/// by, step)`): the look it kept, the landing it made or held at the gate, or why not. Begun
+/// apart from the request, so that a `cf` that gives up stops no fast-forward half way.
+pub type Landing = dyn Fn(i64, i64, String, Step) -> Work<'static, Result<Stepped, Refusal>>;
+
+/// What a feature's owner asks: a look, or a landing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Look,
+    Land,
+}
+
+/// What a look or a landing came to.
+#[derive(Debug)]
+pub enum Stepped {
+    Looked(Box<FeatureLook>),
+    Land(LandAnswer),
+}
+
 /// What every handler of the agents' API is given.
 pub struct Context {
     /// The board's record: `borrow()` to read, `borrow_mut()` to write, for
@@ -125,6 +144,8 @@ pub struct Context {
     pub counting: Rc<Counting>,
     /// An accept that brings a copy's work in first ([`Accepting`]).
     pub accepting: Rc<Accepting>,
+    /// A feature's look and landing ([`Landing`]).
+    pub landing: Rc<Landing>,
     /// What the engine holds a window's task in the background for ([`Holding`]).
     pub held: Rc<Holding>,
     pub closing: Closing,

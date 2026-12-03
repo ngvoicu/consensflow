@@ -9,6 +9,7 @@ mod add;
 mod decide;
 mod done;
 mod fixture;
+mod land;
 mod moves;
 mod open;
 mod review;
