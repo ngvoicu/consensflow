@@ -1092,11 +1092,10 @@ fn a_held_brief_is_not_pasted_again_when_its_pane_exits() {
     assert_eq!(copies_of(&pastes, id), 1);
 }
 
-/// T-1929, 16 and T-2513: an installed agy is offered on the Mac and held on Windows, whatever an
-/// inherited `CF_TEST_AGY` names (a launcher that forwards to an installed vendor program is no
-/// stand-in): the shape of the platform this runs on.
+/// T-1929, 16, T-2513 and T-2530: an installed agy is offered on the Mac and on Windows, whatever
+/// an inherited `CF_TEST_AGY` names: the shape of the platform this runs on.
 #[test]
-fn an_installed_agy_is_offered_on_the_mac_and_held_on_windows_whatever_the_variable_names() {
+fn an_installed_agy_is_offered_on_both_platforms_whatever_the_variable_names() {
     use cf_base::env::Env;
     use cf_harness::detect::{harness_path, missing_harnesses};
     use cf_proto::agents::Harness;
@@ -1138,10 +1137,13 @@ fn an_installed_agy_is_offered_on_the_mac_and_held_on_windows_whatever_the_varia
         let named = base
             .clone()
             .with_var("CF_TEST_AGY", vendor.to_str().unwrap());
-        let held = cfg!(windows);
         for env in [&base, &named] {
-            assert_eq!(harness_path(Harness::Agy, env).is_none(), held, "{os}");
-            assert_eq!(missing_harnesses(env).contains(&Harness::Agy), held, "{os}");
+            assert_eq!(
+                harness_path(Harness::Agy, env),
+                Some(launcher.clone()),
+                "{os}"
+            );
+            assert!(!missing_harnesses(env).contains(&Harness::Agy), "{os}");
         }
     }
 }

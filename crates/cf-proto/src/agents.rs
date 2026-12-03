@@ -25,30 +25,6 @@ pub enum Harness {
     Agy,
 }
 
-/// The harnesses not offered yet, each with the system it is held on (`std::env::consts::OS`),
-/// why, and the variable the rig's stand-in for it sets ([`Harness::unavailable`]): data, so that
-/// no code tells one harness from another for it. A harness whose live check has passed on a
-/// system has no row for it.
-const NOT_OFFERED: &[(Harness, &str, &str, &str)] = &[(
-    Harness::Agy,
-    "windows",
-    "agy is not offered on Windows yet: its Windows live check is pending",
-    "CF_TEST_AGY",
-)];
-
-/// What the rig writes after a stand-in launcher's name for the file that marks it as the rig's
-/// own, which holds the path of the program it runs: no installation has one, so a launcher with
-/// it is told from an installed program's (T-1929, 16).
-pub const STAND_IN_MARK: &str = ".cf-stand-in";
-
-/// The file that marks `launcher` as the rig's stand-in ([`STAND_IN_MARK`]).
-#[must_use]
-pub fn stand_in_mark(launcher: &std::path::Path) -> std::path::PathBuf {
-    let mut mark = launcher.as_os_str().to_owned();
-    mark.push(STAND_IN_MARK);
-    std::path::PathBuf::from(mark)
-}
-
 impl Harness {
     /// Every harness, in the order the page lists them.
     pub const ALL: [Harness; 6] = [
@@ -59,30 +35,6 @@ impl Harness {
         Harness::Muse,
         Harness::Agy,
     ];
-
-    /// Why this harness is not offered on this system, where it is not: agy's live check has
-    /// passed on the Mac and is pending on Windows (the owner's word, T-1887), so it is held on
-    /// Windows until one passes there.
-    pub fn unavailable(self) -> Option<&'static str> {
-        self.unavailable_on(std::env::consts::OS)
-    }
-
-    /// [`Harness::unavailable`] on the system `os` (`std::env::consts::OS`).
-    pub fn unavailable_on(self, os: &str) -> Option<&'static str> {
-        NOT_OFFERED
-            .iter()
-            .find(|(held, held_on, _, _)| *held == self && *held_on == os)
-            .map(|(_, _, why, _)| *why)
-    }
-
-    /// The variable whose presence in the environment says a stand-in runs in this harness's
-    /// place (the rig's), which lifts [`Harness::unavailable`]: the offline cases need it.
-    pub fn stand_in_variable(self) -> Option<&'static str> {
-        NOT_OFFERED
-            .iter()
-            .find(|(held, _, _, _)| *held == self)
-            .map(|(_, _, _, variable)| *variable)
-    }
 
     /// The CLI's own name (`claude`), as the page and the launcher say it.
     pub fn as_str(self) -> &'static str {

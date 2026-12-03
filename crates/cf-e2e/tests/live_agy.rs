@@ -1,4 +1,5 @@
-//! Live: agy, the sixth harness, on the owner's model (gpt-oss-120b-medium) in the kit's kept home
+//! Live: agy, the sixth harness, on the kit's model for it (the first of its no-credit candidates
+//! agy's own list holds, `gemini-4-hydrogen-low` first) in the kit's kept home
 //! (`live::agy_home`), as a member that asks its chief and as a chief that gives a task. It is
 //! opt-in (`cargo test -p cf-e2e --test live_agy -- --ignored --nocapture`): it spends the
 //! owner's agy quota on two short runs, and needs agy installed and signed in on the kept home,
@@ -256,13 +257,16 @@ fn agy_does_what_its_adapter_reads_of_it() -> Result {
             ));
         }
     }
-    let model = member_as(Harness::Agy, "agy-member")["model"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
-    for (cases, endpoint_model) in [
-        (&Case::MODEL[..], None),
-        (&Case::ENDPOINT[..], Some(model.as_str())),
+    // The endpoint's cases run the member on the endpoint's own model, which the endpoint lists.
+    let mut on_endpoint = member_as(Harness::Agy, "agy-member");
+    on_endpoint["model"] = endpoint::MODEL.into();
+    for (cases, endpoint_model, member) in [
+        (
+            &Case::MODEL[..],
+            None,
+            member_as(Harness::Agy, "agy-member"),
+        ),
+        (&Case::ENDPOINT[..], Some(endpoint::MODEL), on_endpoint),
     ] {
         let cases: Vec<Case> = cases
             .iter()
@@ -273,7 +277,7 @@ fn agy_does_what_its_adapter_reads_of_it() -> Result {
             continue;
         }
         let setup = Setup {
-            member: member_as(Harness::Agy, "agy-member"),
+            member,
             endpoint_model,
             stand_in: Path::new(FAKE_AGENT),
             pace: PACE,

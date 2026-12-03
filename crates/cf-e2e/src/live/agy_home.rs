@@ -197,28 +197,17 @@ pub fn own_copy(owner: &Path) -> Result<(crate::door::Made, PathBuf)> {
     )?;
     #[cfg(not(target_os = "macos"))]
     let started = copy.clone();
-    // On Windows the copy is the launcher: `agy.exe` in the folder, with the mark beside it that
-    // names it. Nothing runs it under a confinement there (no sandbox of the kind a Mac has), and
-    // its program is the one the variable names.
-    #[cfg(windows)]
-    crate::door::write(
-        crate::rig::stand_in_mark(&copy),
-        started.to_string_lossy().into_owned(),
-    )?;
-    // The launcher the product's daemon finds as `agy` there: a script that runs the program by
-    // the variable the rig's stand-ins use, with the mark beside it that names that program, which
-    // is how the product tells the kit's own launcher from an installation's (a variable alone
-    // lifts nothing, T-1903 finding 16).
+    // On Windows the copy is the launcher: `agy.exe` in the folder. Nothing runs it under a
+    // confinement there (no sandbox of the kind a Mac has), and its program is the one the
+    // variable names.
+    // On a Mac, the launcher the product's daemon finds as `agy` there: a script that runs the
+    // program by the variable the rig's stand-ins use.
     #[cfg(not(windows))]
     {
         let launcher = folder.path().join("agy");
         crate::door::write_executable(
             &launcher,
             format!("#!/bin/sh\nexec \"${LAUNCHER_VARIABLE}\" \"$@\"\n"),
-        )?;
-        crate::door::write(
-            crate::rig::stand_in_mark(&launcher),
-            started.to_string_lossy().into_owned(),
         )?;
         // It starts agy too: the door follows it to what its variable names, as it follows a
         // rig's shim, so a start of it is held to agy's switches and confinement (T-2511, 6).

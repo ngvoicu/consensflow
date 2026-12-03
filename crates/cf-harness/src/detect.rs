@@ -14,10 +14,10 @@
 //! harnesses those are: the ones that are installed here, and the ones that are
 //! not.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use cf_base::env::Env;
-use cf_proto::agents::{stand_in_mark, Harness};
+use cf_proto::agents::Harness;
 use serde::Serialize;
 
 use crate::pi::paths::agent_dir;
@@ -171,44 +171,14 @@ fn managed(harness: Harness, env: &Env) -> Vec<PathBuf> {
 /// CLI is found where one was: a Pi in npm's folder is still the Pi found when
 /// a managed one is there too.
 pub fn harness_path(harness: Harness, env: &Env) -> Option<PathBuf> {
-    harness_path_on(harness, env, std::env::consts::OS)
-}
-
-/// [`harness_path`] on the system `os` (`std::env::consts::OS`), whose rows of the gate of
-/// [`Harness::unavailable_on`] hold.
-fn harness_path_on(harness: Harness, env: &Env, os: &str) -> Option<PathBuf> {
     let command = harness.as_str();
-    let found = cf_process::on_search_path(command, env).or_else(|| {
+    cf_process::on_search_path(command, env).or_else(|| {
         let folders = homed(harness, env).into_iter().chain(npm_global(env));
         let folders = folders.chain(windows_programs(harness, env));
         let folders = folders.chain(env.tool_folders().iter().cloned());
         let folders = folders.chain(managed(harness, env));
         cf_process::find_in(command, folders, env)
-    });
-    if harness.unavailable_on(os).is_some() {
-        return found.filter(|launcher| stands_in(harness, launcher, env));
-    }
-    found
-}
-
-/// Whether `launcher` is the rig's stand-in for `harness`, which alone lifts the gate of
-/// [`Harness::unavailable`] (a harness is offered on a system once its live check has passed
-/// there; **the seam for that check is [`Harness::unavailable`]'s one table**, `NOT_OFFERED` in
-/// `cf-proto/src/agents.rs`: a run that has passed it takes its row out). A variable in the
-/// environment is no proof: an installation's environment may carry one (set or empty, a shell's
-/// export) and its own launcher may run the very program it names (T-1903, 16; T-1929, 16). What
-/// the rig does and an installation never does is write a mark beside the launcher it seats
-/// ([`stand_in_mark`]) that names the program, which is also the one the variable names and
-/// which exists.
-fn stands_in(harness: Harness, launcher: &Path, env: &Env) -> bool {
-    let Some(variable) = harness.stand_in_variable() else {
-        return false;
-    };
-    let Some(program) = env.path(variable).filter(|program| program.is_file()) else {
-        return false;
-    };
-    std::fs::read_to_string(stand_in_mark(launcher))
-        .is_ok_and(|named| named.trim() == program.to_string_lossy())
+    })
 }
 
 /// All supported harnesses, whether installed or not (`knownHarnesses`).
@@ -241,19 +211,9 @@ pub fn detect_harnesses(env: &Env) -> Vec<Detected> {
 /// The program a window of `harness` opens on: its CLI's absolute path here, or
 /// the refusal that names it.
 pub(crate) fn executable(harness: Harness, env: &Env) -> Result<String, String> {
-    executable_on(harness, env, std::env::consts::OS)
-}
-
-/// [`executable`] on the system `os` (`std::env::consts::OS`).
-fn executable_on(harness: Harness, env: &Env, os: &str) -> Result<String, String> {
-    harness_path_on(harness, env, os)
+    harness_path(harness, env)
         .map(|path| path.to_string_lossy().into_owned())
-        .ok_or_else(|| {
-            harness.unavailable_on(os).map_or_else(
-                || format!("{} is not installed on this machine", harness.as_str()),
-                str::to_owned,
-            )
-        })
+        .ok_or_else(|| format!("{} is not installed on this machine", harness.as_str()))
 }
 
 #[cfg(test)]
