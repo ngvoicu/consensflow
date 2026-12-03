@@ -1244,6 +1244,12 @@ impl Ledger {
         messages::delivery_begun_ms(&self.store, message_id)
     }
 
+    /// The messages of project `project_id` handed to their window and not shown by its record
+    /// since: each with when it was handed over, in ms, oldest first.
+    pub fn handed_unshown(&self, project_id: i64) -> Result<Vec<(i64, i64)>, LedgerError> {
+        messages::handed_unshown(&self.store, project_id)
+    }
+
     /// Whether message `message_id` was ever handed to a window whose harness is handed a message
     /// once ([`Ledger::note_handed_once`]).
     pub fn handed_once(&self, message_id: i64) -> Result<bool, LedgerError> {
