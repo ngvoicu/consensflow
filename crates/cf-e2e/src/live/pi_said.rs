@@ -524,6 +524,7 @@ const fn proper(harness: Harness) -> &'static str {
         Harness::Pi => "Pi",
         Harness::Devin => "Devin",
         Harness::Muse => "Muse Code",
+        Harness::Agy => "agy",
     }
 }
 

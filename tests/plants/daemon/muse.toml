@@ -3360,9 +3360,9 @@ runs = ["muse-live-agents"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/live/agents.rs"
-find = '''        Harness::Muse | Harness::Pi => None,'''
+find = '''        Harness::Muse | Harness::Pi | Harness::Agy => None,'''
 replace = '''        Harness::Muse => Some("request_user_input tool"),
-        Harness::Pi => None,'''
+        Harness::Pi | Harness::Agy => None,'''
 
 [[plant]]
 name = "muse: a request's async question tool is not read as one"

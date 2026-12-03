@@ -598,6 +598,7 @@ impl Run {
             crate::door::MADE_ROOTS,
             crate::door::account::PROTECTED_FILE,
             crate::door::account::PROTECTED_DIGEST,
+            crate::door::kept::VARIABLE,
         ] {
             env.retain(|(held, _)| !same_name(held, OsStr::new(owned), windows));
         }
@@ -700,7 +701,9 @@ impl Run {
         match (&self.kind, &program) {
             (Kind::Plain, crate::door::spawn::Program::Plain) => Ok(()),
             (Kind::Harness(_), crate::door::spawn::Program::Harness(_)) => {
-                crate::door::spawn::has_update_switches(&program, env).map_err(Error::LiveApp)
+                crate::door::confinement_held(&program, Path::new(&self.program), env)
+                    .and_then(|()| crate::door::spawn::has_update_switches(&program, env))
+                    .map_err(Error::LiveApp)
             }
             // A file of the run's own that starts the harness (a rig's wrapper, a stand-in's copy
             // of it): started as the harness is, with its switches.

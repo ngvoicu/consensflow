@@ -300,6 +300,7 @@ struct Caches {
     pi: Cache,
     devin: Cache,
     muse: Cache,
+    agy: Cache,
 }
 
 impl Caches {
@@ -324,6 +325,7 @@ impl Caches {
             pi: cache(),
             devin: cache(),
             muse: cache(),
+            agy: cache(),
         }
     }
 
@@ -334,6 +336,7 @@ impl Caches {
             Harness::Pi => &mut self.pi,
             Harness::Devin => &mut self.devin,
             Harness::Muse => &mut self.muse,
+            Harness::Agy => &mut self.agy,
         }
     }
 }

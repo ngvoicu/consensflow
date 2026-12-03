@@ -701,6 +701,12 @@ impl<F: Fn(&str) -> Result<Value, HostError>> PaneHost for AnsweringHost<F> {
     }
 }
 
+/// Whether a launch's plan is being made on a thread of its own (`shared::off_thread`) and is
+/// still waited for on this thread.
+pub fn plans_under_way() -> bool {
+    crate::shared::off_thread::under_way()
+}
+
 /// `work`, done: it must not wait on anything a test did not give it, and a test that gave it
 /// something to wait on uses a [`Driver`]. What a launch's plan makes on a thread of its own
 /// (`shared::off_thread`) is waited for, as the engine's thread waits for it: the work is polled

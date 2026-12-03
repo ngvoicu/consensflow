@@ -70,6 +70,7 @@ mod again;
 pub mod cargo;
 pub mod database;
 pub mod identity;
+pub mod kept;
 pub mod keychain;
 pub mod npm;
 pub mod place;
@@ -93,6 +94,19 @@ pub use writes::{
 };
 #[cfg(windows)]
 pub use writes::{symlink_dir, symlink_file};
+
+/// The folders of agy's data, below its kept home's `.gemini/antigravity-cli`, where a
+/// conversation keeps a file named by its id.
+pub const AGY_CONVERSATION_FOLDERS: [&str; 5] = [
+    "conversations",
+    "brain",
+    "annotations",
+    "presence",
+    "implicit",
+];
+
+/// The file of the kit's own in agy's kept home that a run locks to hold the home.
+pub const AGY_RUN_LOCK: &str = ".cf-kit-run.lock";
 
 /// The variable that makes the door say only.
 pub const AUDIT: &str = "CF_LIVE_AUDIT";
@@ -132,6 +146,7 @@ pub const STILL_ACTS: &[&str] = &[
     "Claude's parity case does not read or check the owner's Claude settings, project configuration, history or project folders; it checks the login and its copy, and refuses a login that needs renewal, even on a test machine",
     "for setup, Claude's dialog case recursively copies the owner's official plugin marketplace without links; its parity case uses the kit's copy of the owner's Claude login without its refresh token in a config of the run's own, with a skill and an MCP server of the run's own, and reads no other owner Claude configuration; the run's settings ask Claude not to sync account skills or plugins or fetch account connectors; the login copy stays in a say-only run",
     "for setup, when Pi is seated the kit reads the owner's auth.json in memory once a case, for the one provider's entry its seed copies, and writes no copy of the file; it installs the pinned Pi from the npm registry into a new folder of the run's own, with npm's home, configuration, cache, logs and temp folder in that folder, and starts only that Pi, never the machine's own; that folder holds the run's own mark, and a say-only run keeps it marked kept, so `live sweep` leaves it; Muse's window cases copy feature config; a live Muse home and its reads and direct TUI cases copy the model catalog where present, and seeding its home reads the owner's login in memory and writes only a sanitized copy; ordinary tree files are copied as they are, links outside their source tree and dangling links are skipped, and links inside it point to the copied target; Devin's config is copied and its compaction case reads it to make a run config; Devin's Git gets a generated config, and the kit's seed copies no owner Git file",
+    "agy's windows run in its kept home as it stands, with HOME pointed at it: the kit copies, reads and prints no login of it and never looks at the owner's own ~/.gemini; a run takes the kept home for itself with a lock on a file of the kit's own in it, lists its conversation folders whole before the run, and when the run ends takes away only the entries it made after it began; agy is run from a copy of the owner's program made for the run, and the owner's launcher is watched before and after",
     "the Muse window case checks whether the owner's Claude rules file exists and may print its path; the Claude launcher case reads and prints the owner's Claude launcher link target",
 ];
 
@@ -315,6 +330,7 @@ impl Door {
     pub fn child_vars() -> Vec<(String, String)> {
         let mut vars = Door::audit_vars();
         vars.extend(handed_down());
+        vars.extend(kept::child_vars());
         // The roots the child must not write in, which it reads from the run's file and never
         // builds from its own environment ([`account`]); a run that cannot write them starts
         // nothing.
@@ -713,6 +729,96 @@ impl Door {
         remove_whole(path)
     }
 
+    /// Opens the lock file of agy's kept home `kept`: the one file the kit makes in a kept home,
+    /// `.cf-kit-run.lock` directly in it, which a run locks to hold the home for itself
+    /// ([`AGY_RUN_LOCK`]). None where the door only says what it would do.
+    pub fn agy_run_lock(&self, kept: &Path) -> crate::Result<Option<fs::File>> {
+        let path = kept.join(AGY_RUN_LOCK);
+        if !kept::is_kept(kept) {
+            return Err(crate::Error::LiveApp(format!(
+                "{} is no kept home of this run, so no lock is taken in it",
+                kept.display()
+            )));
+        }
+        if self.says_only() {
+            self.say(
+                "open",
+                &said_path(&path),
+                "the run lock of agy's kept home (no lock is taken)",
+            );
+            return Ok(None);
+        }
+        open_lock(&path)
+            .map(Some)
+            .map_err(crate::Error::file("open", &path))
+    }
+
+    /// Takes away `entry` (`folder/name`) of the conversation folders of agy's kept home
+    /// `kept`, a file or folder agy made for a conversation of this run: left, and said, where
+    /// the entry was there when the run began (`before`, its listing then), is not in one of
+    /// [`AGY_CONVERSATION_FOLDERS`], names more than one folder's entry, or was not made at or
+    /// after `since` (the run's own evidence that it made it).
+    pub fn remove_conversation(
+        &self,
+        kept: &Path,
+        entry: &str,
+        before: &std::collections::BTreeSet<String>,
+        since: std::time::SystemTime,
+    ) -> Removed {
+        let (folder, name) = entry.split_once('/').unwrap_or_default();
+        let one_name = !name.is_empty() && name != ".." && !name.contains(['/', '\\']);
+        let path = kept
+            .join(".gemini")
+            .join("antigravity-cli")
+            .join(folder)
+            .join(name);
+        if !AGY_CONVERSATION_FOLDERS.contains(&folder) || !one_name {
+            return Removed::Left(path, "it is no entry of agy's conversation folders".into());
+        }
+        if !kept::is_kept(kept) {
+            return Removed::Left(path, "its home is no kept home of this run".into());
+        }
+        // The conversation folder is the kept home's own, by where it resolves: a link put in
+        // its place (or above it) leads to files that are not the home's.
+        let inside = match (place::real(kept), path.parent().map(place::real)) {
+            (Ok(kept), Some(Ok(parent))) => {
+                parent == kept.join(".gemini").join("antigravity-cli").join(folder)
+            }
+            _ => false,
+        };
+        if !inside {
+            return Removed::Left(path, "its folder is not the kept home's own".into());
+        }
+        if before.contains(entry) {
+            return Removed::Left(path, "it was there before this run began".into());
+        }
+        let Ok(found) = fs::symlink_metadata(&path) else {
+            return Removed::Absent(path);
+        };
+        // The run made it: made at or after it began (a clock's step of a few seconds allowed).
+        let began = since - std::time::Duration::from_secs(2);
+        if !found
+            .created()
+            .or_else(|_| found.modified())
+            .is_ok_and(|made| made >= began)
+        {
+            return Removed::Left(path, "nothing says this run made it".into());
+        }
+        if self.says_only() {
+            self.say(
+                "remove",
+                &said_path(&path),
+                "a conversation file of this run in agy's kept home",
+            );
+            return Removed::Said(path);
+        }
+        // An entry that is a folder is taken whole: it must hold no root, as every removal.
+        if let Err(refused) = place::tree_holds_no_root(&path, &account::protected()) {
+            return Removed::Left(path, refused.to_string());
+        }
+        remove_whole(&path)
+    }
+
     /// Takes away `record`, the one entry a harness wrote for the renewal's own folder.
     pub fn remove_record(&self, record: &Record) -> Removed {
         self.remove_record_on(record, crate::live::renew::TestMachine::detect().as_ref())
@@ -754,6 +860,43 @@ impl Door {
         }
         remove_whole(&path)
     }
+}
+
+/// Opens the lock file at `path`, made where it is not there, and follows no link at its name:
+/// the lock of a kept home is the home's own file, and a link would open the file it names.
+#[cfg(unix)]
+fn open_lock(path: &Path) -> io::Result<fs::File> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .custom_flags(nix::libc::O_NOFOLLOW)
+        .open(path)
+}
+
+/// [`open_lock`] on Windows, which opens a link itself in place of what it names
+/// (`FILE_FLAG_OPEN_REPARSE_POINT`): what was opened is then asked whether it is one.
+#[cfg(windows)]
+fn open_lock(path: &Path) -> io::Result<fs::File> {
+    use std::os::windows::fs::{MetadataExt as _, OpenOptionsExt as _};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
+    };
+    // Read too: Windows locks a file only through a handle that may read or write it, and a
+    // handle that may only append is neither.
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .append(true)
+        .create(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    if file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "it is a link, and the lock of a kept home is its own file",
+        ));
+    }
+    Ok(file)
 }
 
 /// Whether a switch's value says yes: anything but nothing or `0`.
@@ -1095,6 +1238,7 @@ pub fn sealed(
         &spawn::Judges {
             windows,
             is_runs: &is_made_or_below,
+            is_kept: &kept::is_kept,
             in_protected: &|path| roots.holds(path),
             kit,
         },
@@ -1185,7 +1329,10 @@ pub fn window_admitted_in(
                 crate::live::Harness::from_name(other).unwrap_or(crate::live::Harness::Claude);
             Err(crate::live::pi_said::PiSaid::MixedAtRelay { other: harness }.to_string())
         }
-        program => spawn::has_update_switches(&program, &env),
+        program => {
+            confinement_held(&program, Path::new(program_word), &env)?;
+            spawn::has_update_switches(&program, &env)
+        }
     }
 }
 
@@ -1342,6 +1489,9 @@ enum Starts {
     /// The kit's wrapper of a harness (`claude-isolated`, `claude-shimmed`), which starts the
     /// harness's own program.
     Wrapper(&'static str),
+    /// The kit's launcher of a harness that denies what it starts something of the account's:
+    /// agy's on a Mac, which is the only way the kit starts it there ([`confinement_held`]).
+    Confined(&'static str),
 }
 
 /// The files the run made that start another program, by their real paths.
@@ -1367,6 +1517,60 @@ fn starter_of(real: &Path) -> Option<Starts> {
 /// starts it starts `harness` ([`program_in`]).
 pub fn register_wrapper(wrapper: &Path, harness: &'static str) {
     register_starter(wrapper, Starts::Wrapper(harness));
+}
+
+/// Registers `launcher`, a file the run made, as the kit's confined launcher of `harness`
+/// ([`crate::live::agy_home`]).
+pub fn register_confined(launcher: &Path, harness: &'static str) {
+    register_starter(launcher, Starts::Confined(harness));
+}
+
+/// Whether `program`, followed through the files the run made that start another one, is a
+/// confined launcher.
+fn confined_within(
+    program: &Path,
+    env: &[(std::ffi::OsString, std::ffi::OsString)],
+    depth: usize,
+) -> bool {
+    let found = found_on(program, env);
+    let real = found.as_deref().and_then(canonical);
+    let judged = real.as_deref().or(found.as_deref()).unwrap_or(program);
+    match starter_of(judged) {
+        Some(Starts::Confined(_)) => true,
+        Some(Starts::Shim {
+            var,
+            program: written,
+        }) if depth < STARTERS_DEEP => {
+            let next = var
+                .as_deref()
+                .and_then(|wanted| env_value(env, wanted))
+                .filter(|value| !value.is_empty())
+                .map_or(written, PathBuf::from);
+            confined_within(&next, env, depth + 1)
+        }
+        _ => false,
+    }
+}
+
+/// On a Mac agy is started only through the kit's launcher that denies it `/usr/bin/security`,
+/// whatever it starts (T-2495): a start of agy's program by any other file is refused, the
+/// kit's own copy and the owner's launcher included. `judged` is what the program is
+/// ([`program_in`]).
+pub fn confinement_held(
+    judged: &spawn::Program,
+    program: &Path,
+    env: &[(std::ffi::OsString, std::ffi::OsString)],
+) -> Result<(), String> {
+    if cfg!(target_os = "macos")
+        && *judged == spawn::Program::Harness("agy")
+        && !confined_within(program, env, 0)
+    {
+        return Err(format!(
+            "agy's program {} is started without the kit's launcher that denies it /usr/bin/security, the only way the kit starts agy on a Mac",
+            program.display()
+        ));
+    }
+    Ok(())
 }
 
 /// Registers `shim`, a file the run made, as a rig's shim: a window that starts it starts the
@@ -1479,7 +1683,9 @@ fn program_within(
     let judged = real.as_deref().or(found.as_deref()).unwrap_or(program);
     if depth < STARTERS_DEEP {
         match starter_of(judged) {
-            Some(Starts::Wrapper(harness)) => return spawn::Program::Harness(harness),
+            Some(Starts::Wrapper(harness) | Starts::Confined(harness)) => {
+                return spawn::Program::Harness(harness)
+            }
             Some(Starts::Shim {
                 var,
                 program: written,

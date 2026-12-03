@@ -447,7 +447,7 @@ fn a_tell_at_work_asks_the_adapter_of_every_harness_for_nothing_until_the_window
     use serde_json::json;
 
     let kinds: Vec<&'static str> = Harness::ALL.into_iter().map(Harness::kind).collect();
-    assert_eq!(kinds.len(), 5, "{kinds:?}");
+    assert_eq!(kinds.len(), 6, "{kinds:?}");
     for &kind in &kinds {
         let context = Context::made(Made {
             harnesses: kinds.clone(),
