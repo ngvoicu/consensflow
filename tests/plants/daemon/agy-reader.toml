@@ -747,11 +747,8 @@ runs = ["agy-window"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/window.rs"
-find = '''    let last = screen.iter().rev().find(|line| !line.trim().is_empty());
-    last.is_some_and(|line| {
-'''
-replace = '''    screen.iter().any(|line| {
-'''
+find = '''    footer.is_some_and(|at| !screen[at + 1..].iter().any(|line| of_a_dialog(line)))'''
+replace = '''    footer.is_some()'''
 
 [[plant]]
 name = "agy reader: agy is not handed the project's folder"
