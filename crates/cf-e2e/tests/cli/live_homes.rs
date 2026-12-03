@@ -54,7 +54,31 @@ const KIT: [&str; 5] = [
 
 /// The sources that name a variable of [`HOMES`] (or a copy of [`COPIES`]) outside the
 /// kit, each with the reason: a source with no reason is a home made by hand.
-const BY_HAND: [(&str, &str, &str); 32] = [
+const BY_HAND: [(&str, &str, &str); 36] = [
+    (
+        "crates/cf-e2e/src/live/agy_home.rs",
+        "HOME",
+        "agy's read of its models in its kept home, whose HOME is that home: registered as the \
+         run's kept ground (`door::kept`), which the seal takes for HOME alone",
+    ),
+    (
+        "crates/cf-e2e/src/live/agy_home.rs",
+        "USERPROFILE",
+        "agy's read of its models in its kept home on Windows, where agy finds its home by \
+         `USERPROFILE`: the other half of the same kept home, registered with it (`door::kept`)",
+    ),
+    (
+        "crates/cf-e2e/tests/live_agy/admission.rs",
+        "HOME",
+        "a test of the kit's admission of agy: the synthetic kept home it gives the seat and the \
+         stand-in's read of it, which no window of a real harness ever sees",
+    ),
+    (
+        "crates/cf-e2e/tests/live_history_items.rs",
+        "HOME",
+        "which variable names where agy keeps its records: the case reads them from the window's \
+         own environment, which the kit gave it",
+    ),
     (
         "crates/cf-e2e/src/live/agents.rs",
         "CLAUDE_CONFIG_DIR",

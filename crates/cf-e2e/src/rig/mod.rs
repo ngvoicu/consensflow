@@ -143,6 +143,7 @@ pub struct Config {
     isolated: Vec<Arc<dyn HarnessHome>>,
     codex: Option<PathBuf>,
     devin: Option<PathBuf>,
+    agy: Option<PathBuf>,
     /// The machine's own Muse, which the rig's Muse windows run on its fake model,
     /// each turn this many milliseconds long.
     muse: Option<(crate::muse::Installed, crate::muse::Run)>,
@@ -193,6 +194,7 @@ impl Config {
             isolated: Vec::new(),
             codex: None,
             devin: None,
+            agy: None,
             muse: None,
             finder: false,
             reports: None,
@@ -284,6 +286,14 @@ impl Config {
     #[must_use]
     pub fn devin(mut self, program: impl Into<PathBuf>) -> Self {
         self.devin = Some(program.into());
+        self
+    }
+
+    /// With the windows of an agy agent running `program`, the stand-in for agy (the `fake-agy`
+    /// binary of this crate), which they find first on their `PATH` as `agy` (T-1861).
+    #[must_use]
+    pub fn agy(mut self, program: impl Into<PathBuf>) -> Self {
+        self.agy = Some(program.into());
         self
     }
 
@@ -1169,6 +1179,7 @@ mod tests {
             id: serde_json::json!("p1-worker-1"),
             generation: serde_json::json!(generation),
             identity: Some(Identity { pid, started }),
+            job: None,
         };
         let roots = [root(1, 100, 10), root(2, 200, 20)];
         assert_eq!(
@@ -1199,6 +1210,7 @@ mod tests {
             id: json!(id),
             generation: json!(generation),
             identity,
+            job: None,
         };
         // The window p1-zeus's first process was this test's number, begun long before this
         // test: it has gone, and the number is this test's process now. A look that read the

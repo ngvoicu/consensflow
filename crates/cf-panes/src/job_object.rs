@@ -61,9 +61,14 @@ use windows_sys::Wdk::System::Threading::{
     NtQueryInformationProcess, ProcessBasicInformation, ProcessCommandLineInformation,
 };
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_INVALID_PARAMETER, ERROR_MORE_DATA, FILETIME, HANDLE, INVALID_HANDLE_VALUE,
+    CloseHandle, LocalFree, SetLastError, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS,
+    ERROR_INVALID_PARAMETER, ERROR_MORE_DATA, FILETIME, HANDLE, INVALID_HANDLE_VALUE,
     UNICODE_STRING, WAIT_OBJECT_0,
 };
+use windows_sys::Win32::Security::Authorization::{
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+};
+use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::System::JobObjects::{
     CreateJobObjectW, IsProcessInJob, JobObjectAssociateCompletionPortInformation,
     JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation, QueryInformationJobObject,
@@ -90,6 +95,9 @@ pub(crate) type Ps<'a> = &'a dyn Fn(&Path) -> Option<String>;
 
 pub(crate) struct JobObject {
     handle: HANDLE,
+    /// The job's name, unguessable, which the window's open says (`pane.open`'s `job`) so that a
+    /// reader outside the host can ask the job whether it holds a process ([`JobObject::name`]).
+    name: String,
     /// How each process that joined the job began, and whether a shell started it: read as it
     /// joined, from the job's completion port, while its starter lived ([`Births`]), and let
     /// go of when it exits. The listener that writes it ends when the job is dropped ([`Drop`]).
@@ -113,15 +121,57 @@ impl JobObject {
     /// A job whose processes' births are kept in `births` (a test gives one with a bound of
     /// its own).
     pub(crate) fn with_births(births: Births) -> io::Result<Self> {
-        // SAFETY: no attributes and no name: a private job for this pane.
-        let handle = unsafe { CreateJobObjectW(ptr::null(), ptr::null()) };
+        Self::named(births, job_name()?)
+    }
+
+    /// A job named `name` (a test gives a name of its own): refused where a job of that name is
+    /// there already.
+    pub(crate) fn named(births: Births, name: String) -> io::Result<Self> {
+        let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+        // The call says an existing name only by the thread's last error, which is cleared first.
+        // SAFETY: sets this thread's last error.
+        unsafe { SetLastError(0) };
+        let security = Descriptor::ask_only()?;
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: security.0,
+            bInheritHandle: 0,
+        };
+        // SAFETY: the attributes and their descriptor live across the call, and the name is
+        // NUL-terminated. The handle returned has every right whatever the descriptor says: it
+        // is the maker's.
+        let handle = unsafe { CreateJobObjectW(&attributes, wide.as_ptr()) };
+        drop(security);
+        let there_already = || {
+            io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("a job named {name} was there already: the window's is not another's"),
+            )
+        };
         if handle.is_null() {
-            return Err(io::Error::last_os_error());
+            let failed = io::Error::last_os_error();
+            // A job of that name made with this security refuses the full open that a create of
+            // an existing name asks for: it is another's all the same.
+            return Err(
+                if failed.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) {
+                    there_already()
+                } else {
+                    failed
+                },
+            );
+        }
+        // A job of that name was there already: it is another's, and is not adopted (§3.8 of the
+        // owned-process design). The handle to it is let go, and the window does not open.
+        if io::Error::last_os_error().raw_os_error() == Some(ERROR_ALREADY_EXISTS as i32) {
+            // SAFETY: the handle was just returned and is closed once.
+            unsafe { CloseHandle(handle) };
+            return Err(there_already());
         }
         let births = Arc::new(Mutex::new(births));
         let port = listen_for_births(handle, &births);
         let job = Self {
             handle,
+            name,
             births,
             port,
         };
@@ -140,6 +190,17 @@ impl JobObject {
             return Err(io::Error::last_os_error());
         }
         Ok(job)
+    }
+
+    /// The job's name: `Local\ConsensFlow-pane-` and 128 random bits, which no other window's job
+    /// has and nobody can take first. It is no secret: the session's object directory lists it to
+    /// any process of the session. What an open by the name may do is the job's security's
+    /// ([`ASK_ONLY_SDDL`]): ask it, and nothing more. The live test kit opens the job by it to prove
+    /// a process is the window's (`cf-e2e`'s descent): the job holds what the window started, and
+    /// an open by its name can put nothing in it. The name is random until the writer key of the
+    /// owned-process design (§3.8, P21f) is built, which may take its place.
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
     /// The job's handle, which a program is started in (`pty::conpty`): open for as long
@@ -311,6 +372,61 @@ impl JobObject {
                 .collect());
         }
     }
+}
+
+/// The security a window's job is made with: a protected list of one entry,
+/// the owner's right to read its security and to ask it (`READ_CONTROL | JOB_OBJECT_QUERY`). An open
+/// by the job's name can then only ask it (`IsProcessInJob`, its list of processes): it can't put a
+/// process in it, change its limits (kill-on-close among them) or end it. The maker's own handle,
+/// returned by `CreateJobObjectW`, keeps every right. **Limit:** the entry is the owner's, and an
+/// elevated process's objects are owned by the Administrators group, so the job of an elevated host
+/// can be asked only by an elevated reader (the live kit starts its own host, so they match).
+const ASK_ONLY_SDDL: &str = "D:P(A;;0x20004;;;OW)";
+
+/// A security descriptor the system made from text, freed when dropped.
+struct Descriptor(*mut std::ffi::c_void);
+
+impl Descriptor {
+    /// [`ASK_ONLY_SDDL`] as a descriptor.
+    fn ask_only() -> io::Result<Self> {
+        let text: Vec<u16> = ASK_ONLY_SDDL
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let mut made = ptr::null_mut();
+        // SAFETY: a NUL-terminated text and a place for the pointer the system allocates, freed
+        // by `Drop` with `LocalFree`; the size is not asked.
+        let converted = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                text.as_ptr(),
+                SDDL_REVISION_1,
+                &mut made,
+                ptr::null_mut(),
+            )
+        };
+        if converted == 0 || made.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self(made))
+    }
+}
+
+impl Drop for Descriptor {
+    fn drop(&mut self) {
+        // SAFETY: the pointer was allocated by the conversion above and is freed once.
+        unsafe { LocalFree(self.0) };
+    }
+}
+
+/// A name for a window's job that no other has: `Local\ConsensFlow-pane-` and 128 random bits, in
+/// the session's own namespace.
+fn job_name() -> io::Result<String> {
+    let mut unguessable = [0u8; 16];
+    getrandom::fill(&mut unguessable).map_err(|error| io::Error::other(error.to_string()))?;
+    Ok(format!(
+        r"Local\ConsensFlow-pane-{:032x}",
+        u128::from_le_bytes(unguessable)
+    ))
 }
 
 impl JobObject {

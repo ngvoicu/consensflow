@@ -25,7 +25,7 @@ fn devin_reads_its_first_message_as_it_opens_and_the_others_are_delivered_it() {
         for harness in Harness::ALL {
             let expected = match harness {
                 Harness::Devin => FirstMessage::Opened,
-                Harness::Claude | Harness::Pi | Harness::Codex | Harness::Muse => {
+                Harness::Claude | Harness::Pi | Harness::Codex | Harness::Muse | Harness::Agy => {
                     FirstMessage::Delivered
                 }
             };

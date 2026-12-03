@@ -732,6 +732,7 @@ export const HARNESS_NAMES = {
   pi: 'Pi',
   devin: 'Devin',
   muse: 'Muse Code',
+  agy: 'agy',
 }
 
 /**

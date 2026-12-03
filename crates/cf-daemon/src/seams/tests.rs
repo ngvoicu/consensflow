@@ -867,6 +867,7 @@ fn three_leads_with_the_longest_scopes_each_open_on_all_five_harnesses() {
         "binary",
     )
     .unwrap();
+    fake_window_executable(&bin.join("agy"));
     let at = |name: &str| home.path().join(name).to_string_lossy().into_owned();
     let env = Env::from_vars([
         ("HOME", home.path().to_string_lossy().into_owned()),

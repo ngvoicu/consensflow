@@ -198,6 +198,9 @@ pub const STORES: &[Store] = &[
     // Its installer puts the launcher in `~/.local/bin`, as Claude Code's and Muse's do, and agy
     // updates itself (`agy update`), so the program is a store the door never writes.
     row(Agy, Program, Place::Home(".local/bin/agy")),
+    // On Windows its installer puts `agy.exe` in `%LOCALAPPDATA%\agy\bin` (seen on agy 1.5.14,
+    // T-2523), which updates itself the same way.
+    row(Agy, Program, under("LOCALAPPDATA", "AppData/Local", "agy")),
     // The skills folder every harness that follows the agents convention reads (agy's adapter reads
     // `~/.agents/skills`, and Devin's own skills are read there too): shared, read and never
     // written by a run.
@@ -493,6 +496,8 @@ mod tests {
         has(at("XDG_RUNTIME_DIR", "muse"));
         has(at("APPDATA", "devin"));
         has(at("LOCALAPPDATA", "devin"));
+        has(at("LOCALAPPDATA", "agy"));
+        has(at("HOME", "AppData/Local/agy"));
         has(at("CFFIXED_USER_HOME", "Library/Application Support/Muse"));
         has(PathBuf::from("/private/tmp/tbh-501-rt/muse"));
     }

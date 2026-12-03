@@ -119,6 +119,10 @@ pub struct StreamedPane {
     pub key: PaneKey,
     /// The window's program, when its process id is known.
     pub pid: Option<u32>,
+    /// The name of the window's job, on Windows: `pane.open` says it, for a reader outside the
+    /// host to ask the job, with the right to ask only, whether it holds a process. None on the
+    /// Mac and Linux, which have no job.
+    pub job: Option<String>,
     pub output: mpsc::Receiver<PaneOutput>,
     /// What the window's screen shows: whoever reads `output` feeds it.
     pub screen: Arc<PaneScreen>,

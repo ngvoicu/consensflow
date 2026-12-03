@@ -11,7 +11,6 @@ import { poolName, readRoles } from './roles.js'
 import { coordinates, holdsMemberSeat } from './seat.js'
 import { SpecsSettings } from './specs-settings.js'
 import { SpecsViewer } from './specs-viewer.js'
-import { readSuggestion } from './suggested-staff.js'
 import { TerminalsView } from './terminals.js'
 
 /**
@@ -101,14 +100,12 @@ async function daemon(operation, body = {}) {
 
 /**
  * The harnesses not installed here, read again: Add member and the chief's pickers offer none of
- * them; the staff's roles, which the pickers offer and the board names; and the suggested staff
- * the staff dialogs offer (T-2404).
+ * them; and the staff's roles, which the pickers offer and the board names.
  */
 async function readMissing() {
-  const { missing = [], roles, suggestedStaff } = await daemon('harnesses.missing')
+  const { missing = [], roles } = await daemon('harnesses.missing')
   state.missing = missing
   readRoles(roles)
-  readSuggestion(suggestedStaff)
 }
 
 /**

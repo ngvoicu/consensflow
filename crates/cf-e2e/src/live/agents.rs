@@ -71,6 +71,7 @@ pub fn harness_of(agent: &Value) -> Option<Harness> {
     }
     Harness::ALL
         .into_iter()
+        .chain([Harness::Agy])
         .find(|harness| harness.kind() == kind)
 }
 
@@ -122,8 +123,18 @@ fn cheap(harness: Harness) -> (&'static str, Option<&'static str>) {
         // A preferred inexpensive non-contributor model. The roster picks it (or the older
         // Spark) only from Muse's fresh account listing before it opens a window.
         Harness::Muse => ("muse-spark-1.3", Some("minimal")),
+        // The first of agy's candidates; the roster takes the first its own list holds
+        // ([`preferred_agy`]).
+        Harness::Agy => (AGY_CANDIDATES[0], None),
     }
 }
+
+/// agy's models a run may use without credits, in the kit's order of choice: the first that the
+/// run's own `agy models` lists is the one a run that names none runs on ([`preferred_agy`]).
+/// agy's list changes under the kit (`gpt-oss-120b-medium` left it on 2026-12-01; T-2518,
+/// T-2530): with none of them listed the row is refused with the list, and `--models agy=…`
+/// names another.
+const AGY_CANDIDATES: [&str; 2] = ["gemini-4-hydrogen-low", "gpt-oss-120b-medium"];
 
 /// The effort levels `harness` takes, as the product's catalog has them
 /// (as each CLI's own
@@ -135,6 +146,8 @@ fn efforts(harness: Harness) -> &'static [&'static str] {
         Harness::Pi => &["off", "minimal", "low", "medium", "high", "xhigh", "max"],
         Harness::Devin => &["low", "medium", "high", "xhigh", "max"],
         Harness::Muse => &["minimal", "low", "medium", "high", "xhigh", "max", "ultra"],
+        // Its efforts are in its model ids (`gemini-4-hydrogen-low`).
+        Harness::Agy => &[],
     }
 }
 
@@ -182,7 +195,7 @@ impl fmt::Display for Model {
 /// The model of every harness in a run, in the order of [`Harness::ALL`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Models {
-    models: [Model; 5],
+    models: [Model; 6],
     /// The harnesses the flags named, in the order they did.
     named: Vec<Harness>,
 }
@@ -227,7 +240,14 @@ pub fn parse(
     models: Option<&str>,
     claude_model: Option<&str>,
 ) -> std::result::Result<Models, String> {
-    let mut chosen = Harness::ALL.map(Model::cheap);
+    let mut chosen = [
+        Model::cheap(Harness::Claude),
+        Model::cheap(Harness::Pi),
+        Model::cheap(Harness::Devin),
+        Model::cheap(Harness::Codex),
+        Model::cheap(Harness::Muse),
+        Model::cheap(Harness::Agy),
+    ];
     let mut named: Vec<Harness> = Vec::new();
     // A piece is said by its place, never by its words: a caller's word is not printed as it came
     // (K4 section 6).
@@ -279,6 +299,7 @@ pub fn parse(
 fn slot(harness: Harness) -> usize {
     Harness::ALL
         .iter()
+        .chain([&Harness::Agy])
         .position(|each| *each == harness)
         .unwrap_or_default()
 }
@@ -555,9 +576,14 @@ fn list_route(
 /// The homes a direct read of `harness`'s models names: only what `home` says of the run-owned
 /// folders its isolation names, never a folder that is not the run's; the seal of the question
 /// that carries them ([`super::ask::question_sealed`]) gives the rest.
-fn isolated_env(harness: Harness, home: &[(String, String)]) -> Result<BTreeMap<String, String>> {
+pub(crate) fn isolated_env(
+    harness: Harness,
+    home: &[(String, String)],
+) -> Result<BTreeMap<String, String>> {
     let names: &[&str] = match harness {
         Harness::Claude => &["CLAUDE_CONFIG_DIR"],
+        Harness::Agy if cfg!(windows) => &["USERPROFILE", "HOME"],
+        Harness::Agy => &["HOME"],
         Harness::Codex => &["CODEX_HOME"],
         Harness::Pi => &["PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR"],
         Harness::Devin if cfg!(windows) => &["USERPROFILE", "APPDATA", "LOCALAPPDATA"],
@@ -574,10 +600,29 @@ fn isolated_env(harness: Harness, home: &[(String, String)]) -> Result<BTreeMap<
             .find(|(key, _)| key.eq_ignore_ascii_case(name))
             .map(|(_, value)| value.as_str())
     };
+    // agy's home is its kept home, which the kit keeps and no run makes; and it is run from the
+    // kit's own copy: a search path the caller gives is refused, the copy's folder is the only
+    // one a direct read may run it from (the owner's launcher updates itself).
+    if harness == Harness::Agy {
+        let copy_only = value("PATH").is_some_and(|path| {
+            std::env::split_paths(path).all(|folder| crate::door::is_made_or_below(&folder))
+                && !path.is_empty()
+        });
+        if !copy_only {
+            return Err(Error::Daemon(
+                "cannot check agy models: its search path is not the kit's own copy's folder alone"
+                    .to_owned(),
+            ));
+        }
+    }
     for name in names {
         let safe = value(name).is_some_and(|value| {
             let path = std::path::Path::new(value);
-            path.is_absolute() && crate::door::is_made_or_below(path)
+            path.is_absolute()
+                && (crate::door::is_made_or_below(path)
+                    || (harness == Harness::Agy
+                        && (*name == "HOME" || (cfg!(windows) && *name == "USERPROFILE"))
+                        && crate::door::kept::is_kept(path)))
         });
         if !safe {
             return Err(Error::Daemon(format!(
@@ -588,6 +633,12 @@ fn isolated_env(harness: Harness, home: &[(String, String)]) -> Result<BTreeMap<
     }
     // The machine's own variables are the question's seal's to give ([`super::ask::question_sealed`]).
     let mut env: BTreeMap<String, String> = BTreeMap::new();
+    // agy is run from the kit's own copy alone: its folder is the search path it is read on.
+    if harness == Harness::Agy {
+        if let Some(path) = value("PATH") {
+            env.insert("PATH".to_owned(), path.to_owned());
+        }
+    }
     for name in names {
         env.insert(
             (*name).to_owned(),
@@ -597,6 +648,18 @@ fn isolated_env(harness: Harness, home: &[(String, String)]) -> Result<BTreeMap<
     env.extend(
         super::launcher::updates_off().map(|(name, value)| (name.to_owned(), value.to_owned())),
     );
+    if harness == Harness::Agy {
+        // The program the launcher in its PATH folder runs: the copy beside it, on a Mac
+        // under its confinement.
+        if let Some(folder) = value("PATH") {
+            env.insert(
+                super::agy_home::LAUNCHER_VARIABLE.to_owned(),
+                super::agy_home::started_in(std::path::Path::new(folder))
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+        }
+    }
     if harness == Harness::Pi {
         env.insert("PI_OFFLINE".to_owned(), "1".to_owned());
     }
@@ -615,7 +678,9 @@ fn isolated_env(harness: Harness, home: &[(String, String)]) -> Result<BTreeMap<
         .and_then(|name| value(name))
         .ok_or_else(|| Error::Daemon("the run has no harness home".to_owned()))?;
     env.insert("HOME".to_owned(), owned_home.to_owned());
-    if !env.contains_key("USERPROFILE") {
+    // agy's kept home is its HOME alone (its profile on Windows): its other home folders are
+    // the seal's scratch.
+    if !env.contains_key("USERPROFILE") && harness != Harness::Agy {
         env.insert("USERPROFILE".to_owned(), owned_home.to_owned());
     }
     if cfg!(windows) {
@@ -653,6 +718,15 @@ pub(crate) struct Listed {
     name: String,
     efforts: Vec<String>,
     disabled: bool,
+}
+
+/// The first of [`AGY_CANDIDATES`] that agy's list holds, enabled.
+fn preferred_agy(listed: &[Listed]) -> Option<&Listed> {
+    AGY_CANDIDATES.iter().find_map(|name| {
+        listed
+            .iter()
+            .find(|item| !item.disabled && item.name == *name)
+    })
 }
 
 /// The account's preferred enabled Spark, used for both roster and direct probes.
@@ -801,7 +875,11 @@ fn with_least_efforts(
     mut say: impl FnMut(String),
 ) -> Vec<Value> {
     let mut lists: Vec<(Harness, Vec<Listed>)> = Vec::new();
-    let named_muse = asked_of(requested).is_ok_and(|models| models.named.contains(&Harness::Muse));
+    let named = asked_of(requested)
+        .map(|models| models.named)
+        .unwrap_or_default();
+    let named_muse = named.contains(&Harness::Muse);
+    let named_agy = named.contains(&Harness::Agy);
     rows.iter()
         .map(|row| {
             let mut row = row.clone();
@@ -812,7 +890,10 @@ fn with_least_efforts(
             let choose_muse = model.harness == Harness::Muse
                 && model.name == cheap(Harness::Muse).0
                 && !named_muse;
-            if model.effort.is_some() && !choose_muse {
+            let choose_agy = model.harness == Harness::Agy
+                && model.name == cheap(Harness::Agy).0
+                && !named_agy;
+            if model.effort.is_some() && !choose_muse && !choose_agy {
                 return row;
             }
             if !lists.iter().any(|(harness, _)| *harness == model.harness) {
@@ -848,6 +929,18 @@ fn with_least_efforts(
                 }
                 return row;
             }
+            if choose_agy {
+                // None listed: the row keeps the first, which the list's check refuses with the
+                // list (`validate_rows`).
+                let chosen = lists
+                    .iter()
+                    .find(|(harness, _)| *harness == Harness::Agy)
+                    .and_then(|(_, listed)| preferred_agy(listed));
+                if let (Some(listed), Some(fields)) = (chosen, row.as_object_mut()) {
+                    fields.insert("model".to_owned(), json!(listed.name));
+                }
+                return row;
+            }
             let least = lists
                 .iter()
                 .filter(|(harness, _)| *harness == model.harness)
@@ -870,7 +963,7 @@ pub fn question_tool(harness: Harness) -> Option<&'static str> {
         Harness::Claude => Some("AskUserQuestion tool"),
         Harness::Codex => Some("request_user_input tool"),
         Harness::Devin => Some("ask_user_question tool"),
-        Harness::Muse | Harness::Pi => None,
+        Harness::Muse | Harness::Pi | Harness::Agy => None,
     }
 }
 
@@ -919,6 +1012,8 @@ mod tests {
         // The shim's folder is no part of the environment: the caller's search path finds the
         // real program, and the stand-in is a program of the rig's alone.
         assert!(list_route(Harness::Claude, None, true).unwrap().is_none());
+        // No real Claude on the machine to ask (an offline rig's Claude is the stand-in's
+        // program wholly): the daemon's list is the one there is, and the right one.
         assert!(list_route(Harness::Claude, Some(&folder), false)
             .unwrap()
             .is_none());
@@ -930,6 +1025,58 @@ mod tests {
         }
         // A config folder that is not the run's own is refused, not read.
         assert!(list_route(Harness::Claude, Some("/not-a-home-of-this-run"), true).is_err());
+    }
+
+    /// agy's direct read is run from the kit's own copy alone, with the updater switch, on the
+    /// kept home: the caller's search path, which finds the owner's launcher, is refused.
+    #[test]
+    fn a_direct_read_of_agy_runs_from_the_kits_copy_alone_with_the_updater_switch() {
+        let copy = crate::door::made("cf-agy-copy-").unwrap();
+        let home = crate::door::made("cf-agy-home-").unwrap();
+        let var = |name: &str, value: &std::path::Path| {
+            (name.to_owned(), value.to_string_lossy().into_owned())
+        };
+        // On Windows agy's home is its profile, named beside `HOME`.
+        let profile = || cfg!(windows).then(|| var("USERPROFILE", home.path()));
+        let given = |path: Option<(String, String)>| -> Vec<(String, String)> {
+            [var("HOME", home.path())]
+                .into_iter()
+                .chain(profile())
+                .chain(path)
+                .collect()
+        };
+        let env = isolated_env(Harness::Agy, &given(Some(var("PATH", copy.path())))).unwrap();
+        assert_eq!(env["PATH"], copy.path().to_string_lossy());
+        assert_eq!(env["HOME"], home.path().to_string_lossy());
+        if cfg!(windows) {
+            assert_eq!(env["USERPROFILE"], home.path().to_string_lossy());
+        }
+        assert_eq!(env["AGY_CLI_DISABLE_AUTO_UPDATE"], "1");
+        assert_eq!(env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"], "1");
+        // The launcher the search path finds runs the confined one, never the bare copy.
+        let started = if cfg!(target_os = "macos") {
+            "agy-confined"
+        } else if cfg!(windows) {
+            "agy.exe"
+        } else {
+            "agy-program"
+        };
+        assert_eq!(
+            env["CF_TEST_AGY"],
+            copy.path().join(started).to_string_lossy()
+        );
+        for refused in [
+            given(None),
+            given(Some((
+                "PATH".to_owned(),
+                "/usr/local/bin:/usr/bin".to_owned(),
+            ))),
+        ] {
+            let said = isolated_env(Harness::Agy, &refused)
+                .unwrap_err()
+                .to_string();
+            assert!(said.contains("kit's own copy"), "{said}");
+        }
     }
 
     #[test]
@@ -1149,11 +1296,13 @@ mod tests {
     /// The cheap models, as [`given`] has them.
     fn cheap_ones() -> Vec<(String, Option<String>)> {
         Harness::ALL
+            .into_iter()
+            .chain([Harness::Agy])
             .map(|harness| {
                 let (name, effort) = cheap(harness);
                 on(name, effort)
             })
-            .to_vec()
+            .collect()
     }
 
     fn refused(models: &str, claude: Option<&str>) -> String {
@@ -1190,6 +1339,7 @@ mod tests {
                 on("swe-2", Some("max")),
                 on("gpt-6.1-sol", Some("high")),
                 on("muse-spark-1.3", Some("minimal")),
+                on("gemini-4-hydrogen-low", None),
             ]
         );
         // Spaces around a piece, a harness, a model or an effort are let be, and so is
@@ -1347,7 +1497,7 @@ mod tests {
             models.line(),
             "the models --models and the cheap ones give: claude claude-sonnet-5-5; \
              pi openai/gpt-6-luna; devin swe-2, effort medium; codex gpt-6.1-sol, effort high; \
-             muse muse-spark-1.3, effort minimal"
+             muse muse-spark-1.3, effort minimal; agy gemini-4-hydrogen-low"
         );
         // What a window launched on an agent runs on is the agent's: Pi's effort is its
         // thinking, and the stand-in agent's windows run on nothing of a harness.
@@ -1446,6 +1596,61 @@ mod tests {
         assert!(no_choice[0].get("model").is_none());
         assert!(no_choice[0].get("effort").is_none());
         assert!(notes.iter().any(|note| note.contains("--models muse=")));
+    }
+
+    /// agy's model in a run is the first of the kit's no-credit candidates its own `agy models`
+    /// lists: agy's list of 2026-12-01 dropped `gpt-oss-120b-medium` and holds
+    /// `gemini-4-hydrogen-low` (T-2518, T-2530). With none listed the row is refused with the
+    /// list; a model the run names is never replaced.
+    #[test]
+    fn agys_model_is_the_first_no_credit_candidate_its_own_list_holds() {
+        let rows = [row_on(&Model::cheap(Harness::Agy), "standard")];
+        // What agy 1.5.22 listed on zeewin2 on 2026-12-02 (T-2530's first run), but one id.
+        let today = listing(&[
+            ("gemini-4-hydrogen-high", &[]),
+            ("gemini-4-hydrogen-low", &[]),
+            ("gemini-4-hydrogen-xhigh", &[]),
+        ]);
+        let chosen = with_least_efforts(&rows, |_| Ok(today.clone()), |_| {});
+        assert_eq!(chosen[0]["model"], "gemini-4-hydrogen-low");
+        validate_rows(&chosen, |_| Ok(today.clone())).unwrap();
+        // The list of 2026-11-21, which had the older one and not the newer.
+        let older = listing(&[
+            ("gemini-3.8-flash-medium", &[]),
+            ("gpt-oss-120b-medium", &[]),
+        ]);
+        let chosen = with_least_efforts(&rows, |_| Ok(older.clone()), |_| {});
+        assert_eq!(chosen[0]["model"], "gpt-oss-120b-medium");
+        validate_rows(&chosen, |_| Ok(older.clone())).unwrap();
+        // Both listed: the first of the kit's order.
+        let both = listing(&[("gpt-oss-120b-medium", &[]), ("gemini-4-hydrogen-low", &[])]);
+        let chosen = with_least_efforts(&rows, |_| Ok(both.clone()), |_| {});
+        assert_eq!(chosen[0]["model"], "gemini-4-hydrogen-low");
+        // A candidate the list marks disabled is not picked.
+        let mut disabled = today.clone();
+        disabled
+            .iter_mut()
+            .for_each(|item| item.disabled = item.name == "gemini-4-hydrogen-low");
+        disabled.extend(listing(&[("gpt-oss-120b-medium", &[])]));
+        let chosen = with_least_efforts(&rows, |_| Ok(disabled.clone()), |_| {});
+        assert_eq!(chosen[0]["model"], "gpt-oss-120b-medium");
+        // None of them listed: refused with the list, before any window.
+        let none = listing(&[("gemini-3.8-flash-medium", &[])]);
+        let kept = with_least_efforts(&rows, |_| Ok(none.clone()), |_| {});
+        let refused = validate_rows(&kept, |_| Ok(none.clone()))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("is not enabled in this run's own list; closest listed ids: gemini-3.8-flash-medium"),
+            "{refused}"
+        );
+        // A model a run names is its own, listed or not.
+        let named = [row_on(
+            &model_of(Harness::Agy, "gemini-4-hydrogen-high", "--models").unwrap(),
+            "standard",
+        )];
+        let kept = with_least_efforts(&named, |_| Ok(today.clone()), |_| {});
+        assert_eq!(kept[0]["model"], "gemini-4-hydrogen-high");
     }
 
     #[test]
