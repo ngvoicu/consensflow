@@ -391,7 +391,7 @@ pub struct FakeAdapter {
     /// in, as agy's does ([`FakeAdapter::asks_to_trust_its_own_folder`]): not `trusts`' folder.
     pub trusts_own_folder: Cell<bool>,
     /// How the window's own folder is named in its question, where not as the launch gave it.
-    pub trusts_own_folder_as: Cell<Option<fn(&str) -> String>>,
+    pub trusts_own_folder_as: Cell<Option<FolderNamed>>,
     /// The readings of the windows opened from now on say the record each item
     /// is of: every harness's but Devin's, whose items are its store's.
     pub says_places: Cell<bool>,
@@ -412,6 +412,9 @@ pub struct FakeAdapter {
     /// turn, as the fake of Node's suite's did (the field bug T-1130).
     pub never_begins: Cell<Option<bool>>,
 }
+
+/// How a window's own folder is named in its trust question ([`FakeAdapter::trusts_own_folder_as`]).
+pub type FolderNamed = fn(&str) -> String;
 
 impl FakeAdapter {
     /// From now on its windows' harness may ask whether to trust their folder
