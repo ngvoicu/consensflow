@@ -15,9 +15,9 @@ use std::rc::Rc;
 use cf_base::refusal::Refusal;
 use cf_engine::Finished;
 use cf_harness::contract::Work;
-use cf_ledger::Ledger;
+use cf_ledger::{FeatureChange, Ledger, NewFeature};
 use cf_proto::cf_word::CfWord;
-use cf_proto::ledger::{ParticipantView, ProjectView};
+use cf_proto::ledger::{ParticipantView, ProjectView, TaskView};
 use tokio::sync::watch;
 
 use super::credentials::Credentials;
@@ -82,6 +82,19 @@ pub type OrdinarySpecs = dyn Fn(&ProjectView, &ParticipantView) -> Result<Option
 /// it holds one; none for any other, and before the engine exists.
 pub type Holding = dyn Fn(i64) -> Option<(i64, usize, usize)>;
 
+/// Why a feature of project `project` can have no copy (`copies_because(project)`), none
+/// where it can: what git says of the project's folder, which only the engine asks.
+pub type CopiesBecause = dyn Fn(i64) -> Work<'static, Result<Option<String>, Refusal>>;
+
+/// `cf feature open`, which only the engine can make: the ledger's rows and the feature's
+/// copy (`opening(project, feature)`). It answers with the feature, or with why none was
+/// opened, or with the one it opened and then failed.
+pub type Opening = dyn Fn(i64, NewFeature) -> Work<'static, Result<TaskView, Refusal>>;
+
+/// What git counts of a feature's change (`counting(project, number)`), for its one result:
+/// none where it has no copy or git cannot say.
+pub type Counting = dyn Fn(i64, i64) -> Work<'static, Result<Option<FeatureChange>, Refusal>>;
+
 /// What every handler of the agents' API is given.
 pub struct Context {
     /// The board's record: `borrow()` to read, `borrow_mut()` to write, for
@@ -97,6 +110,12 @@ pub struct Context {
     pub changed: Rc<dyn Fn()>,
     /// What the engine makes of a task the chief asks to finish ([`Finishing`]).
     pub finish: Rc<Finishing>,
+    /// Why a project's features can have no copy ([`CopiesBecause`]).
+    pub copies_because: Rc<CopiesBecause>,
+    /// A feature opened with its copy made ([`Opening`]).
+    pub opening: Rc<Opening>,
+    /// A feature's change as git counts it ([`Counting`]).
+    pub counting: Rc<Counting>,
     /// What the engine holds a window's task in the background for ([`Holding`]).
     pub held: Rc<Holding>,
     pub closing: Closing,

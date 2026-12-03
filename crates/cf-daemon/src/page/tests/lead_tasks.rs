@@ -21,8 +21,9 @@ async fn asked(app: &Bridge, kit: &Context, operation: &str, body: Value) -> Val
     }
 }
 
-/// A task a lead gave for the standard workers, at work in zeus's session's window.
-fn at_work(context: &Context) -> (i64, String) {
+/// A task a lead gave for the standard workers, under a feature of its own, at work in zeus's
+/// session's window: the project, the lead and the task.
+fn at_work(context: &Context) -> (i64, String, i64) {
     let project = context.with_tiers(&["zeus"]).id;
     let lead = context
         .ledger
@@ -40,9 +41,26 @@ fn at_work(context: &Context) -> (i64, String) {
         )
         .expect("a lead")
         .handle;
-    context.create_task(
+    let feature = context
+        .ledger
+        .borrow_mut()
+        .open_feature(
+            project,
+            &cf_ledger::NewFeature {
+                owner: lead.clone(),
+                requester: lead.clone(),
+                brief: "The docs".into(),
+                // The kit's project is no repository: its features have no copy.
+                no_copy_because: Some("the project's folder is no git repository's root".into()),
+                ..cf_ledger::NewFeature::default()
+            },
+        )
+        .expect("its feature")
+        .number;
+    let created = context.create_task(
         project,
         NewTask {
+            feature: Some(feature),
             from: lead.clone(),
             pool: Some("worker".to_owned()),
             tier: Some("standard".to_owned()),
@@ -50,10 +68,11 @@ fn at_work(context: &Context) -> (i64, String) {
             ..NewTask::default()
         },
     );
+    let number = created.task.number;
     context.pass().unwrap();
     context.pass().unwrap();
-    assert_eq!(context.task(project, 1).task.state, "working");
-    (project, lead)
+    assert_eq!(context.task(project, number).task.state, "working");
+    (project, lead, number)
 }
 
 #[tokio::test]
@@ -65,8 +84,8 @@ async fn the_human_pauses_resumes_and_cancels_a_lead_s_task_from_the_page() {
             let (daemon, app) = bridge_pair_over(&rig.spawn);
             register(&daemon, &rig.page, &rig.spawn);
             let context = &rig.kit;
-            let (project, lead) = at_work(context);
-            let task = json!({ "project": project, "task": 1 });
+            let (project, lead, number) = at_work(context);
+            let task = json!({ "project": project, "task": number });
             let paused = asked(&app, context, "task.pause", task.clone()).await;
             assert_eq!(
                 (paused["ok"].clone(), paused["task"]["state"].clone()),
@@ -78,7 +97,7 @@ async fn the_human_pauses_resumes_and_cancels_a_lead_s_task_from_the_page() {
             assert_eq!(resumed["task"]["requester"], lead.as_str());
             let cancelled = asked(&app, context, "task.cancel", task).await;
             assert_eq!(cancelled["ok"], true, "{cancelled}");
-            assert_eq!(context.task(project, 1).task.state, "cancelled");
+            assert_eq!(context.task(project, number).task.state, "cancelled");
         })
         .await;
 }
@@ -92,7 +111,7 @@ async fn the_human_finishes_a_lead_s_task_from_the_page_and_the_result_is_the_le
             let (daemon, app) = bridge_pair_over(&rig.spawn);
             register(&daemon, &rig.page, &rig.spawn);
             let context = &rig.kit;
-            let (project, lead) = at_work(context);
+            let (project, lead, number) = at_work(context);
             context.adapter.answer_leaving(
                 "zeus",
                 "Serving on 8000",
@@ -106,13 +125,13 @@ async fn the_human_finishes_a_lead_s_task_from_the_page_and_the_result_is_the_le
                 &app,
                 context,
                 "task.finish",
-                json!({ "project": project, "task": 1 }),
+                json!({ "project": project, "task": number }),
             )
             .await;
             assert_eq!(said["ok"], true, "{said}");
             assert_eq!(said["task"]["state"], "done");
             let result = context
-                .task(project, 1)
+                .task(project, number)
                 .messages
                 .into_iter()
                 .find(|message| message.kind == "result")

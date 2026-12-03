@@ -505,6 +505,7 @@ fn begin_prepare(played: &mut Played, id: usize, given: &Value) {
             handle: &handle,
             role: &role,
             directory: &directory,
+            also: &[],
             resume: resume.as_deref(),
             // Node's launches knew nothing of how a window before them ended.
             previous_gone: false,

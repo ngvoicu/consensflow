@@ -53,6 +53,8 @@ pub enum TaskAction {
     Finish,
     Tell,
     Transcript,
+    /// A decision of a feature's owner, noted on its thread (`cf feature decide`).
+    Decide,
 }
 
 impl TaskAction {
@@ -68,6 +70,7 @@ impl TaskAction {
             "finish" => Self::Finish,
             "tell" => Self::Tell,
             "transcript" => Self::Transcript,
+            "decide" => Self::Decide,
             _ => return None,
         })
     }
@@ -173,7 +176,7 @@ fn answer_receipt(path: &str) -> Option<String> {
     is_digits(id).then(|| id.to_owned())
 }
 
-/// `/api/tasks/(\d+)(?:/(done|accept|reopen|cancel|pause|resume|finish|tell|transcript))?`
+/// `/api/tasks/(\d+)(?:/(done|accept|reopen|cancel|pause|resume|finish|tell|transcript|decide))?`
 /// whole.
 fn task_path(path: &str) -> Option<(String, Option<TaskAction>)> {
     let rest = path.strip_prefix("/api/tasks/")?;

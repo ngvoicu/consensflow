@@ -269,6 +269,7 @@ fn migration_keeps_an_old_ledgers_delivered_question_and_its_receipt_time() {
         .clone()
         .expect("the question was received");
     w.edit(|db| {
+        cf_ledger::testing::undo_migration_0051(db).expect("0051 undone");
         cf_ledger::testing::undo_migration_0050(db).expect("0050 undone");
         cf_ledger::testing::undo_migration_0049(db).expect("0049 undone");
         cf_ledger::testing::undo_migration_0048(db).expect("0048 undone");

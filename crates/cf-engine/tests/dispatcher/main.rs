@@ -34,7 +34,8 @@
 //! unknown, and a pass that leaves a window whose read hangs to it (`unknown_looks`), and
 //! the window's own `cf` every text typed into it starts its commands with (`window_cf`), and a
 //! setting the chief's role is built from that the human changes under its open window, which it is
-//! told at its rest (`role_news`).
+//! told at its rest (`role_news`), and the copy a session's window opens in, which Node had
+//! none of (`copies_launch`).
 
 // The tests' own scaffolding: a failure in it is the test's.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -66,6 +67,7 @@ mod codex_role_replay;
 mod compacting;
 mod compaction_window;
 mod computer_use;
+mod copies_launch;
 mod decided_results;
 mod deleted_sessions;
 mod deliveries;
@@ -80,6 +82,7 @@ mod exit_proof;
 mod exit_unsettled;
 mod failure_first;
 mod failure_reasons;
+mod features;
 mod final_answer;
 mod first_delivered;
 mod fixtures;

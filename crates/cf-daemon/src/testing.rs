@@ -132,6 +132,17 @@ pub struct Scene {
     /// Where the scene's engine says the project's specs are kept for its chief: none, where
     /// it has them off.
     pub specs_folder: Rc<RefCell<Option<String>>>,
+    /// Why the scene's engine says a feature can have no copy: none, where it can.
+    pub no_copy_because: Rc<RefCell<Option<String>>>,
+    /// What the scene's engine carries into a feature it opens: where a test gives paths, the
+    /// copy is named and made with them.
+    pub carries: Rc<RefCell<Vec<String>>>,
+    /// What the scene's engine counts of any feature's change: none, until a test says.
+    pub change: Rc<RefCell<Option<cf_ledger::FeatureChange>>>,
+    /// The features the scene's engine was asked to open, and the refusal it answers with
+    /// where a test gives one.
+    pub openings: Rc<RefCell<Vec<cf_ledger::NewFeature>>>,
+    pub opening_refusal: Rc<RefCell<Option<cf_base::refusal::Refusal>>>,
     /// The complete ordinary specs section the scene's engine supplies.
     pub ordinary_specs: Rc<RefCell<Option<String>>>,
     /// The chief's window's token.
@@ -304,6 +315,17 @@ pub fn scene() -> Scene {
     let finishings = Rc::new(Finishings::default());
     let finishing = (Rc::clone(&finishings), Rc::clone(&ledger));
     let specs_folder: Rc<RefCell<Option<String>>> = Rc::default();
+    let no_copy_because: Rc<RefCell<Option<String>>> = Rc::default();
+    let openings: Rc<RefCell<Vec<cf_ledger::NewFeature>>> = Rc::default();
+    let change: Rc<RefCell<Option<cf_ledger::FeatureChange>>> = Rc::default();
+    let carries: Rc<RefCell<Vec<String>>> = Rc::default();
+    let opening_refusal: Rc<RefCell<Option<cf_base::refusal::Refusal>>> = Rc::default();
+    let opens = (
+        Rc::clone(&ledger),
+        Rc::clone(&openings),
+        Rc::clone(&opening_refusal),
+        Rc::clone(&carries),
+    );
     let ordinary_specs: Rc<RefCell<Option<String>>> = Rc::default();
     let context = Rc::new(Context {
         ledger,
@@ -327,6 +349,74 @@ pub fn scene() -> Scene {
                 })
             })
         }),
+        copies_because: {
+            let because = Rc::clone(&no_copy_because);
+            Rc::new(move |_| {
+                let because = because.borrow().clone();
+                Box::pin(async move { Ok(because) })
+            })
+        },
+        // The scene's engine makes no copy: it writes the rows.
+        opening: Rc::new(move |project, feature| {
+            let (ledger, asked, refusal, carries) = (
+                Rc::clone(&opens.0),
+                Rc::clone(&opens.1),
+                Rc::clone(&opens.2),
+                Rc::clone(&opens.3),
+            );
+            Box::pin(async move {
+                asked.borrow_mut().push(feature.clone());
+                if let Some(refusal) = refusal.borrow().clone() {
+                    return Err(refusal);
+                }
+                let opened =
+                    ledger
+                        .borrow_mut()
+                        .open_feature(project, &feature)
+                        .map_err(|failed| match failed {
+                            cf_ledger::LedgerError::Refused(refusal) => refusal,
+                            other => cf_base::refusal::Refusal::with_status(
+                                "ledger-failed",
+                                other.to_string(),
+                                500,
+                            ),
+                        });
+                let carried = carries.borrow().clone();
+                if let (Ok(task), false) = (&opened, carried.is_empty()) {
+                    let mut ledger = ledger.borrow_mut();
+                    let copy = ledger
+                        .copies(project)
+                        .unwrap()
+                        .into_iter()
+                        .find(|copy| copy.task_number == task.number)
+                        .unwrap()
+                        .id;
+                    ledger
+                        .copy_named(
+                            copy,
+                            &cf_ledger::Named {
+                                folder: "/copies/T".to_owned(),
+                                branch: "cf/T".to_owned(),
+                                base: "abc".to_owned(),
+                            },
+                        )
+                        .unwrap();
+                    let carried: Vec<cf_ledger::Carried> = carried
+                        .into_iter()
+                        .map(|path| cf_ledger::Carried { path, sha256: None })
+                        .collect();
+                    ledger.copy_made(copy, &carried).unwrap();
+                }
+                opened
+            })
+        }),
+        counting: {
+            let change = Rc::clone(&change);
+            Rc::new(move |_, _| {
+                let change = change.borrow().clone();
+                Box::pin(async move { Ok(change) })
+            })
+        },
         held: {
             let finishings = Rc::clone(&finishings);
             Rc::new(move |participant| {
@@ -361,6 +451,11 @@ pub fn scene() -> Scene {
         changes,
         finishings,
         specs_folder,
+        no_copy_because,
+        openings,
+        change,
+        carries,
+        opening_refusal,
         ordinary_specs,
         project,
         chief,

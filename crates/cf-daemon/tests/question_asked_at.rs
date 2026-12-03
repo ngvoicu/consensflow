@@ -47,6 +47,9 @@ fn into_context(w: World) -> (Context, tempfile::TempDir) {
         kick: Rc::new(|| {}),
         changed: Rc::new(|| {}),
         finish: Rc::new(|_, _, _| panic!("unused finish")),
+        copies_because: Rc::new(|_| Box::pin(async { Ok(None) })),
+        opening: Rc::new(|_, _| panic!("unused opening")),
+        counting: Rc::new(|_, _| Box::pin(async { Ok(None) })),
         held: Rc::new(|_| None),
         closing: Default::default(),
         log: Rc::new(Log::new(dir.path())),
@@ -509,6 +512,7 @@ async fn q1_a_migrated_idle_window_asks_taskless_after_its_preupdate_cancel() {
     w.deliver(brief);
     w.ledger.cancel_task(p, task, "human").unwrap();
     w.edit(|db| {
+        cf_ledger::testing::undo_migration_0051(db).expect("0051 undone");
         cf_ledger::testing::undo_migration_0050(db).expect("0050 undone");
         cf_ledger::testing::undo_migration_0049(db).expect("0049 undone");
         cf_ledger::testing::undo_migration_0048(db).expect("0048 undone");
@@ -611,6 +615,7 @@ async fn q1_an_idle_question_stays_the_sessions_when_the_next_tasks_brief_arrive
     w.deliver(old);
     w.ledger.cancel_task(p, task, "human").unwrap();
     w.edit(|db| {
+        cf_ledger::testing::undo_migration_0051(db).expect("0051 undone");
         cf_ledger::testing::undo_migration_0050(db).expect("0050 undone");
         cf_ledger::testing::undo_migration_0049(db).expect("0049 undone");
         cf_ledger::testing::undo_migration_0048(db).expect("0048 undone");

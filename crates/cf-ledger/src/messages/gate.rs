@@ -149,14 +149,50 @@ pub(crate) fn decline_message(
         if message.kind == "task" {
             if let Some(task) = &task {
                 let requester = store.participant_row(task.requester_id)?.handle;
+                // Read before the cancel takes the brief away. A handed feature's owner that
+                // was given it hears of the end too; a held brief's title is its author's.
+                let held = crate::features::brief_held(store, task)?;
+                let owner = if crate::features::is_feature(store, task.id)?
+                    && crate::features::owner_was_given(store, task)?
+                {
+                    Some(crate::features::owner_of(store, task)?.handle)
+                        .filter(|owner| *owner != requester && owner != by)
+                } else {
+                    None
+                };
                 let off = call_off(store, message.project_id, task.number, by, Ending::Declined)?;
                 let lead = format!(
                     "@{by} declined T-{} ({}). It is cancelled.",
                     task.number, task.title
                 );
                 word = format!("{lead}{}", off.dropped.said_to(&requester));
+                let untitled = if held {
+                    format!("@{by} declined T-{}. It is cancelled.", task.number)
+                } else {
+                    lead
+                };
+                let mut others: Vec<&str> = vec![by, &requester];
+                if let Some(owner) = &owner {
+                    let declined = format!(
+                        "@{by} declined what @{requester} sent you on T-{}. It is cancelled.{}",
+                        task.number,
+                        off.dropped.said_to(owner)
+                    );
+                    send(
+                        store,
+                        message.project_id,
+                        &Sent {
+                            to: owner,
+                            task: Some(task.number),
+                            body: &declined,
+                            kind: "note",
+                            ..Sent::default()
+                        },
+                    )?;
+                    others.push(owner);
+                }
                 off.dropped
-                    .tell_the_others(store, task, &lead, &[by, &requester])?;
+                    .tell_the_others(store, task, &untitled, &others)?;
                 told = Some(requester);
             }
         }

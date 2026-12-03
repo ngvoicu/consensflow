@@ -648,12 +648,13 @@ fn a_ledger_with_holds_from_before_the_column_gains_it_null_keeps_every_row_and_
     ledger.close().unwrap();
     // As the build before 0048 left it.
     let raw = rusqlite::Connection::open(&file).unwrap();
+    cf_ledger::testing::undo_migration_0051(&raw).expect("0051 undone");
     cf_ledger::testing::undo_migration_0050(&raw).expect("0050 undone");
     cf_ledger::testing::undo_migration_0049(&raw).expect("0049 undone");
     cf_ledger::testing::undo_migration_0048(&raw).unwrap();
     raw.execute_batch(&format!(
         "PRAGMA user_version = {}",
-        cf_ledger::SCHEMA_VERSION - 3
+        cf_ledger::SCHEMA_VERSION - 4
     ))
     .unwrap();
     let rows = |db: &rusqlite::Connection| -> Vec<String> {
@@ -661,7 +662,7 @@ fn a_ledger_with_holds_from_before_the_column_gains_it_null_keeps_every_row_and_
         for table in ["participant", "event", "project", "task", "message"] {
             let columns: Vec<String> = db
                 .prepare(&format!(
-                    "SELECT name FROM pragma_table_info('{table}') WHERE name NOT IN ('out_form', 'added_by_id') ORDER BY cid"
+                    "SELECT name FROM pragma_table_info('{table}') WHERE name NOT IN ('out_form', 'added_by_id', 'copy_id', 'here', 'brought_head', 'brought_into', 'brought_at', 'of_task', 'feature_id', 'copies', 'build_folders') ORDER BY cid"
                 ))
                 .unwrap()
                 .query_map([], |row| row.get(0))

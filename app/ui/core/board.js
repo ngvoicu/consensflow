@@ -675,6 +675,12 @@ function sessionsNote(lane, board) {
 /** "T-3, T-4": task numbers in a sentence. */
 const taskNumbers = (numbers) => numbers.map((number) => `T-${number}`).join(', ')
 
+/** What a task waits for before a window is given it: the tasks it needs, and the copy of
+ * the handed feature it is under while that is not made. Each ends with its " · ". */
+const waits = (task) =>
+  (task.blockedBy.length === 0 ? '' : `blocked by ${taskNumbers(task.blockedBy)} · `) +
+  (task.awaitsCopy ? `waits for T-${task.awaitsCopy}'s copy · ` : '')
+
 /**
  * Where a task is going or came from, on its card; what it waits for first. A task held until
  * a time is held for a quota, an account or a busy model, which look alike by their time and
@@ -683,10 +689,7 @@ const taskNumbers = (numbers) => numbers.map((number) => `T-${number}`).join(', 
  */
 function route(task, busy = null) {
   if (task.assignee === null) {
-    const waitsFor = `for ${aPool(task)}`
-    return task.blockedBy.length === 0
-      ? waitsFor
-      : `blocked by ${taskNumbers(task.blockedBy)} · ${waitsFor}`
+    return `${waits(task)}for ${aPool(task)}`
   }
   if (task.state === 'paused' && task.heldUntil) {
     const busyHold = busy !== null && Date.parse(task.heldUntil) <= Date.parse(busy)
@@ -700,9 +703,7 @@ function route(task, busy = null) {
             : `out of quota until ${backAt(task.heldUntil)}; renewed early? Try its member again now`
     return `${until} · from ${who(task.requester)}`
   }
-  return task.blockedBy.length === 0
-    ? `from ${who(task.requester)}`
-    : `blocked by ${taskNumbers(task.blockedBy)} · from ${who(task.requester)}`
+  return `${waits(task)}from ${who(task.requester)}`
 }
 
 /** What a lane says while what the human typed and did not send holds a message (T-288). */

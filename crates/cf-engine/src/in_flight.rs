@@ -36,7 +36,7 @@ use serde_json::json;
 
 use crate::deliveries::Delivering;
 use crate::delivery_text::{
-    arrival_boundary, arrived_among, delivery_text_beside, is_paste_of, marker_of,
+    arrival_boundary, arrived_among, delivery_text_beside, is_paste_of, marker_of, naming_the_copy,
     tell_at_work_footer,
 };
 use crate::dispatcher::Dispatcher;
@@ -98,6 +98,7 @@ impl Dispatcher {
         };
         let cf = self.cf_for(message)?;
         let mut text = delivery_text_beside(message, carried, &cf, again, told_in);
+        text = self.with_its_copy(message.id, text)?;
         // The chief's tell sent while its task's window was at work says it stops nothing.
         if let Some(number) = message.task_number.filter(|_| carried.is_empty()) {
             let ledger = self.seams.ledger.borrow();
@@ -128,6 +129,16 @@ impl Dispatcher {
             ));
         }
         Ok(text)
+    }
+
+    /// `text`, message `message` as it is pasted, naming the copy where it is the first
+    /// delivery into one.
+    pub(crate) fn with_its_copy(&self, message: i64, text: String) -> Result<String, EngineError> {
+        let copy = self.seams.ledger.borrow().copy_words(message)?;
+        Ok(match copy {
+            Some(copy) => naming_the_copy(&text, &copy),
+            None => text,
+        })
     }
 
     /// Once, at start: what was on its way to a window when the previous process

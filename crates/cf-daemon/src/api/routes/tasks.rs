@@ -113,10 +113,13 @@ pub(super) async fn create(
     }
     let body = request.json().await?;
     if body.contains_key("plan") {
-        return create_plan(context, caller, &body);
+        return create_plan(context, caller, &body).await;
     }
     if body.contains_key("action") {
         return decide(context, caller, &body);
+    }
+    if body.get("openFeature") == Some(&Value::Bool(true)) {
+        return open_feature(context, caller, &body).await;
     }
     // `Number(body.after)`, read before anything is asked of the ledger.
     let after = match body.get("after") {
@@ -125,7 +128,7 @@ pub(super) async fn create(
         })?),
         None => None,
     };
-    let given = NewTask::from_json(&given(caller, &body, after)?)?;
+    let mut given = NewTask::from_json(&given(caller, &body, after)?)?;
     // A follow-up on a task that is no whole number names none: the ledger
     // would say so once it had checked what it checks first, as `from_json` has.
     if let Some(number) = after.filter(|number| whole(*number).is_none()) {
@@ -138,6 +141,11 @@ pub(super) async fn create(
                 caller.project.id
             ),
         ));
+    }
+    if given.handed {
+        // A feature the chief hands is as one its owner opens: the record says why where
+        // the project can have no copy.
+        given.no_copy_because = (context.copies_because)(caller.project.id).await?;
     }
     let created = context
         .ledger
@@ -187,6 +195,41 @@ pub(super) async fn create(
     Ok(Answer::created(Value::Object(answer)))
 }
 
+/// `cf feature open`: a feature the caller opens as its own.
+async fn open_feature(
+    context: &Context,
+    caller: &Caller,
+    body: &Map<String, Value>,
+) -> Result<Answer, Failure> {
+    let text = |name: &str| body.get(name).and_then(Value::as_str).map(str::to_owned);
+    let handle = caller.participant.handle.clone();
+    let no_copy_because = (context.copies_because)(caller.project.id).await?;
+    let opened = (context.opening)(
+        caller.project.id,
+        cf_ledger::NewFeature {
+            owner: handle.clone(),
+            requester: handle,
+            title: text("title"),
+            brief: text("body").unwrap_or_default(),
+            no_copy_because,
+        },
+    )
+    .await;
+    // A refusal too may have written: a feature that failed in its making is on the board.
+    (context.kick)();
+    let task = opened?;
+    // Its opening is its first delivery: the answer names what a commit must not take.
+    let carried = context
+        .ledger
+        .borrow()
+        .feature_carried(caller.project.id, task.number)?;
+    let mut answer = json!({ "task": value(&TaskSummary::from(&task))? });
+    if !carried.is_empty() {
+        answer["carried"] = json!(carried);
+    }
+    Ok(Answer::created(answer))
+}
+
 /// Put a section's name in every refusal without changing its code or status.
 fn in_section(name: &str, error: Failure) -> Failure {
     match error {
@@ -200,7 +243,7 @@ fn in_section(name: &str, error: Failure) -> Failure {
 
 /// Parse and validate each section as one ordinary task. Named references are
 /// held for the ledger, which resolves them inside the transaction.
-fn create_plan(
+async fn create_plan(
     context: &Context,
     caller: &Caller,
     body: &Map<String, Value>,
@@ -286,7 +329,7 @@ fn create_plan(
         };
         plan.push(parse().map_err(|error| in_section(name, error))?);
     }
-    let (plan, asked): (Vec<PlanTask>, Vec<Value>) = plan.into_iter().unzip();
+    let (mut plan, asked): (Vec<PlanTask>, Vec<Value>) = plan.into_iter().unzip();
     // Hash both what the server will create and the optional fingerprint of the
     // source file, so a key cannot silently substitute different task fields.
     let encoded = serde_json::to_vec(&json!({ "plan": sections, "source": body.get("source") }))
@@ -309,6 +352,12 @@ fn create_plan(
             for (section, asked) in plan.iter().zip(&asked) {
                 NewTask::check_plan_section(asked)
                     .map_err(|error| in_section(&section.name, error.into()))?;
+            }
+            if plan.iter().any(|section| section.task.handed) {
+                let because = (context.copies_because)(caller.project.id).await?;
+                for section in plan.iter_mut().filter(|section| section.task.handed) {
+                    section.task.no_copy_because.clone_from(&because);
+                }
             }
             context
                 .ledger
@@ -455,10 +504,75 @@ fn decide(
 fn given(caller: &Caller, body: &Map<String, Value>, after: Option<f64>) -> Result<Value, Failure> {
     let handle = &caller.participant.handle;
     let flag = |name: &str| body.get(name) == Some(&Value::Bool(true));
+    // A field that places the task and holds no value would send it somewhere else.
+    for name in ["feature", "of"] {
+        if body
+            .get(name)
+            .is_some_and(|value| value.as_i64().is_none_or(|number| number < 1))
+        {
+            return Err(Failure::refuse(
+                400,
+                "invalid-task",
+                format!("{name} is a task number"),
+            ));
+        }
+    }
+    let lead = match body.get("lead") {
+        None => None,
+        Some(Value::String(lead)) if !lead.trim_start_matches('@').is_empty() => Some(lead),
+        Some(_) => {
+            return Err(Failure::refuse(
+                400,
+                "invalid-lead",
+                "lead is a lead's name",
+            ))
+        }
+    };
+    // A handed feature takes no role and nothing of one: said before a role is asked, with
+    // every flag to leave out at once.
+    if lead.is_some() {
+        let mut beside: Vec<&str> = cf_ledger::roles::asked(flag)
+            .into_iter()
+            .filter_map(|role| role.switch)
+            .collect();
+        for (name, switch) in [
+            ("self", "--self"),
+            ("tier", "--tier"),
+            ("purpose", "--purpose"),
+            ("after", "--after"),
+            ("feature", "--feature"),
+            ("of", "--of"),
+        ] {
+            let given = if name == "self" {
+                flag(name)
+            } else {
+                body.contains_key(name)
+            };
+            if given {
+                beside.push(switch);
+            }
+        }
+        if !beside.is_empty() {
+            return Err(Failure::refuse(
+                400,
+                "lead-takes-new-work",
+                cf_ledger::lead_takes_new_work(&beside),
+            ));
+        }
+    }
     let asked = cf_ledger::asked_role(body)?;
     let mut task = Map::new();
     task.insert("from".to_owned(), json!(handle));
+    // `--lead` hands a new feature to a lead: it takes a brief, and nothing of a role.
+    if let Some(lead) = lead {
+        task.insert(
+            "to".to_owned(),
+            json!(lead.strip_prefix('@').unwrap_or(lead)),
+        );
+        task.insert("handedFeature".to_owned(), Value::Bool(true));
+    }
     match after {
+        _ if lead.is_some() => {}
         Some(number) => {
             task.insert("after".to_owned(), json!(whole(number).unwrap_or(0)));
             if let Some(role) = asked {
@@ -480,7 +594,7 @@ fn given(caller: &Caller, body: &Map<String, Value>, after: Option<f64>) -> Resu
             }
         }
     }
-    for name in ["body", "needs", "before"] {
+    for name in ["body", "needs", "before", "feature", "of"] {
         if let Some(asked) = body.get(name) {
             task.insert(name.to_owned(), asked.clone());
         }

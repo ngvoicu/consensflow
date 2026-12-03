@@ -130,9 +130,9 @@ runs = ["devin-round-engine-folder"]
 platforms = ["macos", "linux"]
 
 [[plant.edit]]
-file = "crates/cf-engine/src/windows.rs"
-find = '''            cwd: workspace(project),'''
-replace = '''            cwd: project.directory.clone(),'''
+file = "crates/cf-engine/src/copies.rs"
+find = '''    cf_base::file::real_path(std::path::Path::new(&project.directory))'''
+replace = '''    PathBuf::from(&project.directory)'''
 
 [[plant]]
 name = "devin round: a launch is prepared for its project's folder as the project spells it"

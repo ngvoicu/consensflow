@@ -1,0 +1,479 @@
+# Leads step 16 (T-2484): the copy's rows and the feature's (migration 0051) and who works where:
+# each plant is a bug the test it names was written for.
+
+[[plant]]
+name = "leads copies: a session is not given the copy chosen for it"
+meant = "two_workers_tasks_get_two_copies_each_with_its_session"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "two_workers_tasks_get_two_copies_each_with_its_session"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/staff/sessions.rs"
+find = "            copy,\n            at,\n"
+replace = "            None::<i64>,\n            at,\n"
+
+[[plant]]
+name = "leads copies: the switch gives no copy"
+meant = "two_workers_tasks_get_two_copies_each_with_its_session"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "two_workers_tasks_get_two_copies_each_with_its_session"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "Ok(if switched && task.here == 0 {"
+replace = "Ok(if switched && task.here == 1 {"
+
+[[plant]]
+name = "leads copies: --here is given a copy"
+meant = "a_task_here_an_advisors_a_reviewers_and_the_chiefs_own_step_get_none"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_task_here_an_advisors_a_reviewers_and_the_chiefs_own_step_get_none"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "Ok(if switched && task.here == 0 {"
+replace = "Ok(if switched {"
+
+[[plant]]
+name = "leads copies: --of is not read"
+meant = "of_another_task_a_session_works_in_its_copy_and_only_a_writer_has_work_to_bring_in"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "of_another_task_a_session_works_in_its_copy_and_only_a_writer_has_work_to_bring_in"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "    if let Some(of) = task.of_task {"
+replace = "    if let Some(of) = task.of_task.filter(|_| false) {"
+
+[[plant]]
+name = "leads copies: a review brings in the copy it reads"
+meant = "of_another_task_a_session_works_in_its_copy_and_only_a_writer_has_work_to_bring_in"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "of_another_task_a_session_works_in_its_copy_and_only_a_writer_has_work_to_bring_in"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "    if !roles::find(&window.role).is_some_and(|role| role.own_copy) {"
+replace = "    if roles::find(&window.role).is_none() {"
+
+[[plant]]
+name = "leads copies: an integrator brings in the feature's own copy"
+meant = "under_a_feature_every_other_window_is_the_features_folder_with_nothing_to_bring_in"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "under_a_feature_every_other_window_is_the_features_folder_with_nothing_to_bring_in"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "    Ok((!a_features).then_some(copy))"
+replace = "    let _ = a_features;\n    Ok(Some(copy))"
+
+[[plant]]
+name = "leads copies: an integrator takes a copy under a feature"
+meant = "under_a_feature_every_other_window_is_the_features_folder_with_nothing_to_bring_in"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "under_a_feature_every_other_window_is_the_features_folder_with_nothing_to_bring_in"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "            if !role.own_copy || role.works_on_the_feature {"
+replace = "            if !role.own_copy {"
+
+[[plant]]
+name = "leads copies: a copy under a feature is brought into the project"
+meant = "under_a_feature_a_writers_copy_starts_from_the_features_and_is_brought_into_it"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "under_a_feature_a_writers_copy_starts_from_the_features_and_is_brought_into_it"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "                start_from: row(store, feature)?.branch,\n                into: Some(feature),"
+replace = "                start_from: row(store, feature)?.branch,\n                into: None,"
+
+[[plant]]
+name = "leads copies: a task given again is brought into the project"
+meant = "under_a_feature_a_writers_copy_starts_from_the_features_and_is_brought_into_it"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "under_a_feature_a_writers_copy_starts_from_the_features_and_is_brought_into_it"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "            start_from: old.branch,\n            into: old.into,"
+replace = "            start_from: old.branch,\n            into: None,"
+
+[[plant]]
+name = "leads copies: a task given again starts anew"
+meant = "a_task_given_again_gets_a_new_copy_from_the_old_ones_branch"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_task_given_again_gets_a_new_copy_from_the_old_ones_branch"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "            from: Some(before),\n            start_from: old.branch,"
+replace = "            from: None,\n            start_from: None,"
+
+[[plant]]
+name = "leads copies: an unmade copy's pinned base is forgotten"
+meant = "released_before_any_launch_it_starts_where_the_old_one_would_have"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "released_before_any_launch_it_starts_where_the_old_one_would_have"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "start_from: old.base.or(old.start_from),"
+replace = "start_from: old.start_from.clone(),"
+
+[[plant]]
+name = "leads copies: a follow-up names no copy to bring in"
+meant = "a_follow_up_a_reopen_and_the_switch_turned_off_keep_the_sessions_copy"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_follow_up_a_reopen_and_the_switch_turned_off_keep_the_sessions_copy"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/giving.rs"
+find = "                work,\n                of.map"
+replace = "                None::<i64>,\n                of.map"
+
+[[plant]]
+name = "leads copies: a new task's need is not held to the copy"
+meant = "a_follow_up_cannot_need_work_of_another_copy_and_nothing_is_written"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_follow_up_cannot_need_work_of_another_copy_and_nothing_is_written"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/giving.rs"
+find = "            require_need_in_reach(store, task_id, need.id)?;\n"
+replace = ""
+
+[[plant]]
+name = "leads copies: a task that comes before is not held to it"
+meant = "an_edit_and_a_task_that_comes_before_are_held_to_it"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "an_edit_and_a_task_that_comes_before_are_held_to_it"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/giving.rs"
+find = "            require_need_in_reach(store, waits.id, task_id)?;\n"
+replace = ""
+
+[[plant]]
+name = "leads copies: an edit is not held to it"
+meant = "a_task_of_a_copy_is_held_to_it_while_it_is_still_on_the_board"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_task_of_a_copy_is_held_to_it_while_it_is_still_on_the_board"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/editing.rs"
+find = "    require_need_in_reach(store, task, needs)\n"
+replace = "    Ok(())\n"
+
+[[plant]]
+name = "leads copies: a need that will get its own copy is taken"
+meant = "a_need_that_will_get_its_own_copy_is_refused_too"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_need_that_will_get_its_own_copy_is_refused_too"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "Some(Place::New(copy)) => copy.into == Some(held),"
+replace = "Some(Place::New(_)) => true,"
+
+[[plant]]
+name = "leads copies: a need of another copy is taken"
+meant = "a_follow_up_cannot_need_work_of_another_copy_and_nothing_is_written"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_follow_up_cannot_need_work_of_another_copy_and_nothing_is_written"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "Some(Place::Existing(copy)) => copy == held || row(store, copy)?.into == Some(held),"
+replace = "Some(Place::Existing(_)) => true,"
+
+[[plant]]
+name = "leads copies: any copy not made yet is held to nothing"
+meant = "a_follow_up_cannot_need_work_of_another_copy_and_nothing_is_written"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_follow_up_cannot_need_work_of_another_copy_and_nothing_is_written"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "Ok((held.made || held.task_number != task.number).then_some(copy))"
+replace = "Ok(held.made.then_some(copy))"
+
+[[plant]]
+name = "leads copies: a copy made again still reads removed"
+meant = "a_copy_is_made_only_once_named_and_again_where_its_folder_went"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_copy_is_made_only_once_named_and_again_where_its_folder_went"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "carried_ever = ?, removed_at = NULL"
+replace = "carried_ever = ?"
+
+[[plant]]
+name = "leads copies: a copy is made before it is named"
+meant = "a_copy_is_made_only_once_named_and_again_where_its_folder_went"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_copy_is_made_only_once_named_and_again_where_its_folder_went"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "        if before.named_at.is_none() {"
+replace = "        if before.id != id {"
+
+[[plant]]
+name = "leads copies: carried paths stop at the copy itself"
+meant = "carried_paths_are_a_copys_and_those_of_every_copy_it_started_from"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "carried_paths_are_a_copys_and_those_of_every_copy_it_started_from"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "        next = copy.from_copy_id;"
+replace = "        next = None;"
+
+[[plant]]
+name = "leads copies: the chief oversees its own feature"
+meant = "a_feature_with_no_branch_says_why_and_the_chiefs_own_is_overseen_by_the_person"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_feature_with_no_branch_says_why_and_the_chiefs_own_is_overseen_by_the_person"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/views.rs"
+find = "AND o.id IS NOT t.assignee_id ORDER BY"
+replace = "ORDER BY"
+
+[[plant]]
+name = "leads copies: an image designer takes a copy"
+meant = "the_writing_roles_take_a_copy_and_the_integrator_works_on_the_feature"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--lib", "the_writing_roles_take_a_copy_and_the_integrator_works_on_the_feature"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/roles.rs"
+find = "    image_agent: true,\n    changes_files: true,\n    own_copy: false,"
+replace = "    image_agent: true,\n    changes_files: true,\n    own_copy: true,"
+
+[[plant]]
+name = "leads copies: a session changes folder"
+meant = "a_sessions_copy_is_never_changed_given_or_taken"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_sessions_copy_is_never_changed_given_or_taken"]]
+[[plant.edit]]
+file = "crates/cf-ledger/migrations/0051.sql"
+find = "  WHEN NEW.copy_id IS NOT OLD.copy_id\n  BEGIN"
+replace = "  WHEN NEW.copy_id IS NOT OLD.copy_id AND OLD.copy_id IS NULL\n  BEGIN"
+
+[[plant]]
+name = "leads copies: a named copy's base changes"
+meant = "a_copy_is_named_once_and_keeps_where_it_is_brought_into"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_copy_is_named_once_and_keeps_where_it_is_brought_into"]]
+[[plant.edit]]
+file = "crates/cf-ledger/migrations/0051.sql"
+find = "BEFORE UPDATE OF folder, branch, base, named_at ON copy"
+replace = "BEFORE UPDATE OF folder, branch, named_at ON copy"
+
+[[plant]]
+name = "leads copies: a copy's target changes"
+meant = "a_copy_is_named_once_and_keeps_where_it_is_brought_into"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_copy_is_named_once_and_keeps_where_it_is_brought_into"]]
+[[plant.edit]]
+file = "crates/cf-ledger/migrations/0051.sql"
+find = "  WHEN NEW.into_copy_id IS NOT OLD.into_copy_id\n"
+replace = "  WHEN NEW.into_copy_id IS NULL\n"
+
+[[plant]]
+name = "leads copies: a check's words change with its evidence"
+meant = "a_landing_and_a_check_are_kept_as_they_happened"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_landing_and_a_check_are_kept_as_they_happened"]]
+[[plant.edit]]
+file = "crates/cf-ledger/migrations/0051.sql"
+find = "AND NEW.result IS OLD.result AND NEW.by_id IS OLD.by_id AND NEW.words IS OLD.words\n"
+replace = "AND NEW.result IS OLD.result AND NEW.by_id IS OLD.by_id\n"
+
+[[plant]]
+name = "leads copies: a project with an old review cannot be deleted"
+meant = "a_project_with_copies_a_feature_and_a_check_deletes_whole"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_project_with_copies_a_feature_and_a_check_deletes_whole"]]
+[[plant.edit]]
+file = "crates/cf-ledger/migrations/0051.sql"
+find = "WHEN NOT (OLD.evidence_task_id IS NOT NULL AND NEW.evidence_task_id IS NULL"
+replace = "WHEN NOT (0"
+
+[[plant]]
+name = "leads copies: a landing's row is deleted"
+meant = "a_landing_and_a_check_go_only_with_their_feature"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_landing_and_a_check_go_only_with_their_feature"]]
+[[plant.edit]]
+file = "crates/cf-ledger/migrations/0051.sql"
+find = "CREATE TRIGGER feature_landing_stays BEFORE DELETE ON feature_landing\n  WHEN EXISTS"
+replace = "CREATE TRIGGER feature_landing_stays BEFORE DELETE ON feature_landing\n  WHEN NOT EXISTS"
+
+[[plant]]
+name = "leads copies: a check's row is deleted"
+meant = "a_landing_and_a_check_go_only_with_their_feature"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_landing_and_a_check_go_only_with_their_feature"]]
+[[plant.edit]]
+file = "crates/cf-ledger/migrations/0051.sql"
+find = "CREATE TRIGGER feature_check_stays BEFORE DELETE ON feature_check\n  WHEN EXISTS"
+replace = "CREATE TRIGGER feature_check_stays BEFORE DELETE ON feature_check\n  WHEN NOT EXISTS"
+
+[[plant]]
+name = "leads copies: a project's delete reads every task once for each task"
+meant = "a_large_project_with_no_copy_deletes_quickly"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_large_project_with_no_copy_deletes_quickly"]]
+[[plant.edit]]
+file = "crates/cf-ledger/migrations/0051.sql"
+find = "CREATE INDEX task_of_task ON task (of_task) WHERE of_task IS NOT NULL;\n"
+replace = ""
+
+[[plant]]
+name = "leads copies: a session's copy has no index"
+meant = "every_new_reference_has_an_index"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "every_new_reference_has_an_index"]]
+[[plant.edit]]
+file = "crates/cf-ledger/migrations/0051.sql"
+find = "CREATE INDEX participant_copy ON participant (copy_id) WHERE copy_id IS NOT NULL;\n"
+replace = ""
+
+[[plant]]
+name = "leads copies: a copy made again forgets what it carried before"
+meant = "a_copy_made_again_keeps_every_path_it_was_ever_given"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_copy_made_again_keeps_every_path_it_was_ever_given"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "        let mut ever = before.carried_ever;"
+replace = "        let mut ever = Vec::<String>::new();"
+
+[[plant]]
+name = "leads copies: the history of carried paths can be cut"
+meant = "a_copys_history_of_carried_paths_only_grows"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_copys_history_of_carried_paths_only_grows"]]
+[[plant.edit]]
+file = "crates/cf-ledger/migrations/0051.sql"
+find = "WHERE had.value NOT IN (SELECT value FROM json_each(NEW.carried_ever)))"
+replace = "WHERE had.value IS NULL)"
+
+[[plant]]
+name = "leads copies: a landing is replaced"
+meant = "a_landing_and_a_check_are_never_written_over"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_landing_and_a_check_are_never_written_over"]]
+[[plant.edit]]
+file = "crates/cf-ledger/migrations/0051.sql"
+find = "WHEN EXISTS (SELECT 1 FROM feature_landing WHERE id = NEW.id)"
+replace = "WHEN NEW.id IS NULL"
+
+[[plant]]
+name = "leads copies: a check is replaced"
+meant = "a_landing_and_a_check_are_never_written_over"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_landing_and_a_check_are_never_written_over"]]
+[[plant.edit]]
+file = "crates/cf-ledger/migrations/0051.sql"
+find = "WHEN EXISTS (SELECT 1 FROM feature_check WHERE id = NEW.id)"
+replace = "WHEN NEW.id IS NULL"
+
+[[plant]]
+name = "leads copies: a copy is replaced"
+meant = "a_copy_keeps_where_it_starts_from_and_that_it_was_named"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_copy_keeps_where_it_starts_from_and_that_it_was_named"]]
+[[plant.edit]]
+file = "crates/cf-ledger/migrations/0051.sql"
+find = "WHEN EXISTS (SELECT 1 FROM copy WHERE id = NEW.id)"
+replace = "WHEN NEW.id IS NULL"
+
+[[plant]]
+name = "leads copies: a copy's source copy changes"
+meant = "a_copy_keeps_where_it_starts_from_and_that_it_was_named"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_copy_keeps_where_it_starts_from_and_that_it_was_named"]]
+[[plant.edit]]
+file = "crates/cf-ledger/migrations/0051.sql"
+find = "WHEN NEW.from_copy_id IS NOT OLD.from_copy_id OR"
+replace = "WHEN"
+
+[[plant]]
+name = "leads copies: a copy's start changes"
+meant = "a_copy_keeps_where_it_starts_from_and_that_it_was_named"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_copy_keeps_where_it_starts_from_and_that_it_was_named"]]
+[[plant.edit]]
+file = "crates/cf-ledger/migrations/0051.sql"
+find = " OR NEW.start_from IS NOT OLD.start_from\n"
+replace = "\n"
+
+[[plant]]
+name = "leads copies: a naming is taken back"
+meant = "a_copy_keeps_where_it_starts_from_and_that_it_was_named"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_copy_keeps_where_it_starts_from_and_that_it_was_named"]]
+[[plant.edit]]
+file = "crates/cf-ledger/migrations/0051.sql"
+find = "\n        OR NEW.named_at IS NOT OLD.named_at)"
+replace = ")"
+
+[[plant]]
+name = "leads copies: a writer given again returns to the copy it borrowed"
+meant = "a_writer_of_another_tasks_copy_given_again_gets_a_copy_of_its_own"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_writer_of_another_tasks_copy_given_again_gets_a_copy_of_its_own"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "task.copy_id.filter(|_| role.own_copy)"
+replace = "task.copy_id.filter(|_| role.own_copy && task.of_task.is_none())"
+
+[[plant]]
+name = "leads copies: a need from outside the feature is refused at its add"
+meant = "a_need_of_work_outside_the_feature_is_recorded_for_its_launch_to_judge"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_need_of_work_outside_the_feature_is_recorded_for_its_launch_to_judge"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "        if of_it != Some(feature) {"
+replace = "        if of_it.is_none() && of_it == Some(feature) {"
+
+[[plant]]
+name = "leads copies: a feature's own need that goes elsewhere is recorded"
+meant = "a_need_of_work_outside_the_feature_is_recorded_for_its_launch_to_judge"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_need_of_work_outside_the_feature_is_recorded_for_its_launch_to_judge"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "        if of_it != Some(feature) {"
+replace = "        if of_it.is_some() || of_it != Some(feature) {"
+
+[[plant]]
+name = "leads copies: a blank carried path is kept for good"
+meant = "a_copy_is_made_of_paths_that_say_something"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_copy_is_made_of_paths_that_say_something"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "        model::require_text(&file.path, \"a carried path\", MAX_BODY)?;\n"
+replace = "        let _ = file;\n"
+
+[[plant]]
+name = "leads copies: a writer is added --of another feature's folder"
+meant = "a_writer_under_no_feature_cannot_work_of_a_feature_or_a_task_under_one"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_writer_under_no_feature_cannot_work_of_a_feature_or_a_task_under_one"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/giving.rs"
+find = "        require_of_in_feature(store, task_id)?;\n"
+replace = ""
+
+[[plant]]
+name = "leads copies: --of a feature itself is not that feature's"
+meant = "a_writer_under_no_feature_cannot_work_of_a_feature_or_a_task_under_one"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_writer_under_no_feature_cannot_work_of_a_feature_or_a_task_under_one"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "map_or(named.feature_id, |_| Some(named.id));\n    if under != task.feature_id {"
+replace = "map_or(named.feature_id, |_| None);\n    if under != task.feature_id {"
+
+[[plant]]
+name = "leads copies: a reader is held to the writer's --of rule"
+meant = "a_reader_works_of_any_task_and_a_writer_of_one_under_no_feature_as_it_is"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_reader_works_of_any_task_and_a_writer_of_one_under_no_feature_as_it_is"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "role_of(store, &task)?.filter(|role| role.own_copy) else {"
+replace = "role_of(store, &task)? else {"
+
+[[plant]]
+name = "leads copies: an add's --of is not written"
+meant = "a_reader_works_of_any_task_and_a_writer_of_one_under_no_feature_as_it_is"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_reader_works_of_any_task_and_a_writer_of_one_under_no_feature_as_it_is"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/giving.rs"
+find = "of.map(|of| of.id),"
+replace = "of.map(|_| None::<i64>),"
+
+[[plant]]
+name = "leads copies: a write takes a row away to write one"
+meant = "only_the_ledgers_named_operations_write_a_copys_and_a_features_rows"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copy_rows_writers", "only_the_ledgers_named_operations_write_a_copys_and_a_features_rows"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "\"UPDATE copy SET folder = ?,"
+replace = "\"UPDATE OR REPLACE copy SET folder = ?,"
+
+[[plant]]
+name = "leads copies: a write moves a copy's id"
+meant = "only_the_ledgers_named_operations_write_a_copys_and_a_features_rows"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copy_rows_writers", "only_the_ledgers_named_operations_write_a_copys_and_a_features_rows"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "named_at = ? WHERE id = ?\","
+replace = "named_at = ?, id = id WHERE id = ?\","
+
+[[plant]]
+name = "leads copies: a writer is added into its feature's own folder"
+meant = "a_writer_cannot_work_of_what_works_in_its_features_own_folder"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_writer_cannot_work_of_what_works_in_its_features_own_folder"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "    if feature_in(store, folder)?.is_none() {"
+replace = "    if feature_in(store, folder)?.is_none() || folder > 0 {"
+
+[[plant]]
+name = "leads copies: a task that works in the folder is not taken for it"
+meant = "a_writer_cannot_work_of_what_works_in_its_features_own_folder"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_writer_cannot_work_of_what_works_in_its_features_own_folder"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "        None => works_in(store, &named)?,"
+replace = "        None => None,"
+
+[[plant]]
+name = "leads copies: an integrator is kept out of its feature's folder"
+meant = "a_writer_cannot_work_of_what_works_in_its_features_own_folder"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_writer_cannot_work_of_what_works_in_its_features_own_folder"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "    if role.works_on_the_feature {\n        return Ok(());\n    }\n    let folder"
+replace = "    let folder"

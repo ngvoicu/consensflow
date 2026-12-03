@@ -355,9 +355,18 @@ impl Adapter for ClaudeAdapter {
             // None only for a conversation of an empty id, which no ledger holds.
             let invocation = open(Harness::Claude, agent, Some(&session), None)
                 .ok_or_else(|| "a Claude window opens on a session id".to_owned())?;
+            // The window's further folders (a coordinator's project copies): Claude Code is told
+            // of each with `--add-dir`, and asks about it as about any; ConsensFlow answers only
+            // for the folders it adds for the role and Specmint (`added`), so this question is
+            // left to the person.
+            let also = launch
+                .also
+                .iter()
+                .flat_map(|folder| ["--add-dir".to_owned(), (*folder).to_owned()]);
             let mut argv = vec![executable];
             argv.extend(settings);
             argv.extend(role);
+            argv.extend(also);
             argv.extend(invocation.args);
             Ok(Prepared {
                 argv,

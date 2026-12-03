@@ -43,6 +43,7 @@ fn a_window_paused_across_the_migration_is_resumed_finishes_its_task_and_is_deli
     // (Opus 5.5 at high on Claude Code), and its window, named after it.
     context.edit_ledger(|file| {
         let db = rusqlite::Connection::open(file).unwrap();
+        cf_ledger::testing::undo_migration_0051(&db).expect("0051 undone");
         cf_ledger::testing::undo_migration_0050(&db).expect("0050 undone");
         cf_ledger::testing::undo_migration_0049(&db).expect("0049 undone");
         cf_ledger::testing::undo_migration_0048(&db).expect("0048 undone");

@@ -47,6 +47,9 @@ fn into_context(w: World) -> (Context, tempfile::TempDir) {
         kick: Rc::new(|| {}),
         changed: Rc::new(|| {}),
         finish: Rc::new(|_, _, _| panic!("unused finish")),
+        copies_because: Rc::new(|_| Box::pin(async { Ok(None) })),
+        opening: Rc::new(|_, _| panic!("unused opening")),
+        counting: Rc::new(|_, _| Box::pin(async { Ok(None) })),
         held: Rc::new(|_| None),
         closing: Default::default(),
         log: Rc::new(Log::new(dir.path())),
@@ -163,11 +166,27 @@ fn with_a_lead(w: &mut World) -> String {
 /// A task `from` gives the standard workers, at work in a new session of zeus: the task, the
 /// session and its brief.
 fn given_by(w: &mut World, from: &str, gated: bool) -> (i64, String, i64) {
+    // A lead's task that changes files goes under a feature of its own.
+    let feature = from.starts_with("lead-").then(|| {
+        w.ledger
+            .open_feature(
+                w.project,
+                &cf_ledger::NewFeature {
+                    owner: from.into(),
+                    requester: from.into(),
+                    brief: "The site".into(),
+                    ..cf_ledger::NewFeature::default()
+                },
+            )
+            .unwrap()
+            .number
+    });
     let t = w
         .ledger
         .create_task(
             w.project,
             &NewTask {
+                feature,
                 from: from.into(),
                 pool: Some("worker".into()),
                 tier: Some("standard".into()),

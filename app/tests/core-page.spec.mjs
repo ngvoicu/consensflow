@@ -2290,6 +2290,22 @@ test('shows what a task on the board waits for, on its card and in its drawer', 
   await expect(drawer.locator('.drawer-meta')).toContainText('needs T-2 (done), T-6 (open)')
 })
 
+test('says on its card that a task waits for the copy of its feature', async ({ page }) => {
+  const data = model()
+  data.boards[1].open.push(
+    task(7, 'Read the parser', 'open', 'chief', null, 1, {
+      pool: 'reviewer',
+      tier: 'standard',
+      awaitsCopy: 5,
+    }),
+  )
+  data.tasks['1:7'] = { ...data.boards[1].open[1], messages: [] }
+  await open(page, data)
+  await expect(page.locator('button.card[data-task="7"] .card-route')).toHaveText(
+    "waits for T-5's copy · for a standard reviewer",
+  )
+})
+
 test("shows a member out of quota, and a reviewer's review tasks as cards on its row like any task", async ({
   page,
 }) => {
