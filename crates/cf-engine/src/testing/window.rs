@@ -77,9 +77,20 @@ impl FakeWindow {
         seam: String,
         launch: String,
         session: String,
+        directory: &str,
         fake: Rc<FakeAdapter>,
     ) -> Self {
-        let trusts = fake.trusts.borrow().clone();
+        let trusts = fake.trusts.borrow().clone().map(|trusts| {
+            if fake.trusts_own_folder.get() {
+                let named = fake.trusts_own_folder_as.get();
+                Trusts {
+                    folder: named.map_or_else(|| directory.to_owned(), |named| named(directory)),
+                    ..trusts
+                }
+            } else {
+                trusts
+            }
+        });
         Self {
             harness,
             seam,

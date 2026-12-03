@@ -272,6 +272,112 @@ fn a_project_named_in_windows_other_forms_is_trusted_in_its_copy() {
     );
 }
 
+/// The fake's windows ask from now on, `screen` on every screen, as agy's do: a yes trusts the
+/// folder each window was started in, its copy's in a copy; the adapter says it is inside.
+fn asks_of_its_own_folder(world: &World, screen: &str) {
+    world.context.adapter.asks_to_trust_its_own_folder(true);
+    world.context.host.set_snapshot(json!({ "tail": [screen] }));
+}
+
+#[test]
+fn a_question_whose_yes_trusts_exactly_the_copys_own_folder_is_answered() {
+    // agy's dialog asks of the folder it was started in: a yes to the copy this ledger made
+    // for the window trusts no more than the project.
+    let world = world();
+    world.copies_on();
+    asks_of_its_own_folder(&world, TRUST_QUESTION);
+    let record = world.worker_task(None);
+    assert_ne!(world.opened_in(), world.repo, "the window works in a copy");
+    assert!(
+        keys(&record) > 0,
+        "the question for the copy's own folder was not answered"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn the_copys_own_folder_named_through_a_link_is_answered() {
+    // The dialog names the copy through a link of its own beside it: the same folder.
+    let world = world();
+    world.copies_on();
+    asks_of_its_own_folder(&world, TRUST_QUESTION);
+    world
+        .context
+        .adapter
+        .trusts_own_folder_as
+        .set(Some(|folder: &str| {
+            let link = format!("{folder}-by-a-link");
+            std::os::unix::fs::symlink(folder, &link).unwrap();
+            link
+        }));
+    let record = world.worker_task(None);
+    assert!(
+        keys(&record) > 0,
+        "the copy's own folder through a link was not answered"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn the_copys_own_folder_in_windows_other_forms_is_answered() {
+    // Another case and the other slash name the same folder on Windows.
+    let world = world();
+    world.copies_on();
+    asks_of_its_own_folder(&world, TRUST_QUESTION);
+    world
+        .context
+        .adapter
+        .trusts_own_folder_as
+        .set(Some(|folder: &str| {
+            folder.to_uppercase().replace('\\', "/")
+        }));
+    let record = world.worker_task(None);
+    assert!(
+        keys(&record) > 0,
+        "the copy's own folder in another form was not answered"
+    );
+}
+
+#[test]
+fn a_yes_to_the_copies_folder_or_a_folder_beside_or_above_the_copy_is_held() {
+    let world = world();
+    world.copies_on();
+    asks_of_its_own_folder(&world, TRUST_QUESTION);
+    let first = world.worker_task(None);
+    assert!(keys(&first) > 0, "the copy's own folder was not answered");
+    let copy = world.opened_in();
+    let copies = copy.parent().unwrap().to_path_buf();
+    let beside = copies.join("beside");
+    std::fs::create_dir_all(&beside).unwrap();
+    let inside_the_copy = copy.join("deeper");
+    std::fs::create_dir_all(&inside_the_copy).unwrap();
+    for root in [
+        copies.clone(),
+        copies.parent().unwrap().to_path_buf(),
+        beside,
+        // Another copy's folder: the first window's, asked of by a second.
+        copy.clone(),
+        // A folder inside the copy is not the copy's own folder either.
+        inside_the_copy,
+    ] {
+        asks(&world, &root, true, None, TRUST_QUESTION);
+        let record = world.worker_task(None);
+        assert_ne!(
+            world.opened_in(),
+            root,
+            "the window works in a copy of its own"
+        );
+        world.looks_on();
+        assert_eq!(
+            keys(&record),
+            0,
+            "a yes to {} was pressed for a window in {}",
+            root.display(),
+            world.opened_in().display()
+        );
+    }
+}
+
 #[test]
 fn the_grants_in_a_copy_are_answered_as_in_the_projects_folder_and_held_for_another_root() {
     let world = world();

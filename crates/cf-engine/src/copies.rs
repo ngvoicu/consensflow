@@ -231,8 +231,9 @@ impl Dispatcher {
 
     /// The copy `participant`'s window works in, where its session has one this ledger made of
     /// `project`'s repository, and whether a yes that trusts `root` there trusts no more than the
-    /// project's folder: `root` is the project's folder, both as the system names them (D1a
-    /// decision 21; copy-per-task's question 5, the owner's: a copy is trusted as its project is).
+    /// project's folder: `root` is the project's folder, or exactly the copy this ledger made for
+    /// the window, each as the system names them (D1a decision 21; copy-per-task's question 5,
+    /// the owner's: a copy is trusted as its project is).
     /// Any other root is not, whatever the harness's adapter said of it: another repository's,
     /// or a folder above the project's. None where the window works in the project's folder,
     /// whose questions are answered as they always were.
@@ -258,14 +259,21 @@ impl Dispatcher {
         };
         // Read off the engine's thread: a folder that stops answering holds no other window
         // (T-2232). One that cannot be named trusts nothing.
-        let (root, chosen) = (PathBuf::from(root), PathBuf::from(&project.directory));
+        let (root, chosen, own) = (
+            PathBuf::from(root),
+            PathBuf::from(&project.directory),
+            PathBuf::from(&folder),
+        );
         let as_project = carry::apart(&*self.seams.copies, move || {
-            Ok(
-                match (std::fs::canonicalize(root), std::fs::canonicalize(chosen)) {
-                    (Ok(root), Ok(chosen)) => root == chosen,
-                    _ => false,
-                },
-            )
+            let Ok(root) = std::fs::canonicalize(root) else {
+                return Ok(false);
+            };
+            // The project's folder, or exactly this window's own copy (a harness whose yes
+            // trusts the folder it was started in, as agy's does): neither is wider than the
+            // project. A folder above, beside or inside the copy, or another copy, is not.
+            Ok([chosen, own]
+                .into_iter()
+                .any(|folder| std::fs::canonicalize(folder).is_ok_and(|folder| folder == root)))
         })
         .await
         .unwrap_or(false);

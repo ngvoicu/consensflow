@@ -387,6 +387,11 @@ pub struct FakeAdapter {
     /// where its harness may ask one ([`FakeAdapter::asks_to_trust`]): none, as an
     /// adapter that never asks, which the fake of Node's suite was.
     pub trusts: RefCell<Option<Trusts>>,
+    /// A yes to its windows' question trusts each window's own folder, the one it was launched
+    /// in, as agy's does ([`FakeAdapter::asks_to_trust_its_own_folder`]): not `trusts`' folder.
+    pub trusts_own_folder: Cell<bool>,
+    /// How the window's own folder is named in its question, where not as the launch gave it.
+    pub trusts_own_folder_as: Cell<Option<fn(&str) -> String>>,
     /// The readings of the windows opened from now on say the record each item
     /// is of: every harness's but Devin's, whose items are its store's.
     pub says_places: Cell<bool>,
@@ -425,11 +430,20 @@ impl FakeAdapter {
     /// in its `.mcp.json`, which the dialog of new servers asks of with the project's
     /// ([`TRUST_SERVERS`](super::TRUST_SERVERS)).
     pub fn asks_to_trust_below(&self, folder: &str, inside: bool, servers_above: Option<&str>) {
+        self.trusts_own_folder.set(false);
+        self.trusts_own_folder_as.set(None);
         *self.trusts.borrow_mut() = Some(Trusts {
             folder: folder.to_owned(),
             inside,
             servers_above: servers_above.map(str::to_owned),
         });
+    }
+
+    /// The same, a yes trusting the window's own folder, whatever it is, as agy's does:
+    /// its dialog asks of the folder it was started in, a copy's folder in a copy.
+    pub fn asks_to_trust_its_own_folder(&self, inside: bool) {
+        self.asks_to_trust("", inside);
+        self.trusts_own_folder.set(true);
     }
 
     pub fn new(recorder: Recorder) -> Rc<Self> {
@@ -498,6 +512,8 @@ impl FakeAdapter {
             forgets_first_messages: Cell::new(false),
             resumes_records: Cell::new(false),
             trusts: RefCell::new(None),
+            trusts_own_folder: Cell::new(false),
+            trusts_own_folder_as: Cell::new(None),
             says_places: Cell::new(true),
             idle_word: Cell::new(true),
             rereads_failures: Cell::new(false),
@@ -1387,6 +1403,7 @@ impl Asked {
             seam,
             id.clone(),
             native.clone(),
+            launch.directory,
             Rc::clone(fake),
         ));
         Box::pin(async move {

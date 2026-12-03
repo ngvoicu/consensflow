@@ -8,8 +8,8 @@ meant = "a_question_in_a_copy_whose_yes_trusts_another_repository_is_held_though
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "trust::tests::copies::a_question_in_a_copy_whose_yes_trusts"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/copies.rs"
-find = "                    (Ok(root), Ok(chosen)) => root == chosen,\n"
-replace = "                    (Ok(_), Ok(_)) => true,\n"
+find = "                .any(|folder| std::fs::canonicalize(folder).is_ok_and(|folder| folder == root)))\n"
+replace = "                .any(|folder| std::fs::canonicalize(folder).is_ok_and(|folder| folder == root) || root.exists()))\n"
 
 [[plant]]
 name = "leads trust: the adapter's inside stands in a copy"
@@ -45,8 +45,12 @@ platforms = ["macos", "linux"]
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "trust::tests::copies::a_project_chosen_through_a_link_is_trusted_in_its_copy"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/copies.rs"
-find = "                match (std::fs::canonicalize(root), std::fs::canonicalize(chosen)) {\n"
-replace = "                match (Ok::<_, ()>(root), Ok::<_, ()>(chosen)) {\n"
+find = "            let Ok(root) = std::fs::canonicalize(root) else {\n"
+replace = "            let Ok(root) = Ok::<_, ()>(root) else {\n"
+[[plant.edit]]
+file = "crates/cf-engine/src/copies.rs"
+find = "                .any(|folder| std::fs::canonicalize(folder).is_ok_and(|folder| folder == root)))\n"
+replace = "                .any(|folder| folder == root))\n"
 
 [[plant]]
 name = "leads trust: a copy's servers dialog is answered with servers above it"
@@ -93,3 +97,33 @@ runs = [["cargo", "test", "--offline", "-p", "cf-harness", "--test", "launch", "
 file = "crates/cf-harness/src/claude/adapter.rs"
 find = "                                .filter(|folder| !trust::in_a_repository(folder))\n"
 replace = ""
+
+# The window's own copy (T-2546): a harness whose yes trusts the folder it was started in, as agy's
+# does, is answered for exactly the copy this ledger made for the window, and for nothing beside it.
+
+[[plant]]
+name = "leads trust: a yes to the window's own copy is held"
+meant = "a_question_whose_yes_trusts_exactly_the_copys_own_folder_is_answered"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "trust::tests::copies::a_question_whose_yes_trusts_exactly_the_copys_own_folder_is_answered"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies.rs"
+find = "            Ok([chosen, own]\n"
+replace = "            Ok([chosen]\n"
+
+[[plant]]
+name = "leads trust: a folder inside the copy is taken for the copy"
+meant = "a_yes_to_the_copies_folder_or_a_folder_beside_or_above_the_copy_is_held"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "trust::tests::copies::a_yes_to_the_copies_folder_or_a_folder_beside_or_above_the_copy_is_held"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies.rs"
+find = "                .any(|folder| std::fs::canonicalize(folder).is_ok_and(|folder| folder == root)))\n"
+replace = "                .any(|folder| std::fs::canonicalize(folder).is_ok_and(|folder| root.starts_with(&folder))))\n"
+
+[[plant]]
+name = "leads trust: any copy in the copies folder is taken for the window's own"
+meant = "a_yes_to_the_copies_folder_or_a_folder_beside_or_above_the_copy_is_held"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "trust::tests::copies::a_yes_to_the_copies_folder_or_a_folder_beside_or_above_the_copy_is_held"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies.rs"
+find = "                .any(|folder| std::fs::canonicalize(folder).is_ok_and(|folder| folder == root)))\n"
+replace = "                .any(|folder| std::fs::canonicalize(folder).is_ok_and(|folder| folder == root || folder.parent() == root.parent())))\n"
