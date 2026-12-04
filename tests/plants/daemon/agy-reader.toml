@@ -747,11 +747,8 @@ runs = ["agy-window"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/window.rs"
-find = '''    let last = screen.iter().rev().find(|line| !line.trim().is_empty());
-    last.is_some_and(|line| {
-'''
-replace = '''    screen.iter().any(|line| {
-'''
+find = '''    footer.is_some_and(|at| !screen[at + 1..].iter().any(|line| of_a_dialog(line)))'''
+replace = '''    footer.is_some()'''
 
 [[plant]]
 name = "agy reader: agy is not handed the project's folder"
@@ -776,3 +773,24 @@ find = '''                        if !words.trim().is_empty() || answers_a_resul
 '''
 replace = '''                        if !words.trim().is_empty() {
 '''
+
+[[plant]]
+name = "agy reader: a hint line under its box's footer holds a fresh window's first paste"
+meant = "a_hint_line_under_the_footer_of_a_fresh_windows_box_does_not_hold_its_first_paste"
+runs = ["agy-window"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/window.rs"
+find = '''    footer.is_some_and(|at| !screen[at + 1..].iter().any(|line| of_a_dialog(line)))'''
+replace = '''    footer.is_some_and(|at| screen[at + 1..].iter().all(|line| line.trim().is_empty()))'''
+
+[[plant]]
+name = "agy reader: a dialog drawn under its box's footer lets a fresh window's first paste go"
+meant = "a_hint_line_under_the_footer_of_a_fresh_windows_box_does_not_hold_its_first_paste"
+runs = ["agy-window"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/window.rs"
+find = '''    line.trim_start().starts_with('>') || line.contains(DIALOG_SIGN)'''
+replace = '''    let _ = line;
+    false'''

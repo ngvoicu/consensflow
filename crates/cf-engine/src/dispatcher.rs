@@ -941,6 +941,8 @@ impl Dispatcher {
                 projects.push(project);
             }
         }
+        // What its window has not taken for long is told from the ledger, whatever its step does.
+        self.tell_untaken(&projects)?;
         let mut steps = Vec::new();
         for project in projects {
             // One with no window and nothing on its way or in its hands is not stepped.
@@ -962,7 +964,9 @@ impl Dispatcher {
                 // Boxed where it is made: a step holds every wait below it, and
                 // moved by value through the hold it filled the stack.
                 let step = Box::pin(async move { this.step(&at, &who).await });
-                if let Some(begun) = self.try_exclusive(&record, step).await {
+                let begun = self.try_exclusive(&record, step).await;
+                self.skipped(&record, &participant.handle, begun.is_none());
+                if let Some(begun) = begun {
                     steps.push(Step {
                         handle: participant.handle.clone(),
                         record,

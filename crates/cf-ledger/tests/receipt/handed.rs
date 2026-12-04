@@ -402,3 +402,31 @@ fn a_row_handed_with_an_earlier_paste_stays_withdrawn_when_its_carrier_arrives()
 
     assert_eq!(w.states(&[words, note]), ["delivered", "cancelled"]);
 }
+
+/// T-2542: what the pass tells of as untaken are the messages handed to their window and on their
+/// way still: none begun and not handed, none that arrived.
+#[test]
+fn the_messages_handed_and_not_shown_are_those_on_their_way_since_their_hand_over() {
+    let mut w = world();
+    let brief = w.give("zeus", "Parser").message.expect("a brief").id;
+    w.begin(brief);
+    assert!(
+        w.ledger.handed_unshown(w.project).unwrap().is_empty(),
+        "begun is not handed"
+    );
+    assert_eq!(w.ledger.admit(brief, &[]).unwrap(), HandOver::Admitted);
+    let handed = w.ledger.handed_unshown(w.project).unwrap();
+    assert_eq!(
+        handed.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+        [brief]
+    );
+    assert!(
+        handed[0].1 > 0,
+        "when it was handed over, in ms: {handed:?}"
+    );
+    w.confirm(brief);
+    assert!(
+        w.ledger.handed_unshown(w.project).unwrap().is_empty(),
+        "one that arrived is not untaken"
+    );
+}

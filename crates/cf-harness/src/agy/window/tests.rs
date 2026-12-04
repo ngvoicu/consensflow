@@ -266,6 +266,50 @@ fn a_fresh_window_takes_no_paste_until_its_input_box_has_been_drawn() {
     );
 }
 
+/// T-2542: a harness can draw a passing hint under its box's footer (Claude Code 2.1.335 drew
+/// "Image in clipboard · ctrl+v to paste" there). A fresh window whose box and footer are drawn,
+/// with such a line under them, is ready: the hint is no dialog, and no Enter answers it. A
+/// dialog drawn under the footer still holds it.
+#[test]
+fn a_hint_line_under_the_footer_of_a_fresh_windows_box_does_not_hold_its_first_paste() {
+    let home = Home::new();
+    let window = home.window(None);
+    home.hook_said("c-1");
+    assert_eq!(finished(window.started()).unwrap(), Some("c-1".to_owned()));
+    let hinted = [
+        RULE,
+        ">",
+        RULE,
+        "? for shortcuts                 auto · GPT-OSS 120B",
+        "                Image in clipboard · ctrl+v to paste",
+    ];
+    let host = ScriptedHost::default();
+    host.answer("pane.snapshot", [drawn(&hinted)]);
+    assert_eq!(
+        finished(window.ready(&host, &pane())).unwrap(),
+        Readiness::Ready,
+        "{hinted:?}"
+    );
+    let fresh = home.window(None);
+    assert_eq!(finished(fresh.started()).unwrap(), Some("c-1".to_owned()));
+    let covered = [
+        RULE,
+        ">",
+        RULE,
+        "? for shortcuts                 auto · GPT-OSS 120B",
+        "Image in clipboard · ctrl+v to paste",
+        "    [Previous]    >  Done",
+        "  ↑/↓ Navigate · enter Confirm",
+    ];
+    let host = ScriptedHost::default();
+    host.answer("pane.snapshot", [drawn(&covered)]);
+    assert_eq!(
+        finished(fresh.ready(&host, &pane())).unwrap(),
+        Readiness::Held(Held::Because(HOLD_UNDRAWN.to_owned())),
+        "{covered:?}"
+    );
+}
+
 /// T-1903, 7 (T-1906): a delivery is one paste and nothing else asked of the pane: the box is
 /// never read, so words drawn in it (a paste's own, a human's) never turn it into a second paste,
 /// and the window says it is handed a message once.
