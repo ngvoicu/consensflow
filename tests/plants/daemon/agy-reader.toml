@@ -15,6 +15,18 @@ agy-dispatcher = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "di
 agy-launch = ["cargo", "test", "--offline", "-p", "cf-harness", "--test", "launch", "agy::"]
 
 [[plant]]
+name = "agy reader: a child agent changes the window conversation"
+meant = "a_child_conversations_stop_does_not_switch_the_window"
+runs = ["agy-window"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/window.rs"
+find = '''            if root.is_some_and(|root| root != id) {
+                return None;
+            }'''
+replace = '''            let _ = root;'''
+
+[[plant]]
 name = "agy reader: a Stop that says agy continues ends a turn"
 meant = "only_a_stop_that_names_the_turns_message_in_this_conversation_ends_it"
 runs = ["agy-record"]

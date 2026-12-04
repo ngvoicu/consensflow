@@ -1,6 +1,22 @@
 use super::*;
 
 #[test]
+fn a_child_conversations_stop_does_not_switch_the_window() {
+    let events = concat!(
+        "{\"event\":\"SessionStart\",\"payload\":{\"conversationId\":\"root\",\"rootConversationId\":\"root\"}}\n",
+        "{\"event\":\"PreInvocation\",\"payload\":{\"conversationId\":\"root\",\"rootConversationId\":\"root\"}}\n",
+        "{\"event\":\"Stop\",\"payload\":{\"conversationId\":\"child\",\"rootConversationId\":\"root\",\"lastUserInput\":\"\",\"fullyIdle\":true}}\n",
+    );
+    assert_eq!(latest_in(events).as_deref(), Some("root"));
+    let child_then_new = format!(
+        "{events}{{\"event\":\"SessionStart\",\"payload\":{{\"conversationId\":\"new\",\"rootConversationId\":\"new\"}}}}\n"
+    );
+    assert_eq!(latest_in(&child_then_new).as_deref(), Some("new"));
+    let child_only = "{\"event\":\"Stop\",\"payload\":{\"conversationId\":\"child\",\"rootConversationId\":\"root\"}}";
+    assert_eq!(conversation_in(child_only), None);
+}
+
+#[test]
 fn the_conversation_is_the_first_an_event_names_at_its_top_or_in_its_payload() {
     assert_eq!(conversation_in(""), None);
     assert_eq!(
