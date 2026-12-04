@@ -68,8 +68,8 @@ pub use conversations::{
     ID_SHOWN, NATIVE_SESSION_MAX, TRANSCRIPT_ITEM_MAX,
 };
 pub use copies::{
-    AcceptPlan, Bring, Brought, Carried, CopyDelivery, CopyRow, CopyWords, Landed, LandingAttempt,
-    LandingPlan, Look, Named, Seen, ToLook, LANDING,
+    AcceptPlan, ApprovedLanding, Bring, Brought, Carried, CopyDelivery, CopyRow, CopyWords, Landed,
+    LandingAttempt, LandingPlan, Look, Named, Seen, ToLook, LANDING,
 };
 pub use features::{ChangeBasis, FeatureChange, NewFeature};
 pub use holding::{QuestionStamp, WindowHolding};

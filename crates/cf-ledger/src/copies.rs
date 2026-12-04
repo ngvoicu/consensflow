@@ -14,7 +14,7 @@ pub(crate) use accept::{
     require_not_accepting, require_not_held, stopped, tell_stopped,
 };
 pub use accept::{AcceptPlan, Bring, Brought, Seen};
-pub use land::{Landed, LandingAttempt, LandingPlan, Look, ToLook, LANDING};
+pub use land::{ApprovedLanding, Landed, LandingAttempt, LandingPlan, Look, ToLook, LANDING};
 
 use rusqlite::{params, OptionalExtension};
 

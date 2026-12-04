@@ -414,8 +414,14 @@ fn with_approval_on_a_landing_waits_at_the_gate_once_and_the_persons_approval_la
     let (code, _) = refused(world.ledger.approve_message(held.id, "human"));
     assert_eq!(code, "a-landing");
     assert!(world.ledger.is_held_landing(held.id).unwrap());
-    let (project, feature, owner, proposed, row, _) =
-        world.ledger.approve_landing(held.id, "human").unwrap();
+    let approved = world.ledger.approve_landing(held.id, "human").unwrap();
+    let (project, feature, owner, proposed, row) = (
+        approved.project,
+        approved.number,
+        approved.owner,
+        approved.look,
+        approved.copy,
+    );
     assert_eq!(proposed, look("x1"));
     assert_eq!(row.id, copy);
     assert_eq!(

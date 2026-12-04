@@ -77,6 +77,17 @@ pub enum LandingPlan {
     Held { message: Box<MessageView> },
 }
 
+/// A held landing approved and marked for the engine to finish.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ApprovedLanding {
+    pub project: i64,
+    pub number: i64,
+    pub owner: String,
+    pub look: Look,
+    pub copy: Box<CopyRow>,
+    pub carried: Vec<String>,
+}
+
 /// A landing the engine made: the feature's head is in the project's branch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Landed {
@@ -446,7 +457,7 @@ pub(crate) fn approve_landing(
     store: &mut Store,
     message_id: i64,
     by: &str,
-) -> Result<(i64, i64, String, Look, Box<CopyRow>, Vec<String>), LedgerError> {
+) -> Result<ApprovedLanding, LedgerError> {
     store.write(|store| {
         let (project, task, _) = held(store, message_id)?;
         let (owner, look): (String, Look) = store.db.query_row(
@@ -491,7 +502,7 @@ pub(crate) fn approve_landing(
             json!({ "message": message_id, "by": by }),
         )?;
         let carried = carried_into(store, &copy_row)?;
-        Ok((project, task.number, owner, look, Box::new(copy(store, copy_row.id)?), carried))
+        Ok(ApprovedLanding { project, number: task.number, owner, look, copy: Box::new(copy(store, copy_row.id)?), carried })
     })
 }
 

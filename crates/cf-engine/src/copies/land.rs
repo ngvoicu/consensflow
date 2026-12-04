@@ -13,7 +13,7 @@
 use std::path::{Path, PathBuf};
 
 use cf_base::refusal::Refusal;
-use cf_ledger::{CopyRow, Landed, LandingPlan, Look, ToLook};
+use cf_ledger::{ApprovedLanding, CopyRow, Landed, LandingPlan, Look, ToLook};
 use cf_proto::ledger::{FeatureLook, LookFile, MessageView, TaskView, UnderTask};
 
 use super::accept::{
@@ -418,6 +418,13 @@ pub enum LandAnswer {
     Held(Box<MessageView>),
 }
 
+struct LandingRun {
+    copy: Box<CopyRow>,
+    look: Look,
+    carried: Vec<String>,
+    recovering: bool,
+}
+
 impl Dispatcher {
     /// Reconcile an attempt left by a stop, before the old stop notice clears its mark.
     pub(super) async fn recover_stopped_landing(&self, copy: CopyRow) -> Result<bool, EngineError> {
@@ -439,10 +446,12 @@ impl Dispatcher {
                 copy.project_id,
                 number,
                 &attempt.owner,
-                Box::new(copy.clone()),
-                attempt.look,
-                to.carried,
-                true,
+                LandingRun {
+                    copy: Box::new(copy.clone()),
+                    look: attempt.look,
+                    carried: to.carried,
+                    recovering: true,
+                },
             )
             .await;
         let words = match result {
@@ -539,10 +548,12 @@ impl Dispatcher {
                     project.id,
                     number,
                     &attempt.owner,
-                    Box::new(to.copy),
-                    attempt.look,
-                    to.carried,
-                    true,
+                    LandingRun {
+                        copy: Box::new(to.copy),
+                        look: attempt.look,
+                        carried: to.carried,
+                        recovering: true,
+                    },
                 )
                 .await;
         }
@@ -562,8 +573,18 @@ impl Dispatcher {
                 carried,
             } => (copy, look, carried),
         };
-        self.run_landing(project.id, number, by, copy, look, carried, false)
-            .await
+        self.run_landing(
+            project.id,
+            number,
+            by,
+            LandingRun {
+                copy,
+                look,
+                carried,
+                recovering: false,
+            },
+        )
+        .await
     }
 
     async fn run_landing(
@@ -571,11 +592,14 @@ impl Dispatcher {
         project: i64,
         number: i64,
         by: &str,
-        copy: Box<CopyRow>,
-        look: Look,
-        carried: Vec<String>,
-        recovering: bool,
+        run: LandingRun,
     ) -> Result<LandAnswer, EngineError> {
+        let LandingRun {
+            copy,
+            look,
+            carried,
+            recovering,
+        } = run;
         let project = self.known_project(project)?;
         let main = project_folder(&project);
         let git = Git::new(&*self.seams.copies);
@@ -675,13 +699,30 @@ impl Dispatcher {
             .project_id;
         let turn = self.copies.turn(project);
         let _taken = turn.lock().await;
-        let (project, number, owner, look, copy, carried) = self
+        let ApprovedLanding {
+            project,
+            number,
+            owner,
+            look,
+            copy,
+            carried,
+        } = self
             .seams
             .ledger
             .borrow_mut()
             .approve_landing(message, "human")?;
         let words = match self
-            .run_landing(project, number, &owner, copy, look, carried, false)
+            .run_landing(
+                project,
+                number,
+                &owner,
+                LandingRun {
+                    copy,
+                    look,
+                    carried,
+                    recovering: false,
+                },
+            )
             .await
         {
             Ok(LandAnswer::Landed {

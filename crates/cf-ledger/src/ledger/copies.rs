@@ -2,8 +2,8 @@
 
 use super::Ledger;
 use crate::copies::{
-    self, AcceptPlan, Brought, Carried, CopyRow, CopyWords, Landed, LandingAttempt, LandingPlan,
-    Look, Named, Seen, ToLook,
+    self, AcceptPlan, ApprovedLanding, Brought, Carried, CopyRow, CopyWords, Landed,
+    LandingAttempt, LandingPlan, Look, Named, Seen, ToLook,
 };
 use crate::model::LedgerError;
 use cf_proto::ledger::TaskView;
@@ -206,7 +206,7 @@ impl Ledger {
         &mut self,
         message: i64,
         by: &str,
-    ) -> Result<(i64, i64, String, Look, Box<CopyRow>, Vec<String>), LedgerError> {
+    ) -> Result<ApprovedLanding, LedgerError> {
         copies::land::approve_landing(&mut self.store, message, by)
     }
 

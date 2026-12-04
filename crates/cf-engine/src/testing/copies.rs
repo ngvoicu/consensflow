@@ -26,7 +26,8 @@ pub fn git_in(folder: &Path, args: &[&str]) -> GitSaid {
     git_in_with_action(folder, args, None)
 }
 
-fn git_in_with_action(folder: &Path, args: &[&str], action: Option<&str>) -> GitSaid {
+/// Runs test Git with an optional reflog action, with the same isolated environment.
+pub fn git_in_with_action(folder: &Path, args: &[&str], action: Option<&str>) -> GitSaid {
     let run = Run {
         program: PathBuf::from("git"),
         args: args.iter().map(|arg| (*arg).into()).collect(),

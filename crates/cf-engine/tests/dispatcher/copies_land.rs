@@ -10,7 +10,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use cf_engine::testing::{commit, git, git_in, repository, write, Context, Made};
+use cf_engine::testing::{
+    commit, git, git_in, git_in_with_action, repository, write, Context, Made,
+};
 use cf_engine::LandAnswer;
 use cf_ledger::{NewFeature, NewLead, NewTask, ProjectView};
 use cf_proto::agents::Harness;
@@ -1029,20 +1031,9 @@ fn with_approval_on_a_landing_approved_after_the_project_moved_lands_nothing_and
 }
 
 fn test_marked_merge(folder: &Path, head: &str, action: &str) {
-    let output = std::process::Command::new("git")
-        .current_dir(folder)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", folder.join(".no-such-config"))
-        .env("GIT_AUTHOR_NAME", "Test")
-        .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
-        .env("GIT_COMMITTER_NAME", "Test")
-        .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_REFLOG_ACTION", action)
-        .args([
+    let said = git_in_with_action(
+        folder,
+        &[
             "-c",
             "core.logAllRefUpdates=always",
             "merge",
@@ -1050,14 +1041,10 @@ fn test_marked_merge(folder: &Path, head: &str, action: &str) {
             "--no-overwrite-ignore",
             "--no-autostash",
             head,
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+        ],
+        Some(action),
     );
+    assert_eq!(said.code, 0, "{}", said.err);
 }
 
 #[test]
