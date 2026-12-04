@@ -229,6 +229,24 @@ fn field_reading_a_held_note_unblocks_the_chiefs_queue_without_proving_the_paste
 }
 
 #[test]
+fn field_a_completed_handoff_read_does_not_depend_on_a_later_pane_snapshot() {
+    let home = Home::opened(1);
+    let c = engine(&home);
+    snap(&c, rows(""));
+    let project = agy_chief(&c, home.path());
+    passes(&c, 3);
+    let first = c.note_from_consensflow(project, "chief", "first note");
+    passes(&c, 3);
+    c.host.set_snapshot(json!({"ok": false}));
+    c.advance(200_000);
+    passes(&c, 4);
+    let chief = c.id(project, "chief");
+    c.ledger.borrow_mut().receive_read(chief, &[first.id], cf_ledger::Read::Inbox,
+        &cf_proto::cf_word::CfWord::bare()).unwrap();
+    assert_eq!(c.message(first.id).state, "read");
+}
+
+#[test]
 fn field_a_read_of_a_held_note_waits_until_the_host_finishes_writing() {
     let home = Home::opened(1);
     let c = engine(&home);
