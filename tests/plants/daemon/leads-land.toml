@@ -240,3 +240,12 @@ runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "a_marked_fas
 file = "crates/cf-daemon/src/seams/git.rs"
 find = '            let env = self.env.clone().with_var("GIT_REFLOG_ACTION", action);'
 replace = "            let env = self.env.clone();"
+
+[[plant]]
+name = "leads land: accept skips the final source tip recheck"
+meant = "an_accept_rechecks_the_source_tip_before_the_fast_forward"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "an_accept_rechecks_the_source_tip_before_the_fast_forward"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "now.as_deref() != Some(b.as_str()) || at != h || source_at_merge != candidate"
+replace = "now.as_deref() != Some(b.as_str()) || at != h"

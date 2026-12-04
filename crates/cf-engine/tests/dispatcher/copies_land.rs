@@ -918,6 +918,45 @@ fn an_accept_never_records_the_wrong_old_head_when_the_target_moves_at_merge() {
 }
 
 #[test]
+fn an_accept_rechecks_the_source_tip_before_the_fast_forward() {
+    let world = world();
+    let (feature, folder) = world.feature(LEAD);
+    let task = world.done_under(LEAD, feature, "worker.txt", "first\n");
+    let copy = world
+        .context
+        .ledger
+        .borrow()
+        .copies(world.project.id)
+        .unwrap()
+        .into_iter()
+        .find(|row| row.task_number == task)
+        .unwrap();
+    let task_folder = PathBuf::from(copy.folder.unwrap());
+    let middle = commit(&task_folder, "first");
+    write(&task_folder, "worker.txt", "second\n");
+    commit(&task_folder, "second");
+    let before = head(&folder);
+    *world
+        .context
+        .copies
+        .move_source_after_candidate
+        .borrow_mut() = Some((format!("refs/heads/cf/T-{task}"), middle));
+    let result = world
+        .context
+        .accept_task(world.project.id, task, LEAD, None);
+    assert!(
+        result.is_err(),
+        "the source moved before the final check: {result:?}"
+    );
+    assert_eq!(head(&folder), before);
+    assert_eq!(
+        world.context.task(world.project.id, task).task.state,
+        "done"
+    );
+    world.context.close();
+}
+
+#[test]
 fn with_approval_on_a_landing_is_held_then_lands_once_approved() {
     let world = world_gated(true);
     let (feature, folder) = world.feature(LEAD);

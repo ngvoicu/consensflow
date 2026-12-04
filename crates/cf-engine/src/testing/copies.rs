@@ -113,6 +113,7 @@ pub struct FakeCopies {
     pub broken: RefCell<Option<String>>,
     /// Move the target at a named point in a real-Git test.
     pub advance_after_sparse: RefCell<Option<String>>,
+    pub move_source_after_candidate: RefCell<Option<(String, String)>>,
     pub move_source_after_sparse: RefCell<Option<(String, String)>>,
     pub advance_before_merge: RefCell<Option<String>>,
 }
@@ -159,6 +160,11 @@ impl CopyHost for FakeCopies {
         if args.contains(&"merge") && args.contains(&"--ff-only") {
             if let Some(head) = self.advance_before_merge.borrow_mut().take() {
                 git(folder, &["merge", "--ff-only", &head]);
+            }
+        }
+        if args.contains(&"rev-list") && args.contains(&"--parents") {
+            if let Some((branch, head)) = self.move_source_after_candidate.borrow_mut().take() {
+                git(folder, &["update-ref", &branch, &head]);
             }
         }
         let broken = self.broken.borrow().clone();
