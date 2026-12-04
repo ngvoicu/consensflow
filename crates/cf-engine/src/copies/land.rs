@@ -477,7 +477,7 @@ impl Dispatcher {
         number: i64,
         by: &str,
     ) -> Result<LandAnswer, EngineError> {
-        self.landing(project, number, by, None).await
+        self.landing(project, number, by).await
     }
 
     async fn landing(
@@ -485,17 +485,15 @@ impl Dispatcher {
         project: i64,
         number: i64,
         by: &str,
-        approved: Option<Look>,
     ) -> Result<LandAnswer, EngineError> {
         let project = self.known_project(project)?;
         let turn = self.copies.turn(project.id);
         let _taken = turn.lock().await;
-        let plan = self.seams.ledger.borrow_mut().begin_landing(
-            project.id,
-            number,
-            by,
-            approved.is_some(),
-        )?;
+        let plan = self
+            .seams
+            .ledger
+            .borrow_mut()
+            .begin_landing(project.id, number, by, false)?;
         let (copy, look, carried) = match plan {
             LandingPlan::Held { message } => {
                 self.changed();
@@ -505,8 +503,22 @@ impl Dispatcher {
                 copy,
                 look,
                 carried,
-            } => (copy, approved.unwrap_or(look), carried),
+            } => (copy, look, carried),
         };
+        self.run_landing(project.id, number, by, copy, look, carried)
+            .await
+    }
+
+    async fn run_landing(
+        &self,
+        project: i64,
+        number: i64,
+        by: &str,
+        copy: Box<CopyRow>,
+        look: Look,
+        carried: Vec<String>,
+    ) -> Result<LandAnswer, EngineError> {
+        let project = self.known_project(project)?;
         let main = project_folder(&project);
         let git = Git::new(&*self.seams.copies);
         match land(git, &main, &copy, &look, &carried, number).await {
@@ -540,12 +552,30 @@ impl Dispatcher {
     /// would have landed it, if neither branch moved since the look; the owner is told what came
     /// of it either way.
     pub async fn approve_landing(&self, message: i64) -> Result<MessageView, EngineError> {
-        let (project, number, owner, look) = self
+        let project = self
+            .seams
+            .ledger
+            .borrow()
+            .message(message)?
+            .ok_or_else(|| {
+                EngineError::Refused(Refusal::with_status(
+                    "unknown-message",
+                    format!("no message {message}"),
+                    404,
+                ))
+            })?
+            .project_id;
+        let turn = self.copies.turn(project);
+        let _taken = turn.lock().await;
+        let (project, number, owner, look, copy, carried) = self
             .seams
             .ledger
             .borrow_mut()
             .approve_landing(message, "human")?;
-        let words = match self.landing(project, number, &owner, Some(look)).await {
+        let words = match self
+            .run_landing(project, number, &owner, copy, look, carried)
+            .await
+        {
             Ok(LandAnswer::Landed {
                 head,
                 branch,

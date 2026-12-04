@@ -286,6 +286,10 @@ pub(crate) fn begin_landing(
         }
         let at = store.at();
         store.db.execute(
+            "INSERT INTO landing_attempt (copy_id, owner, head, target, branch) VALUES (?, ?, ?, ?, ?)",
+            params![row.id, by, head, target, branch],
+        )?;
+        store.db.execute(
             "UPDATE copy SET busy = 'land', busy_task = ?, busy_result = NULL, busy_by = ?, busy_since = ?
               WHERE id = ?",
             params![number, by, at, row.id],
@@ -402,10 +406,10 @@ pub(crate) fn approve_landing(
     store: &mut Store,
     message_id: i64,
     by: &str,
-) -> Result<(i64, i64, String, Look), LedgerError> {
+) -> Result<(i64, i64, String, Look, Box<CopyRow>, Vec<String>), LedgerError> {
     store.write(|store| {
         let (project, task, _) = held(store, message_id)?;
-        let (owner, look) = store.db.query_row(
+        let (owner, look): (String, Look) = store.db.query_row(
             "SELECT owner, head, target, branch FROM landing_proposal WHERE message_id = ?",
             [message_id],
             |row| {
@@ -420,7 +424,23 @@ pub(crate) fn approve_landing(
             },
         )?;
         store.participant_by_handle(project, by)?;
+        let (_, copy_row) = feature_of_owner(store, project, task.number, &owner, "land it")?;
+        if copy_row.busy.is_some() {
+            return Err(LedgerError::refused_with("copy-busy", format!("T-{}'s copy is busy", task.number), 409));
+        }
+        let accepting: bool = store.db.prepare("SELECT 1 FROM copy WHERE into_copy_id = ? AND busy = 'accept' LIMIT 1")?.exists([copy_row.id])?;
+        if accepting {
+            return Err(LedgerError::refused_with("copy-busy", format!("T-{}'s copy is busy", task.number), 409));
+        }
         let at = store.at();
+        store.db.execute(
+            "INSERT INTO landing_attempt (copy_id, message_id, owner, head, target, branch) VALUES (?, ?, ?, ?, ?, ?)",
+            params![copy_row.id, message_id, owner, look.head, look.target, look.branch],
+        )?;
+        store.db.execute(
+            "UPDATE copy SET busy = 'land', busy_task = ?, busy_result = NULL, busy_by = ?, busy_since = ? WHERE id = ?",
+            params![task.number, owner, at, copy_row.id],
+        )?;
         store.db.execute(
             "UPDATE message SET state = 'read', delivered_at = ? WHERE id = ?",
             params![at, message_id],
@@ -430,7 +450,8 @@ pub(crate) fn approve_landing(
             "message.approved",
             json!({ "message": message_id, "by": by }),
         )?;
-        Ok((project, task.number, owner, look))
+        let carried = carried_into(store, &copy_row)?;
+        Ok((project, task.number, owner, look, Box::new(copy(store, copy_row.id)?), carried))
     })
 }
 

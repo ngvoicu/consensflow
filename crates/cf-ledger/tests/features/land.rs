@@ -395,9 +395,10 @@ fn with_approval_on_a_landing_waits_at_the_gate_once_and_the_persons_approval_la
     let (code, _) = refused(world.ledger.approve_message(held.id, "human"));
     assert_eq!(code, "a-landing");
     assert!(world.ledger.is_held_landing(held.id).unwrap());
-    let (project, feature, owner, proposed) =
+    let (project, feature, owner, proposed, row, _) =
         world.ledger.approve_landing(held.id, "human").unwrap();
     assert_eq!(proposed, look("x1"));
+    assert_eq!(row.id, copy);
     assert_eq!(
         (project, feature, owner.as_str()),
         (world.project, number, LEAD)
@@ -405,14 +406,6 @@ fn with_approval_on_a_landing_waits_at_the_gate_once_and_the_persons_approval_la
     assert!(!world.ledger.is_held_landing(held.id).unwrap());
     let read = world.ledger.message(held.id).unwrap().unwrap();
     assert_eq!(read.state, "read");
-    match world
-        .ledger
-        .begin_landing(world.project, number, LEAD, true)
-        .unwrap()
-    {
-        LandingPlan::Land { look: seen, .. } => assert_eq!(seen, look("x1")),
-        LandingPlan::Held { .. } => panic!("approved"),
-    }
     assert_eq!(mark(&world, copy), (Some("land".into()), Some(number)));
 }
 
@@ -450,6 +443,43 @@ fn a_held_landing_stays_held_when_the_project_turns_approval_off() {
         "gated"
     );
     assert!(landings(&world, number).is_empty());
+}
+
+#[test]
+fn approving_a_landing_leaves_a_restartable_record_before_returning() {
+    let mut world = world_gated(true);
+    let (number, copy) = feature(&mut world);
+    world
+        .ledger
+        .looked(world.project, number, LEAD, &look("x1"))
+        .unwrap();
+    let LandingPlan::Held { message } = world
+        .ledger
+        .begin_landing(world.project, number, LEAD, false)
+        .unwrap()
+    else {
+        panic!("held")
+    };
+    world.ledger.approve_landing(message.id, "human").unwrap();
+    let stopped = world.ledger.stopped().unwrap();
+    assert!(
+        world.ledger.is_held_landing(message.id).unwrap()
+            || stopped.iter().any(|row| row.id == copy),
+        "approval was consumed with nothing restartable"
+    );
+    let attempt: (String, String, String, String) = world
+        .ledger
+        .sqlite()
+        .query_row(
+            "SELECT owner, head, target, branch FROM landing_attempt WHERE message_id = ?",
+            [message.id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        attempt,
+        (LEAD.into(), "x1".into(), "h0".into(), "main".into())
+    );
 }
 
 #[test]
