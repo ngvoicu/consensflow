@@ -542,6 +542,50 @@ impl Ledger {
         messages::note_hold_unavailable(&mut self.store, project_id, to, number, handle, form)
     }
 
+    /// Tell a context-bound task's requester about its configured backup and the fresh-window tradeoff.
+    pub fn note_bound_hold(
+        &mut self,
+        project_id: i64,
+        note: &crate::BoundHoldNote<'_>,
+    ) -> Result<MessageView, LedgerError> {
+        messages::note_bound_hold(&mut self.store, project_id, note)
+    }
+
+    /// A guidance note sent since this task's latest pause, identified by ledger event order.
+    /// Event order distinguishes two holds even when their timestamps are the same.
+    pub fn bound_backup_notice(
+        &self,
+        project_id: i64,
+        number: i64,
+        backup: &str,
+    ) -> Result<Option<i64>, LedgerError> {
+        let task = self.store.task_row(project_id, number)?;
+        let paused: Option<i64> = self.store.db.query_row(
+            "SELECT id FROM event WHERE project_id=?1 AND kind='task.state' AND json_valid(data)
+               AND json_extract(data, '$.task')=?2 AND json_extract(data, '$.to')='paused'
+             ORDER BY id DESC LIMIT 1",
+            rusqlite::params![project_id, number], |row| row.get(0),
+        ).optional()?;
+        let Some(paused) = paused else {
+            return Ok(None);
+        };
+        let marker = format!("Its configured backup is @{backup} ");
+        Ok(self
+            .store
+            .db
+            .query_row(
+                "SELECT m.id FROM event e JOIN message m ON m.id = CASE WHEN json_valid(e.data)
+                 THEN json_extract(e.data, '$.message') END
+             WHERE e.project_id=?1 AND e.id>?2 AND e.kind='message.sent'
+               AND m.task_id=?3 AND m.sender_id IS NULL AND m.kind='note'
+               AND m.state IN ('queued','delivering','delivered','read') AND instr(m.body, ?4)>0
+             ORDER BY e.id DESC LIMIT 1",
+                rusqlite::params![project_id, paused, task.id, marker],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     /// ConsensFlow tells `to` that T-`number` is held with `handle` because its model was busy,
     /// `because` (T-1112): tried again after a backoff, and handed to another free member of
     /// its tier once the tries are spent where it was given by tier (`tiered`).

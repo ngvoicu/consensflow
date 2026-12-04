@@ -15,8 +15,9 @@ use cf_base::time;
 use cf_harness::contract::Observed;
 use cf_harness::records::{Level, Quota, Role};
 use cf_ledger::{
-    BackupCandidate, Candidate, HeldTask, HoldKind, LedgerError, MemberView, NewNote,
-    ParticipantView, ProjectView, TaskCard, TaskPlaced, TaskThread, TaskView, RESUME_WORDS,
+    BackupCandidate, BoundHoldNote, Candidate, HeldTask, HoldKind, LedgerError, MemberView,
+    NewNote, ParticipantView, ProjectView, TaskCard, TaskPlaced, TaskThread, TaskView,
+    RESUME_WORDS,
 };
 use serde_json::Value;
 
@@ -201,6 +202,8 @@ pub(crate) struct SchedulerState {
     /// news a teammate's turn can undo. In memory, so a restart may bring a chief
     /// on a weekly limit back once more (one refused turn, one note).
     tried: RefCell<HashMap<i64, String>>,
+    /// Guidance for a bound task's current hold, by task and backup: project and note id.
+    bound_noted: RefCell<HashMap<(i64, i64), (i64, i64)>>,
     /// The tasks whose window's model was busy (T-1112), each with how many times in a row it
     /// was refused so: the backoff grows with it, and once the tries are spent the task goes
     /// to another free member of its tier. A turn of the task that gets through clears it. In
@@ -635,15 +638,76 @@ impl Dispatcher {
                 else {
                     continue;
                 };
-                let Some(backup) = of
-                    .backup
-                    .as_ref()
-                    .filter(|backup| self.not_free(&Seat::of_backup(backup)).is_none())
-                else {
+                let Some(backup) = of.backup.as_ref() else {
                     continue;
                 };
+                let backup_free = self.not_free(&Seat::of_backup(backup)).is_none();
                 for task in self.work_of_member(project, owner.id)? {
-                    if task.pool.is_none()
+                    if task.pool.is_none() {
+                        if task.held_until.is_some()
+                            && matches!(
+                                &why,
+                                NotFree::Out {
+                                    held: Held::Quota | Held::Account,
+                                    ..
+                                }
+                            )
+                        {
+                            let key = (task.id, backup.member.id);
+                            let cached = self.scheduler.bound_noted.borrow().get(&key).copied();
+                            let cached = match cached {
+                                Some((_, id)) => self
+                                    .seams
+                                    .ledger
+                                    .borrow()
+                                    .message(id)?
+                                    .filter(|message| {
+                                        matches!(
+                                            message.state.as_str(),
+                                            "queued" | "delivering" | "delivered" | "read"
+                                        )
+                                    })
+                                    .map(|message| message.id),
+                                None => None,
+                            };
+                            let noted = match cached {
+                                Some(id) => Some(id),
+                                None => self.seams.ledger.borrow().bound_backup_notice(
+                                    project.id,
+                                    task.number,
+                                    &backup.member.handle,
+                                )?,
+                            };
+                            let noted = if let Some(id) = noted {
+                                id
+                            } else {
+                                let sent = self.seams.ledger.borrow_mut().note(
+                                    project.id,
+                                    &NewNote {
+                                        from: None,
+                                        to: task.requester.clone(),
+                                        task: Some(task.number),
+                                        body: format!(
+                                            "T-{} remains held. {}",
+                                            task.number,
+                                            cf_ledger::bound_backup_guidance(
+                                                task.number,
+                                                &backup.member.handle
+                                            )
+                                        ),
+                                    },
+                                )?;
+                                self.changed();
+                                sent.id
+                            };
+                            self.scheduler
+                                .bound_noted
+                                .borrow_mut()
+                                .insert(key, (project.id, noted));
+                        }
+                        continue;
+                    }
+                    if !backup_free
                         || self
                             .seams
                             .ledger
@@ -1508,6 +1572,12 @@ impl Dispatcher {
                 until,
                 unwell.map_or("out of quota", Unwell::hold),
             )?;
+            if task.pool.is_none() {
+                self.scheduler
+                    .bound_noted
+                    .borrow_mut()
+                    .retain(|(id, _), _| *id != task.id);
+            }
             // Complete an eligible move before announcing a wait. Checking availability alone
             // is not enough: a backup can be ineligible for this task, or the move can fail.
             // The sweep checks both and a task that stays receives the ordinary hold note.
@@ -1532,7 +1602,42 @@ impl Dispatcher {
             if refused_at.is_none() {
                 continue;
             }
-            if let Some(unwell) = unwell {
+            let backup = task
+                .pool
+                .is_none()
+                .then(|| {
+                    project
+                        .participants
+                        .iter()
+                        .find(|member| member.backup_of == Some(owner.id))
+                })
+                .flatten();
+            if let Some(backup) =
+                backup.filter(|_| matches!(unwell, None | Some(Unwell::Account(_))))
+            {
+                let form = match unwell {
+                    Some(Unwell::Account(because)) => cf_harness::records::hold_form(because),
+                    _ => None,
+                };
+                let sent = self.seams.ledger.borrow_mut().note_bound_hold(
+                    project.id,
+                    &BoundHoldNote {
+                        to: &task.requester,
+                        number: task.number,
+                        handle: &participant.handle,
+                        backup: &backup.handle,
+                        until: unwell.is_none().then_some(until),
+                        form,
+                    },
+                )?;
+                self.scheduler
+                    .bound_noted
+                    .borrow_mut()
+                    .insert((task.id, backup.id), (project.id, sent.id));
+                if again {
+                    self.tell_the_human_it_may_need_them(project, participant, owner, &task)?;
+                }
+            } else if let Some(unwell) = unwell {
                 // The requester is told it waits for the human's word, whatever the
                 // refusal answered: the human is told too, once (`tell_unwell`).
                 let mut ledger = self.seams.ledger.borrow_mut();
@@ -2147,6 +2252,10 @@ impl Dispatcher {
     pub(crate) fn forget_project(&self, project: i64) {
         self.scheduler
             .waiting_noted
+            .borrow_mut()
+            .retain(|_, (noted, _)| *noted != project);
+        self.scheduler
+            .bound_noted
             .borrow_mut()
             .retain(|_, (noted, _)| *noted != project);
     }

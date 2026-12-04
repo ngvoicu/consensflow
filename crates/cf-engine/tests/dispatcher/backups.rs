@@ -81,8 +81,7 @@ fn shown_backup_routes(tiers: &Tiers<'_>) -> Vec<String> {
 }
 
 #[test]
-fn a_task_goes_to_the_backup_and_shows_the_route_on_the_task(
-) {
+fn a_task_goes_to_the_backup_and_shows_the_route_on_the_task() {
     let context = Context::new();
     let tiers = Tiers::new(&context, &["zeus"]);
     let backup = backed(&context, tiers.project.id, "zeus", "claude-code", "gaia");

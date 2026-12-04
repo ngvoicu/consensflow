@@ -761,6 +761,79 @@ find = '''WHERE backup.id = coalesce(a.member_id, a.id))) AS aside,'''
 replace = '''WHERE backup.id = coalesce(a.member_id, a.id) AND 0)) AS aside,'''
 
 [[plant]]
+name = "backup fallback: a bound hold omits its backup guidance"
+meant = "a_bound_follow_up_names_the_backup_and_explains_the_context_tradeoff"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "backup_rule::a_bound_follow_up_names_the_backup_and_explains_the_context_tradeoff"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/holds.rs"
+find = '''super::bound_backup_guidance(note.number, note.backup)'''
+replace = '''String::new()'''
+
+[[plant]]
+name = "backup fallback: guidance breaks the identity of a hold"
+meant = "a_bound_hold_keeps_its_identity_when_backup_guidance_is_added"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--lib", "a_bound_hold_keeps_its_identity_when_backup_guidance_is_added"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/holds.rs"
+find = '''    body.split_once("\n\nIts configured backup ")
+        .map_or(body, |(line, _)| line)'''
+replace = '''    body'''
+
+[[plant]]
+name = "backup fallback: a later backup does not explain the held follow-up"
+meant = "a_backup_added_after_a_follow_up_is_held_is_named_once_without_moving_it"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "backup_rule::a_backup_added_after_a_follow_up_is_held_is_named_once_without_moving_it"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/scheduler.rs"
+find = '''if !already_said {'''
+replace = '''if false && !already_said {'''
+
+[[plant]]
+name = "backup fallback: a later backup repeats its explanation"
+meant = "a_backup_added_after_a_follow_up_is_held_is_named_once_without_moving_it"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "backup_rule::a_backup_added_after_a_follow_up_is_held_is_named_once_without_moving_it"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/scheduler.rs"
+find = '''if !already_said {'''
+replace = '''if true || !already_said {'''
+
+[[plant]]
+name = "backup fallback: an earlier hold hides a later one"
+meant = "a_later_hold_can_announce_the_same_backup_again"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "backup_rule::a_later_hold_can_announce_the_same_backup_again"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/ledger/messages.rs"
+find = '''e.id>?2 AND e.kind='message.sent''''
+replace = '''e.id>?2-?2 AND e.kind='message.sent''''
+
+[[plant]]
+name = "backup fallback: staff omits active hold"
+meant = "staff_exposes_a_current_quota_hold_but_not_an_expired_one"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "staff_exposes_a_current_quota_hold_but_not_an_expired_one"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/staff.rs"
+find = '''row["outUntil"] = json!(until);'''
+replace = '''let _ = until;'''
+
+[[plant]]
+name = "backup fallback: staff omits the account refusal form"
+meant = "staff_exposes_a_live_account_hold_and_its_safe_reason"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "staff_exposes_a_live_account_hold_and_its_safe_reason"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/staff.rs"
+find = '''ledger.hold_form(member.id)?'''
+replace = '''None::<cf_proto::hold::HoldForm>'''
+
+[[plant]]
+name = "backup fallback: staff omits work on a backup"
+meant = "staff_shows_work_currently_assigned_to_a_backup"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "staff_shows_work_currently_assigned_to_a_backup"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/staff.rs"
+find = '''row["backupTasks"] = json!(tasks);'''
+replace = '''let _ = tasks;'''
+
+[[plant]]
 name = "bkv ledger: a roles write that names the roles it read is not held to them"
 meant = "roles_written_from_a_stale_read_are_refused_and_leave_the_member_and_its_backup_as_they_are"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "backup_vacation", "roles_written_from_a_stale_read"]]

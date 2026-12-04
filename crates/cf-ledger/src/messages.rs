@@ -69,9 +69,25 @@ pub use delivery::{HandOver, WITHDRAWN_AFTER_HANDED};
 pub(crate) use gate::{approve_message, decline_message, mark_read};
 pub use holds::is_busy_note;
 pub(crate) use holds::{
-    note_hold, note_hold_busy, note_hold_moved, note_hold_unavailable, said as hold_said,
-    tell_goes_on,
+    note_bound_hold, note_hold, note_hold_busy, note_hold_moved, note_hold_unavailable,
+    said as hold_said, tell_goes_on,
 };
+
+/// A context-bound task's hold and the configured backup the requester can consider.
+pub struct BoundHoldNote<'a> {
+    pub to: &'a str,
+    pub number: i64,
+    pub handle: &'a str,
+    pub backup: &'a str,
+    /// The reset for quota, or none for an account refusal.
+    pub until: Option<&'a str>,
+    pub form: Option<cf_proto::hold::HoldForm>,
+}
+
+/// Explain the choice to restart context-bound work, without promising which member takes it.
+pub fn bound_backup_guidance(number: i64, backup: &str) -> String {
+    format!("Its configured backup is @{backup} (see cf staff for availability). This task stays with its original conversation. To use a fresh window, use cf task cancel T-{number} and cf task add for the role and tier; supply the needed context, which will not follow the new task, and inspect and reconnect its dependants.")
+}
 pub(crate) use paused_answers::{
     answer_to_current_pause, given as paused_answer_given, note as note_paused_answer,
     put_back as put_back_paused_answers, queued as queued_paused_answers,
