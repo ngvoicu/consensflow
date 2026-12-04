@@ -900,3 +900,35 @@ fn rv_ordinary_leftover_filenames_fit_native_windows_git() {
     eprintln!("longest git add args alone (UTF-16 units including separators)={longest}");
     assert!(longest < 32767);
 }
+
+#[test]
+fn a_clone_at_a_still_registered_worktree_path_is_refused() {
+    let w = world();
+    let (f, target) = w.feature();
+    let (n, who, task) = w.at_work(f);
+    write(&task, "work.txt", "worker\n");
+    commit(&task, "worker");
+    write(&task, "leftover.txt", "untouched\n");
+    w.done(&who);
+    let old_target = head(&target);
+    let b = git(&target, &["branch", "--show-current"]);
+    let real = w._dir.path().join("moved-feature");
+    std::fs::rename(&target, &real).unwrap();
+    git(
+        &w.repo,
+        &[
+            "clone",
+            "-q",
+            "--branch",
+            &b,
+            w.repo.to_str().unwrap(),
+            target.to_str().unwrap(),
+        ],
+    );
+    let before = bytes(&task);
+    assert!(w.accept(n).is_err());
+    assert_eq!(bytes(&task), before);
+    assert_eq!(head(&target), old_target);
+    assert!(w.context.task(w.project.id, n).task.brought.is_none());
+    w.context.close();
+}

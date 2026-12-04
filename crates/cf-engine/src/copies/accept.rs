@@ -279,17 +279,6 @@ pub(crate) async fn bring_in(
     }
     // c, asked before anything is written: the target has a branch checked out, is in no operation, is not sparse.
     let target = &into.folder;
-    if let Some(branch) = &into.branch {
-        if !is_its_worktree(git, main, target, branch)
-            .await
-            .map_err(&unread)?
-        {
-            return Err(refused(
-                into.kind("moved"),
-                format!("{} at {} is not its registered worktree on {branch}: put it back before accepting T-{number}. Nothing was changed", into.name, target.display()),
-            ));
-        }
-    }
     let Some(b) = checked_out(git, target).await.map_err(&unread)? else {
         return Err(refused(
             "no-branch",
@@ -310,6 +299,17 @@ pub(crate) async fn bring_in(
                     target.display(),
                     b.trim_start_matches("refs/heads/")
                 ),
+            ));
+        }
+    }
+    if let Some(branch) = &into.branch {
+        if !is_its_worktree(git, main, target, branch)
+            .await
+            .map_err(&unread)?
+        {
+            return Err(refused(
+                into.kind("moved"),
+                format!("{} at {} is not its registered worktree on {branch}: put it back before accepting T-{number}. Nothing was changed", into.name, target.display()),
             ));
         }
     }

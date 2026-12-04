@@ -189,3 +189,12 @@ runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "a_single_ove
 file = "crates/cf-engine/src/copies/accept.rs"
 find = "        if size > MAX_PATH_UNITS {"
 replace = "        if false && size > MAX_PATH_UNITS {"
+
+[[plant]]
+name = "leads accept: a registered path can contain another repository"
+meant = "a_clone_at_a_still_registered_worktree_path_is_refused"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_clone_at_a_still_registered_worktree_path_is_refused"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "if copy_common.code != 0\n        || !same_folder("
+replace = "if false && copy_common.code != 0\n        || false && !same_folder("
