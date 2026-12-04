@@ -231,3 +231,12 @@ runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher"
 file = "crates/cf-engine/src/copies/land.rs"
 find = "checkout.as_deref() != Some(b.as_str()) || target_at_merge != h || feature_at_merge != x"
 replace = "checkout.as_deref() != Some(b.as_str()) || target_at_merge != h"
+
+[[plant]]
+name = "leads land: the daemon drops the fast-forward reflog token"
+meant = "a_marked_fast_forward_gives_git_its_own_token_and_does_not_leak_it"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "a_marked_fast_forward_gives_git_its_own_token_and_does_not_leak_it"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/seams/git.rs"
+find = "            let env = self.env.clone().with_var("GIT_REFLOG_ACTION", action);"
+replace = "            let env = self.env.clone();"
