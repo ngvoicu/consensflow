@@ -251,11 +251,15 @@ impl Dispatcher {
             let at_work = self.reads_at_work(record, observed);
             // One handed over by a paste once its window was up is pressed Enter for
             // once more, as any paste is; one its window read as it opened never is, nor
-            // one whose window is at work on it, or on what came before it.
+            // one whose window is at work on it, or on what came before it. Bounded by
+            // `launch_ms`, as a later paste's Enter is by `arrival_ms`: an Enter that does
+            // not fire (empty box, unquiet screen, unread host) clears `entered_again`, and
+            // past the launch limit the early return would keep the launch from giving up.
             if delivering.late
                 && !delivering.entered_again
                 && !at_work
                 && waited > ENTER_AGAIN_MS
+                && waited <= self.seams.limits.launch_ms
                 && self.pasted(record)
             {
                 return self
@@ -919,36 +923,48 @@ impl Dispatcher {
         {
             self.unknown(record, "its record could not be read");
         }
-        if delivering.receipt_told || self.now() - delivering.since <= self.seams.limits.arrival_ms
-        {
+        if self.now() - delivering.since <= self.seams.limits.arrival_ms {
             return Ok(());
         }
         let message = self.seams.ledger.borrow().message(delivering.message)?;
         let Some(message) = message.filter(|found| found.state == "delivering") else {
             return Ok(());
         };
-        let told = self.receipt_notes(&message)?;
+        // Only an affirmative host response proves the one-shot handoff has finished.
+        // A later snapshot or record read is not needed to receive an inbox read.
+        if message.receipt.get("handoffFinished") == Some(&Value::Bool(true))
+            && message.receipt.get("receiptHeld") != Some(&Value::Bool(true))
         {
-            let mut ledger = self.seams.ledger.borrow_mut();
-            for note in &told {
-                ledger.note(message.project_id, note)?;
+            self.seams
+                .ledger
+                .borrow_mut()
+                .hold_for_receipt(message.id)?;
+            self.changed();
+        }
+        if !delivering.receipt_told {
+            let told = self.receipt_notes(&message)?;
+            {
+                let mut ledger = self.seams.ledger.borrow_mut();
+                for note in &told {
+                    ledger.note(message.project_id, note)?;
+                }
             }
+            if let Some(delivering) = record
+                .delivery
+                .borrow_mut()
+                .delivering
+                .as_mut()
+                .filter(|now| now.message == message.id)
+            {
+                delivering.receipt_told = true;
+            }
+            self.seams.log.warn(&format!(
+                "m-{} was handed over once and its window's record never showed it in {} s: it is held, and not pasted or entered again",
+                message.id,
+                self.seams.limits.arrival_ms / 1000
+            ));
+            self.changed();
         }
-        if let Some(delivering) = record
-            .delivery
-            .borrow_mut()
-            .delivering
-            .as_mut()
-            .filter(|now| now.message == message.id)
-        {
-            delivering.receipt_told = true;
-        }
-        self.seams.log.warn(&format!(
-            "m-{} was handed over once and its window's record never showed it in {} s: it is held, and not pasted or entered again",
-            message.id,
-            self.seams.limits.arrival_ms / 1000
-        ));
-        self.changed();
         Ok(())
     }
 
@@ -987,6 +1003,10 @@ impl Dispatcher {
             .find(|each| each.handle == to)
             .map(|each| each.id);
         let what = number.map_or_else(String::new, |number| format!(" on T-{number}"));
+        let worker_task = !participant.seat().coordinates()
+            && task.as_ref().is_some_and(|thread| {
+                thread.task.assignee.as_deref() == Some(participant.handle.as_str())
+            });
         let Some(recipient) = recipient else {
             return Ok(());
         };
@@ -1002,8 +1022,13 @@ impl Dispatcher {
             if told {
                 continue;
             }
+            let way = if worker_task {
+                " The task has no result to finish with: cancel it with `cf task cancel` and add it again with `cf task add`, so that it starts in a fresh window."
+            } else {
+                " Look in the window and read its messages with `cf inbox`."
+            };
             let body = format!(
-                "{opening} of @{who}'s window{what} with no result: a line typed in the window was answered while the task was at work, and agy runs one turn at a time. Look at the window, where the answer is. The task has no result to finish with: cancel it with `cf task cancel` and add it again with `cf task add`, so that it starts in a fresh window.",
+                "{opening} of @{who}'s window{what} with no result: a line typed in the window was answered while the task was at work, and agy runs one turn at a time. Look at the window, where the answer is.{way}",
                 who = participant.handle,
             );
             self.seams.ledger.borrow_mut().note(
@@ -1029,8 +1054,13 @@ impl Dispatcher {
             if told {
                 continue;
             }
+            let way = if worker_task {
+                " If the work is not done, cancel the task with `cf task cancel` and add it again with `cf task add`, so that it starts in a fresh window."
+            } else {
+                " Read its messages with `cf inbox`."
+            };
             let body = format!(
-                "{opening} of @{who}'s window{what} that ConsensFlow cannot tie to the message it was given. The task stays working and nothing is pasted again. Look at the window. If the work is not done, cancel the task with `cf task cancel` and add it again with `cf task add`, so that it starts in a fresh window.",
+                "{opening} of @{who}'s window{what} that ConsensFlow cannot tie to the message it was given. Nothing is pasted again. Look at the window.{way}",
                 who = participant.handle,
             );
             self.seams.ledger.borrow_mut().note(
@@ -1054,15 +1084,16 @@ impl Dispatcher {
     /// is another than its recipient, else to the chief ([`Dispatcher::unproven_notes`]'s
     /// readers).
     fn receipt_notes(&self, message: &MessageView) -> Result<Vec<NewNote>, EngineError> {
-        let requester = match message.task_number {
+        let task = match message.task_number {
             Some(number) => self
                 .seams
                 .ledger
                 .borrow()
                 .task(message.project_id, number)?
-                .map(|thread| thread.task.requester),
+                .map(|thread| thread.task),
             None => None,
         };
+        let requester = task.as_ref().map(|task| task.requester.clone());
         let to = requester
             .filter(|requester| *requester != message.recipient)
             .unwrap_or_else(|| "chief".to_owned());
@@ -1075,11 +1106,17 @@ impl Dispatcher {
         };
         // The way on that never pastes twice: the task, called off and added again, begins in a
         // fresh window (a cancel stops the window a task's brief went into).
-        let way = message.task_number.map_or_else(String::new, |number| {
-            format!(
+        let way = if !message.recipient_seat().coordinates()
+            && task
+                .as_ref()
+                .is_some_and(|task| task.assignee.as_deref() == Some(message.recipient.as_str()))
+        {
+            message.task_number.map_or_else(String::new, |number| format!(
                 " If the message did not go in, cancel the task with `cf task cancel T-{number}` and add it again with `cf task add`: it starts in a fresh window."
-            )
-        });
+            ))
+        } else {
+            format!(" Read the message with `cf inbox read m-{}`. Its queue can go on when the handoff is known to have finished.", message.id)
+        };
         Ok(vec![NewNote {
             from: None,
             to,

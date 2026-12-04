@@ -7,7 +7,10 @@
 //! failure is uncertain and Codex's own record decides; the message is never
 //! retried automatically.
 
+use std::cell::Cell;
+
 use cf_base::js;
+use cf_proto::codex::{DeliveryCause, DeliveryFailureKind};
 use serde_json::{json, Value};
 
 use super::{is_thread, parse, Channel, BODY_LIMIT};
@@ -17,19 +20,13 @@ use crate::seams::{arm, Time};
 use crate::shared::admission::Sent;
 use crate::shared::pane::claim;
 
-/// How long a message has to be taken, from the moment it is sent: the
-/// broker's own expiry for it, and the time the request has.
-const DEADLINE_MS: i64 = 3_000;
+/// How long the broker has to admit a message, after the pane claim succeeds.
+const DEADLINE_MS: i64 = 10_000;
+/// Time for the broker to return its verdict after its admission deadline.
+const REPLY_GRACE_MS: i64 = 2_000;
 
 /// The largest whole number JavaScript holds exactly.
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
-
-/// Why a message is uncertain when nothing came of the request.
-const TRANSPORT: &str = "native-queue-transport";
-
-/// Why a message is uncertain when the reply to it said nothing the channel
-/// can read.
-const ADMISSION: &str = "native-queue-admission";
 
 /// Where a message goes and what it is for.
 pub struct Target<'a> {
@@ -109,10 +106,26 @@ impl Answer {
         }
     }
 
+    fn diagnostic(cause: DeliveryCause) -> Self {
+        let Ok(encoded) = serde_json::to_string(&cause.sanitized()) else {
+            return Self::uncertain("native-queue-admission");
+        };
+        Self::uncertain(&format!("codex-diagnostic:{encoded}"))
+    }
+
     /// What the broker's reply says of the message: it took it, it refused it
     /// with nothing written, or it says something no verdict says. A refusal
     /// counts whatever the reply's status.
-    fn from_reply(status: u16, reply: &Value) -> Self {
+    fn from_reply(status: u16, reply: &Value, elapsed_ms: u64) -> Self {
+        let invalid = || {
+            Self::diagnostic(DeliveryCause {
+                kind: DeliveryFailureKind::InvalidReply,
+                method: None,
+                code: None,
+                elapsed_ms,
+                start_code: None,
+            })
+        };
         let says = |name: &str, flag: bool| reply.get(name) == Some(&Value::Bool(flag));
         if (200..300).contains(&status) && says("ok", true) && says("admitted", true) {
             return Self::admitted();
@@ -122,7 +135,16 @@ impl Answer {
             Some(Value::String(error)) if says("admitted", false) && nothing_written => {
                 Self::zero_bytes(error, None)
             }
-            _ => Self::uncertain(ADMISSION),
+            _ if reply.get("admitted").is_some_and(Value::is_null)
+                && reply.get("error").and_then(Value::as_str) == Some("uncertain") =>
+            {
+                reply
+                    .get("cause")
+                    .cloned()
+                    .and_then(|value| serde_json::from_value::<DeliveryCause>(value).ok())
+                    .map_or_else(invalid, Self::diagnostic)
+            }
+            _ => invalid(),
         }
     }
 
@@ -154,6 +176,33 @@ fn thread_named(thread: Option<&str>) -> Result<&str, String> {
         .ok_or_else(|| "codex-queue delivery needs a canonical native session UUID".to_owned())
 }
 
+/// The connection may open during the reply grace. The grace permits a
+/// reply, not a late request: check the deadline before the host's handover.
+struct DeadlineHost<'a> {
+    host: &'a dyn PaneHost,
+    time: &'a dyn Time,
+    deadline: i64,
+    expired: Cell<bool>,
+}
+
+impl PaneHost for DeadlineHost<'_> {
+    fn request<'a>(
+        &'a self,
+        op: &'a str,
+        body: Value,
+    ) -> crate::contract::Work<'a, Result<Value, crate::contract::HostError>> {
+        self.host.request(op, body)
+    }
+
+    fn hand_over_to_broker(&self) -> bool {
+        if self.time.wall_ms() >= self.deadline {
+            self.expired.set(true);
+            return false;
+        }
+        self.host.hand_over_to_broker()
+    }
+}
+
 /// Sends `text` to the window `target` names: what became of it, or why it
 /// could not even be addressed (before the hand-over, nothing was asked of
 /// anyone).
@@ -165,14 +214,13 @@ pub async fn send(
 ) -> Result<Answer, String> {
     pane_named(target.pane)?;
     let thread = thread_named(target.thread)?;
-    let deadline = time.wall_ms().saturating_add(DEADLINE_MS);
-    if deadline <= time.wall_ms() {
-        return Ok(Answer::expired());
-    }
     let claimed = claim(target.host, target.pane).await;
     if claimed.get("ok") != Some(&Value::Bool(true)) {
         return Ok(Answer::claim_refused(&claimed));
     }
+    // Claim has the pane host's own bound. Its wait must not consume the
+    // separate budget in which the broker may admit the message.
+    let deadline = time.wall_ms().saturating_add(DEADLINE_MS);
     if deadline <= time.wall_ms() {
         return Ok(Answer::expired());
     }
@@ -203,6 +251,16 @@ async fn hand_over(
     if time.wall_ms() >= deadline {
         return Answer::expired();
     }
+    let started = time.monotonic_ms();
+    let diagnostic = |kind| {
+        Answer::diagnostic(DeliveryCause {
+            kind,
+            method: None,
+            code: None,
+            elapsed_ms: u64::try_from(time.monotonic_ms().saturating_sub(started)).unwrap_or(0),
+            start_code: None,
+        })
+    };
     let body = js::stringify(&json!({
         "launchId": target.channel.launch_id,
         "sessionId": thread,
@@ -210,29 +268,52 @@ async fn hand_over(
         "expiresAt": deadline,
     }));
     let Some(request) = target.channel.request("/deliver", Some(body)) else {
-        return Answer::uncertain(TRANSPORT);
+        return diagnostic(DeliveryFailureKind::RequestIo);
     };
-    let left = u64::try_from((deadline - time.wall_ms()).max(1)).unwrap_or(1);
+    let left = u64::try_from(
+        deadline
+            .saturating_add(REPLY_GRACE_MS)
+            .saturating_sub(time.wall_ms())
+            .max(1),
+    )
+    .unwrap_or(1);
     let attempt = arm(time, left);
-    let mut reply = match attempt
-        .bound(loopback.hand_over(request, target.host))
-        .await
-    {
+    let host = DeadlineHost {
+        host: target.host,
+        time,
+        deadline,
+        expired: Cell::new(false),
+    };
+    let mut reply = match attempt.bound(loopback.hand_over(request, &host)).await {
         Some(Ok(reply)) => reply,
         Some(Err(failed)) if failed == NOT_ADMITTED => {
-            return Answer::zero_bytes("failed-with-zero-bytes", Some(failed));
+            return if host.expired.get() {
+                Answer::expired()
+            } else {
+                Answer::zero_bytes("failed-with-zero-bytes", Some(failed))
+            };
         }
-        _ => return Answer::uncertain(TRANSPORT),
+        Some(Err(failed)) if failed == crate::seams::loopback::CONNECT_FAILED => {
+            return diagnostic(DeliveryFailureKind::Connect);
+        }
+        Some(Err(_)) => return diagnostic(DeliveryFailureKind::RequestIo),
+        None => return diagnostic(DeliveryFailureKind::RequestTimeout),
     };
     let status = reply.status();
-    let Some(Ok(bytes)) = attempt.bound(reply.body(BODY_LIMIT)).await else {
-        return Answer::uncertain(TRANSPORT);
+    let bytes = match attempt.bound(reply.body(BODY_LIMIT)).await {
+        Some(Ok(bytes)) => bytes,
+        Some(Err(_)) => return diagnostic(DeliveryFailureKind::BodyIo),
+        None => return diagnostic(DeliveryFailureKind::BodyTimeout),
     };
     // Reading a field of a reply of `null` threw: that is a failure of the
     // transport, where any other reply is the broker's.
     match parse(&bytes) {
-        Some(Value::Null) | None => Answer::uncertain(TRANSPORT),
-        Some(reply) => Answer::from_reply(status, &reply),
+        Some(Value::Null) | None => diagnostic(DeliveryFailureKind::InvalidReply),
+        Some(reply) => Answer::from_reply(
+            status,
+            &reply,
+            u64::try_from(time.monotonic_ms().saturating_sub(started)).unwrap_or(0),
+        ),
     }
 }
 

@@ -87,11 +87,21 @@ const LOOK_EVERY: Duration = Duration::from_millis(250);
 pub(super) fn conversation_in(text: &str) -> Option<String> {
     let named = |object: &Value| {
         ID_KEYS.iter().find_map(|key| {
-            object
+            let id = object
                 .get(*key)
                 .and_then(Value::as_str)
-                .filter(|id| !id.is_empty())
-                .map(str::to_owned)
+                .filter(|id| !id.is_empty())?;
+            let root = object
+                .get("rootConversationId")
+                .or_else(|| object.get("root_conversation_id"))
+                .and_then(Value::as_str)
+                .filter(|root| !root.is_empty());
+            // A child agent writes hooks into the same launch's events file. Its activity
+            // does not change the conversation shown in the window.
+            if root.is_some_and(|root| root != id) {
+                return None;
+            }
+            Some(id.to_owned())
         })
     };
     text.lines().find_map(|line| {

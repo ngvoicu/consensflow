@@ -332,8 +332,8 @@ runs = ["engine-paste-shapes"]
 
 [[plant.edit]]
 file = "crates/cf-ledger/src/messages/delivery.rs"
-find = "            \"UPDATE message SET state = 'delivering', attempts = attempts + 1, reason = NULL\n         WHERE id = ?\","
-replace = "            \"UPDATE message SET state = 'delivering', attempts = attempts + 1, reason = NULL,\n           pasted_into = (SELECT id FROM conversation WHERE participant_id = message.recipient_id AND ended_at IS NULL)\n         WHERE id = ?\","
+find = "            \"UPDATE message SET state = 'delivering', attempts = attempts + 1, reason = NULL,\n                receipt = CASE WHEN json_valid(receipt) THEN json_remove(receipt, '$.receiptHeld') ELSE receipt END\n         WHERE id = ?\","
+replace = "            \"UPDATE message SET state = 'delivering', attempts = attempts + 1, reason = NULL,\n                receipt = CASE WHEN json_valid(receipt) THEN json_remove(receipt, '$.receiptHeld') ELSE receipt END,\n           pasted_into = (SELECT id FROM conversation WHERE participant_id = message.recipient_id AND ended_at IS NULL)\n         WHERE id = ?\","
 
 # 5. Round 4 (Calliope's look at round 3, T-275, and the chief's call on it): a start reads
 # Devin's store, with no window open, for its word that the TUI took a paste its record

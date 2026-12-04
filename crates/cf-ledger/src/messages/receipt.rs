@@ -2,11 +2,13 @@
 //! A message is received when its window's record shows its marker, when
 //! the paste that carried it was confirmed, when a door handed an answer to
 //! its harness and said so, or when `cf` served its whole body to the one it
-//! was for ([`Read::receives`]). A message served whole while its paste is still
-//! on its way (`delivering`) is read all the same, but the paste is the window's
-//! to settle: the read is kept with the message ([`keep_read`], in its receipt as
-//! `readEarly`) and told when the delivery ends ([`settle_when_given_back`],
-//! [`settle_when_given_up`]). A role is none of these: each part of it `cf inbox read`
+//! was for ([`Read::receives`]). An ordinary paste still on its way (`delivering`)
+//! is the window's to settle: a whole read is kept with the message ([`keep_read`],
+//! in its receipt as `readEarly`) and told when delivery ends
+//! ([`settle_when_given_back`], [`settle_when_given_up`]). Once a completed one-shot
+//! handoff has been held for a missing receipt ([`hold_for_receipt`]), a subsequent
+//! whole inbox read receives an eligible message without claiming its paste arrived.
+//! A role is none of these: each part of it `cf inbox read`
 //! prints is logged, whatever state its note is in, and it is read once every part was
 //! printed ([`told_if_read`]). A task stops waiting for an answer when it is on its way;
 //! that does not make the answer received. A task moves between `queued`, `working` and
@@ -91,6 +93,33 @@ impl Read {
 /// recipient it was read in, as a receipt names them.
 const KEPT: &str = "readEarly";
 const KEPT_IN: &str = "readIn";
+/// A completed one-shot handoff has spent its arrival window without record proof.
+const RECEIPT_HELD: &str = "receiptHeld";
+const HANDOFF_FINISHED: &str = "handoffFinished";
+
+/// Once the transport has finished, make its receipt hold releasable by an inbox read.
+/// This is not proof that the paste arrived.
+pub(crate) fn hold_for_receipt(store: &mut Store, id: i64) -> Result<bool, LedgerError> {
+    store.write(|store| {
+        let Some(message) = store.message(id)?.filter(|m| m.state == "delivering") else {
+            return Ok(false);
+        };
+        if message.receipt.get(HANDOFF_FINISHED) != Some(&Value::Bool(true)) {
+            return Ok(false);
+        }
+        let mut receipt = if message.receipt.is_object() {
+            message.receipt
+        } else {
+            json!({})
+        };
+        receipt[RECEIPT_HELD] = json!(true);
+        store.db.execute(
+            "UPDATE message SET receipt = ? WHERE id = ? AND state = 'delivering'",
+            params![receipt.to_string(), id],
+        )?;
+        Ok(true)
+    })
+}
 
 /// A read made while the paste of a message was on its way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,7 +169,12 @@ pub(crate) fn with_kept_read(receipt: Value, kept: Option<Kept>) -> Value {
 /// that has the words.
 fn keep_read(store: &mut Store, message: &MessageView, via: Read) -> Result<(), LedgerError> {
     let conversation = current_conversation(store, message.recipient_id)?.map(|found| found.id);
-    let receipt = with_kept_read(json!({}), Some(Kept { via, conversation }));
+    let mut receipt = with_kept_read(json!({}), Some(Kept { via, conversation }));
+    for key in [RECEIPT_HELD, HANDOFF_FINISHED] {
+        if message.receipt.get(key) == Some(&Value::Bool(true)) {
+            receipt[key] = json!(true);
+        }
+    }
     store.db.execute(
         "UPDATE message SET receipt = ? WHERE id = ? AND state = 'delivering'",
         params![receipt.to_string(), message.id],
@@ -640,6 +674,22 @@ pub(crate) fn receive_read(
                 continue;
             }
             if message.state == "delivering" {
+                // A whole inbox read after a completed one-shot handoff has been held
+                // settles the read, not the paste. An ordinary early read still waits for
+                // its transport, and task briefs and role notes retain their own rules.
+                if via == Read::Inbox
+                    && message.receipt.get(RECEIPT_HELD) == Some(&Value::Bool(true))
+                    && via.receives(&message, role)
+                {
+                    received_as(store, &message, &json!({ "read": via.word() }))?;
+                    received += 1;
+                    if let Some(task) = message_task(store, message.id)? {
+                        if !tasks.contains(&task.id) {
+                            tasks.push(task.id);
+                        }
+                    }
+                    continue;
+                }
                 if via.keeps(&message) {
                     keep_read(store, &message, via)?;
                 }

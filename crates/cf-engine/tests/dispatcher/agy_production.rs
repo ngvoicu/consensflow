@@ -152,6 +152,146 @@ fn agy_chief(c: &Context, directory: &Path) -> i64 {
         .id
 }
 
+#[test]
+fn field_a_held_task_note_to_the_chief_does_not_recommend_cancelling_the_workers_task() {
+    let home = Home::opened(1);
+    let c = engine(&home);
+    snap(&c, rows(""));
+    let project = agy_chief(&c, home.path());
+    passes(&c, 3);
+    let task = c.pool_task(project, "worker", "work");
+    let note = c
+        .ledger
+        .borrow_mut()
+        .note(
+            project,
+            &cf_ledger::NewNote {
+                from: None,
+                to: "chief".to_owned(),
+                task: Some(task.task.number),
+                body: "A worker's note".to_owned(),
+            },
+        )
+        .unwrap();
+    passes(&c, 3);
+    assert_eq!(c.message(note.id).state, "delivering");
+    c.advance(200_000);
+    passes(&c, 4);
+    let told: Vec<_> = c
+        .inbox(c.id(project, "human"))
+        .into_iter()
+        .filter(|m| m.body.contains(&format!("m-{}", note.id)))
+        .collect();
+    assert_eq!(told.len(), 1);
+    assert!(!told[0].body.contains("cf task cancel"), "{}", told[0].body);
+    assert!(told[0].body.contains("cf inbox read"), "{}", told[0].body);
+}
+
+#[test]
+fn field_reading_a_held_note_unblocks_the_chiefs_queue_without_proving_the_paste() {
+    let home = Home::opened(1);
+    let c = engine(&home);
+    snap(&c, rows(""));
+    let project = agy_chief(&c, home.path());
+    passes(&c, 3);
+    let pastes = pastes_of(&c);
+    let first = c.note_from_consensflow(project, "chief", "first note");
+    passes(&c, 3);
+    let chief = c.id(project, "chief");
+    let cf = cf_proto::cf_word::CfWord::bare();
+    c.ledger
+        .borrow_mut()
+        .receive_read(chief, &[first.id], cf_ledger::Read::Inbox, &cf)
+        .unwrap();
+    assert_eq!(
+        c.message(first.id).state,
+        "delivering",
+        "an early read cannot settle a normal handoff"
+    );
+    c.advance(200_000);
+    passes(&c, 4);
+    let second = c.note_from_consensflow(project, "chief", "second note");
+    assert_eq!(c.message(second.id).state, "queued");
+    c.ledger
+        .borrow_mut()
+        .receive_read(chief, &[first.id], cf_ledger::Read::Inbox, &cf)
+        .unwrap();
+    assert_eq!(c.message(first.id).state, "read");
+    assert_eq!(c.message(first.id).receipt["read"], "inbox");
+    passes(&c, 4);
+    assert_eq!(pastes.borrow().len(), 2, "the next note goes once");
+    assert_eq!(c.message(second.id).state, "delivering");
+    let first_paste = pastes.borrow()[0].clone();
+    home.user(2, &first_paste);
+    passes(&c, 3);
+    assert_eq!(c.message(first.id).receipt, json!({"read": "inbox"}));
+    assert_eq!(c.message(second.id).state, "delivering");
+}
+
+#[test]
+fn field_a_completed_handoff_read_does_not_depend_on_a_later_pane_snapshot() {
+    let home = Home::opened(1);
+    let c = engine(&home);
+    snap(&c, rows(""));
+    let project = agy_chief(&c, home.path());
+    passes(&c, 3);
+    let first = c.note_from_consensflow(project, "chief", "first note");
+    passes(&c, 3);
+    c.host.set_snapshot(json!({"ok": false}));
+    c.advance(200_000);
+    passes(&c, 4);
+    let chief = c.id(project, "chief");
+    c.ledger
+        .borrow_mut()
+        .receive_read(
+            chief,
+            &[first.id],
+            cf_ledger::Read::Inbox,
+            &cf_proto::cf_word::CfWord::bare(),
+        )
+        .unwrap();
+    assert_eq!(c.message(first.id).state, "read");
+}
+
+#[test]
+fn field_an_uncertain_handoff_stays_held_after_an_inbox_read() {
+    let home = Home::opened(1);
+    let c = engine(&home);
+    snap(&c, rows(""));
+    let project = agy_chief(&c, home.path());
+    passes(&c, 3);
+    let pastes = pastes_of(&c);
+    c.host.uncertain_pastes.set(true);
+    let first = c.note_from_consensflow(project, "chief", "first note");
+    passes(&c, 3);
+    c.host.uncertain_pastes.set(false);
+    c.host
+        .set_snapshot(json!({"bottom": rows(""), "typed": 0, "unsent": false,
+        "pasteInFlight": true, "quietMs": 60000, "screenQuietMs": 60000}));
+    c.advance(200_000);
+    passes(&c, 4);
+    let chief = c.id(project, "chief");
+    c.ledger
+        .borrow_mut()
+        .receive_read(
+            chief,
+            &[first.id],
+            cf_ledger::Read::Inbox,
+            &cf_proto::cf_word::CfWord::bare(),
+        )
+        .unwrap();
+    let second = c.note_from_consensflow(project, "chief", "second note");
+    passes(&c, 4);
+    assert_eq!(c.message(first.id).state, "delivering");
+    assert_eq!(c.message(second.id).state, "queued");
+    assert_eq!(pastes.borrow().len(), 1);
+    snap(&c, rows(""));
+    passes(&c, 6);
+    assert_eq!(c.message(first.id).state, "delivering");
+    assert_eq!(c.message(second.id).state, "queued");
+    assert_eq!(pastes.borrow().len(), 1);
+}
+
 /// A note pasted into the chief's window with the header visible and no receipt in the record:
 /// one paste and one Enter at the hand-over, then no other, whatever the box shows (T-1885, 7).
 fn one_paste(label: &str, body: &str) {
@@ -1169,6 +1309,14 @@ fn one_unmatched_stop_is_told_once_across_later_turns_and_a_close_and_resume() {
     home.hook("Stop", "[Pasted text from the earlier question]");
     passes(&c, 4);
     assert_eq!(human_notes(&c, project, "cannot tie"), 1);
+    let warning = c
+        .inbox(c.id(project, "human"))
+        .into_iter()
+        .find(|m| m.body.contains("cannot tie"))
+        .unwrap()
+        .body;
+    assert!(!warning.contains("cf task cancel"), "{warning}");
+    assert!(warning.contains("cf inbox"), "{warning}");
     let writes = pastes_of(&c);
     home.user(4, "Thank you");
     home.say(5, "You are welcome");
