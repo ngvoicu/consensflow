@@ -10,11 +10,40 @@ use serde_json::{json, Value};
 use super::{Answer, Caller, Context, Failure, Request};
 
 pub(super) async fn handle(
-    _context: &Context,
+    context: &Context,
     caller: &Caller,
     _request: Request,
 ) -> Result<Answer, Failure> {
     let said = |field: Option<&str>| field.map_or(Value::Null, Value::from);
+    let now = cf_base::time::parse(&context.ledger.borrow_mut().now());
+    let board = context.ledger.borrow().board(caller.project.id)?;
+    let mut backup_tasks = std::collections::BTreeMap::<i64, Vec<i64>>::new();
+    for lane in board.lanes {
+        let owner = lane.participant.member_id.unwrap_or(lane.participant.id);
+        if caller
+            .project
+            .participants
+            .iter()
+            .any(|member| member.id == owner && member.backup_of.is_some())
+        {
+            let tasks = backup_tasks.entry(owner).or_default();
+            tasks.extend(
+                lane.tasks
+                    .into_iter()
+                    .filter(|task| {
+                        matches!(
+                            task.state.as_str(),
+                            "queued" | "working" | "waiting" | "paused"
+                        )
+                    })
+                    .map(|task| task.number),
+            );
+        }
+    }
+    for tasks in backup_tasks.values_mut() {
+        tasks.sort_unstable();
+        tasks.dedup();
+    }
     let members: Vec<Value> = caller
         .project
         .participants
@@ -22,7 +51,7 @@ pub(super) async fn handle(
         .filter(|member| {
             member.seat().is_member() && member.harness.is_some() && member.member_id.is_none()
         })
-        .map(|member| {
+        .map(|member| -> Result<Value, Failure> {
             let mut row = json!({
                 "handle": member.handle,
                 "role": member.role,
@@ -58,12 +87,37 @@ pub(super) async fn handle(
             }) {
                 row["backupOf"] = json!(owner.handle);
             }
+            if let Some(tasks) = backup_tasks
+                .get(&member.id)
+                .filter(|tasks| !tasks.is_empty())
+            {
+                row["backupTasks"] = json!(tasks);
+            }
             if let Some(since) = &member.vacation_since {
                 row["vacationSince"] = json!(since);
             }
-            row
+            if let Some(until) = member.out_until.as_deref().filter(|until| {
+                matches!((cf_base::time::parse(until), now), (Some(end), Some(now)) if end > now)
+            }) {
+                let ledger = context.ledger.borrow();
+                let kind = if until == "9999-12-31T23:59:59.999Z" {
+                    cf_ledger::HoldKind::Moved
+                } else if until.starts_with("9999-") {
+                    cf_ledger::HoldKind::Account
+                } else {
+                    ledger.hold_kind(member.id)?.unwrap_or(cf_ledger::HoldKind::Quota)
+                };
+                row["outUntil"] = json!(until);
+                row["outKind"] = json!(kind);
+                if kind == cf_ledger::HoldKind::Account {
+                    if let Some(form) = ledger.hold_form(member.id)? {
+                        row["outForm"] = json!(form);
+                    }
+                }
+            }
+            Ok(row)
         })
-        .collect();
+        .collect::<Result<_, _>>()?;
     // The slots, in the registry's order: each role at each tier with the members that hold it
     // (a backup holds none; an image designer's one slot has no tier). Several holders are a
     // slot the update left over its one.
