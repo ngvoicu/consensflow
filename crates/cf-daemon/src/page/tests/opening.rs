@@ -659,6 +659,10 @@ async fn large_board_fits_the_bridge_and_startup_retirement_heals_old_sessions()
                 INSERT INTO participant (project_id, handle, role, roles, harness, model, model_name, tier, member_id, created_at)
                 SELECT p.project_id, 'session-' || printf('%0128d', n.i), 'worker', p.roles, p.harness, p.model, p.model_name, p.tier, p.id, 'now'
                 FROM participant p CROSS JOIN n WHERE p.project_id = {} AND p.handle = 'zeus'", held.existing)).unwrap();
+            db.execute_batch(&format!("INSERT INTO task (project_id, number, title, body, requester_id, assignee_id, state, created_at, updated_at, deleted_at)
+                SELECT p.project_id, 1000000 + p.id, 'Finished', 'Finished', chief.id, p.id, 'accepted', 'now', 'now', 'now'
+                FROM participant p JOIN participant chief ON chief.project_id = p.project_id AND chief.role = 'chief'
+                WHERE p.project_id = {} AND p.handle LIKE 'session-%'", held.existing)).unwrap();
         }
         async fn pair(held: &Asked, limit: usize) -> (Bridge, Bridge) {
             let (left, right) = tokio::io::duplex(256 * 1024);

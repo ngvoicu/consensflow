@@ -941,6 +941,10 @@ async fn start_retires_finished_sessions_before_the_first_board_read() {
             INSERT INTO participant (project_id, handle, role, roles, harness, model, model_name, tier, member_id, created_at)
             SELECT p.project_id, 'session-' || n.i, 'worker', p.roles, p.harness, p.model, p.model_name, p.tier, p.id, 'now'
             FROM participant p CROSS JOIN n WHERE p.id IN ({}, {})", member.id, other_member)).unwrap();
+        db.execute_batch("INSERT INTO task (project_id, number, title, body, requester_id, assignee_id, state, created_at, updated_at, deleted_at)
+            SELECT p.project_id, 1000000 + p.id, 'Finished', 'Finished', chief.id, p.id, 'accepted', 'now', 'now', 'now'
+            FROM participant p JOIN participant chief ON chief.project_id = p.project_id AND chief.role = 'chief'
+            WHERE p.member_id IS NOT NULL AND p.handle LIKE 'session-%'").unwrap();
         ledger.close().unwrap();
         let (options, app, _) = app_that_opens_windows(root.path());
         let daemon = start(environment(root.path()), options).await.unwrap();

@@ -226,9 +226,18 @@ replace = '''"@{} is still on its work: wait for its result, or open the task fo
 
 # T-2563: retirement must never lose a board task, pending work, or an open window.
 [[plant]]
+name = "idle retirement: taken-back task loses its session"
+meant = "idle_retirement_keeps_a_session_whose_task_was_taken_back"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "idle_retirement_keeps_a_session_whose_task_was_taken_back"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/staff/sessions.rs"
+find = "               AND EXISTS (SELECT 1 FROM task t WHERE t.assignee_id = p.id AND t.deleted_at IS NOT NULL)\n"
+replace = ""
+
+[[plant]]
 name = "idle retirement: a finished board card does not keep its session"
-meant = "a_closed_session_retires_after_its_last_finished_card_is_deleted_and_can_continue"
-runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_closed_session_retires_after_its_last_finished_card_is_deleted_and_can_continue"]]
+meant = "idle_retirement_respects_work_messages_questions_and_open_windows"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "idle_retirement_respects_work_messages_questions_and_open_windows"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/staff/sessions.rs"
 find = "               AND NOT EXISTS (SELECT 1 FROM task t WHERE t.assignee_id = p.id AND t.deleted_at IS NULL)\n"

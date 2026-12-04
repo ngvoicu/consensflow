@@ -432,7 +432,7 @@ pub(super) fn close_session(
     )
 }
 
-/// Retire sessions with no live work or window, keeping their conversations for follow-ups.
+/// Retire sessions whose deleted cards leave no live work or window, keeping their conversations.
 /// The caller must protect every open window and every window operation in flight.
 pub(crate) fn retire_idle_sessions(
     store: &mut Store,
@@ -463,6 +463,7 @@ fn retire_idle_sessions_matching(
         let ids = store.db.prepare(
             "SELECT p.id FROM participant p
              WHERE p.member_id IS NOT NULL AND p.left_at IS NULL AND (?1 IS NULL OR p.id = ?1)
+               AND EXISTS (SELECT 1 FROM task t WHERE t.assignee_id = p.id AND t.deleted_at IS NOT NULL)
                AND NOT EXISTS (SELECT 1 FROM task t WHERE t.assignee_id = p.id AND t.deleted_at IS NULL)
                AND NOT EXISTS (SELECT 1 FROM task t WHERE t.assignee_id = p.id
                    AND t.state IN ('open','queued','working','waiting','paused','done'))

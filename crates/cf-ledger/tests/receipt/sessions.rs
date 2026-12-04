@@ -970,6 +970,38 @@ fn a_tell_or_a_pause_of_a_held_task_asks_a_stop_and_ends_the_hold() {
 }
 
 #[test]
+fn idle_retirement_keeps_a_session_whose_task_was_taken_back() {
+    let mut w = world();
+    let number = w.open("Parser").task.number;
+    let assigned = w.assign(number, "zeus");
+    let session = assigned.task.assignee.unwrap();
+    let id = w.id(&session);
+    w.deliver(assigned.message.unwrap().id);
+    w.ledger
+        .release_task(w.project, number, "by @human")
+        .unwrap();
+    let db = w.ledger.sqlite();
+    let tasks: i64 = db
+        .query_row(
+            "SELECT count(*) FROM task WHERE assignee_id = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(tasks, 0, "the task was moved away, not deleted");
+    assert_eq!(w.ledger.retire_idle_sessions(&[]).unwrap(), 0);
+    assert!(w
+        .ledger
+        .project(w.project)
+        .unwrap()
+        .unwrap()
+        .participants
+        .iter()
+        .any(|p| p.id == id));
+    assert!(!w.ledger.retire_idle_session(id).unwrap());
+}
+
+#[test]
 fn idle_retirement_respects_work_messages_questions_and_open_windows() {
     for guard in [
         "open window",
@@ -998,6 +1030,10 @@ fn idle_retirement_respects_work_messages_questions_and_open_windows() {
                 rusqlite::params![w.project, number],
             )
             .unwrap();
+        } else {
+            // A prior deleted card makes this session eligible for retirement;
+            // the remaining board card must still keep it visible.
+            deleted_task_for_session(db, w.project, id);
         }
         db.execute(
             "UPDATE message SET state = 'delivered' WHERE recipient_id = ?1",
@@ -1073,6 +1109,7 @@ fn idle_retirement_keeps_a_busy_copy() {
     let copy = db.last_insert_rowid();
     db.execute("INSERT INTO participant (project_id, handle, role, roles, harness, tier, member_id, copy_id, created_at) VALUES (?1, 'zeus-copy', 'worker', '[\"worker\"]', 'claude-code', 'standard', ?2, ?3, 'now')", rusqlite::params![w.project, member, copy]).unwrap();
     let id = db.last_insert_rowid();
+    deleted_task_for_session(db, w.project, id);
     assert_eq!(w.ledger.retire_idle_sessions(&[]).unwrap(), 0);
     assert!(w
         .ledger
@@ -1089,6 +1126,15 @@ fn idle_retirement_keeps_a_busy_copy() {
     assert_eq!(w.ledger.retire_idle_sessions(&[]).unwrap(), 1);
 }
 
+fn deleted_task_for_session(db: &rusqlite::Connection, project: i64, session: i64) {
+    db.execute(
+        "INSERT INTO task (project_id, number, title, body, requester_id, assignee_id, state, created_at, updated_at, deleted_at)
+         SELECT ?1, 1000000 + ?2, 'Finished', 'Finished', id, ?2, 'accepted', 'now', 'now', 'now'
+         FROM participant WHERE project_id = ?1 AND role = 'chief'",
+        rusqlite::params![project, session],
+    ).unwrap();
+}
+
 #[test]
 fn idle_retirement_returned_ids_are_atomic_and_exclude_protected_sessions() {
     let mut w = world();
@@ -1102,7 +1148,9 @@ fn idle_retirement_returned_ids_are_atomic_and_exclude_protected_sessions() {
              FROM participant WHERE id = ?2",
             rusqlite::params![handle, member],
         ).unwrap();
-        ids.push(db.last_insert_rowid());
+        let id = db.last_insert_rowid();
+        deleted_task_for_session(db, w.project, id);
+        ids.push(id);
     }
     w.ledger.sqlite().execute_batch("CREATE TEMP TRIGGER reject_retirement BEFORE UPDATE OF left_at ON participant WHEN OLD.handle = 'retire-two' BEGIN SELECT RAISE(ABORT, 'injected'); END;").unwrap();
     assert!(w.ledger.retire_idle_sessions_with_ids(&[ids[2]]).is_err());
