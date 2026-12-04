@@ -12,7 +12,7 @@ use serde_json::json;
 
 use crate::model::LedgerError;
 
-pub const MIGRATIONS: [&str; 51] = [
+pub const MIGRATIONS: [&str; 52] = [
     include_str!("../migrations/0001.sql"),
     include_str!("../migrations/0002.sql"),
     include_str!("../migrations/0003.sql"),
@@ -64,6 +64,7 @@ pub const MIGRATIONS: [&str; 51] = [
     include_str!("../migrations/0049.sql"),
     include_str!("../migrations/0050.sql"),
     include_str!("../migrations/0051.sql"),
+    include_str!("../migrations/0052.sql"),
 ];
 
 pub const SCHEMA_VERSION: usize = MIGRATIONS.len();
@@ -178,7 +179,7 @@ mod tests {
     #[test]
     fn keeps_each_migration_byte_for_byte_as_it_shipped() {
         use sha2::{Digest, Sha256};
-        const SHIPPED: [&str; 51] = [
+        const SHIPPED: [&str; 52] = [
             "51006450d3168c24b6a42ce41afdcf525994957ea22161b4a82f12bf26b65c01",
             "2c6ed236d1829599fbb378164b0c830893fac89eb9780f634688f9ca40f7f0f0",
             "14165bc20e6cb9d4c3c46a81bee45a95b4962ab759f4622aa1cebb8f8edc1ff2",
@@ -230,6 +231,7 @@ mod tests {
             "4cd376483608f87b752b593c61e22608716e3f83705e548d857f0e0459bd4c1f",
             "a8d8b98ff7cbc6d1d9bba6a45eec7e32045ac940a77f3825c0144d5623fa81b8",
             "8508bbf126b901f43c71078cc51b4c68c11d2af881d743b15a03e8323512c8b3",
+            "6f336f73afdd7a414a75aaa1de7152516826758afb88458b871c521ee0278656",
         ];
         // A migration added with no hash would pass by the zip below unpinned.
         assert_eq!(

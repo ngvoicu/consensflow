@@ -270,6 +270,10 @@ pub(crate) fn begin_landing(
                 "UPDATE message SET reason = ? WHERE id = ?",
                 params![LANDING, id],
             )?;
+            store.db.execute(
+                "INSERT INTO landing_proposal (message_id, owner, head, target, branch) VALUES (?, ?, ?, ?, ?)",
+                params![id, by, head, target, branch],
+            )?;
             store.log(
                 project,
                 "feature.landing.held",
@@ -398,9 +402,23 @@ pub(crate) fn approve_landing(
     store: &mut Store,
     message_id: i64,
     by: &str,
-) -> Result<(i64, i64, String), LedgerError> {
+) -> Result<(i64, i64, String, Look), LedgerError> {
     store.write(|store| {
-        let (project, task, owner) = held(store, message_id)?;
+        let (project, task, _) = held(store, message_id)?;
+        let (owner, look) = store.db.query_row(
+            "SELECT owner, head, target, branch FROM landing_proposal WHERE message_id = ?",
+            [message_id],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    Look {
+                        head: row.get(1)?,
+                        target: row.get(2)?,
+                        branch: row.get(3)?,
+                    },
+                ))
+            },
+        )?;
         store.participant_by_handle(project, by)?;
         let at = store.at();
         store.db.execute(
@@ -412,7 +430,7 @@ pub(crate) fn approve_landing(
             "message.approved",
             json!({ "message": message_id, "by": by }),
         )?;
-        Ok((project, task.number, owner))
+        Ok((project, task.number, owner, look))
     })
 }
 

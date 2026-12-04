@@ -481,7 +481,7 @@ impl Dispatcher {
         number: i64,
         by: &str,
     ) -> Result<LandAnswer, EngineError> {
-        self.landing(project, number, by, false).await
+        self.landing(project, number, by, None).await
     }
 
     async fn landing(
@@ -489,16 +489,17 @@ impl Dispatcher {
         project: i64,
         number: i64,
         by: &str,
-        approved: bool,
+        approved: Option<Look>,
     ) -> Result<LandAnswer, EngineError> {
         let project = self.known_project(project)?;
         let turn = self.copies.turn(project.id);
         let _taken = turn.lock().await;
-        let plan = self
-            .seams
-            .ledger
-            .borrow_mut()
-            .begin_landing(project.id, number, by, approved)?;
+        let plan = self.seams.ledger.borrow_mut().begin_landing(
+            project.id,
+            number,
+            by,
+            approved.is_some(),
+        )?;
         let (copy, look, carried) = match plan {
             LandingPlan::Held { message } => {
                 self.changed();
@@ -508,7 +509,7 @@ impl Dispatcher {
                 copy,
                 look,
                 carried,
-            } => (copy, look, carried),
+            } => (copy, approved.unwrap_or(look), carried),
         };
         let main = project_folder(&project);
         let git = Git::new(&*self.seams.copies);
@@ -543,12 +544,12 @@ impl Dispatcher {
     /// would have landed it, if neither branch moved since the look; the owner is told what came
     /// of it either way.
     pub async fn approve_landing(&self, message: i64) -> Result<MessageView, EngineError> {
-        let (project, number, owner) = self
+        let (project, number, owner, look) = self
             .seams
             .ledger
             .borrow_mut()
             .approve_landing(message, "human")?;
-        let words = match self.landing(project, number, &owner, true).await {
+        let words = match self.landing(project, number, &owner, Some(look)).await {
             Ok(LandAnswer::Landed {
                 head,
                 branch,

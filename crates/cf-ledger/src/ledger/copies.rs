@@ -182,7 +182,7 @@ impl Ledger {
         &mut self,
         message: i64,
         by: &str,
-    ) -> Result<(i64, i64, String), LedgerError> {
+    ) -> Result<(i64, i64, String, Look), LedgerError> {
         copies::land::approve_landing(&mut self.store, message, by)
     }
 

@@ -684,6 +684,33 @@ fn a_carried_file_in_the_features_history_its_own_or_a_brought_tasks_is_refused(
 }
 
 #[test]
+fn approval_of_an_earlier_look_never_lands_a_later_look() {
+    let world = world_gated(true);
+    let (feature, folder) = world.feature(LEAD);
+    write(&folder, "src/a.rs", "first\n");
+    git(&folder, &["add", "-A"]);
+    git(&folder, &["commit", "-qm", "first"]);
+    world.look(LEAD, feature).unwrap();
+    let LandAnswer::Held(held) = world.land(LEAD, feature).unwrap() else {
+        panic!("held")
+    };
+    write(&folder, "src/a.rs", "first and second\n");
+    git(&folder, &["add", "-A"]);
+    git(&folder, &["commit", "-qm", "second"]);
+    world.look(LEAD, feature).unwrap();
+    let before = bytes(&world.repo);
+    let dispatcher = Rc::clone(&world.context.dispatcher);
+    world
+        .context
+        .run(async move { dispatcher.approve_landing(held.id).await })
+        .unwrap();
+    assert_eq!(bytes(&world.repo), before);
+    assert!(world.landings(feature).is_empty());
+    assert!(world.told(LEAD, "The person approved")[0].contains("cf feature look"));
+    world.context.close();
+}
+
+#[test]
 fn with_approval_on_a_landing_is_held_then_lands_once_approved() {
     let world = world_gated(true);
     let (feature, folder) = world.feature(LEAD);
