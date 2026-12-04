@@ -68,18 +68,6 @@ find = '''            self.seams
 replace = ''''''
 
 [[plant]]
-name = "agy reader: a held read releases a pane host still writing"
-meant = "field_a_read_of_a_held_note_waits_until_the_host_finishes_writing"
-runs = ["agy-dispatcher"]
-
-[[plant.edit]]
-file = "crates/cf-engine/src/arrival.rs"
-find = '''            && self.read_once_more(record, message.id).await?
-'''
-replace = '''            && true
-'''
-
-[[plant]]
 name = "agy reader: a Stop that says agy continues ends a turn"
 meant = "only_a_stop_that_names_the_turns_message_in_this_conversation_ends_it"
 runs = ["agy-record"]

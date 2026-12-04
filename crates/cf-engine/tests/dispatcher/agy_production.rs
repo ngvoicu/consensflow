@@ -241,21 +241,30 @@ fn field_a_completed_handoff_read_does_not_depend_on_a_later_pane_snapshot() {
     c.advance(200_000);
     passes(&c, 4);
     let chief = c.id(project, "chief");
-    c.ledger.borrow_mut().receive_read(chief, &[first.id], cf_ledger::Read::Inbox,
-        &cf_proto::cf_word::CfWord::bare()).unwrap();
+    c.ledger
+        .borrow_mut()
+        .receive_read(
+            chief,
+            &[first.id],
+            cf_ledger::Read::Inbox,
+            &cf_proto::cf_word::CfWord::bare(),
+        )
+        .unwrap();
     assert_eq!(c.message(first.id).state, "read");
 }
 
 #[test]
-fn field_a_read_of_a_held_note_waits_until_the_host_finishes_writing() {
+fn field_an_uncertain_handoff_stays_held_after_an_inbox_read() {
     let home = Home::opened(1);
     let c = engine(&home);
     snap(&c, rows(""));
     let project = agy_chief(&c, home.path());
     passes(&c, 3);
     let pastes = pastes_of(&c);
+    c.host.uncertain_pastes.set(true);
     let first = c.note_from_consensflow(project, "chief", "first note");
     passes(&c, 3);
+    c.host.uncertain_pastes.set(false);
     c.host
         .set_snapshot(json!({"bottom": rows(""), "typed": 0, "unsent": false,
         "pasteInFlight": true, "quietMs": 60000, "screenQuietMs": 60000}));
@@ -278,9 +287,9 @@ fn field_a_read_of_a_held_note_waits_until_the_host_finishes_writing() {
     assert_eq!(pastes.borrow().len(), 1);
     snap(&c, rows(""));
     passes(&c, 6);
-    assert_eq!(c.message(first.id).state, "read");
-    assert_eq!(c.message(first.id).receipt, json!({"read": "inbox"}));
-    assert_eq!(pastes.borrow().len(), 2);
+    assert_eq!(c.message(first.id).state, "delivering");
+    assert_eq!(c.message(second.id).state, "queued");
+    assert_eq!(pastes.borrow().len(), 1);
 }
 
 /// A note pasted into the chief's window with the header visible and no receipt in the record:

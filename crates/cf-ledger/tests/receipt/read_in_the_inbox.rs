@@ -257,27 +257,11 @@ fn a_held_receipt_survives_reopen_and_only_the_recipients_inbox_read_settles_it(
 }
 
 #[test]
-fn a_read_during_the_receipt_wait_is_settled_when_the_host_clears_after_reopen() {
-    let mut w = world();
-    let (_, question) = asked(&mut w);
-    w.begin(question.id);
-    w.ledger.note_handed_once(question.id, true).unwrap();
-    assert!(w.ledger.wait_for_receipt(question.id).unwrap());
-    assert_eq!(reads(&mut w, "chief", &[question.id], Read::Inbox), 0);
-    assert_eq!(w.states(&[question.id]), ["delivering"]);
-    w.edit(|_| {});
-    assert!(w.ledger.hold_for_receipt(question.id).unwrap());
-    assert_eq!(w.states(&[question.id]), ["read"]);
-    assert_eq!(w.receipt(question.id), json!({"read": "inbox"}));
-}
-
-#[test]
 fn an_uncertain_handoff_does_not_release_the_queue_on_an_inbox_read() {
     let mut w = world();
     let (_, question) = asked(&mut w);
     w.begin(question.id);
     w.ledger.note_handed_once(question.id, false).unwrap();
-    assert!(w.ledger.wait_for_receipt(question.id).unwrap());
     assert_eq!(reads(&mut w, "chief", &[question.id], Read::Inbox), 0);
     w.edit(|_| {});
     assert!(!w.ledger.hold_for_receipt(question.id).unwrap());
@@ -285,13 +269,12 @@ fn an_uncertain_handoff_does_not_release_the_queue_on_an_inbox_read() {
 }
 
 #[test]
-fn an_early_read_before_the_receipt_wait_is_not_settled_by_the_wait() {
+fn an_early_read_before_the_receipt_hold_is_not_settled_by_the_hold() {
     let mut w = world();
     let (_, question) = asked(&mut w);
     w.begin(question.id);
     w.ledger.note_handed_once(question.id, true).unwrap();
     assert_eq!(reads(&mut w, "chief", &[question.id], Read::Inbox), 0);
-    assert!(w.ledger.wait_for_receipt(question.id).unwrap());
     assert!(w.ledger.hold_for_receipt(question.id).unwrap());
     assert_eq!(w.states(&[question.id]), ["delivering"]);
     assert_eq!(reads(&mut w, "chief", &[question.id], Read::Inbox), 1);

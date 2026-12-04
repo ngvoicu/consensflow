@@ -95,32 +95,10 @@ const KEPT: &str = "readEarly";
 const KEPT_IN: &str = "readIn";
 /// A completed one-shot handoff has spent its arrival window without record proof.
 const RECEIPT_HELD: &str = "receiptHeld";
-const RECEIPT_WAIT: &str = "receiptWait";
-const READ_AFTER_WAIT: &str = "readAfterReceiptWait";
 const HANDOFF_FINISHED: &str = "handoffFinished";
 
-/// A one-shot handoff has spent its arrival window; its transport may still be writing.
-pub(crate) fn wait_for_receipt(store: &mut Store, id: i64) -> Result<bool, LedgerError> {
-    store.write(|store| {
-        let Some(message) = store.message(id)?.filter(|m| m.state == "delivering") else {
-            return Ok(false);
-        };
-        let mut receipt = if message.receipt.is_object() {
-            message.receipt
-        } else {
-            json!({})
-        };
-        receipt[RECEIPT_WAIT] = json!(true);
-        store.db.execute(
-            "UPDATE message SET receipt = ? WHERE id = ? AND state = 'delivering'",
-            params![receipt.to_string(), id],
-        )?;
-        Ok(true)
-    })
-}
-
-/// Once the transport is clear, make the hold releasable, or settle an inbox read made
-/// after the hold began. Neither outcome is proof that the paste arrived.
+/// Once the transport has finished, make its receipt hold releasable by an inbox read.
+/// This is not proof that the paste arrived.
 pub(crate) fn hold_for_receipt(store: &mut Store, id: i64) -> Result<bool, LedgerError> {
     store.write(|store| {
         let Some(message) = store.message(id)?.filter(|m| m.state == "delivering") else {
@@ -128,13 +106,6 @@ pub(crate) fn hold_for_receipt(store: &mut Store, id: i64) -> Result<bool, Ledge
         };
         if message.receipt.get(HANDOFF_FINISHED) != Some(&Value::Bool(true)) {
             return Ok(false);
-        }
-        if message.receipt.get(READ_AFTER_WAIT) == Some(&Value::Bool(true))
-            && Read::Inbox.receives(&message, says_a_role(store, id)?)
-        {
-            received_as(store, &message, &json!({ "read": "inbox" }))?;
-            reconcile_of(store, &message)?;
-            return Ok(true);
         }
         let mut receipt = if message.receipt.is_object() {
             message.receipt
@@ -199,18 +170,10 @@ pub(crate) fn with_kept_read(receipt: Value, kept: Option<Kept>) -> Value {
 fn keep_read(store: &mut Store, message: &MessageView, via: Read) -> Result<(), LedgerError> {
     let conversation = current_conversation(store, message.recipient_id)?.map(|found| found.id);
     let mut receipt = with_kept_read(json!({}), Some(Kept { via, conversation }));
-    for key in [
-        RECEIPT_HELD,
-        RECEIPT_WAIT,
-        READ_AFTER_WAIT,
-        HANDOFF_FINISHED,
-    ] {
+    for key in [RECEIPT_HELD, HANDOFF_FINISHED] {
         if message.receipt.get(key) == Some(&Value::Bool(true)) {
             receipt[key] = json!(true);
         }
-    }
-    if via == Read::Inbox && message.receipt.get(RECEIPT_WAIT) == Some(&Value::Bool(true)) {
-        receipt[READ_AFTER_WAIT] = json!(true);
     }
     store.db.execute(
         "UPDATE message SET receipt = ? WHERE id = ? AND state = 'delivering'",

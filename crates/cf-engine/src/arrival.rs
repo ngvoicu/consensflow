@@ -234,7 +234,7 @@ impl Dispatcher {
         // A window that is handed a message once is waited on for its record alone: never
         // pasted again, and never pressed Enter for again (T-1906).
         if delivering.owed.is_none() && self.sent_once(record) {
-            return self.wait_for_receipt(record, observed, &delivering).await;
+            return self.wait_for_receipt(record, observed, &delivering);
         }
         if delivering.launch {
             // A first message waits as long as its window asks one of the questions its
@@ -904,9 +904,9 @@ impl Dispatcher {
     /// look before this one asked), and until then it is neither pasted again nor pressed Enter
     /// for. Once the arrival window has passed with no receipt, whoever gave the task is told
     /// once; the message stays on its way, held, as a record that is late is.
-    async fn wait_for_receipt(
-        self: &Rc<Self>,
-        record: &Rc<Record>,
+    fn wait_for_receipt(
+        &self,
+        record: &Record,
         observed: &Observed,
         delivering: &Delivering,
     ) -> Result<(), EngineError> {
@@ -926,15 +926,18 @@ impl Dispatcher {
         let Some(message) = message.filter(|found| found.state == "delivering") else {
             return Ok(());
         };
-        if !delivering.receipt_told {
-            if !self
-                .seams
+        // Only an affirmative host response proves the one-shot handoff has finished.
+        // A later snapshot or record read is not needed to receive an inbox read.
+        if message.receipt.get("handoffFinished") == Some(&Value::Bool(true))
+            && message.receipt.get("receiptHeld") != Some(&Value::Bool(true))
+        {
+            self.seams
                 .ledger
                 .borrow_mut()
-                .wait_for_receipt(message.id)?
-            {
-                return Ok(());
-            }
+                .hold_for_receipt(message.id)?;
+            self.changed();
+        }
+        if !delivering.receipt_told {
             let told = self.receipt_notes(&message)?;
             {
                 let mut ledger = self.seams.ledger.borrow_mut();
@@ -956,21 +959,6 @@ impl Dispatcher {
                 message.id,
                 self.seams.limits.arrival_ms / 1000
             ));
-            self.changed();
-        }
-        // An uncertain host request can outlive its deadline. Do not release the queue
-        // while it may still be writing; the ordinary pre-retry check reads the host and
-        // the record again. A read made after the hold began is retained meanwhile.
-        let has_pane = record.window.borrow().pane.is_some();
-        if has_pane
-            && message.receipt.get("handoffFinished") == Some(&Value::Bool(true))
-            && message.receipt.get("receiptHeld") != Some(&Value::Bool(true))
-            && self.read_once_more(record, message.id).await?
-        {
-            self.seams
-                .ledger
-                .borrow_mut()
-                .hold_for_receipt(message.id)?;
             self.changed();
         }
         Ok(())

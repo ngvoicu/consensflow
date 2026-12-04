@@ -858,11 +858,6 @@ impl Ledger {
         messages::hold_for_receipt(&mut self.store, message_id)
     }
 
-    /// Record the arrival deadline without claiming the transport has finished.
-    pub fn wait_for_receipt(&mut self, message_id: i64) -> Result<bool, LedgerError> {
-        messages::wait_for_receipt(&mut self.store, message_id)
-    }
-
     /// Messages of `recipient` among `ids` that `cf` served whole are received,
     /// as the way they were served receives them (`Read`): how many were. An ordinary
     /// paste still on its way keeps the read until its delivery ends; a one-shot

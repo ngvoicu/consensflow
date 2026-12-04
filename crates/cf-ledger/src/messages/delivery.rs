@@ -342,7 +342,7 @@ pub(crate) fn begin_delivery(
         }
         store.db.execute(
             "UPDATE message SET state = 'delivering', attempts = attempts + 1, reason = NULL,
-                receipt = CASE WHEN json_valid(receipt) THEN json_remove(receipt, '$.receiptHeld', '$.receiptWait', '$.readAfterReceiptWait') ELSE receipt END
+                receipt = CASE WHEN json_valid(receipt) THEN json_remove(receipt, '$.receiptHeld') ELSE receipt END
          WHERE id = ?",
             [message_id],
         )?;

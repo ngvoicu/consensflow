@@ -15,7 +15,7 @@ runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "
 
 [[plant.edit]]
 file = "crates/cf-ledger/src/messages/delivery.rs"
-find = '''                receipt = CASE WHEN json_valid(receipt) THEN json_remove(receipt, '$.receiptHeld', '$.receiptWait', '$.readAfterReceiptWait') ELSE receipt END'''
+find = '''                receipt = CASE WHEN json_valid(receipt) THEN json_remove(receipt, '$.receiptHeld') ELSE receipt END'''
 replace = '''                receipt = receipt'''
 
 [[plant]]
