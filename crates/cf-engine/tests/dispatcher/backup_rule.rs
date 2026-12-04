@@ -413,6 +413,36 @@ fn a_refusal_with_a_free_backup_neither_posts_a_wait_nor_clutters_the_inbox() {
 }
 
 #[test]
+fn a_bound_follow_up_names_the_backup_and_explains_the_context_tradeoff() {
+    for billing in [false, true] {
+        let context = Context::new();
+        let tiers = Tiers::new(&context, &["zeus"]);
+        let backup = backed(&context, &tiers, "zeus");
+        tiers.open();
+        passes(&context, 2);
+        let session = tiers.assignee(1);
+        context.ledger.borrow_mut().record_result(tiers.project.id, 1, "Done").unwrap();
+        context.accept_if_done(tiers.project.id, 1);
+        context.create_task(tiers.project.id, NewTask {
+            from: "chief".to_owned(), after: Some(1), body: "Follow up".to_owned(), ..NewTask::default()
+        });
+        passes(&context, 2);
+        let refusal = if billing {
+            Quota::Unavailable { at: Some(now(&context)), because: "credit_balance_too_low".to_owned() }
+        } else {
+            exhausted(Some(&now(&context)), Some(&soon(&context, 3)))
+        };
+        context.adapter.refuse(&session, refusal);
+        passes(&context, 3);
+        assert_eq!(tiers.assignee(2), session);
+        let notes = tiers.notes("chief").join("\n");
+        assert!(notes.contains(&backup.handle), "{notes}");
+        assert!(notes.contains("conversation"), "{notes}");
+        assert!(notes.contains("depend"), "{notes}");
+    }
+}
+
+#[test]
 fn a_new_task_goes_to_the_backup_when_the_member_is_out_for_what_does_not_pass_by_itself() {
     for what in ["moved", "needs an edit", "account"] {
         let context = Context::new();
