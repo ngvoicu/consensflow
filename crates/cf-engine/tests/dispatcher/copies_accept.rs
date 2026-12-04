@@ -825,3 +825,48 @@ fn staged_rename_with_recreated_old_name_is_preserved() {
     assert_eq!(head(&target), target_before);
     w.context.close();
 }
+
+#[test]
+fn rv_single_oversized_carried_path_refuses_before_leftovers() {
+    let w = world();
+    let (f, target) = w.feature();
+    let (n, who, task) = w.at_work(f);
+    let id = w
+        .context
+        .ledger
+        .borrow()
+        .participant_copy(w.context.id(w.project.id, &who))
+        .unwrap()
+        .unwrap();
+    let p = std::iter::repeat_n("directory0", 950)
+        .collect::<Vec<_>>()
+        .join("/");
+    w.context
+        .ledger
+        .borrow()
+        .sqlite()
+        .execute(
+            "UPDATE copy SET carried_ever=? WHERE id=?",
+            rusqlite::params![serde_json::to_string(&vec![p]).unwrap(), id],
+        )
+        .unwrap();
+    write(&task, "ordinary.txt", "still a leftover\n");
+    w.done(&who);
+    let old = head(&task);
+    let target_before = head(&target);
+    let before = bytes(&task);
+    let result = w.accept(n);
+    eprintln!(
+        "outcome={:?} source_moved={} target_moved={} source_subject={}",
+        result.as_ref().map(|t| &t.state),
+        head(&task) != old,
+        head(&target) != target_before,
+        git(&task, &["log", "-1", "--format=%s"])
+    );
+    assert!(
+        matches!(result, Err((ref code, ref words)) if code == "carried-path-too-long" && words.contains("budget"))
+    );
+    assert_eq!(bytes(&task), before);
+    assert_eq!(head(&target), target_before);
+    w.context.close();
+}

@@ -55,15 +55,8 @@ pub(super) fn refused(kind: &'static str, words: impl Into<String>) -> Refused {
     }
 }
 
-/// Bound the encoded Windows command line, including conservative quoting space, for every
-/// carried-path check. The same check is used by a task accept and a feature landing.
-pub(super) async fn carried_changes(
-    git: Git<'_>,
-    folder: &Path,
-    base: &str,
-    head: &str,
-    paths: &[String],
-) -> Result<(bool, Vec<String>), git::Failed> {
+/// Bound the encoded Windows command line, including conservative quoting space.
+fn path_batches(paths: &[String]) -> Result<Vec<Vec<&str>>, git::Failed> {
     const MAX_PATH_UNITS: usize = 20_000;
     let mut batches: Vec<Vec<&str>> = Vec::new();
     let mut batch = Vec::new();
@@ -77,9 +70,7 @@ pub(super) async fn carried_changes(
             .saturating_mul(2)
             .saturating_add(3);
         if size > MAX_PATH_UNITS {
-            return Err(git::Failed(
-                "a carried path is too long to pass to git".into(),
-            ));
+            return Err(git::Failed("a path is too long to pass to git".into()));
         }
         if units + size > MAX_PATH_UNITS {
             batches.push(std::mem::take(&mut batch));
@@ -91,6 +82,18 @@ pub(super) async fn carried_changes(
     if !batch.is_empty() {
         batches.push(batch);
     }
+    Ok(batches)
+}
+
+/// The same carried-path check is used by a task accept and a feature landing.
+pub(super) async fn carried_changes(
+    git: Git<'_>,
+    folder: &Path,
+    base: &str,
+    head: &str,
+    paths: &[String],
+) -> Result<(bool, Vec<String>), git::Failed> {
+    let batches = path_batches(paths)?;
     let range = format!("{base}..{head}");
     let mut touched = false;
     let mut held = Vec::new();
@@ -342,6 +345,12 @@ pub(crate) async fn bring_in(
         .read(target, &["rev-parse", &b])
         .await
         .map_err(&unread)?;
+    path_batches(&plan.carried).map_err(|_| {
+        refused(
+            "carried-path-too-long",
+            format!("T-{number}'s carried path exceeds the Git command-line budget. Nothing was changed"),
+        )
+    })?;
     // b: what the member left uncommitted is committed on the copy's branch.
     leftovers(git, &copy, plan).await?;
     let x = git

@@ -162,3 +162,12 @@ runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher"
 file = "crates/cf-engine/src/copies/accept.rs"
 find = "std::iter::once(&path).chain(original.iter())"
 replace = "std::iter::once(&path).chain(original.iter().filter(|_| false))"
+
+[[plant]]
+name = "leads accept: carried path budget is checked after the leftover commit"
+meant = "rv_single_oversized_carried_path_refuses_before_leftovers"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "rv_single_oversized_carried_path_refuses_before_leftovers"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "    path_batches(&plan.carried).map_err(|_| {"
+replace = "    path_batches(&[]).map_err(|_| {"
