@@ -65,6 +65,11 @@ impl Ledger {
         staff::hold_kind(&self.store, participant)
     }
 
+    /// The closed, validated form of an account refusal, if one was recorded.
+    pub fn hold_form(&self, participant: i64) -> Result<Option<HoldForm>, LedgerError> {
+        staff::hold_form(&self.store, participant)
+    }
+
     /// Put a staff row on Vacation. `unopened` identifies its sessions the caller
     /// has proved have no window or open in flight, while holding its engine step.
     pub fn send_on_vacation(

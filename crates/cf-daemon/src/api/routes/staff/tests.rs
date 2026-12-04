@@ -386,3 +386,41 @@ async fn staff_exposes_a_current_quota_hold_but_not_an_expired_one() {
     let (_, said) = staff(&scene, &scene.context).await;
     assert!(said["members"][0].get("outUntil").is_none());
 }
+
+#[tokio::test]
+async fn staff_shows_work_currently_assigned_to_a_backup() {
+    let scene = scene();
+    let backup = scene
+        .context
+        .ledger
+        .borrow_mut()
+        .add_backup(
+            scene.project.id,
+            "zeus",
+            &cf_ledger::NewMember {
+                harness: "codex".into(),
+                model: Some("gpt-6-astra".into()),
+                model_name: Some("gpt-6-astra".into()),
+                effort: None,
+                designer: false,
+                roles: vec!["worker".into()],
+                tier: "standard".into(),
+            },
+        )
+        .unwrap();
+    let task = open_task(&scene);
+    scene
+        .context
+        .ledger
+        .borrow_mut()
+        .assign_task(scene.project.id, task, backup.id)
+        .unwrap();
+    let (_, said) = staff(&scene, &scene.context).await;
+    let row = said["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["handle"] == backup.handle)
+        .unwrap();
+    assert_eq!(row["backupTasks"], json!([task]), "{row}");
+}

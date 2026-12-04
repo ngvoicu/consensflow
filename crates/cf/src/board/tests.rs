@@ -1718,6 +1718,17 @@ fn staff_says_live_quota_and_account_holds() {
     assert!(ran.out.contains("credit_balance_too_low"), "{}", ran.out);
 }
 
+#[test]
+fn staff_says_which_tasks_are_on_a_backup() {
+    let members = json!({ "members": [
+        { "handle": "zeus", "roles": ["worker"], "tier": "standard", "harnessName": "Claude Code", "nameApart": false },
+        { "handle": "hera", "roles": ["worker"], "tier": "standard", "harnessName": "Codex", "nameApart": true,
+          "modelName": "gpt", "backupOf": "zeus", "backupTasks": [1, 3] }
+    ] });
+    let ran = cf(&["staff"], vec![reply(200, members)]);
+    assert!(ran.out.contains("T-1, T-3"), "{}", ran.out);
+}
+
 /// The words of a run's request bodies.
 fn sent(ran: &Ran) -> Vec<Value> {
     ran.asked

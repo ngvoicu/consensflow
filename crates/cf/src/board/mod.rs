@@ -605,6 +605,7 @@ fn staff(rest: &[String], board: &Board) -> Result<Said, Failure> {
                 }))
             })
             .map(|member| {
+                let hold = staff_hold(member);
                 let vacation = if member
                     .get("vacationSince")
                     .is_some_and(|value| !value.is_null())
@@ -614,8 +615,18 @@ fn staff(rest: &[String], board: &Board) -> Result<Said, Failure> {
                     ""
                 };
                 if let Some(owner) = member.get("backupOf").and_then(Value::as_str) {
+                    let tasks = list(member.get("backupTasks"))
+                        .iter()
+                        .filter_map(Value::as_i64)
+                        .map(|number| format!("T-{number}"))
+                        .collect::<Vec<_>>();
+                    let covering = if tasks.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" · covering {}", tasks.join(", "))
+                    };
                     return format!(
-                        "  @{} · backup of @{owner} · {} · {}{vacation}",
+                        "  @{} · backup of @{owner} · {} · {}{vacation}{hold}{covering}",
                         js::text(member.get("handle")),
                         js::text(member.get("harnessName")),
                         runs_on(member)
@@ -647,7 +658,7 @@ fn staff(rest: &[String], board: &Board) -> Result<Said, Failure> {
                     .collect::<Vec<_>>()
                     .join("+");
                 format!(
-                    "@{}{runs} · {roles}{tier} · {}{vacation}",
+                    "@{}{runs} · {roles}{tier} · {}{vacation}{hold}",
                     js::text(member.get("handle")),
                     js::text(member.get("harnessName"))
                 )
@@ -666,6 +677,32 @@ fn staff(rest: &[String], board: &Board) -> Result<Said, Failure> {
         text
     };
     Ok(Said::new(members, text))
+}
+
+/// A live hold from the API, using only the closed, validated account-refusal form.
+fn staff_hold(member: &Value) -> String {
+    let Some(until) = member.get("outUntil").and_then(Value::as_str) else {
+        return String::new();
+    };
+    let words = match member.get("outKind").and_then(Value::as_str) {
+        Some("account") => {
+            let form = member.get("outForm").and_then(|form| {
+                cf_proto::hold::HoldForm::checked(
+                    form.get("kind")?.as_str()?,
+                    form.get("status").and_then(Value::as_u64),
+                    form.get("code").and_then(Value::as_str),
+                )
+            });
+            match form {
+                Some(form) => format!("account unavailable ({})", form.words()),
+                None => "account unavailable".to_owned(),
+            }
+        }
+        Some("moved") => "model moved; needs attention".to_owned(),
+        Some("busy") => format!("model busy until {until}"),
+        _ => format!("out of quota until {until}"),
+    };
+    format!(" · {words}")
 }
 
 /// The slots, one line a role: each tier shows its holder, `empty`, or every holder with the
