@@ -1709,7 +1709,11 @@ fn staff_says_live_quota_and_account_holds() {
           "outForm": { "kind": "billing", "code": "credit_balance_too_low" } }
     ] });
     let ran = cf(&["staff"], vec![reply(200, members)]);
-    assert!(ran.out.contains("out of quota until 2099-01-01T00:00:00Z"), "{}", ran.out);
+    assert!(
+        ran.out.contains("out of quota until 2099-01-01T00:00:00Z"),
+        "{}",
+        ran.out
+    );
     assert!(ran.out.contains("account unavailable"), "{}", ran.out);
     assert!(ran.out.contains("credit_balance_too_low"), "{}", ran.out);
 }

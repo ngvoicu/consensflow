@@ -209,9 +209,6 @@ pub(crate) struct SchedulerState {
     /// The members out because their model was busy, each with the time it was marked out
     /// until: their lane and the board say so, not that they are out of quota. In memory, as
     /// the ledger keeps no kind of a member's time out; after a restart they read as out.
-    /// The tasks whose giver was told they went to a member's backup, each with its project:
-    /// told once for a task, however often it comes back to the board.
-    backup_noted: RefCell<HashMap<i64, i64>>,
     /// The members whose model was busy past [`BUSY_BACKOFF_MS`]'s tries on a task: for them
     /// the busy hold is a failure their backup takes work for. Cleared once the member is no
     /// longer out for a busy model. In memory, as the tries are.
@@ -382,25 +379,6 @@ impl NotFree {
         }
     }
 
-    /// The reason, as the giver of a task that went to the member's backup is told it.
-    fn why_backup(&self) -> String {
-        match self {
-            NotFree::NoAdapter { harness, .. } => {
-                format!("whose harness {harness} ConsensFlow cannot open")
-            }
-            NotFree::NeedsEdit { .. } => "which needs an edit".to_owned(),
-            NotFree::Vacation { .. } => "which is on Vacation".to_owned(),
-            NotFree::Out { held, until, .. } => match held {
-                Held::Account => {
-                    "whose account is unavailable (its billing or login was refused)".to_owned()
-                }
-                Held::Moved => "whose model moved on its own".to_owned(),
-                Held::Busy => "whose model is busy".to_owned(),
-                Held::Quota => format!("which is out of quota until {until}"),
-            },
-        }
-    }
-
     fn words(&self) -> String {
         match self {
             NotFree::NoAdapter { handle, harness } => format!(
@@ -432,11 +410,10 @@ impl NotFree {
 /// Who takes a task.
 enum Taker<'a> {
     Member(&'a Candidate),
-    /// The backup of a member that cannot run the task, for `why`.
+    /// The backup of a member that cannot run the task.
     Backup {
         backup: &'a BackupCandidate,
         of: &'a Candidate,
-        why: &'a NotFree,
     },
 }
 
@@ -546,9 +523,6 @@ impl Dispatcher {
                     .borrow_mut()
                     .assign_task(project.id, task.number, taker.id())?;
                 self.scheduler.waiting_noted.borrow_mut().remove(&task.id);
-                if let Taker::Backup { backup, of, why } = taker {
-                    self.tell_backup_took(project, &task, backup, of, why)?;
-                }
                 self.changed();
                 assigned = true;
             } else if self.wait_needs_telling(&task)? {
@@ -719,11 +693,6 @@ impl Dispatcher {
                         task.number,
                         backup.member.id,
                     )?;
-                    let Some(view) = self.seams.ledger.borrow().task(project.id, task.number)?
-                    else {
-                        continue;
-                    };
-                    self.tell_backup_took(project, &view.task, backup, of, &why)?;
                     self.changed();
                     moved = true;
                 }
@@ -782,51 +751,10 @@ impl Dispatcher {
                 self.not_free(&Seat::of_backup(backup))
                     .is_none()
                     .then_some(())?;
-                Some((why.comes_back_at()?, of, backup, why))
+                Some((why.comes_back_at()?, of, backup))
             })
             .max_by_key(|(reset, of, ..)| (*reset, std::cmp::Reverse(of.member.id)))
-            .map(|(_, of, backup, why)| Taker::Backup { backup, of, why })
-    }
-
-    /// Tells a task's giver, once for the task, that it went to a member's backup, and until
-    /// when that member is out: shown, not typed, for it asks no decision (RS-25).
-    fn tell_backup_took(
-        &self,
-        project: &ProjectView,
-        task: &TaskView,
-        backup: &BackupCandidate,
-        of: &Candidate,
-        why: &NotFree,
-    ) -> Result<(), EngineError> {
-        if self
-            .scheduler
-            .backup_noted
-            .borrow_mut()
-            .insert(task.id, project.id)
-            .is_some()
-        {
-            return Ok(());
-        }
-        let why = why.why_backup();
-        let aside = format!(
-            "with @{}, the backup of @{}, {why}",
-            backup.member.handle, of.member.handle
-        );
-        self.seams.ledger.borrow_mut().show(
-            project.id,
-            &NewNote {
-                from: None,
-                to: task.requester.clone(),
-                task: Some(task.number),
-                body: format!(
-                    "T-{} went to @{}, the backup of @{}, {why}.",
-                    task.number, backup.member.handle, of.member.handle
-                ),
-            },
-            &aside,
-        )?;
-        self.changed();
-        Ok(())
+            .map(|(_, of, backup)| Taker::Backup { backup, of })
     }
 
     /// The first time a member or a backup that is in play comes back by its reset, when the
@@ -1554,6 +1482,18 @@ impl Dispatcher {
             return Ok(());
         }
         for task in self.active_work(project, participant)? {
+            // A previous iteration may have handed this window's other work on too.
+            if self
+                .seams
+                .ledger
+                .borrow()
+                .task(project.id, task.number)?
+                .is_none_or(|current| {
+                    current.task.assignee.as_deref() != Some(participant.handle.as_str())
+                })
+            {
+                continue;
+            }
             if let Some(Unwell::Busy(because)) = unwell {
                 self.hold_busy(project, participant, owner, &task, until, because)?;
                 continue;
@@ -1568,6 +1508,23 @@ impl Dispatcher {
                 until,
                 unwell.map_or("out of quota", Unwell::hold),
             )?;
+            // Complete an eligible move before announcing a wait. Checking availability alone
+            // is not enough: a backup can be ineligible for this task, or the move can fail.
+            // The sweep checks both and a task that stays receives the ordinary hold note.
+            if refused_at.is_some() && task.pool.is_some() {
+                self.hand_work_to_backups(project)?;
+                if self
+                    .seams
+                    .ledger
+                    .borrow()
+                    .task(project.id, task.number)?
+                    .is_none_or(|current| {
+                        current.task.assignee.as_deref() != Some(participant.handle.as_str())
+                    })
+                {
+                    continue;
+                }
+            }
             if refused_at.is_none() {
                 continue;
             }
@@ -2185,10 +2142,6 @@ impl Dispatcher {
             .waiting_noted
             .borrow_mut()
             .retain(|_, (noted, _)| *noted != project);
-        self.scheduler
-            .backup_noted
-            .borrow_mut()
-            .retain(|_, noted| *noted != project);
     }
 }
 

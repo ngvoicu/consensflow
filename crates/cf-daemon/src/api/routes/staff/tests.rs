@@ -327,13 +327,23 @@ async fn bkv05_staff_carries_the_backup_owner_and_each_vacation() {
 #[tokio::test]
 async fn staff_exposes_a_live_account_hold_and_its_safe_reason() {
     let scene = scene();
-    let zeus = scene.project.participants.iter().find(|p| p.handle == "zeus").unwrap();
-    scene.context.ledger.borrow_mut().mark_out_with_form(
-        zeus.id,
-        "9999-12-31T23:59:59.998Z",
-        "account unavailable",
-        cf_proto::hold::HoldForm::checked("billing", None, Some("credit_balance_too_low")),
-    ).unwrap();
+    let zeus = scene
+        .project
+        .participants
+        .iter()
+        .find(|p| p.handle == "zeus")
+        .unwrap();
+    scene
+        .context
+        .ledger
+        .borrow_mut()
+        .mark_out_with_form(
+            zeus.id,
+            "9999-12-31T23:59:59.998Z",
+            "account unavailable",
+            cf_proto::hold::HoldForm::checked("billing", None, Some("credit_balance_too_low")),
+        )
+        .unwrap();
     let (_, said) = staff(&scene, &scene.context).await;
     let row = &said["members"][0];
     assert_eq!(row["outKind"], "account", "{row}");
@@ -343,16 +353,36 @@ async fn staff_exposes_a_live_account_hold_and_its_safe_reason() {
 #[tokio::test]
 async fn staff_exposes_a_current_quota_hold_but_not_an_expired_one() {
     let scene = scene();
-    let zeus = scene.project.participants.iter().find(|p| p.handle == "zeus").unwrap();
-    scene.context.ledger.borrow_mut().mark_out_with_kind(
-        zeus.id, "2099-01-01T00:00:00.000Z", "out of quota", cf_ledger::HoldKind::Quota,
-    ).unwrap();
+    let zeus = scene
+        .project
+        .participants
+        .iter()
+        .find(|p| p.handle == "zeus")
+        .unwrap();
+    scene
+        .context
+        .ledger
+        .borrow_mut()
+        .mark_out_with_kind(
+            zeus.id,
+            "2099-01-01T00:00:00.000Z",
+            "out of quota",
+            cf_ledger::HoldKind::Quota,
+        )
+        .unwrap();
     let (_, said) = staff(&scene, &scene.context).await;
     assert_eq!(said["members"][0]["outUntil"], "2099-01-01T00:00:00.000Z");
     assert_eq!(said["members"][0]["outKind"], "quota");
-    scene.context.ledger.borrow().sqlite().execute(
-        "UPDATE participant SET out_until = '2000-01-01T00:00:00.000Z' WHERE id = ?", [zeus.id],
-    ).unwrap();
+    scene
+        .context
+        .ledger
+        .borrow()
+        .sqlite()
+        .execute(
+            "UPDATE participant SET out_until = '2000-01-01T00:00:00.000Z' WHERE id = ?",
+            [zeus.id],
+        )
+        .unwrap();
     let (_, said) = staff(&scene, &scene.context).await;
     assert!(said["members"][0].get("outUntil").is_none());
 }
