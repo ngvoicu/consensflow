@@ -267,3 +267,39 @@ runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "e
 file = "crates/cf-ledger/migrations/0052.sql"
 find = "CREATE INDEX landing_attempt_message ON landing_attempt (message_id);"
 replace = "-- the message reference has no index"
+
+[[plant]]
+name = "leads land: a long files reflog cannot recover a landing"
+meant = "files_proof_reads_past_a_large_reflog_history"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "files_proof_reads_past_a_large_reflog_history"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/reflog.rs"
+find = "    let file = match std::fs::File::open(path) {"
+replace = "    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 64 * 1024 * 1024) { return Err(io::Error::other(\"too large\")); }\n    let file = match std::fs::File::open(path) {"
+
+[[plant]]
+name = "leads land: a long files reflog entry cannot recover a landing"
+meant = "files_proof_reads_past_a_large_reflog_entry"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "files_proof_reads_past_a_large_reflog_entry"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/reflog.rs"
+find = "    let file = match std::fs::File::open(path) {"
+replace = "    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 1024 * 1024) { return Err(io::Error::other(\"too large\")); }\n    let file = match std::fs::File::open(path) {"
+
+[[plant]]
+name = "leads land: a reftable proof captures the entire history"
+meant = "reftable_proof_does_not_capture_an_entire_large_history"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "reftable_proof_does_not_capture_an_entire_large_history"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/reflog.rs"
+find = "    let pattern = format!(\"--grep-reflog=^{quoted}(: |$)\");"
+replace = "    let pattern = \"--format=%H%x09%gD\".to_owned();"
+
+[[plant]]
+name = "leads land: a shifted reftable selector is credited"
+meant = "reftable_proof_does_not_capture_an_entire_large_history"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "reftable_proof_does_not_capture_an_entire_large_history"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/reflog.rs"
+find = "    if head != new || !marked {"
+replace = "    if false && (head != new || !marked) {"
