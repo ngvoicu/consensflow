@@ -39,6 +39,19 @@ pub(super) const MADE: [&str; 30] = [
     "feature_check_evidence",
 ];
 
+/// The landing tables and indexes migration 0052 made.
+const MADE_0052: [&str; 4] = [
+    "landing_attempt",
+    "landing_proposal",
+    "landing_attempt_copy",
+    "landing_attempt_message",
+];
+
+/// Whether a schema object belongs to migration 0052.
+pub fn made_by_0052(name: &str) -> bool {
+    MADE_0052.contains(&name)
+}
+
 /// Each column migration 0051 added: its table, its name and its text as the migration wrote
 /// it, which SQLite puts into the table's own after a comma.
 pub(super) fn added() -> Vec<(&'static str, &'static str, &'static str)> {
