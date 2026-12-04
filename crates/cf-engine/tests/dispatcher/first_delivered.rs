@@ -1396,3 +1396,27 @@ fn a_first_message_held_by_a_stale_at_work_word_is_given_once_the_word_is_asked_
     );
     context.close();
 }
+
+#[test]
+fn a_first_briefs_uncertain_codex_handover_is_recorded_without_its_text() {
+    use cf_harness::contract::Admission;
+    let context = delivered();
+    let (_, brief) = briefed(&context);
+    context.pass().unwrap();
+    context.settle();
+    context.adapter.with("zeus", |agent| agent.arrive = false);
+    *context.adapter.deliver.borrow_mut() = Some(Rc::new(|_| {
+        Box::pin(async {
+            Ok(Admission::Uncertain {
+                reason: "codex broker: thread/queue/add rpc-error code=-32600".to_owned(),
+            })
+        })
+    }));
+    passes(&context, 2);
+    assert_eq!(context.message(brief).state, "delivering");
+    let warnings = context.log.warnings.borrow().join("\n");
+    assert!(warnings.contains("thread/queue/add rpc-error code=-32600"), "{warnings}");
+    assert!(!warnings.contains("Parser"));
+    drop(warnings);
+    context.close();
+}

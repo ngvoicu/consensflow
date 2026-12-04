@@ -264,3 +264,16 @@ fn an_answer_is_read_by_an_adapter_as_it_is_in_what_became_of_the_message() {
         )
     );
 }
+
+#[test]
+fn a_broker_rpc_error_reports_its_safe_structured_cause_without_secret_text() {
+    let mut stage = Stage::new();
+    stage.claim_with(json!({ "ok": true }));
+    stage.replies(200, r#"{"ok":false,"admitted":null,"error":"uncertain","cause":{"kind":"rpc-error","method":"thread/queue/add","code":-32600}}"#);
+    let result = stage.sends("secret prompt").unwrap();
+    assert_eq!(result.admitted, None);
+    let cause = result.cause.unwrap();
+    assert!(cause.contains("thread/queue/add"), "{cause}");
+    assert!(cause.contains("-32600"), "{cause}");
+    assert!(!cause.contains("secret prompt"), "{cause}");
+}
