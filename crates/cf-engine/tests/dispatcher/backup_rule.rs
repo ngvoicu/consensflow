@@ -565,6 +565,12 @@ fn a_backup_added_after_a_follow_up_is_held_is_named_once_without_moving_it() {
         );
         passes(&context, 3);
         assert_eq!(relevant(tiers.notes("chief")).len(), 1, "not repeated");
+        // A member edit can rename the same backup row. Its old notice does not name it now.
+        context.ledger.borrow().sqlite().execute(
+            "UPDATE participant SET handle='fresh-backup' WHERE id=?", [backup.id],
+        ).unwrap();
+        passes(&context, 3);
+        assert_eq!(tiers.notes("chief").iter().filter(|note| note.contains("@fresh-backup") && note.contains("conversation")).count(), 1);
         let restarted = context.make();
         for _ in 0..3 {
             restarted.pass().unwrap();
@@ -625,10 +631,7 @@ fn a_later_hold_can_announce_the_same_backup_again() {
         .borrow_mut()
         .hold_task(tiers.project.id, 2, &soon(&context, 3), "out of quota")
         .unwrap();
-    let restarted = context.make();
-    for _ in 0..3 {
-        restarted.pass().unwrap();
-    }
+    passes(&context, 3);
     let notes = tiers.notes("chief");
     let mentioned = notes
         .iter()

@@ -551,15 +551,37 @@ impl Ledger {
         messages::note_bound_hold(&mut self.store, project_id, note)
     }
 
-    /// A guidance note sent since this task's latest pause, identified by ledger event order.
-    /// Event order distinguishes two holds even when their timestamps are the same.
+    /// Guidance since the latest pause, and the project event watermark. A cached note can be
+    /// reused when no newer pause exists; event order also distinguishes equal-time holds.
     pub fn bound_backup_notice(
         &self,
         project_id: i64,
         number: i64,
         backup: &str,
-    ) -> Result<Option<i64>, LedgerError> {
+        cached: Option<(i64, i64)>,
+    ) -> Result<(Option<i64>, i64), LedgerError> {
         let task = self.store.task_row(project_id, number)?;
+        let marker = format!("Its configured backup is @{backup} ");
+        let latest: i64 = self.store.db.query_row(
+            "SELECT coalesce(max(id), 0) FROM event WHERE project_id=?",
+            [project_id],
+            |row| row.get(0),
+        )?;
+        if let Some((note, watermark)) = cached {
+            let note_live: bool = self.store.db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM message WHERE id=?1 AND task_id=?2 AND sender_id IS NULL AND kind='note'
+                 AND state IN ('queued','delivering','delivered','read') AND instr(body, ?3)>0)",
+                rusqlite::params![note, task.id, marker], |row| row.get(0),
+            )?;
+            let paused_again: bool = self.store.db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM event WHERE project_id=?1 AND id>?2 AND kind='task.state' AND json_valid(data)
+                 AND json_extract(data, '$.task')=?3 AND json_extract(data, '$.to')='paused')",
+                rusqlite::params![project_id, watermark, number], |row| row.get(0),
+            )?;
+            if note_live && !paused_again {
+                return Ok((Some(note), latest));
+            }
+        }
         let paused: Option<i64> = self.store.db.query_row(
             "SELECT id FROM event WHERE project_id=?1 AND kind='task.state' AND json_valid(data)
                AND json_extract(data, '$.task')=?2 AND json_extract(data, '$.to')='paused'
@@ -567,10 +589,9 @@ impl Ledger {
             rusqlite::params![project_id, number], |row| row.get(0),
         ).optional()?;
         let Some(paused) = paused else {
-            return Ok(None);
+            return Ok((None, latest));
         };
-        let marker = format!("Its configured backup is @{backup} ");
-        Ok(self
+        let note = self
             .store
             .db
             .query_row(
@@ -583,7 +604,8 @@ impl Ledger {
                 rusqlite::params![project_id, paused, task.id, marker],
                 |row| row.get(0),
             )
-            .optional()?)
+            .optional()?;
+        Ok((note, latest))
     }
 
     /// ConsensFlow tells `to` that T-`number` is held with `handle` because its model was busy,

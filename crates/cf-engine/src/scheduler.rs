@@ -202,8 +202,8 @@ pub(crate) struct SchedulerState {
     /// news a teammate's turn can undo. In memory, so a restart may bring a chief
     /// on a weekly limit back once more (one refused turn, one note).
     tried: RefCell<HashMap<i64, String>>,
-    /// Guidance for a bound task's current hold, by task and backup: project and note id.
-    bound_noted: RefCell<HashMap<(i64, i64), (i64, i64)>>,
+    /// Guidance for a bound task's current hold: project, note, and event watermark.
+    bound_noted: RefCell<HashMap<(i64, i64), (i64, i64, i64)>>,
     /// The tasks whose window's model was busy (T-1112), each with how many times in a row it
     /// was refused so: the backoff grows with it, and once the tries are spent the task goes
     /// to another free member of its tier. A turn of the task that gets through clears it. In
@@ -654,30 +654,19 @@ impl Dispatcher {
                             )
                         {
                             let key = (task.id, backup.member.id);
-                            let cached = self.scheduler.bound_noted.borrow().get(&key).copied();
-                            let cached = match cached {
-                                Some((_, id)) => self
-                                    .seams
-                                    .ledger
-                                    .borrow()
-                                    .message(id)?
-                                    .filter(|message| {
-                                        matches!(
-                                            message.state.as_str(),
-                                            "queued" | "delivering" | "delivered" | "read"
-                                        )
-                                    })
-                                    .map(|message| message.id),
-                                None => None,
-                            };
-                            let noted = match cached {
-                                Some(id) => Some(id),
-                                None => self.seams.ledger.borrow().bound_backup_notice(
+                            let cached = self
+                                .scheduler
+                                .bound_noted
+                                .borrow()
+                                .get(&key)
+                                .map(|(_, note, watermark)| (*note, *watermark));
+                            let (noted, watermark) =
+                                self.seams.ledger.borrow().bound_backup_notice(
                                     project.id,
                                     task.number,
                                     &backup.member.handle,
-                                )?,
-                            };
+                                    cached,
+                                )?;
                             let noted = if let Some(id) = noted {
                                 id
                             } else {
@@ -703,7 +692,7 @@ impl Dispatcher {
                             self.scheduler
                                 .bound_noted
                                 .borrow_mut()
-                                .insert(key, (project.id, noted));
+                                .insert(key, (project.id, noted, watermark));
                         }
                         continue;
                     }
@@ -1572,12 +1561,6 @@ impl Dispatcher {
                 until,
                 unwell.map_or("out of quota", Unwell::hold),
             )?;
-            if task.pool.is_none() {
-                self.scheduler
-                    .bound_noted
-                    .borrow_mut()
-                    .retain(|(id, _), _| *id != task.id);
-            }
             // Complete an eligible move before announcing a wait. Checking availability alone
             // is not enough: a backup can be ineligible for this task, or the move can fail.
             // The sweep checks both and a task that stays receives the ordinary hold note.
@@ -1619,7 +1602,7 @@ impl Dispatcher {
                     Some(Unwell::Account(because)) => cf_harness::records::hold_form(because),
                     _ => None,
                 };
-                let sent = self.seams.ledger.borrow_mut().note_bound_hold(
+                self.seams.ledger.borrow_mut().note_bound_hold(
                     project.id,
                     &BoundHoldNote {
                         to: &task.requester,
@@ -1630,10 +1613,6 @@ impl Dispatcher {
                         form,
                     },
                 )?;
-                self.scheduler
-                    .bound_noted
-                    .borrow_mut()
-                    .insert((task.id, backup.id), (project.id, sent.id));
                 if again {
                     self.tell_the_human_it_may_need_them(project, participant, owner, &task)?;
                 }
@@ -2257,7 +2236,7 @@ impl Dispatcher {
         self.scheduler
             .bound_noted
             .borrow_mut()
-            .retain(|_, (noted, _)| *noted != project);
+            .retain(|_, (noted, _, _)| *noted != project);
     }
 }
 

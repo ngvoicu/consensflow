@@ -785,8 +785,8 @@ meant = "a_backup_added_after_a_follow_up_is_held_is_named_once_without_moving_i
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "backup_rule::a_backup_added_after_a_follow_up_is_held_is_named_once_without_moving_it"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/scheduler.rs"
-find = '''if !already_said {'''
-replace = '''if false && !already_said {'''
+find = '''if let Some(id) = noted {'''
+replace = '''if let Some(id) = noted.or(Some(0)) {'''
 
 [[plant]]
 name = "backup fallback: a later backup repeats its explanation"
@@ -794,8 +794,8 @@ meant = "a_backup_added_after_a_follow_up_is_held_is_named_once_without_moving_i
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "backup_rule::a_backup_added_after_a_follow_up_is_held_is_named_once_without_moving_it"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/scheduler.rs"
-find = '''if !already_said {'''
-replace = '''if true || !already_said {'''
+find = '''if let Some(id) = noted {'''
+replace = '''if let Some(id) = None::<i64> {'''
 
 [[plant]]
 name = "backup fallback: an earlier hold hides a later one"
@@ -805,6 +805,15 @@ runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher"
 file = "crates/cf-ledger/src/ledger/messages.rs"
 find = '''e.id>?2 AND e.kind='message.sent''''
 replace = '''e.id>?2-?2 AND e.kind='message.sent''''
+
+[[plant]]
+name = "backup fallback: a renamed backup keeps the old notice"
+meant = "a_backup_added_after_a_follow_up_is_held_is_named_once_without_moving_it"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "backup_rule::a_backup_added_after_a_follow_up_is_held_is_named_once_without_moving_it"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/ledger/messages.rs"
+find = '''AND instr(body, ?3)>0)'''
+replace = '''AND length(?3)>=0)'''
 
 [[plant]]
 name = "backup fallback: staff omits active hold"
