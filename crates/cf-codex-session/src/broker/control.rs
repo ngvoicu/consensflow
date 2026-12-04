@@ -27,6 +27,8 @@ pub(super) enum Asked {
     NotSent,
     /// It went out, and no answer came in time, or the connection was lost.
     Unanswered,
+    /// The control connection was lost while the request was pending.
+    Lost,
 }
 
 /// The connection and the requests it has no answer to yet.
@@ -179,7 +181,8 @@ impl Shared {
             .unwrap_or(Duration::from_secs(3));
         match tokio::time::timeout(wait, answer).await {
             Ok(Ok(Some(answer))) => Asked::Answered(answer),
-            _ => Asked::Unanswered,
+            Ok(_) => Asked::Lost,
+            Err(_) => Asked::Unanswered,
         }
     }
 
