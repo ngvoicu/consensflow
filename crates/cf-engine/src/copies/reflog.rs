@@ -6,6 +6,65 @@ use std::path::{Path, PathBuf};
 use super::carry::apart;
 use crate::git::{self, Git};
 
+/// A non-files backend needs a visible predecessor before its first marked update. Reflog
+/// write does not move the ref; older Git versions that cannot write it must refuse safely.
+pub(super) async fn establish_base(
+    git: Git<'_>,
+    folder: &Path,
+    branch: &str,
+    old: &str,
+    action: &str,
+) -> Result<(), git::Failed> {
+    let format = git
+        .ask(folder, &["config", "--get", "extensions.refStorage"])
+        .await?;
+    if format.code == 1 || (format.code == 0 && format.out.trim() == "files") {
+        return Ok(());
+    }
+    if format.code != 0 {
+        return Err(git::Failed(
+            "could not read the Git ref storage format".into(),
+        ));
+    }
+    let name = format!("refs/heads/{branch}");
+    let existing = git
+        .read(
+            folder,
+            &["reflog", "show", "--max-count=1", "--format=%H", &name],
+        )
+        .await?;
+    if !existing.is_empty() {
+        return Ok(());
+    }
+    let marker = format!("consensflow-land-base:{action}");
+    let written = git
+        .change(folder, &["reflog", "write", &name, old, old, &marker])
+        .await?;
+    if written.code != 0 {
+        return Err(git::Failed(
+            "could not establish a reflog predecessor".into(),
+        ));
+    }
+    let visible = git
+        .read(
+            folder,
+            &[
+                "reflog",
+                "show",
+                "--max-count=1",
+                "--format=%H%x09%gs",
+                &name,
+            ],
+        )
+        .await?;
+    if visible != format!("{old}\t{marker}") {
+        return Err(git::Failed(
+            "could not verify the reflog predecessor".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// The reflog belongs to Git. Read it without taking a Git lock or starting a monitor.
 pub(super) async fn proves(
     git: Git<'_>,
@@ -115,7 +174,10 @@ pub(super) async fn proves(
         .next()
         .and_then(|line| line.split_once('\t'))
         .map(|(oid, _)| oid);
-    Ok(before == Some(old.as_str()))
+    let before = before.ok_or_else(|| {
+        git::Failed("the marked reflog entry has no visible predecessor".to_owned())
+    })?;
+    Ok(before == old.as_str())
 }
 
 /// A reflog line is matched as it streams, without holding a possibly long subject in memory.
@@ -443,5 +505,41 @@ mod tests {
                 .await
                 .unwrap()
         );
+    }
+
+    #[tokio::test]
+    async fn a_first_marked_reftable_entry_without_a_predecessor_is_indeterminate() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().join("project");
+        std::fs::create_dir(&repo).unwrap();
+        if crate::testing::git_in(
+            &repo,
+            &["init", "-q", "-b", "main", "--ref-format=reftable"],
+        )
+        .code
+            != 0
+        {
+            eprintln!("SKIP reftable: Git cannot create a reftable repository");
+            return;
+        }
+        write(&repo, "base", "base\n");
+        let old = commit(&repo, "base");
+        git(&repo, &["config", "core.logAllRefUpdates", "false"]);
+        git(&repo, &["switch", "-qc", "delivery"]);
+        git(&repo, &["switch", "-qc", "feature"]);
+        write(&repo, "new", "work\n");
+        let new = commit(&repo, "work");
+        git(&repo, &["switch", "-q", "delivery"]);
+        let host = FakeCopies::default();
+        host.keep_in(temp.path());
+        let runner = Git::new(&host);
+        let action = "consensflow-land:first";
+        assert_eq!(
+            runner.marked_merge(&repo, &new, action).await.unwrap().code,
+            0
+        );
+        assert!(proves(runner, &repo, "delivery", &old, &new, action)
+            .await
+            .is_err());
     }
 }

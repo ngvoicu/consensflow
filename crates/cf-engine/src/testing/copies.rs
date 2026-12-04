@@ -3,7 +3,7 @@
 //! folder for the copies ([`FakeCopies::keep_in`]), the real git, run as the daemon runs it, on
 //! the repositories a test makes in temporary folders.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -117,6 +117,8 @@ pub struct FakeCopies {
     pub move_source_after_candidate: RefCell<Option<(String, String)>>,
     pub move_source_after_sparse: RefCell<Option<(String, String)>>,
     pub advance_before_merge: RefCell<Option<String>>,
+    /// Simulate losing the answer after a real marked fast-forward.
+    pub fail_after_marked_merge: Cell<bool>,
 }
 
 impl FakeCopies {
@@ -207,7 +209,12 @@ impl CopyHost for FakeCopies {
                 err: "fatal: broken for the test".to_owned(),
             })
         } else {
-            Ok(git_in_with_action(folder, args, Some(action)))
+            let result = git_in_with_action(folder, args, Some(action));
+            if self.fail_after_marked_merge.replace(false) && result.code == 0 {
+                Err("test stopped after the marked merge".to_owned())
+            } else {
+                Ok(result)
+            }
         };
         Box::pin(async move { answer })
     }

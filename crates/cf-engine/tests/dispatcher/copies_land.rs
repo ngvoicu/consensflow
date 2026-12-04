@@ -35,12 +35,35 @@ fn world() -> World {
 }
 
 fn world_gated(gate: bool) -> World {
+    world_format(gate, false).unwrap()
+}
+
+fn world_format(gate: bool, reftable: bool) -> Option<World> {
     let context = Context::made(Made {
         harnesses: Harness::ALL.into_iter().map(Harness::kind).collect(),
         ..Made::default()
     });
     let dir = tempfile::tempdir().unwrap();
-    let repo = repository(dir.path(), "app");
+    let repo = if reftable {
+        let repo = dir.path().join("app");
+        std::fs::create_dir(&repo).unwrap();
+        let repo = cf_base::file::real_path(&repo);
+        if git_in(
+            &repo,
+            &["init", "-q", "-b", "main", "--ref-format=reftable"],
+        )
+        .code
+            != 0
+        {
+            eprintln!("SKIP reftable: Git cannot create a reftable repository");
+            return None;
+        }
+        write(&repo, "README.md", "a project\n");
+        commit(&repo, "first");
+        repo
+    } else {
+        repository(dir.path(), "app")
+    };
     write(&repo, ".gitignore", "*.log\nsecret.env\n");
     write(&repo, "src/app.rs", "one\ntwo\nthree\n");
     commit(&repo, "the app");
@@ -77,12 +100,12 @@ fn world_gated(gate: bool) -> World {
             .unwrap();
         assert_eq!(lead.handle, expected);
     }
-    World {
+    Some(World {
         context,
         project,
         repo,
         _dir: dir,
-    }
+    })
 }
 
 /// What a folder holds, every file's bytes but git's own, and what git says of its branch,
@@ -1201,4 +1224,60 @@ fn a_leads_integrator_task_under_its_feature_is_taken_and_opens_in_the_features_
         cf_base::file::real_path(&folder)
     );
     world.context.close();
+}
+
+#[test]
+fn first_reftable_entry_records_a_direct_landing() {
+    let Some(w) = world_format(false, true) else {
+        return;
+    };
+    git(&w.repo, &["config", "core.logAllRefUpdates", "false"]);
+    git(&w.repo, &["switch", "-qc", "delivery"]);
+    assert_eq!(
+        git_in(&w.repo, &["reflog", "exists", "refs/heads/delivery"]).code,
+        1
+    );
+    let (f, feature) = w.feature(LEAD);
+    write(&feature, "work.txt", "new work\n");
+    let x = commit(&feature, "feature work");
+    let h = head(&w.repo);
+    w.look(LEAD, f).unwrap();
+    w.land(LEAD, f).unwrap();
+    assert_eq!(w.landings(f), vec![(x, "delivery".into(), h)]);
+    assert_eq!(w.busy(), 0);
+    w.context.close();
+}
+
+#[test]
+fn first_reftable_entry_recovers_an_approved_landing_after_a_later_commit() {
+    let Some(w) = world_format(true, true) else {
+        return;
+    };
+    git(&w.repo, &["config", "core.logAllRefUpdates", "false"]);
+    git(&w.repo, &["switch", "-qc", "delivery"]);
+    let (f, feature) = w.feature(LEAD);
+    write(&feature, "work.txt", "new work\n");
+    let x = commit(&feature, "feature work");
+    let h = head(&w.repo);
+    w.look(LEAD, f).unwrap();
+    let LandAnswer::Held(note) = w.land(LEAD, f).unwrap() else {
+        panic!("expected gate")
+    };
+    w.context.copies.fail_after_marked_merge.set(true);
+    let d = Rc::clone(&w.context.dispatcher);
+    w.context
+        .run(async move { d.approve_landing(note.id).await })
+        .unwrap();
+    assert_eq!(head(&w.repo), x);
+    assert_eq!(w.busy(), 1);
+    write(&w.repo, "later.txt", "later work\n");
+    let later = commit(&w.repo, "later");
+    let d = Rc::clone(&w.context.dispatcher);
+    w.context
+        .run(async move { d.tell_stopped_accepts().await })
+        .unwrap();
+    assert_eq!(head(&w.repo), later);
+    assert_eq!(w.landings(f), vec![(x, "delivery".into(), h)]);
+    assert_eq!(w.busy(), 0);
+    w.context.close();
 }

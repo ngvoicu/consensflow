@@ -303,3 +303,21 @@ runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "reftable_pro
 file = "crates/cf-engine/src/copies/reflog.rs"
 find = "    if head != new || !marked {"
 replace = "    if false && (head != new || !marked) {"
+
+[[plant]]
+name = "leads land: first reftable update has no proven predecessor"
+meant = "first_reftable_entry_records_a_direct_landing"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "first_reftable_entry_records_a_direct_landing"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/reflog.rs"
+find = "    if !existing.is_empty() {"
+replace = "    if true || !existing.is_empty() {"
+
+[[plant]]
+name = "leads land: missing reftable predecessor is called not landed"
+meant = "a_first_marked_reftable_entry_without_a_predecessor_is_indeterminate"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "a_first_marked_reftable_entry_without_a_predecessor_is_indeterminate"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/reflog.rs"
+find = "    let before = before.ok_or_else(|| {\n        git::Failed(\"the marked reflog entry has no visible predecessor\".to_owned())\n    })?;"
+replace = "    let before = before.unwrap_or_default();"

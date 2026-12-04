@@ -348,6 +348,15 @@ pub(crate) async fn land(
             ),
         ));
     }
+    super::reflog::establish_base(git, main, &look.branch, &h, action)
+        .await
+        .map_err(|failed| Refused {
+            kind: "git-failed",
+            words: format!(
+                "T-{number}'s landing could not establish its reflog proof. Nothing landed"
+            ),
+            said: failed.0,
+        })?;
     // Nothing that asks Git comes between these last reads and the merge. Git itself
     // can still race a person's checkout after the reads; verify the transition afterwards.
     let checkout = checked_out(git, main).await.map_err(&unread)?;
