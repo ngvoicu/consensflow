@@ -1422,3 +1422,51 @@ fn a_broken_stopped_record_does_not_block_the_next_copy() {
     assert_eq!(w.landings(other), vec![(x, "main".into(), h)]);
     w.context.close();
 }
+
+#[test]
+fn a_first_reftable_entry_without_a_predecessor_keeps_the_attempt() {
+    let Some(w) = world_format(true, true) else {
+        return;
+    };
+    git(&w.repo, &["config", "core.logAllRefUpdates", "false"]);
+    git(&w.repo, &["switch", "-qc", "delivery"]);
+    let (f, feature) = w.feature(LEAD);
+    write(&feature, "work.txt", "feature\n");
+    let x = commit(&feature, "work");
+    w.look(LEAD, f).unwrap();
+    let LandAnswer::Held(note) = w.land(LEAD, f).unwrap() else {
+        panic!("expected gate")
+    };
+    let approved = w
+        .context
+        .ledger
+        .borrow_mut()
+        .approve_landing(note.id, "human")
+        .unwrap();
+    let attempt = w
+        .context
+        .ledger
+        .borrow()
+        .landing_attempt(approved.copy.id)
+        .unwrap()
+        .unwrap();
+    // An older version may have stopped after its first logged update, with no base entry.
+    test_marked_merge(&w.repo, &x, &format!("consensflow-land:{}", attempt.id));
+    write(&w.repo, "later.txt", "later\n");
+    let later = commit(&w.repo, "later");
+    let d = Rc::clone(&w.context.dispatcher);
+    w.context
+        .run(async move { d.tell_stopped_accepts().await })
+        .unwrap();
+    assert_eq!(head(&w.repo), later);
+    assert!(w.landings(f).is_empty());
+    assert!(w
+        .context
+        .ledger
+        .borrow()
+        .landing_attempt(approved.copy.id)
+        .unwrap()
+        .is_some());
+    assert_eq!(w.busy(), 1);
+    w.context.close();
+}
