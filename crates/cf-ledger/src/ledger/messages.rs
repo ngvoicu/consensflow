@@ -853,10 +853,16 @@ impl Ledger {
         messages::settle_claim(&mut self.store, answer_id, recipient, received)
     }
 
+    /// Mark a completed one-shot handoff held for its missing record receipt.
+    pub fn hold_for_receipt(&mut self, message_id: i64) -> Result<bool, LedgerError> {
+        messages::hold_for_receipt(&mut self.store, message_id)
+    }
+
     /// Messages of `recipient` among `ids` that `cf` served whole are received,
-    /// as the way they were served receives them (`Read`): how many were. One whose
-    /// paste is still on its way keeps the read until its delivery ends, and is not
-    /// counted. A role printed in the inbox is its part 1 of 1 printed in the window whose
+    /// as the way they were served receives them (`Read`): how many were. An ordinary
+    /// paste still on its way keeps the read until its delivery ends; a one-shot
+    /// handoff held for its receipt can be settled by a subsequent whole inbox read.
+    /// A role printed in the inbox is its part 1 of 1 printed in the window whose
     /// `cf` is `cf` ([`Ledger::receive_read_part`]: refused where it prints in more).
     pub fn receive_read(
         &mut self,
@@ -1258,8 +1264,8 @@ impl Ledger {
 
     /// Notes that message `message_id` was handed to a window whose harness is handed a message
     /// once (`delivery.handed`), so that nothing hands it over again.
-    pub fn note_handed_once(&mut self, message_id: i64) -> Result<(), LedgerError> {
-        messages::note_handed_once(&mut self.store, message_id)
+    pub fn note_handed_once(&mut self, message_id: i64, finished: bool) -> Result<(), LedgerError> {
+        messages::note_handed_once(&mut self.store, message_id, finished)
     }
 
     /// Whether `message_id` was ever given back to its queue for `reason`.
