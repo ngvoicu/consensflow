@@ -164,7 +164,7 @@ fn a_message_is_claimed_first_and_then_handed_to_the_broker_for_its_thread_with_
         body,
         format!(
             r#"{{"launchId":"{LAUNCH}","sessionId":"{THREAD}","text":"a message with spaces\nand newlines","expiresAt":{}}}"#,
-            EPOCH_MS + 3000
+            EPOCH_MS + 10000
         )
     );
 }

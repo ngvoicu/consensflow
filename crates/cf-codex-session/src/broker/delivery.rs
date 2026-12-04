@@ -8,7 +8,9 @@
 
 use cf_base::js;
 use cf_base::json::from_slice_lossy;
-use cf_proto::codex::{Delivery, DeliveryReply, Refusal};
+use cf_proto::codex::{
+    Delivery, DeliveryCause, DeliveryFailureKind, DeliveryMethod, DeliveryReply, Refusal,
+};
 use serde_json::json;
 
 use super::control::Asked;
@@ -18,7 +20,7 @@ use super::{now_ms, Shared};
 /// The most text a delivery may carry, in bytes.
 const MAX_TEXT: usize = 64 * 1024;
 /// The longest the broker takes to have Codex's answer, whatever the deadline.
-const ADMISSION_MS: f64 = 3000.0;
+const ADMISSION_MS: f64 = 10_000.0;
 
 /// The delivery in `body` for this window, when it is one: JSON of the launch's
 /// own id, a thread id, some text of at most 64 KiB, and a deadline.
@@ -41,6 +43,7 @@ impl Shared {
         if delivery.expires_at <= now_ms() {
             return DeliveryReply::Refused(Refusal::Expired);
         }
+        let started = std::time::Instant::now();
         let control_open = self.control_open();
         // No `await` between this check and the request that follows it: a
         // switch of the window can only retire later deliveries, never
@@ -64,6 +67,12 @@ impl Shared {
         };
         // Every request names the thread this delivery was checked against,
         // never whatever the window shows by the time an answer comes.
+        let mut method = if admission.idle {
+            DeliveryMethod::TurnStart
+        } else {
+            DeliveryMethod::QueueAdd
+        };
+        let mut start_code = None;
         let mut answer = if admission.idle {
             self.request(
                 "turn/start",
@@ -83,12 +92,42 @@ impl Shared {
             if !self.state.borrow().is_current(&admission) {
                 return DeliveryReply::Refused(Refusal::NativeSessionChanged);
             }
+            if let Asked::Answered(ref error) = answer {
+                start_code = DeliveryCause::safe_code(
+                    error
+                        .pointer("/error/code")
+                        .and_then(serde_json::Value::as_i64),
+                );
+            }
+            method = DeliveryMethod::QueueAdd;
             answer = self.request("thread/queue/add", queue(), deadline).await;
         }
         match answer {
             Asked::Answered(answer) if js::truthy(answer.get("result")) => DeliveryReply::Admitted,
             Asked::NotSent => DeliveryReply::Refused(Refusal::NativeSessionUnavailable),
-            Asked::Answered(_) | Asked::Unanswered => DeliveryReply::Uncertain,
+            other => {
+                let (kind, code) = match other {
+                    Asked::Answered(value) if value.get("error").is_some() => (
+                        DeliveryFailureKind::RpcError,
+                        DeliveryCause::safe_code(
+                            value
+                                .pointer("/error/code")
+                                .and_then(serde_json::Value::as_i64),
+                        ),
+                    ),
+                    Asked::Answered(_) => (DeliveryFailureKind::InvalidReply, None),
+                    Asked::Unanswered => (DeliveryFailureKind::Unanswered, None),
+                    Asked::Lost => (DeliveryFailureKind::ConnectionLost, None),
+                    Asked::NotSent => unreachable!("handled above"),
+                };
+                DeliveryReply::Uncertain(DeliveryCause {
+                    kind,
+                    method: Some(method),
+                    code,
+                    elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                    start_code,
+                })
+            }
         }
     }
 }

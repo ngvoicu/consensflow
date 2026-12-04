@@ -1408,15 +1408,30 @@ fn a_first_briefs_uncertain_codex_handover_is_recorded_without_its_text() {
     *context.adapter.deliver.borrow_mut() = Some(Rc::new(|_| {
         Box::pin(async {
             Ok(Admission::Uncertain {
-                reason: "codex broker: thread/queue/add rpc-error code=-32600".to_owned(),
+                reason: r#"codex-diagnostic:{"kind":"rpc-error","method":"thread/queue/add","code":-32600,"elapsedMs":7}"#.to_owned(),
             })
         })
     }));
     passes(&context, 2);
     assert_eq!(context.message(brief).state, "delivering");
     let warnings = context.log.warnings.borrow().join("\n");
-    assert!(warnings.contains("thread/queue/add rpc-error code=-32600"), "{warnings}");
+    assert!(
+        warnings.contains("thread/queue/add rpc-error code=-32600"),
+        "{warnings}"
+    );
     assert!(!warnings.contains("Parser"));
+    let trace = context
+        .trace
+        .lines
+        .borrow()
+        .iter()
+        .map(|line| serde_json::to_string(line).unwrap())
+        .filter(|line| line.contains("delivery.uncertain"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(trace.contains("delivery.uncertain"), "{trace}");
+    assert!(trace.contains("thread/queue/add"), "{trace}");
+    assert!(!trace.contains("Parser"));
     drop(warnings);
     context.close();
 }

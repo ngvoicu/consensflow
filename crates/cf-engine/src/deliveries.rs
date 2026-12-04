@@ -910,6 +910,7 @@ impl Dispatcher {
         let awaiting_report = AwaitingBriefReport::new(record, &pane, message.id);
         let outcome = match self
             .hand_over(
+                record,
                 &*window,
                 &admitting,
                 &pane,
@@ -1181,6 +1182,7 @@ impl Dispatcher {
         let licence = self.first_licence(record, &window, &pane);
         let handed = self
             .hand_over(
+                record,
                 &*window,
                 &admitting,
                 &pane,
@@ -1347,6 +1349,7 @@ impl Dispatcher {
     /// was the first, where it is confirmed if it shows (T-1929, 7).
     async fn hand_over(
         &self,
+        record: &Record,
         window: &dyn Window,
         host: &dyn PaneHost,
         pane: &Pane,
@@ -1369,6 +1372,22 @@ impl Dispatcher {
             return Ok(Admission::Admitted { queued: false });
         }
         let handed = returning(window.deliver_on(host, pane, text, licence)).await;
+        if let Ok(Admission::Uncertain { reason }) = &handed {
+            if let Some(cause) = reason
+                .strip_prefix("codex-diagnostic:")
+                .and_then(|encoded| {
+                    serde_json::from_str::<cf_proto::codex::DeliveryCause>(encoded).ok()
+                })
+                .map(cf_proto::codex::DeliveryCause::sanitized)
+            {
+                self.seams.log.warn(&format!(
+                    "m-{message} Codex handover uncertain: {}",
+                    cause.description()
+                ));
+                let _ =
+                    self.trace_window(record, WindowEvent::DeliveryUncertain { message, cause });
+            }
+        }
         if once
             && matches!(
                 handed,
