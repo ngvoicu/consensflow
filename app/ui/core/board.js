@@ -1255,7 +1255,7 @@ export class BoardView {
 
   /**
    * What the human may do with a message that waits for approval: pass it on,
-   * or decline a task or an answer (its sender is told). The human writes to
+   * or decline a task, an answer, or a landing (its sender is told). The human writes to
    * no agent from here: a result or a question goes on to the chief, who
    * decides and answers in its terminal.
    */
@@ -1268,7 +1268,11 @@ export class BoardView {
         `Approve m-${message.id} for ${who(message.recipient)}`,
       ),
     ]
-    if (message.kind === 'task' || message.kind === 'answer') {
+    if (
+      message.kind === 'task' ||
+      message.kind === 'answer' ||
+      (message.kind === 'note' && message.reason === 'landing')
+    ) {
       actions.push(
         button(
           'Decline',
