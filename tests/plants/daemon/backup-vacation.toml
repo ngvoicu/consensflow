@@ -618,18 +618,16 @@ meant = "a_task_by_name_a_follow_up_and_a_paused_task_stay_with_their_member"
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "backup_rule::"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/scheduler.rs"
-find = '''                    if task.pool.is_none()
-                        || self
-                            .seams
-                            .ledger
-                            .borrow()
-                            .check_release(project.id, task.number)
-                            .is_err()
-                    {
-                        continue;
-                    }
-'''
-replace = ''''''
+find = '''                    if task.pool.is_none() {'''
+replace = '''                    if false && task.pool.is_none() {'''
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/giving.rs"
+find = '''    if task.pool.is_none() {'''
+replace = '''    if false && task.pool.is_none() {'''
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/giving.rs"
+find = '''        && task.pool.as_ref().is_some_and(|pool| roles.contains(pool))'''
+replace = '''        && task.pool.as_ref().is_none_or(|pool| roles.contains(pool))'''
 
 [[plant]]
 name = "bkv engine: rule: a member on Vacation hands its work on"
@@ -685,8 +683,8 @@ meant = "with_the_backup_out_too_the_task_waits_and_goes_to_the_backup_when_it_i
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "backup_rule::"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/scheduler.rs"
-find = '''.filter(|backup| self.not_free(&Seat::of_backup(backup)).is_none())'''
-replace = '''.filter(|_| true)'''
+find = '''let backup_free = self.not_free(&Seat::of_backup(backup)).is_none();'''
+replace = '''let backup_free = true;'''
 
 [[plant]]
 name = "bkv engine: rule: an edit is no failure"
