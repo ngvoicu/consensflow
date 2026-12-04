@@ -60,14 +60,23 @@ const HOLD_UNDRAWN: &str = "agy has not drawn its input box yet";
 /// What agy draws under its input box, at rest and at work (1.5.13, 1.5.20).
 const BOX_FOOTERS: [&str; 2] = ["? for shortcuts", "esc to cancel"];
 
-/// Whether the last thing `screen` shows is the footer of agy's input box.
+/// Whether the last thing `screen` shows is agy's input box: the footer under it, with no line of
+/// a dialog below. A line under the footer that is no dialog's is a passing hint and holds
+/// nothing (a harness draws one there: Claude Code 2.1.335's "Image in clipboard · ctrl+v to
+/// paste", T-2542); a dialog drawn under the footer is the last thing shown, and an Enter would
+/// answer it.
 fn shows_box(screen: &[String]) -> bool {
-    let last = screen.iter().rev().find(|line| !line.trim().is_empty());
-    last.is_some_and(|line| {
+    let footer = screen.iter().rposition(|line| {
         BOX_FOOTERS
             .iter()
             .any(|footer| line.trim_start().starts_with(footer))
-    })
+    });
+    footer.is_some_and(|at| !screen[at + 1..].iter().any(|line| of_a_dialog(line)))
+}
+
+/// Whether `line` is a dialog's: a choice its cursor marks (`> `), or the dialog's own footer.
+fn of_a_dialog(line: &str) -> bool {
+    line.trim_start().starts_with('>') || line.contains(DIALOG_SIGN)
 }
 
 /// How often a window that names no conversation yet is looked at.

@@ -208,6 +208,12 @@ pub trait Engine {
         Ok(None)
     }
 
+    /// A task whose message its window has not taken for long, and the words its card says
+    /// (`untaken`, T-2542).
+    fn untaken(&self, _participant: i64) -> Result<Option<Value>, EngineError> {
+        Ok(None)
+    }
+
     /// Until when `member` is out because its model is busy for a moment, while it is
     /// (`model_busy_until`, T-1357): none when it is not out, or out for anything else.
     /// A lane of the member says it only then, as it says an ignored stop.
@@ -425,6 +431,10 @@ impl Engine for Rc<Dispatcher> {
 
     fn resume_wait(&self, participant: i64) -> Result<Option<Value>, EngineError> {
         Dispatcher::resume_wait(self, participant)
+    }
+
+    fn untaken(&self, participant: i64) -> Result<Option<Value>, EngineError> {
+        Dispatcher::untaken_on(self, participant)
     }
 
     fn model_busy_until(&self, member: &ParticipantView) -> Option<String> {

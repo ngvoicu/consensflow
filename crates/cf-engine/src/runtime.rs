@@ -292,6 +292,19 @@ impl Hold {
         self.running.get() || self.acting.get() || self.handed.get()
     }
 
+    /// What holds the participant now, as the log names it: none where nothing does.
+    pub fn holder(&self) -> Option<&'static str> {
+        if self.acting.get() {
+            Some("its launch or delivery")
+        } else if self.running.get() {
+            Some("its step or the person's operation")
+        } else if self.handed.get() {
+            Some("an operation given its turn")
+        } else {
+            None
+        }
+    }
+
     /// Runs `work` for this participant if nothing holds it now
     /// (`#exclusive` from a pass): none when it is held, as a pass that
     /// finds it busy moves on. The work is begun in place, and holds the

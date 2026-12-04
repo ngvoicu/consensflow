@@ -226,6 +226,10 @@ export const rowTasks = (lane, board) =>
       if (lane.resumeWait?.task === task.number) {
         shown = { ...shown, resumeWait: lane.resumeWait }
       }
+      // Its window has not taken its message for long: the card says so, and the way on.
+      if (lane.untaken?.task === task.number) {
+        shown = { ...shown, untaken: lane.untaken }
+      }
       return shown
     }),
     ...board.open
@@ -1774,7 +1778,7 @@ export class BoardView {
     if (task.retry) card.dataset.pending = 'retry'
     card.setAttribute(
       'aria-label',
-      `T-${task.number}, ${task.title}, ${stateLabel(task)}${task.resumeWait ? `, resume waits: ${task.resumeWait.reason}` : ''}, from ${who(task.requester)}`,
+      `T-${task.number}, ${task.title}, ${stateLabel(task)}${task.resumeWait ? `, resume waits: ${task.resumeWait.reason}` : ''}${task.untaken ? `, ${task.untaken.words}` : ''}, from ${who(task.requester)}`,
     )
     const elapsed = stateAge(task.stateSince)
     const status = element('span', 'card-status')
@@ -1806,6 +1810,9 @@ export class BoardView {
     }
     if (task.resumeWait) {
       where.append(' · ', element('span', 'card-held', `resume waits: ${task.resumeWait.reason}`))
+    }
+    if (task.untaken) {
+      where.append(' · ', element('span', 'card-held', task.untaken.words))
     }
     card.append(
       element('span', 'card-number', `T-${task.number}`),
