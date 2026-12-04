@@ -742,3 +742,45 @@ fn an_accept_of_a_task_with_no_copy_runs_no_git_and_is_todays() {
         .is_none());
     world.context.close();
 }
+
+#[test]
+fn rv_feature_moved_and_local_clone_at_old_path_is_refused() {
+    let w = world();
+    let (f, target) = w.feature();
+    let (n, who, task) = w.at_work(f);
+    write(&task, "work.txt", "only for registered feature\n");
+    let x = commit(&task, "worker");
+    w.done(&who);
+    let real = w._dir.path().join("moved-feature");
+    let b = git(&target, &["branch", "--show-current"]);
+    let h = head(&target);
+    git(
+        &w.repo,
+        &[
+            "worktree",
+            "move",
+            target.to_str().unwrap(),
+            real.to_str().unwrap(),
+        ],
+    );
+    git(
+        &w.repo,
+        &[
+            "clone",
+            "-q",
+            "--branch",
+            &b,
+            w.repo.to_str().unwrap(),
+            target.to_str().unwrap(),
+        ],
+    );
+    let result = w.accept(n);
+    eprintln!(
+        "outcome={:?} real_H={} replacement_X={} brought={:?}",
+        result.as_ref().map(|t| &t.state),
+        head(&real) == h,
+        head(&target) == x,
+        w.context.task(w.project.id, n).task.brought
+    );
+    assert!(result.is_err() && head(&real) == h && head(&target) == h);
+}

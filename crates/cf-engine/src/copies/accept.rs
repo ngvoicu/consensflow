@@ -278,6 +278,17 @@ pub(crate) async fn bring_in(
     }
     // c, asked before anything is written: the target has a branch checked out, is in no operation, is not sparse.
     let target = &into.folder;
+    if let Some(branch) = &into.branch {
+        if !is_its_worktree(git, main, target, branch)
+            .await
+            .map_err(&unread)?
+        {
+            return Err(refused(
+                into.kind("moved"),
+                format!("{} at {} is not its registered worktree on {branch}: put it back before accepting T-{number}. Nothing was changed", into.name, target.display()),
+            ));
+        }
+    }
     let Some(b) = checked_out(git, target).await.map_err(&unread)? else {
         return Err(refused(
             "no-branch",
@@ -476,6 +487,26 @@ pub(super) async fn is_its_worktree(
         }
     }
     if !listed || prunable || !copy.is_dir() {
+        return Ok(false);
+    }
+    let main_common = git
+        .read(
+            main,
+            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        )
+        .await?;
+    let copy_common = git
+        .ask(
+            copy,
+            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        )
+        .await?;
+    if copy_common.code != 0
+        || !same_folder(
+            Path::new(&main_common),
+            Path::new(copy_common.out.trim_end()),
+        )
+    {
         return Ok(false);
     }
     let top = git.ask(copy, &["rev-parse", "--show-toplevel"]).await?;

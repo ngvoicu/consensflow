@@ -135,3 +135,12 @@ runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "an_accept_of
 file = "crates/cf-daemon/src/api/routes/task.rs"
 find = "                .needs_bring_in(caller.project.id, task.task.number)? =>"
 replace = "                .needs_bring_in(caller.project.id, task.task.number)? && false =>"
+
+[[plant]]
+name = "leads accept: a feature target need not be its registered worktree"
+meant = "rv_feature_moved_and_local_clone_at_old_path_is_refused"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "rv_feature_moved_and_local_clone_at_old_path_is_refused"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "    if let Some(branch) = &into.branch {\n        if !is_its_worktree"
+replace = "    if let Some(branch) = into.branch.as_ref().filter(|_| false) {\n        if !is_its_worktree"
