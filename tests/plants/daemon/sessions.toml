@@ -404,12 +404,21 @@ replace = '            let _ = id;'
 
 [[plant]]
 name = "retirement leaving: drop an exited generation with a kill in flight"
-meant = "retirement_leaving_exit_before_kill"
-runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "retirement_leaving_exit_before_kill"]]
+meant = "retirement_leaving_exit_before_kill_then_newer_exit"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "retirement_leaving_exit_before_kill_then_newer_exit"], ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "retirement_leaving_exit_before_kill_then_pass"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/dispatcher.rs"
-find = '            .retain(|record| Self::retirement_guarded(record, None));'
-replace = '            .retain(|record| Self::retirement_guarded(record, None) && (record.window.borrow().pane.is_some() || record.window.borrow().killing.is_empty()));'
+find = '''        let was_leaving = self
+            .leaving
+            .borrow()
+            .iter()
+            .any(|kept| Rc::ptr_eq(kept, &record));'''
+replace = '''        let was_leaving = self
+            .leaving
+            .borrow()
+            .iter()
+            .any(|kept| Rc::ptr_eq(kept, &record));
+        self.leaving.borrow_mut().retain(|kept| !Rc::ptr_eq(kept, &record));'''
 
 [[plant]]
 name = "retirement leaving: never settle a missing exit after the grace"
