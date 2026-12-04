@@ -183,6 +183,8 @@ pub(crate) enum News<'a> {
     Human,
 }
 
+type BoundBackupNotices = HashMap<(i64, i64), (i64, i64, i64)>;
+
 /// What the scheduler keeps across records: the open tasks whose requester
 /// heard that they wait for a free member, each with its project; and the
 /// windows out of quota whose waiting messages the human heard of, each with
@@ -203,7 +205,7 @@ pub(crate) struct SchedulerState {
     /// on a weekly limit back once more (one refused turn, one note).
     tried: RefCell<HashMap<i64, String>>,
     /// Guidance for a bound task's current hold: project, note, and event watermark.
-    bound_noted: RefCell<HashMap<(i64, i64), (i64, i64, i64)>>,
+    bound_noted: RefCell<BoundBackupNotices>,
     /// The tasks whose window's model was busy (T-1112), each with how many times in a row it
     /// was refused so: the backoff grows with it, and once the tries are spent the task goes
     /// to another free member of its tier. A turn of the task that gets through clears it. In
