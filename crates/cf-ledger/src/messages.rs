@@ -84,9 +84,9 @@ pub(crate) use pauses::{
 };
 pub use pauses::{MAY_STILL_RUN, NOT_PROVEN_GONE};
 pub(crate) use receipt::{
-    claim_answer, door_born_closed, open_questions, outstanding, questions_to_report, receive_read,
-    receive_read_part, reconcile, reconcile_answered_on_open, release_all_claims, release_claims,
-    settle_claim,
+    claim_answer, door_born_closed, hold_for_receipt, open_questions, outstanding,
+    questions_to_report, receive_read, receive_read_part, reconcile, reconcile_answered_on_open,
+    release_all_claims, release_claims, settle_claim, wait_for_receipt,
 };
 pub use receipt::{Read, TURN_ON_OPEN_QUESTION};
 pub(crate) use roles::{note_role, role_notes_to, role_of_note};

@@ -9,6 +9,40 @@
 codex-session-lib-broker-tests-handoff = ["cargo", "test", "--offline", "-p", "cf-codex-session", "--lib", "broker::tests::handoff"]
 
 [[plant]]
+name = "read: a new delivery inherits an old receipt hold"
+meant = "a_new_delivery_does_not_inherit_the_previous_attempts_receipt_hold"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "a_new_delivery_does_not_inherit_the_previous_attempts_receipt_hold"]]
+
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/delivery.rs"
+find = '''                receipt = CASE WHEN json_valid(receipt) THEN json_remove(receipt, '$.receiptHeld', '$.receiptWait', '$.readAfterReceiptWait') ELSE receipt END'''
+replace = '''                receipt = receipt'''
+
+[[plant]]
+name = "read: an uncertain one-shot handoff is taken for finished"
+meant = "an_uncertain_handoff_does_not_release_the_queue_on_an_inbox_read"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "an_uncertain_handoff_does_not_release_the_queue_on_an_inbox_read"]]
+
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/receipt.rs"
+find = '''        if message.receipt.get(HANDOFF_FINISHED) != Some(&Value::Bool(true)) {
+            return Ok(false);
+        }
+'''
+replace = ''''''
+
+[[plant]]
+name = "read: a held task brief is received by its inbox read"
+meant = "a_task_brief_read_after_a_receipt_hold_still_waits_for_paste_proof"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "a_task_brief_read_after_a_receipt_hold_still_waits_for_paste_proof"]]
+
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/receipt.rs"
+find = '''                    && via.receives(&message, role)
+'''
+replace = ''''''
+
+[[plant]]
 name = "read: a thread read receives the answers it shows"
 meant = "a_worker_that_reads_its_task_and_is_refused_its_transcript_still_has_its_answer_to_be_pasted"
 runs = ["daemon-lib-routes-task"]

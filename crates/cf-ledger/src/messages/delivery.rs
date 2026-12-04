@@ -341,7 +341,8 @@ pub(crate) fn begin_delivery(
             ));
         }
         store.db.execute(
-            "UPDATE message SET state = 'delivering', attempts = attempts + 1, reason = NULL
+            "UPDATE message SET state = 'delivering', attempts = attempts + 1, reason = NULL,
+                receipt = CASE WHEN json_valid(receipt) THEN json_remove(receipt, '$.receiptHeld', '$.receiptWait', '$.readAfterReceiptWait') ELSE receipt END
          WHERE id = ?",
             [message_id],
         )?;
@@ -1177,8 +1178,27 @@ pub(crate) fn given_back_because(
 /// Notes, in the ledger's events, that message `message_id` was handed to a window whose harness
 /// is handed a message once (`delivery.handed`): whatever gives it back to its queue after, it is
 /// never handed over again (T-1929, 7).
-pub(crate) fn note_handed_once(store: &mut Store, message_id: i64) -> Result<(), LedgerError> {
+pub(crate) fn note_handed_once(
+    store: &mut Store,
+    message_id: i64,
+    finished: bool,
+) -> Result<(), LedgerError> {
     store.write(|store| {
+        if finished {
+            let Some(message) = store.message(message_id)? else {
+                return Ok(());
+            };
+            let mut receipt = if message.receipt.is_object() {
+                message.receipt
+            } else {
+                json!({})
+            };
+            receipt["handoffFinished"] = json!(true);
+            store.db.execute(
+                "UPDATE message SET receipt = ? WHERE id = ? AND state = 'delivering'",
+                params![receipt.to_string(), message_id],
+            )?;
+        }
         let project = store
             .db
             .query_row(

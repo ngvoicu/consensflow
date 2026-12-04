@@ -1378,7 +1378,7 @@ impl Dispatcher {
             self.seams
                 .ledger
                 .borrow_mut()
-                .note_handed_once(message)
+                .note_handed_once(message, matches!(handed, Ok(Admission::Admitted { .. })))
                 .map_err(|error| error.to_string())?;
         }
         handed

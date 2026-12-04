@@ -234,7 +234,7 @@ impl Dispatcher {
         // A window that is handed a message once is waited on for its record alone: never
         // pasted again, and never pressed Enter for again (T-1906).
         if delivering.owed.is_none() && self.sent_once(record) {
-            return self.wait_for_receipt(record, observed, &delivering);
+            return self.wait_for_receipt(record, observed, &delivering).await;
         }
         if delivering.launch {
             // A first message waits as long as its window asks one of the questions its
@@ -904,9 +904,9 @@ impl Dispatcher {
     /// look before this one asked), and until then it is neither pasted again nor pressed Enter
     /// for. Once the arrival window has passed with no receipt, whoever gave the task is told
     /// once; the message stays on its way, held, as a record that is late is.
-    fn wait_for_receipt(
-        &self,
-        record: &Record,
+    async fn wait_for_receipt(
+        self: &Rc<Self>,
+        record: &Rc<Record>,
         observed: &Observed,
         delivering: &Delivering,
     ) -> Result<(), EngineError> {
@@ -919,36 +919,60 @@ impl Dispatcher {
         {
             self.unknown(record, "its record could not be read");
         }
-        if delivering.receipt_told || self.now() - delivering.since <= self.seams.limits.arrival_ms
-        {
+        if self.now() - delivering.since <= self.seams.limits.arrival_ms {
             return Ok(());
         }
         let message = self.seams.ledger.borrow().message(delivering.message)?;
         let Some(message) = message.filter(|found| found.state == "delivering") else {
             return Ok(());
         };
-        let told = self.receipt_notes(&message)?;
-        {
-            let mut ledger = self.seams.ledger.borrow_mut();
-            for note in &told {
-                ledger.note(message.project_id, note)?;
+        if !delivering.receipt_told {
+            if !self
+                .seams
+                .ledger
+                .borrow_mut()
+                .wait_for_receipt(message.id)?
+            {
+                return Ok(());
             }
+            let told = self.receipt_notes(&message)?;
+            {
+                let mut ledger = self.seams.ledger.borrow_mut();
+                for note in &told {
+                    ledger.note(message.project_id, note)?;
+                }
+            }
+            if let Some(delivering) = record
+                .delivery
+                .borrow_mut()
+                .delivering
+                .as_mut()
+                .filter(|now| now.message == message.id)
+            {
+                delivering.receipt_told = true;
+            }
+            self.seams.log.warn(&format!(
+                "m-{} was handed over once and its window's record never showed it in {} s: it is held, and not pasted or entered again",
+                message.id,
+                self.seams.limits.arrival_ms / 1000
+            ));
+            self.changed();
         }
-        if let Some(delivering) = record
-            .delivery
-            .borrow_mut()
-            .delivering
-            .as_mut()
-            .filter(|now| now.message == message.id)
+        // An uncertain host request can outlive its deadline. Do not release the queue
+        // while it may still be writing; the ordinary pre-retry check reads the host and
+        // the record again. A read made after the hold began is retained meanwhile.
+        let has_pane = record.window.borrow().pane.is_some();
+        if has_pane
+            && message.receipt.get("handoffFinished") == Some(&Value::Bool(true))
+            && message.receipt.get("receiptHeld") != Some(&Value::Bool(true))
+            && self.read_once_more(record, message.id).await?
         {
-            delivering.receipt_told = true;
+            self.seams
+                .ledger
+                .borrow_mut()
+                .hold_for_receipt(message.id)?;
+            self.changed();
         }
-        self.seams.log.warn(&format!(
-            "m-{} was handed over once and its window's record never showed it in {} s: it is held, and not pasted or entered again",
-            message.id,
-            self.seams.limits.arrival_ms / 1000
-        ));
-        self.changed();
         Ok(())
     }
 
@@ -987,6 +1011,10 @@ impl Dispatcher {
             .find(|each| each.handle == to)
             .map(|each| each.id);
         let what = number.map_or_else(String::new, |number| format!(" on T-{number}"));
+        let worker_task = !participant.seat().coordinates()
+            && task.as_ref().is_some_and(|thread| {
+                thread.task.assignee.as_deref() == Some(participant.handle.as_str())
+            });
         let Some(recipient) = recipient else {
             return Ok(());
         };
@@ -1002,8 +1030,13 @@ impl Dispatcher {
             if told {
                 continue;
             }
+            let way = if worker_task {
+                " The task has no result to finish with: cancel it with `cf task cancel` and add it again with `cf task add`, so that it starts in a fresh window."
+            } else {
+                " Look in the window and read its messages with `cf inbox`."
+            };
             let body = format!(
-                "{opening} of @{who}'s window{what} with no result: a line typed in the window was answered while the task was at work, and agy runs one turn at a time. Look at the window, where the answer is. The task has no result to finish with: cancel it with `cf task cancel` and add it again with `cf task add`, so that it starts in a fresh window.",
+                "{opening} of @{who}'s window{what} with no result: a line typed in the window was answered while the task was at work, and agy runs one turn at a time. Look at the window, where the answer is.{way}",
                 who = participant.handle,
             );
             self.seams.ledger.borrow_mut().note(
@@ -1029,8 +1062,13 @@ impl Dispatcher {
             if told {
                 continue;
             }
+            let way = if worker_task {
+                " If the work is not done, cancel the task with `cf task cancel` and add it again with `cf task add`, so that it starts in a fresh window."
+            } else {
+                " Read its messages with `cf inbox`."
+            };
             let body = format!(
-                "{opening} of @{who}'s window{what} that ConsensFlow cannot tie to the message it was given. The task stays working and nothing is pasted again. Look at the window. If the work is not done, cancel the task with `cf task cancel` and add it again with `cf task add`, so that it starts in a fresh window.",
+                "{opening} of @{who}'s window{what} that ConsensFlow cannot tie to the message it was given. Nothing is pasted again. Look at the window.{way}",
                 who = participant.handle,
             );
             self.seams.ledger.borrow_mut().note(
@@ -1054,15 +1092,16 @@ impl Dispatcher {
     /// is another than its recipient, else to the chief ([`Dispatcher::unproven_notes`]'s
     /// readers).
     fn receipt_notes(&self, message: &MessageView) -> Result<Vec<NewNote>, EngineError> {
-        let requester = match message.task_number {
+        let task = match message.task_number {
             Some(number) => self
                 .seams
                 .ledger
                 .borrow()
                 .task(message.project_id, number)?
-                .map(|thread| thread.task.requester),
+                .map(|thread| thread.task),
             None => None,
         };
+        let requester = task.as_ref().map(|task| task.requester.clone());
         let to = requester
             .filter(|requester| *requester != message.recipient)
             .unwrap_or_else(|| "chief".to_owned());
@@ -1075,11 +1114,17 @@ impl Dispatcher {
         };
         // The way on that never pastes twice: the task, called off and added again, begins in a
         // fresh window (a cancel stops the window a task's brief went into).
-        let way = message.task_number.map_or_else(String::new, |number| {
-            format!(
+        let way = if !message.recipient_seat().coordinates()
+            && task
+                .as_ref()
+                .is_some_and(|task| task.assignee.as_deref() == Some(message.recipient.as_str()))
+        {
+            message.task_number.map_or_else(String::new, |number| format!(
                 " If the message did not go in, cancel the task with `cf task cancel T-{number}` and add it again with `cf task add`: it starts in a fresh window."
-            )
-        });
+            ))
+        } else {
+            format!(" Read the message with `cf inbox read m-{}`. Its queue can go on when the handoff is known to have finished.", message.id)
+        };
         Ok(vec![NewNote {
             from: None,
             to,
