@@ -7,7 +7,6 @@
 //! and the paths ConsensFlow read itself (decision 28).
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use cf_base::refusal::Refusal;
 use cf_ledger::{AcceptPlan, Bring, Brought, Seen, TaskView};
@@ -151,11 +150,6 @@ const UNDER_WAY: [&str; 7] = [
 
 /// The most paths one `git add` is given.
 const GROUP: usize = 200;
-
-/// How long the target's merge is waited: for ever, a limit of nothing being none to the
-/// daemon's runner (D1a decision 32). The engine runs the bring-in apart from its caller, so
-/// one that gives up stops nothing.
-pub(super) const NEVER: Duration = Duration::ZERO;
 
 /// The paths a refusal names, the first ten and how many more.
 pub(super) fn named(paths: &[String]) -> String {
@@ -343,11 +337,11 @@ pub(crate) async fn bring_in(
         .await
         .map_err(&unread)?;
     // d: X in H already: nothing to merge.
-    let candidate = if git
+    let already_in_target = git
         .yes(&copy, &["merge-base", "--is-ancestor", &x, &h])
         .await
-        .map_err(&unread)?
-    {
+        .map_err(&unread)?;
+    let candidate = if already_in_target {
         x.clone()
     } else {
         // e: the target's branch is merged into the copy, tried first.
@@ -397,14 +391,19 @@ pub(crate) async fn bring_in(
             ));
         }
     }
-    if candidate != h {
+    if !already_in_target {
+        let action = format!("consensflow-accept:{}", uuid::Uuid::new_v4().simple());
         // g: the target's branch is still checked out and still at H; then the fast-forward.
         let now = checked_out(git, target).await.map_err(&unread)?;
         let at = git
             .read(target, &["rev-parse", &b])
             .await
             .map_err(&unread)?;
-        if now.as_deref() != Some(b.as_str()) || at != h {
+        let source_at_merge = git
+            .read(&copy, &["rev-parse", &full])
+            .await
+            .map_err(&unread)?;
+        if now.as_deref() != Some(b.as_str()) || at != h || source_at_merge != candidate {
             return Err(refused(
                 into.kind("moved"),
                 format!(
@@ -414,19 +413,21 @@ pub(crate) async fn bring_in(
             ));
         }
         let merged = git
-            .change_waited(
-                target,
-                &[
-                    "merge",
-                    "--ff-only",
-                    "--no-overwrite-ignore",
-                    "--no-autostash",
-                    &candidate,
-                ],
-                NEVER,
-            )
+            .marked_merge(target, &candidate, &action)
             .await
-            .map_err(&unread)?;
+            .map_err(|failed| Refused {
+                kind: "not-brought",
+                words: format!("git may have changed {} while accepting T-{number}; its outcome could not be verified and nothing was recorded. Nothing was undone", into.name),
+                said: failed.0,
+            })?;
+        let proven = super::reflog::proves(git, target, &short, &h, &candidate, &action).await.map_err(|failed| Refused {
+            kind: "not-brought",
+            words: format!("git may have changed {} while accepting T-{number}; its reflog could not be read, so nothing was recorded. Nothing was undone", into.name),
+            said: failed.0,
+        })?;
+        if !proven && merged.code == 0 {
+            return Err(refused("not-brought", format!("git changed a branch or checkout while accepting T-{number}, but {} has no matching reflog transition. Nothing was recorded; inspect the folder as git left it", into.name)));
+        }
         if merged.code != 0 {
             return Err(git_refused(git, target, &h, &candidate, number, into).await);
         }

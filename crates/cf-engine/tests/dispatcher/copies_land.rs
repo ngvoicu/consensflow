@@ -869,6 +869,42 @@ fn a_landing_never_records_the_wrong_old_head_when_the_target_moves_at_merge() {
 }
 
 #[test]
+fn an_accept_never_records_the_wrong_old_head_when_the_target_moves_at_merge() {
+    let world = world();
+    let (feature, folder) = world.feature(LEAD);
+    let task = world.done_under(LEAD, feature, "worker.txt", "first\n");
+    let copy = world
+        .context
+        .ledger
+        .borrow()
+        .copies(world.project.id)
+        .unwrap()
+        .into_iter()
+        .find(|row| row.task_number == task)
+        .unwrap();
+    let task_folder = PathBuf::from(copy.folder.unwrap());
+    let middle = commit(&task_folder, "first");
+    write(&task_folder, "worker.txt", "second\n");
+    let end = commit(&task_folder, "second");
+    *world.context.copies.advance_before_merge.borrow_mut() = Some(middle);
+    let result = world
+        .context
+        .accept_task(world.project.id, task, LEAD, None);
+    assert!(
+        result.is_err(),
+        "the actual transition did not begin at the expected target: {result:?}; target reflog: {}; git calls: {:?}",
+        git(&folder, &["reflog", "show", "--format=%H %gs", "HEAD"]),
+        world.context.copies.words().into_iter().filter(|args| args.iter().any(|arg| arg == "merge" || arg == "merge-base")).collect::<Vec<_>>()
+    );
+    assert_eq!(head(&folder), end);
+    assert_eq!(
+        world.context.task(world.project.id, task).task.state,
+        "done"
+    );
+    world.context.close();
+}
+
+#[test]
 fn with_approval_on_a_landing_is_held_then_lands_once_approved() {
     let world = world_gated(true);
     let (feature, folder) = world.feature(LEAD);

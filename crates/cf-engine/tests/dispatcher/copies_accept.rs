@@ -320,6 +320,32 @@ fn a_copy_with_nothing_new_is_accepted_with_the_features_head() {
 }
 
 #[test]
+fn a_copy_already_in_a_feature_that_has_since_advanced_is_accepted() {
+    let world = world();
+    let (feature, ffolder) = world.feature();
+    let (number, handle, copy) = world.at_work(feature);
+    let included = head(&copy);
+    write(&ffolder, "owner-after.txt", "the owner continued\n");
+    let after = commit(&ffolder, "owner continued");
+    world.done(&handle);
+    world
+        .accept(number)
+        .expect("already included work is accepted");
+    assert_eq!(head(&ffolder), after);
+    assert_eq!(
+        world
+            .context
+            .task(world.project.id, number)
+            .task
+            .brought
+            .expect("brought")
+            .head,
+        included
+    );
+    world.context.close();
+}
+
+#[test]
 fn a_conflict_refuses_with_its_files_and_changes_nothing() {
     let world = world();
     let (feature, ffolder) = world.feature();
