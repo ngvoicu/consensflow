@@ -55,7 +55,7 @@ replace = '''        let worker_task = true;'''
 
 [[plant]]
 name = "agy reader: a held one-shot handoff cannot be settled by an inbox read"
-meant = "field_reading_a_held_note_unblocks_the_chiefs_queue_without_proving_the_paste"
+meant = "field_a_completed_handoff_read_does_not_depend_on_a_later_pane_snapshot"
 runs = ["agy-dispatcher"]
 
 [[plant.edit]]
