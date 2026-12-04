@@ -3,8 +3,8 @@
 
 [[plant]]
 name = "leads land: the end of a landing writes for a copy not marked for it"
-meant = "a_landing_marks_the_copy_and_its_end_writes_one_row_a_line_and_clears_the_look"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "a_landing_marks_the_copy_and_its_end_writes_one_row_a_line_and_clears_the_look"]]
+meant = "a_landing_with_an_attempt_but_the_wrong_mark_is_not_recorded"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "a_landing_with_an_attempt_but_the_wrong_mark_is_not_recorded"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/copies/land.rs"
 find = "        if row.busy.as_deref() != Some(\"land\") || row.busy_task != Some(landed.number) {"

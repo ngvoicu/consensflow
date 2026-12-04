@@ -233,6 +233,25 @@ fn a_landing_marks_the_copy_and_its_end_writes_one_row_a_line_and_clears_the_loo
 }
 
 #[test]
+fn a_landing_with_an_attempt_but_the_wrong_mark_is_not_recorded() {
+    let mut world = world();
+    let (number, copy) = feature(&mut world);
+    world
+        .ledger
+        .looked(world.project, number, LEAD, &look("x1"))
+        .unwrap();
+    let (_, seen) = land(&mut world, number);
+    world
+        .ledger
+        .sqlite()
+        .execute("UPDATE copy SET busy_task = -1 WHERE id = ?", [copy])
+        .unwrap();
+    let (code, _) = refused(world.ledger.landed(&landed(&world, number, copy, &seen)));
+    assert_eq!(code, "not-marked");
+    assert!(landings(&world, number).is_empty());
+}
+
+#[test]
 fn landed_again_is_a_second_row_and_the_first_stays_as_it_was() {
     let mut world = world();
     let (number, copy) = feature(&mut world);
