@@ -748,7 +748,7 @@ meant = "a_refusal_with_a_free_backup_neither_posts_a_wait_nor_clutters_the_inbo
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "backup_rule::a_refusal_with_a_free_backup_neither_posts_a_wait_nor_clutters_the_inbox"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/scheduler.rs"
-find = '''                self.hand_work_to_backups(project)?;'''
+find = '''                move_error = self.hand_work_to_backups(project).err();'''
 replace = '''                let _ = project;'''
 
 [[plant]]

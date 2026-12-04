@@ -1511,8 +1511,9 @@ impl Dispatcher {
             // Complete an eligible move before announcing a wait. Checking availability alone
             // is not enough: a backup can be ineligible for this task, or the move can fail.
             // The sweep checks both and a task that stays receives the ordinary hold note.
+            let mut move_error = None;
             if refused_at.is_some() && task.pool.is_some() {
-                self.hand_work_to_backups(project)?;
+                move_error = self.hand_work_to_backups(project).err();
                 if self
                     .seams
                     .ledger
@@ -1522,6 +1523,9 @@ impl Dispatcher {
                         current.task.assignee.as_deref() != Some(participant.handle.as_str())
                     })
                 {
+                    if let Some(error) = move_error {
+                        return Err(error);
+                    }
                     continue;
                 }
             }
@@ -1559,6 +1563,9 @@ impl Dispatcher {
                     &participant.handle,
                     until,
                 )?;
+            }
+            if let Some(error) = move_error {
+                return Err(error);
             }
         }
         Ok(())
