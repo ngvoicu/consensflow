@@ -6,6 +6,7 @@
 //! reported as git left it, never undone. No refusal carries git's or a hook's words: its kind
 //! and the paths ConsensFlow read itself (decision 28).
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use cf_base::refusal::Refusal;
@@ -188,6 +189,7 @@ pub(super) enum Entry {
     /// submodule or a link to one (mode 160000).
     Tracked {
         path: String,
+        original: Option<String>,
         staged: char,
         changed: char,
         repository: bool,
@@ -212,12 +214,11 @@ pub(super) fn entries(said: &str) -> Vec<Entry> {
                 let sub = parts.get(1).copied().unwrap_or("N...");
                 let modes = parts.get(2..5).unwrap_or_default();
                 let path = parts.get(take).copied().unwrap_or_default().to_owned();
-                if kind == "2" {
-                    // The path it was renamed from follows as a field of its own.
-                    fields.next();
-                }
+                // A rename's other path is a separate NUL-delimited field.
+                let original = (kind == "2").then(|| fields.next().unwrap_or_default().to_owned());
                 found.push(Entry::Tracked {
                     path,
+                    original,
                     staged: xy.first().copied().unwrap_or('.'),
                     changed: xy.get(1).copied().unwrap_or('.'),
                     repository: sub.starts_with('S') || modes.contains(&"160000"),
@@ -582,15 +583,26 @@ async fn leftovers(git: Git<'_>, copy: &Path, plan: &Bring) -> Result<(), Refuse
         .map_err(&unread)?;
     let mut need_you: Vec<String> = Vec::new();
     let mut stage: Vec<String> = Vec::new();
+    let mut staged_paths = BTreeSet::new();
+    let mut working_paths = BTreeSet::new();
     for entry in entries(&status.out) {
         match entry {
             Entry::Unmerged(path) => need_you.push(path),
             Entry::Tracked {
                 path,
+                original,
                 staged,
                 changed,
                 repository,
             } => {
+                for name in std::iter::once(&path).chain(original.iter()) {
+                    if staged != '.' {
+                        staged_paths.insert(name.clone());
+                    }
+                    if changed != '.' {
+                        working_paths.insert(name.clone());
+                    }
+                }
                 // A staged file changed again, or a carried file staged, a commit would
                 // take half of or carry: it is the person's.
                 let half = changed != '.' || is_carried(&path, &plan.carried);
@@ -601,6 +613,7 @@ async fn leftovers(git: Git<'_>, copy: &Path, plan: &Bring) -> Result<(), Refuse
                 }
             }
             Entry::Untracked(path) => {
+                working_paths.insert(path.clone());
                 // A folder git shows whole is a repository of its own.
                 if path.ends_with('/') {
                     need_you.push(path);
@@ -610,6 +623,7 @@ async fn leftovers(git: Git<'_>, copy: &Path, plan: &Bring) -> Result<(), Refuse
             }
         }
     }
+    need_you.extend(staged_paths.intersection(&working_paths).cloned());
     for field in flags {
         let mut words = field.splitn(2, ' ');
         let tag = words.next().unwrap_or_default();
@@ -1000,12 +1014,14 @@ mod tests {
             vec![
                 Entry::Tracked {
                     path: "src/a.rs".into(),
+                    original: None,
                     staged: '.',
                     changed: 'M',
                     repository: false
                 },
                 Entry::Tracked {
                     path: "new.rs".into(),
+                    original: Some("old.rs".into()),
                     staged: 'R',
                     changed: '.',
                     repository: false
@@ -1014,6 +1030,7 @@ mod tests {
                 Entry::Untracked("notes.txt".into()),
                 Entry::Tracked {
                     path: "vendor".into(),
+                    original: None,
                     staged: 'A',
                     changed: '.',
                     repository: true

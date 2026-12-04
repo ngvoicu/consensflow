@@ -784,3 +784,44 @@ fn rv_feature_moved_and_local_clone_at_old_path_is_refused() {
     );
     assert!(result.is_err() && head(&real) == h && head(&target) == h);
 }
+
+#[test]
+fn rv_staged_deletion_with_recreated_path_is_preserved() {
+    let w = world();
+    let (f, target) = w.feature();
+    let (n, who, task) = w.at_work(f);
+    git(&task, &["rm", "--cached", "README.md"]);
+    write(&task, "README.md", "replacement not staged\n");
+    w.done(&who);
+    let s = git(&task, &["status", "--porcelain=v2"]);
+    let old_target = head(&target);
+    let before = bytes(&task);
+    let result = w.accept(n);
+    eprintln!(
+        "status before={s:?}, outcome={:?}, target_moved={}, target bytes={:?}",
+        result.as_ref().map(|t| &t.state),
+        head(&target) != old_target,
+        std::fs::read_to_string(target.join("README.md"))
+    );
+    assert!(matches!(result,Err((ref code,_)) if code=="leftovers-need-you"));
+    assert_eq!(bytes(&task), before);
+    assert_eq!(head(&target), old_target);
+    w.context.close();
+}
+
+#[test]
+fn staged_rename_with_recreated_old_name_is_preserved() {
+    let w = world();
+    let (f, target) = w.feature();
+    let (n, who, task) = w.at_work(f);
+    git(&task, &["mv", "README.md", "renamed.md"]);
+    write(&task, "README.md", "replacement not staged\n");
+    w.done(&who);
+    let before = bytes(&task);
+    let target_before = head(&target);
+    let result = w.accept(n);
+    assert!(matches!(result, Err((ref code, _)) if code == "leftovers-need-you"));
+    assert_eq!(bytes(&task), before);
+    assert_eq!(head(&target), target_before);
+    w.context.close();
+}

@@ -144,3 +144,21 @@ runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher"
 file = "crates/cf-engine/src/copies/accept.rs"
 find = "    if let Some(branch) = &into.branch {\n        if !is_its_worktree"
 replace = "    if let Some(branch) = into.branch.as_ref().filter(|_| false) {\n        if !is_its_worktree"
+
+[[plant]]
+name = "leads accept: a staged path and a separate working-tree record are committed"
+meant = "rv_staged_deletion_with_recreated_path_is_preserved"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "rv_staged_deletion_with_recreated_path_is_preserved"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "    need_you.extend(staged_paths.intersection(&working_paths).cloned());"
+replace = "    let _ = staged_paths.intersection(&working_paths);"
+
+[[plant]]
+name = "leads accept: the old name of a staged rename is not checked"
+meant = "staged_rename_with_recreated_old_name_is_preserved"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "staged_rename_with_recreated_old_name_is_preserved"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "std::iter::once(&path).chain(original.iter())"
+replace = "std::iter::once(&path).chain(original.iter().filter(|_| false))"
