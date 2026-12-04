@@ -853,6 +853,19 @@ fn a_landing_rechecks_the_target_after_its_earlier_git_checks() {
 }
 
 #[test]
+fn a_landing_rechecks_the_feature_tip_after_its_earlier_git_checks() {
+    let world = world();
+    let (feature, middle, _) = feature_with_two_commits(&world);
+    world.look(LEAD, feature).unwrap();
+    *world.context.copies.move_source_after_sparse.borrow_mut() =
+        Some((format!("refs/heads/cf/T-{feature}"), middle.clone()));
+    let (code, _) = world.land(LEAD, feature).expect_err("feature tip moved");
+    assert_eq!(code, "look-again");
+    assert!(world.landings(feature).is_empty());
+    world.context.close();
+}
+
+#[test]
 fn a_landing_never_records_the_wrong_old_head_when_the_target_moves_at_merge() {
     let world = world();
     let (feature, middle, end) = feature_with_two_commits(&world);

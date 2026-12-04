@@ -222,3 +222,12 @@ runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher"
 file = "crates/cf-engine/src/copies/accept.rs"
 find = "        if !proven && merged.code == 0 {"
 replace = "        if false && !proven && merged.code == 0 {"
+
+[[plant]]
+name = "leads land: the final feature tip recheck is skipped"
+meant = "a_landing_rechecks_the_feature_tip_after_its_earlier_git_checks"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_landing_rechecks_the_feature_tip_after_its_earlier_git_checks"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/land.rs"
+find = "checkout.as_deref() != Some(b.as_str()) || target_at_merge != h || feature_at_merge != x"
+replace = "checkout.as_deref() != Some(b.as_str()) || target_at_merge != h"
