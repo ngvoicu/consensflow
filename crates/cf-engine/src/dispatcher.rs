@@ -397,18 +397,63 @@ impl Dispatcher {
         Ok(kept.into_iter().flatten().collect())
     }
 
+    /// Take the current record and preserve the last exit exactly as manual End does.
+    fn take_record(&self, id: i64) -> Option<Rc<Record>> {
+        let record = self.records.borrow_mut().remove(&id)?;
+        let last = record.window.borrow().last_exit.clone();
+        if let Some(last) = last {
+            self.left_exits.borrow_mut().insert(id, last);
+        }
+        Some(record)
+    }
+
+    /// No generation of a retired session is still running. Its next follow-up must
+    /// get a new record, without the old window's Show pin or other transient state.
+    fn forget_retired(&self, ids: &[i64]) {
+        for &id in ids {
+            self.take_record(id);
+            self.forget_slow_step(id);
+        }
+    }
+
+    /// Sessions whose windows or operations are still in flight, across all records.
+    /// A settling exit may exclude only its own exit guard, never another generation.
+    fn retirement_protected(
+        &self,
+        settling: Option<&Rc<Record>>,
+    ) -> std::collections::HashSet<i64> {
+        let records = self.records.borrow();
+        let leaving = self.leaving.borrow();
+        records
+            .values()
+            .chain(leaving.iter())
+            .filter_map(|record| {
+                let window = record.window.borrow();
+                let this_exit =
+                    usize::from(settling.is_some_and(|ending| Rc::ptr_eq(ending, record)));
+                (record.hold.held()
+                    || record.exits.get() > this_exit
+                    || window.pane.is_some()
+                    || window.opening.is_some()
+                    || window.coming.is_some()
+                    || window.failed_resume_window.is_some()
+                    || window.window.is_some()
+                    || window.abandoned.is_some()
+                    || window.retiring
+                    || !window.killing.is_empty())
+                .then_some(record.id)
+            })
+            .collect()
+    }
+
     /// Participants that left are forgotten at once, quota marks and all; a
     /// window one still has closes once its step in progress is over.
     async fn forget(self: &Rc<Self>, participants: &[i64]) -> Result<(), EngineError> {
         let mut leaving = Vec::new();
         for id in participants {
-            let Some(record) = self.records.borrow_mut().remove(id) else {
+            let Some(record) = self.take_record(*id) else {
                 continue;
             };
-            let last = record.window.borrow().last_exit.clone();
-            if let Some(last) = last {
-                self.left_exits.borrow_mut().insert(*id, last);
-            }
             self.leaving.borrow_mut().push(Rc::clone(&record));
             leaving.push(record);
         }
@@ -931,34 +976,14 @@ impl Dispatcher {
         self.resume_held()?;
         // No await separates the window snapshot from the ledger write: a launch or
         // close cannot begin between them on the engine's thread.
-        let protected: Vec<i64> = {
-            let records = self.records.borrow();
-            let leaving = self.leaving.borrow();
-            records
-                .values()
-                .chain(leaving.iter())
-                .filter_map(|record| {
-                    let window = record.window.borrow();
-                    (record.hold.held()
-                        || record.exits.get() != 0
-                        || window.pane.is_some()
-                        || window.opening.is_some()
-                        || window.coming.is_some()
-                        || window.failed_resume_window.is_some()
-                        || window.window.is_some()
-                        || window.abandoned.is_some()
-                        || window.retiring
-                        || !window.killing.is_empty())
-                    .then_some(record.id)
-                })
-                .collect()
-        };
+        let protected: Vec<i64> = self.retirement_protected(None).into_iter().collect();
         let retired = self
             .seams
             .ledger
             .borrow_mut()
-            .retire_idle_sessions(&protected)?;
-        if retired > 0 {
+            .retire_idle_sessions_with_ids(&protected)?;
+        if !retired.is_empty() {
+            self.forget_retired(&retired);
             self.changed();
         }
         let listed = self.seams.ledger.borrow().projects()?;
@@ -1634,26 +1659,21 @@ impl Dispatcher {
                 self.tell_left_running(&project, given.as_ref(), left, shown.possibly_left())?;
             }
         }
-        // The exit has finished settling. Do not retire a later window or an
-        // operation which took the record while this exit awaited its work.
-        let closed_and_free = {
-            let window = record.window.borrow();
-            !record.hold.held()
-                && record.exits.get() == 1
-                && window.pane.is_none()
-                && window.opening.is_none()
-                && window.coming.is_none()
-                && window.failed_resume_window.is_none()
-                && window.window.is_none()
-                && window.abandoned.is_none()
-                && !window.retiring
-                && window.killing.is_empty()
-        };
-        if closed_and_free {
-            self.seams
+        // A later or older generation can still be open, opening, or closing.
+        // Check all of them, allowing only this exit's own settling guard.
+        if !self.forgotten(&record)
+            && !self
+                .retirement_protected(Some(&record))
+                .contains(&record.id)
+        {
+            let retired = self
+                .seams
                 .ledger
                 .borrow_mut()
                 .retire_idle_session(record.id)?;
+            if retired {
+                self.forget_retired(&[record.id]);
+            }
         }
         self.changed();
         Ok(())

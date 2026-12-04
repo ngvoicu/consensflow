@@ -276,8 +276,8 @@ meant = "deleting_the_last_card_keeps_an_open_window_until_it_exits"
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "deleting_the_last_card_keeps_an_open_window_until_it_exits"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/dispatcher.rs"
-find = ".retire_idle_sessions(&protected)?;"
-replace = ".retire_idle_sessions(&[])?;"
+find = '''.retire_idle_sessions_with_ids(&protected)?;'''
+replace = '''.retire_idle_sessions_with_ids(&[])?;'''
 
 [[plant]]
 name = "idle retirement: startup leaves empty sessions"
@@ -298,13 +298,8 @@ meant = "deleting_the_last_card_keeps_an_open_window_until_it_exits"
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "deleting_the_last_card_keeps_an_open_window_until_it_exits"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/dispatcher.rs"
-find = '''        if closed_and_free {
-            self.seams
-                .ledger
-                .borrow_mut()
-                .retire_idle_session(record.id)?;
-        }'''
-replace = "        let _ = closed_and_free;"
+find = '''.retire_idle_session(record.id)?;'''
+replace = '''.retire_idle_session(-record.id)?;'''
 
 [[plant]]
 name = "idle retirement: projects list includes every session"
@@ -349,6 +344,63 @@ find = '''        let retired = self
             .seams
             .ledger
             .borrow_mut()
-            .retire_idle_sessions(&protected)?;'''
+            .retire_idle_sessions_with_ids(&protected)?;'''
 replace = '''        let _ = protected;
-        let retired = 0;'''
+        let retired: Vec<i64> = Vec::new();'''
+
+[[plant]]
+name = "retirement review: an older leaving generation does not protect the session"
+meant = "retirement_review_waits_for_an_older_generations_pending_kill"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "retirement_review_waits_for_an_older_generations_pending_kill"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = '''        records
+            .values()
+            .chain(leaving.iter())
+            .filter_map(|record| {
+                let window = record.window.borrow();
+                let this_exit ='''
+replace = '''        records
+            .values()
+            .chain(leaving.iter().filter(|old| settling.is_none_or(|current| current.id != old.id)))
+            .filter_map(|record| {
+                let window = record.window.borrow();
+                let this_exit ='''
+
+[[plant]]
+name = "retirement review: exit retirement keeps the pinned record"
+meant = "retirement_review_exit_drops_show_pin_before_two_follow_ups"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "retirement_review_exit_drops_show_pin_before_two_follow_ups"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = '                self.forget_retired(&[record.id]);'
+replace = '                let _ = record.id;'
+
+[[plant]]
+name = "retirement review: pass retirement keeps the pinned record"
+meant = "retirement_review_pass_drops_show_pin_before_two_follow_ups"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "retirement_review_pass_drops_show_pin_before_two_follow_ups"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = '            self.forget_retired(&retired);'
+replace = '            let _ = &retired;'
+
+[[plant]]
+name = "retirement review: forgetting loses the late exit proof"
+meant = "retirement_review_keeps_the_late_exit_proof_for_a_follow_up"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "retirement_review_keeps_the_late_exit_proof_for_a_follow_up"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = '''        if let Some(last) = last {
+            self.left_exits.borrow_mut().insert(id, last);
+        }'''
+replace = '        let _ = last;'
+
+[[plant]]
+name = "retirement review: the ledger forgets to return retired ids"
+meant = "idle_retirement_returned_ids_are_atomic_and_exclude_protected_sessions"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "idle_retirement_returned_ids_are_atomic_and_exclude_protected_sessions"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/staff/sessions.rs"
+find = '            retired.push(id);'
+replace = '            let _ = id;'

@@ -438,19 +438,27 @@ pub(crate) fn retire_idle_sessions(
     store: &mut Store,
     protected: &[i64],
 ) -> Result<usize, LedgerError> {
+    Ok(retire_idle_sessions_matching(store, protected, None)?.len())
+}
+
+/// The same atomic operation, returning the ids the engine must forget.
+pub(crate) fn retire_idle_sessions_with_ids(
+    store: &mut Store,
+    protected: &[i64],
+) -> Result<Vec<i64>, LedgerError> {
     retire_idle_sessions_matching(store, protected, None)
 }
 
 /// The same check for one window after its exit has completely settled.
 pub(crate) fn retire_idle_session(store: &mut Store, id: i64) -> Result<bool, LedgerError> {
-    Ok(retire_idle_sessions_matching(store, &[], Some(id))? != 0)
+    Ok(!retire_idle_sessions_matching(store, &[], Some(id))?.is_empty())
 }
 
 fn retire_idle_sessions_matching(
     store: &mut Store,
     protected: &[i64],
     only: Option<i64>,
-) -> Result<usize, LedgerError> {
+) -> Result<Vec<i64>, LedgerError> {
     store.write(|store| {
         let ids = store.db.prepare(
             "SELECT p.id FROM participant p
@@ -464,11 +472,11 @@ fn retire_idle_sessions_matching(
                AND NOT EXISTS (SELECT 1 FROM copy c WHERE c.id = p.copy_id AND c.busy IS NOT NULL)"
         )?.query_map([only], |row| row.get::<_, i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
         let protected: std::collections::HashSet<_> = protected.iter().copied().collect();
-        let mut retired = 0;
+        let mut retired = Vec::new();
         for id in ids.into_iter().filter(|id| !protected.contains(id)) {
             let session = store.participant_row(id)?;
             close_session(store, &session, "finished and idle", true)?;
-            retired += 1;
+            retired.push(id);
         }
         Ok(retired)
     })

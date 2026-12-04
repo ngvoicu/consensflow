@@ -1088,3 +1088,42 @@ fn idle_retirement_keeps_a_busy_copy() {
         .unwrap();
     assert_eq!(w.ledger.retire_idle_sessions(&[]).unwrap(), 1);
 }
+
+#[test]
+fn idle_retirement_returned_ids_are_atomic_and_exclude_protected_sessions() {
+    let mut w = world();
+    let member = w.id("zeus");
+    let mut ids = Vec::new();
+    for handle in ["retire-one", "retire-two", "retire-protected"] {
+        let db = w.ledger.sqlite();
+        db.execute(
+            "INSERT INTO participant (project_id, handle, role, roles, harness, model, model_name, tier, member_id, created_at)
+             SELECT project_id, ?1, 'worker', roles, harness, model, model_name, tier, id, 'now'
+             FROM participant WHERE id = ?2",
+            rusqlite::params![handle, member],
+        ).unwrap();
+        ids.push(db.last_insert_rowid());
+    }
+    w.ledger.sqlite().execute_batch("CREATE TEMP TRIGGER reject_retirement BEFORE UPDATE OF left_at ON participant WHEN OLD.handle = 'retire-two' BEGIN SELECT RAISE(ABORT, 'injected'); END;").unwrap();
+    assert!(w.ledger.retire_idle_sessions_with_ids(&[ids[2]]).is_err());
+    let db = w.ledger.sqlite();
+    let count = |sql: &str| db.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap();
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM participant WHERE member_id IS NOT NULL AND left_at IS NOT NULL"
+        ),
+        0
+    );
+    assert_eq!(
+        count("SELECT count(*) FROM event WHERE kind = 'session.ended'"),
+        0
+    );
+    db.execute_batch("DROP TRIGGER reject_retirement").unwrap();
+    let mut retired = w.ledger.retire_idle_sessions_with_ids(&[ids[2]]).unwrap();
+    retired.sort_unstable();
+    assert_eq!(retired, ids[..2]);
+    assert_eq!(
+        w.ledger.retire_idle_sessions_with_ids(&[]).unwrap(),
+        [ids[2]]
+    );
+}
