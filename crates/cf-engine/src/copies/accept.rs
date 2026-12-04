@@ -920,6 +920,11 @@ impl Dispatcher {
         let stopped = self.seams.ledger.borrow().stopped()?;
         let git = Git::new(&*self.seams.copies);
         for copy in stopped {
+            if copy.busy.as_deref() == Some("land")
+                && self.recover_stopped_landing(copy.clone()).await?
+            {
+                continue;
+            }
             let target = match copy.into_copy_id {
                 Some(into) => self
                     .seams

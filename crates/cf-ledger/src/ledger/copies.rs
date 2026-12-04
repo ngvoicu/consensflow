@@ -2,13 +2,37 @@
 
 use super::Ledger;
 use crate::copies::{
-    self, AcceptPlan, Brought, Carried, CopyRow, CopyWords, Landed, LandingPlan, Look, Named, Seen,
-    ToLook,
+    self, AcceptPlan, Brought, Carried, CopyRow, CopyWords, Landed, LandingAttempt, LandingPlan,
+    Look, Named, Seen, ToLook,
 };
 use crate::model::LedgerError;
 use cf_proto::ledger::TaskView;
 
 impl Ledger {
+    /// Read the feature and carried paths under the landing's owner check.
+    pub fn feature_to_land(
+        &self,
+        project: i64,
+        number: i64,
+        by: &str,
+    ) -> Result<ToLook, LedgerError> {
+        copies::land::to_land(&self.store, project, number, by)
+    }
+    /// The current durable landing attempt for a copy, if any.
+    pub fn landing_attempt(&self, copy_id: i64) -> Result<Option<LandingAttempt>, LedgerError> {
+        copies::land::attempt(&self.store, copy_id)
+    }
+
+    /// Tell the person and owner about a recovered or unresolved landing.
+    pub fn tell_landing_recovery(
+        &mut self,
+        project: i64,
+        number: i64,
+        owner: &str,
+        words: &str,
+    ) -> Result<(), LedgerError> {
+        copies::land::tell_recovery(&mut self.store, project, number, owner, words)
+    }
     /// A copy's row.
     pub fn copy(&self, id: i64) -> Result<CopyRow, LedgerError> {
         copies::copy(&self.store, id)

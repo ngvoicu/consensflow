@@ -29,6 +29,10 @@ impl<'h> Git<'h> {
         Self { host }
     }
 
+    pub(crate) fn host(&self) -> &'h dyn CopyHost {
+        self.host
+    }
+
     async fn run(&self, folder: &Path, args: &[&str], limit: Duration) -> Result<GitSaid, Failed> {
         let mut words = vec!["-c", "core.fsmonitor=false"];
         words.extend_from_slice(args);
@@ -67,6 +71,34 @@ impl<'h> Git<'h> {
     /// asked of git after it, never read off its code (D1a decision 12).
     pub(crate) async fn change(&self, folder: &Path, args: &[&str]) -> Result<GitSaid, Failed> {
         self.run(folder, args, CHANGE).await
+    }
+
+    /// A fast-forward whose branch reflog names this operation.
+    pub(crate) async fn marked_merge(
+        &self,
+        folder: &Path,
+        head: &str,
+        action: &str,
+    ) -> Result<GitSaid, Failed> {
+        self.host
+            .git_with_reflog(
+                folder,
+                &[
+                    "-c",
+                    "core.fsmonitor=false",
+                    "-c",
+                    "core.logAllRefUpdates=always",
+                    "merge",
+                    "--ff-only",
+                    "--no-overwrite-ignore",
+                    "--no-autostash",
+                    head,
+                ],
+                action,
+                Duration::ZERO,
+            )
+            .await
+            .map_err(Failed)
     }
 
     /// A change waited `limit`: the target's merge, which ConsensFlow never ends.

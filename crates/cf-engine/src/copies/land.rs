@@ -18,7 +18,7 @@ use cf_proto::ledger::{FeatureLook, LookFile, MessageView, TaskView, UnderTask};
 
 use super::accept::{
     carried_changes, checked_out, entries, is_carried, is_its_worktree, left_by_git, named,
-    refused, under_way, Entry, Refused, NEVER,
+    refused, under_way, Entry, Refused,
 };
 use super::project_folder;
 use crate::dispatcher::Dispatcher;
@@ -237,6 +237,7 @@ pub(crate) async fn land(
     look: &Look,
     carried: &[String],
     number: i64,
+    action: &str,
 ) -> Result<Put, Refused> {
     let unread = unread(number);
     let Some(branch) = feature.branch.as_deref() else {
@@ -284,14 +285,6 @@ pub(crate) async fn land(
         ));
     }
     let h = git.read(main, &["rev-parse", &b]).await.map_err(&unread)?;
-    if h == look.head && h != look.target {
-        // A stop came after git's fast-forward and before the row: it is there already.
-        return Ok(Put {
-            head: x,
-            branch: look.branch.clone(),
-            target_was: look.target.clone(),
-        });
-    }
     if h != look.target {
         return Err(refused(
             "look-again",
@@ -369,20 +362,25 @@ pub(crate) async fn land(
             format!("a branch or the project's checkout moved since you looked at T-{number}: {again}. Nothing landed"),
         ));
     }
-    let merged = git
-        .change_waited(
-            main,
-            &[
-                "merge",
-                "--ff-only",
-                "--no-overwrite-ignore",
-                "--no-autostash",
-                &x,
-            ],
-            NEVER,
-        )
+    let merged = git.marked_merge(main, &x, action).await.map_err(|failed| Refused {
+        kind: "landing-unverified",
+        words: format!("git may have changed {} while landing T-{number}; the landing is not yet verified. Nothing was undone", look.branch),
+        said: failed.0,
+    })?;
+    let proven = super::reflog::proves(git, main, &look.branch, &h, &x, action)
         .await
-        .map_err(&unread)?;
+        .map_err(|failed| Refused {
+            kind: "landing-unverified",
+            words: format!("git may have changed {} while landing T-{number}; its reflog could not be read, so nothing was recorded. Nothing was undone", look.branch),
+            said: failed.0,
+        })?;
+    if proven {
+        return Ok(Put {
+            head: x,
+            branch: look.branch.clone(),
+            target_was: h,
+        });
+    }
     if merged.code != 0 {
         let left = left_by_git(git, main, &h, &x).await;
         let way = if left.in_the_way.is_empty() {
@@ -402,26 +400,10 @@ pub(crate) async fn land(
             said: String::from("the fast-forward was refused"),
         });
     }
-    // 5: X is in the branch read at 2.
-    if !git
-        .yes(main, &["merge-base", "--is-ancestor", &x, &b])
-        .await
-        .map_err(&unread)?
-    {
-        return Err(refused(
-            "not-landed",
-            format!(
-                "T-{number}'s head {} is not in {}: the project's folder was switched while git ran. Nothing was written of a landing",
-                short(&x),
-                look.branch
-            ),
-        ));
-    }
-    Ok(Put {
-        head: x,
-        branch: look.branch.clone(),
-        target_was: h,
-    })
+    Err(refused(
+        "not-landed",
+        format!("git changed a branch or checkout while landing T-{number}, but {} has no matching {} to {} reflog entry. Nothing was recorded; inspect the folder as git left it", look.branch, short(&h), short(&x)),
+    ))
 }
 
 /// What `cf feature land` answers: landed, or held at the gate for the person.
@@ -437,6 +419,47 @@ pub enum LandAnswer {
 }
 
 impl Dispatcher {
+    /// Reconcile an attempt left by a stop, before the old stop notice clears its mark.
+    pub(super) async fn recover_stopped_landing(&self, copy: CopyRow) -> Result<bool, EngineError> {
+        let Some(attempt) = self.seams.ledger.borrow().landing_attempt(copy.id)? else {
+            return Ok(false);
+        };
+        let Some(number) = copy.busy_task else {
+            return Ok(false);
+        };
+        let turn = self.copies.turn(copy.project_id);
+        let _taken = turn.lock().await;
+        let to =
+            self.seams
+                .ledger
+                .borrow()
+                .feature_to_land(copy.project_id, number, &attempt.owner)?;
+        let result = self
+            .run_landing(
+                copy.project_id,
+                number,
+                &attempt.owner,
+                Box::new(copy.clone()),
+                attempt.look,
+                to.carried,
+                true,
+            )
+            .await;
+        let words = match result {
+            Ok(LandAnswer::Landed { .. }) => format!("ConsensFlow stopped while it was landing T-{number}; the recorded attempt was recovered and its landing recorded."),
+            Ok(LandAnswer::Held(_)) => format!("ConsensFlow stopped while it was landing T-{number}; its attempt remains held."),
+            Err(error) => format!("ConsensFlow stopped while it was landing T-{number}; its attempt could not be completed: {}", error.refusal()),
+        };
+        self.seams.ledger.borrow_mut().tell_landing_recovery(
+            copy.project_id,
+            number,
+            &attempt.owner,
+            &words,
+        )?;
+        self.changed();
+        Ok(true)
+    }
+
     /// `cf feature look` of feature `number` by `by`: what would land against the project's
     /// branch as it is now. It keeps the look, which a landing holds both branches to.
     pub async fn look_at_feature(
@@ -503,6 +526,26 @@ impl Dispatcher {
         let project = self.known_project(project)?;
         let turn = self.copies.turn(project.id);
         let _taken = turn.lock().await;
+        // A stop may have left an attempt whose proposal a later look cannot replace.
+        let to = self
+            .seams
+            .ledger
+            .borrow()
+            .feature_to_land(project.id, number, by)?;
+        let pending = self.seams.ledger.borrow().landing_attempt(to.copy.id)?;
+        if let Some(attempt) = pending {
+            return self
+                .run_landing(
+                    project.id,
+                    number,
+                    &attempt.owner,
+                    Box::new(to.copy),
+                    attempt.look,
+                    to.carried,
+                    true,
+                )
+                .await;
+        }
         let plan = self
             .seams
             .ledger
@@ -519,7 +562,7 @@ impl Dispatcher {
                 carried,
             } => (copy, look, carried),
         };
-        self.run_landing(project.id, number, by, copy, look, carried)
+        self.run_landing(project.id, number, by, copy, look, carried, false)
             .await
     }
 
@@ -531,11 +574,60 @@ impl Dispatcher {
         copy: Box<CopyRow>,
         look: Look,
         carried: Vec<String>,
+        recovering: bool,
     ) -> Result<LandAnswer, EngineError> {
         let project = self.known_project(project)?;
         let main = project_folder(&project);
         let git = Git::new(&*self.seams.copies);
-        match land(git, &main, &copy, &look, &carried, number).await {
+        let attempt = self
+            .seams
+            .ledger
+            .borrow()
+            .landing_attempt(copy.id)?
+            .ok_or_else(|| {
+                EngineError::Refused(Refusal::with_status(
+                    "not-marked",
+                    "the landing has no recorded attempt",
+                    409,
+                ))
+            })?;
+        let action = format!("consensflow-land:{}", attempt.id);
+        let proven = if recovering {
+            super::reflog::proves(
+            git,
+            &main,
+            &attempt.look.branch,
+            &attempt.look.target,
+            &attempt.look.head,
+            &action,
+        )
+            .await
+            .map_err(|failed| {
+            self.refusal(
+                number,
+                "landing",
+                Refused {
+                    kind: "landing-unverified",
+                    words: format!(
+                        "T-{number}'s prior landing could not be verified; no receipt was written; inspect the folder as Git left it"
+                    ),
+                    said: failed.0,
+                },
+            )
+            })?
+        } else {
+            false
+        };
+        let result = if proven {
+            Ok(Put {
+                head: attempt.look.head,
+                branch: attempt.look.branch,
+                target_was: attempt.look.target,
+            })
+        } else {
+            land(git, &main, &copy, &look, &carried, number, &action).await
+        };
+        match result {
             Ok(put) => {
                 let task = self.seams.ledger.borrow_mut().landed(&Landed {
                     project: project.id,
@@ -555,7 +647,9 @@ impl Dispatcher {
                 })
             }
             Err(no) => {
-                self.seams.ledger.borrow_mut().end_landing(copy.id)?;
+                if no.kind != "landing-unverified" {
+                    self.seams.ledger.borrow_mut().end_landing(copy.id)?;
+                }
                 self.changed();
                 Err(self.refusal(number, "landing", no))
             }
@@ -587,7 +681,7 @@ impl Dispatcher {
             .borrow_mut()
             .approve_landing(message, "human")?;
         let words = match self
-            .run_landing(project, number, &owner, copy, look, carried)
+            .run_landing(project, number, &owner, copy, look, carried, false)
             .await
         {
             Ok(LandAnswer::Landed {
@@ -603,8 +697,20 @@ impl Dispatcher {
             Ok(LandAnswer::Held(_)) => {
                 format!("The person approved T-{number}'s landing, and it waits again.")
             }
+            Err(EngineError::Refused(refusal)) if refusal.code == "landing-unverified" => format!(
+                "The person approved T-{number}'s landing, but its outcome is not verified: {}",
+                refusal.message
+            ),
+            Err(EngineError::Refused(refusal))
+                if refusal.code == "look-again" || refusal.code == "git-failed" =>
+            {
+                format!(
+                    "The person approved T-{number}'s landing, and nothing landed: {}",
+                    refusal.message
+                )
+            }
             Err(EngineError::Refused(refusal)) => format!(
-                "The person approved T-{number}'s landing, and nothing landed: {}",
+                "The person approved T-{number}'s landing, and nothing was recorded: {}",
                 refusal.message
             ),
             Err(other) => return Err(other),

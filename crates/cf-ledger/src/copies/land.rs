@@ -35,6 +35,27 @@ pub struct Look {
     pub branch: String,
 }
 
+/// A durable proposal for a single landing attempt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LandingAttempt {
+    pub id: String,
+    pub copy_id: i64,
+    pub message_id: Option<i64>,
+    pub owner: String,
+    pub look: Look,
+}
+
+pub(crate) fn attempt(store: &Store, copy_id: i64) -> Result<Option<LandingAttempt>, LedgerError> {
+    Ok(store.db.query_row(
+        "SELECT id, copy_id, message_id, owner, head, target, branch FROM landing_attempt WHERE copy_id = ? ORDER BY rowid DESC LIMIT 1",
+        [copy_id],
+        |row| Ok(LandingAttempt {
+            id: row.get(0)?, copy_id: row.get(1)?, message_id: row.get(2)?, owner: row.get(3)?,
+            look: Look { head: row.get(4)?, target: row.get(5)?, branch: row.get(6)? },
+        }),
+    ).optional()?)
+}
+
 /// A look or a landing to make: the feature's copy, made, and every path carried into it or
 /// into a copy brought into it.
 #[derive(Debug, Clone, PartialEq)]
@@ -134,6 +155,17 @@ pub(crate) fn to_look(
     by: &str,
 ) -> Result<ToLook, LedgerError> {
     let (_, copy) = feature_of_owner(store, project, number, by, "look at it")?;
+    let carried = carried_into(store, &copy)?;
+    Ok(ToLook { copy, carried })
+}
+
+pub(crate) fn to_land(
+    store: &Store,
+    project: i64,
+    number: i64,
+    by: &str,
+) -> Result<ToLook, LedgerError> {
+    let (_, copy) = feature_of_owner(store, project, number, by, "land it")?;
     let carried = carried_into(store, &copy)?;
     Ok(ToLook { copy, carried })
 }
@@ -328,6 +360,10 @@ pub(crate) fn landed(store: &mut Store, landed: &Landed) -> Result<TaskView, Led
         }
         let task = feature_row(store, landed.project, landed.number)?;
         let owner = store.participant_by_handle(landed.project, &landed.by)?;
+        let attempt = attempt(store, landed.copy)?.ok_or_else(|| LedgerError::refused_with("not-marked", "the landing has no recorded attempt", 409))?;
+        if attempt.owner != landed.by || attempt.look.head != landed.head || attempt.look.target != landed.target_was || attempt.look.branch != landed.branch {
+            return Err(LedgerError::refused_with("not-marked", "the landing does not match its recorded attempt", 409));
+        }
         let at = store.at();
         store.db.execute(
             "INSERT INTO feature_landing (feature_id, head, branch, target_was, by_id, at)
@@ -346,6 +382,7 @@ pub(crate) fn landed(store: &mut Store, landed: &Landed) -> Result<TaskView, Led
               WHERE task_id = ?",
             [task.id],
         )?;
+        store.db.execute("DELETE FROM landing_attempt WHERE id = ?", [&attempt.id])?;
         clear(store, row.id)?;
         let number = landed.number;
         queue(
@@ -395,6 +432,9 @@ fn clear(store: &mut Store, copy: i64) -> Result<(), LedgerError> {
 pub(crate) fn end_landing(store: &mut Store, copy_id: i64) -> Result<(), LedgerError> {
     store.write(|store| {
         let row = copy(store, copy_id)?;
+        store
+            .db
+            .execute("DELETE FROM landing_attempt WHERE copy_id = ?", [copy_id])?;
         clear(store, copy_id)?;
         crate::tasks::release_ready(store, row.project_id)
     })
@@ -542,9 +582,37 @@ pub(crate) fn tell_owner(
     })
 }
 
+pub(crate) fn tell_recovery(
+    store: &mut Store,
+    project: i64,
+    number: i64,
+    owner: &str,
+    words: &str,
+) -> Result<(), LedgerError> {
+    store.write(|store| {
+        for recipient in ["human", owner] {
+            send(
+                store,
+                project,
+                &Sent {
+                    to: recipient,
+                    task: Some(number),
+                    kind: "note",
+                    body: words,
+                    ..Sent::default()
+                },
+            )?;
+            if owner == "human" {
+                break;
+            }
+        }
+        Ok(())
+    })
+}
+
 /// Tells the person and the feature's owner, once, that a stop came in the middle of the
-/// landing that marked `copy_id`, with what the start saw, and clears the mark; the look stays,
-/// so the landing given again writes its row with no second merge.
+/// landing that marked `copy_id`, with what the start saw, and clears the mark.
+/// Without an attempt record there is no proof that ConsensFlow moved the branch.
 pub(crate) fn tell_stopped_landing(
     store: &mut Store,
     row: &CopyRow,
@@ -558,7 +626,7 @@ pub(crate) fn tell_stopped_landing(
     let task = feature_row(store, project, number)?;
     let owner = crate::features::owner_of(store, &task)?.handle;
     let body = format!(
-        "ConsensFlow stopped while it was landing T-{number} on the project's branch. What the start saw, and git may still have been running then: in T-{number}'s folder, {copy_seen}; in the project's folder, {target_seen}. Nothing was repaired. Land it again (cf feature land T-{number}): where the project's branch is at what you looked at already, the landing is written with no second merge."
+        "ConsensFlow stopped while it was landing T-{number} on the project's branch. What the start saw, and git may still have been running then: in T-{number}'s folder, {copy_seen}; in the project's folder, {target_seen}. No recorded attempt proves who moved the branch. Nothing was repaired or credited; inspect the folders and look again before landing."
     );
     let mut told = vec!["human".to_owned()];
     if owner != "human" {

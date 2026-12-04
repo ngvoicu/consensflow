@@ -10,6 +10,7 @@ mod feature;
 mod land;
 mod make;
 mod paths;
+mod reflog;
 
 pub use land::LandAnswer;
 

@@ -55,6 +55,7 @@ impl DaemonCopies {
         let env = env
             .clone()
             .without_vars(|name| AIMING.contains(&name))
+            .without_vars(|name| name == "GIT_REFLOG_ACTION")
             .with_var("GIT_OPTIONAL_LOCKS", "0")
             .with_var("GIT_TERMINAL_PROMPT", "0");
         Self {
@@ -92,6 +93,40 @@ impl DaemonCopies {
         }
         Ok(found)
     }
+    async fn run_git(
+        &self,
+        folder: &Path,
+        args: &[&str],
+        limit: Duration,
+        env: &Env,
+    ) -> Result<GitSaid, String> {
+        let run = Run {
+            program: self.program().await?,
+            args: args.iter().map(OsString::from).collect(),
+            verbatim: false,
+        };
+        let limits = Limits {
+            timeout: limit,
+            max_buffer: MOST_SAID,
+        };
+        // The daemon owns the child until it has been waited for.
+        let kept = |ender| self.processes.keep(ender);
+        match capture(&run, Some(folder), env, limits, kept).await {
+            Ok(done) => Ok(GitSaid {
+                code: 0,
+                out: done.stdout,
+                err: done.stderr,
+            }),
+            Err(failed) => match failed.code {
+                Some(code) if !failed.killed => Ok(GitSaid {
+                    code,
+                    out: failed.stdout,
+                    err: failed.stderr,
+                }),
+                _ => Err(failed.message),
+            },
+        }
+    }
 }
 
 impl CopyHost for DaemonCopies {
@@ -105,34 +140,19 @@ impl CopyHost for DaemonCopies {
         args: &'a [&'a str],
         limit: Duration,
     ) -> Work<'a, Result<GitSaid, String>> {
+        Box::pin(async move { self.run_git(folder, args, limit, &self.env).await })
+    }
+
+    fn git_with_reflog<'a>(
+        &'a self,
+        folder: &'a Path,
+        args: &'a [&'a str],
+        action: &'a str,
+        limit: Duration,
+    ) -> Work<'a, Result<GitSaid, String>> {
         Box::pin(async move {
-            let run = Run {
-                program: self.program().await?,
-                args: args.iter().map(OsString::from).collect(),
-                verbatim: false,
-            };
-            let limits = Limits {
-                timeout: limit,
-                max_buffer: MOST_SAID,
-            };
-            // Kept with the daemon's children: its stop ends a git still at work before it
-            // goes, which would otherwise write on with nobody to answer for it.
-            let kept = |ender| self.processes.keep(ender);
-            match capture(&run, Some(folder), &self.env, limits, kept).await {
-                Ok(done) => Ok(GitSaid {
-                    code: 0,
-                    out: done.stdout,
-                    err: done.stderr,
-                }),
-                Err(failed) => match failed.code {
-                    Some(code) if !failed.killed => Ok(GitSaid {
-                        code,
-                        out: failed.stdout,
-                        err: failed.stderr,
-                    }),
-                    _ => Err(failed.message),
-                },
-            }
+            let env = self.env.clone().with_var("GIT_REFLOG_ACTION", action);
+            self.run_git(folder, args, limit, &env).await
         })
     }
 

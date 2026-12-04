@@ -853,6 +853,22 @@ fn a_landing_rechecks_the_target_after_its_earlier_git_checks() {
 }
 
 #[test]
+fn a_landing_never_records_the_wrong_old_head_when_the_target_moves_at_merge() {
+    let world = world();
+    let (feature, middle, end) = feature_with_two_commits(&world);
+    world.look(LEAD, feature).unwrap();
+    *world.context.copies.advance_before_merge.borrow_mut() = Some(middle);
+    let result = world.land(LEAD, feature);
+    assert!(
+        result.is_err(),
+        "the actual transition did not begin at the look"
+    );
+    assert_eq!(main_head(&world), end);
+    assert!(world.landings(feature).is_empty());
+    world.context.close();
+}
+
+#[test]
 fn with_approval_on_a_landing_is_held_then_lands_once_approved() {
     let world = world_gated(true);
     let (feature, folder) = world.feature(LEAD);
@@ -924,55 +940,149 @@ fn with_approval_on_a_landing_approved_after_the_project_moved_lands_nothing_and
     world.context.close();
 }
 
+fn test_marked_merge(folder: &Path, head: &str, action: &str) {
+    let output = std::process::Command::new("git")
+        .current_dir(folder)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", folder.join(".no-such-config"))
+        .env("GIT_AUTHOR_NAME", "Test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+        .env("GIT_COMMITTER_NAME", "Test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_REFLOG_ACTION", action)
+        .args([
+            "-c",
+            "core.logAllRefUpdates=always",
+            "merge",
+            "--ff-only",
+            "--no-overwrite-ignore",
+            "--no-autostash",
+            head,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 #[test]
-fn a_stop_after_the_fast_forward_is_told_once_and_the_landing_given_again_writes_its_row_with_no_second_merge(
-) {
+fn a_stopped_landing_is_recovered_after_a_later_project_commit() {
     let world = world();
     let (feature, folder) = world.feature(LEAD);
     write(&folder, "src/a.rs", "a\n");
-    git(&folder, &["add", "-A"]);
-    git(&folder, &["commit", "-qm", "a"]);
-    let x = head(&folder);
+    let x = commit(&folder, "a");
     let h = main_head(&world);
-    world.look(LEAD, feature).expect("looked");
-    // The landing began and git's fast-forward ran, then the daemon stopped before the row.
+    world.look(LEAD, feature).unwrap();
     let plan = world
         .context
         .ledger
         .borrow_mut()
         .begin_landing(world.project.id, feature, LEAD, false)
         .unwrap();
-    assert!(matches!(plan, cf_ledger::LandingPlan::Land { .. }));
+    let cf_ledger::LandingPlan::Land { copy, .. } = plan else {
+        panic!("started")
+    };
+    let id: String = world
+        .context
+        .ledger
+        .borrow()
+        .sqlite()
+        .query_row(
+            "SELECT id FROM landing_attempt WHERE copy_id = ? ORDER BY rowid DESC LIMIT 1",
+            [copy.id],
+            |r| r.get(0),
+        )
+        .unwrap_or_else(|_| "old-build-has-no-attempt".into());
+    test_marked_merge(&world.repo, &x, &format!("consensflow-land:{id}"));
+    write(&world.repo, "notes.md", "the person's later work\n");
+    commit(&world.repo, "the person's later commit");
+    let latest = main_head(&world);
+    let dispatcher = Rc::clone(&world.context.dispatcher);
+    world
+        .context
+        .run(async move { dispatcher.tell_stopped_accepts().await })
+        .unwrap();
+    assert_eq!(main_head(&world), latest);
+    assert_eq!(world.landings(feature), vec![(x, "main".into(), h)]);
+    world.context.close();
+}
+
+#[test]
+fn a_persons_fast_forward_is_not_recorded_as_a_leads_landing() {
+    let world = world();
+    let (feature, folder) = world.feature(LEAD);
+    write(&folder, "src/a.rs", "a\n");
+    let x = commit(&folder, "a");
+    world.look(LEAD, feature).unwrap();
     git(&world.repo, &["merge", "-q", "--ff-only", &x]);
-    let reflog = git(&world.repo, &["reflog", "--format=%H", "main"]);
+    let before = bytes(&world.repo);
+    let (code, _) = world.land(LEAD, feature).expect_err("the branch moved");
+    assert_eq!(code, "look-again");
+    assert_eq!(bytes(&world.repo), before);
+    assert!(world.landings(feature).is_empty());
+    world.context.close();
+}
+
+#[test]
+fn a_later_look_does_not_replace_an_open_landing_attempt() {
+    let world = world();
+    let (feature, folder) = world.feature(LEAD);
+    write(&folder, "src/a.rs", "first\n");
+    commit(&folder, "first");
+    let old_target = main_head(&world);
+    world.look(LEAD, feature).unwrap();
+    assert!(matches!(
+        world
+            .context
+            .ledger
+            .borrow_mut()
+            .begin_landing(world.project.id, feature, LEAD, false)
+            .unwrap(),
+        cf_ledger::LandingPlan::Land { .. }
+    ));
+    write(&folder, "src/a.rs", "later\n");
+    commit(&folder, "later");
+    world.look(LEAD, feature).unwrap();
+    let (code, _) = world
+        .land(LEAD, feature)
+        .expect_err("the approved head moved");
+    assert_eq!(code, "look-again");
+    assert_eq!(main_head(&world), old_target);
+    assert!(world.landings(feature).is_empty());
+    world.context.close();
+}
+
+#[test]
+fn an_approved_landing_stopped_before_git_is_completed_on_restart() {
+    let world = world_gated(true);
+    let (feature, folder) = world.feature(LEAD);
+    write(&folder, "src/a.rs", "a\n");
+    let x = commit(&folder, "a");
+    let h = main_head(&world);
+    world.look(LEAD, feature).unwrap();
+    let LandAnswer::Held(message) = world.land(LEAD, feature).unwrap() else {
+        panic!("held")
+    };
+    world
+        .context
+        .ledger
+        .borrow_mut()
+        .approve_landing(message.id, "human")
+        .unwrap();
     let dispatcher = Rc::clone(&world.context.dispatcher);
     world
         .context
         .run(async move { dispatcher.tell_stopped_accepts().await })
         .unwrap();
-    let starts = "ConsensFlow stopped while it was landing";
-    assert_eq!(
-        (
-            world.told("human", starts).len(),
-            world.told(LEAD, starts).len()
-        ),
-        (1, 1)
-    );
-    assert_eq!(world.busy(), 0);
-    let dispatcher = Rc::clone(&world.context.dispatcher);
-    world
-        .context
-        .run(async move { dispatcher.tell_stopped_accepts().await })
-        .unwrap();
-    assert_eq!(world.told("human", starts).len(), 1, "told once");
-    // Given again: the row, with what main was before, and no second merge.
-    let (head_landed, _, was) = landed(world.land(LEAD, feature).expect("landed"));
-    assert_eq!(
-        (head_landed.as_str(), was.as_str()),
-        (x.as_str(), h.as_str())
-    );
-    assert_eq!(git(&world.repo, &["reflog", "--format=%H", "main"]), reflog);
-    assert_eq!(world.landings(feature).len(), 1);
+    assert_eq!(main_head(&world), x);
+    assert_eq!(world.landings(feature), vec![(x, "main".into(), h)]);
     world.context.close();
 }
 
