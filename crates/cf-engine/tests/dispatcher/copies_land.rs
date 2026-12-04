@@ -38,6 +38,7 @@ fn world_gated(gate: bool) -> World {
     world_format(gate, false).unwrap()
 }
 
+#[allow(clippy::print_stderr)] // Report when the test Git cannot create reftable repositories.
 fn world_format(gate: bool, reftable: bool) -> Option<World> {
     let context = Context::made(Made {
         harnesses: Harness::ALL.into_iter().map(Harness::kind).collect(),
