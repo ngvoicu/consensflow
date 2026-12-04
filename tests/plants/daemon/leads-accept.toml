@@ -171,3 +171,21 @@ runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher"
 file = "crates/cf-engine/src/copies/accept.rs"
 find = "    path_batches(&plan.carried).map_err(|_| {"
 replace = "    path_batches(&[]).map_err(|_| {"
+
+[[plant]]
+name = "leads accept: leftover staging exceeds the command-line budget"
+meant = "rv_ordinary_leftover_filenames_fit_native_windows_git"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "rv_ordinary_leftover_filenames_fit_native_windows_git"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "        if units + size > MAX_PATH_UNITS {"
+replace = "        if false && units + size > MAX_PATH_UNITS {"
+
+[[plant]]
+name = "leads accept: an oversized single path enters a batch"
+meant = "a_single_oversized_path_cannot_begin_a_batch"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "a_single_oversized_path_cannot_begin_a_batch"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "        if size > MAX_PATH_UNITS {"
+replace = "        if false && size > MAX_PATH_UNITS {"

@@ -152,9 +152,6 @@ const UNDER_WAY: [&str; 7] = [
     "sequencer",
 ];
 
-/// The most paths one `git add` is given.
-const GROUP: usize = 200;
-
 /// The paths a refusal names, the first ten and how many more.
 pub(super) fn named(paths: &[String]) -> String {
     let mut words = paths
@@ -654,16 +651,22 @@ async fn leftovers(git: Git<'_>, copy: &Path, plan: &Bring) -> Result<(), Refuse
             ),
         ));
     }
-    for group in stage.chunks(GROUP) {
+    let groups = path_batches(&stage).map_err(|_| {
+        refused(
+            "leftover-path-too-long",
+            format!("T-{number}'s leftover path exceeds the Git command-line budget. Nothing was changed"),
+        )
+    })?;
+    for group in groups {
         let mut args = vec!["--literal-pathspecs", "add", "--"];
-        args.extend(group.iter().map(String::as_str));
+        args.extend(group.iter().copied());
         let added = git.change(copy, &args).await.map_err(&unread)?;
         if added.code != 0 {
             return Err(Refused {
                 kind: "leftovers-need-you",
                 words: format!(
                     "T-{number}'s work left in its copy could not be staged ({}): commit it there, then accept again",
-                    named(group)
+                    named(&group.iter().map(|path| (*path).to_owned()).collect::<Vec<_>>())
                 ),
                 said: added.err,
             });
@@ -1009,7 +1012,13 @@ impl Dispatcher {
 
 #[cfg(test)]
 mod tests {
-    use super::{entries, is_carried, Entry};
+    use super::{entries, is_carried, path_batches, Entry};
+
+    #[test]
+    fn a_single_oversized_path_cannot_begin_a_batch() {
+        let paths = vec!["small".to_owned(), "x".repeat(10_000)];
+        assert!(path_batches(&paths).is_err());
+    }
 
     #[test]
     fn a_status_is_read_entry_by_entry_a_rename_taking_two_fields() {

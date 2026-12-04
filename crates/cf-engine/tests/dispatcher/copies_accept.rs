@@ -870,3 +870,33 @@ fn rv_single_oversized_carried_path_refuses_before_leftovers() {
     assert_eq!(head(&target), target_before);
     w.context.close();
 }
+
+#[test]
+fn rv_ordinary_leftover_filenames_fit_native_windows_git() {
+    let w = world();
+    let (f, _) = w.feature();
+    let (n, who, task) = w.at_work(f);
+    for i in 1..=200 {
+        write(&task, &format!("{i:03}-{}", "x".repeat(170)), "test");
+    }
+    w.done(&who);
+    w.accept(n).expect("Mac Git can start this command");
+    let longest = w
+        .context
+        .copies
+        .asked
+        .borrow()
+        .iter()
+        .filter(|(dir, args)| dir == &task && args.iter().any(|a| a == "add"))
+        .flat_map(|(_, a)| {
+            Some(
+                a.iter()
+                    .map(|s| s.encode_utf16().count() + 1)
+                    .sum::<usize>(),
+            )
+        })
+        .max()
+        .unwrap();
+    eprintln!("longest git add args alone (UTF-16 units including separators)={longest}");
+    assert!(longest < 32767);
+}
