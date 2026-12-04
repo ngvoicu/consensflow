@@ -428,3 +428,13 @@ runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher"
 file = "crates/cf-engine/src/dispatcher.rs"
 find = '                self.exit_overdue(&record).await?;'
 replace = '                let _ = &record;'
+
+
+[[plant]]
+name = "retirement leaving: a pending killing entry does not protect its generation"
+meant = "retirement_protects_a_kill_without_other_inflight_state"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "retirement_protects_a_kill_without_other_inflight_state"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = '            || !window.killing.is_empty()'
+replace = '            || false'
