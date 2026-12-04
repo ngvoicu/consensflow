@@ -415,6 +415,42 @@ fn with_approval_on_a_landing_waits_at_the_gate_once_and_the_persons_approval_la
 }
 
 #[test]
+fn a_held_landing_stays_held_when_the_project_turns_approval_off() {
+    let mut world = world_gated(true);
+    let (number, copy) = feature(&mut world);
+    world
+        .ledger
+        .looked(world.project, number, LEAD, &look("x1"))
+        .unwrap();
+    let LandingPlan::Held { message } = world
+        .ledger
+        .begin_landing(world.project, number, LEAD, false)
+        .unwrap()
+    else {
+        panic!("the first request must be held");
+    };
+    world
+        .ledger
+        .sqlite()
+        .execute("UPDATE project SET gate = 0 WHERE id = ?", [world.project])
+        .unwrap();
+    let LandingPlan::Held { message: again } = world
+        .ledger
+        .begin_landing(world.project, number, LEAD, false)
+        .unwrap()
+    else {
+        panic!("the original request still waits for the person");
+    };
+    assert_eq!(again.id, message.id);
+    assert_eq!(mark(&world, copy), (None, None));
+    assert_eq!(
+        world.ledger.message(message.id).unwrap().unwrap().state,
+        "gated"
+    );
+    assert!(landings(&world, number).is_empty());
+}
+
+#[test]
 fn a_held_landing_declined_is_withdrawn_and_its_owner_told() {
     let mut world = world_gated(true);
     let (number, copy) = feature(&mut world);

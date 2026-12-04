@@ -193,6 +193,15 @@ pub(crate) fn begin_landing(
 ) -> Result<LandingPlan, LedgerError> {
     store.write(|store| {
         let (task, row) = feature_of_owner(store, project, number, by, "land it")?;
+        // A decision already with the person stays there when approval is turned off.
+        if !approved {
+            if let Some(id) = held_landing(store, &task)? {
+                let message = store.message(id)?.ok_or_else(|| unknown(id))?;
+                return Ok(LandingPlan::Held {
+                    message: Box::new(message),
+                });
+            }
+        }
         let look: Option<(String, String, String)> = store.db.query_row(
             "SELECT looked_head, looked_target, looked_branch FROM feature WHERE task_id = ?",
             [task.id],
@@ -237,12 +246,6 @@ pub(crate) fn begin_landing(
         }
         let gate = store.project_row(project)?.gate == 1;
         if gate && !approved {
-            if let Some(id) = held_landing(store, &task)? {
-                let message = store.message(id)?.ok_or_else(|| unknown(id))?;
-                return Ok(LandingPlan::Held {
-                    message: Box::new(message),
-                });
-            }
             let owner = store.participant_by_handle(project, by)?;
             let folder = row.folder.clone().unwrap_or_default();
             let body = format!(
