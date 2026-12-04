@@ -397,6 +397,103 @@ fn retirement_review_waits_for_an_older_generations_pending_kill() {
     );
 }
 
+fn retirement_leaving_edge(via_pass: bool, missing_exit: bool) {
+    let context = Context::new();
+    let (project, handle, id) = retirement_review_start(&context);
+    let first = context.host.last(&handle).unwrap().pane;
+    let kill = cf_engine::testing::Gate::default();
+    *context.host.hold_kill.borrow_mut() = Some((first.generation, kill.clone()));
+    let ending = context.begin_end_session(project, &handle);
+    context.settle();
+    context
+        .ledger
+        .borrow_mut()
+        .reopen_task(project, 1, "chief", "Continue")
+        .unwrap();
+    for _ in 0..3 {
+        context.pass().unwrap();
+    }
+    let second = context.host.last(&handle).unwrap().pane;
+    assert_ne!(first, second);
+    context.open_window(project, &handle).unwrap();
+    context.adapter.answer(&handle, "Result 2");
+    for _ in 0..2 {
+        context.pass().unwrap();
+    }
+    context
+        .ledger
+        .borrow_mut()
+        .accept_task(project, 1, "chief")
+        .unwrap();
+    context.host.hold_exits.set(true);
+    if !missing_exit {
+        let host = context.host.clone();
+        let pane = first.clone();
+        context.run(async move {
+            host.exited(pane).await;
+        });
+    }
+    if via_pass {
+        context.exit(&handle);
+        context
+            .ledger
+            .borrow_mut()
+            .delete_tasks(project, &[1])
+            .unwrap();
+        context.pass().unwrap();
+    } else {
+        context
+            .ledger
+            .borrow_mut()
+            .delete_tasks(project, &[1])
+            .unwrap();
+        context.pass().unwrap();
+        context.exit(&handle);
+    }
+    assert!(
+        retirement_review_visible(&context, project, id),
+        "old kill is still in flight"
+    );
+    assert_eq!(context.dispatcher.leaving_count(), 1);
+    kill.open();
+    context.finish(ending).unwrap();
+    context.settle();
+    if missing_exit {
+        context.advance(29_999);
+        context.pass().unwrap();
+        assert!(
+            retirement_review_visible(&context, project, id),
+            "exit grace still running"
+        );
+        context.advance(1);
+    }
+    context.pass().unwrap();
+    assert!(
+        !retirement_review_visible(&context, project, id),
+        "retire after older generation settles"
+    );
+    assert_eq!(
+        context.dispatcher.leaving_count(),
+        0,
+        "settled records must be released"
+    );
+}
+
+#[test]
+fn retirement_leaving_exit_before_kill_then_newer_exit() {
+    retirement_leaving_edge(false, false);
+}
+
+#[test]
+fn retirement_leaving_exit_before_kill_then_pass() {
+    retirement_leaving_edge(true, false);
+}
+
+#[test]
+fn retirement_leaving_missing_exit_times_out() {
+    retirement_leaving_edge(false, true);
+}
+
 fn retirement_review_followups(via_pass: bool) {
     let context = Context::new();
     let (project, handle, id) = retirement_review_start(&context);

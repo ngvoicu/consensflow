@@ -416,6 +416,27 @@ impl Dispatcher {
         }
     }
 
+    #[cfg(feature = "test-support")]
+    pub fn leaving_count(&self) -> usize {
+        self.leaving.borrow().len()
+    }
+
+    /// Whether a generation still has a window or an operation in flight.
+    fn retirement_guarded(record: &Rc<Record>, settling: Option<&Rc<Record>>) -> bool {
+        let window = record.window.borrow();
+        let this_exit = usize::from(settling.is_some_and(|ending| Rc::ptr_eq(ending, record)));
+        record.hold.held()
+            || record.exits.get() > this_exit
+            || window.pane.is_some()
+            || window.opening.is_some()
+            || window.coming.is_some()
+            || window.failed_resume_window.is_some()
+            || window.window.is_some()
+            || window.abandoned.is_some()
+            || window.retiring
+            || !window.killing.is_empty()
+    }
+
     /// Sessions whose windows or operations are still in flight, across all records.
     /// A settling exit may exclude only its own exit guard, never another generation.
     fn retirement_protected(
@@ -427,22 +448,8 @@ impl Dispatcher {
         records
             .values()
             .chain(leaving.iter())
-            .filter_map(|record| {
-                let window = record.window.borrow();
-                let this_exit =
-                    usize::from(settling.is_some_and(|ending| Rc::ptr_eq(ending, record)));
-                (record.hold.held()
-                    || record.exits.get() > this_exit
-                    || window.pane.is_some()
-                    || window.opening.is_some()
-                    || window.coming.is_some()
-                    || window.failed_resume_window.is_some()
-                    || window.window.is_some()
-                    || window.abandoned.is_some()
-                    || window.retiring
-                    || !window.killing.is_empty())
-                .then_some(record.id)
-            })
+            .filter(|record| Self::retirement_guarded(record, settling))
+            .map(|record| record.id)
             .collect()
     }
 
@@ -472,9 +479,6 @@ impl Dispatcher {
     /// window alone (`pane_exited`).
     async fn close_leaving(self: &Rc<Self>, record: &Rc<Record>) -> Result<(), EngineError> {
         if record.window.borrow().pane.is_none() {
-            self.leaving
-                .borrow_mut()
-                .retain(|kept| !Rc::ptr_eq(kept, record));
             return Ok(());
         }
         self.retire(record).await?;
@@ -974,6 +978,17 @@ impl Dispatcher {
     pub async fn pass(self: &Rc<Self>) -> Result<(), EngineError> {
         let _burst = self.stalls.begin_burst();
         self.resume_held()?;
+        // Forgotten generations are not stepped below, but an acknowledged kill
+        // still needs the same bounded wait for its host exit as a current window.
+        let leaving = self.leaving.borrow().clone();
+        for record in leaving {
+            if record.window.borrow().retiring {
+                self.exit_overdue(&record).await?;
+            }
+        }
+        self.leaving
+            .borrow_mut()
+            .retain(|record| Self::retirement_guarded(record, None));
         // No await separates the window snapshot from the ledger write: a launch or
         // close cannot begin between them on the engine's thread.
         let protected: Vec<i64> = self.retirement_protected(None).into_iter().collect();
@@ -1269,12 +1284,11 @@ impl Dispatcher {
         )?;
         self.closed(&record);
         // A participant that left is forgotten already: its exit settles nothing more.
-        let was_leaving = {
-            let mut leaving = self.leaving.borrow_mut();
-            let before = leaving.len();
-            leaving.retain(|kept| !Rc::ptr_eq(kept, &record));
-            leaving.len() != before
-        };
+        let was_leaving = self
+            .leaving
+            .borrow()
+            .iter()
+            .any(|kept| Rc::ptr_eq(kept, &record));
         if was_leaving {
             let last = record.window.borrow().last_exit.clone();
             if let Some(last) = last {

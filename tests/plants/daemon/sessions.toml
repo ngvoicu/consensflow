@@ -357,15 +357,11 @@ file = "crates/cf-engine/src/dispatcher.rs"
 find = '''        records
             .values()
             .chain(leaving.iter())
-            .filter_map(|record| {
-                let window = record.window.borrow();
-                let this_exit ='''
+            .filter(|record| Self::retirement_guarded(record, settling))'''
 replace = '''        records
             .values()
             .chain(leaving.iter().filter(|old| settling.is_none_or(|current| current.id != old.id)))
-            .filter_map(|record| {
-                let window = record.window.borrow();
-                let this_exit ='''
+            .filter(|record| Self::retirement_guarded(record, settling))'''
 
 [[plant]]
 name = "retirement review: exit retirement keeps the pinned record"
@@ -404,3 +400,22 @@ runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "
 file = "crates/cf-ledger/src/staff/sessions.rs"
 find = '            retired.push(id);'
 replace = '            let _ = id;'
+
+
+[[plant]]
+name = "retirement leaving: drop an exited generation with a kill in flight"
+meant = "retirement_leaving_exit_before_kill"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "retirement_leaving_exit_before_kill"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = '            .retain(|record| Self::retirement_guarded(record, None));'
+replace = '            .retain(|record| Self::retirement_guarded(record, None) && (record.window.borrow().pane.is_some() || record.window.borrow().killing.is_empty()));'
+
+[[plant]]
+name = "retirement leaving: never settle a missing exit after the grace"
+meant = "retirement_leaving_missing_exit_times_out"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "retirement_leaving_missing_exit_times_out"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = '                self.exit_overdue(&record).await?;'
+replace = '                let _ = &record;'
