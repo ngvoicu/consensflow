@@ -27,6 +27,8 @@ pub(crate) struct Record {
     /// The participant's id in the ledger.
     pub(crate) id: i64,
     pub(crate) hold: Rc<Hold>,
+    /// Exits still settling after they cleared the window; a pass must not retire it yet.
+    pub(crate) exits: Cell<usize>,
     pub(crate) window: RefCell<WindowPart>,
     pub(crate) delivery: RefCell<DeliveryPart>,
     pub(crate) quota: RefCell<QuotaPart>,
@@ -57,6 +59,7 @@ impl Record {
         Rc::new(Self {
             id,
             hold: Rc::new(Hold::default()),
+            exits: Cell::new(0),
             window: RefCell::new(WindowPart::default()),
             delivery: RefCell::new(DeliveryPart::default()),
             quota: RefCell::new(QuotaPart::default()),
@@ -69,5 +72,21 @@ impl Record {
             privacy: RefCell::new(PrivacyPart::default()),
             skipped: Cell::new(None),
         })
+    }
+}
+
+/// Keeps a record protected until an exit has settled, even if it is cancelled.
+pub(crate) struct ExitGuard(Rc<Record>);
+
+impl ExitGuard {
+    pub(crate) fn new(record: &Rc<Record>) -> Self {
+        record.exits.set(record.exits.get() + 1);
+        Self(Rc::clone(record))
+    }
+}
+
+impl Drop for ExitGuard {
+    fn drop(&mut self) {
+        self.0.exits.set(self.0.exits.get() - 1);
     }
 }

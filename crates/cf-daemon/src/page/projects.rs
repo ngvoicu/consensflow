@@ -17,7 +17,7 @@ use super::Page;
 
 /// `projects.list`.
 pub(super) async fn list(page: &Page) -> Result<Fields, Said> {
-    let projects = page.ledger.borrow().projects()?;
+    let projects = page.ledger.borrow().projects_without_sessions()?;
     one("projects", projects)
 }
 

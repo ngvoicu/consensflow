@@ -255,18 +255,26 @@ impl Dispatcher {
         let Some(project) = self.project_of(participant)? else {
             return Ok(None);
         };
+        Ok(self.untaken_for_board(&project)?.remove(&participant))
+    }
+
+    /// Compute the board's untaken notices once for the project, in ledger order.
+    pub fn untaken_for_board(
+        &self,
+        project: &ProjectView,
+    ) -> Result<std::collections::BTreeMap<i64, Value>, EngineError> {
         let minutes = UNTAKEN_MS / 60_000;
-        Ok(self
-            .untaken(&project)?
-            .into_iter()
-            .find(|untaken| untaken.message.recipient_id == participant && untaken.task.is_some())
-            .and_then(|untaken| {
-                let task = untaken.task?;
-                let words = match untaken.why {
-                    Why::Unshown => format!("its window has not taken its brief in {minutes} min: Reassign to start it fresh"),
-                    Why::Unread => format!("its window could not be read for {minutes} min: Reassign to start it fresh"),
-                };
-                Some(json!({ "task": task.number, "words": words }))
-            }))
+        let mut notices = std::collections::BTreeMap::new();
+        for untaken in self.untaken(project)? {
+            let Some(task) = untaken.task else { continue };
+            let words = match untaken.why {
+                Why::Unshown => format!("its window has not taken its brief in {minutes} min: Reassign to start it fresh"),
+                Why::Unread => format!("its window could not be read for {minutes} min: Reassign to start it fresh"),
+            };
+            notices
+                .entry(untaken.message.recipient_id)
+                .or_insert_with(|| json!({ "task": task.number, "words": words }));
+        }
+        Ok(notices)
     }
 }

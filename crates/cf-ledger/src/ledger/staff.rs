@@ -9,6 +9,24 @@ use crate::{
 };
 
 impl Ledger {
+    /// Retire idle sessions, except windows and operations the caller protects.
+    pub fn retire_idle_sessions(&mut self, protected: &[i64]) -> Result<usize, LedgerError> {
+        staff::retire_idle_sessions(&mut self.store, protected)
+    }
+
+    /// Retire idle sessions and return their ids so the engine can forget their records.
+    pub fn retire_idle_sessions_with_ids(
+        &mut self,
+        protected: &[i64],
+    ) -> Result<Vec<i64>, LedgerError> {
+        staff::retire_idle_sessions_with_ids(&mut self.store, protected)
+    }
+
+    /// Retire this session if it is idle; caller has proved its window closed.
+    pub fn retire_idle_session(&mut self, id: i64) -> Result<bool, LedgerError> {
+        staff::retire_idle_session(&mut self.store, id)
+    }
+
     /// Whether this staff row is a backup rather than an independent member.
     pub fn is_backup(&self, project: i64, handle: &str) -> Result<bool, LedgerError> {
         Ok(self

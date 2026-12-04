@@ -199,6 +199,20 @@ pub trait Engine {
         Ok(None)
     }
 
+    /// Notices for a board, computed once where the engine supports it.
+    fn untaken_for_board(
+        &self,
+        project: &ProjectView,
+    ) -> Result<BTreeMap<i64, Value>, EngineError> {
+        let mut notices = BTreeMap::new();
+        for participant in &project.participants {
+            if let Some(notice) = self.untaken(participant.id)? {
+                notices.insert(participant.id, notice);
+            }
+        }
+        Ok(notices)
+    }
+
     /// Until when `member` is out because its model is busy for a moment, while it is
     /// (`model_busy_until`, T-1357): none when it is not out, or out for anything else.
     /// A lane of the member says it only then, as it says an ignored stop.
@@ -416,6 +430,13 @@ impl Engine for Rc<Dispatcher> {
 
     fn untaken(&self, participant: i64) -> Result<Option<Value>, EngineError> {
         Dispatcher::untaken_on(self, participant)
+    }
+
+    fn untaken_for_board(
+        &self,
+        project: &ProjectView,
+    ) -> Result<BTreeMap<i64, Value>, EngineError> {
+        Dispatcher::untaken_for_board(self, project)
     }
 
     fn model_busy_until(&self, member: &ParticipantView) -> Option<String> {
