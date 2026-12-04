@@ -1470,3 +1470,30 @@ fn a_first_reftable_entry_without_a_predecessor_keeps_the_attempt() {
     assert_eq!(w.busy(), 1);
     w.context.close();
 }
+
+#[test]
+fn a_successful_merge_without_its_action_stays_pending_across_restart() {
+    let Some(w) = world_format(false, true) else {
+        return;
+    };
+    git(&w.repo, &["config", "core.logAllRefUpdates", "false"]);
+    git(&w.repo, &["switch", "-qc", "delivery"]);
+    let (f, feature) = w.feature(LEAD);
+    write(&feature, "work.txt", "feature\n");
+    let x = commit(&feature, "work");
+    w.look(LEAD, f).unwrap();
+    w.context.copies.omit_marked_action.set(true);
+    let result = w.land(LEAD, f);
+    assert!(matches!(result, Err((ref code, _)) if code == "landing-unverified"));
+    assert_eq!(head(&w.repo), x);
+    assert!(w.landings(f).is_empty());
+    assert_eq!(w.busy(), 1);
+    let d = Rc::clone(&w.context.dispatcher);
+    w.context
+        .run(async move { d.tell_stopped_accepts().await })
+        .unwrap();
+    assert_eq!(head(&w.repo), x);
+    assert!(w.landings(f).is_empty());
+    assert_eq!(w.busy(), 1);
+    w.context.close();
+}

@@ -410,7 +410,7 @@ pub(crate) async fn land(
         });
     }
     Err(refused(
-        "not-landed",
+        "landing-unverified",
         format!("git changed a branch or checkout while landing T-{number}, but {} has no matching {} to {} reflog entry. Nothing was recorded; inspect the folder as git left it", look.branch, short(&h), short(&x)),
     ))
 }
@@ -646,6 +646,35 @@ impl Dispatcher {
         } else {
             false
         };
+        // With no matching entry, a moved target does not prove whether this attempt
+        // or another Git operation moved it. Preserve the mark for inspection.
+        if recovering && !proven {
+            let target_ref = format!("refs/heads/{}", attempt.look.branch);
+            let at = git
+                .read(&main, &["rev-parse", "--verify", &target_ref])
+                .await
+                .map_err(|failed| {
+                    self.refusal(
+                        number,
+                        "landing",
+                        Refused {
+                            kind: "landing-unverified",
+                            words: format!("T-{number}'s prior landing could not be verified; inspect the folder as Git left it"),
+                            said: failed.0,
+                        },
+                    )
+                })?;
+            if at != attempt.look.target {
+                return Err(self.refusal(
+                    number,
+                    "landing",
+                    refused(
+                        "landing-unverified",
+                        format!("T-{number}'s target moved without a matching landing proof; inspect the folder as Git left it"),
+                    ),
+                ));
+            }
+        }
         // Today's eligibility is relevant only if Git still needs to be run. A completed
         // landing is a historical fact even if its feature was cancelled in the meantime.
         let carried = if recovering && !proven {

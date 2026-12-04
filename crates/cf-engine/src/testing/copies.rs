@@ -119,6 +119,8 @@ pub struct FakeCopies {
     pub advance_before_merge: RefCell<Option<String>>,
     /// Simulate losing the answer after a real marked fast-forward.
     pub fail_after_marked_merge: Cell<bool>,
+    /// Simulate a successful merge whose expected action is absent from the log.
+    pub omit_marked_action: Cell<bool>,
 }
 
 impl FakeCopies {
@@ -209,7 +211,12 @@ impl CopyHost for FakeCopies {
                 err: "fatal: broken for the test".to_owned(),
             })
         } else {
-            let result = git_in_with_action(folder, args, Some(action));
+            let actual_action = if self.omit_marked_action.replace(false) {
+                "unattributed-test-merge"
+            } else {
+                action
+            };
+            let result = git_in_with_action(folder, args, Some(actual_action));
             if self.fail_after_marked_merge.replace(false) && result.code == 0 {
                 Err("test stopped after the marked merge".to_owned())
             } else {

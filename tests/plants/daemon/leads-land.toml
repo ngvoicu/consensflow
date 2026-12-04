@@ -348,3 +348,21 @@ runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher"
 file = "crates/cf-engine/src/copies/accept.rs"
 find = "            if let Err(error) = result {\n                self.seams\n                    .log\n                    .warn(&format!(\"a stopped copy could not be reconciled: {error}\"));\n                if first_error.is_none() {\n                    first_error = Some(error);\n                }\n            }"
 replace = "            if let Err(error) = result {\n                return Err(error);\n            }"
+
+[[plant]]
+name = "leads land: a successful merge without proof clears the attempt"
+meant = "a_successful_merge_without_its_action_stays_pending_across_restart"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_successful_merge_without_its_action_stays_pending_across_restart"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/land.rs"
+find = "    Err(refused(\n        \"landing-unverified\",\n        format!(\"git changed a branch"
+replace = "    Err(refused(\n        \"not-landed\",\n        format!(\"git changed a branch"
+
+[[plant]]
+name = "leads land: a moved target without proof is retried and cleared"
+meant = "a_successful_merge_without_its_action_stays_pending_across_restart"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_successful_merge_without_its_action_stays_pending_across_restart"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/land.rs"
+find = "            if at != attempt.look.target {"
+replace = "            if false && at != attempt.look.target {"
