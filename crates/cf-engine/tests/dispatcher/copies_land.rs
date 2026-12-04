@@ -1281,3 +1281,144 @@ fn first_reftable_entry_recovers_an_approved_landing_after_a_later_commit() {
     assert_eq!(w.busy(), 0);
     w.context.close();
 }
+
+#[test]
+fn a_cancelled_feature_keeps_proof_of_a_completed_landing() {
+    let w = world();
+    let (f, feature) = w.feature(LEAD);
+    write(&feature, "work.txt", "feature work\n");
+    let x = commit(&feature, "work");
+    let h = head(&w.repo);
+    w.look(LEAD, f).unwrap();
+    let cf_ledger::LandingPlan::Land { copy, .. } = w
+        .context
+        .ledger
+        .borrow_mut()
+        .begin_landing(w.project.id, f, LEAD, false)
+        .unwrap()
+    else {
+        panic!("expected direct")
+    };
+    let attempt = w
+        .context
+        .ledger
+        .borrow()
+        .landing_attempt(copy.id)
+        .unwrap()
+        .unwrap();
+    test_marked_merge(&w.repo, &x, &format!("consensflow-land:{}", attempt.id));
+    w.context
+        .ledger
+        .borrow_mut()
+        .cancel_task(w.project.id, f, "human")
+        .unwrap();
+    let d = Rc::clone(&w.context.dispatcher);
+    w.context
+        .run(async move { d.tell_stopped_accepts().await })
+        .unwrap();
+    assert_eq!(w.landings(f), vec![(x, "main".into(), h)]);
+    assert_eq!(w.busy(), 0);
+    w.context.close();
+}
+
+#[test]
+fn a_cancelled_unlanded_feature_does_not_prevent_later_recovery() {
+    let w = world();
+    let (f, feature) = w.feature(LEAD);
+    write(&feature, "first.txt", "first\n");
+    let first = commit(&feature, "first");
+    w.look(LEAD, f).unwrap();
+    let cf_ledger::LandingPlan::Land { .. } = w
+        .context
+        .ledger
+        .borrow_mut()
+        .begin_landing(w.project.id, f, LEAD, false)
+        .unwrap()
+    else {
+        panic!("expected direct")
+    };
+    let (other, second) = w.feature(OTHER);
+    write(&second, "second.txt", "second\n");
+    let x = commit(&second, "second");
+    let h = head(&w.repo);
+    w.look(OTHER, other).unwrap();
+    let cf_ledger::LandingPlan::Land { .. } = w
+        .context
+        .ledger
+        .borrow_mut()
+        .begin_landing(w.project.id, other, OTHER, false)
+        .unwrap()
+    else {
+        panic!("expected direct")
+    };
+    w.context
+        .ledger
+        .borrow_mut()
+        .cancel_task(w.project.id, f, "human")
+        .unwrap();
+    let before = w.context.copies.asked.borrow().len();
+    let d = Rc::clone(&w.context.dispatcher);
+    w.context
+        .run(async move { d.tell_stopped_accepts().await })
+        .unwrap();
+    let asked = w.context.copies.asked.borrow();
+    let merges: Vec<_> = asked[before..]
+        .iter()
+        .filter(|(_, args)| args.iter().any(|arg| arg == "--ff-only"))
+        .collect();
+    assert_eq!(merges.len(), 1);
+    assert!(!merges[0].1.contains(&first));
+    assert!(w.landings(f).is_empty());
+    assert_eq!(w.landings(other), vec![(x, "main".into(), h)]);
+    assert_eq!(w.busy(), 0);
+    drop(asked);
+    w.context.close();
+}
+
+#[test]
+fn a_broken_stopped_record_does_not_block_the_next_copy() {
+    let w = world();
+    let (f, feature) = w.feature(LEAD);
+    write(&feature, "first.txt", "first\n");
+    commit(&feature, "first");
+    w.look(LEAD, f).unwrap();
+    let cf_ledger::LandingPlan::Land { copy, .. } = w
+        .context
+        .ledger
+        .borrow_mut()
+        .begin_landing(w.project.id, f, LEAD, false)
+        .unwrap()
+    else {
+        panic!("expected direct")
+    };
+    w.context
+        .ledger
+        .borrow()
+        .sqlite()
+        .execute(
+            "UPDATE landing_attempt SET owner = 'missing-owner' WHERE copy_id = ?",
+            [copy.id],
+        )
+        .unwrap();
+    let (other, second) = w.feature(OTHER);
+    write(&second, "second.txt", "second\n");
+    let x = commit(&second, "second");
+    let h = head(&w.repo);
+    w.look(OTHER, other).unwrap();
+    let cf_ledger::LandingPlan::Land { .. } = w
+        .context
+        .ledger
+        .borrow_mut()
+        .begin_landing(w.project.id, other, OTHER, false)
+        .unwrap()
+    else {
+        panic!("expected direct")
+    };
+    let d = Rc::clone(&w.context.dispatcher);
+    assert!(w
+        .context
+        .run(async move { d.tell_stopped_accepts().await })
+        .is_err());
+    assert_eq!(w.landings(other), vec![(x, "main".into(), h)]);
+    w.context.close();
+}

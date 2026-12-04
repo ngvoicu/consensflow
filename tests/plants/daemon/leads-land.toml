@@ -321,3 +321,30 @@ runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "a_first_mark
 file = "crates/cf-engine/src/copies/reflog.rs"
 find = "    let before = before.ok_or_else(|| {\n        git::Failed(\"the marked reflog entry has no visible predecessor\".to_owned())\n    })?;"
 replace = "    let before = before.unwrap_or_default();"
+
+[[plant]]
+name = "leads land: completed landings are rechecked against current eligibility"
+meant = "a_cancelled_feature_keeps_proof_of_a_completed_landing"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_cancelled_feature_keeps_proof_of_a_completed_landing"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/land.rs"
+find = "let carried = if recovering && !proven {"
+replace = "let carried = if recovering {"
+
+[[plant]]
+name = "leads land: a cancelled landing is retried in Git"
+meant = "a_cancelled_unlanded_feature_does_not_prevent_later_recovery"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_cancelled_unlanded_feature_does_not_prevent_later_recovery"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/land.rs"
+find = "let carried = if recovering && !proven {"
+replace = "let carried = if false && recovering && !proven {"
+
+[[plant]]
+name = "leads land: one broken record aborts later recovery"
+meant = "a_broken_stopped_record_does_not_block_the_next_copy"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_broken_stopped_record_does_not_block_the_next_copy"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "            if let Err(error) = result {\n                self.seams\n                    .log\n                    .warn(&format!(\"a stopped copy could not be reconciled: {error}\"));\n                if first_error.is_none() {\n                    first_error = Some(error);\n                }\n            }"
+replace = "            if let Err(error) = result {\n                return Err(error);\n            }"

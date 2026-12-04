@@ -977,36 +977,52 @@ impl Dispatcher {
     pub async fn tell_stopped_accepts(&self) -> Result<(), EngineError> {
         let stopped = self.seams.ledger.borrow().stopped()?;
         let git = Git::new(&*self.seams.copies);
+        let mut first_error = None;
         for copy in stopped {
-            if copy.busy.as_deref() == Some("land")
-                && self.recover_stopped_landing(copy.clone()).await?
-            {
-                continue;
-            }
-            let target = match copy.into_copy_id {
-                Some(into) => self
-                    .seams
+            let result: Result<(), EngineError> = async {
+                if copy.busy.as_deref() == Some("land")
+                    && self.recover_stopped_landing(copy.clone()).await?
+                {
+                    return Ok(());
+                }
+                let target = match copy.into_copy_id {
+                    Some(into) => self
+                        .seams
+                        .ledger
+                        .borrow()
+                        .copy(into)?
+                        .folder
+                        .map(PathBuf::from),
+                    None => self
+                        .known_project(copy.project_id)
+                        .ok()
+                        .map(|project| project_folder(&project)),
+                };
+                let seen = Seen {
+                    copy: looked_at(git, copy.folder.as_deref().map(Path::new)).await,
+                    target: looked_at(git, target.as_deref()).await,
+                };
+                self.seams
                     .ledger
-                    .borrow()
-                    .copy(into)?
-                    .folder
-                    .map(PathBuf::from),
-                None => self
-                    .known_project(copy.project_id)
-                    .ok()
-                    .map(|project| project_folder(&project)),
-            };
-            let seen = Seen {
-                copy: looked_at(git, copy.folder.as_deref().map(Path::new)).await,
-                target: looked_at(git, target.as_deref()).await,
-            };
-            self.seams
-                .ledger
-                .borrow_mut()
-                .tell_stopped(copy.id, &seen)?;
-            self.changed();
+                    .borrow_mut()
+                    .tell_stopped(copy.id, &seen)?;
+                self.changed();
+                Ok(())
+            }
+            .await;
+            if let Err(error) = result {
+                self.seams
+                    .log
+                    .warn(&format!("a stopped copy could not be reconciled: {error}"));
+                if first_error.is_none() {
+                    first_error = Some(error);
+                }
+            }
         }
-        Ok(())
+        match first_error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
     }
 }
 

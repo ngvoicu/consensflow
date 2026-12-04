@@ -445,11 +445,6 @@ impl Dispatcher {
         };
         let turn = self.copies.turn(copy.project_id);
         let _taken = turn.lock().await;
-        let to =
-            self.seams
-                .ledger
-                .borrow()
-                .feature_to_land(copy.project_id, number, &attempt.owner)?;
         let result = self
             .run_landing(
                 copy.project_id,
@@ -458,7 +453,7 @@ impl Dispatcher {
                 LandingRun {
                     copy: Box::new(copy.clone()),
                     look: attempt.look,
-                    carried: to.carried,
+                    carried: Vec::new(),
                     recovering: true,
                 },
             )
@@ -650,6 +645,26 @@ impl Dispatcher {
             })?
         } else {
             false
+        };
+        // Today's eligibility is relevant only if Git still needs to be run. A completed
+        // landing is a historical fact even if its feature was cancelled in the meantime.
+        let carried = if recovering && !proven {
+            let eligible = self
+                .seams
+                .ledger
+                .borrow()
+                .feature_to_land(project.id, number, by);
+            match eligible {
+                Ok(to) => to.carried,
+                Err(error) if error.code().is_some_and(|code| code != "ledger-broken") => {
+                    self.seams.ledger.borrow_mut().end_landing(copy.id)?;
+                    self.changed();
+                    return Err(error.into());
+                }
+                Err(error) => return Err(error.into()),
+            }
+        } else {
+            carried
         };
         let result = if proven {
             Ok(Put {
