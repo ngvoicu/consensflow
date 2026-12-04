@@ -7,8 +7,8 @@ meant = "two_tasks_open_in_two_copies_on_two_branches_from_one_commit_on_every_h
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "two_tasks_open_in_two_copies_on_two_branches_from_one_commit_on_every_harness"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/copies.rs"
-find = "        if participant.copy.is_none() {\n"
-replace = "        if participant.copy.is_some() {\n"
+find = "        if participant.copy.is_none() {\n            return Ok(project_folder(project));\n"
+replace = "        if participant.copy.is_some() {\n            return Ok(project_folder(project));\n"
 
 [[plant]]
 name = "leads launch: a pane opens in the project's folder"

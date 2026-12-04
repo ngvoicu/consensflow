@@ -821,8 +821,19 @@ fn whoami(rest: &[String], board: &Board) -> Result<Said, Failure> {
         }
         None => return Err(answer.lacks("task").into()),
     };
+    // A window in a copy is told the copy beside the project's folder; one in the project's
+    // folder reads as before.
+    let copy = match me.get("copy") {
+        Some(copy) => format!(
+            "; working in {} on branch {}, a copy of the project's folder {}",
+            js::text(copy.get("folder")),
+            js::text(copy.get("branch")),
+            js::text(me.get("project").and_then(|it| it.get("directory"))),
+        ),
+        None => String::new(),
+    };
     let text = format!(
-        "@{} ({}) in project {}{task}",
+        "@{} ({}) in project {}{task}{copy}",
         js::text(participant.and_then(|it| it.get("handle"))),
         js::text(participant.and_then(|it| it.get("role"))),
         js::text(me.get("project").and_then(|it| it.get("name"))),

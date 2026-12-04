@@ -2021,3 +2021,24 @@ fn cf_feature_open_names_its_folder_branch_and_what_was_carried_into_it() {
         ran.out
     );
 }
+
+#[test]
+fn whoami_names_the_copy_a_window_works_in_beside_the_projects_folder() {
+    let ran = cf(
+        &["whoami"],
+        vec![reply(
+            200,
+            json!({
+                "project": { "name": "app", "directory": "/work/app" },
+                "participant": { "handle": "zeus-tidy-reef", "role": "worker" },
+                "copy": { "folder": "/copies/1-abcdef/app", "branch": "cf/T-3" },
+                "task": { "number": 3, "title": "Parser" },
+            }),
+        )],
+    );
+    assert_eq!(ran.code.unwrap(), 0, "{}", ran.err);
+    assert_eq!(
+        ran.out,
+        "@zeus-tidy-reef (worker) in project app, on T-3: Parser; working in /copies/1-abcdef/app on branch cf/T-3, a copy of the project's folder /work/app\n"
+    );
+}
