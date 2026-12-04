@@ -146,8 +146,16 @@ meant = "rv_feature_moved_and_local_clone_at_old_path_is_refused"
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "rv_feature_moved_and_local_clone_at_old_path_is_refused"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/copies/accept.rs"
-find = "    if let Some(branch) = &into.branch {\n        if !is_its_worktree"
-replace = "    if let Some(branch) = into.branch.as_ref().filter(|_| false) {\n        if !is_its_worktree"
+find = "    if let Some(branch) = &into.branch {\n        if !is_its_worktree(git, main, target, branch)\n            .await\n            .map_err(&unread)?\n        {\n            return Err(refused(\n                into.kind(\"moved\"),\n                format!(\"{} at {} is not its registered worktree on {branch}: put it back before accepting T-{number}. Nothing was changed\", into.name, target.display()),\n            ));\n        }\n    }\n"
+replace = ""
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "    // Leftover commits can run hooks, including ones that move the destination worktree.\n    if let Some(branch) = &into.branch {\n        if !is_its_worktree(git, main, target, branch)\n            .await\n            .map_err(&unread)?\n        {\n            return Err(refused(into.kind(\"moved\"), format!(\"{} is no longer its registered worktree: accept T-{number} again. Nothing was brought in\", into.name)));\n        }\n    }\n"
+replace = ""
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "        if let Some(branch) = &into.branch {\n            if !is_its_worktree(git, main, target, branch)\n                .await\n                .map_err(&unread)?\n            {\n                return Err(refused(into.kind(\"moved\"), format!(\"{} is no longer its registered worktree: accept T-{number} again. Nothing was brought in\", into.name)));\n            }\n        }\n"
+replace = ""
 
 [[plant]]
 name = "leads accept: a staged path and a separate working-tree record are committed"
@@ -202,3 +210,34 @@ runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher"
 file = "crates/cf-engine/src/copies/accept.rs"
 find = "if copy_common.code != 0\n        || !same_folder("
 replace = "if false && copy_common.code != 0\n        || false && !same_folder("
+
+[[plant]]
+name = "leads accept: moved feature after leftovers is trusted"
+meant = "t2559_identity_after_leftover_commit"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "t2559_identity_after_leftover_commit"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "    // Leftover commits can run hooks, including ones that move the destination worktree.\n    if let Some(branch) = &into.branch {\n        if !is_its_worktree(git, main, target, branch)\n            .await\n            .map_err(&unread)?\n        {\n            return Err(refused(into.kind(\"moved\"), format!(\"{} is no longer its registered worktree: accept T-{number} again. Nothing was brought in\", into.name)));\n        }\n    }\n"
+replace = ""
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "        if let Some(branch) = &into.branch {\n            if !is_its_worktree(git, main, target, branch)\n                .await\n                .map_err(&unread)?\n            {\n                return Err(refused(into.kind(\"moved\"), format!(\"{} is no longer its registered worktree: accept T-{number} again. Nothing was brought in\", into.name)));\n            }\n        }\n"
+replace = ""
+
+[[plant]]
+name = "leads accept: already included work ignores moved feature"
+meant = "t2560_already_included_refuses_replaced_feature_after_leftovers"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "t2560_already_included_refuses_replaced_feature_after_leftovers"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "    // Leftover commits can run hooks, including ones that move the destination worktree.\n    if let Some(branch) = &into.branch {\n        if !is_its_worktree(git, main, target, branch)\n            .await\n            .map_err(&unread)?\n        {\n            return Err(refused(into.kind(\"moved\"), format!(\"{} is no longer its registered worktree: accept T-{number} again. Nothing was brought in\", into.name)));\n        }\n    }\n"
+replace = ""
+
+[[plant]]
+name = "leads accept: first reftable accept has no predecessor"
+meant = "t2559_shared_proof_first_accept"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "t2559_shared_proof_first_accept"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "        super::reflog::establish_base(git, main, &short, &h, &action)\n            .await\n            .map_err(|failed| Refused {\n                kind: \"git-failed\",\n                words: format!(\"T-{number}'s accept could not establish its reflog proof. Nothing was brought in\"),\n                said: failed.0,\n            })?;\n"
+replace = ""

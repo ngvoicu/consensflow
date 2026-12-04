@@ -20,12 +20,29 @@ struct World {
 }
 
 fn world() -> World {
+    world_with_reftable(false)
+}
+
+fn world_with_reftable(reftable: bool) -> World {
     let context = Context::made(Made {
         harnesses: Harness::ALL.into_iter().map(Harness::kind).collect(),
         ..Made::default()
     });
     let dir = tempfile::tempdir().unwrap();
-    let repo = repository(dir.path(), "app");
+    let repo = if reftable {
+        let folder = dir.path().join("app");
+        std::fs::create_dir(&folder).unwrap();
+        let folder = cf_base::file::real_path(&folder);
+        git(
+            &folder,
+            &["init", "-q", "-b", "main", "--ref-format=reftable"],
+        );
+        write(&folder, "README.md", "a project\n");
+        commit(&folder, "first");
+        folder
+    } else {
+        repository(dir.path(), "app")
+    };
     write(&repo, ".gitignore", "*.log\nsecret.env\n");
     commit(&repo, "ignores");
     let root = cf_base::file::real_path(dir.path()).join("copies");
@@ -931,4 +948,96 @@ fn a_clone_at_a_still_registered_worktree_path_is_refused() {
     assert_eq!(head(&target), old_target);
     assert!(w.context.task(w.project.id, n).task.brought.is_none());
     w.context.close();
+}
+#[test]
+fn t2559_identity_after_leftover_commit() {
+    let w = world();
+    let (f, target) = w.feature();
+    let (n, who, task) = w.at_work(f);
+    let b = git(&target, &["branch", "--show-current"]);
+    let h = head(&target);
+    write(&task, "leftover.txt", "for this feature\n");
+    w.done(&who);
+    let moved = w._dir.path().join("moved-feature");
+    // Sequence the previous review's move and local clone at the existing
+    // post-commit seam. All folders are owned by this test fixture.
+    hook(
+        &task,
+        "post-commit",
+        &format!(
+            "git -C '{}' worktree move '{}' '{}' && git clone -q --branch '{}' '{}' '{}'",
+            w.repo.display(),
+            target.display(),
+            moved.display(),
+            b,
+            w.repo.display(),
+            target.display()
+        ),
+    );
+    let result = w.accept(n);
+    let receipt = w.context.task(w.project.id, n).task.brought.is_some();
+    assert!(result.is_err() && head(&moved) == h && head(&target) == h && !receipt);
+}
+
+#[test]
+fn t2559_shared_proof_first_accept() {
+    let w = world_with_reftable(true);
+    assert_eq!(
+        git(&w.repo, &["rev-parse", "--show-ref-format"]),
+        "reftable"
+    );
+    git(&w.repo, &["config", "core.logAllRefUpdates", "false"]);
+    let (f, target) = w.feature();
+    let (n, who, task) = w.at_work(f);
+    let target_ref = git(&target, &["symbolic-ref", "HEAD"]);
+    let before = git_in(&target, &["reflog", "exists", &target_ref]).code;
+    assert_eq!(before, 1);
+    write(&task, "work", "feature work\n");
+    let x = commit(&task, "work");
+    w.done(&who);
+    let first = w.accept(n);
+    let receipt = w.context.task(w.project.id, n).task.brought.is_some();
+    let at_x = head(&target) == x;
+    assert!(first.is_ok() && at_x && receipt);
+}
+
+#[test]
+fn t2560_already_included_refuses_replaced_feature_after_leftovers() {
+    let w = world();
+    let (f, target) = w.feature();
+    let (n, who, task) = w.at_work(f);
+    let b = git(&target, &["branch", "--show-current"]);
+    let h = head(&target);
+    write(&task, "leftover.txt", "temporary\n");
+    w.done(&who);
+    let moved = w._dir.path().join("moved-feature");
+    hook(&task, "post-commit", &format!(
+        "git reset --hard HEAD^ && git -C '{}' worktree move '{}' '{}' && git clone -q --branch '{}' '{}' '{}'",
+        w.repo.display(), target.display(), moved.display(), b, w.repo.display(), target.display()
+    ));
+    let result = w.accept(n);
+    assert!(result.is_err());
+    assert_eq!(head(&moved), h);
+    assert_eq!(head(&target), h);
+    assert!(w.context.task(w.project.id, n).task.brought.is_none());
+}
+
+#[test]
+fn t2560_accept_refuses_before_merge_if_reftable_base_write_fails() {
+    let w = world_with_reftable(true);
+    git(&w.repo, &["config", "core.logAllRefUpdates", "false"]);
+    let (f, target) = w.feature();
+    let (n, who, task) = w.at_work(f);
+    let h = head(&target);
+    write(&task, "work", "feature work\n");
+    commit(&task, "work");
+    w.done(&who);
+    *w.context.copies.broken.borrow_mut() = Some("write".into());
+    let start = w.context.copies.asked.borrow().len();
+    assert!(w.accept(n).is_err());
+    assert_eq!(head(&target), h);
+    assert!(w.context.task(w.project.id, n).task.brought.is_none());
+    assert!(!w.context.copies.asked.borrow()[start..]
+        .iter()
+        .any(|(_, args)| args.iter().any(|arg| arg == "--ff-only")));
 }

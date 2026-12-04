@@ -181,6 +181,35 @@ pub(crate) fn to_land(
     Ok(ToLook { copy, carried })
 }
 
+/// A pending attempt is reconciled even if the feature is no longer eligible for a new one.
+pub(crate) fn pending_for_owner(
+    store: &Store,
+    project: i64,
+    number: i64,
+    by: &str,
+) -> Result<Option<(CopyRow, LandingAttempt)>, LedgerError> {
+    let task = feature_row(store, project, number)?;
+    let caller = store.participant_by_handle(project, by)?;
+    require_owner(store, &task, &caller, "land it")?;
+    let id: Option<i64> = store.db.query_row(
+        "SELECT copy_id FROM feature WHERE task_id = ?",
+        [task.id],
+        |row| row.get(0),
+    )?;
+    let Some(id) = id else { return Ok(None) };
+    let Some(attempt) = attempt(store, id)? else {
+        return Ok(None);
+    };
+    if attempt.owner != by {
+        return Err(LedgerError::refused_with(
+            "not-owner",
+            "the pending landing belongs to another owner",
+            409,
+        ));
+    }
+    Ok(Some((copy(store, id)?, attempt)))
+}
+
 /// Keeps the owner's look: what a landing will hold the two branches to.
 pub(crate) fn looked(
     store: &mut Store,

@@ -18,6 +18,15 @@ impl Ledger {
     ) -> Result<ToLook, LedgerError> {
         copies::land::to_land(&self.store, project, number, by)
     }
+    /// An existing landing, after checking the caller owns the feature and attempt.
+    pub fn pending_landing_for_owner(
+        &self,
+        project: i64,
+        number: i64,
+        by: &str,
+    ) -> Result<Option<(CopyRow, LandingAttempt)>, LedgerError> {
+        copies::land::pending_for_owner(&self.store, project, number, by)
+    }
     /// The current durable landing attempt for a copy, if any.
     pub fn landing_attempt(&self, copy_id: i64) -> Result<Option<LandingAttempt>, LedgerError> {
         copies::land::attempt(&self.store, copy_id)
@@ -138,6 +147,11 @@ impl Ledger {
     /// The accepts a stop left marked.
     pub fn stopped(&self) -> Result<Vec<CopyRow>, LedgerError> {
         copies::stopped(&self.store)
+    }
+
+    /// IDs of stopped copies, without decoding their contents.
+    pub fn stopped_ids(&self) -> Result<Vec<i64>, LedgerError> {
+        copies::accept::stopped_ids(&self.store)
     }
 
     /// Tells, once, of the accept a stop left marked on `copy`, and clears the mark.

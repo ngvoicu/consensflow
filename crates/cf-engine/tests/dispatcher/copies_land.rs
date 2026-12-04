@@ -1498,3 +1498,163 @@ fn a_successful_merge_without_its_action_stays_pending_across_restart() {
     assert_eq!(w.busy(), 1);
     w.context.close();
 }
+#[test]
+fn t2559_base_write_failure_precedes_merge() {
+    let w = world_format(false, true).unwrap();
+    git(&w.repo, &["config", "core.logAllRefUpdates", "false"]);
+    git(&w.repo, &["switch", "-qc", "delivery"]);
+    let (f, _, _) = feature_with_two_commits(&w);
+    let before = bytes(&w.repo);
+    w.look(LEAD, f).unwrap();
+    *w.context.copies.broken.borrow_mut() = Some("write".into());
+    let start = w.context.copies.asked.borrow().len();
+    let error = w.land(LEAD, f).unwrap_err();
+    let asked = w.context.copies.asked.borrow();
+    let args = &asked[start..];
+    let write_tried = args.iter().any(|(_, a)| a.iter().any(|s| s == "write"));
+    let merge_tried = args.iter().any(|(_, a)| a.iter().any(|s| s == "--ff-only"));
+    assert!(
+        error.0 == "git-failed"
+            && write_tried
+            && !merge_tried
+            && bytes(&w.repo) == before
+            && w.landings(f).is_empty()
+            && w.busy() == 0
+    );
+}
+
+#[test]
+fn t2559_fresh_look_after_target_advanced_while_establishing_base() {
+    let w = world_format(false, true).unwrap();
+    git(&w.repo, &["config", "core.logAllRefUpdates", "false"]);
+    git(&w.repo, &["switch", "-qc", "delivery"]);
+    let (f, m, x) = feature_with_two_commits(&w);
+    w.look(LEAD, f).unwrap();
+    *w.context.copies.advance_after_sparse.borrow_mut() = Some(m.clone());
+    let stale = w.land(LEAD, f).unwrap_err();
+    assert_eq!(stale.0, "look-again");
+    assert_eq!(head(&w.repo), m);
+    w.look(LEAD, f).unwrap();
+    let retried = w.land(LEAD, f);
+    assert!(retried.is_ok() && w.landings(f) == vec![(x, "delivery".into(), m)] && w.busy() == 0);
+}
+
+#[test]
+fn t2559_cancelled_direct_retry_reconciles_existing_proof() {
+    let w = world();
+    let (f, _, x) = feature_with_two_commits(&w);
+    w.look(LEAD, f).unwrap();
+    w.context.copies.fail_after_marked_merge.set(true);
+    assert_eq!(w.land(LEAD, f).unwrap_err().0, "landing-unverified");
+    assert_eq!(head(&w.repo), x);
+    w.context
+        .ledger
+        .borrow_mut()
+        .cancel_task(w.project.id, f, "human")
+        .unwrap();
+    let retried = w.land(LEAD, f);
+    let busy = w.busy();
+    let count = w.landings(f).len();
+    let d = Rc::clone(&w.context.dispatcher);
+    w.context
+        .run(async move { d.tell_stopped_accepts().await })
+        .unwrap();
+    assert!(retried.is_ok() && count == 1 && busy == 0);
+}
+
+#[test]
+fn t2559_unreadable_copy_does_not_block_recovery_of_next_copy() {
+    let w = world();
+    let (f, _, _) = feature_with_two_commits(&w);
+    w.look(LEAD, f).unwrap();
+    let cf_ledger::LandingPlan::Land { copy, .. } = w
+        .context
+        .ledger
+        .borrow_mut()
+        .begin_landing(w.project.id, f, LEAD, false)
+        .unwrap()
+    else {
+        panic!("direct")
+    };
+    let (other, second) = w.feature(OTHER);
+    write(&second, "second.txt", "second\n");
+    let x = commit(&second, "second");
+    w.look(OTHER, other).unwrap();
+    let cf_ledger::LandingPlan::Land {
+        copy: second_copy, ..
+    } = w
+        .context
+        .ledger
+        .borrow_mut()
+        .begin_landing(w.project.id, other, OTHER, false)
+        .unwrap()
+    else {
+        panic!("direct")
+    };
+    let a = w
+        .context
+        .ledger
+        .borrow()
+        .landing_attempt(second_copy.id)
+        .unwrap()
+        .unwrap();
+    test_marked_merge(&w.repo, &x, &format!("consensflow-land:{}", a.id));
+    w.context
+        .ledger
+        .borrow()
+        .sqlite()
+        .execute("UPDATE copy SET carried = '[{}]' WHERE id = ?", [copy.id])
+        .unwrap();
+    let d = Rc::clone(&w.context.dispatcher);
+    let r = w.context.run(async move { d.tell_stopped_accepts().await });
+    let count: i64 = w
+        .context
+        .ledger
+        .borrow()
+        .sqlite()
+        .query_row("SELECT count(*) FROM feature_landing", [], |row| row.get(0))
+        .unwrap();
+    assert!(r.is_err() && count == 1 && w.busy() == 1);
+}
+
+#[test]
+fn t2560_cancelled_unlanded_owner_retry_clears_mark_without_git_write() {
+    let w = world();
+    let (f, _, _) = feature_with_two_commits(&w);
+    w.look(LEAD, f).unwrap();
+    w.context
+        .ledger
+        .borrow_mut()
+        .begin_landing(w.project.id, f, LEAD, false)
+        .unwrap();
+    w.context
+        .ledger
+        .borrow_mut()
+        .cancel_task(w.project.id, f, "human")
+        .unwrap();
+    let before = bytes(&w.repo);
+    let start = w.context.copies.asked.borrow().len();
+    assert_eq!(w.land(LEAD, f).unwrap_err().0, "invalid-transition");
+    assert_eq!(bytes(&w.repo), before);
+    assert!(w.landings(f).is_empty());
+    assert_eq!(w.busy(), 0);
+    assert!(!w.context.copies.asked.borrow()[start..]
+        .iter()
+        .any(|(_, args)| args.iter().any(|arg| arg == "--ff-only")));
+}
+
+#[test]
+fn t2560_another_owner_cannot_reconcile_a_pending_landing() {
+    let w = world();
+    let (f, _, x) = feature_with_two_commits(&w);
+    w.look(LEAD, f).unwrap();
+    w.context.copies.fail_after_marked_merge.set(true);
+    assert_eq!(w.land(LEAD, f).unwrap_err().0, "landing-unverified");
+    assert!(w.land(OTHER, f).is_err());
+    assert_eq!(head(&w.repo), x);
+    assert!(w.landings(f).is_empty());
+    assert_eq!(w.busy(), 1);
+    assert!(w.land(LEAD, f).is_ok());
+    assert_eq!(w.landings(f).len(), 1);
+    assert_eq!(w.busy(), 0);
+}

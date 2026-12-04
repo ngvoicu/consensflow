@@ -409,8 +409,32 @@ pub(crate) async fn bring_in(
             ));
         }
     }
+    // Leftover commits can run hooks, including ones that move the destination worktree.
+    if let Some(branch) = &into.branch {
+        if !is_its_worktree(git, main, target, branch)
+            .await
+            .map_err(&unread)?
+        {
+            return Err(refused(into.kind("moved"), format!("{} is no longer its registered worktree: accept T-{number} again. Nothing was brought in", into.name)));
+        }
+    }
     if !already_in_target {
         let action = format!("consensflow-accept:{}", uuid::Uuid::new_v4().simple());
+        super::reflog::establish_base(git, main, &short, &h, &action)
+            .await
+            .map_err(|failed| Refused {
+                kind: "git-failed",
+                words: format!("T-{number}'s accept could not establish its reflog proof. Nothing was brought in"),
+                said: failed.0,
+            })?;
+        if let Some(branch) = &into.branch {
+            if !is_its_worktree(git, main, target, branch)
+                .await
+                .map_err(&unread)?
+            {
+                return Err(refused(into.kind("moved"), format!("{} is no longer its registered worktree: accept T-{number} again. Nothing was brought in", into.name)));
+            }
+        }
         // g: the target's branch is still checked out and still at H; then the fast-forward.
         let now = checked_out(git, target).await.map_err(&unread)?;
         let at = git
@@ -438,7 +462,7 @@ pub(crate) async fn bring_in(
                 words: format!("git may have changed {} while accepting T-{number}; its outcome could not be verified and nothing was recorded. Nothing was undone", into.name),
                 said: failed.0,
             })?;
-        let proven = super::reflog::proves(git, target, &short, &h, &candidate, &action).await.map_err(|failed| Refused {
+        let proven = super::reflog::proves(git, main, &short, &h, &candidate, &action).await.map_err(|failed| Refused {
             kind: "not-brought",
             words: format!("git may have changed {} while accepting T-{number}; its reflog could not be read, so nothing was recorded. Nothing was undone", into.name),
             said: failed.0,
@@ -452,7 +476,7 @@ pub(crate) async fn bring_in(
     }
     // h: the candidate is in B, by the name read at c.
     if !git
-        .yes(target, &["merge-base", "--is-ancestor", &candidate, &b])
+        .yes(main, &["merge-base", "--is-ancestor", &candidate, &b])
         .await
         .map_err(&unread)?
     {
@@ -975,11 +999,12 @@ impl Dispatcher {
     /// At the start: each accept a stop left marked is told once, with what git shows in both
     /// folders, and its mark cleared (D1a decision 30). Nothing is repaired.
     pub async fn tell_stopped_accepts(&self) -> Result<(), EngineError> {
-        let stopped = self.seams.ledger.borrow().stopped()?;
+        let stopped = self.seams.ledger.borrow().stopped_ids()?;
         let git = Git::new(&*self.seams.copies);
         let mut first_error = None;
-        for copy in stopped {
+        for id in stopped {
             let result: Result<(), EngineError> = async {
+                let copy = self.seams.ledger.borrow().copy(id)?;
                 if copy.busy.as_deref() == Some("land")
                     && self.recover_stopped_landing(copy.clone()).await?
                 {

@@ -70,8 +70,8 @@ meant = "a_stop_in_the_middle_of_a_landing_is_told_once_to_the_person_and_the_ow
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "a_stop_in_the_middle_of_a_landing_is_told_once_to_the_person_and_the_owner_and_keeps_the_look"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/copies/accept.rs"
-find = "WHERE busy IN ('accept', 'land') ORDER BY id"
-replace = "WHERE busy = 'accept' ORDER BY id"
+find = "SELECT * FROM copy WHERE busy IN ('accept', 'land') ORDER BY id"
+replace = "SELECT * FROM copy WHERE busy = 'accept' ORDER BY id"
 
 [[plant]]
 name = "leads land: a stop's note of a landing does not reach its owner"
@@ -310,8 +310,8 @@ meant = "first_reftable_entry_records_a_direct_landing"
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "first_reftable_entry_records_a_direct_landing"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/copies/reflog.rs"
-find = "    if !existing.is_empty() {"
-replace = "    if true || !existing.is_empty() {"
+find = "    if existing == old {"
+replace = "    if true || existing == old {"
 
 [[plant]]
 name = "leads land: missing reftable predecessor is called not landed"
@@ -366,3 +366,30 @@ runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher"
 file = "crates/cf-engine/src/copies/land.rs"
 find = "            if at != attempt.look.target {"
 replace = "            if false && at != attempt.look.target {"
+
+[[plant]]
+name = "leads land: stale predecessor accepted after fresh look"
+meant = "t2559_fresh_look_after_target_advanced_while_establishing_base"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "t2559_fresh_look_after_target_advanced_while_establishing_base"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/reflog.rs"
+find = "    if existing == old {"
+replace = "    if !existing.is_empty() {"
+
+[[plant]]
+name = "leads land: owner retry checks eligibility before proof"
+meant = "t2559_cancelled_direct_retry_reconciles_existing_proof"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "t2559_cancelled_direct_retry_reconciles_existing_proof"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/land.rs"
+find = "        // A stop may have left an attempt whose proposal a later look cannot replace."
+replace = "        self.seams.ledger.borrow().feature_to_land(project.id, number, by)?;\n        // A stop may have left an attempt whose proposal a later look cannot replace."
+
+[[plant]]
+name = "leads land: malformed stopped row blocks recovery"
+meant = "t2559_unreadable_copy_does_not_block_recovery_of_next_copy"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "t2559_unreadable_copy_does_not_block_recovery_of_next_copy"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "        let stopped = self.seams.ledger.borrow().stopped_ids()?;"
+replace = "        let stopped: Vec<_> = self.seams.ledger.borrow().stopped()?.into_iter().map(|copy| copy.id).collect();"

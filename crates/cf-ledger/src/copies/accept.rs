@@ -411,6 +411,15 @@ pub(crate) fn stopped(store: &Store) -> Result<Vec<CopyRow>, LedgerError> {
         .collect::<rusqlite::Result<_>>()?)
 }
 
+/// Enumerate first so a malformed copy cannot prevent another copy's recovery.
+pub(crate) fn stopped_ids(store: &Store) -> Result<Vec<i64>, LedgerError> {
+    Ok(store
+        .db
+        .prepare("SELECT id FROM copy WHERE busy IN ('accept', 'land') ORDER BY id")?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
 /// Tells the person and the task's decider, once, that a stop came in the middle of the accept
 /// that marked `copy_id`, with what the start saw, and clears the mark: one write (D1a
 /// decision 30). Nothing is repaired; the task is as it was.

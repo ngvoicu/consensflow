@@ -540,22 +540,21 @@ impl Dispatcher {
         let turn = self.copies.turn(project.id);
         let _taken = turn.lock().await;
         // A stop may have left an attempt whose proposal a later look cannot replace.
-        let to = self
+        let pending = self
             .seams
             .ledger
             .borrow()
-            .feature_to_land(project.id, number, by)?;
-        let pending = self.seams.ledger.borrow().landing_attempt(to.copy.id)?;
-        if let Some(attempt) = pending {
+            .pending_landing_for_owner(project.id, number, by)?;
+        if let Some((copy, attempt)) = pending {
             return self
                 .run_landing(
                     project.id,
                     number,
                     &attempt.owner,
                     LandingRun {
-                        copy: Box::new(to.copy),
+                        copy: Box::new(copy),
                         look: attempt.look,
-                        carried: to.carried,
+                        carried: Vec::new(),
                         recovering: true,
                     },
                 )

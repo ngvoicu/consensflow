@@ -33,7 +33,7 @@ pub(super) async fn establish_base(
             &["reflog", "show", "--max-count=1", "--format=%H", &name],
         )
         .await?;
-    if !existing.is_empty() {
+    if existing == old {
         return Ok(());
     }
     let marker = format!("consensflow-land-base:{action}");
