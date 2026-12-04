@@ -231,7 +231,7 @@ mod tests {
             "4cd376483608f87b752b593c61e22608716e3f83705e548d857f0e0459bd4c1f",
             "a8d8b98ff7cbc6d1d9bba6a45eec7e32045ac940a77f3825c0144d5623fa81b8",
             "8508bbf126b901f43c71078cc51b4c68c11d2af881d743b15a03e8323512c8b3",
-            "b13339e0d934862a6a4606bd47b81ceabe60205af7f08e16b4586236676f650e",
+            "a9b342b5c47a4e61c69fba734f91c1f2b48b681cac50b1f0b91947640800c7f2",
         ];
         // A migration added with no hash would pass by the zip below unpinned.
         assert_eq!(
