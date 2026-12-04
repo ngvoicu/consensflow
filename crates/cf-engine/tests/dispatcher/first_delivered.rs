@@ -1592,3 +1592,42 @@ fn a_first_message_held_in_the_box_gets_one_enter_again_and_gives_up_only_if_sti
     assert_eq!(context.task(project, 1).task.state, "working");
     context.close();
 }
+
+#[test]
+fn a_first_briefs_uncertain_codex_handover_is_recorded_without_its_text() {
+    use cf_harness::contract::Admission;
+    let context = delivered();
+    let (_, brief) = briefed(&context);
+    context.pass().unwrap();
+    context.settle();
+    context.adapter.with("zeus", |agent| agent.arrive = false);
+    *context.adapter.deliver.borrow_mut() = Some(Rc::new(|_| {
+        Box::pin(async {
+            Ok(Admission::Uncertain {
+                reason: r#"codex-diagnostic:{"kind":"rpc-error","method":"thread/queue/add","code":-32600,"elapsedMs":7}"#.to_owned(),
+            })
+        })
+    }));
+    passes(&context, 2);
+    assert_eq!(context.message(brief).state, "delivering");
+    let warnings = context.log.warnings.borrow().join("\n");
+    assert!(
+        warnings.contains("thread/queue/add rpc-error code=-32600"),
+        "{warnings}"
+    );
+    assert!(!warnings.contains("Parser"));
+    let trace = context
+        .trace
+        .lines
+        .borrow()
+        .iter()
+        .map(|line| serde_json::to_string(line).unwrap())
+        .filter(|line| line.contains("delivery.uncertain"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(trace.contains("delivery.uncertain"), "{trace}");
+    assert!(trace.contains("thread/queue/add"), "{trace}");
+    assert!(!trace.contains("Parser"));
+    drop(warnings);
+    context.close();
+}

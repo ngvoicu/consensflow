@@ -1369,6 +1369,24 @@ impl Dispatcher {
             return Ok(Admission::Admitted { queued: false });
         }
         let handed = returning(window.deliver_on(host, pane, text, licence)).await;
+        if let Ok(Admission::Uncertain { reason }) = &handed {
+            if let Some(cause) = reason
+                .strip_prefix("codex-diagnostic:")
+                .and_then(|encoded| {
+                    serde_json::from_str::<cf_proto::codex::DeliveryCause>(encoded).ok()
+                })
+                .map(cf_proto::codex::DeliveryCause::sanitized)
+            {
+                self.seams.log.warn(&format!(
+                    "m-{message} Codex handover uncertain: {}",
+                    cause.description()
+                ));
+                if let Some(record) = self.record_of_pane(pane) {
+                    let _ = self
+                        .trace_window(&record, WindowEvent::DeliveryUncertain { message, cause });
+                }
+            }
+        }
         if once
             && matches!(
                 handed,

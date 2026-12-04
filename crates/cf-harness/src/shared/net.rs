@@ -38,6 +38,20 @@ pub(crate) async fn send(request: Request, admits: &dyn Fn() -> bool) -> Result<
         .await
         .map_err(|failed| match failed {
             Failed::NotAdmitted => NOT_ADMITTED.to_owned(),
+            Failed::Connect | Failed::Fetch => FETCH_FAILED.to_owned(),
+        })
+}
+
+/// A native handover retains its failure stage without exposing OS error text.
+pub(crate) async fn hand_over(
+    request: Request,
+    admits: &dyn Fn() -> bool,
+) -> Result<Reply, String> {
+    exchange(request, admits)
+        .await
+        .map_err(|failed| match failed {
+            Failed::NotAdmitted => NOT_ADMITTED.to_owned(),
+            Failed::Connect => crate::seams::loopback::CONNECT_FAILED.to_owned(),
             Failed::Fetch => FETCH_FAILED.to_owned(),
         })
 }
@@ -46,6 +60,7 @@ pub(crate) async fn send(request: Request, admits: &dyn Fn() -> bool) -> Result<
 enum Failed {
     /// `admits` said no: nothing of the request was written.
     NotAdmitted,
+    Connect,
     Fetch,
 }
 
@@ -54,11 +69,11 @@ enum Failed {
 /// connection, which writes it as it is next driven, in the same poll: the
 /// connection and its handshake are awaited first.
 async fn exchange(request: Request, admits: &dyn Fn() -> bool) -> Result<Reply, Failed> {
-    let url = Url::parse(&request.url).map_err(|_| Failed::Fetch)?;
-    let addresses = url.socket_addrs(|| None).map_err(|_| Failed::Fetch)?;
+    let url = Url::parse(&request.url).map_err(|_| Failed::Connect)?;
+    let addresses = url.socket_addrs(|| None).map_err(|_| Failed::Connect)?;
     let stream = TcpStream::connect(&*addresses)
         .await
-        .map_err(|_| Failed::Fetch)?;
+        .map_err(|_| Failed::Connect)?;
     let (mut sender, connection) = http1::handshake::<_, Full<Bytes>>(TokioIo::new(stream))
         .await
         .map_err(|_| Failed::Fetch)?;
