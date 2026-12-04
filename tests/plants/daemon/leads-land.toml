@@ -238,5 +238,5 @@ meant = "a_marked_fast_forward_gives_git_its_own_token_and_does_not_leak_it"
 runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "a_marked_fast_forward_gives_git_its_own_token_and_does_not_leak_it"]]
 [[plant.edit]]
 file = "crates/cf-daemon/src/seams/git.rs"
-find = "            let env = self.env.clone().with_var("GIT_REFLOG_ACTION", action);"
+find = '            let env = self.env.clone().with_var("GIT_REFLOG_ACTION", action);'
 replace = "            let env = self.env.clone();"
