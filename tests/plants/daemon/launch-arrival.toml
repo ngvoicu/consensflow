@@ -1,0 +1,43 @@
+# A launch's first message pasted once its window is up (`delivering.late`) whose Enter again does
+# not fire (empty input box, unquiet screen, unread host) looped in `enter_again` on every pass past
+# 10 s and never reached the launch limit (T-2550; field cases iym T-212/T-213 and ConsensFlow
+# T-2545, 2026-12-03). `watch_arrival` now bounds that Enter again by `launch_ms`, as a later
+# paste's Enter again is bounded by `arrival_ms`.
+#
+# Every name holds `launch arrival:`, so `npm run plants:daemon -- "launch arrival:"` runs them all.
+
+[run]
+la-engine = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "first_delivered::"]
+
+[[plant]]
+name = "launch arrival: Enter again never fires on a launch's first paste"
+meant = "a_first_message_held_in_the_box_gets_one_enter_again_and_gives_up_only_if_still_unshown"
+runs = ["la-engine"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/arrival.rs"
+find = '''                && waited > ENTER_AGAIN_MS
+                && waited <= self.seams.limits.launch_ms'''
+replace = '''                && false
+                && waited <= self.seams.limits.launch_ms'''
+
+[[plant]]
+name = "launch arrival: give-up never fires when Enter again does not fire (main's shape)"
+meant = "a_first_message_pasted_into_an_empty_box_that_never_shows_gives_up_at_the_launch_limit"
+runs = ["la-engine"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/arrival.rs"
+find = '''                && waited <= self.seams.limits.launch_ms
+'''
+replace = ''''''
+
+[[plant]]
+name = "launch arrival: give-up fires on a taken launch delivery"
+meant = "a_first_message_held_in_the_box_gets_one_enter_again_and_gives_up_only_if_still_unshown"
+runs = ["la-engine"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/arrival.rs"
+find = '''        if self.confirm_arrival(record, observed)? {'''
+replace = '''        if !launching && self.confirm_arrival(record, observed)? {'''
