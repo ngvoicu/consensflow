@@ -17,3 +17,7 @@ CREATE TABLE landing_attempt (
   target TEXT NOT NULL,
   branch TEXT NOT NULL
 );
+
+-- Deletes and message withdrawal must find attempts without scanning them all.
+CREATE INDEX landing_attempt_copy ON landing_attempt (copy_id);
+CREATE INDEX landing_attempt_message ON landing_attempt (message_id);

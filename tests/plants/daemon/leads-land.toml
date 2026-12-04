@@ -249,3 +249,21 @@ runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher"
 file = "crates/cf-engine/src/copies/accept.rs"
 find = "now.as_deref() != Some(b.as_str()) || at != h || source_at_merge != candidate"
 replace = "now.as_deref() != Some(b.as_str()) || at != h"
+
+[[plant]]
+name = "leads land: landing attempts are unindexed by copy"
+meant = "every_new_reference_has_an_index"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "every_new_reference_has_an_index"]]
+[[plant.edit]]
+file = "crates/cf-ledger/migrations/0052.sql"
+find = "CREATE INDEX landing_attempt_copy ON landing_attempt (copy_id);"
+replace = "-- the copy reference has no index"
+
+[[plant]]
+name = "leads land: landing attempts are unindexed by message"
+meant = "every_new_reference_has_an_index"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "every_new_reference_has_an_index"]]
+[[plant.edit]]
+file = "crates/cf-ledger/migrations/0052.sql"
+find = "CREATE INDEX landing_attempt_message ON landing_attempt (message_id);"
+replace = "-- the message reference has no index"
