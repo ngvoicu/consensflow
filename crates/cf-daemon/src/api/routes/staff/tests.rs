@@ -323,3 +323,19 @@ async fn bkv05_staff_carries_the_backup_owner_and_each_vacation() {
     assert!(cover["vacationSince"].is_string(), "{cover}");
     assert_eq!(cover["backupOf"], "zeus", "{cover}");
 }
+
+#[tokio::test]
+async fn staff_exposes_a_live_account_hold_and_its_safe_reason() {
+    let scene = scene();
+    let zeus = scene.project.participants.iter().find(|p| p.handle == "zeus").unwrap();
+    scene.context.ledger.borrow_mut().mark_out_with_form(
+        zeus.id,
+        "9999-12-31T23:59:59.998Z",
+        "account unavailable",
+        cf_proto::hold::HoldForm::checked("billing", None, Some("credit_balance_too_low")),
+    ).unwrap();
+    let (_, said) = staff(&scene, &scene.context).await;
+    let row = &said["members"][0];
+    assert_eq!(row["outKind"], "account", "{row}");
+    assert_eq!(row["outForm"]["code"], "credit_balance_too_low", "{row}");
+}

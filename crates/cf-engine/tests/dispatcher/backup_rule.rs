@@ -392,6 +392,27 @@ fn a_working_task_of_a_member_out_of_quota_starts_over_on_its_backup_in_a_fresh_
 }
 
 #[test]
+fn a_refusal_with_a_free_backup_neither_posts_a_wait_nor_clutters_the_inbox() {
+    let context = Context::new();
+    let tiers = Tiers::new(&context, &["zeus"]);
+    let backup = backed(&context, &tiers, "zeus");
+    tiers.open();
+    passes(&context, 2);
+    let first = tiers.assignee(1);
+    context.adapter.refuse(
+        &first,
+        exhausted(Some(&now(&context)), Some(&soon(&context, 3))),
+    );
+    passes(&context, 4);
+    assert_eq!(with(&tiers, 1), backup.handle);
+    let thread = tiers.task(1);
+    assert!(thread.messages.iter().all(|m| !m.body.contains("waits with @")), "{:?}", thread.messages);
+    let readable = context.ledger.borrow().readable_inbox(tiers.id("chief"), 100).unwrap();
+    assert!(readable.iter().all(|m| !m.body.contains("the backup of")), "{readable:?}");
+    assert!(thread.task.aside.as_deref().is_some_and(|s| s.contains(&backup.handle)), "{:?}", thread.task.aside);
+}
+
+#[test]
 fn a_new_task_goes_to_the_backup_when_the_member_is_out_for_what_does_not_pass_by_itself() {
     for what in ["moved", "needs an edit", "account"] {
         let context = Context::new();

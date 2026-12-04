@@ -1697,6 +1697,23 @@ fn bkv05_staff_says_the_backup_and_each_vacation() {
     assert_eq!(ran.out, "@zeus · worker · standard · Claude Code · on Vacation\n  @hera · backup of @zeus · Codex · gpt-6-astra · on Vacation\n");
 }
 
+#[test]
+fn staff_says_live_quota_and_account_holds() {
+    let members = json!({ "members": [
+        { "handle": "zeus", "roles": ["worker"], "tier": "standard",
+          "harnessName": "Claude Code", "nameApart": false,
+          "outUntil": "2099-01-01T00:00:00Z", "outKind": "quota" },
+        { "handle": "hera", "roles": ["worker"], "tier": "standard",
+          "harnessName": "Codex", "nameApart": false,
+          "outUntil": "9999-12-31T23:59:59.998Z", "outKind": "account",
+          "outForm": { "kind": "billing", "code": "credit_balance_too_low" } }
+    ] });
+    let ran = cf(&["staff"], vec![reply(200, members)]);
+    assert!(ran.out.contains("out of quota until 2099-01-01T00:00:00Z"), "{}", ran.out);
+    assert!(ran.out.contains("account unavailable"), "{}", ran.out);
+    assert!(ran.out.contains("credit_balance_too_low"), "{}", ran.out);
+}
+
 /// The words of a run's request bodies.
 fn sent(ran: &Ran) -> Vec<Value> {
     ran.asked
