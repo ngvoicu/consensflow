@@ -107,8 +107,9 @@ impl Answer {
     }
 
     fn diagnostic(cause: DeliveryCause) -> Self {
-        let encoded =
-            serde_json::to_string(&cause.sanitized()).expect("fixed diagnostic fields serialize");
+        let Ok(encoded) = serde_json::to_string(&cause.sanitized()) else {
+            return Self::uncertain("native-queue-admission");
+        };
         Self::uncertain(&format!("codex-diagnostic:{encoded}"))
     }
 

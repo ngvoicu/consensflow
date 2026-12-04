@@ -565,13 +565,11 @@ runs = ["engine-resume-tasks"]
 file = "crates/cf-engine/src/deliveries.rs"
 find = """        let outcome = match self
             .hand_over(
-                record,
                 &*window,
                 &admitting,
 """
 replace = """        let outcome = match self
             .hand_over(
-                record,
                 &*window,
                 &*self.seams.host,
 """
@@ -621,13 +619,11 @@ runs = ["engine-closed-given-nothing"]
 file = "crates/cf-engine/src/deliveries.rs"
 find = """        let outcome = match self
             .hand_over(
-                record,
                 &*window,
                 &admitting,
 """
 replace = """        let outcome = match self
             .hand_over(
-                record,
                 &*window,
                 &*self.seams.host,
 """
