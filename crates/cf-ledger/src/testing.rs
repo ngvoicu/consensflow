@@ -373,6 +373,8 @@ pub fn hold_apart_what_node_never_writes(tables: &mut Map<String, Value>) {
             "question_reminder_sent",
             "turn_retry",
             "lead",
+            "landing_attempt",
+            "landing_proposal",
         ])
         .chain(copies::MADE)
         .collect();
@@ -451,6 +453,8 @@ pub fn hold_apart_what_node_never_had_in_its_schema(dump: &mut Value) {
             && entry["name"] != "question_reminder_by_message"
             && entry["name"] != "turn_retry"
             && entry["name"] != "lead"
+            && entry["name"] != "landing_attempt"
+            && entry["name"] != "landing_proposal"
             && entry["name"] != "turn_retry_by_task"
             && entry["name"] != "turn_retry_by_message"
             && entry["name"] != "turn_retry_message_moved"
