@@ -18,7 +18,7 @@ impl Ledger {
     ) -> Result<ToLook, LedgerError> {
         copies::land::to_land(&self.store, project, number, by)
     }
-    /// An existing landing, after checking the caller owns the feature and attempt.
+    /// An existing landing, after checking the caller currently owns the feature.
     pub fn pending_landing_for_owner(
         &self,
         project: i64,

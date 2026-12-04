@@ -393,3 +393,12 @@ runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher"
 file = "crates/cf-engine/src/copies/accept.rs"
 find = "        let stopped = self.seams.ledger.borrow().stopped_ids()?;"
 replace = "        let stopped: Vec<_> = self.seams.ledger.borrow().stopped()?.into_iter().map(|copy| copy.id).collect();"
+
+[[plant]]
+name = "leads land: a new owner cannot reconcile a proven earlier attempt"
+meant = "t2560_new_owner_can_reconcile_prior_owners_proven_landing"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "t2560_new_owner_can_reconcile_prior_owners_proven_landing"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies/land.rs"
+find = "    Ok(Some((copy(store, id)?, attempt)))"
+replace = "    if attempt.owner != by { return Err(LedgerError::refused_with(\"not-owner\", \"the pending landing belongs to another owner\", 409)); }\n    Ok(Some((copy(store, id)?, attempt)))"

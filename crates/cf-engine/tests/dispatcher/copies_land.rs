@@ -1658,3 +1658,33 @@ fn t2560_another_owner_cannot_reconcile_a_pending_landing() {
     assert_eq!(w.landings(f).len(), 1);
     assert_eq!(w.busy(), 0);
 }
+
+#[test]
+fn t2560_new_owner_can_reconcile_prior_owners_proven_landing() {
+    let w = world();
+    let (f, _, x) = feature_with_two_commits(&w);
+    w.look(LEAD, f).unwrap();
+    w.context.copies.fail_after_marked_merge.set(true);
+    assert_eq!(w.land(LEAD, f).unwrap_err().0, "landing-unverified");
+    // A handover changes the feature owner, not the owner recorded on the attempt.
+    w.context.ledger.borrow().sqlite().execute(
+        "UPDATE task SET assignee_id = (SELECT id FROM participant WHERE project_id = ?1 AND handle = ?2) WHERE project_id = ?1 AND number = ?3",
+        rusqlite::params![w.project.id, OTHER, f],
+    ).unwrap();
+    assert_eq!(head(&w.repo), x);
+    assert!(w.land(OTHER, f).is_ok());
+    let by: String = w
+        .context
+        .ledger
+        .borrow()
+        .sqlite()
+        .query_row(
+            "SELECT p.handle FROM feature_landing l JOIN participant p ON p.id = l.by_id",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(by, LEAD);
+    assert_eq!(w.landings(f).len(), 1);
+    assert_eq!(w.busy(), 0);
+}

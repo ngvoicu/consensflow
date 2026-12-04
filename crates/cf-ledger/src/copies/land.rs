@@ -200,13 +200,6 @@ pub(crate) fn pending_for_owner(
     let Some(attempt) = attempt(store, id)? else {
         return Ok(None);
     };
-    if attempt.owner != by {
-        return Err(LedgerError::refused_with(
-            "not-owner",
-            "the pending landing belongs to another owner",
-            409,
-        ));
-    }
     Ok(Some((copy(store, id)?, attempt)))
 }
 
