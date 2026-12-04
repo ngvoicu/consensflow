@@ -251,11 +251,15 @@ impl Dispatcher {
             let at_work = self.reads_at_work(record, observed);
             // One handed over by a paste once its window was up is pressed Enter for
             // once more, as any paste is; one its window read as it opened never is, nor
-            // one whose window is at work on it, or on what came before it.
+            // one whose window is at work on it, or on what came before it. Bounded by
+            // `launch_ms`, as a later paste's Enter is by `arrival_ms`: an Enter that does
+            // not fire (empty box, unquiet screen, unread host) clears `entered_again`, and
+            // past the launch limit the early return would keep the launch from giving up.
             if delivering.late
                 && !delivering.entered_again
                 && !at_work
                 && waited > ENTER_AGAIN_MS
+                && waited <= self.seams.limits.launch_ms
                 && self.pasted(record)
             {
                 return self
