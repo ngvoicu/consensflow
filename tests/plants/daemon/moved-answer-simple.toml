@@ -248,8 +248,8 @@ meant = "t1813_system_codex_broker_handover_precedes_the_request_and_reply"
 runs = [["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "t1813_system_codex_broker_handover_precedes_the_request_and_reply"]]
 [[plant.edit]]
 file = "crates/cf-harness/src/seams/loopback.rs"
-find = "            let reply = net::send(request, &|| host.hand_over_to_broker()).await?;"
-replace = "            let reply = net::send(request, &|| host.admits()).await?;"
+find = "            let reply = net::hand_over(request, &|| host.hand_over_to_broker()).await?;"
+replace = "            let reply = net::hand_over(request, &|| host.admits()).await?;"
 
 [[plant]]
 name = "moved answer simple: a broker refusal does not retract the handover"
