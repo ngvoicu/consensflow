@@ -1688,3 +1688,260 @@ fn t2560_new_owner_can_reconcile_prior_owners_proven_landing() {
     assert_eq!(w.landings(f).len(), 1);
     assert_eq!(w.busy(), 0);
 }
+
+/// Model the retained participant and task rows after a removal's handover.
+fn t2560_remove_owner(w: &World, feature: i64) -> (i64, i64, i64) {
+    let env = cf_base::env::Env::from_process();
+    if let Some(format) = env.text("GIT_DEFAULT_REF_FORMAT") {
+        assert_eq!(git(&w.repo, &["rev-parse", "--show-ref-format"]), format);
+    }
+    let ledger = w.context.ledger.borrow();
+    let db = ledger.sqlite();
+    let old: i64 = db
+        .query_row(
+            "SELECT id FROM participant WHERE project_id=? AND handle=?",
+            rusqlite::params![w.project.id, LEAD],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let new: i64 = db
+        .query_row(
+            "SELECT id FROM participant WHERE project_id=? AND handle=?",
+            rusqlite::params![w.project.id, OTHER],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let tx = db.unchecked_transaction().unwrap();
+    tx.execute(
+        "UPDATE task SET assignee_id=?1, requester_id=?1 WHERE project_id=?2 AND number=?3",
+        rusqlite::params![new, w.project.id, feature],
+    )
+    .unwrap();
+    tx.execute("UPDATE feature SET looked_head=NULL, looked_branch=NULL, looked_target=NULL, looked_at=NULL WHERE task_id=(SELECT id FROM task WHERE project_id=? AND number=?)", rusqlite::params![w.project.id,feature]).unwrap();
+    tx.execute(
+        "UPDATE participant SET left_at='2026-12-04T15:00:00.000Z' WHERE id=?",
+        [old],
+    )
+    .unwrap();
+    let last: i64 = tx
+        .query_row("SELECT coalesce(max(id),0) FROM message", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    tx.commit().unwrap();
+    (old, new, last)
+}
+
+fn t2560_assert_notice_recipients(w: &World, old: i64, new: i64, after: i64, recovery: bool) {
+    let ledger = w.context.ledger.borrow();
+    let db = ledger.sqlite();
+    let removed: i64 = db
+        .query_row(
+            "SELECT count(*) FROM message WHERE id>? AND recipient_id=?",
+            rusqlite::params![after, old],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let recipient: i64 = db.query_row("SELECT count(*) FROM message WHERE id>? AND recipient_id=? AND (body LIKE 'Landed T-%' OR body LIKE 'ConsensFlow stopped while it was landing T-%')", rusqlite::params![after,new], |row| row.get(0)).unwrap();
+    assert_eq!(removed, 0, "no new note to the removed owner");
+    assert!(
+        recipient >= if recovery { 2 } else { 1 },
+        "current owner receives landing and recovery notices"
+    );
+}
+
+fn t2560_removed_owner_proven(startup: bool) {
+    let w = world();
+    let (f, _, x) = feature_with_two_commits(&w);
+    w.look(LEAD, f).unwrap();
+    w.context.copies.fail_after_marked_merge.set(true);
+    assert_eq!(w.land(LEAD, f).unwrap_err().0, "landing-unverified");
+    let (old, new, after) = t2560_remove_owner(&w, f);
+    assert_eq!(w.land(LEAD, f).unwrap_err().0, "lead-removed");
+    let before = w.context.copies.asked.borrow().len();
+    if startup {
+        let d = Rc::clone(&w.context.dispatcher);
+        w.context
+            .run(async move { d.tell_stopped_accepts().await })
+            .unwrap();
+    } else {
+        w.land(OTHER, f).unwrap();
+    }
+    let ledger = w.context.ledger.borrow();
+    let db = ledger.sqlite();
+    let by: i64 = db
+        .query_row("SELECT by_id FROM feature_landing", [], |row| row.get(0))
+        .unwrap();
+    let pending: i64 = db
+        .query_row("SELECT count(*) FROM landing_attempt", [], |row| row.get(0))
+        .unwrap();
+    drop(ledger);
+    assert_eq!(by, old);
+    assert_eq!(pending, 0);
+    assert_eq!(w.busy(), 0);
+    assert_eq!(head(&w.repo), x);
+    assert!(!w.context.copies.asked.borrow()[before..]
+        .iter()
+        .any(|(_, args)| args.iter().any(|arg| arg == "--ff-only")));
+    t2560_assert_notice_recipients(&w, old, new, after, startup);
+}
+
+#[test]
+fn t2560_removed_owner_successor_retry_proven() {
+    t2560_removed_owner_proven(false);
+}
+
+#[test]
+fn t2560_removed_owner_startup_recovers_proven() {
+    t2560_removed_owner_proven(true);
+}
+
+#[test]
+fn t2560_removed_owner_unlanded_recovery_notifies_successor() {
+    let w = world();
+    let (f, _, _) = feature_with_two_commits(&w);
+    w.look(LEAD, f).unwrap();
+    w.context
+        .ledger
+        .borrow_mut()
+        .begin_landing(w.project.id, f, LEAD, false)
+        .unwrap();
+    let (old, new, after) = t2560_remove_owner(&w, f);
+    let before = bytes(&w.repo);
+    let start = w.context.copies.asked.borrow().len();
+    let d = Rc::clone(&w.context.dispatcher);
+    w.context
+        .run(async move { d.tell_stopped_accepts().await })
+        .unwrap();
+    assert_eq!(bytes(&w.repo), before);
+    assert_eq!(w.busy(), 0);
+    assert!(w.landings(f).is_empty());
+    assert!(!w.context.copies.asked.borrow()[start..]
+        .iter()
+        .any(|(_, args)| args.iter().any(|arg| arg == "--ff-only")));
+    t2560_assert_notice_recipients(&w, old, new, after, false);
+    let ledger = w.context.ledger.borrow();
+    let reason: String = ledger.sqlite().query_row(
+        "SELECT body FROM message WHERE id>? AND recipient_id=? AND body LIKE 'ConsensFlow stopped while it was landing T-%'",
+        rusqlite::params![after, new], |row| row.get(0),
+    ).unwrap();
+    assert!(reason.contains("must look again"));
+    assert!(!reason.contains("was removed"));
+}
+
+#[test]
+fn t2560_removed_owner_indeterminate_recovery_notifies_successor() {
+    let w = world();
+    let (f, _, x) = feature_with_two_commits(&w);
+    w.look(LEAD, f).unwrap();
+    w.context.copies.omit_marked_action.set(true);
+    assert_eq!(w.land(LEAD, f).unwrap_err().0, "landing-unverified");
+    let (old, new, after) = t2560_remove_owner(&w, f);
+    let d = Rc::clone(&w.context.dispatcher);
+    w.context
+        .run(async move { d.tell_stopped_accepts().await })
+        .unwrap();
+    assert_eq!(head(&w.repo), x);
+    assert_eq!(w.busy(), 1);
+    assert!(w.landings(f).is_empty());
+    t2560_assert_notice_recipients(&w, old, new, after, false);
+}
+
+#[test]
+fn t2560_removed_owner_notice_falls_back_to_active_overseer() {
+    for state in ["proven", "indeterminate", "no-attempt", "no-chief"] {
+        let w = world();
+        let (f, _, x) = feature_with_two_commits(&w);
+        w.look(LEAD, f).unwrap();
+        if state == "no-attempt" || state == "no-chief" {
+            w.context
+                .ledger
+                .borrow_mut()
+                .begin_landing(w.project.id, f, LEAD, false)
+                .unwrap();
+            w.context
+                .ledger
+                .borrow()
+                .sqlite()
+                .execute("DELETE FROM landing_attempt", [])
+                .unwrap();
+        } else {
+            if state == "proven" {
+                w.context.copies.fail_after_marked_merge.set(true);
+            } else {
+                w.context.copies.omit_marked_action.set(true);
+            }
+            assert_eq!(w.land(LEAD, f).unwrap_err().0, "landing-unverified");
+        }
+        let (old, absent, after) = t2560_remove_owner(&w, f);
+        let chief: i64 = w
+            .context
+            .ledger
+            .borrow()
+            .sqlite()
+            .query_row(
+                "SELECT id FROM participant WHERE project_id=? AND handle='chief'",
+                [w.project.id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        w.context
+            .ledger
+            .borrow()
+            .sqlite()
+            .execute(
+                "UPDATE participant SET left_at='2026-12-04T15:00:00.000Z' WHERE id=?",
+                [absent],
+            )
+            .unwrap();
+        let recipient = if state == "no-chief" {
+            let ledger = w.context.ledger.borrow();
+            let db = ledger.sqlite();
+            db.execute(
+                "UPDATE participant SET left_at='2026-12-04T15:00:00.000Z' WHERE id=?",
+                [chief],
+            )
+            .unwrap();
+            db.query_row(
+                "SELECT id FROM participant WHERE project_id=? AND handle='human'",
+                [w.project.id],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+        } else {
+            chief
+        };
+        let d = Rc::clone(&w.context.dispatcher);
+        w.context
+            .run(async move { d.tell_stopped_accepts().await })
+            .unwrap();
+        let ledger = w.context.ledger.borrow();
+        let db = ledger.sqlite();
+        let routed: i64 = db.query_row("SELECT count(*) FROM message WHERE id>? AND recipient_id=? AND (body LIKE 'Landed T-%' OR body LIKE 'ConsensFlow stopped while it was landing T-%')", rusqlite::params![after,recipient], |row| row.get(0)).unwrap();
+        let dead: i64 = db
+            .query_row(
+                "SELECT count(*) FROM message WHERE id>? AND recipient_id IN (?,?)",
+                rusqlite::params![after, old, absent],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(routed > 0, "{state} reaches the active overseer");
+        if state == "no-chief" {
+            assert_eq!(routed, 1, "the human is not notified twice");
+        }
+        assert_eq!(dead, 0, "{state} must not notify a removed participant");
+        drop(ledger);
+        if state == "proven" {
+            assert_eq!(head(&w.repo), x);
+            assert_eq!(w.busy(), 0);
+            assert_eq!(w.landings(f).len(), 1);
+        } else if state == "indeterminate" {
+            assert_eq!(head(&w.repo), x);
+            assert_eq!(w.busy(), 1);
+            assert!(w.landings(f).is_empty());
+        } else {
+            assert_eq!(w.busy(), 0);
+            assert!(w.landings(f).is_empty());
+        }
+    }
+}

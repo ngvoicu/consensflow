@@ -18,6 +18,14 @@ impl Ledger {
     ) -> Result<ToLook, LedgerError> {
         copies::land::to_land(&self.store, project, number, by)
     }
+    /// Active current owner, if one may authorize a recovered Git write.
+    pub fn landing_recovery_owner(
+        &self,
+        project: i64,
+        number: i64,
+    ) -> Result<Option<String>, LedgerError> {
+        copies::land::recovery_owner(&self.store, project, number)
+    }
     /// An existing landing, after checking the caller currently owns the feature.
     pub fn pending_landing_for_owner(
         &self,

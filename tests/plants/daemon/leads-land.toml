@@ -66,12 +66,12 @@ replace = "            if kind == \"accept\" {"
 
 [[plant]]
 name = "leads land: a landing a stop left marked is never told"
-meant = "a_stop_in_the_middle_of_a_landing_is_told_once_to_the_person_and_the_owner_and_keeps_the_look"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "a_stop_in_the_middle_of_a_landing_is_told_once_to_the_person_and_the_owner_and_keeps_the_look"]]
+meant = "t2560_removed_owner_startup_recovers_proven"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "t2560_removed_owner_startup_recovers_proven"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/copies/accept.rs"
-find = "SELECT * FROM copy WHERE busy IN ('accept', 'land') ORDER BY id"
-replace = "SELECT * FROM copy WHERE busy = 'accept' ORDER BY id"
+find = "SELECT id FROM copy WHERE busy IN ('accept', 'land') ORDER BY id"
+replace = "SELECT id FROM copy WHERE busy = 'accept' ORDER BY id"
 
 [[plant]]
 name = "leads land: a stop's note of a landing does not reach its owner"
@@ -402,3 +402,48 @@ runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher"
 file = "crates/cf-ledger/src/copies/land.rs"
 find = "    Ok(Some((copy(store, id)?, attempt)))"
 replace = "    if attempt.owner != by { return Err(LedgerError::refused_with(\"not-owner\", \"the pending landing belongs to another owner\", 409)); }\n    Ok(Some((copy(store, id)?, attempt)))"
+
+[[plant]]
+name = "leads land: removed historical owner cannot receive landing credit"
+meant = "t2560_removed_owner_successor_retry_proven"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "t2560_removed_owner_successor_retry_proven"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies/land.rs"
+find = "store.retained_participant_by_handle(landed.project, &attempt.owner)?"
+replace = "store.participant_by_handle(landed.project, &attempt.owner)?"
+
+[[plant]]
+name = "leads land: landing note is sent to removed author"
+meant = "t2560_removed_owner_successor_retry_proven"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "t2560_removed_owner_successor_retry_proven"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies/land.rs"
+find = "                to: recipient.id,"
+replace = "                to: owner.id,"
+
+[[plant]]
+name = "leads land: recovery notice goes to removed historical author"
+meant = "t2560_removed_owner_startup_recovers_proven"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "t2560_removed_owner_startup_recovers_proven"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies/land.rs"
+find = "        let current = notice_recipient(store, &task)?.handle;"
+replace = "        let current = owner.to_owned();\n        let _ = task;"
+
+[[plant]]
+name = "leads land: removed current owner prevents overseer fallback"
+meant = "t2560_removed_owner_notice_falls_back_to_active_overseer"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "t2560_removed_owner_notice_falls_back_to_active_overseer"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies/land.rs"
+find = "        None => crate::features::overseer_of(store, task),"
+replace = "        None => crate::features::owner_of(store, task),"
+
+[[plant]]
+name = "leads land: a prior owner is checked as active for an unlanded retry"
+meant = "t2560_removed_owner_unlanded_recovery_notifies_successor"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "t2560_removed_owner_unlanded_recovery_notifies_successor"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/land.rs"
+find = "            if current.as_deref() != Some(by) {"
+replace = "            if false && current.as_deref() != Some(by) {"

@@ -14,7 +14,7 @@ use crate::model::LedgerError;
 use crate::queue::{queue, send, withdraw, Queued, Sent};
 use crate::store::Store;
 use crate::tasks::{require_task_state, task_by_id};
-use crate::views::TaskRow;
+use crate::views::{ParticipantRow, TaskRow};
 use cf_proto::ledger::{MessageView, TaskView};
 
 /// The reason that marks a landing held at the gate: a note of the owner's to itself, which
@@ -179,6 +179,32 @@ pub(crate) fn to_land(
     let (_, copy) = feature_of_owner(store, project, number, by, "land it")?;
     let carried = carried_into(store, &copy)?;
     Ok(ToLook { copy, carried })
+}
+
+/// A feature's active current owner, if its assignee is still present.
+fn active_owner(store: &Store, task: &TaskRow) -> Result<Option<ParticipantRow>, LedgerError> {
+    let Some(id) = task.assignee_id else {
+        return Ok(None);
+    };
+    let owner = store.participant_row(id)?;
+    Ok(owner.left_at.is_none().then_some(owner))
+}
+
+/// No unattended recovery may start a Git write for an absent or former owner.
+pub(crate) fn recovery_owner(
+    store: &Store,
+    project: i64,
+    number: i64,
+) -> Result<Option<String>, LedgerError> {
+    let task = feature_row(store, project, number)?;
+    Ok(active_owner(store, &task)?.map(|owner| owner.handle))
+}
+
+fn notice_recipient(store: &Store, task: &TaskRow) -> Result<ParticipantRow, LedgerError> {
+    match active_owner(store, task)? {
+        Some(owner) => Ok(owner),
+        None => crate::features::overseer_of(store, task),
+    }
 }
 
 /// A pending attempt is reconciled even if the feature is no longer eligible for a new one.
@@ -392,11 +418,12 @@ pub(crate) fn landed(store: &mut Store, landed: &Landed) -> Result<TaskView, Led
             ));
         }
         let task = feature_row(store, landed.project, landed.number)?;
-        let owner = store.participant_by_handle(landed.project, &landed.by)?;
         let attempt = attempt(store, landed.copy)?.ok_or_else(|| LedgerError::refused_with("not-marked", "the landing has no recorded attempt", 409))?;
         if attempt.owner != landed.by || attempt.look.head != landed.head || attempt.look.target != landed.target_was || attempt.look.branch != landed.branch {
             return Err(LedgerError::refused_with("not-marked", "the landing does not match its recorded attempt", 409));
         }
+        let owner = store.retained_participant_by_handle(landed.project, &attempt.owner)?;
+        let recipient = notice_recipient(store, &task)?;
         let at = store.at();
         store.db.execute(
             "INSERT INTO feature_landing (feature_id, head, branch, target_was, by_id, at)
@@ -422,8 +449,8 @@ pub(crate) fn landed(store: &mut Store, landed: &Landed) -> Result<TaskView, Led
             store,
             landed.project,
             &Queued {
-                to: owner.id,
-                from: Some(owner.id),
+                to: recipient.id,
+                from: (owner.id == recipient.id).then_some(owner.id),
                 kind: "note",
                 task_id: Some(task.id),
                 body: &format!(
@@ -432,7 +459,7 @@ pub(crate) fn landed(store: &mut Store, landed: &Landed) -> Result<TaskView, Led
                     short(&landed.target_was),
                     short(&landed.head)
                 ),
-                from_window: true,
+                from_window: owner.id == recipient.id,
                 ..Queued::default()
             },
         )?;
@@ -599,7 +626,7 @@ pub(crate) fn tell_owner(
 ) -> Result<(), LedgerError> {
     store.write(|store| {
         let task = feature_row(store, project, number)?;
-        let owner = crate::features::owner_of(store, &task)?.handle;
+        let owner = notice_recipient(store, &task)?.handle;
         send(
             store,
             project,
@@ -623,7 +650,11 @@ pub(crate) fn tell_recovery(
     words: &str,
 ) -> Result<(), LedgerError> {
     store.write(|store| {
-        for recipient in ["human", owner] {
+        // The attempt's author must still exist, though removal retains it as historical data.
+        store.retained_participant_by_handle(project, owner)?;
+        let task = feature_row(store, project, number)?;
+        let current = notice_recipient(store, &task)?.handle;
+        for recipient in ["human", current.as_str()] {
             send(
                 store,
                 project,
@@ -635,7 +666,7 @@ pub(crate) fn tell_recovery(
                     ..Sent::default()
                 },
             )?;
-            if owner == "human" {
+            if current == "human" {
                 break;
             }
         }
@@ -657,7 +688,7 @@ pub(crate) fn tell_stopped_landing(
     };
     let project = row.project_id;
     let task = feature_row(store, project, number)?;
-    let owner = crate::features::owner_of(store, &task)?.handle;
+    let owner = notice_recipient(store, &task)?.handle;
     let body = format!(
         "ConsensFlow stopped while it was landing T-{number} on the project's branch. What the start saw, and git may still have been running then: in T-{number}'s folder, {copy_seen}; in the project's folder, {target_seen}. No recorded attempt proves who moved the branch. Nothing was repaired or credited; inspect the folders and look again before landing."
     );

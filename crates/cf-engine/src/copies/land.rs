@@ -677,6 +677,16 @@ impl Dispatcher {
         // Today's eligibility is relevant only if Git still needs to be run. A completed
         // landing is a historical fact even if its feature was cancelled in the meantime.
         let carried = if recovering && !proven {
+            let current = self
+                .seams
+                .ledger
+                .borrow()
+                .landing_recovery_owner(project.id, number)?;
+            if current.as_deref() != Some(by) {
+                self.seams.ledger.borrow_mut().end_landing(copy.id)?;
+                self.changed();
+                return Err(self.refusal(number, "landing", refused("look-again", format!("T-{number}'s landing owner changed; the current owner must look again. Nothing landed"))));
+            }
             let eligible = self
                 .seams
                 .ledger
