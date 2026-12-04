@@ -8,7 +8,7 @@
 //! to its part as it is ported. Who holds the participant now is its [`Hold`].
 //! A part is borrowed for one reading or one change, never across a wait.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::chief_switch::PendingSwitch;
@@ -46,6 +46,9 @@ pub(crate) struct Record {
     /// What a macOS privacy dialog raised in the app's name for a process of its window
     /// holds it for (`privacy`).
     pub(crate) privacy: RefCell<PrivacyPart>,
+    /// Since when the passes have found it held by work of its own and gone on without its
+    /// step, and whether the log said so (`steps`, T-2542).
+    pub(crate) skipped: Cell<Option<(i64, bool)>>,
 }
 
 impl Record {
@@ -64,6 +67,7 @@ impl Record {
             relaunching: RefCell::new(None),
             dialog: RefCell::new(DialogWatch::default()),
             privacy: RefCell::new(PrivacyPart::default()),
+            skipped: Cell::new(None),
         })
     }
 }

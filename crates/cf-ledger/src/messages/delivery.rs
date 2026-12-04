@@ -1137,6 +1137,22 @@ pub(crate) fn delivery_begun_ms(
         .flatten())
 }
 
+/// The messages of project `project_id` handed to their window (`handed_at`) and not shown by
+/// its record since: each with the time it was handed over, in ms, oldest first (T-2542).
+pub(crate) fn handed_unshown(
+    store: &Store,
+    project_id: i64,
+) -> Result<Vec<(i64, i64)>, LedgerError> {
+    let mut statement = store.db.prepare(
+        "SELECT id, CAST(ROUND((julianday(handed_at) - 2440587.5) * 86400000.0) AS INTEGER)
+           FROM message
+          WHERE project_id = ? AND state = 'delivering' AND handed_at IS NOT NULL
+          ORDER BY id",
+    )?;
+    let rows = statement.query_map([project_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 /// Whether message `message_id` was ever given back to its queue for `reason` (a
 /// `delivery.retried` that says it), whatever gave it back after. The engine words a
 /// paste by it: one a start gave back though its window took it is sent again saying

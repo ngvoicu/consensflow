@@ -2236,6 +2236,32 @@ test('shows why resume words wait on the task card and in its drawer', async ({ 
   await expect(drawer).not.toContainText('background agent')
 })
 
+test('says on the card of a task whose window has not taken its brief what to do', async ({
+  page,
+}) => {
+  const data = model()
+  const lane = data.boards[1].lanes.find((l) => l.participant.handle === 'zeus')
+  lane.tasks.push(task(12, 'Continue the parser', 'queued', 'human', 'zeus', 1))
+  lane.untaken = {
+    task: 12,
+    words: 'its window has not taken its brief in 5 min: Reassign to start it fresh',
+  }
+  data.tasks['1:12'] = { ...lane.tasks.at(-1), messages: [] }
+  await open(page, data)
+
+  const card = page.locator('button.card[data-task="12"]')
+  const shots = process.env.CF_T2542_SHOTS
+  if (shots) {
+    mkdirSync(shots, { recursive: true })
+    await card.screenshot({ path: join(shots, 'card.png') })
+  }
+  await expect(card).toContainText(
+    'its window has not taken its brief in 5 min: Reassign to start it fresh',
+  )
+  await expect(card).toHaveAttribute('aria-label', /has not taken its brief in 5 min/)
+  await expect(page.locator('button.card[data-task="4"]')).not.toContainText('has not taken')
+})
+
 test('shows what a task on the board waits for, on its card and in its drawer', async ({
   page,
 }) => {

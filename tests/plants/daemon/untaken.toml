@@ -1,0 +1,63 @@
+# A message its window has not taken, told once by the pass from the ledger, and the pass that skips
+# a participant held by its own work for over a minute, said in the log (T-2542: iym's T-212's brief sat
+# twelve minutes in a Claude Code window that never showed it, and three messages whose windows could not
+# be read sat for hours after a restart, with nothing said to anyone). What stands against a notice that
+# never fires, one that fires on a delivery that arrived or a task the person paused, and a log line that
+# never comes: the cases of `crates/cf-engine/tests/dispatcher/untaken.rs`, and the ledger's list of what
+# was handed and not shown (`crates/cf-ledger/tests/receipt/handed.rs`).
+#
+# Every name holds `untaken`, so `npm run plants:daemon -- "untaken"` runs them all.
+
+[run]
+untaken = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "untaken::"]
+untaken-ledger = ["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "handed::the_messages_handed_and_not_shown"]
+
+[[plant]]
+name = "untaken: the pass never tells of a message its window has not taken"
+meant = "a_brief_handed_over_that_its_window_never_shows_is_told_once_to_the_chief_that_gave_it"
+runs = ["untaken"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = '''        self.tell_untaken(&projects)?;'''
+replace = '''        let _ = &projects;'''
+
+[[plant]]
+name = "untaken: a delivery that arrived is told of as untaken"
+meant = "the_messages_handed_and_not_shown_are_those_on_their_way_since_their_hand_over"
+runs = ["untaken-ledger", "untaken"]
+
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/delivery.rs"
+find = '''          WHERE project_id = ? AND state = 'delivering' AND handed_at IS NOT NULL'''
+replace = '''          WHERE project_id = ? AND state IN ('delivering', 'delivered') AND handed_at IS NOT NULL'''
+
+[[plant]]
+name = "untaken: a task the person paused is told of as untaken"
+meant = "a_brief_its_window_takes_in_time_or_whose_task_the_person_paused_is_told_of_by_nobody"
+runs = ["untaken"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/untaken.rs"
+find = '''                    !matches!(task.state.as_str(), "queued" | "working")'''
+replace = '''                    !matches!(task.state.as_str(), "queued" | "working" | "paused")'''
+
+[[plant]]
+name = "untaken: a window that cannot be read is never told of"
+meant = "a_message_whose_window_cannot_be_read_for_five_minutes_is_told_once"
+runs = ["untaken"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/untaken.rs"
+find = '''        if unread {'''
+replace = '''        if unread && false {'''
+
+[[plant]]
+name = "untaken: the log never says a pass skipped a participant held by its own work"
+meant = "a_pass_that_skips_a_participant_its_own_work_has_held_for_a_minute_says_so_once"
+runs = ["untaken"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/steps.rs"
+find = '''        if told || now - since <= SKIPPED_TOLD_MS {'''
+replace = '''        if told || now - since <= SKIPPED_TOLD_MS || since <= now {'''
