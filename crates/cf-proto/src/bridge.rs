@@ -9,6 +9,9 @@ use serde_json::{json, Value};
 /// The protocol a frame speaks; a frame of any other version is refused.
 pub const PROTOCOL_VERSION: u8 = 1;
 
+/// The shared host-daemon frame ceiling, excluding its newline.
+pub const HOST_DAEMON_MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
+
 /// One line on the bridge. `kind` is `req`, `res` or `evt`; anything else
 /// makes the frame malformed, which [`Frame::is_well_formed`] tells.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]

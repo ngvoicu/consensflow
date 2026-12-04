@@ -376,6 +376,10 @@ async fn run(
         .borrow_mut()
         .suspend_for_restart()
         .map_err(|failed| at_start(&ledger_file, failed))?;
+    ledger
+        .borrow_mut()
+        .retire_idle_sessions(&[])
+        .map_err(|failed| at_start(&ledger_file, failed))?;
     // What a harness listed in an earlier life of this daemon is no record of what it lists
     // now: a submission is checked against a list read in this one (A4-28).
     ledger

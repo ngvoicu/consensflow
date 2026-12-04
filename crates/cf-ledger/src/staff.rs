@@ -34,7 +34,7 @@ pub(crate) use quota::{hold_form, hold_kind, mark_back, mark_back_by, mark_out, 
 use sessions::close_session;
 pub(crate) use sessions::{
     bring_back, can_continue, end_session, follow_up_session, has_task_in_hand, require_free,
-    start_session, undecided_results, Giving,
+    retire_idle_session, retire_idle_sessions, start_session, undecided_results, Giving,
 };
 pub(crate) use vacation::{
     bring_back as return_from_vacation, release_unopened, send as send_on_vacation,

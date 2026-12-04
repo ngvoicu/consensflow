@@ -929,6 +929,38 @@ impl Dispatcher {
     pub async fn pass(self: &Rc<Self>) -> Result<(), EngineError> {
         let _burst = self.stalls.begin_burst();
         self.resume_held()?;
+        // No await separates the window snapshot from the ledger write: a launch or
+        // close cannot begin between them on the engine's thread.
+        let protected: Vec<i64> = {
+            let records = self.records.borrow();
+            let leaving = self.leaving.borrow();
+            records
+                .values()
+                .chain(leaving.iter())
+                .filter_map(|record| {
+                    let window = record.window.borrow();
+                    (record.hold.held()
+                        || record.exits.get() != 0
+                        || window.pane.is_some()
+                        || window.opening.is_some()
+                        || window.coming.is_some()
+                        || window.failed_resume_window.is_some()
+                        || window.window.is_some()
+                        || window.abandoned.is_some()
+                        || window.retiring
+                        || !window.killing.is_empty())
+                    .then_some(record.id)
+                })
+                .collect()
+        };
+        let retired = self
+            .seams
+            .ledger
+            .borrow_mut()
+            .retire_idle_sessions(&protected)?;
+        if retired > 0 {
+            self.changed();
+        }
         let listed = self.seams.ledger.borrow().projects()?;
         let mut projects = Vec::with_capacity(listed.len());
         for project in listed {
@@ -1153,6 +1185,7 @@ impl Dispatcher {
             // The host's word on a window the engine's own close settled already.
             return self.heard_exit(pane, &shown);
         };
+        let _exit_guard = crate::record::ExitGuard::new(&record);
         let conversation = record.window.borrow().conversation;
         record.window.borrow_mut().last_exit = Some((pane.clone(), conversation));
         // Still opening: its launch takes the exit once it has the window.
@@ -1600,6 +1633,27 @@ impl Dispatcher {
                 };
                 self.tell_left_running(&project, given.as_ref(), left, shown.possibly_left())?;
             }
+        }
+        // The exit has finished settling. Do not retire a later window or an
+        // operation which took the record while this exit awaited its work.
+        let closed_and_free = {
+            let window = record.window.borrow();
+            !record.hold.held()
+                && record.exits.get() == 1
+                && window.pane.is_none()
+                && window.opening.is_none()
+                && window.coming.is_none()
+                && window.failed_resume_window.is_none()
+                && window.window.is_none()
+                && window.abandoned.is_none()
+                && !window.retiring
+                && window.killing.is_empty()
+        };
+        if closed_and_free {
+            self.seams
+                .ledger
+                .borrow_mut()
+                .retire_idle_session(record.id)?;
         }
         self.changed();
         Ok(())

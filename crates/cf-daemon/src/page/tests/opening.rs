@@ -614,3 +614,104 @@ async fn a_project_opened_with_a_member_whose_roles_have_no_tier_keeps_it_in_the
         })
         .await;
 }
+
+#[tokio::test]
+async fn project_list_does_not_repeat_worker_sessions() {
+    LocalSet::new()
+        .run_until(async {
+            let held = asked();
+            held.rig.kit.pool_task(held.existing, "worker", "A task");
+            held.rig.kit.pass().unwrap();
+            held.rig.kit.pass().unwrap();
+            let project = held
+                .rig
+                .kit
+                .ledger
+                .borrow()
+                .project(held.existing)
+                .unwrap()
+                .unwrap();
+            assert!(project.participants.iter().any(|p| p.member_id.is_some()));
+            let listed = ask(&held.app, "projects.list", json!({})).await;
+            let participants = listed["projects"][0]["participants"].as_array().unwrap();
+            assert_eq!(
+                participants.len(),
+                project
+                    .participants
+                    .iter()
+                    .filter(|p| p.member_id.is_none())
+                    .count()
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn large_board_fits_the_bridge_and_startup_retirement_heals_old_sessions() {
+    use cf_bridge::local::BridgeBuilder;
+    use cf_proto::bridge::Role;
+    LocalSet::new().run_until(async {
+        let held = asked();
+        {
+            let ledger = held.rig.kit.ledger.borrow();
+            let db = ledger.sqlite();
+            db.execute_batch(&format!("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 1100)
+                INSERT INTO participant (project_id, handle, role, roles, harness, model, model_name, tier, member_id, created_at)
+                SELECT p.project_id, 'session-' || printf('%0128d', n.i), 'worker', p.roles, p.harness, p.model, p.model_name, p.tier, p.id, 'now'
+                FROM participant p CROSS JOIN n WHERE p.project_id = {} AND p.handle = 'zeus'", held.existing)).unwrap();
+        }
+        async fn pair(held: &Asked, limit: usize) -> (Bridge, Bridge) {
+            let (left, right) = tokio::io::duplex(256 * 1024);
+            let (input, output) = tokio::io::split(left);
+            let (other_input, other_output) = tokio::io::split(right);
+            let builder = if limit == 16 * 1024 * 1024 {
+                crate::host::daemon_bridge(&held.rig.spawn)
+            } else {
+                BridgeBuilder::new(Role::Daemon).max_frame_bytes(limit)
+            };
+            let (daemon, daemon_work) = builder.connect(input, output);
+            let (app, app_work) = BridgeBuilder::new(Role::Host).max_frame_bytes(limit).connect(other_input, other_output);
+            tokio::task::spawn_local(daemon_work);
+            tokio::task::spawn_local(app_work);
+            register(&daemon, &held.rig.page, &held.rig.spawn);
+            (daemon, app)
+        }
+        let (_old_daemon, old_app) = pair(&held, 1024 * 1024).await;
+        let old = ask(&old_app, "board.get", json!({"project":held.existing})).await;
+        assert_eq!(old["error"], "too-large", "{old}");
+        let (_new_daemon, new_app) = pair(&held, 16 * 1024 * 1024).await;
+        let large = ask(&new_app, "board.get", json!({"project":held.existing})).await;
+        assert_eq!(large["ok"], true);
+        assert_eq!(large["board"]["project"]["participants"].as_array().unwrap().len(), 1103);
+        assert_eq!(held.rig.kit.ledger.borrow_mut().retire_idle_sessions(&[]).unwrap(), 1100);
+        let small = ask(&new_app, "board.get", json!({"project":held.existing})).await;
+        assert_eq!(small["ok"], true);
+        assert_eq!(small["board"]["project"]["participants"].as_array().unwrap().len(), 3);
+    }).await;
+}
+
+#[tokio::test]
+async fn project_list_stays_small_across_projects_with_many_sessions() {
+    LocalSet::new().run_until(async {
+        let held = asked();
+        for number in 0..4 {
+            let project = held.rig.kit.ledger.borrow_mut().create_project(&cf_ledger::NewProject {
+                directory: format!("/work/extra-{number}"), name: format!("extra-{number}"),
+                chief: cf_ledger::NewChief { harness: "claude-code".into(), model: Some("fake".into()), effort: None, model_name: None },
+                staff: vec![cf_ledger::NewMember { model: Some("fake".into()), effort: None, model_name: Some("zeus".into()), harness: "claude-code".into(), designer: false, roles: vec!["worker".into()], tier: "standard".into() }],
+                gate: false, wake_up: None, specs: None, staff_rules: None, compaction: None, advisor_tool: false, prompt_suggestion: false, own_hands: false,
+            }).unwrap();
+            let ledger = held.rig.kit.ledger.borrow();
+            ledger.sqlite().execute_batch(&format!("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 1000)
+                INSERT INTO participant (project_id, handle, role, roles, harness, model, model_name, tier, member_id, created_at)
+                SELECT p.project_id, 'session-' || n.i, 'worker', p.roles, p.harness, p.model, p.model_name, p.tier, p.id, 'now'
+                FROM participant p CROSS JOIN n WHERE p.project_id = {} AND p.member_id IS NULL AND p.role = 'worker'", project.id)).unwrap();
+        }
+        let listed = ask(&held.app, "projects.list", json!({})).await;
+        assert_eq!(listed["ok"], true);
+        let projects = listed["projects"].as_array().unwrap();
+        assert_eq!(projects.len(), 5);
+        assert!(projects.iter().all(|project| project["participants"].as_array().unwrap().len() == 3));
+        assert!(serde_json::to_vec(&listed).unwrap().len() < 30_000);
+    }).await;
+}

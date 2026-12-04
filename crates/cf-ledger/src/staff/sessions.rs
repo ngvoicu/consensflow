@@ -432,6 +432,48 @@ pub(super) fn close_session(
     )
 }
 
+/// Retire sessions with no live work or window, keeping their conversations for follow-ups.
+/// The caller must protect every open window and every window operation in flight.
+pub(crate) fn retire_idle_sessions(
+    store: &mut Store,
+    protected: &[i64],
+) -> Result<usize, LedgerError> {
+    retire_idle_sessions_matching(store, protected, None)
+}
+
+/// The same check for one window after its exit has completely settled.
+pub(crate) fn retire_idle_session(store: &mut Store, id: i64) -> Result<bool, LedgerError> {
+    Ok(retire_idle_sessions_matching(store, &[], Some(id))? != 0)
+}
+
+fn retire_idle_sessions_matching(
+    store: &mut Store,
+    protected: &[i64],
+    only: Option<i64>,
+) -> Result<usize, LedgerError> {
+    store.write(|store| {
+        let ids = store.db.prepare(
+            "SELECT p.id FROM participant p
+             WHERE p.member_id IS NOT NULL AND p.left_at IS NULL AND (?1 IS NULL OR p.id = ?1)
+               AND NOT EXISTS (SELECT 1 FROM task t WHERE t.assignee_id = p.id AND t.deleted_at IS NULL)
+               AND NOT EXISTS (SELECT 1 FROM task t WHERE t.assignee_id = p.id
+                   AND t.state IN ('open','queued','working','waiting','paused','done'))
+               AND NOT EXISTS (SELECT 1 FROM message m WHERE m.recipient_id = p.id
+                   AND m.state IN ('queued','delivering','gated'))
+               AND NOT EXISTS (SELECT 1 FROM question_holding h WHERE h.participant_id = p.id AND h.closed = 0)
+               AND NOT EXISTS (SELECT 1 FROM copy c WHERE c.id = p.copy_id AND c.busy IS NOT NULL)"
+        )?.query_map([only], |row| row.get::<_, i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let protected: std::collections::HashSet<_> = protected.iter().copied().collect();
+        let mut retired = 0;
+        for id in ids.into_iter().filter(|id| !protected.contains(id)) {
+            let session = store.participant_row(id)?;
+            close_session(store, &session, "finished and idle", true)?;
+            retired += 1;
+        }
+        Ok(retired)
+    })
+}
+
 /// A session is the human's to delete: it leaves the board, its lane folding
 /// into its member's, and its conversation is kept, so a follow-up (`--after`,
 /// a reopen) brings it back while its member is on the staff. One still

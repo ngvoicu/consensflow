@@ -32,6 +32,11 @@ impl Ledger {
         projects::projects(&self.store)
     }
 
+    /// Projects for the page menu; sessions are read with their boards instead.
+    pub fn projects_without_sessions(&self) -> Result<Vec<ProjectView>, LedgerError> {
+        projects::projects_without_sessions(&self.store)
+    }
+
     /// Opens or suspends a project by hand: `open` or `suspended`.
     pub fn set_project_state(&mut self, id: i64, state: &str) -> Result<ProjectView, LedgerError> {
         projects::set_project_state(&mut self.store, id, state)

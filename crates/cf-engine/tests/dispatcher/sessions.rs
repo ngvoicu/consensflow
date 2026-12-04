@@ -226,3 +226,90 @@ fn continues_a_finished_tasks_session_with_after_the_same_window_comes_back_on_i
         "continues a finished task's session with --after: the same window comes back on its conversation",
     );
 }
+
+#[test]
+fn a_closed_session_retires_after_its_last_finished_card_is_deleted_and_can_continue() {
+    let context = Context::new();
+    let tiers = finished(&context);
+    let project = tiers.project.id;
+    let handle = tiers.assignee(1);
+    let id = tiers.id(&handle);
+    let before = context
+        .ledger
+        .borrow()
+        .current_conversation(id)
+        .unwrap()
+        .unwrap()
+        .id;
+    context
+        .ledger
+        .borrow_mut()
+        .accept_task(project, 1, "chief")
+        .unwrap();
+    context.pass().unwrap();
+    assert!(
+        tiers.participant(&handle).is_some(),
+        "accepted card keeps the session"
+    );
+    context
+        .ledger
+        .borrow_mut()
+        .delete_tasks(project, &[1])
+        .unwrap();
+    context.pass().unwrap();
+    assert!(
+        tiers.participant(&handle).is_none(),
+        "deleting the last card retires the closed session"
+    );
+    assert_eq!(
+        context
+            .ledger
+            .borrow()
+            .current_conversation(id)
+            .unwrap()
+            .unwrap()
+            .id,
+        before
+    );
+    context.create_task(
+        project,
+        NewTask {
+            from: "chief".to_owned(),
+            after: Some(1),
+            body: "Continue".to_owned(),
+            ..NewTask::default()
+        },
+    );
+    assert!(
+        tiers.participant(&handle).is_some(),
+        "follow-up brings it back"
+    );
+}
+
+#[test]
+fn deleting_the_last_card_keeps_an_open_window_until_it_exits() {
+    let context = Context::new();
+    let tiers = finished(&context);
+    let project = tiers.project.id;
+    let handle = tiers.assignee(1);
+    let id = tiers.id(&handle);
+    context
+        .ledger
+        .borrow_mut()
+        .accept_task(project, 1, "chief")
+        .unwrap();
+    context.open_window(project, &handle).unwrap();
+    context
+        .ledger
+        .borrow_mut()
+        .delete_tasks(project, &[1])
+        .unwrap();
+    context.pass().unwrap();
+    assert!(tiers.participant(&handle).is_some());
+    assert!(context.dispatcher.pane(id).is_some());
+    context.exit(&handle);
+    assert!(
+        tiers.participant(&handle).is_none(),
+        "exit of its last window retires it without waiting for another pass"
+    );
+}
