@@ -828,6 +828,30 @@ fn approval_of_an_earlier_look_never_lands_a_later_look() {
     world.context.close();
 }
 
+fn feature_with_two_commits(world: &World) -> (i64, String, String) {
+    let (feature, folder) = world.feature(LEAD);
+    write(&folder, "src/a.rs", "first\n");
+    let middle = commit(&folder, "first");
+    write(&folder, "src/a.rs", "second\n");
+    let end = commit(&folder, "second");
+    (feature, middle, end)
+}
+
+#[test]
+fn a_landing_rechecks_the_target_after_its_earlier_git_checks() {
+    let world = world();
+    let (feature, middle, _) = feature_with_two_commits(&world);
+    world.look(LEAD, feature).unwrap();
+    *world.context.copies.advance_after_sparse.borrow_mut() = Some(middle.clone());
+    let (code, _) = world
+        .land(LEAD, feature)
+        .expect_err("the branch moved before the final check");
+    assert_eq!(code, "look-again");
+    assert_eq!(main_head(&world), middle);
+    assert!(world.landings(feature).is_empty());
+    world.context.close();
+}
+
 #[test]
 fn with_approval_on_a_landing_is_held_then_lands_once_approved() {
     let world = world_gated(true);

@@ -355,6 +355,20 @@ pub(crate) async fn land(
             ),
         ));
     }
+    // Nothing that asks Git comes between these last reads and the merge. Git itself
+    // can still race a person's checkout after the reads; verify the transition afterwards.
+    let checkout = checked_out(git, main).await.map_err(&unread)?;
+    let target_at_merge = git.read(main, &["rev-parse", &b]).await.map_err(&unread)?;
+    let feature_at_merge = git
+        .read(main, &["rev-parse", &format!("refs/heads/{branch}")])
+        .await
+        .map_err(&unread)?;
+    if checkout.as_deref() != Some(b.as_str()) || target_at_merge != h || feature_at_merge != x {
+        return Err(refused(
+            "look-again",
+            format!("a branch or the project's checkout moved since you looked at T-{number}: {again}. Nothing landed"),
+        ));
+    }
     let merged = git
         .change_waited(
             main,

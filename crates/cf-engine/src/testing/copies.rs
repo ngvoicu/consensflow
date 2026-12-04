@@ -99,6 +99,7 @@ pub struct FakeCopies {
     pub asked: RefCell<Vec<(PathBuf, Vec<String>)>>,
     /// A git subcommand that answers with code 128 in place of running: a git that failed.
     pub broken: RefCell<Option<String>>,
+    pub advance_after_sparse: RefCell<Option<String>>,
 }
 
 impl FakeCopies {
@@ -132,6 +133,11 @@ impl CopyHost for FakeCopies {
             folder.to_path_buf(),
             args.iter().map(|arg| (*arg).to_owned()).collect(),
         ));
+        if args.contains(&"core.sparseCheckout") {
+            if let Some(head) = self.advance_after_sparse.borrow_mut().take() {
+                git(folder, &["merge", "--ff-only", &head]);
+            }
+        }
         let broken = self.broken.borrow().clone();
         let answer = if self.root.borrow().is_none() {
             Err("this test has no git".to_owned())
