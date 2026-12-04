@@ -108,6 +108,10 @@ runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher"
 file = "crates/cf-engine/src/copies/accept.rs"
 find = "                let half = changed != '.' || is_carried(&path, &plan.carried);"
 replace = "                let half = is_carried(&path, &plan.carried);"
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "    need_you.extend(staged_paths.intersection(&working_paths).cloned());"
+replace = "    let _ = staged_paths.intersection(&working_paths);"
 
 [[plant]]
 name = "leads accept: the target's branch moved after it was read is fast-forwarded"
