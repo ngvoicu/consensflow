@@ -17,8 +17,8 @@ use cf_ledger::{CopyRow, Landed, LandingPlan, Look, ToLook};
 use cf_proto::ledger::{FeatureLook, LookFile, MessageView, TaskView, UnderTask};
 
 use super::accept::{
-    checked_out, entries, is_carried, is_its_worktree, left_by_git, named, refused, under_way,
-    Entry, Refused, NEVER,
+    carried_changes, checked_out, entries, is_carried, is_its_worktree, left_by_git, named,
+    refused, under_way, Entry, Refused, NEVER,
 };
 use super::project_folder;
 use crate::dispatcher::Dispatcher;
@@ -314,14 +314,10 @@ pub(crate) async fn land(
     }
     // 3: no commit that would land touches a carried path, and the head's tree holds none.
     if !carried.is_empty() {
-        let range = format!("{h}..{x}");
-        let mut args = vec!["rev-list", "--full-history", range.as_str(), "--"];
-        args.extend(carried.iter().map(String::as_str));
-        let touched = git.read(main, &args).await.map_err(&unread)?;
-        let mut tree = vec!["ls-tree", "-r", "--name-only", "-z", x.as_str(), "--"];
-        tree.extend(carried.iter().map(String::as_str));
-        let held = git.names(main, &tree).await.map_err(&unread)?;
-        if !touched.is_empty() || !held.is_empty() {
+        let (touched, held) = carried_changes(git, main, &h, &x, carried)
+            .await
+            .map_err(&unread)?;
+        if touched || !held.is_empty() {
             let paths = if held.is_empty() {
                 carried.to_vec()
             } else {

@@ -55,6 +55,70 @@ pub(super) fn refused(kind: &'static str, words: impl Into<String>) -> Refused {
     }
 }
 
+/// Bound the encoded Windows command line, including conservative quoting space, for every
+/// carried-path check. The same check is used by a task accept and a feature landing.
+pub(super) async fn carried_changes(
+    git: Git<'_>,
+    folder: &Path,
+    base: &str,
+    head: &str,
+    paths: &[String],
+) -> Result<(bool, Vec<String>), git::Failed> {
+    const MAX_PATH_UNITS: usize = 20_000;
+    let mut batches: Vec<Vec<&str>> = Vec::new();
+    let mut batch = Vec::new();
+    let mut units = 0;
+    for path in paths {
+        // Windows quoting can double backslashes and quotes. Reserve the rest of the
+        // command line for the executable, fixed arguments, and their quoting.
+        let size = path
+            .encode_utf16()
+            .count()
+            .saturating_mul(2)
+            .saturating_add(3);
+        if size > MAX_PATH_UNITS {
+            return Err(git::Failed(
+                "a carried path is too long to pass to git".into(),
+            ));
+        }
+        if units + size > MAX_PATH_UNITS {
+            batches.push(std::mem::take(&mut batch));
+            units = 0;
+        }
+        batch.push(path.as_str());
+        units += size;
+    }
+    if !batch.is_empty() {
+        batches.push(batch);
+    }
+    let range = format!("{base}..{head}");
+    let mut touched = false;
+    let mut held = Vec::new();
+    for batch in batches {
+        let mut history = vec![
+            "--literal-pathspecs",
+            "rev-list",
+            "--full-history",
+            range.as_str(),
+            "--",
+        ];
+        history.extend_from_slice(&batch);
+        touched |= !git.read(folder, &history).await?.is_empty();
+        let mut tree = vec![
+            "--literal-pathspecs",
+            "ls-tree",
+            "-r",
+            "--name-only",
+            "-z",
+            head,
+            "--",
+        ];
+        tree.extend_from_slice(&batch);
+        held.extend(git.names(folder, &tree).await?);
+    }
+    Ok((touched, held))
+}
+
 /// Git could not answer: the accept stops, nothing changed by ConsensFlow.
 fn unread(number: i64) -> impl Fn(git::Failed) -> Refused {
     move |git::Failed(said)| {
@@ -315,21 +379,10 @@ pub(crate) async fn bring_in(
     };
     // f: no commit B would gain touches a carried path, and the candidate's tree holds none.
     if !plan.carried.is_empty() {
-        let range = format!("{h}..{candidate}");
-        let mut args = vec!["rev-list", "--full-history", range.as_str(), "--"];
-        args.extend(plan.carried.iter().map(String::as_str));
-        let touched = git.read(&copy, &args).await.map_err(&unread)?;
-        let mut tree = vec![
-            "ls-tree",
-            "-r",
-            "--name-only",
-            "-z",
-            candidate.as_str(),
-            "--",
-        ];
-        tree.extend(plan.carried.iter().map(String::as_str));
-        let held = git.names(&copy, &tree).await.map_err(&unread)?;
-        if !touched.is_empty() || !held.is_empty() {
+        let (touched, held) = carried_changes(git, &copy, &h, &candidate, &plan.carried)
+            .await
+            .map_err(&unread)?;
+        if touched || !held.is_empty() {
             let mut paths = held;
             if paths.is_empty() {
                 paths.clone_from(&plan.carried);

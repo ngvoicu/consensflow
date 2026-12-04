@@ -684,6 +684,124 @@ fn a_carried_file_in_the_features_history_its_own_or_a_brought_tasks_is_refused(
 }
 
 #[test]
+fn a_long_list_of_carried_paths_is_batched_for_windows_when_accepting() {
+    let world = world();
+    let (feature, _) = world.feature(LEAD);
+    let task = world.done_under(LEAD, feature, "worker.txt", "x\n");
+    let paths: Vec<String> = (0..300)
+        .map(|i| format!("carried/{i:04}-{}", "x".repeat(120)))
+        .collect();
+    let copy = world
+        .context
+        .ledger
+        .borrow()
+        .copies(world.project.id)
+        .unwrap()
+        .into_iter()
+        .find(|row| row.task_number == task)
+        .unwrap()
+        .id;
+    world
+        .context
+        .ledger
+        .borrow()
+        .sqlite()
+        .execute(
+            "UPDATE copy SET carried_ever = ? WHERE id = ?",
+            rusqlite::params![serde_json::to_string(&paths).unwrap(), copy],
+        )
+        .unwrap();
+    world
+        .context
+        .accept_task(world.project.id, task, LEAD, None)
+        .expect("the paths do not touch this change");
+    let words = world.context.copies.words();
+    for subcommand in ["rev-list", "ls-tree"] {
+        let calls: Vec<_> = words
+            .iter()
+            .filter(|args| {
+                args.iter().any(|s| s == subcommand) && args.iter().any(|s| paths.contains(s))
+            })
+            .collect();
+        assert!(!calls.is_empty());
+        let mut seen = Vec::new();
+        for args in calls {
+            let windows_units: usize = args
+                .iter()
+                .map(|arg| 2 * arg.encode_utf16().count() + 3)
+                .sum();
+            assert!(
+                windows_units < 30_000,
+                "{subcommand} has {windows_units} encoded units"
+            );
+            seen.extend(args.iter().filter(|arg| paths.contains(arg)).cloned());
+        }
+        assert_eq!(seen, paths);
+    }
+    world.context.close();
+}
+
+#[test]
+fn a_long_list_of_carried_paths_is_batched_for_windows_when_landing() {
+    let world = world();
+    let (feature, folder) = world.feature(LEAD);
+    write(&folder, "src/a.rs", "a\n");
+    git(&folder, &["add", "-A"]);
+    git(&folder, &["commit", "-qm", "a"]);
+    let paths: Vec<String> = (0..300)
+        .map(|i| format!("carried/{i:04}-{}", "x".repeat(120)))
+        .collect();
+    let copy = world
+        .context
+        .ledger
+        .borrow()
+        .copies(world.project.id)
+        .unwrap()
+        .into_iter()
+        .find(|row| row.task_number == feature)
+        .unwrap()
+        .id;
+    world
+        .context
+        .ledger
+        .borrow()
+        .sqlite()
+        .execute(
+            "UPDATE copy SET carried_ever = ? WHERE id = ?",
+            rusqlite::params![serde_json::to_string(&paths).unwrap(), copy],
+        )
+        .unwrap();
+    world.look(LEAD, feature).unwrap();
+    world
+        .land(LEAD, feature)
+        .expect("the paths do not touch this change");
+    let words = world.context.copies.words();
+    for subcommand in ["rev-list", "ls-tree"] {
+        let calls: Vec<_> = words
+            .iter()
+            .filter(|args| {
+                args.iter().any(|s| s == subcommand) && args.iter().any(|s| paths.contains(s))
+            })
+            .collect();
+        assert!(!calls.is_empty());
+        let mut seen = Vec::new();
+        for args in calls {
+            let windows_units: usize = args
+                .iter()
+                .map(|arg| 2 * arg.encode_utf16().count() + 3)
+                .sum();
+            assert!(
+                windows_units < 30_000,
+                "{subcommand} has {windows_units} encoded units"
+            );
+            seen.extend(args.iter().filter(|arg| paths.contains(arg)).cloned());
+        }
+        assert_eq!(seen, paths);
+    }
+    world.context.close();
+}
+
+#[test]
 fn approval_of_an_earlier_look_never_lands_a_later_look() {
     let world = world_gated(true);
     let (feature, folder) = world.feature(LEAD);
