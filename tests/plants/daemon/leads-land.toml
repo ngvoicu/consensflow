@@ -114,19 +114,17 @@ name = "leads land: the landing's fast-forward stashes the person's edit"
 meant = "the_persons_own_uncommitted_and_untracked_files_in_the_way_make_git_refuse_and_stay"
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "the_persons_own_uncommitted_and_untracked_files_in_the_way_make_git_refuse_and_stay"]]
 [[plant.edit]]
-file = "crates/cf-engine/src/copies/land.rs"
-find = "                \"--no-autostash\",\n                &x,"
-replace = "                &x,"
-
+file = "crates/cf-engine/src/git.rs"
+find = "                    \"--no-autostash\",\n                    head,"
+replace = "                    head,"
 [[plant]]
 name = "leads land: a carried file in the feature's history is landed"
 meant = "a_carried_file_in_the_features_history_its_own_or_a_brought_tasks_is_refused"
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_carried_file_in_the_features_history_its_own_or_a_brought_tasks_is_refused"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/copies/land.rs"
-find = "        let touched = git.read(main, &args).await.map_err(&unread)?;"
-replace = "        let touched = String::new();\n        let _ = &args;"
-
+find = "        if touched || !held.is_empty() {"
+replace = "        if false && (touched || !held.is_empty()) {"
 [[plant]]
 name = "leads land: a look takes files not committed in the feature's folder"
 meant = "files_not_committed_in_the_features_folder_refuse_the_look_and_are_named"
@@ -138,13 +136,12 @@ replace = "        .filter(|path| path.is_empty())"
 
 [[plant]]
 name = "leads land: a landing given again after a stop past the fast-forward is refused"
-meant = "a_stop_after_the_fast_forward_is_told_once_and_the_landing_given_again_writes_its_row_with_no_second_merge"
-runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_stop_after_the_fast_forward_is_told_once_and_the_landing_given_again_writes_its_row_with_no_second_merge"]]
+meant = "a_stopped_landing_is_recovered_after_a_later_project_commit"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_stopped_landing_is_recovered_after_a_later_project_commit"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/copies/land.rs"
-find = "    if h == look.head && h != look.target {"
-replace = "    if h == look.head && h != look.target && h.is_empty() {"
-
+find = "        let result = if proven {"
+replace = "        let result = if false && proven {"
 [[plant]]
 name = "leads land: the person's approval of a landing does not tell its owner"
 meant = "with_approval_on_a_landing_is_held_then_lands_once_approved"
@@ -162,3 +159,66 @@ runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "the_persons_
 file = "crates/cf-daemon/src/page/messages.rs"
 find = "    if page.ledger.borrow().is_held_landing(id)? {"
 replace = "    if page.ledger.borrow().is_held_landing(id)? && id < 0 {"
+[[plant]]
+name = "leads land: a later look replaces the approved proposal"
+meant = "approval_of_an_earlier_look_never_lands_a_later_look"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "approval_of_an_earlier_look_never_lands_a_later_look"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies/land.rs"
+find = "            params![look.head, look.target, look.branch, at, task.id],\n        )?;\n        store.log(\n            project,\n            \"feature.looked\","
+replace = "            params![look.head, look.target, look.branch, at, task.id],\n        )?;\n        store.db.execute(\"UPDATE landing_proposal SET head = ?, target = ?, branch = ? WHERE message_id IN (SELECT id FROM message WHERE task_id = ? AND state = 'gated' AND reason = 'landing')\", params![look.head, look.target, look.branch, task.id])?;\n        store.log(\n            project,\n            \"feature.looked\","
+
+[[plant]]
+name = "leads land: the final target recheck is skipped"
+meant = "a_landing_rechecks_the_target_after_its_earlier_git_checks"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_landing_rechecks_the_target_after_its_earlier_git_checks"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/land.rs"
+find = "checkout.as_deref() != Some(b.as_str()) || target_at_merge != h || feature_at_merge != x"
+replace = "checkout.as_deref() != Some(b.as_str()) || feature_at_merge != x"
+
+[[plant]]
+name = "leads land: a successful merge is credited without reflog proof"
+meant = "a_landing_never_records_the_wrong_old_head_when_the_target_moves_at_merge"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_landing_never_records_the_wrong_old_head_when_the_target_moves_at_merge"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/land.rs"
+find = "    if proven {\n        return Ok(Put {"
+replace = "    if proven || merged.code == 0 {\n        return Ok(Put {"
+
+[[plant]]
+name = "leads land: a person fast-forwarded the target but the lead gets credit"
+meant = "a_persons_fast_forward_is_not_recorded_as_a_leads_landing"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_persons_fast_forward_is_not_recorded_as_a_leads_landing"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/land.rs"
+find = "    if h != look.target {"
+replace = "    if h == look.head && h != look.target {\n        return Ok(Put { head: x, branch: look.branch.clone(), target_was: look.target.clone() });\n    }\n    if h != look.target {"
+
+[[plant]]
+name = "leads land: approval is consumed before any attempt or mark"
+meant = "approving_a_landing_leaves_a_restartable_record_before_returning"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "approving_a_landing_leaves_a_restartable_record_before_returning"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies/land.rs"
+find = "        store.db.execute(\n            \"INSERT INTO landing_attempt (copy_id, message_id, owner, head, target, branch) VALUES (?, ?, ?, ?, ?, ?)\",\n            params![copy_row.id, message_id, owner, look.head, look.target, look.branch],\n        )?;\n        store.db.execute(\n            \"UPDATE copy SET busy = 'land', busy_task = ?, busy_result = NULL, busy_by = ?, busy_since = ? WHERE id = ?\",\n            params![task.number, owner, at, copy_row.id],\n        )?;"
+replace = "        let _ = (&copy_row, &look);"
+
+[[plant]]
+name = "leads land: an approved attempt stopped before git is not resumed"
+meant = "an_approved_landing_stopped_before_git_is_completed_on_restart"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "an_approved_landing_stopped_before_git_is_completed_on_restart"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "            if copy.busy.as_deref() == Some(\"land\")"
+replace = "            if false && copy.busy.as_deref() == Some(\"land\")"
+
+
+[[plant]]
+name = "leads land: an accept is recorded without the target reflog transition"
+meant = "an_accept_never_records_the_wrong_old_head_when_the_target_moves_at_merge"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "an_accept_never_records_the_wrong_old_head_when_the_target_moves_at_merge"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "        if !proven && merged.code == 0 {"
+replace = "        if false && !proven && merged.code == 0 {"

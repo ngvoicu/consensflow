@@ -79,7 +79,7 @@ meant = "a_carried_file_in_the_branch_is_refused_and_reaches_no_branch"
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_carried_file_in_the_branch_is_refused_and_reaches_no_branch"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/copies/accept.rs"
-find = "        if !touched.is_empty() || !held.is_empty() {"
+find = "        if touched || !held.is_empty() {"
 replace = "        if !held.is_empty() {"
 
 [[plant]]
@@ -87,9 +87,9 @@ name = "leads accept: the target's fast-forward may stash the owner's edit"
 meant = "the_owners_own_edit_in_the_way_in_the_features_folder_makes_git_refuse_and_stays"
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "the_owners_own_edit_in_the_way_in_the_features_folder_makes_git_refuse_and_stays"]]
 [[plant.edit]]
-file = "crates/cf-engine/src/copies/accept.rs"
-find = "                    \"--no-overwrite-ignore\",\n                    \"--no-autostash\",\n                    &candidate,"
-replace = "                    \"--no-overwrite-ignore\",\n                    &candidate,"
+file = "crates/cf-engine/src/git.rs"
+find = "                    \"--no-autostash\",\n                    head,"
+replace = "                    head,"
 
 [[plant]]
 name = "leads accept: a feature's folder mid-merge is written into"
@@ -115,8 +115,8 @@ meant = "the_features_branch_moved_while_its_work_is_brought_in_is_refused"
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "the_features_branch_moved_while_its_work_is_brought_in_is_refused"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/copies/accept.rs"
-find = "        if now.as_deref() != Some(b.as_str()) || at != h {"
-replace = "        if now.as_deref() != Some(b.as_str()) {"
+find = "        if now.as_deref() != Some(b.as_str()) || at != h || source_at_merge != candidate {"
+replace = "        if now.as_deref() != Some(b.as_str()) || source_at_merge != candidate {"
 
 [[plant]]
 name = "leads accept: the bulk accept with a copy among them is one write"
