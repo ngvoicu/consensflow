@@ -24,7 +24,7 @@ const TABLES: [&str; 6] = [
 ];
 
 /// File (from the repository's root), function, statement with its words in single spaces.
-const ALLOWED: [(&str, &str, &str); 18] = [
+const ALLOWED: [(&str, &str, &str); 19] = [
     (
         "crates/cf-ledger/src/copies.rs",
         "copy_made",
@@ -106,6 +106,11 @@ const ALLOWED: [(&str, &str, &str); 18] = [
         "crates/cf-ledger/src/copies/land.rs",
         "looked",
         "UPDATE feature SET looked_head = ?, looked_target = ?, looked_branch = ?, looked_at = ? WHERE task_id = ?",
+    ),
+    (
+        "crates/cf-ledger/src/features.rs",
+        "check_feature",
+        "INSERT INTO feature_check (feature_id, head, result, by_id, evidence_task_id, words, recorded_by_id, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     ),
     (
         "crates/cf-ledger/src/features.rs",

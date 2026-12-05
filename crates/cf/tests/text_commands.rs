@@ -135,6 +135,10 @@ fn unlisted() -> Vec<Command> {
     [
         (vec!["feature", "open"], vec!["feature", "open"]),
         (vec!["feature", "decide"], vec!["feature", "decide", "T-9"]),
+        (
+            vec!["feature", "check"],
+            vec!["feature", "check", "T-9", "--passed"],
+        ),
     ]
     .into_iter()
     .map(|(name, words)| Command {
@@ -583,6 +587,10 @@ fn a_function_that_reads_a_text_is_a_command_of_the_table() {
     assert!(!readers.is_empty(), "the sources show no reader of a text");
     for reader in readers {
         let in_the_table = commands.iter().any(|command| command.last() == reader)
+            || (reader == "check_args"
+                && commands
+                    .iter()
+                    .any(|command| command.name == ["feature", "check"]))
             || (reader == "decide_many"
                 && commands
                     .iter()

@@ -1,11 +1,30 @@
 //! The features' operations, as the daemon calls them.
 
 use super::Ledger;
-use crate::features::{self, ChangeBasis, FeatureChange, NewFeature};
+use crate::features::{self, ChangeBasis, FeatureChange, NewCheck, NewFeature};
 use crate::model::LedgerError;
 use cf_proto::ledger::{MessageView, TaskMoved, TaskView};
 
 impl Ledger {
+    /// Record a check of a feature's commit.
+    pub fn check_feature(
+        &mut self,
+        project: i64,
+        number: i64,
+        check: &NewCheck,
+    ) -> Result<TaskView, LedgerError> {
+        features::check_feature(&mut self.store, project, number, check)
+    }
+
+    /// Validate a check and read the feature before resolving its commit with git.
+    pub fn feature_to_check(
+        &self,
+        project: i64,
+        number: i64,
+        check: &NewCheck,
+    ) -> Result<TaskView, LedgerError> {
+        features::feature_to_check(&self.store, project, number, check)
+    }
     /// Whether [`Ledger::open_feature`] would take `feature`: asked before anything is
     /// made for it.
     pub fn check_new_feature(&self, project: i64, feature: &NewFeature) -> Result<(), LedgerError> {

@@ -27,6 +27,137 @@ pub struct NewFeature {
     pub no_copy_because: Option<String>,
 }
 
+/// A check of a commit, with the evidence task where another member checked it.
+#[derive(Debug, Clone)]
+pub struct NewCheck {
+    pub head: String,
+    pub passed: bool,
+    pub words: String,
+    pub by_task: Option<i64>,
+    pub recorded_by: String,
+}
+
+/// A check is independent only if its checker neither owns nor wrote under the feature.
+fn is_independent(
+    store: &Store,
+    feature: &TaskRow,
+    checker: &ParticipantRow,
+) -> Result<bool, LedgerError> {
+    let checker_id = checker.member_id.unwrap_or(checker.id);
+    let owner = store.participant_of(feature.assignee_id)?;
+    if owner.member_id.unwrap_or(owner.id) == checker_id {
+        return Ok(false);
+    }
+    let roles = store
+        .db
+        .prepare(
+            "SELECT work.pool FROM task work JOIN participant p ON p.id = work.assignee_id
+         WHERE work.feature_id = ? AND coalesce(p.member_id, p.id) = ?",
+        )?
+        .query_map(params![feature.id, checker_id], |row| {
+            row.get::<_, Option<String>>(0)
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(!roles
+        .iter()
+        .flatten()
+        .any(|role| crate::roles::find(role).is_some_and(|role| role.own_copy)))
+}
+
+fn checkable(
+    store: &Store,
+    project: i64,
+    number: i64,
+    check: &NewCheck,
+) -> Result<(TaskRow, ParticipantRow, ParticipantRow, Option<i64>), LedgerError> {
+    model::require_text(&check.words, "body", MAX_BODY)?;
+    let task = store.task_row(project, number)?;
+    if !is_feature(store, task.id)? {
+        return Err(LedgerError::refused_with(
+            "not-a-feature",
+            format!("T-{number} is no feature (cf task list shows them)"),
+            409,
+        ));
+    }
+    crate::tasks::require_task_state(&task, &["working", "done", "accepted", "failed"], "check")?;
+    let recorder = store.participant_by_handle(project, &check.recorded_by)?;
+    if recorder.seat() != Seat::Human && !recorder.seat().coordinates() {
+        return Err(LedgerError::refused_with(
+            "not-a-coordinator",
+            format!(
+                "@{} is a {}: a coordinator records a check",
+                recorder.handle, recorder.role
+            ),
+            403,
+        ));
+    }
+    model::require_active(&recorder)?;
+    let (checker, evidence) = if let Some(n) = check.by_task {
+        let candidate = store.db.query_row(
+            "SELECT id, assignee_id FROM task WHERE project_id = ? AND number = ? AND pool IN ('reviewer', 'tester') AND state IN ('done', 'accepted') AND assignee_id IS NOT NULL AND deleted_at IS NULL",
+            params![project, n], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+        ).optional()?;
+        let (id, assignee) = candidate.ok_or_else(|| {
+            LedgerError::refused_with(
+                "not-a-check",
+                format!("T-{n} is no finished review or test"),
+                409,
+            )
+        })?;
+        (store.participant_row(assignee)?, Some(id))
+    } else {
+        (store.participant_row(recorder.id)?, None)
+    };
+    Ok((task, recorder, checker, evidence))
+}
+
+pub(crate) fn feature_to_check(
+    store: &Store,
+    project: i64,
+    number: i64,
+    check: &NewCheck,
+) -> Result<TaskView, LedgerError> {
+    let (task, _, _, _) = checkable(store, project, number, check)?;
+    task_by_id(store, task.id)
+}
+
+pub(crate) fn check_feature(
+    store: &mut Store,
+    project: i64,
+    number: i64,
+    check: &NewCheck,
+) -> Result<TaskView, LedgerError> {
+    store.write(|store| {
+        let (task, recorder, checker, evidence) = checkable(store, project, number, check)?;
+        let independent = is_independent(store, &task, &checker)?;
+        let checker_name = match checker.member_id { Some(id) => store.participant_row(id)?.handle, None => checker.handle.clone() };
+        let result = if check.passed { "passed" } else { "failed" };
+        let at = store.at();
+        store.db.execute(
+            "INSERT INTO feature_check (feature_id, head, result, by_id, evidence_task_id, words, recorded_by_id, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            params![task.id, check.head, result, checker.id, evidence, check.words, recorder.id, at],
+        )?;
+        let mut event = json!({"task": number, "head": check.head, "result": result, "by": checker_name,
+            "recordedBy": recorder.handle, "independent": independent});
+        if let Some(evidence) = check.by_task { event["evidenceTask"] = json!(evidence); }
+        store.log(project, "feature.checked", event)?;
+        if !check.passed {
+            let overseer = overseer_of(store, &task)?;
+            let owner = owner_of(store, &task)?;
+            let words = format!("Check of T-{number} at {} failed: {}", check.head, check.words);
+            if recorder.seat() == Seat::Human || recorder.id == overseer.id {
+                crate::tasks::reopen_feature(store, &task, &recorder, &words)?;
+            } else {
+                for (index, recipient) in [owner.id, overseer.id].into_iter().enumerate() {
+                    if recipient == recorder.id || (index == 1 && overseer.id == owner.id) { continue; }
+                    queue(store, project, &Queued { to: recipient, from: Some(recorder.id), kind: "note", task_id: Some(task.id), body: &words, ..Queued::default() })?;
+                }
+            }
+        }
+        task_by_id(store, task.id)
+    })
+}
+
 /// The states a feature may still be added to: not one that is over for good.
 const GOING: [&str; 7] = [
     "open", "queued", "working", "waiting", "paused", "done", "failed",
@@ -681,21 +812,31 @@ fn landed(store: &Store, feature: &TaskRow) -> Result<String, LedgerError> {
 
 /// Each check's commit, result and checker, oldest first.
 fn checked(store: &Store, feature: &TaskRow) -> Result<String, LedgerError> {
-    let checks: Vec<String> = store
-        .db
-        .prepare(
-            "SELECT c.head, c.result, p.handle FROM feature_check c
-               JOIN participant p ON p.id = c.by_id WHERE c.feature_id = ? ORDER BY c.id",
-        )?
-        .query_map([feature.id], |row| {
-            Ok(format!(
-                "{} {} by @{}",
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?
-            ))
-        })?
-        .collect::<rusqlite::Result<_>>()?;
+    let view = task_by_id(store, feature.id)?;
+    let Some(feature) = view.feature else {
+        return Ok("not checked".to_owned());
+    };
+    let checks: Vec<String> = feature
+        .checked
+        .iter()
+        .map(|check| {
+            let qualification = if check.independent {
+                ""
+            } else if check.by == feature.owner {
+                " (by its owner)"
+            } else {
+                " (by who wrote it)"
+            };
+            let evidence = check
+                .task
+                .as_ref()
+                .map_or_else(String::new, |task| format!(" --by {task}"));
+            format!(
+                "{} {} by @{}{qualification}{evidence}",
+                check.head, check.result, check.by
+            )
+        })
+        .collect();
     Ok(if checks.is_empty() {
         "not checked".to_owned()
     } else {

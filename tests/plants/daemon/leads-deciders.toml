@@ -18,6 +18,42 @@ find = "    if window.left_at.is_none() && window.id == overseer.id {\n"
 replace = "    if window.left_at.is_none() || window.id == overseer.id {\n"
 
 [[plant]]
+name = "leads step 21 oversight: writer sessions are different people"
+meant = "the_view_recognizes_the_same_writer_in_a_second_session"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "oversight::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/features.rs"
+find = "    let checker_id = checker.member_id.unwrap_or(checker.id);\n"
+replace = "    let checker_id = checker.id;\n"
+
+[[plant]]
+name = "leads step 21 oversight: view forgets writer sessions"
+meant = "the_view_recognizes_the_same_writer_in_a_second_session"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "oversight::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/views.rs"
+find = "coalesce(worker.member_id, worker.id) = coalesce(cp.member_id, cp.id)"
+replace = "worker.id = cp.id"
+
+[[plant]]
+name = "leads step 21 oversight: ignore a failed reopen after recording"
+meant = "a_failed_check_rolls_back_when_the_owner_message_fails"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "oversight::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/features.rs"
+find = "                crate::tasks::reopen_feature(store, &task, &recorder, &words)?;\n"
+replace = "                let _ = crate::tasks::reopen_feature(store, &task, &recorder, &words);\n"
+
+[[plant]]
+name = "leads step 21 oversight: reopen loses the undelivered brief"
+meant = "reopening_a_failed_handed_feature_carries_the_undelivered_brief"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "oversight::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/finishing.rs"
+find = "        carrier_body(store, task, owner.id, body)?\n"
+replace = "        body.to_owned()\n"
+
+[[plant]]
 name = "leads deciders: every window decides every task"
 meant = "only_the_lead_that_gave_a_task_accepts_its_result_and_the_chief_has_no_override"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_deciders::"]]

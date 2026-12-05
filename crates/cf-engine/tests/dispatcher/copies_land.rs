@@ -163,6 +163,170 @@ fn main_head(world: &World) -> String {
     git(&world.repo, &["rev-parse", "refs/heads/main"])
 }
 
+#[test]
+fn a_check_resolves_a_feature_commit_and_rejects_an_unrelated_one() {
+    let w = world();
+    let (feature, folder) = w.feature(LEAD);
+    write(&folder, "change.txt", "change");
+    commit(&folder, "change");
+    let expected = head(&folder);
+    let (dispatcher, project) = (Rc::clone(&w.context.dispatcher), w.project.id);
+    let check = cf_ledger::NewCheck {
+        head: String::new(),
+        passed: true,
+        words: "ran it".into(),
+        by_task: None,
+        recorded_by: "chief".into(),
+    };
+    let got = w
+        .context
+        .run(async move {
+            dispatcher
+                .check_feature(project, feature, None, check)
+                .await
+        })
+        .unwrap();
+    assert_eq!(got.feature.unwrap().checked[0].head, expected);
+    for given in [&expected[..7], expected.as_str()] {
+        let (dispatcher, project) = (Rc::clone(&w.context.dispatcher), w.project.id);
+        let check = cf_ledger::NewCheck {
+            head: String::new(),
+            passed: true,
+            words: "ran it".into(),
+            by_task: None,
+            recorded_by: "chief".into(),
+        };
+        let given = given.to_owned();
+        let got = w
+            .context
+            .run(async move {
+                dispatcher
+                    .check_feature(project, feature, Some(given), check)
+                    .await
+            })
+            .unwrap();
+        assert_eq!(got.feature.unwrap().checked.last().unwrap().head, expected);
+    }
+    write(&w.repo, "elsewhere.txt", "other");
+    commit(&w.repo, "elsewhere");
+    let other = head(&w.repo);
+    let (dispatcher, project) = (Rc::clone(&w.context.dispatcher), w.project.id);
+    let check = cf_ledger::NewCheck {
+        head: String::new(),
+        passed: true,
+        words: "ran it".into(),
+        by_task: None,
+        recorded_by: "chief".into(),
+    };
+    let err = w
+        .context
+        .run(async move {
+            dispatcher
+                .check_feature(project, feature, Some(other), check)
+                .await
+        })
+        .unwrap_err()
+        .refusal();
+    assert_eq!(err.code, "not-its-commit");
+}
+
+#[test]
+fn a_feature_without_a_branch_explains_why_when_no_commit_is_named() {
+    let w = world();
+    let feature = w
+        .context
+        .ledger
+        .borrow_mut()
+        .open_feature(
+            w.project.id,
+            &NewFeature {
+                owner: LEAD.into(),
+                requester: LEAD.into(),
+                brief: "No copy".into(),
+                no_copy_because: Some("not a repository root".into()),
+                ..NewFeature::default()
+            },
+        )
+        .unwrap()
+        .number;
+    let check = cf_ledger::NewCheck {
+        head: String::new(),
+        passed: true,
+        words: "ran it".into(),
+        by_task: None,
+        recorded_by: "chief".into(),
+    };
+    let (dispatcher, project) = (Rc::clone(&w.context.dispatcher), w.project.id);
+    let refused = w
+        .context
+        .run(async move {
+            dispatcher
+                .check_feature(project, feature, None, check)
+                .await
+        })
+        .unwrap_err()
+        .refusal();
+    assert_eq!(refused.code, "no-branch-of-its-own");
+    assert!(refused.to_string().contains("not a repository root"));
+}
+
+#[test]
+fn a_failed_landing_is_fixed_and_the_new_commit_gets_its_own_check() {
+    let w = world();
+    let (feature, folder) = w.feature(LEAD);
+    let worker = w.done_under(LEAD, feature, "new.txt", "first");
+    w.context
+        .accept_task(w.project.id, worker, LEAD, None)
+        .unwrap();
+    let first = head(&folder);
+    w.look(LEAD, feature).unwrap();
+    w.land(LEAD, feature).unwrap();
+    let record = |passed| cf_ledger::NewCheck {
+        head: String::new(),
+        passed,
+        words: "checked".into(),
+        by_task: None,
+        recorded_by: "chief".into(),
+    };
+    let (dispatcher, project) = (Rc::clone(&w.context.dispatcher), w.project.id);
+    let checked = w
+        .context
+        .run(async move {
+            dispatcher
+                .check_feature(project, feature, None, record(false))
+                .await
+        })
+        .unwrap();
+    assert_eq!(checked.state, "working");
+    assert_eq!(checked.feature.unwrap().checked[0].head, first);
+    write(&folder, "new.txt", "fixed");
+    commit(&folder, "fix");
+    let second = head(&folder);
+    w.look(LEAD, feature).unwrap();
+    w.land(LEAD, feature).unwrap();
+    let (dispatcher, project) = (Rc::clone(&w.context.dispatcher), w.project.id);
+    let checked = w
+        .context
+        .run(async move {
+            dispatcher
+                .check_feature(project, feature, None, record(true))
+                .await
+        })
+        .unwrap();
+    let view = checked.feature.unwrap();
+    assert_eq!(view.landed.last().unwrap().head, second);
+    assert_eq!(view.checked.last().unwrap().head, second);
+    assert!(view.checked.last().unwrap().independent);
+    write(&folder, "new.txt", "another fix");
+    commit(&folder, "another fix");
+    let third = head(&folder);
+    w.look(LEAD, feature).unwrap();
+    w.land(LEAD, feature).unwrap();
+    let view = w.context.task(w.project.id, feature).task.feature.unwrap();
+    assert_eq!(view.landed.last().unwrap().head, third);
+    assert_eq!(view.checked.last().unwrap().head, second);
+}
+
 type Refused = (String, String);
 
 fn refusal(failed: cf_engine::seams::EngineError) -> Refused {

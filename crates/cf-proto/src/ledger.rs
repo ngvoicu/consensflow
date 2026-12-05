@@ -156,6 +156,24 @@ pub struct FeatureView {
     /// Each landing, oldest first: left out where it never landed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub landed: Vec<Landing>,
+    /// Checks recorded for the feature, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checked: Vec<Check>,
+}
+
+/// A check of a particular commit; independence is read from the board.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Check {
+    pub head: String,
+    pub result: String,
+    pub by: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
+    pub words: String,
+    pub recorded_by: String,
+    pub at: String,
+    pub independent: bool,
 }
 
 /// What `cf feature look` saw: what a landing would bring onto the project's branch as it is

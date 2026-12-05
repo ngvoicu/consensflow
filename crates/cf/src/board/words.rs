@@ -64,6 +64,11 @@ pub struct Split {
 }
 
 impl Split {
+    /// Positional words before the text is joined.
+    pub fn operands(&self) -> &[String] {
+        &self.operands
+    }
+
     /// Whether the switch `flag` was given.
     pub fn on(&self, flag: &str) -> bool {
         self.switches.contains(&flag)

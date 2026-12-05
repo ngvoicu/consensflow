@@ -71,7 +71,7 @@ pub use copies::{
     AcceptPlan, ApprovedLanding, Bring, Brought, Carried, CopyDelivery, CopyRow, CopyWords, Landed,
     LandingAttempt, LandingPlan, Look, Named, Seen, ToLook, LANDING,
 };
-pub use features::{ChangeBasis, FeatureChange, NewFeature};
+pub use features::{ChangeBasis, FeatureChange, NewCheck, NewFeature};
 pub use holding::{QuestionStamp, WindowHolding};
 #[cfg(feature = "test-support")]
 pub use leads::{NewLead, MOST_LEADS, MOST_SCOPE_CHARS};

@@ -288,7 +288,7 @@ pub(crate) fn require_overseer(
         return Ok(());
     }
     let owner = store.participant_of(feature.assignee_id)?;
-    let who = if overseer.role == "human" {
+    let who = if overseer.seat() == Seat::Human {
         "the person".to_owned()
     } else {
         format!("@{}", overseer.handle)

@@ -562,6 +562,68 @@ async fn made(scene: &Scene, token: &str) -> i64 {
 }
 
 #[tokio::test]
+async fn the_chief_records_a_check_through_the_route() {
+    let scene = scene();
+    let (_, token) = lead(&scene);
+    let number = made(&scene, &token).await;
+    let said = task(
+        &scene,
+        &scene.chief,
+        number,
+        "check",
+        json!({"passed": true, "body": "ran it"}),
+    )
+    .await;
+    assert_eq!(said.0, 200, "{said:?}");
+    assert_eq!(said.1["task"]["feature"]["checked"][0]["result"], "passed");
+}
+
+#[tokio::test]
+async fn a_denied_reopen_title_does_not_reopen_the_feature() {
+    let scene = scene();
+    let (handle, token) = lead(&scene);
+    let number = made(&scene, &token).await;
+    let lead_id: i64 = scene
+        .context
+        .ledger
+        .borrow()
+        .sqlite()
+        .query_row(
+            "SELECT id FROM participant WHERE project_id = ? AND handle = ?",
+            rusqlite::params![scene.project.id, handle],
+            |row| row.get(0),
+        )
+        .unwrap();
+    scene
+        .context
+        .ledger
+        .borrow_mut()
+        .record_result_by(scene.project.id, number, lead_id, "Built")
+        .unwrap();
+    let said = task(
+        &scene,
+        &scene.chief,
+        number,
+        "reopen",
+        json!({"body": "again", "title": "new title"}),
+    )
+    .await;
+    assert_eq!(said.0, 403, "{said:?}");
+    assert_eq!(
+        scene
+            .context
+            .ledger
+            .borrow()
+            .task(scene.project.id, number)
+            .unwrap()
+            .unwrap()
+            .task
+            .state,
+        "done"
+    );
+}
+
+#[tokio::test]
 async fn the_owner_looks_then_lands_through_the_routes_and_no_one_else_does() {
     let scene = scene();
     let (handle, token) = lead(&scene);
