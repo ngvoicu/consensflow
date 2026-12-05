@@ -454,6 +454,20 @@ fn a_closed_questions_reminder_goes_to_the_tasks_decider_of_the_day() {
     for _ in 0..3 {
         context.pass().unwrap();
     }
+    // The chief first hears the lead roster news. Finish that turn so the closed-question
+    // note can arrive and start its reminder clock.
+    context.adapter.answer("chief", "Read.");
+    for _ in 0..3 {
+        context.pass().unwrap();
+    }
+    let note = context
+        .inbox(context.id(project, "chief"))
+        .into_iter()
+        .find(|message| {
+            message.kind == "note" && message.body.contains(&format!("on T-{number} closed when"))
+        })
+        .expect("the chief's closed-question note");
+    assert!(note.delivered_at.is_some(), "the chief received the note");
     context.advance(30 * 60_000);
     context.pass().unwrap();
     let said = told(&context, project, "chief", "has waited");
