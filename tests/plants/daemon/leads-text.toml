@@ -272,3 +272,30 @@ runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "
 file = "crates/cf-ledger/src/messages.rs"
 find = "asker.seat().coordinates() && !asker.seat().is_chief()"
 replace = "asker.seat().coordinates() && !asker.seat().is_chief() && false"
+
+[[plant]]
+name = "leads text: role delivery rewrites human scope"
+meant = "a_role_note_preserves_literal_cf_in_human_words_at_delivery"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_role_note_preserves_literal_cf_in_human_words_at_delivery"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/delivery_text.rs"
+find = "if row.sender.is_none() && !row.role {"
+replace = "if row.sender.is_none() {"
+
+[[plant]]
+name = "leads text: scope suffix does not cause coordinator news"
+meant = "suffix_only_scope_changes_are_detected"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "suffix_only_scope_changes_are_detected"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/role_news.rs"
+find = "leads.push((p.handle.clone(), lead.scope.clone(), hands));"
+replace = "leads.push((p.handle.clone(), lead.scope.chars().take(300).collect(), hands));"
+
+[[plant]]
+name = "leads text: feature integrator receives no feature instruction"
+meant = "under_a_feature_a_writer_starts_from_the_features_branch_and_the_rest_work_in_its_folder"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "under_a_feature_a_writer_starts_from_the_features_branch_and_the_rest_work_in_its_folder"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/specs.rs"
+find = '            if participant.role == "integrator"'
+replace = '            if participant.role == "integrator" && false'

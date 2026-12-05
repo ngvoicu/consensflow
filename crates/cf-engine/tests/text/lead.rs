@@ -37,7 +37,7 @@ fn lead(cf: &CfWord, others: &[(&str, &str)]) -> String {
 fn a_lead_can_use_an_integrator() {
     let text = lead(&CfWord::bare(), &[]);
     assert!(text.contains("task add --integrate"), "{text}");
-    assert!(text.contains("The integrator lands"), "{text}");
+    assert!(text.contains("integrator prepares and checks"), "{text}");
 }
 
 #[test]
@@ -370,4 +370,40 @@ fn a_lead_s_text_says_its_feature_and_asks_the_person_for_staff() {
         assert!(!text.contains("Switch the chief"), "{text}");
     }
     assert!(with_roles(&[]).contains("Ask the person for the members"));
+}
+
+#[test]
+fn a_lead_instructs_feature_integrators_and_uses_complete_commands() {
+    let text = lead(&CfWord::bare(), &[]);
+    assert!(
+        text.contains("integrator prepares and checks the feature's branch"),
+        "{text}"
+    );
+    assert!(
+        text.contains("task add --tier <tier> --feature T-9"),
+        "{text}"
+    );
+    assert!(
+        text.contains("task add --integrate --tier <tier> --feature T-9"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_lead_knows_what_to_do_when_a_feature_has_no_branch() {
+    for own_hands in [false, true] {
+        let text = lead_instructions_for(
+            &staff(),
+            &held(),
+            &CfWord::bare(),
+            "billing",
+            &[],
+            own_hands,
+            true,
+        )
+        .unwrap();
+        assert!(text.contains("no branch"), "{text}");
+        assert!(text.contains("skip"), "{text}");
+        assert!(text.contains("project's folder"), "{text}");
+    }
 }

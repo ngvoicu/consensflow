@@ -334,8 +334,10 @@ pub fn copy_words(of: &Value) -> Option<String> {
 pub fn printed_body(message: &Value, cf: &CfWord) -> String {
     let body = js::text(message.get("body"));
     match message.get("sender") {
-        None | Some(Value::Null) => cf.in_text(&body).into_owned(),
-        Some(_) => body.into_owned(),
+        None | Some(Value::Null) if message.get("role") != Some(&Value::Bool(true)) => {
+            cf.in_text(&body).into_owned()
+        }
+        _ => body.into_owned(),
     }
 }
 
@@ -546,5 +548,20 @@ mod tests {
         let loose = json!({ "id": 14, "state": "read", "kind": "note", "task": null, "sender": "chief",
             "preview": "" });
         assert_eq!(message_line(&loose), "m-14 [read] note from @chief: ");
+    }
+}
+
+#[cfg(test)]
+mod role_note_tests {
+    use super::*;
+    use cf_proto::cf_word::Shell;
+    use serde_json::json;
+
+    #[test]
+    fn a_rendered_role_note_keeps_a_humans_literal_cf() {
+        let cf = CfWord::new("/opt/consensflow/bin/cf", Shell::Posix);
+        let body = format!("Document cf staff output\n{} staff", cf.as_str());
+        let message = json!({"sender": null, "role": true, "body": body});
+        assert_eq!(printed_body(&message, &cf), body);
     }
 }

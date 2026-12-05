@@ -92,7 +92,7 @@ pub(crate) struct Parts {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CoordinatorFacts {
     has_chief: Option<bool>,
-    leads: Vec<(String, String, bool, Option<bool>)>,
+    leads: Vec<(String, String, Option<bool>)>,
 }
 
 /// What a window was told of its role when it launched, or by a note since: the
@@ -176,14 +176,12 @@ fn coordinators_told(project: &ProjectView, participant: &ParticipantView) -> Co
     let mut leads = Vec::new();
     for p in project.participants.iter().filter(|p| p.left_at.is_none()) {
         if let Some(lead) = &p.lead {
-            let prefix: String = lead.scope.chars().take(300).collect();
-            let truncated = lead.scope.chars().nth(300).is_some();
             let hands = if participant.seat().is_chief() {
                 Some(lead.own_hands)
             } else {
                 None
             };
-            leads.push((p.handle.clone(), prefix, truncated, hands));
+            leads.push((p.handle.clone(), lead.scope.clone(), hands));
         }
     }
     CoordinatorFacts { has_chief, leads }
@@ -566,5 +564,49 @@ impl Dispatcher {
             },
         )?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod scope_tests {
+    use super::*;
+    use crate::testing::{Context, Made};
+    use cf_proto::ledger::LeadView;
+    use serde_json::json;
+
+    #[test]
+    fn suffix_only_scope_changes_are_detected() {
+        let context = Context::made(Made::default());
+        let mut project = context
+            .open_project(json!({
+                "directory": "/work/app", "name": "app",
+                "chief": { "harness": "claude-code", "model": "diana" }
+            }))
+            .unwrap()
+            .unwrap();
+        let chief = project
+            .participants
+            .iter()
+            .find(|p| p.seat().is_chief())
+            .unwrap()
+            .clone();
+        let mut lead = chief.clone();
+        lead.handle = "lead-1".to_owned();
+        lead.role = "lead".to_owned();
+        lead.lead = Some(LeadView {
+            scope: format!("{}a", "x".repeat(300)),
+            own_hands: false,
+        });
+        project.participants.push(lead);
+        let before = coordinators_told(&project, &chief);
+        project
+            .participants
+            .last_mut()
+            .unwrap()
+            .lead
+            .as_mut()
+            .unwrap()
+            .scope = format!("{}b", "x".repeat(300));
+        assert_ne!(before, coordinators_told(&project, &chief));
     }
 }

@@ -191,6 +191,23 @@ async fn a_lead_gets_its_own_guide_in_each_working_mode() {
     for own_hands in [false, true] {
         for has_chief in [false, true] {
             let scene = scene();
+            scene
+                .context
+                .ledger
+                .borrow_mut()
+                .add_member(
+                    scene.project.id,
+                    &cf_ledger::NewMember {
+                        model: Some("claude-sonnet-5".to_owned()),
+                        effort: None,
+                        model_name: Some("integrator".to_owned()),
+                        harness: "claude-code".to_owned(),
+                        designer: false,
+                        roles: vec!["integrator".to_owned()],
+                        tier: "standard".to_owned(),
+                    },
+                )
+                .unwrap();
             let lead = scene
                 .context
                 .ledger
@@ -223,6 +240,14 @@ async fn a_lead_gets_its_own_guide_in_each_working_mode() {
             let text = said["text"].as_str().unwrap();
             assert!(text.contains("the billing service"), "{text}");
             assert!(text.contains("feature land"), "{text}");
+            assert!(text.contains("no branch"), "{text}");
+            assert!(text.contains("skip look and land"), "{text}");
+            if !own_hands {
+                assert!(
+                    text.contains("integrator prepares and checks the feature's branch"),
+                    "{text}"
+                );
+            }
             assert!(!text.contains("Chief of Staff"), "{text}");
             assert_eq!(text.contains("## The staff"), !own_hands, "{text}");
             assert!(!text.contains("@chief"), "{text}");

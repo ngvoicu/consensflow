@@ -13,7 +13,7 @@ use crate::model::LedgerError;
 
 /// A message with its recipient's handle and role, its sender's handle and its task's number.
 pub(crate) const MESSAGE_SELECT: &str = "
-  SELECT m.*, r.handle AS recipient, r.role AS recipient_role, s.handle AS sender,
+  SELECT m.*, (m.role_text IS NOT NULL) AS role_note, r.handle AS recipient, r.role AS recipient_role, s.handle AS sender,
          t.number AS task_number
   FROM message m
   JOIN participant r ON r.id = m.recipient_id
@@ -488,6 +488,7 @@ pub(crate) fn message_view(row: &Row<'_>) -> rusqlite::Result<MessageView> {
         }
     };
     Ok(MessageView {
+        role: row.get::<_, i64>("role_note")? != 0,
         id: row.get("id")?,
         project_id: row.get("project_id")?,
         recipient: row.get("recipient")?,

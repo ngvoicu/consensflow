@@ -832,6 +832,15 @@ fn under_a_feature_a_writer_starts_from_the_features_branch_and_the_rest_work_in
     let integrator = world.under("integrator", feature, &[]);
     world.pass();
     let features = world.folder(integrator);
+    let instructions = world.prepared(&world.session(integrator))["instructions"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(instructions.contains("feature's owner"), "{instructions}");
+    assert!(
+        instructions.contains("Do not land on the main branch"),
+        "{instructions}"
+    );
     assert_eq!(branch(&features), format!("cf/T-{feature}"));
     assert_eq!(head(&features), head(&world.repo));
     // The feature moves on; a writer's copy starts from where its branch is now.
@@ -889,7 +898,10 @@ fn a_need_of_a_feature_that_landed_is_judged_by_what_it_landed() {
         .borrow_mut()
         .record_result_by(world.project.id, other, chief, "Done")
         .unwrap();
-    world.context.accept_if_done(world.project.id, other);
+    world
+        .context
+        .accept_task(world.project.id, other, "human", None)
+        .unwrap();
     world.pass();
     assert_eq!(world.state(integrator), "failed", "{}", world.told_chief());
     assert!(world
@@ -1940,7 +1952,7 @@ fn a_failed_feature_sent_back_has_its_copy_made_before_it_is_told() {
         .context
         .ledger
         .borrow_mut()
-        .reopen_task(world.project.id, 1, "chief", "Try again")
+        .reopen_task(world.project.id, 1, "human", "Try again")
         .unwrap();
     world.pass();
     let copy = world.feature_copy(1).unwrap();
@@ -2227,6 +2239,65 @@ fn a_leads_worker_is_told_who_gave_the_task_and_of_its_copy() {
         text.contains("never push or merge unless the brief says"),
         "{text}"
     );
+    world.context.host.exits_showing(Some(0), None, None);
+    let check = |handle: &str| {
+        let prepared = world.prepared(handle);
+        let text = prepared["instructions"].as_str().unwrap();
+        assert!(text.contains(&format!("@{lead} gave this task")), "{text}");
+        assert!(
+            text.contains("never push or merge unless the brief says"),
+            "{text}"
+        );
+    };
+    world
+        .context
+        .ledger
+        .borrow_mut()
+        .pause_task(world.project.id, number, Some(&lead), None)
+        .unwrap();
+    world.pass();
+    world.context.exit(&handle);
+    world
+        .context
+        .ledger
+        .borrow_mut()
+        .resume_task(world.project.id, number, Some(&lead), "Carry on")
+        .unwrap();
+    world.pass();
+    check(&handle);
+    world.context.adapter.answer(&handle, "Done");
+    world.pass();
+    world
+        .context
+        .accept_task(world.project.id, number, &lead, None)
+        .unwrap();
+    world.pass();
+    let follow_up = world
+        .context
+        .create_task(
+            world.project.id,
+            NewTask {
+                from: lead.clone(),
+                after: Some(number),
+                body: "And more".to_owned(),
+                ..NewTask::default()
+            },
+        )
+        .task
+        .number;
+    world.pass();
+    let followed = world.session(follow_up);
+    check(&followed);
+    world.context.adapter.answer(&followed, "More done");
+    world.pass();
+    world
+        .context
+        .ledger
+        .borrow_mut()
+        .reopen_task(world.project.id, follow_up, &lead, "Once more")
+        .unwrap();
+    world.pass();
+    check(&followed);
     world.context.close();
 }
 

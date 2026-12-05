@@ -239,11 +239,7 @@ pub fn lead_instructions_for(
     } else {
         chief::lead(!others.is_empty())?
     }
-    .replacen(
-        "{{role_commands}}\n",
-        &skill::role_commands_without(held, &NOT_A_LEADS)?,
-        1,
-    )
+    .replacen("{{role_commands}}\n", &lead_commands(held)?, 1)
     .replacen("{{role_work}}", &lead_work(held)?, 1)
     .replacen(
         "{{chief_input}}",
@@ -336,11 +332,42 @@ pub fn with_member_task(mut text: String, lead: Option<&str>, has_copy: bool) ->
     text
 }
 
+/// A feature integrator prepares its owner's branch; the owner lands it.
+pub fn with_feature_integrator(mut text: String) -> Result<String, RoleError> {
+    text.push('\n');
+    text.push_str(chief::lead_part("feature_integrator")?);
+    text.push('\n');
+    Ok(text)
+}
+
 /// What a lead's text says of the roles `held` under "Choose the role, not the member", with its
 /// `{{cf}}` still in it: the chief's without the architect's words on the chief's specs,
 /// and asking the person for a member where nobody holds a role.
+fn lead_commands(held: &[&str]) -> Result<String, RoleError> {
+    let mut commands = skill::role_commands_without(held, &NOT_A_LEADS)?;
+    for role in ["worker", "frontend", "architect", "integrator"] {
+        if held.contains(&role) {
+            let command = chief::role_part(role, "command")
+                .ok_or_else(|| RoleError::MissingChiefPart(format!("{role}: command")))?;
+            let replacement = command.replacen("--tier <tier>", "--tier <tier> --feature T-9", 1);
+            let replacement = if role == "integrator" {
+                replacement.replace("merged, checked, landed", "prepared and checked; you land")
+            } else {
+                replacement
+            };
+            commands = commands.replacen(command, &replacement, 1);
+        }
+    }
+    Ok(commands)
+}
+
 fn lead_work(held: &[&str]) -> Result<String, RoleError> {
-    let work = skill::role_work_without(held, &NOT_A_LEADS, chief::lead_part("unheld")?)?;
+    let mut work = skill::role_work_without(held, &NOT_A_LEADS, chief::lead_part("unheld")?)?;
+    if held.contains(&"integrator") {
+        let original = chief::role_part("integrator", "work")
+            .ok_or_else(|| RoleError::MissingChiefPart("integrator: work".to_owned()))?;
+        work = work.replacen(original, chief::lead_part("integrator_work")?, 1);
+    }
     if !held.contains(&"architect") {
         return Ok(work);
     }
@@ -476,7 +503,7 @@ pub(crate) fn role_section(held: &[&str], cf: &CfWord) -> Result<String, RoleErr
 
 /// [`role_section`] for a lead, said as its launch text says it.
 pub(crate) fn lead_role_section(held: &[&str], cf: &CfWord) -> Result<String, RoleError> {
-    let commands = skill::role_commands_without(held, &NOT_A_LEADS)?;
+    let commands = lead_commands(held)?;
     Ok(section_of(commands, lead_work(held)?, cf))
 }
 

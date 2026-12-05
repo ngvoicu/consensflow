@@ -1447,3 +1447,23 @@ fn a_member_at_rest_while_it_waits_for_an_answer_is_told_nothing_of_the_rules_ch
         role_notes(&context, zeus)
     );
 }
+
+#[test]
+fn a_role_note_preserves_literal_cf_in_human_words_at_delivery() {
+    use cf_proto::cf_word::{CfWord, Shell};
+    let context = made(FirstMessage::Delivered);
+    let project = project_on(&context, "claude-code");
+    let cf = CfWord::new("/opt/consensflow/bin/cf", Shell::Posix);
+    let body = format!("Document cf staff output\n{} staff", cf.as_str());
+    let note = context
+        .ledger
+        .borrow_mut()
+        .note_role(project.id, "chief", &body, &body)
+        .unwrap();
+    let rendered = cf_engine::delivery_text::delivery_text(&note, &[], &cf);
+    assert!(rendered.contains("Document cf staff output"), "{rendered}");
+    assert!(
+        rendered.contains(&format!("{} staff", cf.as_str())),
+        "{rendered}"
+    );
+}

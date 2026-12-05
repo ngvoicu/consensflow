@@ -958,3 +958,24 @@ async fn a_leads_integrate_under_its_feature_is_taken() {
     assert_eq!(said.1["task"]["pool"], json!("integrator"));
     assert_eq!(said.1["task"]["under"], json!(format!("T-{feature}")));
 }
+
+#[tokio::test]
+async fn coordinator_examples_with_tiers_and_placement_pass_the_task_route() {
+    let scene = scene();
+    let (_, token) = lead(&scene);
+    let number = open(&scene, &token).await;
+    for role in [None, Some("frontend"), Some("architect"), Some("integrate")] {
+        let mut body = json!({ "tier": "standard", "body": "Prepare", "feature": number });
+        if let Some(role) = role {
+            body[role] = json!(true);
+        }
+        let said = post(&scene, &token, &body.to_string()).await;
+        assert_eq!(said.0, 201, "{body}: {said:?}");
+    }
+    for role in ["review", "test"] {
+        let mut body = json!({ "tier": "standard", "body": "Check", "of": number });
+        body[role] = json!(true);
+        let said = post(&scene, &scene.chief, &body.to_string()).await;
+        assert_eq!(said.0, 201, "{body}: {said:?}");
+    }
+}

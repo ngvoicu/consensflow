@@ -386,6 +386,7 @@ mod tests {
     /// The ledger's row of a delivery, as far as a cut turn's name reads it.
     fn delivery(id: i64, kind: &str, sender: Option<&str>, task: Option<i64>) -> MessageView {
         MessageView {
+            role: false,
             id,
             project_id: 1,
             recipient: "zeus".to_owned(),

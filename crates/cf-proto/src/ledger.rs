@@ -697,6 +697,9 @@ pub struct TaskRetry {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageView {
+    /// Whether this is an already-rendered role note.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub role: bool,
     pub id: i64,
     pub project_id: i64,
     pub recipient: String,
