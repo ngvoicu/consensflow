@@ -90,6 +90,12 @@ pub(super) async fn handle(
         })
         .collect();
     let mut answer = json!({ "members": members, "slots": slots });
+    let leads: Vec<Value> = caller.project.participants.iter().filter(|p| p.left_at.is_none()).filter_map(|p| {
+        p.lead.as_ref().map(|lead| json!({ "handle": p.handle, "scope": lead.scope, "ownHands": lead.own_hands }))
+    }).collect();
+    if !leads.is_empty() {
+        answer["leads"] = json!(leads);
+    }
     if caller.project.own_hands {
         answer["ownHands"] = json!(true);
     }

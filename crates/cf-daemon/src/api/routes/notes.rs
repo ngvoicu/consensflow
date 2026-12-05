@@ -63,10 +63,20 @@ pub(super) async fn handle(
         })
     };
     if body.get("to").and_then(Value::as_str) == Some("human") && to != "human" {
+        let coordinator = if caller
+            .project
+            .participants
+            .iter()
+            .any(|p| p.left_at.is_none() && p.lead.is_some())
+        {
+            "a coordinator"
+        } else {
+            "the chief"
+        };
         return Err(Failure::refuse(
             403,
             "not-the-chief",
-            format!("only the chief notes the human; without --human, your note goes to @{to}"),
+            format!("only {coordinator} notes the human; without --human, your note goes to @{to}"),
         ));
     }
     let noted = context.ledger.borrow_mut().note(

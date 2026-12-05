@@ -581,6 +581,12 @@ fn staff(rest: &[String], board: &Board) -> Result<Said, Failure> {
         return Ok(help_of(&["staff"]));
     }
     let mut answer = board.get("/api/staff")?;
+    let leads = answer
+        .value()
+        .get("leads")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     let own_hands = answer.value().get("ownHands").and_then(Value::as_bool) == Some(true);
     let slots = slot_lines(
         answer
@@ -665,7 +671,30 @@ fn staff(rest: &[String], board: &Board) -> Result<Said, Failure> {
     } else {
         text
     };
-    Ok(Said::new(members, text))
+    if leads.is_empty() {
+        Ok(Said::new(members, text))
+    } else {
+        let rows = leads
+            .iter()
+            .map(|lead| {
+                format!(
+                    "@{}: {} · own hands: {}",
+                    js::text(lead.get("handle")),
+                    js::text(lead.get("scope")),
+                    if lead.get("ownHands").and_then(Value::as_bool) == Some(true) {
+                        "on"
+                    } else {
+                        "off"
+                    }
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        Ok(Said::new(
+            json!({ "members": members, "leads": leads }),
+            format!("{text}\nLeads:\n{rows}"),
+        ))
+    }
 }
 
 /// The slots, one line a role: each tier shows its holder, `empty`, or every holder with the

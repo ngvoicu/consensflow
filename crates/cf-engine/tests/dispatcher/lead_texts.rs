@@ -1,6 +1,6 @@
 //! What a lead's window is given of the project's settings (leads step 7, its review's fix
 //! round): its own switch decides its own text, and a change of the roles its staff holds
-//! says nothing of the integrator, whose landing is the chief's.
+//! includes the integrator, which may prepare a lead's landing.
 
 use cf_engine::testing::Context;
 use cf_ledger::{NewLead, NewMember, ProjectView};
@@ -117,6 +117,50 @@ fn a_chief_s_switch_turned_while_a_lead_is_open_tells_the_lead_nothing() {
     context.close();
 }
 
+#[test]
+fn a_leads_switch_tells_it_and_the_chief_but_not_its_sibling() {
+    let context = Context::new();
+    let (project, first) = with_a_lead(&context, false);
+    let second = context
+        .ledger
+        .borrow_mut()
+        .add_lead(
+            project.id,
+            &NewLead {
+                harness: "claude-code".to_owned(),
+                model: None,
+                effort: None,
+                model_name: None,
+                scope: "mobile".to_owned(),
+                own_hands: false,
+            },
+        )
+        .unwrap()
+        .id;
+    opened_and_at_rest(&context, &project);
+    context.note(project.id, "human", "lead-2", "Review mobile.");
+    passes(&context);
+    context.adapter.answer("lead-2", "Read.");
+    passes(&context);
+    let chief = context.id(project.id, "chief");
+    let count = |id| context.ledger.borrow().role_notes_to(id).unwrap().len();
+    let before = (count(first), count(chief), count(second));
+    context
+        .ledger
+        .borrow()
+        .sqlite()
+        .execute(
+            "UPDATE lead SET own_hands = 1 WHERE participant_id = ?",
+            [first],
+        )
+        .unwrap();
+    passes(&context);
+    assert_eq!(count(first), before.0 + 1);
+    assert_eq!(count(chief), before.1 + 1);
+    assert_eq!(count(second), before.2);
+    context.close();
+}
+
 /// A member of `agent` joins in `role`.
 fn joins(context: &Context, project: i64, agent: &str, role: &str) {
     context
@@ -138,7 +182,7 @@ fn joins(context: &Context, project: i64, agent: &str, role: &str) {
 }
 
 #[test]
-fn a_lead_s_role_news_leaves_the_integrator_out_and_keeps_its_own_words() {
+fn a_lead_s_role_news_includes_the_integrator_and_keeps_its_own_words() {
     let context = Context::new();
     let (project, lead) = with_a_lead(&context, false);
     opened_and_at_rest(&context, &project);
@@ -147,29 +191,29 @@ fn a_lead_s_role_news_leaves_the_integrator_out_and_keeps_its_own_words() {
         ids.into_iter().map(|id| context.message(id).body).collect()
     };
 
-    // The integrator alone is no change of the lead's roles: nothing to tell it.
+    // The integrator is a role the lead can use.
     joins(&context, project.id, "iris", "integrator");
     passes(&context);
-    assert!(notes(&context).is_empty(), "{:?}", notes(&context));
+    assert!(
+        notes(&context)
+            .iter()
+            .any(|note| note.contains("--integrate")),
+        "{:?}",
+        notes(&context)
+    );
+    context.adapter.answer("lead-1", "Read.");
+    passes(&context);
 
     // With an architect the same note is said, in the lead's words.
     joins(&context, project.id, "athena", "architect");
     passes(&context);
     let said = notes(&context);
-    assert_eq!(said.len(), 1, "{said:?}");
-    assert!(said[0].contains("--architect"), "{}", said[0]);
     assert!(
-        said[0].contains("ask the chief for a member first"),
-        "{}",
-        said[0]
+        said.iter().any(|note| note.contains("--architect")),
+        "{said:?}"
     );
-    for chiefs in [
-        "--integrate",
-        "integrator",
-        "Where you write a spec",
-        "ask the human for a member",
-    ] {
-        assert!(!said[0].contains(chiefs), "{chiefs}: {}", said[0]);
+    for note in &said {
+        assert!(!note.contains("Where you write a spec"), "{note}");
     }
     context.close();
 }

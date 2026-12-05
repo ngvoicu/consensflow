@@ -1,7 +1,5 @@
-//! `GET /api/guide`: the board's guide, which only a chief reads: the chief's text for the
-//! board made from the same `chief.md` as its ordinary role, with the staff as it is now and
-//! the project's rules for its staff. A chief that does the work with its own hands is given a
-//! short text and reads this when it first needs the board (`cf guide`).
+//! `GET /api/guide`: a coordinator's guide, using its own role and working mode. The chief's
+//! board guide is made from the same `chief.md` as its ordinary role.
 
 use serde_json::json;
 
@@ -19,16 +17,30 @@ pub(super) async fn handle(
             "the board's guide is the chief's to read",
         ));
     }
-    // A lead's guide is not written yet, and no lead's window is shown the chief's.
-    if !caller.participant.seat().is_chief() {
-        return Err(Failure::refuse(
-            403,
-            "lead-has-no-guide",
-            "a lead has no guide yet: your instructions hold your commands",
-        ));
-    }
     let cf = (context.cf)(&caller.participant);
     let staff = cf_engine::roles::staff_of(&caller.project);
+    if let Some(lead) = &caller.participant.lead {
+        let hands = cf_ledger::works_with_own_hands(&caller.project, &caller.participant);
+        let others = cf_engine::roles::leads_beside(&caller.project, &caller.participant);
+        let has_chief = caller
+            .project
+            .participants
+            .iter()
+            .any(|p| p.left_at.is_none() && p.seat().is_chief());
+        let text = cf_engine::roles::lead_instructions_for(
+            &staff,
+            &cf_engine::roles::held_roles(&staff),
+            &cf,
+            &lead.scope,
+            &others,
+            hands,
+            has_chief,
+        )
+        .map_err(|failed| Failure::Internal(failed.to_string()))?;
+        let rules = caller.project.staff_rules.as_deref().filter(|_| !hands);
+        let text = cf_engine::roles::with_staff_rules(text, &caller.participant.role, rules);
+        return Ok(Answer::ok(json!({ "text": text })));
+    }
     let text = if caller.project.own_hands {
         let folder = (context.specs_folder)(&caller.project, &caller.participant);
         cf_engine::roles::guide_instructions(

@@ -264,6 +264,12 @@ fn a_session_comes_back_to_its_copy_at_a_resume_and_a_restart() {
     let folder = world.folder(number);
     assert!(folder.starts_with(&world.root), "a copy: {folder:?}");
     let handle = world.session(number);
+    let prepared = world.prepared(&handle);
+    let instructions = prepared["instructions"].as_str().unwrap();
+    assert!(
+        instructions.contains("never push or merge unless the brief says"),
+        "{instructions}"
+    );
     world.context.close_project(world.project.id).unwrap();
     world.context.resume_project(world.project.id).unwrap();
     world.pass();
@@ -2184,6 +2190,74 @@ fn a_handed_features_first_delivery_names_its_folder_where_the_lead_changes_its_
             .iter()
             .any(|text| text.contains(&format!("T-{second}'s folder is "))),
         "{given:?}"
+    );
+    world.context.close();
+}
+
+#[test]
+fn a_leads_worker_is_told_who_gave_the_task_and_of_its_copy() {
+    let world = world();
+    let (lead, feature) = world.hand();
+    world.pass();
+    let number = world
+        .context
+        .create_task(
+            world.project.id,
+            NewTask {
+                from: lead.clone(),
+                feature: Some(feature),
+                pool: Some("worker".to_owned()),
+                tier: Some("standard".to_owned()),
+                body: "Build it".to_owned(),
+                ..NewTask::default()
+            },
+        )
+        .task
+        .number;
+    world.pass();
+    let handle = world.session(number);
+    let prepared = world.prepared(&handle);
+    let text = prepared["instructions"].as_str().unwrap();
+    assert!(text.contains(&format!("@{lead} gave this task")), "{text}");
+    assert!(
+        text.contains(&format!("means @{lead} for this task")),
+        "{text}"
+    );
+    assert!(
+        text.contains("never push or merge unless the brief says"),
+        "{text}"
+    );
+    world.context.close();
+}
+
+#[test]
+fn a_leads_integrator_in_the_feature_copy_is_not_told_it_is_the_tasks_copy() {
+    let world = world();
+    let (lead, feature) = world.hand();
+    world.pass();
+    let number = world
+        .context
+        .create_task(
+            world.project.id,
+            NewTask {
+                from: lead.clone(),
+                feature: Some(feature),
+                pool: Some("integrator".to_owned()),
+                tier: Some("standard".to_owned()),
+                body: "Prepare the landing".to_owned(),
+                ..NewTask::default()
+            },
+        )
+        .task
+        .number;
+    world.pass();
+    let handle = world.session(number);
+    let prepared = world.prepared(&handle);
+    let text = prepared["instructions"].as_str().unwrap();
+    assert!(text.contains(&format!("@{lead} gave this task")), "{text}");
+    assert!(
+        !text.contains("never push or merge unless the brief says"),
+        "{text}"
     );
     world.context.close();
 }

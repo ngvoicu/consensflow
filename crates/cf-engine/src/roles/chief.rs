@@ -108,9 +108,8 @@ pub(super) fn text(own_hands: bool) -> Result<String, RoleError> {
 /// leads, whose line the text then has.
 pub(super) fn lead(others: bool) -> Result<String, RoleError> {
     let text = assembled(|name| match name {
-        "description" | "child" | "keep" | "asked" | "own_tasks" | "never" | "shortage" => {
-            lead_part(name).map(|part| Some(part.to_owned()))
-        }
+        "description" | "duty" | "child" | "keep" | "asked" | "own_tasks" | "never"
+        | "shortage" => lead_part(name).map(|part| Some(part.to_owned())),
         "opening" => {
             let mut opening = lead_part("opening")?.to_owned();
             if others {

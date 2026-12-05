@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use cf_base::env::{Env, GUARD_ROOT, PATH_HELPER_ROOT, TERMINAL_ENV};
 use cf_engine::roles::{
-    lead_instructions_holding, leads_beside, role_instructions_holding, staff_of, ProjectSpecs,
+    lead_instructions_for, leads_beside, role_instructions_holding, staff_of, ProjectSpecs,
 };
 use cf_engine::runtime::{Executor, LocalWork, Spawn};
 use cf_engine::seams::{Adapters, LaunchFiles, LaunchIds, PaneEnv, Roles};
@@ -217,16 +217,21 @@ impl Roles for RoleTexts {
         // leads. A row that says it is a lead and holds no scope is no lead's: refused.
         if let Some(lead) = &participant.lead {
             let others = leads_beside(project, participant);
-            return lead_instructions_holding(
+            return lead_instructions_for(
                 &staff_of(project),
                 held,
                 &self.cf(participant),
                 &lead.scope,
                 &others,
+                cf_ledger::works_with_own_hands(project, participant),
+                project
+                    .participants
+                    .iter()
+                    .any(|p| p.left_at.is_none() && p.seat().is_chief()),
             )
             .map_err(|failed| failed.to_string());
         }
-        role_instructions_holding(
+        let text = role_instructions_holding(
             &self.env,
             &participant.role,
             &staff_of(project),
@@ -235,7 +240,13 @@ impl Roles for RoleTexts {
             specs,
             project.own_hands,
         )
-        .map_err(|failed| failed.to_string())
+        .map_err(|failed| failed.to_string())?;
+        let text = if participant.seat().is_chief() {
+            cf_engine::roles::with_chief_leads(text, project, &self.cf(participant))
+        } else {
+            Ok(text)
+        };
+        text.map_err(|failed| failed.to_string())
     }
 
     fn cf(&self, participant: &ParticipantView) -> CfWord {

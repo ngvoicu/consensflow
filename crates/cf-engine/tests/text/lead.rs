@@ -5,7 +5,8 @@
 
 use cf_base::env::Env;
 use cf_engine::roles::{
-    lead_instructions_holding, role_instructions, role_instructions_on, RoleError, StaffRow,
+    lead_instructions_for, lead_instructions_holding, role_instructions, role_instructions_on,
+    with_member_task, RoleError, StaffRow,
 };
 use cf_proto::agents::{Harness, WorkTier};
 use cf_proto::cf_word::CfWord;
@@ -30,6 +31,117 @@ fn held() -> Vec<&'static str> {
 
 fn lead(cf: &CfWord, others: &[(&str, &str)]) -> String {
     lead_instructions_holding(&staff(), &held(), cf, "the billing service", others).unwrap()
+}
+
+#[test]
+fn a_lead_can_use_an_integrator() {
+    let text = lead(&CfWord::bare(), &[]);
+    assert!(text.contains("task add --integrate"), "{text}");
+    assert!(text.contains("The integrator lands"), "{text}");
+}
+
+#[test]
+fn a_lead_is_told_the_feature_workflow() {
+    let text = lead(&CfWord::bare(), &[]);
+    for command in [
+        "feature open",
+        "feature decide",
+        "--feature T-9",
+        "feature look",
+        "feature land",
+        "feature check",
+    ] {
+        assert!(text.contains(command), "{command}: {text}");
+    }
+}
+
+#[test]
+fn a_lead_knows_its_mode_and_whether_there_is_a_chief() {
+    for own_hands in [false, true] {
+        for has_chief in [false, true] {
+            let text = lead_instructions_for(
+                &staff(),
+                &held(),
+                &CfWord::bare(),
+                "billing",
+                &[],
+                own_hands,
+                has_chief,
+            )
+            .unwrap();
+            assert_eq!(text.contains("## The staff"), !own_hands, "{text}");
+            assert_eq!(text.contains("@chief"), has_chief, "{text}");
+            assert!(text.contains("feature land"), "{text}");
+            if own_hands {
+                assert!(text.contains("worktree"), "{text}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_lead_mode_goldens_cover_chief_and_siblings() {
+    for (name, own_hands, has_chief, beside) in [
+        ("hands-chief", true, true, false),
+        ("plain-no-chief", false, false, false),
+        ("hands-no-chief", true, false, false),
+        ("hands-chief-beside", true, true, true),
+        ("plain-no-chief-beside", false, false, true),
+        ("hands-no-chief-beside", true, false, true),
+    ] {
+        let others: &[(&str, &str)] = if beside {
+            &[("lead-2", "the mobile app")]
+        } else {
+            &[]
+        };
+        let text = lead_instructions_for(
+            &staff(),
+            &held(),
+            &CfWord::bare(),
+            "the billing service",
+            others,
+            own_hands,
+            has_chief,
+        )
+        .unwrap();
+        assert_same_text(&text, &golden(name), name);
+    }
+}
+
+#[test]
+fn member_task_goldens_cover_giver_and_copy_on_each_harness() {
+    for harness in Harness::ALL {
+        let cf = CfWord::new("cf", harness.shell(false));
+        let baseline =
+            role_instructions_on(&Env::default(), "worker", &[], &cf, None, false, true).unwrap();
+        for (name, giver, copy) in [
+            ("member-chief", None, false),
+            ("member-lead", Some("lead-1"), false),
+            ("member-copy", None, true),
+            ("member-lead-copy", Some("lead-1"), true),
+        ] {
+            let text = with_member_task(baseline.clone(), giver, copy);
+            assert_same_text(&text, &golden(name), name);
+        }
+    }
+}
+
+#[test]
+fn long_scopes_are_cut_on_character_boundaries_in_each_lead_text() {
+    let prefix = format!("{}🐝", "a".repeat(299));
+    let scope = format!("{prefix}{}", "界".repeat(4_700));
+    for harness in Harness::ALL {
+        let cf = CfWord::new("cf", harness.shell(false));
+        let text = lead_instructions_holding(&staff(), &held(), &cf, &scope, &[("lead-2", &scope)])
+            .unwrap();
+        let expected = format!("{prefix}… (full scope: cf staff)");
+        assert_eq!(text.matches(&expected).count(), 2);
+        assert!(!text.contains(&scope));
+    }
+    let short = "🐝".repeat(300);
+    let text = lead_instructions_holding(&staff(), &held(), &CfWord::bare(), &short, &[]).unwrap();
+    assert!(text.contains(&short));
+    assert!(!text.contains("full scope:"));
 }
 
 fn golden(name: &str) -> String {
@@ -65,8 +177,6 @@ fn a_lead_is_given_less_than_the_chief_and_nothing_the_chief_alone_says() {
     for chief_only in [
         "Chief of Staff",
         "consensflow-chief",
-        "--integrate",
-        "The integrator lands",
         "Switch the chief",
         "Specmint",
         "{{cf}} history",
@@ -213,60 +323,14 @@ fn with_roles(roles: &[&str]) -> String {
 }
 
 #[test]
-fn a_lead_s_text_says_one_thing_of_who_gives_it_work_whom_it_asks_and_specs() {
+fn a_lead_s_text_says_its_feature_and_asks_the_person_for_staff() {
     let every: Vec<&str> = cf_ledger::roles::ids().into_iter().collect();
     for roles in [every.as_slice(), &["worker"], &[]] {
         let text = with_roles(roles);
-        for chief_only in [
-            "only the human gives you work",
-            "Nobody is asked on the board",
-            "Where you write a spec",
-            "ask the human for a member",
-            "Ask them here in your terminal for the members",
-            "did not come from the human)",
-        ] {
-            assert!(
-                !text.contains(chief_only),
-                "{roles:?}: {chief_only}: {text}"
-            );
-        }
-        // Nothing of specs but whose they are: the sentence of what the chief runs.
-        let rest = text.replacen(
-            "The chief runs the project: its staff, settings, specs, landings and releases.",
-            "",
-            1,
-        );
-        assert!(
-            !rest
-                .to_lowercase()
-                .split(|c: char| !c.is_alphabetic())
-                .any(|word| word == "spec" || word == "specs"),
-            "{roles:?}: a lead is told nothing of specs: {text}"
-        );
-        for lead_form in [
-            "No member is asked on the board; the chief is, with `cf ask @chief \"…\"`.",
-            "Your work comes from the human, here in your terminal, and from the chief as a task.",
-            "Tasks from the chief reach you as messages",
-            "did not come from the human or ConsensFlow)",
-        ] {
-            assert!(text.contains(lead_form), "{roles:?}: {lead_form}: {text}");
-        }
-        // The human is still asked in the terminal, and what the architect does is still said.
-        assert!(text.contains("Ask them here too, every"), "{text}");
-        assert_eq!(
-            text.contains("It\nalso reviews a change against its design."),
-            roles.contains(&"architect"),
-            "{roles:?}: {text}"
-        );
+        assert!(text.contains("handed feature"), "{text}");
+        assert!(text.contains("feature land"), "{text}");
+        assert!(!text.contains("Where you write a spec"), "{text}");
+        assert!(!text.contains("Switch the chief"), "{text}");
     }
-    let short = with_roles(&["worker"]);
-    assert!(
-        short.contains("ask the chief for a member first (`cf ask @chief \"…\"`)"),
-        "{short}"
-    );
-    let nobody = with_roles(&[]);
-    assert!(
-        nobody.contains("Ask the chief for the members your work needs (`cf ask @chief \"…\"`)"),
-        "{nobody}"
-    );
+    assert!(with_roles(&[]).contains("Ask the person for the members"));
 }
