@@ -687,9 +687,9 @@ runs = ["daemon-wake-up-page", "proto-page"]
 
 [[plant.edit]]
 file = "crates/cf-proto/src/page.rs"
-find = '''                | Self::ModelsGet
+find = '''                | Self::CopiesBecause
         )'''
-replace = '''                | Self::ModelsGet
+replace = '''                | Self::CopiesBecause
                 | Self::WakeUpSet
         )'''
 

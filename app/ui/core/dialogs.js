@@ -10,6 +10,7 @@ import {
   vacationButton,
 } from './board.js'
 import { harnessesOf } from './computer-use.js'
+import { LATER } from './lead-steps.js'
 import { harnessOf, modelOf, modelOptionText } from './model-option.js'
 import { holdEnter, ProjectSections } from './project-sections.js'
 import {
@@ -277,7 +278,7 @@ const installedKinds = (missing) =>
  * one at once and side by side, whatever role or harness the form was left on. The reads of an
  * earlier opening are forgotten.
  */
-function readEveryHarness(lists, missing) {
+export function readEveryHarness(lists, missing) {
   lists.clear()
   lists.start(installedKinds(missing))
 }
@@ -663,30 +664,63 @@ const staleWhy = (listing) => (listing.freshness?.state === 'stale' ? listing.fr
  * its conversation (`switchHelp`), and the warning beside a contributor model. Refresh
  * reads the picked harness's models again.
  */
-class ChiefPicker {
+export class ChiefPicker {
   #picker
   #help
   #effort
   #lists
+  /** Who the pick is for, in its words: the chief's, or a lead's (LEAD-02). */
+  #who
   /** The `{harness, model}` the chief is on: no switch. */
   #current = null
 
-  constructor(form, lists) {
-    this.#help = form.querySelector('.chief-help')
-    this.#effort = form.elements.chiefEffort
+  /**
+   * The controls are the form's `chiefHarness`, `chiefModel`, `chiefEffort` and `chiefRefresh`,
+   * and its `.chief-help`; a lead's dialog names its own (`fields: 'lead'`, `who`: what to say
+   * it is for), and its harness's words for a window's own model switch are not said there.
+   */
+  constructor(
+    form,
+    lists,
+    { fields = 'chief', who = { a: 'the chief', its: "the chief's" }, switchHelp = true } = {},
+  ) {
+    this.#help = form.querySelector(`.${fields}-help`)
+    this.#effort = form.elements[`${fields}Effort`]
     this.#lists = lists
+    this.#who = who
     this.#picker = new ModelPicker({
-      harness: form.elements.chiefHarness,
-      model: form.elements.chiefModel,
+      harness: form.elements[`${fields}Harness`],
+      model: form.elements[`${fields}Model`],
       lists: this.#lists,
       say: (words) => this.#say(words),
       changed: () => fillEfforts(this.#effort, this.#picker?.model()),
       takenOff: (kind, id) => this.#current?.harness === kind && this.#current?.model === id,
-      switchHelp: true,
+      switchHelp,
     })
-    form.elements.chiefRefresh?.addEventListener('click', () => {
+    form.elements[`${fields}Refresh`]?.addEventListener('click', () => {
       if (this.#picker.kind !== '') void this.#picker.show(this.#picker.kind, { refresh: true })
     })
+  }
+
+  /** Says the pick is for `who` from now on (`{ a, its }`): a lead's dialog adding a chief. */
+  speakOf(who) {
+    this.#who = who
+  }
+
+  /**
+   * Shows `{harness, model, effort}` picked, as a lead being edited runs on it: its harness's
+   * models as the dialog's read has them, its model where listed, its effort where its model
+   * lists it. Answers whether the models came.
+   */
+  async pick({ harness, model, effort = null }) {
+    const shown = await this.#picker.show(harness, {
+      wanted: model,
+      current: { model, effort },
+    })
+    if (effort && [...this.#effort.options].some((option) => option.value === effort)) {
+      this.#effort.value = effort
+    }
+    return shown
   }
 
   /**
@@ -722,8 +756,8 @@ class ChiefPicker {
       return false
     }
     // A harness whose models could not be read says why already.
-    if (this.#picker.kind === '') this.#say('Pick a harness for the chief.')
-    else if (this.#picker.open) this.#say("Pick the chief's model.")
+    if (this.#picker.kind === '') this.#say(`Pick a harness for ${this.#who.a}.`)
+    else if (this.#picker.open) this.#say(`Pick ${this.#who.its} model.`)
     return false
   }
 
@@ -1244,6 +1278,8 @@ export class NewProjectDialog {
         // Before there is a project, the folder picked is what computer use is read for.
         scope: () => (dialog.open ? { directory: this.#form.elements.directory.value } : null),
       },
+      // The first leads, picked in the lead's dialog and kept here until the project starts.
+      { draft: (opened) => page.leads.draft(opened) },
     )
     this.#page = page
     // One set of reads for the dialog: the chief's picker and the members' share them.
@@ -1261,6 +1297,17 @@ export class NewProjectDialog {
     )
     // Computer use is shown for the harnesses the chief and the staff run on, as they are picked.
     this.#form.elements.chiefHarness.addEventListener('change', () => this.#drawComputerUse())
+    // Who coordinates: a chief, leads, or both (LEAD-02). The chief's pick shows where there is
+    // a chief, the Leads section where there are leads, under it: both answer the setup's choice.
+    // Both are step 13b's (`lead-steps.js`): until then New project makes a chief alone.
+    if (LATER.leadsSettings) {
+      dialog.querySelector('.chief-pick').after(dialog.querySelector('.leads-section'))
+    } else {
+      dialog.querySelector('.setup-pick').remove()
+    }
+    for (const radio of this.#form.querySelectorAll('[name="setup"]')) {
+      radio.addEventListener('change', () => this.#drawSetup())
+    }
     this.#form.elements.memberAdd.addEventListener('click', () => this.#picked())
     this.#form.elements.memberCancel.addEventListener('click', () => {
       this.#member.reset(this.#missing)
@@ -1295,14 +1342,32 @@ export class NewProjectDialog {
     this.#sections.reset()
     this.#say('')
     this.#form.elements.directory.value = directory
+    if (this.#form.elements.setup) this.#form.elements.setup.value = 'solo'
+    this.#drawSetup()
     this.#drawComputerUse()
     this.#dialog.showModal()
+  }
+
+  /** The setup picked: `solo` (a chief alone, as always), `leads`, or `both`. */
+  get #setup() {
+    return this.#form.elements.setup?.value || 'solo'
+  }
+
+  /** The chief's pick where the setup has a chief, the Leads section where it has leads. */
+  #drawSetup() {
+    const setup = this.#setup
+    // With no chief, its pick is out of the form: hidden, and none of its fields asked for.
+    const pick = this.#dialog.querySelector('.chief-pick')
+    pick.hidden = setup === 'leads'
+    pick.disabled = setup === 'leads'
+    this.#sections.leads.setup(setup)
+    this.#drawComputerUse()
   }
 
   /** Computer use, drawn for the harnesses of the chief picked and of the members picked. */
   #drawComputerUse() {
     const kinds = [
-      this.#form.elements.chiefHarness.value,
+      this.#setup === 'leads' ? '' : this.#form.elements.chiefHarness.value,
       ...this.#draft.map((member) => member.harness),
     ]
     this.#sections.computerUse.draw(new Set(kinds.filter(Boolean)))
@@ -1328,7 +1393,8 @@ export class NewProjectDialog {
    * what the human chose still in the dialog, and no project is made.
    */
   async #start() {
-    if (this.#starting || !this.#chief.picked()) return
+    const setup = this.#setup
+    if (this.#starting || (setup !== 'leads' && !this.#chief.picked())) return
     const crowd = this.#crowded()
     if (crowd !== null) {
       this.#say(crowd)
@@ -1341,16 +1407,33 @@ export class NewProjectDialog {
       this.#say(blocked)
       return
     }
+    // A setup with leads starts with one to three: the Leads section holds them.
+    if (setup !== 'solo' && this.#sections.leads.values().length === 0) {
+      this.#say('Add a lead in the Leads section: this setup starts with one to three.')
+      return
+    }
     this.#starting = true
     const form = this.#form
-    const { gate, wakeUp, specs, rules, compaction, advisorTool, promptSuggestion, ownHands } =
-      this.#sections.values()
+    const {
+      leads,
+      gate,
+      wakeUp,
+      specs,
+      rules,
+      compaction,
+      advisorTool,
+      promptSuggestion,
+      ownHands,
+    } = this.#sections.values()
+    // A project of leads has no chief's pick; a chief alone is today's request, with no leads.
     const body = {
       directory: form.elements.directory.value,
-      ...this.#chief.values(),
+      ...(setup === 'leads' ? {} : this.#chief.values()),
       gate,
       staff: this.#pickedStaff(),
     }
+    // Its first leads, made in the same write as its chief (LEAD-02): said only where there are.
+    if (setup !== 'solo' && leads.length > 0) body.leads = leads
     if (wakeUp !== null) body.wakeUp = wakeUp
     if (specs !== null) body.specs = specs
     if (rules !== null) body.rules = rules
@@ -1895,6 +1978,8 @@ export class ProjectSettingsDialog {
   #ownHands
   /** Computer use: a part for each of the project's harnesses that has one. */
   #computerUse
+  /** The project's leads (LEAD-02), drawn from its board. */
+  #leads
   /** The project the dialog was last opened for, by id: the one it is for until it closes. */
   #project = null
   /** The board of that project, as the dialog last drew it. */
@@ -1972,7 +2057,20 @@ export class ProjectSettingsDialog {
         report: page.report,
         scope: () => (dialog.open ? { project: this.#project } : null),
       },
+      // Each lead is made, changed and removed in the coordinators' own dialogs, for this
+      // project; so is a chief added to a project of leads, or removed from one.
+      {
+        add: (project) => page.leads.add(project),
+        edit: (lead) => page.leads.edit(lead),
+        remove: (who) => page.leads.remove(who),
+        chief: (project) => page.leads.chief(project),
+      },
     )
+    this.#leads = sections.leads
+    // Who coordinates comes before the staff they give work to, as in New project.
+    if (LATER.leadsSettings) {
+      dialog.querySelector('.staff-section').before(dialog.querySelector('.leads-section'))
+    }
     this.#gate = sections.gate
     this.#wakeUp = sections.wakeUp
     this.#specs = sections.specs
@@ -2134,6 +2232,7 @@ export class ProjectSettingsDialog {
     this.#promptSuggestion.show(board.project)
     this.#ownHands.show(board.project)
     this.#computerUse.show(computerUse)
+    this.#leads.show(board)
     this.#draw()
     this.#specs.draw(board.project, true)
     this.#dialog.showModal()
@@ -2192,6 +2291,7 @@ export class ProjectSettingsDialog {
     if (!this.#dialog.open || board?.project.id !== this.#project) return
     this.#board = board
     this.#ownHands.update(board.project)
+    this.#leads.show(board)
     this.#draw()
   }
 

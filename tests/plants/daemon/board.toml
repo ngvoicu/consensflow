@@ -69,8 +69,8 @@ runs = ["board-ui"]
 
 [[plant.edit]]
 file = "app/ui/core/board.js"
-find = ".filter((task) => task.requester === lane.participant.handle)"
-replace = ".filter((task) => task.requester === lane.participant.handle && task.state === 'open')"
+find = "          task.requester === lane.participant.handle ||\n"
+replace = "          (task.requester === lane.participant.handle && task.state === 'open') ||\n"
 
 [[plant]]
 name = "board: cf task list puts every task no lane has under the words for those that wait"

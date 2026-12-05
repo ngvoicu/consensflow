@@ -26,7 +26,7 @@ use cf_engine::seams::EngineError;
 use cf_engine::{Activity, ActivityState, Dispatcher, Finished, SwitchTo, SwitchWhen};
 use cf_harness::contract::{Pane, Work};
 use cf_ledger::{
-    DeletedProject, MessageView, NewMember, NewProject, ParticipantView, ProjectView,
+    DeletedProject, MessageView, NewLead, NewMember, NewProject, ParticipantView, ProjectView,
     RemovedMember, TaskReleased,
 };
 use serde_json::{json, Map, Value};
@@ -161,6 +161,19 @@ pub trait Engine {
     /// a task that is not working, that no member's open window works on, or whose worker
     /// wrote no complete answer since its latest message.
     fn finish_task(&self, project: i64, number: i64) -> Work<'_, Result<Finished, EngineError>>;
+
+    /// The person makes a lead (`lead.add`): its row, and its window launched with it.
+    fn add_lead(
+        &self,
+        project: i64,
+        lead: NewLead,
+    ) -> Work<'_, Result<ParticipantView, EngineError>>;
+
+    /// The person opens a lead's window again on its pane (`lead.reopen`).
+    fn reopen_lead(&self, project: i64, lead: i64) -> Work<'_, Result<(), EngineError>>;
+
+    /// Why a project's features could have no copy, as git says it (`copies.because`).
+    fn copies_because(&self, project: i64) -> Work<'_, Result<Option<String>, EngineError>>;
 
     /// A member out of quota is back before its reset (`backFromQuota`).
     fn back_from_quota(&self, project: i64, handle: &str) -> Result<ParticipantView, EngineError>;
@@ -394,6 +407,22 @@ impl Engine for Rc<Dispatcher> {
 
     fn finish_task(&self, project: i64, number: i64) -> Work<'_, Result<Finished, EngineError>> {
         Box::pin(Dispatcher::finish_task(self, project, number, "human"))
+    }
+
+    fn add_lead(
+        &self,
+        project: i64,
+        lead: NewLead,
+    ) -> Work<'_, Result<ParticipantView, EngineError>> {
+        Box::pin(Dispatcher::add_lead(self, project, lead))
+    }
+
+    fn reopen_lead(&self, project: i64, lead: i64) -> Work<'_, Result<(), EngineError>> {
+        Box::pin(Dispatcher::reopen_lead(self, project, lead))
+    }
+
+    fn copies_because(&self, project: i64) -> Work<'_, Result<Option<String>, EngineError>> {
+        Box::pin(async move { Dispatcher::copies_because(self, project).await })
     }
 
     fn back_from_quota(&self, project: i64, handle: &str) -> Result<ParticipantView, EngineError> {

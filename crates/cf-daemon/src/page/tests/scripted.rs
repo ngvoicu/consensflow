@@ -180,6 +180,22 @@ impl Engine for Scripted {
         unreachable!("{UNUSED}")
     }
 
+    fn add_lead(
+        &self,
+        _: i64,
+        _: cf_ledger::NewLead,
+    ) -> Work<'_, Result<ParticipantView, EngineError>> {
+        unreachable!("{UNUSED}")
+    }
+
+    fn reopen_lead(&self, _: i64, _: i64) -> Work<'_, Result<(), EngineError>> {
+        unreachable!("{UNUSED}")
+    }
+
+    fn copies_because(&self, _: i64) -> Work<'_, Result<Option<String>, EngineError>> {
+        unreachable!("{UNUSED}")
+    }
+
     fn back_from_quota(&self, _: i64, _: &str) -> Result<ParticipantView, EngineError> {
         unreachable!("{UNUSED}")
     }

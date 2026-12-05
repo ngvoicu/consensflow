@@ -2,8 +2,8 @@
 //! edge an edit adds or takes away is on a waiter its author decides: `--needs` may name anyone's
 //! task, since it orders the author's own; `--before` and `--after` on another's task are
 //! refused, alone and inside a plan; an edit's whole difference is checked, so replacing one's own
-//! `--before` list cannot drop another owner's need. A lead is made through the ledger's own
-//! private `add_lead`: no route makes one yet.
+//! `--before` list cannot drop another owner's need. A lead is made through the ledger's
+//! `add_lead`, as the page's `lead.add` makes one.
 
 use super::fixture::{world, World};
 use cf_ledger::{LedgerError, Links, NewLead, NewTask, PlanTask, TaskEdit};

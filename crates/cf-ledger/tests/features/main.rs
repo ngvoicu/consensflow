@@ -6,6 +6,7 @@
 
 mod accept;
 mod add;
+mod board;
 mod decide;
 mod done;
 mod fixture;

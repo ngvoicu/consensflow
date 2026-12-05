@@ -507,21 +507,38 @@ impl Dispatcher {
         self.project_now(project)
     }
 
+    /// The person adds a lead (the page's `lead.add`): its row, with its handle and the limit
+    /// in one write; in an open project its window is launched with it, on its own
+    /// conversation, with nothing to deliver. A closed project's lead opens at the Resume.
+    pub async fn add_lead(
+        self: &Rc<Self>,
+        project: i64,
+        lead: cf_ledger::NewLead,
+    ) -> Result<ParticipantView, EngineError> {
+        let found = self.known_project(project)?;
+        let added = self.seams.ledger.borrow_mut().add_lead(project, &lead)?;
+        self.changed();
+        if found.state == "open" {
+            // Launched with it (design section 9): as the person's reopen, kept until its
+            // window is seen up, with nothing to deliver.
+            self.record_of(added.id).window.borrow_mut().asked_open = true;
+            self.open_soon(added.id, None).await;
+            self.changed();
+        }
+        Ok(added)
+    }
+
     /// The person reopens a lead's window on its pane (the page's `lead.reopen`, which the
     /// page's step adds): it comes back on its own conversation with nothing to deliver.
     pub async fn reopen_lead(self: &Rc<Self>, project: i64, lead: i64) -> Result<(), EngineError> {
         let found = self.known_project(project)?;
+        // An id that is no lead of the project, or a lead that was removed, in the ledger's
+        // words (`no-lead`, `lead-removed`).
+        self.seams
+            .ledger
+            .borrow()
+            .require_present_lead(project, lead)?;
         require_open(&found)?;
-        if !found
-            .participants
-            .iter()
-            .any(|p| p.id == lead && is_lead(p))
-        {
-            return Err(EngineError::said(
-                "no-lead",
-                format!("no lead {lead} in this project"),
-            ));
-        }
         // The person asks for it now: one that failed to start before is tried at once, and
         // this ask is kept until the window is seen up.
         let record = self.record_of(lead);

@@ -1,12 +1,35 @@
 import { button, element, icon, iconButton, redraw } from '../dom.js'
 import { EmulatorRegistry, paneKey } from '../term.js'
 import { TerminalLink } from '../terminal-link.js'
-import { ICONS, identity, lamp, laneName, laneOrder, laneStatus, tryAgain } from './board.js'
+import {
+  ICONS,
+  identity,
+  lamp,
+  laneName,
+  laneOrder,
+  laneStatus,
+  outShort,
+  tryAgain,
+} from './board.js'
 import { DockStrip } from './dock-strip.js'
-import { isChief } from './seat.js'
+import { LATER } from './lead-steps.js'
+import {
+  CHIEF_HUE,
+  chiefless,
+  hasLeads,
+  hueOf,
+  leadName,
+  ownHandsOf,
+  roomForALead,
+  scopeOf,
+  TOO_MANY_LEADS,
+} from './leads.js'
+import { coordinates, isChief, isLead } from './seat.js'
 
 /** A session in `#showing`: its project's id and its handle. */
 const showingKey = (project, handle) => `${project}:${handle}`
+/** A seat beside another: the chief's Add lead, which shrinks to it on a narrow card. */
+const ADD_SEAT = ['M12 5v14', 'M5 12h14']
 /** Scissors: what a window printed first was cut from its history. */
 const CUT = [
   'M8.5 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z',
@@ -15,26 +38,38 @@ const CUT = [
   'M8.1 15.6 20 7',
 ]
 
-/** What a window's chip in the dock's map says: the chief, a session by its name, a member by its handle. */
+/**
+ * What a window's chip in the dock's map says: the chief, a lead by its number, a session by its
+ * name, a member by its handle.
+ */
 const chipLabel = (participant) =>
   isChief(participant)
     ? 'Chief'
-    : participant.member
-      ? participant.session
-      : `@${participant.handle}`
+    : isLead(participant)
+      ? leadName(participant)
+      : participant.member
+        ? participant.session
+        : `@${participant.handle}`
+
+/** Which seat a lane is, across projects: its project's id and its handle. */
+const seatKey = (lane, board) =>
+  `${lane.participant.projectId ?? board.project.id}:${lane.participant.handle}`
 
 /**
  * What the chief is doing, then what it runs on: the line under its name on
- * its card; out of quota, with the human's way to try it again now.
+ * its card; out of quota, with the human's way to try it again now. A closed lead's card
+ * (`closed`) says why it is out, and its Try again now, in its closed form: its head says it
+ * short, once.
  */
-function about(lane, board, now, onTryAgain) {
+function about(lane, board, now, onTryAgain, { closed = false } = {}) {
   const [state, text] = laneStatus(lane, board, now)
-  const status = element('span', 'terminal-status', text)
+  const short = closed && state === 'out'
+  const status = element('span', 'terminal-status', short ? outShort(lane, now) : text)
   status.dataset.state = state
   const line = element('div', 'terminal-about')
   line.append(status, element('span', 'terminal-meta', identity(lane.participant)))
   // A busy model is tried again after a back-off no press shortens (T-1357).
-  if (state === 'out' && !lane.busy) {
+  if (state === 'out' && !lane.busy && !short) {
     line.append(tryAgain(lane.participant, () => onTryAgain(lane.participant)))
   }
   return line
@@ -79,12 +114,30 @@ export class TerminalsView {
   /** The human starting (`on`) or stopping a meeting with the chief, from its card. */
   #onMeeting
   #onOwnHands
+  /** The human making a lead, from the chief's card; changing one, from its own card. */
+  #onAddLead
+  #onEditLead
+  /** The human turning a lead's own hands on or off, from its card. */
+  #onLeadOwnHands
+  /** The human opening a lead's window again, from its card while its window has ended. */
+  #onReopenLead
+  /** The human opening the chief's window again, in a project with a lead (`chief.reopen`). */
+  #onReopenChief
+  /** The human adding a chief, or opening Project settings, from the empty chief's place. */
+  #onAddChief
+  #onProjectSettings
   /** The human trying the chief again before its quota resets, from its card. */
   #onTryAgain
   /** The human hiding a session's terminal, from its card: the page takes the card out and tells the daemon. */
   #onHideTerminal
-  /** The chief's card while its window is down, made the first time it is: its head alone. */
-  #windowless = null
+  /**
+   * The cards of the seats whose windows are down, by handle, each made the first time it is:
+   * the chief's (starting, being switched), its head alone; a lead's (its window ended by
+   * itself, or it opens again), its head and the way to open it. Each its own card.
+   */
+  #windowless = new Map()
+  /** The chief's place while the project has no chief: one card, made the first time. */
+  #empty = null
   /**
    * The window that ended under a file being dragged, by its name and where
    * its card was, until the drag ends: a drop there says the window went.
@@ -126,6 +179,13 @@ export class TerminalsView {
       onHistory = () => {},
       onMeeting = () => {},
       onOwnHands = () => {},
+      onAddLead = () => {},
+      onEditLead = () => {},
+      onLeadOwnHands = () => {},
+      onReopenLead = () => {},
+      onReopenChief = () => {},
+      onAddChief = () => {},
+      onProjectSettings = () => {},
       onTryAgain = () => {},
       onHideTerminal = () => {},
     },
@@ -137,6 +197,13 @@ export class TerminalsView {
     this.#onHistory = onHistory
     this.#onMeeting = onMeeting
     this.#onOwnHands = onOwnHands
+    this.#onAddLead = onAddLead
+    this.#onEditLead = onEditLead
+    this.#onLeadOwnHands = onLeadOwnHands
+    this.#onReopenLead = onReopenLead
+    this.#onReopenChief = onReopenChief
+    this.#onAddChief = onAddChief
+    this.#onProjectSettings = onProjectSettings
     this.#onTryAgain = onTryAgain
     this.#onHideTerminal = onHideTerminal
     this.#registry = new EmulatorRegistry({
@@ -385,11 +452,14 @@ export class TerminalsView {
 
   /**
    * Why a drop at `point` that no window takes was meant for one, or null:
-   * on a card, which with no window is the chief's while its window is down,
+   * on a card, which with no window is a seat's while its window is down,
    * or where the window that ended under the file was.
    */
   #missed(card, { x, y }) {
-    if (card !== null) return `${laneName(this.#windowless.participant)}'s window is not running`
+    if (card !== null) {
+      const seat = [...this.#windowless.values()].find((each) => each.card === card)
+      if (seat !== undefined) return `${laneName(seat.participant)}'s window is not running`
+    }
     const box = this.#gone?.box
     const there = box && x >= box.left && x < box.right && y >= box.top && y < box.bottom
     return there ? `${this.#gone.name}'s window has closed` : null
@@ -492,35 +562,68 @@ export class TerminalsView {
       else if (entry.arrival === null) entry.arrival = this.#arrivals++
     }
     const live = [...this.#cards.values()].filter((entry) => entry.project === project)
-    const chief = ordered.find((lane) => isChief(lane.participant))
-    const rank = (entry) => (entry.handle === chief?.participant.handle ? 0 : 1)
-    const cards = live
+    // The seats: the chief's, then each lead's, the oldest first (`laneOrder` has them so). Each
+    // keeps its place in the dock while its window is down, on a card of its own: switching the
+    // chief may be the way on, and a lead's card is where it opens again.
+    const seats = ordered.filter((lane) => coordinates(lane.participant))
+    const leads = hasLeads(board)
+    const seatAt = new Map(seats.map((lane, at) => [lane.participant.handle, at]))
+    const docked = live
       .filter((entry) => this.#docked(entry))
-      .sort((a, b) => rank(a) - rank(b) || a.arrival - b.arrival)
-    // The chief's window down, its card stays: switching the chief may be the way on.
-    const windowless =
-      chief === undefined || live.some((entry) => entry.handle === chief.participant.handle)
-        ? []
-        : [this.#windowlessCard(chief, board)]
-    const wanted = [...windowless, ...cards.map((entry) => entry.card)]
+      .sort(
+        (a, b) =>
+          (seatAt.get(a.handle) ?? seats.length) - (seatAt.get(b.handle) ?? seats.length) ||
+          a.arrival - b.arrival,
+      )
+    const placed = []
+    for (const lane of seats) {
+      const own = docked.filter((entry) => entry.handle === lane.participant.handle)
+      if (own.length > 0) placed.push(...own.map((entry) => ({ entry, lane })))
+      else placed.push({ entry: null, lane, card: this.#windowlessCard(lane, board) })
+    }
+    // A project of leads has the chief's place empty, first in the row, with what the chief's
+    // top bar has that is the person's (design section 2).
+    if (chiefless(board) && ordered.length > 0) {
+      placed.unshift({ entry: null, lane: null, card: this.#emptyChief(board), empty: true })
+    }
+    // A seat is its project's: one the board no longer places, another project's after a
+    // switch too, goes with its card.
+    for (const key of [...this.#windowless.keys()]) {
+      if (
+        !placed.some(
+          ({ entry, lane }) => entry === null && lane !== null && seatKey(lane, board) === key,
+        )
+      ) {
+        this.#windowless.get(key).card.remove()
+        this.#windowless.delete(key)
+      }
+    }
+    placed.push(
+      ...docked
+        .filter((entry) => !seatAt.has(entry.handle))
+        .map((entry) => ({ entry, lane: null })),
+    )
+    const cards = placed.filter(({ entry }) => entry !== null).map(({ entry }) => entry)
+    const wanted = placed.map(({ entry, card }) => entry?.card ?? card)
     if (wanted.length === 0) {
       this.#stage.replaceChildren(element('p', 'stage-empty', 'No terminal is open yet.'))
       this.#strip.update([])
       return
     }
     this.#place(wanted)
-    this.#strip.update([
-      ...windowless.map((card) => ({
-        card,
-        name: laneName(chief.participant),
-        label: chipLabel(chief.participant),
-      })),
-      ...cards.map((entry) => ({
-        card: entry.card,
-        name: laneName(entry.participant),
-        label: chipLabel(entry.participant),
-      })),
-    ])
+    this.#strip.update(
+      placed.map(({ entry, lane, card, empty }) => {
+        if (empty) return { card, name: "the chief's place", label: 'No chief', hue: CHIEF_HUE }
+        const participant = entry?.participant ?? lane.participant
+        const hue = leads && coordinates(participant) ? hueOf(participant.handle, board) : null
+        return {
+          card: entry?.card ?? card,
+          name: laneName(participant),
+          label: chipLabel(participant),
+          ...(hue === null ? {} : { hue: String(hue) }),
+        }
+      }),
+    )
     // With no terminal in the dock, there is none to bring into view.
     if (cards.length === 0) return
     const shown = cards.find((entry) => entry.handle === focused) ?? cards[0]
@@ -696,16 +799,141 @@ export class TerminalsView {
     host.prepend(notice)
   }
 
-  /** The chief's card while its window is down: its head, and no terminal. */
+  /**
+   * A seat's card while its window is down: its head, and no terminal. The chief's has its head
+   * alone, as it always had. A lead's says its window has closed, that it opens again by itself
+   * when a message is due to it, and opens it again at the person's word (LEAD-02, section 6).
+   */
   #windowlessCard(lane, board) {
-    if (this.#windowless === null) {
+    // Kept by project and handle: two projects each have a lead-1, and a chief.
+    const key = seatKey(lane, board)
+    let seat = this.#windowless.get(key)
+    if (seat === undefined) {
       const card = element('section', 'terminal-card')
       const head = element('header', 'terminal-head')
       card.append(head)
-      this.#windowless = { card, head, participant: null }
+      seat = { card, head, participant: null }
+      this.#windowless.set(key, seat)
     }
-    this.#head(this.#windowless, lane, board)
-    return this.#windowless.card
+    this.#head(seat, lane, board)
+    // A lead's, and the chief's where the project has a lead: its window that ended by itself
+    // closes its own lane alone (design section 6), and its card says how it opens again. A
+    // chief's in a project with no lead has its head alone, as it always had: a body it had
+    // beside a lead goes.
+    const body = seat.card.querySelector('.seat-closed')
+    if (isLead(lane.participant) || (isChief(lane.participant) && hasLeads(board))) {
+      const words = body ?? element('div', 'seat-closed')
+      redraw(words, this.#closedWords(seat, lane, board))
+      if (!words.isConnected) seat.card.append(words)
+    } else {
+      body?.remove()
+    }
+    return seat.card
+  }
+
+  /**
+   * The chief's place in a project with no chief (design section 2): empty, first in the row and
+   * as big as the chief's card, with what the chief's top bar has that is the person's (Add
+   * lead, Add chief, Project settings) and what having no chief means.
+   */
+  #emptyChief(board) {
+    if (this.#empty === null) {
+      const card = element('section', 'terminal-card seat-empty')
+      card.dataset.seat = CHIEF_HUE
+      card.dataset.empty = 'true'
+      card.setAttribute('aria-label', "The chief's place: this project has no chief")
+      const head = element('header', 'terminal-head')
+      const body = element('div', 'seat-closed')
+      card.append(head, body)
+      this.#empty = { card, head, body, participant: null }
+    }
+    const { head, body } = this.#empty
+    // The buttons act on the project the board shows now.
+    const project = { projectId: board.project.id }
+    this.#empty.room = roomForALead(board)
+    redraw(head, [
+      element('span', 'lamp'),
+      element('span', 'terminal-name', 'No chief'),
+      this.#addLead(this.#empty, board, project),
+      (() => {
+        const group = element('span', 'terminal-tools')
+        group.append(
+          // Add chief is `chief.add`, step 23b's (`lead-steps.js`).
+          ...(LATER.chiefAdd
+            ? [button('Add chief', 'quiet-button', () => this.#onAddChief(project.projectId))]
+            : []),
+          button('Project settings', 'quiet-button', () =>
+            this.#onProjectSettings(project.projectId),
+          ),
+        )
+        return group
+      })(),
+    ])
+    redraw(body, [
+      element('p', 'seat-closed-words', 'This project has no chief.'),
+      element(
+        'p',
+        'seat-closed-about',
+        "Its leads own its features and land them. What a chief would take comes to you: questions with no task, results of features, what needs a decision, in For you. A chief added keeps the whole picture and checks the leads' work; it takes nothing from them.",
+      ),
+      ...(LATER.chiefAdd
+        ? [button('Add chief', 'primary-button', () => this.#onAddChief(project.projectId))]
+        : []),
+    ])
+    return this.#empty.card
+  }
+
+  /**
+   * What a lead's card says while its window is down: that it opens (being launched); that it
+   * is out, why, as the chief's card says it, and its Try again now, for nothing opens it while
+   * it is out (design section 6), so it has no Open terminal; or that its window ended, and the
+   * way to open it again on its conversation.
+   */
+  #closedWords(seat, lane, board) {
+    const name = laneName(lane.participant)
+    const [state, said] = laneStatus(lane, board, Date.now()) ?? ['closed', '']
+    // Opening, or opening again on what was picked (Switch chief, a lead started afresh): its
+    // head says on what; nothing here to press.
+    if (state === 'starting' || state === 'switching' || lane.activity?.state === 'starting') {
+      return [element('p', 'seat-closed-words', `${name}'s window is opening.`)]
+    }
+    if (state === 'out') {
+      return [
+        element('p', 'seat-closed-words', `${name}'s window has closed.`),
+        element('p', 'seat-closed-why', said),
+        // A busy model is tried again after a back-off no press shortens (T-1357).
+        ...(lane.busy
+          ? []
+          : [tryAgain(lane.participant, () => this.#onTryAgain(seat.participant))]),
+        element(
+          'p',
+          'seat-closed-about',
+          lane.busy ? 'Nothing opens it before then.' : 'Nothing opens it while it is out.',
+        ),
+      ]
+    }
+    const chief = isChief(lane.participant)
+    // The chief's window opened again at the person's word is `chief.reopen`, step 22's
+    // (`lead-steps.js`): until then its card says only that it closed.
+    if (chief && !LATER.chiefReopen) {
+      return [element('p', 'seat-closed-words', `${name}'s window has closed.`)]
+    }
+    return [
+      element('p', 'seat-closed-words', `${name}'s window has closed.`),
+      element(
+        'p',
+        'seat-closed-about',
+        `${chief ? 'The project stays open, and the leads go on. ' : ''}It opens again by itself when a message is due to it, or now, on its own conversation.`,
+      ),
+      button(
+        'Open terminal',
+        'primary-button',
+        // A button kept across redraws acts on the participant as it is now (`#head`).
+        () =>
+          chief ? this.#onReopenChief(seat.participant) : this.#onReopenLead(seat.participant),
+        `Open ${name}'s terminal again`,
+      ),
+    ]
   }
 
   /**
@@ -729,6 +957,8 @@ export class TerminalsView {
     }
     entry.meeting = Boolean(board.project?.meeting)
     entry.ownHands = board.project?.ownHands === true
+    // Whether another lead may be made, as the board says it now: a kept button reads it pressed.
+    entry.room = roomForALead(board)
     const history = button(
       'History',
       'quiet-button',
@@ -762,26 +992,93 @@ export class TerminalsView {
       )
       return group
     }
+    // A lead's: its own hands, its history, and its Edit, which changes or removes it.
+    const leadTools = () => {
+      const group = element('span', 'terminal-tools')
+      const ownHands = button('Do with your own hands', 'quiet-button own-hands', () =>
+        this.#onLeadOwnHands(entry.participant, !ownHandsOf(entry.participant)),
+      )
+      ownHands.setAttribute('role', 'switch')
+      ownHands.setAttribute('aria-checked', String(ownHandsOf(participant)))
+      ownHands.title = `${name} does the work itself and uses the board only when you ask. It hears of a change when it is next at rest.`
+      group.append(
+        ownHands,
+        history,
+        button(
+          'Edit lead',
+          'quiet-button',
+          () => this.#onEditLead(entry.participant),
+          // Says what Edit changes now: what it runs on is step 11d's, Remove step 10c's.
+          `Edit ${name}: what it leads${LATER.leadSwitch ? ' and runs on' : ''}${LATER.removal ? ', or remove it' : ''}`,
+        ),
+      )
+      return group
+    }
+    const lead = isLead(participant)
     const tools = isChief(participant)
-      ? [chiefTools(), about(lane, board, now, this.#onTryAgain)]
-      : [
-          element('span', 'terminal-meta', participant.harness ?? ''),
-          history,
-          ...(participant.member === null
-            ? []
-            : [
-                iconButton(
-                  ICONS.hide,
-                  'Hide terminal',
-                  () => this.#onHideTerminal(entry.participant),
-                  `Hide ${name}'s terminal`,
-                ),
-              ]),
-        ]
+      ? [this.#addLead(entry, board), chiefTools(), about(lane, board, now, this.#onTryAgain)]
+      : lead
+        ? [
+            (() => {
+              // What it leads, of any length: its first words here, the whole on its tip.
+              const scope = element('span', 'terminal-scope', scopeOf(participant))
+              scope.title = scopeOf(participant)
+              return scope
+            })(),
+            leadTools(),
+            // A seat's card with no window has no pane: its closed form says the rest.
+            about(lane, board, now, this.#onTryAgain, { closed: entry.pane === undefined }),
+          ]
+        : [
+            element('span', 'terminal-meta', participant.harness ?? ''),
+            history,
+            ...(participant.member === null
+              ? []
+              : [
+                  iconButton(
+                    ICONS.hide,
+                    'Hide terminal',
+                    () => this.#onHideTerminal(entry.participant),
+                    `Hide ${name}'s terminal`,
+                  ),
+                ]),
+          ]
     redraw(entry.head, [lamp(lane, now), element('span', 'terminal-name', name), ...tools])
-    entry.card.setAttribute('aria-label', `${name}'s terminal`)
+    entry.card.setAttribute(
+      'aria-label',
+      lead ? `${name}'s terminal: ${scopeOf(participant)}` : `${name}'s terminal`,
+    )
     entry.card.dataset.handle = participant.handle
     entry.card.dataset.role = participant.role
+    // With leads, each seat is drawn in its colour and shares the dock's width with the others.
+    const seat = hasLeads(board) && coordinates(participant)
+    if (seat) entry.card.dataset.seat = String(hueOf(participant.handle, board))
+    else delete entry.card.dataset.seat
+  }
+
+  /**
+   * The chief's Add lead, beside its name, for a lead's seat is beside the chief's: the dialog
+   * with everything a lead has. With three leads it makes none, and says why, on its tip and,
+   * pressed, in the status line.
+   */
+  #addLead(entry, board, project = null) {
+    const full = !roomForALead(board)
+    const add = button(
+      '',
+      'quiet-button add-lead',
+      () => {
+        if (entry.room) this.#onAddLead(project ?? entry.participant)
+        else this.#report(new Error(TOO_MANY_LEADS))
+      },
+      full ? `Add lead: ${TOO_MANY_LEADS}` : 'Add a lead: a coordinator that owns features',
+    )
+    add.title = full
+      ? TOO_MANY_LEADS
+      : 'A lead owns features: you talk to it in its own terminal, it gives tasks to the staff, and it lands each feature itself.'
+    if (full) add.setAttribute('aria-disabled', 'true')
+    // Its words give way to its sign on a narrow card, so the chief's head keeps its lines.
+    add.append(icon(ADD_SEAT), element('span', 'add-lead-words', 'Add lead'))
+    return add
   }
 
   /**

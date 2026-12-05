@@ -643,6 +643,10 @@ const DAEMON_OPERATIONS: &[&str] = &[
     "backup.remove",
     "member.vacation",
     "member.vacation_back",
+    "lead.add",
+    "lead.change",
+    "lead.reopen",
+    "copies.because",
 ];
 
 #[tauri::command]

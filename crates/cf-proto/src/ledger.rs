@@ -916,8 +916,14 @@ pub struct TaskCard {
     /// The feature whose copy it waits for ([`TaskView::awaits_copy`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub awaits_copy: Option<i64>,
+    /// Who added it, where its requester changed since ([`TaskView::added_by`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub added_by: Option<String>,
+    /// The feature it is under, `T-9` ([`TaskView::under`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub under: Option<String>,
+    /// What it says as a feature, where it is one: its owner, overseer, branch, what landed
+    /// and what was checked ([`TaskView::feature`]). The board tells whose a feature is by it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub feature: Option<FeatureView>,
 }
@@ -949,6 +955,7 @@ impl TaskCard {
             aside: task.aside,
             retry: task.retry,
             awaits_copy: task.awaits_copy,
+            added_by: task.added_by,
             under: task.under,
             feature: task.feature,
         }

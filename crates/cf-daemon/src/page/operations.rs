@@ -8,8 +8,8 @@ use serde_json::Value;
 
 use super::body::Body;
 use super::{
-    app_specs, board, computer_use, history, messages, models, projects, sessions, specs, staff,
-    tasks, viewer, wake_ups, Page, Served,
+    app_specs, board, computer_use, history, leads, messages, models, projects, sessions, specs,
+    staff, tasks, viewer, wake_ups, Page, Served,
 };
 
 /// Serves `operation`, asked with `body` (an object the page sent, or `{}`).
@@ -41,6 +41,11 @@ pub(super) async fn serve(page: &Page, operation: PageOperation, body: Value) ->
         PageOperation::MemberRoles => staff::roles(page, body).await,
         PageOperation::MemberRemove => staff::remove(page, body).await,
         PageOperation::MemberBack => staff::back(page, body).await,
+        // A project's leads (leads step 13a).
+        PageOperation::LeadAdd => leads::add(page, body).await,
+        PageOperation::LeadChange => leads::change(page, body).await,
+        PageOperation::LeadReopen => leads::reopen(page, body).await,
+        PageOperation::CopiesBecause => leads::copies_because(page, body).await,
         // The sessions' windows.
         PageOperation::SessionOpen => sessions::open(page, body).await,
         PageOperation::SessionHide => sessions::hide(page, body).await,

@@ -263,6 +263,22 @@ impl Engine for Standin {
         unreachable!("Vacation is not part of the recorded page traces")
     }
 
+    fn add_lead(
+        &self,
+        _: i64,
+        _: cf_ledger::NewLead,
+    ) -> Work<'_, Result<ParticipantView, EngineError>> {
+        unreachable!("Making a lead is not part of the recorded page traces")
+    }
+
+    fn reopen_lead(&self, _: i64, _: i64) -> Work<'_, Result<(), EngineError>> {
+        unreachable!("A lead's window is not part of the recorded page traces")
+    }
+
+    fn copies_because(&self, _: i64) -> Work<'_, Result<Option<String>, EngineError>> {
+        unreachable!("Making a lead is not part of the recorded page traces")
+    }
+
     fn open_project(
         &self,
         request: NewProject,

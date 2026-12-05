@@ -25,17 +25,17 @@ fn recorded(harness: &str) -> ModelListing {
 
 /// A page over a project with no staff, whose kit opens windows of every harness, and
 /// whose home keeps the listing each harness was recorded giving.
-struct Staffing {
-    _daemon: Bridge,
-    app: Bridge,
-    rig: Rig,
-    project: i64,
+pub(super) struct Staffing {
+    pub(super) _daemon: Bridge,
+    pub(super) app: Bridge,
+    pub(super) rig: Rig,
+    pub(super) project: i64,
     /// What each harness lists, by its kind, as the page reads it: the recorded listings.
-    lists: Vec<(&'static str, Rc<crate::models::tests::Listing>)>,
-    _home: tempfile::TempDir,
+    pub(super) lists: Vec<(&'static str, Rc<crate::models::tests::Listing>)>,
+    pub(super) _home: tempfile::TempDir,
 }
 
-fn staffing() -> Staffing {
+pub(super) fn staffing() -> Staffing {
     let (home, env) = home_installed("[]");
     let kit = Context::made(Made {
         harnesses: vec!["claude-code", "codex", "pi", "devin", "muse"],
@@ -75,7 +75,7 @@ fn staffing() -> Staffing {
 
 impl Staffing {
     /// The listing the harness of `kind` answers with, which a test can change.
-    fn lists_of(&self, kind: &str) -> &crate::models::tests::Listing {
+    pub(super) fn lists_of(&self, kind: &str) -> &crate::models::tests::Listing {
         &self.lists.iter().find(|(of, _)| *of == kind).unwrap().1
     }
 
@@ -825,7 +825,7 @@ async fn a_chief_is_held_and_launched_on_the_model_and_effort_picked_on_each_har
 
 /// The chiefs picked in the tests below: (harness, model as the picker sends it, effort, model
 /// held, the id the harness lists for it).
-const LISTED_PICKS: [(&str, &str, &str, &str, &str); 5] = [
+pub(super) const LISTED_PICKS: [(&str, &str, &str, &str, &str); 5] = [
     ("devin", "swe-2", "max", "swe-2-max", "swe-2"),
     (
         "claude-code",
@@ -920,7 +920,7 @@ async fn a_chief_switched_to_keeps_the_id_its_harness_lists_beside_its_launch_id
 impl Staffing {
     /// What the app asks and gets back, the engine's own work run meanwhile as the daemon's
     /// executor runs it (the kit's is run by whoever drives the test): a switch waits on it.
-    async fn driven(&self, operation: &str, body: Value) -> Value {
+    pub(super) async fn driven(&self, operation: &str, body: Value) -> Value {
         let answer = ask(&self.app, operation, body);
         tokio::pin!(answer);
         loop {

@@ -4,11 +4,24 @@ import { BoardView, TaskDrawer } from './board.js'
 import { focusWhatIsClicked } from './click-focus.js'
 import { NewProjectDialog, ProjectSettingsDialog, SwitchChiefDialog } from './dialogs.js'
 import { listenForFileDrops } from './file-drop.js'
+import { HandoverDialog } from './handover-dialog.js'
 import { HistoryViewer } from './history-viewer.js'
 import { Layout } from './layout.js'
+import { LeadDialog } from './lead-dialog.js'
+import {
+  boardTasks,
+  hueOf,
+  isLeadHandle,
+  leadName,
+  ownerOf,
+  ownersShown,
+  scopeOf,
+  tasksUnder,
+  underOf,
+} from './leads.js'
 import { ProjectMenu } from './project-menu.js'
 import { poolName, readRoles } from './roles.js'
-import { coordinates, holdsMemberSeat } from './seat.js'
+import { coordinates, holdsMemberSeat, isLead } from './seat.js'
 import { SpecsSettings } from './specs-settings.js'
 import { SpecsViewer } from './specs-viewer.js'
 import { TerminalsView } from './terminals.js'
@@ -218,6 +231,16 @@ const tryAgain = (participant) =>
 // A crowded cell's cards are listed in the stack dialog, the board's own.
 const board = new BoardView(boardRoot, $('#stack-dialog'), {
   onRead: (message) => act(() => daemon('message.read', { message: message.id })),
+  // A question put to the person, with no chief to take it: answered from For you.
+  onAnswer: (message, words) =>
+    act(async () => {
+      await daemon('question.answer', {
+        project: state.board.project.id,
+        message: message.id,
+        words,
+      })
+      note(`Your answer goes to @${message.sender}.`)
+    }),
   onSystemSettings: (pane) => act(() => daemon('computer_use.open', { pane })),
   // What waits for the human's approval goes on, goes back, or is declined with a word to its sender.
   onApprove: (message) =>
@@ -293,6 +316,16 @@ const drawer = new TaskDrawer($('#task-drawer'), {
       note(`T-${task.number} is back on the board for another ${poolName(task)}.`)
     }),
   onTryAgain: (participant) => tryAgain(participant),
+  // A removed lead's history, from the drawer of a task that was its.
+  onHistory: (participant) => void historyViewer.open(participant),
+  // A feature's task, or the feature a task is under, from the drawer.
+  onOpenTask: (number) => act(() => openTask(state.board.project.id, number)),
+  // A feature sent back to its owner by the person, with what is wrong (`feature.reopen`).
+  onSendBack: (task, words) =>
+    act(async () => {
+      await daemon('feature.reopen', { project: task.projectId, task: task.number, words })
+      note(`T-${task.number} is sent back to its owner, with your words: it is at work again.`)
+    }),
   onFinish: (task) =>
     act(async () => {
       const { jobs = 0, agents = 0 } = await daemon('task.finish', {
@@ -356,6 +389,11 @@ function showSession(participant, { closed, hidden }) {
     showTerminal(participant)
     return
   }
+  // A lead's window that ended opens again on its conversation (LEAD-02, section 6).
+  if (isLead(participant)) {
+    reopenLead(participant)
+    return
+  }
   void act(async () => {
     await daemon('session.open', { project: participant.projectId, handle: participant.handle })
     showTerminal(participant)
@@ -372,6 +410,14 @@ function hideSession(participant) {
   void act(() =>
     daemon('session.hide', { project: participant.projectId, handle: participant.handle }),
   )
+}
+
+/** A lead's window that ended, opened again at the person's word: its card is in front. */
+function reopenLead(lead) {
+  void act(async () => {
+    await daemon('lead.reopen', { project: lead.projectId, lead: lead.id })
+    showTerminal(lead)
+  })
 }
 
 /** A session's terminal the human asked to see: in the dock, unfolded, in front. */
@@ -416,6 +462,28 @@ const terminals = new TerminalsView(stage, {
   onMeeting: (chief, on) => act(() => daemon('project.meeting', { project: chief.projectId, on })),
   onOwnHands: (chief, ownHands) =>
     act(() => daemon('project.own_hands', { project: chief.projectId, ownHands })),
+  // A lead is made from the chief's card, changed from its own, and its own hands are its own.
+  onAddLead: (chief) => act(() => leadDialog.add(chief.projectId)),
+  onEditLead: (lead) => act(() => leadDialog.edit(lead)),
+  onLeadOwnHands: (lead, ownHands) =>
+    act(async () => {
+      await daemon('lead.change', { project: lead.projectId, lead: lead.id, ownHands })
+      note(
+        ownHands
+          ? `${leadName(lead)} does the work itself and uses the board only when you ask.`
+          : `${leadName(lead)} works through the staff again.`,
+      )
+    }),
+  onReopenLead: (lead) => reopenLead(lead),
+  // The chief's window that ended in a project with a lead opens again at the person's word.
+  onReopenChief: (chief) =>
+    act(async () => {
+      await daemon('chief.reopen', { project: chief.projectId })
+      showTerminal(chief)
+    }),
+  // The empty chief's place of a project of leads: a chief added, or the project's settings.
+  onAddChief: (project) => act(() => leadDialog.chief(project)),
+  onProjectSettings: (project) => act(() => openSettings(project)),
   onTryAgain: (chief) => tryAgain(chief),
   // A session's terminal is hidden from its card as from its lane.
   onHideTerminal: (participant) => hideSession(participant),
@@ -449,6 +517,7 @@ async function openTask(project, number) {
     resumeWait: resumeWaitOf(task),
     backupOf: backupOf(task),
     waitingMember: waitingMemberOf(task),
+    ...whoseTask(task),
   })
 }
 
@@ -495,7 +564,7 @@ function backupOf(task) {
 
 /**
  * The window that works on `task`, on the board shown, and whether it is
- * closed: a session's, or the chief's own; a member itself has none.
+ * closed: a session's, or the chief's or a lead's own; a member itself has none.
  */
 function terminalOf(task) {
   const lane = state.board?.lanes.find((l) => l.participant.handle === task.assignee)
@@ -504,6 +573,66 @@ function terminalOf(task) {
   if (participant.member === null && !coordinates(participant)) return null
   return { participant, closed: lane.pane === null, hidden: lane.hidden === true }
 }
+
+/**
+ * The lead `task` names that is no longer on the board, which was removed: `{ handle, how }`,
+ * `added` where it gave the task (its `addedBy` once its requester changed, or its own step's
+ * requester) and `done` where it held it (a feature that failed with it); else null.
+ */
+function removedLeadOf(task, board) {
+  const on = (handle) => (board?.lanes ?? []).some((lane) => lane.participant.handle === handle)
+  const gone = (handle) => isLeadHandle(handle) && !on(handle)
+  if (typeof task.addedBy === 'string' && !on(task.addedBy)) {
+    return { handle: task.addedBy, how: 'added' }
+  }
+  if (gone(task.requester)) return { handle: task.requester, how: 'added' }
+  if (gone(task.assignee)) return { handle: task.assignee, how: 'done' }
+  return null
+}
+
+/**
+ * Whose `task` is, for its drawer, where the board shown has leads or features, or the task was a
+ * lead's (LEAD-02): the chief's, a lead's or the person's by name, what the lead leads, who
+ * oversees a feature, the feature a task is under and the tasks under a feature, the lead that
+ * does it where it is not its own, and a lead that was removed, whose history opens from there;
+ * and whether its assignee is the chief or a lead, whose own work is neither paused, finished
+ * nor reassigned from the drawer.
+ */
+function whoseTask(task) {
+  const board = state.board
+  const assignee = board?.lanes.find((l) => l.participant.handle === task.assignee)?.participant
+  const said = {
+    coordinated: assignee !== undefined && coordinates(assignee),
+    underIt: task.feature ? tasksUnder(task.number, board) : [],
+  }
+  const removed = removedLeadOf(task, board)
+  if (!ownersShown(board) && removed === null && !task.feature) return said
+  const { handle, lead } = ownerOf(task, board)
+  const doer =
+    assignee !== undefined &&
+    isLead(assignee) &&
+    assignee.handle !== lead?.participant.handle &&
+    !task.feature
+      ? assignee
+      : null
+  const number = underOf(task)
+  const feature = number === null ? null : boardTasks(board).find((each) => each.number === number)
+  said.owner = {
+    name: lead ? leadName(lead.participant) : handle === 'human' ? 'You' : 'The chief',
+    hue: (lead ? hueOf(lead.participant.handle, board) : hueOf(handle, board)) ?? 'human',
+    scope: lead ? scopeOf(lead.participant) : null,
+    doneBy: doer ? leadName(doer) : null,
+    removed,
+    feature: Boolean(task.feature),
+    overseer: task.feature ? overseerSaid(task.feature) : null,
+    under: number === null ? null : { number, title: feature?.title ?? '' },
+  }
+  return said
+}
+
+/** Who oversees a feature, as its drawer says it: the chief, or the person. */
+const overseerSaid = (feature) =>
+  feature.overseer === 'human' ? 'you oversee it' : 'the chief oversees it'
 
 function closeTask() {
   state.openTask = null
@@ -537,6 +666,7 @@ async function rereadTask() {
       resumeWait: resumeWaitOf(task),
       backupOf: backupOf(task),
       waitingMember: waitingMemberOf(task),
+      ...whoseTask(task),
     })
   } catch (cause) {
     closeTask()
@@ -899,6 +1029,32 @@ inboxButton.addEventListener('click', () => {
   boardRoot.querySelector('.foryou')?.scrollIntoView({ block: 'start' })
 })
 
+// A coordinator's dialogs (LEAD-02): a lead made from the chief's card, the empty chief's place
+// or the Leads section, changed from its own card or the section; a chief added to a project of
+// leads; and either removed through the handover, which names who takes its work.
+const handover = new HandoverDialog($('#handover-dialog'), {
+  board: () => state.board,
+  daemon,
+  act,
+  note,
+})
+const leadDialog = new LeadDialog($('#lead-dialog'), {
+  board: () => state.board,
+  selected: () => state.selected,
+  daemon,
+  act,
+  note,
+  onRemove: (lead) => act(() => handover.remove(lead)),
+})
+/** The coordinators' dialogs, as the project dialogs' Leads section opens them. */
+const leads = {
+  add: (project) => leadDialog.add(project),
+  edit: (lead) => leadDialog.edit(lead),
+  remove: (who) => handover.remove(who),
+  chief: (project) => leadDialog.chief(project),
+  draft: (opened) => leadDialog.draft(opened),
+}
+
 // Project settings (the staff, human approval, wake-up calls and specs), for the project
 // asked for: drawn from its board while the board shown is its; opening it reads again which
 // harnesses are installed. The button asks for the project the board shows.
@@ -912,6 +1068,7 @@ const projectSettings = new ProjectSettingsDialog($('#project-settings-dialog'),
   act,
   note,
   report,
+  leads,
 })
 projectSettingsButton.addEventListener('click', () =>
   act(() => openSettings(state.board.project.id)),
@@ -936,6 +1093,7 @@ const newProject = new NewProjectDialog($('#new-project-dialog'), {
   readSpecs,
   daemon,
   act,
+  leads,
   onStart: (project) => {
     state.selected = project.id
     state.focus = 'chief'

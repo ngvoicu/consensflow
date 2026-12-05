@@ -41,6 +41,11 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("crates/cf-ledger/src/holding.rs", "\"SELECT id FROM participant WHERE project_id = ? AND role = 'chief' AND left_at IS NULL ORDER BY id DESC LIMIT 1\",", 1, "step 10: the heir"),
     ("crates/cf-ledger/src/leads.rs", "\"SELECT COUNT(*) FROM participant WHERE project_id = ? AND role = 'lead' AND left_at IS NULL\",", 1, "own: the lead's module counts the leads present against the limit"),
     ("crates/cf-ledger/src/leads.rs", "role: Some(\"lead\"),", 1, "own: the lead's module makes the role"),
+    ("crates/cf-ledger/src/leads.rs", "WHERE p.id = ? AND p.project_id = ? AND p.role = 'lead'\",", 1, "own: the lead's module finds a lead of the project to change or reopen"),
+    ("crates/cf-daemon/src/page/leads.rs", ".reopen_lead(body.whole(\"project\")?, body.whole(\"lead\")?)", 1, "request: the field a lead is named in, no role"),
+    ("crates/cf-daemon/src/page/leads.rs", "let lead = body.whole(\"lead\")?;", 1, "request: the field a lead is named in, no role"),
+    ("crates/cf-daemon/src/page/leads.rs", "one(\"lead\", changed)", 1, "answer: the key a lead is answered under, no role"),
+    ("crates/cf-daemon/src/page/leads.rs", "one(\"lead\", page.engine.add_lead(project, lead).await?)", 1, "answer: the key a lead is answered under, no role"),
     ("crates/cf-ledger/src/meeting.rs", "WHERE seat.id = {alias}.recipient_id AND seat.role = 'chief')", 1, "own: the chief's meeting and wake-up, in SQL"),
     ("crates/cf-ledger/src/model.rs", "pub const COORDINATOR_HANDLES: [&str; 2] = [\"human\", \"chief\"];", 1, "names: the reserved handles"),
     ("crates/cf-ledger/src/projects.rs", "let chief = value.get(\"chief\");", 1, "creation: the chief made, or the request's key"),
@@ -58,7 +63,10 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("app/ui/core/app.js", "focus: 'chief',", 1, "page: a handle or a label, no role"),
     ("app/ui/core/app.js", "state.focus = 'chief'", 4, "page: a handle or a label, no role"),
     ("app/ui/core/app.js", "if (!lanes.some((lane) => lane.participant.handle === state.focus)) state.focus = 'chief'", 1, "page: a handle or a label, no role"),
-    ("app/ui/core/board.js", "element('span', 'strip-number', 'chief'),", 1, "page: a handle or a label, no role"),
+    ("app/ui/core/board.js", "element('span', 'strip-number', lead ? leadName(participant).toLowerCase() : 'chief'),", 1, "page: a handle or a label, no role"),
+    ("app/ui/core/dialogs.js", "{ fields = 'chief', who = { a: 'the chief', its: \"the chief's\" }, switchHelp = true } = {},", 1, "page: the prefix of a form's field names (chiefHarness), no role"),
+    ("app/ui/core/lead-dialog.js", "fields: 'lead',", 1, "page: the prefix of a form's field names (leadHarness), no role"),
+    ("app/ui/core/leads.js", "export const CHIEF_HUE = 'chief'", 1, "page: the chief's colour, a token of the page's styles, no role"),
 ];
 
 /// The folders and files the scan skips by name's convention (`tests`, `migrations`, `target`,

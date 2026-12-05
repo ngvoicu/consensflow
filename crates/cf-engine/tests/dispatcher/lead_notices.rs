@@ -448,15 +448,14 @@ fn a_closed_questions_reminder_goes_to_the_tasks_decider_of_the_day() {
     for _ in 0..3 {
         context.pass().unwrap();
     }
-    is_the_chiefs_now(&context);
-    context.close_project(project).unwrap();
-    context.resume_project(project).unwrap();
+    // Step 9 tells the chief of the added lead; let that role note finish before Close.
+    context.adapter.answer("chief", "Read.");
     for _ in 0..3 {
         context.pass().unwrap();
     }
-    // The chief first hears the lead roster news. Finish that turn so the closed-question
-    // note can arrive and start its reminder clock.
-    context.adapter.answer("chief", "Read.");
+    is_the_chiefs_now(&context);
+    context.close_project(project).unwrap();
+    context.resume_project(project).unwrap();
     for _ in 0..3 {
         context.pass().unwrap();
     }

@@ -1,6 +1,8 @@
 import { AdvisorTool } from './advisor-tool.js'
 import { Compaction } from './compaction.js'
 import { ComputerUseSection } from './computer-use.js'
+import { LATER } from './lead-steps.js'
+import { LeadsSection } from './leads-section.js'
 import { OwnHands } from './own-hands.js'
 import { PromptSuggestion } from './prompt-suggestion.js'
 import { SpecsGroup } from './specs.js'
@@ -27,7 +29,7 @@ export function holdEnter(root) {
 
 /**
  * The sections of a project's settings that Project settings and New project
- * both have, after Staff, which each dialog draws for itself: the rules for the
+ * both have, after Staff, which each dialog draws for itself: the leads, the rules for the
  * staff, the compaction, the advisor tool, the prompt suggestion, own hands, Human approval, Wake-up calls, Specs and
  * Computer use.
  * They are one markup (the page's `project-sections` template, copied into each
@@ -51,6 +53,7 @@ export function holdEnter(root) {
  * System Settings.
  */
 export class ProjectSections {
+  #leads
   #gate
   #wakeUp
   #specs
@@ -69,10 +72,17 @@ export class ProjectSections {
    * which the Specs section says what following the app means by. `screen` is
    * what Computer use asks the daemon through: `daemon`, `act`, `report`, and
    * `scope()`, the body that names what `computer_use.get` is asked about, the
-   * project or the folder, none while the dialog is shut.
+   * project or the folder, none while the dialog is shut. `leads` is what the Leads section
+   * opens the lead's dialog through (`LeadsSection`): Project settings' on the board, New
+   * project's on its draft.
    */
-  constructor(mount, page = null, app = () => null, screen = null) {
+  constructor(mount, page = null, app = () => null, screen = null, leads = {}) {
     const sections = document.querySelector('#project-sections').content.cloneNode(true)
+    const leadsSection = sections.querySelector('.leads-section')
+    this.#leads = new LeadsSection(leadsSection, leads)
+    // The Leads section is step 13b's (`lead-steps.js`): until then no dialog has it, and a
+    // new project starts with no lead.
+    if (!LATER.leadsSettings) leadsSection.remove()
     this.#rules = new StaffRules(sections.querySelector('.staff-rules'), page)
     this.#compaction = new Compaction(sections.querySelector('.members-compaction'), page)
     this.#advisorTool = new AdvisorTool(sections.querySelector('.members-advisor-tool'), page)
@@ -90,6 +100,11 @@ export class ProjectSections {
     // Enter in a field of a section is that section's own, never its dialog's form's.
     for (const section of sections.querySelectorAll('fieldset.project-section')) holdEnter(section)
     mount.replaceWith(sections)
+  }
+
+  /** The leads: a project's, from its board; a new project's first ones, its draft. */
+  get leads() {
+    return this.#leads
   }
 
   /** The approval's box: a project's is saved as it changes, a new project's is read at its start. */
@@ -130,8 +145,8 @@ export class ProjectSections {
   }
 
   /**
-   * What a new project starts with: whether the human approves each message,
-   * and the rules, the compaction, the advisor tool, the prompt suggestion, own hands, the calls and the specs as the human set
+   * What a new project starts with: its first leads (none, an empty list), whether the human
+   * approves each message, and the rules, the compaction, the advisor tool, the prompt suggestion, own hands, the calls and the specs as the human set
    * them, each none while its section is as it opened (the project is then as
    * one that never said it), but the compaction: a size, or none for each
    * harness's own point, always said, since a request that says nothing of it
@@ -139,6 +154,7 @@ export class ProjectSections {
    */
   values() {
     return {
+      leads: this.#leads.values(),
       gate: this.#gate.checked,
       wakeUp: this.#wakeUp.values(),
       specs: this.#specs.values(),
@@ -161,6 +177,7 @@ export class ProjectSections {
 
   /** Every section as a project has it that never said anything: a new project's start. */
   reset() {
+    this.#leads.reset()
     this.#gate.checked = false
     this.#rules.reset()
     this.#compaction.reset()

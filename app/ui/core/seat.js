@@ -16,5 +16,8 @@ export const isChief = (participant) => seatOf(participant.role) === 'chief'
 /** The chief, and a lead where there is one. */
 export const coordinates = (participant) => ['chief', 'lead'].includes(seatOf(participant.role))
 
+/** A lead: a coordinator beside the chief, with what it leads. */
+export const isLead = (participant) => seatOf(participant.role) === 'lead'
+
 /** A member of the staff, by its seat. */
 export const holdsMemberSeat = (participant) => seatOf(participant.role) === 'member'

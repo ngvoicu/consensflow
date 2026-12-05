@@ -290,6 +290,22 @@ impl Context {
         self.run(opening)
     }
 
+    /// The person adds a lead (the page's `lead.add`).
+    pub fn add_lead(
+        &self,
+        project: i64,
+        lead: cf_ledger::NewLead,
+    ) -> Result<ParticipantView, EngineError> {
+        let dispatcher = Rc::clone(&self.dispatcher);
+        let adding = self.operation(
+            "addLead",
+            json!([project, lead.harness, lead.scope]),
+            answer,
+            async move { dispatcher.add_lead(project, lead).await },
+        );
+        self.run(adding)
+    }
+
     /// The person reopens a lead's window on its pane (the page's `lead.reopen`).
     pub fn reopen_lead(&self, project: i64, lead: i64) -> Result<(), EngineError> {
         let dispatcher = Rc::clone(&self.dispatcher);

@@ -217,3 +217,28 @@ fn a_lead_s_role_news_includes_the_integrator_and_keeps_its_own_words() {
     }
     context.close();
 }
+
+#[test]
+fn a_suffix_only_scope_change_through_the_ledger_sends_role_news() {
+    let context = Context::new();
+    let (project, lead) = with_a_lead(&context, false);
+    let prefix = "🐝".repeat(300);
+    let before = format!("{prefix}{}a", "界".repeat(4_699));
+    context
+        .ledger
+        .borrow_mut()
+        .change_lead(project.id, lead, Some(&before), None)
+        .unwrap();
+    opened_and_at_rest(&context, &project);
+    let old_count = context.ledger.borrow().role_notes_to(lead).unwrap().len();
+    let after = format!("{prefix}{}b", "界".repeat(4_699));
+    context
+        .ledger
+        .borrow_mut()
+        .change_lead(project.id, lead, Some(&after), None)
+        .unwrap();
+    passes(&context);
+    let notes = context.ledger.borrow().role_notes_to(lead).unwrap();
+    assert!(notes.len() > old_count, "suffix edit must send news");
+    context.close();
+}

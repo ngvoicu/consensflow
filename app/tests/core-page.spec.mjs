@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -629,6 +630,266 @@ async function open(page, given = model(), { ready = true } = {}) {
         return answer({ member: lane.participant })
       },
       'board.get': ({ project }) => answer({ board: data.boards[project], roles: data.roles }),
+      // The leads' stand-in (LEAD-02, `architecture/leads-contracts.md`, sections 2 and 3): a lead
+      // is a lane of its own, `role: 'lead'`, named `lead-N` by the lowest N no participant of
+      // the project ever had, with `lead: { scope, ownHands }`; three at most; each operation
+      // names it by its participant's id. A refusal a test names (`leadRefusals[operation]`) is
+      // the daemon's, and changes nothing.
+      // Why a project's features could have no branch of their own (`copies.because`), as git
+      // says it: none where they can.
+      'copies.because': ({ project }) =>
+        answer(
+          data.noCopyBecause?.[project] === undefined
+            ? {}
+            : { noCopyBecause: data.noCopyBecause[project] },
+        ),
+      'lead.add': (body) => {
+        const refused = data.leadRefusals?.['lead.add']
+        if (refused !== undefined) return { ok: false, error: refused }
+        const board = data.boards[body.project]
+        const leads = board.lanes.filter((lane) => lane.participant.role === 'lead')
+        if (leads.length >= 3) {
+          return { ok: false, error: 'a project has at most 3 leads: remove one first' }
+        }
+        const had = new Set([
+          ...board.lanes.flatMap((lane) => [
+            lane.participant.handle,
+            ...(lane.participant.formerHandles ?? []),
+          ]),
+          ...(data.leadsGone?.[body.project] ?? []),
+        ])
+        let number = 1
+        while (had.has(`lead-${number}`)) number += 1
+        const id = Math.max(...board.lanes.map((lane) => lane.participant.id)) + 1
+        const lead = {
+          id,
+          projectId: body.project,
+          handle: `lead-${number}`,
+          role: 'lead',
+          roles: [],
+          agent: null,
+          harness: body.harness,
+          model: body.model,
+          effort: body.effort ?? null,
+          modelName: body.model,
+          designer: false,
+          tier: null,
+          outUntil: null,
+          memberId: null,
+          member: null,
+          session: null,
+          lead: { scope: body.scope, ownHands: body.ownHands === true },
+        }
+        board.lanes.push({
+          participant: lead,
+          tasks: [],
+          activity: { state: 'idle' },
+          pane: { id: `p${body.project}-lead-${number}`, generation: 1 },
+        })
+        return answer({ lead })
+      },
+      'lead.change': ({ project, lead, scope, ownHands }) => {
+        const refused = data.leadRefusals?.['lead.change']
+        if (refused !== undefined) return { ok: false, error: refused }
+        const lane = data.boards[project].lanes.find((one) => one.participant.id === lead)
+        if (scope !== undefined) lane.participant.lead.scope = scope
+        if (ownHands !== undefined) lane.participant.lead.ownHands = ownHands
+        return answer({ lead: lane.participant })
+      },
+      // Afresh on what was picked: its window closes and another opens, on a new conversation.
+      'lead.switch': ({ project, lead, harness, model, effort }) => {
+        const refused = data.leadRefusals?.['lead.switch']
+        if (refused !== undefined) return { ok: false, error: refused }
+        const lane = data.boards[project].lanes.find((one) => one.participant.id === lead)
+        Object.assign(lane.participant, { harness, model, modelName: model, effort: effort ?? null })
+        delete lane.participant.ranOn
+        // Its lane shows the pending switch, as the chief's lane does (contracts, section 2).
+        lane.switching = { harness, model }
+        return answer({ lead: lane.participant })
+      },
+      // What removing a coordinator would hand over (contracts, section 2): the features it
+      // owns, by task, and the rest counted; `default` the chief where there is one and it is
+      // not who leaves, else the oldest other lead. A test may say the counts (`leaving`).
+      'coordinator.leaving': ({ project, who }) => {
+        const board = data.boards[project]
+        const gone = board.lanes.find((one) => one.participant.id === who)
+        const handle = gone.participant.handle
+        const coordinators = board.lanes.filter((lane) =>
+          ['chief', 'lead'].includes(lane.participant.role),
+        )
+        if (coordinators.length <= 1) {
+          return { ok: false, error: 'a project keeps one coordinator: add another first' }
+        }
+        const live = ['open', 'queued', 'working', 'waiting', 'paused', 'done']
+        const all = [...board.open, ...board.lanes.flatMap((lane) => lane.tasks)]
+        const features = all.filter(
+          (task) => task.feature?.owner === handle && live.includes(task.state),
+        )
+        const chief = coordinators.find((lane) => lane.participant.role === 'chief')
+        const heir =
+          chief !== undefined && chief !== gone
+            ? chief
+            : coordinators
+                .filter((lane) => lane !== gone && lane.participant.role === 'lead')
+                .sort((a, b) => a.participant.id - b.participant.id)[0]
+        const said = data.leaving?.[handle] ?? {}
+        return answer({
+          features: features.sort((a, b) => a.number - b.number),
+          tasks:
+            said.tasks ??
+            all.filter(
+              (task) =>
+                task.requester === handle &&
+                task.assignee !== handle &&
+                !task.under &&
+                live.includes(task.state),
+            ).length,
+          ownSteps:
+            said.ownSteps ??
+            all.filter(
+              (task) =>
+                task.requester === handle &&
+                task.assignee === handle &&
+                !task.feature &&
+                live.includes(task.state),
+            ).length,
+          questions: said.questions ?? 0,
+          toDecide: said.toDecide ?? 0,
+          default: heir.participant.handle,
+        })
+      },
+      // One retirement, as the ledger's (design section 7): each feature it owns goes to who the
+      // handover names for it (the default where it names none), with the tasks under it; the
+      // rest of its work to the rest's; its lane goes; its handle is never a new lead's.
+      'coordinator.remove': ({ project, who, handover = {} }) => {
+        const refused = data.leadRefusals?.['coordinator.remove']
+        if (refused !== undefined) return { ok: false, error: refused }
+        const board = data.boards[project]
+        const gone = board.lanes.find((one) => one.participant.id === who)
+        const handle = gone.participant.handle
+        const coordinators = board.lanes.filter((lane) =>
+          ['chief', 'lead'].includes(lane.participant.role),
+        )
+        if (coordinators.length <= 1) {
+          return { ok: false, error: 'a project keeps one coordinator: add another first' }
+        }
+        const named = (heir) => board.lanes.find((lane) => lane.participant.handle === heir)
+        for (const heir of [...Object.values(handover.features ?? {}), handover.rest]) {
+          if (heir !== undefined && (heir === handle || !named(heir))) {
+            return {
+              ok: false,
+              error: `@${heir} can't inherit: it is no coordinator of this project`,
+            }
+          }
+        }
+        const chief = coordinators.find((lane) => lane.participant.role === 'chief')
+        const fallback =
+          chief !== undefined && chief !== gone
+            ? chief.participant.handle
+            : coordinators.find((lane) => lane !== gone).participant.handle
+        const rest = handover.rest ?? fallback
+        const all = [...board.open, ...board.lanes.flatMap((lane) => lane.tasks)]
+        for (const task of all) {
+          if (task.feature?.owner === handle) {
+            const heir = handover.features?.[`T-${task.number}`] ?? fallback
+            task.feature.owner = heir
+            task.assignee = heir
+            if (task.requester === handle) task.requester = heir
+            for (const under of all.filter((each) => each.under === `T-${task.number}`)) {
+              if (under.requester === handle) {
+                under.addedBy = handle
+                under.requester = heir
+              }
+            }
+            const lane = named(heir)
+            if (lane && !lane.tasks.includes(task)) lane.tasks.push(task)
+          } else if (task.requester === handle) {
+            task.addedBy = handle
+            task.requester = rest
+            if (task.assignee === handle) task.assignee = rest
+          }
+        }
+        board.lanes = board.lanes.filter((one) => one !== gone)
+        data.leadsGone ??= {}
+        data.leadsGone[project] = [...(data.leadsGone[project] ?? []), handle]
+        return answer({ who: gone.participant })
+      },
+      // A chief added to a project of leads (contracts, section 2): its lane first, its window
+      // opening; refused where the project has one.
+      'chief.add': ({ project, harness, model, effort, ownHands }) => {
+        const board = data.boards[project]
+        if (board.lanes.some((lane) => lane.participant.role === 'chief')) {
+          return { ok: false, error: 'this project has a chief' }
+        }
+        const id = Math.max(...board.lanes.map((lane) => lane.participant.id)) + 1
+        const chief = {
+          id,
+          projectId: project,
+          handle: 'chief',
+          role: 'chief',
+          roles: [],
+          agent: null,
+          harness,
+          model,
+          effort: effort ?? null,
+          modelName: model,
+          designer: false,
+          tier: null,
+          outUntil: null,
+          memberId: null,
+          member: null,
+          session: null,
+        }
+        board.project.ownHands = ownHands === true
+        board.lanes.unshift({
+          participant: chief,
+          tasks: [],
+          activity: { state: 'starting' },
+          pane: { id: `p${project}-chief`, generation: 1 },
+        })
+        return answer({ chief })
+      },
+      // The chief's lane that closed by itself in a project with a lead, opened again.
+      'chief.reopen': ({ project }) => {
+        const lane = data.boards[project].lanes.find((one) => one.participant.role === 'chief')
+        if (lane === undefined) return { ok: false, error: 'this project has no chief' }
+        lane.pane = { id: `p${project}-chief`, generation: (data.reopened = (data.reopened ?? 0) + 1) + 1 }
+        lane.activity = { state: 'starting' }
+        return answer({})
+      },
+      // The person sends a feature back to its owner, with words: at work again.
+      'feature.reopen': ({ project, task, words }) => {
+        const board = data.boards[project]
+        const found = [...board.open, ...board.lanes.flatMap((lane) => lane.tasks)].find(
+          (each) => each.number === task,
+        )
+        if (!found?.feature) return { ok: false, error: `T-${task} is no feature (cf task list shows them)` }
+        found.state = 'working'
+        const kept = data.tasks[`${project}:${task}`]
+        if (kept) {
+          kept.state = 'working'
+          kept.messages = [...(kept.messages ?? []), { kind: 'task', sender: 'human', recipient: found.assignee, body: words }]
+        }
+        return answer({ task: found })
+      },
+      // The person's answer to a question put to them: the question read, the answer on its way.
+      'question.answer': ({ project, message, words }) => {
+        const asked = (data.inbox[project] ?? []).find((each) => each.id === message)
+        if (asked?.recipient !== 'human') {
+          return { ok: false, error: 'the question was not put to you' }
+        }
+        asked.state = 'read'
+        asked.answer = words
+        return answer({})
+      },
+      'lead.reopen': ({ project, lead }) => {
+        const refused = data.leadRefusals?.['lead.reopen']
+        if (refused !== undefined) return { ok: false, error: refused }
+        const lane = data.boards[project].lanes.find((one) => one.participant.id === lead)
+        lane.pane = { id: `p${project}-${lane.participant.handle}`, generation: (data.reopened = (data.reopened ?? 0) + 1) + 1 }
+        lane.activity = { state: 'starting' }
+        return answer({})
+      },
       // A project's computer use, as the daemon reads it (`computerUse` of the model, on macOS
       // with no grant and Claude Code's off, unless a test says otherwise), and the System
       // Settings panes it opens, by name.
@@ -830,8 +1091,17 @@ async function open(page, given = model(), { ready = true } = {}) {
       // how many fit) and how many there are; asked for what For you lists,
       // only the notes not yet read.
       'inbox.get': ({ project, unread }) => {
+        // The notes not yet read, and, in a project with no chief (the leads' step 23b), the
+        // questions put to the person and not yet answered.
+        const chiefless = !(data.boards[project]?.lanes ?? []).some(
+          (lane) => lane.participant.role === 'chief',
+        )
         const all = (data.inbox[project] ?? []).filter(
-          (message) => !unread || (message.state === 'queued' && message.kind === 'note'),
+          (message) =>
+            !unread ||
+            (message.state === 'queued' &&
+              (message.kind === 'note' ||
+                (chiefless && message.kind === 'question' && message.recipient === 'human'))),
         )
         const messages = all.slice(0, data.inboxFit ?? all.length)
         return answer({ messages, total: all.length, shown: messages.length })
@@ -923,6 +1193,20 @@ async function open(page, given = model(), { ready = true } = {}) {
                 activity: { state: 'working' },
                 pane: { id: 'p3-chief', generation: 1 },
               },
+              // Its first leads, in the same write (LEAD-02): their windows open after the chief's.
+              ...(body.leads ?? []).map((lead, at) => ({
+                participant: {
+                  ...person(32 + at, `lead-${at + 1}`, 'lead', lead.harness),
+                  roles: [],
+                  model: lead.model,
+                  modelName: lead.model,
+                  effort: lead.effort ?? null,
+                  lead: { scope: lead.scope, ownHands: lead.ownHands === true },
+                },
+                tasks: [],
+                activity: { state: 'starting' },
+                pane: { id: `p3-lead-${at + 1}`, generation: 1 },
+              })),
             ],
           }
           data.inbox[3] = []
@@ -1159,6 +1443,9 @@ const calls = (page, operation, { reads = false } = {}) =>
         const { read, ...rest } = body
         if (Array.isArray(rest.staff)) {
           rest.staff = rest.staff.map(({ read: named, ...member }) => member)
+        }
+        if (Array.isArray(rest.leads)) {
+          rest.leads = rest.leads.map(({ read: named, ...lead }) => lead)
         }
         return rest
       }
@@ -15403,10 +15690,10 @@ test("takes a closed window's card out of the dock: its lane says so and opens i
     .poll(() => calls(page, 'session.open'))
     .toEqual([{ project: 1, handle: 'zeus-amber-pine' }])
   // The chief's window opens and closes with the project: its card has no Open, only its
-  // Do with your own hands, History, Switch chief and Start meeting.
+  // Add lead, Do with your own hands, History, Switch chief and Start meeting.
   await expect
     .poll(() => named(page.locator('#stage .terminal-card[data-handle="chief"] button')))
-    .toEqual(['Do with your own hands', 'History', 'Switch chief', 'Start meeting'])
+    .toEqual(['Add lead', 'Do with your own hands', 'History', 'Switch chief', 'Start meeting'])
 })
 
 /** A message for the chief that its meeting with the human holds: queued, as the daemon lists it. */
@@ -15450,7 +15737,7 @@ test('meets the chief from its card: Start holds what comes for it, the button c
   await expect.poll(() => calls(page, 'project.meeting')).toEqual([{ project: 1, on: true }])
   await expect
     .poll(() => named(card.locator('button')))
-    .toEqual(['Do with your own hands', 'History', 'Switch chief', 'Stop meeting (0)'])
+    .toEqual(['Add lead', 'Do with your own hands', 'History', 'Switch chief', 'Stop meeting (0)'])
   await expect(status).toHaveText('In a meeting · nothing held yet')
   await expect(status).toHaveAttribute('data-state', 'meeting')
   // What comes for the chief now waits, as the daemon's next board says: a member's question
@@ -15467,7 +15754,7 @@ test('meets the chief from its card: Start holds what comes for it, the button c
   )
   await expect
     .poll(() => named(card.locator('button')))
-    .toEqual(['Do with your own hands', 'History', 'Switch chief', 'Stop meeting (2)'])
+    .toEqual(['Add lead', 'Do with your own hands', 'History', 'Switch chief', 'Stop meeting (2)'])
   await expect(status).toHaveText('In a meeting · 2 messages held')
   const held = page.getByRole('list', { name: 'Held for your meeting' })
   await expect
@@ -15495,7 +15782,7 @@ test('meets the chief from its card: Start holds what comes for it, the button c
     ])
   await expect
     .poll(() => named(card.locator('button')))
-    .toEqual(['Do with your own hands', 'History', 'Switch chief', 'Start meeting'])
+    .toEqual(['Add lead', 'Do with your own hands', 'History', 'Switch chief', 'Start meeting'])
   await expect(held).toHaveCount(0)
   await expect(status).toHaveText('Working')
   await expect(page.locator('.foryou-status')).toHaveText('1 waiting · 1 note')
@@ -15627,7 +15914,7 @@ test("keeps a session's terminal out of the dock until the human shows it, and t
   await expect(page.locator('tr[data-handle="chief"] .row-head button')).toHaveCount(0)
   await expect
     .poll(() => named(page.locator('#stage .terminal-card[data-handle="chief"] button')))
-    .toEqual(['Do with your own hands', 'History', 'Switch chief', 'Start meeting'])
+    .toEqual(['Add lead', 'Do with your own hands', 'History', 'Switch chief', 'Start meeting'])
   // Out of the dock, a session's window is fed all the same: what it prints
   // is taken and acknowledged, so it never waits for a reader.
   expect(await page.evaluate(() => window.__emulators.length)).toBe(3)
@@ -24290,6 +24577,2209 @@ async function settingsOn(page, data) {
   await page.getByRole('button', { name: 'Project settings' }).click()
   return page.getByRole('dialog', { name: 'Project settings' })
 }
+
+// ─── Leads (LEAD-02, T-2416) ─────────────────────────────────────────────────────────────────
+//
+// A lead is a chief with a scope beside the chief (`architecture/leads.md`): the person makes
+// it, talks to it in its own terminal, and it gives tasks to the same staff. The engine is built
+// in steps; these are the page's screens, against the leads' stand-in in this suite's model of
+// the daemon: lanes whose participant has `role: 'lead'` and `lead: { scope, ownHands }`,
+// tasks with `addedBy`, and the operations `lead.add`, `lead.change`, `lead.switch`,
+// `lead.remove` and `lead.reopen` (`architecture/leads-contracts.md`, sections 2 and 4).
+
+/**
+ * What a person sees of the part of the page at `selector`, as an outline of its elements, one a
+ * line: each one's tag, its id, classes, role, names, states and data, and its own words; a
+ * terminal's well and an icon as one line each, and the clocks that tick left out. `leave` is
+ * what the outline skips, whole.
+ */
+const outline = (page, selector, leave = []) =>
+  page.evaluate(
+    ([selector, leave]) => {
+      const SAID = [
+        'id',
+        'class',
+        'role',
+        'aria-label',
+        'aria-checked',
+        'aria-pressed',
+        'aria-expanded',
+        'aria-disabled',
+        'aria-labelledby',
+        'title',
+        'type',
+        'name',
+        'hidden',
+        'disabled',
+        'colspan',
+        'placeholder',
+      ]
+      // A time of day said in words ("until 18:30", "Tue 11:00", "Nov 30, 11:00") is the clock's.
+      const timeless = (words) =>
+        words.replace(
+          /(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) |[A-Z][a-z]{2} [0-9]{1,2}, )?[0-9]{2}:[0-9]{2}/g,
+          '(time)',
+        )
+      const lines = []
+      const walk = (node, depth) => {
+        if (leave.some((skipped) => node.matches(skipped))) return
+        const ticking =
+          node.tagName === 'TIME' ||
+          ['card-age', 'strip-age'].some((name) => node.classList.contains(name))
+        const said = SAID.filter(
+          (name) => node.hasAttribute(name) && !(ticking && name === 'title'),
+        ).map((name) => `${name}=${node.getAttribute(name)}`)
+        for (const [key, value] of Object.entries(node.dataset ?? {})) {
+          if (key !== 'since') said.push(`data-${key}=${value}`)
+        }
+        if ('value' in node && node.tagName !== 'BUTTON' && node.tagName !== 'LI') {
+          said.push(`value=${node.value}`)
+        }
+        const words = [...node.childNodes]
+          .filter((child) => child.nodeType === Node.TEXT_NODE)
+          .map((child) => child.textContent.trim())
+          .filter(Boolean)
+          .join(' ')
+        const text = ticking ? '(clock)' : words
+        lines.push(
+          timeless(
+            `${'  '.repeat(depth)}${node.tagName.toLowerCase()} ${said.join(' ')}${text ? ` "${text}"` : ''}`,
+          ),
+        )
+        if (node.classList.contains('terminal-host') || node.tagName.toLowerCase() === 'svg') return
+        for (const child of node.children) walk(child, depth + 1)
+      }
+      walk(document.querySelector(selector), 0)
+      return lines
+    },
+    [selector, leave],
+  )
+
+/** Where each card of the dock sits in its row, in whole pixels: its place, width and height. */
+const dockBoxes = (page) =>
+  page.locator('#stage > .terminal-card').evaluateAll((cards) =>
+    cards.map((card) => {
+      const row = card.parentElement.getBoundingClientRect()
+      const box = card.getBoundingClientRect()
+      return [
+        card.dataset.handle ?? '',
+        Math.round(box.left - row.left + card.parentElement.scrollLeft),
+        Math.round(box.width),
+        Math.round(box.height),
+      ]
+    }),
+  )
+
+/**
+ * What the page adds with no lead (the design's exceptions, leads.md section 1, point 4), as
+ * step 13a lands it: the chief's Add lead alone. The Leads section and New project's choice of
+ * who coordinates are step 13b's, and no dialog has them until then.
+ */
+const NO_LEAD_ADDITIONS = ['.add-lead']
+
+/**
+ * Today's page, as a person sees it with the default model at a laptop's size: the command bar,
+ * the board, the dock beside the board and with the board folded, a task's drawer, New project
+ * and Project settings. Written from the page the leads' screens were built on (the suggested
+ * staff's head, `1b45dbc25`) with `CF_WRITE_NO_LEAD=1`.
+ */
+async function todaysPage(page) {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await open(page)
+  await expect(page.locator('#stage .terminal-card[data-handle="chief"]')).toBeVisible()
+  // The dock's map is drawn once the row has its size.
+  await expect(page.locator('#dock-map .dock-chip').last()).toHaveAttribute('data-view', /./)
+  const seen = {}
+  seen.bar = await outline(page, '.command-bar', NO_LEAD_ADDITIONS)
+  seen.board = await outline(page, '#board', NO_LEAD_ADDITIONS)
+  seen.dock = await outline(page, '#dock', NO_LEAD_ADDITIONS)
+  seen.beside = await dockBoxes(page)
+  await page.locator('#toggle-board').click()
+  await expect(page.locator('.main')).toHaveAttribute('data-board', 'hidden')
+  seen.folded = await dockBoxes(page)
+  await page.locator('#toggle-board').click()
+  await page.locator('.card[data-task="2"]').click()
+  await expect(page.locator('#task-drawer')).toBeVisible()
+  seen.drawer = await outline(page, '#task-drawer', NO_LEAD_ADDITIONS)
+  await page.getByRole('button', { name: 'Close the task' }).click()
+  const fresh = await newProject(page)
+  await expect(fresh.dialog).toBeVisible()
+  await expect(fresh.chief.harness.locator('option')).not.toHaveCount(0)
+  seen.newProject = await outline(page, '#new-project-dialog', NO_LEAD_ADDITIONS)
+  await fresh.dialog.getByRole('button', { name: 'Cancel' }).click()
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  await expect(settings).toBeVisible()
+  seen.settings = await outline(page, '#project-settings-dialog', NO_LEAD_ADDITIONS)
+  return seen
+}
+
+/**
+ * The page with every leads' control on, as each later step of the build will turn its own on in
+ * `core/lead-steps.js` (11d, 10c, 13b, 22, 23b): for the tests of the screens those steps land,
+ * built with 13a's (`wt/leads-screens`). Asked before the page is opened.
+ */
+async function laterSteps(page) {
+  const file = readFileSync(new URL('../ui/core/lead-steps.js', import.meta.url), 'utf8')
+  const on = file.replaceAll(': false,', ': true,')
+  expect(on, 'lead-steps.js lists the later controls, each off').not.toBe(file)
+  await page.route('**/core/lead-steps.js', (route) =>
+    route.fulfill({ contentType: 'text/javascript; charset=utf-8', body: on }),
+  )
+}
+
+const NO_LEAD_PAGE = new URL('./fixtures/no-lead-page.json', import.meta.url)
+
+test("LEAD-02 a project with no lead is today's page, but for the chief's Add lead", async ({
+  page,
+}) => {
+  const seen = await todaysPage(page)
+  if (process.env.CF_WRITE_NO_LEAD) {
+    writeFileSync(NO_LEAD_PAGE, `${JSON.stringify(seen, null, 1)}\n`)
+    return
+  }
+  const today = JSON.parse(readFileSync(NO_LEAD_PAGE, 'utf8'))
+  for (const part of Object.keys(today)) {
+    expect(seen[part], `${part}: as it was before the leads' screens`).toEqual(today[part])
+  }
+})
+
+/**
+ * A lead of harbour's, as a board gives one (contracts, section 2): its participant, `lead-N`,
+ * on a harness, a model and an effort as the chief is, with what it leads and its own hands;
+ * its window open (its pane) or ended (`open: false`).
+ */
+const leadLane = (
+  id,
+  number,
+  scope,
+  {
+    ownHands = false,
+    open = true,
+    activity = 'idle',
+    harness = 'claude-code',
+    model = 'claude-opus-5-5',
+    effort = 'high',
+    tasks = [],
+    extra = {},
+  } = {},
+) => ({
+  participant: participant(id, `lead-${number}`, 'lead', {
+    roles: [],
+    harness,
+    model,
+    effort,
+    modelName: model,
+    lead: { scope, ownHands },
+    ...extra,
+  }),
+  tasks,
+  activity: { state: open ? activity : 'closed' },
+  pane: open ? { id: `p1-lead-${number}`, generation: 1, harness } : null,
+})
+
+/** Harbour's board with `leads` beside its chief: their lanes after the chief's. */
+function withLeads(data, ...leads) {
+  const lanes = data.boards[1].lanes
+  lanes.splice(lanes.findIndex((lane) => lane.participant.role === 'chief') + 1, 0, ...leads)
+  return data
+}
+
+/**
+ * A feature's view as a board gives it (contracts, section 2): its owner, its overseer, its
+ * folder and branch, and what landed and what was checked, each oldest first. `landed` and
+ * `checked` are lists of `[commit, ...]`: a landing's commit and what the branch was; a check's
+ * commit, its result, who checked, whether independently and its words.
+ */
+const featureView = (number, owner, { overseer = 'chief', landed = [], checked = [], copy = true } = {}) => ({
+  owner,
+  overseer,
+  ...(copy
+    ? {
+        copy: {
+          folder: `/Users/you/.consensflow/copies/1-a1b2c3/T-${number}`,
+          branch: `cf/T-${number}`,
+          base: 'a1b2c3d4e5f6',
+        },
+      }
+    : { noCopyBecause: "this project's folder is no git repository's root" }),
+  landed: landed.map(([head, targetWas, minutesAgo = 20]) => ({
+    head,
+    branch: 'main',
+    targetWas,
+    by: owner,
+    at: at(minutesAgo),
+  })),
+  checked: checked.map(([head, result, by, independent, words, minutesAgo = 10]) => ({
+    head,
+    result,
+    by,
+    task: null,
+    words,
+    recordedBy: by,
+    at: at(minutesAgo),
+    independent,
+  })),
+})
+
+/**
+ * Harbour with three leads (or the first `count`), and work of each owner: T-9, the feature the
+ * chief handed Lead 1, at work on its row, landed once and verified by the chief, with T-12
+ * under it on zeus's lane; T-11, the feature Lead 2 opened itself, not landed, with T-13 under
+ * it waiting for a worker; and the chief's T-4 as before.
+ */
+function leadsModel({ count = 3 } = {}) {
+  const data = model()
+  const t9 = featureView(9, 'lead-1', {
+    landed: [['e4f5a6b7c8d9', 'a1b2c3d4e5f6', 25]],
+    checked: [['e4f5a6b7c8d9', 'passed', 'chief', true, 'Ran the checkout suite: 64 passed.', 12]],
+  })
+  const t11 = featureView(11, 'lead-2')
+  const leads = [
+    leadLane(20, 1, 'the checkout redesign', {
+      activity: 'working',
+      tasks: [task(9, 'Lead the checkout redesign', 'working', 'chief', 'lead-1', 30, { feature: t9 })],
+    }),
+    leadLane(21, 2, 'the docs site', {
+      harness: 'codex',
+      model: 'gpt-6-astra',
+      effort: 'max',
+      activity: 'waiting',
+      ownHands: true,
+      tasks: [task(11, 'The docs site, new index', 'working', 'lead-2', 'lead-2', 6, { feature: t11 })],
+    }),
+    leadLane(22, 3, 'the release', { harness: 'pi', model: 'meta/muse-spark', effort: null }),
+  ].slice(0, count)
+  withLeads(data, ...leads)
+  const zeus = data.boards[1].lanes.find((lane) => lane.participant.handle === 'zeus')
+  zeus.tasks.push(
+    task(12, 'Rebuild the cart page', 'working', 'lead-1', 'zeus', 4, {
+      pool: 'worker',
+      tier: 'standard',
+      under: 'T-9',
+    }),
+  )
+  if (count >= 2) {
+    data.boards[1].open.push(
+      task(13, 'Write the docs index', 'open', 'lead-2', null, 2, {
+        pool: 'worker',
+        tier: 'standard',
+        under: 'T-11',
+      }),
+    )
+  }
+  data.tasks['1:12'] = {
+    ...task(12, 'Rebuild the cart page', 'working', 'lead-1', 'zeus', 4, {
+      pool: 'worker',
+      under: 'T-9',
+    }),
+    messages: [message(40, 'task', 'lead-1', 'zeus', 'Rebuild the cart page', 4)],
+  }
+  data.tasks['1:9'] = {
+    ...task(9, 'Lead the checkout redesign', 'working', 'chief', 'lead-1', 30, { feature: t9 }),
+    messages: [message(41, 'task', 'chief', 'lead-1', 'Lead the checkout redesign', 30)],
+  }
+  data.tasks['1:11'] = {
+    ...task(11, 'The docs site, new index', 'working', 'lead-2', 'lead-2', 6, { feature: t11 }),
+    messages: [message(42, 'task', 'lead-2', 'lead-2', 'The docs site, new index', 6)],
+  }
+  return data
+}
+
+/** A lead's card in the dock, by its number. */
+const leadCard = (page, number) =>
+  page.locator(`#stage .terminal-card[data-handle="lead-${number}"]`)
+
+/** Where the screens' shots go (`CF_LEADS_SHOTS`, a folder), or none. */
+const LEAD_SHOTS = process.env.CF_LEADS_SHOTS ?? null
+
+/** A shot of `target` (the page, or a part of it) named `name`, where shots are asked for. */
+async function leadShot(target, name) {
+  if (LEAD_SHOTS === null) return
+  mkdirSync(LEAD_SHOTS, { recursive: true })
+  await target.screenshot({ path: join(LEAD_SHOTS, `${name}.png`) })
+}
+
+/**
+ * Words in each seat's real terminal, so a shot shows windows at work: what the scenes print.
+ */
+const SEAT_WORDS = {
+  'p1-chief': '\u001b[1mChief of Staff\u001b[0m\r\n> T-4 is with @zeus; Lead 1 has the checkout.\r\n',
+  'p1-lead-1': '\u001b[1mLead 1\u001b[0m · the checkout redesign\r\n> @zeus is rebuilding the cart page (T-12).\r\n',
+  'p1-lead-2': '\u001b[1mLead 2\u001b[0m · the docs site\r\n> Shall the docs index list the CLI first? (y/n)\r\n',
+  'p1-lead-3': '\u001b[1mLead 3\u001b[0m · the release\r\n> Waiting for your word on the release notes.\r\n',
+  'p1-zeus': 'zeus · worker\r\n> Allow running npm test? (y/n)\r\n',
+}
+
+/** Prints each seat's words in its terminal, where the scene has its window. */
+async function printSeats(page, data) {
+  await expect.poll(() => page.evaluate(() => window.__output !== undefined)).toBe(true)
+  for (const lane of data.boards[1].lanes) {
+    const words = lane.pane ? SEAT_WORDS[lane.pane.id] : undefined
+    if (words === undefined) continue
+    await page.evaluate(
+      ([pane, bytes]) => window.__output.onmessage({ ...pane, seq: 1, bytes }),
+      [{ id: lane.pane.id, generation: lane.pane.generation }, [...new TextEncoder().encode(words)]],
+    )
+  }
+  await page.waitForTimeout(150)
+}
+
+/**
+ * The leads' screens, shot (`CF_LEADS_SHOTS=<folder>`): the chief's pane with Add lead, the lead's
+ * dialog, one lead beside the chief, three leads and a member's window on a wide and on a narrow
+ * window, a lead's own hands off and on, a closed lead, the board with tasks of two owners and a
+ * task's drawer, the Leads section in New project and in Project settings, and removing a lead.
+ * With `CF_LEADS_SHOTS_BEFORE=1` the same scenes with no lead, as the page was before them.
+ */
+test('LEAD-02 the leads screens, shot', async ({ page }) => {
+  await laterSteps(page)
+  test.skip(LEAD_SHOTS === null, 'shots are taken only where CF_LEADS_SHOTS names a folder')
+  test.setTimeout(120_000)
+  const before = process.env.CF_LEADS_SHOTS_BEFORE === '1'
+  const scene = async (width, height, data) => {
+    await page.setViewportSize({ width, height })
+    await open(page, { ...data, realTerminals: true })
+    await printSeats(page, data)
+  }
+  const chief = page.locator('#stage .terminal-card[data-handle="chief"]')
+
+  // The chief's pane, with Add lead in its top bar.
+  await scene(1440, 900, model())
+  await leadShot(chief.locator('.terminal-head'), 'chief-pane')
+  // The lead's dialog (before: the dialog nearest it, Switch chief's).
+  if (before) {
+    await chief.getByRole('button', { name: 'Switch the chief to another harness or model' }).click()
+    await leadShot(page.getByRole('dialog', { name: 'Switch the chief' }), 'dialog')
+  } else {
+    await chief.getByRole('button', { name: /^Add a lead/ }).click()
+    const dialog = page.getByRole('dialog', { name: 'Add a lead' })
+    await dialog.getByLabel('What it leads').fill('the checkout redesign')
+    await dialog.locator('[name="leadHarness"]').selectOption({ label: 'Claude Code' })
+    await expect(dialog.locator('[name="leadModel"]')).toBeEnabled()
+    await dialog.locator('[name="leadModel"]').selectOption('claude-opus-5-5')
+    await leadShot(dialog, 'dialog')
+  }
+
+  // One lead beside the chief.
+  await scene(1440, 900, before ? model() : leadsModel({ count: 1 }))
+  await leadShot(page, 'one-lead')
+
+  // Three leads and a member's window: wide, beside the board and folded; narrow; a phone's.
+  const three = before ? model() : leadsModel()
+  await scene(2560, 1440, three)
+  await leadShot(page, 'three-leads-wide')
+  await page.locator('#toggle-board').click()
+  await page.waitForTimeout(200)
+  await leadShot(page, 'three-leads-wide-folded')
+  await page.locator('#toggle-board').click()
+  await scene(1280, 800, three)
+  await leadShot(page, 'three-leads-narrow')
+  await scene(720, 900, three)
+  await leadShot(page, 'three-leads-phone')
+
+  // A lead's own hands, off and on (before: the chief's).
+  await scene(1440, 900, before ? model() : leadsModel({ count: 1 }))
+  const owner = before ? chief : leadCard(page, 1)
+  await leadShot(owner.locator('.terminal-head'), 'own-hands-off')
+  await owner.getByRole('switch', { name: 'Do with your own hands' }).click()
+  await expect(owner.getByRole('switch', { name: 'Do with your own hands' })).toHaveAttribute(
+    'aria-checked',
+    'true',
+  )
+  await leadShot(owner.locator('.terminal-head'), 'own-hands-on')
+
+  // A closed lead (before: the chief's card while its window is down).
+  const closed = before ? model() : leadsModel({ count: 2 })
+  const down = closed.boards[1].lanes.find((lane) =>
+    ['lead-2', before ? 'chief' : null].includes(lane.participant.handle),
+  )
+  Object.assign(down, { pane: null, activity: { state: 'closed' } })
+  await scene(1440, 900, closed)
+  await page.locator('#toggle-board').click()
+  await page.getByRole('button', { name: `Go to ${before ? 'Chief of Staff' : 'Lead 2'}'s terminal` }).click()
+  await page.waitForTimeout(400)
+  await leadShot(page.locator('#dock'), 'closed-lead')
+  await page.locator('#toggle-board').click()
+
+  // The board with tasks of two owners, and a lead's task's drawer.
+  await scene(1440, 900, before ? model() : leadsModel())
+  await leadShot(page.locator('#board'), 'board-two-owners')
+  await page.locator(`.card[data-task="${before ? 2 : 12}"]`).click()
+  await leadShot(page.locator('#task-drawer .drawer-top'), 'drawer-owner')
+  await page.getByRole('button', { name: 'Close the task' }).click()
+
+  // The Leads section in New project (one lead added) and in Project settings.
+  await scene(1440, 1100, before ? model() : leadsModel({ count: 2 }))
+  const fresh = await newProject(page)
+  await expect(fresh.chief.harness.locator('option')).not.toHaveCount(0)
+  if (before) {
+    await leadShot(fresh.dialog.getByRole('group', { name: 'Staff', exact: true }), 'new-project-leads')
+  } else {
+    const section = fresh.dialog.getByRole('group', { name: 'Leads', exact: true })
+    await section.getByRole('button', { name: 'Add lead' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Add a lead' })
+    await dialog.getByLabel('What it leads').fill('the mobile app')
+    await dialog.locator('[name="leadHarness"]').selectOption({ label: 'Codex' })
+    await expect(dialog.locator('[name="leadModel"]')).toBeEnabled()
+    await dialog.locator('[name="leadModel"]').selectOption('gpt-6-astra')
+    await dialog.getByRole('button', { name: 'Add', exact: true }).click()
+    await section.scrollIntoViewIfNeeded()
+    await leadShot(section, 'new-project-leads')
+  }
+  await fresh.dialog.getByRole('button', { name: 'Cancel' }).click()
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  const leads = before
+    ? settings.getByRole('group', { name: 'Staff', exact: true })
+    : settings.getByRole('group', { name: 'Leads', exact: true })
+  await leads.scrollIntoViewIfNeeded()
+  await leadShot(leads, 'settings-leads')
+
+  // Removing a lead, asked first.
+  if (!before) {
+    await leads.getByRole('button', { name: 'Remove Lead 1' }).click()
+    await leadShot(page.getByRole('dialog', { name: 'Remove Lead 1?' }), 'remove-lead')
+  }
+})
+
+/** Where the direction's shots go (`CF_LEADS_SHOTS_2`, a folder), or none. */
+const DIRECTION_SHOTS = process.env.CF_LEADS_SHOTS_2 ?? null
+
+/** A shot of `target` named `name` for the direction's before and after, where asked for. */
+async function directionShot(target, name) {
+  if (DIRECTION_SHOTS === null) return
+  mkdirSync(DIRECTION_SHOTS, { recursive: true })
+  await target.screenshot({ path: join(DIRECTION_SHOTS, `${name}.png`) })
+}
+
+/** A long scope, as the person may write one: what a lead leads has no length limit. */
+const LONG_SCOPE =
+  'The checkout, from the cart to the receipt: the cart page, the address and delivery steps, the payment provider\'s side of it (its webhooks and the refunds), and the emails a customer gets after paying. Not the catalogue or the search.'
+
+/** Harbour with no chief: its leads alone (design section 2), Lead 1 and Lead 2. */
+function chieflessModel() {
+  const data = leadsModel({ count: 2 })
+  const lanes = data.boards[1].lanes
+  const chief = lanes.find((lane) => lane.participant.role === 'chief')
+  data.boards[1].lanes = lanes.filter((lane) => lane !== chief)
+  for (const lane of data.boards[1].lanes) {
+    for (const task of lane.tasks) if (task.feature) task.feature.overseer = 'human'
+  }
+  return data
+}
+
+/**
+ * The leads' screens to the owner's direction of 2026-11-29 (`CF_LEADS_SHOTS_2=<folder>`): a
+ * lead's pane as big as the chief's, wide and folded; the Add lead dialog with what it says of
+ * branches and folders and a long scope; the board with features and the two facts; a feature's
+ * drawer and a task's under it; For you with a lead's note and a question put to the person;
+ * the chief's closed card beside a lead; a project with no chief; New project's setups; Project
+ * settings' coordinators; the handover; Add chief. With `CF_LEADS_SHOTS_BEFORE=1`, on the
+ * screens' page before the direction, the same scenes as that page drew them.
+ */
+test("LEAD-02 the leads' screens to the owner's direction, shot", async ({ page }) => {
+  await laterSteps(page)
+  test.skip(DIRECTION_SHOTS === null, 'shots are taken only where CF_LEADS_SHOTS_2 names a folder')
+  test.setTimeout(240_000)
+  const before = process.env.CF_LEADS_SHOTS_BEFORE === '1'
+  const scene = async (width, height, data) => {
+    await page.setViewportSize({ width, height })
+    await open(page, { ...data, realTerminals: true })
+    await printSeats(page, data)
+  }
+  const settle = () => page.waitForTimeout(350)
+
+  // A lead's pane, as big as the chief's: one lead on a wide window, beside the board and folded.
+  await scene(2560, 1300, leadsModel({ count: 1 }))
+  await directionShot(page, 'pane-wide')
+  await page.locator('#toggle-board').click()
+  await settle()
+  await directionShot(page, 'pane-wide-folded')
+  await page.locator('#toggle-board').click()
+
+  // The Add lead dialog: its features' branch and folder, and a scope of any length.
+  await scene(1440, 1000, leadsModel({ count: 1 }))
+  await page
+    .locator('#stage .terminal-card[data-handle="chief"]')
+    .getByRole('button', { name: /^Add a lead/ })
+    .click()
+  const add = page.getByRole('dialog', { name: 'Add a lead' })
+  await add.getByLabel('What it leads').fill(before ? LONG_SCOPE.slice(0, 120) : LONG_SCOPE)
+  await add.locator('[name="leadHarness"]').selectOption({ label: 'Claude Code' })
+  await expect(add.locator('[name="leadModel"]')).toBeEnabled()
+  await add.locator('[name="leadModel"]').selectOption('claude-opus-5-5')
+  await directionShot(add, 'add-lead')
+  await add.getByRole('button', { name: 'Cancel' }).click()
+
+  // The board with features: whose each is, the tasks under it, what landed, what was checked.
+  const board = leadsModel()
+  const done = board.boards[1].lanes.find((lane) => lane.participant.handle === 'lead-3')
+  const t14 = featureView(14, 'lead-3', {
+    landed: [
+      ['a1b2c3d4e5f6', '9f8e7d6c5b4a', 90],
+      ['c0ffee123456', 'a1b2c3d4e5f6', 30],
+    ],
+    checked: [['a1b2c3d4e5f6', 'passed', 'chief', true, 'Release notes read and built.', 60]],
+  })
+  done.tasks.push(task(14, 'Cut the release notes', 'done', 'chief', 'lead-3', 20, { feature: t14 }))
+  board.tasks['1:14'] = {
+    ...task(14, 'Cut the release notes', 'done', 'chief', 'lead-3', 20, { feature: t14 }),
+    messages: [message(43, 'task', 'chief', 'lead-3', 'Cut the release notes', 120)],
+  }
+  await scene(1920, 1080, board)
+  await page.locator('#toggle-dock').click().catch(() => {})
+  await settle()
+  await directionShot(page.locator('#board'), 'board-features')
+  await page.locator('.card[data-task="9"]').click()
+  await expect(page.locator('#task-drawer')).toBeVisible()
+  await settle()
+  await directionShot(page.locator('#task-drawer'), 'drawer-feature')
+  await page.getByRole('button', { name: 'Close the task' }).click()
+  await page.locator('.card[data-task="12"]').click()
+  await settle()
+  await directionShot(page.locator('#task-drawer'), 'drawer-under')
+  await page.getByRole('button', { name: 'Close the task' }).click()
+  await page.locator('#toggle-dock').click().catch(() => {})
+
+  // For you: what waits for the person from the chief and every lead, a question put to them.
+  const waiting = chieflessModel()
+  waiting.inbox[1] = [
+    message(60, 'note', 'lead-2', 'human', 'The docs index is landed on main; the old index page is gone.', 5, {
+      state: 'queued',
+      taskNumber: 11,
+    }),
+    message(61, 'question', 'zeus', 'human', 'Should the cart keep the old coupon field while the new one ships?', 2, {
+      state: 'queued',
+    }),
+  ]
+  await scene(1440, 900, waiting)
+  await directionShot(page.locator('.foryou'), 'for-you')
+
+  // The dock of a project with no chief: the chief's place empty, its ways on.
+  await page.locator('#toggle-board').click()
+  await settle()
+  await page.locator('#dock-map .dock-chip').first().click()
+  await settle()
+  await directionShot(page.locator('#dock'), 'no-chief')
+  await page.locator('#toggle-board').click()
+  if (!before) {
+    await page.locator('#stage [data-empty="true"]').getByRole('button', { name: 'Add chief' }).first().click()
+    const chief = page.getByRole('dialog', { name: 'Add a chief' })
+    await chief.locator('[name="leadHarness"]').selectOption({ label: 'Claude Code' })
+    await expect(chief.locator('[name="leadModel"]')).toBeEnabled()
+    await chief.locator('[name="leadModel"]').selectOption('claude-opus-5-5')
+    await directionShot(chief, 'add-chief')
+    await chief.getByRole('button', { name: 'Cancel' }).click()
+  }
+
+  // The chief's window closed by itself, in a project with a lead.
+  const closed = leadsModel({ count: 1 })
+  const chiefLane = closed.boards[1].lanes.find((lane) => lane.participant.handle === 'chief')
+  Object.assign(chiefLane, { pane: null, activity: { state: 'closed' } })
+  await scene(1440, 900, closed)
+  await page.locator('#toggle-board').click()
+  await settle()
+  await page.locator('#dock-map .dock-chip').first().click()
+  await settle()
+  await directionShot(page.locator('#dock'), 'chief-closed')
+  await page.locator('#toggle-board').click()
+
+  // New project: who coordinates, the chief's pick and the Leads section as the setup says.
+  await scene(1440, 1200, leadsModel({ count: 1 }))
+  const fresh = await newProject(page)
+  await expect(fresh.chief.harness.locator('option')).not.toHaveCount(0)
+  if (!before) await fresh.dialog.getByRole('radio', { name: 'A chief and leads' }).check()
+  const leadsGroup = fresh.dialog.getByRole('group', { name: 'Leads', exact: true })
+  await leadsGroup.getByRole('button', { name: 'Add lead' }).click()
+  const draft = page.getByRole('dialog', { name: 'Add a lead' })
+  await draft.getByLabel('What it leads').fill('the mobile app')
+  await draft.locator('[name="leadHarness"]').selectOption({ label: 'Codex' })
+  await expect(draft.locator('[name="leadModel"]')).toBeEnabled()
+  await draft.locator('[name="leadModel"]').selectOption('gpt-6-astra')
+  await draft.getByRole('button', { name: 'Add', exact: true }).click()
+  await fresh.dialog.evaluate((node) => {
+    node.scrollTop = 0
+  })
+  await directionShot(fresh.dialog, 'new-project-setup')
+  if (!before) {
+    await fresh.dialog.getByRole('radio', { name: 'Leads', exact: true }).check()
+    await fresh.dialog.evaluate((node) => {
+      node.scrollTop = 0
+    })
+    await directionShot(fresh.dialog, 'new-project-leads-only')
+  }
+  await fresh.dialog.getByRole('button', { name: 'Cancel' }).click()
+
+  // Project settings: the setup, the chief's line and each lead; then the handover.
+  const settled = leadsModel({ count: 2 })
+  settled.leaving = { 'lead-1': { tasks: 1, questions: 1, toDecide: 1 } }
+  await scene(1440, 1100, settled)
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  const section = settings.getByRole('group', { name: 'Leads', exact: true })
+  await section.scrollIntoViewIfNeeded()
+  await directionShot(section, 'settings-coordinators')
+  await section.getByRole('button', { name: 'Remove Lead 1' }).click()
+  const removal = page.getByRole('dialog', { name: 'Remove Lead 1?' })
+  await expect(removal).toBeVisible()
+  await directionShot(removal, 'handover')
+})
+
+/** The dock's cards in the row's order, by handle. */
+const dockOrder = (page) =>
+  page.locator('#stage > .terminal-card').evaluateAll((cards) => cards.map((card) => card.dataset.handle))
+
+/** The dock map's chips in order: what each says, and its colour where it has one. */
+const chipsOf = (page) =>
+  page
+    .locator('#dock-map .dock-chip')
+    .evaluateAll((chips) =>
+      chips.map((chip) => [chip.textContent, chip.dataset.hue ?? null]),
+    )
+
+/** The stage's own width less its padding: what the cards share. */
+const rowWidth = (page) =>
+  page.locator('#stage').evaluate((stage) => {
+    const style = getComputedStyle(stage)
+    return (
+      stage.clientWidth - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight)
+    )
+  })
+
+test("LEAD-02 makes a lead from the chief's card: one dialog says first that each feature gets its own branch and folder, reads each harness's models as it opens, asks what it leads at any length, and the lead's terminal comes to the right of the chief's", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 2560, height: 1440 })
+  await open(page)
+  const chief = page.locator('#stage .terminal-card[data-handle="chief"]')
+  await chief.getByRole('button', { name: /^Add a lead/ }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add a lead' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByLabel('What it leads')).toBeFocused()
+  // Every installed harness is read as the dialog opens, side by side, as the chief's are.
+  await expect
+    .poll(async () => new Set((await calls(page, 'models.get')).map(({ harness }) => harness)))
+    .toEqual(new Set(['claude', 'codex', 'pi', 'devin', 'muse', 'agy']))
+  // Before it is made: each of its features gets its own branch and folder, a git worktree of
+  // the project's repository outside its folder (the feature's page, section 2).
+  await expect(dialog.getByRole('note', { name: 'Its features' })).toHaveText(
+    "Each feature it takes on gets its own branch and its own folder: a git worktree of the project's repository, outside the project's folder. Its tasks are built there, and it lands the feature on the project's branch from there, after it has looked at what would land.",
+  )
+  await expect(dialog.locator('.lead-dialog-help')).toHaveText(
+    "A lead owns features beside the chief. You talk to it in its own terminal; it gives tasks to the project's staff, their results come back to it, and it lands each feature on the project's branch itself. The chief reads its evidence and may send a feature back to it.",
+  )
+  // What it leads has no length limit: words of any length, in a field that grows.
+  await expect(dialog.getByLabel('What it leads')).not.toHaveAttribute('maxlength')
+  const refusal = dialog.locator('.dialog-refusal')
+  await dialog.getByRole('button', { name: 'Add lead' }).click()
+  await expect(refusal).toHaveText('Say what it leads, in your own words.')
+  await dialog.getByLabel('What it leads').fill('  the checkout redesign  ')
+  await dialog.getByRole('button', { name: 'Add lead' }).click()
+  await expect(dialog.locator('.lead-help')).toHaveText('Pick a harness for the lead.')
+  await dialog.locator('[name="leadHarness"]').selectOption({ label: 'Claude Code' })
+  await expect(dialog.locator('[name="leadModel"]')).toBeEnabled()
+  await dialog.locator('[name="leadModel"]').selectOption('claude-opus-5-5')
+  await dialog.getByRole('checkbox', { name: /^Do with your own hands/ }).check()
+  await dialog.getByRole('button', { name: 'Add lead' }).click()
+  await expect
+    .poll(() => calls(page, 'lead.add'))
+    .toEqual([
+      {
+        project: 1,
+        harness: 'claude-code',
+        model: 'claude-opus-5-5',
+        scope: 'the checkout redesign',
+        ownHands: true,
+      },
+    ])
+  // The pick names the read it was made from, which the daemon checks it against.
+  expect((await calls(page, 'lead.add', { reads: true }))[0].read).toMatch(/^0123456789abcdef\./)
+  await expect(dialog).toBeHidden()
+  await expect(page.locator('#status')).toHaveText(
+    "Lead 1 is made: its terminal opens beside the chief's place.",
+  )
+  // Its terminal is to the right of the chief's, before the members' windows.
+  await expect.poll(() => dockOrder(page)).toEqual(['chief', 'lead-1', 'zeus'])
+  const lead = leadCard(page, 1)
+  await expect(lead.locator('.terminal-name')).toHaveText('Lead 1')
+  await expect(lead.locator('.terminal-scope')).toHaveText('the checkout redesign')
+  await expect(lead).toHaveAttribute('aria-label', "Lead 1's terminal: the checkout redesign")
+  await expect.poll(() => chipsOf(page)).toEqual([
+    ['Chief', 'chief'],
+    ['Lead 1', '1'],
+    ['@zeus', null],
+  ])
+})
+
+test("LEAD-13a Add lead says first why this project's features get no branch of their own, as the daemon read it for the project", async ({
+  page,
+}) => {
+  const data = model()
+  data.noCopyBecause = { 1: "this project's folder is no git repository's root" }
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await open(page, data)
+  await page
+    .locator('#stage .terminal-card[data-handle="chief"]')
+    .getByRole('button', { name: /^Add a lead/ })
+    .click()
+  const dialog = page.getByRole('dialog', { name: 'Add a lead' })
+  await expect(dialog.getByRole('note', { name: 'Its features' })).toHaveText(
+    "Its features get no branch or folder of their own here: this project's folder is no git repository's root. It and its tasks work in the project's folder, and ConsensFlow lands nothing for it.",
+  )
+  // Asked of the daemon for the project the dialog is for, once, as it opens.
+  expect(await calls(page, 'copies.because')).toEqual([{ project: 1 }])
+})
+
+test('LEAD-13a a lead is edited in what it leads and its own hands alone: no harness, model or effort to pick and no Remove until their steps, and each change says who is told when', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 2560, height: 1440 })
+  await open(page, leadsModel())
+  const edit = async () => {
+    await leadCard(page, 1).getByRole('button', { name: /^Edit Lead 1/ }).click()
+    const dialog = page.getByRole('dialog', { name: 'Edit Lead 1' })
+    await expect(dialog).toBeVisible()
+    return dialog
+  }
+  let dialog = await edit()
+  await expect(dialog.locator('.lead-dialog-help')).toHaveText(
+    'Whether Lead 1 works with its own hands changes in its open window, which is told at its next rest; what it leads is said to its next window.',
+  )
+  await expect(dialog.getByRole('group', { name: 'What it runs on' })).toBeHidden()
+  await expect(dialog.getByRole('button', { name: 'Remove Lead 1' })).toBeHidden()
+  await expect(dialog.getByRole('note', { name: 'Its features' })).toBeHidden()
+  // No model is read: nothing is picked here.
+  expect(await calls(page, 'models.get')).toEqual([])
+  await dialog.getByLabel('What it leads').fill('the checkout and the cart')
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect
+    .poll(() => calls(page, 'lead.change'))
+    .toEqual([{ project: 1, lead: 20, scope: 'the checkout and the cart' }])
+  await expect(dialog).toBeHidden()
+  await expect(page.locator('#status')).toHaveText(
+    'What Lead 1 leads is changed: its next window is told.',
+  )
+  dialog = await edit()
+  await dialog.getByRole('checkbox', { name: /^Do with your own hands/ }).check()
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect
+    .poll(() => calls(page, 'lead.change'))
+    .toEqual([
+      { project: 1, lead: 20, scope: 'the checkout and the cart' },
+      { project: 1, lead: 20, ownHands: true },
+    ])
+  await expect(page.locator('#status')).toHaveText('Lead 1 is told at its next rest.')
+  expect(await calls(page, 'lead.switch')).toEqual([])
+})
+
+test("LEAD-13a until their steps the page draws none of the later steps' controls: New project and Project settings have no Leads, a done feature no Send back, the chief beside a lead no Open, a removed lead no History, the person's question no Answer, an empty chief's place no Add chief", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  // New project and Project settings: no choice of who coordinates and no Leads section (13b).
+  await open(page, leadsModel())
+  const fresh = await newProject(page)
+  await expect(fresh.dialog).toBeVisible()
+  await expect(fresh.dialog.locator('fieldset.setup-pick, fieldset.leads-section')).toHaveCount(0)
+  await fresh.dialog.getByRole('button', { name: 'Cancel' }).click()
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  await expect(settings).toBeVisible()
+  await expect(settings.locator('fieldset.leads-section')).toHaveCount(0)
+  await settings.getByRole('button', { name: 'Close' }).first().click()
+  // A done feature: its drawer says what landed and what was checked, and has no Send back (23b).
+  const done = leadsModel()
+  const t9 = done.boards[1].lanes
+    .find((lane) => lane.participant.handle === 'lead-1')
+    .tasks.find((each) => each.number === 9)
+  t9.state = 'done'
+  done.tasks['1:9'].state = 'done'
+  await open(page, done)
+  await page.locator('.card[data-task="9"]').click()
+  const drawer = page.locator('#task-drawer')
+  await expect(drawer).toBeVisible()
+  await expect(drawer.getByRole('button', { name: /^Send back/ })).toHaveCount(0)
+  // The chief's window down beside a lead: its card says so, with no Open (22).
+  const closed = leadsModel({ count: 1 })
+  Object.assign(
+    closed.boards[1].lanes.find((lane) => lane.participant.handle === 'chief'),
+    { pane: null, activity: { state: 'closed' } },
+  )
+  await open(page, closed)
+  const chief = page.locator('#stage .terminal-card[data-handle="chief"]')
+  await expect(chief.locator('.seat-closed')).toHaveText("Chief of Staff's window has closed.")
+  await expect(chief.getByRole('button', { name: /terminal again/ })).toHaveCount(0)
+  // A removed lead: whose the task was is said, and there is no History of it (13b).
+  await open(page, removedLeadModel())
+  await page.locator('.card[data-task="12"]').click()
+  await expect(drawer.locator('.drawer-owner-about')).toHaveText('added by @lead-1, which was removed')
+  await expect(drawer.getByRole('button', { name: /conversations$/ })).toHaveCount(0)
+  // No chief (23a, 23b): the empty place has no Add chief, and a question to the person no Answer.
+  const chiefless = chieflessModel()
+  chiefless.inbox[1] = [
+    message(61, 'question', 'zeus', 'human', 'Keep the old coupon field?', 2, { state: 'queued' }),
+  ]
+  await open(page, chiefless)
+  const place = page.getByRole('region', { name: "The chief's place: this project has no chief" })
+  await expect(place.getByRole('button')).toHaveText(['Add lead', 'Project settings'])
+  await expect(page.getByRole('button', { name: /^Answer m-61/ })).toHaveCount(0)
+})
+
+/** The board's own cards of a feature the chief handed Lead 1 (T-1), a task under it (T-2) and a
+ * chief's task (T-3), as `cf-ledger`'s `features::board` test holds them to the board's read. */
+const LEAD_BOARD = JSON.parse(
+  readFileSync(new URL('./fixtures/lead-board.json', import.meta.url), 'utf8'),
+).cards
+
+test("LEAD-13a the board's own cards tell a feature the chief handed a lead as the lead's, and a task under it as under it", async ({
+  page,
+}) => {
+  const data = leadsModel({ count: 1 })
+  const board = data.boards[1]
+  for (const lane of board.lanes) lane.tasks = []
+  const [feature, child, plain] = structuredClone(LEAD_BOARD)
+  board.lanes.find((lane) => lane.participant.handle === 'lead-1').tasks = [feature]
+  board.open = [child, plain]
+  await open(page, data)
+  await expect(page.locator('.card[data-task="1"]').first()).toHaveAttribute(
+    'aria-label',
+    /, Lead 1's feature/,
+  )
+  await expect(page.locator('.card[data-task="1"] [data-fact="landed"]')).toHaveText('landed e4f5a6b')
+  await expect(page.locator('.card[data-task="1"] [data-fact="checked"]')).toHaveText('verified e4f5a6b')
+  await expect(page.locator('.card[data-task="2"]').first()).toHaveAttribute(
+    'aria-label',
+    /under T-1/,
+  )
+  // The chief's own task is the chief's, as it always was.
+  await expect(page.locator('.card[data-task="3"]').first()).not.toHaveAttribute(
+    'aria-label',
+    /feature|under/,
+  )
+})
+
+test("LEAD-13a Open terminal on another project's lead reopens that project's lead, by keyboard too", async ({
+  page,
+}) => {
+  const data = twoOpen()
+  data.boards[1].lanes.push(leadLane(101, 1, 'Alpha', { open: false }))
+  const other = leadLane(201, 1, 'Beta', { open: false })
+  other.participant.projectId = 2
+  data.boards[2].lanes.push(other)
+  await open(page, data)
+  const reopen = page
+    .locator('#stage [data-handle="lead-1"]')
+    .getByRole('button', { name: "Open Lead 1's terminal again" })
+  await expect(reopen).toBeVisible()
+  await chooseProject(page, 'foundry')
+  await expect(page.locator('#project-title')).toHaveText('foundry')
+  await expect(page.locator('#stage [data-handle="lead-1"] .terminal-scope')).toHaveText('Beta')
+  await reopen.focus()
+  await page.keyboard.press('Enter')
+  await expect.poll(() => calls(page, 'lead.reopen')).toEqual([{ project: 2, lead: 201 }])
+})
+
+test('LEAD-13a Add lead whose project was switched while it read is not opened over the other project, and nothing is added to either', async ({
+  page,
+}) => {
+  await open(page, twoOpen())
+  await hold(page, 'copies.because')
+  await page.locator('#stage .add-lead').click()
+  await expect.poll(() => calls(page, 'copies.because')).toEqual([{ project: 1 }])
+  await chooseProject(page, 'foundry')
+  await expect(page.locator('#project-title')).toHaveText('foundry')
+  await letGo(page, 'copies.because')
+  await settled(page)
+  await expect(page.getByRole('dialog', { name: 'Add a lead' })).toBeHidden()
+  // Asked again on project 2, it is project 2's.
+  await page.locator('#stage .add-lead').click()
+  const dialog = page.getByRole('dialog', { name: 'Add a lead' })
+  await expect(dialog).toBeVisible()
+  await dialog.getByLabel('What it leads').fill('Reports for Foundry')
+  await dialog.locator('[name="leadHarness"]').selectOption({ label: 'Claude Code' })
+  await expect(dialog.locator('[name="leadModel"]')).toBeEnabled()
+  await dialog.locator('[name="leadModel"]').selectOption('claude-opus-5-5')
+  await dialog.getByRole('button', { name: 'Add lead' }).click()
+  await expect.poll(() => calls(page, 'lead.add')).toHaveLength(1)
+  expect((await calls(page, 'lead.add'))[0].project).toBe(2)
+})
+
+test('LEAD-13a Add lead whose read comes back after another project is chosen, its board not yet loaded, is not opened, and Save sends nothing to the first project', async ({
+  page,
+}) => {
+  await open(page, twoOpen())
+  await hold(page, 'copies.because')
+  await page.locator('#stage .add-lead').click()
+  await expect.poll(() => calls(page, 'copies.because')).toEqual([{ project: 1 }])
+  await hold(page, 'board.get')
+  await chooseProject(page, 'foundry')
+  await expect.poll(() => calls(page, 'board.get')).toContainEqual({ project: 2 })
+  // Project 2 is chosen and project 1's board still shows: the read comes back now.
+  await letGo(page, 'copies.because')
+  await settled(page)
+  const dialog = page.getByRole('dialog', { name: 'Add a lead' })
+  await expect(dialog).toBeHidden()
+  await letGo(page, 'board.get')
+  await expect(page.locator('#project-title')).toHaveText('foundry')
+  await settled(page)
+  await expect(dialog).toBeHidden()
+  expect(await calls(page, 'lead.add')).toEqual([])
+})
+
+test('LEAD-13a Add lead open when another project is chosen sends nothing on Save, to either project', async ({
+  page,
+}) => {
+  await open(page, twoOpen())
+  await page.locator('#stage .add-lead').click()
+  const dialog = page.getByRole('dialog', { name: 'Add a lead' })
+  await expect(dialog).toBeVisible()
+  await dialog.getByLabel('What it leads').fill('Reports for Forge')
+  await dialog.locator('[name="leadHarness"]').selectOption({ label: 'Claude Code' })
+  await expect(dialog.locator('[name="leadModel"]')).toBeEnabled()
+  await dialog.locator('[name="leadModel"]').selectOption('claude-opus-5-5')
+  // The project changes under the open dialog (as a project's menu or a shortcut chooses one).
+  await hold(page, 'board.get')
+  await page.evaluate(() =>
+    [...document.querySelectorAll('.project-select')].find((node) => node.textContent.includes('foundry')).click(),
+  )
+  await expect.poll(() => calls(page, 'board.get')).toContainEqual({ project: 2 })
+  await dialog.evaluate((node) => node.querySelector('[type="submit"]').click())
+  await settled(page)
+  await letGo(page, 'board.get')
+  await settled(page)
+  expect(await calls(page, 'lead.add')).toEqual([])
+  await expect(dialog).toBeHidden()
+})
+
+test("LEAD-13a a project with no lead has its own chief's card: another project's out-of-quota words and Try again do not stay on it", async ({
+  page,
+}) => {
+  const data = twoOpen()
+  data.boards[1].lanes.push(leadLane(101, 1, 'Alpha', { open: false }))
+  for (const id of [1, 2]) {
+    const chief = data.boards[id].lanes.find((lane) => lane.participant.handle === 'chief')
+    Object.assign(chief, { pane: null, activity: { state: 'closed' } })
+    if (id === 1) chief.participant.outUntil = at(-90)
+  }
+  await open(page, data)
+  const closed = page.locator('#stage [data-handle="chief"] .seat-closed')
+  await expect(closed).toBeVisible()
+  await chooseProject(page, 'foundry')
+  await expect(page.locator('#project-title')).toHaveText('foundry')
+  await settled(page)
+  await expect(closed).toHaveCount(0)
+  await expect(page.locator('#stage [data-handle="chief"]').getByRole('button', { name: /Try again/ })).toHaveCount(0)
+})
+
+for (const [platform, userAgent] of [
+  ['Mac', MAC_AGENT],
+  ['Windows', WINDOWS_AGENT],
+]) {
+  test.describe(`LEAD-13a a lead's pane on ${platform}`, () => {
+    test.use({ userAgent, viewport: { width: 1440, height: 900 } })
+    test('fills the stage as the chief does, and its switch writes what it shows', async ({ page }) => {
+      await open(page, leadsModel({ count: 1 }))
+      const heights = await page.locator('#stage').evaluate((stage) => {
+        const style = getComputedStyle(stage)
+        const room = stage.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
+        return [
+          room,
+          ...['chief', 'lead-1'].map(
+            (handle) => stage.querySelector(`[data-handle="${handle}"]`).getBoundingClientRect().height,
+          ),
+        ]
+      })
+      for (const height of heights.slice(1)) expect(Math.abs(height - heights[0])).toBeLessThan(1.5)
+      const own = leadCard(page, 1).getByRole('switch', { name: 'Do with your own hands' })
+      await expect(own).toHaveAttribute('aria-checked', 'false')
+      await own.click()
+      await expect(own).toHaveAttribute('aria-checked', 'true')
+      expect(await calls(page, 'lead.change')).toEqual([{ project: 1, lead: 20, ownHands: true }])
+    })
+  })
+}
+
+test("LEAD-02 a lead's pane is as big as the chief's, full height, beside the board and folded, wide and on a laptop; a lead or a member coming in resizes no card", async ({
+  page,
+}) => {
+  const data = leadsModel()
+  // Wide, beside the board: the chief's card is the row's whole width, as it always was, and
+  // each lead's is the same; a member's keeps its own two thirds.
+  await page.setViewportSize({ width: 2560, height: 1440 })
+  await open(page, data)
+  await expect.poll(() => dockOrder(page)).toEqual(['chief', 'lead-1', 'lead-2', 'lead-3', 'zeus'])
+  let row = await rowWidth(page)
+  let boxes = await dockBoxes(page)
+  for (const [, , width] of boxes.slice(0, 4)) expect(Math.abs(width - row)).toBeLessThan(1.5)
+  expect(Math.abs(boxes[4][2] - (row - 8) * (2 / 3))).toBeLessThan(1.5)
+  // Full height: every seat's card is as tall as the chief's, and as the member's.
+  const height = boxes[0][3]
+  for (const [, , , tall] of boxes) expect(Math.abs(tall - height)).toBeLessThan(1.5)
+  // Folded board: the chief's three quarters of the row, as always, and each lead's the same.
+  await page.locator('#toggle-board').click()
+  await expect(page.locator('.main')).toHaveAttribute('data-board', 'hidden')
+  row = await rowWidth(page)
+  const folded = (row - 8) * (3 / 4)
+  await expect
+    .poll(async () => Math.abs((await dockBoxes(page))[0][2] - folded) < 1.5)
+    .toBe(true)
+  boxes = await dockBoxes(page)
+  for (const [, , width] of boxes.slice(0, 4)) expect(Math.abs(width - folded)).toBeLessThan(1.5)
+  expect(Math.abs(boxes[4][2] - (row - 8) / 4)).toBeLessThan(1.5)
+  // A member's window that comes in goes after them, and no card changes size or place.
+  const before = boxes
+  await changed(page, () => {
+    const diana = window.__model.boards[1].lanes.find((lane) => lane.participant.handle === 'diana')
+    diana.pane = { id: 'p1-diana', generation: 1 }
+    diana.activity = { state: 'idle' }
+  })
+  await expect.poll(() => dockOrder(page)).toEqual([
+    'chief',
+    'lead-1',
+    'lead-2',
+    'lead-3',
+    'zeus',
+    'diana',
+  ])
+  expect((await dockBoxes(page)).slice(0, 5)).toEqual(before)
+  // A laptop's window, beside the board: one seat in view, the whole row; the map reaches the rest.
+  await page.locator('#toggle-board').click()
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await expect
+    .poll(async () => {
+      const [first] = await dockBoxes(page)
+      return Math.abs(first[2] - (await rowWidth(page))) < 1.5
+    })
+    .toBe(true)
+  boxes = await dockBoxes(page)
+  for (const [, , width] of boxes.slice(0, 4)) {
+    expect(Math.abs(width - (await rowWidth(page)))).toBeLessThan(1.5)
+  }
+  await page.getByRole('button', { name: "Go to Lead 2's terminal" }).click()
+  await expect(page.getByRole('button', { name: "Go to Lead 2's terminal" })).toHaveAttribute(
+    'data-view',
+    'whole',
+  )
+  // A narrow window: one card at a time, as it always was.
+  await page.setViewportSize({ width: 720, height: 900 })
+  await expect
+    .poll(async () => {
+      const [first] = await dockBoxes(page)
+      return Math.abs(first[2] - Math.min(await rowWidth(page), 720)) < 1.5
+    })
+    .toBe(true)
+})
+
+test("LEAD-02 adding a lead resizes no card: the chief's and the member's keep their sizes, and the lead's is the chief's", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 2560, height: 1440 })
+  await open(page)
+  await expect.poll(() => dockOrder(page)).toEqual(['chief', 'zeus'])
+  const alone = await dockBoxes(page)
+  await changed(page, () => {
+    const lanes = window.__model.boards[1].lanes
+    const chief = lanes.findIndex((lane) => lane.participant.role === 'chief')
+    lanes.splice(chief + 1, 0, {
+      participant: {
+        ...lanes[chief].participant,
+        id: 20,
+        handle: 'lead-1',
+        role: 'lead',
+        lead: { scope: 'the checkout', ownHands: false },
+      },
+      tasks: [],
+      activity: { state: 'idle' },
+      pane: { id: 'p1-lead-1', generation: 1 },
+    })
+  })
+  await expect.poll(() => dockOrder(page)).toEqual(['chief', 'lead-1', 'zeus'])
+  const beside = await dockBoxes(page)
+  expect(beside[0]).toEqual(alone[0])
+  expect(beside[1][2]).toEqual(alone[0][2])
+  expect(beside[2][2]).toEqual(alone[1][2])
+})
+
+test('LEAD-02 each seat says whose it is at a glance: its name, what it leads and its colour, on its card, its chip and its row', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 2560, height: 1440 })
+  await open(page, leadsModel())
+  const seats = page.locator('#stage > .terminal-card[data-seat]')
+  await expect
+    .poll(() => seats.evaluateAll((cards) => cards.map((card) => [card.dataset.handle, card.dataset.seat])))
+    .toEqual([
+      ['chief', 'chief'],
+      ['lead-1', '1'],
+      ['lead-2', '2'],
+      ['lead-3', '3'],
+    ])
+  // Each in a colour of its own: none two alike, and none the chief's.
+  const colours = await seats.evaluateAll((cards) =>
+    cards.map((card) => getComputedStyle(card).borderTopColor),
+  )
+  expect(new Set(colours).size).toBe(4)
+  for (const [number, scope, doing, runs] of [
+    [1, 'the checkout redesign', 'Working', 'Claude Code · claude-opus-5-5'],
+    [2, 'the docs site', 'Waiting for you', 'Codex · gpt-6-astra'],
+    [3, 'the release', 'Idle', 'Pi · meta/muse-spark'],
+  ]) {
+    const card = leadCard(page, number)
+    await expect(card.locator('.terminal-name')).toHaveText(`Lead ${number}`)
+    await expect(card.locator('.terminal-scope')).toHaveText(scope)
+    await expect(card.locator('.terminal-status')).toHaveText(doing)
+    await expect(card.locator('.terminal-about .terminal-meta')).toHaveText(runs)
+  }
+  await expect.poll(() => chipsOf(page)).toEqual([
+    ['Chief', 'chief'],
+    ['Lead 1', '1'],
+    ['Lead 2', '2'],
+    ['Lead 3', '3'],
+    ['@zeus', null],
+  ])
+  // A lead's card has its own hands, its history and its Edit: no Switch chief, meeting or Hide.
+  await expect
+    .poll(() => named(leadCard(page, 1).locator('button')))
+    .toEqual(['Do with your own hands', 'History', 'Edit lead'])
+  // Its History reads its conversations by its handle, the existing read (contracts, section 2).
+  await leadCard(page, 1)
+    .getByRole('button', { name: "Read everything kept of Lead 1's conversations" })
+    .click()
+  await expect
+    .poll(() => calls(page, 'history.get'))
+    .toEqual([{ project: 1, handle: 'lead-1', tools: true }])
+  await page.getByRole('dialog', { name: 'History', exact: true }).getByRole('button', { name: 'Close' }).click()
+  // On the board, a lead's row comes after the chief's while a task is on it, its name in its
+  // colour and what it leads under it, with no member's action; Lead 3 has none and no row.
+  const rows = page.locator('tbody.chief-rows > tr')
+  await expect
+    .poll(() => rows.evaluateAll((all) => all.map((row) => [row.dataset.handle, row.dataset.hue ?? null])))
+    .toEqual([
+      ['chief', null],
+      ['lead-1', '1'],
+      ['lead-2', '2'],
+    ])
+  const leadRow = page.locator('tr[data-handle="lead-1"]')
+  await expect(leadRow.locator('.row-name')).toHaveText('Lead 1')
+  await expect(leadRow.locator('.row-scope')).toHaveText('the checkout redesign')
+  await expect(leadRow.locator('.row-tools, .row-meta')).toHaveCount(0)
+  // No lead is counted with the members, nor drawn in their groups.
+  await expect(page.locator('tbody.role-group tr[data-role="lead"]')).toHaveCount(0)
+})
+
+test("LEAD-02 each lead's own hands is its own switch on its card, as the chief's is", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 2560, height: 1440 })
+  await open(page, leadsModel())
+  const switchOf = (card) => card.getByRole('switch', { name: 'Do with your own hands' })
+  const chief = page.locator('#stage .terminal-card[data-handle="chief"]')
+  await expect(switchOf(leadCard(page, 1))).toHaveAttribute('aria-checked', 'false')
+  await expect(switchOf(leadCard(page, 2))).toHaveAttribute('aria-checked', 'true')
+  await expect(switchOf(leadCard(page, 1))).toHaveAttribute(
+    'title',
+    'Lead 1 does the work itself and uses the board only when you ask. It hears of a change when it is next at rest.',
+  )
+  await switchOf(leadCard(page, 1)).click()
+  await expect.poll(() => calls(page, 'lead.change')).toEqual([{ project: 1, lead: 20, ownHands: true }])
+  await expect(switchOf(leadCard(page, 1))).toHaveAttribute('aria-checked', 'true')
+  await expect(page.locator('#status')).toHaveText(
+    'Lead 1 does the work itself and uses the board only when you ask.',
+  )
+  await switchOf(leadCard(page, 2)).click()
+  await expect
+    .poll(() => calls(page, 'lead.change'))
+    .toEqual([
+      { project: 1, lead: 20, ownHands: true },
+      { project: 1, lead: 21, ownHands: false },
+    ])
+  await expect(switchOf(leadCard(page, 2))).toHaveAttribute('aria-checked', 'false')
+  await expect(page.locator('#status')).toHaveText('Lead 2 works through the staff again.')
+  // Each its own: the chief's switch and the project's own hands are untouched.
+  await expect(switchOf(chief)).toHaveAttribute('aria-checked', 'false')
+  await expect(switchOf(leadCard(page, 1))).toHaveAttribute('aria-checked', 'true')
+  expect(await calls(page, 'project.own_hands')).toEqual([])
+})
+
+test('LEAD-02 a lead is changed in the same dialog: what it leads in its open window, another harness, model or effort afresh, which is said before Save', async ({
+  page,
+}) => {
+  await laterSteps(page)
+  await page.setViewportSize({ width: 2560, height: 1440 })
+  await open(page, leadsModel())
+  const edit = async () => {
+    await leadCard(page, 1).getByRole('button', { name: /^Edit Lead 1/ }).click()
+    const dialog = page.getByRole('dialog', { name: 'Edit Lead 1' })
+    await expect(dialog).toBeVisible()
+    await expect(dialog.locator('[name="leadModel"]')).toHaveValue('claude-opus-5-5')
+    return dialog
+  }
+  let dialog = await edit()
+  await expect(dialog.getByLabel('What it leads')).toHaveValue('the checkout redesign')
+  await expect(dialog.getByRole('checkbox', { name: /^Do with your own hands/ })).not.toBeChecked()
+  await expect(dialog.locator('[name="leadHarness"]')).toHaveValue('claude-code')
+  await expect(dialog.getByRole('button', { name: 'Remove Lead 1' })).toBeVisible()
+  const afresh = dialog.locator('.lead-afresh')
+  await expect(afresh).toBeHidden()
+  await expect(dialog.locator('[type="submit"]')).toHaveText('Save')
+  // What it leads changes in its open window, which is told at its next rest.
+  await dialog.getByLabel('What it leads').fill('the checkout and the cart')
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect
+    .poll(() => calls(page, 'lead.change'))
+    .toEqual([{ project: 1, lead: 20, scope: 'the checkout and the cart' }])
+  await expect(dialog).toBeHidden()
+  await expect(page.locator('#status')).toHaveText(
+    'What Lead 1 leads is changed: its next window is told.',
+  )
+  await expect(leadCard(page, 1).locator('.terminal-scope')).toHaveText('the checkout and the cart')
+  // Another model starts it afresh: said under the picks, and on Save, before it is pressed.
+  dialog = await edit()
+  await dialog.locator('[name="leadModel"]').selectOption('claude-sonnet-5')
+  await expect(afresh).toBeVisible()
+  await expect(afresh).toHaveText(
+    'Another harness, model or effort starts it afresh: its window closes and a new conversation opens on what you picked. Its features, its tasks and what waits for it stay its own, and its first message says where they are. The old conversation stays in History.',
+  )
+  await expect(dialog.locator('[type="submit"]')).toHaveText('Save and start afresh')
+  // Picked back, nothing starts afresh.
+  await dialog.locator('[name="leadModel"]').selectOption('claude-opus-5-5')
+  await expect(afresh).toBeHidden()
+  await expect(dialog.locator('[type="submit"]')).toHaveText('Save')
+  await dialog.locator('[name="leadHarness"]').selectOption({ label: 'Codex' })
+  await expect(dialog.locator('[name="leadModel"]')).toBeEnabled()
+  await dialog.locator('[name="leadModel"]').selectOption('gpt-6-astra')
+  await dialog.getByRole('button', { name: 'Save and start afresh' }).click()
+  await expect
+    .poll(() => calls(page, 'lead.switch'))
+    .toEqual([{ project: 1, lead: 20, harness: 'codex', model: 'gpt-6-astra' }])
+  // Nothing else changed, so nothing else is sent.
+  expect(await calls(page, 'lead.change')).toHaveLength(1)
+  await expect(page.locator('#status')).toHaveText(
+    'Lead 1 starts afresh on Codex · gpt-6-astra: its features and tasks are still its own, and its first message says where they are.',
+  )
+  await expect(leadCard(page, 1).locator('.terminal-about .terminal-meta')).toHaveText('Codex · gpt-6-astra')
+  // Its lane's pending switch, the chief's own field, says so on its card while it is under way.
+  await expect(leadCard(page, 1).locator('.terminal-status')).toHaveText(
+    'Starting afresh on Codex (gpt-6-astra)',
+  )
+  await expect(leadCard(page, 1).locator('.terminal-status')).toHaveAttribute('data-state', 'switching')
+  // A refusal is said in the dialog, which stays as the person left it.
+  await page.evaluate(() => {
+    window.__model.leadRefusals = { 'lead.change': 'no lead @lead-1 in this project' }
+  })
+  await leadCard(page, 1).getByRole('button', { name: /^Edit Lead 1/ }).click()
+  dialog = page.getByRole('dialog', { name: 'Edit Lead 1' })
+  await dialog.getByLabel('What it leads').fill('the cart')
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect(dialog.locator('.dialog-refusal')).toHaveText('no lead @lead-1 in this project')
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByLabel('What it leads')).toHaveValue('the cart')
+})
+
+test("LEAD-02 removing a lead is a handover: who takes each feature it owns and the rest, the chief by default, its conversation kept private in History, all or nothing", async ({
+  page,
+}) => {
+  await laterSteps(page)
+  const data = leadsModel()
+  const lead = data.boards[1].lanes.find((lane) => lane.participant.handle === 'lead-1')
+  // Beside its feature at work (T-9, with T-12 under it), a step of its own (T-15), and what the
+  // ledger counts of its questions and its results to decide.
+  lead.tasks.push(task(15, 'Read the cart code', 'open', 'lead-1', 'lead-1', 6))
+  data.leaving = { 'lead-1': { questions: 2, toDecide: 1 } }
+  await page.setViewportSize({ width: 2560, height: 1440 })
+  await open(page, data)
+  await leadCard(page, 1).getByRole('button', { name: /^Edit Lead 1/ }).click()
+  await page.getByRole('dialog', { name: 'Edit Lead 1' }).getByRole('button', { name: 'Remove Lead 1' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Remove Lead 1?' })
+  await expect(dialog).toBeVisible()
+  await expect(page.getByRole('dialog', { name: 'Edit Lead 1' })).toBeHidden()
+  await expect.poll(() => calls(page, 'coordinator.leaving')).toEqual([{ project: 1, who: 20 }])
+  await expect(dialog.locator('.handover-about')).toHaveText(
+    'Lead 1 leads the checkout redesign. It has open work: say who takes each part of it. Nothing is discarded.',
+  )
+  // A line for each feature it owns, with what goes with it, and one for the rest: each with
+  // who takes it, the chief by default, any other coordinator to choose.
+  const lines = dialog.getByRole('list', { name: 'Who takes its work' }).locator('.handover-line')
+  await expect(lines.locator('.handover-title')).toHaveText([
+    'T-9 · Lead the checkout redesign',
+    'The rest of its work',
+  ])
+  await expect(lines.locator('.handover-takes')).toHaveText([
+    '1 task under it · its branch cf/T-9 and its folder',
+    '1 own step · 2 questions to answer · 1 result to decide',
+  ])
+  const feature = dialog.getByRole('combobox', { name: 'Who takes T-9' })
+  const rest = dialog.getByRole('combobox', { name: 'Who takes the rest of its work' })
+  await expect(feature).toHaveValue('chief')
+  await expect(rest).toHaveValue('chief')
+  await expect(feature.locator('option')).toHaveText(['Chief of Staff', 'Lead 2', 'Lead 3'])
+  // Its own conversation is its own: the person reads it in its History, nobody inherits it.
+  await expect(dialog.getByRole('list', { name: 'What else happens' }).locator('li')).toHaveText([
+    'Its window closes first, and what was on its way to it is settled.',
+    "Its own conversation stays private: you can read it in its History. Whoever takes its work gets what is on the board (each feature's brief, its decisions, its thread and its code), not the conversation.",
+    'Each who takes something is told once, by number: the features with their folders and branches, the tasks, the results to read and the questions to answer.',
+    'What reaches Lead 1 later goes to the chief.',
+  ])
+  // Kept: nothing is removed.
+  await dialog.getByRole('button', { name: 'Keep' }).click()
+  await expect(dialog).toBeHidden()
+  expect(await calls(page, 'coordinator.remove')).toEqual([])
+  // The window would not close: refused whole, said in the dialog, the lead as it was.
+  await page.evaluate(() => {
+    window.__model.leadRefusals = {
+      'coordinator.remove': "@lead-1's window would not close: close it and remove it again",
+    }
+  })
+  await leadCard(page, 1).getByRole('button', { name: /^Edit Lead 1/ }).click()
+  await page.getByRole('dialog', { name: 'Edit Lead 1' }).getByRole('button', { name: 'Remove Lead 1' }).click()
+  await feature.selectOption('lead-2')
+  await dialog.getByRole('button', { name: 'Hand over and remove Lead 1' }).click()
+  await expect(dialog.locator('.dialog-refusal')).toHaveText(
+    "@lead-1's window would not close: close it and remove it again",
+  )
+  await expect(dialog).toBeVisible()
+  await expect(leadCard(page, 1)).toBeVisible()
+  await page.evaluate(() => {
+    window.__model.leadRefusals = {}
+  })
+  await dialog.getByRole('button', { name: 'Hand over and remove Lead 1' }).click()
+  const handed = { project: 1, who: 20, handover: { features: { 'T-9': 'lead-2' }, rest: 'chief' } }
+  await expect.poll(() => calls(page, 'coordinator.remove')).toEqual([handed, handed])
+  await expect(dialog).toBeHidden()
+  await expect(page.locator('#status')).toHaveText(
+    "Lead 1 is removed: T-9 is Lead 2's now, the rest is the chief's.",
+  )
+  await expect.poll(() => dockOrder(page)).toEqual(['chief', 'lead-2', 'lead-3', 'zeus'])
+  // Its feature is Lead 2's now, on its row, and the task under it says who added it.
+  await expect(page.locator('tr[data-handle="lead-2"] .card[data-task="9"]')).toBeVisible()
+  const card = page.locator('.card[data-task="12"]')
+  await expect(card).toHaveAttribute('data-owner', '2')
+  await page.evaluate(() => {
+    window.__model.tasks['1:12'] = {
+      ...window.__model.tasks['1:12'],
+      requester: 'lead-2',
+      addedBy: 'lead-1',
+    }
+  })
+  await card.click()
+  await expect(page.locator('#task-drawer .owner-mark')).toHaveText("Lead 2's task")
+  await expect(page.locator('#task-drawer .drawer-owner-about')).toHaveText(
+    'it leads the docs site · added by @lead-1, which was removed',
+  )
+})
+
+test('LEAD-02 a coordinator with nothing open leaves at once, the chief too is removed by a handover, the last coordinator stays, and New project drops a lead of its own with no question', async ({
+  page,
+}) => {
+  await laterSteps(page)
+  await page.setViewportSize({ width: 1440, height: 1100 })
+  await open(page, leadsModel())
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  const leads = settings.getByRole('group', { name: 'Leads', exact: true })
+  await expect(leads.locator('.leads-setup')).toHaveText(
+    'This project has a chief and 3 leads: the leads own their features, and the chief checks their work.',
+  )
+  // Lead 3 has nothing open: one press, no dialog.
+  await leads.getByRole('button', { name: 'Remove Lead 3' }).click()
+  await expect.poll(() => calls(page, 'coordinator.remove')).toEqual([{ project: 1, who: 22 }])
+  await expect(page.getByRole('dialog', { name: 'Remove Lead 3?' })).toHaveCount(0)
+  await expect(page.locator('#status')).toHaveText(
+    'Lead 3 is removed. It had nothing open; its conversation stays in its History.',
+  )
+  await expect(leads.locator('.lead-item')).toHaveCount(3)
+  // The chief, in a project with a lead, is removed by the same handover; the default is the
+  // oldest lead, there being no chief to take its work.
+  await leads.getByRole('button', { name: 'Remove the chief' }).click()
+  const chief = page.getByRole('dialog', { name: 'Remove the chief?' })
+  await expect(chief).toBeVisible()
+  await expect(chief.getByRole('combobox', { name: 'Who takes the rest of its work' })).toHaveValue(
+    'lead-1',
+  )
+  await expect(chief.getByRole('list', { name: 'What else happens' }).locator('li').last()).toHaveText(
+    'What reaches the chief later goes to Lead 1.',
+  )
+  await chief.getByRole('button', { name: 'Keep' }).click()
+  await settings.getByRole('button', { name: 'Close' }).first().click().catch(() => {})
+  // A project of one lead: its Remove says why it stays, and asks the daemon nothing.
+  const alone = chieflessModel()
+  alone.boards[1].lanes = alone.boards[1].lanes.filter((lane) => lane.participant.handle !== 'lead-2')
+  await open(page, alone)
+  await page.locator('#project-settings-button').click()
+  const last = page
+    .getByRole('dialog', { name: 'Project settings' })
+    .getByRole('group', { name: 'Leads', exact: true })
+  await expect(last.getByRole('button', { name: 'Remove Lead 1' })).toHaveAttribute('aria-disabled', 'true')
+  await last.getByRole('button', { name: 'Remove Lead 1' }).dispatchEvent('click')
+  await expect(last.locator('.leads-hint')).toHaveText(
+    'A project keeps one coordinator: add another first.',
+  )
+  expect(await calls(page, 'coordinator.leaving')).toEqual([])
+  // New project's own draft: a lead taken out with no question, for nothing exists yet.
+  await page.keyboard.press('Escape')
+  const fresh = await newProject(page)
+  await fresh.dialog.getByRole('radio', { name: 'A chief and leads' }).check()
+  const section = fresh.dialog.getByRole('group', { name: 'Leads', exact: true })
+  await section.getByRole('button', { name: 'Add lead' }).click()
+  const draft = page.getByRole('dialog', { name: 'Add a lead' })
+  await draft.getByLabel('What it leads').fill('the mobile app')
+  await draft.locator('[name="leadHarness"]').selectOption({ label: 'Codex' })
+  await expect(draft.locator('[name="leadModel"]')).toBeEnabled()
+  await draft.locator('[name="leadModel"]').selectOption('gpt-6-astra')
+  await draft.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(section.locator('.lead-item')).toHaveCount(1)
+  await section.getByRole('button', { name: 'Remove Lead 1' }).click()
+  await expect(section.locator('.lead-item')).toHaveCount(0)
+  expect(await calls(page, 'coordinator.remove')).toEqual([])
+})
+
+test("LEAD-02 the board shows each feature with its owner, the tasks under it, and what landed and what was checked as two facts with their commits; a task under it says which", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  await open(page, leadsModel())
+  // Lead 1 gave zeus T-12 under its feature T-9: its colour, its name and the feature it is under.
+  const given = page.locator('.card[data-task="12"]')
+  await expect(given).toHaveAttribute('data-owner', '1')
+  await expect(given.locator('.card-route')).toHaveText('from @lead-1 · under T-9')
+  await expect(given.locator('.card-owner')).toHaveText('@lead-1')
+  await expect(given).toHaveAttribute('aria-label', /, from @lead-1, Lead 1's, under T-9$/)
+  // Lead 2's T-13, under its own feature T-11, waits for a worker on its row.
+  const waiting = page.locator('tr[data-handle="lead-2"] .card[data-task="13"]')
+  await expect(waiting).toHaveAttribute('data-owner', '2')
+  await expect(waiting.locator('.card-route')).toHaveText('for a standard worker · under T-11')
+  // The chief's, and the human's (the chief decides those), are drawn as before, and say so.
+  for (const number of [4, 1]) {
+    const card = page.locator(`.card[data-task="${number}"]`)
+    await expect(card).not.toHaveAttribute('data-owner')
+    await expect(card).not.toHaveAttribute('data-feature')
+    await expect(card.locator('.card-owner')).toHaveCount(0)
+    await expect(card).toHaveAttribute('aria-label', /, the chief's$/)
+  }
+  // T-9, the feature the chief handed Lead 1, is Lead 1's: its owner's colour, its branch, the
+  // task under it in its state's colour, and the two facts, each with its commit.
+  const feature = page.locator('tr[data-handle="lead-1"] .card[data-task="9"]')
+  await expect(feature).toHaveAttribute('data-feature', 'true')
+  await expect(feature).toHaveAttribute('data-owner', '1')
+  await expect(feature.locator('.feature-kind')).toHaveText('feature')
+  await expect(feature.locator('.feature-branch')).toHaveText('cf/T-9')
+  await expect(feature.locator('.under-chip')).toHaveText(['T-12'])
+  await expect(feature.locator('.under-chip')).toHaveAttribute('data-state', 'working')
+  const landed = feature.locator('[data-fact="landed"]')
+  const checked = feature.locator('[data-fact="checked"]')
+  await expect(landed).toHaveText('landed e4f5a6b')
+  await expect(landed).toHaveAttribute('data-state', 'landed')
+  await expect(checked).toHaveText('verified e4f5a6b')
+  await expect(checked).toHaveAttribute('data-state', 'verified')
+  await expect(feature).toHaveAttribute(
+    'aria-label',
+    /, Lead 1's feature, landed e4f5a6b, verified e4f5a6b by @chief, 1 task under it$/,
+  )
+  // Lead 2's own feature: nothing landed, nothing checked, said so.
+  const own = page.locator('tr[data-handle="lead-2"] .card[data-task="11"]')
+  await expect(own.locator('[data-fact]')).toHaveText(['not landed', 'not verified'])
+  await expect(own.locator('[data-fact="checked"]')).toHaveAttribute('data-state', 'none')
+  // The two facts stay two: a newer landing that no check names yet keeps the older verified
+  // commit; a check by its owner is never called verified; a failed check says where.
+  const facts = async (landedRows, checkedRows) => {
+    await changed(page, ([landedRows, checkedRows]) => {
+      const t9 = window.__model.boards[1].lanes
+        .find((lane) => lane.participant.handle === 'lead-1')
+        .tasks.find((each) => each.number === 9)
+      t9.feature.landed = landedRows
+      t9.feature.checked = checkedRows
+    }, [landedRows, checkedRows])
+  }
+  const landing = (head) => ({ head, branch: 'main', targetWas: 'a1b2c3d4', by: 'lead-1', at: at(5) })
+  const check = (head, result, by, independent) => ({
+    head,
+    result,
+    by,
+    task: null,
+    words: 'ran it',
+    recordedBy: by,
+    at: at(4),
+    independent,
+  })
+  await facts(
+    [landing('e4f5a6b7c8d9'), landing('0a1b2c3d4e5f')],
+    [check('e4f5a6b7c8d9', 'passed', 'chief', true)],
+  )
+  await expect(feature.locator('[data-fact]')).toHaveText(['landed 0a1b2c3', 'last verified e4f5a6b'])
+  await expect(checked).toHaveAttribute('data-state', 'older')
+  // Seven characters are only the display: another commit sharing them is not verified.
+  await facts([landing(`abcdef0${'1'.repeat(33)}`)], [check(`abcdef0${'2'.repeat(33)}`, 'passed', 'chief', true)])
+  await expect(checked).toHaveText('last verified abcdef0')
+  await expect(checked).toHaveAttribute('data-state', 'older')
+  await facts([landing('0a1b2c3d4e5f')], [check('0a1b2c3d4e5f', 'passed', 'lead-1', false)])
+  await expect(checked).toHaveText('checked 0a1b2c3')
+  await expect(checked).toHaveAttribute('data-state', 'own')
+  await expect(feature).toHaveAttribute('aria-label', /checked 0a1b2c3 by its owner, not independently/)
+  await facts([landing('0a1b2c3d4e5f')], [check('0a1b2c3d4e5f', 'failed', 'chief', true)])
+  await expect(checked).toHaveText('check failed 0a1b2c3')
+  await expect(checked).toHaveAttribute('data-state', 'failed')
+  // The drawer of a task under a feature: whose, by name, and the way to its feature.
+  await given.click()
+  const drawer = page.locator('#task-drawer')
+  await expect(drawer.locator('.owner-mark')).toHaveText("Lead 1's task")
+  await expect(drawer.locator('.owner-mark')).toHaveAttribute('data-hue', '1')
+  await expect(drawer.locator('.drawer-owner-about')).toHaveText('it leads the checkout redesign')
+  await expect(drawer.getByRole('button', { name: 'Pause' })).toBeVisible()
+  await drawer.getByRole('button', { name: 'Open T-9, the feature this task is under' }).click()
+  // The feature's drawer: its owner and who oversees it, its branch and folder, each landing and
+  // each check with its commit, the tasks under it; its owner's own work, so no Pause, Finish or
+  // Reassign, and its terminal is Lead 1's.
+  await expect(drawer).toHaveAttribute('aria-label', 'Task T-9')
+  await expect(drawer.locator('.owner-mark')).toHaveText("Lead 1's feature")
+  await expect(drawer.locator('.drawer-owner-about')).toHaveText(
+    'it leads the checkout redesign · the chief oversees it',
+  )
+  const record = drawer.getByRole('definition')
+  const facts9 = drawer.locator('.drawer-feature')
+  await expect(facts9.locator('dt')).toHaveText(['Branch', 'Folder', 'Landed', 'Checked', 'Under it'])
+  await expect(record.nth(0)).toHaveText('cf/T-9')
+  await expect(record.nth(1)).toHaveText('/Users/you/.consensflow/copies/1-a1b2c3/T-9')
+  await expect(record.nth(2)).toHaveText(/^e4f5a6b on main by @lead-1 · .* · main was a1b2c3d$/)
+  await expect(record.nth(3).locator('[data-fact="checked"]')).toHaveText('verified e4f5a6b by @chief')
+  await expect(record.nth(3).locator('.feature-record')).toHaveText(
+    /^passed e4f5a6b by @chief · .*Ran the checkout suite: 64 passed\.$/,
+  )
+  await expect(drawer.getByRole('button', { name: /^(Pause|Finish|Reassign)/ })).toHaveCount(0)
+  await expect(drawer.getByRole('button', { name: 'Send back…' })).toHaveCount(0)
+  await expect(drawer.getByRole('button', { name: 'Cancel task' })).toBeVisible()
+  await record.nth(4).getByRole('button', { name: /T-12/ }).click()
+  await expect(drawer).toHaveAttribute('aria-label', 'Task T-12')
+  await drawer.getByRole('button', { name: 'Open T-9, the feature this task is under' }).click()
+  await drawer.getByRole('button', { name: "Show Lead 1's terminal" }).click()
+  await expect(leadCard(page, 1)).toHaveAttribute('data-focused', 'true')
+})
+
+test('LEAD-02 the person sends a done feature back to its owner with what is wrong, and a feature with no branch of its own says why', async ({
+  page,
+}) => {
+  await laterSteps(page)
+  const data = leadsModel()
+  const t9 = data.boards[1].lanes
+    .find((lane) => lane.participant.handle === 'lead-1')
+    .tasks.find((each) => each.number === 9)
+  t9.state = 'done'
+  data.tasks['1:9'].state = 'done'
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  await open(page, data)
+  await page.locator('.card[data-task="9"]').click()
+  const drawer = page.locator('#task-drawer')
+  await drawer.getByRole('button', { name: 'Send back…' }).click()
+  const words = drawer.getByRole('textbox', { name: 'What is wrong with T-9' })
+  await expect(words).toBeFocused()
+  // No words, nothing sent.
+  await drawer.getByRole('button', { name: 'Send back to Lead 1' }).click()
+  expect(await calls(page, 'feature.reopen')).toEqual([])
+  await words.fill('The cart total ignores the coupon: 3 of 64 cases fail with one.')
+  await drawer.getByRole('button', { name: 'Send back to Lead 1' }).click()
+  await expect.poll(() => calls(page, 'feature.reopen')).toEqual([
+    {
+      project: 1,
+      task: 9,
+      words: 'The cart total ignores the coupon: 3 of 64 cases fail with one.',
+    },
+  ])
+  await expect(page.locator('#status')).toHaveText(
+    'T-9 is sent back to its owner, with your words: it is at work again.',
+  )
+  // A feature of a project whose folder can have no copy: no branch, and why, in its drawer.
+  await page.evaluate(() => {
+    const t11 = window.__model.tasks['1:11']
+    delete t11.feature.copy
+    t11.feature.noCopyBecause = "this project's folder is no git repository's root"
+  })
+  await page.getByRole('button', { name: 'Close the task' }).click()
+  await page.locator('.card[data-task="11"]').click()
+  await expect(drawer.locator('.drawer-feature dt')).toHaveText(['Branch', 'Landed', 'Checked', 'Under it'])
+  await expect(drawer.getByRole('definition').first()).toHaveText(
+    "none: this project's folder is no git repository's root",
+  )
+})
+
+test('LEAD-02 For you holds what every coordinator waits for: the chief and each lead asking in their terminals, counted, each with the way there', async ({
+  page,
+}) => {
+  const data = leadsModel()
+  data.boards[1].project.gate = true
+  data.boards[1].gated = [
+    {
+      id: 31,
+      kind: 'task',
+      state: 'gated',
+      sender: 'lead-1',
+      recipient: 'zeus',
+      taskNumber: 16,
+      body: 'Test the cart page',
+      questions: null,
+      choices: null,
+      createdAt: at(1),
+    },
+  ]
+  await page.setViewportSize({ width: 2560, height: 1440 })
+  await open(page, data)
+  const forYou = page.getByRole('region', { name: 'For you' })
+  // Lead 2 alone asks: the count is not nothing.
+  await expect(forYou.locator('.foryou-status')).toHaveText('2 waiting · 1 note')
+  await expect(forYou.getByTestId('lead-asks')).toHaveCount(1)
+  await expect(forYou.getByTestId('lead-asks').locator('.strip-title')).toHaveText(
+    'Lead 2 is asking you something in its terminal: the docs site',
+  )
+  await expect(forYou.getByTestId('lead-asks')).toHaveAttribute('data-hue', '2')
+  await expect(forYou.locator('[data-message="31"] .strip-route')).toHaveText(
+    'Task from @lead-1 to @zeus · T-16 · needs your approval',
+  )
+  // The chief asks too: its first, then each lead's, in the dock's order.
+  await changed(page, () => {
+    for (const handle of ['chief', 'lead-3']) {
+      window.__model.boards[1].lanes.find((lane) => lane.participant.handle === handle).activity = {
+        state: 'waiting',
+        reason: 'permission to run a command',
+      }
+    }
+  })
+  await expect(forYou.locator('.foryou-status')).toHaveText('4 waiting · 1 note')
+  await expect(forYou.locator('.strip-chief .strip-number')).toHaveText(['chief', 'lead 2', 'lead 3'])
+  await forYou.getByTestId('lead-asks').first().getByRole('button', { name: "Show Lead 2's terminal" }).click()
+  await expect(leadCard(page, 2)).toHaveAttribute('data-focused', 'true')
+})
+
+test('LEAD-02 New project offers who coordinates (a chief, leads, or both) and starts with its leads, from the same dialog, and Project settings has the same section', async ({
+  page,
+}) => {
+  await laterSteps(page)
+  await page.setViewportSize({ width: 1440, height: 1100 })
+  const data = model()
+  data.openMakesBoard = true
+  await open(page, data)
+  const made = await newProject(page)
+  const section = made.dialog.getByRole('group', { name: 'Leads', exact: true })
+  // A chief alone, as a project always started: no Leads section, the chief's pick.
+  const setup = made.dialog.getByRole('group', { name: 'Who coordinates' })
+  await expect(setup.getByRole('radio')).toHaveCount(3)
+  await expect(setup.getByRole('radio', { name: 'A chief', exact: true })).toBeChecked()
+  await expect(setup.getByRole('radio', { name: 'Leads', exact: true })).toHaveAccessibleDescription(
+    'One to three leads, each owning its features. What needs a decision comes to you.',
+  )
+  await expect(section).toBeHidden()
+  await expect(made.dialog.getByRole('group', { name: 'The chief' })).toBeVisible()
+  // A chief and leads: the leads under the chief's pick, none yet.
+  await setup.getByRole('radio', { name: 'A chief and leads' }).check()
+  await expect(section).toBeVisible()
+  await expect(made.dialog.getByRole('group', { name: 'The chief' })).toBeVisible()
+  await expect(section.locator('.leads-none')).toHaveText('No lead: the chief leads all the work.')
+  await expect(section.locator('.leads-list')).toBeHidden()
+  // A setup with leads does not start with none: it says so, and asks nothing.
+  await pickChief(made.dialog, 'Claude Code', 'claude-opus-5-5')
+  await made.start.click()
+  await expect(made.refusal).toHaveText(
+    'Add a lead in the Leads section: this setup starts with one to three.',
+  )
+  expect(await calls(page, 'project.open')).toEqual([])
+  const add = async (scope, harness, model) => {
+    await section.getByRole('button', { name: 'Add lead' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Add a lead' })
+    await dialog.getByLabel('What it leads').fill(scope)
+    await dialog.locator('[name="leadHarness"]').selectOption({ label: harness })
+    await expect(dialog.locator('[name="leadModel"]')).toBeEnabled()
+    await dialog.locator('[name="leadModel"]').selectOption(model)
+    await dialog.getByRole('button', { name: 'Add', exact: true }).click()
+    await expect(dialog).toBeHidden()
+  }
+  await add('the mobile app', 'Codex', 'gpt-6-astra')
+  await add('the website', 'Claude Code', 'claude-sonnet-5')
+  const items = section.locator('.lead-item')
+  await expect(items).toHaveText([
+    /^Lead 1the mobile appCodex · gpt-6-astraEditRemove$/,
+    /^Lead 2the websiteClaude Code · claude-sonnet-5EditRemove$/,
+  ])
+  // Changed in the same dialog, nothing asked of the daemon yet.
+  await section.getByRole('button', { name: 'Edit Lead 2' }).click()
+  const editing = page.getByRole('dialog', { name: 'Edit Lead 2' })
+  await expect(editing.getByLabel('What it leads')).toHaveValue('the website')
+  await expect(editing.getByRole('button', { name: /^Remove/ })).toBeHidden()
+  await editing.getByLabel('What it leads').fill('the website and the blog')
+  await editing.getByRole('checkbox', { name: /^Do with your own hands/ }).check()
+  await editing.getByRole('button', { name: 'Save' }).click()
+  await expect(items.nth(1)).toContainText('the website and the blog')
+  await expect(items.nth(1)).toContainText('its own hands')
+  // A third, and a fourth is not made: the section says why.
+  await add('the release', 'Pi', 'meta/muse-spark')
+  const more = section.getByRole('button', { name: 'Add lead' })
+  await expect(more).toHaveAttribute('aria-disabled', 'true')
+  // Pressed all the same (Playwright holds back from a button that says it is disabled).
+  await more.click({ force: true })
+  await expect(section.locator('.leads-hint')).toHaveText('A project has at most 3 leads: remove one first.')
+  await expect(page.getByRole('dialog', { name: 'Add a lead' })).toBeHidden()
+  await section.getByRole('button', { name: 'Remove Lead 3' }).click()
+  await expect(items).toHaveCount(2)
+  await expect(section.locator('.leads-hint')).toBeHidden()
+  await expect(more).not.toHaveAttribute('aria-disabled')
+  expect(await calls(page, 'lead.add')).toEqual([])
+  // The project starts with them, in the one request that makes its chief.
+  await made.start.click()
+  await expect
+    .poll(async () => (await calls(page, 'project.open'))[0]?.leads)
+    .toEqual([
+      { harness: 'codex', model: 'gpt-6-astra', scope: 'the mobile app', ownHands: false },
+      {
+        harness: 'claude-code',
+        model: 'claude-sonnet-5',
+        scope: 'the website and the blog',
+        ownHands: true,
+      },
+    ])
+  // Each names the read its model was picked from, which the daemon checks it against.
+  for (const lead of (await calls(page, 'project.open', { reads: true }))[0].leads) {
+    expect(lead.read).toMatch(/^0123456789abcdef\./)
+  }
+  await expect.poll(() => dockOrder(page)).toEqual(['chief', 'lead-1', 'lead-2'])
+  // Its Project settings show them, each with its Edit and its Remove, and Add lead.
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  const listed = settings.getByRole('group', { name: 'Leads', exact: true }).locator('.lead-item')
+  await expect(listed).toHaveText([
+    /^ChiefKeeps the whole picture and checks the leads' work\.Claude Code · claude-opus-5-5.*Remove$/,
+    /^Lead 1the mobile appCodex · gpt-6-astraEditRemove$/,
+    /^Lead 2the website and the blogClaude Code · claude-sonnet-5 · its own handsEditRemove$/,
+  ])
+  await settings.getByRole('group', { name: 'Leads', exact: true }).getByRole('button', { name: 'Add lead' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add a lead' })
+  await dialog.getByLabel('What it leads').fill('the docs')
+  await dialog.locator('[name="leadHarness"]').selectOption({ label: 'Devin' })
+  await expect(dialog.locator('[name="leadModel"]')).toBeEnabled()
+  await dialog.locator('[name="leadModel"]').selectOption('swe-2')
+  await dialog.getByRole('button', { name: 'Add lead' }).click()
+  await expect
+    .poll(() => calls(page, 'lead.add'))
+    .toEqual([{ project: 3, harness: 'devin', model: 'swe-2', scope: 'the docs', ownHands: false }])
+  await expect(listed).toHaveCount(4)
+  await settings.getByRole('group', { name: 'Leads', exact: true }).getByRole('button', { name: 'Edit Lead 3' }).click()
+  await expect(page.getByRole('dialog', { name: 'Edit Lead 3' }).getByLabel('What it leads')).toHaveValue('the docs')
+})
+
+test('LEAD-02 New project with leads only sends no chief: its first leads alone, and the chief\'s pick is not asked for', async ({
+  page,
+}) => {
+  await laterSteps(page)
+  await page.setViewportSize({ width: 1440, height: 1100 })
+  await open(page)
+  const made = await newProject(page)
+  await made.dialog.getByRole('radio', { name: 'Leads', exact: true }).check()
+  await expect(made.dialog.getByRole('group', { name: 'The chief' })).toBeHidden()
+  const section = made.dialog.getByRole('group', { name: 'Leads', exact: true })
+  await section.getByRole('button', { name: 'Add lead' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add a lead' })
+  await expect(dialog.locator('.lead-dialog-help')).toHaveText(
+    "A lead owns features. You talk to it in its own terminal; it gives tasks to the project's staff, their results come back to it, and it lands each feature on the project's branch itself.",
+  )
+  await dialog.getByLabel('What it leads').fill('the mobile app')
+  await dialog.locator('[name="leadHarness"]').selectOption({ label: 'Codex' })
+  await expect(dialog.locator('[name="leadModel"]')).toBeEnabled()
+  await dialog.locator('[name="leadModel"]').selectOption('gpt-6-astra')
+  await dialog.getByRole('button', { name: 'Add', exact: true }).click()
+  await made.start.click()
+  await expect(made.refusal).toBeHidden()
+  await expect.poll(async () => (await calls(page, 'project.open')).length).toBe(1)
+  const [body] = await calls(page, 'project.open')
+  for (const key of ['harness', 'model', 'effort', 'read']) expect(body).not.toHaveProperty(key)
+  expect(body.leads).toEqual([
+    { harness: 'codex', model: 'gpt-6-astra', scope: 'the mobile app', ownHands: false },
+  ])
+})
+
+test("LEAD-02 a project with no chief has the chief's place empty, with Add lead, Add chief and Project settings, and what waits for the person in For you, a question answered there", async ({
+  page,
+}) => {
+  await laterSteps(page)
+  const data = chieflessModel()
+  data.noCopyBecause = { 1: "this project's folder is no git repository's root" }
+  data.inbox[1] = [
+    message(60, 'note', 'lead-2', 'human', 'The docs index is landed on main.', 5, { state: 'queued', taskNumber: 11 }),
+    message(61, 'question', 'zeus', 'human', 'Keep the old coupon field?', 2, { state: 'queued' }),
+  ]
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await open(page, data)
+  // The chief's place, first in the row, empty: its name, Add lead, Add chief, Project settings.
+  await expect.poll(() => dockOrder(page)).toEqual([undefined, 'lead-1', 'lead-2', 'zeus'])
+  const place = page.getByRole('region', { name: "The chief's place: this project has no chief" })
+  await expect(place.locator('.terminal-name')).toHaveText('No chief')
+  await expect(place.locator('.seat-closed-words')).toHaveText('This project has no chief.')
+  await expect(place.getByRole('button')).toHaveText(['Add lead', 'Add chief', 'Project settings', 'Add chief'])
+  await expect.poll(() => chipsOf(page)).toEqual([
+    ['No chief', 'chief'],
+    ['Lead 1', '1'],
+    ['Lead 2', '2'],
+    ['@zeus', null],
+  ])
+  // A lead made from it says, before it is made, that this project's features get no branch.
+  await place.getByRole('button', { name: /^Add a lead/ }).click()
+  const lead = page.getByRole('dialog', { name: 'Add a lead' })
+  await expect(lead.locator('.lead-dialog-help')).toHaveText(
+    "A lead owns features. You talk to it in its own terminal; it gives tasks to the project's staff, their results come back to it, and it lands each feature on the project's branch itself. This project has no chief: what needs a decision comes to you.",
+  )
+  await expect(lead.getByRole('note', { name: 'Its features' })).toHaveText(
+    "Its features get no branch or folder of their own here: this project's folder is no git repository's root. It and its tasks work in the project's folder, and ConsensFlow lands nothing for it.",
+  )
+  await lead.getByRole('button', { name: 'Cancel' }).click()
+  // Add chief: the same pick and own hands, no scope; it takes no work from the leads.
+  await place.getByRole('button', { name: 'Add chief' }).first().click()
+  const chief = page.getByRole('dialog', { name: 'Add a chief' })
+  await expect(chief.getByLabel('What it leads')).toBeHidden()
+  await expect(chief.getByRole('note', { name: 'Its features' })).toBeHidden()
+  await chief.getByRole('button', { name: 'Add chief' }).click()
+  await expect(chief.locator('.lead-help')).toHaveText('Pick a harness for the chief.')
+  await chief.locator('[name="leadHarness"]').selectOption({ label: 'Claude Code' })
+  await expect(chief.locator('[name="leadModel"]')).toBeEnabled()
+  await chief.locator('[name="leadModel"]').selectOption('claude-opus-5-5')
+  await chief.getByRole('button', { name: 'Add chief' }).click()
+  await expect
+    .poll(() => calls(page, 'chief.add'))
+    .toEqual([{ project: 1, harness: 'claude-code', model: 'claude-opus-5-5', ownHands: false }])
+  await expect(page.locator('#status')).toHaveText(
+    'The chief is added: its terminal opens first in the row, and the leads keep their work.',
+  )
+  await expect.poll(() => dockOrder(page)).toEqual(['chief', 'lead-1', 'lead-2', 'zeus'])
+  await expect(place).toHaveCount(0)
+  // For you, from every coordinator: a lead's note in its colour; a question put to the
+  // person, counted as waiting and answered there.
+  await open(page, data)
+  const forYou = page.getByRole('region', { name: 'For you' })
+  await expect(forYou.locator('.foryou-status')).toHaveText('2 waiting · 1 note')
+  await expect(forYou.locator('[data-message="60"]')).toHaveAttribute('data-hue', '2')
+  const asked = forYou.locator('[data-message="61"]')
+  await expect(asked.locator('.strip-route')).toHaveText('Question from @zeus')
+  await expect(asked.getByRole('button', { name: 'Mark m-61 read' })).toHaveCount(0)
+  await asked.getByRole('button', { name: 'Answer m-61' }).click()
+  expect(await calls(page, 'question.answer')).toEqual([])
+  await asked.getByRole('textbox', { name: 'Your answer to m-61' }).fill('Yes, until the new one ships.')
+  await asked.getByRole('button', { name: 'Answer m-61' }).click()
+  await expect
+    .poll(() => calls(page, 'question.answer'))
+    .toEqual([{ project: 1, message: 61, words: 'Yes, until the new one ships.' }])
+  await expect(page.locator('#status')).toHaveText('Your answer goes to @zeus.')
+  await expect(forYou.locator('[data-message="61"]')).toHaveCount(0)
+  // Project settings: no chief, with Add chief, and each lead.
+  await page.locator('#project-settings-button').click()
+  const section = page
+    .getByRole('dialog', { name: 'Project settings' })
+    .getByRole('group', { name: 'Leads', exact: true })
+  await expect(section.locator('.leads-setup')).toHaveText(
+    'This project has 2 leads and no chief: what needs a decision comes to you.',
+  )
+  await expect(section.locator('.lead-item-name')).toHaveText(['No chief', 'Lead 1', 'Lead 2'])
+  await expect(section.getByRole('button', { name: 'Add a chief to this project' })).toBeVisible()
+})
+
+test("LEAD-02 the chief's window that closed by itself beside a lead keeps its card, which opens it again (chief.reopen); with no lead, the chief's card is as before", async ({
+  page,
+}) => {
+  await laterSteps(page)
+  const data = leadsModel({ count: 1 })
+  Object.assign(
+    data.boards[1].lanes.find((lane) => lane.participant.handle === 'chief'),
+    { pane: null, activity: { state: 'closed' } },
+  )
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await open(page, data)
+  const chief = page.locator('#stage .terminal-card[data-handle="chief"]')
+  await expect(chief.locator('.seat-closed')).toHaveText(
+    "Chief of Staff's window has closed.The project stays open, and the leads go on. It opens again by itself when a message is due to it, or now, on its own conversation.Open terminal",
+  )
+  await chief.getByRole('button', { name: "Open Chief of Staff's terminal again" }).click()
+  await expect.poll(() => calls(page, 'chief.reopen')).toEqual([{ project: 1 }])
+  await expect(chief.locator('.terminal-host')).toHaveCount(1)
+  // Being switched, its window down meanwhile: it opens, and there is nothing to press.
+  await changed(page, () => {
+    const lane = window.__model.boards[1].lanes.find((one) => one.participant.handle === 'chief')
+    Object.assign(lane, {
+      pane: null,
+      activity: { state: 'closed' },
+      switching: { harness: 'codex', model: 'gpt-6-astra' },
+    })
+  })
+  await expect(chief.locator('.seat-closed')).toHaveText("Chief of Staff's window is opening.")
+  // A project with no lead: the chief's card with its window down is its head alone, as before.
+  const solo = model()
+  Object.assign(
+    solo.boards[1].lanes.find((lane) => lane.participant.handle === 'chief'),
+    { pane: null, activity: { state: 'closed' } },
+  )
+  await open(page, solo)
+  await expect(chief.locator('.terminal-head')).toBeVisible()
+  await expect(chief.locator('.seat-closed')).toHaveCount(0)
+})
+
+test('LEAD-02 a closed lead keeps a card of its own with the way to open it again, and a fourth lead is not made', async ({
+  page,
+}) => {
+  const data = leadsModel()
+  for (const handle of ['lead-2', 'lead-3']) {
+    Object.assign(
+      data.boards[1].lanes.find((lane) => lane.participant.handle === handle),
+      { pane: null, activity: { state: 'closed' } },
+    )
+  }
+  // Lead 3 is out of quota as well: nothing opens it before then.
+  data.boards[1].lanes.find((lane) => lane.participant.handle === 'lead-3').participant.outUntil = at(-90)
+  await page.setViewportSize({ width: 2560, height: 1440 })
+  await open(page, data)
+  await page.locator('#toggle-board').click()
+  // Each its own card, in its place among the seats.
+  await expect.poll(() => dockOrder(page)).toEqual(['chief', 'lead-1', 'lead-2', 'lead-3', 'zeus'])
+  const closed = leadCard(page, 2)
+  await expect(closed.locator('.terminal-host')).toHaveCount(0)
+  await expect(closed.locator('.terminal-status')).toHaveText('Window closed')
+  await expect(closed.locator('.seat-closed')).toHaveText(
+    "Lead 2's window has closed.It opens again by itself when a message is due to it, or now, on its own conversation.Open terminal",
+  )
+  // Out as well: what it says then is its own case's (`a closed lead that is out says why`).
+  const out = leadCard(page, 3)
+  await expect(out.locator('.seat-closed-words')).toHaveText("Lead 3's window has closed.")
+  await expect(out.getByRole('button', { name: "Open Lead 3's terminal again" })).toHaveCount(0)
+  await closed.getByRole('button', { name: "Open Lead 2's terminal again" }).click()
+  await expect.poll(() => calls(page, 'lead.reopen')).toEqual([{ project: 1, lead: 21 }])
+  await expect(closed.locator('.terminal-host')).toHaveCount(1)
+  await expect(closed.locator('.seat-closed')).toHaveCount(0)
+  // A file dropped on Lead 3's card types nothing, and says its window is not running.
+  await page.getByRole('button', { name: "Go to Lead 3's terminal" }).click()
+  await expect(page.getByRole('button', { name: "Go to Lead 3's terminal" })).toHaveAttribute(
+    'data-view',
+    'whole',
+  )
+  // The row has stopped gliding: the drop lands where the card now is.
+  await expect(page.locator('#stage')).not.toHaveAttribute('data-moving')
+  await dragged.drop(page, ['/a/b.png'], told(await middleOf(page, 'lead-3')))
+  await expect(page.locator('#status')).toHaveText(
+    "Nothing was typed: Lead 3's window is not running.",
+  )
+  // Three leads: the chief's Add lead makes no fourth, and says why, pressed and on its tip.
+  const add = page.locator('#stage .terminal-card[data-handle="chief"] .add-lead')
+  await expect(add).toHaveAttribute('aria-disabled', 'true')
+  await expect(add).toHaveAttribute('title', 'A project has at most 3 leads: remove one first.')
+  await expect(add).toHaveAttribute('aria-label', 'Add lead: A project has at most 3 leads: remove one first.')
+  await add.click({ force: true })
+  await expect(page.locator('#status')).toHaveText('A project has at most 3 leads: remove one first.')
+  await expect(page.getByRole('dialog', { name: 'Add a lead' })).toBeHidden()
+  expect(await calls(page, 'harnesses.missing')).toHaveLength(1)
+})
+
+/**
+ * Harbour after Lead 1 was removed (design section 7): no lead on the board, T-12 it gave zeus
+ * now the chief's with `addedBy`, T-9 the feature it was handed failed with it its assignee, and
+ * T-15 its own step cancelled.
+ */
+function removedLeadModel() {
+  const data = model()
+  const board = data.boards[1]
+  const zeus = board.lanes.find((lane) => lane.participant.handle === 'zeus')
+  const given = task(12, 'Rebuild the cart page', 'working', 'chief', 'zeus', 4, {
+    pool: 'worker',
+    addedBy: 'lead-1',
+  })
+  zeus.tasks.push(given)
+  const feature = task(9, 'Lead the checkout redesign', 'failed', 'chief', 'lead-1', 3)
+  const step = task(15, 'Read the cart code', 'cancelled', 'lead-1', 'lead-1', 3)
+  board.open.push(feature, step)
+  data.tasks['1:12'] = { ...given, messages: [message(40, 'task', 'lead-1', 'zeus', 'Rebuild the cart page', 4)] }
+  data.tasks['1:9'] = { ...feature, messages: [message(41, 'task', 'chief', 'lead-1', 'Lead the checkout redesign', 30)] }
+  data.tasks['1:15'] = { ...step, messages: [] }
+  return data
+}
+
+test("LEAD-02 a removed lead's history opens from a task's drawer, where it says whose the task was", async ({
+  page,
+}) => {
+  await laterSteps(page)
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  await open(page, removedLeadModel())
+  const drawer = page.locator('#task-drawer')
+  const history = drawer.getByRole('button', { name: "Read everything kept of Lead 1's conversations" })
+  const viewer = page.getByRole('dialog', { name: 'History', exact: true })
+  // Its own step, whose requester left the board, is on its heir's row, the chief's; the failed
+  // feature is there as any laneless task of the chief's.
+  for (const number of [15, 9]) {
+    await expect(page.locator(`tr[data-handle="chief"] .card[data-task="${number}"]`)).toBeVisible()
+  }
+  for (const [number, said] of [
+    [12, 'added by @lead-1, which was removed'],
+    [9, 'done by @lead-1, which was removed'],
+    [15, 'added by @lead-1, which was removed'],
+  ]) {
+    await page.locator(`.card[data-task="${number}"]`).click()
+    await expect(drawer.locator('.owner-mark')).toHaveText("The chief's task")
+    await expect(drawer.locator('.drawer-owner-about')).toHaveText(said)
+    await expect(history).toHaveText('History')
+    await drawer.getByRole('button', { name: 'Close the task' }).click()
+  }
+  await page.locator('.card[data-task="12"]').click()
+  await history.click()
+  await expect(viewer).toBeVisible()
+  await expect
+    .poll(() => calls(page, 'history.get'))
+    .toEqual([{ project: 1, handle: 'lead-1', tools: true }])
+  // A task of no lead's says nothing of one, and offers no history.
+  await viewer.getByRole('button', { name: 'Close' }).click()
+  await drawer.getByRole('button', { name: 'Close the task' }).click()
+  await page.locator('.card[data-task="4"]').click()
+  await expect(drawer.locator('.drawer-owner')).toHaveCount(0)
+  await expect(history).toHaveCount(0)
+})
+
+test("LEAD-02 a closed lead that is out says why in its card's closed form, with Try again now, as the chief's card, and no Open terminal", async ({
+  page,
+}) => {
+  const data = leadsModel()
+  const lead = data.boards[1].lanes.find((lane) => lane.participant.handle === 'lead-3')
+  Object.assign(lead, { pane: null, activity: { state: 'closed' } })
+  lead.participant.outUntil = at(-90)
+  await page.setViewportSize({ width: 2560, height: 1440 })
+  await open(page, data)
+  await page.locator('#toggle-board').click()
+  const card = leadCard(page, 3)
+  const closed = card.locator('.seat-closed')
+  const again = (label) => closed.getByRole('button', { name: label })
+  // Out of quota: the reason as the chief's card says it, its Try again now, and what holds it.
+  await expect(closed.locator('.seat-closed-words')).toHaveText("Lead 3's window has closed.")
+  await expect(closed.locator('.seat-closed-why')).toHaveText(
+    /^Out of quota until [^;]+; renewed early\? Try again now$/,
+  )
+  await expect(closed.locator('.seat-closed-about')).toHaveText('Nothing opens it while it is out.')
+  await expect(closed.getByRole('button', { name: "Open Lead 3's terminal again" })).toHaveCount(0)
+  // Said once: the head says it short, with no second button.
+  await expect(card.locator('.terminal-status')).toHaveText(/^Out of quota until [^;]+$/)
+  await expect(card.locator('.terminal-head').getByRole('button', { name: /^Try / })).toHaveCount(0)
+  await again('Try Lead 3 again now, before its quota resets').click()
+  await expect
+    .poll(() => calls(page, 'member.back'))
+    .toEqual([{ project: 1, participant: 'lead-3' }])
+  // Its account refused: no time, the way back is the person's.
+  await changed(page, () => {
+    const out = window.__model.boards[1].lanes.find((lane) => lane.participant.handle === 'lead-3')
+    out.participant.outUntil = '9999-12-31T23:59:59.000Z'
+    out.participant.outForm = { kind: 'login', status: 401 }
+  })
+  await expect(closed.locator('.seat-closed-why')).toHaveText(
+    'Unavailable: its login was refused (401). Log in again in its harness, then press Try again now',
+  )
+  await expect(again('Try Lead 3 again now, once its account works')).toBeVisible()
+  await expect(closed.getByRole('button', { name: "Open Lead 3's terminal again" })).toHaveCount(0)
+  // Its model busy: ConsensFlow tries it again by itself, and no press shortens that.
+  await changed(page, () => {
+    const out = window.__model.boards[1].lanes.find((lane) => lane.participant.handle === 'lead-3')
+    const soon = new Date(Date.now() + 5 * 60_000).toISOString()
+    out.participant.outUntil = soon
+    delete out.participant.outForm
+    out.busy = soon
+  })
+  await expect(closed.locator('.seat-closed-why')).toHaveText(
+    /^Its model is busy: ConsensFlow tries it again at .+$/,
+  )
+  await expect(card.getByRole('button', { name: /^Try / })).toHaveCount(0)
+  await expect(closed.getByRole('button', { name: "Open Lead 3's terminal again" })).toHaveCount(0)
+  // Back: the way to open it again, as for any closed lead.
+  await changed(page, () => {
+    const out = window.__model.boards[1].lanes.find((lane) => lane.participant.handle === 'lead-3')
+    out.participant.outUntil = null
+    delete out.busy
+  })
+  await expect(closed.getByRole('button', { name: "Open Lead 3's terminal again" })).toBeVisible()
+  await expect(closed.locator('.seat-closed-why')).toHaveCount(0)
+})
+
+/**
+ * T-2424's two screens, shot (`CF_LEADS_SHOTS=<folder>`): a removed lead's task's drawer, and a
+ * closed lead that is out, beside a closed one that is not. Shot on a head before them too.
+ */
+/**
+ * Step 13a's screens, shot where `CF_LEADS_13A_SHOTS` names a folder: the page as this tree
+ * draws it, or, where `CF_LEADS_13A_BEFORE` names a commit, the page of that commit (its
+ * `app/ui` served in place of this tree's), each shot named `before-` or `after-`.
+ */
+test('LEAD-13a the screens of making a lead, shot', async ({ page }) => {
+  const folder = process.env.CF_LEADS_13A_SHOTS ?? null
+  test.skip(folder === null, 'shots are taken only where CF_LEADS_13A_SHOTS names a folder')
+  test.setTimeout(120_000)
+  const commit = process.env.CF_LEADS_13A_BEFORE ?? null
+  const before = commit !== null
+  if (before) {
+    await page.route(/\/(core\/[\w-]+\.js|[\w-]+\.(js|css|html))$/, (route) => {
+      const path = new URL(route.request().url()).pathname.replace(/^\//, '')
+      let body
+      try {
+        body = execFileSync('git', ['show', `${commit}:app/ui/${path}`], { maxBuffer: 1 << 26 })
+      } catch {
+        return route.continue()
+      }
+      const type = path.endsWith('.css') ? 'text/css' : path.endsWith('.html') ? 'text/html' : 'text/javascript'
+      return route.fulfill({ contentType: `${type}; charset=utf-8`, body })
+    })
+  }
+  const shot = async (target, name) => {
+    mkdirSync(folder, { recursive: true })
+    await target.screenshot({ path: join(folder, `${before ? 'before' : 'after'}-${name}.png`) })
+  }
+  const scene = async (data) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await open(page, { ...data, realTerminals: true })
+    await printSeats(page, data)
+  }
+  const chief = page.locator('#stage .terminal-card[data-handle="chief"]')
+  // The chief's top bar: Add lead is the one change a project with no lead sees.
+  await scene(model())
+  await shot(chief.locator('.terminal-head'), 'chief-pane')
+  await shot(page, 'no-lead')
+  if (before) return
+  // Add lead, with what a feature's branch and folder will be.
+  await chief.getByRole('button', { name: /^Add a lead/ }).click()
+  const add = page.getByRole('dialog', { name: 'Add a lead' })
+  await add.getByLabel('What it leads').fill('the checkout redesign')
+  await add.locator('[name="leadHarness"]').selectOption({ label: 'Claude Code' })
+  await expect(add.locator('[name="leadModel"]')).toBeEnabled()
+  await add.locator('[name="leadModel"]').selectOption('claude-opus-5-5')
+  await shot(add, 'add-lead')
+  // Two leads beside the chief, with tasks of three owners on the board.
+  await scene(leadsModel({ count: 2 }))
+  await shot(page, 'two-leads')
+  // A lead's Edit: what it leads and its own hands.
+  await leadCard(page, 1).getByRole('button', { name: /^Edit Lead 1/ }).click()
+  await shot(page.getByRole('dialog', { name: 'Edit Lead 1' }), 'edit-lead')
+  await page.keyboard.press('Escape')
+  // A feature's drawer: whose it is, what landed and what was checked.
+  await page.locator('.card[data-task="9"]').click()
+  await shot(page.locator('#task-drawer'), 'feature-drawer')
+})
+
+test('LEAD-02 a removed lead and a closed lead that is out, shot', async ({ page }) => {
+  await laterSteps(page)
+  test.skip(LEAD_SHOTS === null, 'shots are taken only where CF_LEADS_SHOTS names a folder')
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  await open(page, removedLeadModel())
+  await page.locator('.card[data-task="12"]').click()
+  await expect(page.locator('#task-drawer')).toBeVisible()
+  await leadShot(page.locator('#task-drawer .drawer-top'), 'removed-lead-history')
+  const data = leadsModel()
+  for (const handle of ['lead-2', 'lead-3']) {
+    Object.assign(
+      data.boards[1].lanes.find((lane) => lane.participant.handle === handle),
+      { pane: null, activity: { state: 'closed' } },
+    )
+  }
+  data.boards[1].lanes.find((lane) => lane.participant.handle === 'lead-3').participant.outUntil =
+    at(-90)
+  await page.setViewportSize({ width: 2560, height: 1000 })
+  await open(page, { ...data, realTerminals: true })
+  await printSeats(page, data)
+  await page.locator('#toggle-board').click()
+  await page.waitForTimeout(300)
+  await leadShot(page.locator('#dock'), 'closed-lead-out')
+})
+
+// T-2405 round 2: what the page writes from what it read, and from what it was told fresh.
 
 /** The member.add / member.roles writes the page made, as the daemon got them. */
 const staffWrites = (page) =>

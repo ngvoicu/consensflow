@@ -330,27 +330,18 @@ find = "    model::parse_model_name(lead.model_name.as_ref().map(|name| json!(na
 replace = ""
 
 [[plant]]
-name = "leads ledger: the lead module is built for every build"
-meant = "nothing_but_the_ledger_names_add_lead_or_its_request"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "leads_ledger", "nothing_but_the_ledger_names_add_lead_or_its_request"]]
+name = "leads ledger: a route of the API names add_lead"
+meant = "nothing_but_the_page_s_lead_add_names_add_lead_or_its_request"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "leads_ledger", "nothing_but_the_page_s_lead_add_names_add_lead_or_its_request"]]
 [[plant.edit]]
-file = "crates/cf-ledger/src/lib.rs"
-find = "#[cfg(feature = \"test-support\")]\nmod leads;"
-replace = "mod leads;"
-
-[[plant]]
-name = "leads ledger: add_lead is a method of every build"
-meant = "nothing_but_the_ledger_names_add_lead_or_its_request"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "leads_ledger", "nothing_but_the_ledger_names_add_lead_or_its_request"]]
-[[plant.edit]]
-file = "crates/cf-ledger/src/ledger/staff.rs"
-find = "    #[cfg(feature = \"test-support\")]\n    pub fn add_lead("
-replace = "    pub fn add_lead("
+file = "crates/cf-daemon/src/api/routes/tasks.rs"
+find = "//! `GET /api/tasks`, the open tasks and each lane's, and `POST /api/tasks`, a\n"
+replace = "//! `GET /api/tasks`, the open tasks and each lane's (no add_lead), and `POST /api/tasks`, a\n"
 
 [[plant]]
 name = "leads ledger: a file of the ledger outside the three names add_lead"
-meant = "nothing_but_the_ledger_names_add_lead_or_its_request"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "leads_ledger", "nothing_but_the_ledger_names_add_lead_or_its_request"]]
+meant = "nothing_but_the_page_s_lead_add_names_add_lead_or_its_request"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "leads_ledger", "nothing_but_the_page_s_lead_add_names_add_lead_or_its_request"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/projects.rs"
 find = "//! Projects: each with its human, its chief and its staff, open or suspended,"
@@ -358,8 +349,8 @@ replace = "//! Projects: each with its human, its chief and its staff, open or s
 
 [[plant]]
 name = "leads ledger: a file of the xtask names the lead request"
-meant = "nothing_but_the_ledger_names_add_lead_or_its_request"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "leads_ledger", "nothing_but_the_ledger_names_add_lead_or_its_request"]]
+meant = "nothing_but_the_page_s_lead_add_names_add_lead_or_its_request"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "leads_ledger", "nothing_but_the_page_s_lead_add_names_add_lead_or_its_request"]]
 [[plant.edit]]
 file = "tools/xtask/src/plants.rs"
 find = "//! `cargo xtask plants <family> [words…] [--check]`: the repository's mutation"

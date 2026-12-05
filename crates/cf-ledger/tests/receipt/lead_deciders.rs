@@ -1,7 +1,7 @@
 //! Who decides a task, and who gives it (the leads design, step 3): a task's decider is its
 //! requester where that is a coordinator still in the project, and otherwise the chief; only a
 //! window is held to it, in the write; the person and ConsensFlow itself are never refused. A
-//! lead is made through the ledger's own private `add_lead`: no route makes one yet.
+//! lead is made through the ledger's `add_lead`, as the page's `lead.add` makes one.
 
 use super::fixture::{world, World};
 use cf_ledger::{LedgerError, NewLead, NewTask, TaskEdit};

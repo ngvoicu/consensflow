@@ -2,7 +2,7 @@
 //! widens `participant`'s role check and makes the `lead` table and `task.added_by_id`, with
 //! its acceptance on a populated ledger at its predecessor; the reads of `lead` and `added_by`,
 //! which a view says only where there is something to say; and `add_lead`, which makes the
-//! handle and keeps the limit, and which no route, command or page operation reaches.
+//! handle and keeps the limit, and which the page's `lead.add` alone reaches (step 13a).
 
 #![allow(clippy::expect_used)]
 
@@ -968,12 +968,13 @@ fn a_task_says_who_added_it_only_where_its_requester_has_changed() {
         .all(|task| task.number != number || task.added_by.as_deref() == Some("lead-1")));
 }
 
-/// `add_lead` is the ledger's alone until the page's step: it is compiled only for tests and the
-/// `test-support` feature, and this source test is the second guard: no file of the product but
-/// the three below names `add_lead` or `NewLead`, by whatever path or wrapper (a bare word, not a
-/// call), in any crate, the app and the xtask included. Test folders are the callers to come.
+/// A lead is made by the person on the page alone (step 13a): no file of the product but the
+/// ledger's own, the engine's `add_lead` (and its test kit's wrapper) and the page's `lead.add`
+/// (with the page's seam of the engine)
+/// names `add_lead` or `NewLead`, by whatever path or wrapper (a bare word, not a call), in any
+/// crate, the app and the xtask included: no route and no command makes one.
 #[test]
-fn nothing_but_the_ledger_names_add_lead_or_its_request() {
+fn nothing_but_the_page_s_lead_add_names_add_lead_or_its_request() {
     fn walk(dir: &Path, found: &mut Vec<String>) {
         for entry in fs::read_dir(dir).expect("a folder") {
             let path = entry.expect("an entry").path();
@@ -1009,22 +1010,13 @@ fn nothing_but_the_ledger_names_add_lead_or_its_request() {
         .into_iter()
         .map(|path| path.split("/crates/").last().unwrap_or(&path).to_string())
         .collect();
-    // And the feature gate is on both: the shipped build holds no such symbol.
-    let source = |path: &str| {
-        fs::read_to_string(root.join("crates/cf-ledger/src").join(path)).expect("a source")
-    };
-    assert!(
-        source("lib.rs").contains("#[cfg(feature = \"test-support\")]\nmod leads;"),
-        "the module is for tests and the test-support feature only"
-    );
-    assert!(
-        source("ledger/staff.rs")
-            .contains("#[cfg(feature = \"test-support\")]\n    pub fn add_lead("),
-        "the method is for tests and the test-support feature only"
-    );
     assert_eq!(
         found,
         [
+            "cf-daemon/src/page/engine.rs",
+            "cf-daemon/src/page/leads.rs",
+            "cf-engine/src/dispatcher.rs",
+            "cf-engine/src/testing/operations.rs",
             "cf-ledger/src/leads.rs",
             "cf-ledger/src/ledger/staff.rs",
             "cf-ledger/src/lib.rs"

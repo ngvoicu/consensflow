@@ -209,6 +209,16 @@
     <form class="dialog-form">
       <h2 id="new-project-title">New project</h2>
       <label>Project folder<input name="directory" readonly></label>
+      <!-- Who coordinates (LEAD-02): a chief, one to three leads, or both. A chief alone is the
+           project as it always was; the leads are the Leads section's, below. -->
+      <fieldset class="setup-pick">
+        <legend>Who coordinates</legend>
+        <div class="setup-options">
+          <label class="setup-option"><input type="radio" name="setup" value="solo" checked aria-labelledby="setup-chief-name" aria-describedby="setup-chief-about"><span class="setup-name" id="setup-chief-name">A chief</span><span class="setup-about" id="setup-chief-about">One conversation leads all the work, as it always has.</span></label>
+          <label class="setup-option"><input type="radio" name="setup" value="leads" aria-labelledby="setup-leads-name" aria-describedby="setup-leads-about"><span class="setup-name" id="setup-leads-name">Leads</span><span class="setup-about" id="setup-leads-about">One to three leads, each owning its features. What needs a decision comes to you.</span></label>
+          <label class="setup-option"><input type="radio" name="setup" value="both" aria-labelledby="setup-both-name" aria-describedby="setup-both-about"><span class="setup-name" id="setup-both-name">A chief and leads</span><span class="setup-about" id="setup-both-about">The leads own features and land them; the chief keeps the whole picture and checks their work.</span></label>
+        </div>
+      </fieldset>
       <fieldset class="chief-pick">
         <legend>The chief</legend>
         <p class="dialog-help" data-help="chief">The chief starts on the harness and model you pick. To change only its model later, use the harness's own model switch in the chief's window: ConsensFlow follows it, and a reopen keeps it. Switch the chief, on its card, is for another harness or a fresh conversation.</p>
@@ -288,6 +298,64 @@
     </form>
   </dialog>
 
+  <!-- A coordinator's dialog (core/lead-dialog.js, LEAD-02): everything a lead has, to make one
+       or to change one, from the chief's card, a lead's card, New project and Project settings;
+       and, without what it leads, a chief added to a project of leads. -->
+  <dialog id="lead-dialog" class="settings" aria-labelledby="lead-title">
+    <form class="dialog-form" novalidate>
+      <h2 id="lead-title">Add a lead</h2>
+      <p class="dialog-help lead-dialog-help"></p>
+      <div class="lead-features" role="note" aria-label="Its features">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
+        <p class="lead-features-words"></p>
+      </div>
+      <label class="lead-scope">What it leads
+        <textarea name="leadScope" rows="3" autocomplete="off" placeholder="In your own words, as long as it needs: the checkout, from the cart to the receipt, and the payment provider's side of it"></textarea>
+      </label>
+      <fieldset class="chief-pick lead-pick">
+        <legend>What it runs on</legend>
+        <label>Harness
+          <select name="leadHarness" required></select>
+        </label>
+        <label>Model
+          <select name="leadModel" required disabled></select>
+        </label>
+        <label>Effort
+          <select name="leadEffort" disabled></select>
+        </label>
+        <button class="quiet-button" type="button" name="leadRefresh">Refresh models</button>
+        <p class="dialog-help lead-help" role="status" hidden></p>
+      </fieldset>
+      <label class="check"><input type="checkbox" name="leadOwnHands"><span class="lead-own-hands">Do with your own hands: it does the work itself and uses the board only when you ask</span></label>
+      <p class="dialog-note lead-afresh" role="status" hidden>Another harness, model or effort starts it afresh: its window closes and a new conversation opens on what you picked. Its features, its tasks and what waits for it stay its own, and its first message says where they are. The old conversation stays in History.</p>
+      <p class="dialog-refusal" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button class="danger-button" type="button" name="leadRemove" hidden>Remove lead</button>
+        <span class="spacer"></span>
+        <button class="quiet-button" type="button" value="cancel">Cancel</button>
+        <button class="primary-button" type="submit">Add lead</button>
+      </div>
+    </form>
+  </dialog>
+  <!-- Removing a coordinator is a handover (core/handover-dialog.js): who inherits each feature
+       it owns and the rest of its work, before the person confirms. -->
+  <dialog id="handover-dialog" class="settings" aria-labelledby="handover-title">
+    <form class="dialog-form" method="dialog">
+      <h2 id="handover-title">Remove the lead?</h2>
+      <p class="dialog-help handover-about"></p>
+      <fieldset class="handover-lines">
+        <legend>Who takes its work</legend>
+        <ul class="handover-list" aria-label="Who takes its work"></ul>
+      </fieldset>
+      <ul class="dialog-note handover-after" aria-label="What else happens"></ul>
+      <p class="dialog-refusal" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button class="quiet-button" type="submit" value="keep">Keep</button>
+        <button class="danger-button" type="button" name="remove">Hand over and remove</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="stack-dialog" aria-labelledby="stack-title">
     <form class="dialog-form" method="dialog">
       <h2 id="stack-title"></h2>
@@ -338,6 +406,18 @@
        nowhere (T-1268). What only a saved project has (a Save, and when a change reaches the chief)
        is marked data-live: New project does not show it. -->
   <template id="project-sections">
+    <!-- The leads (core/leads-section.js, LEAD-02): each a second chief for one part of the work,
+         its terminal to the right of the chief's; made, changed and removed in the lead's own
+         dialog, the one the chief's card opens. New project holds its first ones until it starts. -->
+    <fieldset class="project-section leads-section">
+      <legend>Leads</legend>
+      <p class="dialog-help">A lead owns features. You talk to it in its own terminal; it gives tasks to the project's staff, their results come back to it, and it lands each feature on the project's branch itself, from a branch and a folder of the feature's own. A project has at most 3 leads. <span data-live>Removing a lead or the chief hands its work over: you say who takes each feature and the rest.</span></p>
+      <p class="leads-setup" data-live role="status"></p>
+      <ul class="leads-list" aria-label="Coordinators" hidden></ul>
+      <p class="leads-none">No lead: the chief leads all the work.</p>
+      <p class="staff-hint leads-hint" role="status" hidden></p>
+      <div class="dialog-actions"><button class="quiet-button" type="button" name="lead-add">Add lead</button></div>
+    </fieldset>
     <!-- The rules for the staff (core/staff-rules.js): the human's own text, which every window
          of the project is given after its role; written here only. -->
     <fieldset class="project-section staff-rules">

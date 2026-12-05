@@ -2,12 +2,11 @@
 //!
 //! This is the ledger's side only. A lead's participant row has `role = 'lead'`, no roles, no
 //! tier, no member and no backup; `lead` holds what it leads and whether it works with its own
-//! hands. [`add_lead`] is reached by no route, command or page operation: the tests of the
-//! steps that follow make a lead through it, and the step that gives a person the page's
-//! operation is the one that calls it from outside this crate.
+//! hands. [`add_lead`] and [`change_lead`] are reached by the page's `lead.add` (through the
+//! engine, which launches the lead's window) and `lead.change`, and by no route or command.
 
 use cf_proto::ledger::ParticipantView;
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 use serde_json::json;
 
 use crate::model::{self, LedgerError};
@@ -64,13 +63,7 @@ pub(crate) fn add_lead(
         model::require_model_id(model)?;
     }
     model::parse_model_name(lead.model_name.as_ref().map(|name| json!(name)).as_ref())?;
-    let scope = lead.scope.trim();
-    if scope.is_empty() {
-        return Err(LedgerError::refused(
-            "blank-scope",
-            "a lead needs its scope: what it leads",
-        ));
-    }
+    let scope = scope_of(&lead.scope)?;
     store.write(|store| {
         store.project_row(project)?;
         let present: i64 = store.db.query_row(
@@ -118,5 +111,103 @@ pub(crate) fn add_lead(
             }),
         )?;
         participant_view(&store.participant_row(added.id)?)
+    })
+}
+
+/// Lead `lead` of `project`, still in it: its handle, what it leads and its own hands. An id
+/// that is no lead of the project is refused `no-lead`, a lead that was removed `lead-removed`,
+/// in the contracts' words (section 2).
+pub(crate) fn present_lead(
+    store: &Store,
+    project: i64,
+    lead: i64,
+) -> Result<(String, String, bool), LedgerError> {
+    let found: Option<(String, Option<String>, String, bool)> = store
+        .db
+        .query_row(
+            "SELECT p.handle, p.left_at, l.scope, l.own_hands FROM participant p
+             JOIN lead l ON l.participant_id = p.id
+             WHERE p.id = ? AND p.project_id = ? AND p.role = 'lead'",
+            params![lead, project],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get::<_, i64>(3)? == 1,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((handle, left_at, scope, own_hands)) = found else {
+        return Err(LedgerError::refused_with(
+            "no-lead",
+            format!("no lead {lead} in this project"),
+            404,
+        ));
+    };
+    if left_at.is_some() {
+        return Err(LedgerError::refused_with(
+            "lead-removed",
+            format!("@{handle} was removed"),
+            409,
+        ));
+    }
+    Ok((handle, scope, own_hands))
+}
+
+/// Checks what a lead leads, as a new one's and a change's are: trimmed and not blank.
+fn scope_of(scope: &str) -> Result<&str, LedgerError> {
+    let scope = scope.trim();
+    if scope.is_empty() {
+        return Err(LedgerError::refused(
+            "blank-scope",
+            "a lead needs its scope: what it leads",
+        ));
+    }
+    Ok(scope)
+}
+
+/// Changes what lead `lead` of `project` leads, its own-hands switch, or both, in one write with
+/// one `lead.changed` event that names what changed; a change to what it already is writes
+/// nothing. A removed lead is refused `lead-removed`, an id that is no lead of the project
+/// `no-lead`.
+pub(crate) fn change_lead(
+    store: &mut Store,
+    project: i64,
+    lead: i64,
+    scope: Option<&str>,
+    own_hands: Option<bool>,
+) -> Result<ParticipantView, LedgerError> {
+    if scope.is_none() && own_hands.is_none() {
+        return Err(LedgerError::refused(
+            "nothing-to-change",
+            "say what the lead leads or whether it works with its own hands",
+        ));
+    }
+    let scope = scope.map(scope_of).transpose()?;
+    store.write(|store| {
+        store.project_row(project)?;
+        let (handle, was_scope, was_own_hands) = present_lead(store, project, lead)?;
+        let mut said = serde_json::Map::new();
+        said.insert("handle".to_owned(), json!(handle));
+        if let Some(scope) = scope.filter(|scope| *scope != was_scope) {
+            store.db.execute(
+                "UPDATE lead SET scope = ? WHERE participant_id = ?",
+                params![scope, lead],
+            )?;
+            said.insert("scope".to_owned(), json!(scope));
+        }
+        if let Some(own_hands) = own_hands.filter(|own_hands| *own_hands != was_own_hands) {
+            store.db.execute(
+                "UPDATE lead SET own_hands = ? WHERE participant_id = ?",
+                params![i64::from(own_hands), lead],
+            )?;
+            said.insert("ownHands".to_owned(), json!(own_hands));
+        }
+        if said.len() > 1 {
+            store.log(project, "lead.changed", serde_json::Value::Object(said))?;
+        }
+        participant_view(&store.participant_row(lead)?)
     })
 }
