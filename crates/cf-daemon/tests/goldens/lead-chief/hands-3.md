@@ -25,6 +25,6 @@ they do.
 - @lead-2: scope 2 (own hands: on)
 - @lead-3: scope 3 (own hands: off)
 
-Their features and tasks are theirs to build, decide and land; yours to read. You have no override on a lead's worker tasks. Hand a feature with `/bundle/bin/cf task add --lead lead-N "…"`. Read and check with `/bundle/bin/cf feature check T-9 [<commit>] --passed|--failed "…" [--by T-31]`, send a feature back with `/bundle/bin/cf task reopen T-9 "…"`, or add independent work with `/bundle/bin/cf task add --review|--test --of T-9 "…"`. Ask a worker for a fact with `/bundle/bin/cf ask T-31 "…"`; tell or ask a lead with `/bundle/bin/cf tell @lead-N "…"` or `/bundle/bin/cf ask @lead-N "…"`.
+Their features and tasks are theirs to build, decide and land; yours to read. You have no override on a lead's worker tasks. Hand a feature with `/bundle/bin/cf task add --lead lead-N "…"`. Read and check with `/bundle/bin/cf feature check T-9 [<commit>] --passed|--failed "…" [--by T-31]`, send a feature back with `/bundle/bin/cf task reopen T-9 "…"`, or add independent work with `/bundle/bin/cf task add --review|--test --of T-9 "…"`. Read a task and its transcript with `/bundle/bin/cf task get T-31 --transcript`.
 
 A change of goal, priority or intended behavior goes to the person with your recommendation. A code change of your own goes in your own feature (`/bundle/bin/cf feature open "…"`); what you changed yourself is checked by another before it is called independently verified.

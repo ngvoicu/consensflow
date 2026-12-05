@@ -56,6 +56,36 @@ fn a_lead_is_told_the_feature_workflow() {
 }
 
 #[test]
+fn lead_text_never_teaches_unimplemented_named_mail() {
+    for own_hands in [false, true] {
+        for has_chief in [false, true] {
+            for harness in Harness::ALL {
+                let cf = CfWord::new("cf", harness.shell(false));
+                let text = lead_instructions_for(
+                    &staff(),
+                    &held(),
+                    &cf,
+                    "billing",
+                    &[("lead-2", "mobile")],
+                    own_hands,
+                    has_chief,
+                )
+                .unwrap();
+                for forbidden in [
+                    "ask @chief",
+                    "tell @chief",
+                    "ask @lead-",
+                    "tell @lead-",
+                    "ask T-",
+                ] {
+                    assert!(!text.contains(forbidden), "{forbidden}: {text}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn a_lead_knows_its_mode_and_whether_there_is_a_chief() {
     for own_hands in [false, true] {
         for has_chief in [false, true] {
@@ -70,7 +100,12 @@ fn a_lead_knows_its_mode_and_whether_there_is_a_chief() {
             )
             .unwrap();
             assert_eq!(text.contains("## The staff"), !own_hands, "{text}");
-            assert_eq!(text.contains("@chief"), has_chief, "{text}");
+            assert!(!text.contains("@chief"), "{text}");
+            assert_eq!(
+                text.contains("chief reads the project's evidence"),
+                has_chief,
+                "{text}"
+            );
             assert!(text.contains("feature land"), "{text}");
             if own_hands {
                 assert!(text.contains("worktree"), "{text}");
@@ -189,8 +224,10 @@ fn a_lead_is_given_less_than_the_chief_and_nothing_the_chief_alone_says() {
     // What the staff's other roles take stays: the lead hands out work to the same staff.
     assert!(text.contains("task add --tier <tier>"), "{text}");
     assert!(text.contains("task add --review"), "{text}");
-    assert!(text.contains("tell @chief"), "{text}");
-    assert!(text.contains("ask @chief"), "{text}");
+    assert!(
+        text.contains("chief reads the project's evidence"),
+        "{text}"
+    );
     assert!(text.contains("the billing service"), "{text}");
     assert!(text.contains("name: consensflow-lead\n"), "{text}");
     assert!(
@@ -256,7 +293,7 @@ fn a_lead_on_each_harness_is_given_the_commands_of_its_harness_shell() {
                 "{text}"
             );
             assert!(
-                text.contains(&format!("{} tell @chief", cf.as_str())),
+                text.contains(&format!("{} feature land", cf.as_str())),
                 "{text}"
             );
         }

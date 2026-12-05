@@ -737,6 +737,15 @@ fn a_lead_is_given_its_own_text_with_its_scope_and_the_leads_beside_it_and_never
     assert!(chief.contains("the billing service"), "{chief}");
     assert!(chief.contains("feature check"), "{chief}");
     assert!(!chief.contains("the docs"), "{chief}");
+    for forbidden in [
+        "ask @chief",
+        "tell @chief",
+        "ask @lead-",
+        "tell @lead-",
+        "ask T-",
+    ] {
+        assert!(!chief.contains(forbidden), "{forbidden}: {chief}");
+    }
 }
 
 #[test]
@@ -851,6 +860,15 @@ fn chief_with_leads_matches_its_mode_goldens() {
                     None,
                 )
                 .unwrap();
+            for forbidden in [
+                "ask @chief",
+                "tell @chief",
+                "ask @lead-",
+                "tell @lead-",
+                "ask T-",
+            ] {
+                assert!(!text.contains(forbidden), "{forbidden}: {text}");
+            }
             let mode = if own_hands { "hands" } else { "plain" };
             let path = format!(
                 "{}/tests/goldens/lead-chief/{mode}-{count}.md",

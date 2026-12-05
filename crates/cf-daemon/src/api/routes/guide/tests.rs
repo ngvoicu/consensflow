@@ -225,7 +225,15 @@ async fn a_lead_gets_its_own_guide_in_each_working_mode() {
             assert!(text.contains("feature land"), "{text}");
             assert!(!text.contains("Chief of Staff"), "{text}");
             assert_eq!(text.contains("## The staff"), !own_hands, "{text}");
-            assert_eq!(text.contains("@chief"), has_chief, "{text}");
+            assert!(!text.contains("@chief"), "{text}");
+            assert_eq!(
+                text.contains("chief reads the project's evidence"),
+                has_chief,
+                "{text}"
+            );
+            for forbidden in ["ask @lead-", "tell @lead-", "ask T-"] {
+                assert!(!text.contains(forbidden), "{forbidden}: {text}");
+            }
         }
     }
 }
