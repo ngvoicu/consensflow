@@ -811,6 +811,32 @@ pub(crate) fn reopen_task(
         require_result_received(store, &task, by)?;
         // Nothing goes into a copy while an accept is bringing its work in.
         crate::copies::require_not_held(store, &task)?;
+        if crate::features::is_feature(store, task.id)? {
+            let owner = store.participant_of(task.assignee_id)?;
+            require_active(&owner)?;
+            let kept = crate::features::keeps_the_overseers(store, &task, by)?;
+            let reason = "was sent back";
+            withdraw_result(store, &task, reason, kept)?;
+            let message_id = queue(
+                store,
+                project_id,
+                &Queued {
+                    to: owner.id,
+                    from: Some(author.id),
+                    kind: "task",
+                    task_id: Some(task.id),
+                    body,
+                    ..Queued::default()
+                },
+            )?;
+            store.move_task(&task, "working", json!({ "by": by, "message": message_id }))?;
+            return Ok(TaskMoved {
+                task: task_by_id(store, task.id)?,
+                message: store.message(message_id)?,
+                withdrawn: Vec::new(),
+                landing: Vec::new(),
+            });
+        }
         // A task under a feature is sent back only while the feature takes work.
         if let Some(feature) = task.feature_id {
             let feature = task_row_by_id(store, feature)?;

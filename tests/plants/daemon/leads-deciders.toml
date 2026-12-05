@@ -9,6 +9,15 @@
 # Every name holds `leads deciders`, so `cargo xtask plants daemon "leads deciders"` runs them.
 
 [[plant]]
+name = "leads step 21 oversight: every active window oversees"
+meant = "the_chief_decides_a_leads_own_feature"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "oversight::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/actor.rs"
+find = "    if window.left_at.is_none() && window.id == overseer.id {\n"
+replace = "    if window.left_at.is_none() || window.id == overseer.id {\n"
+
+[[plant]]
 name = "leads deciders: every window decides every task"
 meant = "only_the_lead_that_gave_a_task_accepts_its_result_and_the_chief_has_no_override"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_deciders::"]]
