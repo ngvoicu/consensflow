@@ -90,3 +90,40 @@ fn inbox_read_preserves_literal_cf_in_a_rendered_role_note() {
     let text = String::from_utf8_lossy(&result.stdout);
     assert!(text.contains(body), "{text}");
 }
+
+#[test]
+fn inbox_read_acknowledges_a_delivered_rendered_role_in_one_part() {
+    let prefix = "Document cf staff output";
+    let body = format!("{prefix}{}", "x".repeat(28_899 - prefix.len()));
+    let api = scripted(vec![
+        reply(
+            200,
+            json!({"role": true, "message": {"id": 12, "sender": null, "kind": "note", "state": "delivered", "body": body}}),
+        ),
+        reply(200, json!({})),
+    ]);
+    let result = common::cf(
+        &["inbox", "read", "m-12"],
+        &[
+            ("CONSENSFLOW_URL", &api.url),
+            ("CONSENSFLOW_TOKEN", "tok"),
+            ("CONSENSFLOW_CF", "/opt/consensflow/bin/cf"),
+        ],
+        "",
+    );
+    assert_eq!(
+        result.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let text = String::from_utf8_lossy(&result.stdout);
+    assert!(text.contains(&body), "role body was not printed whole");
+    let requests = api.received();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1].path, "/api/answers/read");
+    assert_eq!(
+        requests[1].json().unwrap(),
+        json!({"answers": [12], "via": "inbox"})
+    );
+}

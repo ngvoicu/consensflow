@@ -113,7 +113,7 @@ fn a_feature_integrator_keeps_its_role_and_gets_the_feature_owner_instruction_on
         let cf = CfWord::new("cf", harness.shell(false));
         let role = role_instructions_on(&Env::default(), "integrator", &[], &cf, None, false, true)
             .unwrap();
-        let feature = with_feature_integrator(role.clone()).unwrap();
+        let feature = with_feature_integrator(role.clone(), false).unwrap();
         assert_eq!(feature, format!("{role}{suffix}"));
     }
 }

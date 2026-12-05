@@ -864,6 +864,51 @@ fn under_a_feature_a_writer_starts_from_the_features_branch_and_the_rest_work_in
 }
 
 #[test]
+fn a_feature_integrator_assigned_a_workers_copy_prepares_that_copy() {
+    let world = world();
+    let feature = world.feature();
+    let worker = world.under("worker", feature, &[]);
+    world.pass();
+    let number = world
+        .context
+        .create_task(
+            world.project.id,
+            NewTask {
+                from: "chief".to_owned(),
+                feature: Some(feature),
+                of: Some(worker),
+                pool: Some("integrator".to_owned()),
+                tier: Some("standard".to_owned()),
+                body: "Prepare the work".to_owned(),
+                ..NewTask::default()
+            },
+        )
+        .task
+        .number;
+    world.pass();
+    assert_eq!(world.folder(number), world.folder(worker));
+    let launch = world.prepared(&world.session(number));
+    let instructions = launch["instructions"].as_str().unwrap();
+    assert!(
+        !instructions.contains("work in the feature's worktree"),
+        "{instructions}"
+    );
+    assert!(
+        instructions.contains("copy's folder on its branch"),
+        "{instructions}"
+    );
+    assert!(
+        instructions.contains("Do not land on the main branch"),
+        "{instructions}"
+    );
+    assert!(
+        instructions.contains("the feature's owner looks and lands it"),
+        "{instructions}"
+    );
+    world.context.close();
+}
+
+#[test]
 fn a_writer_under_a_feature_whose_folder_is_not_made_yet_never_starts_from_the_projects_head() {
     // The feature's copy has no branch yet: a copy of the project's checked-out commit would be
     // silently the wrong one.
@@ -2257,6 +2302,7 @@ fn a_leads_worker_is_told_who_gave_the_task_and_of_its_copy() {
         .unwrap();
     world.pass();
     world.context.exit(&handle);
+    let before_resume = world.context.adapter.prepared().len();
     world
         .context
         .ledger
@@ -2264,6 +2310,9 @@ fn a_leads_worker_is_told_who_gave_the_task_and_of_its_copy() {
         .resume_task(world.project.id, number, Some(&lead), "Carry on")
         .unwrap();
     world.pass();
+    assert!(world.context.adapter.prepared()[before_resume..]
+        .iter()
+        .any(|launch| launch["participant"]["handle"] == handle));
     check(&handle);
     world.context.adapter.answer(&handle, "Done");
     world.pass();
@@ -2272,6 +2321,7 @@ fn a_leads_worker_is_told_who_gave_the_task_and_of_its_copy() {
         .accept_task(world.project.id, number, &lead, None)
         .unwrap();
     world.pass();
+    let before_follow_up = world.context.adapter.prepared().len();
     let follow_up = world
         .context
         .create_task(
@@ -2287,9 +2337,13 @@ fn a_leads_worker_is_told_who_gave_the_task_and_of_its_copy() {
         .number;
     world.pass();
     let followed = world.session(follow_up);
+    assert!(world.context.adapter.prepared()[before_follow_up..]
+        .iter()
+        .any(|launch| launch["participant"]["handle"] == followed));
     check(&followed);
     world.context.adapter.answer(&followed, "More done");
     world.pass();
+    let before_reopen = world.context.adapter.prepared().len();
     world
         .context
         .ledger
@@ -2297,6 +2351,9 @@ fn a_leads_worker_is_told_who_gave_the_task_and_of_its_copy() {
         .reopen_task(world.project.id, follow_up, &lead, "Once more")
         .unwrap();
     world.pass();
+    assert!(world.context.adapter.prepared()[before_reopen..]
+        .iter()
+        .any(|launch| launch["participant"]["handle"] == followed));
     check(&followed);
     world.context.close();
 }

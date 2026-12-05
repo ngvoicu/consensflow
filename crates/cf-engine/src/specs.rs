@@ -121,7 +121,7 @@ impl Dispatcher {
             if participant.role == "integrator"
                 && task.as_ref().is_some_and(|task| task.task.under.is_some())
             {
-                crate::roles::with_feature_integrator(instructions)
+                crate::roles::with_feature_integrator(instructions, own_copy)
                     .map_err(|cause| EngineError::said("no-role-text", cause.to_string()))?
             } else {
                 instructions

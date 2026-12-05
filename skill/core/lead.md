@@ -72,3 +72,6 @@ A change of goal, priority or intended behavior goes to the person with your rec
 When the feature has a branch, the integrator prepares and checks the feature's branch in its worktree, then returns its result to you; you look and land. When it has no branch, the integrator works in the project's folder, checks and returns. A conflict needing a product decision comes back to you. It makes no tag, release or deploy unless its brief says so.
 <!-- lead: feature_integrator -->
 For this feature task, when it has a worktree, work in the feature's worktree: merge the project's branch into the feature's branch, settle conflicts and run checks, then return your result. If it has no branch, work in the project's folder and return your checks. Do not land on the main branch or delete the feature's branch; the feature's owner looks and lands it.
+
+<!-- lead: feature_integrator_copy -->
+For this feature task, prepare and check the work in your assigned copy's folder and branch, settle conflicts and run checks there, then return your result. Do not land on the main branch or delete the feature's branch; the feature's owner looks and lands it.

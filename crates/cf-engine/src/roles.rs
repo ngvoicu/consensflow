@@ -333,9 +333,14 @@ pub fn with_member_task(mut text: String, lead: Option<&str>, has_copy: bool) ->
 }
 
 /// A feature integrator prepares its owner's branch; the owner lands it.
-pub fn with_feature_integrator(mut text: String) -> Result<String, RoleError> {
+pub fn with_feature_integrator(mut text: String, own_copy: bool) -> Result<String, RoleError> {
     text.push('\n');
-    text.push_str(chief::lead_part("feature_integrator")?);
+    let part = if own_copy {
+        "feature_integrator_copy"
+    } else {
+        "feature_integrator"
+    };
+    text.push_str(chief::lead_part(part)?);
     text.push('\n');
     Ok(text)
 }

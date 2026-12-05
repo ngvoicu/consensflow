@@ -299,3 +299,12 @@ runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher"
 file = "crates/cf-engine/src/specs.rs"
 find = '            if participant.role == "integrator"'
 replace = '            if participant.role == "integrator" && false'
+
+[[plant]]
+name = "leads text: feature integrator assigned a copy is told to use the feature worktree"
+meant = "a_feature_integrator_assigned_a_workers_copy_prepares_that_copy"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_feature_integrator_assigned_a_workers_copy_prepares_that_copy"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/specs.rs"
+find = "crate::roles::with_feature_integrator(instructions, own_copy)"
+replace = "crate::roles::with_feature_integrator(instructions, false)"
