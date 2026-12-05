@@ -354,3 +354,25 @@ fn a_rich_ledger_migrates_with_no_difference_in_a_row_or_a_view() {
         serde_json::to_string(&before).expect("json")
     );
 }
+
+#[test]
+fn migration_0052_keeps_a_populated_0051_ledger() {
+    let db = at_the_predecessor();
+    migrate(&db, &MIGRATIONS[..51]).expect("0051");
+    assert_eq!(version(&db), 51);
+    let tables = tables_of(&db);
+    let rows = every_row(&db, &tables);
+    migrate(&db, &MIGRATIONS[..52]).expect("0052");
+    assert_eq!(version(&db), 52);
+    assert_eq!(every_row(&db, &tables), rows);
+    let added = tables_of(&db);
+    for name in ["landing_proposal", "landing_attempt"] {
+        assert!(added.iter().any(|(table, _)| table == name), "{name}");
+        let count: i64 = db
+            .query_row(&format!("SELECT count(*) FROM {name}"), [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(count, 0, "{name}");
+    }
+}

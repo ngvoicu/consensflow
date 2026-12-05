@@ -17,7 +17,7 @@ use crate::pane_handlers::{register_pane_handlers, register_typed};
 use crate::pty::{PaneError, PaneKey, PaneTable};
 
 /// The largest frame the pane host's bridge carries; one over it is refused.
-pub const MAX_FRAME_BYTES: usize = 1024 * 1024;
+pub const MAX_FRAME_BYTES: usize = cf_proto::bridge::HOST_DAEMON_MAX_FRAME_BYTES;
 /// A paste's Enter goes once the window has drawn it and then printed
 /// nothing for 120 ms, never sooner than 10 ms, at 2 s whatever it drew. A
 /// fixed 10 ms was a Mac's speed: through Windows' ConPTY the paste was still

@@ -60,6 +60,22 @@ pub(crate) fn trusts(directory: &str) -> Trusts {
     }
 }
 
+/// Whether `folder` or a folder above it holds a `.git`, a file or a folder, as the folder is
+/// given or as the system names it: a yes to Claude Code's "Adding a new directory" for it lets
+/// that repository's git settings run, so it is the person's, as a project's folder whose
+/// repository's root is above it is ([`trusts`]).
+pub(crate) fn in_a_repository(folder: &str) -> bool {
+    let real = real_path(folder).ok();
+    [Some(folder.to_owned()), real]
+        .into_iter()
+        .flatten()
+        .any(|named| {
+            Path::new(&named)
+                .ancestors()
+                .any(|above| above.join(".git").symlink_metadata().is_ok())
+        })
+}
+
 /// The servers a `.mcp.json` names: none where it is not there, or is no JSON, which
 /// Claude Code reads as naming none.
 fn servers_in(file: &Path) -> Vec<String> {
@@ -298,6 +314,59 @@ mod tests {
                 servers_above: None,
             }
         );
+    }
+
+    /// Git run in `folder`, which must succeed.
+    #[allow(clippy::disallowed_methods)] // The test's own git, which ends of itself.
+    fn git(folder: &Path, args: &[&str]) {
+        let ran = std::process::Command::new("git")
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "core.hooksPath=",
+            ])
+            .args(args)
+            .current_dir(folder)
+            .output()
+            .unwrap();
+        assert!(
+            ran.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+    }
+
+    #[test]
+    fn a_copy_git_made_beside_the_project_trusts_the_projects_folder_and_is_not_inside_it() {
+        // What ConsensFlow's engine answers a copy's question by (D1a decision 21): Claude Code
+        // keeps a yes in a linked worktree for the checkout it belongs to, the project's folder,
+        // as the system names it, Windows's long and short names alike.
+        let home = tempfile::tempdir().unwrap();
+        let project = made(home.path(), "app");
+        git(Path::new(&project), &["init", "-q", "-b", "main"]);
+        fs::write(Path::new(&project).join("README.md"), "a project\n").unwrap();
+        git(Path::new(&project), &["add", "-A"]);
+        git(Path::new(&project), &["commit", "-qm", "first"]);
+        let copy = home.path().join("copies").join("app");
+        git(
+            Path::new(&project),
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "cf/T-1",
+                &copy.to_string_lossy(),
+            ],
+        );
+        let trusted = trusts(&copy.to_string_lossy());
+        assert_eq!(trusted.folder, project);
+        assert!(!trusted.inside, "a copy is outside the project's folder");
+        let below = made(&copy, "src");
+        assert_eq!(trusts(&below).folder, project);
     }
 
     #[cfg(unix)]

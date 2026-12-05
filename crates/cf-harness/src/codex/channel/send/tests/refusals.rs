@@ -138,21 +138,8 @@ fn a_thread_that_is_no_id_is_refused_before_anyone_is_asked_and_after_the_pane()
 }
 
 #[test]
-fn a_claim_that_lasts_past_the_deadline_leaves_the_message_unsent_and_expired() {
-    let mut stage = Stage::new();
-    stage.claim(Asked::Held);
-    let pane = stage.pane.clone();
-    stage.begin(0, Some(THREAD), pane, "too late");
-    assert!(stage.driver.run().is_empty());
-    stage.fakes.time.settle_at(EPOCH_MS + 3000);
-    assert!(stage.host.release("pane.claim", Ok(json!({ "ok": true }))));
-    assert_eq!(stage.driver.run(), [(0, Ok(refused("expired", None)))]);
-    assert!(stage.fakes.loopback.take_asked().is_empty());
-}
-
-#[test]
-fn the_broker_has_what_is_left_of_the_deadline_with_a_millisecond_at_least() {
-    for (late, left) in [(0, 3000), (1000, 2000), (2999, 1)] {
+fn a_slow_claim_leaves_a_full_delivery_budget() {
+    for late in [0, 1_000, 2_999, 5_000] {
         let mut stage = Stage::new();
         stage.claim(Asked::Held);
         stage.fakes.loopback.serve("POST /deliver", [Served::Held]);
@@ -162,14 +149,11 @@ fn the_broker_has_what_is_left_of_the_deadline_with_a_millisecond_at_least() {
         stage.fakes.time.settle_at(EPOCH_MS + late);
         assert!(stage.host.release("pane.claim", Ok(json!({ "ok": true }))));
         assert!(stage.driver.run().is_empty());
-        assert_eq!(stage.fakes.time.waits(0), [left], "{late}");
-        // The deadline comes, and the message may be in the broker's hands.
-        assert!(stage.fakes.time.fire_next(EPOCH_MS + 3000));
-        assert_eq!(
-            stage.driver.run(),
-            [(0, Ok(uncertain("native-queue-transport")))]
-        );
-        assert!(stage.fakes.time.waits(0).is_empty());
+        assert_eq!(stage.fakes.time.waits(0), [12_000], "{late}");
+        assert!(stage.fakes.time.fire_next(EPOCH_MS + late + 12_000));
+        let result = stage.driver.run().remove(0).1.unwrap();
+        assert_eq!(result.admitted, None);
+        assert!(result.cause.unwrap().contains("request-timeout"));
     }
 }
 
@@ -228,38 +212,14 @@ impl Stage {
 }
 
 #[test]
-fn the_broker_has_a_millisecond_though_the_clock_passed_the_deadline_between_asking_and_arming() {
-    let mut stage = Stage::new();
-    stage.claim_with(json!({ "ok": true }));
-    stage.fakes.loopback.serve("POST /deliver", [Served::Held]);
-    // The reads of a send: its start, the three looks at the deadline, and the
-    // one that says what is left.
-    let time = Reads::after(&stage, &[0, 0, 0, 2999, 3000]);
-    stage.begin_on(0, time);
-    assert!(stage.driver.run().is_empty());
-    assert_eq!(stage.fakes.time.waits(0), [1]);
-}
-
-#[test]
-fn a_clock_that_passed_the_deadline_at_any_look_leaves_the_message_unsent_and_expired() {
-    // The looks are before the claim, after it, and as the message is handed
-    // over: a clock at the deadline at the first asks nobody, at the others
-    // asks the host and not the broker.
-    for (reads, claims) in [
-        (&[0, 3000][..], 0),
-        (&[0, 0, 3000], 1),
-        (&[0, 0, 0, 3000], 1),
-    ] {
+fn a_clock_that_passed_the_broker_deadline_leaves_the_message_unsent() {
+    for reads in [&[0, 10_000][..], &[0, 0, 10_000][..]] {
         let mut stage = Stage::new();
         stage.claim_with(json!({ "ok": true }));
         let time = Reads::after(&stage, reads);
         stage.begin_on(0, time);
-        assert_eq!(
-            stage.driver.run(),
-            [(0, Ok(refused("expired", None)))],
-            "{reads:?}"
-        );
-        assert_eq!(stage.host.take_asked().len(), claims, "{reads:?}");
-        assert!(stage.fakes.loopback.take_asked().is_empty(), "{reads:?}");
+        assert_eq!(stage.driver.run(), [(0, Ok(refused("expired", None)))]);
+        assert_eq!(stage.host.take_asked().len(), 1);
+        assert!(stage.fakes.loopback.take_asked().is_empty());
     }
 }

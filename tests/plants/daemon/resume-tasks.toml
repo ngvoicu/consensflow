@@ -841,12 +841,12 @@ replace = '''
 [[plant.edit]]
 file = "crates/cf-harness/src/shared/net.rs"
 find = '''
-    let url = Url::parse(&request.url).map_err(|_| Failed::Fetch)?;'''
+    let url = Url::parse(&request.url).map_err(|_| Failed::Connect)?;'''
 replace = '''
     if !admits() {
         return Err(Failed::NotAdmitted);
     }
-    let url = Url::parse(&request.url).map_err(|_| Failed::Fetch)?;'''
+    let url = Url::parse(&request.url).map_err(|_| Failed::Connect)?;'''
 
 [[plant]]
 name = "resume tasks: Codex's broker is sent the message once its connection is up, whatever the host admits"
@@ -855,8 +855,8 @@ runs = ["harness-admission"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/codex/channel/send.rs"
-find = "        .bound(loopback.hand_over(request, target.host))"
-replace = "        .bound(loopback.send(request))"
+find = "attempt.bound(loopback.hand_over(request, &host))"
+replace = "attempt.bound(loopback.send(request))"
 
 [[plant]]
 name = "resume tasks: a Codex send the host did not admit once its connection was up is uncertain"
@@ -867,7 +867,11 @@ runs = ["harness-admission"]
 file = "crates/cf-harness/src/codex/channel/send.rs"
 find = '''
         Some(Err(failed)) if failed == NOT_ADMITTED => {
-            return Answer::zero_bytes("failed-with-zero-bytes", Some(failed));
+            return if host.expired.get() {
+                Answer::expired()
+            } else {
+                Answer::zero_bytes("failed-with-zero-bytes", Some(failed))
+            };
         }'''
 replace = ""
 

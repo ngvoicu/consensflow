@@ -251,14 +251,23 @@ fn feature_checks_follow_each_landing_in_get_and_list_and_respect_the_gate() -> 
             _ => false,
         }
     }
-    let rig = Rig::start(rig_config())?;
+    #[allow(clippy::disallowed_methods)] // Find the machine's git for this rig's PATH.
+    let path = std::env::var_os("PATH").expect("PATH");
+    let git_dir = std::env::split_paths(&path)
+        .find(|folder| {
+            folder
+                .join(if cfg!(windows) { "git.exe" } else { "git" })
+                .is_file()
+        })
+        .expect("git on PATH");
+    let rig = Rig::start(rig_config().also_on_path(&git_dir))?;
     git(rig.workspace(), &["init"]);
     git(rig.workspace(), &["config", "user.name", "Rig Test"]);
     git(
         rig.workspace(),
         &["config", "user.email", "rig@example.invalid"],
     );
-    std::fs::write(rig.workspace().join("start.txt"), "base\n").expect("base");
+    cf_e2e::door::write(rig.workspace().join("start.txt"), "base\n")?;
     git(rig.workspace(), &["add", "start.txt"]);
     git(rig.workspace(), &["commit", "-m", "base"]);
     let project = Project::open(&rig, "chief", json!({}))?;
@@ -268,7 +277,9 @@ fn feature_checks_follow_each_landing_in_get_and_list_and_respect_the_gate() -> 
     let home = rig.home();
     let root = rig.close_keeping_the_root()?;
     add_leads(&home, id, &[("claude-code", "fake-chief")])?;
-    let rig = resumed(root, id)?;
+    let rig = Rig::start(rig_config().also_on_path(git_dir).existing_root(root))?;
+    let resumed = rig.page("project.resume", json!({ "project": id }))?;
+    assert_eq!(resumed["ok"], true, "{resumed}");
     let project = Project::new(&rig, id);
     received(&rig, &project, "lead-1")?;
     rests(&rig, &project, "lead-1")?;
@@ -286,10 +297,10 @@ fn feature_checks_follow_each_landing_in_get_and_list_and_respect_the_gate() -> 
     let folder = PathBuf::from(
         view["feature"]["copy"]["folder"]
             .as_str()
-            .expect("feature copy"),
+            .unwrap_or_else(|| panic!("feature copy: {view}")),
     );
     let land = |name: &str| {
-        std::fs::write(folder.join("feature.txt"), name).expect("write change");
+        cf_e2e::door::write(folder.join("feature.txt"), name).expect("write change");
         git(&folder, &["add", "feature.txt"]);
         git(&folder, &["commit", "-m", name]);
         let head = git(&folder, &["rev-parse", "HEAD"]);

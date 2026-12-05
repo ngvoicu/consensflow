@@ -175,7 +175,7 @@ impl Shared {
                 Asked::Answered(answer) => answer,
                 Asked::NotSent => return Err(Refusal::NotSent),
                 Asked::Unanswered if now_ms() >= expires_at => return Err(Refusal::Unanswered),
-                Asked::Unanswered => return Err(Refusal::Lost),
+                Asked::Unanswered | Asked::Lost => return Err(Refusal::Lost),
             };
             match read(&asked, &answer) {
                 Read::Not(why) => return Err(Refusal::Not { thread: asked, why }),

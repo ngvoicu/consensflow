@@ -409,20 +409,6 @@ find = '''of.vacation_since.is_none().then_some(())?;'''
 replace = '''let _ = of.vacation_since;'''
 
 [[plant]]
-name = "bkv engine: the giver is told again at every pick"
-meant = "a_task_released_and_taken_again_by_a_backup_is_told_to_its_giver_once"
-runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "backups::"]]
-[[plant.edit]]
-file = "crates/cf-engine/src/scheduler.rs"
-find = '''            .insert(task.id, project.id)
-            .is_some()
-        {'''
-replace = '''            .insert(task.id, project.id)
-            .is_some()
-            && false
-        {'''
-
-[[plant]]
 name = "bkv engine: the wait leaves out why a backup rests"
 meant = "a_backup_on_vacation_takes_no_task_and_the_wait_says_so"
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "vacation::"]]
@@ -632,18 +618,16 @@ meant = "a_task_by_name_a_follow_up_and_a_paused_task_stay_with_their_member"
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "backup_rule::"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/scheduler.rs"
-find = '''                    if task.pool.is_none()
-                        || self
-                            .seams
-                            .ledger
-                            .borrow()
-                            .check_release(project.id, task.number)
-                            .is_err()
-                    {
-                        continue;
-                    }
-'''
-replace = ''''''
+find = '''                    if task.pool.is_none() {'''
+replace = '''                    if false && task.pool.is_none() {'''
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/giving.rs"
+find = '''    if task.pool.is_none() {'''
+replace = '''    if false && task.pool.is_none() {'''
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/giving.rs"
+find = '''        && task.pool.as_ref().is_some_and(|pool| roles.contains(pool))'''
+replace = '''        && task.pool.as_ref().is_none_or(|pool| roles.contains(pool))'''
 
 [[plant]]
 name = "bkv engine: rule: a member on Vacation hands its work on"
@@ -699,8 +683,8 @@ meant = "with_the_backup_out_too_the_task_waits_and_goes_to_the_backup_when_it_i
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "backup_rule::"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/scheduler.rs"
-find = '''.filter(|backup| self.not_free(&Seat::of_backup(backup)).is_none())'''
-replace = '''.filter(|_| true)'''
+find = '''let backup_free = self.not_free(&Seat::of_backup(backup)).is_none();'''
+replace = '''let backup_free = true;'''
 
 [[plant]]
 name = "bkv engine: rule: an edit is no failure"
@@ -749,12 +733,112 @@ replace = '''.is_some_and(|tries| *tries < 0)'''
 
 [[plant]]
 name = "bkv engine: rule: the move tells its giver twice"
-meant = "the_giver_is_told_once_in_one_line_when_a_task_moves_to_the_backup"
+meant = "the_task_shows_its_backup_without_a_note_to_the_giver"
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "backup_rule::"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/tasks/giving.rs"
 find = '''release_told(store, project_id, number, because, false, false)'''
 replace = '''release_told(store, project_id, number, because, false, true)'''
+
+[[plant]]
+name = "backup fallback: announce the wait before moving"
+meant = "a_refusal_with_a_free_backup_neither_posts_a_wait_nor_clutters_the_inbox"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "backup_rule::a_refusal_with_a_free_backup_neither_posts_a_wait_nor_clutters_the_inbox"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/scheduler.rs"
+find = '''                move_error = self.hand_work_to_backups(project).err();'''
+replace = '''                let _ = project;'''
+
+[[plant]]
+name = "backup fallback: task hides its current backup"
+meant = "a_refusal_with_a_free_backup_neither_posts_a_wait_nor_clutters_the_inbox"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "backup_rule::a_refusal_with_a_free_backup_neither_posts_a_wait_nor_clutters_the_inbox"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/views.rs"
+find = '''WHERE backup.id = coalesce(a.member_id, a.id))) AS aside,'''
+replace = '''WHERE backup.id = coalesce(a.member_id, a.id) AND 0)) AS aside,'''
+
+[[plant]]
+name = "backup fallback: a bound hold omits its backup guidance"
+meant = "a_bound_follow_up_names_the_backup_and_explains_the_context_tradeoff"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "backup_rule::a_bound_follow_up_names_the_backup_and_explains_the_context_tradeoff"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/holds.rs"
+find = '''super::bound_backup_guidance(note.number, note.backup)'''
+replace = '''String::new()'''
+
+[[plant]]
+name = "backup fallback: guidance breaks the identity of a hold"
+meant = "a_bound_hold_keeps_its_identity_when_backup_guidance_is_added"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--lib", "a_bound_hold_keeps_its_identity_when_backup_guidance_is_added"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/holds.rs"
+find = '''    body.split_once("\n\nIts configured backup ")
+        .map_or(body, |(line, _)| line)'''
+replace = '''    body'''
+
+[[plant]]
+name = "backup fallback: a later backup does not explain the held follow-up"
+meant = "a_backup_added_after_a_follow_up_is_held_is_named_once_without_moving_it"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "backup_rule::a_backup_added_after_a_follow_up_is_held_is_named_once_without_moving_it"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/scheduler.rs"
+find = '''if let Some(id) = noted {'''
+replace = '''if let Some(id) = noted.or(Some(0)) {'''
+
+[[plant]]
+name = "backup fallback: a later backup repeats its explanation"
+meant = "a_backup_added_after_a_follow_up_is_held_is_named_once_without_moving_it"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "backup_rule::a_backup_added_after_a_follow_up_is_held_is_named_once_without_moving_it"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/scheduler.rs"
+find = '''if let Some(id) = noted {'''
+replace = '''if let Some(id) = None::<i64> {'''
+
+[[plant]]
+name = "backup fallback: an earlier hold hides a later one"
+meant = "a_later_hold_can_announce_the_same_backup_again"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "backup_rule::a_later_hold_can_announce_the_same_backup_again"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/ledger/messages.rs"
+find = '''e.id>?2 AND e.kind='message.sent''''
+replace = '''e.id>?2-?2 AND e.kind='message.sent''''
+
+[[plant]]
+name = "backup fallback: a renamed backup keeps the old notice"
+meant = "a_backup_added_after_a_follow_up_is_held_is_named_once_without_moving_it"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "backup_rule::a_backup_added_after_a_follow_up_is_held_is_named_once_without_moving_it"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/ledger/messages.rs"
+find = '''AND instr(body, ?3)>0)'''
+replace = '''AND length(?3)>=0)'''
+
+[[plant]]
+name = "backup fallback: staff omits active hold"
+meant = "staff_exposes_a_current_quota_hold_but_not_an_expired_one"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "staff_exposes_a_current_quota_hold_but_not_an_expired_one"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/staff.rs"
+find = '''row["outUntil"] = json!(until);'''
+replace = '''let _ = until;'''
+
+[[plant]]
+name = "backup fallback: staff omits the account refusal form"
+meant = "staff_exposes_a_live_account_hold_and_its_safe_reason"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "staff_exposes_a_live_account_hold_and_its_safe_reason"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/staff.rs"
+find = '''ledger.hold_form(member.id)?'''
+replace = '''None::<cf_proto::hold::HoldForm>'''
+
+[[plant]]
+name = "backup fallback: staff omits work on a backup"
+meant = "staff_shows_work_currently_assigned_to_a_backup"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "staff_shows_work_currently_assigned_to_a_backup"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/staff.rs"
+find = '''row["backupTasks"] = json!(tasks);'''
+replace = '''let _ = tasks;'''
 
 [[plant]]
 name = "bkv ledger: a roles write that names the roles it read is not held to them"

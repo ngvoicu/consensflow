@@ -241,6 +241,87 @@ fn told(w: &World, conversation: i64) -> Option<String> {
 }
 
 #[test]
+fn a_held_receipt_survives_reopen_and_only_the_recipients_inbox_read_settles_it() {
+    let mut w = world();
+    let (_, question) = asked(&mut w);
+    w.begin(question.id);
+    w.ledger.note_handed_once(question.id, true).unwrap();
+    assert!(w.ledger.hold_for_receipt(question.id).unwrap());
+    w.edit(|_| {});
+    assert_eq!(reads(&mut w, "zeus", &[question.id], Read::Inbox), 0);
+    assert_eq!(reads(&mut w, "chief", &[question.id], Read::Task), 0);
+    assert_eq!(w.states(&[question.id]), ["delivering"]);
+    assert_eq!(reads(&mut w, "chief", &[question.id], Read::Inbox), 1);
+    assert_eq!(w.states(&[question.id]), ["read"]);
+    assert_eq!(w.receipt(question.id), json!({"read": "inbox"}));
+}
+
+#[test]
+fn an_uncertain_handoff_does_not_release_the_queue_on_an_inbox_read() {
+    let mut w = world();
+    let (_, question) = asked(&mut w);
+    w.begin(question.id);
+    w.ledger.note_handed_once(question.id, false).unwrap();
+    assert_eq!(reads(&mut w, "chief", &[question.id], Read::Inbox), 0);
+    w.edit(|_| {});
+    assert!(!w.ledger.hold_for_receipt(question.id).unwrap());
+    assert_eq!(w.states(&[question.id]), ["delivering"]);
+}
+
+#[test]
+fn an_early_read_before_the_receipt_hold_is_not_settled_by_the_hold() {
+    let mut w = world();
+    let (_, question) = asked(&mut w);
+    w.begin(question.id);
+    w.ledger.note_handed_once(question.id, true).unwrap();
+    assert_eq!(reads(&mut w, "chief", &[question.id], Read::Inbox), 0);
+    assert!(w.ledger.hold_for_receipt(question.id).unwrap());
+    assert_eq!(w.states(&[question.id]), ["delivering"]);
+    assert_eq!(reads(&mut w, "chief", &[question.id], Read::Inbox), 1);
+    assert_eq!(w.states(&[question.id]), ["read"]);
+}
+
+#[test]
+fn a_role_read_after_a_receipt_hold_still_waits_for_paste_proof() {
+    let mut w = world();
+    let (conversation, note) = role_on_its_way(&mut w, "the long role");
+    w.ledger.note_handed_once(note.id, true).unwrap();
+    assert!(w.ledger.hold_for_receipt(note.id).unwrap());
+    assert_eq!(reads(&mut w, "chief", &[note.id], Read::Inbox), 0);
+    assert_eq!(w.states(&[note.id]), ["delivering"]);
+    assert_eq!(told(&w, conversation), None);
+    w.confirm(note.id);
+    assert_eq!(w.states(&[note.id]), ["read"]);
+    assert_eq!(told(&w, conversation).as_deref(), Some("the long role"));
+}
+
+#[test]
+fn a_new_delivery_does_not_inherit_the_previous_attempts_receipt_hold() {
+    let mut w = world();
+    let (_, question) = asked(&mut w);
+    w.begin(question.id);
+    w.ledger.note_handed_once(question.id, true).unwrap();
+    assert!(w.ledger.hold_for_receipt(question.id).unwrap());
+    w.ledger
+        .retry_delivery(question.id, "window changed", false)
+        .unwrap();
+    w.begin(question.id);
+    assert_eq!(reads(&mut w, "chief", &[question.id], Read::Inbox), 0);
+    assert_eq!(w.states(&[question.id]), ["delivering"]);
+}
+
+#[test]
+fn a_task_brief_read_after_a_receipt_hold_still_waits_for_paste_proof() {
+    let mut w = world();
+    let brief = w.give("zeus", "Parser").message.unwrap();
+    w.begin(brief.id);
+    w.ledger.note_handed_once(brief.id, true).unwrap();
+    assert!(w.ledger.hold_for_receipt(brief.id).unwrap());
+    assert_eq!(reads(&mut w, "zeus", &[brief.id], Read::Inbox), 0);
+    assert_eq!(w.states(&[brief.id]), ["delivering"]);
+}
+
+#[test]
 fn a_role_delivered_and_then_read_in_the_inbox_is_read_and_recorded_as_told_in_one_write() {
     let mut w = world();
     let (conversation, note) = role_delivered(&mut w, "the long role");
