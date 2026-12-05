@@ -1,0 +1,70 @@
+# The claim and native delivery have separate clocks, and an uncertain
+# broker result keeps its safe diagnostic through the channel and dispatcher.
+
+[run]
+codex-handover = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "codex::channel::send::tests"]
+codex-handover-engine = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_first_briefs_uncertain_codex_handover_is_recorded_without_its_text"]
+codex-handover-broker = ["cargo", "test", "--offline", "-p", "cf-codex-session", "broker::tests::delivery::a_queue_codex_refuses_is_not_asked_again_and_the_delivery_is_uncertain"]
+
+[[plant]]
+name = "codex uncertain handover: the pane claim consumes the broker budget"
+meant = "a_slow_pane_claim_does_not_spend_the_brokers_delivery_budget"
+runs = ["codex-handover"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/codex/channel/send.rs"
+find = '''    let claimed = claim(target.host, target.pane).await;'''
+replace = '''    let deadline = time.wall_ms().saturating_add(DEADLINE_MS);
+    let claimed = claim(target.host, target.pane).await;'''
+
+[[plant.edit]]
+file = "crates/cf-harness/src/codex/channel/send.rs"
+find = '''    // Claim has the pane host's own bound. Its wait must not consume the
+    // separate budget in which the broker may admit the message.
+    let deadline = time.wall_ms().saturating_add(DEADLINE_MS);'''
+replace = '''    // The deadline began before the claim.'''
+
+[[plant]]
+name = "codex uncertain handover: the broker cause is discarded"
+meant = "a_broker_rpc_error_reports_its_safe_structured_cause_without_secret_text"
+runs = ["codex-handover"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/codex/channel/send.rs"
+find = '''                    .map_or_else(invalid, Self::diagnostic)'''
+replace = '''                    .map_or_else(invalid, |_| Self::uncertain("native-queue-admission"))'''
+
+[[plant]]
+name = "codex uncertain handover: the daemon never logs the cause"
+meant = "a_first_briefs_uncertain_codex_handover_is_recorded_without_its_text"
+runs = ["codex-handover-engine"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/deliveries.rs"
+find = '''                self.seams.log.warn(&format!(
+                    "m-{message} Codex handover uncertain: {}",
+                    cause.description()
+                ));'''
+replace = '''                let _ = cause.description();'''
+
+[[plant]]
+name = "codex uncertain handover: a queue refusal loses its RPC code"
+meant = "a_queue_codex_refuses_is_not_asked_again_and_the_delivery_is_uncertain"
+runs = ["codex-handover-broker"]
+
+[[plant.edit]]
+file = "crates/cf-codex-session/src/broker/delivery.rs"
+find = '''                    code,
+                    elapsed_ms:'''
+replace = '''                    code: code.filter(|_| false),
+                    elapsed_ms:'''
+
+[[plant]]
+name = "codex uncertain handover: reply grace allows a late request"
+meant = "a_connection_that_opens_after_the_broker_deadline_is_not_handed_over"
+runs = ["codex-handover"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/codex/channel/send.rs"
+find = '''        if self.time.wall_ms() >= self.deadline {'''
+replace = '''        if self.time.wall_ms() >= self.deadline && false {'''

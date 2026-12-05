@@ -354,6 +354,13 @@ mod tests {
         "            .then_some(OFFER_CLOSES_AFTER_S);\n",
     );
 
+    /// What T-2533 (leads step 17b) added to `shared/trust.rs`: `in_a_repository`, which only
+    /// Claude Code's answer to "Adding a new directory" reads, and a test of `trusts` in a git
+    /// worktree. Nothing the corpus borrows reads either; each is taken out again, where it was
+    /// added, before the file is hashed.
+    const T2533_IN_A_REPOSITORY: &str = "/// Whether `folder` or a folder above it holds a `.git`, a file or a folder, as the folder is\n/// given or as the system names it: a yes to Claude Code's \"Adding a new directory\" for it lets\n/// that repository's git settings run, so it is the person's, as a project's folder whose\n/// repository's root is above it is ([`trusts`]).\npub(crate) fn in_a_repository(folder: &str) -> bool {\n    let real = real_path(folder).ok();\n    [Some(folder.to_owned()), real]\n        .into_iter()\n        .flatten()\n        .any(|named| {\n            Path::new(&named)\n                .ancestors()\n                .any(|above| above.join(\".git\").symlink_metadata().is_ok())\n        })\n}\n\n";
+    const T2533_WORKTREE_TEST: &str = "    /// Git run in `folder`, which must succeed.\n    #[allow(clippy::disallowed_methods)] // The test's own git, which ends of itself.\n    fn git(folder: &Path, args: &[&str]) {\n        let ran = std::process::Command::new(\"git\")\n            .args([\n                \"-c\",\n                \"user.name=t\",\n                \"-c\",\n                \"user.email=t@t\",\n                \"-c\",\n                \"core.hooksPath=\",\n            ])\n            .args(args)\n            .current_dir(folder)\n            .output()\n            .unwrap();\n        assert!(\n            ran.status.success(),\n            \"git {args:?}: {}\",\n            String::from_utf8_lossy(&ran.stderr)\n        );\n    }\n\n    #[test]\n    fn a_copy_git_made_beside_the_project_trusts_the_projects_folder_and_is_not_inside_it() {\n        // What ConsensFlow's engine answers a copy's question by (D1a decision 21): Claude Code\n        // keeps a yes in a linked worktree for the checkout it belongs to, the project's folder,\n        // as the system names it, Windows's long and short names alike.\n        let home = tempfile::tempdir().unwrap();\n        let project = made(home.path(), \"app\");\n        git(Path::new(&project), &[\"init\", \"-q\", \"-b\", \"main\"]);\n        fs::write(Path::new(&project).join(\"README.md\"), \"a project\\n\").unwrap();\n        git(Path::new(&project), &[\"add\", \"-A\"]);\n        git(Path::new(&project), &[\"commit\", \"-qm\", \"first\"]);\n        let copy = home.path().join(\"copies\").join(\"app\");\n        git(\n            Path::new(&project),\n            &[\n                \"worktree\",\n                \"add\",\n                \"-q\",\n                \"-b\",\n                \"cf/T-1\",\n                &copy.to_string_lossy(),\n            ],\n        );\n        let trusted = trusts(&copy.to_string_lossy());\n        assert_eq!(trusted.folder, project);\n        assert!(!trusted.inside, \"a copy is outside the project's folder\");\n        let below = made(&copy, \"src\");\n        assert_eq!(trusts(&below).folder, project);\n    }\n\n";
+
     /// What T-1423 added to `muse/window.rs`: the look a window gives before its session is
     /// known says no delivery began (`Observed::begun`, a field the contract gained). Nothing
     /// the corpus borrows reads it; the line is taken out again before the file is hashed.
@@ -397,6 +404,9 @@ mod tests {
                 .replace(T1399_ADVISOR_OFF, "")
                 .replace(T1444_SUGGESTION_OFF, "")
                 .replace(T1595_CLOSING.0, T1595_CLOSING.1)
+        } else if file == "shared/trust.rs" {
+            text.replacen(T2533_IN_A_REPOSITORY, "", 1)
+                .replacen(T2533_WORKTREE_TEST, "", 1)
         } else if file == "muse/window.rs" {
             text.replacen(T1423_BEGUN, "", 1)
                 .replacen(T1927_TAKES_WORDS, "", 1)

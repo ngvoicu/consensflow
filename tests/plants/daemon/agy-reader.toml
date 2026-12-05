@@ -15,6 +15,59 @@ agy-dispatcher = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "di
 agy-launch = ["cargo", "test", "--offline", "-p", "cf-harness", "--test", "launch", "agy::"]
 
 [[plant]]
+name = "agy reader: a child agent changes the window conversation"
+meant = "a_child_conversations_stop_does_not_switch_the_window"
+runs = ["agy-window"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/window.rs"
+find = '''            if root.is_some_and(|root| root != id) {
+                return None;
+            }'''
+replace = '''            let _ = root;'''
+
+[[plant]]
+name = "agy reader: a held coordinator message tells the worker's task to be cancelled"
+meant = "field_a_held_task_note_to_the_chief_does_not_recommend_cancelling_the_workers_task"
+runs = ["agy-dispatcher"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/arrival.rs"
+find = '''        let way = if !message.recipient_seat().coordinates()
+            && task
+                .as_ref()
+                .is_some_and(|task| task.assignee.as_deref() == Some(message.recipient.as_str()))
+        {'''
+replace = '''        let way = if message.task_number.is_some() {'''
+
+[[plant]]
+name = "agy reader: an unmatched coordinator stop tells a task to be cancelled"
+meant = "one_unmatched_stop_is_told_once_across_later_turns_and_a_close_and_resume"
+runs = ["agy-dispatcher"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/arrival.rs"
+find = '''        let worker_task = !participant.seat().coordinates()
+            && task.as_ref().is_some_and(|thread| {
+                thread.task.assignee.as_deref() == Some(participant.handle.as_str())
+            });'''
+replace = '''        let worker_task = true;'''
+
+[[plant]]
+name = "agy reader: a held one-shot handoff cannot be settled by an inbox read"
+meant = "field_a_completed_handoff_read_does_not_depend_on_a_later_pane_snapshot"
+runs = ["agy-dispatcher"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/arrival.rs"
+find = '''            self.seams
+                .ledger
+                .borrow_mut()
+                .hold_for_receipt(message.id)?;
+'''
+replace = ''''''
+
+[[plant]]
 name = "agy reader: a Stop that says agy continues ends a turn"
 meant = "only_a_stop_that_names_the_turns_message_in_this_conversation_ends_it"
 runs = ["agy-record"]
@@ -357,9 +410,8 @@ runs = ["agy-dispatcher"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/arrival.rs"
-find = '''        if delivering.receipt_told || self.now() - delivering.since <= self.seams.limits.arrival_ms
-        {'''
-replace = '''        if self.now() - delivering.since <= self.seams.limits.arrival_ms {'''
+find = '''        if !delivering.receipt_told {'''
+replace = '''        if true {'''
 
 [[plant]]
 name = "agy reader: the chief is never told of a delivery with no receipt"
@@ -590,8 +642,8 @@ runs = ["agy-dispatcher"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/deliveries.rs"
-find = '''.note_handed_once(message)'''
-replace = '''.note_handed_once(i64::MAX)'''
+find = '''.note_handed_once(message, matches!(handed, Ok(Admission::Admitted { .. })))'''
+replace = '''.note_handed_once(i64::MAX, matches!(handed, Ok(Admission::Admitted { .. })))'''
 
 [[plant]]
 name = "agy reader: an unreadable record holds the no-receipt note back"
@@ -602,11 +654,11 @@ runs = ["agy-dispatcher"]
 file = "crates/cf-engine/src/arrival.rs"
 find = '''            self.unknown(record, "its record could not be read");
         }
-        if delivering.receipt_told'''
+        if self.now() - delivering.since'''
 replace = '''            self.unknown(record, "its record could not be read");
             return Ok(());
         }
-        if delivering.receipt_told'''
+        if self.now() - delivering.since'''
 
 [[plant]]
 name = "agy reader: an unmatched Stop is told again whatever the ledger holds"

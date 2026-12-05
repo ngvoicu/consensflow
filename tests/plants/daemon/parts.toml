@@ -88,10 +88,13 @@ runs = ["daemon-lib-host"]
 
 [[plant.edit]]
 file = "crates/cf-daemon/src/host.rs"
-find = "    BridgeBuilder::new(Role::Daemon).after_read(move || spawn.drain())"
+find = '''    BridgeBuilder::new(Role::Daemon)
+        .max_frame_bytes(cf_proto::bridge::HOST_DAEMON_MAX_FRAME_BYTES)
+        .after_read(move || spawn.drain())'''
 replace = '''
     drop(spawn);
-    BridgeBuilder::new(Role::Daemon)'''
+    BridgeBuilder::new(Role::Daemon)
+        .max_frame_bytes(cf_proto::bridge::HOST_DAEMON_MAX_FRAME_BYTES)'''
 
 [[plant]]
 name = "seams: a window is not told its participant"

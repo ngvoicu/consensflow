@@ -593,3 +593,45 @@ fn a_stop_in_the_middle_of_a_landing_is_told_once_to_the_person_and_the_owner_an
 fn state_of(world: &World, number: i64) -> String {
     world.thread(number).task.state
 }
+
+#[test]
+fn idle_retirement_preserves_a_held_and_approved_landing() {
+    let mut world = world_gated(true);
+    let (number, copy) = feature(&mut world);
+    world
+        .ledger
+        .looked(world.project, number, LEAD, &look("x1"))
+        .unwrap();
+    let LandingPlan::Held { message } = world
+        .ledger
+        .begin_landing(world.project, number, LEAD, false)
+        .unwrap()
+    else {
+        panic!("held")
+    };
+    assert_eq!(world.ledger.retire_idle_sessions(&[]).unwrap(), 0);
+    let proposal: i64 = world
+        .ledger
+        .sqlite()
+        .query_row(
+            "SELECT count(*) FROM landing_proposal WHERE message_id = ?",
+            [message.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(proposal, 1);
+    world.ledger.approve_landing(message.id, "human").unwrap();
+    assert_eq!(world.ledger.retire_idle_sessions(&[]).unwrap(), 0);
+    let db = world.ledger.sqlite();
+    let attempt: i64 = db
+        .query_row(
+            "SELECT count(*) FROM landing_attempt WHERE copy_id = ?",
+            [copy],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(attempt, 1);
+    let active_owner: i64 = db.query_row("SELECT count(*) FROM participant WHERE project_id = ? AND handle = ? AND member_id IS NULL AND left_at IS NULL", rusqlite::params![world.project, LEAD], |r| r.get(0)).unwrap();
+    assert_eq!(active_owner, 1);
+    assert_eq!(mark(&world, copy).0.as_deref(), Some("land"));
+}

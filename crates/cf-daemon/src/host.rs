@@ -396,7 +396,9 @@ fn killed(answer: &Value) -> Killed {
 /// engine's turns a frame began is over before the next read is handled.
 pub fn daemon_bridge(spawn: &Rc<DaemonSpawn>) -> BridgeBuilder {
     let spawn = Rc::clone(spawn);
-    BridgeBuilder::new(Role::Daemon).after_read(move || spawn.drain())
+    BridgeBuilder::new(Role::Daemon)
+        .max_frame_bytes(cf_proto::bridge::HOST_DAEMON_MAX_FRAME_BYTES)
+        .after_read(move || spawn.drain())
 }
 
 /// The host's `pane.exit` events, told to `exited` where each is read, in the

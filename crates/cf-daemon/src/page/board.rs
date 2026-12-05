@@ -27,6 +27,11 @@ pub(super) async fn get(page: &Page, body: Body<'_>) -> Result<Fields, Said> {
         .map(|found| page.engine.backup_ready(found))
         .transpose()?
         .unwrap_or_default();
+    let untaken = project
+        .as_ref()
+        .map(|found| page.engine.untaken_for_board(found))
+        .transpose()?
+        .unwrap_or_default();
     let participants = project.map(|found| found.participants).unwrap_or_default();
     for (lane, drawn) in board.lanes.iter().zip(lanes) {
         let Some(fields) = drawn.as_object_mut() else {
@@ -66,8 +71,8 @@ pub(super) async fn get(page: &Page, body: Body<'_>) -> Result<Fields, Said> {
             fields.insert("resumeWait".to_owned(), wait);
         }
         // A message its window has not taken for long: the card says so, and the way on.
-        if let Some(untaken) = page.engine.untaken(id)? {
-            fields.insert("untaken".to_owned(), untaken);
+        if let Some(untaken) = untaken.get(&id) {
+            fields.insert("untaken".to_owned(), untaken.clone());
         }
         // A member out for its busy model, which no press ends: the page says so, and offers
         // no button, for the member's lane and its sessions' alike.
