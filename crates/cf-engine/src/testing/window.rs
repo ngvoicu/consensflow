@@ -36,6 +36,10 @@ pub const TRUST_PROMPT: &str = "Ready for work (a test's prompt)";
 /// names the question's choices without asking it: a conversation that quotes them.
 pub const TRUST_UNPLACED: &str = "Do you trust this folder? (a test's question, its choice lost)";
 pub const TRUST_QUOTED: &str = "Yes, I trust this folder / No, exit (a test's quote of them)";
+/// The question of a folder's grants ([`Question::Grants`]) and the dialog of new servers of
+/// `.mcp.json` ([`Question::Servers`]), each its choice placed.
+pub const TRUST_GRANTS: &str = "Let this folder's settings apply? (a test's question of grants)";
+pub const TRUST_SERVERS: &str = "Use this MCP server? (a test's dialog of servers)";
 /// The line a test window's screen shows while its harness compacts its conversation.
 pub const COMPACTING: &str = "• Compacting the conversation (a test's compaction)";
 /// The question of the one dialog on a test window's list of safe declines, as Claude Code's
@@ -73,9 +77,20 @@ impl FakeWindow {
         seam: String,
         launch: String,
         session: String,
+        directory: &str,
         fake: Rc<FakeAdapter>,
     ) -> Self {
-        let trusts = fake.trusts.borrow().clone();
+        let trusts = fake.trusts.borrow().clone().map(|trusts| {
+            if fake.trusts_own_folder.get() {
+                let named = fake.trusts_own_folder_as.get();
+                Trusts {
+                    folder: named.map_or_else(|| directory.to_owned(), |named| named(directory)),
+                    ..trusts
+                }
+            } else {
+                trusts
+            }
+        });
         Self {
             harness,
             seam,
@@ -140,6 +155,10 @@ impl Window for FakeWindow {
         self.trusts.as_ref()?;
         if holds(screen, "synthetic added directory") && !screen.iter().any(|line| line == "---") {
             Some(Question::Added(Some(b"\x1b[B")))
+        } else if holds(screen, TRUST_GRANTS) {
+            Some(Question::Grants(Some(b"\x1b[B")))
+        } else if holds(screen, TRUST_SERVERS) {
+            Some(Question::Servers(Some(b"\x1b[B")))
         } else if holds(screen, TRUST_QUESTION) {
             Some(Question::Toward(b"\x1b[B"))
         } else if holds(screen, TRUST_UNPLACED) {

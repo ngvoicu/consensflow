@@ -386,6 +386,16 @@ impl Dispatcher {
         let Some(trusts) = window.trusts().cloned() else {
             return Ok(());
         };
+        // A window in a copy of the project is trusted as the project is, and no wider (D1a
+        // decision 21): what its adapter said of the copy's folder gives way to the engine's rule.
+        let copy = self.in_copy(project, participant, &trusts.folder).await?;
+        let trusts = match &copy {
+            Some(copy) => Trusts {
+                inside: copy.as_project,
+                ..trusts
+            },
+            None => trusts,
+        };
         // What the folder says before any key goes into the dialog, read off the engine's
         // thread (T-2232).
         let chosen = window.servers_chosen().await;
@@ -396,7 +406,7 @@ impl Dispatcher {
             participant,
             pane,
             window,
-            (trusts, chosen),
+            (trusts, chosen, copy.map(|copy| copy.folder)),
         );
         let ended = loop {
             // A window no longer the record's ends the watch as any other: what it was

@@ -223,3 +223,227 @@ builds = true
 file = "crates/cf-ledger/src/staff/sessions.rs"
 find = '''"@{}'s window holds T-{held}, {state}: {free_it}, before {door}",'''
 replace = '''"@{} is still on its work: wait for its result, or open the task for its tier",'''
+
+# T-2563: retirement must never lose a board task, pending work, or an open window.
+[[plant]]
+name = "idle retirement: taken-back task loses its session"
+meant = "idle_retirement_keeps_a_session_whose_task_was_taken_back"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "idle_retirement_keeps_a_session_whose_task_was_taken_back"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/staff/sessions.rs"
+find = "               AND EXISTS (SELECT 1 FROM task t WHERE t.assignee_id = p.id AND t.deleted_at IS NOT NULL)\n"
+replace = ""
+
+[[plant]]
+name = "idle retirement: a finished board card does not keep its session"
+meant = "idle_retirement_respects_work_messages_questions_and_open_windows"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "idle_retirement_respects_work_messages_questions_and_open_windows"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/staff/sessions.rs"
+find = "               AND NOT EXISTS (SELECT 1 FROM task t WHERE t.assignee_id = p.id AND t.deleted_at IS NULL)\n"
+replace = ""
+
+[[plant]]
+name = "idle retirement: pending tasks do not keep their session"
+meant = "idle_retirement_respects_work_messages_questions_and_open_windows"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "idle_retirement_respects_work_messages_questions_and_open_windows"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/staff/sessions.rs"
+find = "               AND NOT EXISTS (SELECT 1 FROM task t WHERE t.assignee_id = p.id\n                   AND t.state IN ('open','queued','working','waiting','paused','done'))\n"
+replace = ""
+
+[[plant]]
+name = "idle retirement: pending messages do not keep their session"
+meant = "idle_retirement_respects_work_messages_questions_and_open_windows"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "idle_retirement_respects_work_messages_questions_and_open_windows"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/staff/sessions.rs"
+find = "               AND NOT EXISTS (SELECT 1 FROM message m WHERE m.recipient_id = p.id\n                   AND m.state IN ('queued','delivering','gated'))\n"
+replace = ""
+
+[[plant]]
+name = "idle retirement: an open question does not keep its session"
+meant = "idle_retirement_respects_work_messages_questions_and_open_windows"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "idle_retirement_respects_work_messages_questions_and_open_windows"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/staff/sessions.rs"
+find = "               AND NOT EXISTS (SELECT 1 FROM question_holding h WHERE h.participant_id = p.id AND h.closed = 0)\n"
+replace = ""
+
+[[plant]]
+name = "idle retirement: a busy copy does not keep its session"
+meant = "idle_retirement_keeps_a_busy_copy"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "idle_retirement_keeps_a_busy_copy"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/staff/sessions.rs"
+find = "               AND NOT EXISTS (SELECT 1 FROM copy c WHERE c.id = p.copy_id AND c.busy IS NOT NULL)"
+replace = ""
+
+[[plant]]
+name = "idle retirement: an open window does not keep its session"
+meant = "deleting_the_last_card_keeps_an_open_window_until_it_exits"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "deleting_the_last_card_keeps_an_open_window_until_it_exits"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = '''.retire_idle_sessions_with_ids(&protected)?;'''
+replace = '''.retire_idle_sessions_with_ids(&[])?;'''
+
+[[plant]]
+name = "idle retirement: startup leaves empty sessions"
+meant = "start_retires_finished_sessions_before_the_first_board_read"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "start_retires_finished_sessions_before_the_first_board_read"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/start.rs"
+find = '''    ledger
+        .borrow_mut()
+        .retire_idle_sessions(&[])
+        .map_err(|failed| at_start(&ledger_file, failed))?;
+'''
+replace = ""
+
+[[plant]]
+name = "idle retirement: window exit does not retire its empty session"
+meant = "deleting_the_last_card_keeps_an_open_window_until_it_exits"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "deleting_the_last_card_keeps_an_open_window_until_it_exits"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = '''.retire_idle_session(record.id)?;'''
+replace = '''.retire_idle_session(-record.id)?;'''
+
+[[plant]]
+name = "idle retirement: projects list includes every session"
+meant = "project_list_does_not_repeat_worker_sessions"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "project_list_does_not_repeat_worker_sessions"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/page/projects.rs"
+find = '    let projects = page.ledger.borrow().projects_without_sessions()?;'
+replace = '    let projects = page.ledger.borrow().projects()?;'
+
+[[plant]]
+name = "idle retirement: a large board recomputes untaken messages for every lane"
+meant = "large_board_fits_the_bridge_and_startup_retirement_heals_old_sessions"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "large_board_fits_the_bridge_and_startup_retirement_heals_old_sessions"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/page/engine.rs"
+find = '        Dispatcher::untaken_for_board(self, project)'
+replace = '''        let mut notices = BTreeMap::new();
+        for participant in &project.participants {
+            if let Some(notice) = Dispatcher::untaken_on(self, participant.id)? {
+                notices.insert(participant.id, notice);
+            }
+        }
+        Ok(notices)'''
+
+[[plant]]
+name = "idle retirement: a retired conversation is closed"
+meant = "a_closed_session_retires_after_its_last_finished_card_is_deleted_and_can_continue"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_closed_session_retires_after_its_last_finished_card_is_deleted_and_can_continue"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/staff/sessions.rs"
+find = '            close_session(store, &session, "finished and idle", true)?;'
+replace = '            close_session(store, &session, "finished and idle", false)?;'
+
+[[plant]]
+name = "idle retirement: a pass never retires an empty session"
+meant = "a_closed_session_retires_after_its_last_finished_card_is_deleted_and_can_continue"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_closed_session_retires_after_its_last_finished_card_is_deleted_and_can_continue"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = '''        let retired = self
+            .seams
+            .ledger
+            .borrow_mut()
+            .retire_idle_sessions_with_ids(&protected)?;'''
+replace = '''        let _ = protected;
+        let retired: Vec<i64> = Vec::new();'''
+
+[[plant]]
+name = "retirement review: an older leaving generation does not protect the session"
+meant = "retirement_review_waits_for_an_older_generations_pending_kill"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "retirement_review_waits_for_an_older_generations_pending_kill"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = '''        records
+            .values()
+            .chain(leaving.iter())
+            .filter(|record| Self::retirement_guarded(record, settling))'''
+replace = '''        records
+            .values()
+            .chain(leaving.iter().filter(|old| settling.is_none_or(|current| current.id != old.id)))
+            .filter(|record| Self::retirement_guarded(record, settling))'''
+
+[[plant]]
+name = "retirement review: exit retirement keeps the pinned record"
+meant = "retirement_review_exit_drops_show_pin_before_two_follow_ups"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "retirement_review_exit_drops_show_pin_before_two_follow_ups"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = '                self.forget_retired(&[record.id]);'
+replace = '                let _ = record.id;'
+
+[[plant]]
+name = "retirement review: pass retirement keeps the pinned record"
+meant = "retirement_review_pass_drops_show_pin_before_two_follow_ups"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "retirement_review_pass_drops_show_pin_before_two_follow_ups"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = '            self.forget_retired(&retired);'
+replace = '            let _ = &retired;'
+
+[[plant]]
+name = "retirement review: forgetting loses the late exit proof"
+meant = "retirement_review_keeps_the_late_exit_proof_for_a_follow_up"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "retirement_review_keeps_the_late_exit_proof_for_a_follow_up"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = '''        if let Some(last) = last {
+            self.left_exits.borrow_mut().insert(id, last);
+        }'''
+replace = '        let _ = last;'
+
+[[plant]]
+name = "retirement review: the ledger forgets to return retired ids"
+meant = "idle_retirement_returned_ids_are_atomic_and_exclude_protected_sessions"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "idle_retirement_returned_ids_are_atomic_and_exclude_protected_sessions"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/staff/sessions.rs"
+find = '            retired.push(id);'
+replace = '            let _ = id;'
+
+
+[[plant]]
+name = "retirement leaving: drop an exited generation with a kill in flight"
+meant = "retirement_leaving_exit_before_kill_then_newer_exit"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "retirement_leaving_exit_before_kill_then_newer_exit"], ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "retirement_leaving_exit_before_kill_then_pass"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = '''        let was_leaving = self
+            .leaving
+            .borrow()
+            .iter()
+            .any(|kept| Rc::ptr_eq(kept, &record));'''
+replace = '''        let was_leaving = self
+            .leaving
+            .borrow()
+            .iter()
+            .any(|kept| Rc::ptr_eq(kept, &record));
+        self.leaving.borrow_mut().retain(|kept| !Rc::ptr_eq(kept, &record));'''
+
+[[plant]]
+name = "retirement leaving: never settle a missing exit after the grace"
+meant = "retirement_leaving_missing_exit_times_out"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "retirement_leaving_missing_exit_times_out"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = '                self.exit_overdue(&record).await?;'
+replace = '                let _ = &record;'
+
+
+[[plant]]
+name = "retirement leaving: a pending killing entry does not protect its generation"
+meant = "retirement_protects_a_kill_without_other_inflight_state"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "retirement_protects_a_kill_without_other_inflight_state"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = '            || !window.killing.is_empty()'
+replace = '            || false'

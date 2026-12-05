@@ -52,12 +52,15 @@ pub(crate) const TASK_SELECT: &str = concat!(
          (SELECT json_group_array(json_object('number', d.number, 'state', d.state))
             FROM (SELECT d.number, d.state FROM task_need n JOIN task d ON d.id = n.needs_id
                   WHERE n.task_id = t.id ORDER BY d.number) d) AS needs,
-         (SELECT json_extract(s.receipt, '$.shown') FROM message s
+         COALESCE((SELECT json_extract(s.receipt, '$.shown') FROM message s
            WHERE s.task_id = t.id AND s.state = 'read' AND s.sender_id IS NULL
              AND s.kind = 'note' AND json_valid(s.receipt)
              AND json_extract(s.receipt, '$.shown') IS NOT NULL
              AND json_extract(s.receipt, '$.over') IS NULL
-           ORDER BY s.id DESC LIMIT 1) AS aside,
+           ORDER BY s.id DESC LIMIT 1),
+           (SELECT 'with @' || backup.handle || ', the backup of @' || owner.handle
+              FROM participant backup JOIN participant owner ON owner.id = backup.backup_of
+             WHERE backup.id = coalesce(a.member_id, a.id))) AS aside,
          (SELECT json_object('kind', r.kind,
                   'which', CASE WHEN t.state = 'paused' THEN t.turn_retries + 1
                                 ELSE max(t.turn_retries, 1) END,

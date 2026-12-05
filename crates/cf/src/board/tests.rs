@@ -1697,6 +1697,38 @@ fn bkv05_staff_says_the_backup_and_each_vacation() {
     assert_eq!(ran.out, "@zeus · worker · standard · Claude Code · on Vacation\n  @hera · backup of @zeus · Codex · gpt-6-astra · on Vacation\n");
 }
 
+#[test]
+fn staff_says_live_quota_and_account_holds() {
+    let members = json!({ "members": [
+        { "handle": "zeus", "roles": ["worker"], "tier": "standard",
+          "harnessName": "Claude Code", "nameApart": false,
+          "outUntil": "2099-01-01T00:00:00Z", "outKind": "quota" },
+        { "handle": "hera", "roles": ["worker"], "tier": "standard",
+          "harnessName": "Codex", "nameApart": false,
+          "outUntil": "9999-12-31T23:59:59.998Z", "outKind": "account",
+          "outForm": { "kind": "billing", "code": "credit_balance_too_low" } }
+    ] });
+    let ran = cf(&["staff"], vec![reply(200, members)]);
+    assert!(
+        ran.out.contains("out of quota until 2099-01-01T00:00:00Z"),
+        "{}",
+        ran.out
+    );
+    assert!(ran.out.contains("account unavailable"), "{}", ran.out);
+    assert!(ran.out.contains("credit_balance_too_low"), "{}", ran.out);
+}
+
+#[test]
+fn staff_says_which_tasks_are_on_a_backup() {
+    let members = json!({ "members": [
+        { "handle": "zeus", "roles": ["worker"], "tier": "standard", "harnessName": "Claude Code", "nameApart": false },
+        { "handle": "hera", "roles": ["worker"], "tier": "standard", "harnessName": "Codex", "nameApart": true,
+          "modelName": "gpt", "backupOf": "zeus", "backupTasks": [1, 3] }
+    ] });
+    let ran = cf(&["staff"], vec![reply(200, members)]);
+    assert!(ran.out.contains("T-1, T-3"), "{}", ran.out);
+}
+
 /// The words of a run's request bodies.
 fn sent(ran: &Ran) -> Vec<Value> {
     ran.asked
@@ -2088,5 +2120,26 @@ fn cf_feature_open_names_its_folder_branch_and_what_was_carried_into_it() {
         ),
         "{}",
         ran.out
+    );
+}
+
+#[test]
+fn whoami_names_the_copy_a_window_works_in_beside_the_projects_folder() {
+    let ran = cf(
+        &["whoami"],
+        vec![reply(
+            200,
+            json!({
+                "project": { "name": "app", "directory": "/work/app" },
+                "participant": { "handle": "zeus-tidy-reef", "role": "worker" },
+                "copy": { "folder": "/copies/1-abcdef/app", "branch": "cf/T-3" },
+                "task": { "number": 3, "title": "Parser" },
+            }),
+        )],
+    );
+    assert_eq!(ran.code.unwrap(), 0, "{}", ran.err);
+    assert_eq!(
+        ran.out,
+        "@zeus-tidy-reef (worker) in project app, on T-3: Parser; working in /copies/1-abcdef/app on branch cf/T-3, a copy of the project's folder /work/app\n"
     );
 }

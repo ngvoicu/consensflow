@@ -71,6 +71,11 @@ enum Next {
 }
 
 impl Dispatcher {
+    /// A retired session's next window starts with no slow-step history.
+    pub(crate) fn forget_slow_step(&self, participant: i64) {
+        self.steps.slow.borrow_mut().remove(&participant);
+    }
+
     /// Waits for `steps` [`STEP_WAIT`] at most, and answers the first failure as it
     /// comes; what is still going on then goes on apart ([`Dispatcher::go_on_without`]).
     pub(crate) async fn wait_for_steps(

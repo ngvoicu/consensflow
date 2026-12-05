@@ -168,3 +168,43 @@ async fn the_page_is_refused_a_failed_task_a_task_needs_in_the_ledgers_words_and
         })
         .await;
 }
+
+#[tokio::test]
+async fn deleting_the_last_finished_card_wakes_retirement_of_its_closed_session() {
+    LocalSet::new()
+        .run_until(async {
+            let (_home, env) = home_with("[]");
+            let rig = rig_over(env, None);
+            let (daemon, app) = bridge_pair_over(&rig.spawn);
+            register(&daemon, &rig.page, &rig.spawn);
+            let project = held_for_both(&rig);
+            let session = rig.kit.task(project, 1).task.assignee.unwrap();
+            assert!(rig
+                .kit
+                .project(project)
+                .participants
+                .iter()
+                .any(|p| p.handle == session));
+            let answer = ask(
+                &app,
+                "tasks.delete",
+                json!({"project": project, "tasks": [1]}),
+            )
+            .await;
+            assert_eq!(answer["ok"], true);
+            assert_eq!(
+                rig.kicks.get(),
+                1,
+                "the successful delete wakes the dispatcher"
+            );
+            rig.kit.pass().unwrap();
+            assert!(!rig
+                .kit
+                .project(project)
+                .participants
+                .iter()
+                .any(|p| p.handle == session));
+            assert_eq!(on_board(&app, project).await, [2, 3]);
+        })
+        .await;
+}

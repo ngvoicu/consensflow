@@ -69,3 +69,77 @@ async fn a_task_still_arriving_or_waiting_on_the_board_is_not_in_progress() {
     assert_eq!(said["task"], json!(null));
     assert_eq!(scene.kicks.get(), 0, "a read wakes nothing");
 }
+
+#[tokio::test]
+async fn a_window_in_a_copy_is_told_the_copys_folder_beside_the_projects() {
+    let scene = scene();
+    let (window, folder) = {
+        let mut ledger = scene.context.ledger.borrow_mut();
+        cf_ledger::testing::switch_copies(&ledger, scene.project.id, true);
+        let created = ledger
+            .create_task(
+                scene.project.id,
+                &cf_ledger::NewTask {
+                    from: "chief".to_owned(),
+                    pool: Some("worker".to_owned()),
+                    tier: Some("standard".to_owned()),
+                    body: "In a copy".to_owned(),
+                    ..cf_ledger::NewTask::default()
+                },
+            )
+            .unwrap();
+        let id_of = |ledger: &cf_ledger::Ledger, handle: &str| {
+            ledger
+                .project(scene.project.id)
+                .unwrap()
+                .unwrap()
+                .participants
+                .into_iter()
+                .find(|participant| participant.handle == handle)
+                .unwrap()
+                .id
+        };
+        let zeus = id_of(&ledger, "zeus");
+        ledger
+            .assign_task(scene.project.id, created.task.number, zeus)
+            .unwrap();
+        let session = ledger
+            .task(scene.project.id, created.task.number)
+            .unwrap()
+            .unwrap()
+            .task
+            .assignee
+            .unwrap();
+        let window = id_of(&ledger, &session);
+        let copy = ledger.participant_copy(window).unwrap().expect("its copy");
+        let folder = "/copies/1-abcdef/app".to_owned();
+        ledger
+            .copy_named(
+                copy,
+                &cf_ledger::Named {
+                    folder: folder.clone(),
+                    branch: "cf/T-2".to_owned(),
+                    base: "0".repeat(40),
+                },
+            )
+            .unwrap();
+        ledger.copy_made(copy, &[]).unwrap();
+        (window, folder)
+    };
+    let token = scene
+        .context
+        .credentials
+        .issue(scene.project.id, window)
+        .unwrap();
+    let (status, said) = api(&scene, Method::GET, "/api/whoami", &token, "").await;
+    assert_eq!(status, 200);
+    assert_eq!(said["project"]["directory"], json!("/work/app"));
+    assert_eq!(
+        said["copy"],
+        json!({ "folder": folder, "branch": "cf/T-2" }),
+        "{said}"
+    );
+    // A window in the project's folder is told as before: no copy.
+    let (_, said) = api(&scene, Method::GET, "/api/whoami", &scene.zeus, "").await;
+    assert!(said.get("copy").is_none(), "{said}");
+}

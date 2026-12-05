@@ -61,9 +61,16 @@ fn with(tiers: &Tiers<'_>, number: i64) -> String {
 
 fn went(tiers: &Tiers<'_>) -> Vec<String> {
     tiers
-        .notes("chief")
+        .context
+        .ledger
+        .borrow()
+        .board(tiers.project.id)
+        .unwrap()
+        .lanes
         .into_iter()
-        .filter(|note| note.contains("went to @") && note.contains("the backup of"))
+        .flat_map(|lane| lane.tasks)
+        .filter_map(|task| task.aside)
+        .filter(|aside| aside.contains("the backup of"))
         .collect()
 }
 
@@ -242,7 +249,7 @@ fn a_backup_added_later_takes_waiting_work_for_each_member_failure() {
         }
         assert_eq!(went(&tiers).len(), 2, "{why}: {:?}", tiers.notes("chief"));
         passes(&context, 2);
-        assert_eq!(went(&tiers).len(), 2, "{why}, told once per task");
+        assert_eq!(went(&tiers).len(), 2, "{why}, one route per task");
     }
 }
 
@@ -386,9 +393,264 @@ fn a_working_task_of_a_member_out_of_quota_starts_over_on_its_backup_in_a_fresh_
     assert_eq!(
         went(&tiers).len(),
         1,
-        "told once: {:?}",
+        "one route: {:?}",
         tiers.notes("chief")
     );
+}
+
+#[test]
+fn a_refusal_with_a_free_backup_neither_posts_a_wait_nor_clutters_the_inbox() {
+    let context = Context::new();
+    let tiers = Tiers::new(&context, &["zeus"]);
+    let backup = backed(&context, &tiers, "zeus");
+    tiers.open();
+    passes(&context, 2);
+    let first = tiers.assignee(1);
+    context.adapter.refuse(
+        &first,
+        exhausted(Some(&now(&context)), Some(&soon(&context, 3))),
+    );
+    passes(&context, 4);
+    assert_eq!(with(&tiers, 1), backup.handle);
+    let thread = tiers.task(1);
+    assert!(
+        thread
+            .messages
+            .iter()
+            .all(|m| !m.body.contains("waits with @")),
+        "{:?}",
+        thread.messages
+    );
+    let readable = context
+        .ledger
+        .borrow()
+        .readable_inbox(tiers.id("chief"), 100)
+        .unwrap();
+    assert!(
+        readable.iter().all(|m| !m.body.contains("the backup of")),
+        "{readable:?}"
+    );
+    assert!(
+        thread
+            .task
+            .aside
+            .as_deref()
+            .is_some_and(|s| s.contains(&backup.handle)),
+        "{:?}",
+        thread.task.aside
+    );
+}
+
+#[test]
+fn a_refusal_still_notifies_the_requester_when_the_backup_cannot_take_work() {
+    let context = Context::new();
+    let tiers = Tiers::new(&context, &["zeus"]);
+    let backup = backed(&context, &tiers, "zeus");
+    out(&context, &tiers, &backup.handle, &soon(&context, 4));
+    tiers.open();
+    passes(&context, 2);
+    let session = tiers.assignee(1);
+    context.adapter.refuse(
+        &session,
+        exhausted(Some(&now(&context)), Some(&soon(&context, 3))),
+    );
+    passes(&context, 3);
+    assert_eq!(tiers.assignee(1), session);
+    assert_eq!(tiers.task(1).task.state, "paused");
+    assert!(tiers
+        .notes("chief")
+        .iter()
+        .any(|note| note.contains("T-1 waits with @")));
+}
+
+#[test]
+fn a_bound_follow_up_names_the_backup_and_explains_the_context_tradeoff() {
+    for billing in [false, true] {
+        let context = Context::new();
+        let tiers = Tiers::new(&context, &["zeus"]);
+        let backup = backed(&context, &tiers, "zeus");
+        tiers.open();
+        passes(&context, 2);
+        let session = tiers.assignee(1);
+        context
+            .ledger
+            .borrow_mut()
+            .record_result(tiers.project.id, 1, "Done")
+            .unwrap();
+        context.accept_if_done(tiers.project.id, 1);
+        context.create_task(
+            tiers.project.id,
+            NewTask {
+                from: "chief".to_owned(),
+                after: Some(1),
+                body: "Follow up".to_owned(),
+                ..NewTask::default()
+            },
+        );
+        passes(&context, 2);
+        let refusal = if billing {
+            Quota::Unavailable {
+                at: Some(now(&context)),
+                because: "credit_balance_too_low".to_owned(),
+            }
+        } else {
+            exhausted(Some(&now(&context)), Some(&soon(&context, 3)))
+        };
+        context.adapter.refuse(&session, refusal);
+        passes(&context, 3);
+        assert_eq!(tiers.assignee(2), session);
+        let related: Vec<_> = tiers
+            .notes("chief")
+            .into_iter()
+            .filter(|note| note.starts_with("T-2 "))
+            .collect();
+        assert_eq!(related.len(), 1, "{related:?}");
+        let notes = related.join("\n");
+        assert!(notes.contains(&backup.handle), "{notes}");
+        assert!(notes.contains("conversation"), "{notes}");
+        assert!(notes.contains("depend"), "{notes}");
+    }
+}
+
+#[test]
+fn a_backup_added_after_a_follow_up_is_held_is_named_once_without_moving_it() {
+    for on_vacation in [false, true] {
+        let context = Context::new();
+        let tiers = Tiers::new(&context, &["zeus"]);
+        tiers.open();
+        passes(&context, 2);
+        let session = tiers.assignee(1);
+        context
+            .ledger
+            .borrow_mut()
+            .record_result(tiers.project.id, 1, "Done")
+            .unwrap();
+        context.accept_if_done(tiers.project.id, 1);
+        context.create_task(
+            tiers.project.id,
+            NewTask {
+                from: "chief".to_owned(),
+                after: Some(1),
+                body: "Follow up".to_owned(),
+                ..NewTask::default()
+            },
+        );
+        passes(&context, 2);
+        context.adapter.refuse(
+            &session,
+            exhausted(Some(&now(&context)), Some(&soon(&context, 3))),
+        );
+        passes(&context, 3);
+        let backup = backed(&context, &tiers, "zeus");
+        if on_vacation {
+            context
+                .ledger
+                .borrow_mut()
+                .send_on_vacation(tiers.project.id, &backup.handle, &[])
+                .unwrap();
+        }
+        passes(&context, 3);
+        assert_eq!(tiers.assignee(2), session);
+        let relevant = |notes: Vec<String>| {
+            notes
+                .into_iter()
+                .filter(|note| note.contains(&backup.handle) && note.contains("conversation"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            relevant(tiers.notes("chief")).len(),
+            1,
+            "{:?}",
+            tiers.notes("chief")
+        );
+        passes(&context, 3);
+        assert_eq!(relevant(tiers.notes("chief")).len(), 1, "not repeated");
+        // A member edit can rename the same backup row. Its old notice does not name it now.
+        context
+            .ledger
+            .borrow()
+            .sqlite()
+            .execute(
+                "UPDATE participant SET handle='fresh-backup' WHERE id=?",
+                [backup.id],
+            )
+            .unwrap();
+        passes(&context, 3);
+        assert_eq!(
+            tiers
+                .notes("chief")
+                .iter()
+                .filter(|note| note.contains("@fresh-backup") && note.contains("conversation"))
+                .count(),
+            1
+        );
+        let restarted = context.make();
+        for _ in 0..3 {
+            restarted.pass().unwrap();
+        }
+        assert_eq!(
+            relevant(tiers.notes("chief")).len(),
+            1,
+            "not repeated after restart"
+        );
+    }
+}
+
+#[test]
+fn a_later_hold_can_announce_the_same_backup_again() {
+    let context = Context::new();
+    let tiers = Tiers::new(&context, &["zeus"]);
+    tiers.open();
+    passes(&context, 2);
+    let session = tiers.assignee(1);
+    context
+        .ledger
+        .borrow_mut()
+        .record_result(tiers.project.id, 1, "Done")
+        .unwrap();
+    context.accept_if_done(tiers.project.id, 1);
+    context.create_task(
+        tiers.project.id,
+        NewTask {
+            from: "chief".into(),
+            after: Some(1),
+            body: "Follow up".into(),
+            ..NewTask::default()
+        },
+    );
+    passes(&context, 2);
+    context.adapter.refuse(
+        &session,
+        exhausted(Some(&now(&context)), Some(&soon(&context, 3))),
+    );
+    passes(&context, 3);
+    let backup = backed(&context, &tiers, "zeus");
+    passes(&context, 3);
+    context.back_from_quota(tiers.project.id, "zeus").unwrap();
+    // The stand-in fixture does not retain a native conversation through this resume. Put it
+    // back at work, then use the real ledger hold transition to model a distinct later hold.
+    context
+        .ledger
+        .borrow()
+        .sqlite()
+        .execute(
+            "UPDATE task SET state='working', held_until=NULL WHERE project_id=? AND number=2",
+            [tiers.project.id],
+        )
+        .unwrap();
+    out(&context, &tiers, "zeus", &soon(&context, 3));
+    context
+        .ledger
+        .borrow_mut()
+        .hold_task(tiers.project.id, 2, &soon(&context, 3), "out of quota")
+        .unwrap();
+    passes(&context, 3);
+    let notes = tiers.notes("chief");
+    let mentioned = notes
+        .iter()
+        .filter(|note| note.contains(&backup.handle) && note.contains("conversation"))
+        .count();
+    assert_eq!(mentioned, 2, "{notes:?}");
 }
 
 #[test]
@@ -769,7 +1031,7 @@ fn a_task_the_human_pauses_is_never_moved_to_the_backup() {
 }
 
 #[test]
-fn the_giver_is_told_once_in_one_line_when_a_task_moves_to_the_backup() {
+fn the_task_shows_its_backup_without_a_note_to_the_giver() {
     let context = Context::new();
     let tiers = Tiers::new(&context, &["zeus"]);
     let backup = backed(&context, &tiers, "zeus");
@@ -785,8 +1047,13 @@ fn the_giver_is_told_once_in_one_line_when_a_task_moves_to_the_backup() {
             note.contains("T-1 ") && (note.contains("went to") || note.contains("taken back"))
         })
         .collect();
-    assert_eq!(about.len(), 1, "{about:?}");
-    assert!(about[0].contains("the backup of @zeus"), "{about:?}");
+    assert!(about.is_empty(), "{about:?}");
+    assert!(tiers
+        .task(1)
+        .task
+        .aside
+        .unwrap()
+        .contains("the backup of @zeus"));
 }
 
 #[test]

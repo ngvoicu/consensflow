@@ -28,6 +28,8 @@ pub struct Request {
 /// What undici says of a request no head came for: the sentence its
 /// callers pass on.
 pub const FETCH_FAILED: &str = "fetch failed";
+/// The loopback connection could not be established; no OS text is exposed.
+pub const CONNECT_FAILED: &str = "connect failed";
 
 /// What undici says of a body the connection broke or ended before it was
 /// whole.
@@ -85,7 +87,7 @@ impl Loopback for SystemLoopback {
         host: &'a dyn PaneHost,
     ) -> Work<'a, Result<Box<dyn Reply>, String>> {
         Box::pin(async move {
-            let reply = net::send(request, &|| host.hand_over_to_broker()).await?;
+            let reply = net::hand_over(request, &|| host.hand_over_to_broker()).await?;
             Ok(Box::new(reply) as Box<dyn Reply>)
         })
     }

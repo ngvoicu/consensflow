@@ -41,6 +41,13 @@ const TAIL_UNAVAILABLE: &str =
 /// either, and only the human's word for the member lets it go on (MUS-24).
 const TAIL_MOVED: &str = "; it goes on when the human says it may.";
 
+/// The first line is the original hold identity; an optional second paragraph gives the
+/// requester choices for context-bound work without changing hold deduplication.
+fn hold_line(body: &str) -> &str {
+    body.split_once("\n\nIts configured backup ")
+        .map_or(body, |(line, _)| line)
+}
+
 /// The words of a hold note of a window whose model moved on its own, `because`: the
 /// reader's words say who moved it, from what, to what.
 fn render_moved(number: i64, handle: &str, because: &str) -> String {
@@ -107,6 +114,7 @@ pub(super) fn goes_on(number: i64) -> String {
 /// handle and time are free, and nothing else ConsensFlow says begins and
 /// ends so.
 fn is_hold_note(number: i64, body: &str) -> bool {
+    let body = hold_line(body);
     body.starts_with(&format!("T-{number} waits with @"))
         && [TAIL, OLD_TAIL, TAIL_UNAVAILABLE, TAIL_MOVED]
             .iter()
@@ -117,6 +125,7 @@ fn is_hold_note(number: i64, body: &str) -> bool {
 /// account, a moved model), as long as it holds: the note without its task and its tail. None
 /// for any other words.
 pub(crate) fn said(number: i64, body: &str) -> Option<String> {
+    let body = hold_line(body);
     let rest = body.strip_prefix(&format!("T-{number} "))?;
     if !rest.starts_with("waits with @") {
         return None;
@@ -154,6 +163,7 @@ enum HoldKind<'a> {
 }
 
 fn hold_of(number: i64, body: &str) -> Option<Hold<'_>> {
+    let body = hold_line(body);
     let rest = body.strip_prefix(&format!("T-{number} waits with @"))?;
     let (with, _) = rest.split_once(':')?;
     let kind = if let Some(quota) = rest
@@ -271,6 +281,23 @@ pub(crate) fn note_hold_unavailable(
 ) -> Result<MessageView, LedgerError> {
     let body = render_unavailable(number, handle, form);
     send_hold(store, project_id, to, number, &body)
+}
+
+/// Keep the hold in its requested conversation and explain how a fresh task differs.
+pub(crate) fn note_bound_hold(
+    store: &mut Store,
+    project_id: i64,
+    note: &super::BoundHoldNote<'_>,
+) -> Result<MessageView, LedgerError> {
+    let hold = match note.until {
+        Some(until) => render(note.number, note.handle, until),
+        None => render_unavailable(note.number, note.handle, note.form),
+    };
+    let body = format!(
+        "{hold}\n\n{}",
+        super::bound_backup_guidance(note.number, note.backup)
+    );
+    send_hold(store, project_id, note.to, note.number, &body)
 }
 
 /// Tells `to` that T-`number` is held with `handle` because its harness moved its window's
@@ -396,6 +423,22 @@ mod tests {
             1,
             "T-1 waits with @zeus: out of quota until 2026-10-07T18:00:00.000Z; it goes on by itself then."
         ));
+    }
+
+    #[test]
+    fn a_bound_hold_keeps_its_identity_when_backup_guidance_is_added() {
+        for base in [
+            render(1, "zeus", "2099-01-01T00:00:00.000Z"),
+            render_unavailable(1, "zeus", None),
+        ] {
+            let extended = format!(
+                "{base}\n\n{}",
+                super::super::bound_backup_guidance(1, "hera")
+            );
+            assert!(is_hold_note(1, &extended));
+            assert!(hold_of(1, &extended) == hold_of(1, &base));
+            assert_eq!(said(1, &extended), said(1, &base));
+        }
     }
 
     #[test]

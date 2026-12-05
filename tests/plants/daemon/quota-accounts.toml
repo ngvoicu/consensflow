@@ -357,10 +357,9 @@ find = '''
                 task.number,
                 until,
                 unwell.map_or("out of quota", Unwell::hold),
-            )?;
-            if refused_at.is_none() {'''
+            )?;'''
 replace = '''
-            if refused_at.is_none() {'''
+            let _ = until;'''
 
 [[plant]]
 name = "quota-accounts: a window out of quota is marked told before anything waits for it, so a held task's note to it is never said"

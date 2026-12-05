@@ -11,7 +11,7 @@ use std::rc::Rc;
 use cf_engine::delivery_text::marker_of;
 use cf_engine::testing::{Context, Made, TRUST_PROMPT, TRUST_QUESTION};
 use cf_engine::SwitchWhen;
-use cf_harness::contract::{FirstMessage, Held, Readiness};
+use cf_harness::contract::{FirstMessage, Held, InputBox, Readiness};
 use cf_harness::records::{End, Monitor, Notice, Pending, Role, Source};
 use cf_proto::trace::{Traced, WindowEvent};
 use serde_json::json;
@@ -1394,5 +1394,240 @@ fn a_first_message_held_by_a_stale_at_work_word_is_given_once_the_word_is_asked_
         1,
         "and the brief went in, once"
     );
+    context.close();
+}
+
+/// Field fault (iym T-212/T-213, ConsensFlow T-2545, 2026-12-03): a first brief handed over once
+/// its window is up (`admission_unknown = 0`), never taken by Claude Code so its input box reads
+/// empty and its record holds no item. `licence_enter` rightly refuses to press Enter into an empty
+/// box (where Claude may show a prompt suggestion), and `enter_again` clears `entered_again`:
+/// before this fix, `watch_arrival` returned early on `enter_again` on every pass past 10 s and
+/// never reached the launch limit, so the brief sat "delivering" for hours.
+#[test]
+fn a_first_message_pasted_into_an_empty_box_that_never_shows_gives_up_at_the_launch_limit() {
+    let context = delivered();
+    let (project, brief) = briefed(&context);
+    context.pass().unwrap();
+    context.settle();
+    context.adapter.with("zeus", |agent| agent.arrive = false);
+    context.host.set_snapshot(json!({ "screenQuietMs": 5000 }));
+    context.host.shows_box(Some(InputBox::Empty));
+    passes(&context, 2);
+    assert_eq!(times_handed(&context, SEAM, brief), 1, "handed once");
+    let message = context.message(brief);
+    assert_eq!(message.state, "delivering");
+    assert!(
+        context
+            .ledger
+            .borrow()
+            .handed_unshown(project)
+            .unwrap()
+            .iter()
+            .any(|(id, _)| *id == brief),
+        "handed_at recorded"
+    );
+    assert!(
+        context.adapter.agent("zeus").items.is_empty(),
+        "no transcript item"
+    );
+    let before = enters(&context);
+    let killed = context.host.killed().len();
+    // Past ENTER_AGAIN_MS (10 s) while within launch_ms: no Enter is pressed into an empty box.
+    context.advance(10_001);
+    passes(&context, 2);
+    assert_eq!(enters(&context), before, "no Enter into an empty box");
+    assert_eq!(context.message(brief).state, "delivering", "waits still");
+    // Step through passes past launch_ms (120 s in test limits), as the live daemon does.
+    for _ in 0..12 {
+        context.advance(10_000);
+        passes(&context, 1);
+    }
+    assert_eq!(enters(&context), before, "still no Enter into an empty box");
+    assert_eq!(times_handed(&context, SEAM, brief), 1, "never pasted twice");
+    assert!(
+        context.host.killed().len() > killed,
+        "its window was closed at the launch limit"
+    );
+    assert_eq!(context.message(brief).state, "failed");
+    assert_eq!(context.task(project, 1).task.state, "failed");
+    let chief = context.id(project, "chief");
+    assert!(
+        context.inbox(chief).iter().any(|note| note
+            .body
+            .contains("the window never showed its first message")),
+        "the chief hears why: {:?}",
+        context.inbox(chief)
+    );
+    context.close();
+}
+
+/// Every other reason `enter_again` does not press Enter on a launch's first paste (an unquiet
+/// screen, or a pane host that does not answer in time — the `NO_ANSWER` path T-2545 logged hours
+/// past its launch limit) must also reach the launch give-up instead of looping in `enter_again`
+/// forever, on any pasted harness.
+#[test]
+fn a_first_message_whose_enter_again_never_fires_for_an_unquiet_or_unread_screen_still_gives_up_at_the_launch_limit(
+) {
+    for snapshot in [
+        json!({ "screenQuietMs": 500 }),
+        json!({ "ok": false, "error": "deadline" }),
+    ] {
+        let context = delivered();
+        let (project, brief) = briefed(&context);
+        context.pass().unwrap();
+        context.settle();
+        context.adapter.with("zeus", |agent| agent.arrive = false);
+        context.host.set_snapshot(json!({ "screenQuietMs": 5000 }));
+        passes(&context, 2);
+        assert_eq!(times_handed(&context, SEAM, brief), 1);
+        assert_eq!(context.message(brief).state, "delivering");
+        // After the handover, every look for Enter-again fails or sees an unquiet screen.
+        context.host.set_snapshot(snapshot.clone());
+        let before = enters(&context);
+        let killed = context.host.killed().len();
+        for _ in 0..15 {
+            context.advance(10_000);
+            passes(&context, 1);
+        }
+        assert_eq!(enters(&context), before, "no Enter licensed: {snapshot}");
+        assert!(
+            context.host.killed().len() > killed,
+            "window closed at launch limit: {snapshot}"
+        );
+        assert_eq!(context.message(brief).state, "failed", "{snapshot}");
+        assert_eq!(context.task(project, 1).task.state, "failed", "{snapshot}");
+        let chief = context.id(project, "chief");
+        assert!(
+            context.inbox(chief).iter().any(|note| note
+                .body
+                .contains("the window never showed its first message")),
+            "{snapshot}: {:?}",
+            context.inbox(chief)
+        );
+        context.close();
+    }
+}
+
+/// A first message whose paste stays in the input box gets its one Enter again after 10 s: if the
+/// window still never shows it, it gives up at the launch limit; if the window takes it (either
+/// right away or on that Enter), it confirms and never gives up.
+#[test]
+fn a_first_message_held_in_the_box_gets_one_enter_again_and_gives_up_only_if_still_unshown() {
+    // Still unshown after Enter again: Enter fires once at 10 s, then give-up at launch_ms.
+    let context = delivered();
+    let (project, brief) = briefed(&context);
+    context.pass().unwrap();
+    context.settle();
+    context.adapter.with("zeus", |agent| agent.arrive = false);
+    context.host.set_snapshot(json!({ "screenQuietMs": 5000 }));
+    context.host.shows_box(Some(InputBox::Empty));
+    passes(&context, 2);
+    assert_eq!(times_handed(&context, SEAM, brief), 1);
+    // The pasted brief stayed in the input box after its Enter was lost.
+    context.host.shows_box(Some(InputBox::Holds));
+    let before = enters(&context);
+    let killed = context.host.killed().len();
+    context.advance(10_001);
+    passes(&context, 2);
+    assert_eq!(enters(&context), before + 1, "one Enter again at 10 s");
+    assert_eq!(context.message(brief).state, "delivering");
+    context.advance(120_001);
+    passes(&context, 2);
+    assert_eq!(enters(&context), before + 1, "only one Enter again");
+    assert!(
+        context.host.killed().len() > killed,
+        "window closed at launch limit"
+    );
+    assert_eq!(context.message(brief).state, "failed");
+    assert_eq!(context.task(project, 1).task.state, "failed");
+    let chief = context.id(project, "chief");
+    assert!(context.inbox(chief).iter().any(|note| note
+        .body
+        .contains("the window never showed its first message")));
+    context.close();
+
+    // Taken after Enter again: confirmed and never given up past launch_ms.
+    let context = delivered();
+    let (project, brief) = briefed(&context);
+    context.pass().unwrap();
+    context.settle();
+    context.adapter.with("zeus", |agent| agent.arrive = false);
+    context.host.set_snapshot(json!({ "screenQuietMs": 5000 }));
+    context.host.shows_box(Some(InputBox::Empty));
+    passes(&context, 2);
+    assert_eq!(times_handed(&context, SEAM, brief), 1);
+    context.host.shows_box(Some(InputBox::Holds));
+    let before = enters(&context);
+    let killed = context.host.killed().len();
+    context.advance(10_001);
+    passes(&context, 2);
+    assert_eq!(enters(&context), before + 1, "Enter again fires");
+    let item = context
+        .adapter
+        .item(Role::User, &format!("{} Parser", marker_of(brief)));
+    context.adapter.with("zeus", |agent| agent.items.push(item));
+    passes(&context, 2);
+    assert_eq!(context.message(brief).state, "delivered");
+    context.advance(200_000);
+    passes(&context, 2);
+    assert_eq!(context.host.killed().len(), killed, "never closed");
+    assert_eq!(context.message(brief).state, "delivered");
+    assert_eq!(context.task(project, 1).task.state, "working");
+    context.close();
+
+    // Taken at once on first paste with an empty box: byte-equal, no extra Enter, never given up.
+    let context = delivered();
+    let (project, brief) = briefed(&context);
+    context.host.set_snapshot(json!({ "screenQuietMs": 5000 }));
+    context.host.shows_box(Some(InputBox::Empty));
+    passes(&context, 3);
+    let before = enters(&context);
+    let killed = context.host.killed().len();
+    assert_eq!(times_handed(&context, SEAM, brief), 1);
+    assert_eq!(context.message(brief).state, "delivered");
+    context.advance(200_000);
+    passes(&context, 2);
+    assert_eq!(enters(&context), before, "no extra Enter");
+    assert_eq!(context.host.killed().len(), killed, "never closed");
+    assert_eq!(context.task(project, 1).task.state, "working");
+    context.close();
+}
+
+#[test]
+fn a_first_briefs_uncertain_codex_handover_is_recorded_without_its_text() {
+    use cf_harness::contract::Admission;
+    let context = delivered();
+    let (_, brief) = briefed(&context);
+    context.pass().unwrap();
+    context.settle();
+    context.adapter.with("zeus", |agent| agent.arrive = false);
+    *context.adapter.deliver.borrow_mut() = Some(Rc::new(|_| {
+        Box::pin(async {
+            Ok(Admission::Uncertain {
+                reason: r#"codex-diagnostic:{"kind":"rpc-error","method":"thread/queue/add","code":-32600,"elapsedMs":7}"#.to_owned(),
+            })
+        })
+    }));
+    passes(&context, 2);
+    assert_eq!(context.message(brief).state, "delivering");
+    let warnings = context.log.warnings.borrow().join("\n");
+    assert!(
+        warnings.contains("thread/queue/add rpc-error code=-32600"),
+        "{warnings}"
+    );
+    assert!(!warnings.contains("Parser"));
+    let trace = context
+        .trace
+        .lines
+        .borrow()
+        .iter()
+        .map(|line| serde_json::to_string(line).unwrap())
+        .filter(|line| line.contains("delivery.uncertain"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(trace.contains("delivery.uncertain"), "{trace}");
+    assert!(trace.contains("thread/queue/add"), "{trace}");
+    assert!(!trace.contains("Parser"));
+    drop(warnings);
     context.close();
 }

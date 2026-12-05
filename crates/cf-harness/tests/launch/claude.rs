@@ -17,8 +17,8 @@ use cf_base::env::Env;
 use cf_base::path;
 use cf_harness::claude::ClaudeAdapter;
 use cf_harness::contract::{
-    Adapter, Admission, Agent, Held, HostError, Launch, LaunchId, Pane, Prepared, Readiness, Specs,
-    Waiting, Window,
+    Adapter, Admission, Agent, Held, HostError, Launch, LaunchId, Pane, Prepared, Question,
+    Readiness, Specs, Waiting, Window,
 };
 use cf_harness::records::Role;
 use cf_harness::testing::{
@@ -1065,4 +1065,86 @@ fn a_leads_claude_window_is_opened_as_the_chiefs_and_never_as_a_members() {
         chief,
         "a member's settings differ from a coordinator's, so the likeness above says something"
     );
+}
+
+/// Claude Code's "Adding a new directory" dialog for `folder`, its choice on No (2.1.326).
+fn adding(folder: &str) -> Vec<String> {
+    format!("Adding a new directory:\n{folder}\nThis session hasn't worked here before. Is this a directory you created or one you trust?\nClaude Code'll be able to read, edit, and execute files here. Its skills, commands, and agents load and can run\ncommands, and so can the git settings of its repository. Your answer holds for this session. Starting Claude Code in\nthis directory and trusting it there lasts, and covers its whole repository or everything below it.\nSecurity guide\n❯ No, exit\n  Yes, add it\nEnter to confirm · Esc to cancel")
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn a_coordinators_further_folder_is_answered_in_the_added_directory_dialog_and_no_other_folder_is()
+{
+    // The engine gives a coordinator the project's copies folder it made (`Launch::also`): a
+    // copy is trusted as its project is (leads step 17b), so the dialog that asks of that
+    // folder, by the name given or as the system names it, is answered for this session.
+    let home = Home::new();
+    let adapter = home.adapter();
+    let made = tempfile::tempdir().unwrap();
+    let copies = made.path().join("copies");
+    std::fs::create_dir(&copies).unwrap();
+    // As the system names it: a Mac's `/var/folders/…` is `/private/var/folders/…`.
+    let real = std::fs::canonicalize(&copies)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let real = real.strip_prefix(r"\\?\").unwrap_or(&real).to_owned();
+    let given: &'static str = Box::leak(copies.to_string_lossy().into_owned().into_boxed_str());
+    let request = Request {
+        also: vec![given],
+        ..Request::chief()
+    };
+    let coordinator = window(&adapter, &request);
+    for named in [given.to_owned(), real.clone()] {
+        assert!(
+            matches!(
+                coordinator.toward_trust(&adding(&named)),
+                Some(Question::Added(Some(_)))
+            ),
+            "{named} is not answered"
+        );
+    }
+    // Any other folder, a folder in it among them, is the person's.
+    let other = made.path().join("elsewhere").to_string_lossy().into_owned();
+    let below = copies.join("1-abcdef").to_string_lossy().into_owned();
+    for named in [other, below] {
+        assert_eq!(coordinator.toward_trust(&adding(&named)), None, "{named}");
+    }
+    // A launch with no further folder answers none of them.
+    let plain = window(&adapter, &Request::chief());
+    assert_eq!(plain.toward_trust(&adding(given)), None);
+}
+
+#[test]
+fn a_further_folder_inside_a_git_work_tree_is_left_to_the_person() {
+    // A yes to a folder in a repository lets that repository's git settings run: the copies
+    // folder of a home kept in git, or of a CONSENSFLOW_HOME inside a checkout, is answered
+    // by the person, as the project's folder is where its repository's root is above it.
+    let home = Home::new();
+    let adapter = home.adapter();
+    for marker in ["folder", "file"] {
+        let made = tempfile::tempdir().unwrap();
+        let git = made.path().join(".git");
+        if marker == "folder" {
+            std::fs::create_dir(&git).unwrap();
+        } else {
+            std::fs::write(&git, "gitdir: elsewhere\n").unwrap();
+        }
+        let copies = made.path().join("home").join("copies").join("1-abcdef");
+        std::fs::create_dir_all(&copies).unwrap();
+        let given: &'static str = Box::leak(copies.to_string_lossy().into_owned().into_boxed_str());
+        let request = Request {
+            also: vec![given],
+            ..Request::chief()
+        };
+        let coordinator = window(&adapter, &request);
+        assert_eq!(
+            coordinator.toward_trust(&adding(given)),
+            None,
+            "a .git {marker} above {given}: answered"
+        );
+    }
 }

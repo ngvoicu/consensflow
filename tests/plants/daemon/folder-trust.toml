@@ -632,8 +632,8 @@ builds = true
 
 [[plant.edit]]
 file = "crates/cf-engine/src/trust/watch.rs"
-find = '            _ if w.asking >= TELL_LOOKS => {'
-replace = '            _ if w.asking >= u32::MAX => {'
+find = '            _ if w.asking >= TELL_LOOKS => self.tell_trust_held('
+replace = '            _ if w.asking >= u32::MAX => self.tell_trust_held('
 
 [[plant]]
 name = "folder trust: a choice is offered by any line that ends with it"
@@ -784,8 +784,8 @@ builds = true
 
 [[plant.edit]]
 file = "crates/cf-engine/src/trust/watch.rs"
-find = '            _ if w.asking >= TELL_LOOKS => {'
-replace = '            _ => {'
+find = '            _ if w.asking >= TELL_LOOKS => self.tell_trust_held('
+replace = '            _ => self.tell_trust_held('
 
 [[plant]]
 name = "folder trust: a chief at rest whose conversation lists the choices above its input box is held as asking (round 4, T-231)"
@@ -849,10 +849,12 @@ builds = true
 
 [[plant.edit]]
 file = "crates/cf-engine/src/trust/watch.rs"
-find = '''                self.tell_unread(w.project, &w.folder, w.participant, unseen)?;
+find = '''                    unseen,
+                )?;
             }
             Ok(None)'''
-replace = '''                self.tell_unread(w.project, &w.folder, w.participant, unseen)?;
+replace = '''                    unseen,
+                )?;
                 return Ok(Some(Ended::PAST));
             }
             Ok(None)'''
@@ -876,8 +878,8 @@ builds = true
 
 [[plant.edit]]
 file = "crates/cf-engine/src/trust/watch.rs"
-find = '            _ if w.asking >= TELL_LOOKS => {'
-replace = '            _ if w.asking >= TELL_LOOKS || matches!(question, Question::Toward(_)) => {'
+find = '            _ if w.asking >= TELL_LOOKS => self.tell_trust_held('
+replace = '            _ if w.asking >= TELL_LOOKS || matches!(question, Question::Toward(_)) => self.tell_trust_held('
 
 [[plant]]
 name = "folder trust: an unplaced question counts as read for sure (round 6, T-299)"

@@ -164,7 +164,7 @@ fn a_message_is_claimed_first_and_then_handed_to_the_broker_for_its_thread_with_
         body,
         format!(
             r#"{{"launchId":"{LAUNCH}","sessionId":"{THREAD}","text":"a message with spaces\nand newlines","expiresAt":{}}}"#,
-            EPOCH_MS + 3000
+            EPOCH_MS + 10000
         )
     );
 }
@@ -180,4 +180,20 @@ fn a_message_the_broker_takes_is_admitted_as_it_was_written_and_nothing_is_left_
     let body: Value = serde_json::from_slice(asked[0].body.as_ref().unwrap()).unwrap();
     assert_eq!(body["text"], text);
     assert!(stage.fakes.time.waits(0).is_empty());
+}
+
+#[test]
+fn a_slow_pane_claim_does_not_spend_the_brokers_delivery_budget() {
+    let mut stage = Stage::new();
+    stage.claim(Asked::Held);
+    stage.replies(200, r#"{"ok":true,"admitted":true}"#);
+    let pane = stage.pane.clone();
+    stage.begin(0, Some(THREAD), pane, "brief");
+    assert!(stage.driver.run().is_empty());
+    stage.fakes.time.settle_at(EPOCH_MS + 5_000);
+    assert!(stage.host.release("pane.claim", Ok(json!({ "ok": true }))));
+    assert_eq!(stage.driver.run(), [(0, Ok(admitted()))]);
+    let asked = stage.fakes.loopback.take_asked();
+    let body: Value = serde_json::from_slice(asked[0].body.as_ref().unwrap()).unwrap();
+    assert_eq!(body["expiresAt"], EPOCH_MS + 15_000);
 }

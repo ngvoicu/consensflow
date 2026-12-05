@@ -33,3 +33,29 @@ fn an_operations_work_is_small_where_it_is_made_its_steps_and_holds_on_the_heap(
         assert!(size < 8 * 1024, "{operation}'s future is {size} bytes");
     }
 }
+
+#[test]
+fn retirement_protects_a_kill_without_other_inflight_state() {
+    let record = crate::record::Record::new(42);
+    assert!(!super::Dispatcher::retirement_guarded(&record, None));
+    record
+        .window
+        .borrow_mut()
+        .killing
+        .push(crate::windows::Killing {
+            pane: cf_harness::contract::Pane {
+                id: "old".to_owned(),
+                generation: 1,
+            },
+            paused: None,
+        });
+    assert!(
+        super::Dispatcher::retirement_guarded(&record, None),
+        "a pending kill keeps this forgotten generation protected after its exit"
+    );
+    record.window.borrow_mut().killing.clear();
+    assert!(
+        !super::Dispatcher::retirement_guarded(&record, None),
+        "settled generations no longer protect their session"
+    );
+}
