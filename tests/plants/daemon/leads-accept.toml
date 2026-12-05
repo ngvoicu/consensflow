@@ -1,0 +1,243 @@
+# Leads step 19 (T-2532): a task's accept into its feature (D1a's C04b and C12, the target a
+# parameter). Each plant is a bug the test it names was written for.
+
+[[plant]]
+name = "leads accept: the plain accept takes a task with work in a copy"
+meant = "only_the_bring_in_accepts_a_task_with_work_in_a_copy_plain_failed_batch_and_plan"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "only_the_bring_in_accepts_a_task_with_work_in_a_copy_plain_failed_batch_and_plan"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/finishing.rs"
+find = "    if !brought {\n        crate::copies::require_no_bring_in(store, task)?;\n    }\n"
+replace = "    let _ = brought;\n"
+
+[[plant]]
+name = "leads accept: accept_brought writes for a mark of another task or an older result"
+meant = "accept_brought_is_refused_unless_the_mark_names_this_task_and_this_result"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "accept_brought_is_refused_unless_the_mark_names_this_task_and_this_result"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies/accept.rs"
+find = "        if marked\n            != (\n                Some(\"accept\".to_owned()),\n                Some(brought.number),\n                brought.result,\n            )\n        {"
+replace = "        if marked.0.is_none() {"
+
+[[plant]]
+name = "leads accept: a copy is brought into another feature's branch or the project's"
+meant = "a_copy_is_brought_only_into_its_own_features_branch"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "a_copy_is_brought_only_into_its_own_features_branch"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies/accept.rs"
+find = "    if row.into_copy_id != features {"
+replace = "    if row.into_copy_id.is_some() && features.is_none() {"
+
+[[plant]]
+name = "leads accept: a reopen goes into a copy an accept holds"
+meant = "the_mark_keeps_out_a_follow_up_a_reopen_a_resume_a_cancel_and_an_of_until_it_clears"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "the_mark_keeps_out_a_follow_up_a_reopen_a_resume_a_cancel_and_an_of_until_it_clears"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/finishing.rs"
+find = "        // Nothing goes into a copy while an accept is bringing its work in.\n        crate::copies::require_not_held(store, &task)?;\n"
+replace = "\n"
+
+[[plant]]
+name = "leads accept: an accept begins while another task is at work in the copy"
+meant = "begin_accept_refuses_while_another_task_is_in_hand_in_the_copy"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "begin_accept_refuses_while_another_task_is_in_hand_in_the_copy"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies/accept.rs"
+find = "        if let Some(other) = others.first() {"
+replace = "        if let Some(other) = others.first().filter(|_| false) {"
+
+[[plant]]
+name = "leads accept: a stop's note does not reach the task's decider"
+meant = "a_stop_midway_is_told_once_to_the_person_and_the_decider_and_the_mark_cleared"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "a_stop_midway_is_told_once_to_the_person_and_the_decider_and_the_mark_cleared"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies/accept.rs"
+find = "        if let Some(decider) = decider.filter(|handle| handle != \"human\") {"
+replace = "        if let Some(decider) = decider.filter(|handle| handle == \"chief\") {"
+
+[[plant]]
+name = "leads accept: a task under a feature is brought into the project's folder"
+meant = "an_accept_brings_the_copys_work_into_the_features_branch_and_not_the_projects"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "an_accept_brings_the_copys_work_into_the_features_branch_and_not_the_projects"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "                folder: feature\n                    .folder\n                    .as_deref()\n                    .map_or_else(PathBuf::new, PathBuf::from),"
+replace = "                folder: main.clone(),"
+
+[[plant]]
+name = "leads accept: the candidate's parents are not checked"
+meant = "a_commit_a_hook_adds_after_the_copys_merge_is_no_candidate_and_brings_nothing"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_commit_a_hook_adds_after_the_copys_merge_is_no_candidate_and_brings_nothing"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "        let whole = candidate == x || parents == [x.as_str(), h.as_str()];"
+replace = "        let whole = !parents.is_empty() || candidate == x;"
+
+[[plant]]
+name = "leads accept: a carried file a branch added and removed is not looked for in its commits"
+meant = "a_carried_file_in_the_branch_is_refused_and_reaches_no_branch"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_carried_file_in_the_branch_is_refused_and_reaches_no_branch"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "        if touched || !held.is_empty() {"
+replace = "        if !held.is_empty() {"
+
+[[plant]]
+name = "leads accept: the target's fast-forward may stash the owner's edit"
+meant = "the_owners_own_edit_in_the_way_in_the_features_folder_makes_git_refuse_and_stays"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "the_owners_own_edit_in_the_way_in_the_features_folder_makes_git_refuse_and_stays"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/git.rs"
+find = "                    \"--no-autostash\",\n                    head,"
+replace = "                    head,"
+
+[[plant]]
+name = "leads accept: a feature's folder mid-merge is written into"
+meant = "the_features_folder_in_the_middle_of_a_merge_refuses_before_git_writes"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "the_features_folder_in_the_middle_of_a_merge_refuses_before_git_writes"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "    if let Some(what) = under_way(git, target).await.map_err(&unread)? {"
+replace = "    if let Some(what) = under_way(git, target).await.map_err(&unread)?.filter(|_| false) {"
+
+[[plant]]
+name = "leads accept: a staged file changed again is committed half"
+meant = "leftovers_a_commit_would_lose_or_misplace_refuse_and_leave_the_copy_as_it_was"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "leftovers_a_commit_would_lose_or_misplace_refuse_and_leave_the_copy_as_it_was"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "                let half = changed != '.' || is_carried(&path, &plan.carried);"
+replace = "                let half = is_carried(&path, &plan.carried);"
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "    need_you.extend(staged_paths.intersection(&working_paths).cloned());"
+replace = "    let _ = staged_paths.intersection(&working_paths);"
+
+[[plant]]
+name = "leads accept: the target's branch moved after it was read is fast-forwarded"
+meant = "the_features_branch_moved_while_its_work_is_brought_in_is_refused"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "the_features_branch_moved_while_its_work_is_brought_in_is_refused"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "        if now.as_deref() != Some(b.as_str()) || at != h || source_at_merge != candidate {"
+replace = "        if now.as_deref() != Some(b.as_str()) || source_at_merge != candidate {"
+
+[[plant]]
+name = "leads accept: the bulk accept with a copy among them is one write"
+meant = "several_accepts_with_a_copy_among_them_go_one_by_one_in_the_order_named"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "several_accepts_with_a_copy_among_them_go_one_by_one_in_the_order_named"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/tasks.rs"
+find = "        if brings {\n            return accept_each(context, caller, &numbers, words).await;\n        }"
+replace = "        let _ = brings;"
+
+[[plant]]
+name = "leads accept: cf task accept of a task with a copy skips the bring-in"
+meant = "an_accept_of_a_task_with_a_copy_goes_to_the_engines_bring_in_and_says_what_was_brought"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "an_accept_of_a_task_with_a_copy_goes_to_the_engines_bring_in_and_says_what_was_brought"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/task.rs"
+find = "                .needs_bring_in(caller.project.id, task.task.number)? =>"
+replace = "                .needs_bring_in(caller.project.id, task.task.number)? && false =>"
+
+[[plant]]
+name = "leads accept: a feature target need not be its registered worktree"
+meant = "rv_feature_moved_and_local_clone_at_old_path_is_refused"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "rv_feature_moved_and_local_clone_at_old_path_is_refused"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "    if let Some(branch) = &into.branch {\n        if !is_its_worktree(git, main, target, branch)\n            .await\n            .map_err(&unread)?\n        {\n            return Err(refused(\n                into.kind(\"moved\"),\n                format!(\"{} at {} is not its registered worktree on {branch}: put it back before accepting T-{number}. Nothing was changed\", into.name, target.display()),\n            ));\n        }\n    }\n"
+replace = ""
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "    // Leftover commits can run hooks, including ones that move the destination worktree.\n    if let Some(branch) = &into.branch {\n        if !is_its_worktree(git, main, target, branch)\n            .await\n            .map_err(&unread)?\n        {\n            return Err(refused(into.kind(\"moved\"), format!(\"{} is no longer its registered worktree: accept T-{number} again. Nothing was brought in\", into.name)));\n        }\n    }\n"
+replace = ""
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "        if let Some(branch) = &into.branch {\n            if !is_its_worktree(git, main, target, branch)\n                .await\n                .map_err(&unread)?\n            {\n                return Err(refused(into.kind(\"moved\"), format!(\"{} is no longer its registered worktree: accept T-{number} again. Nothing was brought in\", into.name)));\n            }\n        }\n"
+replace = ""
+
+[[plant]]
+name = "leads accept: a staged path and a separate working-tree record are committed"
+meant = "rv_staged_deletion_with_recreated_path_is_preserved"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "rv_staged_deletion_with_recreated_path_is_preserved"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "    need_you.extend(staged_paths.intersection(&working_paths).cloned());"
+replace = "    let _ = staged_paths.intersection(&working_paths);"
+
+[[plant]]
+name = "leads accept: the old name of a staged rename is not checked"
+meant = "staged_rename_with_recreated_old_name_is_preserved"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "staged_rename_with_recreated_old_name_is_preserved"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "std::iter::once(&path).chain(original.iter())"
+replace = "std::iter::once(&path).chain(original.iter().filter(|_| false))"
+
+[[plant]]
+name = "leads accept: carried path budget is checked after the leftover commit"
+meant = "rv_single_oversized_carried_path_refuses_before_leftovers"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "rv_single_oversized_carried_path_refuses_before_leftovers"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "    path_batches(&plan.carried).map_err(|_| {"
+replace = "    path_batches(&[]).map_err(|_| {"
+
+[[plant]]
+name = "leads accept: leftover staging exceeds the command-line budget"
+meant = "rv_ordinary_leftover_filenames_fit_native_windows_git"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "rv_ordinary_leftover_filenames_fit_native_windows_git"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "        if units + size > MAX_PATH_UNITS {"
+replace = "        if false && units + size > MAX_PATH_UNITS {"
+
+[[plant]]
+name = "leads accept: an oversized single path enters a batch"
+meant = "a_single_oversized_path_cannot_begin_a_batch"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "a_single_oversized_path_cannot_begin_a_batch"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "        if size > MAX_PATH_UNITS {"
+replace = "        if false && size > MAX_PATH_UNITS {"
+
+[[plant]]
+name = "leads accept: a registered path can contain another repository"
+meant = "a_clone_at_a_still_registered_worktree_path_is_refused"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_clone_at_a_still_registered_worktree_path_is_refused"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "if copy_common.code != 0\n        || !same_folder("
+replace = "if false && copy_common.code != 0\n        || false && !same_folder("
+
+[[plant]]
+name = "leads accept: moved feature after leftovers is trusted"
+meant = "t2559_identity_after_leftover_commit"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "t2559_identity_after_leftover_commit"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "    // Leftover commits can run hooks, including ones that move the destination worktree.\n    if let Some(branch) = &into.branch {\n        if !is_its_worktree(git, main, target, branch)\n            .await\n            .map_err(&unread)?\n        {\n            return Err(refused(into.kind(\"moved\"), format!(\"{} is no longer its registered worktree: accept T-{number} again. Nothing was brought in\", into.name)));\n        }\n    }\n"
+replace = ""
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "        if let Some(branch) = &into.branch {\n            if !is_its_worktree(git, main, target, branch)\n                .await\n                .map_err(&unread)?\n            {\n                return Err(refused(into.kind(\"moved\"), format!(\"{} is no longer its registered worktree: accept T-{number} again. Nothing was brought in\", into.name)));\n            }\n        }\n"
+replace = ""
+
+[[plant]]
+name = "leads accept: already included work ignores moved feature"
+meant = "t2560_already_included_refuses_replaced_feature_after_leftovers"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "t2560_already_included_refuses_replaced_feature_after_leftovers"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "    // Leftover commits can run hooks, including ones that move the destination worktree.\n    if let Some(branch) = &into.branch {\n        if !is_its_worktree(git, main, target, branch)\n            .await\n            .map_err(&unread)?\n        {\n            return Err(refused(into.kind(\"moved\"), format!(\"{} is no longer its registered worktree: accept T-{number} again. Nothing was brought in\", into.name)));\n        }\n    }\n"
+replace = ""
+
+[[plant]]
+name = "leads accept: first reftable accept has no predecessor"
+meant = "t2559_shared_proof_first_accept"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "t2559_shared_proof_first_accept"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/accept.rs"
+find = "        super::reflog::establish_base(git, main, &short, &h, &action)\n            .await\n            .map_err(|failed| Refused {\n                kind: \"git-failed\",\n                words: format!(\"T-{number}'s accept could not establish its reflog proof. Nothing was brought in\"),\n                said: failed.0,\n            })?;\n"
+replace = ""

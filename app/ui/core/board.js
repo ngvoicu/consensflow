@@ -246,6 +246,10 @@ export const rowTasks = (lane, board) =>
       if (lane.resumeWait?.task === task.number) {
         shown = { ...shown, resumeWait: lane.resumeWait }
       }
+      // Its window has not taken its message for long: the card says so, and the way on.
+      if (lane.untaken?.task === task.number) {
+        shown = { ...shown, untaken: lane.untaken }
+      }
       return shown
     }),
     ...board.open
@@ -764,6 +768,7 @@ export const HARNESS_NAMES = {
   pi: 'Pi',
   devin: 'Devin',
   muse: 'Muse Code',
+  agy: 'agy',
 }
 
 /**
@@ -1362,7 +1367,7 @@ export class BoardView {
 
   /**
    * What the human may do with a message that waits for approval: pass it on,
-   * or decline a task or an answer (its sender is told). The human writes to
+   * or decline a task, an answer, or a landing (its sender is told). The human writes to
    * no agent from here: a result or a question goes on to the chief, who
    * decides and answers in its terminal.
    */
@@ -1375,7 +1380,11 @@ export class BoardView {
         `Approve m-${message.id} for ${who(message.recipient)}`,
       ),
     ]
-    if (message.kind === 'task' || message.kind === 'answer') {
+    if (
+      message.kind === 'task' ||
+      message.kind === 'answer' ||
+      (message.kind === 'note' && message.reason === 'landing')
+    ) {
       actions.push(
         button(
           'Decline',
@@ -1888,7 +1897,7 @@ export class BoardView {
     const feature = task.feature ?? null
     card.setAttribute(
       'aria-label',
-      `T-${task.number}, ${task.title}, ${stateLabel(task)}${task.resumeWait ? `, resume waits: ${task.resumeWait.reason}` : ''}, from ${who(task.requester)}${owner === null ? '' : `, ${ownerSaid(owner)}${feature === null ? '' : ' feature'}`}${under === null ? '' : `, under T-${under}`}${feature === null ? '' : `, ${featureSaid(task, this.#board)}`}`,
+      `T-${task.number}, ${task.title}, ${stateLabel(task)}${task.resumeWait ? `, resume waits: ${task.resumeWait.reason}` : ''}${task.untaken ? `, ${task.untaken.words}` : ''}, from ${who(task.requester)}${owner === null ? '' : `, ${ownerSaid(owner)}${feature === null ? '' : ' feature'}`}${under === null ? '' : `, under T-${under}`}${feature === null ? '' : `, ${featureSaid(task, this.#board)}`}`,
     )
     const elapsed = stateAge(task.stateSince)
     const status = element('span', 'card-status')
@@ -1935,6 +1944,9 @@ export class BoardView {
     }
     // A task under a feature says which: its work is brought into that feature's branch.
     if (under !== null) where.append(' · ', element('span', 'card-under', `under T-${under}`))
+    if (task.untaken) {
+      where.append(' · ', element('span', 'card-held', task.untaken.words))
+    }
     card.append(
       element('span', 'card-number', `T-${task.number}`),
       element('span', 'card-title', task.title),

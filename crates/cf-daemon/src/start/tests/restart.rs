@@ -917,3 +917,46 @@ async fn a_start_forgets_the_model_lists_an_earlier_daemon_kept() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn start_retires_finished_sessions_before_the_first_board_read() {
+    LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let (mut ledger, project) = ledger_before_the_start(root.path());
+        let member = ledger.add_member(project, &cf_ledger::NewMember {
+            model: Some("fake".into()), effort: None, model_name: Some("zeus".into()),
+            harness: "claude-code".into(), designer: false, roles: vec!["worker".into()], tier: "standard".into(),
+        }).unwrap();
+        let other = ledger.create_project(&NewProject {
+            directory: root.path().join("other").to_string_lossy().into_owned(),
+            name: "other".into(),
+            chief: NewChief { harness: "claude-code".into(), model: Some("fake".into()), effort: None, model_name: None },
+            staff: vec![cf_ledger::NewMember { model: Some("fake".into()), effort: None, model_name: Some("zeus".into()), harness: "claude-code".into(), designer: false, roles: vec!["worker".into()], tier: "standard".into() }],
+            gate: false, wake_up: None, specs: None, staff_rules: None, compaction: None, advisor_tool: false, prompt_suggestion: false, own_hands: false,
+        }).unwrap();
+        ledger.set_project_state(other.id, "suspended").unwrap();
+        let other_member = other.participants.iter().find(|p| p.role == "worker").unwrap().id;
+        let db = ledger.sqlite();
+        db.execute_batch(&format!("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 1100)
+            INSERT INTO participant (project_id, handle, role, roles, harness, model, model_name, tier, member_id, created_at)
+            SELECT p.project_id, 'session-' || n.i, 'worker', p.roles, p.harness, p.model, p.model_name, p.tier, p.id, 'now'
+            FROM participant p CROSS JOIN n WHERE p.id IN ({}, {})", member.id, other_member)).unwrap();
+        db.execute_batch("INSERT INTO task (project_id, number, title, body, requester_id, assignee_id, state, created_at, updated_at, deleted_at)
+            SELECT p.project_id, 1000000 + p.id, 'Finished', 'Finished', chief.id, p.id, 'accepted', 'now', 'now', 'now'
+            FROM participant p JOIN participant chief ON chief.project_id = p.project_id AND chief.role = 'chief'
+            WHERE p.member_id IS NOT NULL AND p.handle LIKE 'session-%'").unwrap();
+        ledger.close().unwrap();
+        let (options, app, _) = app_that_opens_windows(root.path());
+        let daemon = start(environment(root.path()), options).await.unwrap();
+        let board = ask(&app, "board.get", json!({"project": project})).await;
+        assert_eq!(board["ok"], true, "{board}");
+        assert_eq!(board["board"]["project"]["participants"].as_array().unwrap().len(), 3);
+        let count: i64 = daemon.parts.ledger.borrow().sqlite().query_row("SELECT count(*) FROM participant WHERE member_id IS NOT NULL AND left_at IS NULL", [], |row| row.get(0)).unwrap();
+        assert_eq!(count, 0);
+        let other_board = ask(&app, "board.get", json!({"project": other.id})).await;
+        assert_eq!(other_board["ok"], true);
+        assert_eq!(other_board["board"]["project"]["participants"].as_array().unwrap().len(), 3);
+        daemon.stop("SIGTERM");
+        daemon.finished().await;
+    }).await;
+}

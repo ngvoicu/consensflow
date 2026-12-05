@@ -42,6 +42,7 @@
 
 mod adapters_failing_at_once;
 mod advisor_off;
+mod agy_production;
 mod approval;
 mod assigning;
 mod background;
@@ -66,6 +67,8 @@ mod codex_role_replay;
 mod compacting;
 mod compaction_window;
 mod computer_use;
+mod copies_accept;
+mod copies_land;
 mod copies_launch;
 mod decided_results;
 mod deleted_sessions;
@@ -201,6 +204,7 @@ mod unknown_looks;
 mod unproven;
 mod unsent;
 mod unstarted;
+mod untaken;
 mod vacation;
 mod waiting_notes;
 mod wake_ups;

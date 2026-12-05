@@ -376,6 +376,10 @@ async fn run(
         .borrow_mut()
         .suspend_for_restart()
         .map_err(|failed| at_start(&ledger_file, failed))?;
+    ledger
+        .borrow_mut()
+        .retire_idle_sessions(&[])
+        .map_err(|failed| at_start(&ledger_file, failed))?;
     // What a harness listed in an earlier life of this daemon is no record of what it lists
     // now: a submission is checked against a list read in this one (A4-28).
     ledger
@@ -462,6 +466,9 @@ async fn run(
         copies_because: finishing::copies_because(&engine, &spawn),
         opening: finishing::opening(&engine, &spawn),
         counting: finishing::counting(&engine, &spawn),
+        accepting: finishing::accepting(&engine, &spawn),
+        landing: finishing::landing(&engine, &spawn),
+        checking: finishing::checking(&engine, &spawn),
         held: finishing::held(&engine),
         closing: crate::api::context::Closing::new(),
         log: Rc::clone(&log),

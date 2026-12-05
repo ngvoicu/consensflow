@@ -66,8 +66,11 @@ pub use conversations::{
     ChiefSwitch, HistoryAsk, FIELD_MAX, HISTORY_FIND_MAX, HISTORY_PART, HISTORY_SCAN_BYTES,
     ID_SHOWN, NATIVE_SESSION_MAX, TRANSCRIPT_ITEM_MAX,
 };
-pub use copies::{Carried, CopyDelivery, CopyRow, CopyWords, Named};
-pub use features::{ChangeBasis, FeatureChange, NewFeature};
+pub use copies::{
+    AcceptPlan, ApprovedLanding, Bring, Brought, Carried, CopyDelivery, CopyRow, CopyWords, Landed,
+    LandingAttempt, LandingPlan, Look, Named, Seen, ToLook, LANDING,
+};
+pub use features::{ChangeBasis, FeatureChange, NewCheck, NewFeature};
 pub use holding::{QuestionStamp, WindowHolding};
 pub use leads::{NewLead, MOST_LEADS, MOST_SCOPE_CHARS};
 #[cfg(feature = "test-support")]
@@ -77,10 +80,11 @@ pub use ledger::{
 };
 pub use meeting::{CHIEF_CUT, HANDOFF_TITLE, LEAD_HANDOFF_TITLE, SWITCH_ASKED};
 pub use messages::{
-    continuation, continuation_in, continuation_tasks, cut_turn, cut_turn_unquoted,
-    gave_result_reason, is_busy_note, is_told, sent_at_work, told_at_work, waiting_for_the_reopen,
-    GivenUp, HandOver, NewNote, NewQuestion, QuestionTo, Read, MAY_STILL_RUN, MOVED_QUESTION,
-    NOT_PROVEN_GONE, TURN_ON_OPEN_QUESTION, WITHDRAWN_AFTER_HANDED,
+    bound_backup_guidance, continuation, continuation_in, continuation_tasks, cut_turn,
+    cut_turn_unquoted, gave_result_reason, is_busy_note, is_told, sent_at_work, told_at_work,
+    waiting_for_the_reopen, BoundHoldNote, GivenUp, HandOver, NewNote, NewQuestion, QuestionTo,
+    Read, MAY_STILL_RUN, MOVED_QUESTION, NOT_PROVEN_GONE, TURN_ON_OPEN_QUESTION,
+    WITHDRAWN_AFTER_HANDED,
 };
 pub use model::LedgerError;
 pub use page_reads::PAGE_BYTES;

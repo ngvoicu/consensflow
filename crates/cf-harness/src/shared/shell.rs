@@ -21,6 +21,31 @@ pub(crate) fn cf_hook(pane_cf: &str, hook: &str, args: &[&str]) -> String {
     command
 }
 
+/// `value` as one word of the line `cmd.exe` is given (`cmd /s /c "<line>"`, how agy 1.5.21 runs a
+/// hook on Windows, read from its binary): double-quoted. Inside double quotes `cmd` keeps `&`,
+/// `^`, `|`, `<`, `>` and spaces as they are (shown on zeewin2, T-2524, with a path holding all of
+/// them), so a path with any of them is given as it is. What does not survive is `"` itself (no
+/// Windows file name holds one) and `%`, which `cmd` expands inside quotes too: a word with either
+/// is refused.
+pub(crate) fn cmd_quote(value: &str) -> Result<String, String> {
+    match value.chars().find(|c| matches!(c, '"' | '%')) {
+        Some(bad) => Err(format!(
+            "{value} holds {bad:?}, which cmd.exe reads as its own inside double quotes and a hook of agy's cannot be given"
+        )),
+        None => Ok(format!("\"{value}\"")),
+    }
+}
+
+/// [`cf_hook`] for a harness whose hooks `cmd.exe` runs (agy's, on Windows).
+pub(crate) fn cf_hook_cmd(pane_cf: &str, hook: &str, args: &[&str]) -> Result<String, String> {
+    let mut command = format!("{} hook {hook}", cmd_quote(pane_cf)?);
+    for arg in args {
+        command.push(' ');
+        command.push_str(&cmd_quote(arg)?);
+    }
+    Ok(command)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

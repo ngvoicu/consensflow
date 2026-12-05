@@ -54,6 +54,14 @@ pub(crate) fn approve_message(
     store.write(|store| {
         let message = require_message(store, message_id, "gated")?;
         store.participant_by_handle(message.project_id, by)?;
+        if crate::copies::land::is_held_landing(store, message_id)? {
+            // Its approval lands the feature, which the engine alone does.
+            return Err(LedgerError::refused_with(
+                "a-landing",
+                format!("message {message_id} is a landing: the engine lands it"),
+                409,
+            ));
+        }
         store.db.execute(
             "UPDATE message SET state = 'queued' WHERE id = ?",
             [message_id],
@@ -102,6 +110,9 @@ pub(crate) fn decline_message(
     store.write(|store| {
         let message = require_message(store, message_id, "gated")?;
         store.participant_by_handle(message.project_id, by)?;
+        if crate::copies::land::is_held_landing(store, message_id)? {
+            return crate::copies::land::decline_landing(store, message_id, by);
+        }
         if message.kind != "task" && message.kind != "answer" {
             return Err(LedgerError::refused_with(
                 "not-declinable",
@@ -172,6 +183,27 @@ pub(crate) fn decline_message(
                     lead
                 };
                 let mut others: Vec<&str> = vec![by, &requester];
+                // A feature can be sent back by its overseer rather than its requester.
+                // The person declining that message must tell its sender as well.
+                if crate::features::is_feature(store, task.id)? {
+                    if let Some(sender) = message.sender.as_deref().filter(|sender| {
+                        *sender != requester && *sender != by && *sender != message.recipient
+                    }) {
+                        send(
+                            store,
+                            message.project_id,
+                            &Sent {
+                                from: Some(by),
+                                to: sender,
+                                task: Some(task.number),
+                                body: &untitled,
+                                kind: "note",
+                                ..Sent::default()
+                            },
+                        )?;
+                        others.push(sender);
+                    }
+                }
                 if let Some(owner) = &owner {
                     let declined = format!(
                         "@{by} declined what @{requester} sent you on T-{}. It is cancelled.{}",

@@ -3603,3 +3603,8 @@ fn a_look_at_the_commands_over_the_wire_leaves_out_the_rest_and_what_began_befor
     helper.close_input_and_wait();
     let _ = std::fs::remove_file(&job);
 }
+
+#[test]
+fn host_daemon_frames_allow_a_large_board() {
+    assert!(std::hint::black_box(cf_panes::headless::MAX_FRAME_BYTES) >= 16 * 1024 * 1024);
+}

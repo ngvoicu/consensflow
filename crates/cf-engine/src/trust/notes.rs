@@ -32,19 +32,26 @@ impl Dispatcher {
         &self,
         project: &ProjectView,
         folder: &str,
+        copy: Option<&str>,
         participant: &ParticipantView,
         question: Question,
     ) -> Result<(), EngineError> {
         self.tell_trust_once(project, folder, true, || {
             if matches!(question, Question::Grants(_)) {
+                let settings = match copy {
+                    Some(copy) => format!("its folder {copy}"),
+                    None => format!("the project's folder {}", project.directory),
+                };
                 format!(
-                    "@{}'s window asked whether to trust {folder} and let the settings of the project's folder {} apply without asking; ConsensFlow answered yes, as the project's folder is trusted by choosing it.",
-                    participant.handle, project.directory
+                    "@{}'s window asked whether to trust {folder} and let the settings of {settings} apply without asking; ConsensFlow answered yes, as the project's folder is trusted by choosing it.{}",
+                    participant.handle,
+                    in_its_copy(project, copy)
                 )
             } else {
                 format!(
-                    "@{}'s window asked whether to trust {folder}; ConsensFlow answered yes, as the project's folder is trusted by choosing it.",
-                    participant.handle
+                    "@{}'s window asked whether to trust {folder}; ConsensFlow answered yes, as the project's folder is trusted by choosing it.{}",
+                    participant.handle,
+                    in_its_copy(project, copy)
                 )
             }
         })
@@ -56,6 +63,7 @@ impl Dispatcher {
         &self,
         project: &ProjectView,
         folder: &str,
+        copy: Option<&str>,
         inside: bool,
         participant: &ParticipantView,
     ) -> Result<(), EngineError> {
@@ -66,13 +74,18 @@ impl Dispatcher {
         self.tell_trust_once(project, folder, false, || {
             if inside {
                 format!(
-                    "@{}'s window asks whether to trust {folder}, and ConsensFlow could not answer it. Answer it in that window: what waits for @{} goes on by itself once you have.",
-                    participant.handle, participant.handle
+                    "@{}'s window asks whether to trust {folder}, and ConsensFlow could not answer it.{} Answer it in that window: what waits for @{} goes on by itself once you have.",
+                    participant.handle,
+                    in_its_copy(project, copy),
+                    participant.handle
                 )
             } else {
                 format!(
-                    "@{}'s window asks whether to trust {folder}, which is outside the project's folder {}. Answer it in that window: what waits for @{} goes on by itself once you have.",
-                    participant.handle, project.directory, participant.handle
+                    "@{}'s window asks whether to trust {folder}, which is outside the project's folder {}.{} Answer it in that window: what waits for @{} goes on by itself once you have.",
+                    participant.handle,
+                    project.directory,
+                    in_its_copy(project, copy),
+                    participant.handle
                 )
             }
         })
@@ -87,6 +100,7 @@ impl Dispatcher {
         &self,
         project: &ProjectView,
         folder: &str,
+        copy: Option<&str>,
         inside: bool,
         participant: &ParticipantView,
     ) -> Result<(), EngineError> {
@@ -102,8 +116,9 @@ impl Dispatcher {
         self.note_to_human(
             project,
             format!(
-                "@{handle}'s window asks whether the settings of its folder {directory} may apply without asking. Claude Code takes the folder as trusted, by a folder above it or by a record of its own, but has none for {folder}, which its yes records as trusted (the root of the repository the folder is in, or the folder itself out of one), and the folder's own settings grant more than its trust: tools they pre-approve, folders they add, or commands that mint the headers of MCP servers. {why} Answer it in that window: its no continues without them, its yes trusts {folder} and lets them apply. What waits for @{handle} goes on by itself once you have.",
-                directory = project.directory,
+                "@{handle}'s window asks whether the settings of its folder {directory} may apply without asking. Claude Code takes the folder as trusted, by a folder above it or by a record of its own, but has none for {folder}, which its yes records as trusted (the root of the repository the folder is in, or the folder itself out of one), and the folder's own settings grant more than its trust: tools they pre-approve, folders they add, or commands that mint the headers of MCP servers. {why}{copied} Answer it in that window: its no continues without them, its yes trusts {folder} and lets them apply. What waits for @{handle} goes on by itself once you have.",
+                directory = copy.unwrap_or(&project.directory),
+                copied = in_its_copy(project, copy),
                 why = if inside {
                     "ConsensFlow could not answer it.".to_owned()
                 } else {
@@ -141,20 +156,26 @@ impl Dispatcher {
         &self,
         project: &ProjectView,
         folder: &str,
+        copy: Option<&str>,
         inside: bool,
         servers_above: Option<&str>,
         participant: &ParticipantView,
     ) -> Result<(), EngineError> {
-        let why = match (inside, servers_above) {
-            (false, _) => format!(
+        let why = match (inside, servers_above, copy) {
+            (false, _, None) => format!(
                 "The project's folder {} is in the repository {folder}, which is outside it, so ConsensFlow does not answer it.",
                 project.directory
             ),
-            (true, Some(above)) => format!(
-                "{above}, above the project's folder, has a .mcp.json of its own, whose servers Claude Code asks of in the same dialog, so ConsensFlow does not answer it."
+            (false, _, Some(_)) => format!(
+                "Its yes would trust {folder}, which is not the project's folder, so ConsensFlow does not answer it."
             ),
-            (true, None) => "ConsensFlow could not answer it.".to_owned(),
+            (true, Some(above), _) => format!(
+                "{above}, above the {}, has a .mcp.json of its own, whose servers Claude Code asks of in the same dialog, so ConsensFlow does not answer it.",
+                if copy.is_some() { "window's folder" } else { "project's folder" }
+            ),
+            (true, None, _) => "ConsensFlow could not answer it.".to_owned(),
         };
+        let why = format!("{why}{}", in_its_copy(project, copy));
         if !self
             .trust
             .told_servers
@@ -179,6 +200,7 @@ impl Dispatcher {
         &self,
         project: &ProjectView,
         folder: &str,
+        copy: Option<&str>,
         participant: &ParticipantView,
         named: Vec<String>,
     ) -> Result<(), EngineError> {
@@ -204,8 +226,10 @@ impl Dispatcher {
             self.note_to_human(
                 project,
                 format!(
-                    "@{}'s window asked whether to use {server}, which the project's .mcp.json names; ConsensFlow said to use it, as the project's folder is trusted by choosing it. Claude Code starts the server's command, and keeps the choice in {folder}/.claude/settings.local.json.",
-                    participant.handle
+                    "@{}'s window asked whether to use {server}, which the project's .mcp.json names; ConsensFlow said to use it, as the project's folder is trusted by choosing it. Claude Code starts the server's command, and keeps the choice in {}/.claude/settings.local.json.{}",
+                    participant.handle,
+                    copy.unwrap_or(folder),
+                    in_its_copy(project, copy)
                 ),
             )?;
         }
@@ -238,13 +262,15 @@ impl Dispatcher {
         &self,
         project: &ProjectView,
         folder: &str,
+        copy: Option<&str>,
         participant: &ParticipantView,
         unseen_ms: i64,
     ) -> Result<(), EngineError> {
         let body = format!(
-            "@{}'s window asked whether to trust {folder}, and its screen could not be read for {} s since. Nothing goes into it until its screen can be read and shows it past the question; if it still asks, answer it in that window.",
+            "@{}'s window asked whether to trust {folder}, and its screen could not be read for {} s since.{} Nothing goes into it until its screen can be read and shows it past the question; if it still asks, answer it in that window.",
             participant.handle,
-            unseen_ms / 1_000
+            unseen_ms / 1_000,
+            in_its_copy(project, copy)
         );
         self.note_to_human(project, body)
     }
@@ -320,4 +346,16 @@ impl Dispatcher {
         }
         self.note_to_human(project, body())
     }
+}
+
+/// The words that name the copy a window works in beside the project's folder, where it works
+/// in one (D1a decision 22); none where it works in the project's folder, whose notes read as
+/// they always did.
+fn in_its_copy(project: &ProjectView, copy: Option<&str>) -> String {
+    copy.map_or_else(String::new, |copy| {
+        format!(
+            " The window works in {copy}, ConsensFlow's copy of the project's folder {}.",
+            project.directory
+        )
+    })
 }

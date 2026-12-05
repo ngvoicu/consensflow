@@ -764,3 +764,50 @@ fn a_window_cut_in_its_first_turn_comes_back_in_the_normal_mode_and_the_daemons_
         a_window_cut_in_its_first_turn_comes_back_in_the_normal_mode_and_the_daemons_readiness_switches_it,
     )
 }
+
+/// A real pane-host window's own process is in the job the host named in its open's answer, as the
+/// kit's reading asks it, and what is proved under it is in that job too: the name's road from the
+/// host's answer through the rig's record to the reading (T-2522; the review T-2525 wrote it).
+#[cfg(windows)]
+#[test]
+fn a_real_windows_root_and_its_tree_are_in_the_job_the_host_named() -> Outcome {
+    use cf_e2e::live::members::{descending_from, unproved_under, Link, Machine, ThisMachine};
+
+    ask::prepare()?;
+    let rig = Rig::start(devin_config(FAKE_DEVIN))?;
+    let home = rig.var("HOME").unwrap_or_default().to_owned();
+    let install = Installed::at(Harness::Devin, FAKE_DEVIN, &home);
+    let window = Open::new(&rig, &install, "work", "work-devin")
+        .agent(json!({ "kind": "devin", "model": "fake" }))
+        .member(Member::new("worker", "# ConsensFlow worker\n").first_message(
+            "[ConsensFlow m-1 · T-1 · task from @chief]\nBACKGROUND 615 Reply with exactly: LEFT_IT",
+        ))
+        .open(&Log::new("live member"))?;
+    let own = window.process().ok_or("the pane host said no process")?;
+    let mut last = String::new();
+    let seen = until(secs(30), Duration::from_millis(200), || {
+        let all = ThisMachine.processes().ok()?;
+        let tree = descending_from(&all, own);
+        let named = unproved_under(&all, own);
+        let root = all.iter().find(|one| one.identity == own).cloned();
+        last = format!("root {root:?}; tree {tree:?}; named {named:?}");
+        (!tree.is_empty()).then_some((root, tree, named))
+    });
+    eprintln!("the window's process and its tree: {last}");
+    let (root, tree, named) = seen.ok_or("nothing was proved under the window's process")?;
+    let root = root.ok_or("the window's process is not listed")?;
+    assert!(
+        matches!(root.link, Link::Created { jobs, .. } if jobs.of != 0 && !jobs.unasked),
+        "{root:?}"
+    );
+    for one in &tree {
+        assert!(
+            matches!(one.link, Link::Created { jobs, .. } if jobs.of != 0),
+            "{one:?}"
+        );
+    }
+    assert!(named.is_empty(), "{named:?}");
+    drop(window);
+    rig.close()?;
+    Ok(())
+}

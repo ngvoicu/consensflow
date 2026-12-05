@@ -13,13 +13,6 @@ use crate::fixtures::{after, exhausted, now, soon, Tiers};
 /// The time a member out for its account is marked until.
 const NEVER: &str = "9999-12-31T23:59:59.998Z";
 
-/// What the giver is told once a task goes to a backup whose member is out for its quota.
-fn went_to(task: i64, backup: &str, member: &str, until: &str) -> String {
-    format!(
-        "T-{task} went to @{backup}, the backup of @{member}, which is out of quota until {until}."
-    )
-}
-
 /// A backup for `member`, on `harness` and `model`.
 fn backed(
     context: &Context,
@@ -71,18 +64,24 @@ fn taker(tiers: &Tiers<'_>, number: i64) -> String {
         .handle
 }
 
-/// The notes ConsensFlow wrote the chief of T-`number` going to a backup.
-fn told_of_a_backup(tiers: &Tiers<'_>) -> Vec<String> {
+/// Backup routes shown on tasks, without a separate inbox message.
+fn shown_backup_routes(tiers: &Tiers<'_>) -> Vec<String> {
     tiers
-        .notes("chief")
+        .context
+        .ledger
+        .borrow()
+        .board(tiers.project.id)
+        .unwrap()
+        .lanes
         .into_iter()
-        .filter(|note| note.contains("the backup of"))
+        .flat_map(|lane| lane.tasks)
+        .filter_map(|task| task.aside)
+        .filter(|aside| aside.contains("the backup of"))
         .collect()
 }
 
 #[test]
-fn a_task_goes_to_the_backup_of_the_only_member_when_it_is_out_for_its_quota_and_its_giver_is_told_once(
-) {
+fn a_task_goes_to_the_backup_and_shows_the_route_on_the_task() {
     let context = Context::new();
     let tiers = Tiers::new(&context, &["zeus"]);
     let backup = backed(&context, tiers.project.id, "zeus", "claude-code", "gaia");
@@ -95,13 +94,13 @@ fn a_task_goes_to_the_backup_of_the_only_member_when_it_is_out_for_its_quota_and
     assert_eq!(taker(&tiers, 1), backup.handle);
     assert_eq!(tiers.task(1).task.state, "working");
     assert_eq!(
-        told_of_a_backup(&tiers),
-        [went_to(1, &backup.handle, "zeus", &until)]
+        shown_backup_routes(&tiers),
+        [format!("with @{}, the backup of @zeus", backup.handle)]
     );
     for _ in 0..3 {
         context.pass().unwrap();
     }
-    assert_eq!(told_of_a_backup(&tiers).len(), 1, "told once");
+    assert_eq!(shown_backup_routes(&tiers).len(), 1, "one route");
 }
 
 #[test]
@@ -113,7 +112,7 @@ fn a_free_member_takes_the_task_before_a_backup_whatever_it_has_taken() {
     tiers.open();
     context.pass().unwrap();
     assert_eq!(taker(&tiers, 1), "diana");
-    assert_eq!(told_of_a_backup(&tiers), Vec::<String>::new());
+    assert_eq!(shown_backup_routes(&tiers), Vec::<String>::new());
 }
 
 #[test]
@@ -187,11 +186,8 @@ fn a_member_out_for_its_account_gives_the_task_to_its_backup_too() {
     context.pass().unwrap();
     assert_eq!(taker(&tiers, 1), backup.handle);
     assert_eq!(
-        told_of_a_backup(&tiers),
-        [format!(
-            "T-1 went to @{}, the backup of @zeus, whose account is unavailable (its billing or login was refused).",
-            backup.handle
-        )]
+        shown_backup_routes(&tiers),
+        [format!("with @{}, the backup of @zeus", backup.handle)]
     );
 }
 
@@ -222,7 +218,7 @@ fn a_hold_whose_reset_has_passed_is_no_hold_and_the_member_takes_the_task() {
     tiers.open();
     context.pass().unwrap();
     assert_eq!(taker(&tiers, 1), "zeus");
-    assert_eq!(told_of_a_backup(&tiers), Vec::<String>::new());
+    assert_eq!(shown_backup_routes(&tiers), Vec::<String>::new());
 }
 
 #[test]
@@ -237,7 +233,7 @@ fn a_busy_hold_stays_a_busy_hold_after_a_restart_and_its_backup_takes_nothing() 
     restarted.pass().unwrap();
     restarted.pass().unwrap();
     assert_eq!(tiers.task(1).task.state, "open");
-    assert_eq!(told_of_a_backup(&tiers), Vec::<String>::new());
+    assert_eq!(shown_backup_routes(&tiers), Vec::<String>::new());
 }
 
 #[test]
@@ -399,7 +395,7 @@ fn each_harness_works_as_a_backup_and_as_a_member() {
 }
 
 #[test]
-fn a_task_released_and_taken_again_by_a_backup_is_told_to_its_giver_once() {
+fn a_task_released_and_taken_again_by_a_backup_shows_the_route() {
     let context = Context::new();
     let tiers = Tiers::new(&context, &["zeus"]);
     let backup = backed(&context, tiers.project.id, "zeus", "claude-code", "gaia");
@@ -417,10 +413,10 @@ fn a_task_released_and_taken_again_by_a_backup_is_told_to_its_giver_once() {
     context.pass().unwrap();
     assert_eq!(taker(&tiers, 1), backup.handle);
     assert_eq!(
-        told_of_a_backup(&tiers).len(),
+        shown_backup_routes(&tiers).len(),
         1,
         "{:?}",
-        told_of_a_backup(&tiers)
+        shown_backup_routes(&tiers)
     );
 }
 
@@ -451,7 +447,7 @@ fn a_busy_refusal_of_its_window_keeps_its_backup_from_the_next_task_after_a_rest
     restarted.pass().unwrap();
     restarted.pass().unwrap();
     assert_eq!(tiers.task(2).task.assignee, None);
-    assert_eq!(told_of_a_backup(&tiers), Vec::<String>::new());
+    assert_eq!(shown_backup_routes(&tiers), Vec::<String>::new());
 }
 
 #[test]

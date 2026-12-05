@@ -563,9 +563,16 @@ runs = ["engine-resume-tasks"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/deliveries.rs"
-find = """let outcome =
-            match returning(window.deliver_on(&admitting, &pane, &text, licence.as_ref())).await {"""
-replace = """let outcome = match returning(window.deliver_on(&*self.seams.host, &pane, &text, licence.as_ref())).await {"""
+find = """        let outcome = match self
+            .hand_over(
+                &*window,
+                &admitting,
+"""
+replace = """        let outcome = match self
+            .hand_over(
+                &*window,
+                &*self.seams.host,
+"""
 
 [[plant]]
 name = "resume tasks: a switch that waited for the chief's turn goes in a closed project"
@@ -610,9 +617,16 @@ runs = ["engine-closed-given-nothing"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/deliveries.rs"
-find = """let outcome =
-            match returning(window.deliver_on(&admitting, &pane, &text, licence.as_ref())).await {"""
-replace = """let outcome = match returning(window.deliver_on(&*self.seams.host, &pane, &text, licence.as_ref())).await {"""
+find = """        let outcome = match self
+            .hand_over(
+                &*window,
+                &admitting,
+"""
+replace = """        let outcome = match self
+            .hand_over(
+                &*window,
+                &*self.seams.host,
+"""
 
 [[plant]]
 name = "resume tasks: a hand-over the closed project turned away is a refusal, and costs its message an attempt"
@@ -827,12 +841,12 @@ replace = '''
 [[plant.edit]]
 file = "crates/cf-harness/src/shared/net.rs"
 find = '''
-    let url = Url::parse(&request.url).map_err(|_| Failed::Fetch)?;'''
+    let url = Url::parse(&request.url).map_err(|_| Failed::Connect)?;'''
 replace = '''
     if !admits() {
         return Err(Failed::NotAdmitted);
     }
-    let url = Url::parse(&request.url).map_err(|_| Failed::Fetch)?;'''
+    let url = Url::parse(&request.url).map_err(|_| Failed::Connect)?;'''
 
 [[plant]]
 name = "resume tasks: Codex's broker is sent the message once its connection is up, whatever the host admits"
@@ -841,8 +855,8 @@ runs = ["harness-admission"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/codex/channel/send.rs"
-find = "        .bound(loopback.hand_over(request, target.host))"
-replace = "        .bound(loopback.send(request))"
+find = "attempt.bound(loopback.hand_over(request, &host))"
+replace = "attempt.bound(loopback.send(request))"
 
 [[plant]]
 name = "resume tasks: a Codex send the host did not admit once its connection was up is uncertain"
@@ -853,7 +867,11 @@ runs = ["harness-admission"]
 file = "crates/cf-harness/src/codex/channel/send.rs"
 find = '''
         Some(Err(failed)) if failed == NOT_ADMITTED => {
-            return Answer::zero_bytes("failed-with-zero-bytes", Some(failed));
+            return if host.expired.get() {
+                Answer::expired()
+            } else {
+                Answer::zero_bytes("failed-with-zero-bytes", Some(failed))
+            };
         }'''
 replace = ""
 
@@ -1563,9 +1581,11 @@ runs = ["engine-closed-given-nothing"]
 file = "crates/cf-engine/src/deliveries.rs"
 find = '''
             entered_again: false,
+            receipt_told: false,
             carried,'''
 replace = '''
             entered_again: false,
+            receipt_told: false,
             carried: Vec::new(),'''
 
 [[plant]]

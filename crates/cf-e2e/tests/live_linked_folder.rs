@@ -104,7 +104,7 @@ fn home_variables(harness: Harness) -> &'static [&'static str] {
         ],
         Harness::Codex => &["CODEX_HOME"],
         Harness::Pi => &["PI_CODING_AGENT_DIR"],
-        Harness::Claude | Harness::Muse => &[],
+        Harness::Claude | Harness::Muse | Harness::Agy => &[],
     }
 }
 

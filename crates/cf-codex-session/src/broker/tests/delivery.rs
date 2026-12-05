@@ -20,8 +20,13 @@ fn admitted() -> Value {
     json!({ "ok": true, "admitted": true })
 }
 
-fn uncertain() -> Value {
-    json!({ "ok": false, "admitted": null, "error": "uncertain" })
+fn assert_uncertain(reply: &Value, kind: &str) {
+    assert_eq!(reply["ok"], false);
+    assert_eq!(reply["admitted"], Value::Null);
+    assert_eq!(reply["error"], "uncertain");
+    assert_eq!(reply["cause"]["kind"], kind);
+    assert_eq!(reply["cause"]["method"], "thread/queue/add");
+    assert!(reply["cause"]["elapsedMs"].is_u64());
 }
 
 #[test]
@@ -133,7 +138,7 @@ fn restores_a_rejected_switch_rejects_invalid_ingress_and_reports_a_possible_wri
             f.codex.terminate(f.codex.peer_of("thread/queue/add"));
         };
         let (reply, ()) = tokio::join!(delivery, hung_up);
-        assert_eq!(reply, uncertain());
+        assert_uncertain(&reply, "connection-lost");
         tui.terminate();
         wait_for(|| async { f.read().await["sessionId"].is_null() }).await;
     });
@@ -320,7 +325,7 @@ fn a_request_with_no_answer_by_its_deadline_is_uncertain_and_never_sent_again() 
         // Nobody answers: the deadline is the delivery's own.
         let started = std::time::Instant::now();
         let reply = f.deliver(A, json!({ "expiresAt": now_ms() + 300.0 })).await;
-        assert_eq!(reply, uncertain());
+        assert_uncertain(&reply, "unanswered");
         assert!(
             started.elapsed() < Duration::from_secs(2),
             "{:?}",
@@ -336,7 +341,7 @@ fn a_request_with_no_answer_by_its_deadline_is_uncertain_and_never_sent_again() 
 }
 
 #[test]
-fn a_request_has_three_seconds_whatever_the_deadline_the_daemon_gave() {
+fn a_request_has_ten_seconds_whatever_the_deadline_the_daemon_gave() {
     run(async {
         let f = Fixture::start().await;
         let tui = f.connect().await;
@@ -348,7 +353,7 @@ fn a_request_has_three_seconds_whatever_the_deadline_the_daemon_gave() {
         assert_eq!(reply["admitted"], Value::Null);
         let took = started.elapsed();
         assert!(
-            took >= Duration::from_millis(2900) && took < Duration::from_secs(8),
+            took >= Duration::from_millis(9900) && took < Duration::from_secs(20),
             "{took:?}"
         );
     });
@@ -356,7 +361,7 @@ fn a_request_has_three_seconds_whatever_the_deadline_the_daemon_gave() {
 
 #[test]
 fn a_delivery_has_one_deadline_for_its_turn_and_for_the_queue_that_follows_a_refused_turn() {
-    // Three seconds from when it came, not three more from when its turn was
+    // Ten seconds from when it came, not ten more from when its turn was
     // refused: the daemon is not kept waiting for a second window.
     run(async {
         let f = Fixture::start().await;
@@ -373,10 +378,10 @@ fn a_delivery_has_one_deadline_for_its_turn_and_for_the_queue_that_follows_a_ref
             // The queue is never answered.
         };
         let (reply, ()) = tokio::join!(delivery, codex);
-        assert_eq!(reply, uncertain());
+        assert_uncertain(&reply, "unanswered");
         let took = started.elapsed();
         assert!(
-            took >= Duration::from_millis(2900) && took < Duration::from_millis(4200),
+            took >= Duration::from_millis(9900) && took < Duration::from_secs(20),
             "{took:?}"
         );
         assert_eq!(f.codex.requests_of("thread/queue/add").len(), 1);
@@ -392,9 +397,14 @@ fn a_queue_codex_refuses_is_not_asked_again_and_the_delivery_is_uncertain() {
         f.start_thread(&tui, 1, json!({ "id": A })).await;
         let (reply, _) = tokio::join!(
             f.deliver(A, json!({})),
-            f.respond_error("thread/queue/add", json!({ "message": "queue full" })),
+            f.respond_error(
+                "thread/queue/add",
+                json!({ "code": -32600, "message": "private prompt and token" })
+            ),
         );
-        assert_eq!(reply, uncertain());
+        assert_uncertain(&reply, "rpc-error");
+        assert_eq!(reply["cause"]["code"], -32600);
+        assert!(!reply.to_string().contains("private prompt and token"));
         assert_eq!(f.codex.requests_of("thread/queue/add").len(), 1);
         assert!(f.codex.requests_of("turn/start").is_empty());
         // The thread is idle: its turn is refused, the queue is too, and that is all.
@@ -402,13 +412,22 @@ fn a_queue_codex_refuses_is_not_asked_again_and_the_delivery_is_uncertain() {
             .await;
         let delivery = f.deliver(B, json!({}));
         let codex = async {
-            f.respond_error("turn/start", json!({ "message": "busy" }))
-                .await;
-            f.respond_error("thread/queue/add", json!({ "message": "queue full" }))
-                .await;
+            f.respond_error(
+                "turn/start",
+                json!({ "code": -32602, "message": "private start" }),
+            )
+            .await;
+            f.respond_error(
+                "thread/queue/add",
+                json!({ "code": -32603, "message": "private queue" }),
+            )
+            .await;
         };
         let (reply, ()) = tokio::join!(delivery, codex);
-        assert_eq!(reply, uncertain());
+        assert_uncertain(&reply, "rpc-error");
+        assert_eq!(reply["cause"]["startCode"], -32602);
+        assert_eq!(reply["cause"]["code"], -32603);
+        assert!(!reply.to_string().contains("private"));
         assert_eq!(f.codex.requests_of("turn/start").len(), 1);
         assert_eq!(f.codex.requests_of("thread/queue/add").len(), 2);
         assert!(!f.codex.is_held("turn/start") && !f.codex.is_held("thread/queue/add"));
@@ -490,7 +509,7 @@ fn a_delivery_in_flight_when_the_connection_to_codex_is_lost_is_uncertain() {
             f.codex.terminate(0);
         };
         let (reply, ()) = tokio::join!(delivery, lost);
-        assert_eq!(reply, uncertain());
+        assert_uncertain(&reply, "connection-lost");
         assert_eq!(f.read().await["available"], false);
         assert_eq!(
             f.deliver(A, json!({})).await,
@@ -811,5 +830,21 @@ fn a_delivery_that_would_put_more_than_64_mib_unsent_behind_the_connection_to_co
         );
         assert_eq!(f.read().await["available"], false);
         assert!(f.codex.requests_of("turn/start").is_empty());
+    });
+}
+
+#[test]
+fn a_turn_start_without_an_answer_names_the_method_and_keeps_the_message_uncertain() {
+    run(async {
+        let f = Fixture::start().await;
+        let tui = f.connect().await;
+        f.start_thread(&tui, 1, json!({ "id": A, "status": { "type": "idle" } }))
+            .await;
+        let reply = f.deliver(A, json!({ "expiresAt": now_ms() + 100.0 })).await;
+        assert_eq!(reply["admitted"], Value::Null);
+        assert_eq!(reply["cause"]["kind"], "unanswered");
+        assert_eq!(reply["cause"]["method"], "turn/start");
+        assert_eq!(f.codex.requests_of("turn/start").len(), 1);
+        assert!(f.codex.requests_of("thread/queue/add").is_empty());
     });
 }

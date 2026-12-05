@@ -11,7 +11,7 @@ use super::Page;
 /// stop of its task is ignored in every round and the host would not close its
 /// window, `unstopped`, and, only while its task waits on a background job or
 /// agent that its harness wakes its agent for, `held`; only while its task's resume words
-/// wait, `resumeWait`; and, only while the member of the lane (itself, or the one its
+/// wait, `resumeWait`; only while its window has not taken its message for long, `untaken`; and, only while the member of the lane (itself, or the one its
 /// session belongs to) is out because its model is busy for a moment, `busy`: until when
 /// (T-1357; a timed hold reads as a quota by its time alone).
 pub(super) async fn get(page: &Page, body: Body<'_>) -> Result<Fields, Said> {
@@ -25,6 +25,11 @@ pub(super) async fn get(page: &Page, body: Body<'_>) -> Result<Fields, Said> {
     let ready = project
         .as_ref()
         .map(|found| page.engine.backup_ready(found))
+        .transpose()?
+        .unwrap_or_default();
+    let untaken = project
+        .as_ref()
+        .map(|found| page.engine.untaken_for_board(found))
         .transpose()?
         .unwrap_or_default();
     let participants = project.map(|found| found.participants).unwrap_or_default();
@@ -64,6 +69,10 @@ pub(super) async fn get(page: &Page, body: Body<'_>) -> Result<Fields, Said> {
         }
         if let Some(wait) = page.engine.resume_wait(id)? {
             fields.insert("resumeWait".to_owned(), wait);
+        }
+        // A message its window has not taken for long: the card says so, and the way on.
+        if let Some(untaken) = untaken.get(&id) {
+            fields.insert("untaken".to_owned(), untaken.clone());
         }
         // A member out for its busy model, which no press ends: the page says so, and offers
         // no button, for the member's lane and its sessions' alike.

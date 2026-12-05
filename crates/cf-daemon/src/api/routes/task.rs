@@ -26,8 +26,10 @@ use hyper::Method;
 use serde_json::{json, Map, Value};
 
 use super::{Answer, Caller, Context, Failure, Request, TaskAction};
+use crate::api::context::{Step, Stepped};
 use crate::api::views::{value, MessageSummary, TaskSummary};
 use crate::api::waits::{Waits, WAITS};
+use cf_engine::LandAnswer;
 use pages::Asked;
 
 /// A task in one of these states has a window a `tell` reaches.
@@ -88,9 +90,13 @@ pub(super) async fn handle(
         // ([`Waits::in_thread`]).
         let waits = Waits::now(context, caller)?;
         let held_back = brief_waits(&task, &waits);
+        context.ledger.borrow().visible_feature_messages(
+            caller.project.id,
+            &caller.participant.handle,
+            &mut task,
+        )?;
         task.messages = std::mem::take(&mut task.messages)
             .into_iter()
-            .filter(|message| message.state != "gated")
             .filter_map(|message| waits.in_thread(message))
             .collect();
         if let Some(held) = held_back {
@@ -126,8 +132,14 @@ pub(super) async fn handle(
     // A window decides only what is its own to decide: said before any work is done, and said
     // again by the write. A caller that may not move the task at all is refused as it was. A
     // decision on a feature is its owner's, which the ledger says.
-    if !matches!(action, TaskAction::Done | TaskAction::Decide)
-        && coordinates_or_gave(caller, &task.task.requester)
+    if !matches!(
+        action,
+        TaskAction::Done
+            | TaskAction::Decide
+            | TaskAction::Look
+            | TaskAction::Land
+            | TaskAction::Check
+    ) && coordinates_or_gave(caller, &task.task.requester)
     {
         context.ledger.borrow().check_decider(
             caller.project.id,
@@ -139,6 +151,46 @@ pub(super) async fn handle(
     match action {
         TaskAction::Done => done(context, caller, &task, words.unwrap_or_default()).await,
         TaskAction::Decide => decide(context, caller, &task, words.unwrap_or_default()),
+        TaskAction::Look => step(context, caller, &task, Step::Look).await,
+        TaskAction::Land => step(context, caller, &task, Step::Land).await,
+        TaskAction::Check => {
+            let passed = body.get("passed").and_then(Value::as_bool).ok_or_else(|| {
+                Failure::refuse(400, "check-result-needed", "a check needs passed or failed")
+            })?;
+            let by_task = match body.get("byTask") {
+                None | Some(Value::Null) => None,
+                Some(Value::Number(number)) => {
+                    Some(number.as_i64().filter(|n| *n > 0).ok_or_else(|| {
+                        Failure::refuse(400, "not-a-task", "byTask must be a task number")
+                    })?)
+                }
+                _ => {
+                    return Err(Failure::refuse(
+                        400,
+                        "not-a-task",
+                        "byTask must be a task number",
+                    ))
+                }
+            };
+            let commit = match body.get("commit") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(commit)) => Some(commit.clone()),
+                _ => return Err(Failure::refuse(400, "not-a-commit", "commit must be text")),
+            };
+            let check = cf_ledger::NewCheck {
+                head: String::new(),
+                passed,
+                words: words.unwrap_or_default().to_owned(),
+                by_task,
+                recorded_by: caller.participant.handle.clone(),
+            };
+            let checked =
+                (context.checking)(caller.project.id, task.task.number, commit, check).await?;
+            (context.kick)();
+            Ok(Answer::ok(
+                json!({ "task": value(&TaskSummary::from(&checked))? }),
+            ))
+        }
         _ if !coordinates_or_gave(caller, &task.task.requester) => Err(Failure::refuse(
             403,
             "not-a-coordinator",
@@ -155,6 +207,21 @@ pub(super) async fn handle(
         }
         TaskAction::Finish => finish(context, caller, &task).await,
         TaskAction::Edit => edit(context, caller, &task, &body, title.as_deref()),
+        TaskAction::Accept
+            if context
+                .ledger
+                .borrow()
+                .needs_bring_in(caller.project.id, task.task.number)? =>
+        {
+            bring_in(
+                context,
+                caller,
+                &task,
+                words.unwrap_or_default(),
+                title.as_deref(),
+            )
+            .await
+        }
         _ => moved(
             context,
             caller,
@@ -280,6 +347,46 @@ fn decide(
     let mut answer = Map::new();
     answer.insert("message".to_owned(), value(&MessageSummary::from(&noted))?);
     Ok(Answer::created(Value::Object(answer)))
+}
+
+/// `POST /api/tasks/<n>/look` and `/land`: a feature's owner looks at what would land, or
+/// lands it. Whose a feature is, the ledger says; git, the engine alone reads.
+async fn step(
+    context: &Context,
+    caller: &Caller,
+    task: &TaskThread,
+    step: Step,
+) -> Result<Answer, Failure> {
+    let stepped = (context.landing)(
+        caller.project.id,
+        task.task.number,
+        caller.participant.handle.clone(),
+        step,
+    )
+    .await;
+    (context.kick)();
+    let mut answer = Map::new();
+    match stepped? {
+        Stepped::Looked(look) => {
+            answer.insert("look".to_owned(), value(&*look)?);
+        }
+        Stepped::Land(LandAnswer::Landed {
+            task,
+            head,
+            branch,
+            target_was,
+        }) => {
+            answer.insert("task".to_owned(), value(&TaskSummary::from(&*task))?);
+            answer.insert(
+                "landed".to_owned(),
+                json!({ "head": head, "branch": branch, "targetWas": target_was }),
+            );
+        }
+        Stepped::Land(LandAnswer::Held(message)) => {
+            answer.insert("held".to_owned(), value(&MessageSummary::from(&*message))?);
+        }
+    }
+    Ok(Answer::ok(Value::Object(answer)))
 }
 
 /// `POST /api/tasks/<n>/done`: the assignee's answer finishes the task. Only
@@ -560,6 +667,14 @@ fn moved(
     let (project, number) = (caller.project.id, task.task.number);
     let by = caller.participant.handle.as_str();
     let mut ledger = context.ledger.borrow_mut();
+    // A feature's overseer may reopen it while only its author may edit its title.
+    // Refuse the edit before moving it, so a failed title change leaves no half move.
+    if title.is_some()
+        && task.task.feature.is_some()
+        && matches!(action, TaskAction::Accept | TaskAction::Reopen)
+    {
+        ledger.check_decider(project, number, by, "edit")?;
+    }
     let mut dropped = Vec::new();
     let mut running = (0, 0);
     let mut told_withdrawn: Vec<i64> = Vec::new();
@@ -634,6 +749,59 @@ fn moved(
     }
     if !dropped.is_empty() {
         answer.insert("dropped".to_owned(), json!(dropped));
+    }
+    if result_queued {
+        answer.insert("resultQueued".to_owned(), json!(true));
+    }
+    if running != (0, 0) {
+        answer.insert(
+            "running".to_owned(),
+            json!({ "jobs": running.0, "agents": running.1 }),
+        );
+    }
+    Ok(Answer::ok(Value::Object(answer)))
+}
+
+/// The accept of a task whose work is in a copy: the engine brings it into its target (the
+/// feature's branch, or the project's), and the task is accepted once it is there; a refusal
+/// changes nothing on the board. The answer is the plain accept's, with what was brought.
+async fn bring_in(
+    context: &Context,
+    caller: &Caller,
+    task: &TaskThread,
+    words: &str,
+    title: Option<&str>,
+) -> Result<Answer, Failure> {
+    let (project, number) = (caller.project.id, task.task.number);
+    let by = caller.participant.handle.clone();
+    let (result_queued, running, failed) = {
+        let ledger = context.ledger.borrow();
+        let failed = ledger
+            .task(project, number)?
+            .is_some_and(|thread| thread.task.state == "failed");
+        (
+            ledger.result_queued_for(project, number, &by)?,
+            ledger.left_running(project, number)?,
+            failed,
+        )
+    };
+    let checked = failed.then(|| words.to_owned());
+    let accepted = (context.accepting)(project, number, by.clone(), checked).await;
+    (context.kick)();
+    let mut moved = accepted?;
+    if let Some(title) = title {
+        moved = context
+            .ledger
+            .borrow_mut()
+            .retitle_task(project, number, &by, title)?;
+    }
+    let mut answer = Map::new();
+    answer.insert("task".to_owned(), value(&TaskSummary::from(&moved))?);
+    if let Some(brought) = &moved.brought {
+        answer.insert(
+            "brought".to_owned(),
+            json!({ "head": brought.head, "into": brought.into }),
+        );
     }
     if result_queued {
         answer.insert("resultQueued".to_owned(), json!(true));
@@ -787,6 +955,9 @@ fn word(action: TaskAction) -> &'static str {
         TaskAction::Tell => "tell",
         TaskAction::Transcript => "transcript",
         TaskAction::Decide => "decide",
+        TaskAction::Look => "look",
+        TaskAction::Land => "land",
+        TaskAction::Check => "check",
     }
 }
 

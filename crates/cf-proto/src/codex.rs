@@ -143,6 +143,100 @@ pub enum Refusal {
     NativeSessionChanged,
 }
 
+/// A bounded diagnostic for an uncertain native handover. No peer-provided
+/// message or data is kept: either can contain the user's prompt or secrets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DeliveryFailureKind {
+    RpcError,
+    Unanswered,
+    ConnectionLost,
+    RequestTimeout,
+    Connect,
+    RequestIo,
+    BodyTimeout,
+    BodyIo,
+    InvalidReply,
+}
+
+/// The only native methods a delivery can ask.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DeliveryMethod {
+    #[serde(rename = "turn/start")]
+    TurnStart,
+    #[serde(rename = "thread/queue/add")]
+    QueueAdd,
+}
+
+/// The safe fields passed from broker to adapter and then to the daemon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeliveryCause {
+    pub kind: DeliveryFailureKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub method: Option<DeliveryMethod>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<i64>,
+    #[serde(default)]
+    pub elapsed_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_code: Option<i64>,
+}
+
+impl DeliveryCause {
+    /// A JSON-RPC code is retained only in the standardized error ranges.
+    pub fn safe_code(code: Option<i64>) -> Option<i64> {
+        code.filter(|code| {
+            matches!(
+                *code,
+                -32700 | -32600 | -32601 | -32602 | -32603 | -32099..=-32000
+            )
+        })
+    }
+
+    /// Check a cause received from a peer before it can enter any log.
+    pub fn sanitized(mut self) -> Self {
+        self.code = Self::safe_code(self.code);
+        self.start_code = Self::safe_code(self.start_code);
+        self
+    }
+
+    /// Fixed vocabulary only: never includes the peer's free-form error.
+    pub fn description(self) -> String {
+        let kind = match self.kind {
+            DeliveryFailureKind::RpcError => "rpc-error",
+            DeliveryFailureKind::Unanswered => "unanswered",
+            DeliveryFailureKind::ConnectionLost => "connection-lost",
+            DeliveryFailureKind::RequestTimeout => "request-timeout",
+            DeliveryFailureKind::Connect => "connect",
+            DeliveryFailureKind::RequestIo => "request-io",
+            DeliveryFailureKind::BodyTimeout => "body-timeout",
+            DeliveryFailureKind::BodyIo => "body-io",
+            DeliveryFailureKind::InvalidReply => "invalid-reply",
+        };
+        let method = match self.method {
+            Some(DeliveryMethod::TurnStart) => "turn/start ",
+            Some(DeliveryMethod::QueueAdd) => "thread/queue/add ",
+            None => "",
+        };
+        let code = self.code.map_or_else(String::new, |code| {
+            let reason = match code {
+                -32700 => "parse-error",
+                -32600 => "invalid-request",
+                -32601 => "method-not-found",
+                -32602 => "invalid-params",
+                -32603 => "internal-error",
+                _ => "server-error",
+            };
+            format!(" code={code} reason={reason}")
+        });
+        let start = self
+            .start_code
+            .map_or_else(String::new, |code| format!(" start-code={code}"));
+        format!("{method}{kind}{code}{start} elapsed={}ms", self.elapsed_ms)
+    }
+}
+
 /// A broker's answer to a delivery.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeliveryReply {
@@ -151,7 +245,7 @@ pub enum DeliveryReply {
     /// Nothing was sent: the daemon may route the message again.
     Refused(Refusal),
     /// Codex may have it: never retried.
-    Uncertain,
+    Uncertain(DeliveryCause),
 }
 
 impl Serialize for DeliveryReply {
@@ -171,11 +265,12 @@ impl Serialize for DeliveryReply {
                 reply.serialize_field("error", reason)?;
                 reply.end()
             }
-            Self::Uncertain => {
-                let mut reply = serializer.serialize_struct("DeliveryReply", 3)?;
+            Self::Uncertain(cause) => {
+                let mut reply = serializer.serialize_struct("DeliveryReply", 4)?;
                 reply.serialize_field("ok", &false)?;
                 reply.serialize_field("admitted", &None::<bool>)?;
                 reply.serialize_field("error", "uncertain")?;
+                reply.serialize_field("cause", cause)?;
                 reply.end()
             }
         }
@@ -331,8 +426,14 @@ mod tests {
             r#"{"ok":false,"admitted":false,"bytesWritten":0,"error":"native-session-changed"}"#
         );
         assert_eq!(
-            written(DeliveryReply::Uncertain),
-            r#"{"ok":false,"admitted":null,"error":"uncertain"}"#
+            written(DeliveryReply::Uncertain(DeliveryCause {
+                kind: DeliveryFailureKind::Unanswered,
+                method: Some(DeliveryMethod::TurnStart),
+                code: None,
+                elapsed_ms: 0,
+                start_code: None
+            })),
+            r#"{"ok":false,"admitted":null,"error":"uncertain","cause":{"kind":"unanswered","method":"turn/start","elapsedMs":0}}"#
         );
     }
 

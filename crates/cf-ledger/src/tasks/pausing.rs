@@ -1304,6 +1304,7 @@ pub(crate) fn resume_task(
         let actor = author.as_ref().map_or(Actor::ConsensFlow, Actor::of);
         require_decider(store, &task, actor, "resume")?;
         require_task_state(&task, &["paused"], "resume")?;
+        crate::copies::require_not_held(store, &task)?;
         // A person's or the chief's Resume starts the failed turns' tries again, whichever way
         // it goes on from here (D3's N35); a refusal below writes nothing.
         if by.is_some() {

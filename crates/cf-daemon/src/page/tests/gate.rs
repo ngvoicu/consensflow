@@ -216,3 +216,118 @@ async fn approval_switched_off_on_the_page_wakes_the_dispatcher_and_leaves_what_
         })
         .await;
 }
+
+/// A lead's feature in `held`'s project, its copy named and made in the ledger alone, looked
+/// at, and its landing held at the gate: the feature's number and the held message.
+fn held_landing(held: &Held) -> (i64, i64) {
+    let context = &held.rig.kit;
+    let mut ledger = context.ledger.borrow_mut();
+    let lead = ledger
+        .add_lead(
+            held.project,
+            &cf_ledger::NewLead {
+                harness: "claude-code".into(),
+                model: None,
+                effort: None,
+                model_name: None,
+                scope: "the site".into(),
+                own_hands: false,
+            },
+        )
+        .unwrap()
+        .handle;
+    let number = ledger
+        .open_feature(
+            held.project,
+            &cf_ledger::NewFeature {
+                owner: lead.clone(),
+                requester: lead.clone(),
+                brief: "Resume".into(),
+                ..cf_ledger::NewFeature::default()
+            },
+        )
+        .unwrap()
+        .number;
+    let copy = ledger
+        .copies(held.project)
+        .unwrap()
+        .into_iter()
+        .find(|copy| copy.task_number == number)
+        .unwrap()
+        .id;
+    ledger
+        .copy_named(
+            copy,
+            &cf_ledger::Named {
+                folder: "/nowhere/copies/T".into(),
+                branch: format!("cf/T-{number}"),
+                base: "b0".into(),
+            },
+        )
+        .unwrap();
+    ledger.copy_made(copy, &[]).unwrap();
+    ledger
+        .looked(
+            held.project,
+            number,
+            &lead,
+            &cf_ledger::Look {
+                head: "x1".into(),
+                target: "h0".into(),
+                branch: "main".into(),
+            },
+        )
+        .unwrap();
+    let cf_ledger::LandingPlan::Held { message } = ledger
+        .begin_landing(held.project, number, &lead, false)
+        .unwrap()
+    else {
+        panic!("the gate holds it");
+    };
+    (number, message.id)
+}
+
+#[tokio::test]
+async fn the_persons_approval_of_a_held_landing_is_the_engines_landing_and_its_owner_is_told() {
+    LocalSet::new()
+        .run_until(async {
+            let held = held();
+            let (number, landing) = held_landing(&held);
+            let passed = ask(&held.app, "message.approve", json!({ "message": landing })).await;
+            // The engine tried to land it (this project's folder is no repository): the
+            // held note is read, never delivered, and its owner hears why nothing landed.
+            assert_eq!(passed["ok"], true, "{passed}");
+            assert_eq!(passed["message"]["state"], "read");
+            let context = &held.rig.kit;
+            let told: Vec<String> = context
+                .task(held.project, number)
+                .messages
+                .into_iter()
+                .filter(|message| message.body.starts_with("The person approved"))
+                .map(|message| message.body)
+                .collect();
+            assert_eq!(told.len(), 1, "{told:?}");
+            assert!(told[0].contains("nothing landed"), "{}", told[0]);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn the_persons_decline_of_a_held_landing_withdraws_it_and_tells_its_owner() {
+    LocalSet::new()
+        .run_until(async {
+            let held = held();
+            let (number, landing) = held_landing(&held);
+            let declined = ask(&held.app, "message.decline", json!({ "message": landing })).await;
+            assert_eq!(declined["ok"], true, "{declined}");
+            assert_eq!(declined["message"]["state"], "cancelled");
+            let context = &held.rig.kit;
+            assert!(context
+                .task(held.project, number)
+                .messages
+                .iter()
+                .any(|message| message.body
+                    == format!("@human declined T-{number}'s landing: nothing landed.")));
+        })
+        .await;
+}

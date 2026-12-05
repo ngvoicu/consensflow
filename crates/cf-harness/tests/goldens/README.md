@@ -20,6 +20,17 @@ The recorders ran Node's modules and went with them; they are in the flip releas
 A departure is kept on purpose, and the recordings it moves are moved by hand,
 once, with the reason here and in the commit.
 
+- **T-2552 Codex broker admission has its own deadline and safe cause.** Node's
+  recording starts a three-second delivery clock before `pane.claim`; Rust now
+  starts a fresh ten-second broker budget after a successful claim and guards
+  the deadline when its connection opens. Uncertain replies carry a sanitized
+  structured `DeliveryCause` rather than the generic `native-queue-admission`.
+  In each launch recording, 52 Codex broker steps in 20 scenarios move for
+  the new expiry, timers, pending/settled outcomes, and diagnostic reasons.
+  In particular a claim held over the old limit may now reach the broker, and
+  requests still within the new budget remain pending. The scenario names
+  preserve the original Node cases; all other recorded behavior stays as it was.
+
 - **T-2377 Pi's own word says whether its turn runs.** Node's Pi reader settled a turn by the
   extension's settlement file naming the last step, or by the session file's own time being 120 s
   old, and read the extension's working marker as a turn in flight while no file was there. Rust

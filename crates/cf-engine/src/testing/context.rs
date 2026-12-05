@@ -341,7 +341,7 @@ impl Context {
     /// does in JavaScript's loop, the earliest first.
     pub fn finish<T>(&self, answer: Answer<T>) -> T {
         loop {
-            self.executor.drain();
+            self.drain();
             if answer.ended() || !self.timers.fire_next() {
                 break;
             }
@@ -354,7 +354,23 @@ impl Context {
     /// Runs everything started to stillness, its sleeps not ended: what
     /// waits on one keeps waiting, as before a timer is due.
     pub fn settle(&self) {
+        self.drain();
+    }
+
+    /// Runs everything that can move, a harness's launch plan made on a thread of its own
+    /// (a production adapter's) waited out: the work it wakes runs too, so that a case reads
+    /// the same state however long the system takes over it.
+    fn drain(&self) {
         self.executor.drain();
+        let began = std::time::Instant::now();
+        while cf_harness::testing::plans_under_way() {
+            assert!(
+                began.elapsed() < std::time::Duration::from_secs(60),
+                "a launch's plan did not end"
+            );
+            std::thread::yield_now();
+            self.executor.drain();
+        }
     }
 
     /// One pass, everything it began run to stillness.

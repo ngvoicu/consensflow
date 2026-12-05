@@ -1,0 +1,431 @@
+//! A stand-in for the `agy` CLI in the integration tests (T-1861). It speaks agy 1.5.13's launch
+//! arguments (`--add-dir`, `--model`, `--conversation`, `-i`, the permission flag), keeps its
+//! conversation as agy does (`$HOME/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/
+//! transcript_full.jsonl`, a line a step: `USER_INPUT`, `PLANNER_RESPONSE`, `GENERIC`,
+//! `ERROR_MESSAGE`), runs the hooks of the `.agents/hooks.json` of each folder it was given with the
+//! payload on their input (`SessionStart` at the first message, `PreInvocation`, `PostInvocation`,
+//! `Stop`), and draws what the daemon reads off its screen: its footer, `? for shortcuts` at rest
+//! and `esc to cancel` at work, and its folder trust dialog (`FAKE_AGY_TRUST=1`). It reads its
+//! terminal raw: a bracketed paste followed by Enter is one message, Control-U empties its box, and
+//! Escape alone stops a turn at work (`ERROR_MESSAGE` "The stream was interrupted").
+//!
+//! With `AGY_LLM_GATEWAY_URL` set it asks that endpoint instead, as agy does in gateway mode
+//! (`gateway.rs`): the answer, the tool call and the failure are the endpoint's.
+//!
+//! What it answers: the word a message asks for (`exactly the word: X`, `exactly one line: X`,
+//! `exactly: X`), else `ok`. `SLEEP <seconds>` in a message makes the turn last that long, and
+//! `RUN: <command>` runs the command in its shell, as agy's `run_command` tool, and answers its
+//! output.
+
+// A stand-in is a program of its own: its clock, its environment and the shell its hooks run in
+// are its own, as a real agy's are.
+#![allow(clippy::disallowed_methods)]
+
+use std::fs;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use cf_e2e::door::spawn::Window;
+use cf_e2e::process::Run;
+use serde_json::{json, Value};
+
+#[path = "fake_agy/gateway.rs"]
+mod gateway;
+#[path = "fake_agent/terminal.rs"]
+#[allow(dead_code)]
+mod terminal;
+
+const REST: &str = "? for shortcuts";
+const WORK: &str = "esc to cancel";
+
+/// A command line as agy runs it: by `/bin/sh -c` where it is Unix, and on Windows by
+/// `cmd /s /c "<line>"` (no `/d`), which is how agy 1.5.21 runs a hook there (read from its
+/// binary, T-2524); its own `run_command` tool is PowerShell's there, and cmd.exe is what the stand-in's
+/// words need of it.
+fn shell(command: &str) -> Run {
+    #[cfg(windows)]
+    {
+        Run::new("cmd.exe")
+            .args(["/s", "/c"])
+            .raw_arg(format!("\"{command}\""))
+    }
+    #[cfg(not(windows))]
+    Run::shell_line(command)
+}
+
+struct Agy {
+    home: PathBuf,
+    cwd: PathBuf,
+    folders: Vec<PathBuf>,
+    model: String,
+    conversation: Option<String>,
+    steps: usize,
+    last: String,
+    /// Whether the input box is not drawn yet.
+    hidden: bool,
+}
+
+fn now() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    format!("1970-01-01T00:00:{:02}Z", secs % 60)
+}
+
+impl Agy {
+    fn new_conversation(&mut self) -> String {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos());
+        let id = format!(
+            "{:08x}-0000-4000-8000-{:012x}",
+            std::process::id(),
+            nanos & 0xffff_ffff_ffff
+        );
+        self.conversation = Some(id.clone());
+        id
+    }
+
+    fn transcript(&self) -> Option<PathBuf> {
+        let id = self.conversation.as_ref()?;
+        Some(
+            self.home
+                .join(".gemini/antigravity-cli/brain")
+                .join(id)
+                .join(".system_generated/logs/transcript_full.jsonl"),
+        )
+    }
+
+    fn step(&mut self, kind: &str, source: &str, extra: Value) {
+        let Some(file) = self.transcript() else {
+            return;
+        };
+        let _ = cf_e2e::door::make_dir(file.parent().unwrap_or(Path::new(".")));
+        let mut step = json!({
+            "step_index": self.steps, "source": source, "type": kind, "status": "DONE",
+            "created_at": now(),
+        });
+        if let (Some(into), Some(from)) = (step.as_object_mut(), extra.as_object()) {
+            into.extend(from.clone());
+        }
+        self.steps += 1;
+        if let Ok(mut out) = cf_e2e::door::append(&file) {
+            let _ = writeln!(out, "{step}");
+        }
+    }
+
+    /// Runs the hooks of every folder for `event`, as agy does, with the payload on their input.
+    fn hook(&self, event: &str, extra: Value) {
+        let mut payload = json!({
+            "hookEventName": event,
+            "conversationId": self.conversation,
+            "transcriptPath": self.transcript().map(|file| file.to_string_lossy().into_owned()),
+            "cwd": self.cwd.to_string_lossy(),
+            "lastUserInput": self.last,
+            "modelName": self.model,
+        });
+        if let (Some(into), Some(from)) = (payload.as_object_mut(), extra.as_object()) {
+            into.extend(from.clone());
+        }
+        for folder in &self.folders {
+            let Ok(text) = fs::read_to_string(folder.join(".agents/hooks.json")) else {
+                continue;
+            };
+            let Ok(groups) = serde_json::from_str::<Value>(&text) else {
+                continue;
+            };
+            for group in groups
+                .as_object()
+                .into_iter()
+                .flat_map(|groups| groups.values())
+            {
+                for handler in group[event].as_array().into_iter().flatten() {
+                    let Some(command) = handler["command"].as_str() else {
+                        continue;
+                    };
+                    let _ = shell(command)
+                        .as_this_window(Window::this())
+                        .input(payload.to_string())
+                        .run();
+                }
+            }
+        }
+    }
+
+    /// Runs `command` as agy's `run_command` tool, with its two rows: what it printed.
+    fn run_command(&mut self, command: &str) -> String {
+        self.step("PLANNER_RESPONSE", "MODEL", json!({ "tool_calls": [{ "name": "run_command", "args": { "CommandLine": command } }], "content": "" }));
+        let ran = shell(command)
+            .as_this_window(Window::this())
+            .cwd(&self.cwd)
+            .run();
+        let output = ran.map(|ran| ran.stdout).unwrap_or_default();
+        self.step("GENERIC", "MODEL", json!({ "content": output }));
+        output
+    }
+
+    /// What agy's hooks are told as a turn ends: `error` where it ends on one.
+    fn stop(&self, error: &str) {
+        self.hook(
+            "PostInvocation",
+            json!({ "invocationNum": 0, "initialNumSteps": self.steps }),
+        );
+        let reason = if error.is_empty() {
+            "NO_TOOL_CALL"
+        } else {
+            "ERROR"
+        };
+        self.hook("Stop", json!({ "terminationReason": reason, "fullyIdle": true, "error": error, "continuationActive": false }));
+    }
+
+    fn draw(&self, footer: &str, above: &str) {
+        if self.hidden {
+            return;
+        }
+        let rule = "─".repeat(100);
+        let mut out = std::io::stdout();
+        let _ = write!(
+            out,
+            "\x1b[2J\x1b[H{above}\r\n{rule}\r\n>\r\n{rule}\r\n{footer}auto · {}\r\n",
+            self.model
+        );
+        let _ = out.flush();
+    }
+}
+
+/// The word a message asks to be answered with.
+fn answer_to(text: &str) -> String {
+    for key in ["exactly the word:", "exactly one line:", "exactly:"] {
+        if let Some(at) = text.find(key) {
+            let word = text[at + key.len()..].lines().next().unwrap_or("").trim();
+            if !word.is_empty() {
+                return word.to_owned();
+            }
+        }
+    }
+    "ok".to_owned()
+}
+
+/// The folder agy keeps its home in: its profile on Windows (agy ignores `HOME` there, seen on
+/// zeewin2, T-2523), `HOME` elsewhere.
+fn home() -> PathBuf {
+    let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    PathBuf::from(std::env::var_os(name).unwrap_or_default())
+}
+
+/// Whether this stand-in asks for a login as agy does: a file `<program>.needs-login` beside it
+/// says so, and then `models` lists models only where the home holds the login file (and says
+/// "Please sign in to view available models" otherwise), as the real one. Without the file it
+/// lists them always, as the rig's cases expect.
+fn needs_login() -> bool {
+    std::env::current_exe().is_ok_and(|exe| {
+        let mut marker = exe.into_os_string();
+        marker.push(".needs-login");
+        Path::new(&marker).exists()
+    })
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--version") {
+        let _ = writeln!(std::io::stdout(), "1.5.13");
+        return;
+    }
+    if args.first().map(String::as_str) == Some("models") {
+        let mut out = std::io::stdout();
+        if needs_login()
+            && !home()
+                .join(".gemini/antigravity-cli/antigravity-oauth-token")
+                .exists()
+        {
+            let _ = writeln!(out, "Please sign in to view available models");
+            return;
+        }
+        let _ = writeln!(
+            out,
+            "gemini-3.8-flash-medium\tGemini 3.8 Flash (Medium)\ngpt-oss-120b-medium\tGPT-OSS 120B (Medium)"
+        );
+        // A member the rig seats on the stand-in's model is named by its agent.
+        if let Some(home) = std::env::var_os("CONSENSFLOW_HOME") {
+            for model in cf_e2e::stand_in_lists::listed("agy", Path::new(&home)) {
+                let _ = writeln!(out, "{}\t{}", model.id, model.id);
+            }
+        }
+        return;
+    }
+    let mut agy = Agy {
+        home: home(),
+        cwd: std::env::current_dir().unwrap_or_default(),
+        folders: Vec::new(),
+        model: "GPT-OSS 120B (Medium)".to_owned(),
+        conversation: None,
+        steps: 0,
+        last: String::new(),
+        hidden: false,
+    };
+    let mut opening = None;
+    let mut at = 0;
+    while at < args.len() {
+        let value = args.get(at + 1).cloned();
+        match (args[at].as_str(), value) {
+            ("--add-dir", Some(folder)) => {
+                agy.folders.push(PathBuf::from(folder));
+                at += 1;
+            }
+            ("--model", Some(model)) => {
+                agy.model = model;
+                at += 1;
+            }
+            ("--conversation", Some(id)) => {
+                agy.conversation = Some(id);
+                at += 1;
+            }
+            ("-i", Some(prompt)) => {
+                opening = Some(prompt);
+                at += 1;
+            }
+            _ => {}
+        }
+        at += 1;
+    }
+    agy.folders.push(agy.cwd.clone());
+    if let Some(id) = &agy.conversation {
+        // A conversation resumed has its steps already.
+        if let Some(file) = agy.transcript() {
+            agy.steps = fs::read_to_string(file).map_or(0, |text| text.lines().count());
+        }
+        let _ = id;
+    }
+    terminal::raw_mode();
+
+    if std::env::var("FAKE_AGY_TRUST").as_deref() == Ok("1") {
+        let _ = write!(
+            std::io::stdout(),
+            "\x1b[2J\x1b[HAccessing workspace:\r\n\r\n{}\r\n\r\nDo you trust the contents of this project?\r\n\r\n> Yes, I trust this folder\r\n  No, exit\r\n\r\n  ↑/↓ Navigate · enter Confirm\r\n",
+            agy.cwd.display()
+        );
+        let _ = std::io::stdout().flush();
+        let mut byte = [0_u8; 1];
+        while std::io::stdin().read(&mut byte).is_ok_and(|read| read == 1) {
+            if byte[0] == b'\r' {
+                break;
+            }
+        }
+    }
+    // On a first start in a folder agy 1.5.20 answers its opening prompt with the answered trust
+    // dialog still on screen, draws its box a while after, and drops what comes before it
+    // (T-2495): `FAKE_AGY_LATE_BOX_MS` is that while.
+    let late = std::env::var("FAKE_AGY_LATE_BOX_MS")
+        .ok()
+        .and_then(|ms| ms.parse::<u64>().ok());
+    agy.hidden = late.is_some();
+    agy.draw(REST, "");
+
+    let (keys, input) = mpsc::channel::<u8>();
+    thread::spawn(move || {
+        let mut byte = [0_u8; 1];
+        while std::io::stdin().read(&mut byte).is_ok_and(|read| read == 1) {
+            if keys.send(byte[0]).is_err() {
+                break;
+            }
+        }
+    });
+    if let Some(prompt) = opening {
+        turn(&mut agy, &prompt, &input);
+    }
+    if let Some(ms) = late {
+        thread::sleep(Duration::from_millis(ms));
+        while input.try_recv().is_ok() {}
+        agy.hidden = false;
+        agy.draw(REST, "");
+    }
+    let mut text = Vec::<u8>::new();
+    let mut pasting = false;
+    while let Ok(byte) = input.recv() {
+        match byte {
+            0x1b => {
+                // A control sequence (`ESC [ … final`), or a lone Escape, which at rest does nothing.
+                if input.recv_timeout(Duration::from_millis(40)) == Ok(b'[') {
+                    let mut sequence = Vec::new();
+                    while let Ok(next) = input.recv_timeout(Duration::from_millis(40)) {
+                        sequence.push(next);
+                        if (0x40..=0x7e).contains(&next) {
+                            break;
+                        }
+                    }
+                    match sequence.as_slice() {
+                        b"200~" => pasting = true,
+                        b"201~" => pasting = false,
+                        _ => {}
+                    }
+                }
+            }
+            b'\r' | b'\n' if !pasting => {
+                let said = String::from_utf8_lossy(&text).into_owned();
+                text.clear();
+                if !said.trim().is_empty() {
+                    turn(&mut agy, said.trim(), &input);
+                }
+            }
+            0x15 => text.clear(),
+            0x03 => {}
+            other => text.push(other),
+        }
+    }
+}
+
+/// One turn of the conversation on `said`.
+fn turn(agy: &mut Agy, said: &str, input: &mpsc::Receiver<u8>) {
+    let first = agy.conversation.is_none() || agy.steps == 0;
+    if agy.conversation.is_none() {
+        agy.new_conversation();
+    }
+    agy.last = said.to_owned();
+    agy.step("USER_INPUT", "USER_EXPLICIT", json!({ "content": format!("<USER_REQUEST>\n{said}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nstand-in\n</ADDITIONAL_METADATA>") }));
+    if first {
+        agy.hook("SessionStart", json!({}));
+    }
+    agy.hook(
+        "PreInvocation",
+        json!({ "invocationNum": 0, "initialNumSteps": agy.steps }),
+    );
+    agy.draw(WORK, "⣷  Generating...");
+    if let Some(url) = std::env::var_os("AGY_LLM_GATEWAY_URL") {
+        gateway::turn(agy, &url.to_string_lossy(), said);
+        return;
+    }
+    let mut answer = answer_to(said);
+    if let Some(at) = said.find("RUN:") {
+        let command = said[at + 4..]
+            .lines()
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_owned();
+        answer = agy.run_command(&command).trim().to_owned();
+    }
+    let seconds = said
+        .split("SLEEP ")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .and_then(|word| word.parse::<u64>().ok())
+        .unwrap_or(0);
+    let until = Instant::now() + Duration::from_secs(seconds);
+    while Instant::now() < until {
+        if input.recv_timeout(Duration::from_millis(100)) == Ok(0x1b) {
+            agy.step("ERROR_MESSAGE", "SYSTEM", json!({ "error": "The stream was interrupted. Please continue the task you were working on.", "content": "Error: The stream was interrupted. Please continue the task you were working on." }));
+            agy.draw(REST, "");
+            return;
+        }
+    }
+    agy.step(
+        "PLANNER_RESPONSE",
+        "MODEL",
+        json!({ "content": answer, "model": agy.model }),
+    );
+    agy.stop("");
+    agy.draw(REST, &format!("  {answer}"));
+}

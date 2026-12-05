@@ -210,3 +210,202 @@ fn a_lead_comes_back_on_its_conversation_and_one_whose_record_is_empty_still_ope
     rig.close()?;
     Ok(())
 }
+
+/// The owner's verification story through the shipped CLI and a real daemon, including the
+/// gate: the page can see the human's pending decision, the owner cannot read it early.
+#[test]
+fn feature_checks_follow_each_landing_in_get_and_list_and_respect_the_gate() -> Outcome {
+    fn git(folder: &std::path::Path, args: &[&str]) -> String {
+        let output = cf_e2e::process::Run::new("git")
+            .cwd(folder)
+            .args(args)
+            .run()
+            .expect("run git");
+        assert_eq!(output.code, Some(0), "git {args:?}: {output}");
+        output.stdout.trim().to_owned()
+    }
+    fn cf(rig: &Rig, frame: &Value, words: &[&str]) -> String {
+        let said = rig.cf_in_window(frame, words).expect("run cf");
+        assert_eq!(said.code, Some(0), "cf {words:?}: {said}");
+        said.stdout
+    }
+    fn shows(rig: &Rig, frame: &Value, task: &str, expected: &str) {
+        for args in [vec!["task", "get", task], vec!["task", "list"]] {
+            let out = cf(rig, frame, &args);
+            assert!(
+                out.contains(expected),
+                "cf {args:?}: expected {expected:?}\n{out}"
+            );
+        }
+    }
+    fn has_check(value: &Value, head: &str) -> bool {
+        match value {
+            Value::Object(object) => {
+                object
+                    .get("checked")
+                    .and_then(Value::as_array)
+                    .is_some_and(|checks| checks.iter().any(|check| check["head"] == head))
+                    || object.values().any(|v| has_check(v, head))
+            }
+            Value::Array(values) => values.iter().any(|v| has_check(v, head)),
+            _ => false,
+        }
+    }
+    #[allow(clippy::disallowed_methods)] // Find the machine's git for this rig's PATH.
+    let path = std::env::var_os("PATH").expect("PATH");
+    let git_dir = std::env::split_paths(&path)
+        .find(|folder| {
+            folder
+                .join(if cfg!(windows) { "git.exe" } else { "git" })
+                .is_file()
+        })
+        .expect("git on PATH");
+    let rig = Rig::start(rig_config().also_on_path(&git_dir))?;
+    git(rig.workspace(), &["init"]);
+    git(rig.workspace(), &["config", "user.name", "Rig Test"]);
+    git(
+        rig.workspace(),
+        &["config", "user.email", "rig@example.invalid"],
+    );
+    cf_e2e::door::write(rig.workspace().join("start.txt"), "base\n")?;
+    git(rig.workspace(), &["add", "start.txt"]);
+    git(rig.workspace(), &["commit", "-m", "base"]);
+    let project = Project::open(&rig, "chief", json!({}))?;
+    let id = project.id();
+    rig.open_frame(&format!("p{id}-chief"), OPEN)?;
+    rests(&rig, &project, "chief")?;
+    let home = rig.home();
+    let root = rig.close_keeping_the_root()?;
+    add_leads(&home, id, &[("claude-code", "fake-chief")])?;
+    let rig = Rig::start(rig_config().also_on_path(git_dir).existing_root(root))?;
+    let resumed = rig.page("project.resume", json!({ "project": id }))?;
+    assert_eq!(resumed["ok"], true, "{resumed}");
+    let project = Project::new(&rig, id);
+    received(&rig, &project, "lead-1")?;
+    rests(&rig, &project, "lead-1")?;
+    let lead = rig.open_frame(&format!("p{id}-lead-1"), OPEN)?;
+    let chief = rig.open_frame(&format!("p{id}-chief"), OPEN)?;
+    let opened = cf(&rig, &lead, &["feature", "open", "Build the feature"]);
+    let number: i64 = opened
+        .split_whitespace()
+        .next()
+        .and_then(|s| s.strip_prefix("T-"))
+        .and_then(|s| s.parse().ok())
+        .expect("feature number");
+    let task = format!("T-{number}");
+    let view = project.task(number)?;
+    let folder = PathBuf::from(
+        view["feature"]["copy"]["folder"]
+            .as_str()
+            .unwrap_or_else(|| panic!("feature copy: {view}")),
+    );
+    let land = |name: &str| {
+        cf_e2e::door::write(folder.join("feature.txt"), name).expect("write change");
+        git(&folder, &["add", "feature.txt"]);
+        git(&folder, &["commit", "-m", name]);
+        let head = git(&folder, &["rev-parse", "HEAD"]);
+        cf(&rig, &lead, &["feature", "look", &task]);
+        cf(&rig, &lead, &["feature", "land", &task]);
+        head
+    };
+    let c1 = land("C1");
+    cf(
+        &rig,
+        &chief,
+        &["feature", "check", &task, "--failed", "defect in C1"],
+    );
+    rig.wait_for("lead to receive defect", secs(90), || {
+        Ok(project.inbox("lead-1")?.iter().any(|m| {
+            m["body"]
+                .as_str()
+                .is_some_and(|s| s.contains("defect in C1"))
+                && (m["state"] == "delivered" || m["state"] == "read")
+        }))
+    })?;
+    shows(
+        &rig,
+        &lead,
+        &task,
+        &format!(
+            "landed {} · check failed at {} by @chief",
+            &c1[..7],
+            &c1[..7]
+        ),
+    );
+    let c2 = land("C2");
+    shows(
+        &rig,
+        &lead,
+        &task,
+        &format!("landed {} · not verified", &c2[..7]),
+    );
+    cf(
+        &rig,
+        &chief,
+        &["feature", "check", &task, "--passed", "checked C2"],
+    );
+    shows(
+        &rig,
+        &lead,
+        &task,
+        &format!("landed {} · verified {} by @chief", &c2[..7], &c2[..7]),
+    );
+    let c3 = land("C3");
+    shows(
+        &rig,
+        &lead,
+        &task,
+        &format!("landed {} · last verified {}", &c3[..7], &c2[..7]),
+    );
+    let gate = rig.page("project.gate", json!({ "project": id, "gate": true }))?;
+    assert_eq!(gate["ok"], true, "{gate}");
+    cf(
+        &rig,
+        &chief,
+        &["feature", "check", &task, "--failed", "GATED_SECRET_DEFECT"],
+    );
+    for args in [vec!["task", "get", task.as_str()], vec!["task", "list"]] {
+        let out = cf(&rig, &lead, &args);
+        assert!(!out.contains("GATED_SECRET_DEFECT"), "cf {args:?}: {out}");
+    }
+    assert!(cf(&rig, &chief, &["task", "get", &task]).contains("GATED_SECRET_DEFECT"));
+    for args in [
+        vec!["--json", "task", "get", task.as_str()],
+        vec!["--json", "task", "list"],
+    ] {
+        let owner = cf(&rig, &lead, &args);
+        let recorder = cf(&rig, &chief, &args);
+        let owner: Value = serde_json::from_str(&owner).expect("owner JSON");
+        let recorder: Value = serde_json::from_str(&recorder).expect("recorder JSON");
+        assert!(
+            !owner.to_string().contains("GATED_SECRET_DEFECT"),
+            "{owner}"
+        );
+        assert!(
+            recorder.to_string().contains("GATED_SECRET_DEFECT"),
+            "{recorder}"
+        );
+        assert!(!has_check(&owner, &c3), "{owner}");
+        assert!(has_check(&recorder, &c3), "{recorder}");
+    }
+    let board = project.board()?;
+    let held = board["gated"]
+        .as_array()
+        .expect("gate")
+        .iter()
+        .find(|m| m["recipient"] == "lead-1" && m["kind"] == "task")
+        .expect("gated defect");
+    let approved = rig.page("message.approve", json!({"message": held["id"]}))?;
+    assert_eq!(approved["ok"], true, "{approved}");
+    for args in [
+        vec!["--json", "task", "get", task.as_str()],
+        vec!["--json", "task", "list"],
+    ] {
+        let owner = cf(&rig, &lead, &args);
+        let owner: Value = serde_json::from_str(&owner).expect("owner JSON");
+        assert!(owner.to_string().contains("GATED_SECRET_DEFECT"), "{owner}");
+        assert!(has_check(&owner, &c3), "{owner}");
+    }
+    rig.close()?;
+    Ok(())
+}

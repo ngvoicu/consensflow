@@ -3,7 +3,7 @@
 //! folder for the copies ([`FakeCopies::keep_in`]), the real git, run as the daemon runs it, on
 //! the repositories a test makes in temporary folders.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -23,6 +23,11 @@ const IDENTITY: [(&str, &str); 4] = [
 /// Runs git in `folder`, as a test's own: with none of the person's settings and no variable
 /// that aims it elsewhere.
 pub fn git_in(folder: &Path, args: &[&str]) -> GitSaid {
+    git_in_with_action(folder, args, None)
+}
+
+/// Runs test Git with an optional reflog action, with the same isolated environment.
+pub fn git_in_with_action(folder: &Path, args: &[&str], action: Option<&str>) -> GitSaid {
     let run = Run {
         program: PathBuf::from("git"),
         args: args.iter().map(|arg| (*arg).into()).collect(),
@@ -45,6 +50,14 @@ pub fn git_in(folder: &Path, args: &[&str]) -> GitSaid {
         .env("GIT_CONFIG_GLOBAL", folder.join(".no-such-config"))
         .env("GIT_OPTIONAL_LOCKS", "0")
         .envs(IDENTITY);
+    match action {
+        Some(action) => {
+            command.env("GIT_REFLOG_ACTION", action);
+        }
+        None => {
+            command.env_remove("GIT_REFLOG_ACTION");
+        }
+    }
     let output = command.output().expect("git runs");
     GitSaid {
         code: output.status.code().unwrap_or(-1),
@@ -99,6 +112,15 @@ pub struct FakeCopies {
     pub asked: RefCell<Vec<(PathBuf, Vec<String>)>>,
     /// A git subcommand that answers with code 128 in place of running: a git that failed.
     pub broken: RefCell<Option<String>>,
+    /// Move the target at a named point in a real-Git test.
+    pub advance_after_sparse: RefCell<Option<String>>,
+    pub move_source_after_candidate: RefCell<Option<(String, String)>>,
+    pub move_source_after_sparse: RefCell<Option<(String, String)>>,
+    pub advance_before_merge: RefCell<Option<String>>,
+    /// Simulate losing the answer after a real marked fast-forward.
+    pub fail_after_marked_merge: Cell<bool>,
+    /// Simulate a successful merge whose expected action is absent from the log.
+    pub omit_marked_action: Cell<bool>,
 }
 
 impl FakeCopies {
@@ -132,6 +154,24 @@ impl CopyHost for FakeCopies {
             folder.to_path_buf(),
             args.iter().map(|arg| (*arg).to_owned()).collect(),
         ));
+        if args.contains(&"core.sparseCheckout") {
+            if let Some((branch, head)) = self.move_source_after_sparse.borrow_mut().take() {
+                git(folder, &["update-ref", &branch, &head]);
+            }
+            if let Some(head) = self.advance_after_sparse.borrow_mut().take() {
+                git(folder, &["merge", "--ff-only", &head]);
+            }
+        }
+        if args.contains(&"merge") && args.contains(&"--ff-only") {
+            if let Some(head) = self.advance_before_merge.borrow_mut().take() {
+                git(folder, &["merge", "--ff-only", &head]);
+            }
+        }
+        if args.contains(&"rev-list") && args.contains(&"--parents") {
+            if let Some((branch, head)) = self.move_source_after_candidate.borrow_mut().take() {
+                git(folder, &["update-ref", &branch, &head]);
+            }
+        }
         let broken = self.broken.borrow().clone();
         let answer = if self.root.borrow().is_none() {
             Err("this test has no git".to_owned())
@@ -143,6 +183,45 @@ impl CopyHost for FakeCopies {
             })
         } else {
             Ok(git_in(folder, args))
+        };
+        Box::pin(async move { answer })
+    }
+
+    fn git_with_reflog<'a>(
+        &'a self,
+        folder: &'a Path,
+        args: &'a [&'a str],
+        action: &'a str,
+        _limit: Duration,
+    ) -> Work<'a, Result<GitSaid, String>> {
+        self.asked.borrow_mut().push((
+            folder.to_path_buf(),
+            args.iter().map(|arg| (*arg).to_owned()).collect(),
+        ));
+        if let Some(head) = self.advance_before_merge.borrow_mut().take() {
+            git(folder, &["merge", "--ff-only", &head]);
+        }
+        let broken = self.broken.borrow().clone();
+        let answer = if self.root.borrow().is_none() {
+            Err("this test has no git".to_owned())
+        } else if broken.is_some_and(|word| args.contains(&word.as_str())) {
+            Ok(GitSaid {
+                code: 128,
+                out: String::new(),
+                err: "fatal: broken for the test".to_owned(),
+            })
+        } else {
+            let actual_action = if self.omit_marked_action.replace(false) {
+                "unattributed-test-merge"
+            } else {
+                action
+            };
+            let result = git_in_with_action(folder, args, Some(actual_action));
+            if self.fail_after_marked_merge.replace(false) && result.code == 0 {
+                Err("test stopped after the marked merge".to_owned())
+            } else {
+                Ok(result)
+            }
         };
         Box::pin(async move { answer })
     }

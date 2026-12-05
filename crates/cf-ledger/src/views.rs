@@ -52,12 +52,15 @@ pub(crate) const TASK_SELECT: &str = concat!(
          (SELECT json_group_array(json_object('number', d.number, 'state', d.state))
             FROM (SELECT d.number, d.state FROM task_need n JOIN task d ON d.id = n.needs_id
                   WHERE n.task_id = t.id ORDER BY d.number) d) AS needs,
-         (SELECT json_extract(s.receipt, '$.shown') FROM message s
+         COALESCE((SELECT json_extract(s.receipt, '$.shown') FROM message s
            WHERE s.task_id = t.id AND s.state = 'read' AND s.sender_id IS NULL
              AND s.kind = 'note' AND json_valid(s.receipt)
              AND json_extract(s.receipt, '$.shown') IS NOT NULL
              AND json_extract(s.receipt, '$.over') IS NULL
-           ORDER BY s.id DESC LIMIT 1) AS aside,
+           ORDER BY s.id DESC LIMIT 1),
+           (SELECT 'with @' || backup.handle || ', the backup of @' || owner.handle
+              FROM participant backup JOIN participant owner ON owner.id = backup.backup_of
+             WHERE backup.id = coalesce(a.member_id, a.id))) AS aside,
          (SELECT json_object('kind', r.kind,
                   'which', CASE WHEN t.state = 'paused' THEN t.turn_retries + 1
                                 ELSE max(t.turn_retries, 1) END,
@@ -114,7 +117,33 @@ pub(crate) const TASK_SELECT: &str = concat!(
                   'noCopyBecause', f.no_copy_because,
                   'looked', json(CASE WHEN f.looked_head IS NULL THEN NULL
                      ELSE json_object('head', f.looked_head, 'target', f.looked_target,
-                                      'branch', f.looked_branch, 'at', f.looked_at) END))
+                                      'branch', f.looked_branch, 'at', f.looked_at) END),
+                  'landed', json((SELECT json_group_array(json_object('head', l.head,
+                                    'branch', l.branch, 'targetWas', l.target_was, 'by', l.handle,
+                                    'at', l.at))
+                               FROM (SELECT fl.*, lp.handle FROM feature_landing fl
+                                       JOIN participant lp ON lp.id = fl.by_id
+                                      WHERE fl.feature_id = t.id ORDER BY fl.id) l)),
+                  'checked', json((SELECT json_group_array(json_object(
+                    'head', x.head, 'result', x.result, 'by', x.checker,
+                    'task', x.evidence, 'words', x.words, 'recordedBy', x.recorder,
+                    'at', x.at, 'independent', json(CASE WHEN x.independent THEN 'true' ELSE 'false' END)))
+                    FROM (SELECT ck.*, coalesce(cm.handle, cp.handle) AS checker,
+                          coalesce(rm.handle, rp.handle) AS recorder,
+                          CASE WHEN ev.number IS NULL THEN NULL ELSE 'T-' || ev.number END AS evidence,
+                          (coalesce(cp.member_id, cp.id) IS NOT coalesce(a.member_id, a.id)
+                           AND NOT EXISTS (SELECT 1 FROM task work
+                             JOIN participant worker ON worker.project_id = work.project_id AND (worker.id = work.assignee_id OR EXISTS
+                               (SELECT 1 FROM message wm WHERE wm.task_id = work.id AND wm.kind = 'task' AND wm.recipient_id = worker.id))
+                             WHERE work.feature_id = t.id
+                               AND coalesce(work.pool, worker.role) IN ('worker', 'frontend', 'architect', 'integrator')
+                               AND coalesce(worker.member_id, worker.id) = coalesce(cp.member_id, cp.id))) AS independent
+                          FROM feature_check ck JOIN participant cp ON cp.id = ck.by_id
+                          LEFT JOIN participant cm ON cm.id = cp.member_id
+                          JOIN participant rp ON rp.id = ck.recorded_by_id
+                          LEFT JOIN participant rm ON rm.id = rp.member_id
+                          LEFT JOIN task ev ON ev.id = ck.evidence_task_id
+                          WHERE ck.feature_id = t.id ORDER BY ck.id) x)))
             FROM feature f LEFT JOIN copy fc ON fc.id = f.copy_id
            WHERE f.task_id = t.id) AS feature_view
   FROM task t

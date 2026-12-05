@@ -11,6 +11,7 @@
 
 mod adapter;
 mod adapters;
+mod agy;
 pub mod ask;
 mod background;
 mod context;
@@ -30,9 +31,10 @@ pub use adapter::{
     Taking,
 };
 pub use adapters::{FakeAdapters, FakeRecords};
+pub use agy::stand_in_env;
 pub use background::FakeBackground;
 pub use context::{paced_mode, Closed, Context, Made, PACED_VARIABLE, START_MS};
-pub use copies::{commit, git, git_in, repository, write, FakeCopies};
+pub use copies::{commit, git, git_in, git_in_with_action, repository, write, FakeCopies};
 pub use executor::{Answer, Gate, GateWait};
 pub use holds::Holds;
 pub use host::{window_of, FakeHost, OnRequest};
@@ -45,7 +47,8 @@ pub use seams::{
 pub use time::TestTime;
 pub use window::{
     COMPACTING, DECLINED_OFFER, DECLINE_CHOICE, DIALOG_OPEN, HOOK_ASK_MS, HOOK_ASK_QUESTION,
-    HOOK_ASK_THEN, SELF_ENDING_DIALOG, TRUST_PROMPT, TRUST_QUESTION, TRUST_QUOTED, TRUST_UNPLACED,
+    HOOK_ASK_THEN, SELF_ENDING_DIALOG, TRUST_GRANTS, TRUST_PROMPT, TRUST_QUESTION, TRUST_QUOTED,
+    TRUST_SERVERS, TRUST_UNPLACED,
 };
 
 /// What a note that replaces a role says before the role text, which a test

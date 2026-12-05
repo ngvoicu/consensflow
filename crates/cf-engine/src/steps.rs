@@ -36,6 +36,8 @@ pub const STEP_WAIT: Duration = Duration::from_millis(5_000);
 
 /// How often at most the log says a pass went on without some steps.
 const LEFT_TOLD_MS: i64 = 60_000;
+/// How long the passes go on without a participant held by its own work before the log says so.
+const SKIPPED_TOLD_MS: i64 = 60_000;
 
 /// One participant's step, begun by a pass.
 pub(crate) struct Step {
@@ -69,6 +71,11 @@ enum Next {
 }
 
 impl Dispatcher {
+    /// A retired session's next window starts with no slow-step history.
+    pub(crate) fn forget_slow_step(&self, participant: i64) {
+        self.steps.slow.borrow_mut().remove(&participant);
+    }
+
     /// Waits for `steps` [`STEP_WAIT`] at most, and answers the first failure as it
     /// comes; what is still going on then goes on apart ([`Dispatcher::go_on_without`]).
     pub(crate) async fn wait_for_steps(
@@ -202,6 +209,39 @@ impl Dispatcher {
                 }
             }
         }));
+    }
+
+    /// A participant the pass went on without, as work of its own held it (`skipped`), or
+    /// stepped: one held for over [`SKIPPED_TOLD_MS`] is said in the log once, with what
+    /// holds it and the message on its way. Nothing else says that a window's steps do not
+    /// run (T-2542: a launch's brief sat twelve minutes, and nothing was written).
+    pub(crate) fn skipped(&self, record: &Record, handle: &str, skipped: bool) {
+        if !skipped {
+            record.skipped.set(None);
+            return;
+        }
+        let now = self.now();
+        let (since, told) = record.skipped.get().unwrap_or((now, false));
+        record.skipped.set(Some((since, told)));
+        if told || now - since <= SKIPPED_TOLD_MS {
+            return;
+        }
+        let Some(holder) = record.hold.holder() else {
+            return;
+        };
+        record.skipped.set(Some((since, true)));
+        let on_its_way = record
+            .delivery
+            .borrow()
+            .delivering
+            .as_ref()
+            .map_or_else(String::new, |delivering| {
+                format!(" (m-{} on its way)", delivering.message)
+            });
+        self.seams.log.warn(&format!(
+            "a pass skipped @{handle}: {holder} has held it for {} s{on_its_way}",
+            (now - since) / 1000
+        ));
     }
 
     /// Says which windows a pass went on without, unless it was said less than

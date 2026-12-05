@@ -541,6 +541,11 @@ impl Restarted<'_> {
         self.engine().activity(participant)
     }
 
+    /// Number of forgotten generations still held for settlement.
+    pub fn leaving_count(&self) -> usize {
+        self.engine().leaving_count()
+    }
+
     /// The pane this engine holds the participant's window in, if any.
     pub fn pane(&self, participant: i64) -> Option<Pane> {
         self.engine().pane(participant)

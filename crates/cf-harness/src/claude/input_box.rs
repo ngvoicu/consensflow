@@ -61,6 +61,19 @@ mod tests {
         assert_eq!(read(&screen), Some(InputBox::Holds));
     }
 
+    /// Claude Code 2.1.335 as T-2542's field window showed it (iym, 2026-12-03, from its
+    /// screenshot's words): a hint under the footer that the clipboard holds an image. The box is
+    /// read empty, and the screen is Claude's prompt.
+    #[test]
+    fn a_clipboard_hint_under_the_footer_leaves_an_empty_box_empty_and_the_prompt_shown() {
+        let screen = lines(&format!(
+            " Claude Code v2.1.335\n Opus 5.5 with medium effort\n Claude Ultra\n ~/Projects/iym\n\n{RULE}\n❯ \n{RULE}\n  iym Opus\n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n                                        0 tokens\n               Image in clipboard · ctrl+v to paste"
+        ));
+        assert_eq!(read(&screen), Some(InputBox::Empty));
+        let tail = cf_proto::panes::word_tail(screen.iter().cloned(), cf_proto::panes::TAIL_LINES);
+        assert!(super::super::trust::shows_prompt(&tail));
+    }
+
     #[test]
     fn a_box_with_nothing_after_its_prompt_is_empty() {
         assert_eq!(read(&boxed("❯ ")), Some(InputBox::Empty));

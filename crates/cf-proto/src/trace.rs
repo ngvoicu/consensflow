@@ -64,6 +64,11 @@ pub enum WindowEvent {
         reason: String,
         input: Option<HumanInput>,
     },
+    /// A native handover whose admission could not be established.
+    DeliveryUncertain {
+        message: i64,
+        cause: crate::codex::DeliveryCause,
+    },
     /// `delivery.enter_again`: Enter pressed once more for a paste.
     EnterAgain { message: i64 },
 }
@@ -75,6 +80,7 @@ impl WindowEvent {
             WindowEvent::Activity { .. } => "window.activity",
             WindowEvent::KillFailed { .. } => "window.kill_failed",
             WindowEvent::DeliveryHeld { .. } => "delivery.held",
+            WindowEvent::DeliveryUncertain { .. } => "delivery.uncertain",
             WindowEvent::EnterAgain { .. } => "delivery.enter_again",
         }
     }
@@ -145,6 +151,10 @@ impl Serialize for TraceLine {
                             line.serialize_entry("unsent", &input.unsent)?;
                             line.serialize_entry("humanWrites", &writes)?;
                         }
+                    }
+                    WindowEvent::DeliveryUncertain { message, cause } => {
+                        line.serialize_entry("message", message)?;
+                        line.serialize_entry("cause", cause)?;
                     }
                     WindowEvent::EnterAgain { message } => {
                         line.serialize_entry("message", message)?;
@@ -283,6 +293,7 @@ mod tests {
                 sessions: 2,
                 tasks: 4,
                 messages: 9,
+                copies: Vec::new(),
             }),
         };
         assert_eq!(

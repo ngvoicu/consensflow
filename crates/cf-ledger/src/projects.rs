@@ -490,6 +490,14 @@ pub(crate) fn create_project(
 
 /// A project and the participants still in it; none for an id no project has.
 pub(crate) fn project(store: &Store, id: i64) -> Result<Option<ProjectView>, LedgerError> {
+    project_with_sessions(store, id, true)
+}
+
+fn project_with_sessions(
+    store: &Store,
+    id: i64,
+    sessions: bool,
+) -> Result<Option<ProjectView>, LedgerError> {
     let Some(row) = store
         .db
         .query_row("SELECT * FROM project WHERE id = ?", [id], ProjectRow::read)
@@ -498,7 +506,12 @@ pub(crate) fn project(store: &Store, id: i64) -> Result<Option<ProjectView>, Led
         return Ok(None);
     };
     let mut statement = store.db.prepare(&format!(
-        "{PARTICIPANT_SELECT} WHERE p.project_id = ? AND p.left_at IS NULL ORDER BY p.id"
+        "{PARTICIPANT_SELECT} WHERE p.project_id = ? AND p.left_at IS NULL {} ORDER BY p.id",
+        if sessions {
+            ""
+        } else {
+            "AND p.member_id IS NULL"
+        }
     ))?;
     let participants = statement
         .query_map([id], ParticipantRow::read)?
@@ -547,6 +560,22 @@ pub(crate) fn projects(store: &Store) -> Result<Vec<ProjectView>, LedgerError> {
         .query_map([], |row| row.get::<_, i64>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     ids.into_iter().map(|id| known_project(store, id)).collect()
+}
+
+/// The page's project menu needs staff, but the board is the source of session lanes.
+pub(crate) fn projects_without_sessions(store: &Store) -> Result<Vec<ProjectView>, LedgerError> {
+    let ids = store
+        .db
+        .prepare("SELECT id FROM project ORDER BY id")?
+        .query_map([], |row| row.get::<_, i64>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    ids.into_iter()
+        .map(|id| {
+            project_with_sessions(store, id, false)?.ok_or_else(|| {
+                LedgerError::refused_with("unknown-project", format!("no project {id}"), 404)
+            })
+        })
+        .collect()
 }
 
 /// Open or suspend a project. A suspended one that opens (the human's Resume)
@@ -616,6 +645,7 @@ pub(crate) fn delete_project(store: &mut Store, id: i64) -> Result<DeletedProjec
             sessions: count("SELECT COUNT(*) AS n FROM participant WHERE project_id = ? AND member_id IS NOT NULL")?,
             tasks: count("SELECT COUNT(*) AS n FROM task WHERE project_id = ?")?,
             messages: count("SELECT COUNT(*) AS n FROM message WHERE project_id = ?")?,
+            copies: crate::copies::left_on_disk(store, id)?,
         };
         store.db.execute("DELETE FROM project WHERE id = ?", [id])?;
         Ok(gone)

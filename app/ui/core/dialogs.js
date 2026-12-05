@@ -36,7 +36,6 @@ import {
   takenWords,
   together,
 } from './slots.js'
-import { leftWords, readSuggestion, SuggestedStaff, stillOffered } from './suggested-staff.js'
 
 /**
  * The dialogs that say who works on a project and how: New project (its
@@ -304,11 +303,6 @@ export class ModelLists {
   #listeners = new Set()
   /** Who is told a Refresh began, and that one failed (`onRefreshTrouble`). */
   #troubles = new Set()
-  /** Why no Refresh may be asked now (a fill of the suggested staff is under way), else none. */
-  #held = null
-  /** The opening of the dialog whose fill holds it. */
-  #heldBy = null
-  #holders = new Set()
 
   constructor(daemon) {
     this.#daemon = daemon
@@ -352,38 +346,8 @@ export class ModelLists {
     return this.#answers.get(harness) ?? this.#ask(harness, false)
   }
 
-  /**
-   * No Refresh while `why` holds (`release` lets go): a fill of the suggested staff writes from
-   * the lists it was offered, so none is read again under it. `listener(why)` is told at once and
-   * at each change, `why` null where none holds.
-   */
-  hold(why, owner = null) {
-    this.#heldBy = why === null ? null : owner
-    if (why === this.#held) return
-    this.#held = why
-    for (const listener of this.#holders) listener(why)
-  }
-
-  /** Lets go of the hold of `owner`'s opening: one that another opening holds is not its to release. */
-  release(owner = null) {
-    if (owner !== null && owner !== this.#heldBy) return
-    this.hold(null)
-  }
-
-  /** Keeps `button` off while a hold lasts, with the word why on it. */
-  keepOff(button) {
-    if (!button) return
-    const label = button.textContent
-    this.#holders.add((why) => {
-      button.disabled = why !== null
-      button.textContent = why === null ? label : 'Filling…'
-      button.title = why ?? ''
-    })
-  }
-
   /** The human's Refresh: `harness`'s list read again from the harness itself, for every picker of it. */
   refresh(harness, source = null) {
-    if (this.#held !== null) return Promise.reject(new Error(this.#held))
     for (const { started } of this.#troubles) started(harness)
     const asked = this.#ask(harness, true)
     asked.then(
@@ -920,7 +884,6 @@ class MemberPicker {
       changed: () => fillEfforts(this.#effort, this.#picker?.model()),
     })
     this.#role.addEventListener('change', () => this.#fillHarnesses())
-    lists.keepOff(this.#refresh)
     this.#refresh.addEventListener('click', () => void this.refresh())
   }
 
@@ -1290,8 +1253,6 @@ export class NewProjectDialog {
   #opened = null
   /** Why a form was closed under the person, under the row it was open in: `{ role, words }`. */
   #closedWhy = null
-  /** The suggested staff, offered above the slots (T-2404). */
-  #suggest
 
   /**
    * `page.onStart(project)` is told of the project the daemon opened. `page.daemon` asks the
@@ -1335,15 +1296,6 @@ export class NewProjectDialog {
         this.#draw()
       },
     )
-    this.#suggest = new SuggestedStaff(dialog.querySelector('.suggest'), {
-      id: 'new-project',
-      lists,
-      changed: () => {
-        if (dialog.open) this.#draw()
-      },
-      fill: (plan) => this.#fillSuggested(plan),
-      open: () => dialog.open,
-    })
     // Computer use is shown for the harnesses the chief and the staff run on, as they are picked.
     this.#form.elements.chiefHarness.addEventListener('change', () => this.#drawComputerUse())
     // Who coordinates: a chief, leads, or both (LEAD-02). The chief's pick shows where there is
@@ -1372,7 +1324,7 @@ export class NewProjectDialog {
 
   /** Opens on `directory`; with no harness installed here it refuses, and says where to get one. */
   async open(directory) {
-    const [{ missing = [], roles, suggestedStaff }, { staff }, , screen] = await Promise.all([
+    const [{ missing = [], roles }, { staff }, , screen] = await Promise.all([
       this.#page.daemon('harnesses.missing'),
       this.#page.daemon('staff.last'),
       this.#page.readSpecs(),
@@ -1380,10 +1332,8 @@ export class NewProjectDialog {
     ])
     this.#missing = missing
     readRoles(roles)
-    readSuggestion(suggestedStaff)
     this.#sections.computerUse.show(screen)
     readEveryHarness(this.#lists, missing)
-    this.#suggest.start(missing)
     this.#chief.fill(missing)
     this.#member.reset(missing)
     this.#removing = null
@@ -1664,33 +1614,6 @@ export class NewProjectDialog {
     this.#member.refocus(this.#dialog)
   }
 
-  /**
-   * The suggested staff taken into the draft (T-2404): a new member for each of its members with
-   * an empty slot here, in those slots, or those slots given to the draft's member that runs as it.
-   */
-  #fillSuggested(plan) {
-    for (const make of plan.makes) {
-      if (make.kind === 'give') {
-        const member = this.#memberOf(make.to)
-        if (member) member.roles = inRoleOrder([...new Set([...member.roles, ...make.roles])])
-        continue
-      }
-      const designer = Boolean(make.entry.designer)
-      const { tier, ...runs } = make.picked
-      this.#draft.push({
-        ...runs,
-        ...(designer ? {} : { tier }),
-        _id: this.#nextId++,
-        roles: inRoleOrder(make.roles),
-        designer,
-      })
-    }
-    this.#suggest.filled(this.#suggest.opening, plan.fills)
-    // A refusal of the start goes with the change; a crowded slot's words follow the slot (`#draw`).
-    if (!this.#crowdSaid) this.#say('')
-    this.#draw()
-  }
-
   /** Takes `role` from the draft's member `key`; with none left it goes, its backup with it. */
   #removeRole(key, role) {
     const member = this.#memberOf(key)
@@ -1765,20 +1688,6 @@ export class NewProjectDialog {
       this.#member.fieldset,
     )
     if (closing) this.#slots.querySelector('tr.slot-form-gone td')?.focus()
-    this.#suggest.draw(
-      this.#draft
-        .filter((member) => member.backupOf == null)
-        .map((member) => ({
-          key: member._id,
-          name: modelShown(member),
-          roles: member.roles,
-          tier: member.tier ?? null,
-          designer: member.designer || member.roles.some(isImageAgentRole),
-          harness: member.harness,
-          model: member.model ?? null,
-          effort: member.effort ?? null,
-        })),
-    )
     // A crowded slot's words beside Start follow the slot: the slot as it is now, or none.
     if (this.#crowdSaid) {
       const crowd = this.#crowded()
@@ -2107,8 +2016,6 @@ export class ProjectSettingsDialog {
   #lists
   /** Add member and Edit member. */
   #member
-  /** The suggested staff, offered above the slots (T-2404). */
-  #suggest
   /** The harnesses not installed here, as the dialog last read them. */
   #missing = []
   /**
@@ -2198,15 +2105,6 @@ export class ProjectSettingsDialog {
         this.#draw()
       },
     )
-    this.#suggest = new SuggestedStaff(dialog.querySelector('.suggest'), {
-      id: 'staff',
-      lists: this.#lists,
-      changed: () => {
-        if (dialog.open) this.#draw()
-      },
-      fill: (plan) => this.#fillSuggested(plan),
-      open: () => dialog.open,
-    })
     this.#form.elements.memberCancel.addEventListener('click', () => {
       this.#member.reset(this.#missing)
       this.#draw()
@@ -2326,7 +2224,6 @@ export class ProjectSettingsDialog {
     this.#backupErrors.clear()
     this.#missing = missing
     readEveryHarness(this.#lists, missing)
-    this.#suggest.start(missing)
     this.#gone = new Map()
     this.#member.reset(missing)
     this.#wakeUp.show(calls)
@@ -2456,19 +2353,6 @@ export class ProjectSettingsDialog {
       this.#member.fieldset,
     )
     if (closing) this.#slots.querySelector('tr.slot-form-gone td')?.focus()
-    this.#suggest.draw(
-      primaries.map((member) => ({
-        key: member.handle,
-        name: `@${member.handle}`,
-        roles: member.roles,
-        tier: takesNoTier(member.roles) ? null : member.tier,
-        designer: Boolean(member.designer),
-        harness: member.harness,
-        // As its harness's list names it: Devin's `model` is its launch id for the effort.
-        model: member.modelName || member.model || null,
-        effort: member.effort ?? null,
-      })),
-    )
     this.#gate.checked = board.project.gate ?? false
     this.#specs.draw(board.project)
     this.#computerUse.draw(harnessesOf(board))
@@ -2561,63 +2445,6 @@ export class ProjectSettingsDialog {
         remove: gone,
       }),
     }
-  }
-
-  /**
-   * The suggested staff taken (T-2404): each of its members with an empty slot here added in those
-   * slots, or those slots given to the member that runs as it, one after another as the person
-   * would. A refusal (another window took a slot meanwhile) leaves the rest to go on, and is said
-   * in the panel, in the daemon's words, as well as on the status line.
-   */
-  async #fillSuggested(plan) {
-    const project = this.#project
-    const page = this.#page
-    // A Fill is its opening's: it writes only while that opening is the one open.
-    const opening = this.#suggest.filling()
-    this.#draw()
-    await page.act(async () => {
-      let filled = 0
-      const refused = []
-      for (const [at, make] of plan.makes.entries()) {
-        if (!this.#suggest.owns(opening)) break
-        // Each write stands on the read that offered it: where the dialog's read of that harness
-        // is no longer it, nothing more is written, and the slots left are said.
-        if (!stillOffered(make, (kind) => this.#lists.readOf(harnessOf(kind)))) {
-          refused.push(leftWords(plan.makes.slice(at)))
-          break
-        }
-        try {
-          if (make.kind === 'give') {
-            const { roles } = this.#memberNow({ handle: make.to })
-            await page.daemon('member.roles', {
-              project,
-              agent: make.to,
-              roles: inRoleOrder([...new Set([...roles, ...make.roles])]),
-              // What this dialog last read of the member: the daemon holds the write to it.
-              expected: roles,
-            })
-          } else {
-            // The name the harness gives the model is the daemon's to read from its listing.
-            const { modelName, ...picked } = make.picked
-            await page.daemon('member.add', { project, ...picked, roles: inRoleOrder(make.roles) })
-          }
-          filled += make.roles.length
-        } catch (cause) {
-          refused.push({
-            slots: make.roles.length,
-            words: cause instanceof Error ? cause.message : String(cause),
-          })
-        }
-      }
-      this.#suggest.filled(opening, filled, refused)
-      // A dialog closed or opened again since says nothing of this fill: it shows what it reads.
-      if (!this.#suggest.owns(opening)) return
-      page.note(
-        refused.length === 0
-          ? `Filled ${filled} ${filled === 1 ? 'slot' : 'slots'} from the suggested staff.`
-          : `Filled ${filled} of ${plan.fills} slots from the suggested staff: ${refused.map((one) => one.words).join('; ')}`,
-      )
-    })
   }
 
   /** Gives the empty slot of `role` at its tier to the member `handle` (`member.roles`). */

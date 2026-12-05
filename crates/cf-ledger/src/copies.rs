@@ -6,6 +6,16 @@
 //! Nothing a person or a window can do switches copies on or makes a feature yet, so with no
 //! such row every task works in the project's folder, as before.
 
+pub(crate) mod accept;
+pub(crate) mod land;
+
+pub(crate) use accept::{
+    accept_brought, begin_accept, end_accept, held_by_an_accept, require_no_bring_in,
+    require_not_accepting, require_not_held, stopped, tell_stopped,
+};
+pub use accept::{AcceptPlan, Bring, Brought, Seen};
+pub use land::{ApprovedLanding, Landed, LandingAttempt, LandingPlan, Look, ToLook, LANDING};
+
 use rusqlite::{params, OptionalExtension};
 
 use crate::model::{self, LedgerError, MAX_BODY};
@@ -38,6 +48,10 @@ pub struct CopyRow {
     pub carried_ever: Vec<String>,
     pub removed_at: Option<String>,
     pub created_at: String,
+    /// What is being done to it now: `accept`, `remove` or `land`; none: nothing.
+    pub busy: Option<String>,
+    /// The task whose accept marked it.
+    pub busy_task: Option<i64>,
 }
 
 /// A copy's names, chosen once.
@@ -84,6 +98,8 @@ fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<CopyRow> {
         carried_ever: json(row, "carried_ever")?,
         removed_at: row.get("removed_at")?,
         created_at: row.get("created_at")?,
+        busy: row.get("busy")?,
+        busy_task: row.get("busy_task")?,
     })
 }
 
@@ -187,6 +203,31 @@ pub(crate) fn carried_paths(store: &Store, id: i64) -> Result<Vec<String>, Ledge
         next = copy.from_copy_id;
     }
     Ok(paths)
+}
+
+/// The copies of `project` whose folder git was asked to make and the person has not removed:
+/// what a project's delete leaves on disk.
+pub(crate) fn left_on_disk(
+    store: &Store,
+    project: i64,
+) -> Result<Vec<cf_proto::ledger::CopyView>, LedgerError> {
+    Ok(store
+        .db
+        .prepare(
+            "SELECT task_number, folder, branch, base, made_at FROM copy
+              WHERE project_id = ? AND folder IS NOT NULL AND removed_at IS NULL ORDER BY id",
+        )?
+        .query_map([project], |row| {
+            Ok(cf_proto::ledger::CopyView {
+                task: row.get(0)?,
+                folder: row.get(1)?,
+                branch: row.get(2)?,
+                base: row.get(3)?,
+                made_at: row.get(4)?,
+                removed_at: None,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 /// The copy the window of `participant` works in; none: the project's folder.

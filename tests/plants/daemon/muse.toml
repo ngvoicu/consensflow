@@ -2068,11 +2068,11 @@ runs = ["muse-engine"]
 [[plant.edit]]
 file = "crates/cf-engine/src/scheduler.rs"
 find = '''
-            if let Some(unwell) = unwell {
+            } else if let Some(unwell) = unwell {
                 // The requester is told it waits for the human's word, whatever the
 '''
 replace = '''
-            if let (Some(unwell), true) = (unwell, false) {
+            } else if let (Some(unwell), true) = (unwell, false) {
                 // The requester is told it waits for the human's word, whatever the
 '''
 
@@ -3360,9 +3360,9 @@ runs = ["muse-live-agents"]
 
 [[plant.edit]]
 file = "crates/cf-e2e/src/live/agents.rs"
-find = '''        Harness::Muse | Harness::Pi => None,'''
+find = '''        Harness::Muse | Harness::Pi | Harness::Agy => None,'''
 replace = '''        Harness::Muse => Some("request_user_input tool"),
-        Harness::Pi => None,'''
+        Harness::Pi | Harness::Agy => None,'''
 
 [[plant]]
 name = "muse: a request's async question tool is not read as one"

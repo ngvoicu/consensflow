@@ -40,6 +40,14 @@ name = "fake-devin"
 path = "src/bin/fake_devin.rs"
 required-features = ["test-support"]
 
+# The stand-in for the `agy` a window runs (T-1861): its launch arguments, its footer at rest and
+# at work, its folder trust dialog, the conversation it names with its SessionStart hook, the
+# transcript it writes under its brain folder, and Escape as agy takes it.
+[[bin]]
+name = "fake-agy"
+path = "src/bin/fake_agy.rs"
+required-features = ["test-support"]
+
 # The stand-in for the `cf` a member's window runs where the real one has no
 # daemon to reach: it writes down the calls it is given, for the check that asks
 # a window to run `cf ask` and reads what came of it (`live::calls`).
@@ -162,7 +170,7 @@ nix = { workspace = true, features = ["fs"] }
 # to a process a live check ends, on which its creation time is read and through which
 # it is ended; and a file's identity, which the write door checks a file it made by.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Globalization", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Kernel", "Win32_System_Registry", "Win32_System_Threading", "Wdk_System_SystemInformation", "Wdk_System_Threading"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Globalization", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_Kernel", "Win32_System_Registry", "Win32_System_SystemServices", "Win32_System_Threading", "Wdk_System_SystemInformation", "Wdk_System_Threading"] }
 
 [lints]
 workspace = true

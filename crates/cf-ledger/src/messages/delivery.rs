@@ -341,7 +341,8 @@ pub(crate) fn begin_delivery(
             ));
         }
         store.db.execute(
-            "UPDATE message SET state = 'delivering', attempts = attempts + 1, reason = NULL
+            "UPDATE message SET state = 'delivering', attempts = attempts + 1, reason = NULL,
+                receipt = CASE WHEN json_valid(receipt) THEN json_remove(receipt, '$.receiptHeld') ELSE receipt END
          WHERE id = ?",
             [message_id],
         )?;
@@ -1137,6 +1138,22 @@ pub(crate) fn delivery_begun_ms(
         .flatten())
 }
 
+/// The messages of project `project_id` handed to their window (`handed_at`) and not shown by
+/// its record since: each with the time it was handed over, in ms, oldest first (T-2542).
+pub(crate) fn handed_unshown(
+    store: &Store,
+    project_id: i64,
+) -> Result<Vec<(i64, i64)>, LedgerError> {
+    let mut statement = store.db.prepare(
+        "SELECT id, CAST(ROUND((julianday(handed_at) - 2440587.5) * 86400000.0) AS INTEGER)
+           FROM message
+          WHERE project_id = ? AND state = 'delivering' AND handed_at IS NOT NULL
+          ORDER BY id",
+    )?;
+    let rows = statement.query_map([project_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 /// Whether message `message_id` was ever given back to its queue for `reason` (a
 /// `delivery.retried` that says it), whatever gave it back after. The engine words a
 /// paste by it: one a start gave back though its window took it is sent again saying
@@ -1156,6 +1173,59 @@ pub(crate) fn given_back_because(
               WHERE m.id = ?1",
         )?
         .exists(params![message_id, reason])?)
+}
+
+/// Notes, in the ledger's events, that message `message_id` was handed to a window whose harness
+/// is handed a message once (`delivery.handed`): whatever gives it back to its queue after, it is
+/// never handed over again (T-1929, 7).
+pub(crate) fn note_handed_once(
+    store: &mut Store,
+    message_id: i64,
+    finished: bool,
+) -> Result<(), LedgerError> {
+    store.write(|store| {
+        if finished {
+            let Some(message) = store.message(message_id)? else {
+                return Ok(());
+            };
+            let mut receipt = if message.receipt.is_object() {
+                message.receipt
+            } else {
+                json!({})
+            };
+            receipt["handoffFinished"] = json!(true);
+            store.db.execute(
+                "UPDATE message SET receipt = ? WHERE id = ? AND state = 'delivering'",
+                params![receipt.to_string(), message_id],
+            )?;
+        }
+        let project = store
+            .db
+            .query_row(
+                "SELECT project_id FROM message WHERE id = ?",
+                [message_id],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()?;
+        if let Some(project) = project {
+            store.log(project, "delivery.handed", json!({ "message": message_id }))?;
+        }
+        Ok(())
+    })
+}
+
+/// Whether message `message_id` was ever handed to a window that is handed a message once
+/// ([`note_handed_once`]).
+pub(crate) fn handed_once(store: &Store, message_id: i64) -> Result<bool, LedgerError> {
+    Ok(store
+        .db
+        .prepare(
+            "SELECT 1 FROM message m
+               JOIN event e ON e.project_id = m.project_id AND e.kind = 'delivery.handed'
+                AND json_extract(e.data, '$.message') = m.id
+              WHERE m.id = ?1",
+        )?
+        .exists([message_id])?)
 }
 
 /// Every message on its way to a window, oldest first. At start none of

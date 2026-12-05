@@ -60,17 +60,34 @@ pub use delivery::GivenUp;
 pub(crate) use delivery::{
     admit, begin_delivery, cancel_message, confirm_delivery, confirm_delivery_telling,
     confirm_sent_by_hand, confirm_unproven, delivery_begun_at, delivery_begun_ms, fail_delivery,
-    first_received, give_up_delivery, given_back_because, handed_over, handed_over_condition,
-    in_flight, last_given, last_pasted, last_pastes, next_delivery, next_delivery_of, note_since,
-    paste_into, pasted_into, received_of, retry_delivery, with_work,
+    first_received, give_up_delivery, given_back_because, handed_once, handed_over,
+    handed_over_condition, handed_unshown, in_flight, last_given, last_pasted, last_pastes,
+    next_delivery, next_delivery_of, note_handed_once, note_since, paste_into, pasted_into,
+    received_of, retry_delivery, with_work,
 };
 pub use delivery::{HandOver, WITHDRAWN_AFTER_HANDED};
 pub(crate) use gate::{approve_message, decline_message, mark_read};
 pub use holds::is_busy_note;
 pub(crate) use holds::{
-    note_hold, note_hold_busy, note_hold_moved, note_hold_unavailable, said as hold_said,
-    tell_goes_on,
+    note_bound_hold, note_hold, note_hold_busy, note_hold_moved, note_hold_unavailable,
+    said as hold_said, tell_goes_on,
 };
+
+/// A context-bound task's hold and the configured backup the requester can consider.
+pub struct BoundHoldNote<'a> {
+    pub to: &'a str,
+    pub number: i64,
+    pub handle: &'a str,
+    pub backup: &'a str,
+    /// The reset for quota, or none for an account refusal.
+    pub until: Option<&'a str>,
+    pub form: Option<cf_proto::hold::HoldForm>,
+}
+
+/// Explain the choice to restart context-bound work, without promising which member takes it.
+pub fn bound_backup_guidance(number: i64, backup: &str) -> String {
+    format!("Its configured backup is @{backup} (see cf staff for availability). This task stays with its original conversation. To use a fresh window, use cf task cancel T-{number} and cf task add for the role and tier; supply the needed context, which will not follow the new task, and inspect and reconnect its dependants.")
+}
 pub(crate) use paused_answers::{
     answer_to_current_pause, given as paused_answer_given, note as note_paused_answer,
     put_back as put_back_paused_answers, queued as queued_paused_answers,
@@ -83,9 +100,9 @@ pub(crate) use pauses::{
 };
 pub use pauses::{MAY_STILL_RUN, NOT_PROVEN_GONE};
 pub(crate) use receipt::{
-    claim_answer, door_born_closed, open_questions, outstanding, questions_to_report, receive_read,
-    receive_read_part, reconcile, reconcile_answered_on_open, release_all_claims, release_claims,
-    settle_claim,
+    claim_answer, door_born_closed, hold_for_receipt, open_questions, outstanding,
+    questions_to_report, receive_read, receive_read_part, reconcile, reconcile_answered_on_open,
+    release_all_claims, release_claims, settle_claim,
 };
 pub use receipt::{Read, TURN_ON_OPEN_QUESTION};
 pub(crate) use roles::{note_role, role_notes_to, role_of_note};
@@ -978,7 +995,11 @@ fn known_message(store: &Store, id: i64) -> Result<MessageView, LedgerError> {
 }
 
 /// A message in `state`, or a refusal saying which state it is in.
-fn require_message(store: &Store, id: i64, state: &str) -> Result<MessageView, LedgerError> {
+pub(crate) fn require_message(
+    store: &Store,
+    id: i64,
+    state: &str,
+) -> Result<MessageView, LedgerError> {
     let message = known_message(store, id)?;
     if message.state != state {
         return Err(LedgerError::refused_with(

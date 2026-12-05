@@ -211,6 +211,15 @@ pub struct Lines {
     /// notifications, its reader): a turn is to begin for each while its program runs,
     /// and none began where it no longer does (T-814).
     pub held_by_notices: bool,
+    /// The identity of each Stop of its harness's own end of a turn that the record cannot tie to
+    /// any message it holds (or that names none), while a turn reads in flight (agy's Stop
+    /// hook, T-1906): the turn stays in flight, and the engine tells whoever can act, once for
+    /// each Stop, by its identity, ever (T-1929, 18).
+    pub unmatched_stops: Vec<String>,
+    /// The identity of the Stop of a later turn (a person's line typed while the task's turn was
+    /// at work) that ended the task's turn with no result of its own, where its harness runs one
+    /// turn at a time (agy, T-1989, 22): the engine tells the chief once.
+    pub ended_without_result: Vec<String>,
     /// The harness says the window is not free though no turn runs (Pi's word `busy`: it
     /// compacts, sums up a branch, or holds a prompt someone submitted): neither at rest nor at
     /// work ([`Record::neither`]).

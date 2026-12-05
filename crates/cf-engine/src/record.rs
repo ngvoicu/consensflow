@@ -8,7 +8,7 @@
 //! to its part as it is ported. Who holds the participant now is its [`Hold`].
 //! A part is borrowed for one reading or one change, never across a wait.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::chief_switch::PendingSwitch;
@@ -27,6 +27,8 @@ pub(crate) struct Record {
     /// The participant's id in the ledger.
     pub(crate) id: i64,
     pub(crate) hold: Rc<Hold>,
+    /// Exits still settling after they cleared the window; a pass must not retire it yet.
+    pub(crate) exits: Cell<usize>,
     pub(crate) window: RefCell<WindowPart>,
     pub(crate) delivery: RefCell<DeliveryPart>,
     pub(crate) quota: RefCell<QuotaPart>,
@@ -46,6 +48,9 @@ pub(crate) struct Record {
     /// What a macOS privacy dialog raised in the app's name for a process of its window
     /// holds it for (`privacy`).
     pub(crate) privacy: RefCell<PrivacyPart>,
+    /// Since when the passes have found it held by work of its own and gone on without its
+    /// step, and whether the log said so (`steps`, T-2542).
+    pub(crate) skipped: Cell<Option<(i64, bool)>>,
 }
 
 impl Record {
@@ -54,6 +59,7 @@ impl Record {
         Rc::new(Self {
             id,
             hold: Rc::new(Hold::default()),
+            exits: Cell::new(0),
             window: RefCell::new(WindowPart::default()),
             delivery: RefCell::new(DeliveryPart::default()),
             quota: RefCell::new(QuotaPart::default()),
@@ -64,6 +70,23 @@ impl Record {
             relaunching: RefCell::new(None),
             dialog: RefCell::new(DialogWatch::default()),
             privacy: RefCell::new(PrivacyPart::default()),
+            skipped: Cell::new(None),
         })
+    }
+}
+
+/// Keeps a record protected until an exit has settled, even if it is cancelled.
+pub(crate) struct ExitGuard(Rc<Record>);
+
+impl ExitGuard {
+    pub(crate) fn new(record: &Rc<Record>) -> Self {
+        record.exits.set(record.exits.get() + 1);
+        Self(Rc::clone(record))
+    }
+}
+
+impl Drop for ExitGuard {
+    fn drop(&mut self) {
+        self.0.exits.set(self.0.exits.get() - 1);
     }
 }

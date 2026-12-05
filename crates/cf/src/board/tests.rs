@@ -1697,6 +1697,38 @@ fn bkv05_staff_says_the_backup_and_each_vacation() {
     assert_eq!(ran.out, "@zeus · worker · standard · Claude Code · on Vacation\n  @hera · backup of @zeus · Codex · gpt-6-astra · on Vacation\n");
 }
 
+#[test]
+fn staff_says_live_quota_and_account_holds() {
+    let members = json!({ "members": [
+        { "handle": "zeus", "roles": ["worker"], "tier": "standard",
+          "harnessName": "Claude Code", "nameApart": false,
+          "outUntil": "2099-01-01T00:00:00Z", "outKind": "quota" },
+        { "handle": "hera", "roles": ["worker"], "tier": "standard",
+          "harnessName": "Codex", "nameApart": false,
+          "outUntil": "9999-12-31T23:59:59.998Z", "outKind": "account",
+          "outForm": { "kind": "billing", "code": "credit_balance_too_low" } }
+    ] });
+    let ran = cf(&["staff"], vec![reply(200, members)]);
+    assert!(
+        ran.out.contains("out of quota until 2099-01-01T00:00:00Z"),
+        "{}",
+        ran.out
+    );
+    assert!(ran.out.contains("account unavailable"), "{}", ran.out);
+    assert!(ran.out.contains("credit_balance_too_low"), "{}", ran.out);
+}
+
+#[test]
+fn staff_says_which_tasks_are_on_a_backup() {
+    let members = json!({ "members": [
+        { "handle": "zeus", "roles": ["worker"], "tier": "standard", "harnessName": "Claude Code", "nameApart": false },
+        { "handle": "hera", "roles": ["worker"], "tier": "standard", "harnessName": "Codex", "nameApart": true,
+          "modelName": "gpt", "backupOf": "zeus", "backupTasks": [1, 3] }
+    ] });
+    let ran = cf(&["staff"], vec![reply(200, members)]);
+    assert!(ran.out.contains("T-1, T-3"), "{}", ran.out);
+}
+
 /// The words of a run's request bodies.
 fn sent(ran: &Ran) -> Vec<Value> {
     ran.asked
@@ -1826,8 +1858,77 @@ fn cf_feature_decide_notes_a_decision_on_the_feature() {
 }
 
 #[test]
+fn cf_feature_look_says_what_would_land_and_how_to_land_it() {
+    let ran = cf(
+        &["feature", "look", "T-9"],
+        vec![reply(
+            200,
+            json!({ "look": {
+                "task": 9, "head": "e4f5a6b0000", "target": "a1b2c3d0000", "branch": "main",
+                "featureBranch": "cf/T-9", "folder": "/copies/T-9", "commits": 2,
+                "subjects": ["Add four", "Say what it is"],
+                "files": [
+                    { "path": "src/a.rs", "added": 3, "removed": 1 },
+                    { "path": "logo.png", "added": null, "removed": null },
+                ],
+                "unaccepted": [{ "number": 12, "state": "done" }],
+            } }),
+        )],
+    );
+    assert_eq!(ran.code.unwrap(), 0, "{}", ran.err);
+    assert_eq!(asked(&ran), [("POST", "/api/tasks/9/look")]);
+    assert_eq!(
+        ran.out.trim_end(),
+        "T-9 would land 2 commits on main, from a1b2c3d to e4f5a6b, by a fast-forward:\n  Add four\n  Say what it is\n2 files changed, 3 lines added, 1 removed:\n  src/a.rs +3 -1\n  logo.png (binary)\nNot accepted into it yet: T-12 (done).\nThe whole change: git diff a1b2c3d0000 e4f5a6b0000, in /copies/T-9.\nLand exactly this: cf feature land T-9"
+    );
+}
+
+#[test]
+fn cf_feature_land_says_what_landed_or_that_it_waits_for_the_person() {
+    let ran = cf(
+        &["feature", "land", "T-9"],
+        vec![reply(
+            200,
+            json!({ "task": { "number": 9 }, "landed": { "head": "e4f5a6b0000", "branch": "main", "targetWas": "a1b2c3d0000" } }),
+        )],
+    );
+    assert_eq!(ran.code.unwrap(), 0, "{}", ran.err);
+    assert_eq!(asked(&ran), [("POST", "/api/tasks/9/land")]);
+    assert_eq!(
+        ran.out.trim_end(),
+        "T-9 landed: main is at e4f5a6b now, from a1b2c3d."
+    );
+    let ran = cf(
+        &["feature", "land", "T-9"],
+        vec![reply(
+            200,
+            json!({ "held": { "id": 31, "state": "gated" } }),
+        )],
+    );
+    assert_eq!(ran.code.unwrap(), 0, "{}", ran.err);
+    assert!(
+        ran.out
+            .starts_with("T-9's landing waits for the person's approval (m-31)"),
+        "{}",
+        ran.out
+    );
+}
+
+#[test]
+fn cf_feature_land_takes_one_feature() {
+    for words in [
+        &["feature", "land"][..],
+        &["feature", "land", "T-9", "T-10"][..],
+    ] {
+        let ran = cf(words, vec![]);
+        assert_ne!(ran.code.unwrap(), 0, "{words:?}");
+        assert!(asked(&ran).is_empty(), "{words:?}");
+    }
+}
+
+#[test]
 fn cf_feature_with_no_command_or_another_says_its_usage() {
-    for words in [&["feature"][..], &["feature", "land", "T-9"][..]] {
+    for words in [&["feature"][..], &["feature", "merge", "T-9"][..]] {
         let ran = cf(words, vec![]);
         assert!(
             ran.out.contains("cf feature open") || ran.err.contains("cf feature open"),
@@ -2019,5 +2120,26 @@ fn cf_feature_open_names_its_folder_branch_and_what_was_carried_into_it() {
         ),
         "{}",
         ran.out
+    );
+}
+
+#[test]
+fn whoami_names_the_copy_a_window_works_in_beside_the_projects_folder() {
+    let ran = cf(
+        &["whoami"],
+        vec![reply(
+            200,
+            json!({
+                "project": { "name": "app", "directory": "/work/app" },
+                "participant": { "handle": "zeus-tidy-reef", "role": "worker" },
+                "copy": { "folder": "/copies/1-abcdef/app", "branch": "cf/T-3" },
+                "task": { "number": 3, "title": "Parser" },
+            }),
+        )],
+    );
+    assert_eq!(ran.code.unwrap(), 0, "{}", ran.err);
+    assert_eq!(
+        ran.out,
+        "@zeus-tidy-reef (worker) in project app, on T-3: Parser; working in /copies/1-abcdef/app on branch cf/T-3, a copy of the project's folder /work/app\n"
     );
 }

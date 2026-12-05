@@ -44,7 +44,7 @@ fn open_for(w: &mut World, from: &str) -> i64 {
         .number
 }
 
-/// The feature `lead` has, opened where it has none yet.
+/// The feature `lead` has, opened where it has none yet, with no copy.
 fn feature_of(w: &mut World, lead: &str) -> i64 {
     let open: Option<i64> = w
         .ledger
@@ -64,6 +64,11 @@ fn feature_of(w: &mut World, lead: &str) -> i64 {
                     owner: lead.into(),
                     requester: lead.into(),
                     brief: "The pages".into(),
+                    // Who decides is asked here, not git: no copy, so its tasks are accepted
+                    // on today's route (a copy's accept is step 19's, `features/accept.rs`).
+                    no_copy_because: Some(
+                        "this project's folder is no git repository's root".into(),
+                    ),
                     ..cf_ledger::NewFeature::default()
                 },
             )

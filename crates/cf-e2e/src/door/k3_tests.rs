@@ -44,6 +44,7 @@ fn sealed_in_memory(
         &Judges {
             windows,
             is_runs: &is_runs,
+            is_kept: &|_| false,
             in_protected: &in_protected,
             kit: &[],
         },
@@ -143,6 +144,7 @@ fn the_kits_own_variables_are_the_doors_and_no_callers() {
     let judges = Judges {
         windows: false,
         is_runs: &is_runs,
+        is_kept: &|_| false,
         in_protected: &in_protected,
         kit: &kit,
     };
@@ -150,10 +152,12 @@ fn the_kits_own_variables_are_the_doors_and_no_callers() {
     changed.push((super::account::PROTECTED_FILE.into(), "/elsewhere".into()));
     assert!(spawn::seal(changed, &judges).is_err());
     assert!(spawn::seal(env.clone(), &judges).is_err(), "taken away");
-    let mut given = env;
-    given.push((super::MADE_ROOTS.into(), "/owner".into()));
     let none = Judges { kit: &[], ..judges };
-    assert!(spawn::seal(given, &none).is_err(), "a caller's MADE_ROOTS");
+    for owned in [super::MADE_ROOTS, super::kept::VARIABLE] {
+        let mut given = env.clone();
+        given.push((owned.into(), "/owner".into()));
+        assert!(spawn::seal(given, &none).is_err(), "a caller's {owned}");
+    }
 }
 
 // ---- Correction 3: a window is judged by its program and its update switches. ----
@@ -205,6 +209,38 @@ fn a_harness_window_without_its_update_switch_is_refused() {
     let refused = spawn::has_update_switches(&Program::Harness("pi"), &[]).unwrap_err();
     assert!(refused.contains("PI_OFFLINE"), "{refused}");
     assert!(spawn::has_update_switches(&Program::Harness("claude"), &env).is_err());
+}
+
+/// agy keeps its login in a file of its home only when told to: without the variable it asks the
+/// account's Keychain through `/usr/bin/security`, so no start of agy's goes without it.
+#[test]
+fn agy_is_never_started_without_its_login_kept_in_a_file() {
+    let updater_only = vars(&[("AGY_CLI_DISABLE_AUTO_UPDATE", "1")]);
+    let refused = spawn::has_update_switches(&Program::Harness("agy"), &updater_only).unwrap_err();
+    assert!(
+        refused.contains("AGY_CLI_FORCE_FILE_TOKEN_STORAGE"),
+        "{refused}"
+    );
+    let env = vars(&[
+        ("AGY_CLI_DISABLE_AUTO_UPDATE", "1"),
+        ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1"),
+    ]);
+    assert_eq!(
+        spawn::has_update_switches(&Program::Harness("agy"), &env),
+        Ok(())
+    );
+    // A start of the door's own gives it.
+    let made = made("k3-agy-file-").unwrap();
+    let program = made.path().join("agy");
+    crate::door::write_executable(&program, "#!/bin/sh\n").unwrap();
+    let env = crate::process::Run::harness("agy", &program)
+        .environment()
+        .unwrap();
+    assert!(
+        env.iter()
+            .any(|(name, value)| name == "AGY_CLI_FORCE_FILE_TOKEN_STORAGE" && value == "1"),
+        "{env:?}"
+    );
 }
 
 #[test]
@@ -1029,6 +1065,7 @@ fn the_seal_refuses_a_callers_roots_variables_and_one_profile_half_alone() {
     let judges = Judges {
         windows: false,
         is_runs: &is_runs,
+        is_kept: &|_| false,
         in_protected: &in_protected,
         kit: &[],
     };

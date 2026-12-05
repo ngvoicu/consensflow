@@ -26,8 +26,8 @@ use cf_engine::seams::EngineError;
 use cf_engine::{Activity, ActivityState, Dispatcher, Finished, SwitchTo, SwitchWhen};
 use cf_harness::contract::{Pane, Work};
 use cf_ledger::{
-    DeletedProject, NewLead, NewMember, NewProject, ParticipantView, ProjectView, RemovedMember,
-    TaskReleased,
+    DeletedProject, MessageView, NewLead, NewMember, NewProject, ParticipantView, ProjectView,
+    RemovedMember, TaskReleased,
 };
 use serde_json::{json, Map, Value};
 
@@ -51,6 +51,21 @@ pub trait Engine {
 
     /// The human's Resume (`resumeProject`).
     fn resume_project(&self, project: i64) -> Work<'_, Result<Option<ProjectView>, EngineError>>;
+
+    /// The person approves a feature's landing held at the gate (`message.approve` of one):
+    /// it lands, if neither branch moved since its owner looked. A stand-in that lands nothing
+    /// refuses it.
+    fn approve_landing(&self, message: i64) -> Work<'_, Result<MessageView, EngineError>> {
+        Box::pin(async move {
+            Err(EngineError::Refused(
+                cf_base::refusal::Refusal::with_status(
+                    "no-engine",
+                    format!("message {message} is a landing, which this engine does not land"),
+                    409,
+                ),
+            ))
+        })
+    }
 
     /// The human's Close (`closeProject`): every window of the project goes.
     fn close_project(&self, project: i64) -> Work<'_, Result<Option<ProjectView>, EngineError>>;
@@ -206,6 +221,26 @@ pub trait Engine {
         Ok(None)
     }
 
+    /// A task whose message its window has not taken for long, and the words its card says
+    /// (`untaken`, T-2542).
+    fn untaken(&self, _participant: i64) -> Result<Option<Value>, EngineError> {
+        Ok(None)
+    }
+
+    /// Notices for a board, computed once where the engine supports it.
+    fn untaken_for_board(
+        &self,
+        project: &ProjectView,
+    ) -> Result<BTreeMap<i64, Value>, EngineError> {
+        let mut notices = BTreeMap::new();
+        for participant in &project.participants {
+            if let Some(notice) = self.untaken(participant.id)? {
+                notices.insert(participant.id, notice);
+            }
+        }
+        Ok(notices)
+    }
+
     /// Until when `member` is out because its model is busy for a moment, while it is
     /// (`model_busy_until`, T-1357): none when it is not out, or out for anything else.
     /// A lane of the member says it only then, as it says an ignored stop.
@@ -266,6 +301,10 @@ impl Engine for Rc<Dispatcher> {
 
     fn resume_project(&self, project: i64) -> Work<'_, Result<Option<ProjectView>, EngineError>> {
         Box::pin(Dispatcher::resume_project(self, project))
+    }
+
+    fn approve_landing(&self, message: i64) -> Work<'_, Result<MessageView, EngineError>> {
+        Box::pin(Dispatcher::approve_landing(self, message))
     }
 
     fn close_project(&self, project: i64) -> Work<'_, Result<Option<ProjectView>, EngineError>> {
@@ -435,6 +474,17 @@ impl Engine for Rc<Dispatcher> {
 
     fn resume_wait(&self, participant: i64) -> Result<Option<Value>, EngineError> {
         Dispatcher::resume_wait(self, participant)
+    }
+
+    fn untaken(&self, participant: i64) -> Result<Option<Value>, EngineError> {
+        Dispatcher::untaken_on(self, participant)
+    }
+
+    fn untaken_for_board(
+        &self,
+        project: &ProjectView,
+    ) -> Result<BTreeMap<i64, Value>, EngineError> {
+        Dispatcher::untaken_for_board(self, project)
     }
 
     fn model_busy_until(&self, member: &ParticipantView) -> Option<String> {

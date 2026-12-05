@@ -66,6 +66,14 @@ fn the_switches_are_claude_codes_two_and_muses_one_and_every_window_has_all_thre
     // Pi installs a package its settings name and has not got at its start (Pi 1.5.0's
     // `dist/core/package-manager.js`, T-1378): every Pi the kit starts is told not to.
     assert_eq!(updates_off_of(Harness::Pi), [("PI_OFFLINE", "1")]);
+    // agy is also told to keep its login out of the account's Keychain (T-2495).
+    assert_eq!(
+        updates_off_of(Harness::Agy),
+        [
+            ("AGY_CLI_DISABLE_AUTO_UPDATE", "1"),
+            ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1"),
+        ]
+    );
     for other in [Harness::Codex, Harness::Devin] {
         assert!(updates_off_of(other).is_empty(), "{other:?}");
     }
@@ -77,6 +85,8 @@ fn the_switches_are_claude_codes_two_and_muses_one_and_every_window_has_all_thre
             ("DISABLE_UPDATES", "1"),
             ("MUSE_NO_AUTO_UPDATE", "1"),
             ("PI_OFFLINE", "1"),
+            ("AGY_CLI_DISABLE_AUTO_UPDATE", "1"),
+            ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1"),
         ]
     );
 }

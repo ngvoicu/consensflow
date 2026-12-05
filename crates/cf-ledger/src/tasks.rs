@@ -24,13 +24,14 @@ use crate::store::Store;
 use crate::views::{message_view, task_view, TaskRow, MESSAGE_SELECT, TASK_SELECT};
 
 pub(crate) use editing::{edit_task, edit_task_with, retitle_task, tell_open};
+pub(crate) use finishing::reopen_feature;
 pub use finishing::reopen_or_accept;
 pub(crate) use finishing::{
-    accept_failed_task, accept_task, call_off, cancel_task, delete_tasks, fail_task, give_up_task,
-    left_running, note_stranded_waits, record_feature_result_by, record_finished,
-    record_finished_by, record_result, record_result_by, release_ready, reopen_task,
-    result_queued_for, results_queued_for, tell_stranded_waiters, tell_waiting_for_failed,
-    waiting_for_it_of, Ending,
+    accept_brought_task, accept_failed_task, accept_task, call_off, cancel_task, delete_tasks,
+    fail_task, give_up_task, left_running, note_stranded_waits, record_feature_result_by,
+    record_finished, record_finished_by, record_result, record_result_by, release_ready,
+    reopen_task, require_result_received, result_queued_for, results_queued_for,
+    tell_stranded_waiters, tell_waiting_for_failed, waiting_for_it_of, Ending,
 };
 pub use giving::{asked_role, lead_takes_new_work, NewTask, OF_TAKES_A_NEW_WINDOW};
 pub(crate) use giving::{
@@ -523,7 +524,7 @@ pub(crate) fn task_given(
     )
 }
 
-fn task_row_by_id(store: &Store, id: i64) -> Result<TaskRow, LedgerError> {
+pub(crate) fn task_row_by_id(store: &Store, id: i64) -> Result<TaskRow, LedgerError> {
     Ok(store
         .db
         .query_row("SELECT * FROM task WHERE id = ?", [id], TaskRow::read)?)

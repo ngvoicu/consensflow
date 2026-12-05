@@ -74,6 +74,20 @@ pub const MUSE_UPDATES_OFF: [(&str, &str); 1] = [("MUSE_NO_AUTO_UPDATE", "1")];
 /// owner's own agent folder: the kit renews no Pi login (K4).
 pub const PI_UPDATES_OFF: [(&str, &str); 1] = [("PI_OFFLINE", "1")];
 
+/// What agy is told: a string of its binary that asks it not to update itself (T-1861), never
+/// seen to change what it does, which is why the kit also runs it from a copy of its own.
+pub const AGY_UPDATES_OFF: (&str, &str) = ("AGY_CLI_DISABLE_AUTO_UPDATE", "1");
+
+/// What agy is told so that it keeps its sign-in token in a file of its home: without it, it asks
+/// the account's Keychain through `/usr/bin/security`, which on a home of its own has no default
+/// keychain and raises a dialog on the owner's screen (T-2495). Read from the 1.5.20 binary
+/// (`forceFileFromEnv`), not run. Its plugins' secret store does not read it; the Mac's
+/// confinement ([`super::agy_home`]) covers that.
+pub const AGY_LOGIN_IN_FILE: (&str, &str) = ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1");
+
+/// What every agy of the kit's is told.
+pub const AGY_SWITCHES: [(&str, &str); 2] = [AGY_UPDATES_OFF, AGY_LOGIN_IN_FILE];
+
 /// The variables that keep `harness` from updating or installing anything itself, as the kit
 /// gives them to it. Codex and Devin have none here: they are told by their own configuration
 /// (`check_for_update_on_startup=false`, `auto_update: false`).
@@ -82,6 +96,8 @@ pub const fn updates_off_of(harness: Harness) -> &'static [(&'static str, &'stat
         Harness::Claude => &CLAUDE_UPDATES_OFF,
         Harness::Muse => &MUSE_UPDATES_OFF,
         Harness::Pi => &PI_UPDATES_OFF,
+        // agy's switch is a string of its binary, never seen to change what it does (T-1861).
+        Harness::Agy => &AGY_SWITCHES,
         Harness::Codex | Harness::Devin => &[],
     }
 }
@@ -93,6 +109,7 @@ pub fn updates_off() -> impl Iterator<Item = (&'static str, &'static str)> {
         .into_iter()
         .chain(MUSE_UPDATES_OFF)
         .chain(PI_UPDATES_OFF)
+        .chain(AGY_SWITCHES)
 }
 
 /// What to look at for one harness.
@@ -131,7 +148,13 @@ impl Watch {
         if harness != Harness::Codex {
             // Where the harness's own installer puts it: the link it re-points. Pi's ends in the
             // owner's `.pi`, and the kit starts no Pi of the machine's: the link alone.
-            let installed = home.join(&format!(".local/bin/{program}"));
+            let mut installed = home.join(&format!(".local/bin/{program}"));
+            // agy's Windows installer puts it in `%LOCALAPPDATA%\agy\bin` (T-2523).
+            if harness == Harness::Agy && cfg!(windows) {
+                if let Some(local) = account.variable("LOCALAPPDATA", Purpose::Guard) {
+                    installed = local.join("agy").join("bin").join(&program);
+                }
+            }
             if harness == Harness::Pi {
                 launchers.retain(|launcher| *launcher != installed);
                 links.push(installed);
@@ -171,7 +194,7 @@ impl Watch {
                     files.push(install.join(".muse-version"));
                 }
             }
-            Harness::Codex | Harness::Pi => {}
+            Harness::Codex | Harness::Pi | Harness::Agy => {}
         }
         Self {
             home: home.clone(),

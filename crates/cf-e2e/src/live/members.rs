@@ -64,9 +64,9 @@ pub use command::{
     quiet_command, run_word, runs_command, shown, ticking_command, ticks_in, LongCommand, Moving,
 };
 pub use descent::{
-    descending_from, end_chosen, holding, orphans_in_folder, pause_chosen, unproved_under,
-    with_cygwin_parents, working_folder, Ended, Identity, Link, Machine, Pause, RunFolder, Running,
-    ThisMachine, Unproved,
+    descending_from, end_chosen, holding, orphans_in_folder, pause_chosen, saw_window,
+    unproved_under, with_cygwin_parents, with_jobs, working_folder, Ended, Identity, Jobs, Link,
+    Machine, Pause, RunFolder, Running, ThisMachine, Unproved,
 };
 pub use door::{judge, moves, ms_of, waited_then_worked, Finding, Judged, Seen};
 pub use left::{Swept, Watch};
@@ -122,9 +122,9 @@ pub fn rig_for_seats(
     }
 }
 
-/// `config` with the rig's stand-ins of Devin and Codex where `roster` seats one: a row of
+/// `config` with the rig's stand-ins of Devin, Codex and agy where `roster` seats one: a row of
 /// that kind on the stand-in's fake model (the matrix's seats, T-1207). They are the crate's
-/// `fake-devin` and `fake-codex`, beside `stand_in` (the `fake-agent` binary).
+/// `fake-devin`, `fake-codex` and `fake-agy`, beside `stand_in` (the `fake-agent` binary).
 fn with_shaped_stand_ins(config: Config, roster: &[Value], stand_in: &Path) -> Config {
     let shaped = |kind: &str| {
         roster.iter().any(|row| {
@@ -135,6 +135,11 @@ fn with_shaped_stand_ins(config: Config, roster: &[Value], stand_in: &Path) -> C
     };
     let beside =
         |name: &str| stand_in.with_file_name(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    let config = if shaped("agy") {
+        config.agy(beside("fake-agy"))
+    } else {
+        config
+    };
     let config = if shaped("devin") {
         config.devin(beside("fake-devin"))
     } else {

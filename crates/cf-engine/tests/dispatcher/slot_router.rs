@@ -435,19 +435,13 @@ fn critical_takes_only_critical_work_when_the_sweep_hands_a_task_to_a_backup() {
     }
     refuse_login(&context, "hera");
     refuse_login(&context, "ares");
-    // The refusal pass: every task stays in its member's window, no window opens, and the
-    // second project's task is given out in it.
+    // The refusal pass hands the eligible Critical review straight to its backup while the
+    // tierless research and purposeless advice stay held. The other project still gets work.
     pass_with_second(&context, &other);
-    for number in [research, review] {
-        assert_eq!(holder(&context, project.id, number), "hera", "T-{number}");
-    }
+    assert_eq!(holder(&context, project.id, research), "hera");
+    assert_eq!(holder(&context, project.id, review), "gaia");
     assert_eq!(holder(&context, project.id, advice), "ares");
-    assert_eq!(
-        context.project(project.id).participants.len(),
-        windows_before
-    );
-    // The handoff pass: the review, at Critical with its purpose, starts over in its backup's
-    // new window, and the second project's task is given out in the same pass.
+    // Later passes keep the review on its backup and give the other project its work too.
     pass_with_second(&context, &other);
     assert_eq!(holder(&context, project.id, review), "gaia");
     pass_with_second(&context, &other);
