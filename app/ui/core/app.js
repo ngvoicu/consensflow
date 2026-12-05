@@ -223,7 +223,11 @@ const board = new BoardView(boardRoot, $('#stack-dialog'), {
   onApprove: (message) =>
     act(async () => {
       await daemon('message.approve', { message: message.id })
-      note(`m-${message.id} goes on to @${message.recipient}.`)
+      note(
+        message.kind === 'note' && message.reason === 'landing'
+          ? `m-${message.id} approved; @${message.sender} is told what happened.`
+          : `m-${message.id} goes on to @${message.recipient}.`,
+      )
     }),
   onDecline: (message) =>
     act(async () => {

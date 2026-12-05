@@ -432,7 +432,11 @@ pub(crate) fn owner_was_given(store: &Store, task: &TaskRow) -> Result<bool, Led
 }
 
 /// Task `number` where it is a feature.
-fn feature_row(store: &Store, project: i64, number: i64) -> Result<TaskRow, LedgerError> {
+pub(crate) fn feature_row(
+    store: &Store,
+    project: i64,
+    number: i64,
+) -> Result<TaskRow, LedgerError> {
     let task = store.task_row(project, number)?;
     if !is_feature(store, task.id)? {
         return Err(LedgerError::refused_with(

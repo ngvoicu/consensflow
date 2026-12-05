@@ -487,6 +487,16 @@ impl Dispatcher {
             if !task.blocked_by.is_empty() || task.awaits_copy.is_some() {
                 continue;
             }
+            // One --of a copy an accept holds waits until the accept ends (D1a decision 25).
+            if self
+                .seams
+                .ledger
+                .borrow()
+                .held_by_an_accept(project.id, task.number)?
+                .is_some()
+            {
+                continue;
+            }
             // The placement: the task stays in its slot, falls to the nearest held one
             // outside Critical (its requester is told once whose), or waits where no slot
             // of its role is held but Critical's, which takes only critical work.

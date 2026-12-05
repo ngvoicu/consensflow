@@ -652,11 +652,7 @@ fn a_ledger_with_holds_from_before_the_column_gains_it_null_keeps_every_row_and_
     cf_ledger::testing::undo_migration_0050(&raw).expect("0050 undone");
     cf_ledger::testing::undo_migration_0049(&raw).expect("0049 undone");
     cf_ledger::testing::undo_migration_0048(&raw).unwrap();
-    raw.execute_batch(&format!(
-        "PRAGMA user_version = {}",
-        cf_ledger::SCHEMA_VERSION - 4
-    ))
-    .unwrap();
+    raw.execute_batch("PRAGMA user_version = 47").unwrap();
     let rows = |db: &rusqlite::Connection| -> Vec<String> {
         let mut out = Vec::new();
         for table in ["participant", "event", "project", "task", "message"] {

@@ -54,6 +54,14 @@ pub(crate) fn approve_message(
     store.write(|store| {
         let message = require_message(store, message_id, "gated")?;
         store.participant_by_handle(message.project_id, by)?;
+        if crate::copies::land::is_held_landing(store, message_id)? {
+            // Its approval lands the feature, which the engine alone does.
+            return Err(LedgerError::refused_with(
+                "a-landing",
+                format!("message {message_id} is a landing: the engine lands it"),
+                409,
+            ));
+        }
         store.db.execute(
             "UPDATE message SET state = 'queued' WHERE id = ?",
             [message_id],
@@ -102,6 +110,9 @@ pub(crate) fn decline_message(
     store.write(|store| {
         let message = require_message(store, message_id, "gated")?;
         store.participant_by_handle(message.project_id, by)?;
+        if crate::copies::land::is_held_landing(store, message_id)? {
+            return crate::copies::land::decline_landing(store, message_id, by);
+        }
         if message.kind != "task" && message.kind != "answer" {
             return Err(LedgerError::refused_with(
                 "not-declinable",

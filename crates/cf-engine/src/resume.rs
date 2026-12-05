@@ -268,6 +268,12 @@ impl Dispatcher {
             .ledger
             .borrow_mut()
             .close_questions_of_ended_engine()?;
+        // An accept a stop cut short is told once, never repaired (D1a decision 30).
+        if let Err(failed) = self.tell_stopped_accepts().await {
+            self.seams
+                .log
+                .warn(&format!("a stopped accept could not be told: {failed}"));
+        }
         settled
     }
 

@@ -88,8 +88,8 @@ pub use chief_model::undo_migration_0028;
 pub use chosen_tier::undo_migration_0030;
 pub use compaction::undo_migration_0020;
 pub use copies::{
-    before_0051, made_by_0051, make_feature, put_brought, put_here, put_landed, put_landed_from,
-    put_of, put_under, switch_copies,
+    before_0051, made_by_0051, made_by_0052, make_feature, put_brought, put_here, put_landed,
+    put_landed_from, put_of, put_under, switch_copies,
 };
 pub use drawn_items::undo_migration_0032;
 pub use former_handles::undo_migration_0033;
@@ -113,12 +113,14 @@ pub use slots::{
 };
 pub use staff_rules::undo_migration_0026;
 
-/// Put back the ledger before 0051, the copy's and the feature's rows, when a fixture
-/// reconstructs one (before any older undo). A row of them goes with its table.
+/// Put back the ledger before 0051, including removing later 0052 landing tables,
+/// when a fixture reconstructs one (before any older undo).
 pub fn undo_migration_0051(db: &rusqlite::Connection) -> rusqlite::Result<()> {
     db.execute_batch("PRAGMA foreign_keys = OFF")?;
     let undone = db.execute_batch(
         "BEGIN IMMEDIATE;
+         DROP TABLE IF EXISTS landing_attempt;
+         DROP TABLE IF EXISTS landing_proposal;
          DROP TRIGGER participant_copy_fixed;
          DROP TABLE feature_check;
          DROP TABLE feature_landing;
@@ -373,6 +375,8 @@ pub fn hold_apart_what_node_never_writes(tables: &mut Map<String, Value>) {
             "question_reminder_sent",
             "turn_retry",
             "lead",
+            "landing_attempt",
+            "landing_proposal",
         ])
         .chain(copies::MADE)
         .collect();
@@ -451,6 +455,8 @@ pub fn hold_apart_what_node_never_had_in_its_schema(dump: &mut Value) {
             && entry["name"] != "question_reminder_by_message"
             && entry["name"] != "turn_retry"
             && entry["name"] != "lead"
+            && entry["name"] != "landing_attempt"
+            && entry["name"] != "landing_proposal"
             && entry["name"] != "turn_retry_by_task"
             && entry["name"] != "turn_retry_by_message"
             && entry["name"] != "turn_retry_message_moved"
@@ -461,6 +467,7 @@ pub fn hold_apart_what_node_never_had_in_its_schema(dump: &mut Value) {
             && entry["name"] != "participant_backup_insert"
             && entry["name"] != "participant_backup_update"
             && entry["name"] != "participant_backup_owner_update"
+            && !entry["name"].as_str().is_some_and(copies::made_by_0052)
             && !copies::MADE.iter().any(|made| entry["name"] == *made)
     });
     for entry in schema {

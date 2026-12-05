@@ -146,8 +146,8 @@ meant = "a_git_that_ends_otherwise_than_with_0_has_answered_with_its_code"
 runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "a_git_that_ends_otherwise_than_with_0_has_answered_with_its_code"]]
 [[plant.edit]]
 file = "crates/cf-daemon/src/seams/git.rs"
-find = "                    Some(code) if !failed.killed => Ok(GitSaid {\n"
-replace = "                    Some(code) if failed.killed => Ok(GitSaid {\n"
+find = "                Some(code) if !failed.killed => Ok(GitSaid {\n"
+replace = "                Some(code) if failed.killed => Ok(GitSaid {\n"
 
 [[plant]]
 name = "leads launch: a relative link out of the project is made again as it was said"

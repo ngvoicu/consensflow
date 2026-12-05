@@ -215,6 +215,8 @@ fn tooling(scene: &Scene, on: bool) -> Rc<context::Context> {
         copies_because: Rc::clone(&given.copies_because),
         opening: Rc::clone(&given.opening),
         counting: Rc::clone(&given.counting),
+        accepting: Rc::clone(&given.accepting),
+        landing: Rc::clone(&given.landing),
         held: Rc::clone(&given.held),
         closing: given.closing.clone(),
         log: Rc::clone(&given.log),

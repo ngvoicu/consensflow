@@ -1102,28 +1102,30 @@ fn idle_retirement_respects_work_messages_questions_and_open_windows() {
 
 #[test]
 fn idle_retirement_keeps_a_busy_copy() {
-    let mut w = world();
-    let member = w.id("zeus");
-    let db = w.ledger.sqlite();
-    db.execute("INSERT INTO copy (project_id, task_number, busy, created_at) VALUES (?1, 999, 'accept', 'now')", [w.project]).unwrap();
-    let copy = db.last_insert_rowid();
-    db.execute("INSERT INTO participant (project_id, handle, role, roles, harness, tier, member_id, copy_id, created_at) VALUES (?1, 'zeus-copy', 'worker', '[\"worker\"]', 'claude-code', 'standard', ?2, ?3, 'now')", rusqlite::params![w.project, member, copy]).unwrap();
-    let id = db.last_insert_rowid();
-    deleted_task_for_session(db, w.project, id);
-    assert_eq!(w.ledger.retire_idle_sessions(&[]).unwrap(), 0);
-    assert!(w
-        .ledger
-        .project(w.project)
-        .unwrap()
-        .unwrap()
-        .participants
-        .iter()
-        .any(|p| p.id == id));
-    w.ledger
-        .sqlite()
-        .execute("UPDATE copy SET busy = NULL WHERE id = ?1", [copy])
-        .unwrap();
-    assert_eq!(w.ledger.retire_idle_sessions(&[]).unwrap(), 1);
+    for busy in ["accept", "land"] {
+        let mut w = world();
+        let member = w.id("zeus");
+        let db = w.ledger.sqlite();
+        db.execute("INSERT INTO copy (project_id, task_number, busy, created_at) VALUES (?1, 999, ?2, 'now')", rusqlite::params![w.project, busy]).unwrap();
+        let copy = db.last_insert_rowid();
+        db.execute("INSERT INTO participant (project_id, handle, role, roles, harness, tier, member_id, copy_id, created_at) VALUES (?1, 'zeus-copy', 'worker', '[\"worker\"]', 'claude-code', 'standard', ?2, ?3, 'now')", rusqlite::params![w.project, member, copy]).unwrap();
+        let id = db.last_insert_rowid();
+        deleted_task_for_session(db, w.project, id);
+        assert_eq!(w.ledger.retire_idle_sessions(&[]).unwrap(), 0, "{busy}");
+        assert!(w
+            .ledger
+            .project(w.project)
+            .unwrap()
+            .unwrap()
+            .participants
+            .iter()
+            .any(|p| p.id == id));
+        w.ledger
+            .sqlite()
+            .execute("UPDATE copy SET busy = NULL WHERE id = ?1", [copy])
+            .unwrap();
+        assert_eq!(w.ledger.retire_idle_sessions(&[]).unwrap(), 1, "{busy}");
+    }
 }
 
 fn deleted_task_for_session(db: &rusqlite::Connection, project: i64, session: i64) {

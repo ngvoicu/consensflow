@@ -342,9 +342,19 @@ impl Store {
         project_id: i64,
         handle: &str,
     ) -> Result<ParticipantRow, LedgerError> {
+        let row = self.retained_participant_by_handle(project_id, handle)?;
+        require_active(&row)?;
+        Ok(row)
+    }
+
+    /// A historical participant, including one who has left the project.
+    pub(crate) fn retained_participant_by_handle(
+        &self,
+        project_id: i64,
+        handle: &str,
+    ) -> Result<ParticipantRow, LedgerError> {
         self.project_row(project_id)?;
-        let row = self
-            .db
+        self.db
             .query_row(
                 &format!("{PARTICIPANT_SELECT} WHERE p.project_id = ? AND p.handle = ?"),
                 params![project_id, handle],
@@ -357,9 +367,7 @@ impl Store {
                     format!("{} is not in project {project_id}", quoted(handle)),
                     404,
                 )
-            })?;
-        require_active(&row)?;
-        Ok(row)
+            })
     }
 
     /// A task of the project by its number, or a refusal naming it.

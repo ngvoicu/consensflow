@@ -11606,6 +11606,33 @@ test('saves the wake-up calls on Enter in the number and adds nobody to the staf
   expect(await calls(page, 'member.roles')).toEqual([])
 })
 
+test('a held landing can be declined or approved from the board', async ({ page }) => {
+  const data = model()
+  data.boards[1].project.gate = true
+  const note = (id, reason) => ({
+    id,
+    kind: 'note',
+    reason,
+    state: 'gated',
+    sender: 'chief',
+    recipient: 'chief',
+    taskNumber: 4,
+    body: 'Land the looked-at commits',
+    questions: null,
+    choices: null,
+    createdAt: at(3),
+  })
+  data.boards[1].gated = [note(40, 'landing'), note(41, 'landing'), note(42, null)]
+  await open(page, data)
+  const bay = page.getByRole('region', { name: 'For you' })
+  await bay.locator('[data-message="40"]').getByRole('button', { name: 'Decline m-40' }).click()
+  await expect.poll(() => calls(page, 'message.decline')).toEqual([{ message: 40 }])
+  await bay.locator('[data-message="41"]').getByRole('button', { name: 'Approve m-41 for @chief' }).click()
+  await expect.poll(() => calls(page, 'message.approve')).toEqual([{ message: 41 }])
+  await expect(page.locator('#status')).toHaveText('m-41 approved; @chief is told what happened.')
+  await expect(bay.locator('[data-message="42"]').getByRole('button', { name: /^Decline/ })).toHaveCount(0)
+})
+
 test('lists what waits for approval in For you, and approves or declines it, writing to no agent', async ({
   page,
 }) => {

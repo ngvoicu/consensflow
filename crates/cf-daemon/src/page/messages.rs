@@ -24,6 +24,11 @@ pub(super) async fn approve(page: &Page, body: Body<'_>) -> Result<Fields, Said>
             require_open(&project)?;
         }
     }
+    // A feature's landing held at the gate lands by its approval, which the engine does.
+    if page.ledger.borrow().is_held_landing(id)? {
+        let message = page.engine.approve_landing(id).await?;
+        return one("message", message);
+    }
     let message = page.ledger.borrow_mut().approve_message(id, HUMAN)?;
     one("message", message)
 }

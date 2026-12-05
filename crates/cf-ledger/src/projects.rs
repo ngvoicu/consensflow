@@ -645,6 +645,7 @@ pub(crate) fn delete_project(store: &mut Store, id: i64) -> Result<DeletedProjec
             sessions: count("SELECT COUNT(*) AS n FROM participant WHERE project_id = ? AND member_id IS NOT NULL")?,
             tasks: count("SELECT COUNT(*) AS n FROM task WHERE project_id = ?")?,
             messages: count("SELECT COUNT(*) AS n FROM message WHERE project_id = ?")?,
+            copies: crate::copies::left_on_disk(store, id)?,
         };
         store.db.execute("DELETE FROM project WHERE id = ?", [id])?;
         Ok(gone)

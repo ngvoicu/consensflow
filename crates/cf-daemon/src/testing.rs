@@ -142,6 +142,11 @@ pub struct Scene {
     /// The features the scene's engine was asked to open, and the refusal it answers with
     /// where a test gives one.
     pub openings: Rc<RefCell<Vec<cf_ledger::NewFeature>>>,
+    /// Each accept the API asked of the engine, as the task's number and who accepts; the
+    /// scene's engine brings the copy in as the ledger's own two writes, at the head
+    /// `brought-head`, or refuses with the refusal it is given.
+    pub accepts: Rc<RefCell<Vec<(i64, String)>>>,
+    pub accept_refusal: Rc<RefCell<Option<cf_base::refusal::Refusal>>>,
     pub opening_refusal: Rc<RefCell<Option<cf_base::refusal::Refusal>>>,
     /// The complete ordinary specs section the scene's engine supplies.
     pub ordinary_specs: Rc<RefCell<Option<String>>>,
@@ -317,6 +322,9 @@ pub fn scene() -> Scene {
     let specs_folder: Rc<RefCell<Option<String>>> = Rc::default();
     let no_copy_because: Rc<RefCell<Option<String>>> = Rc::default();
     let openings: Rc<RefCell<Vec<cf_ledger::NewFeature>>> = Rc::default();
+    let accepts: Rc<RefCell<Vec<(i64, String)>>> = Rc::default();
+    let accepted_on = Rc::clone(&ledger);
+    let accept_refusal: Rc<RefCell<Option<cf_base::refusal::Refusal>>> = Rc::default();
     let change: Rc<RefCell<Option<cf_ledger::FeatureChange>>> = Rc::default();
     let carries: Rc<RefCell<Vec<String>>> = Rc::default();
     let opening_refusal: Rc<RefCell<Option<cf_base::refusal::Refusal>>> = Rc::default();
@@ -410,6 +418,59 @@ pub fn scene() -> Scene {
                 opened
             })
         }),
+        accepting: {
+            let (ledger, asked, refusal) = (
+                Rc::clone(&accepted_on),
+                Rc::clone(&accepts),
+                Rc::clone(&accept_refusal),
+            );
+            Rc::new(move |project, number, by, checked| {
+                let (ledger, asked, refusal) =
+                    (Rc::clone(&ledger), Rc::clone(&asked), Rc::clone(&refusal));
+                Box::pin(async move {
+                    asked.borrow_mut().push((number, by.clone()));
+                    let plan = ledger
+                        .borrow_mut()
+                        .begin_accept(project, number, &by, checked.as_deref())
+                        .map_err(scene_refusal)?;
+                    let cf_ledger::AcceptPlan::Bring(bring) = plan else {
+                        let mut ledger = ledger.borrow_mut();
+                        let done = match checked.as_deref() {
+                            Some(words) => ledger.accept_failed_task(project, number, &by, words),
+                            None => ledger.accept_task(project, number, &by),
+                        };
+                        return done.map_err(scene_refusal);
+                    };
+                    if let Some(refused) = refusal.borrow().clone() {
+                        ledger.borrow_mut().end_accept(bring.copy.id).unwrap();
+                        return Err(refused);
+                    }
+                    let into = bring
+                        .into
+                        .as_ref()
+                        .and_then(|into| into.branch.clone())
+                        .unwrap_or_else(|| "main".to_owned());
+                    let brought = ledger.borrow_mut().accept_brought(&cf_ledger::Brought {
+                        project,
+                        number,
+                        by,
+                        checked,
+                        copy: bring.copy.id,
+                        result: bring.result,
+                        head: "brought-head".to_owned(),
+                        into,
+                    });
+                    brought.map_err(scene_refusal)
+                })
+            })
+        },
+        landing: {
+            let ledger = Rc::clone(&accepted_on);
+            Rc::new(move |project, number, by, step| {
+                let ledger = Rc::clone(&ledger);
+                Box::pin(async move { landed_by_the_ledger(&ledger, project, number, &by, step) })
+            })
+        },
         counting: {
             let change = Rc::clone(&change);
             Rc::new(move |_, _| {
@@ -453,6 +514,8 @@ pub fn scene() -> Scene {
         specs_folder,
         no_copy_because,
         openings,
+        accepts,
+        accept_refusal,
         change,
         carries,
         opening_refusal,
@@ -516,6 +579,85 @@ pub fn said(answer: Result<Answer, Failure>) -> (u16, serde_json::Value) {
     match answer.content {
         Content::Json(body) => (answer.status, body),
         other => panic!("not JSON: {other:?}"),
+    }
+}
+
+/// A ledger's refusal as the scene's engine answers it.
+fn scene_refusal(failed: cf_ledger::LedgerError) -> cf_base::refusal::Refusal {
+    match failed {
+        cf_ledger::LedgerError::Refused(refusal) => refusal,
+        other => cf_base::refusal::Refusal::with_status("ledger-failed", other.to_string(), 500),
+    }
+}
+
+/// A look and a landing as the scene's engine makes them: the ledger's halves, with no git. A
+/// look sees the feature's head `feature-head` on `main` at `main-head`; a landing lands it.
+fn landed_by_the_ledger(
+    ledger: &RefCell<cf_ledger::Ledger>,
+    project: i64,
+    number: i64,
+    by: &str,
+    step: crate::api::context::Step,
+) -> Result<crate::api::context::Stepped, cf_base::refusal::Refusal> {
+    use crate::api::context::{Step, Stepped};
+    let mut ledger = ledger.borrow_mut();
+    match step {
+        Step::Look => {
+            let to = ledger
+                .feature_to_look(project, number, by)
+                .map_err(scene_refusal)?;
+            let look = cf_ledger::Look {
+                head: "feature-head".to_owned(),
+                target: "main-head".to_owned(),
+                branch: "main".to_owned(),
+            };
+            ledger
+                .looked(project, number, by, &look)
+                .map_err(scene_refusal)?;
+            Ok(Stepped::Looked(Box::new(cf_proto::ledger::FeatureLook {
+                task: number,
+                head: look.head,
+                target: look.target,
+                branch: look.branch,
+                feature_branch: to.copy.branch.unwrap_or_default(),
+                folder: to.copy.folder.unwrap_or_default(),
+                commits: 1,
+                subjects: vec!["Build it".to_owned()],
+                files: vec![cf_proto::ledger::LookFile {
+                    path: "src/a.rs".to_owned(),
+                    added: Some(3),
+                    removed: Some(1),
+                }],
+                unaccepted: Vec::new(),
+            })))
+        }
+        Step::Land => match ledger
+            .begin_landing(project, number, by, false)
+            .map_err(scene_refusal)?
+        {
+            cf_ledger::LandingPlan::Held { message } => {
+                Ok(Stepped::Land(cf_engine::LandAnswer::Held(message)))
+            }
+            cf_ledger::LandingPlan::Land { copy, look, .. } => {
+                let task = ledger
+                    .landed(&cf_ledger::Landed {
+                        project,
+                        number,
+                        by: by.to_owned(),
+                        copy: copy.id,
+                        head: look.head.clone(),
+                        branch: look.branch.clone(),
+                        target_was: look.target.clone(),
+                    })
+                    .map_err(scene_refusal)?;
+                Ok(Stepped::Land(cf_engine::LandAnswer::Landed {
+                    task: Box::new(task),
+                    head: look.head,
+                    branch: look.branch,
+                    target_was: look.target,
+                }))
+            }
+        },
     }
 }
 

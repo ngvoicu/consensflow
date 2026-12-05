@@ -4,10 +4,12 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
+mod accept;
 mod add;
 mod decide;
 mod done;
 mod fixture;
+mod land;
 mod moves;
 mod open;
 mod review;

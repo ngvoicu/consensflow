@@ -223,6 +223,7 @@ fn deleted(project: i64) -> TraceLine {
             sessions: 0,
             tasks: 0,
             messages: 0,
+            copies: Vec::new(),
         }),
     }
 }

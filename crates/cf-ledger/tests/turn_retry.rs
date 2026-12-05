@@ -752,7 +752,7 @@ fn dump(raw: &rusqlite::Connection) -> Vec<(String, Vec<String>)> {
     tables
         .into_iter()
         .filter(|table| {
-            !["turn_retry", "lead", "copy", "feature", "feature_landing", "feature_check"]
+            !["turn_retry", "lead", "copy", "feature", "feature_landing", "feature_check", "landing_attempt", "landing_proposal"]
                 .contains(&table.as_str())
         })
         .map(|table| {
@@ -803,11 +803,8 @@ fn the_migration_keeps_every_row_and_every_older_task_reads_zero() {
     cf_ledger::testing::undo_migration_0049(&raw).expect("0049 undone");
     cf_ledger::testing::undo_migration_0048(&raw).expect("0048 undone");
     cf_ledger::testing::undo_migration_0047(&raw).expect("0047 undone");
-    raw.execute_batch(&format!(
-        "PRAGMA user_version = {}",
-        cf_ledger::SCHEMA_VERSION - 5
-    ))
-    .expect("version");
+    raw.execute_batch("PRAGMA user_version = 46")
+        .expect("version");
     let before = dump(&raw);
     assert!(before
         .iter()

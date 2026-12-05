@@ -5,7 +5,7 @@
 //! its view ([`brief_waits`]).
 
 use cf_base::js;
-use cf_ledger::{NewTask, PlanTask};
+use cf_ledger::{NewTask, PlanTask, TaskView};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
@@ -116,7 +116,7 @@ pub(super) async fn create(
         return create_plan(context, caller, &body).await;
     }
     if body.contains_key("action") {
-        return decide(context, caller, &body);
+        return decide(context, caller, &body).await;
     }
     if body.get("openFeature") == Some(&Value::Bool(true)) {
         return open_feature(context, caller, &body).await;
@@ -400,7 +400,7 @@ async fn create_plan(
 
 /// Several decisions are one ledger write. Read each task and its warnings in
 /// the same synchronous borrow, then wake the dispatcher only after commit.
-fn decide(
+async fn decide(
     context: &Context,
     caller: &Caller,
     body: &Map<String, Value>,
@@ -431,6 +431,21 @@ fn decide(
         .collect::<Result<_, _>>()?;
     let by = caller.participant.handle.as_str();
     let words = body.get("body").and_then(Value::as_str).unwrap_or_default();
+    // With a copy's work among them, each is accepted alone, in the order named (D1a
+    // decision 35); without, the decision is one write, as before.
+    if action == "accept" {
+        let mut brings = false;
+        for &number in &numbers {
+            brings |= context
+                .ledger
+                .borrow()
+                .needs_bring_in(caller.project.id, number)
+                .unwrap_or(false);
+        }
+        if brings {
+            return accept_each(context, caller, &numbers, words).await;
+        }
+    }
     let mut ledger = context.ledger.borrow_mut();
     let mut warnings = Vec::new();
     for &number in &numbers {
@@ -491,6 +506,101 @@ fn decide(
         tasks.push(Value::Object(result));
     }
     Ok(Answer::ok(json!({ "tasks": tasks })))
+}
+
+/// Several accepts with a copy's work among them: each alone, in the order named, a copy's
+/// through the engine's bring-in. The first refusal stops the rest, and says which were
+/// accepted before it and which were left as they were.
+async fn accept_each(
+    context: &Context,
+    caller: &Caller,
+    numbers: &[i64],
+    words: &str,
+) -> Result<Answer, Failure> {
+    let mut tasks = Vec::new();
+    let mut accepted: Vec<i64> = Vec::new();
+    for (at, &number) in numbers.iter().enumerate() {
+        let done = accept_one(context, caller, number, words).await;
+        let task = match done {
+            Ok(task) => task,
+            Err(refused) => {
+                (context.kick)();
+                let left: Vec<String> = numbers[at + 1..]
+                    .iter()
+                    .map(|number| format!("T-{number}"))
+                    .collect();
+                let mut said = String::new();
+                if !accepted.is_empty() {
+                    let names: Vec<String> = accepted
+                        .iter()
+                        .map(|number| format!("T-{number}"))
+                        .collect();
+                    said.push_str(&format!("{} accepted. ", names.join(", ")));
+                }
+                said.push_str(&format!("T-{number} was not: {}", refused.message));
+                if !left.is_empty() {
+                    said.push_str(&format!(" {} left as they were.", left.join(", ")));
+                }
+                return Err(Failure::refuse(refused.status, refused.code, said));
+            }
+        };
+        accepted.push(number);
+        let mut result = Map::new();
+        result.insert("task".into(), value(&TaskSummary::from(&task))?);
+        if let Some(brought) = &task.brought {
+            result.insert(
+                "brought".into(),
+                json!({ "head": brought.head, "into": brought.into }),
+            );
+        }
+        tasks.push(Value::Object(result));
+    }
+    (context.kick)();
+    Ok(Answer::ok(json!({ "tasks": tasks })))
+}
+
+/// One accept of several: its decider checked, then the engine's bring-in or today's write.
+async fn accept_one(
+    context: &Context,
+    caller: &Caller,
+    number: i64,
+    words: &str,
+) -> Result<TaskView, cf_base::refusal::Refusal> {
+    let (project, by) = (caller.project.id, caller.participant.handle.clone());
+    let refusal = |failed: cf_ledger::LedgerError| match failed {
+        cf_ledger::LedgerError::Refused(refusal) => refusal,
+        other => cf_base::refusal::Refusal::with_status("ledger-failed", other.to_string(), 500),
+    };
+    let (brings, failed) = {
+        let ledger = context.ledger.borrow();
+        let thread = ledger
+            .task(project, number)
+            .map_err(refusal)?
+            .ok_or_else(|| {
+                cf_base::refusal::Refusal::with_status(
+                    "unknown-task",
+                    format!("no task T-{number} in this project"),
+                    404,
+                )
+            })?;
+        ledger
+            .check_decider(project, number, &by, "accept")
+            .map_err(refusal)?;
+        (
+            ledger.needs_bring_in(project, number).map_err(refusal)?,
+            thread.task.state == "failed",
+        )
+    };
+    let checked = failed.then(|| words.to_owned());
+    if brings {
+        return (context.accepting)(project, number, by, checked).await;
+    }
+    let mut ledger = context.ledger.borrow_mut();
+    match checked {
+        Some(words) => ledger.accept_failed_task(project, number, &by, &words),
+        None => ledger.accept_task(project, number, &by),
+    }
+    .map_err(refusal)
 }
 
 /// What Node handed `createTask`, as the ledger reads a task from JSON: who

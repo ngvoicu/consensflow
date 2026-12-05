@@ -263,11 +263,11 @@ runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", 
 [[plant.edit]]
 file = "crates/cf-ledger/src/tasks/finishing.rs"
 find = """
-        if crate::features::is_feature(store, task.id)? {
-            // A feature's result"""
+    if crate::features::is_feature(store, task.id)? {
+        // A feature's result"""
 replace = """
-        if false && crate::features::is_feature(store, task.id)? {
-            // A feature's result"""
+    if false && crate::features::is_feature(store, task.id)? {
+        // A feature's result"""
 
 [[plant]]
 name = "leads board: a held brief's title is told to its owner"

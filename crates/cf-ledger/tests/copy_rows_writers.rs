@@ -14,10 +14,17 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const TABLES: [&str; 4] = ["copy", "feature", "feature_landing", "feature_check"];
+const TABLES: [&str; 6] = [
+    "copy",
+    "feature",
+    "feature_landing",
+    "feature_check",
+    "landing_attempt",
+    "landing_proposal",
+];
 
 /// File (from the repository's root), function, statement with its words in single spaces.
-const ALLOWED: [(&str, &str, &str); 5] = [
+const ALLOWED: [(&str, &str, &str); 18] = [
     (
         "crates/cf-ledger/src/copies.rs",
         "copy_made",
@@ -32,6 +39,73 @@ const ALLOWED: [(&str, &str, &str); 5] = [
         "crates/cf-ledger/src/copies.rs",
         "session_copy",
         "INSERT INTO copy (project_id, task_number, from_copy_id, into_copy_id, start_from, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+    ),
+    // Step 19: the accept's mark, set by one write and cleared by its every end.
+    (
+        "crates/cf-ledger/src/copies/accept.rs",
+        "begin_accept",
+        "UPDATE copy SET busy = 'accept', busy_task = ?, busy_result = ?, busy_by = ?, busy_since = ? WHERE id = ?",
+    ),
+    (
+        "crates/cf-ledger/src/copies/accept.rs",
+        "clear",
+        "UPDATE copy SET busy = NULL, busy_task = NULL, busy_result = NULL, busy_by = NULL, busy_since = NULL WHERE id = ? AND busy = 'accept'",
+    ),
+    // Step 20: the landing's mark, its row written once, and the owner's look.
+    (
+        "crates/cf-ledger/src/copies/land.rs",
+        "approve_landing",
+        "INSERT INTO landing_attempt (copy_id, message_id, owner, head, target, branch) VALUES (?, ?, ?, ?, ?, ?)",
+    ),
+    (
+        "crates/cf-ledger/src/copies/land.rs",
+        "approve_landing",
+        "UPDATE copy SET busy = 'land', busy_task = ?, busy_result = NULL, busy_by = ?, busy_since = ? WHERE id = ?",
+    ),
+    (
+        "crates/cf-ledger/src/copies/land.rs",
+        "begin_landing",
+        "INSERT INTO landing_attempt (copy_id, owner, head, target, branch) VALUES (?, ?, ?, ?, ?)",
+    ),
+    (
+        "crates/cf-ledger/src/copies/land.rs",
+        "begin_landing",
+        "INSERT INTO landing_proposal (message_id, owner, head, target, branch) VALUES (?, ?, ?, ?, ?)",
+    ),
+    (
+        "crates/cf-ledger/src/copies/land.rs",
+        "begin_landing",
+        "UPDATE copy SET busy = 'land', busy_task = ?, busy_result = NULL, busy_by = ?, busy_since = ? WHERE id = ?",
+    ),
+    (
+        "crates/cf-ledger/src/copies/land.rs",
+        "clear",
+        "UPDATE copy SET busy = NULL, busy_task = NULL, busy_result = NULL, busy_by = NULL, busy_since = NULL WHERE id = ? AND busy = 'land'",
+    ),
+    (
+        "crates/cf-ledger/src/copies/land.rs",
+        "end_landing",
+        "DELETE FROM landing_attempt WHERE copy_id = ?",
+    ),
+    (
+        "crates/cf-ledger/src/copies/land.rs",
+        "landed",
+        "DELETE FROM landing_attempt WHERE id = ?",
+    ),
+    (
+        "crates/cf-ledger/src/copies/land.rs",
+        "landed",
+        "INSERT INTO feature_landing (feature_id, head, branch, target_was, by_id, at) VALUES (?, ?, ?, ?, ?, ?)",
+    ),
+    (
+        "crates/cf-ledger/src/copies/land.rs",
+        "landed",
+        "UPDATE feature SET looked_head = NULL, looked_target = NULL, looked_branch = NULL, looked_at = NULL WHERE task_id = ?",
+    ),
+    (
+        "crates/cf-ledger/src/copies/land.rs",
+        "looked",
+        "UPDATE feature SET looked_head = ?, looked_target = ?, looked_branch = ?, looked_at = ? WHERE task_id = ?",
     ),
     (
         "crates/cf-ledger/src/features.rs",

@@ -55,6 +55,7 @@ impl DaemonCopies {
         let env = env
             .clone()
             .without_vars(|name| AIMING.contains(&name))
+            .without_vars(|name| name == "GIT_REFLOG_ACTION")
             .with_var("GIT_OPTIONAL_LOCKS", "0")
             .with_var("GIT_TERMINAL_PROMPT", "0");
         Self {
@@ -92,6 +93,40 @@ impl DaemonCopies {
         }
         Ok(found)
     }
+    async fn run_git(
+        &self,
+        folder: &Path,
+        args: &[&str],
+        limit: Duration,
+        env: &Env,
+    ) -> Result<GitSaid, String> {
+        let run = Run {
+            program: self.program().await?,
+            args: args.iter().map(OsString::from).collect(),
+            verbatim: false,
+        };
+        let limits = Limits {
+            timeout: limit,
+            max_buffer: MOST_SAID,
+        };
+        // The daemon owns the child until it has been waited for.
+        let kept = |ender| self.processes.keep(ender);
+        match capture(&run, Some(folder), env, limits, kept).await {
+            Ok(done) => Ok(GitSaid {
+                code: 0,
+                out: done.stdout,
+                err: done.stderr,
+            }),
+            Err(failed) => match failed.code {
+                Some(code) if !failed.killed => Ok(GitSaid {
+                    code,
+                    out: failed.stdout,
+                    err: failed.stderr,
+                }),
+                _ => Err(failed.message),
+            },
+        }
+    }
 }
 
 impl CopyHost for DaemonCopies {
@@ -105,34 +140,19 @@ impl CopyHost for DaemonCopies {
         args: &'a [&'a str],
         limit: Duration,
     ) -> Work<'a, Result<GitSaid, String>> {
+        Box::pin(async move { self.run_git(folder, args, limit, &self.env).await })
+    }
+
+    fn git_with_reflog<'a>(
+        &'a self,
+        folder: &'a Path,
+        args: &'a [&'a str],
+        action: &'a str,
+        limit: Duration,
+    ) -> Work<'a, Result<GitSaid, String>> {
         Box::pin(async move {
-            let run = Run {
-                program: self.program().await?,
-                args: args.iter().map(OsString::from).collect(),
-                verbatim: false,
-            };
-            let limits = Limits {
-                timeout: limit,
-                max_buffer: MOST_SAID,
-            };
-            // Kept with the daemon's children: its stop ends a git still at work before it
-            // goes, which would otherwise write on with nobody to answer for it.
-            let kept = |ender| self.processes.keep(ender);
-            match capture(&run, Some(folder), &self.env, limits, kept).await {
-                Ok(done) => Ok(GitSaid {
-                    code: 0,
-                    out: done.stdout,
-                    err: done.stderr,
-                }),
-                Err(failed) => match failed.code {
-                    Some(code) if !failed.killed => Ok(GitSaid {
-                        code,
-                        out: failed.stdout,
-                        err: failed.stderr,
-                    }),
-                    _ => Err(failed.message),
-                },
-            }
+            let env = self.env.clone().with_var("GIT_REFLOG_ACTION", action);
+            self.run_git(folder, args, limit, &env).await
         })
     }
 
@@ -158,6 +178,105 @@ mod tests {
     /// The daemon's children, as a test's own.
     fn children() -> Rc<SystemProcesses> {
         Rc::new(SystemProcesses::new(Env::from_process()))
+    }
+
+    #[tokio::test]
+    async fn a_marked_fast_forward_gives_git_its_own_token_and_does_not_leak_it() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = cf_base::file::real_path(home.path());
+        let env = Env::from_process()
+            .with_var("GIT_CONFIG_NOSYSTEM", "1")
+            .with_var(
+                "GIT_CONFIG_GLOBAL",
+                &folder.join("missing-config").to_string_lossy(),
+            )
+            .with_var("GIT_REFLOG_ACTION", "foreign-action");
+        let host = DaemonCopies::new(&folder, &env, children());
+        async fn git(host: &DaemonCopies, folder: &Path, args: &[&str]) -> String {
+            let said = host
+                .git(folder, args, Duration::from_secs(30))
+                .await
+                .unwrap();
+            assert_eq!(said.code, 0, "git {args:?}: {}", said.err);
+            said.out.trim().to_owned()
+        }
+        git(&host, &folder, &["init", "-q", "-b", "main"]).await;
+        git(&host, &folder, &["config", "user.name", "Test"]).await;
+        git(
+            &host,
+            &folder,
+            &["config", "user.email", "test@example.invalid"],
+        )
+        .await;
+        git(
+            &host,
+            &folder,
+            &["commit", "-q", "--allow-empty", "-m", "first"],
+        )
+        .await;
+        let old = git(&host, &folder, &["rev-parse", "HEAD"]).await;
+        git(&host, &folder, &["switch", "-q", "-c", "feature"]).await;
+        git(
+            &host,
+            &folder,
+            &["commit", "-q", "--allow-empty", "-m", "second"],
+        )
+        .await;
+        let new = git(&host, &folder, &["rev-parse", "HEAD"]).await;
+        git(&host, &folder, &["switch", "-q", "main"]).await;
+        let action = "consensflow-land:daemon-seam-test";
+        let said = host
+            .git_with_reflog(
+                &folder,
+                &[
+                    "-c",
+                    "core.logAllRefUpdates=always",
+                    "merge",
+                    "--ff-only",
+                    "--no-overwrite-ignore",
+                    "--no-autostash",
+                    &new,
+                ],
+                action,
+                Duration::from_secs(30),
+            )
+            .await
+            .unwrap();
+        assert_eq!(said.code, 0, "{}", said.err);
+        let log = git(
+            &host,
+            &folder,
+            &["reflog", "show", "--format=%H%x09%gs", "refs/heads/main"],
+        )
+        .await;
+        let mut lines = log.lines();
+        assert!(
+            lines
+                .next()
+                .unwrap()
+                .starts_with(&format!("{new}\t{action}: ")),
+            "{log}"
+        );
+        assert!(
+            lines.next().unwrap().starts_with(&format!("{old}\t")),
+            "{log}"
+        );
+        git(
+            &host,
+            &folder,
+            &["commit", "-q", "--allow-empty", "-m", "normal"],
+        )
+        .await;
+        let log = git(
+            &host,
+            &folder,
+            &["reflog", "show", "-1", "--format=%gs", "refs/heads/main"],
+        )
+        .await;
+        assert!(
+            !log.contains(action) && !log.contains("foreign-action"),
+            "{log}"
+        );
     }
 
     /// A quit ends the children and leaves: a git of a copy's making that went on would

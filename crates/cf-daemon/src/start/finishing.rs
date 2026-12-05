@@ -10,7 +10,9 @@ use cf_base::refusal::Refusal;
 use cf_engine::runtime::begin;
 use cf_engine::Dispatcher;
 
-use crate::api::context::{CopiesBecause, Counting, Finishing, Opening};
+use crate::api::context::{
+    Accepting, CopiesBecause, Counting, Finishing, Landing, Opening, Step, Stepped,
+};
 use crate::seams::DaemonSpawn;
 
 /// The API's finishing of a task (`cf task finish`): the engine's answer once `engine`
@@ -70,6 +72,61 @@ pub(super) fn opening(
             };
             let begun = begin(&*spawn, async move {
                 engine.open_feature(project, feature).await
+            })
+            .await;
+            begun.await.map_err(|failed| failed.refusal())
+        })
+    })
+}
+
+/// The API's accept of a task with work in a copy ([`Accepting`]): begun apart from the
+/// request, so that a `cf` that gives up waiting stops no merge half way (D1a decision 32).
+pub(super) fn accepting(
+    engine: &Rc<OnceCell<Rc<Dispatcher>>>,
+    spawn: &Rc<DaemonSpawn>,
+) -> Rc<Accepting> {
+    let (engine, spawn) = (Rc::clone(engine), Rc::clone(spawn));
+    Rc::new(move |project, number, by, checked| {
+        let (engine, spawn) = (engine.get().cloned(), Rc::clone(&spawn));
+        Box::pin(async move {
+            let Some(engine) = engine else {
+                return Err(starting());
+            };
+            let begun = begin(&*spawn, async move {
+                engine
+                    .accept_task(project, number, &by, checked.as_deref())
+                    .await
+            })
+            .await;
+            begun.await.map_err(|failed| failed.refusal())
+        })
+    })
+}
+
+/// The API's look at and landing of a feature ([`Landing`]): begun apart from the request,
+/// so that a `cf` that gives up waiting stops no fast-forward half way.
+pub(super) fn landing(
+    engine: &Rc<OnceCell<Rc<Dispatcher>>>,
+    spawn: &Rc<DaemonSpawn>,
+) -> Rc<Landing> {
+    let (engine, spawn) = (Rc::clone(engine), Rc::clone(spawn));
+    Rc::new(move |project, number, by, step| {
+        let (engine, spawn) = (engine.get().cloned(), Rc::clone(&spawn));
+        Box::pin(async move {
+            let Some(engine) = engine else {
+                return Err(starting());
+            };
+            let begun = begin(&*spawn, async move {
+                match step {
+                    Step::Look => engine
+                        .look_at_feature(project, number, &by)
+                        .await
+                        .map(|look| Stepped::Looked(Box::new(look))),
+                    Step::Land => engine
+                        .land_feature(project, number, &by)
+                        .await
+                        .map(Stepped::Land),
+                }
             })
             .await;
             begun.await.map_err(|failed| failed.refusal())

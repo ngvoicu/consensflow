@@ -462,6 +462,15 @@ pub trait CopyHost {
         limit: Duration,
     ) -> Work<'a, Result<GitSaid, String>>;
 
+    /// Runs git with this operation's reflog action, without changing the daemon's environment.
+    fn git_with_reflog<'a>(
+        &'a self,
+        folder: &'a Path,
+        args: &'a [&'a str],
+        action: &'a str,
+        limit: Duration,
+    ) -> Work<'a, Result<GitSaid, String>>;
+
     /// `job`, which waits on the disk, done off the engine's thread.
     fn off_thread(&self, job: Box<dyn FnOnce() + Send>) -> Work<'static, Result<(), String>>;
 }

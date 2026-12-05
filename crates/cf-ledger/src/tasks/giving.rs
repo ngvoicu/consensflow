@@ -439,6 +439,8 @@ pub(crate) fn create_task(
                 // its session is looked for.
                 let followed = store.task_row(project_id, after)?;
                 require_follower(store, &followed, Actor::of(&requester))?;
+                // Nothing goes into a copy while an accept is bringing its work in.
+                crate::copies::require_not_held(store, &followed)?;
                 // A role asked for it is the window's own, or the follow-up starts nowhere.
                 if let Some(asked) = request.pool.as_deref().and_then(roles::find) {
                     require_window_of(store, project_id, after, asked)?;
