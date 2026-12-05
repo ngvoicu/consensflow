@@ -263,3 +263,12 @@ runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher"
 file = "crates/cf-engine/src/specs.rs"
 find = "            let own_copy = task.as_ref().is_some_and(|task| task.task.copy.is_some());"
 replace = "            let own_copy = participant.copy.is_some();"
+
+[[plant]]
+name = "leads text: the ledger sends a lead to the chiefs terminal"
+meant = "a_lead_asked_to_question_the_human_is_sent_to_its_own_terminal"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "a_lead_asked_to_question_the_human_is_sent_to_its_own_terminal"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages.rs"
+find = "asker.seat().coordinates() && !asker.seat().is_chief()"
+replace = "asker.seat().coordinates() && !asker.seat().is_chief() && false"
