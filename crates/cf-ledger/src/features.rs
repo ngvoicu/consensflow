@@ -170,7 +170,7 @@ fn link_check_message(store: &Store, check: i64, message: i64) -> Result<(), Led
     Ok(())
 }
 
-/// Withhold checks whose defect words still wait at the human's gate, except from their recorder.
+/// Withhold checks still at the gate except from their recorder and recipients whose copy passed.
 pub(crate) fn visible_checks(
     store: &Store,
     feature: &mut TaskView,
@@ -183,8 +183,8 @@ pub(crate) fn visible_checks(
         return Ok(());
     };
     let hidden = store.db.prepare(
-        "SELECT EXISTS (SELECT 1 FROM feature_check_delivery d JOIN message m ON m.id = d.message_id WHERE d.check_id = c.id AND m.state = 'gated') AND c.recorded_by_id != ? FROM feature_check c WHERE c.feature_id = ? ORDER BY c.id"
-    )?.query_map(params![viewer.id, feature.id], |row| row.get::<_, bool>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        "SELECT EXISTS (SELECT 1 FROM feature_check_delivery d JOIN message m ON m.id = d.message_id WHERE d.check_id = c.id AND m.state = 'gated') AND c.recorded_by_id != ? AND NOT EXISTS (SELECT 1 FROM feature_check_delivery own JOIN message om ON om.id = own.message_id WHERE own.check_id = c.id AND om.recipient_id = ? AND om.state != 'gated') FROM feature_check c WHERE c.feature_id = ? ORDER BY c.id"
+    )?.query_map(params![viewer.id, viewer.id, feature.id], |row| row.get::<_, bool>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let mut at = 0;
     detail.checked.retain(|_| {
         let keep = !hidden.get(at).copied().unwrap_or(true);

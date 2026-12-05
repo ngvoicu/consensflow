@@ -90,9 +90,13 @@ pub(super) async fn handle(
         // ([`Waits::in_thread`]).
         let waits = Waits::now(context, caller)?;
         let held_back = brief_waits(&task, &waits);
+        context.ledger.borrow().visible_feature_messages(
+            caller.project.id,
+            &caller.participant.handle,
+            &mut task,
+        )?;
         task.messages = std::mem::take(&mut task.messages)
             .into_iter()
-            .filter(|message| message.state != "gated")
             .filter_map(|message| waits.in_thread(message))
             .collect();
         if let Some(held) = held_back {

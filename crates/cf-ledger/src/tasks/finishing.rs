@@ -1530,7 +1530,8 @@ fn fail(
             shut_tracked_doors(store, &task, window)?;
         }
         release_ready(store, project_id)?;
-        let requester = if crate::features::is_feature(store, task.id)? {
+        let is_feature = crate::features::is_feature(store, task.id)?;
+        let requester = if is_feature {
             crate::features::overseer_of(store, &task)?
         } else {
             store.participant_row(task.requester_id)?
@@ -1543,7 +1544,12 @@ fn fail(
         };
         if given_up {
             told.tell_each(store, &task, &[&requester.handle], |teller| {
-                failed(told.waiting_for_the_reopen(Some(teller)))
+                let waiting = told.waiting_for_the_reopen(Some(teller));
+                if is_feature {
+                    format!("T-{number} failed: {reason}{waiting}.")
+                } else {
+                    failed(waiting)
+                }
             })?;
         } else {
             // A reopening carries none of them.

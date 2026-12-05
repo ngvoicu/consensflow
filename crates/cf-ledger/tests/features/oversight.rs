@@ -39,6 +39,68 @@ fn a_self_opened_feature_failure_sends_the_decision_notice_to_its_overseer() {
         .any(|message| message.recipient == LEAD && message.body.contains("cf task reopen")));
 }
 
+#[test]
+fn a_feature_give_up_tells_pending_senders_without_decision_commands() {
+    let mut w = world_gated(true);
+    let feature = w.open(LEAD).number;
+    w.ledger
+        .note(
+            w.project,
+            &cf_ledger::NewNote {
+                from: Some(LEAD.into()),
+                to: LEAD.into(),
+                task: Some(feature),
+                body: "held landing".into(),
+            },
+        )
+        .unwrap();
+    w.ledger.give_up_task(w.project, feature, "failed").unwrap();
+    let messages = w.thread(feature).messages;
+    let pending = messages
+        .iter()
+        .find(|m| m.recipient == LEAD && m.body.contains("T-") && m.body.contains("failed:"))
+        .expect("pending sender notice");
+    assert!(
+        !pending.body.contains("cf task reopen") && !pending.body.contains("cf task accept"),
+        "{}",
+        pending.body
+    );
+    assert!(messages.iter().any(|m| m.recipient == "chief"
+        && m.body.contains("cf task reopen")
+        && m.body.contains("cf task accept")));
+}
+
+#[test]
+fn migration_0053_links_failed_checks_already_waiting_at_the_gate() {
+    let mut w = world_gated(true);
+    let feature = w.open(LEAD).number;
+    w.ledger
+        .check_feature(w.project, feature, &check("chief", false))
+        .unwrap();
+    let db = w.ledger.sqlite();
+    db.execute_batch("DROP TABLE feature_check_delivery; PRAGMA user_version = 52;")
+        .unwrap();
+    cf_ledger::migrate(db, &cf_ledger::MIGRATIONS).unwrap();
+    let count: i64 = db
+        .query_row("SELECT count(*) FROM feature_check_delivery", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(count, 1);
+    let mut thread = w.thread(feature);
+    w.ledger
+        .visible_feature_checks(w.project, LEAD, &mut thread.task)
+        .unwrap();
+    w.ledger
+        .visible_feature_messages(w.project, LEAD, &mut thread)
+        .unwrap();
+    assert!(thread.task.feature.unwrap().checked.is_empty());
+    assert!(!thread
+        .messages
+        .iter()
+        .any(|message| message.body.contains("A defect")));
+}
+
 fn check(by: &str, passed: bool) -> NewCheck {
     NewCheck {
         head: "0123456789012345678901234567890123456789".into(),

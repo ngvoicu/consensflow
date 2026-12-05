@@ -238,6 +238,19 @@ fn feature_checks_follow_each_landing_in_get_and_list_and_respect_the_gate() -> 
             );
         }
     }
+    fn has_check(value: &Value, head: &str) -> bool {
+        match value {
+            Value::Object(object) => {
+                object
+                    .get("checked")
+                    .and_then(Value::as_array)
+                    .is_some_and(|checks| checks.iter().any(|check| check["head"] == head))
+                    || object.values().any(|v| has_check(v, head))
+            }
+            Value::Array(values) => values.iter().any(|v| has_check(v, head)),
+            _ => false,
+        }
+    }
     let rig = Rig::start(rig_config())?;
     git(rig.workspace(), &["init"]);
     git(rig.workspace(), &["config", "user.name", "Rig Test"]);
@@ -345,6 +358,43 @@ fn feature_checks_follow_each_landing_in_get_and_list_and_respect_the_gate() -> 
         assert!(!out.contains("GATED_SECRET_DEFECT"), "cf {args:?}: {out}");
     }
     assert!(cf(&rig, &chief, &["task", "get", &task]).contains("GATED_SECRET_DEFECT"));
+    for args in [
+        vec!["--json", "task", "get", task.as_str()],
+        vec!["--json", "task", "list"],
+    ] {
+        let owner = cf(&rig, &lead, &args);
+        let recorder = cf(&rig, &chief, &args);
+        let owner: Value = serde_json::from_str(&owner).expect("owner JSON");
+        let recorder: Value = serde_json::from_str(&recorder).expect("recorder JSON");
+        assert!(
+            !owner.to_string().contains("GATED_SECRET_DEFECT"),
+            "{owner}"
+        );
+        assert!(
+            recorder.to_string().contains("GATED_SECRET_DEFECT"),
+            "{recorder}"
+        );
+        assert!(!has_check(&owner, &c3), "{owner}");
+        assert!(has_check(&recorder, &c3), "{recorder}");
+    }
+    let board = project.board()?;
+    let held = board["gated"]
+        .as_array()
+        .expect("gate")
+        .iter()
+        .find(|m| m["recipient"] == "lead-1" && m["kind"] == "task")
+        .expect("gated defect");
+    let approved = rig.page("message.approve", json!({"message": held["id"]}))?;
+    assert_eq!(approved["ok"], true, "{approved}");
+    for args in [
+        vec!["--json", "task", "get", task.as_str()],
+        vec!["--json", "task", "list"],
+    ] {
+        let owner = cf(&rig, &lead, &args);
+        let owner: Value = serde_json::from_str(&owner).expect("owner JSON");
+        assert!(owner.to_string().contains("GATED_SECRET_DEFECT"), "{owner}");
+        assert!(has_check(&owner, &c3), "{owner}");
+    }
     rig.close()?;
     Ok(())
 }

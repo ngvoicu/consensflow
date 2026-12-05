@@ -295,7 +295,9 @@ fn check_args(
         valued: &["--by", brief::FILE],
         leading: 1,
     };
-    let parsed = split(rest, shape);
+    let delimiter = rest.iter().position(|word| word == "--");
+    let before_literal = delimiter.map_or(rest, |at| &rest[..at]);
+    let parsed = split(before_literal, shape);
     if parsed.on("--passed") == parsed.on("--failed")
         || rest
             .iter()
@@ -310,6 +312,8 @@ fn check_args(
     let number = task_number(operands.first().map(String::as_str))?;
     let has_commit = if parsed.given(brief::FILE) {
         operands.len() == 2
+    } else if delimiter.is_some() {
+        operands.len() >= 2
     } else {
         operands.len() >= 3
     };
@@ -399,6 +403,37 @@ mod check_tests {
         let got = check_args(&rest, &given, &mut std::io::empty()).unwrap();
         assert_eq!(got.words, "--failed");
         assert!(got.passed);
+    }
+
+    #[test]
+    fn check_literal_flags_with_and_without_commit() {
+        for (args, commit, passed, words) in [
+            (
+                vec!["T-9", "deadbeef", "--passed", "--", "--failed"],
+                Some("deadbeef"),
+                true,
+                "--failed",
+            ),
+            (
+                vec!["T-9", "deadbeef", "--failed", "--", "--passed"],
+                Some("deadbeef"),
+                false,
+                "--passed",
+            ),
+            (
+                vec!["T-9", "--passed", "--", "--failed"],
+                None,
+                true,
+                "--failed",
+            ),
+        ] {
+            let rest: Vec<String> = args.iter().map(|s| (*s).into()).collect();
+            let given: Vec<OsString> = args.iter().map(OsString::from).collect();
+            let got = check_args(&rest, &given, &mut std::io::empty()).unwrap();
+            assert_eq!(got.commit.as_deref(), commit);
+            assert_eq!(got.passed, passed);
+            assert_eq!(got.words, words);
+        }
     }
 
     #[test]
