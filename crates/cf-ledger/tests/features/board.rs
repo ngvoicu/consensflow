@@ -74,6 +74,46 @@ fn a_feature_handed_to_a_lead_and_a_task_under_it_say_so_on_their_cards() {
 fn the_page_reads_the_boards_own_cards_of_a_feature() {
     let mut w = world();
     let feature = w.hand(LEAD).expect("handed").task.number;
+    w.arrives(feature);
+    // These records come through the ledger's real landing and check operations, so the
+    // page fixture holds the same shape as Step 20/21, including independence.
+    let copy = w.feature_copy(feature).expect("copy");
+    super::accept::make(&mut w, copy, "cf/T-1");
+    let look = cf_ledger::Look {
+        head: "e4f5a6b7c8d9".into(),
+        target: "a1b2c3d4e5f6".into(),
+        branch: "main".into(),
+    };
+    w.ledger
+        .looked(w.project, feature, LEAD, &look)
+        .expect("looked");
+    w.ledger
+        .begin_landing(w.project, feature, LEAD, false)
+        .expect("landing");
+    w.ledger
+        .landed(&cf_ledger::Landed {
+            project: w.project,
+            number: feature,
+            by: LEAD.into(),
+            copy,
+            head: look.head.clone(),
+            branch: look.branch,
+            target_was: look.target,
+        })
+        .expect("landed");
+    w.ledger
+        .check_feature(
+            w.project,
+            feature,
+            &cf_ledger::NewCheck {
+                head: look.head,
+                passed: true,
+                words: "Verified the feature".into(),
+                by_task: None,
+                recorded_by: "chief".into(),
+            },
+        )
+        .expect("checked");
     let child = w
         .under(LEAD, "worker", Some(feature))
         .expect("under it")
@@ -91,6 +131,14 @@ fn the_page_reads_the_boards_own_cards_of_a_feature() {
             let mut card = card(&w, *n);
             for key in ["createdAt", "updatedAt", "stateSince"] {
                 card[key] = Value::from("2026-09-19T12:00:00.000Z");
+            }
+            if let Some(feature) = card.get_mut("feature") {
+                feature["copy"]["madeAt"] = Value::from("2026-09-19T12:00:00.000Z");
+                for name in ["landed", "checked"] {
+                    for row in feature[name].as_array_mut().expect("record list") {
+                        row["at"] = Value::from("2026-09-19T12:00:00.000Z");
+                    }
+                }
             }
             card
         })

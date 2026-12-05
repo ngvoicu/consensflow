@@ -697,7 +697,6 @@ export class ChiefPicker {
       takenOff: (kind, id) => this.#current?.harness === kind && this.#current?.model === id,
       switchHelp,
     })
-    lists.keepOff(form.elements[`${fields}Refresh`])
     form.elements[`${fields}Refresh`]?.addEventListener('click', () => {
       if (this.#picker.kind !== '') void this.#picker.show(this.#picker.kind, { refresh: true })
     })

@@ -176,6 +176,20 @@ async fn lead_change_changes_what_it_leads_and_its_own_hands_and_refuses_a_remov
 }
 
 #[tokio::test]
+async fn lead_change_accepts_a_full_long_unicode_scope() {
+    LocalSet::new().run_until(async {
+        let staffing = staffing();
+        let made = staffing.add_lead(json!({ "harness": "codex", "model": "gpt-6.1-sol", "effort": "ultra", "scope": "docs", "ownHands": false })).await;
+        let id = made["lead"]["id"].as_i64().unwrap();
+        let scope = "🐝".repeat(5_000);
+        let answer = staffing.driven("lead.change", json!({ "project": staffing.project, "lead": id, "scope": format!(" \n{scope}  ") })).await;
+        assert_eq!(answer["ok"], true, "{answer}");
+        assert_eq!(answer["lead"]["lead"]["scope"], scope);
+        assert_eq!(staffing.lead("lead-1").unwrap().lead.unwrap().scope, scope);
+    }).await;
+}
+
+#[tokio::test]
 async fn lead_reopen_opens_a_closed_lead_s_window_and_refuses_a_removed_one() {
     LocalSet::new()
         .run_until(async {

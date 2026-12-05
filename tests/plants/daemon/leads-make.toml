@@ -118,3 +118,12 @@ runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", 
 file = "crates/cf-proto/src/ledger.rs"
 find = "            under: task.under,\n            feature: task.feature,"
 replace = "            under: None,\n            feature: task.feature,"
+
+[[plant]]
+name = "leads make: changing a scope silently cuts it"
+meant = "changing_a_long_unicode_scope_stores_it_whole_after_trimming"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "lead_change", "changing_a_long_unicode_scope_stores_it_whole_after_trimming"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/leads.rs"
+find = "    let scope = scope.map(scope_of).transpose()?;"
+replace = "    let scope = scope.map(|s| scope_of(&s[..s.char_indices().nth(300).map_or(s.len(), |(i, _)| i)])).transpose()?;"

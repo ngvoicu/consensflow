@@ -193,7 +193,7 @@ fn a_change_to_what_it_already_is_writes_no_event() {
 }
 
 #[test]
-fn a_change_of_nothing_a_blank_scope_or_a_long_one_is_refused_and_nothing_is_written() {
+fn a_change_of_nothing_or_a_blank_scope_is_refused_and_nothing_is_written() {
     let mut made = two_leads();
     let before = everyone(&made.ledger, made.project);
     let events = made
@@ -201,11 +201,9 @@ fn a_change_of_nothing_a_blank_scope_or_a_long_one_is_refused_and_nothing_is_wri
         .events(made.project, 0, 500)
         .expect("events")
         .len();
-    let long = "x".repeat(301);
     for (scope, own_hands, code) in [
         (None, None, "nothing-to-change"),
         (Some("   "), Some(true), "blank-scope"),
-        (Some(long.as_str()), None, "scope-too-long"),
     ] {
         let refused = made
             .ledger
@@ -286,4 +284,22 @@ fn an_id_that_is_no_lead_of_the_project_is_refused() {
         "the other project's lead untouched"
     );
     let _ = made.second;
+}
+
+#[test]
+fn changing_a_long_unicode_scope_stores_it_whole_after_trimming() {
+    let mut made = two_leads();
+    let scope = "🐝".repeat(5_000);
+    let input = format!("  \n{scope} \n ");
+    let changed = made
+        .ledger
+        .change_lead(made.project, made.first, Some(&input), None)
+        .expect("long scope accepted");
+    assert_eq!(changed.lead.expect("lead").scope, scope);
+    let (participants, _) = everyone(&made.ledger, made.project);
+    let lead = participants
+        .iter()
+        .find(|p| p["id"] == made.first)
+        .expect("lead in staff");
+    assert_eq!(lead["lead"]["scope"], scope);
 }
