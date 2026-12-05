@@ -883,7 +883,10 @@ fn a_need_of_a_feature_that_landed_is_judged_by_what_it_landed() {
         .borrow_mut()
         .record_result_by(world.project.id, other, chief, "Done")
         .unwrap();
-    world.context.accept_if_done(world.project.id, other);
+    world
+        .context
+        .accept_task(world.project.id, other, "human", None)
+        .unwrap();
     world.pass();
     assert_eq!(world.state(integrator), "failed", "{}", world.told_chief());
     assert!(world
@@ -1934,7 +1937,7 @@ fn a_failed_feature_sent_back_has_its_copy_made_before_it_is_told() {
         .context
         .ledger
         .borrow_mut()
-        .reopen_task(world.project.id, 1, "chief", "Try again")
+        .reopen_task(world.project.id, 1, "human", "Try again")
         .unwrap();
     world.pass();
     let copy = world.feature_copy(1).unwrap();

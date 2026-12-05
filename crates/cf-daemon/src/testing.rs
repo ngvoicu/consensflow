@@ -471,6 +471,20 @@ pub fn scene() -> Scene {
                 Box::pin(async move { landed_by_the_ledger(&ledger, project, number, &by, step) })
             })
         },
+        checking: {
+            let ledger = Rc::clone(&accepted_on);
+            Rc::new(move |project, number, commit, mut check| {
+                let ledger = Rc::clone(&ledger);
+                Box::pin(async move {
+                    check.head =
+                        commit.unwrap_or_else(|| "0123456789012345678901234567890123456789".into());
+                    ledger
+                        .borrow_mut()
+                        .check_feature(project, number, &check)
+                        .map_err(scene_refusal)
+                })
+            })
+        },
         counting: {
             let change = Rc::clone(&change);
             Rc::new(move |_, _| {

@@ -183,6 +183,27 @@ pub(crate) fn decline_message(
                     lead
                 };
                 let mut others: Vec<&str> = vec![by, &requester];
+                // A feature can be sent back by its overseer rather than its requester.
+                // The person declining that message must tell its sender as well.
+                if crate::features::is_feature(store, task.id)? {
+                    if let Some(sender) = message.sender.as_deref().filter(|sender| {
+                        *sender != requester && *sender != by && *sender != message.recipient
+                    }) {
+                        send(
+                            store,
+                            message.project_id,
+                            &Sent {
+                                from: Some(by),
+                                to: sender,
+                                task: Some(task.number),
+                                body: &untitled,
+                                kind: "note",
+                                ..Sent::default()
+                            },
+                        )?;
+                        others.push(sender);
+                    }
+                }
                 if let Some(owner) = &owner {
                     let declined = format!(
                         "@{by} declined what @{requester} sent you on T-{}. It is cancelled.{}",

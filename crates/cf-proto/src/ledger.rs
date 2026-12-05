@@ -156,6 +156,24 @@ pub struct FeatureView {
     /// Each landing, oldest first: left out where it never landed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub landed: Vec<Landing>,
+    /// Checks recorded for the feature, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checked: Vec<Check>,
+}
+
+/// A check of a particular commit; independence is read from the board.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Check {
+    pub head: String,
+    pub result: String,
+    pub by: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
+    pub words: String,
+    pub recorded_by: String,
+    pub at: String,
+    pub independent: bool,
 }
 
 /// What `cf feature look` saw: what a landing would bring onto the project's branch as it is
@@ -895,6 +913,10 @@ pub struct TaskCard {
     /// The feature whose copy it waits for ([`TaskView::awaits_copy`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub awaits_copy: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub under: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feature: Option<FeatureView>,
 }
 
 impl TaskCard {
@@ -924,6 +946,8 @@ impl TaskCard {
             aside: task.aside,
             retry: task.retry,
             awaits_copy: task.awaits_copy,
+            under: task.under,
+            feature: task.feature,
         }
     }
 }

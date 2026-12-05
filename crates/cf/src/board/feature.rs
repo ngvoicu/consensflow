@@ -18,6 +18,7 @@ const USAGE: &str = r#"cf feature open "what the person asked for" [--title "…
 cf feature decide T-9 "…"  note a decision that changes it, on its thread
 cf feature look T-9  what landing it would bring onto the project's branch as it is now
 cf feature land T-9  land exactly what you looked at, by a fast-forward of the project's branch
+cf feature check T-9 [<commit>] --passed|--failed "what was checked" [--by T-31] [--file path]
 (a brief or a decision may come from a file: --file brief.md, or - for standard input)"#;
 
 const OPEN: Shape = Shape {
@@ -45,6 +46,7 @@ pub fn command(
         Some("decide") => decide(rest, given, board, input),
         Some("look") => look(rest, board),
         Some("land") => land(rest, board),
+        Some("check") => check(rest, given, board, input),
         None | Some("help" | "--help" | "-h") => Ok(Said::usage(USAGE.to_owned())),
         Some(_) => Err(Failure::Usage(USAGE.to_owned())),
     }
@@ -272,4 +274,194 @@ fn land(rest: &[String], board: &Board) -> Result<Said, Failure> {
         short(&js::text(landed.get("targetWas")))
     );
     Ok(Said::new(value, text))
+}
+
+#[derive(Debug, PartialEq)]
+struct CheckArgs {
+    number: u64,
+    commit: Option<String>,
+    passed: bool,
+    words: String,
+    by_task: Option<u64>,
+}
+
+fn check_args(
+    rest: &[String],
+    given: &[OsString],
+    input: &mut dyn Read,
+) -> Result<CheckArgs, Failure> {
+    let shape = Shape {
+        switches: &["--passed", "--failed"],
+        valued: &["--by", brief::FILE],
+        leading: 1,
+    };
+    let delimiter = rest.iter().position(|word| word == "--");
+    let before_literal = delimiter.map_or(rest, |at| &rest[..at]);
+    let parsed = split(before_literal, shape);
+    if parsed.on("--passed") == parsed.on("--failed")
+        || rest
+            .iter()
+            .take_while(|word| word.as_str() != "--")
+            .filter(|s| *s == "--passed" || *s == "--failed")
+            .count()
+            != 1
+    {
+        return Err(Failure::Usage(USAGE.to_owned()));
+    }
+    let operands = parsed.operands();
+    let number = task_number(operands.first().map(String::as_str))?;
+    let has_commit = if parsed.given(brief::FILE) {
+        operands.len() == 2
+    } else if delimiter.is_some() {
+        operands.len() >= 2
+    } else {
+        operands.len() >= 3
+    };
+    if parsed.given(brief::FILE) && operands.len() > 2 {
+        return Err(Failure::Usage(USAGE.to_owned()));
+    }
+    let commit = has_commit.then(|| operands[1].clone());
+    let parsed = split(
+        rest,
+        Shape {
+            leading: if has_commit { 2 } else { 1 },
+            ..shape
+        },
+    );
+    let by_task = if parsed.given("--by") {
+        Some(task_number(parsed.value("--by")?)?)
+    } else {
+        None
+    };
+    let words = require_text(brief::brief_of(&parsed, given, input)?, USAGE)?;
+    Ok(CheckArgs {
+        number,
+        commit,
+        passed: parsed.on("--passed"),
+        words,
+        by_task,
+    })
+}
+
+fn check(
+    rest: &[String],
+    given: &[OsString],
+    board: &Board,
+    input: &mut dyn Read,
+) -> Result<Said, Failure> {
+    if matches!(rest, [help] if matches!(help.as_str(), "--help" | "-h")) {
+        return Ok(Said::usage(USAGE.to_owned()));
+    }
+    let check = check_args(rest, given, input)?;
+    let mut body = json!({"body": check.words, "passed": check.passed});
+    if let Some(commit) = check.commit {
+        body["commit"] = json!(commit);
+    }
+    if let Some(task) = check.by_task {
+        body["byTask"] = json!(task);
+    }
+    let answer = board.post(&format!("/api/tasks/{}/check", check.number), &body)?;
+    let value = answer.into_value();
+    Ok(Said::new(
+        value,
+        format!("T-{}: check recorded.", check.number),
+    ))
+}
+
+#[cfg(test)]
+mod check_tests {
+    use super::*;
+
+    #[test]
+    fn check_words_and_commit_can_surround_the_flags() {
+        for (args, commit) in [
+            (vec!["T-9", "--passed", "ran tests"], None),
+            (
+                vec!["T-9", "abc1234", "--passed", "ran tests"],
+                Some("abc1234"),
+            ),
+            (
+                vec!["T-9", "--passed", "abc1234", "ran tests"],
+                Some("abc1234"),
+            ),
+        ] {
+            let rest: Vec<String> = args.iter().map(|s| (*s).into()).collect();
+            let given: Vec<OsString> = args.iter().map(OsString::from).collect();
+            let got = check_args(&rest, &given, &mut std::io::empty()).unwrap();
+            assert_eq!(got.number, 9);
+            assert_eq!(got.commit.as_deref(), commit);
+            assert_eq!(got.words, "ran tests");
+            assert!(got.passed);
+        }
+    }
+
+    #[test]
+    fn check_flags_after_literal_delimiter_are_words() {
+        let args = ["T-9", "--passed", "--", "--failed"];
+        let rest: Vec<String> = args.iter().map(|s| (*s).into()).collect();
+        let given: Vec<OsString> = args.iter().map(OsString::from).collect();
+        let got = check_args(&rest, &given, &mut std::io::empty()).unwrap();
+        assert_eq!(got.words, "--failed");
+        assert!(got.passed);
+    }
+
+    #[test]
+    fn check_literal_flags_with_and_without_commit() {
+        for (args, commit, passed, words) in [
+            (
+                vec!["T-9", "deadbeef", "--passed", "--", "--failed"],
+                Some("deadbeef"),
+                true,
+                "--failed",
+            ),
+            (
+                vec!["T-9", "deadbeef", "--failed", "--", "--passed"],
+                Some("deadbeef"),
+                false,
+                "--passed",
+            ),
+            (
+                vec!["T-9", "--passed", "--", "--failed"],
+                None,
+                true,
+                "--failed",
+            ),
+        ] {
+            let rest: Vec<String> = args.iter().map(|s| (*s).into()).collect();
+            let given: Vec<OsString> = args.iter().map(OsString::from).collect();
+            let got = check_args(&rest, &given, &mut std::io::empty()).unwrap();
+            assert_eq!(got.commit.as_deref(), commit);
+            assert_eq!(got.passed, passed);
+            assert_eq!(got.words, words);
+        }
+    }
+
+    #[test]
+    fn check_reads_a_file_or_stdin_and_refuses_ambiguous_flags() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), "from file\n").unwrap();
+        let name = file.path().to_str().unwrap();
+        let args = ["T-9", "abc1234", "--failed", "--by", "T-31", "--file", name];
+        let rest: Vec<String> = args.iter().map(|s| (*s).into()).collect();
+        let given: Vec<OsString> = args.iter().map(OsString::from).collect();
+        let got = check_args(&rest, &given, &mut std::io::empty()).unwrap();
+        assert_eq!(got.commit.as_deref(), Some("abc1234"));
+        assert_eq!(got.words, "from file");
+        assert_eq!(got.by_task, Some(31));
+        assert!(!got.passed);
+        let args = ["T-9", "--passed", "-"];
+        let rest: Vec<String> = args.iter().map(|s| (*s).into()).collect();
+        let given: Vec<OsString> = args.iter().map(OsString::from).collect();
+        let got = check_args(&rest, &given, &mut "from stdin".as_bytes()).unwrap();
+        assert_eq!(got.words, "from stdin");
+        for args in [
+            vec!["T-9", "words"],
+            vec!["T-9", "--passed", "--failed", "words"],
+            vec!["T-9", "--passed", "--by"],
+        ] {
+            let rest: Vec<String> = args.iter().map(|s| (*s).into()).collect();
+            let given: Vec<OsString> = args.iter().map(OsString::from).collect();
+            assert!(check_args(&rest, &given, &mut std::io::empty()).is_err());
+        }
+    }
 }

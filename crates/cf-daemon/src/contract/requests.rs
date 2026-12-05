@@ -336,6 +336,7 @@ async fn zeus_at_work() -> (Rig, Rc<Context>, String, Value) {
         counting: Rc::new(|_, _| Box::pin(async { Ok(None) })),
         accepting: Rc::new(|_, _, _, _| panic!("this request brings no copy in")),
         landing: Rc::new(|_, _, _, _| panic!("this request lands no feature")),
+        checking: Rc::new(|_, _, _, _| panic!("this request checks no feature")),
         held: Rc::new(|_| None),
         closing: Closing::new(),
         log: Rc::new(Log::new(home)),

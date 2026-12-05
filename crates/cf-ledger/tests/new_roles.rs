@@ -279,6 +279,7 @@ fn a_ledger_a_build_before_the_new_roles_left_with_members_and_tasks_of_the_five
                 && name != "lead"
                 && !cf_ledger::testing::made_by_0051(name)
                 && !cf_ledger::testing::made_by_0052(name)
+                && !cf_ledger::testing::made_by_0053(name)
                 && ![
                     "task_plan_key",
                     "question_reminder",

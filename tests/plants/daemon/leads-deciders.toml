@@ -9,6 +9,51 @@
 # Every name holds `leads deciders`, so `cargo xtask plants daemon "leads deciders"` runs them.
 
 [[plant]]
+name = "leads step 21 oversight: every active window oversees"
+meant = "the_chief_decides_a_leads_own_feature"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "oversight::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/actor.rs"
+find = "    if window.left_at.is_none() && window.id == overseer.id {\n"
+replace = "    if window.left_at.is_none() || window.id == overseer.id {\n"
+
+[[plant]]
+name = "leads step 21 oversight: writer sessions are different people"
+meant = "the_view_recognizes_the_same_writer_in_a_second_session"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "oversight::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/features.rs"
+find = "    let checker_id = checker.member_id.unwrap_or(checker.id);\n"
+replace = "    let checker_id = checker.id;\n"
+
+[[plant]]
+name = "leads step 21 oversight: view forgets writer sessions"
+meant = "the_view_recognizes_the_same_writer_in_a_second_session"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "oversight::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/views.rs"
+find = "coalesce(worker.member_id, worker.id) = coalesce(cp.member_id, cp.id)"
+replace = "worker.id = cp.id"
+
+[[plant]]
+name = "leads step 21 oversight: ignore a failed reopen after recording"
+meant = "a_failed_check_rolls_back_when_the_owner_message_fails"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "oversight::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/features.rs"
+find = "                let moved = crate::tasks::reopen_feature(store, &task, &recorder, &words)?;\n"
+replace = "                let moved = match crate::tasks::reopen_feature(store, &task, &recorder, &words) { Ok(moved) => moved, Err(_) => return task_by_id(store, task.id) };\n"
+
+[[plant]]
+name = "leads step 21 oversight: reopen loses the undelivered brief"
+meant = "reopening_a_failed_handed_feature_carries_the_undelivered_brief"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "oversight::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/finishing.rs"
+find = "        carrier_body(store, task, owner.id, body)?\n"
+replace = "        body.to_owned()\n"
+
+[[plant]]
 name = "leads deciders: every window decides every task"
 meant = "only_the_lead_that_gave_a_task_accepts_its_result_and_the_chief_has_no_override"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_deciders::"]]
@@ -322,3 +367,57 @@ runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "
 file = "crates/cf-ledger/src/tasks/finishing.rs"
 find = "    let author = store.participant_by_handle(project_id, by)?;\n    let task = store.task_row(project_id, number)?;\n    require_decider_by(store, project_id, &task, by, \"accept\")?;\n"
 replace = "    let author = store.participant_by_handle(project_id, by)?;\n    let task = store.task_row(project_id, number)?;\n    require_decider_by(store, project_id, &task, by, \"accept\")?;\n    if author.seat() == cf_proto::seat::Seat::Lead {\n        return Err(LedgerError::refused(\"planted\", \"planted\"));\n    }\n"
+
+[[plant]]
+name = "leads step 21 review: forget released writer assignments"
+meant = "a_reassigned_writers_original_member_is_not_independent"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "oversight::a_reassigned_writers_original_member_is_not_independent"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/features.rs"
+find = "p.id = work.assignee_id OR EXISTS (SELECT 1 FROM message m WHERE m.task_id = work.id AND m.kind = 'task' AND m.recipient_id = p.id)"
+replace = "p.id = work.assignee_id"
+
+[[plant]]
+name = "leads step 21 review: view forgets released writers"
+meant = "a_reassigned_writers_original_member_is_not_independent"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "oversight::a_reassigned_writers_original_member_is_not_independent"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/views.rs"
+find = "worker.id = work.assignee_id OR EXISTS\n                               (SELECT 1 FROM message wm WHERE wm.task_id = work.id AND wm.kind = 'task' AND wm.recipient_id = worker.id)"
+replace = "worker.id = work.assignee_id"
+
+[[plant]]
+name = "leads step 21 review: finish before reopen words arrive"
+meant = "a_feature_cannot_finish_before_its_reopen_or_failed_check_arrives"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "oversight::a_feature_cannot_finish_before_its_reopen_or_failed_check_arrives"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/finishing.rs"
+find = "if feature_words || notes_waiting(store, assignee, task.id)? {"
+replace = "if (feature_words && false) || notes_waiting(store, assignee, task.id)? {"
+
+[[plant]]
+name = "leads step 21 review: gated checks visible to owner"
+meant = "the_list_shows_features_without_disclosing_a_gated_check"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "api::routes::tasks::tests::features::the_list_shows_features_without_disclosing_a_gated_check"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/features.rs"
+find = "m.state = 'gated') AND c.recorded_by_id != ?"
+replace = "m.state = 'gated' AND 0) AND c.recorded_by_id != ?"
+
+[[plant]]
+name = "leads step 21 review: sibling check notes leak"
+meant = "sibling_check_notes_follow_each_viewers_own_gate"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "api::routes::tasks::tests::features::sibling_check_notes_follow_each_viewers_own_gate"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/ledger/features.rs"
+find = "            } else if gated && (recipient != viewer.id || state == \"gated\") {\n"
+replace = "            } else if false && gated && (recipient != viewer.id || state == \"gated\") {\n"
+
+[[plant]]
+name = "leads step 21 review: migration forgets gated checks"
+meant = "migration_0053_links_failed_checks_already_waiting_at_the_gate"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "oversight::migration_0053_links_failed_checks_already_waiting_at_the_gate"]]
+[[plant.edit]]
+file = "crates/cf-ledger/migrations/0053.sql"
+find = "WHERE c.result = 'failed';"
+replace = "WHERE c.result = 'failed' AND 0;"

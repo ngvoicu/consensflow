@@ -407,10 +407,9 @@ runs = ["rig-approval-refused"]
 builds = true
 
 [[plant.edit]]
-file = "crates/cf-daemon/src/api/routes/task.rs"
-find = '''            .filter(|message| message.state != "gated")
-            .filter_map(|message| waits.in_thread(message))'''
-replace = '''            .filter_map(|message| waits.in_thread(message))'''
+file = "crates/cf-ledger/src/ledger/features.rs"
+find = '''&& (message.state != "gated" || privileged.contains(&message.id))'''
+replace = '''&& (message.state != "gated" || privileged.contains(&message.id) || message.state == "gated")'''
 
 [[plant]]
 name = "approval rig: a declined answer takes its question with it"

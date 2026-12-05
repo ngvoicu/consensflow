@@ -52,6 +52,7 @@ fn into_context(w: World) -> (Context, tempfile::TempDir) {
         counting: Rc::new(|_, _| Box::pin(async { Ok(None) })),
         accepting: Rc::new(|_, _, _, _| panic!("this case brings no copy in")),
         landing: Rc::new(|_, _, _, _| panic!("this case lands no feature")),
+        checking: Rc::new(|_, _, _, _| panic!("this case checks no feature")),
         held: Rc::new(|_| None),
         closing: Default::default(),
         log: Rc::new(Log::new(dir.path())),

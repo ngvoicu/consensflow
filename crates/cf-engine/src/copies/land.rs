@@ -435,6 +435,143 @@ struct LandingRun {
 }
 
 impl Dispatcher {
+    /// Resolve and record a check of a feature.
+    pub async fn check_feature(
+        &self,
+        project: i64,
+        number: i64,
+        commit: Option<String>,
+        mut check: cf_ledger::NewCheck,
+    ) -> Result<TaskView, EngineError> {
+        let project = self.known_project(project)?;
+        let turn = self.copies.turn(project.id);
+        let _taken = turn.lock().await;
+        let view = self
+            .seams
+            .ledger
+            .borrow()
+            .feature_to_check(project.id, number, &check)?;
+        let Some(feature) = view.feature else {
+            return Err(EngineError::said(
+                "not-a-feature",
+                format!("T-{number} is no feature (cf task list shows them)"),
+            ));
+        };
+        let branch = feature
+            .copy
+            .as_ref()
+            .and_then(|copy| copy.branch.as_deref());
+        let folder = project_folder(&project);
+        let git = Git::new(&*self.seams.copies);
+        let no_branch = || {
+            EngineError::from(Refusal::with_status(
+                "no-branch-of-its-own",
+                format!(
+                    "T-{number} has no branch: {}",
+                    feature
+                        .no_copy_because
+                        .as_deref()
+                        .unwrap_or("its copy is not made")
+                ),
+                409,
+            ))
+        };
+        if feature.no_copy_because.is_some() {
+            return Err(no_branch());
+        }
+        let top = git
+            .read(&folder, &["rev-parse", "--show-toplevel"])
+            .await
+            .map_err(|_| no_branch())?;
+        let actual = std::fs::canonicalize(Path::new(&top)).map_err(|_| no_branch())?;
+        let expected = std::fs::canonicalize(&folder).map_err(|_| no_branch())?;
+        if actual != expected {
+            return Err(no_branch());
+        }
+        let own = git
+            .read(&folder, &["rev-parse", "--git-dir"])
+            .await
+            .map_err(|_| no_branch())?;
+        let common = git
+            .read(&folder, &["rev-parse", "--git-common-dir"])
+            .await
+            .map_err(|_| no_branch())?;
+        if std::fs::canonicalize(folder.join(own)).map_err(|_| no_branch())?
+            != std::fs::canonicalize(folder.join(common)).map_err(|_| no_branch())?
+        {
+            return Err(no_branch());
+        }
+        let named = commit.is_some();
+        let last_landing = !named && !feature.landed.is_empty();
+        let given = match commit {
+            Some(given) => given,
+            None => {
+                if let Some(landing) = feature.landed.last() {
+                    landing.head.clone()
+                } else {
+                    format!("refs/heads/{}", branch.ok_or_else(no_branch)?)
+                }
+            }
+        };
+        if last_landing {
+            check.head = given;
+            let task = self
+                .seams
+                .ledger
+                .borrow_mut()
+                .check_feature(project.id, number, &check)?;
+            self.changed();
+            return Ok(task);
+        }
+        let not_its = || {
+            EngineError::from(Refusal::with_status(
+                "not-its-commit",
+                format!("{given} is not on T-{number}'s branch"),
+                409,
+            ))
+        };
+        if named
+            && (given.len() < 4
+                || given.len() > 40
+                || !given.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            return Err(not_its());
+        }
+        let object = format!("{given}^{{commit}}");
+        let resolved = git
+            .ask(
+                &folder,
+                &["rev-parse", "--verify", "--end-of-options", &object],
+            )
+            .await
+            .map_err(|_| not_its())?;
+        let head = resolved.out.trim();
+        if resolved.code != 0 || head.len() != 40 || !head.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(not_its());
+        }
+        if feature.landed.iter().any(|landing| landing.head == head) {
+            // An immutable landing remains the feature's even if its branch moved back.
+        } else if let Some(branch) = branch {
+            let reference = format!("refs/heads/{branch}");
+            if !git
+                .yes(&folder, &["merge-base", "--is-ancestor", head, &reference])
+                .await
+                .map_err(|_| not_its())?
+            {
+                return Err(not_its());
+            }
+        } else {
+            return Err(no_branch());
+        }
+        check.head = head.to_owned();
+        let task = self
+            .seams
+            .ledger
+            .borrow_mut()
+            .check_feature(project.id, number, &check)?;
+        self.changed();
+        Ok(task)
+    }
     /// Reconcile an attempt left by a stop, before the old stop notice clears its mark.
     pub(super) async fn recover_stopped_landing(&self, copy: CopyRow) -> Result<bool, EngineError> {
         let Some(attempt) = self.seams.ledger.borrow().landing_attempt(copy.id)? else {

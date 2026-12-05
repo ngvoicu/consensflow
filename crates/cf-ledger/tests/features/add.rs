@@ -256,7 +256,7 @@ fn nothing_new_goes_under_an_accepted_or_deleted_feature_and_a_done_one_still_ta
         .expect("a done feature still takes work, which a landing may need");
 
     w.ledger
-        .accept_task(w.project, feature, "chief")
+        .accept_task(w.project, feature, "human")
         .expect("accepted");
     let (code, _) = refused(w.under("chief", "researcher", Some(feature)));
     assert_eq!(code, "invalid-transition");

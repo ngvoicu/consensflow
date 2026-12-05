@@ -69,13 +69,154 @@ pub fn task_line(task: &Value) -> String {
         ),
         assignee => format!("{blocked}@{}", js::text(assignee)),
     };
-    format!(
+    let line = format!(
         "T-{} [{}] {whose} ← @{}: {}",
         js::text(task.get("number")),
         state_with_aside(task),
         js::text(task.get("requester")),
         js::text(task.get("title")),
-    )
+    );
+    match task.get("feature").filter(|feature| feature.is_object()) {
+        Some(feature) => format!("{line} · {}", feature_summary(feature)),
+        None => line,
+    }
+}
+
+fn short_commit(value: &Value) -> String {
+    js::text(value.get("head")).chars().take(7).collect()
+}
+
+fn check_qualification(check: &Value, feature: &Value) -> &'static str {
+    if check.get("independent").and_then(Value::as_bool) == Some(true) {
+        ""
+    } else if check.get("by") == feature.get("owner") {
+        " (by its owner)"
+    } else {
+        " (by who wrote it)"
+    }
+}
+
+fn feature_summary(feature: &Value) -> String {
+    let landings = feature
+        .get("landed")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let checks = feature
+        .get("checked")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let Some(last) = landings.last() else {
+        return match checks.last() {
+            Some(check) => format!(
+                "not landed · check {} at {} by @{}{}",
+                js::text(check.get("result")),
+                short_commit(check),
+                js::text(check.get("by")),
+                check_qualification(check, feature)
+            ),
+            None => "not landed".to_owned(),
+        };
+    };
+    let landed = js::text(last.get("head"));
+    let decisive = checks
+        .iter()
+        .rev()
+        .filter(|check| check.get("head").and_then(Value::as_str) == Some(landed.as_ref()))
+        .find(|check| {
+            check.get("result").and_then(Value::as_str) == Some("failed")
+                || check.get("independent").and_then(Value::as_bool) == Some(true)
+        });
+    let status = match decisive {
+        Some(check) if check.get("result").and_then(Value::as_str) == Some("passed") => format!(
+            "verified {} by @{}",
+            short_commit(check),
+            js::text(check.get("by"))
+        ),
+        Some(check) => format!(
+            "check failed at {} by @{}{}",
+            short_commit(check),
+            js::text(check.get("by")),
+            check_qualification(check, feature)
+        ),
+        None => {
+            if let Some((index, check)) = checks.iter().enumerate().rev().find(|(index, check)| {
+                check.get("result").and_then(Value::as_str) == Some("passed")
+                    && check.get("independent").and_then(Value::as_bool) == Some(true)
+                    && !checks[index + 1..].iter().any(|later| {
+                        later.get("head") == check.get("head")
+                            && later.get("result").and_then(Value::as_str) == Some("failed")
+                    })
+            }) {
+                let _ = index;
+                format!("last verified {}", short_commit(check))
+            } else if let Some(check) = checks.last().filter(|check| {
+                check.get("result").and_then(Value::as_str) == Some("passed")
+                    && check.get("independent").and_then(Value::as_bool) == Some(false)
+            }) {
+                format!(
+                    "not verified · checked by @{}{}",
+                    js::text(check.get("by")),
+                    check_qualification(check, feature)
+                )
+            } else {
+                "not verified".to_owned()
+            }
+        }
+    };
+    format!("landed {} · {status}", short_commit(last))
+}
+
+#[cfg(test)]
+mod feature_check_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn verification_tracks_the_landing_and_the_checks_commit() {
+        let mut feature =
+            json!({"owner": "lead-1", "landed": [{"head":"bbbbbbb222"}], "checked": []});
+        assert_eq!(feature_summary(&feature), "landed bbbbbbb · not verified");
+        feature["checked"] =
+            json!([{"head":"aaaaaaa111", "result":"passed", "independent":true, "by":"chief"}]);
+        assert_eq!(
+            feature_summary(&feature),
+            "landed bbbbbbb · last verified aaaaaaa"
+        );
+        feature["checked"].as_array_mut().unwrap().push(
+            json!({"head":"bbbbbbb222", "result":"passed", "independent":true, "by":"chief"}),
+        );
+        assert_eq!(
+            feature_summary(&feature),
+            "landed bbbbbbb · verified bbbbbbb by @chief"
+        );
+        feature["checked"].as_array_mut().unwrap().push(
+            json!({"head":"bbbbbbb222", "result":"failed", "independent":false, "by":"lead-1"}),
+        );
+        assert_eq!(
+            feature_summary(&feature),
+            "landed bbbbbbb · check failed at bbbbbbb by @lead-1 (by its owner)"
+        );
+    }
+
+    #[test]
+    fn an_old_failed_check_does_not_describe_a_new_landing() {
+        let feature = json!({"owner":"lead", "landed":[{"head":"bbbbbbb222"}], "checked":[{"head":"aaaaaaa111", "result":"failed", "independent":true, "by":"chief"}]});
+        assert_eq!(feature_summary(&feature), "landed bbbbbbb · not verified");
+    }
+
+    #[test]
+    fn task_head_shows_full_separate_histories_and_qualifies_the_writer() {
+        let task = json!({"number":9, "state":"working", "assignee":"lead-1", "requester":"lead-1", "title":"Feature", "deletedAt":null,
+            "feature":{"owner":"lead-1", "overseer":"chief", "landed":[{"head":"abcdef123", "branch":"main", "targetWas":"1234567", "by":"lead-1", "at":"today"}],
+            "checked":[{"head":"abcdef123", "result":"passed", "independent":false, "by":"writer", "recordedBy":"chief", "task":"T-31", "words":"ran it", "at":"tomorrow"}]}});
+        let head = task_head(&task);
+        assert!(head.contains("landed abcdef1 · not verified"), "{head}");
+        assert!(head.contains("Landed abcdef123 on main"), "{head}");
+        assert!(head.contains("Checked abcdef123: passed by @writer (by who wrote it) · T-31 · recorded by @chief · tomorrow\n  ran it"), "{head}");
+        assert!(!head.contains("verified abcdef1"), "{head}");
+    }
 }
 
 /// A task's state as its line says it, and what ConsensFlow shows of the task instead of
@@ -131,6 +272,41 @@ fn feature_lines(task: &Value) -> Vec<String> {
         lines.push(format!(
             "A feature of @{owner}'s, overseen by @{overseer}{place}"
         ));
+        if let Some(landings) = feature.get("landed").and_then(Value::as_array) {
+            for landing in landings {
+                lines.push(format!(
+                    "Landed {} on {} by @{} at {} (was {}).",
+                    js::text(landing.get("head")),
+                    js::text(landing.get("branch")),
+                    js::text(landing.get("by")),
+                    js::text(landing.get("at")),
+                    js::text(landing.get("targetWas"))
+                ));
+            }
+        }
+        if let Some(checks) = feature.get("checked").and_then(Value::as_array) {
+            for check in checks {
+                let evidence = check
+                    .get("task")
+                    .and_then(Value::as_str)
+                    .map_or_else(String::new, |task| format!(" · {task}"));
+                let recorder = match (check.get("recordedBy"), check.get("by")) {
+                    (Some(recorder), Some(by)) if recorder != by => {
+                        format!(" · recorded by @{}", js::text(Some(recorder)))
+                    }
+                    _ => String::new(),
+                };
+                lines.push(format!(
+                    "Checked {}: {} by @{}{}{evidence}{recorder} · {}\n  {}",
+                    js::text(check.get("head")),
+                    js::text(check.get("result")),
+                    js::text(check.get("by")),
+                    check_qualification(check, feature),
+                    js::text(check.get("at")),
+                    js::text(check.get("words"))
+                ));
+            }
+        }
     }
     if let Some(under) = task.get("under").and_then(Value::as_str) {
         lines.push(format!("Under the feature {under}."));

@@ -90,9 +90,13 @@ pub(super) async fn handle(
         // ([`Waits::in_thread`]).
         let waits = Waits::now(context, caller)?;
         let held_back = brief_waits(&task, &waits);
+        context.ledger.borrow().visible_feature_messages(
+            caller.project.id,
+            &caller.participant.handle,
+            &mut task,
+        )?;
         task.messages = std::mem::take(&mut task.messages)
             .into_iter()
-            .filter(|message| message.state != "gated")
             .filter_map(|message| waits.in_thread(message))
             .collect();
         if let Some(held) = held_back {
@@ -130,7 +134,11 @@ pub(super) async fn handle(
     // decision on a feature is its owner's, which the ledger says.
     if !matches!(
         action,
-        TaskAction::Done | TaskAction::Decide | TaskAction::Look | TaskAction::Land
+        TaskAction::Done
+            | TaskAction::Decide
+            | TaskAction::Look
+            | TaskAction::Land
+            | TaskAction::Check
     ) && coordinates_or_gave(caller, &task.task.requester)
     {
         context.ledger.borrow().check_decider(
@@ -145,6 +153,44 @@ pub(super) async fn handle(
         TaskAction::Decide => decide(context, caller, &task, words.unwrap_or_default()),
         TaskAction::Look => step(context, caller, &task, Step::Look).await,
         TaskAction::Land => step(context, caller, &task, Step::Land).await,
+        TaskAction::Check => {
+            let passed = body.get("passed").and_then(Value::as_bool).ok_or_else(|| {
+                Failure::refuse(400, "check-result-needed", "a check needs passed or failed")
+            })?;
+            let by_task = match body.get("byTask") {
+                None | Some(Value::Null) => None,
+                Some(Value::Number(number)) => {
+                    Some(number.as_i64().filter(|n| *n > 0).ok_or_else(|| {
+                        Failure::refuse(400, "not-a-task", "byTask must be a task number")
+                    })?)
+                }
+                _ => {
+                    return Err(Failure::refuse(
+                        400,
+                        "not-a-task",
+                        "byTask must be a task number",
+                    ))
+                }
+            };
+            let commit = match body.get("commit") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(commit)) => Some(commit.clone()),
+                _ => return Err(Failure::refuse(400, "not-a-commit", "commit must be text")),
+            };
+            let check = cf_ledger::NewCheck {
+                head: String::new(),
+                passed,
+                words: words.unwrap_or_default().to_owned(),
+                by_task,
+                recorded_by: caller.participant.handle.clone(),
+            };
+            let checked =
+                (context.checking)(caller.project.id, task.task.number, commit, check).await?;
+            (context.kick)();
+            Ok(Answer::ok(
+                json!({ "task": value(&TaskSummary::from(&checked))? }),
+            ))
+        }
         _ if !coordinates_or_gave(caller, &task.task.requester) => Err(Failure::refuse(
             403,
             "not-a-coordinator",
@@ -621,6 +667,14 @@ fn moved(
     let (project, number) = (caller.project.id, task.task.number);
     let by = caller.participant.handle.as_str();
     let mut ledger = context.ledger.borrow_mut();
+    // A feature's overseer may reopen it while only its author may edit its title.
+    // Refuse the edit before moving it, so a failed title change leaves no half move.
+    if title.is_some()
+        && task.task.feature.is_some()
+        && matches!(action, TaskAction::Accept | TaskAction::Reopen)
+    {
+        ledger.check_decider(project, number, by, "edit")?;
+    }
     let mut dropped = Vec::new();
     let mut running = (0, 0);
     let mut told_withdrawn: Vec<i64> = Vec::new();
@@ -903,6 +957,7 @@ fn word(action: TaskAction) -> &'static str {
         TaskAction::Decide => "decide",
         TaskAction::Look => "look",
         TaskAction::Land => "land",
+        TaskAction::Check => "check",
     }
 }
 

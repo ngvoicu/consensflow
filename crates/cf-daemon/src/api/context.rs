@@ -107,6 +107,14 @@ pub type Accepting =
 /// apart from the request, so that a `cf` that gives up stops no fast-forward half way.
 pub type Landing = dyn Fn(i64, i64, String, Step) -> Work<'static, Result<Stepped, Refusal>>;
 
+/// A feature check, resolved by the engine before it is written.
+pub type Checking = dyn Fn(
+    i64,
+    i64,
+    Option<String>,
+    cf_ledger::NewCheck,
+) -> Work<'static, Result<TaskView, Refusal>>;
+
 /// What a feature's owner asks: a look, or a landing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
@@ -146,6 +154,7 @@ pub struct Context {
     pub accepting: Rc<Accepting>,
     /// A feature's look and landing ([`Landing`]).
     pub landing: Rc<Landing>,
+    pub checking: Rc<Checking>,
     /// What the engine holds a window's task in the background for ([`Holding`]).
     pub held: Rc<Holding>,
     pub closing: Closing,

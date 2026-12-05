@@ -339,7 +339,11 @@ fn record_counted(
             withdrawn = withdraw_at_work(store, &task, assignee)?;
         }
         if let Some(assignee) = task.assignee_id {
-            if notes_waiting(store, assignee, task.id)? {
+            let feature_words = feature && store.db.query_row(
+                "SELECT EXISTS (SELECT 1 FROM message WHERE task_id = ? AND recipient_id = ? AND kind = 'task' AND state IN ('queued', 'delivering', 'gated'))",
+                params![task.id, assignee], |row| row.get::<_, bool>(0),
+            )?;
+            if feature_words || notes_waiting(store, assignee, task.id)? {
                 return Err(LedgerError::refused_with(
                     "words-on-their-way",
                     format!(
@@ -811,6 +815,9 @@ pub(crate) fn reopen_task(
         require_result_received(store, &task, by)?;
         // Nothing goes into a copy while an accept is bringing its work in.
         crate::copies::require_not_held(store, &task)?;
+        if crate::features::is_feature(store, task.id)? {
+            return reopen_feature(store, &task, &author, body);
+        }
         // A task under a feature is sent back only while the feature takes work.
         if let Some(feature) = task.feature_id {
             let feature = task_row_by_id(store, feature)?;
@@ -868,6 +875,65 @@ pub(crate) fn reopen_task(
             withdrawn: Vec::new(),
             landing: Vec::new(),
         })
+    })
+}
+
+/// Send a feature's defect to its owner in the caller's write transaction.
+pub(crate) fn reopen_feature(
+    store: &mut Store,
+    task: &TaskRow,
+    author: &crate::views::ParticipantRow,
+    body: &str,
+) -> Result<TaskMoved, LedgerError> {
+    let owner = store.participant_of(task.assignee_id)?;
+    require_active(&owner)?;
+    if task.state != "working" {
+        require_result_received(store, task, &author.handle)?;
+        crate::copies::require_not_held(store, task)?;
+        if task.state == "done" {
+            crate::queue::withdraw_gated_for_reopen(
+                store,
+                task.id,
+                owner.id,
+                &format!("sent back by @{}", author.handle),
+            )?;
+        } else {
+            withdraw_gated(store, task.id, &format!("sent back by @{}", author.handle))?;
+        }
+        let kept = crate::features::keeps_the_overseers(store, task, &author.handle)?;
+        let reason = "was sent back";
+        withdraw_result(store, task, reason, kept)?;
+    }
+    let words = if task.requester_id != owner.id {
+        carrier_body(store, task, owner.id, body)?
+    } else {
+        body.to_owned()
+    };
+    let message_id = queue(
+        store,
+        task.project_id,
+        &Queued {
+            to: owner.id,
+            from: Some(author.id),
+            kind: "task",
+            task_id: Some(task.id),
+            body: &words,
+            ..Queued::default()
+        },
+    )?;
+    fold(store, task, owner.id, message_id)?;
+    if task.state != "working" {
+        store.move_task(
+            task,
+            "working",
+            json!({ "by": author.handle, "message": message_id }),
+        )?;
+    }
+    Ok(TaskMoved {
+        task: task_by_id(store, task.id)?,
+        message: store.message(message_id)?,
+        withdrawn: Vec::new(),
+        landing: Vec::new(),
     })
 }
 
@@ -1464,7 +1530,12 @@ fn fail(
             shut_tracked_doors(store, &task, window)?;
         }
         release_ready(store, project_id)?;
-        let requester = store.participant_row(task.requester_id)?;
+        let is_feature = crate::features::is_feature(store, task.id)?;
+        let requester = if is_feature {
+            crate::features::overseer_of(store, &task)?
+        } else {
+            store.participant_row(task.requester_id)?
+        };
         let failed = |waiting: String| {
             format!(
                 "T-{number} failed: {reason}{waiting}.{}",
@@ -1473,7 +1544,12 @@ fn fail(
         };
         if given_up {
             told.tell_each(store, &task, &[&requester.handle], |teller| {
-                failed(told.waiting_for_the_reopen(Some(teller)))
+                let waiting = told.waiting_for_the_reopen(Some(teller));
+                if is_feature {
+                    format!("T-{number} failed: {reason}{waiting}.")
+                } else {
+                    failed(waiting)
+                }
             })?;
         } else {
             // A reopening carries none of them.

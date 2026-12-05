@@ -11,7 +11,7 @@ use cf_engine::runtime::begin;
 use cf_engine::Dispatcher;
 
 use crate::api::context::{
-    Accepting, CopiesBecause, Counting, Finishing, Landing, Opening, Step, Stepped,
+    Accepting, Checking, CopiesBecause, Counting, Finishing, Landing, Opening, Step, Stepped,
 };
 use crate::seams::DaemonSpawn;
 
@@ -31,6 +31,26 @@ pub(super) fn of(engine: &Rc<OnceCell<Rc<Dispatcher>>>, spawn: &Rc<DaemonSpawn>)
             };
             let begun = begin(&*spawn, async move {
                 engine.finish_task(project, number, &by).await
+            })
+            .await;
+            begun.await.map_err(|failed| failed.refusal())
+        })
+    })
+}
+
+pub(super) fn checking(
+    engine: &Rc<OnceCell<Rc<Dispatcher>>>,
+    spawn: &Rc<DaemonSpawn>,
+) -> Rc<Checking> {
+    let (engine, spawn) = (Rc::clone(engine), Rc::clone(spawn));
+    Rc::new(move |project, number, commit, check| {
+        let (engine, spawn) = (engine.get().cloned(), Rc::clone(&spawn));
+        Box::pin(async move {
+            let Some(engine) = engine else {
+                return Err(starting());
+            };
+            let begun = begin(&*spawn, async move {
+                engine.check_feature(project, number, commit, check).await
             })
             .await;
             begun.await.map_err(|failed| failed.refusal())
