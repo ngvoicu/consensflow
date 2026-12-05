@@ -19,6 +19,7 @@ use crate::testing::Context;
 /// A note to the chief as the ledger would show it, saying `body`.
 fn note(sender: Option<&str>, kind: &str, body: String) -> MessageView {
     MessageView {
+        role: false,
         id: 4242,
         project_id: 1,
         recipient: "chief".to_owned(),

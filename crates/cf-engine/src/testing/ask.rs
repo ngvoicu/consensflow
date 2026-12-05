@@ -80,6 +80,7 @@ fn cut_note(question: &Value) -> Result<Value, String> {
     };
     // The note as the ledger writes it: from ConsensFlow, on the member's task.
     let note = MessageView {
+        role: false,
         id,
         project_id: 0,
         recipient: String::new(),
@@ -157,6 +158,7 @@ fn ours_of(question: &Value) -> Result<Value, String> {
 fn pasted(message: &Value) -> Result<MessageView, String> {
     let text = |name: &str| message.get(name).and_then(Value::as_str).map(str::to_owned);
     Ok(MessageView {
+        role: false,
         id: message
             .get("id")
             .and_then(Value::as_i64)

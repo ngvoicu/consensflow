@@ -105,6 +105,30 @@ impl Dispatcher {
             .staff_rules
             .as_deref()
             .filter(|_| !works_with_own_hands(project, participant));
+        let instructions = if participant.seat().is_member() {
+            let task = self.seams.ledger.borrow().task_given(participant.id)?;
+            let lead = task.as_ref().and_then(|task| {
+                project
+                    .participants
+                    .iter()
+                    .find(|p| {
+                        p.handle == task.task.requester && p.left_at.is_none() && p.lead.is_some()
+                    })
+                    .map(|p| p.handle.as_str())
+            });
+            let own_copy = task.as_ref().is_some_and(|task| task.task.copy.is_some());
+            let instructions = crate::roles::with_member_task(instructions, lead, own_copy);
+            if participant.role == "integrator"
+                && task.as_ref().is_some_and(|task| task.task.under.is_some())
+            {
+                crate::roles::with_feature_integrator(instructions, own_copy)
+                    .map_err(|cause| EngineError::said("no-role-text", cause.to_string()))?
+            } else {
+                instructions
+            }
+        } else {
+            instructions
+        };
         let instructions = with_staff_rules(instructions, &participant.role, rules);
         Ok(RoleText {
             specs,

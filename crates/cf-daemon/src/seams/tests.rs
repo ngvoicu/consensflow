@@ -733,18 +733,19 @@ fn a_lead_is_given_its_own_text_with_its_scope_and_the_leads_beside_it_and_never
         "{text}"
     );
     assert_ne!(text, chief);
-    // The chief's text is what it is with leads in the project.
-    assert_eq!(
-        chief,
-        texts
-            .instructions(
-                participant(&scene.project, "chief"),
-                &scene.project,
-                &held(&scene.project),
-                None
-            )
-            .unwrap()
-    );
+    assert!(chief.contains("@lead-1"), "{chief}");
+    assert!(chief.contains("the billing service"), "{chief}");
+    assert!(chief.contains("feature check"), "{chief}");
+    assert!(!chief.contains("the docs"), "{chief}");
+    for forbidden in [
+        "ask @chief",
+        "tell @chief",
+        "ask @lead-",
+        "tell @lead-",
+        "ask T-",
+    ] {
+        assert!(!chief.contains(forbidden), "{forbidden}: {chief}");
+    }
 }
 
 #[test]
@@ -772,6 +773,115 @@ fn a_lead_is_given_no_specs_and_no_own_hands_text_whatever_the_project_says() {
 }
 
 #[test]
+fn lead_modes_are_independent_and_the_chiefs_roster_reflects_them() {
+    let scene = scene();
+    let texts = RoleTexts::new(Env::default(), "/bundle/bin/cf".to_owned());
+    let mut project = scene.project.clone();
+    let first = lead_of(&scene, 91, "lead-1", &"🐝".repeat(5_000));
+    let second = lead_of(&scene, 92, "lead-2", "mobile");
+    project.participants.extend([first.clone(), second.clone()]);
+    let render = |project: &ProjectView, who: &ParticipantView| {
+        texts
+            .instructions(who, project, &held(project), None)
+            .unwrap()
+    };
+    let lead2_before = render(&project, &second);
+    let chief_before = render(&project, participant(&project, "chief"));
+    let mut hands = first.clone();
+    hands.lead.as_mut().unwrap().own_hands = true;
+    project
+        .participants
+        .iter_mut()
+        .find(|p| p.id == first.id)
+        .unwrap()
+        .lead = hands.lead.clone();
+    let chief_after = render(&project, participant(&project, "chief"));
+    assert!(chief_before.contains("own hands: off"));
+    assert!(chief_after.contains("own hands: on"));
+    assert!(chief_after.contains("full scope:"));
+    assert!(!chief_after.contains(&"🐝".repeat(301)));
+    assert_ne!(render(&project, &first), render(&project, &hands));
+    assert_eq!(render(&project, &second), lead2_before);
+    let own_lead = render(&project, &hands);
+    project.own_hands = true;
+    assert_eq!(render(&project, &hands), own_lead);
+    assert_ne!(
+        render(&project, participant(&project, "chief")),
+        chief_after
+    );
+}
+
+#[test]
+fn a_chief_with_no_leads_keeps_its_role_text_byte_for_byte_in_both_modes() {
+    let scene = scene();
+    let env = Env::default();
+    let texts = RoleTexts::new(env.clone(), "/bundle/bin/cf".to_owned());
+    for own_hands in [false, true] {
+        let mut project = scene.project.clone();
+        project.own_hands = own_hands;
+        let chief = participant(&project, "chief");
+        let expected = cf_engine::roles::role_instructions_holding(
+            &env,
+            "chief",
+            &cf_engine::roles::staff_of(&project),
+            &held(&project),
+            &texts.cf(chief),
+            None,
+            own_hands,
+        )
+        .unwrap();
+        assert_eq!(
+            texts
+                .instructions(chief, &project, &held(&project), None)
+                .unwrap(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn chief_with_leads_matches_its_mode_goldens() {
+    let scene = scene();
+    let texts = RoleTexts::new(Env::default(), "/bundle/bin/cf".to_owned()).on_windows(false);
+    for own_hands in [false, true] {
+        for count in [1, 3] {
+            let mut project = scene.project.clone();
+            project.own_hands = own_hands;
+            for n in 1..=count {
+                let mut lead = lead_of(&scene, 90 + n, &format!("lead-{n}"), &format!("scope {n}"));
+                lead.lead.as_mut().unwrap().own_hands = n == 2;
+                project.participants.push(lead);
+            }
+            let text = texts
+                .instructions(
+                    participant(&project, "chief"),
+                    &project,
+                    &held(&project),
+                    None,
+                )
+                .unwrap();
+            for forbidden in [
+                "ask @chief",
+                "tell @chief",
+                "ask @lead-",
+                "tell @lead-",
+                "ask T-",
+            ] {
+                assert!(!text.contains(forbidden), "{forbidden}: {text}");
+            }
+            let mode = if own_hands { "hands" } else { "plain" };
+            let path = format!(
+                "{}/tests/goldens/lead-chief/{mode}-{count}.md",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            let expected =
+                std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("missing {path}"));
+            assert_eq!(text, expected, "{path}");
+        }
+    }
+}
+
+#[test]
 fn a_row_with_the_role_lead_and_nothing_a_lead_has_is_given_no_text() {
     let scene = scene();
     let texts = RoleTexts::new(Env::default(), "/bundle/bin/cf".to_owned());
@@ -788,7 +898,7 @@ fn a_row_with_the_role_lead_and_nothing_a_lead_has_is_given_no_text() {
 }
 
 /// The most a lead's text can be made of here: three leads whose scopes are as long as the
-/// ledger takes, in characters of four bytes, a member in every role, the most rules in the
+/// text carries, in characters of four bytes, a member in every role, the most rules in the
 /// bytes JSON makes longest, and Windows' longer `cf`. Every one of the three opens through
 /// each harness's real adapter, and what Muse Code is given fits its hooks.
 #[test]
@@ -822,7 +932,7 @@ fn three_leads_with_the_longest_scopes_each_open_on_all_five_harnesses() {
             )
             .unwrap();
     }
-    let longest = "\u{1f41d}".repeat(cf_ledger::MOST_SCOPE_CHARS);
+    let longest = "\u{1f41d}".repeat(5_000);
     for _ in 0..cf_ledger::MOST_LEADS {
         ledger
             .add_lead(
@@ -894,6 +1004,8 @@ fn three_leads_with_the_longest_scopes_each_open_on_all_five_harnesses() {
             &lead.role,
             Some(&rules),
         );
+        assert_eq!(text.matches("full scope:").count(), 3, "{}", lead.handle);
+        assert!(!text.contains(&"🐝".repeat(301)), "{}", lead.handle);
         let hooks = parts(&text).len();
         println!(
             "@{}: {} bytes, {hooks} of {MOST_PARTS} Muse hooks",

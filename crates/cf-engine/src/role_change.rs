@@ -311,19 +311,19 @@ pub(crate) fn body_of(instructions: &str, cf: &CfWord) -> String {
 /// read` prints it in one piece; else the one that says in how many parts it prints it and
 /// to read them all. The count is taken of the note with that opening in it, whose words
 /// move where the parts are cut, until the opening says the count of its own note.
-fn note_of(telling: Telling, instructions: &str, cf: &CfWord) -> String {
+fn note_of(telling: Telling, instructions: &str, _cf: &CfWord) -> String {
     let note = format!("{}\n\n{instructions}", telling.whole());
     if fits_whole(&note) {
         return note;
     }
     let note = format!("{}\n\n{instructions}", telling.in_part());
-    let mut parts = role_parts(&cf.in_text(&note)).len();
+    let mut parts = role_parts(&note).len();
     if parts == 1 {
         return note;
     }
     loop {
         let note = format!("{}\n\n{instructions}", telling.in_parts(parts));
-        let counted = role_parts(&cf.in_text(&note)).len();
+        let counted = role_parts(&note).len();
         // A count that moves its own cut by a digit settles at the larger.
         if counted <= parts {
             return note;

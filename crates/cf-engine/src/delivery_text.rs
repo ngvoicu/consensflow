@@ -198,7 +198,7 @@ fn words_of<'a>(
 /// The words of `row`, its commands started by `cf` where ConsensFlow wrote them
 /// (`sender` none), as they are where a participant did.
 fn body_of<'a>(row: &'a MessageView, cf: &CfWord) -> Cow<'a, str> {
-    if row.sender.is_none() {
+    if row.sender.is_none() && !row.role {
         cf.in_text(&row.body)
     } else {
         Cow::Borrowed(row.body.as_str())
@@ -605,6 +605,7 @@ mod tests {
     /// A message to the chief saying `body`, from ConsensFlow.
     fn message(id: i64, task: Option<i64>, body: String) -> MessageView {
         MessageView {
+            role: false,
             id,
             project_id: 1,
             recipient: "chief".to_owned(),

@@ -336,7 +336,11 @@ fn inbox(rest: &[String], board: &Board) -> Result<Said, Failure> {
         let role = answer.value().get("role") == Some(&Value::Bool(true));
         let message = answer.take("message")?;
         let line = message_line(&message);
-        let body = printed_body(&message, board.cf());
+        let body = if role {
+            js::text(message.get("body")).into_owned()
+        } else {
+            printed_body(&message, board.cf())
+        };
         // A role is printed in the parts it is read whole in; any other message, and a role
         // that is read whole in one, in one piece, as it always was.
         let (text, parts) = if role {
@@ -417,21 +421,21 @@ fn send_note(board: &Board, what: String, human: bool) -> Result<Said, Failure> 
 }
 
 /// The daemon identifies the bearer token's participant, not an environment hint.
-fn caller_is_chief(board: &Board) -> Result<bool, Failure> {
+fn caller_seat(board: &Board) -> Result<cf_proto::seat::Seat, Failure> {
     let answer = board.get("/api/whoami")?;
     let role = answer
         .part("participant")?
         .get("role")
         .and_then(Value::as_str)
         .ok_or_else(|| answer.lacks("participant.role"))?;
-    let seat = cf_proto::seat::Seat::parse(role);
-    if seat.is_some_and(cf_proto::seat::Seat::coordinates) {
-        Ok(true)
-    } else if seat.is_some_and(cf_proto::seat::Seat::is_member) {
-        Ok(false)
-    } else {
-        Err(answer.lacks("known participant.role").into())
+    match cf_proto::seat::Seat::parse(role) {
+        Some(seat) if seat.coordinates() || seat.is_member() => Ok(seat),
+        _ => Err(answer.lacks("known participant.role").into()),
     }
+}
+
+fn caller_is_chief(board: &Board) -> Result<bool, Failure> {
+    Ok(caller_seat(board)?.coordinates())
 }
 
 fn ask(
@@ -481,7 +485,8 @@ fn tell(
         return Ok(help_of(&["tell"]));
     }
     board.require_writes()?;
-    if !caller_is_chief(board)? {
+    let seat = caller_seat(board)?;
+    if !seat.coordinates() {
         // A lone "T-3" (or "3") is itself valid text, as it was for a note.
         if number.is_some() && rest.len() > 1 {
             return Err(Failure::Usage(
@@ -494,8 +499,14 @@ fn tell(
         )?;
         return send_note(board, what, false);
     }
-    let number = number
-        .ok_or_else(|| Failure::Usage("the chief names the task: cf tell T-3 \"…\"".into()))?;
+    let number = number.ok_or_else(|| {
+        let words = if seat.is_chief() {
+            "the chief names the task: cf tell T-3 \"…\""
+        } else {
+            "name the task: cf tell T-3 \"…\""
+        };
+        Failure::Usage(words.into())
+    })?;
     let what = require_text(
         brief::brief_of(&chief_words, given, input)?,
         "cf tell T-<n> \"what to put to its window now\"",
@@ -581,6 +592,12 @@ fn staff(rest: &[String], board: &Board) -> Result<Said, Failure> {
         return Ok(help_of(&["staff"]));
     }
     let mut answer = board.get("/api/staff")?;
+    let leads = answer
+        .value()
+        .get("leads")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     let own_hands = answer.value().get("ownHands").and_then(Value::as_bool) == Some(true);
     let slots = slot_lines(
         answer
@@ -676,7 +693,30 @@ fn staff(rest: &[String], board: &Board) -> Result<Said, Failure> {
     } else {
         text
     };
-    Ok(Said::new(members, text))
+    if leads.is_empty() {
+        Ok(Said::new(members, text))
+    } else {
+        let rows = leads
+            .iter()
+            .map(|lead| {
+                format!(
+                    "@{}: {} · own hands: {}",
+                    js::text(lead.get("handle")),
+                    js::text(lead.get("scope")),
+                    if lead.get("ownHands").and_then(Value::as_bool) == Some(true) {
+                        "on"
+                    } else {
+                        "off"
+                    }
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        Ok(Said::new(
+            json!({ "members": members, "leads": leads }),
+            format!("{text}\nLeads:\n{rows}"),
+        ))
+    }
 }
 
 /// A live hold from the API, using only the closed, validated account-refusal form.

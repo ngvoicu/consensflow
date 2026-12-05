@@ -118,6 +118,7 @@ pub fn message(
     body: &str,
 ) -> MessageView {
     MessageView {
+        role: false,
         id,
         project_id: 1,
         recipient: "chief".to_owned(),

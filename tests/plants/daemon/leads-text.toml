@@ -20,13 +20,13 @@ find = "if !participant.seat().is_chief() {"
 replace = "if !participant.seat().coordinates() {"
 
 [[plant]]
-name = "leads text: a lead is given the integrator's line and paragraph"
-meant = "a_lead_is_given_less_than_the_chief_and_nothing_the_chief_alone_says"
-runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "text", "lead::"]]
+name = "leads text: a lead cannot use the integrator"
+meant = "a_lead_can_use_an_integrator"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "text", "a_lead_can_use_an_integrator"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/roles.rs"
-find = "const NOT_A_LEADS: [&str; 1] = [\"integrator\"];"
-replace = "const NOT_A_LEADS: [&str; 1] = [\"nobody\"];"
+find = "const NOT_A_LEADS: [&str; 0] = [];"
+replace = "const NOT_A_LEADS: [&str; 1] = [\"integrator\"];"
 
 [[plant]]
 name = "leads text: a lead is given the chief's history line"
@@ -62,7 +62,7 @@ runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "text", "lea
 [[plant.edit]]
 file = "crates/cf-engine/src/roles.rs"
 find = "    member::fill(&template, |slot| match slot {"
-replace = "    let template = template\n        .replacen(\"{{scope}}\", scope, 1)\n        .replacen(\"{{others}}\", &others, 1);\n    member::fill(&template, |slot| match slot {"
+replace = "    let template = template\n        .replacen(\"{{scope}}\", &scope, 1)\n        .replacen(\"{{others}}\", &others, 1);\n    member::fill(&template, |slot| match slot {"
 
 [[plant]]
 name = "leads text: claude opens a lead's window as a member's"
@@ -122,7 +122,7 @@ replace = ".filter(|_| !(participant.seat().coordinates() && project.own_hands))
 
 [[plant]]
 name = "leads text: a lead's role news is the chief's section"
-meant = "a_lead_s_role_news_leaves_the_integrator_out_and_keeps_its_own_words"
+meant = "a_lead_s_role_news_includes_the_integrator_and_keeps_its_own_words"
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_texts::"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/role_news.rs"
@@ -130,27 +130,18 @@ find = "let section = if participant.lead.is_some() {"
 replace = "let section = if participant.lead.is_some() && participant.lead.is_none() {"
 
 [[plant]]
-name = "leads text: a lead is told of the integrator as a role gained"
-meant = "a_lead_s_role_news_leaves_the_integrator_out_and_keeps_its_own_words"
-runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_texts::"]]
+name = "leads text: a long scope is not cut in role text"
+meant = "long_scopes_are_cut_on_character_boundaries_in_each_lead_text"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "text", "long_scopes_are_cut_on_character_boundaries_in_each_lead_text"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/roles.rs"
-find = "        held.retain(|role| !NOT_A_LEADS.contains(role));"
-replace = "        held.retain(|_| true);"
-
-[[plant]]
-name = "leads text: a lead's scope has no limit"
-meant = "a_scope_is_at_most_300_characters_counted_after_trimming"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "leads_ledger", "a_scope_is_at_most"]]
-[[plant.edit]]
-file = "crates/cf-ledger/src/leads.rs"
-find = "if scope.chars().count() > MOST_SCOPE_CHARS {"
-replace = "if scope.chars().count() > MOST_SCOPE_CHARS * 1000 {"
+find = "match scope.char_indices().nth(300) {"
+replace = "match scope.char_indices().nth(10000) {"
 
 [[plant]]
 name = "leads text: a lead's scope is stored with its padding"
-meant = "a_scope_is_at_most_300_characters_counted_after_trimming"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "leads_ledger", "a_scope_is_at_most"]]
+meant = "a_long_scope_is_stored_whole_after_trimming"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "leads_ledger", "a_long_scope_is_stored_whole_after_trimming"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/leads.rs"
 find = "params![added.id, scope, i64::from(lead.own_hands)],"
@@ -191,3 +182,129 @@ runs = [["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "muse::adapt
 file = "crates/cf-harness/src/muse/adapter.rs"
 find = "            if launch.seat().is_member() {"
 replace = "            if launch.seat().is_member() || launch.handle != \"chief\" {"
+
+[[plant]]
+name = "leads text: the guide refuses a lead"
+meant = "a_lead_gets_its_own_guide_in_each_working_mode"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "a_lead_gets_its_own_guide_in_each_working_mode"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/guide.rs"
+find = "if let Some(lead) = &caller.participant.lead {"
+replace = "if let Some(lead) = &caller.participant.lead.clone().filter(|_| false) {"
+
+[[plant]]
+name = "leads text: a lead uses the chief working mode"
+meant = "lead_modes_are_independent_and_the_chiefs_roster_reflects_them"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "lead_modes_are_independent_and_the_chiefs_roster_reflects_them"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/seams.rs"
+find = "cf_ledger::works_with_own_hands(project, participant),"
+replace = "project.own_hands,"
+
+[[plant]]
+name = "leads text: the chief gets a section without leads"
+meant = "a_chief_with_no_leads_keeps_its_role_text_byte_for_byte_in_both_modes"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "a_chief_with_no_leads_keeps_its_role_text_byte_for_byte_in_both_modes"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/roles.rs"
+find = "    if leads.is_empty() {"
+replace = "    if leads.is_empty() && false {"
+
+[[plant]]
+name = "leads text: staff omits the lead roster"
+meant = "staff_returns_each_leads_scope_whole"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "staff_returns_each_leads_scope_whole"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/staff.rs"
+find = '        answer["leads"] = json!(leads);'
+replace = '        answer["leads"] = json!([]);'
+
+[[plant]]
+name = "leads text: the member note refusal names only the chief"
+meant = "a_member_with_leads_is_told_a_coordinator_can_note_the_human"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "a_member_with_leads_is_told_a_coordinator_can_note_the_human"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/notes.rs"
+find = '            "a coordinator"'
+replace = '            "the chief"'
+
+[[plant]]
+name = "leads text: the chief is not told a lead switched mode"
+meant = "a_leads_switch_tells_it_and_the_chief_but_not_its_sibling"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_leads_switch_tells_it_and_the_chief_but_not_its_sibling"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/role_news.rs"
+find = '            let hands = if participant.seat().is_chief() {'
+replace = '            let hands = if participant.seat().is_chief() && false {'
+
+[[plant]]
+name = "leads text: the member loses its lead giver"
+meant = "member_task_goldens_cover_giver_and_copy_on_each_harness"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "text", "member_task_goldens_cover_giver_and_copy_on_each_harness"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/roles.rs"
+find = "    if let Some(lead) = lead {"
+replace = "    if let Some(lead) = lead.filter(|_| false) {"
+
+[[plant]]
+name = "leads text: the copy sentence is missing"
+meant = "member_task_goldens_cover_giver_and_copy_on_each_harness"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "text", "member_task_goldens_cover_giver_and_copy_on_each_harness"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/roles.rs"
+find = "    if has_copy {"
+replace = "    if has_copy && false {"
+
+[[plant]]
+name = "leads text: the feature copy is treated as an integrator's own"
+meant = "a_leads_integrator_in_the_feature_copy_is_not_told_it_is_the_tasks_copy"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_leads_integrator_in_the_feature_copy_is_not_told_it_is_the_tasks_copy"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/specs.rs"
+find = "            let own_copy = task.as_ref().is_some_and(|task| task.task.copy.is_some());"
+replace = "            let own_copy = participant.copy.is_some();"
+
+[[plant]]
+name = "leads text: the ledger sends a lead to the chiefs terminal"
+meant = "a_lead_asked_to_question_the_human_is_sent_to_its_own_terminal"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "a_lead_asked_to_question_the_human_is_sent_to_its_own_terminal"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages.rs"
+find = "asker.seat().coordinates() && !asker.seat().is_chief()"
+replace = "asker.seat().coordinates() && !asker.seat().is_chief() && false"
+
+[[plant]]
+name = "leads text: role delivery rewrites human scope"
+meant = "a_role_note_preserves_literal_cf_in_human_words_at_delivery"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_role_note_preserves_literal_cf_in_human_words_at_delivery"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/delivery_text.rs"
+find = "if row.sender.is_none() && !row.role {"
+replace = "if row.sender.is_none() {"
+
+[[plant]]
+name = "leads text: scope suffix does not cause coordinator news"
+meant = "suffix_only_scope_changes_are_detected"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "suffix_only_scope_changes_are_detected"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/role_news.rs"
+find = "leads.push((p.handle.clone(), lead.scope.clone(), hands));"
+replace = "leads.push((p.handle.clone(), lead.scope.chars().take(300).collect(), hands));"
+
+[[plant]]
+name = "leads text: feature integrator receives no feature instruction"
+meant = "under_a_feature_a_writer_starts_from_the_features_branch_and_the_rest_work_in_its_folder"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "under_a_feature_a_writer_starts_from_the_features_branch_and_the_rest_work_in_its_folder"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/specs.rs"
+find = '            if participant.role == "integrator"'
+replace = '            if participant.role == "integrator" && false'
+
+[[plant]]
+name = "leads text: feature integrator assigned a copy is told to use the feature worktree"
+meant = "a_feature_integrator_assigned_a_workers_copy_prepares_that_copy"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_feature_integrator_assigned_a_workers_copy_prepares_that_copy"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/specs.rs"
+find = "crate::roles::with_feature_integrator(instructions, own_copy)"
+replace = "crate::roles::with_feature_integrator(instructions, false)"

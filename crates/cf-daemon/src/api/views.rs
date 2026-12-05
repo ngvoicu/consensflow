@@ -171,6 +171,7 @@ mod tests {
 
     fn message(body: &str) -> MessageView {
         MessageView {
+            role: false,
             id: 12,
             project_id: 1,
             recipient: "chief".to_owned(),

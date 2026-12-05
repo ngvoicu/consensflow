@@ -1413,6 +1413,24 @@ fn staff_says_when_the_chief_works_with_its_own_hands() {
 }
 
 #[test]
+fn staff_prints_a_leads_scope_whole() {
+    let scope = "🐝".repeat(5_000);
+    let ran = cf(
+        &["staff"],
+        vec![reply(
+            200,
+            json!({"members": [], "leads": [{"handle": "lead-1", "scope": scope, "ownHands": true}]}),
+        )],
+    );
+    assert_eq!(ran.code.unwrap(), 0);
+    assert!(
+        ran.out.contains(&format!("@lead-1: {scope}")),
+        "{}",
+        ran.out
+    );
+}
+
+#[test]
 fn the_staff_says_a_tier_for_a_member_that_has_one_and_none_for_an_image_designer() {
     let members = json!({ "members": [
         { "handle": "claude-opus-5-5-high", "role": "worker", "roles": ["worker"], "tier": "standard",

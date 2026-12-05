@@ -264,6 +264,12 @@ fn a_session_comes_back_to_its_copy_at_a_resume_and_a_restart() {
     let folder = world.folder(number);
     assert!(folder.starts_with(&world.root), "a copy: {folder:?}");
     let handle = world.session(number);
+    let prepared = world.prepared(&handle);
+    let instructions = prepared["instructions"].as_str().unwrap();
+    assert!(
+        instructions.contains("never push or merge unless the brief says"),
+        "{instructions}"
+    );
     world.context.close_project(world.project.id).unwrap();
     world.context.resume_project(world.project.id).unwrap();
     world.pass();
@@ -826,6 +832,15 @@ fn under_a_feature_a_writer_starts_from_the_features_branch_and_the_rest_work_in
     let integrator = world.under("integrator", feature, &[]);
     world.pass();
     let features = world.folder(integrator);
+    let instructions = world.prepared(&world.session(integrator))["instructions"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(instructions.contains("feature's owner"), "{instructions}");
+    assert!(
+        instructions.contains("Do not land on the main branch"),
+        "{instructions}"
+    );
     assert_eq!(branch(&features), format!("cf/T-{feature}"));
     assert_eq!(head(&features), head(&world.repo));
     // The feature moves on; a writer's copy starts from where its branch is now.
@@ -845,6 +860,51 @@ fn under_a_feature_a_writer_starts_from_the_features_branch_and_the_rest_work_in
         "a reviewer reads the feature's folder"
     );
     assert_eq!(head(&world.repo), git(&world.repo, &["rev-parse", "main"]));
+    world.context.close();
+}
+
+#[test]
+fn a_feature_integrator_assigned_a_workers_copy_prepares_that_copy() {
+    let world = world();
+    let feature = world.feature();
+    let worker = world.under("worker", feature, &[]);
+    world.pass();
+    let number = world
+        .context
+        .create_task(
+            world.project.id,
+            NewTask {
+                from: "chief".to_owned(),
+                feature: Some(feature),
+                of: Some(worker),
+                pool: Some("integrator".to_owned()),
+                tier: Some("standard".to_owned()),
+                body: "Prepare the work".to_owned(),
+                ..NewTask::default()
+            },
+        )
+        .task
+        .number;
+    world.pass();
+    assert_eq!(world.folder(number), world.folder(worker));
+    let launch = world.prepared(&world.session(number));
+    let instructions = launch["instructions"].as_str().unwrap();
+    assert!(
+        !instructions.contains("work in the feature's worktree"),
+        "{instructions}"
+    );
+    assert!(
+        instructions.contains("copy's folder on its branch"),
+        "{instructions}"
+    );
+    assert!(
+        instructions.contains("Do not land on the main branch"),
+        "{instructions}"
+    );
+    assert!(
+        instructions.contains("the feature's owner looks and lands it"),
+        "{instructions}"
+    );
     world.context.close();
 }
 
@@ -2187,6 +2247,145 @@ fn a_handed_features_first_delivery_names_its_folder_where_the_lead_changes_its_
             .iter()
             .any(|text| text.contains(&format!("T-{second}'s folder is "))),
         "{given:?}"
+    );
+    world.context.close();
+}
+
+#[test]
+fn a_leads_worker_is_told_who_gave_the_task_and_of_its_copy() {
+    let world = world();
+    let (lead, feature) = world.hand();
+    world.pass();
+    let number = world
+        .context
+        .create_task(
+            world.project.id,
+            NewTask {
+                from: lead.clone(),
+                feature: Some(feature),
+                pool: Some("worker".to_owned()),
+                tier: Some("standard".to_owned()),
+                body: "Build it".to_owned(),
+                ..NewTask::default()
+            },
+        )
+        .task
+        .number;
+    world.pass();
+    let handle = world.session(number);
+    let prepared = world.prepared(&handle);
+    let text = prepared["instructions"].as_str().unwrap();
+    assert!(text.contains(&format!("@{lead} gave this task")), "{text}");
+    assert!(
+        text.contains(&format!("means @{lead} for this task")),
+        "{text}"
+    );
+    assert!(
+        text.contains("never push or merge unless the brief says"),
+        "{text}"
+    );
+    world.context.host.exits_showing(Some(0), None, None);
+    let check = |handle: &str| {
+        let prepared = world.prepared(handle);
+        let text = prepared["instructions"].as_str().unwrap();
+        assert!(text.contains(&format!("@{lead} gave this task")), "{text}");
+        assert!(
+            text.contains("never push or merge unless the brief says"),
+            "{text}"
+        );
+    };
+    world
+        .context
+        .ledger
+        .borrow_mut()
+        .pause_task(world.project.id, number, Some(&lead), None)
+        .unwrap();
+    world.pass();
+    world.context.exit(&handle);
+    let before_resume = world.context.adapter.prepared().len();
+    world
+        .context
+        .ledger
+        .borrow_mut()
+        .resume_task(world.project.id, number, Some(&lead), "Carry on")
+        .unwrap();
+    world.pass();
+    assert!(world.context.adapter.prepared()[before_resume..]
+        .iter()
+        .any(|launch| launch["participant"]["handle"] == handle));
+    check(&handle);
+    world.context.adapter.answer(&handle, "Done");
+    world.pass();
+    world
+        .context
+        .accept_task(world.project.id, number, &lead, None)
+        .unwrap();
+    world.pass();
+    let before_follow_up = world.context.adapter.prepared().len();
+    let follow_up = world
+        .context
+        .create_task(
+            world.project.id,
+            NewTask {
+                from: lead.clone(),
+                after: Some(number),
+                body: "And more".to_owned(),
+                ..NewTask::default()
+            },
+        )
+        .task
+        .number;
+    world.pass();
+    let followed = world.session(follow_up);
+    assert!(world.context.adapter.prepared()[before_follow_up..]
+        .iter()
+        .any(|launch| launch["participant"]["handle"] == followed));
+    check(&followed);
+    world.context.adapter.answer(&followed, "More done");
+    world.pass();
+    let before_reopen = world.context.adapter.prepared().len();
+    world
+        .context
+        .ledger
+        .borrow_mut()
+        .reopen_task(world.project.id, follow_up, &lead, "Once more")
+        .unwrap();
+    world.pass();
+    assert!(world.context.adapter.prepared()[before_reopen..]
+        .iter()
+        .any(|launch| launch["participant"]["handle"] == followed));
+    check(&followed);
+    world.context.close();
+}
+
+#[test]
+fn a_leads_integrator_in_the_feature_copy_is_not_told_it_is_the_tasks_copy() {
+    let world = world();
+    let (lead, feature) = world.hand();
+    world.pass();
+    let number = world
+        .context
+        .create_task(
+            world.project.id,
+            NewTask {
+                from: lead.clone(),
+                feature: Some(feature),
+                pool: Some("integrator".to_owned()),
+                tier: Some("standard".to_owned()),
+                body: "Prepare the landing".to_owned(),
+                ..NewTask::default()
+            },
+        )
+        .task
+        .number;
+    world.pass();
+    let handle = world.session(number);
+    let prepared = world.prepared(&handle);
+    let text = prepared["instructions"].as_str().unwrap();
+    assert!(text.contains(&format!("@{lead} gave this task")), "{text}");
+    assert!(
+        !text.contains("never push or merge unless the brief says"),
+        "{text}"
     );
     world.context.close();
 }

@@ -751,18 +751,19 @@ pub(crate) fn receive_read_part(
 }
 
 /// Part `part` of `of` of `message`, a role to its recipient, printed by `cf inbox read` in
-/// the window whose `cf` is `cf`: refused where that is not the count of parts `cf` prints
-/// it in there, else logged and the role told if it was read ([`told_if_read`]). 1 where it
+/// the window whose `cf` is `cf`: the stored body is already rendered for that window.
+/// Refused where that is not the count of parts `cf` prints, else logged and the role told
+/// if it was read ([`told_if_read`]). 1 where it
 /// was, else 0.
 fn read_part(
     store: &mut Store,
     message: &MessageView,
     part: usize,
     of: usize,
-    cf: &CfWord,
+    _cf: &CfWord,
 ) -> Result<usize, LedgerError> {
     let id = message.id;
-    let counted = role_parts(&cf.in_text(&message.body)).len();
+    let counted = role_parts(&message.body).len();
     if of != counted {
         let parts = if counted == 1 { "part" } else { "parts" };
         return Err(LedgerError::refused_with(

@@ -79,6 +79,37 @@ fn asks_its_giver(w: &mut World, session: &str, task: i64, words: &str) -> cf_le
 }
 
 #[test]
+fn a_lead_asked_to_question_the_human_is_sent_to_its_own_terminal() {
+    let mut w = world();
+    let lead = with_a_lead(&mut w);
+    for (from, expected) in [
+        (
+            lead.as_str(),
+            "the human is asked in your terminal, not on the board",
+        ),
+        (
+            "chief",
+            "the human is asked in the chief's terminal, not on the board",
+        ),
+    ] {
+        let error = w
+            .ledger
+            .ask_to(
+                w.project,
+                &NewQuestion {
+                    from: Some(from.to_owned()),
+                    body: Some("Which?".to_owned()),
+                    ..NewQuestion::default()
+                },
+                &QuestionTo::Named("human".to_owned()),
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), Some("ask-in-your-terminal"));
+        assert_eq!(error.to_string(), expected);
+    }
+}
+
+#[test]
 fn a_members_question_on_a_leads_task_is_the_leads_and_only_the_lead_answers_it() {
     let mut w = world();
     let lead = with_a_lead(&mut w);

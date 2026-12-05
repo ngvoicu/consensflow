@@ -74,7 +74,7 @@ pub use copies::{
 pub use features::{ChangeBasis, FeatureChange, NewCheck, NewFeature};
 pub use holding::{QuestionStamp, WindowHolding};
 #[cfg(feature = "test-support")]
-pub use leads::{NewLead, MOST_LEADS, MOST_SCOPE_CHARS};
+pub use leads::{NewLead, MOST_LEADS};
 #[cfg(feature = "test-support")]
 pub use ledger::Watcher;
 pub use ledger::{

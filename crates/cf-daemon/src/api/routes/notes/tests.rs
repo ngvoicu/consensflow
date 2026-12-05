@@ -101,6 +101,36 @@ async fn a_member_may_not_note_the_human_and_is_told_who_it_notes_instead() {
 }
 
 #[tokio::test]
+async fn a_member_with_leads_is_told_a_coordinator_can_note_the_human() {
+    let scene = scene();
+    scene
+        .context
+        .ledger
+        .borrow_mut()
+        .add_lead(
+            scene.project.id,
+            &cf_ledger::NewLead {
+                harness: "claude-code".to_owned(),
+                model: None,
+                effort: None,
+                model_name: None,
+                scope: "billing".to_owned(),
+                own_hands: false,
+            },
+        )
+        .unwrap();
+    let said = note(&scene, &scene.zeus, r#"{"body":"hello","to":"human"}"#).await;
+    assert_eq!(
+        refused(&said),
+        (
+            403,
+            "not-the-chief",
+            "only a coordinator notes the human; without --human, your note goes to @chief"
+        )
+    );
+}
+
+#[tokio::test]
 async fn the_body_is_read_first_and_the_words_are_the_ledger_s_to_refuse() {
     let scene = scene();
     for token in [&scene.zeus, &scene.chief] {
