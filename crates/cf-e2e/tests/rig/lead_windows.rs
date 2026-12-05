@@ -210,3 +210,141 @@ fn a_lead_comes_back_on_its_conversation_and_one_whose_record_is_empty_still_ope
     rig.close()?;
     Ok(())
 }
+
+/// The owner's verification story through the shipped CLI and a real daemon, including the
+/// gate: the page can see the human's pending decision, the owner cannot read it early.
+#[test]
+fn feature_checks_follow_each_landing_in_get_and_list_and_respect_the_gate() -> Outcome {
+    fn git(folder: &std::path::Path, args: &[&str]) -> String {
+        let output = cf_e2e::process::Run::new("git")
+            .cwd(folder)
+            .args(args)
+            .run()
+            .expect("run git");
+        assert_eq!(output.code, Some(0), "git {args:?}: {output}");
+        output.stdout.trim().to_owned()
+    }
+    fn cf(rig: &Rig, frame: &Value, words: &[&str]) -> String {
+        let said = rig.cf_in_window(frame, words).expect("run cf");
+        assert_eq!(said.code, Some(0), "cf {words:?}: {said}");
+        said.stdout
+    }
+    fn shows(rig: &Rig, frame: &Value, task: &str, expected: &str) {
+        for args in [vec!["task", "get", task], vec!["task", "list"]] {
+            let out = cf(rig, frame, &args);
+            assert!(
+                out.contains(expected),
+                "cf {args:?}: expected {expected:?}\n{out}"
+            );
+        }
+    }
+    let rig = Rig::start(rig_config())?;
+    git(rig.workspace(), &["init"]);
+    git(rig.workspace(), &["config", "user.name", "Rig Test"]);
+    git(
+        rig.workspace(),
+        &["config", "user.email", "rig@example.invalid"],
+    );
+    std::fs::write(rig.workspace().join("start.txt"), "base\n").expect("base");
+    git(rig.workspace(), &["add", "start.txt"]);
+    git(rig.workspace(), &["commit", "-m", "base"]);
+    let project = Project::open(&rig, "chief", json!({}))?;
+    let id = project.id();
+    rig.open_frame(&format!("p{id}-chief"), OPEN)?;
+    rests(&rig, &project, "chief")?;
+    let home = rig.home();
+    let root = rig.close_keeping_the_root()?;
+    add_leads(&home, id, &[("claude-code", "fake-chief")])?;
+    let rig = resumed(root, id)?;
+    let project = Project::new(&rig, id);
+    received(&rig, &project, "lead-1")?;
+    rests(&rig, &project, "lead-1")?;
+    let lead = rig.open_frame(&format!("p{id}-lead-1"), OPEN)?;
+    let chief = rig.open_frame(&format!("p{id}-chief"), OPEN)?;
+    let opened = cf(&rig, &lead, &["feature", "open", "Build the feature"]);
+    let number: i64 = opened
+        .split_whitespace()
+        .next()
+        .and_then(|s| s.strip_prefix("T-"))
+        .and_then(|s| s.parse().ok())
+        .expect("feature number");
+    let task = format!("T-{number}");
+    let view = project.task(number)?;
+    let folder = PathBuf::from(
+        view["feature"]["copy"]["folder"]
+            .as_str()
+            .expect("feature copy"),
+    );
+    let land = |name: &str| {
+        std::fs::write(folder.join("feature.txt"), name).expect("write change");
+        git(&folder, &["add", "feature.txt"]);
+        git(&folder, &["commit", "-m", name]);
+        let head = git(&folder, &["rev-parse", "HEAD"]);
+        cf(&rig, &lead, &["feature", "look", &task]);
+        cf(&rig, &lead, &["feature", "land", &task]);
+        head
+    };
+    let c1 = land("C1");
+    cf(
+        &rig,
+        &chief,
+        &["feature", "check", &task, "--failed", "defect in C1"],
+    );
+    rig.wait_for("lead to receive defect", secs(90), || {
+        Ok(project.inbox("lead-1")?.iter().any(|m| {
+            m["body"]
+                .as_str()
+                .is_some_and(|s| s.contains("defect in C1"))
+                && (m["state"] == "delivered" || m["state"] == "read")
+        }))
+    })?;
+    shows(
+        &rig,
+        &lead,
+        &task,
+        &format!(
+            "landed {} · check failed at {} by @chief",
+            &c1[..7],
+            &c1[..7]
+        ),
+    );
+    let c2 = land("C2");
+    shows(
+        &rig,
+        &lead,
+        &task,
+        &format!("landed {} · not verified", &c2[..7]),
+    );
+    cf(
+        &rig,
+        &chief,
+        &["feature", "check", &task, "--passed", "checked C2"],
+    );
+    shows(
+        &rig,
+        &lead,
+        &task,
+        &format!("landed {} · verified {} by @chief", &c2[..7], &c2[..7]),
+    );
+    let c3 = land("C3");
+    shows(
+        &rig,
+        &lead,
+        &task,
+        &format!("landed {} · last verified {}", &c3[..7], &c2[..7]),
+    );
+    let gate = rig.page("project.gate", json!({ "project": id, "gate": true }))?;
+    assert_eq!(gate["ok"], true, "{gate}");
+    cf(
+        &rig,
+        &chief,
+        &["feature", "check", &task, "--failed", "GATED_SECRET_DEFECT"],
+    );
+    for args in [vec!["task", "get", task.as_str()], vec!["task", "list"]] {
+        let out = cf(&rig, &lead, &args);
+        assert!(!out.contains("GATED_SECRET_DEFECT"), "cf {args:?}: {out}");
+    }
+    assert!(cf(&rig, &chief, &["task", "get", &task]).contains("GATED_SECRET_DEFECT"));
+    rig.close()?;
+    Ok(())
+}

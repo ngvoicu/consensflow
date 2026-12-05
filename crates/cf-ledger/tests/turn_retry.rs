@@ -752,7 +752,7 @@ fn dump(raw: &rusqlite::Connection) -> Vec<(String, Vec<String>)> {
     tables
         .into_iter()
         .filter(|table| {
-            !["turn_retry", "lead", "copy", "feature", "feature_landing", "feature_check", "landing_attempt", "landing_proposal"]
+            !["turn_retry", "lead", "copy", "feature", "feature_landing", "feature_check", "landing_attempt", "landing_proposal", "feature_check_delivery"]
                 .contains(&table.as_str())
         })
         .map(|table| {

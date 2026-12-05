@@ -1,7 +1,43 @@
 //! A feature's result belongs to its overseer, regardless of who opened it.
 
 use crate::fixture::{refused, world, world_gated, LEAD, OTHER};
-use cf_ledger::NewCheck;
+use cf_ledger::{NewCheck, NewTask};
+
+#[test]
+fn a_feature_cannot_finish_before_its_reopen_or_failed_check_arrives() {
+    for checked in [false, true] {
+        let mut w = world();
+        let feature = w.open(LEAD).number;
+        w.done(feature, LEAD, "Built").unwrap();
+        if checked {
+            w.ledger
+                .check_feature(w.project, feature, &check("chief", false))
+                .unwrap();
+        } else {
+            w.ledger
+                .reopen_task(w.project, feature, "chief", "Fix it")
+                .unwrap();
+        }
+        let (code, _) = refused(w.done(feature, LEAD, "Already fixed"));
+        assert_eq!(code, "words-on-their-way", "check={checked}");
+        w.arrives(feature);
+        w.done(feature, LEAD, "Fixed after reading").unwrap();
+    }
+}
+
+#[test]
+fn a_self_opened_feature_failure_sends_the_decision_notice_to_its_overseer() {
+    let mut w = world();
+    let feature = w.open(LEAD).number;
+    w.ledger.give_up_task(w.project, feature, "failed").unwrap();
+    let messages = w.thread(feature).messages;
+    assert!(messages
+        .iter()
+        .any(|message| message.recipient == "chief" && message.body.contains("cf task reopen")));
+    assert!(!messages
+        .iter()
+        .any(|message| message.recipient == LEAD && message.body.contains("cf task reopen")));
+}
 
 fn check(by: &str, passed: bool) -> NewCheck {
     NewCheck {
@@ -433,6 +469,168 @@ fn the_view_recognizes_the_same_writer_in_a_second_session() {
         .unwrap();
     let view = serde_json::to_value(w.thread(feature).task).unwrap();
     assert_eq!(view["feature"]["checked"][0]["independent"], false);
+    let independent: bool = w.ledger.sqlite().query_row("SELECT json_extract(data, '$.independent') FROM event WHERE kind = 'feature.checked' ORDER BY id DESC LIMIT 1", [], |row| row.get(0)).unwrap();
+    assert!(!independent);
+}
+
+#[test]
+fn a_released_writer_is_not_independent_of_its_later_review() {
+    let mut w = world();
+    let feature = w.open(LEAD).number;
+    let work = w.under(LEAD, "worker", Some(feature)).unwrap().task.number;
+    w.assign(work);
+    w.arrives(work);
+    w.ledger
+        .release_task(w.project, work, "try another member")
+        .unwrap();
+    let review = w
+        .under(LEAD, "reviewer", Some(feature))
+        .unwrap()
+        .task
+        .number;
+    let reviewer = w.assign(review);
+    w.arrives(review);
+    w.done(review, &reviewer, "Reviewed").unwrap();
+    let mut asked = check("chief", true);
+    asked.by_task = Some(review);
+    let result = w.ledger.check_feature(w.project, feature, &asked).unwrap();
+    assert!(!result.feature.unwrap().checked[0].independent);
+    let independent: bool = w.ledger.sqlite().query_row("SELECT json_extract(data, '$.independent') FROM event WHERE kind = 'feature.checked' ORDER BY id DESC LIMIT 1", [], |row| row.get(0)).unwrap();
+    assert!(!independent);
+}
+
+#[test]
+fn a_finished_review_follow_up_is_valid_evidence() {
+    let mut w = world();
+    let feature = w.open(LEAD).number;
+    let review = w
+        .under(LEAD, "reviewer", Some(feature))
+        .unwrap()
+        .task
+        .number;
+    let session = w.assign(review);
+    w.arrives(review);
+    w.done(review, &session, "Reviewed").unwrap();
+    w.ledger.accept_task(w.project, review, LEAD).unwrap();
+    let next = w
+        .create(NewTask {
+            from: LEAD.into(),
+            after: Some(review),
+            body: "Check again".into(),
+            ..NewTask::default()
+        })
+        .unwrap()
+        .task
+        .number;
+    w.arrives(next);
+    w.done(next, &session, "Checked again").unwrap();
+    let mut asked = check("chief", true);
+    asked.by_task = Some(next);
+    let result = w.ledger.check_feature(w.project, feature, &asked).unwrap();
+    assert!(result.feature.unwrap().checked[0].independent);
+}
+
+#[test]
+fn a_reassigned_writers_original_member_is_not_independent() {
+    let mut w = world();
+    let primary: String = w
+        .ledger
+        .sqlite()
+        .query_row(
+            "SELECT handle FROM participant WHERE id = ?",
+            [w.zeus],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let backup = w
+        .ledger
+        .add_backup(
+            w.project,
+            &primary,
+            &cf_ledger::NewMember {
+                harness: "claude-code".into(),
+                model: None,
+                effort: None,
+                model_name: Some("backup".into()),
+                designer: false,
+                roles: vec!["worker".into()],
+                tier: "standard".into(),
+            },
+        )
+        .unwrap();
+    let feature = w.open(LEAD).number;
+    let work = w.under(LEAD, "worker", Some(feature)).unwrap().task.number;
+    w.assign(work);
+    w.arrives(work);
+    w.ledger
+        .release_task(w.project, work, "Please reassign")
+        .unwrap();
+    w.ledger.assign_task(w.project, work, backup.id).unwrap();
+    let review = w
+        .under(LEAD, "reviewer", Some(feature))
+        .unwrap()
+        .task
+        .number;
+    let reviewer = w.assign(review);
+    w.arrives(review);
+    w.done(review, &reviewer, "Reviewed").unwrap();
+    let mut asked = check("chief", true);
+    asked.by_task = Some(review);
+    let result = w.ledger.check_feature(w.project, feature, &asked).unwrap();
+    assert!(!result.feature.unwrap().checked[0].independent);
+    let independent: bool = w.ledger.sqlite().query_row("SELECT json_extract(data, '$.independent') FROM event WHERE kind = 'feature.checked' ORDER BY id DESC LIMIT 1", [], |row| row.get(0)).unwrap();
+    assert!(!independent);
+}
+
+#[test]
+fn a_writer_follow_up_with_no_pool_disqualifies_its_member() {
+    let mut w = world();
+    let feature = w.open(LEAD).number;
+    let work = w.under(LEAD, "worker", Some(feature)).unwrap().task.number;
+    let writer = w.assign(work);
+    w.arrives(work);
+    w.done(work, &writer, "Built").unwrap();
+    // The engine normally brings in the copy before accepting it.
+    w.ledger
+        .sqlite()
+        .execute(
+            "UPDATE task SET state = 'accepted' WHERE project_id = ? AND number = ?",
+            rusqlite::params![w.project, work],
+        )
+        .unwrap();
+    let follow = w
+        .create(NewTask {
+            from: LEAD.into(),
+            after: Some(work),
+            body: "Follow up".into(),
+            ..NewTask::default()
+        })
+        .unwrap()
+        .task
+        .number;
+    w.arrives(follow);
+    w.done(follow, &writer, "Done").unwrap();
+    // Isolate the follow-up: otherwise the original worker task by itself disqualifies
+    // this member, masking a bug in NULL-pool role resolution.
+    w.ledger
+        .sqlite()
+        .execute(
+            "UPDATE task SET feature_id = NULL WHERE project_id = ? AND number = ?",
+            rusqlite::params![w.project, work],
+        )
+        .unwrap();
+    let review = w
+        .under(LEAD, "reviewer", Some(feature))
+        .unwrap()
+        .task
+        .number;
+    let reviewer = w.assign(review);
+    w.arrives(review);
+    w.done(review, &reviewer, "Reviewed").unwrap();
+    let mut asked = check("chief", true);
+    asked.by_task = Some(review);
+    let result = w.ledger.check_feature(w.project, feature, &asked).unwrap();
+    assert!(!result.feature.unwrap().checked[0].independent);
     let independent: bool = w.ledger.sqlite().query_row("SELECT json_extract(data, '$.independent') FROM event WHERE kind = 'feature.checked' ORDER BY id DESC LIMIT 1", [], |row| row.get(0)).unwrap();
     assert!(!independent);
 }

@@ -130,9 +130,10 @@ pub(crate) const TASK_SELECT: &str = concat!(
                           CASE WHEN ev.number IS NULL THEN NULL ELSE 'T-' || ev.number END AS evidence,
                           (coalesce(cp.member_id, cp.id) IS NOT coalesce(a.member_id, a.id)
                            AND NOT EXISTS (SELECT 1 FROM task work
-                             JOIN participant worker ON worker.id = work.assignee_id
+                             JOIN participant worker ON worker.project_id = work.project_id AND (worker.id = work.assignee_id OR EXISTS
+                               (SELECT 1 FROM message wm WHERE wm.task_id = work.id AND wm.kind = 'task' AND wm.recipient_id = worker.id))
                              WHERE work.feature_id = t.id
-                               AND work.pool IN ('worker', 'frontend', 'architect', 'integrator')
+                               AND coalesce(work.pool, worker.role) IN ('worker', 'frontend', 'architect', 'integrator')
                                AND coalesce(worker.member_id, worker.id) = coalesce(cp.member_id, cp.id))) AS independent
                           FROM feature_check ck JOIN participant cp ON cp.id = ck.by_id
                           LEFT JOIN participant cm ON cm.id = cp.member_id

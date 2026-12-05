@@ -913,6 +913,10 @@ pub struct TaskCard {
     /// The feature whose copy it waits for ([`TaskView::awaits_copy`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub awaits_copy: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub under: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feature: Option<FeatureView>,
 }
 
 impl TaskCard {
@@ -942,6 +946,8 @@ impl TaskCard {
             aside: task.aside,
             retry: task.retry,
             awaits_copy: task.awaits_copy,
+            under: task.under,
+            feature: task.feature,
         }
     }
 }

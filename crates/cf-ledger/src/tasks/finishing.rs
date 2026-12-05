@@ -339,7 +339,11 @@ fn record_counted(
             withdrawn = withdraw_at_work(store, &task, assignee)?;
         }
         if let Some(assignee) = task.assignee_id {
-            if notes_waiting(store, assignee, task.id)? {
+            let feature_words = feature && store.db.query_row(
+                "SELECT EXISTS (SELECT 1 FROM message WHERE task_id = ? AND recipient_id = ? AND kind = 'task' AND state IN ('queued', 'delivering', 'gated'))",
+                params![task.id, assignee], |row| row.get::<_, bool>(0),
+            )?;
+            if feature_words || notes_waiting(store, assignee, task.id)? {
                 return Err(LedgerError::refused_with(
                     "words-on-their-way",
                     format!(
@@ -1526,7 +1530,11 @@ fn fail(
             shut_tracked_doors(store, &task, window)?;
         }
         release_ready(store, project_id)?;
-        let requester = store.participant_row(task.requester_id)?;
+        let requester = if crate::features::is_feature(store, task.id)? {
+            crate::features::overseer_of(store, &task)?
+        } else {
+            store.participant_row(task.requester_id)?
+        };
         let failed = |waiting: String| {
             format!(
                 "T-{number} failed: {reason}{waiting}.{}",

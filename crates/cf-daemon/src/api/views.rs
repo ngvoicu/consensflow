@@ -91,9 +91,9 @@ impl From<&TaskCard> for TaskSummary {
             updated_at: card.updated_at.clone(),
             aside: card.aside.clone(),
             retry: card.retry.clone(),
-            under: None,
+            under: card.under.clone(),
             awaits_copy: card.awaits_copy,
-            feature: None,
+            feature: card.feature.clone(),
         }
     }
 }

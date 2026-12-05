@@ -41,8 +41,8 @@ meant = "a_failed_check_rolls_back_when_the_owner_message_fails"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "oversight::"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/features.rs"
-find = "                crate::tasks::reopen_feature(store, &task, &recorder, &words)?;\n"
-replace = "                let _ = crate::tasks::reopen_feature(store, &task, &recorder, &words);\n"
+find = "                let moved = crate::tasks::reopen_feature(store, &task, &recorder, &words)?;\n"
+replace = "                let moved = match crate::tasks::reopen_feature(store, &task, &recorder, &words) { Ok(moved) => moved, Err(_) => return task_by_id(store, task.id) };\n"
 
 [[plant]]
 name = "leads step 21 oversight: reopen loses the undelivered brief"
@@ -367,3 +367,39 @@ runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "
 file = "crates/cf-ledger/src/tasks/finishing.rs"
 find = "    let author = store.participant_by_handle(project_id, by)?;\n    let task = store.task_row(project_id, number)?;\n    require_decider_by(store, project_id, &task, by, \"accept\")?;\n"
 replace = "    let author = store.participant_by_handle(project_id, by)?;\n    let task = store.task_row(project_id, number)?;\n    require_decider_by(store, project_id, &task, by, \"accept\")?;\n    if author.seat() == cf_proto::seat::Seat::Lead {\n        return Err(LedgerError::refused(\"planted\", \"planted\"));\n    }\n"
+
+[[plant]]
+name = "leads step 21 review: forget released writer assignments"
+meant = "a_reassigned_writers_original_member_is_not_independent"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "oversight::a_reassigned_writers_original_member_is_not_independent"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/features.rs"
+find = "p.id = work.assignee_id OR EXISTS (SELECT 1 FROM message m WHERE m.task_id = work.id AND m.kind = 'task' AND m.recipient_id = p.id)"
+replace = "p.id = work.assignee_id"
+
+[[plant]]
+name = "leads step 21 review: view forgets released writers"
+meant = "a_reassigned_writers_original_member_is_not_independent"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "oversight::a_reassigned_writers_original_member_is_not_independent"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/views.rs"
+find = "worker.id = work.assignee_id OR EXISTS\n                               (SELECT 1 FROM message wm WHERE wm.task_id = work.id AND wm.kind = 'task' AND wm.recipient_id = worker.id)"
+replace = "worker.id = work.assignee_id"
+
+[[plant]]
+name = "leads step 21 review: finish before reopen words arrive"
+meant = "a_feature_cannot_finish_before_its_reopen_or_failed_check_arrives"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "oversight::a_feature_cannot_finish_before_its_reopen_or_failed_check_arrives"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/finishing.rs"
+find = "if feature_words || notes_waiting(store, assignee, task.id)? {"
+replace = "if (feature_words && false) || notes_waiting(store, assignee, task.id)? {"
+
+[[plant]]
+name = "leads step 21 review: gated checks visible to owner"
+meant = "the_list_shows_features_without_disclosing_a_gated_check"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "api::routes::tasks::tests::features::the_list_shows_features_without_disclosing_a_gated_check"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/features.rs"
+find = "m.state = 'gated') AND c.recorded_by_id != ?"
+replace = "m.state = 'gated' AND 0) AND c.recorded_by_id != ?"

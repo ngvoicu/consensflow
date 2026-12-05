@@ -141,26 +141,14 @@ fn feature_summary(feature: &Value) -> String {
             check_qualification(check, feature)
         ),
         None => {
-            if let Some(check) = checks
-                .last()
-                .filter(|check| check.get("result").and_then(Value::as_str) == Some("failed"))
-            {
-                format!(
-                    "check failed at {} by @{}{}",
-                    short_commit(check),
-                    js::text(check.get("by")),
-                    check_qualification(check, feature)
-                )
-            } else if let Some((index, check)) =
-                checks.iter().enumerate().rev().find(|(index, check)| {
-                    check.get("result").and_then(Value::as_str) == Some("passed")
-                        && check.get("independent").and_then(Value::as_bool) == Some(true)
-                        && !checks[index + 1..].iter().any(|later| {
-                            later.get("head") == check.get("head")
-                                && later.get("result").and_then(Value::as_str) == Some("failed")
-                        })
-                })
-            {
+            if let Some((index, check)) = checks.iter().enumerate().rev().find(|(index, check)| {
+                check.get("result").and_then(Value::as_str) == Some("passed")
+                    && check.get("independent").and_then(Value::as_bool) == Some(true)
+                    && !checks[index + 1..].iter().any(|later| {
+                        later.get("head") == check.get("head")
+                            && later.get("result").and_then(Value::as_str) == Some("failed")
+                    })
+            }) {
                 let _ = index;
                 format!("last verified {}", short_commit(check))
             } else if let Some(check) = checks.last().filter(|check| {
@@ -210,6 +198,12 @@ mod feature_check_tests {
             feature_summary(&feature),
             "landed bbbbbbb · check failed at bbbbbbb by @lead-1 (by its owner)"
         );
+    }
+
+    #[test]
+    fn an_old_failed_check_does_not_describe_a_new_landing() {
+        let feature = json!({"owner":"lead", "landed":[{"head":"bbbbbbb222"}], "checked":[{"head":"aaaaaaa111", "result":"failed", "independent":true, "by":"chief"}]});
+        assert_eq!(feature_summary(&feature), "landed bbbbbbb · not verified");
     }
 
     #[test]

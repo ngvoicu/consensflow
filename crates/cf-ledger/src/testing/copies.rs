@@ -52,6 +52,11 @@ pub fn made_by_0052(name: &str) -> bool {
     MADE_0052.contains(&name)
 }
 
+/// Whether a schema object belongs to the later check-delivery migration.
+pub fn made_by_0053(name: &str) -> bool {
+    ["feature_check_delivery", "feature_check_delivery_message"].contains(&name)
+}
+
 /// Each column migration 0051 added: its table, its name and its text as the migration wrote
 /// it, which SQLite puts into the table's own after a comma.
 pub(super) fn added() -> Vec<(&'static str, &'static str, &'static str)> {

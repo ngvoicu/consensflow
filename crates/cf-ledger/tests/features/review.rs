@@ -364,7 +364,11 @@ fn reopened_work_that_fails_leaves_the_chiefs_result_and_notice() {
 
         assert_eq!(
             mail(&w, feature, "chief"),
-            queued(&["result"]),
+            if given_up {
+                queued(&["result", "note"])
+            } else {
+                queued(&["result"])
+            },
             "given up: {given_up}"
         );
     }

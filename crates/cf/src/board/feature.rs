@@ -299,6 +299,7 @@ fn check_args(
     if parsed.on("--passed") == parsed.on("--failed")
         || rest
             .iter()
+            .take_while(|word| word.as_str() != "--")
             .filter(|s| *s == "--passed" || *s == "--failed")
             .count()
             != 1
@@ -388,6 +389,16 @@ mod check_tests {
             assert_eq!(got.words, "ran tests");
             assert!(got.passed);
         }
+    }
+
+    #[test]
+    fn check_flags_after_literal_delimiter_are_words() {
+        let args = ["T-9", "--passed", "--", "--failed"];
+        let rest: Vec<String> = args.iter().map(|s| (*s).into()).collect();
+        let given: Vec<OsString> = args.iter().map(OsString::from).collect();
+        let got = check_args(&rest, &given, &mut std::io::empty()).unwrap();
+        assert_eq!(got.words, "--failed");
+        assert!(got.passed);
     }
 
     #[test]

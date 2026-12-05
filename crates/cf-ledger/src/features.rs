@@ -51,7 +51,8 @@ fn is_independent(
     let roles = store
         .db
         .prepare(
-            "SELECT work.pool FROM task work JOIN participant p ON p.id = work.assignee_id
+            "SELECT coalesce(work.pool, p.role) FROM task work JOIN participant p ON p.project_id = work.project_id AND
+              (p.id = work.assignee_id OR EXISTS (SELECT 1 FROM message m WHERE m.task_id = work.id AND m.kind = 'task' AND m.recipient_id = p.id))
          WHERE work.feature_id = ? AND coalesce(p.member_id, p.id) = ?",
         )?
         .query_map(params![feature.id, checker_id], |row| {
@@ -94,7 +95,7 @@ fn checkable(
     model::require_active(&recorder)?;
     let (checker, evidence) = if let Some(n) = check.by_task {
         let candidate = store.db.query_row(
-            "SELECT id, assignee_id FROM task WHERE project_id = ? AND number = ? AND pool IN ('reviewer', 'tester') AND state IN ('done', 'accepted') AND assignee_id IS NOT NULL AND deleted_at IS NULL",
+            "SELECT t.id, t.assignee_id FROM task t JOIN participant p ON p.id = t.assignee_id WHERE t.project_id = ? AND t.number = ? AND coalesce(t.pool, p.role) IN ('reviewer', 'tester') AND t.state IN ('done', 'accepted') AND t.deleted_at IS NULL",
             params![project, n], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
         ).optional()?;
         let (id, assignee) = candidate.ok_or_else(|| {
@@ -137,6 +138,7 @@ pub(crate) fn check_feature(
             "INSERT INTO feature_check (feature_id, head, result, by_id, evidence_task_id, words, recorded_by_id, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             params![task.id, check.head, result, checker.id, evidence, check.words, recorder.id, at],
         )?;
+        let check_id = store.db.last_insert_rowid();
         let mut event = json!({"task": number, "head": check.head, "result": result, "by": checker_name,
             "recordedBy": recorder.handle, "independent": independent});
         if let Some(evidence) = check.by_task { event["evidenceTask"] = json!(evidence); }
@@ -146,16 +148,50 @@ pub(crate) fn check_feature(
             let owner = owner_of(store, &task)?;
             let words = format!("Check of T-{number} at {} failed: {}", check.head, check.words);
             if recorder.seat() == Seat::Human || recorder.id == overseer.id {
-                crate::tasks::reopen_feature(store, &task, &recorder, &words)?;
+                let moved = crate::tasks::reopen_feature(store, &task, &recorder, &words)?;
+                if let Some(message) = moved.message { link_check_message(store, check_id, message.id)?; }
             } else {
                 for (index, recipient) in [owner.id, overseer.id].into_iter().enumerate() {
                     if recipient == recorder.id || (index == 1 && overseer.id == owner.id) { continue; }
-                    queue(store, project, &Queued { to: recipient, from: Some(recorder.id), kind: "note", task_id: Some(task.id), body: &words, ..Queued::default() })?;
+                    let message = queue(store, project, &Queued { to: recipient, from: Some(recorder.id), kind: "note", task_id: Some(task.id), body: &words, ..Queued::default() })?;
+                    link_check_message(store, check_id, message)?;
                 }
             }
         }
         task_by_id(store, task.id)
     })
+}
+
+fn link_check_message(store: &Store, check: i64, message: i64) -> Result<(), LedgerError> {
+    store.db.execute(
+        "INSERT INTO feature_check_delivery (check_id, message_id) VALUES (?, ?)",
+        params![check, message],
+    )?;
+    Ok(())
+}
+
+/// Withhold checks whose defect words still wait at the human's gate, except from their recorder.
+pub(crate) fn visible_checks(
+    store: &Store,
+    feature: &mut TaskView,
+    viewer: &ParticipantRow,
+) -> Result<(), LedgerError> {
+    if viewer.seat() == Seat::Human {
+        return Ok(());
+    }
+    let Some(detail) = feature.feature.as_mut() else {
+        return Ok(());
+    };
+    let hidden = store.db.prepare(
+        "SELECT EXISTS (SELECT 1 FROM feature_check_delivery d JOIN message m ON m.id = d.message_id WHERE d.check_id = c.id AND m.state = 'gated') AND c.recorded_by_id != ? FROM feature_check c WHERE c.feature_id = ? ORDER BY c.id"
+    )?.query_map(params![viewer.id, feature.id], |row| row.get::<_, bool>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut at = 0;
+    detail.checked.retain(|_| {
+        let keep = !hidden.get(at).copied().unwrap_or(true);
+        at += 1;
+        keep
+    });
+    Ok(())
 }
 
 /// The states a feature may still be added to: not one that is over for good.
@@ -812,7 +848,9 @@ fn landed(store: &Store, feature: &TaskRow) -> Result<String, LedgerError> {
 
 /// Each check's commit, result and checker, oldest first.
 fn checked(store: &Store, feature: &TaskRow) -> Result<String, LedgerError> {
-    let view = task_by_id(store, feature.id)?;
+    let mut view = task_by_id(store, feature.id)?;
+    let owner = owner_of(store, feature)?;
+    visible_checks(store, &mut view, &owner)?;
     let Some(feature) = view.feature else {
         return Ok("not checked".to_owned());
     };

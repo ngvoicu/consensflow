@@ -461,12 +461,7 @@ impl Dispatcher {
             .copy
             .as_ref()
             .and_then(|copy| copy.branch.as_deref());
-        let folder = feature
-            .copy
-            .as_ref()
-            .and_then(|copy| copy.folder.as_deref())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| project_folder(&project));
+        let folder = project_folder(&project);
         let git = Git::new(&*self.seams.copies);
         let no_branch = || {
             EngineError::from(Refusal::with_status(
@@ -481,6 +476,33 @@ impl Dispatcher {
                 409,
             ))
         };
+        if feature.no_copy_because.is_some() {
+            return Err(no_branch());
+        }
+        let top = git
+            .read(&folder, &["rev-parse", "--show-toplevel"])
+            .await
+            .map_err(|_| no_branch())?;
+        let actual = std::fs::canonicalize(Path::new(&top)).map_err(|_| no_branch())?;
+        let expected = std::fs::canonicalize(&folder).map_err(|_| no_branch())?;
+        if actual != expected {
+            return Err(no_branch());
+        }
+        let own = git
+            .read(&folder, &["rev-parse", "--git-dir"])
+            .await
+            .map_err(|_| no_branch())?;
+        let common = git
+            .read(&folder, &["rev-parse", "--git-common-dir"])
+            .await
+            .map_err(|_| no_branch())?;
+        if std::fs::canonicalize(folder.join(own)).map_err(|_| no_branch())?
+            != std::fs::canonicalize(folder.join(common)).map_err(|_| no_branch())?
+        {
+            return Err(no_branch());
+        }
+        let named = commit.is_some();
+        let last_landing = !named && !feature.landed.is_empty();
         let given = match commit {
             Some(given) => given,
             None => {
@@ -491,7 +513,16 @@ impl Dispatcher {
                 }
             }
         };
-        let named = !given.starts_with("refs/heads/");
+        if last_landing {
+            check.head = given;
+            let task = self
+                .seams
+                .ledger
+                .borrow_mut()
+                .check_feature(project.id, number, &check)?;
+            self.changed();
+            return Ok(task);
+        }
         let not_its = || {
             EngineError::from(Refusal::with_status(
                 "not-its-commit",
@@ -518,7 +549,9 @@ impl Dispatcher {
         if resolved.code != 0 || head.len() != 40 || !head.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(not_its());
         }
-        if let Some(branch) = branch {
+        if feature.landed.iter().any(|landing| landing.head == head) {
+            // An immutable landing remains the feature's even if its branch moved back.
+        } else if let Some(branch) = branch {
             let reference = format!("refs/heads/{branch}");
             if !git
                 .yes(&folder, &["merge-base", "--is-ancestor", head, &reference])
@@ -527,7 +560,7 @@ impl Dispatcher {
             {
                 return Err(not_its());
             }
-        } else if feature.no_copy_because.is_none() {
+        } else {
             return Err(no_branch());
         }
         check.head = head.to_owned();

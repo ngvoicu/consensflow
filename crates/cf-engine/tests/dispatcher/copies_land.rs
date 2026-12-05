@@ -268,6 +268,93 @@ fn a_feature_without_a_branch_explains_why_when_no_commit_is_named() {
         .refusal();
     assert_eq!(refused.code, "no-branch-of-its-own");
     assert!(refused.to_string().contains("not a repository root"));
+    let check = cf_ledger::NewCheck {
+        head: String::new(),
+        passed: true,
+        words: "ran it".into(),
+        by_task: None,
+        recorded_by: "chief".into(),
+    };
+    let (dispatcher, project, commit) = (
+        Rc::clone(&w.context.dispatcher),
+        w.project.id,
+        head(&w.repo),
+    );
+    let refused = w
+        .context
+        .run(async move {
+            dispatcher
+                .check_feature(project, feature, Some(commit), check)
+                .await
+        })
+        .unwrap_err()
+        .refusal();
+    assert_eq!(refused.code, "no-branch-of-its-own");
+}
+
+#[test]
+fn a_landed_commit_stays_checkable_after_the_feature_branch_moves_back() {
+    let w = world();
+    let (feature, folder) = w.feature(LEAD);
+    let before = head(&folder);
+    write(&folder, "new.txt", "change");
+    commit(&folder, "change");
+    let landed = head(&folder);
+    w.look(LEAD, feature).unwrap();
+    w.land(LEAD, feature).unwrap();
+    let branch = format!("refs/heads/cf/T-{feature}");
+    git(&w.repo, &["update-ref", &branch, &before]);
+    for given in [None, Some(landed.clone())] {
+        let check = cf_ledger::NewCheck {
+            head: String::new(),
+            passed: true,
+            words: "ran it".into(),
+            by_task: None,
+            recorded_by: "chief".into(),
+        };
+        let (dispatcher, project) = (Rc::clone(&w.context.dispatcher), w.project.id);
+        let got = w
+            .context
+            .run(async move {
+                dispatcher
+                    .check_feature(project, feature, given, check)
+                    .await
+            })
+            .unwrap();
+        assert_eq!(got.feature.unwrap().checked.last().unwrap().head, landed);
+    }
+}
+
+#[test]
+fn a_foreign_repository_at_the_copy_path_cannot_certify_its_commit() {
+    let w = world();
+    let (feature, folder) = w.feature(LEAD);
+    let saved = folder.with_extension("original");
+    std::fs::rename(&folder, &saved).unwrap();
+    std::fs::create_dir(&folder).unwrap();
+    let branch = format!("cf/T-{feature}");
+    git(&folder, &["init", "-b", &branch]);
+    write(&folder, "foreign.txt", "foreign");
+    commit(&folder, "foreign commit");
+    let foreign = head(&folder);
+    let check = cf_ledger::NewCheck {
+        head: String::new(),
+        passed: true,
+        words: "checked".into(),
+        by_task: None,
+        recorded_by: "chief".into(),
+    };
+    let (dispatcher, project) = (Rc::clone(&w.context.dispatcher), w.project.id);
+    let refused = w
+        .context
+        .run(async move {
+            dispatcher
+                .check_feature(project, feature, Some(foreign), check)
+                .await
+        })
+        .unwrap_err()
+        .refusal();
+    assert_eq!(refused.code, "not-its-commit");
 }
 
 #[test]

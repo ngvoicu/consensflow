@@ -562,6 +562,98 @@ async fn made(scene: &Scene, token: &str) -> i64 {
 }
 
 #[tokio::test]
+async fn the_list_shows_features_without_disclosing_a_gated_check() {
+    let scene = scene();
+    let (_, token) = lead(&scene);
+    let number = made(&scene, &token).await;
+    scene
+        .context
+        .ledger
+        .borrow()
+        .sqlite()
+        .execute(
+            "UPDATE project SET gate = 1 WHERE id = ?",
+            [scene.project.id],
+        )
+        .unwrap();
+    let check = task(
+        &scene,
+        &scene.chief,
+        number,
+        "check",
+        json!({"passed": false, "body": "secret defect words"}),
+    )
+    .await;
+    assert_eq!(check.0, 200, "{check:?}");
+    let get = api(
+        &scene,
+        Method::GET,
+        &format!("/api/tasks/{number}"),
+        &token,
+        "",
+    )
+    .await;
+    assert_eq!(get.0, 200);
+    assert!(
+        !get.1.to_string().contains("secret defect words"),
+        "{get:?}"
+    );
+    let list = api(&scene, Method::GET, "/api/tasks", &token, "").await;
+    assert_eq!(list.0, 200);
+    assert!(
+        !list.1.to_string().contains("secret defect words"),
+        "{list:?}"
+    );
+    let chief = api(
+        &scene,
+        Method::GET,
+        &format!("/api/tasks/{number}"),
+        &scene.chief,
+        "",
+    )
+    .await;
+    assert!(chief.1.to_string().contains("secret defect words"));
+    assert!(list.1.to_string().contains("\"feature\""), "{list:?}");
+    let message: i64 = scene.context.ledger.borrow().sqlite().query_row("SELECT id FROM message WHERE task_id = (SELECT id FROM task WHERE project_id = ? AND number = ?) AND state = 'gated' AND body LIKE '%secret defect words%'", rusqlite::params![scene.project.id, number], |row| row.get(0)).unwrap();
+    scene
+        .context
+        .ledger
+        .borrow_mut()
+        .approve_message(message, "human")
+        .unwrap();
+    for path in [format!("/api/tasks/{number}"), "/api/tasks".to_owned()] {
+        let visible = api(&scene, Method::GET, &path, &token, "").await;
+        assert!(
+            visible.1.to_string().contains("secret defect words"),
+            "{visible:?}"
+        );
+    }
+    let another = task(
+        &scene,
+        &scene.chief,
+        number,
+        "check",
+        json!({"passed": false, "body": "declined defect words"}),
+    )
+    .await;
+    assert_eq!(another.0, 200, "{another:?}");
+    let declined: i64 = scene.context.ledger.borrow().sqlite().query_row("SELECT id FROM message WHERE task_id = (SELECT id FROM task WHERE project_id = ? AND number = ?) AND state = 'gated' AND body LIKE '%declined defect words%'", rusqlite::params![scene.project.id, number], |row| row.get(0)).unwrap();
+    scene
+        .context
+        .ledger
+        .borrow_mut()
+        .decline_message(declined, "human")
+        .unwrap();
+    for path in [format!("/api/tasks/{number}"), "/api/tasks".to_owned()] {
+        let visible = api(&scene, Method::GET, &path, &token, "").await;
+        assert!(
+            visible.1.to_string().contains("declined defect words"),
+            "{visible:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn the_chief_records_a_check_through_the_route() {
     let scene = scene();
     let (_, token) = lead(&scene);

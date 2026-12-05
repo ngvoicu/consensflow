@@ -6,6 +6,16 @@ use crate::model::LedgerError;
 use cf_proto::ledger::{MessageView, TaskMoved, TaskView};
 
 impl Ledger {
+    /// Remove feature checks still gated from a window that did not record them.
+    pub fn visible_feature_checks(
+        &self,
+        project: i64,
+        by: &str,
+        task: &mut TaskView,
+    ) -> Result<(), LedgerError> {
+        let viewer = self.store.participant_by_handle(project, by)?;
+        features::visible_checks(&self.store, task, &viewer)
+    }
     /// Record a check of a feature's commit.
     pub fn check_feature(
         &mut self,
