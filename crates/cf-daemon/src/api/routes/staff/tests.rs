@@ -115,6 +115,32 @@ async fn staff_says_own_hands_only_while_the_person_has_it_on() {
 }
 
 #[tokio::test]
+async fn staff_returns_each_leads_scope_whole() {
+    let scene = scene();
+    let scope = "🐝".repeat(5_000);
+    scene
+        .context
+        .ledger
+        .borrow_mut()
+        .add_lead(
+            scene.project.id,
+            &cf_ledger::NewLead {
+                harness: "claude-code".into(),
+                model: None,
+                effort: None,
+                model_name: None,
+                scope: scope.clone(),
+                own_hands: true,
+            },
+        )
+        .unwrap();
+    let (_, said) = staff(&scene, &scene.context).await;
+    assert_eq!(said["leads"][0]["handle"], "lead-1");
+    assert_eq!(said["leads"][0]["scope"], scope);
+    assert_eq!(said["leads"][0]["ownHands"], true);
+}
+
+#[tokio::test]
 async fn a_member_on_its_harness_s_default_says_so_and_a_tester_its_roles() {
     let scene = scene();
     scene

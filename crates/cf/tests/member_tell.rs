@@ -227,3 +227,15 @@ fn an_unreadable_caller_never_sends_to_either_route() {
         assert_eq!(requests(&api), [lookup()]);
     }
 }
+
+#[test]
+fn a_lead_is_asked_to_name_the_task_without_being_called_the_chief() {
+    let api = scripted(vec![reply(200, who("lead", json!(null)))]);
+    let (status, out, err) = run(&api, &["tell", "A warning"], "");
+    assert_eq!((status, out.as_str()), (Some(2), ""));
+    assert_eq!(
+        err,
+        format!("cf: name the task: {CF_WORD} tell T-3 \"…\"\n")
+    );
+    assert_eq!(requests(&api), [lookup()]);
+}

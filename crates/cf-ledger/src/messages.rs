@@ -291,9 +291,18 @@ pub(crate) fn ask_placed(
         };
         let question_to = recipient.as_str();
         if store.participant_by_handle(project_id, question_to)?.role == "human" {
+            let lead = match store.participant_by_handle(project_id, from) {
+                Ok(asker) => asker.seat().coordinates() && !asker.seat().is_chief(),
+                Err(refused) if refused.code().is_some() => false,
+                Err(failed) => return Err(failed),
+            };
             return Err(LedgerError::refused_with(
                 "ask-in-your-terminal",
-                "the human is asked in the chief's terminal, not on the board",
+                if lead {
+                    "the human is asked in your terminal, not on the board"
+                } else {
+                    "the human is asked in the chief's terminal, not on the board"
+                },
                 403,
             ));
         }

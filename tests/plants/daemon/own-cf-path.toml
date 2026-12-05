@@ -382,7 +382,7 @@ runs = ["engine-text-delivery"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/delivery_text.rs"
-find = "    if row.sender.is_none() {"
+find = "    if row.sender.is_none() && !row.role {"
 replace = "    if true {"
 
 [[plant]]
@@ -575,8 +575,8 @@ runs = ["cf-lib-board"]
 
 [[plant.edit]]
 file = "crates/cf/src/board/lines.rs"
-find = "        None | Some(Value::Null) => cf.in_text(&body).into_owned(),"
-replace = "        None | Some(Value::Null) => body.into_owned(),"
+find = "            cf.in_text(&body).into_owned()"
+replace = "            body.into_owned()"
 
 [[plant]]
 name = "own cf path: what a participant wrote in a thread is given the word"
@@ -585,8 +585,8 @@ runs = ["cf-lib-board"]
 
 [[plant.edit]]
 file = "crates/cf/src/board/lines.rs"
-find = "        Some(_) => body.into_owned(),"
-replace = "        Some(_) => cf.in_text(&body).into_owned(),"
+find = "        _ => body.into_owned(),"
+replace = "        _ => cf.in_text(&body).into_owned(),"
 
 [[plant]]
 name = "own cf path: the list's hint of idle sessions says the word cf"
@@ -681,3 +681,21 @@ runs = ["daemon-lib-start"]
 file = "crates/cf-daemon/src/start.rs"
 find = "                .with_cf(&options.bundle.pane_cf, cfg!(windows)),"
 replace = ""
+
+[[plant]]
+name = "own cf path: rendered role read is expanded a second time"
+meant = "a_delivered_rendered_role_with_literal_cf_is_read_using_its_stored_part_count"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "a_delivered_rendered_role_with_literal_cf_is_read_using_its_stored_part_count"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/receipt.rs"
+find = "    let counted = role_parts(&message.body).len();"
+replace = "    let counted = role_parts(&_cf.in_text(&message.body)).len();"
+
+[[plant]]
+name = "own cf path: rendered role read is expanded a second time through daemon"
+meant = "a_delivered_rendered_role_is_printed_and_read_through_the_daemon"
+runs = [["cargo", "test", "--offline", "-p", "cf", "--test", "role_receipt"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/receipt.rs"
+find = "    let counted = role_parts(&message.body).len();"
+replace = "    let counted = role_parts(&_cf.in_text(&message.body)).len();"

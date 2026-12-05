@@ -206,18 +206,13 @@ pub fn role_instructions_holding(
     built(role, staff, held, cf, specs, own_hands, on_a_mac())
 }
 
-/// The roles a lead's text says nothing of: landing is the chief's, so the integrator's line
-/// and paragraph are not in it.
-const NOT_A_LEADS: [&str; 1] = ["integrator"];
+/// A lead can use every held role, including an integrator.
+const NOT_A_LEADS: [&str; 0] = [];
 
 /// The text a lead's window starts with, as `role_instructions_holding` gives the chief's: the
-/// chief's from the same `chief.md`, less what is the chief's alone (its opening, the landing,
-/// the specs, the words on Switch chief), with what a lead says another way (`lead.md`: whose
-/// work it takes, whom it asks), plus what the lead leads (`scope`) and the other leads with
-/// what each leads (`others`: handle and scope). A lead has no specs section, and a lead that
-/// works with its own hands is given the ordinary text for now: its own-hands texts are the
-/// late step's. `role_instructions_on` still refuses the word `lead`: a lead's text is a branch
-/// of its own, never the chief's whole.
+/// ordinary chief's from `chief.md`, with lead-specific marked parts, its scope and the
+/// scopes of other leads. This compatibility entry gives the ordinary text with a chief;
+/// `lead_instructions_for` selects the other modes. The general builder still refuses `lead`.
 pub fn lead_instructions_holding(
     staff: &[StaffRow],
     held: &[&str],
@@ -225,46 +220,159 @@ pub fn lead_instructions_holding(
     scope: &str,
     others: &[(&str, &str)],
 ) -> Result<String, RoleError> {
+    lead_instructions_for(staff, held, cf, scope, others, false, true)
+}
+
+/// A lead's instructions for its own working mode and the coordinators present.
+pub fn lead_instructions_for(
+    staff: &[StaffRow],
+    held: &[&str],
+    cf: &CfWord,
+    scope: &str,
+    others: &[(&str, &str)],
+    own_hands: bool,
+    has_chief: bool,
+) -> Result<String, RoleError> {
     // ConsensFlow's own texts go in first. They hold `{{cf}}` themselves.
-    let template = chief::lead(!others.is_empty())?
-        .replacen(
-            "{{role_commands}}\n",
-            &skill::role_commands_without(held, &NOT_A_LEADS)?,
-            1,
-        )
-        .replacen("{{role_work}}", &lead_work(held)?, 1)
-        .replacen(
-            "{{chief_input}}",
-            shells::paragraph(cf.shell(), "chief_input")?,
-            1,
-        )
-        .replacen("{{tiers}}", &work_tier_list(), 1);
+    let template = if own_hands {
+        chief::lead_part("hands")?.to_owned()
+    } else {
+        chief::lead(!others.is_empty())?
+    }
+    .replacen("{{role_commands}}\n", &lead_commands(held)?, 1)
+    .replacen("{{role_work}}", &lead_work(held)?, 1)
+    .replacen(
+        "{{chief_input}}",
+        shells::paragraph(cf.shell(), "chief_input")?,
+        1,
+    )
+    .replacen("{{tiers}}", &work_tier_list(), 1);
     let word = cf_in_text(cf);
+    let scope = scope_in_text(scope, word);
     let note = cf_note(cf);
     let nobody = chief::lead_part("nobody")?.replace("{{cf}}", word);
     let table = skill::team_table_or(staff, &nobody)?;
     let others = others
         .iter()
-        .map(|(handle, scope)| format!("@{handle} ({scope})"))
+        .map(|(handle, scope)| format!("@{handle} ({})", scope_in_text(scope, word)))
         .collect::<Vec<_>>()
         .join(", ");
+    let others_line = if others.is_empty() {
+        String::new()
+    } else {
+        format!("The other leads, each with what it leads: {others}.")
+    };
+    let relation = chief::lead_part(if has_chief { "with_chief" } else { "no_chief" })?
+        .replace("{{cf}}", word);
+    let feature = chief::lead_part("feature")?.replace("{{cf}}", word);
     // The rest goes in by one pass over the template: a model's name, a scope or a path may
     // say anything, and nothing in it is read as a slot.
     member::fill(&template, |slot| match slot {
         "cf" => Ok(word),
         "cf_note" => Ok(&note),
         "staff" => Ok(&table),
-        "scope" => Ok(scope),
+        "scope" => Ok(&scope),
         "others" => Ok(&others),
+        "others_line" => Ok(&others_line),
+        "relation" => Ok(&relation),
+        "feature" => Ok(&feature),
         _ => Err(RoleError::MissingChiefPart(format!("lead: {slot}"))),
     })
 }
 
+/// A scope remains whole in the ledger; role instructions have bounded size.
+fn scope_in_text(scope: &str, cf: &str) -> String {
+    match scope.char_indices().nth(300) {
+        Some((end, _)) => format!("{}… (full scope: {cf} staff)", &scope[..end]),
+        None => scope.to_owned(),
+    }
+}
+
+/// Add the leads section only when the project has active leads.
+pub fn with_chief_leads(
+    text: String,
+    project: &ProjectView,
+    cf: &CfWord,
+) -> Result<String, RoleError> {
+    let word = cf_in_text(cf);
+    let leads = project
+        .participants
+        .iter()
+        .filter(|p| p.left_at.is_none())
+        .filter_map(|p| {
+            p.lead.as_ref().map(|lead| {
+                format!(
+                    "- @{}: {} (own hands: {})",
+                    p.handle,
+                    scope_in_text(&lead.scope, word),
+                    if lead.own_hands { "on" } else { "off" }
+                )
+            })
+        })
+        .collect::<Vec<_>>();
+    if leads.is_empty() {
+        return Ok(text);
+    }
+    let section = chief::lead_part("chief_leads")?
+        .replace("{{cf}}", word)
+        .replace("{{leads}}", &leads.join("\n"));
+    Ok(format!("{text}\n{section}\n"))
+}
+
+/// A task-specific addition to a member's role, absent for an ordinary task.
+pub fn with_member_task(mut text: String, lead: Option<&str>, has_copy: bool) -> String {
+    if let Some(lead) = lead {
+        text.push_str(&format!(
+            "\n@{lead} gave this task; ‘the chief’ in your instructions means @{lead} for this task.\n"
+        ));
+    }
+    if has_copy {
+        text.push_str("\nWork in your copy's folder on its branch, commit there, and never push or merge unless the brief says.\n");
+    }
+    text
+}
+
+/// A feature integrator prepares its owner's branch; the owner lands it.
+pub fn with_feature_integrator(mut text: String, own_copy: bool) -> Result<String, RoleError> {
+    text.push('\n');
+    let part = if own_copy {
+        "feature_integrator_copy"
+    } else {
+        "feature_integrator"
+    };
+    text.push_str(chief::lead_part(part)?);
+    text.push('\n');
+    Ok(text)
+}
+
 /// What a lead's text says of the roles `held` under "Choose the role, not the member", with its
-/// `{{cf}}` still in it: the chief's, without the integrator, without the architect's words on
-/// the chief's specs, and asking the chief for a member where nobody holds a role.
+/// `{{cf}}` still in it: the chief's without the architect's words on the chief's specs,
+/// and asking the person for a member where nobody holds a role.
+fn lead_commands(held: &[&str]) -> Result<String, RoleError> {
+    let mut commands = skill::role_commands_without(held, &NOT_A_LEADS)?;
+    for role in ["worker", "frontend", "architect", "integrator"] {
+        if held.contains(&role) {
+            let command = chief::role_part(role, "command")
+                .ok_or_else(|| RoleError::MissingChiefPart(format!("{role}: command")))?;
+            let replacement = command.replacen("--tier <tier>", "--tier <tier> --feature T-9", 1);
+            let replacement = if role == "integrator" {
+                replacement.replace("merged, checked, landed", "prepared and checked; you land")
+            } else {
+                replacement
+            };
+            commands = commands.replacen(command, &replacement, 1);
+        }
+    }
+    Ok(commands)
+}
+
 fn lead_work(held: &[&str]) -> Result<String, RoleError> {
-    let work = skill::role_work_without(held, &NOT_A_LEADS, chief::lead_part("unheld")?)?;
+    let mut work = skill::role_work_without(held, &NOT_A_LEADS, chief::lead_part("unheld")?)?;
+    if held.contains(&"integrator") {
+        let original = chief::role_part("integrator", "work")
+            .ok_or_else(|| RoleError::MissingChiefPart("integrator: work".to_owned()))?;
+        work = work.replacen(original, chief::lead_part("integrator_work")?, 1);
+    }
     if !held.contains(&"architect") {
         return Ok(work);
     }
@@ -400,7 +508,7 @@ pub(crate) fn role_section(held: &[&str], cf: &CfWord) -> Result<String, RoleErr
 
 /// [`role_section`] for a lead, said as its launch text says it.
 pub(crate) fn lead_role_section(held: &[&str], cf: &CfWord) -> Result<String, RoleError> {
-    let commands = skill::role_commands_without(held, &NOT_A_LEADS)?;
+    let commands = lead_commands(held)?;
     Ok(section_of(commands, lead_work(held)?, cf))
 }
 

@@ -941,7 +941,12 @@ fn a_role_in_two_parts_only_in_the_chiefs_window(scene: &Scene) -> String {
 fn a_delivered_role(scene: &Scene, words: &str) -> i64 {
     let mut ledger = scene.context.ledger.borrow_mut();
     let role = ledger
-        .note_role(scene.project.id, "chief", words, "the role")
+        .note_role(
+            scene.project.id,
+            "chief",
+            &chiefs_cf(scene).in_text(words),
+            "the role",
+        )
         .unwrap();
     ledger.begin_delivery(role.id).unwrap();
     ledger.confirm_delivery(role.id, None).unwrap();
@@ -1003,7 +1008,7 @@ async fn parts_of_a_role_printed_while_its_note_is_back_in_the_queue_count_once_
             .note_role(
                 scene.project.id,
                 "chief",
-                &a_role_in_two_parts_only_in_the_chiefs_window(&scene),
+                &chiefs_cf(&scene).in_text(&a_role_in_two_parts_only_in_the_chiefs_window(&scene)),
                 "the role",
             )
             .unwrap();
@@ -1030,6 +1035,38 @@ async fn parts_of_a_role_printed_while_its_note_is_back_in_the_queue_count_once_
         "read",
         "every part was printed, then it went in"
     );
+}
+
+#[tokio::test]
+async fn a_delivered_rendered_role_with_literal_cf_is_read_using_its_stored_part_count() {
+    use cf_base::role_read::role_parts;
+    let scene = scene();
+    let cf = chiefs_cf(&scene);
+    let prefix = "Document cf staff output";
+    let words = format!("{prefix}{}", "x".repeat(28_899 - prefix.len()));
+    assert_eq!(role_parts(&words).len(), 1);
+    assert_eq!(role_parts(&cf.in_text(&words)).len(), 2);
+    let id = {
+        let mut ledger = scene.context.ledger.borrow_mut();
+        let role = ledger
+            .note_role(scene.project.id, "chief", &words, "the role")
+            .unwrap();
+        ledger.begin_delivery(role.id).unwrap();
+        ledger.confirm_delivery(role.id, None).unwrap();
+        role.id
+    };
+    assert_eq!(scene.message(id).state, "delivered");
+    let wrong = json!({ "answers": [id], "via": "inbox", "part": 1, "parts": 2 });
+    let (status, said) = read_from(&scene, &scene.chief, &wrong.to_string()).await;
+    assert_eq!(status, 400);
+    assert_eq!(said["error"], "invalid-read");
+    assert_eq!(scene.message(id).state, "delivered");
+    assert_eq!(scene.logged("message.part_read"), 0);
+    let request = json!({ "answers": [id], "via": "inbox" });
+    let (status, said) = read_from(&scene, &scene.chief, &request.to_string()).await;
+    assert_eq!((status, said), (200, json!({})));
+    assert_eq!(scene.message(id).state, "read");
+    assert_eq!(scene.logged("message.part_read"), 1);
 }
 
 /// T-1513 (review T-1516): the daemon does not take a read's word for how many parts a role

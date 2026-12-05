@@ -17,11 +17,6 @@ use crate::views::participant_view;
 /// How many leads a project has at once.
 pub const MOST_LEADS: i64 = 3;
 
-/// The most characters of what a lead leads, counted once trimmed. Every lead's text names
-/// what every other leads, so one long scope grows all their texts, and a Muse Code window is
-/// given no more of a text than its hooks can say.
-pub const MOST_SCOPE_CHARS: usize = 300;
-
 /// A lead to add: the harness, model and effort it runs on, as a chief's are, what it leads and
 /// whether it works with its own hands.
 #[derive(Debug, Clone, PartialEq)]
@@ -161,22 +156,13 @@ pub(crate) fn present_lead(
     Ok((handle, scope, own_hands))
 }
 
-/// Checks what a lead leads, as a new one's and a change's are: trimmed, not blank, and (until
-/// the texts cut a scope, step 9) at most [`MOST_SCOPE_CHARS`].
+/// Checks what a lead leads, as a new one's and a change's are: trimmed and not blank.
 fn scope_of(scope: &str) -> Result<&str, LedgerError> {
     let scope = scope.trim();
     if scope.is_empty() {
         return Err(LedgerError::refused(
             "blank-scope",
             "a lead needs its scope: what it leads",
-        ));
-    }
-    if scope.chars().count() > MOST_SCOPE_CHARS {
-        return Err(LedgerError::refused(
-            "scope-too-long",
-            format!(
-                "a lead's scope is at most {MOST_SCOPE_CHARS} characters: say what it leads in fewer"
-            ),
         ));
     }
     Ok(scope)

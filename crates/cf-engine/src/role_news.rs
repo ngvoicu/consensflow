@@ -86,6 +86,13 @@ pub(crate) struct Parts {
     specs: Option<SpecsSetting>,
     rules: Option<String>,
     own_hands: bool,
+    coordinators: CoordinatorFacts,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CoordinatorFacts {
+    has_chief: Option<bool>,
+    leads: Vec<(String, String, Option<bool>)>,
 }
 
 /// What a window was told of its role when it launched, or by a note since: the
@@ -158,6 +165,28 @@ fn rules_told(project: &ProjectView, participant: &ParticipantView) -> Option<St
         .filter(|_| !works_with_own_hands(project, participant))
 }
 
+/// Only facts that this coordinator's text actually names.
+fn coordinators_told(project: &ProjectView, participant: &ParticipantView) -> CoordinatorFacts {
+    let has_chief = participant.lead.as_ref().map(|_| {
+        project
+            .participants
+            .iter()
+            .any(|p| p.left_at.is_none() && p.seat().is_chief())
+    });
+    let mut leads = Vec::new();
+    for p in project.participants.iter().filter(|p| p.left_at.is_none()) {
+        if let Some(lead) = &p.lead {
+            let hands = if participant.seat().is_chief() {
+                Some(lead.own_hands)
+            } else {
+                None
+            };
+            leads.push((p.handle.clone(), lead.scope.clone(), hands));
+        }
+    }
+    CoordinatorFacts { has_chief, leads }
+}
+
 impl Told {
     /// What a window given `specs` as its role's section of them is told of, in
     /// `project`.
@@ -172,6 +201,7 @@ impl Told {
                 specs: specs.cloned(),
                 rules: rules_told(project, participant),
                 own_hands: works_with_own_hands(project, participant),
+                coordinators: coordinators_told(project, participant),
             },
             staff: project.participants.clone(),
         }
@@ -187,6 +217,7 @@ impl Dispatcher {
             specs: self.specs_setting(project, participant),
             rules: rules_told(project, participant),
             own_hands: works_with_own_hands(project, participant),
+            coordinators: coordinators_told(project, participant),
         }
     }
 
@@ -415,6 +446,8 @@ impl Dispatcher {
             } else {
                 crate::role_change::body_of(&role.instructions, &cf)
             }
+        } else if told.parts.coordinators != wanted.coordinators {
+            crate::role_change::body_of(&role.instructions, &cf)
         } else if let Some(body) = other {
             body
         } else {
@@ -453,6 +486,14 @@ impl Dispatcher {
     ) -> Result<RoleText, EngineError> {
         let mut as_launched = project.clone();
         as_launched.participants.clone_from(&told.staff);
+        as_launched.participants.retain(|p| !p.seat().coordinates());
+        as_launched.participants.extend(
+            project
+                .participants
+                .iter()
+                .filter(|p| p.seat().coordinates())
+                .cloned(),
+        );
         let role = self.role_text_holding(
             &as_launched,
             participant,
@@ -523,5 +564,49 @@ impl Dispatcher {
             },
         )?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod scope_tests {
+    use super::*;
+    use crate::testing::{Context, Made};
+    use cf_proto::ledger::LeadView;
+    use serde_json::json;
+
+    #[test]
+    fn suffix_only_scope_changes_are_detected() {
+        let context = Context::made(Made::default());
+        let mut project = context
+            .open_project(json!({
+                "directory": "/work/app", "name": "app",
+                "chief": { "harness": "claude-code", "model": "diana" }
+            }))
+            .unwrap()
+            .unwrap();
+        let chief = project
+            .participants
+            .iter()
+            .find(|p| p.seat().is_chief())
+            .unwrap()
+            .clone();
+        let mut lead = chief.clone();
+        lead.handle = "lead-1".to_owned();
+        lead.role = "lead".to_owned();
+        lead.lead = Some(LeadView {
+            scope: format!("{}a", "x".repeat(300)),
+            own_hands: false,
+        });
+        project.participants.push(lead);
+        let before = coordinators_told(&project, &chief);
+        project
+            .participants
+            .last_mut()
+            .unwrap()
+            .lead
+            .as_mut()
+            .unwrap()
+            .scope = format!("{}b", "x".repeat(300));
+        assert_ne!(before, coordinators_told(&project, &chief));
     }
 }

@@ -187,38 +187,78 @@ async fn a_member_is_told_the_guide_is_the_chief_s() {
 }
 
 #[tokio::test]
-async fn a_lead_is_refused_the_guide_so_no_lead_is_ever_shown_the_chief_s() {
+async fn a_lead_gets_its_own_guide_in_each_working_mode() {
     for own_hands in [false, true] {
-        let scene = scene();
-        let lead = scene
-            .context
-            .ledger
-            .borrow_mut()
-            .add_lead(
-                scene.project.id,
-                &cf_ledger::NewLead {
-                    harness: "claude-code".to_owned(),
-                    model: Some("claude-opus-5".to_owned()),
-                    effort: None,
-                    model_name: None,
-                    scope: "the billing service".to_owned(),
-                    own_hands,
-                },
-            )
-            .unwrap();
-        let token = scene
-            .context
-            .credentials
-            .issue(scene.project.id, lead.id)
-            .unwrap();
-        let (status, said) = guide(&scene.context, &token).await;
-        assert_eq!(status, 403, "{said}");
-        assert_eq!(
-            said,
-            serde_json::json!({
-                "error": "lead-has-no-guide",
-                "message": "a lead has no guide yet: your instructions hold your commands",
-            })
-        );
+        for has_chief in [false, true] {
+            let scene = scene();
+            scene
+                .context
+                .ledger
+                .borrow_mut()
+                .add_member(
+                    scene.project.id,
+                    &cf_ledger::NewMember {
+                        model: Some("claude-sonnet-5".to_owned()),
+                        effort: None,
+                        model_name: Some("integrator".to_owned()),
+                        harness: "claude-code".to_owned(),
+                        designer: false,
+                        roles: vec!["integrator".to_owned()],
+                        tier: "standard".to_owned(),
+                    },
+                )
+                .unwrap();
+            let lead = scene
+                .context
+                .ledger
+                .borrow_mut()
+                .add_lead(
+                    scene.project.id,
+                    &cf_ledger::NewLead {
+                        harness: "claude-code".to_owned(),
+                        model: Some("claude-opus-5".to_owned()),
+                        effort: None,
+                        model_name: None,
+                        scope: "the billing service".to_owned(),
+                        own_hands,
+                    },
+                )
+                .unwrap();
+            if !has_chief {
+                scene.context.ledger.borrow().sqlite().execute(
+                "UPDATE participant SET left_at = '2026-12-05' WHERE project_id = ? AND role = 'chief'",
+                [scene.project.id],
+            ).unwrap();
+            }
+            let token = scene
+                .context
+                .credentials
+                .issue(scene.project.id, lead.id)
+                .unwrap();
+            let (status, said) = guide(&scene.context, &token).await;
+            assert_eq!(status, 200, "{said}");
+            let text = said["text"].as_str().unwrap();
+            assert!(text.contains("the billing service"), "{text}");
+            assert!(text.contains("feature land"), "{text}");
+            assert!(text.contains("no branch"), "{text}");
+            assert!(text.contains("skip look and land"), "{text}");
+            if !own_hands {
+                assert!(
+                    text.contains("integrator prepares and checks the feature's branch"),
+                    "{text}"
+                );
+            }
+            assert!(!text.contains("Chief of Staff"), "{text}");
+            assert_eq!(text.contains("## The staff"), !own_hands, "{text}");
+            assert!(!text.contains("@chief"), "{text}");
+            assert_eq!(
+                text.contains("chief reads the project's evidence"),
+                has_chief,
+                "{text}"
+            );
+            for forbidden in ["ask @lead-", "tell @lead-", "ask T-"] {
+                assert!(!text.contains(forbidden), "{forbidden}: {text}");
+            }
+        }
     }
 }
