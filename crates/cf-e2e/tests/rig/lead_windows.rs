@@ -258,7 +258,7 @@ fn feature_checks_follow_each_landing_in_get_and_list_and_respect_the_gate() -> 
         rig.workspace(),
         &["config", "user.email", "rig@example.invalid"],
     );
-    std::fs::write(rig.workspace().join("start.txt"), "base\n").expect("base");
+    cf_e2e::door::write(rig.workspace().join("start.txt"), "base\n")?;
     git(rig.workspace(), &["add", "start.txt"]);
     git(rig.workspace(), &["commit", "-m", "base"]);
     let project = Project::open(&rig, "chief", json!({}))?;
@@ -289,7 +289,7 @@ fn feature_checks_follow_each_landing_in_get_and_list_and_respect_the_gate() -> 
             .expect("feature copy"),
     );
     let land = |name: &str| {
-        std::fs::write(folder.join("feature.txt"), name).expect("write change");
+        cf_e2e::door::write(folder.join("feature.txt"), name).expect("write change");
         git(&folder, &["add", "feature.txt"]);
         git(&folder, &["commit", "-m", name]);
         let head = git(&folder, &["rev-parse", "HEAD"]);
