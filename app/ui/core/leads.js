@@ -202,8 +202,8 @@ export function checkOf(feature) {
       by: last.by === feature.owner ? 'its owner' : 'who wrote it',
     }
   }
-  const landed = landingOf(feature)
-  const same = landed === null || commitShown(independent.head) === landed.commit
+  const landed = feature?.landed?.at(-1)
+  const same = landed === undefined || independent.head === landed.head
   return {
     state: same ? 'verified' : 'older',
     commit: commitShown(independent.head),

@@ -26108,6 +26108,10 @@ test("LEAD-02 the board shows each feature with its owner, the tasks under it, a
   )
   await expect(feature.locator('[data-fact]')).toHaveText(['landed 0a1b2c3', 'last verified e4f5a6b'])
   await expect(checked).toHaveAttribute('data-state', 'older')
+  // Seven characters are only the display: another commit sharing them is not verified.
+  await facts([landing('abcdefg111111111111')], [check('abcdefg222222222222', 'passed', 'chief', true)])
+  await expect(checked).toHaveText('last verified abcdefg')
+  await expect(checked).toHaveAttribute('data-state', 'older')
   await facts([landing('0a1b2c3d4e5f')], [check('0a1b2c3d4e5f', 'passed', 'lead-1', false)])
   await expect(checked).toHaveText('checked 0a1b2c3')
   await expect(checked).toHaveAttribute('data-state', 'own')
