@@ -6,6 +6,7 @@ roster-news = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispa
 roster-parts = ["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "role_news::scope_tests::"]
 roster-staff = ["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "api::routes::staff::tests::with_a_lead_the_coordinators_are_said"]
 roster-whoami = ["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "api::routes::whoami::tests::a_lead_is_told_its_scope"]
+roster-coordinators = ["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "api::routes::staff::tests::"]
 roster-no-lead = ["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "api::routes::tests::no_lead_views"]
 
 [[plant]]
@@ -18,13 +19,22 @@ find = "leads.push((p.handle.clone(), lead.scope.clone(), hands));"
 replace = "leads.push((p.handle.clone(), String::new(), hands));"
 
 [[plant]]
-name = "leads roster: a lead never hears that the project's chief came or went"
-meant = "a_chief_added_or_removed_is_in_every_lead_s_parts"
-runs = ["roster-parts"]
+name = "leads roster: a lead is always told the project has a chief"
+meant = "a_chief_gone_is_told_to_every_lead"
+runs = ["roster-news", "roster-parts"]
 [[plant.edit]]
 file = "crates/cf-engine/src/role_news.rs"
-find = "            .any(|p| p.left_at.is_none() && p.seat().is_chief())\n    });"
-replace = "            .any(|p| p.seat().is_chief())\n    });"
+find = "    CoordinatorFacts { has_chief, leads }"
+replace = "    CoordinatorFacts { has_chief: has_chief.map(|_| true), leads }"
+
+[[plant]]
+name = "leads roster: a lead's model is news to the coordinators"
+meant = "a_coordinator_s_harness_model_or_effort_is_told_to_nobody"
+runs = ["roster-news"]
+[[plant.edit]]
+file = "crates/cf-engine/src/role_news.rs"
+find = "leads.push((p.handle.clone(), lead.scope.clone(), hands));"
+replace = "leads.push((p.handle.clone(), format!(\"{}{:?}\", lead.scope, p.model), hands));"
 
 [[plant]]
 name = "leads roster: the roster's news is left out of the parts a window is told"
@@ -41,8 +51,8 @@ meant = "with_a_lead_the_coordinators_are_said_with_what_they_run_on_and_each_sc
 runs = ["roster-staff"]
 [[plant.edit]]
 file = "crates/cf-daemon/src/api/routes/staff.rs"
-find = "if let Some(chief) = present().find(|p| p.seat().is_chief()) {"
-replace = "if let Some(chief) = present().find(|p| p.seat().is_chief() && p.lead.is_some()) {"
+find = "        if let Some(chief) = chief {"
+replace = "        if let Some(chief) = chief.filter(|chief| chief.lead.is_some()) {"
 
 [[plant]]
 name = "leads roster: cf staff cuts a lead's scope as a role text does"
@@ -88,3 +98,21 @@ runs = ["roster-no-lead"]
 file = "crates/cf-daemon/src/api/routes/whoami.rs"
 find = "    if let Some(lead) = &caller.participant.lead {\n        participant[\"lead\"] = json!({ \"scope\": lead.scope, \"ownHands\": lead.own_hands });\n    }"
 replace = "    participant[\"lead\"] = caller.participant.lead.as_ref().map_or(Value::Null, |lead| json!({ \"scope\": lead.scope, \"ownHands\": lead.own_hands }));"
+
+[[plant]]
+name = "leads roster: cf staff says a coordinator that needs an edit runs on its harness's default"
+meant = "a_coordinator_that_needs_an_edit_is_said_so_and_one_on_its_default_says_its_default"
+runs = ["roster-coordinators"]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/staff.rs"
+find = "        \"modelName\": if participant.needs_edit {"
+replace = "        \"modelName\": if participant.needs_edit && participant.model.is_some() {"
+
+[[plant]]
+name = "leads roster: cf staff says the chief's own hands in a project with no chief"
+meant = "with_leads_and_no_chief_the_staff_says_no_chief_and_no_chief_s_own_hands"
+runs = ["roster-coordinators"]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/staff.rs"
+find = "    if caller.project.own_hands && chief.is_some() {"
+replace = "    if caller.project.own_hands {"

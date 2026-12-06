@@ -31,6 +31,7 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("crates/cf/src/board/mod.rs", ".get(\"chief\")", 1, "answer: cf staff's field for the chief"),
     ("crates/cf/src/board/mod.rs", "if let Some(lead) = participant.and_then(|it| it.get(\"lead\")) {", 1, "answer: whoami's field for a lead, no role"),
     ("crates/cf/src/board/mod.rs", "said[\"chief\"] = chief;", 1, "answer: cf staff's JSON field for the chief"),
+    ("crates/cf/src/board/mod.rs", "let chiefless = !leads.is_empty() && answer.value().get(\"chief\").is_none_or(Value::is_null);", 1, "answer: whether cf staff's field for the chief is there"),
     ("crates/cf-engine/src/arrival.rs", "None => \"chief\".to_owned(),", 1, "address: the chief as an unproven arrival's recipient where no coordinator window was it"),
     ("crates/cf-engine/src/arrival.rs", ".unwrap_or_else(|| \"chief\".to_owned());", 1, "agy's held-receipt notice: the requester else the chief"),
     ("crates/cf-engine/src/chief_switch.rs", "to: \"chief\".to_owned(),", 2, "address: the chief as a note or question's recipient"),

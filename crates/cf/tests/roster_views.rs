@@ -153,3 +153,21 @@ fn a_lead_s_whoami_says_what_it_leads_and_its_own_hands() {
     let said: Value = serde_json::from_str(&out).expect("json");
     assert_eq!(said["participant"]["lead"], body["participant"]["lead"]);
 }
+
+/// The own-hands sentence is the chief's: a project of leads with no chief never says it, even
+/// from a daemon that sends the switch.
+#[test]
+fn with_leads_and_no_chief_staff_says_no_chief_s_own_hands() {
+    let mut body = answer("chief /api/staff");
+    let mut lead = coordinator("lead-1", "claude-code", "claude-opus-5", Value::Null, false);
+    lead["scope"] = json!("Mobile app");
+    body["leads"] = json!([lead]);
+    body["ownHands"] = json!(true);
+    let (code, out) = printed(body, &["staff"]);
+    assert_eq!(code, Some(0));
+    assert!(!out.contains("The chief works with its own hands"), "{out}");
+    assert!(
+        out.contains("Coordinators:\n@lead-1 · Claude Code"),
+        "{out}"
+    );
+}

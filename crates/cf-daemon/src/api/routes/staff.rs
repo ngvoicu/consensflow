@@ -164,13 +164,15 @@ pub(super) async fn handle(
             })
         })
         .collect();
+    let chief = present().find(|p| p.seat().is_chief());
     if !leads.is_empty() {
-        if let Some(chief) = present().find(|p| p.seat().is_chief()) {
+        if let Some(chief) = chief {
             answer["chief"] = coordinator(chief, caller.project.own_hands);
         }
         answer["leads"] = json!(leads);
     }
-    if caller.project.own_hands {
+    // The project's own-hands switch is its chief's: with no chief nothing reads it.
+    if caller.project.own_hands && chief.is_some() {
         answer["ownHands"] = json!(true);
     }
     Ok(Answer::ok(answer))
@@ -184,11 +186,16 @@ fn coordinator(participant: &cf_ledger::ParticipantView, own_hands: bool) -> Val
         "harness": participant.harness,
         "harnessName": cf_ledger::handles::harness_label(participant.harness.as_deref()),
         "model": participant.model,
-        "modelName": cf_ledger::handles::model_shown(
-            participant.model_name.as_deref(),
-            participant.model.as_deref(),
-            participant.harness.as_deref(),
-        ),
+        // One that needs an edit runs on no model, never on its harness's default.
+        "modelName": if participant.needs_edit {
+            cf_ledger::handles::NEEDS_AN_EDIT.to_owned()
+        } else {
+            cf_ledger::handles::model_shown(
+                participant.model_name.as_deref(),
+                participant.model.as_deref(),
+                participant.harness.as_deref(),
+            )
+        },
         "effort": participant.effort,
         "ownHands": own_hands,
     })

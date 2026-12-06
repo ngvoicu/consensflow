@@ -1,11 +1,12 @@
 //! The roster's news (leads step 11c, `architecture/leads.md` section 9): a coordinator is told
 //! once, at its next rest, of a change to what its own role text names, and of nothing else. One
 //! case a cell of the audience table: the chief, the lead changed and the other lead, each
-//! counted by the notes of its role.
+//! counted by the notes of its role that went in (delivered or read). Each coordinator's text
+//! names the leads with what each leads, as the real texts do (`FakeRoles::with_scopes`).
 
 use cf_engine::delivery_text::delivery_text;
 use cf_engine::testing::Context;
-use cf_ledger::{MemberEdit, NewLead, NewMember, ProjectView};
+use cf_ledger::{MemberEdit, MessageView, NewLead, NewMember, ProjectView, Read};
 use cf_proto::cf_word::{CfWord, Shell};
 use serde_json::json;
 
@@ -26,13 +27,8 @@ impl Roster {
     /// A project of the chief, zeus a standard worker, and two leads, each window opened and at
     /// rest.
     fn new() -> Self {
-        Self::with_text("")
-    }
-
-    /// [`Roster::new`], each role text ending in `words`.
-    fn with_text(words: &str) -> Self {
         let context = Context::new();
-        words.clone_into(&mut context.roles.rewritten.borrow_mut());
+        context.roles.with_scopes.set(true);
         let project = context
             .open_project(json!({
                 "directory": "/work/app",
@@ -81,8 +77,17 @@ impl Roster {
     }
 
     fn counts(&self) -> Counts {
-        let count = |id| role_notes(&self.context, id).len();
+        let count = |id| self.went_in(id).len();
         (count(self.chief), count(self.first), count(self.second))
+    }
+
+    /// The notes of `participant`'s role that went in: delivered or read, never one queued or
+    /// withdrawn.
+    fn went_in(&self, participant: i64) -> Vec<MessageView> {
+        role_notes(&self.context, participant)
+            .into_iter()
+            .filter(|note| note.state == "delivered" || note.state == "read")
+            .collect()
     }
 
     /// What each was told after `change`, at its next rest: its notes since.
@@ -170,7 +175,23 @@ fn a_lead_removed_is_told_to_the_chief_and_the_other_leads() {
             roster.second,
         );
     });
-    assert_eq!((told.0, told.1), (1, 1));
+    // The lead that left has no window to tell; the sibling that stays is told.
+    assert_eq!(told, (1, 1, 0));
+    roster.context.close();
+}
+
+/// Whether the project has a chief is in every lead's text: a chief gone, as the ledger's view
+/// then says, is told to each lead.
+#[test]
+fn a_chief_gone_is_told_to_every_lead() {
+    let roster = Roster::new();
+    let told = roster.told_after(|roster| {
+        roster.sql(
+            "UPDATE participant SET left_at = '2026-12-06T09:00:00.000Z' WHERE id = ?",
+            roster.chief,
+        );
+    });
+    assert_eq!((told.1, told.2), (1, 1));
     roster.context.close();
 }
 
@@ -301,21 +322,44 @@ fn a_member_s_model_effort_backup_or_vacation_is_told_to_nobody() {
             .unwrap();
     };
     assert_eq!(roster.told_after(vacation), (0, 0, 0));
+    let back = |roster: &Roster| {
+        roster
+            .context
+            .ledger
+            .borrow_mut()
+            .bring_back(roster.project.id, &name)
+            .unwrap();
+    };
+    assert_eq!(roster.told_after(back), (0, 0, 0));
     roster.context.close();
 }
 
+/// A coordinator's model and effort, then its harness (Pi, one the engine has an adapter for, so
+/// a note would be written if the news compared it), are told to nobody; the looks still tell
+/// the next change of the roster.
 #[test]
 fn a_coordinator_s_harness_model_or_effort_is_told_to_nobody() {
     let roster = Roster::new();
     let told = roster.told_after(|roster| {
         for id in [roster.chief, roster.first] {
             roster.sql(
-                "UPDATE participant SET harness = 'codex', model = 'gpt-6-astra', effort = 'high' WHERE id = ?",
+                "UPDATE participant SET model = 'claude-opus-5', effort = 'high' WHERE id = ?",
                 id,
             );
         }
     });
     assert_eq!(told, (0, 0, 0));
+    let told = roster.told_after(|roster| {
+        for id in [roster.chief, roster.first] {
+            roster.sql(
+                "UPDATE participant SET harness = 'pi', model = 'anthropic/claude-opus-5', effort = 'low' WHERE id = ?",
+                id,
+            );
+        }
+    });
+    assert_eq!(told, (0, 0, 0));
+    let told = roster.told_after(|roster| roster.change_lead(roster.second, Some("tablets"), None));
+    assert_eq!(told, (1, 1, 1));
     roster.context.close();
 }
 
@@ -348,6 +392,16 @@ fn a_change_at_work_is_told_once_at_rest_and_one_changed_back_not_at_all() {
         passes(&roster.context);
     });
     assert_eq!(told, (1, 1, 1));
+    // The one note says the scope as it was at the rest, not the one in between.
+    for id in [roster.chief, roster.first, roster.second] {
+        let note = roster.went_in(id).pop().expect("its note");
+        assert!(
+            note.body.contains("leads: refunds and invoices"),
+            "{}",
+            note.body
+        );
+        assert!(!note.body.contains("leads: refunds\n"), "{}", note.body);
+    }
     let told = roster.told_after(|roster| {
         at_work(roster);
         roster.change_lead(roster.first, Some("chargebacks"), None);
@@ -359,28 +413,47 @@ fn a_change_at_work_is_told_once_at_rest_and_one_changed_back_not_at_all() {
     roster.context.close();
 }
 
-/// What a lead leads is the person's words, and a note of a role is said as it was built: a
-/// `cf` in it is never made the window's `cf` (`MessageView::role`, `delivery_text`), and the note
-/// prints in the parts its count says. (The real texts put a scope in verbatim: `text/lead.rs`.)
+/// What a lead leads is the person's words: a scope that names `cf` commands reaches each note
+/// verbatim (a note of a role is never made the window's `cf`: `MessageView::role`,
+/// `delivery_text`), a long one makes the note print in parts that put together are its body, and
+/// the ledger takes the reads of those parts by that count, the note read only after the last.
 #[test]
-fn a_roster_note_reaches_each_window_verbatim_with_the_scope_s_own_cf_words() {
-    let scope = " Docs: keep `cf staff`, cf task list and {{cf}} as written";
-    let roster = Roster::with_text(scope);
-    roster.told_after(|roster| roster.change_lead(roster.first, Some("refunds"), None));
+fn a_scope_s_own_cf_words_reach_each_note_verbatim_and_its_parts_are_read_by_their_count() {
+    let roster = Roster::new();
+    let scope = format!(
+        "Docs.{}",
+        "\n\nKeep `cf staff`, cf task list and {{cf}} as written, word for word.".repeat(500)
+    );
+    assert!(scope.len() > 30_000);
+    let told = roster.told_after(|roster| roster.change_lead(roster.first, Some(&scope), None));
+    assert_eq!(told, (1, 1, 1));
     let cf = CfWord::new("/opt/consensflow/bin/cf", Shell::Posix);
-    assert_ne!(cf.in_text(scope), scope);
+    assert_ne!(cf.in_text(&scope), scope);
     for id in [roster.chief, roster.first, roster.second] {
-        let note = role_notes(&roster.context, id)
-            .pop()
-            .expect("a note of its role");
+        let note = roster.went_in(id).pop().expect("a note of its role");
         assert!(note.role, "{note:?}");
-        assert!(note.body.contains(scope), "{}", note.body);
-        assert!(delivery_text(&note, &[], &cf).contains(&note.body));
+        assert!(note.body.contains(&scope));
+        // A role's words go in as they were built, whatever the window's `cf`.
+        assert!(!delivery_text(&note, &[], &cf).contains("/opt/consensflow/bin/cf staff"));
         let parts = cf_base::role_read::role_parts(&note.body);
+        assert!(parts.len() >= 2, "{} parts", parts.len());
         assert_eq!(
             parts.iter().map(|part| part.words).collect::<String>(),
             note.body
         );
+        let of = parts.len();
+        let mut ledger = roster.context.ledger.borrow_mut();
+        // Another count is refused, and reads nothing.
+        assert!(ledger
+            .receive_read_part(id, note.id, 1, of + 1, Read::Inbox, &cf)
+            .is_err());
+        for part in 1..=of {
+            assert_ne!(ledger.message(note.id).unwrap().unwrap().state, "read");
+            ledger
+                .receive_read_part(id, note.id, part, of, Read::Inbox, &cf)
+                .unwrap();
+        }
+        assert_eq!(ledger.message(note.id).unwrap().unwrap().state, "read");
     }
     roster.context.close();
 }

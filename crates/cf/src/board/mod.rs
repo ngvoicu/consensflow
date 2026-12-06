@@ -681,7 +681,10 @@ fn staff(rest: &[String], board: &Board) -> Result<Said, Failure> {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let own_hands = answer.value().get("ownHands").and_then(Value::as_bool) == Some(true);
+    // The switch is the chief's: a project of leads with no chief has none to say.
+    let chiefless = !leads.is_empty() && answer.value().get("chief").is_none_or(Value::is_null);
+    let own_hands =
+        answer.value().get("ownHands").and_then(Value::as_bool) == Some(true) && !chiefless;
     let slots = slot_lines(
         answer
             .value()
