@@ -2054,3 +2054,22 @@ fn a_gate_asked_with_the_writer_held_asks_the_table_for_nothing() {
         "the gate waited for the table while it held the writer"
     );
 }
+
+/// The Enter's look waits for neither lock: where the pane table is held (another pane's spawn
+/// holds it for a while) the look is not made and comes back at once.
+#[cfg(unix)]
+#[test]
+fn a_look_that_must_not_wait_leaves_a_held_pane_table() {
+    use super::PaneInputWriter;
+    let _serial = serial_pty_test();
+    let table = PaneTable::new();
+    let pane = open_shell(&table, "exec /bin/cat");
+    let mut looked = false;
+    assert!(table.try_with_screen(&pane.key, &mut |_| looked = true) && looked);
+    let held = table.panes.lock().unwrap();
+    let mut looked = false;
+    let begun = Instant::now();
+    assert!(!table.try_with_screen(&pane.key, &mut |_| looked = true));
+    assert!(!looked && begun.elapsed() < Duration::from_millis(500));
+    drop(held);
+}

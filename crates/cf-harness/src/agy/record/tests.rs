@@ -920,7 +920,11 @@ fn a_later_turns_own_stop_ends_the_task_turn_with_no_result() {
             (Role::Assistant, "I am checking.".to_owned())
         ]
     );
-    assert_eq!(over.lines.ended_without_result.len(), 1);
+    assert_eq!(
+        over.lines.ended_without_result,
+        [9],
+        "it names the board message"
+    );
     // Before that Stop the person's turn is at work.
     let working = record(read(OK, &transcript, ""));
     assert!(working.in_flight && working.lines.ended_without_result.is_empty());
@@ -948,4 +952,133 @@ fn agys_home_is_its_profile_on_windows_and_home_elsewhere() {
     // A Windows environment with no profile falls back to what the home says.
     let bare = Env::from_vars([("OS", "Windows_NT"), ("HOME", "/the/home")]);
     assert_eq!(agy_home(&bare).unwrap(), "/the/home");
+}
+
+// ---- T-2585: a resumed window's history, before what its hooks saw begin ----
+
+/// An invocation event of agy's hook for `session`, begun when the transcript held `steps` steps
+/// (`initialNumSteps`: one more than the step of the user's message it answers).
+fn invoked(session: &str, steps: u64) -> String {
+    format!(
+        "{}\n",
+        json!({"event": "PreInvocation", "payload": {
+            "conversationId": session, "hookEventName": "PreInvocation",
+            "initialNumSteps": steps, "invocationNum": 0}})
+    )
+}
+
+/// A conversation resumed in a new launch: an earlier launch's opening and a board turn it never
+/// saw end (its Stops went with its folder), then this launch's own opening at `steps[0]`.
+fn resumed_rows() -> Vec<Value> {
+    let mut rows = opening_rows();
+    rows.extend([user_row(2, BRIEF), said_row(3, "I am checking.")]);
+    rows.extend([user_row(4, OPENING_WORDS), said_row(5, "ready")]);
+    rows
+}
+
+/// The turns before the first step this launch's hooks saw begin are history: over, with no
+/// answer complete, never ended with no result and never tied to a Stop; this launch's opening is
+/// the first of its words the hooks saw, and ends on its one Stop.
+#[test]
+fn history_before_what_the_hooks_saw_is_over_and_silent() {
+    let text = joined(&resumed_rows());
+    let events = format!("{}{}", invoked(OK, 5), stop(OK, OPENING_WORDS));
+    let resumed = record(read(OK, &text, &events));
+    assert!(!resumed.in_flight, "the resumed window is at rest");
+    assert_eq!(resumed.settlement, Settlement::Settled);
+    assert!(resumed.lines.ended_without_result.is_empty());
+    assert!(resumed.lines.unmatched_stops.is_empty());
+    assert!(no_answer_is_complete(&resumed));
+}
+
+/// The resumed opening exchange is the second of its words in the transcript and the only one
+/// the hooks saw: its own Stop ends it.
+#[test]
+fn a_resumed_opening_exchange_ends_on_its_own_stop() {
+    let mut rows = opening_rows();
+    rows.extend([user_row(2, OPENING_WORDS), said_row(3, "ready")]);
+    let text = joined(&rows);
+    let events = format!("{}{}", invoked(OK, 3), stop(OK, OPENING_WORDS));
+    assert!(!record(read(OK, &text, &events)).in_flight);
+    // Before its Stop it is at work.
+    assert!(record(read(OK, &text, &invoked(OK, 3))).in_flight);
+}
+
+/// A person's line typed in a resumed window, answered and stopped, ends no turn of history
+/// with no result: that turn was over before the launch.
+#[test]
+fn a_typed_line_after_a_resume_ends_no_turn_of_history() {
+    let mut rows = resumed_rows();
+    rows.extend([
+        user_row(6, "Which window am I in?"),
+        said_row(7, "This is the worker window."),
+    ]);
+    let text = joined(&rows);
+    let events = format!(
+        "{}{}{}{}",
+        invoked(OK, 5),
+        stop(OK, OPENING_WORDS),
+        invoked(OK, 7),
+        stop(OK, "Which window am I in?")
+    );
+    let over = record(read(OK, &text, &events));
+    assert!(!over.in_flight);
+    assert!(over.lines.ended_without_result.is_empty());
+    assert!(over.lines.unmatched_stops.is_empty());
+}
+
+/// A board turn this launch saw begin and a person's later line ended with no result names its
+/// board message, whatever came before the launch.
+#[test]
+fn a_turn_of_this_launch_ended_by_a_later_one_names_its_board_message() {
+    let mut rows = resumed_rows();
+    let brief = "[ConsensFlow m-12 · T-4 · task from @chief]\nCount again.";
+    rows.extend([
+        user_row(6, brief),
+        said_row(7, "Counting."),
+        user_row(8, "Which window am I in?"),
+        said_row(9, "This is the worker window."),
+    ]);
+    let text = joined(&rows);
+    let events = format!(
+        "{}{}{}{}{}",
+        invoked(OK, 5),
+        stop(OK, OPENING_WORDS),
+        invoked(OK, 7),
+        invoked(OK, 9),
+        stop(OK, "Which window am I in?")
+    );
+    let over = record(read(OK, &text, &events));
+    assert!(!over.in_flight);
+    assert_eq!(over.lines.ended_without_result, [12]);
+}
+
+/// A child agent's events (another conversation, its root this one) say nothing of what this
+/// conversation's hooks saw.
+#[test]
+fn a_child_conversations_events_set_no_history() {
+    let text = joined(&resumed_rows());
+    let child = format!(
+        "{}\n",
+        json!({"event": "PreInvocation", "payload": {
+            "conversationId": "child-1", "rootConversationId": OK,
+            "hookEventName": "PreInvocation", "initialNumSteps": 1, "invocationNum": 0}})
+    );
+    let events = format!("{child}{}{}", invoked(OK, 5), stop(OK, OPENING_WORDS));
+    let resumed = record(read(OK, &text, &events));
+    assert!(
+        !resumed.in_flight,
+        "the child's step count is not this conversation's"
+    );
+}
+
+/// Events with no step count leave the reader as it was: every turn is read.
+#[test]
+fn events_with_no_step_count_leave_every_turn_read() {
+    let text = joined(&resumed_rows());
+    let resumed = record(read(OK, &text, &stop(OK, OPENING_WORDS)));
+    assert!(
+        resumed.in_flight,
+        "the board turn is not over with no word of the hooks"
+    );
 }

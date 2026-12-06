@@ -499,7 +499,13 @@ fn delivers_through_the_real_channel_a_claim_then_the_extension_inbox() {
         assert!(fakes.time.fire_next(fakes.time.wall_ms() + 10));
         assert_eq!(
             driver.run(),
-            [(op, Ok(Admission::Admitted { queued: true }))],
+            [(
+                op,
+                Ok(Admission::Admitted {
+                    queued: true,
+                    paste: None
+                })
+            )],
             "admitted, in the queue"
         );
     }

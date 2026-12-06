@@ -21,6 +21,7 @@ mod continuations;
 mod delivery;
 mod gate;
 mod holds;
+mod mail;
 mod paused_answers;
 mod pauses;
 mod receipt;
@@ -60,10 +61,10 @@ pub use delivery::GivenUp;
 pub(crate) use delivery::{
     admit, begin_delivery, cancel_message, confirm_delivery, confirm_delivery_telling,
     confirm_sent_by_hand, confirm_unproven, delivery_begun_at, delivery_begun_ms, fail_delivery,
-    first_received, give_up_delivery, given_back_because, handed_once, handed_over,
-    handed_over_condition, handed_unshown, in_flight, last_given, last_pasted, last_pastes,
-    next_delivery, next_delivery_of, note_handed_once, note_since, paste_into, pasted_into,
-    received_of, retry_delivery, with_work,
+    first_received, give_up_delivery, given_back_because, hand_over_ended, handed_once,
+    handed_over, handed_over_condition, handed_unshown, in_flight, last_given, last_pasted,
+    last_pastes, next_delivery, next_delivery_of, note_handed_once, note_since, paste_into,
+    pasted_into, received_of, retry_delivery, with_work,
 };
 pub use delivery::{HandOver, WITHDRAWN_AFTER_HANDED};
 pub(crate) use gate::{approve_message, decline_message, mark_read};
@@ -72,6 +73,10 @@ pub(crate) use holds::{
     note_bound_hold, note_hold, note_hold_busy, note_hold_moved, note_hold_unavailable,
     said as hold_said, tell_goes_on,
 };
+pub(crate) use mail::{
+    address_of, ask_fact, ask_named, cancel_stale_facts, fact_of, facts_to, had_a_lead, note_named,
+};
+pub use mail::{fact_closed_words, Address, FACT};
 
 /// A context-bound task's hold and the configured backup the requester can consider.
 pub struct BoundHoldNote<'a> {
@@ -104,7 +109,7 @@ pub(crate) use receipt::{
     questions_to_report, receive_read, receive_read_part, reconcile, reconcile_answered_on_open,
     release_all_claims, release_claims, settle_claim,
 };
-pub use receipt::{Read, TURN_ON_OPEN_QUESTION};
+pub use receipt::{Read, ReceiptHold, TURN_ON_OPEN_QUESTION};
 pub(crate) use roles::{note_role, role_notes_to, role_of_note};
 pub(crate) use taken_back::take_back;
 pub(crate) use told::{

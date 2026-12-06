@@ -134,6 +134,10 @@ pub struct Dispatcher {
     pub(crate) privacy: PrivacyState,
     /// The turns the makings of each project's copies take (`copies`).
     pub(crate) copies: CopiesState,
+    /// The pane each message handed once (`Window::sent_once`) was written into, by this
+    /// process: a hand-over into a pane its recipient has no more is over (`deliveries`,
+    /// T-2587).
+    pub(crate) handed_into: RefCell<HashMap<i64, Pane>>,
 }
 
 impl Dispatcher {
@@ -156,6 +160,7 @@ impl Dispatcher {
             steps: StepsState::default(),
             privacy: PrivacyState::default(),
             copies: CopiesState::default(),
+            handed_into: RefCell::new(HashMap::new()),
         })
     }
 
@@ -539,13 +544,50 @@ impl Dispatcher {
             .borrow()
             .require_present_lead(project, lead)?;
         require_open(&found)?;
-        // The person asks for it now: one that failed to start before is tried at once, and
-        // this ask is kept until the window is seen up.
-        let record = self.record_of(lead);
-        record.window.borrow_mut().relaunch = None;
-        record.window.borrow_mut().asked_open = true;
-        self.open_soon(lead, None).await;
+        self.ask_open(lead).await;
+        Ok(())
+    }
+
+    /// The person asks for a coordinator's window now (`reopen_lead`, `reopen_chief`): one that
+    /// failed to start before is tried at once, and the ask is kept until the window is seen up.
+    /// A window open already answers it, whether it is up or still coming up on an earlier ask,
+    /// whose promise stands: nothing is kept for it, and nothing is asked to open after the step
+    /// in progress, which a window that goes meanwhile would have relaunched with nothing queued.
+    async fn ask_open(self: &Rc<Self>, participant: i64) {
+        let record = self.record_of(participant);
+        if record.window.borrow().pane.is_some() {
+            return;
+        }
+        {
+            let mut window = record.window.borrow_mut();
+            window.relaunch = None;
+            window.asked_open = true;
+        }
+        self.open_soon(participant, None).await;
         self.changed();
+    }
+
+    /// The person reopens the chief's window on its pane (the page's `chief.reopen`): it comes
+    /// back on its own conversation with nothing to deliver. Only where the project has a
+    /// lead; a solo chief's window opens with the project's Resume.
+    pub async fn reopen_chief(self: &Rc<Self>, project: i64) -> Result<(), EngineError> {
+        let found = self.known_project(project)?;
+        let chief = found
+            .participants
+            .iter()
+            .find(|p| p.seat().is_chief())
+            .cloned()
+            .ok_or_else(|| {
+                EngineError::said("no-chief", format!("no chief in project {project}"))
+            })?;
+        if !found.participants.iter().any(is_lead) {
+            return Err(EngineError::said(
+                "no-lead",
+                "this project has no lead: the chief's window opens with the project's Resume",
+            ));
+        }
+        require_open(&found)?;
+        self.ask_open(chief.id).await;
         Ok(())
     }
 
@@ -1168,7 +1210,8 @@ impl Dispatcher {
         // exit does not.
         // A lead's window is never collected, here or at a pass: only its own `cf task done`
         // ends a feature, and words it said to the person before it went are no result.
-        if is_lead(participant) {
+        // The chief's too, once the project has a lead: its exit closes its lane alone.
+        if lane_alone(&project, participant) {
             return Ok(());
         }
         let owner = self.member_of(&project, participant);
@@ -1416,7 +1459,16 @@ impl Dispatcher {
                 // not goes on with its project as it is now.
                 match self.project_of(record.id)? {
                     Some(now) if self.still_as_it_went(&record, launches) => now,
-                    _ => {
+                    now => {
+                        // A replacement launch began meanwhile and is left alone, but the
+                        // lane's own exit is still told, once, as it is where none began: in a
+                        // project still open, not one closed or deleted while it settled.
+                        let own = record.window.borrow().own_exit_of(pane).is_some();
+                        let open = now.is_some_and(|now| now.state == "open");
+                        if open && !own && lane_alone(&project, &participant) {
+                            let left = leaving(shown.left_running(), shown.possibly_left());
+                            self.tell_lead_closed(&project, &participant, &left)?;
+                        }
                         self.changed();
                         return Ok(());
                     }
@@ -1435,7 +1487,7 @@ impl Dispatcher {
         let launch_owed = owed.is_some();
         // One exit of a lead's window is one notice: what it left running is said in the note
         // that says it closed or could not start, and by itself only where there is neither.
-        let mut left_untold = is_lead(&participant);
+        let mut left_untold = lane_alone(&project, &participant);
         if let Some(prelude) = owed {
             let own = record.window.borrow().own_exit_of(pane).is_some();
             let said = if left_untold && project.state == "open" && !own {
@@ -1456,7 +1508,7 @@ impl Dispatcher {
         if participant.seat().coordinates() {
             // What the chief's window left running is the human's to know: no task's giver
             // is there to tell. A lead's is said below, in its one notice.
-            if !is_lead(&participant) {
+            if !lane_alone(&project, &participant) {
                 self.tell_human_left_running(
                     &project,
                     &participant,
@@ -1515,10 +1567,12 @@ impl Dispatcher {
                 self.launch_failed(&record, &project, &participant, None, &cause)?;
                 return Ok(());
             }
-            // A lead's window that went by itself closes nothing else. One that never came
-            // up with what it was given is tried again at the backoff; one that did is a seat
-            // the person closed, which waits until a message is due to it.
-            if project.state == "open" && !own && !launch_owed && is_lead(&participant) {
+            // A lead's window that went by itself closes nothing else, nor does the chief's
+            // where the project has a lead. One that never came up with what it was given is
+            // tried again at the backoff; one that did is a seat the person closed, which
+            // waits until a message is due to it.
+            if project.state == "open" && !own && !launch_owed && lane_alone(&project, &participant)
+            {
                 // So is one the person asked for and that went before it was seen up.
                 let asked = record.window.borrow().asked_open;
                 if !up && (at_launch || asked) {
@@ -1538,7 +1592,12 @@ impl Dispatcher {
                     shown.possibly_left(),
                 )?;
             }
-            if project.state == "open" && !own && !launch_owed && participant.seat().is_chief() {
+            if project.state == "open"
+                && !own
+                && !launch_owed
+                && participant.seat().is_chief()
+                && !lane_alone(&project, &participant)
+            {
                 self.seams
                     .ledger
                     .borrow_mut()
@@ -1780,11 +1839,11 @@ impl Dispatcher {
         Ok(())
     }
 
-    /// Whether `participant` is a lead that is out of quota now: no message due to it is
-    /// given a window (the leads design, section 6). The chief is not asked: it is opened as
-    /// it is today.
+    /// Whether `participant` is a lane that is out of quota now: no message due to it is given
+    /// a window (the leads design, section 6). A lead's, and the chief's where the project has
+    /// a lead; a solo chief is not asked: it is opened as it is today.
     pub(crate) fn lead_is_out(&self, project: &ProjectView, participant: &ParticipantView) -> bool {
-        is_lead(participant) && self.is_out(&self.member_of(project, participant))
+        lane_alone(project, participant) && self.is_out(&self.member_of(project, participant))
     }
 
     /// A lead's note that its turn was cut, not pasted yet while its window shows newer words
@@ -1878,6 +1937,9 @@ impl Dispatcher {
         project: &ProjectView,
         participant: &ParticipantView,
     ) -> Result<(), EngineError> {
+        // A question of fact that can no longer reach the window it was asked of goes no
+        // further, before anything is launched or delivered for it.
+        self.cancel_stale_facts(participant)?;
         let record = self.record_of(participant.id);
         if record.window.borrow().pane.is_some() {
             if record.window.borrow().failed_resume_window.is_some() {
@@ -2862,6 +2924,14 @@ fn tells_a_failed_start(record: &Record) -> bool {
         .borrow()
         .relaunch
         .is_none_or(|relaunch| relaunch.failures == 0)
+}
+
+/// Whether `participant`'s window is a lane of its own, whose exit closes nothing else and
+/// whose words are never a result: a lead's, and the chief's once the project has a lead
+/// (the leads design, section 6). A solo chief's exit suspends the project.
+pub(crate) fn lane_alone(project: &ProjectView, participant: &ParticipantView) -> bool {
+    is_lead(participant)
+        || (participant.seat().is_chief() && project.participants.iter().any(is_lead))
 }
 
 /// Whether `participant` is a lead: a coordinator that is not the chief.

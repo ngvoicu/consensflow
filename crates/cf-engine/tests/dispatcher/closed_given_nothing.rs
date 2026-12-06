@@ -843,7 +843,12 @@ fn a_continuation_handed_over_whose_task_was_paused_goes_when_the_app_quits_with
     let tiers = at_work(&context);
     let project = tiers.project.id;
     *context.adapter.deliver.borrow_mut() = Some(Rc::new(|_| {
-        Box::pin(async { Ok(Admission::Admitted { queued: false }) })
+        Box::pin(async {
+            Ok(Admission::Admitted {
+                queued: false,
+                paste: None,
+            })
+        })
     }));
     let note = continuation_for_an_open_window(&context, project);
     context.pass().unwrap();
@@ -1256,6 +1261,7 @@ fn a_cancel_keeps_the_warning_of_a_pause_note_on_its_way_whose_hand_over_was_unc
         project,
         Admission::Uncertain {
             reason: "the plugin did not answer".to_owned(),
+            paste: None,
         },
     );
     context.advance(31_000);
@@ -1274,7 +1280,14 @@ fn a_cancel_keeps_the_warning_of_a_pause_note_on_its_way_that_never_showed_in_th
     let context = Context::new();
     let tiers = at_work(&context);
     let project = tiers.project.id;
-    cancelled_and_never_shown(&context, project, Admission::Admitted { queued: false });
+    cancelled_and_never_shown(
+        &context,
+        project,
+        Admission::Admitted {
+            queued: false,
+            paste: None,
+        },
+    );
     context.advance(31_000);
     context.pass().unwrap();
 

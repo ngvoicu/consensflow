@@ -78,6 +78,7 @@ async fn answer(host: &dyn PaneHost, operation: &str, request: Value) -> Sent {
             refused: false,
             cause: Some(message),
             error: Some(error.unwrap_or_else(|| "transport".to_owned())),
+            paste: None,
         },
     }
 }
@@ -124,6 +125,7 @@ fn not_admitted() -> Sent {
         refused: true,
         cause: Some(NOT_ADMITTED.to_owned()),
         error: Some("not-admitted".to_owned()),
+        paste: None,
     }
 }
 

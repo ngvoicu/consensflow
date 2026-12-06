@@ -84,6 +84,53 @@ fn an_agy_worker_whose_box_is_drawn_late_is_pasted_its_task_once_it_is_there() -
     Ok(())
 }
 
+/// An agy that stops reading for 2.5 s as its first input comes (T-2591): the paste's Enter goes at
+/// the host's cap, the window printed nothing, and the message arrives all the same once it reads
+/// on. The report says so, and says that is no proof of loss: the answer is one `delivery.handed`
+/// event whose paste holds `cap` and no print, and the task is done.
+#[test]
+fn an_agy_worker_stopped_for_two_seconds_and_a_half_still_gets_its_task_and_the_report_says_cap(
+) -> Outcome {
+    let rig = Rig::start(
+        config()
+            .agy(FAKE_AGY)
+            .var("FAKE_AGY_STALL_FIRST_INPUT_MS", "2500"),
+    )?;
+    roster(&rig)?;
+    let project = Project::open(&rig, "chief", json!({}))?;
+    project.add_member("agy-worker")?;
+    rig.tell(
+        project.id(),
+        "DISPATCH --tier standard Reply with exactly: AGY_STALLED",
+    )?;
+    rig.wait_for("the stopped agy worker to answer T-1", secs(120), || {
+        Ok(matches!(
+            project.task(1)?["state"].as_str(),
+            Some("done" | "accepted" | "failed" | "paused")
+        ))
+    })?;
+    let task = project.task(1)?;
+    assert!(
+        matches!(task["state"].as_str(), Some("done" | "accepted")),
+        "T-1: {task}\n{}\n{}",
+        rig.log(),
+        rig.failure_report()
+    );
+    let events = rig.events();
+    let handed: Vec<_> = events
+        .iter()
+        .filter(|event| event["kind"] == "delivery.handed" && event["data"]["paste"].is_object())
+        .collect();
+    assert!(!handed.is_empty(), "{events:?}");
+    let paste = &handed[0]["data"]["paste"];
+    assert_eq!(paste["enter"], json!("cap"), "{paste}");
+    assert_eq!(paste["printed"], json!(0), "{paste}");
+    assert_eq!(paste["firstPrintMs"], serde_json::Value::Null, "{paste}");
+    assert!(paste["waitedMs"].as_u64().unwrap() >= 2_000, "{paste}");
+    rig.close()?;
+    Ok(())
+}
+
 #[test]
 fn an_agy_chief_runs_cf_in_its_shell_and_the_task_it_gives_reaches_its_worker() -> Outcome {
     let rig = Rig::start(config().agy(FAKE_AGY))?;
@@ -201,6 +248,60 @@ fn an_agy_run_from_the_kits_copy_on_windows_does_its_work() -> Outcome {
         rig.failure_report()
     );
     assert!(task.to_string().contains("AGY_COPY_DONE"), "{task}");
+    rig.close()?;
+    Ok(())
+}
+
+/// T-2585: an agy conversation works for life in the first of the folders it saved when it was
+/// made, the role folder of the launch that made it, which goes with that launch's window. The
+/// chief's window closed and resumed is idle before anything is typed in it (its own opening
+/// exchange ends on its own Stop), takes the task the chief is told, and the command it runs
+/// succeeds in the working folder the window made again.
+#[test]
+fn an_agy_chief_closed_and_resumed_takes_its_note_and_runs_its_command_in_its_working_folder(
+) -> Outcome {
+    let rig = Rig::start(config().agy(FAKE_AGY))?;
+    rig.stand_ins(&json!({
+        "schemaVersion": 1,
+        "agents": [
+            { "id": "chief", "kind": "agy", "model": "gpt-oss-120b-medium" },
+            { "id": "agy-worker", "kind": "agy", "model": "gpt-oss-120b-medium", "workTier": "standard" },
+        ],
+    }))?;
+    let project = Project::open(&rig, "chief", json!({}))?;
+    let id = project.id();
+    project.add_member("agy-worker")?;
+    let answered = |number: i64| -> cf_e2e::Result<bool> {
+        Ok(matches!(
+            project.task(number)?["state"].as_str(),
+            Some("done" | "accepted" | "failed" | "paused")
+        ))
+    };
+    rig.tell(
+        id,
+        "RUN: cf task add --tier standard \"Reply with exactly: AGY_BEFORE\"",
+    )?;
+    rig.wait_for("the worker to answer T-1", secs(120), || answered(1))?;
+    let closed = rig.page("project.close", json!({ "project": id }))?;
+    assert_eq!(closed["ok"], true, "{closed}");
+    let resumed = rig.page("project.resume", json!({ "project": id }))?;
+    assert_eq!(resumed["ok"], true, "{resumed}");
+    rig.tell(
+        id,
+        "RUN: cf task add --tier standard \"Reply with exactly: AGY_AFTER\"",
+    )?;
+    rig.wait_for("the resumed chief to give T-2", secs(120), || {
+        Ok(project.task(2).is_ok_and(|task| task["state"].is_string()))
+    })?;
+    rig.wait_for("the worker to answer T-2", secs(120), || answered(2))?;
+    let task = project.task(2)?;
+    assert!(
+        matches!(task["state"].as_str(), Some("done" | "accepted")),
+        "T-2: {task}\n{}\n{}",
+        rig.log(),
+        rig.failure_report()
+    );
+    assert!(task.to_string().contains("AGY_AFTER"), "{task}");
     rig.close()?;
     Ok(())
 }

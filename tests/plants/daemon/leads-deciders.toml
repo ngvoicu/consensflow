@@ -284,8 +284,12 @@ meant = "a_removed_lead_s_decision_on_its_way_is_refused_as_removed"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_deciders::"], ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_deciders::"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/model.rs"
-find = "    if row.left_at.is_some() && row.seat() == cf_proto::seat::Seat::Lead {\n"
-replace = "    if row.left_at.is_some() && row.seat() == cf_proto::seat::Seat::Lead && false {\n"
+find = '''
+    if row.left_at.is_some() && row.seat().coordinates() {
+'''
+replace = '''
+    if row.left_at.is_some() && row.seat().coordinates() && false {
+'''
 
 [[plant]]
 name = "leads deciders: a bulk decision is checked in its cancel order"

@@ -737,14 +737,21 @@ fn a_lead_is_given_its_own_text_with_its_scope_and_the_leads_beside_it_and_never
     assert!(chief.contains("the billing service"), "{chief}");
     assert!(chief.contains("feature check"), "{chief}");
     assert!(!chief.contains("the docs"), "{chief}");
-    for forbidden in [
-        "ask @chief",
-        "tell @chief",
-        "ask @lead-",
-        "tell @lead-",
-        "ask T-",
+    // The chief is taught to reach its leads and their workers, never itself.
+    for taught in ["ask @lead-N \"…\"", "tell @lead-N \"…\"", "ask T-31 \"…\""] {
+        assert!(chief.contains(taught), "{taught}: {chief}");
+    }
+    for never in ["ask @chief", "tell @chief"] {
+        assert!(!chief.contains(never), "{never}: {chief}");
+    }
+    // The lead reaches the chief and the lead beside it.
+    for taught in [
+        "ask @chief \"…\"",
+        "tell @chief \"…\"",
+        "ask @lead-N \"…\"",
+        "ask T-31 \"…\"",
     ] {
-        assert!(!chief.contains(forbidden), "{forbidden}: {chief}");
+        assert!(text.contains(taught), "{taught}: {text}");
     }
 }
 
@@ -860,14 +867,11 @@ fn chief_with_leads_matches_its_mode_goldens() {
                     None,
                 )
                 .unwrap();
-            for forbidden in [
-                "ask @chief",
-                "tell @chief",
-                "ask @lead-",
-                "tell @lead-",
-                "ask T-",
-            ] {
-                assert!(!text.contains(forbidden), "{forbidden}: {text}");
+            for never in ["ask @chief", "tell @chief"] {
+                assert!(!text.contains(never), "{never}: {text}");
+            }
+            for taught in ["ask @lead-N \"…\"", "tell @lead-N \"…\"", "ask T-31 \"…\""] {
+                assert!(text.contains(taught), "{taught}: {text}");
             }
             let mode = if own_hands { "hands" } else { "plain" };
             let path = format!(

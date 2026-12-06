@@ -335,7 +335,13 @@ fn the_text_claude_put_back_in_its_input_box_is_cleared_before_the_next_message_
 
     let host = taking_over(PUT_BACK);
     let sent = finished(stopped.window.deliver(&host, &pane(), "Resumed: Go on"));
-    assert_eq!(sent, Ok(Admission::Admitted { queued: false }));
+    assert_eq!(
+        sent,
+        Ok(Admission::Admitted {
+            queued: false,
+            paste: None
+        })
+    );
     assert_eq!(
         asked(&host),
         [

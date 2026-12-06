@@ -27,7 +27,10 @@ fn queues_a_message_through_the_real_channel_a_claim_then_the_broker() {
         fakes.loopback.serve("POST /deliver", [replies(accepted)]);
         assert_eq!(
             finished(window.deliver(&*host, &pane(), text)),
-            Ok(Admission::Admitted { queued: true })
+            Ok(Admission::Admitted {
+                queued: true,
+                paste: None
+            })
         );
     }
     let claim = (
@@ -77,7 +80,10 @@ fn claims_the_pane_then_hands_the_exact_text_to_the_broker_for_the_thread_it_nam
     driver.run();
     assert_eq!(
         *delivered.borrow(),
-        [Ok(Admission::Admitted { queued: true })]
+        [Ok(Admission::Admitted {
+            queued: true,
+            paste: None
+        })]
     );
     assert_eq!(
         *host.claims.borrow(),
@@ -287,7 +293,10 @@ fn uses_the_owned_bridge_for_exact_identity_and_rejects_a_session_switch_after_t
         .serve("POST /deliver", [replies(r#"{"ok":true,"admitted":true}"#)]);
     assert_eq!(
         finished(window.deliver(&host, &pane(), "complete reply")),
-        Ok(Admission::Admitted { queued: true })
+        Ok(Admission::Admitted {
+            queued: true,
+            paste: None
+        })
     );
     let asked = fakes.loopback.take_asked();
     let sent: Vec<Value> = asked

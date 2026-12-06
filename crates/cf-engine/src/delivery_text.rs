@@ -558,6 +558,8 @@ fn footer(message: &MessageView, cf: &CfWord, told_in: Option<i64>) -> String {
                 format!(
                     "\n\nRun in your shell: {cf} answer m-{id} \"…\" (a label or your own words{lines})"
                 )
+            } else if message.is_fact() {
+                cf_proto::questions::fact_footer(&from_of(message), id, cf.as_str())
             } else if let (true, Some(task)) = (message.urgent, task) {
                 format!(
                     "\n\nT-{task} is paused for this. Run in your shell: {cf} answer m-{id} \"…\"; the chief resumes the task."

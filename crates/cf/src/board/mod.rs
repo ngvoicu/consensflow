@@ -43,6 +43,13 @@ const ASK: Shape = Shape {
     ..Shape::TEXT
 };
 
+/// The flags of `cf ask` whose first word names who is asked, its words from standard input or
+/// a file.
+const ASK_ADDRESSED: Shape = Shape {
+    valued: &[brief::FILE],
+    ..Shape::NUMBERED
+};
+
 /// The flags of `cf answer`, which names its message first.
 const ANSWER: Shape = Shape {
     valued: &[brief::FILE],
@@ -346,6 +353,15 @@ fn inbox(rest: &[String], board: &Board) -> Result<Said, Failure> {
         let (text, parts) = if role {
             printed_part(&line, &body, part, board.cf().as_str(), id as i64)
                 .ok_or_else(|| a_part_there_is_not(&part.to_string()))?
+        } else if part == 1 && is_fact(&message) && reads_as_recipient(board, &message)? {
+            // A question of fact says what it is under its words, as its paste does.
+            let from = format!("@{}", js::text(message.get("sender")));
+            let id = message
+                .get("id")
+                .and_then(Value::as_i64)
+                .unwrap_or_default();
+            let footer = cf_proto::questions::fact_footer(&from, id, board.cf().as_str());
+            (format!("{line}\n\n{body}{footer}"), 1)
         } else if part == 1 {
             (format!("{line}\n\n{body}"), 1)
         } else {
@@ -456,20 +472,61 @@ fn ask(
             "the human is not asked with cf ask: the chief asks them in its own terminal".into(),
         ));
     }
-    let question = require_text(
-        brief::brief_of(&words, given, input)?,
-        "cf ask \"your question\"",
-    )?;
+    // A name or a task first, and the words from standard input or a file: the name goes apart
+    // from the words, for the board reads no file for one. Words written out go as they are,
+    // a name among them, and the board reads a coordinator's first word (a member's never).
+    let addressed = addressed_by(rest);
+    let question = match &addressed {
+        Some((_, rest)) => brief::brief_of(rest, given, input)?,
+        None => brief::brief_of(&words, given, input)?,
+    };
+    let question = require_text(question, "cf ask \"your question\"")?;
     let mut body = body_of(question);
     body.insert(ASKED_AT.into(), asked_at.into());
-    let message = posted(board, "/api/questions", body)?;
-    let text = format!(
-        "m-{} asked @{}. {}",
+    if let Some((to, _)) = addressed {
+        body.insert("to".into(), to.into());
+    }
+    let mut answer = board.post("/api/questions", &Value::Object(body))?;
+    let mail = answer
+        .value()
+        .get("mail")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let message = answer.take("message")?;
+    let (id, to) = (
         js::text(message.get("id")),
         js::text(message.get("recipient")),
-        ASKED_THEN_END_THE_TURN
     );
+    let text = match mail.as_deref() {
+        // A coordinator's question waits for nothing: its answer is a message to it.
+        Some("fact") => format!(
+            "m-{id} asked @{to}'s window a question of fact; its answer comes to you as a message, and nothing waits on it."
+        ),
+        Some(_) => format!(
+            "m-{id} asked @{to}; its answer comes to you as a message, and nothing waits on it."
+        ),
+        None => format!("m-{id} asked @{to}. {ASKED_THEN_END_THE_TURN}"),
+    };
     Ok(Said::new(message, text))
+}
+
+/// The name (`@lead-1`, `@chief`) or task (`T-31`) the words of `cf ask` begin with, where the
+/// words that follow come from standard input (`-`) or a file (`--file`), and the words split
+/// with that name apart. None where the words are written out, or a `--` came first.
+fn addressed_by(rest: &[String]) -> Option<(String, words::Split)> {
+    let words = split(rest, ASK_ADDRESSED);
+    let operands = words.operands();
+    let first = operands.first().filter(|_| !words.literal())?;
+    let task = first
+        .strip_prefix("T-")
+        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()));
+    if !task && !(first.len() > 1 && first.starts_with('@')) {
+        return None;
+    }
+    let from_a_file = words.given(brief::FILE) && operands.len() == 1;
+    let from_input = !words.given(brief::FILE) && operands.len() == 2 && operands[1] == "-";
+    let first = first.clone();
+    (from_a_file || from_input).then_some((first, words))
 }
 
 fn tell(
@@ -499,11 +556,37 @@ fn tell(
         )?;
         return send_note(board, what, false);
     }
+    // A coordinator names another coordinator first: a note with no task, to it.
+    if let Some(named) = rest
+        .first()
+        .filter(|word| word.len() > 1 && word.starts_with('@') && !chief_words.literal())
+    {
+        let what = require_text(
+            brief::brief_of(&chief_words, given, input)?,
+            &format!("cf tell {named} \"what to know\""),
+        )?;
+        let mut body = body_of(what);
+        body.insert("named".into(), named.as_str().into());
+        let message = match board.post("/api/notes", &Value::Object(body)) {
+            Ok(mut answer) => answer.take("message")?,
+            // A name that is no coordinator's is the command written wrong, in main's words.
+            Err(refused) if refused.code() == Some("not-named") => {
+                return Err(Failure::Usage(refused.to_string()));
+            }
+            Err(failed) => return Err(failed.into()),
+        };
+        let text = format!(
+            "m-{} told @{}; nothing waits on it.",
+            js::text(message.get("id")),
+            js::text(message.get("recipient"))
+        );
+        return Ok(Said::new(message, text));
+    }
     let number = number.ok_or_else(|| {
         let words = if seat.is_chief() {
             "the chief names the task: cf tell T-3 \"…\""
         } else {
-            "name the task: cf tell T-3 \"…\""
+            "name the task or who it is for: cf tell T-3 \"…\" · cf tell @chief \"…\""
         };
         Failure::Usage(words.into())
     })?;
@@ -935,6 +1018,30 @@ fn text_of(text: String, input: &mut dyn Read) -> Result<String, Failure> {
         .map_err(|cause| Failure::Failed(format!("cannot read standard input ({cause})")))?;
     brief::words_of(&bytes)
         .map_err(|why| Failure::Failed(format!("cannot read standard input: {why}")))
+}
+
+/// Whether the caller is the one `message` is put to: only its recipient is told how to answer
+/// it, not the asker reading what it sent.
+fn reads_as_recipient(board: &Board, message: &Value) -> Result<bool, Failure> {
+    let me = board.get("/api/whoami")?;
+    let handle = me
+        .value()
+        .get("participant")
+        .and_then(|participant| participant.get("handle"))
+        .and_then(Value::as_str);
+    Ok(handle.is_some() && handle == message.get("recipient").and_then(Value::as_str))
+}
+
+/// Whether `message`, as the board gives it, is a question of fact to a member's window: a plain
+/// question with no task, to a member (`MessageView::is_fact`).
+fn is_fact(message: &Value) -> bool {
+    message.get("kind").and_then(Value::as_str) == Some("question")
+        && message.get("taskNumber").is_none_or(Value::is_null)
+        && message.get("urgent") != Some(&Value::Bool(true))
+        && message
+            .get("recipientRole")
+            .and_then(Value::as_str)
+            .is_some_and(|role| cf_proto::seat::Seat::of(role).is_member())
 }
 
 /// `{ body }`, the request most commands send.

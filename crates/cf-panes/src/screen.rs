@@ -321,6 +321,17 @@ impl PaneScreen {
         under(&screen);
     }
 
+    /// [`Screen::with_screen`] only where the lock is free at once: false where it is held.
+    pub(crate) fn try_with_screen(&self, under: &mut dyn FnMut(&Screen)) -> bool {
+        let screen = match self.screen.try_lock() {
+            Ok(screen) => screen,
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return false,
+        };
+        under(&screen);
+        true
+    }
+
     /// The pty has another size now ([`Screen::resize`]).
     pub fn resize(&self, rows: u16, cols: u16) {
         self.locked().resize(rows, cols);

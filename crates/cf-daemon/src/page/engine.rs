@@ -172,6 +172,9 @@ pub trait Engine {
     /// The person opens a lead's window again on its pane (`lead.reopen`).
     fn reopen_lead(&self, project: i64, lead: i64) -> Work<'_, Result<(), EngineError>>;
 
+    /// The person opens the chief's window again, where the project has a lead (`chief.reopen`).
+    fn reopen_chief(&self, project: i64) -> Work<'_, Result<(), EngineError>>;
+
     /// Why a project's features could have no copy, as git says it (`copies.because`).
     fn copies_because(&self, project: i64) -> Work<'_, Result<Option<String>, EngineError>>;
 
@@ -419,6 +422,10 @@ impl Engine for Rc<Dispatcher> {
 
     fn reopen_lead(&self, project: i64, lead: i64) -> Work<'_, Result<(), EngineError>> {
         Box::pin(Dispatcher::reopen_lead(self, project, lead))
+    }
+
+    fn reopen_chief(&self, project: i64) -> Work<'_, Result<(), EngineError>> {
+        Box::pin(Dispatcher::reopen_chief(self, project))
     }
 
     fn copies_because(&self, project: i64) -> Work<'_, Result<Option<String>, EngineError>> {

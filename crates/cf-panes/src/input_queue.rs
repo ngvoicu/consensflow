@@ -13,7 +13,7 @@ use futures_channel::oneshot;
 use futures_util::future::{BoxFuture, FutureExt, Shared};
 use serde_json::{json, Value};
 
-use cf_proto::panes::ReadEmpty;
+use cf_proto::panes::{PasteReport, ReadEmpty};
 
 use crate::arbiter::{ArbiterError, At, InputArbiter, Paste};
 use crate::pty::{PaneKey, PaneTable};
@@ -56,6 +56,19 @@ pub(crate) const INPUT_STALE_PAGE: &str = "pane-input-stale-page";
 pub const SKIP_PENDING: &str = "pane-input-skip-pending";
 const INPUT_FAILED: &str = "input-failed";
 
+/// Where a paste's worker leaves its report, for whoever asked for the paste to read once it is
+/// answered. Two slots are equal where they are the same one.
+#[derive(Clone, Default)]
+pub struct PasteSlot(Arc<Mutex<Option<PasteReport>>>);
+
+impl PartialEq for PasteSlot {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for PasteSlot {}
+
 /// What a pane's worker does, in order: the human's own keys (counted for
 /// what they leave unsent), the daemon's keys, a delivery's paste (and the
 /// count of the human's keys at which its adapter read the input box empty, if
@@ -76,6 +89,8 @@ pub enum InputWork {
         at: Option<At>,
         read_empty: Option<ReadEmpty>,
         clear_first: Option<Vec<u8>>,
+        /// Where the worker leaves how the paste went, once it has ([`PasteReport`]).
+        report: PasteSlot,
     },
     /// An Enter of a delivery that is not a paste's first ([`InputArbiter::enter`]).
     Enter(At),
@@ -1941,6 +1956,7 @@ impl InputQueue {
         self.submit(key, InputWork::Typed(bytes))
     }
 
+    #[cfg(all(test, unix))]
     pub(crate) fn paste(
         &self,
         key: PaneKey,
@@ -1949,15 +1965,31 @@ impl InputQueue {
         read_empty: Option<ReadEmpty>,
         clear_first: Option<Vec<u8>>,
     ) -> Result<oneshot::Receiver<InputResponse>, InputError> {
-        self.submit(
+        self.paste_reported(key, body, at, read_empty, clear_first)
+            .map(|(pending, _)| pending)
+    }
+
+    /// [`InputQueue::paste`], and the slot its report is left in once it is answered.
+    pub(crate) fn paste_reported(
+        &self,
+        key: PaneKey,
+        body: Vec<u8>,
+        at: Option<At>,
+        read_empty: Option<ReadEmpty>,
+        clear_first: Option<Vec<u8>>,
+    ) -> Result<(oneshot::Receiver<InputResponse>, PasteSlot), InputError> {
+        let report = PasteSlot::default();
+        let pending = self.submit(
             key,
             InputWork::Paste {
                 body,
                 at,
                 read_empty,
                 clear_first,
+                report: report.clone(),
             },
-        )
+        )?;
+        Ok((pending, report))
     }
 
     /// An Enter of a delivery, on the pane's worker, in order with its keys and pastes.
@@ -2224,16 +2256,29 @@ fn input_worker(
                 at,
                 read_empty,
                 clear_first,
-            } => arbiter.write_paste(
-                &panes,
-                &key,
-                Paste {
-                    body: &body,
-                    at,
-                    read_empty,
-                    clear_first: clear_first.as_deref(),
-                },
-            ),
+                report,
+            } => {
+                let pasted = arbiter.write_paste(
+                    &panes,
+                    &key,
+                    Paste {
+                        body: &body,
+                        at,
+                        read_empty,
+                        clear_first: clear_first.as_deref(),
+                    },
+                );
+                match pasted {
+                    Ok(done) => {
+                        *lock_report(&report) = Some(done);
+                        Ok(())
+                    }
+                    Err(failed) => {
+                        *lock_report(&report) = failed.report.map(|report| *report);
+                        Err(failed.error)
+                    }
+                }
+            }
             InputWork::Enter(at) => arbiter.enter(&*panes, &key, at),
             InputWork::Claim => arbiter.claim(&key),
         }
@@ -2252,6 +2297,13 @@ fn input_worker(
             }
         }
     }
+}
+
+/// A paste's slot, whatever a thread that died holding it left.
+pub(crate) fn lock_report(slot: &PasteSlot) -> std::sync::MutexGuard<'_, Option<PasteReport>> {
+    slot.0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 pub async fn wait_for_input(receiver: oneshot::Receiver<InputResponse>) -> InputResponse {

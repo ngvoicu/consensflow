@@ -98,7 +98,7 @@ file = "crates/cf-engine/src/role_change/confirmation.rs"
 find = '''
             ledger.confirm_delivery(message.id, Some(receipt))?;
         }
-        // Its window took work'''
+        Ok(())'''
 replace = '''
             ledger.confirm_delivery(message.id, Some(receipt))?;
         }
@@ -106,7 +106,7 @@ replace = '''
         if tells == Some(false) {
             self.not_read(message, message.id)?;
         }
-        // Its window took work'''
+        Ok(())'''
 
 [[plant]]
 name = "role read: a role not read by the next Resume is said again with no line to the human"

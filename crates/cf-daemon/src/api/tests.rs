@@ -219,6 +219,7 @@ fn tooling(scene: &Scene, on: bool) -> Rc<context::Context> {
         landing: Rc::clone(&given.landing),
         checking: Rc::clone(&given.checking),
         held: Rc::clone(&given.held),
+        fact_window: Rc::clone(&given.fact_window),
         closing: given.closing.clone(),
         log: Rc::clone(&given.log),
         trace: Rc::clone(&given.trace),

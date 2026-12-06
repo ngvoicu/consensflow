@@ -290,7 +290,13 @@ fn a_turn_taken_back_is_read_so_and_its_box_cleared_before_the_next_paste_only_w
     host.answer("pane.snapshot", [at_prompt("Stop me before a word.")]);
     host.answer("pane.write_paste", [ok()]);
     let delivered = finished(window.deliver(&host, &pane(), "The next one.")).unwrap();
-    assert_eq!(delivered, Admission::Admitted { queued: false });
+    assert_eq!(
+        delivered,
+        Admission::Admitted {
+            queued: false,
+            paste: None
+        }
+    );
     assert_eq!(
         asked(&host),
         [

@@ -727,6 +727,16 @@ impl MessageView {
     pub fn recipient_seat(&self) -> crate::seat::Seat {
         crate::seat::Seat::of(&self.recipient_role)
     }
+
+    /// Whether it is a question of fact a coordinator put to a member's window (`cf ask T-31
+    /// "…"`): a plain question with no task, to a member. No other question to a member has
+    /// no task: a member's own go to coordinators, and a pause's words are urgent and name it.
+    pub fn is_fact(&self) -> bool {
+        self.kind == "question"
+            && self.task_number.is_none()
+            && !self.urgent
+            && self.recipient_seat().is_member()
+    }
 }
 
 /// A task with its whole thread, oldest first.

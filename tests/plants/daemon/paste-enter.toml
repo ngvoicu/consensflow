@@ -165,14 +165,14 @@ runs = ["paste-enter-arbiter"]
 
 [[plant.edit]]
 file = "crates/cf-panes/src/arbiter/timing.rs"
-find = """
-    pub(super) fn wait(&self, clock: &dyn Clock, output: &OutputClock, pasted: Instant) {
-        loop {"""
-replace = """
-    pub(super) fn wait(&self, clock: &dyn Clock, output: &OutputClock, pasted: Instant) {
+find = '''
+    ) -> EnterWait {
+        let read_start = output.counts().read_bytes();'''
+replace = '''
+    ) -> EnterWait {
         let _ = pasted;
         let pasted = clock.now();
-        loop {"""
+        let read_start = output.counts().read_bytes();'''
 
 [[plant]]
 name = "paste enter: a window's answer to the paste's first key is taken for its draw"
@@ -261,8 +261,8 @@ runs = ["paste-enter-arbiter"]
 
 [[plant.edit]]
 file = "crates/cf-panes/src/arbiter.rs"
-find = """            self.enter.for_delivery(state.silent_paste, body),"""
-replace = """            self.enter,"""
+find = '''            enter: self.enter.for_delivery(state.silent_paste, body),'''
+replace = '''            enter: self.enter,'''
 
 [[plant]]
 name = "paste enter: a delivery into a window that declared nothing waits for a declaration"
@@ -555,8 +555,8 @@ runs = ["paste-enter-arbiter"]
 
 [[plant.edit]]
 file = "crates/cf-panes/src/arbiter/timing.rs"
-find = "                || (since >= self.least_ms && echoed.is_some_and(|quiet| quiet >= self.quiet_ms))"
-replace = "                || (since >= self.least_ms && echoed.is_some())"
+find = '''            if since >= self.least_ms && echoed.is_some_and(|quiet| quiet >= self.quiet_ms) {'''
+replace = '''            if since >= self.least_ms && echoed.is_some() {'''
 
 [[plant]]
 name = "paste enter: a paste's Enter goes before the window could have read the paste"
@@ -565,8 +565,8 @@ runs = ["paste-enter-arbiter"]
 
 [[plant.edit]]
 file = "crates/cf-panes/src/arbiter/timing.rs"
-find = "                || (since >= self.least_ms && echoed.is_some_and(|quiet| quiet >= self.quiet_ms))"
-replace = "                || echoed.is_some_and(|quiet| quiet >= self.quiet_ms)"
+find = '''            if since >= self.least_ms && echoed.is_some_and(|quiet| quiet >= self.quiet_ms) {'''
+replace = '''            if echoed.is_some_and(|quiet| quiet >= self.quiet_ms) {'''
 
 [[plant]]
 name = "paste enter: a paste's Enter goes at half the most"
@@ -575,8 +575,8 @@ runs = ["paste-enter-arbiter"]
 
 [[plant.edit]]
 file = "crates/cf-panes/src/arbiter/timing.rs"
-find = "            if since >= self.most_ms\n                ||"
-replace = "            if since >= self.most_ms / 2\n                ||"
+find = '''            if since >= self.most_ms {'''
+replace = '''            if since >= self.most_ms / 2 {'''
 
 # --- a paste's time to be answered (T-1127, second part). `pane.write_paste` had the bridge's
 # 30 s whatever the pane host holds a delivery's Enter for: into a window like Muse's on Windows

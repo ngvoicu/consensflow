@@ -260,10 +260,19 @@ pub fn lead_instructions_for(
     let others_line = if others.is_empty() {
         String::new()
     } else {
-        format!("The other leads, each with what it leads: {others}.")
+        // Its command first, then the scopes, which may say anything.
+        chief::lead_part("others")?
+            .replace("{{cf}}", word)
+            .replacen("{{others}}", &others, 1)
     };
-    let relation = chief::lead_part(if has_chief { "with_chief" } else { "no_chief" })?
-        .replace("{{cf}}", word);
+    // A fact is asked of a task another decides: the chief's, or a lead's beside it.
+    let mut relation =
+        chief::lead_part(if has_chief { "with_chief" } else { "no_chief" })?.to_owned();
+    if has_chief || !others.is_empty() {
+        relation.push_str("\n\n");
+        relation.push_str(chief::lead_part("facts")?);
+    }
+    let relation = relation.replace("{{cf}}", word);
     let feature = chief::lead_part("feature")?.replace("{{cf}}", word);
     // The rest goes in by one pass over the template: a model's name, a scope or a path may
     // say anything, and nothing in it is read as a slot.

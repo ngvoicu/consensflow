@@ -6,6 +6,7 @@
 
 use cf_base::json::js_order;
 use cf_proto::ledger::{Begun, MessageView};
+use cf_proto::panes::PasteReport;
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 
@@ -83,7 +84,9 @@ pub(crate) fn next_delivery_of(
 
 /// The head of the participant's queue that may go now, of the one row `only`
 /// when it names one. A member's question goes ahead of the rest, as its member
-/// is blocked on it, and the rest go oldest first; an urgent question is the
+/// is blocked on it, and the rest go oldest first; a question of fact to a member's window
+/// (`mail`) goes while it holds a task at work, waiting or paused, in its place by age, and
+/// the engine cancels it first where that window is no longer the one it was asked of; an urgent question is the
 /// chief's `cf tell`, no member's question, and keeps its place by age (3.0.7
 /// chief-meeting, CMT-07).
 fn next_delivery_among(
@@ -122,7 +125,10 @@ fn next_delivery_among(
            SELECT 1 FROM task WHERE assignee_id = ?1 AND state IN ('working', 'waiting')
              AND id IS NOT m.task_id
          ))
-         AND (?2 = 0 OR m.urgent = 1 OR (m.kind = 'answer' AND m.task_id IS NULL
+         AND (?2 = 0 OR m.urgent = 1
+           OR (m.kind = 'question' AND m.task_id IS NULL AND EXISTS (
+             SELECT 1 FROM task WHERE assignee_id = ?1 AND state IN ('working', 'waiting', 'paused')))
+           OR (m.kind = 'answer' AND m.task_id IS NULL
            AND EXISTS (SELECT 1 FROM question_binding b WHERE b.question_id = m.reply_to)) OR m.task_id IN (
            SELECT id FROM task WHERE assignee_id = ?1 AND (state IN ({}) OR (state = 'done' AND m.kind = 'answer'
              AND EXISTS (SELECT 1 FROM question_binding b WHERE b.question_id = m.reply_to)))
@@ -135,7 +141,7 @@ fn next_delivery_among(
          AND NOT {}
          AND NOT {}
          AND (?3 IS NULL OR m.id = ?3)
-       ORDER BY {}NOT (m.kind = 'question' AND m.urgent = 0), m.id LIMIT 1",
+       ORDER BY {}NOT (m.kind = 'question' AND m.urgent = 0 AND (?2 = 0 OR m.task_id IS NOT NULL)), m.id LIMIT 1",
             sql_list(&HELD_TASK_STATES),
             behind_held_words("m"),
             held_by_meeting("m"),
@@ -1177,27 +1183,19 @@ pub(crate) fn given_back_because(
 
 /// Notes, in the ledger's events, that message `message_id` was handed to a window whose harness
 /// is handed a message once (`delivery.handed`): whatever gives it back to its queue after, it is
-/// never handed over again (T-1929, 7).
+/// never handed over again (T-1929, 7). The event keeps how the paste went where the pane host
+/// said (`paste`, [`PasteReport`]): numbers and fixed words, kept with the message that is held.
+/// Where the host answered the hand-over (`finished`), its receipt says it is over
+/// ([`mark_hand_over_over`]).
 pub(crate) fn note_handed_once(
     store: &mut Store,
     message_id: i64,
     finished: bool,
+    paste: Option<&PasteReport>,
 ) -> Result<(), LedgerError> {
     store.write(|store| {
         if finished {
-            let Some(message) = store.message(message_id)? else {
-                return Ok(());
-            };
-            let mut receipt = if message.receipt.is_object() {
-                message.receipt
-            } else {
-                json!({})
-            };
-            receipt["handoffFinished"] = json!(true);
-            store.db.execute(
-                "UPDATE message SET receipt = ? WHERE id = ? AND state = 'delivering'",
-                params![receipt.to_string(), message_id],
-            )?;
+            mark_hand_over_over(store, message_id)?;
         }
         let project = store
             .db
@@ -1208,10 +1206,40 @@ pub(crate) fn note_handed_once(
             )
             .optional()?;
         if let Some(project) = project {
-            store.log(project, "delivery.handed", json!({ "message": message_id }))?;
+            let mut data = json!({ "message": message_id });
+            if let Some(paste) = paste {
+                data["paste"] = json!(paste);
+            }
+            store.log(project, "delivery.handed", data)?;
         }
         Ok(())
     })
+}
+
+/// The one-shot hand-over of message `message_id`, on its way, is over, by the end of the
+/// window it was written into: its receipt says `handoffFinished`, as the host's answer makes
+/// it say (T-2587). Nothing is pasted, entered or confirmed by it. Whether it was written: a
+/// message not on its way (`delivering`) is left as it is.
+pub(crate) fn hand_over_ended(store: &mut Store, message_id: i64) -> Result<bool, LedgerError> {
+    store.write(|store| mark_hand_over_over(store, message_id))
+}
+
+/// The receipt of message `message_id`, on its way, says its hand-over is over
+/// (`handoffFinished`). Whether it was written.
+fn mark_hand_over_over(store: &mut Store, message_id: i64) -> Result<bool, LedgerError> {
+    let Some(message) = store.message(message_id)? else {
+        return Ok(false);
+    };
+    let mut receipt = if message.receipt.is_object() {
+        message.receipt
+    } else {
+        json!({})
+    };
+    receipt["handoffFinished"] = json!(true);
+    Ok(store.db.execute(
+        "UPDATE message SET receipt = ? WHERE id = ? AND state = 'delivering'",
+        params![receipt.to_string(), message_id],
+    )? > 0)
 }
 
 /// Whether message `message_id` was ever handed to a window that is handed a message once

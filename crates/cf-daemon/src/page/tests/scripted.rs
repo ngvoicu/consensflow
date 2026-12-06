@@ -192,6 +192,10 @@ impl Engine for Scripted {
         unreachable!("{UNUSED}")
     }
 
+    fn reopen_chief(&self, _: i64) -> Work<'_, Result<(), EngineError>> {
+        unreachable!("{UNUSED}")
+    }
+
     fn copies_because(&self, _: i64) -> Work<'_, Result<Option<String>, EngineError>> {
         unreachable!("{UNUSED}")
     }

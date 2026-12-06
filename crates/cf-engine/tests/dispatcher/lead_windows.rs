@@ -513,21 +513,177 @@ fn a_lead_whose_model_is_gone_starts_on_the_default_and_the_note_names_it() {
     context.close();
 }
 
+/// A task the person gave the chief, at work on it.
+fn chief_holds(context: &Context, project: i64, body: &str) -> i64 {
+    let number = context
+        .create_task(
+            project,
+            NewTask {
+                from: "human".to_owned(),
+                to: Some("chief".to_owned()),
+                body: body.to_owned(),
+                ..NewTask::default()
+            },
+        )
+        .task
+        .number;
+    passes(context);
+    context.adapter.answer("chief", "On it.");
+    passes(context);
+    assert_eq!(context.task(project, number).task.state, "working");
+    number
+}
+
+fn chief_id(context: &Context, project: i64) -> i64 {
+    context.id(project, "chief")
+}
+
+fn results_of(context: &Context, project: i64, number: i64) -> usize {
+    context
+        .task(project, number)
+        .messages
+        .iter()
+        .filter(|message| message.kind == "result")
+        .count()
+}
+
+/// The ledger's removal as step 10c will make it, by hand: the lead leaves the project.
+fn remove_by_hand(context: &Context, id: i64) {
+    context
+        .ledger
+        .borrow()
+        .sqlite()
+        .execute(
+            "UPDATE participant SET left_at = '2026-12-02T10:00:00.000Z' WHERE id = ?",
+            [id],
+        )
+        .expect("removed by hand");
+}
+
 #[test]
-fn the_chief_s_exit_suspends_the_project_and_closes_the_leads_windows() {
+fn the_close_still_suspends_a_project_with_leads_and_closes_every_window() {
     let context = Context::new();
     let (project, leads) = staffed(&context, 2);
     for (_, lead) in &leads {
         opened(&context, project.id, lead);
     }
     let numbers = features(&context, project.id, &leads[0].1, &["Reports", "Exports"]);
-    context.exit("chief");
-    passes(&context);
+    context.close_project(project.id).unwrap();
     assert_eq!(state_of(&context, project.id), "suspended");
+    assert!(!open(&context, chief_id(&context, project.id)));
     for (id, lead) in &leads {
         assert!(!open(&context, *id), "@{lead}");
     }
-    no_result(&context, project.id, &numbers, "after the chief's exit");
+    no_result(&context, project.id, &numbers, "after the close");
+    context.close();
+}
+
+#[test]
+fn the_chief_s_exit_with_a_lead_closes_its_lane_alone_and_what_it_said_is_no_result() {
+    let context = Context::new();
+    let (project, leads) = staffed(&context, 1);
+    let (lead_id, lead) = leads[0].clone();
+    opened(&context, project.id, &lead);
+    let held = chief_holds(&context, project.id, "Plan the week");
+    let number = context.give(project.id, "zeus", "Parser").task.number;
+    passes(&context);
+    context.adapter.busy(&lead);
+    let worker = context.task(project.id, number).task.assignee.unwrap();
+    let worker = context.id(project.id, &worker);
+    let lead_pane = context.dispatcher.pane(lead_id);
+    let chief = chief_id(&context, project.id);
+    // Its words are on its record, settled, and no pass saw them: the exit is first.
+    context.adapter.answer("chief", "The plan is ready.");
+    context.host.exits_showing(Some(0), None, Some(&["done"]));
+    context.exit("chief");
+    passes(&context);
+    assert_eq!(state_of(&context, project.id), "open");
+    assert!(!open(&context, chief), "only its own lane closed");
+    assert_eq!(
+        context.dispatcher.pane(lead_id),
+        lead_pane,
+        "the lead goes on"
+    );
+    assert!(open(&context, worker), "the member goes on");
+    assert_eq!(context.task(project.id, number).task.state, "working");
+    assert_eq!(context.task(project.id, held).task.state, "working");
+    assert_eq!(
+        results_of(&context, project.id, held),
+        0,
+        "no result of its words"
+    );
+    let told = told_of(&context, project.id, "chief");
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].starts_with("@chief's window closed"), "{}", told[0]);
+    assert!(
+        told[0].contains("It opens again when a message is due to it."),
+        "{}",
+        told[0]
+    );
+    passes(&context);
+    assert_eq!(told_of(&context, project.id, "chief").len(), 1, "once");
+    // The worker's result is due to the chief: it opens once, on its conversation.
+    assert_eq!(launches(&context, "chief").len(), 1);
+    context.adapter.answer("zeus", "Done, all green.");
+    passes(&context);
+    assert_eq!(context.task(project.id, number).task.state, "done");
+    assert!(open(&context, chief));
+    let launched = launches(&context, "chief");
+    assert_eq!(launched.len(), 2, "once");
+    assert!(launched[1]["resume"].is_string(), "{}", launched[1]);
+    assert_eq!(results_of(&context, project.id, held), 0);
+    context.close();
+}
+
+#[test]
+fn nothing_is_launched_for_a_chief_that_is_closed_and_out_beside_a_lead_and_it_opens_when_back() {
+    let context = Context::new();
+    let (project, leads) = staffed(&context, 1);
+    opened(&context, project.id, &leads[0].1);
+    let chief = chief_id(&context, project.id);
+    let number = context.give(project.id, "zeus", "Parser").task.number;
+    passes(&context);
+    context.exit("chief");
+    passes(&context);
+    let until = soon(&context, 1);
+    context
+        .ledger
+        .borrow_mut()
+        .mark_out(chief, &until, "out of quota")
+        .unwrap();
+    let launched = launches(&context, "chief").len();
+    context.adapter.answer("zeus", "Done.");
+    passes(&context);
+    assert_eq!(context.task(project.id, number).task.state, "done");
+    assert!(!open(&context, chief));
+    assert_eq!(launches(&context, "chief").len(), launched);
+    context.advance(3_700_000);
+    passes(&context);
+    assert!(open(&context, chief), "back, it opens");
+    assert_eq!(launches(&context, "chief").len(), launched + 1);
+    context.close();
+}
+
+#[test]
+fn the_chief_s_exit_suspends_the_project_again_once_the_last_lead_is_removed() {
+    let context = Context::new();
+    let (project, leads) = staffed(&context, 1);
+    opened(&context, project.id, &leads[0].1);
+    remove_by_hand(&context, leads[0].0);
+    context.exit("chief");
+    passes(&context);
+    assert_eq!(state_of(&context, project.id), "suspended");
+    context.close();
+}
+
+#[test]
+fn the_chief_s_exit_beside_one_of_two_leads_removed_still_closes_its_lane_alone() {
+    let context = Context::new();
+    let (project, leads) = staffed(&context, 2);
+    remove_by_hand(&context, leads[0].0);
+    context.exit("chief");
+    passes(&context);
+    assert_eq!(state_of(&context, project.id), "open");
     context.close();
 }
 
@@ -1481,3 +1637,145 @@ fn words_that_arrive_while_an_open_window_is_made_ready_keep_the_queued_word_out
     assert_eq!(cut_state(&context, id), "cancelled");
     context.close();
 }
+
+/// A chief beside a lead that is out of quota is given no hand-over it was owed (a switch whose
+/// first window went before showing it) at a reopen or a Resume: it stays queued until the
+/// chief is back (review of T-2596).
+#[test]
+fn a_chief_out_of_quota_beside_a_lead_is_given_no_handoff_at_a_reopen_or_a_resume() {
+    for resume in [false, true] {
+        let context = with_codex();
+        let project = context.with_staff(&["zeus"]);
+        context.pass().unwrap();
+        context.adapter.answer("chief", "Hello");
+        context.pass().unwrap();
+        add_lead(&context, project.id, "claude-code", "docs");
+        context
+            .switch_chief(project.id, to("codex", "astraeus"), SwitchWhen::Now, false)
+            .unwrap();
+        context.codex.with("chief", |agent| agent.items.clear());
+        let handoff = handoffs_of(&context, project.id).remove(0);
+        // The window goes before it shows the hand-over: the project stays open beside a lead.
+        context.exit("chief");
+        passes(&context);
+        assert_eq!(state_of(&context, project.id), "open");
+        assert_eq!(context.message(handoff.id).state, "queued");
+        let chief = chief_id(&context, project.id);
+        let until = soon(&context, 1);
+        context
+            .ledger
+            .borrow_mut()
+            .mark_out(chief, &until, "out of quota")
+            .unwrap();
+        let launched = context.codex.prepared().len();
+        if resume {
+            context.close_project(project.id).unwrap();
+            context.resume_project(project.id).unwrap();
+        } else {
+            context.reopen_chief(project.id).unwrap();
+        }
+        passes(&context);
+        assert!(
+            open(&context, chief),
+            "resume {resume}: the person's ask opens it"
+        );
+        assert_eq!(
+            context.message(handoff.id).state,
+            "queued",
+            "resume {resume}: kept for when it is back"
+        );
+        let launch = &context.codex.prepared()[launched];
+        assert!(launch["message"].is_null(), "resume {resume}: {launch}");
+        context.close();
+    }
+}
+
+/// A reopen of a window that is open leaves nothing asked: its exit with an empty queue does
+/// not bring it back (review of T-2596).
+#[test]
+fn a_reopen_of_an_open_coordinator_is_not_kept_and_its_exit_with_nothing_queued_stays_closed() {
+    for who in ["chief", "lead"] {
+        let context = Context::new();
+        let (project, leads) = staffed(&context, 1);
+        let (lead_id, lead) = leads[0].clone();
+        opened(&context, project.id, &lead);
+        let handle = if who == "chief" {
+            "chief".to_owned()
+        } else {
+            lead.clone()
+        };
+        let id = if who == "chief" {
+            chief_id(&context, project.id)
+        } else {
+            lead_id
+        };
+        for _ in 0..2 {
+            if who == "chief" {
+                context.reopen_chief(project.id).unwrap();
+            } else {
+                context.reopen_lead(project.id, lead_id).unwrap();
+            }
+        }
+        let launched = launches(&context, &handle).len();
+        context.exit(&handle);
+        passes(&context);
+        passes(&context);
+        assert!(!open(&context, id), "{who}");
+        assert_eq!(
+            launches(&context, &handle).len(),
+            launched,
+            "{who}: not relaunched"
+        );
+        context.close();
+    }
+}
+
+/// An exit that comes while a launch's first message is on its way, and whose settling a
+/// replacement launch overtakes, still tells the human once, and leaves the replacement alone.
+#[test]
+fn an_exit_overtaken_by_a_replacement_launch_still_tells_the_human_once() {
+    for who in ["chief", "lead"] {
+        let context = Context::new();
+        let (project, leads) = staffed(&context, 1);
+        let (lead_id, lead) = leads[0].clone();
+        opened(&context, project.id, &lead);
+        let handle = if who == "chief" {
+            "chief".to_owned()
+        } else {
+            lead.clone()
+        };
+        let id = if who == "chief" {
+            chief_id(&context, project.id)
+        } else {
+            lead_id
+        };
+        // The window closed by itself, and a message due to it opens it again with that message
+        // on its way and not yet shown in its record.
+        context.exit(&handle);
+        passes(&context);
+        let before = told_of(&context, project.id, &handle).len();
+        context.adapter.forgets_first_messages.set(true);
+        context.note(project.id, "human", &handle, "And the exports.");
+        context.pass().unwrap();
+        assert!(open(&context, id), "{who}: opened for the message");
+        let reading = context.adapter.record_holds.hold(|_| true);
+        let exiting = context.begin_exit(&handle);
+        context.settle();
+        // The replacement is asked for while the exit still settles.
+        if who == "chief" {
+            context.reopen_chief(project.id).unwrap();
+        } else {
+            context.reopen_lead(project.id, lead_id).unwrap();
+        }
+        reading.open();
+        context.finish(exiting);
+        passes(&context);
+        let told = told_of(&context, project.id, &handle);
+        assert_eq!(told.len(), before + 1, "{who}: {told:?}");
+        assert!(open(&context, id), "{who}: the replacement stays");
+        assert_eq!(state_of(&context, project.id), "open");
+        context.close();
+    }
+}
+
+mod timing;

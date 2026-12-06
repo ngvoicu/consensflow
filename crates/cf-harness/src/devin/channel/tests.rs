@@ -143,6 +143,7 @@ fn a_message_is_refused_before_it_is_pasted_while_the_window_shows_another_conve
             refused: true,
             cause: None,
             error: Some("Devin is displaying another conversation".to_owned()),
+            paste: None,
         }
     );
     assert!(host.asked.borrow().is_empty(), "nothing reached the pane");
@@ -292,6 +293,7 @@ fn what_the_pane_host_says_of_the_paste_is_what_the_send_says() {
             refused: true,
             cause: Some("stale pane".to_owned()),
             error: Some("stale".to_owned()),
+            paste: None,
         }
     );
     let lost = AnsweringHost::new(|_| {

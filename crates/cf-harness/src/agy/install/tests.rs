@@ -16,7 +16,15 @@ fn a_launch_writes_its_role_and_hooks_in_consensflows_own_folder_and_nowhere_els
     let project = tempfile::tempdir().unwrap();
     let env = env_in(home.path());
     let launch = LaunchId::new(LAUNCH).unwrap();
-    let installed = write(&env, &launch, "chief", "You are the chief.", "/app/cf").unwrap();
+    let installed = write(
+        &env,
+        &launch,
+        "chief",
+        "You are the chief.",
+        "/work/proj",
+        "/app/cf",
+    )
+    .unwrap();
     let rule = fs::read_to_string(&installed.rule).unwrap();
     assert!(rule.starts_with("---\ntrigger: always_on\n"), "{rule}");
     assert!(rule.contains("You are the chief."));
@@ -52,7 +60,15 @@ fn a_launch_writes_its_role_and_hooks_in_consensflows_own_folder_and_nowhere_els
 fn a_role_with_no_text_is_refused() {
     let home = tempfile::tempdir().unwrap();
     let launch = LaunchId::new(LAUNCH).unwrap();
-    let refused = write(&env_in(home.path()), &launch, "worker", "", "/app/cf").unwrap_err();
+    let refused = write(
+        &env_in(home.path()),
+        &launch,
+        "worker",
+        "",
+        "/work/proj",
+        "/app/cf",
+    )
+    .unwrap_err();
     assert!(refused.contains("needs its role text"), "{refused}");
 }
 
@@ -122,4 +138,28 @@ fn native_cmd_gives_a_program_each_word_of_the_hook_as_written() {
         said.trim(),
         format!("hook;capture;\"{}\";\"Stop\"", events.display())
     );
+}
+
+/// The rule names the window's working folder before the role's text, and says to run commands
+/// there: agy starts them in the first of its saved folders, which is ConsensFlow's (T-2585).
+#[test]
+fn the_rule_names_the_folder_the_window_works_in_before_the_role() {
+    let home = tempfile::tempdir().unwrap();
+    let launch = LaunchId::new(LAUNCH).unwrap();
+    let copy = "/work/copies/T-12";
+    let installed = write(
+        &env_in(home.path()),
+        &launch,
+        "worker",
+        "You are a worker.",
+        copy,
+        "/app/cf",
+    )
+    .unwrap();
+    let rule = fs::read_to_string(&installed.rule).unwrap();
+    let said = format!(
+        "You work in `{copy}`: run every command there (`cd` into it first, or give whole paths), because agy may start a command in another folder."
+    );
+    let at = rule.find(&said).unwrap_or_else(|| panic!("{rule}"));
+    assert!(at < rule.find("You are a worker.").unwrap(), "{rule}");
 }

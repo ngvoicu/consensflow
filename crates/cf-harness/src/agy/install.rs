@@ -46,10 +46,13 @@ pub(crate) struct Installed {
     pub(crate) events: PathBuf,
 }
 
-/// The rule file's text: always on, whatever the project holds.
-pub(crate) fn rule_text(role: &str, instructions: &str) -> String {
+/// The rule file's text: always on, whatever the project holds. Before the role's text, the
+/// folder the window works in (the project, or the task's copy): agy starts a command in the
+/// first of a conversation's saved folders, which is ConsensFlow's own role folder wherever that
+/// sorts first, so a command is to name where it runs (T-2585).
+pub(crate) fn rule_text(role: &str, instructions: &str, directory: &str) -> String {
     format!(
-        "---\ntrigger: always_on\ndescription: \"ConsensFlow's role text for this {role} window\"\n---\n\n{instructions}\n"
+        "---\ntrigger: always_on\ndescription: \"ConsensFlow's role text for this {role} window\"\n---\n\nYou work in `{directory}`: run every command there (`cd` into it first, or give whole paths), because agy may start a command in another folder.\n\n{instructions}\n"
     )
 }
 
@@ -83,6 +86,7 @@ pub(crate) fn write(
     launch: &LaunchId,
     role: &str,
     instructions: &str,
+    directory: &str,
     pane_cf: &str,
 ) -> Result<Installed, String> {
     if instructions.is_empty() {
@@ -98,7 +102,7 @@ pub(crate) fn write(
     make_folder(Path::new(&rules), 0o700, Mkdir::Promise).map_err(said)?;
     write_file(
         Path::new(&rule),
-        rule_text(role, instructions).as_bytes(),
+        rule_text(role, instructions, directory).as_bytes(),
         0o600,
     )
     .map_err(said)?;

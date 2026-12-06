@@ -3,7 +3,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
-use cf_proto::panes::{ReadEmpty, SilentPaste, BOTTOM_LINES};
+use cf_proto::panes::{EnterReason, PasteReport, ReadEmpty, SilentPaste, BOTTOM_LINES};
 
 use crate::pty::{bracketed, Gate, Gated, PaneError, PaneInputWriter, PaneKey, PaneTable};
 use crate::screen::{Drawn, Screen, Seen};
@@ -216,6 +216,54 @@ pub struct HumanWrite {
     pub ago_ms: u64,
     pub length: usize,
     pub classes: Vec<&'static str>,
+}
+
+/// What the gate takes from the pane's state when it admits a paste.
+struct Admitted {
+    output: Arc<OutputClock>,
+    enter: EnterTiming,
+    /// The window's output count at admission.
+    read: u64,
+    /// What the screen showed of its box at admission.
+    seen: Option<Seen>,
+}
+
+/// What the Enter's gate saw when it let the Enter go.
+struct EnterWent {
+    at: Instant,
+    read: u64,
+    quiet_ms: Option<u64>,
+    overdue: bool,
+}
+
+/// A paste that did not end well: why, and, where it went in and only the Enter failed, how it
+/// went ([`PasteReport::entered`] false).
+#[derive(Debug)]
+pub struct PasteFailed {
+    pub error: ArbiterError,
+    pub report: Option<Box<PasteReport>>,
+}
+
+/// A paste's answer as the tests that ask only whether it went in read it.
+#[cfg(test)]
+pub(crate) trait Plainly {
+    fn plainly(self) -> Result<(), ArbiterError>;
+}
+
+#[cfg(test)]
+impl Plainly for Result<PasteReport, PasteFailed> {
+    fn plainly(self) -> Result<(), ArbiterError> {
+        self.map(|_| ()).map_err(|failed| failed.error)
+    }
+}
+
+impl From<ArbiterError> for PasteFailed {
+    fn from(error: ArbiterError) -> Self {
+        Self {
+            error,
+            report: None,
+        }
+    }
 }
 
 pub struct InputArbiter {
@@ -602,7 +650,7 @@ impl InputArbiter {
         table: &PaneTable,
         pane: &PaneKey,
         paste: Paste<'_>,
-    ) -> Result<(), ArbiterError> {
+    ) -> Result<PasteReport, PasteFailed> {
         self.write_paste_via(table, pane, paste)
     }
 
@@ -617,14 +665,16 @@ impl InputArbiter {
     }
 
     /// A paste and its Enter. While it goes in, the pane's snapshot says so, and a newer
-    /// generation of the pane cannot take its place.
+    /// generation of the pane cannot take its place. The answer says how it went
+    /// ([`PasteReport`]): what the window printed between the paste and its Enter, and why the
+    /// Enter went when it did.
     pub(crate) fn write_paste_via<W: PaneInputWriter + ?Sized>(
         &self,
         writer: &W,
         pane: &PaneKey,
         paste: Paste<'_>,
-    ) -> Result<(), ArbiterError> {
-        let body = sanitize(paste.body)?;
+    ) -> Result<PasteReport, PasteFailed> {
+        let body = sanitize(paste.body).map_err(ArbiterError::from)?;
         let state = self.pane_state(pane)?;
         let mut bytes = paste.clear_first.map(<[u8]>::to_vec).unwrap_or_default();
         bytes.extend_from_slice(&bracketed(&body));
@@ -638,41 +688,114 @@ impl InputArbiter {
             });
             gate
         });
-        let Some((output, enter)) = admitted else {
+        let Some(admitted) = admitted else {
             return Err(match first {
                 Err(Gated::Refused(refused)) => refused,
                 Err(Gated::Pane(error)) => fail_input(&state, pane, error, false),
                 Ok(()) => ArbiterError::Stale,
-            });
+            }
+            .into());
         };
         if let Err(error) = first {
             self.paste_ended(&state, false);
             return Err(match error {
                 Gated::Refused(refused) => refused,
                 Gated::Pane(error) => fail_input(&state, pane, error, false),
-            });
+            }
+            .into());
         }
+        let Admitted {
+            output,
+            enter,
+            read: read_admitted,
+            seen: seen_admitted,
+        } = admitted;
         // The Enter's wait begins once the paste itself is written. It goes once the window's
         // output is drawn, and is looked at again with the pane's writer held, where it is
         // written: a read that came while it waited for the writer holds it back too, up to the
         // same cap.
         let at = self.clock.now();
-        enter.wait(self.clock.as_ref(), &output, at);
-        let written = writer.write_gated(pane, b"\r", &mut |_| {
-            let overdue = millis_since(self.clock.now(), at) >= enter.pending_cap_ms();
-            if overdue || output.counts().current() {
+        let waited = enter.wait(self.clock.as_ref(), &output, at);
+        let mut seen_enter = None;
+        let mut went = None;
+        let mut held_from = None;
+        let mut held_ms = 0;
+        let written = writer.write_gated(pane, b"\r", &mut |_screening| {
+            let now = self.clock.now();
+            let overdue = millis_since(now, at) >= enter.pending_cap_ms();
+            let current = output.counts().current();
+            if overdue || current {
+                if let Some(from) = held_from.take() {
+                    held_ms += millis_since(now, from);
+                }
+                // The screen at the Enter, looked at here where the Enter is decided, and
+                // never waited for (the pane table's lock or the screen's may be held by a
+                // spawn, a feed or a snapshot): a window not current has no look, so an
+                // overdue Enter reports none.
+                seen_enter = None;
+                if current {
+                    writer.try_with_screen(pane, &mut |screen| seen_enter = Some(screen.seen()));
+                }
+                went = Some(EnterWent {
+                    at: now,
+                    read: output.counts().read_bytes(),
+                    quiet_ms: output.quiet_ms(now),
+                    overdue: !current,
+                });
                 Gate::Go
             } else {
+                held_from.get_or_insert(now);
                 Gate::Wait
             }
         });
         // A paste is answered as it went: a lock poisoned meanwhile fails the
         // pane's next admission, never what this paste already wrote.
         self.paste_ended(&state, true);
-        written.map_err(|error| match error {
-            Gated::Refused(refused) => refused,
-            Gated::Pane(error) => fail_input(&state, pane, error, true),
-        })
+        let went = went.unwrap_or(EnterWent {
+            at: self.clock.now(),
+            read: output.counts().read_bytes(),
+            quiet_ms: None,
+            overdue: false,
+        });
+        // Paste written to Enter written.
+        let waited_ms = millis_since(self.clock.now(), at);
+        let printed = went.read.saturating_sub(waited.read_start);
+        let box_changed = match (seen_admitted, seen_enter) {
+            (Some(admitted), Some(enter)) if !went.overdue => Some(admitted != enter),
+            _ => None,
+        };
+        let report = PasteReport {
+            bytes: bytes.len() as u64,
+            enter: if went.overdue {
+                EnterReason::Overdue
+            } else {
+                waited.reason
+            },
+            waited_ms,
+            pending_ms: waited.pending_ms.saturating_add(held_ms),
+            printed_while_written: waited.read_start.saturating_sub(read_admitted),
+            printed,
+            // Output that came after the wait looked, before the Enter: first seen by the gate.
+            first_print_ms: waited
+                .first_print_ms
+                .or_else(|| (printed > 0).then(|| millis_since(went.at, at))),
+            quiet_ms: went
+                .quiet_ms
+                .map_or(waited_ms, |quiet| quiet.min(waited_ms)),
+            box_changed,
+            read: went.read,
+            entered: written.is_ok(),
+        };
+        match written {
+            Ok(()) => Ok(report),
+            Err(error) => Err(PasteFailed {
+                error: match error {
+                    Gated::Refused(refused) => refused,
+                    Gated::Pane(error) => fail_input(&state, pane, error, true),
+                },
+                report: Some(Box::new(report)),
+            }),
+        }
     }
 
     /// A paste with no look, only what the human's keys had left unsent: how a daemon older than
@@ -692,6 +815,28 @@ impl InputArbiter {
                 body,
                 at: None,
                 read_empty,
+                clear_first: None,
+            },
+        )
+        .map(|_| ())
+        .map_err(|failed| failed.error)
+    }
+
+    /// [`InputArbiter::write_paste_plain`], and what a failed one says of how it went.
+    #[cfg(test)]
+    pub(crate) fn write_paste_plain_reported<W: PaneInputWriter + ?Sized>(
+        &self,
+        writer: &W,
+        pane: &PaneKey,
+        body: &[u8],
+    ) -> Result<PasteReport, PasteFailed> {
+        self.write_paste_via(
+            writer,
+            pane,
+            Paste {
+                body,
+                at: None,
+                read_empty: None,
                 clear_first: None,
             },
         )
@@ -721,7 +866,7 @@ impl InputArbiter {
         paste: &Paste<'_>,
         seen: Option<Seen>,
         body: &[u8],
-        admitted: &mut Option<(Arc<OutputClock>, EnterTiming)>,
+        admitted: &mut Option<Admitted>,
     ) -> Gate {
         crate::sync::point("admit.seen");
         let mut state = match lock_state(state) {
@@ -750,10 +895,12 @@ impl InputArbiter {
         state.paste_in_flight = true;
         // The host's wait, or the longer of it and how the window's harness reads a paste of
         // this length where it declared that.
-        *admitted = Some((
-            Arc::clone(&state.output),
-            self.enter.for_delivery(state.silent_paste, body),
-        ));
+        *admitted = Some(Admitted {
+            output: Arc::clone(&state.output),
+            enter: self.enter.for_delivery(state.silent_paste, body),
+            read: state.output.counts().read_bytes(),
+            seen,
+        });
         Gate::Go
     }
 

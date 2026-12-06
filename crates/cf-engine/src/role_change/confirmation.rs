@@ -21,16 +21,41 @@ impl Dispatcher {
         message: &MessageView,
         receipt: &Value,
     ) -> Result<(), EngineError> {
+        self.confirm_in_ledger(message, receipt)?;
+        // Its window took work: it came up, whatever its record showed before (CHF-06).
+        if let Some(record) = self.record(message.recipient_id) {
+            record.window.borrow_mut().took = true;
+        }
+        Ok(())
+    }
+
+    /// [`Dispatcher::confirm_delivered`] for a message whose window is gone, its record read
+    /// after the exit (`settle_gone`): the gone window took it, and is credited only while no
+    /// other has opened since. A replacement opened meanwhile took nothing yet, and one that
+    /// goes before it is seen up is still a start that failed.
+    pub(crate) fn confirm_gone_delivered(
+        &self,
+        message: &MessageView,
+        receipt: &Value,
+    ) -> Result<(), EngineError> {
+        self.confirm_in_ledger(message, receipt)?;
+        if let Some(record) = self.record(message.recipient_id) {
+            let mut window = record.window.borrow_mut();
+            if window.pane.is_none() {
+                window.took = true;
+            }
+        }
+        Ok(())
+    }
+
+    /// The ledger's confirmation of `message`, with the role it told where it told one whole.
+    fn confirm_in_ledger(&self, message: &MessageView, receipt: &Value) -> Result<(), EngineError> {
         let tells = self.tells_a_role(message)?;
         let mut ledger = self.seams.ledger.borrow_mut();
         if tells == Some(true) {
             ledger.confirm_delivery_telling(message.id, Some(receipt))?;
         } else {
             ledger.confirm_delivery(message.id, Some(receipt))?;
-        }
-        // Its window took work: it came up, whatever its record showed before (CHF-06).
-        if let Some(record) = self.record(message.recipient_id) {
-            record.window.borrow_mut().took = true;
         }
         Ok(())
     }

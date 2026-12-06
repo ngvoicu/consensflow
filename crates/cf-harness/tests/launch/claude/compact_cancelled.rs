@@ -126,7 +126,13 @@ fn handed(
     let ready = finished(cancelled.window.ready(host, &pane())).unwrap();
     if ready == Readiness::Ready {
         let sent = finished(cancelled.window.deliver(host, &pane(), text));
-        assert_eq!(sent, Ok(Admission::Admitted { queued: false }));
+        assert_eq!(
+            sent,
+            Ok(Admission::Admitted {
+                queued: false,
+                paste: None
+            })
+        );
     }
     ready
 }

@@ -90,7 +90,7 @@ use cf_base::{js, time};
 use cf_harness::contract::{Input, Observed, Pane};
 use cf_harness::records::{Item, Reading, Role, Settlement};
 use cf_harness::{after_wait, licence_enter, AfterWait, EnterFor, EnterLicence, Look};
-use cf_ledger::{NewNote, ParticipantView, ProjectView};
+use cf_ledger::{NewNote, ParticipantView, ProjectView, ReceiptHold};
 use cf_proto::ledger::MessageView;
 use cf_proto::panes::{SCREEN_QUIET_MS, TAIL_LINES};
 use cf_proto::trace::WindowEvent;
@@ -104,6 +104,7 @@ use crate::runtime::{begin, returning};
 use crate::seams::EngineError;
 use crate::shown::Shown;
 use crate::trust::Trusting;
+use crate::windows::pane_body_drawn;
 
 /// How long a read of the window may take and still say what the window does now:
 /// a pane host answers a snapshot at once, so one that took longer stalled, and what
@@ -234,7 +235,7 @@ impl Dispatcher {
         // A window that is handed a message once is waited on for its record alone: never
         // pasted again, and never pressed Enter for again (T-1906).
         if delivering.owed.is_none() && self.sent_once(record) {
-            return self.wait_for_receipt(record, observed, &delivering);
+            return self.wait_for_receipt(record, observed, &delivering).await;
         }
         if delivering.launch {
             // A first message waits as long as its window asks one of the questions its
@@ -908,9 +909,9 @@ impl Dispatcher {
     /// look before this one asked), and until then it is neither pasted again nor pressed Enter
     /// for. Once the arrival window has passed with no receipt, whoever gave the task is told
     /// once; the message stays on its way, held, as a record that is late is.
-    fn wait_for_receipt(
-        &self,
-        record: &Record,
+    async fn wait_for_receipt(
+        self: &Rc<Self>,
+        record: &Rc<Record>,
         observed: &Observed,
         delivering: &Delivering,
     ) -> Result<(), EngineError> {
@@ -930,16 +931,37 @@ impl Dispatcher {
         let Some(message) = message.filter(|found| found.state == "delivering") else {
             return Ok(());
         };
-        // Only an affirmative host response proves the one-shot handoff has finished.
-        // A later snapshot or record read is not needed to receive an inbox read.
+        // A hand-over known to be over (the host's answer, or the end of the window it went
+        // into) is held: a whole read in the recipient's inbox receives it from now on, and one
+        // kept from before receives it now. A later snapshot or record read is not needed.
         if message.receipt.get("handoffFinished") == Some(&Value::Bool(true))
             && message.receipt.get("receiptHeld") != Some(&Value::Bool(true))
         {
-            self.seams
+            let hold = self
+                .seams
                 .ledger
                 .borrow_mut()
                 .hold_for_receipt(message.id)?;
             self.changed();
+            if hold == ReceiptHold::Read {
+                // The read it kept received it: it is the record's no more, nothing is told of
+                // it, and the next message goes (T-2587).
+                let mut part = record.delivery.borrow_mut();
+                if part
+                    .delivering
+                    .as_ref()
+                    .is_some_and(|now| now.message == message.id)
+                {
+                    part.delivering = None;
+                }
+                drop(part);
+                self.handed_into.borrow_mut().remove(&message.id);
+                self.seams.log.warn(&format!(
+                    "m-{} was read whole in its recipient's inbox while its hand-over was on its way: it is read, and not pasted or entered again",
+                    message.id
+                ));
+                return Ok(());
+            }
         }
         if !delivering.receipt_told {
             let told = self.receipt_notes(&message)?;
@@ -958,20 +980,109 @@ impl Dispatcher {
             {
                 delivering.receipt_told = true;
             }
+            // How the paste went, in the host's own numbers, in the warning's last words.
+            let how = delivering
+                .pasted
+                .as_ref()
+                .and_then(|pasted| pasted.report.as_ref())
+                .map_or_else(String::new, |report| format!(" ({})", report.how_it_went()));
             self.seams.log.warn(&format!(
-                "m-{} was handed over once and its window's record never showed it in {} s: it is held, and not pasted or entered again",
+                "m-{} was handed over once and its window's record never showed it in {} s: it is held, and not pasted or entered again{}",
                 message.id,
-                self.seams.limits.arrival_ms / 1000
+                self.seams.limits.arrival_ms / 1000,
+                how
             ));
+            // One look at the window, written to nothing in it, made off this step: what it
+            // printed since the paste and whether its box changed, said in the trace. A host
+            // that stalls on it holds no delivery.
+            if delivering.pasted.is_some() {
+                let (this, held, delivering) =
+                    (Rc::clone(self), Rc::clone(record), delivering.clone());
+                drop(
+                    crate::runtime::begin(&*self.seams.spawn, async move {
+                        this.look_unseen(&held, &delivering).await;
+                    })
+                    .await,
+                );
+            }
             self.changed();
         }
         Ok(())
     }
 
+    /// The one look at the window of a message handed over once that its record never showed
+    /// (`delivery.unseen`): a `pane.snapshot`, which writes nothing to the window, traced with
+    /// what the paste's report and its licensing look say. A paste without a report (a host
+    /// older than it) is traced with what the look says alone. Said again in the log, in fixed
+    /// words, what the window printed since.
+    async fn look_unseen(&self, record: &Rc<Record>, delivering: &Delivering) {
+        let Some(pasted) = &delivering.pasted else {
+            return;
+        };
+        let pane = record.window.borrow().pane.clone();
+        let snapshot = match &pane {
+            Some(pane) => returning(
+                self.seams
+                    .host
+                    .request("pane.snapshot", pane_body_drawn(pane)),
+            )
+            .await
+            .ok(),
+            None => None,
+        };
+        // A project deleted while the look was pending: its purge is done, and nothing is
+        // traced or logged for it after.
+        if self.forgotten(record) {
+            return;
+        }
+        let count = |name: &str| {
+            snapshot
+                .as_ref()
+                .and_then(|snapshot| snapshot.get(name))
+                .and_then(Value::as_u64)
+        };
+        let printed_since = count("outputRead")
+            .zip(pasted.report.as_ref())
+            .map(|(read, report)| read.saturating_sub(report.read));
+        let box_changed = snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.get("seen"))
+            .and_then(Value::as_str)
+            .zip(pasted.seen.as_deref())
+            .map(|(now, then)| now != then);
+        let _ = self.trace_window(
+            record,
+            WindowEvent::Unseen {
+                message: delivering.message,
+                printed_since,
+                output_quiet_ms: count("outputQuietMs"),
+                screen_quiet_ms: count("screenQuietMs"),
+                paste_quiet_ms: count("pasteQuietMs"),
+                box_changed,
+                box_shown: pasted.box_shown,
+            },
+        );
+        let since = match printed_since {
+            Some(0) => "nothing since the paste",
+            Some(_) => "it printed since the paste",
+            None => return,
+        };
+        self.seams.log.warn(&format!(
+            "m-{}'s window, looked at once: {since}",
+            delivering.message
+        ));
+    }
+
     /// A harness's own end of a turn that its record cannot tie to a message (agy's Stop whose
-    /// words match none of the record's messages): the turn stays in flight, nothing is pasted
-    /// again, and the chief (the human, for the chief's own window) is told once for each, so
-    /// that a task never reads "working" for good in silence (T-1906, round 2).
+    /// words match none of the record's messages), and a board message's turn another turn
+    /// ended with no result (a line typed in the window while it was at work): nothing is pasted
+    /// again, and whoever can act is told once for each (T-1906, round 2; T-2585):
+    ///
+    /// - a member at work on its own task: the task's requester, of either;
+    /// - a chief or a lead, whatever task is its own, and a member with no task of its own: of a
+    ///   turn ended with no result nobody (no result rests on that turn, or nothing was lost),
+    ///   and of a Stop tied to no message the person, who can see the window. A coordinator is
+    ///   never told of its own window: the note would queue behind the turn it tells of.
     pub(crate) fn tell_unmatched_end(
         &self,
         project: &ProjectView,
@@ -993,91 +1104,106 @@ impl Dispatcher {
             .ledger
             .borrow()
             .active_task(participant.id, false)?;
-        let (to, number) = match &task {
-            Some(thread) => (thread.task.requester.clone(), Some(thread.task.number)),
-            None => ("human".to_owned(), None),
-        };
-        let recipient = project
-            .participants
-            .iter()
-            .find(|each| each.handle == to)
-            .map(|each| each.id);
-        let what = number.map_or_else(String::new, |number| format!(" on T-{number}"));
         let worker_task = !participant.seat().coordinates()
             && task.as_ref().is_some_and(|thread| {
                 thread.task.assignee.as_deref() == Some(participant.handle.as_str())
             });
-        let Some(recipient) = recipient else {
-            return Ok(());
+        let own = task
+            .as_ref()
+            .filter(|_| worker_task)
+            .map(|thread| (thread.task.requester.clone(), thread.task.number));
+        let who = &participant.handle;
+        let recipient_of = |to: &str| {
+            project
+                .participants
+                .iter()
+                .find(|each| each.handle == to)
+                .map(|each| each.id)
         };
         let mut told_now = false;
-        for stop in unfinished {
-            let opening = format!("agy's Stop {} ended the turn", stop_tag(&stop));
-            let told = self
-                .seams
-                .ledger
-                .borrow()
-                .newest_own_note(recipient, &opening)?
-                .is_some();
-            if told {
-                continue;
+        if let Some((to, number)) = &own {
+            if let Some(recipient) = recipient_of(to) {
+                for message in unfinished {
+                    let opening = format!("m-{message} got no result in @{who}'s window");
+                    let ending = if to == "human" {
+                        "What agy answered is in that window. The task cannot finish as it is: ask your chief to give it again.".to_owned()
+                    } else {
+                        format!("What agy answered is in the window. The task has no result to finish with: cancel it with `cf task cancel T-{number}` and add it again with `cf task add`, so that it starts in a fresh window.")
+                    };
+                    let body = format!(
+                        "{opening} on T-{number}: a line typed there was answered while the task was at work, and agy runs one turn at a time, so the task's turn is over. {ending}"
+                    );
+                    told_now |=
+                        self.note_once(project.id, recipient, to, Some(*number), &opening, body)?;
+                }
             }
-            let way = if worker_task {
-                " The task has no result to finish with: cancel it with `cf task cancel` and add it again with `cf task add`, so that it starts in a fresh window."
-            } else {
-                " Look in the window and read its messages with `cf inbox`."
-            };
-            let body = format!(
-                "{opening} of @{who}'s window{what} with no result: a line typed in the window was answered while the task was at work, and agy runs one turn at a time. Look at the window, where the answer is.{way}",
-                who = participant.handle,
-            );
-            self.seams.ledger.borrow_mut().note(
-                project.id,
-                &NewNote {
-                    from: None,
-                    to: to.clone(),
-                    task: number,
-                    body,
-                },
-            )?;
-            told_now = true;
         }
-        for stop in stops {
-            // One note for each Stop, ever: the ledger holds the ones told (before a restart too).
-            let opening = format!("agy's Stop {} ended a turn", stop_tag(&stop));
-            let told = self
-                .seams
-                .ledger
-                .borrow()
-                .newest_own_note(recipient, &opening)?
-                .is_some();
-            if told {
-                continue;
+        let (to, number) = own
+            .clone()
+            .map_or(("human".to_owned(), None), |(to, number)| {
+                (to, Some(number))
+            });
+        if let Some(recipient) = recipient_of(&to) {
+            for stop in stops {
+                // One note for each Stop, ever: the ledger holds the ones told (before a restart
+                // too).
+                let on = number.map_or_else(String::new, |number| format!(" on T-{number}"));
+                let opening = format!(
+                    "ConsensFlow cannot tell whether @{who}'s window is still at work{on} (agy's Stop {})",
+                    stop_tag(&stop)
+                );
+                let said =
+                    "agy said a turn ended there, in words that match no message of the window";
+                let body = match number {
+                    Some(number) if to != "human" => format!(
+                        "{opening}: {said}. Nothing is pasted again. If the work is not done, cancel the task with `cf task cancel T-{number}` and add it again with `cf task add`, so that it starts in a fresh window."
+                    ),
+                    Some(_) => format!(
+                        "{opening}: {said}. Nothing is pasted again. Open the window: if its work is not done, ask your chief to give the task again."
+                    ),
+                    None => format!(
+                        "{opening}: {said}, so the window reads as at work and is given nothing new. Open the window. If it is at rest, type a line in it (\"go on\" is enough): once agy has answered, ConsensFlow reads it as at rest again."
+                    ),
+                };
+                told_now |= self.note_once(project.id, recipient, &to, number, &opening, body)?;
             }
-            let way = if worker_task {
-                " If the work is not done, cancel the task with `cf task cancel` and add it again with `cf task add`, so that it starts in a fresh window."
-            } else {
-                " Read its messages with `cf inbox`."
-            };
-            let body = format!(
-                "{opening} of @{who}'s window{what} that ConsensFlow cannot tie to the message it was given. Nothing is pasted again. Look at the window.{way}",
-                who = participant.handle,
-            );
-            self.seams.ledger.borrow_mut().note(
-                project.id,
-                &NewNote {
-                    from: None,
-                    to: to.clone(),
-                    task: number,
-                    body,
-                },
-            )?;
-            told_now = true;
         }
         if told_now {
             self.changed();
         }
         Ok(())
+    }
+
+    /// A note from ConsensFlow to `to` (participant `recipient`), unless one that opens with
+    /// `opening` was written to it before. Whether it was written.
+    fn note_once(
+        &self,
+        project: i64,
+        recipient: i64,
+        to: &str,
+        task: Option<i64>,
+        opening: &str,
+        body: String,
+    ) -> Result<bool, EngineError> {
+        let told = self
+            .seams
+            .ledger
+            .borrow()
+            .newest_own_note(recipient, opening)?
+            .is_some();
+        if told {
+            return Ok(false);
+        }
+        self.seams.ledger.borrow_mut().note(
+            project,
+            &NewNote {
+                from: None,
+                to: to.to_owned(),
+                task,
+                body,
+            },
+        )?;
+        Ok(true)
     }
 
     /// The notes that say `message` is held with no receipt: to its task's requester where that
@@ -1105,28 +1231,60 @@ impl Dispatcher {
             to
         };
         // The way on that never pastes twice: the task, called off and added again, begins in a
-        // fresh window (a cancel stops the window a task's brief went into).
-        let way = if !message.recipient_seat().coordinates()
+        // fresh window (a cancel stops the window a task's brief went into). Any other message
+        // is received by its recipient's whole read once its hand-over is known to be over: by
+        // the host's answer, or by the end of the window it went into (T-2587).
+        let own_task = !message.recipient_seat().coordinates()
             && task
                 .as_ref()
-                .is_some_and(|task| task.assignee.as_deref() == Some(message.recipient.as_str()))
-        {
-            message.task_number.map_or_else(String::new, |number| format!(
-                " If the message did not go in, cancel the task with `cf task cancel T-{number}` and add it again with `cf task add`: it starts in a fresh window."
-            ))
-        } else {
-            format!(" Read the message with `cf inbox read m-{}`. Its queue can go on when the handoff is known to have finished.", message.id)
+                .is_some_and(|task| task.assignee.as_deref() == Some(message.recipient.as_str()));
+        let finished = message.receipt.get("handoffFinished") == Some(&Value::Bool(true));
+        let (id, who) = (message.id, message.recipient.as_str());
+        let opening =
+            format!("m-{id} was pasted into @{who}'s window once and its record has not shown it");
+        let body = match (to == "human", own_task, message.task_number) {
+            (false, true, Some(number)) => format!(
+                "{opening}; it is held, and is not pasted or entered again. It is confirmed when the record shows it. Look at the window. If the message did not go in, cancel the task with `cf task cancel T-{number}` and add it again with `cf task add`: it starts in a fresh window."
+            ),
+            (false, _, _) => {
+                let unsure = if finished {
+                    String::new()
+                } else {
+                    format!(" ConsensFlow could not confirm that its paste ended: the read is taken once @{who}'s window has been closed and opened again.")
+                };
+                format!(
+                    "{opening}; it is held, and is not pasted or entered again. It is confirmed when the record shows it, or when @{who} reads it whole with `cf inbox read m-{id}`. Until then @{who}'s later messages wait behind it.{unsure}"
+                )
+            }
+            (true, true, Some(number)) => format!(
+                "{opening}. ConsensFlow does not paste it again. Open @{who}'s window. If the message waits unsent in its input box, press Enter. If it did not go in, ask your chief to give T-{number} again."
+            ),
+            (true, _, _) => {
+                let (name, whose) = if message.recipient_seat().is_chief() {
+                    ("the chief".to_owned(), "the chief's".to_owned())
+                } else {
+                    (format!("@{who}"), format!("@{who}'s"))
+                };
+                let way = if finished {
+                    format!(
+                        "If it is not there, type a line that asks {name} to run `cf inbox read m-{id}`: once {name} has read it, its later messages follow."
+                    )
+                } else {
+                    format!(
+                        "If it is not there, type a line that asks {name} to run `cf inbox read m-{id}`, then close {whose} window and open it again: ConsensFlow could not confirm that its paste into this window ended, and the window's close ends it. {} later messages follow.",
+                        upper_first(&whose)
+                    )
+                };
+                format!(
+                    "{opening}. ConsensFlow does not paste it again, and {whose} later messages wait behind it. Open {whose} window. If the message waits unsent in its input box, press Enter. {way}"
+                )
+            }
         };
         Ok(vec![NewNote {
             from: None,
             to,
             task: message.task_number,
-            body: format!(
-                "m-{id} was pasted into @{who}'s window once and its record has not shown it; it is held, and is not pasted or entered again. It is confirmed when the record shows it. Look at the window.{way}",
-                id = message.id,
-                who = message.recipient,
-                way = way,
-            ),
+            body,
         }])
     }
 
@@ -1454,6 +1612,14 @@ fn item_ms(item: &Item) -> Option<i64> {
         Value::Number(ms) => ms.as_i64(),
         _ => None,
     }
+}
+
+/// `text` with its first letter in upper case.
+fn upper_first(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
 }
 
 /// A Stop's identity as a note says it: its launch's last eight characters and its line in that

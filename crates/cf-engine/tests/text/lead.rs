@@ -56,29 +56,49 @@ fn a_lead_is_told_the_feature_workflow() {
 }
 
 #[test]
-fn lead_text_never_teaches_unimplemented_named_mail() {
+fn a_lead_is_taught_the_mail_its_roster_has_a_recipient_for() {
     for own_hands in [false, true] {
         for has_chief in [false, true] {
-            for harness in Harness::ALL {
-                let cf = CfWord::new("cf", harness.shell(false));
-                let text = lead_instructions_for(
-                    &staff(),
-                    &held(),
-                    &cf,
-                    "billing",
-                    &[("lead-2", "mobile")],
-                    own_hands,
-                    has_chief,
-                )
-                .unwrap();
-                for forbidden in [
-                    "ask @chief",
-                    "tell @chief",
-                    "ask @lead-",
-                    "tell @lead-",
-                    "ask T-",
-                ] {
-                    assert!(!text.contains(forbidden), "{forbidden}: {text}");
+            for beside in [false, true] {
+                for harness in Harness::ALL {
+                    let cf = CfWord::new("cf", harness.shell(false));
+                    let others: &[(&str, &str)] =
+                        if beside { &[("lead-2", "mobile")] } else { &[] };
+                    let text = lead_instructions_for(
+                        &staff(),
+                        &held(),
+                        &cf,
+                        "billing",
+                        others,
+                        own_hands,
+                        has_chief,
+                    )
+                    .unwrap();
+                    let word = cf.as_str();
+                    let case = format!(
+                        "hands {own_hands}, chief {has_chief}, beside {beside}, {harness:?}"
+                    );
+                    for chief in [
+                        format!("{word} ask @chief \"…\""),
+                        format!("{word} tell @chief \"…\""),
+                    ] {
+                        assert_eq!(text.contains(&chief), has_chief, "{case}: {chief}: {text}");
+                    }
+                    for lead in [
+                        format!("{word} ask @lead-N \"…\""),
+                        format!("{word} tell @lead-N \"…\""),
+                    ] {
+                        assert_eq!(text.contains(&lead), beside, "{case}: {lead}: {text}");
+                    }
+                    let fact = format!("{word} ask T-31 \"…\"");
+                    assert_eq!(
+                        text.matches(&fact).count(),
+                        usize::from(has_chief || beside),
+                        "{case}: {text}"
+                    );
+                    // Never a chief that is not there, nor a lead beside it that is not.
+                    assert_eq!(text.contains("@chief"), has_chief, "{case}: {text}");
+                    assert_eq!(text.contains("@lead-"), beside, "{case}: {text}");
                 }
             }
         }
@@ -100,7 +120,7 @@ fn a_lead_knows_its_mode_and_whether_there_is_a_chief() {
             )
             .unwrap();
             assert_eq!(text.contains("## The staff"), !own_hands, "{text}");
-            assert!(!text.contains("@chief"), "{text}");
+            assert_eq!(text.contains("@chief"), has_chief, "{text}");
             assert_eq!(
                 text.contains("chief reads the project's evidence"),
                 has_chief,

@@ -8,7 +8,7 @@ use serde::ser::{Serialize, SerializeMap, Serializer};
 use serde_json::Value;
 
 use crate::ledger::DeletedProject;
-use crate::panes::HumanInput;
+use crate::panes::{HumanInput, PasteReport};
 
 /// A line of the trace: when it happened, and what.
 #[derive(Debug, Clone, PartialEq)]
@@ -71,6 +71,19 @@ pub enum WindowEvent {
     },
     /// `delivery.enter_again`: Enter pressed once more for a paste.
     EnterAgain { message: i64 },
+    /// `delivery.pasted`: how the paste went, as the pane host saw it (numbers and fixed words).
+    Pasted { message: i64, paste: PasteReport },
+    /// `delivery.unseen`: one look at the window once the record is late for a message handed
+    /// over: what it printed since the paste and whether its box changed.
+    Unseen {
+        message: i64,
+        printed_since: Option<u64>,
+        output_quiet_ms: Option<u64>,
+        screen_quiet_ms: Option<u64>,
+        paste_quiet_ms: Option<u64>,
+        box_changed: Option<bool>,
+        box_shown: Option<bool>,
+    },
 }
 
 impl WindowEvent {
@@ -82,6 +95,8 @@ impl WindowEvent {
             WindowEvent::DeliveryHeld { .. } => "delivery.held",
             WindowEvent::DeliveryUncertain { .. } => "delivery.uncertain",
             WindowEvent::EnterAgain { .. } => "delivery.enter_again",
+            WindowEvent::Pasted { .. } => "delivery.pasted",
+            WindowEvent::Unseen { .. } => "delivery.unseen",
         }
     }
 }
@@ -158,6 +173,27 @@ impl Serialize for TraceLine {
                     }
                     WindowEvent::EnterAgain { message } => {
                         line.serialize_entry("message", message)?;
+                    }
+                    WindowEvent::Pasted { message, paste } => {
+                        line.serialize_entry("message", message)?;
+                        line.serialize_entry("paste", paste)?;
+                    }
+                    WindowEvent::Unseen {
+                        message,
+                        printed_since,
+                        output_quiet_ms,
+                        screen_quiet_ms,
+                        paste_quiet_ms,
+                        box_changed,
+                        box_shown,
+                    } => {
+                        line.serialize_entry("message", message)?;
+                        line.serialize_entry("printedSince", printed_since)?;
+                        line.serialize_entry("outputQuietMs", output_quiet_ms)?;
+                        line.serialize_entry("screenQuietMs", screen_quiet_ms)?;
+                        line.serialize_entry("pasteQuietMs", paste_quiet_ms)?;
+                        line.serialize_entry("boxChanged", box_changed)?;
+                        line.serialize_entry("boxShown", box_shown)?;
                     }
                 }
             }

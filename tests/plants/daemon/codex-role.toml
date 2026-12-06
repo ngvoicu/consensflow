@@ -955,10 +955,8 @@ runs = ["engine-role-change"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/windows.rs"
-find = '''            .filter(|message| !settled.contains(&message.id))
-'''
-replace = '''            .filter(|_| !settled.is_empty() || settled.is_empty())
-'''
+find = '''let message = message.filter(|message| !settled.contains(&message.id));'''
+replace = '''let message = message.filter(|_| !settled.is_empty() || settled.is_empty());'''
 
 # Whether a window goes on with its conversation is decided before the role is compared with the
 # conversation's (the harness's no opens it afresh, which begins with the role it has).
@@ -1206,8 +1204,11 @@ runs = ["engine-role-change"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/dispatcher.rs"
-find = '''            if project.state == "open" && !own && !launch_owed && participant.seat().is_chief() {'''
-replace = '''            if project.state == "open" && !own && participant.seat().is_chief() {'''
+find = '''                && !launch_owed
+                && participant.seat().is_chief()
+                && !lane_alone(&project, &participant)'''
+replace = '''                && participant.seat().is_chief()
+                && !lane_alone(&project, &participant)'''
 
 [[plant]]
 name = "codex role: a chief's window that went once its record showed the role is taken for a launch that never came up, and leaves its project open without its chief (Sol, 2026-10-16)"

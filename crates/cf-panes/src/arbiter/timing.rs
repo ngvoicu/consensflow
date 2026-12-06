@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use cf_proto::panes::SilentPaste;
+use cf_proto::panes::{EnterReason, SilentPaste};
 
 use super::paste::characters_in;
 
@@ -117,6 +117,11 @@ impl OutputCount {
     /// `bytes` are in the screen now.
     pub(crate) fn drew(&self, bytes: usize) {
         self.drawn.fetch_add(bytes as u64, Ordering::AcqRel);
+    }
+
+    /// How many bytes the window has printed, read off its pty.
+    pub(crate) fn read_bytes(&self) -> u64 {
+        self.read.load(Ordering::Acquire)
     }
 
     /// `(read, drawn)`. The drawn count is loaded first and the read count after it, so that a
@@ -248,6 +253,18 @@ impl OutputClock {
     }
 }
 
+/// What [`EnterTiming::wait`] saw while it waited.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct EnterWait {
+    pub(super) reason: EnterReason,
+    /// How long the Enter was held for output not drawn.
+    pub(super) pending_ms: u64,
+    /// Paste's write end to the first byte printed after it, in the wait's steps.
+    pub(super) first_print_ms: Option<u64>,
+    /// The window's output count when the wait began.
+    pub(super) read_start: u64,
+}
+
 /// When a paste's Enter goes: once the window has taken the paste in, that
 /// is, printed something after it (its echo), `drawn_after_ms` or more after it,
 /// and then nothing for `quiet_ms`; never sooner than `least_ms`, and at
@@ -273,7 +290,7 @@ impl EnterTiming {
     /// [`EnterTiming::wait`] on the wall clock, for a test of another module of this crate.
     #[cfg(test)]
     pub(crate) fn wait_released(&self, output: &OutputClock, pasted: Instant) {
-        self.wait(&WallClock, output, pasted)
+        self.wait(&WallClock, output, pasted);
     }
 
     /// [`EnterTiming::wait`] on a test's own clock, for a test of another module of this crate.
@@ -284,7 +301,7 @@ impl EnterTiming {
         output: &OutputClock,
         pasted: Instant,
     ) {
-        self.wait(clock, output, pasted)
+        self.wait(clock, output, pasted);
     }
 
     /// A fixed wait, whatever the window prints.
@@ -337,25 +354,53 @@ impl EnterTiming {
     /// ([`OutputCount::sample`]), up to the cap and [`PENDING_GRACE_MS`] more: a window that
     /// prints without pause for longer than that gets its Enter at the end of it, as it did
     /// before the counts (the cap is a limit, `.specs`).
-    pub(super) fn wait(&self, clock: &dyn Clock, output: &OutputClock, pasted: Instant) {
+    pub(super) fn wait(
+        &self,
+        clock: &dyn Clock,
+        output: &OutputClock,
+        pasted: Instant,
+    ) -> EnterWait {
+        let read_start = output.counts().read_bytes();
+        let mut waited = EnterWait {
+            reason: EnterReason::Cap,
+            pending_ms: 0,
+            first_print_ms: None,
+            read_start,
+        };
+        let mut held_since: Option<Instant> = None;
         loop {
             // One look at the time for both numbers: the paste's age and the quiet are of the
             // same moment, however long the thread was kept from running between them.
             let now = clock.now();
             let since = millis_since(now, pasted);
-            if since < self.pending_cap_ms() && !output.counts().current() {
+            if waited.first_print_ms.is_none() && output.counts().read_bytes() > read_start {
+                waited.first_print_ms = Some(since);
+            }
+            let held = since < self.pending_cap_ms() && !output.counts().current();
+            if held {
+                held_since.get_or_insert(now);
                 clock.rest(Duration::from_millis(5));
                 continue;
+            }
+            if let Some(from) = held_since.take() {
+                waited.pending_ms = waited.pending_ms.saturating_add(millis_since(now, from));
             }
             // How long the window has been quiet, once it printed after the paste, and not
             // only at once (its answer to the paste's first key).
             let echoed = output
                 .quiet_ms(now)
                 .filter(|quiet| *quiet < since && since - quiet >= self.drawn_after_ms);
-            if since >= self.most_ms
-                || (since >= self.least_ms && echoed.is_some_and(|quiet| quiet >= self.quiet_ms))
-            {
-                return;
+            // The cap first, as before the report: where the cap and the echo's quiet come at the
+            // same look, it is the cap that sent the Enter.
+            if since >= self.most_ms {
+                if since >= self.pending_cap_ms() && !output.counts().current() {
+                    waited.reason = EnterReason::Overdue;
+                }
+                return waited;
+            }
+            if since >= self.least_ms && echoed.is_some_and(|quiet| quiet >= self.quiet_ms) {
+                waited.reason = EnterReason::Echo;
+                return waited;
             }
             clock.rest(Duration::from_millis(5));
         }

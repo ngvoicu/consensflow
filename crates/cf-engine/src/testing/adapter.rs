@@ -76,6 +76,8 @@ pub struct FakeAgent {
     pub took: bool,
     /// The harness holds the delivery in a turn it is in still (`Window::held`).
     pub held: bool,
+    /// Its harness takes a message once and shows it only in its record (agy's): `Window::sent_once`.
+    pub sent_once: bool,
     pub failed: bool,
     /// Why the turn failed, in the harness's words, where its record says.
     pub failure: Option<String>,
@@ -1159,6 +1161,7 @@ impl FakeAdapter {
             }
             Admission::Admitted {
                 queued: agent.queued,
+                paste: None,
             }
         })
     }
@@ -1353,6 +1356,7 @@ impl Asked {
             queued: false,
             took: false,
             held: false,
+            sent_once: false,
             failed,
             failure,
             failure_kind: None,

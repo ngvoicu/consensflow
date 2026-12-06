@@ -338,6 +338,7 @@ async fn zeus_at_work() -> (Rig, Rc<Context>, String, Value) {
         landing: Rc::new(|_, _, _, _| panic!("this request lands no feature")),
         checking: Rc::new(|_, _, _, _| panic!("this request checks no feature")),
         held: Rc::new(|_| None),
+        fact_window: Rc::new(|_, _| None),
         closing: Closing::new(),
         log: Rc::new(Log::new(home)),
         trace: Rc::new(Trace::new(home)),

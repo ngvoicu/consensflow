@@ -168,6 +168,9 @@ pub(crate) struct Sent<'a> {
     /// The ended turn of a window that a note reports (T-2197): the identity of the turn's last
     /// complete item, written into the note's `message.sent` event as `report`.
     pub(crate) report: Option<&'a str>,
+    /// Where a question of fact went (`messages::mail`): written into its `message.sent` event
+    /// as `fact`, never into its words.
+    pub(crate) fact: Option<serde_json::Value>,
 }
 
 /// Queues a message by handle, and logs it.
@@ -218,6 +221,9 @@ pub(crate) fn send(
         }
         if shown.is_some() {
             sent[SHOWN] = json!(true);
+        }
+        if let Some(fact) = &message.fact {
+            sent[crate::messages::FACT] = fact.clone();
         }
         store.log(project_id, "message.sent", sent)?;
         store.message(id)?.ok_or_else(|| {

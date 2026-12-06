@@ -19,7 +19,7 @@ export const LATER = Object.freeze({
   /** 13b: a removed coordinator's History, from a task's drawer. */
   removedHistory: false,
   /** 22: the chief's window that closed by itself beside a lead, opened again (`chief.reopen`). */
-  chiefReopen: false,
+  chiefReopen: true,
   /** 23b: a chief added to a project of leads (`chief.add`). */
   chiefAdd: false,
   /** 23b: a feature sent back by the person (`feature.reopen`). */

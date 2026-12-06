@@ -120,15 +120,17 @@ meant = "t1813_a_brief_queued_in_the_harness_does_not_replace_the_delivered_hold
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "t1813_a_brief_queued_in_the_harness_does_not_replace_the_delivered_holding"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/deliveries.rs"
-find = '''        if !reported
-            && matches!(outcome, Admission::Admitted { queued: false })
+find = '''
+        if !reported
+            && matches!(outcome, Admission::Admitted { queued: false, .. })
             && record.window.borrow().pane.as_ref() == Some(&pane)
         {
             self.seams
                 .ledger
                 .borrow_mut()
                 .question_brief_handed_over(message.id)?;'''
-replace = '''        if !reported
+replace = '''
+        if !reported
             && matches!(outcome, Admission::Admitted { .. })
             && record.window.borrow().pane.as_ref() == Some(&pane)
         {

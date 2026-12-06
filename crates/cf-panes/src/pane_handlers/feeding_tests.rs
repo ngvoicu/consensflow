@@ -11,7 +11,8 @@ use serde_json::Value;
 
 use super::snapshot_of;
 use crate::arbiter::{
-    ArbiterError, At, Clock, EnterTiming, InputArbiter, OutputClock, OutputCount, Paste, Why,
+    ArbiterError, At, Clock, EnterTiming, InputArbiter, OutputClock, OutputCount, Paste, Plainly,
+    Why,
 };
 use crate::pty::{PaneError, PaneInputWriter, PaneKey};
 use crate::screen::{FeedStage, PaneScreen, Screen, Seen};
@@ -443,19 +444,21 @@ impl Boxed {
 
     /// A paste that goes over the count on `by`, whatever the look's count of keys says.
     fn paste_by(&self, at: At, by: Evidence) -> Result<(), ArbiterError> {
-        self.arbiter.write_paste_via(
-            &self.writer,
-            &self.key,
-            Paste {
-                body: b"body",
-                at: Some(at),
-                read_empty: Some(ReadEmpty {
-                    typed: at.typed,
-                    by,
-                }),
-                clear_first: None,
-            },
-        )
+        self.arbiter
+            .write_paste_via(
+                &self.writer,
+                &self.key,
+                Paste {
+                    body: b"body",
+                    at: Some(at),
+                    read_empty: Some(ReadEmpty {
+                        typed: at.typed,
+                        by,
+                    }),
+                    clear_first: None,
+                },
+            )
+            .plainly()
     }
 
     /// What a look carries of the screens kept at the person's keys (`unsentAt`).
@@ -498,19 +501,21 @@ impl Boxed {
         read_empty: bool,
         clear_first: Option<&[u8]>,
     ) -> Result<(), ArbiterError> {
-        self.arbiter.write_paste_via(
-            &self.writer,
-            &self.key,
-            Paste {
-                body: b"body",
-                at: Some(at),
-                read_empty: read_empty.then_some(ReadEmpty {
-                    typed: at.typed,
-                    by: Evidence::Elsewhere,
-                }),
-                clear_first,
-            },
-        )
+        self.arbiter
+            .write_paste_via(
+                &self.writer,
+                &self.key,
+                Paste {
+                    body: b"body",
+                    at: Some(at),
+                    read_empty: read_empty.then_some(ReadEmpty {
+                        typed: at.typed,
+                        by: Evidence::Elsewhere,
+                    }),
+                    clear_first,
+                },
+            )
+            .plainly()
     }
 
     fn pasted(&self) -> usize {
@@ -994,19 +999,90 @@ fn a_reader_held_at_the_room_is_behind_on_a_real_terminal() {
         seen: Seen::parse(held["seen"].as_str().unwrap()).unwrap(),
         typed: 0,
     };
-    let refused = arbiter.write_paste_via(
-        panes.as_ref(),
-        &key,
-        Paste {
-            body: b"DELIVERY",
-            at: Some(at),
-            read_empty: None,
-            clear_first: None,
-        },
-    );
+    let refused = arbiter
+        .write_paste_via(
+            panes.as_ref(),
+            &key,
+            Paste {
+                body: b"DELIVERY",
+                at: Some(at),
+                read_empty: None,
+                clear_first: None,
+            },
+        )
+        .plainly();
     assert_eq!(why(refused), Some(Why::OutputPending), "a paste");
     let refused = arbiter.enter(panes.as_ref(), &key, at);
     assert_eq!(why(refused), Some(Why::OutputPending), "an Enter");
     let _ = panes.kill(&key);
+    let _ = consumer.join();
+}
+
+/// A paste the window took answers how it went (`paste`: numbers, fixed words, none of the body)
+/// beside `ok`; a refusal answers none. On a real pane, on both platforms.
+#[test]
+fn a_paste_handler_answers_how_it_went_and_a_refusal_answers_none() {
+    let _pty_guard = crate::pty::serial_pty_test();
+    let panes = Arc::new(crate::pty::PaneTable::new());
+    let key = PaneKey::new("reported", 1);
+    #[cfg(unix)]
+    let argv: Vec<String> = ["/bin/sh", "-c", "sleep 30"].map(str::to_owned).to_vec();
+    #[cfg(windows)]
+    let argv = crate::pty::conpty_test::powershell("Start-Sleep 30");
+    let streamed = panes
+        .open_streamed_at(
+            key.clone(),
+            &std::env::temp_dir(),
+            &argv,
+            crate::pty::PaneEnvironment::new(&Default::default(), &[]),
+            portable_pty::PtySize {
+                rows: 8,
+                cols: 64,
+                pixel_width: 0,
+                pixel_height: 0,
+            },
+            4096,
+        )
+        .expect("open the program");
+    let arbiter = Arc::new(InputArbiter::new(EnterTiming::fixed(0)));
+    let printed = arbiter
+        .register_counted(&key, None, &streamed.counts)
+        .expect("register");
+    let consumer = {
+        let (screen, output) = (Arc::clone(&streamed.screen), streamed.output);
+        thread::spawn(move || {
+            while let Ok(message) = output.recv() {
+                super::took_in(&screen, &printed, &message.bytes);
+            }
+        })
+    };
+    let inputs = Arc::new(crate::input_queue::InputQueue::new(
+        Arc::clone(&panes),
+        Arc::clone(&arbiter),
+    ));
+    inputs.open(&key).expect("open the input");
+
+    let went = super::paste_answer(
+        &inputs,
+        serde_json::json!({"id":"reported","generation":1,"body":"MARKER-body"}),
+    );
+    assert_eq!(went["ok"], serde_json::json!(true), "{went}");
+    let report = &went["paste"];
+    assert_eq!(report["bytes"], serde_json::json!(23), "{went}");
+    assert!(report["enter"].is_string(), "{went}");
+    assert!(report["printed"].is_u64(), "{went}");
+    assert!(!went.to_string().contains("MARKER"), "{went}");
+
+    let stale = super::paste_answer(
+        &inputs,
+        serde_json::json!({"id":"reported","generation":2,"body":"late"}),
+    );
+    assert_eq!(stale["admitted"], serde_json::json!(false), "{stale}");
+    assert!(stale.get("paste").is_none(), "{stale}");
+    let unreadable = super::paste_answer(&inputs, serde_json::json!({"id":"reported"}));
+    assert!(unreadable.get("paste").is_none(), "{unreadable}");
+
+    let _ = panes.kill(&key);
+    inputs.close_and_drain();
     let _ = consumer.join();
 }

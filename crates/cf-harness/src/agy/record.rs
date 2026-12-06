@@ -30,6 +30,11 @@
 //!   item, and the words beside it are progress, held in no item; a step said again is one step,
 //!   as it was said last, and one that says no words any more has none. A finished step with no
 //!   words that answers a tool's result is a message all the same: the turn ended with none.
+//! - **The hooks on disk speak only for the turns they saw begin** (T-2585): a resumed
+//!   conversation's earlier launches took their Stops with their folders. Every invocation event
+//!   carries `initialNumSteps`, one more than the step of the message it answers; a turn whose
+//!   message is before the smallest of them, less one, is history: over, with no answer
+//!   complete, never ended with no result, never counted when Stops are matched to turns.
 //!
 //! **Not seen** (no run could make it): a refusal for quota, and what a step looks like while it
 //! streams: a quota refusal is read as any other error, a failure with agy's words and no quota.
@@ -194,10 +199,53 @@ struct StopSeen {
     id: String,
 }
 
+/// What the hooks on disk say of conversation `session`: its Stops ([`stops`]) and the first
+/// step they saw begin ([`seen_from`]).
+fn hooks(session: &str, env: &Env) -> Hooks {
+    let payloads = hook_payloads(env);
+    Hooks {
+        seen_from: seen_from(&payloads, session),
+        stops: stops(payloads, session),
+    }
+}
+
+/// What the hooks on disk say of one conversation.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct Hooks {
+    stops: Vec<StopSeen>,
+    seen_from: Option<u64>,
+}
+
+/// The first step of conversation `session` that the hooks on disk saw begin: the smallest
+/// `initialNumSteps` of its `PreInvocation` and `PostInvocation` events, less one (the step of
+/// the user's message the invocation answers). A child agent's events (another conversation,
+/// or one whose root is another) say nothing of it. None where no event carries a count: every
+/// turn is then read (T-2585).
+fn seen_from(payloads: &[(String, Value, String)], session: &str) -> Option<u64> {
+    payloads
+        .iter()
+        .filter(|(name, payload, _)| {
+            let event = payload
+                .get("hookEventName")
+                .and_then(Value::as_str)
+                .unwrap_or(name);
+            let root = payload
+                .get("rootConversationId")
+                .and_then(Value::as_str)
+                .filter(|root| !root.is_empty());
+            matches!(event, "PreInvocation" | "PostInvocation")
+                && payload.get("conversationId").and_then(Value::as_str) == Some(session)
+                && root.is_none_or(|root| root == session)
+        })
+        .filter_map(|(_, payload, _)| payload.get("initialNumSteps").and_then(Value::as_u64))
+        .min()
+        .map(|steps| steps.saturating_sub(1))
+}
+
 /// The Stops agy's hook wrote for conversation `session` that end a turn, in the order the hooks
 /// wrote them. A Stop that says agy goes on (a continuation, or not fully idle) ends none.
-fn stops(session: &str, env: &Env) -> Vec<StopSeen> {
-    hook_payloads(env)
+fn stops(payloads: Vec<(String, Value, String)>, session: &str) -> Vec<StopSeen> {
+    payloads
         .into_iter()
         .filter(|(name, payload, _)| {
             let event = payload.get("hookEventName").and_then(Value::as_str);
@@ -262,8 +310,8 @@ struct Log {
     env: Env,
     /// The steps by their place in the transcript, each as it was said last.
     steps: BTreeMap<u64, Said>,
-    /// The messages agy's Stop ended ([`stops`]).
-    stops: Vec<StopSeen>,
+    /// The messages agy's Stop ended ([`stops`]), and the first step the hooks saw begin.
+    hooks: Hooks,
 }
 
 impl Log {
@@ -272,7 +320,7 @@ impl Log {
             session: session.to_owned(),
             env: env.clone(),
             steps: BTreeMap::new(),
-            stops: stops(session, env),
+            hooks: hooks(session, env),
         }
     }
 }
@@ -356,11 +404,11 @@ impl Parser for Log {
 
     /// A look is a new one where agy's hooks wrote a Stop since the last, though no step came.
     fn looked(&mut self, _now_ms: i64) -> bool {
-        let now = stops(&self.session, &self.env);
-        if now == self.stops {
+        let now = hooks(&self.session, &self.env);
+        if now == self.hooks {
             return false;
         }
-        self.stops = now;
+        self.hooks = now;
         true
     }
 }
@@ -371,6 +419,10 @@ impl Answer for Log {
             return Err("empty agy transcript".to_owned());
         }
         let opening = key_of(AGY_OPENING);
+        let stops = &self.hooks.stops;
+        // A turn whose message is before the first step the hooks on disk saw begin is history:
+        // its Stops went with an earlier launch's folder (T-2585).
+        let history = |place: u64| self.hooks.seen_from.is_some_and(|from| place < from);
         let mut items: Vec<Item> = Vec::new();
         // The turns of the record, each begun by a user's message.
         let mut turns: Vec<Turn> = Vec::new();
@@ -378,16 +430,25 @@ impl Answer for Log {
             let id = format!("step-{place}");
             if let Step::User(words) = &said.step {
                 let key = key_of(words);
-                let ordinal = 1 + turns.iter().filter(|turn| turn.key == key).count();
+                let past = history(*place);
+                // History is never counted when the n-th turn of a message meets the n-th Stop.
+                let ordinal = 1 + turns
+                    .iter()
+                    .filter(|turn| !turn.history && turn.key == key)
+                    .count();
                 let in_opening = key == opening;
-                turns.push(Turn::begun(key, ordinal, in_opening, items.len()));
+                let mut turn = Turn::begun(key, ordinal, in_opening, items.len());
+                turn.history = past;
+                turns.push(turn);
                 if !in_opening {
                     items.push(item(said, Role::User, words, id, said.done));
                 }
                 continue;
             }
             if turns.is_empty() {
-                turns.push(Turn::begun(Key::Words(String::new()), 1, false, 0));
+                let mut turn = Turn::begun(Key::Words(String::new()), 1, false, 0);
+                turn.history = history(*place);
+                turns.push(turn);
             }
             let Some(turn) = turns.last_mut() else {
                 continue;
@@ -464,7 +525,7 @@ impl Answer for Log {
             .chain([items.len()])
             .collect();
         for (at, turn) in turns.iter_mut().enumerate() {
-            turn.settle(&items[turn.from..ends[at]], &self.stops);
+            turn.settle(&items[turn.from..ends[at]], stops);
         }
         // agy runs one turn at a time: a later turn that ended on its own Stop means the task's
         // turn, still not over, is (a person's line typed while it was at work). It ends with no
@@ -475,12 +536,11 @@ impl Answer for Log {
             .rposition(|turn| matches!(turn.key, Key::Header(_)))
         {
             if !turns[task].ended() {
-                let later = turns[task + 1..]
-                    .iter()
-                    .find_map(|turn| turn.stopped.then(|| turn.stop_id.clone()).flatten());
-                if let Some(id) = later {
-                    turns[task].abandoned = true;
-                    ended_without_result.push(id);
+                if let Key::Header(message) = turns[task].key {
+                    if turns[task + 1..].iter().any(|turn| turn.stopped) {
+                        turns[task].abandoned = true;
+                        ended_without_result.push(message);
+                    }
                 }
             }
         }
@@ -516,7 +576,7 @@ impl Answer for Log {
         let unmatched = if over {
             Vec::new()
         } else {
-            self.stops
+            stops
                 .iter()
                 .filter(|stop| {
                     stop.key
@@ -589,11 +649,12 @@ struct Turn {
     last_error: Option<String>,
     /// Ended on agy's own Stop, with the turn's words all written.
     stopped: bool,
-    /// The identity of the Stop that ended it.
-    stop_id: Option<String>,
     /// Over because a later turn ended on its own Stop (agy runs one turn at a time), with no
     /// result of its own.
     abandoned: bool,
+    /// Begun before the first step the hooks on disk saw: over, with no answer complete, and
+    /// tied to no Stop.
+    history: bool,
 }
 
 impl Turn {
@@ -607,8 +668,8 @@ impl Turn {
             cut: None,
             last_error: None,
             stopped: false,
-            stop_id: None,
             abandoned: false,
+            history: false,
         }
     }
 
@@ -616,6 +677,9 @@ impl Turn {
     /// its steps. A Stop that comes before the record's last step of the turn (a tool's result
     /// with no answer to it yet) ends it no more than the step does: the record is behind.
     fn settle(&mut self, items: &[Item], stops: &[StopSeen]) {
+        if self.history {
+            return;
+        }
         let named: Vec<&StopSeen> = stops
             .iter()
             .filter(|stop| stop.key.as_ref().is_some_and(|key| self.key.ended_by(key)))
@@ -625,9 +689,6 @@ impl Turn {
         let behind =
             self.last_error.is_none() && items.last().is_some_and(|item| item.role == Role::Tool);
         let stopped = named.len() >= self.ordinal && !behind && self.cut.is_none();
-        if stopped {
-            self.stop_id = named.get(self.ordinal - 1).map(|stop| stop.id.clone());
-        }
         match &self.last_error {
             // Its Stop came with an error the last step: the turn failed in agy's words.
             Some(words) if stopped => self.cut = Some(Cut::Failed(words.clone())),
@@ -637,7 +698,7 @@ impl Turn {
 
     /// Whether agy's own word ended it: a Stop, or the record's interruption or error.
     fn ended(&self) -> bool {
-        self.stopped || self.abandoned || self.cut.is_some()
+        self.history || self.stopped || self.abandoned || self.cut.is_some()
     }
 }
 
