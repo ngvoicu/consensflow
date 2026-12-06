@@ -120,7 +120,7 @@ impl Agy {
         }
         if let Some(file) = self.saved_folders() {
             let _ = cf_e2e::door::make_dir(file.parent().unwrap_or(Path::new(".")));
-            let _ = fs::write(file, json!(sorted).to_string());
+            let _ = cf_e2e::door::write(file, json!(sorted).to_string());
         }
     }
 
