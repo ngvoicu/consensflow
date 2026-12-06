@@ -1206,8 +1206,11 @@ runs = ["engine-role-change"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/dispatcher.rs"
-find = '''            if project.state == "open" && !own && !launch_owed && participant.seat().is_chief() {'''
-replace = '''            if project.state == "open" && !own && participant.seat().is_chief() {'''
+find = '''                && !launch_owed
+                && participant.seat().is_chief()
+                && !lane_alone(&project, &participant)'''
+replace = '''                && participant.seat().is_chief()
+                && !lane_alone(&project, &participant)'''
 
 [[plant]]
 name = "codex role: a chief's window that went once its record showed the role is taken for a launch that never came up, and leaves its project open without its chief (Sol, 2026-10-16)"

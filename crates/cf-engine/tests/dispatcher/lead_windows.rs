@@ -513,21 +513,177 @@ fn a_lead_whose_model_is_gone_starts_on_the_default_and_the_note_names_it() {
     context.close();
 }
 
+/// A task the person gave the chief, at work on it.
+fn chief_holds(context: &Context, project: i64, body: &str) -> i64 {
+    let number = context
+        .create_task(
+            project,
+            NewTask {
+                from: "human".to_owned(),
+                to: Some("chief".to_owned()),
+                body: body.to_owned(),
+                ..NewTask::default()
+            },
+        )
+        .task
+        .number;
+    passes(context);
+    context.adapter.answer("chief", "On it.");
+    passes(context);
+    assert_eq!(context.task(project, number).task.state, "working");
+    number
+}
+
+fn chief_id(context: &Context, project: i64) -> i64 {
+    context.id(project, "chief")
+}
+
+fn results_of(context: &Context, project: i64, number: i64) -> usize {
+    context
+        .task(project, number)
+        .messages
+        .iter()
+        .filter(|message| message.kind == "result")
+        .count()
+}
+
+/// The ledger's removal as step 10c will make it, by hand: the lead leaves the project.
+fn remove_by_hand(context: &Context, id: i64) {
+    context
+        .ledger
+        .borrow()
+        .sqlite()
+        .execute(
+            "UPDATE participant SET left_at = '2026-12-02T10:00:00.000Z' WHERE id = ?",
+            [id],
+        )
+        .expect("removed by hand");
+}
+
 #[test]
-fn the_chief_s_exit_suspends_the_project_and_closes_the_leads_windows() {
+fn the_close_still_suspends_a_project_with_leads_and_closes_every_window() {
     let context = Context::new();
     let (project, leads) = staffed(&context, 2);
     for (_, lead) in &leads {
         opened(&context, project.id, lead);
     }
     let numbers = features(&context, project.id, &leads[0].1, &["Reports", "Exports"]);
-    context.exit("chief");
-    passes(&context);
+    context.close_project(project.id).unwrap();
     assert_eq!(state_of(&context, project.id), "suspended");
+    assert!(!open(&context, chief_id(&context, project.id)));
     for (id, lead) in &leads {
         assert!(!open(&context, *id), "@{lead}");
     }
-    no_result(&context, project.id, &numbers, "after the chief's exit");
+    no_result(&context, project.id, &numbers, "after the close");
+    context.close();
+}
+
+#[test]
+fn the_chief_s_exit_with_a_lead_closes_its_lane_alone_and_what_it_said_is_no_result() {
+    let context = Context::new();
+    let (project, leads) = staffed(&context, 1);
+    let (lead_id, lead) = leads[0].clone();
+    opened(&context, project.id, &lead);
+    let held = chief_holds(&context, project.id, "Plan the week");
+    let number = context.give(project.id, "zeus", "Parser").task.number;
+    passes(&context);
+    context.adapter.busy(&lead);
+    let worker = context.task(project.id, number).task.assignee.unwrap();
+    let worker = context.id(project.id, &worker);
+    let lead_pane = context.dispatcher.pane(lead_id);
+    let chief = chief_id(&context, project.id);
+    // Its words are on its record, settled, and no pass saw them: the exit is first.
+    context.adapter.answer("chief", "The plan is ready.");
+    context.host.exits_showing(Some(0), None, Some(&["done"]));
+    context.exit("chief");
+    passes(&context);
+    assert_eq!(state_of(&context, project.id), "open");
+    assert!(!open(&context, chief), "only its own lane closed");
+    assert_eq!(
+        context.dispatcher.pane(lead_id),
+        lead_pane,
+        "the lead goes on"
+    );
+    assert!(open(&context, worker), "the member goes on");
+    assert_eq!(context.task(project.id, number).task.state, "working");
+    assert_eq!(context.task(project.id, held).task.state, "working");
+    assert_eq!(
+        results_of(&context, project.id, held),
+        0,
+        "no result of its words"
+    );
+    let told = told_of(&context, project.id, "chief");
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].starts_with("@chief's window closed"), "{}", told[0]);
+    assert!(
+        told[0].contains("It opens again when a message is due to it."),
+        "{}",
+        told[0]
+    );
+    passes(&context);
+    assert_eq!(told_of(&context, project.id, "chief").len(), 1, "once");
+    // The worker's result is due to the chief: it opens once, on its conversation.
+    assert_eq!(launches(&context, "chief").len(), 1);
+    context.adapter.answer("zeus", "Done, all green.");
+    passes(&context);
+    assert_eq!(context.task(project.id, number).task.state, "done");
+    assert!(open(&context, chief));
+    let launched = launches(&context, "chief");
+    assert_eq!(launched.len(), 2, "once");
+    assert!(launched[1]["resume"].is_string(), "{}", launched[1]);
+    assert_eq!(results_of(&context, project.id, held), 0);
+    context.close();
+}
+
+#[test]
+fn nothing_is_launched_for_a_chief_that_is_closed_and_out_beside_a_lead_and_it_opens_when_back() {
+    let context = Context::new();
+    let (project, leads) = staffed(&context, 1);
+    opened(&context, project.id, &leads[0].1);
+    let chief = chief_id(&context, project.id);
+    let number = context.give(project.id, "zeus", "Parser").task.number;
+    passes(&context);
+    context.exit("chief");
+    passes(&context);
+    let until = soon(&context, 1);
+    context
+        .ledger
+        .borrow_mut()
+        .mark_out(chief, &until, "out of quota")
+        .unwrap();
+    let launched = launches(&context, "chief").len();
+    context.adapter.answer("zeus", "Done.");
+    passes(&context);
+    assert_eq!(context.task(project.id, number).task.state, "done");
+    assert!(!open(&context, chief));
+    assert_eq!(launches(&context, "chief").len(), launched);
+    context.advance(3_700_000);
+    passes(&context);
+    assert!(open(&context, chief), "back, it opens");
+    assert_eq!(launches(&context, "chief").len(), launched + 1);
+    context.close();
+}
+
+#[test]
+fn the_chief_s_exit_suspends_the_project_again_once_the_last_lead_is_removed() {
+    let context = Context::new();
+    let (project, leads) = staffed(&context, 1);
+    opened(&context, project.id, &leads[0].1);
+    remove_by_hand(&context, leads[0].0);
+    context.exit("chief");
+    passes(&context);
+    assert_eq!(state_of(&context, project.id), "suspended");
+    context.close();
+}
+
+#[test]
+fn the_chief_s_exit_beside_one_of_two_leads_removed_still_closes_its_lane_alone() {
+    let context = Context::new();
+    let (project, leads) = staffed(&context, 2);
+    remove_by_hand(&context, leads[0].0);
+    context.exit("chief");
+    passes(&context);
+    assert_eq!(state_of(&context, project.id), "open");
     context.close();
 }
 

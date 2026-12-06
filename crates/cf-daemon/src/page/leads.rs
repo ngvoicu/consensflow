@@ -64,6 +64,13 @@ pub(super) async fn reopen(page: &Page, body: Body<'_>) -> Result<Fields, Said> 
     Ok(Fields::new())
 }
 
+/// `chief.reopen`: `{ project }`; refused `no-chief` with no chief and `no-lead` where the
+/// project has no lead (its Resume opens the chief).
+pub(super) async fn reopen_chief(page: &Page, body: Body<'_>) -> Result<Fields, Said> {
+    page.engine.reopen_chief(body.whole("project")?).await?;
+    Ok(Fields::new())
+}
+
 /// `copies.because`: `{ project }`, answered `{ noCopyBecause }` where the project's features
 /// can have no copy, as the feature's record would say it, and `{}` where they can.
 pub(super) async fn copies_because(page: &Page, body: Body<'_>) -> Result<Fields, Said> {

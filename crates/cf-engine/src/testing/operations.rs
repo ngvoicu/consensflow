@@ -306,6 +306,18 @@ impl Context {
         self.run(adding)
     }
 
+    /// The person reopens the chief's window on its pane (the page's `chief.reopen`).
+    pub fn reopen_chief(&self, project: i64) -> Result<(), EngineError> {
+        let dispatcher = Rc::clone(&self.dispatcher);
+        let reopening = self.operation(
+            "reopenChief",
+            json!([project]),
+            |_: &()| Value::Null,
+            async move { dispatcher.reopen_chief(project).await },
+        );
+        self.run(reopening)
+    }
+
     /// The person reopens a lead's window on its pane (the page's `lead.reopen`).
     pub fn reopen_lead(&self, project: i64, lead: i64) -> Result<(), EngineError> {
         let dispatcher = Rc::clone(&self.dispatcher);

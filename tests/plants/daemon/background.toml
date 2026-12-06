@@ -1966,14 +1966,14 @@ runs = ["engine-dispatcher-background"]
 [[plant.edit]]
 file = "crates/cf-engine/src/dispatcher.rs"
 find = """
-            if !is_lead(&participant) {
+            if !lane_alone(&project, &participant) {
                 self.tell_human_left_running(
                     &project,
                     &participant,
                     shown.left_running(),
                     shown.possibly_left(),"""
 replace = """
-            if !is_lead(&participant) {
+            if !lane_alone(&project, &participant) {
                 self.tell_human_left_running(
                     &project,
                     &participant,

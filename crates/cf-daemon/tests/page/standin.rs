@@ -271,6 +271,10 @@ impl Engine for Standin {
         unreachable!("Making a lead is not part of the recorded page traces")
     }
 
+    fn reopen_chief(&self, _: i64) -> Work<'_, Result<(), EngineError>> {
+        unreachable!("the stand-in opens no chief")
+    }
+
     fn reopen_lead(&self, _: i64, _: i64) -> Work<'_, Result<(), EngineError>> {
         unreachable!("A lead's window is not part of the recorded page traces")
     }

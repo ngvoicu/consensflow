@@ -646,6 +646,7 @@ const DAEMON_OPERATIONS: &[&str] = &[
     "lead.add",
     "lead.change",
     "lead.reopen",
+    "chief.reopen",
     "copies.because",
 ];
 

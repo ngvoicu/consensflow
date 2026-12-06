@@ -7,7 +7,7 @@ meant = "a_lead_that_said_words_and_whose_window_exits_by_itself_gives_no_result
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/dispatcher.rs"
-find = "if is_lead(participant) {\n            return Ok(());\n        }\n        let owner = self.member_of(&project, participant);"
+find = "if lane_alone(&project, participant) {\n            return Ok(());\n        }\n        let owner = self.member_of(&project, participant);"
 replace = "let owner = self.member_of(&project, participant);"
 
 [[plant]]
@@ -106,8 +106,8 @@ meant = "a_lead_s_window_that_exits_by_itself_closes_nothing_else_and_the_human_
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/dispatcher.rs"
-find = "if project.state == \"open\" && !own && !launch_owed && participant.seat().is_chief() {"
-replace = "if project.state == \"open\" && !own && !launch_owed && participant.seat().coordinates() {"
+find = "                && participant.seat().is_chief()\n                && !lane_alone(&project, &participant)\n            {"
+replace = "                && participant.seat().coordinates()\n            {"
 
 [[plant]]
 name = "leads window: a lead's launch that never came up is taken for a closed seat"
@@ -205,8 +205,8 @@ meant = "a_reopen_the_host_refused_is_tried_again_with_nothing_queued"
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/dispatcher.rs"
-find = "record.window.borrow_mut().asked_open = true;"
-replace = ""
+find = "record.window.borrow_mut().relaunch = None;\n        record.window.borrow_mut().asked_open = true;\n        self.open_soon(lead, None).await;"
+replace = "record.window.borrow_mut().relaunch = None;\n        self.open_soon(lead, None).await;"
 
 [[plant]]
 name = "leads window: a kept reopen launches nothing with nothing queued"
@@ -259,7 +259,7 @@ meant = "one_exit_of_a_lead_s_window_that_left_work_running_is_one_notice"
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/dispatcher.rs"
-find = "if !is_lead(&participant) {\n                self.tell_human_left_running("
+find = "if !lane_alone(&project, &participant) {\n                self.tell_human_left_running("
 replace = "if !participant.handle.is_empty() {\n                self.tell_human_left_running("
 
 [[plant]]
@@ -306,3 +306,68 @@ runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher"
 file = "crates/cf-engine/src/dispatcher.rs"
 find = "                self.give_back(note.id, because)?;\n            }\n            self.seams"
 replace = "            }\n            self.seams"
+
+# Leads step 22 ([LEAD-34], T-2592): the chief's exit with a lead closes its lane alone, and `chief.reopen`.
+
+[[plant]]
+name = "leads step 22: the exit's collector takes the chief's words as a result beside a lead"
+meant = "the_chief_s_exit_with_a_lead_closes_its_lane_alone_and_what_it_said_is_no_result"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "if lane_alone(&project, participant) {\n            return Ok(());\n        }\n        let owner = self.member_of(&project, participant);"
+replace = "if is_lead(participant) {\n            return Ok(());\n        }\n        let owner = self.member_of(&project, participant);"
+
+[[plant]]
+name = "leads step 22: the chief's exit suspends the project though it has a lead"
+meant = "the_chief_s_exit_with_a_lead_closes_its_lane_alone_and_what_it_said_is_no_result"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "                && participant.seat().is_chief()\n                && !lane_alone(&project, &participant)\n"
+replace = "                && participant.seat().is_chief()\n"
+
+[[plant]]
+name = "leads step 22: the chief's lane is alone with no lead left"
+meant = "the_chief_s_exit_suspends_the_project_again_once_the_last_lead_is_removed"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "(participant.seat().is_chief() && project.participants.iter().any(is_lead))"
+replace = "participant.seat().is_chief()"
+
+[[plant]]
+name = "leads step 22: a chief closed and out beside a lead is launched for a due message"
+meant = "nothing_is_launched_for_a_chief_that_is_closed_and_out_beside_a_lead_and_it_opens_when_back"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "lane_alone(project, participant) && self.is_out("
+replace = "is_lead(participant) && self.is_out("
+
+[[plant]]
+name = "leads step 22: the chief's exit beside a lead tells the human nothing of its closing"
+meant = "the_chief_s_exit_with_a_lead_closes_its_lane_alone_and_what_it_said_is_no_result"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "&& !launch_owed && lane_alone(&project, &participant)"
+replace = "&& !launch_owed && is_lead(&participant)"
+
+[[plant]]
+name = "leads step 22: chief.reopen opens a solo chief"
+meant = "chief_reopen_opens_a_closed_chief_beside_a_lead_and_is_refused_otherwise"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "chief_reopen"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "        if !found.participants.iter().any(is_lead) {\n            return Err("
+replace = "        if false {\n            return Err("
+
+[[plant]]
+name = "leads step 22: chief.reopen opens nothing"
+meant = "chief_reopen_opens_a_closed_chief_beside_a_lead_and_is_refused_otherwise"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "chief_reopen"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "        self.open_soon(chief.id, None).await;\n        self.changed();\n        Ok(())\n    }\n\n    /// The human hides"
+replace = "        self.changed();\n        Ok(())\n    }\n\n    /// The human hides"
