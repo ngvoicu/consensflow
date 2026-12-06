@@ -26,7 +26,7 @@ runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "
 [[plant.edit]]
 file = "crates/cf-ledger/src/messages/receipt.rs"
 find = '''        if message.receipt.get(HANDOFF_FINISHED) != Some(&Value::Bool(true)) {
-            return Ok(false);
+            return Ok(ReceiptHold::No);
         }
 '''
 replace = ''''''

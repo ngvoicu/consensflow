@@ -19,7 +19,7 @@
   "    header class=foryou-head",
   "      h2 class=foryou-name \"For you\"",
   "      span class=foryou-status \"1 note\"",
-  "    h3 class=foryou-sub \"Notes from your agents\"",
+  "    h3 class=foryou-sub \"Notes for you\"",
   "    ol class=strips aria-label=Notes for you",
   "      li class=strip strip-message data-kind=note data-message=9",
   "        div class=strip-line",

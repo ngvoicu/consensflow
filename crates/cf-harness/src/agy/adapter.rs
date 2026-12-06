@@ -111,17 +111,25 @@ impl Adapter for AgyAdapter {
                 crate::shared::off_thread::step::FILES,
                 move |env, launch| {
                     let executable = executable(Harness::Agy, env)?;
-                    let installed =
-                        install::write(env, launch.id, launch.role, launch.instructions, &pane_cf)?;
+                    let installed = install::write(
+                        env,
+                        launch.id,
+                        launch.role,
+                        launch.instructions,
+                        launch.directory,
+                        &pane_cf,
+                    )?;
                     let copy = specmint::write_own(Harness::Agy, env, launch)?;
                     let folders = trust_folders(launch.directory);
                     Ok::<_, String>((executable, installed, copy, folders))
                 },
             )
             .await??;
-            // The project too, and first: on a first start in a folder agy had not trusted, its
-            // working folder was the first folder it was handed, and the project was none of
-            // its workspace (T-2495).
+            // The project too, so that it is a workspace folder of the conversation (T-2495). The
+            // order decides nothing of where agy runs a command: it saves a conversation's
+            // folders sorted by address and works in the first, ConsensFlow's role folder
+            // wherever that sorts first; the rule names the project's folder instead, and a
+            // resumed window makes a lost role folder again ([`super::window`], T-2585).
             let mut argv = vec![
                 executable,
                 "--add-dir".to_owned(),

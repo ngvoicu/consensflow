@@ -537,3 +537,161 @@ fn a_message_the_record_holds_is_never_pasted_again() {
     let asked: Vec<String> = host.take_asked().into_iter().map(|(op, _)| op).collect();
     assert_eq!(asked, ["pane.write_paste"]);
 }
+
+// ---- T-2585 part 1: a resumed window's working folder ----
+
+const LAUNCH: &str = "0f1e2d3c-4b5a-4968-8776-655443322110";
+const OTHER_LAUNCH: &str = "11111111-2222-4333-8444-555555555555";
+
+/// The agy launches' folder under ConsensFlow's home of `home`, made as a launch makes it.
+fn agy_launches(home: &Home) -> PathBuf {
+    let root = cf_base::home::config_root(&home.env).unwrap();
+    let launches = root.join("integrations").join("agy");
+    fs::create_dir_all(&launches).unwrap();
+    launches
+}
+
+/// The hook's word that the window shows conversation `id`, its working folder `cwd`.
+fn hook_said_in(home: &Home, id: &str, cwd: &Path) {
+    let line = json!({"event": "PreInvocation", "payload": {
+        "conversationId": id, "cwd": cwd.to_str().unwrap(), "initialNumSteps": 3}});
+    let mut text = fs::read_to_string(home.events()).unwrap_or_default();
+    text.push_str(&format!("{line}\n"));
+    fs::write(home.events(), text).unwrap();
+}
+
+/// Every path under `root`, as a sorted list.
+fn tree(root: &Path) -> Vec<PathBuf> {
+    let mut all = Vec::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(next) = pending.pop() {
+        let Ok(entries) = fs::read_dir(&next) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                pending.push(path.clone());
+            }
+            all.push(path);
+        }
+    }
+    all.sort();
+    all
+}
+
+/// A resumed window whose conversation works in an earlier launch's role folder, gone with its
+/// window, has it made again, empty and owner-only, once its hook names the conversation: at
+/// its start and at a look that it came up.
+#[test]
+fn a_resumed_window_makes_its_lost_working_folder_again_empty_and_owner_only() {
+    for came_up in [false, true] {
+        let home = Home::new();
+        let role = agy_launches(&home).join(LAUNCH).join("role");
+        let window = home.window(Some("c-1"));
+        hook_said_in(&home, "c-1", &role);
+        if came_up {
+            assert_eq!(finished(window.came_up()), Some(None));
+        } else {
+            assert_eq!(finished(window.started()).unwrap(), None);
+        }
+        assert!(role.is_dir(), "the working folder is there again");
+        assert_eq!(fs::read_dir(&role).unwrap().count(), 0, "and empty");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for folder in [&role, &role.parent().unwrap().to_path_buf()] {
+                let mode = fs::metadata(folder).unwrap().permissions().mode() & 0o777;
+                assert_eq!(mode, 0o700, "{} is owner-only", folder.display());
+            }
+        }
+    }
+}
+
+/// The home named through a link (a temporary folder under `/var`, whose real path is under
+/// `/private/var` on the Mac) is the same home: agy's working folder by either spelling is mended.
+#[test]
+fn a_working_folder_named_by_the_homes_real_path_is_mended() {
+    let home = Home::new();
+    let launches = agy_launches(&home);
+    let real = fs::canonicalize(&launches).unwrap();
+    let role = real.join(LAUNCH).join("role");
+    let window = home.window(Some("c-1"));
+    hook_said_in(&home, "c-1", &role);
+    assert_eq!(finished(window.started()).unwrap(), None);
+    assert!(launches.join(LAUNCH).join("role").is_dir());
+}
+
+/// No path but a launch's role folder under ConsensFlow's agy launches is ever made: not a
+/// folder inside it, not one beside it, not one another way up, not another harness's.
+#[test]
+fn the_mend_makes_no_other_path() {
+    let home = Home::new();
+    let launches = agy_launches(&home);
+    let root = cf_base::home::config_root(&home.env).unwrap();
+    let outside = home.dir.path().join("elsewhere");
+    let parent = |path: &str| PathBuf::from(path);
+    let cwds = [
+        launches.join(LAUNCH).join("role").join("deeper"),
+        launches.join(LAUNCH).join("other"),
+        launches.join(LAUNCH),
+        launches.join("not-a-launch-id").join("role"),
+        launches.join(LAUNCH.to_uppercase()).join("role"),
+        launches
+            .join(LAUNCH)
+            .join("..")
+            .join(OTHER_LAUNCH)
+            .join("role"),
+        launches.join("..").join("agy").join(LAUNCH).join("role"),
+        root.join("integrations")
+            .join("claude")
+            .join(LAUNCH)
+            .join("role"),
+        root.join("agy").join(LAUNCH).join("role"),
+        outside
+            .join("integrations")
+            .join("agy")
+            .join(LAUNCH)
+            .join("role"),
+        parent("integrations/agy").join(LAUNCH).join("role"),
+        PathBuf::from(format!("{}/{LAUNCH}/role/", launches.display())).join(".."),
+    ];
+    for cwd in cwds {
+        let before = tree(home.dir.path());
+        let window = home.window(Some("c-1"));
+        let _ = fs::remove_file(home.events());
+        hook_said_in(&home, "c-1", &cwd);
+        assert_eq!(finished(window.started()).unwrap(), None);
+        let made: Vec<PathBuf> = tree(home.dir.path())
+            .into_iter()
+            .filter(|path| !before.contains(path) && *path != home.events())
+            .collect();
+        assert!(made.is_empty(), "{} made {made:?}", cwd.display());
+    }
+}
+
+/// A launch's folder that is a link to elsewhere is not walked through: nothing is made there.
+#[cfg(unix)]
+#[test]
+fn a_launch_folder_that_is_a_link_is_not_walked_through() {
+    let home = Home::new();
+    let launches = agy_launches(&home);
+    let elsewhere = home.dir.path().join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, launches.join(LAUNCH)).unwrap();
+    let window = home.window(Some("c-1"));
+    hook_said_in(&home, "c-1", &launches.join(LAUNCH).join("role"));
+    assert_eq!(finished(window.started()).unwrap(), None);
+    assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
+}
+
+/// A fresh window's own role folder is its launch's: nothing is made for it.
+#[test]
+fn a_fresh_window_makes_no_folder() {
+    let home = Home::new();
+    let role = agy_launches(&home).join(LAUNCH).join("role");
+    let window = home.window(None);
+    hook_said_in(&home, "c-1", &role);
+    assert_eq!(finished(window.started()).unwrap(), Some("c-1".to_owned()));
+    assert!(!role.exists());
+}

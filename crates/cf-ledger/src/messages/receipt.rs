@@ -5,9 +5,10 @@
 //! was for ([`Read::receives`]). An ordinary paste still on its way (`delivering`)
 //! is the window's to settle: a whole read is kept with the message ([`keep_read`],
 //! in its receipt as `readEarly`) and told when delivery ends
-//! ([`settle_when_given_back`], [`settle_when_given_up`]). Once a completed one-shot
-//! handoff has been held for a missing receipt ([`hold_for_receipt`]), a subsequent
-//! whole inbox read receives an eligible message without claiming its paste arrived.
+//! ([`settle_when_given_back`], [`settle_when_given_up`]). Once a one-shot hand-over that
+//! is over (its host answered it, or the window it went into ended) has been held for a
+//! missing receipt ([`hold_for_receipt`]), a whole inbox read receives an eligible message,
+//! made after the hold or kept from before it, without claiming its paste arrived.
 //! A role is none of these: each part of it `cf inbox read`
 //! prints is logged, whatever state its note is in, and it is read once every part was
 //! printed ([`told_if_read`]). A task stops waiting for an answer when it is on its way;
@@ -97,18 +98,34 @@ const KEPT_IN: &str = "readIn";
 const RECEIPT_HELD: &str = "receiptHeld";
 const HANDOFF_FINISHED: &str = "handoffFinished";
 
-/// Once the transport has finished, make its receipt hold releasable by an inbox read.
-/// This is not proof that the paste arrived.
-pub(crate) fn hold_for_receipt(store: &mut Store, id: i64) -> Result<bool, LedgerError> {
+/// What a hold for a missing receipt came to ([`hold_for_receipt`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReceiptHold {
+    /// Not on its way, or its hand-over is not known to be over.
+    No,
+    /// Held: a whole read in its recipient's inbox receives it from now on.
+    Held,
+    /// Held, and received in the same write by the inbox read its receipt kept.
+    Read,
+}
+
+/// A one-shot hand-over that is over (the host answered it, or the window it went into ended:
+/// `handoffFinished`) has spent its arrival window with no proof in the record: the message is
+/// held, and a whole read in its recipient's inbox receives it from now on. Where its receipt
+/// already keeps such a read (`readEarly: "inbox"`, made before the hold) of a message a read
+/// receives (not a task's words, not a role), it is `read` in the same write, its receipt the one
+/// a read after the hold gives, and its task reconciled: the order of the read and the hold
+/// decides nothing (T-2587). None of this is proof that the paste arrived.
+pub(crate) fn hold_for_receipt(store: &mut Store, id: i64) -> Result<ReceiptHold, LedgerError> {
     store.write(|store| {
         let Some(message) = store.message(id)?.filter(|m| m.state == "delivering") else {
-            return Ok(false);
+            return Ok(ReceiptHold::No);
         };
         if message.receipt.get(HANDOFF_FINISHED) != Some(&Value::Bool(true)) {
-            return Ok(false);
+            return Ok(ReceiptHold::No);
         }
         let mut receipt = if message.receipt.is_object() {
-            message.receipt
+            message.receipt.clone()
         } else {
             json!({})
         };
@@ -117,7 +134,15 @@ pub(crate) fn hold_for_receipt(store: &mut Store, id: i64) -> Result<bool, Ledge
             "UPDATE message SET receipt = ? WHERE id = ? AND state = 'delivering'",
             params![receipt.to_string(), id],
         )?;
-        Ok(true)
+        let role = says_a_role(store, id)?;
+        if kept_read(&message).is_some_and(|kept| kept.via == Read::Inbox)
+            && Read::Inbox.receives(&message, role)
+        {
+            received_as(store, &message, &json!({ "read": Read::Inbox.word() }))?;
+            reconcile_of(store, &message)?;
+            return Ok(ReceiptHold::Read);
+        }
+        Ok(ReceiptHold::Held)
     })
 }
 

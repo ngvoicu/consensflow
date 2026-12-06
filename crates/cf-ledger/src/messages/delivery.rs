@@ -1180,6 +1180,8 @@ pub(crate) fn given_back_because(
 /// is handed a message once (`delivery.handed`): whatever gives it back to its queue after, it is
 /// never handed over again (T-1929, 7). The event keeps how the paste went where the pane host
 /// said (`paste`, [`PasteReport`]): numbers and fixed words, kept with the message that is held.
+/// Where the host answered the hand-over (`finished`), its receipt says it is over
+/// ([`mark_hand_over_over`]).
 pub(crate) fn note_handed_once(
     store: &mut Store,
     message_id: i64,
@@ -1188,19 +1190,7 @@ pub(crate) fn note_handed_once(
 ) -> Result<(), LedgerError> {
     store.write(|store| {
         if finished {
-            let Some(message) = store.message(message_id)? else {
-                return Ok(());
-            };
-            let mut receipt = if message.receipt.is_object() {
-                message.receipt
-            } else {
-                json!({})
-            };
-            receipt["handoffFinished"] = json!(true);
-            store.db.execute(
-                "UPDATE message SET receipt = ? WHERE id = ? AND state = 'delivering'",
-                params![receipt.to_string(), message_id],
-            )?;
+            mark_hand_over_over(store, message_id)?;
         }
         let project = store
             .db
@@ -1219,6 +1209,32 @@ pub(crate) fn note_handed_once(
         }
         Ok(())
     })
+}
+
+/// The one-shot hand-over of message `message_id`, on its way, is over, by the end of the
+/// window it was written into: its receipt says `handoffFinished`, as the host's answer makes
+/// it say (T-2587). Nothing is pasted, entered or confirmed by it. Whether it was written: a
+/// message not on its way (`delivering`) is left as it is.
+pub(crate) fn hand_over_ended(store: &mut Store, message_id: i64) -> Result<bool, LedgerError> {
+    store.write(|store| mark_hand_over_over(store, message_id))
+}
+
+/// The receipt of message `message_id`, on its way, says its hand-over is over
+/// (`handoffFinished`). Whether it was written.
+fn mark_hand_over_over(store: &mut Store, message_id: i64) -> Result<bool, LedgerError> {
+    let Some(message) = store.message(message_id)? else {
+        return Ok(false);
+    };
+    let mut receipt = if message.receipt.is_object() {
+        message.receipt
+    } else {
+        json!({})
+    };
+    receipt["handoffFinished"] = json!(true);
+    Ok(store.db.execute(
+        "UPDATE message SET receipt = ? WHERE id = ? AND state = 'delivering'",
+        params![receipt.to_string(), message_id],
+    )? > 0)
 }
 
 /// Whether message `message_id` was ever handed to a window that is handed a message once

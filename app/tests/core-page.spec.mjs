@@ -5215,7 +5215,7 @@ test('a note from an agent reads in its own list, marked read when seen', async 
     bay.getByRole('list', { name: 'Waiting for you' }).locator('li[data-message="16"]'),
   ).toHaveCount(0)
   const notes = bay.getByRole('list', { name: 'Notes for you' })
-  await expect(bay.locator('.foryou-sub')).toHaveText('Notes from your agents')
+  await expect(bay.locator('.foryou-sub')).toHaveText('Notes for you')
   const note = notes.locator('li[data-message="16"]')
   await expect(note).toContainText('The parser is in; I am moving to the lexer.')
   await expect(note).toContainText('Note from @chief')

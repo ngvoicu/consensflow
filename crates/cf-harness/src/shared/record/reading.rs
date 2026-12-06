@@ -216,10 +216,11 @@ pub struct Lines {
     /// hook, T-1906): the turn stays in flight, and the engine tells whoever can act, once for
     /// each Stop, by its identity, ever (T-1929, 18).
     pub unmatched_stops: Vec<String>,
-    /// The identity of the Stop of a later turn (a person's line typed while the task's turn was
-    /// at work) that ended the task's turn with no result of its own, where its harness runs one
-    /// turn at a time (agy, T-1989, 22): the engine tells the chief once.
-    pub ended_without_result: Vec<String>,
+    /// The board message (its id) whose turn a later turn ended with no result of its own (a
+    /// person's line typed while the task's turn was at work), where its harness runs one turn
+    /// at a time (agy, T-1989, 22): the engine tells whoever can act once for the message
+    /// (T-2585).
+    pub ended_without_result: Vec<i64>,
     /// The harness says the window is not free though no turn runs (Pi's word `busy`: it
     /// compacts, sums up a branch, or holds a prompt someone submitted): neither at rest nor at
     /// work ([`Record::neither`]).

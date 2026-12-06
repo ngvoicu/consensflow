@@ -134,6 +134,10 @@ pub struct Dispatcher {
     pub(crate) privacy: PrivacyState,
     /// The turns the makings of each project's copies take (`copies`).
     pub(crate) copies: CopiesState,
+    /// The pane each message handed once (`Window::sent_once`) was written into, by this
+    /// process: a hand-over into a pane its recipient has no more is over (`deliveries`,
+    /// T-2587).
+    pub(crate) handed_into: RefCell<HashMap<i64, Pane>>,
 }
 
 impl Dispatcher {
@@ -156,6 +160,7 @@ impl Dispatcher {
             steps: StepsState::default(),
             privacy: PrivacyState::default(),
             copies: CopiesState::default(),
+            handed_into: RefCell::new(HashMap::new()),
         })
     }
 
