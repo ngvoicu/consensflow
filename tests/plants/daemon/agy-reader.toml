@@ -13,7 +13,7 @@ agy-record = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "agy::r
 agy-window = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "agy::window::tests::"]
 agy-dispatcher = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::"]
 agy-launch = ["cargo", "test", "--offline", "-p", "cf-harness", "--test", "launch", "agy::"]
-ledger-receipt = ["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "read_in_the_inbox::"]
+agy-ledger-receipt = ["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "read_in_the_inbox::"]
 
 [[plant]]
 name = "agy reader: a child agent changes the window conversation"
@@ -97,8 +97,8 @@ runs = ["agy-record"]
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
 find = '''                && payload.get("conversationId").and_then(Value::as_str) == Some(session)
-'''
-replace = ''''''
+                && payload.get("continuationActive") != Some(&Value::Bool(true))'''
+replace = '''                && payload.get("continuationActive") != Some(&Value::Bool(true))'''
 
 [[plant]]
 name = "agy reader: a Stop after the last step is not met at the next look"
@@ -107,7 +107,7 @@ runs = ["agy-record"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
-find = '''        if now == self.stops {
+find = '''        if now == self.hooks {
             return false;
         }'''
 replace = '''        if true {
@@ -667,15 +667,12 @@ runs = ["agy-dispatcher"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/arrival.rs"
-find = '''ended a turn", stop_tag(&stop));
-            let told = self
-                .seams
-                .ledger
-                .borrow()
-                .newest_own_note(recipient, &opening)?
-                .is_some();'''
-replace = '''ended a turn", stop_tag(&stop));
-            let told = false;'''
+find = '''            .newest_own_note(recipient, opening)?
+            .is_some();
+        if told {'''
+replace = '''            .newest_own_note(recipient, opening)?
+            .is_some();
+        if false {'''
 
 [[plant]]
 name = "agy reader: an error step before the turn's Stop fails the turn"
@@ -734,8 +731,8 @@ runs = ["agy-record"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
-find = '''                    ended_without_result.push(id);'''
-replace = '''                    let _ = id;'''
+find = '''                        ended_without_result.push(message);'''
+replace = '''                        let _ = message;'''
 
 [[plant]]
 name = "agy reader: a held delivery to a chief is told to the chief"
@@ -754,10 +751,13 @@ runs = ["agy-dispatcher"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/arrival.rs"
-find = '''            let opening = format!("agy's Stop {} ended the turn", stop_tag(&stop));
-            let told = self'''
-replace = '''            let opening = format!("agy's Stop {} ended the turn", stop_tag(&stop));
-            let told = false && self'''
+find = '''            .newest_own_note(recipient, opening)?
+            .is_some();
+        if told {'''
+replace = '''            .newest_own_note(recipient, opening)?
+            .is_some()
+            && false;
+        if told {'''
 
 [[plant]]
 name = "agy reader: a launch writes its files on the engine thread again"
@@ -769,13 +769,19 @@ file = "crates/cf-harness/src/agy/adapter.rs"
 find = '''            let pane_cf = self.services.bundle.pane_cf.clone();
 '''
 replace = '''            let pane_cf = self.services.bundle.pane_cf.clone();
-            let early = install::write(env, launch.id, launch.role, launch.instructions, &pane_cf)?;
+            let early = install::write(env, launch.id, launch.role, launch.instructions, launch.directory, &pane_cf)?;
 '''
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/adapter.rs"
-find = '''                    let installed =
-                        install::write(env, launch.id, launch.role, launch.instructions, &pane_cf)?;
+find = '''                    let installed = install::write(
+                        env,
+                        launch.id,
+                        launch.role,
+                        launch.instructions,
+                        launch.directory,
+                        &pane_cf,
+                    )?;
 '''
 replace = '''                    let installed = early;
 '''
@@ -940,7 +946,7 @@ replace = '''            let same_pane = false;'''
 [[plant]]
 name = "agy reader: the hold does not receive a read kept before it"
 meant = "a_read_kept_before_the_receipt_hold_is_received_by_the_hold"
-runs = ["ledger-receipt"]
+runs = ["agy-ledger-receipt"]
 
 [[plant.edit]]
 file = "crates/cf-ledger/src/messages/receipt.rs"
@@ -952,7 +958,7 @@ replace = '''        if false && Read::Inbox.receives(&message, role) {'''
 [[plant]]
 name = "agy reader: the hold receives a role's or a task's words kept before it"
 meant = "a_role_or_a_tasks_words_kept_before_the_hold_are_not_received_by_it"
-runs = ["ledger-receipt"]
+runs = ["agy-ledger-receipt"]
 
 [[plant.edit]]
 file = "crates/cf-ledger/src/messages/receipt.rs"
