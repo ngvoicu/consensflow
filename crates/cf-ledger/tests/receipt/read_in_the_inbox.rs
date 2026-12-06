@@ -246,7 +246,10 @@ fn a_held_receipt_survives_reopen_and_only_the_recipients_inbox_read_settles_it(
     let (_, question) = asked(&mut w);
     w.begin(question.id);
     w.ledger.note_handed_once(question.id, true).unwrap();
-    assert_eq!(w.ledger.hold_for_receipt(question.id).unwrap(), ReceiptHold::Held);
+    assert_eq!(
+        w.ledger.hold_for_receipt(question.id).unwrap(),
+        ReceiptHold::Held
+    );
     w.edit(|_| {});
     assert_eq!(reads(&mut w, "zeus", &[question.id], Read::Inbox), 0);
     assert_eq!(reads(&mut w, "chief", &[question.id], Read::Task), 0);
@@ -264,7 +267,10 @@ fn an_uncertain_handoff_does_not_release_the_queue_on_an_inbox_read() {
     w.ledger.note_handed_once(question.id, false).unwrap();
     assert_eq!(reads(&mut w, "chief", &[question.id], Read::Inbox), 0);
     w.edit(|_| {});
-    assert_eq!(w.ledger.hold_for_receipt(question.id).unwrap(), ReceiptHold::No);
+    assert_eq!(
+        w.ledger.hold_for_receipt(question.id).unwrap(),
+        ReceiptHold::No
+    );
     assert_eq!(w.states(&[question.id]), ["delivering"]);
 }
 
@@ -297,7 +303,10 @@ fn a_hand_over_ended_by_its_window_is_held_and_one_read_receives_it() {
     let (_, question) = asked(&mut w);
     w.begin(question.id);
     w.ledger.note_handed_once(question.id, false).unwrap();
-    assert_eq!(w.ledger.hold_for_receipt(question.id).unwrap(), ReceiptHold::No);
+    assert_eq!(
+        w.ledger.hold_for_receipt(question.id).unwrap(),
+        ReceiptHold::No
+    );
     assert!(w.ledger.hand_over_ended(question.id).unwrap());
     assert_eq!(
         w.ledger.hold_for_receipt(question.id).unwrap(),
@@ -317,7 +326,10 @@ fn a_role_or_a_tasks_words_kept_before_the_hold_are_not_received_by_it() {
     let (conversation, note) = role_on_its_way(&mut w, "the long role");
     w.ledger.note_handed_once(note.id, true).unwrap();
     assert_eq!(reads(&mut w, "chief", &[note.id], Read::Inbox), 0);
-    assert_eq!(w.ledger.hold_for_receipt(note.id).unwrap(), ReceiptHold::Held);
+    assert_eq!(
+        w.ledger.hold_for_receipt(note.id).unwrap(),
+        ReceiptHold::Held
+    );
     assert_eq!(w.states(&[note.id]), ["delivering"]);
     assert_eq!(told(&w, conversation), None);
 
@@ -326,7 +338,10 @@ fn a_role_or_a_tasks_words_kept_before_the_hold_are_not_received_by_it() {
     w.begin(brief.id);
     w.ledger.note_handed_once(brief.id, true).unwrap();
     assert_eq!(reads(&mut w, "zeus", &[brief.id], Read::Inbox), 0);
-    assert_eq!(w.ledger.hold_for_receipt(brief.id).unwrap(), ReceiptHold::Held);
+    assert_eq!(
+        w.ledger.hold_for_receipt(brief.id).unwrap(),
+        ReceiptHold::Held
+    );
     assert_eq!(w.states(&[brief.id]), ["delivering"]);
 
     // A kept inbox read in the receipt of a task's words, or of a role (as a row of an older
@@ -356,7 +371,10 @@ fn a_role_or_a_tasks_words_kept_before_the_hold_are_not_received_by_it() {
     w.begin(answer.id);
     w.ledger.note_handed_once(answer.id, true).unwrap();
     assert_eq!(reads(&mut w, "zeus", &[answer.id], Read::Task), 0);
-    assert_eq!(w.ledger.hold_for_receipt(answer.id).unwrap(), ReceiptHold::Held);
+    assert_eq!(
+        w.ledger.hold_for_receipt(answer.id).unwrap(),
+        ReceiptHold::Held
+    );
     assert_eq!(w.states(&[answer.id]), ["delivering"]);
 }
 
@@ -373,7 +391,10 @@ fn hand_over_ended_writes_nothing_of_a_message_not_on_its_way() {
     read_in_the_inbox(&mut w, &[question.id]);
     let read = w.receipt(question.id);
     assert!(!w.ledger.hand_over_ended(question.id).unwrap());
-    assert_eq!((w.states(&[question.id]), w.receipt(question.id)), (vec!["read".to_owned()], read));
+    assert_eq!(
+        (w.states(&[question.id]), w.receipt(question.id)),
+        (vec!["read".to_owned()], read)
+    );
     let brief = w.give("diana", "Lexer").message.unwrap();
     w.deliver(brief.id);
     let delivered = w.receipt(brief.id);
@@ -386,7 +407,10 @@ fn a_role_read_after_a_receipt_hold_still_waits_for_paste_proof() {
     let mut w = world();
     let (conversation, note) = role_on_its_way(&mut w, "the long role");
     w.ledger.note_handed_once(note.id, true).unwrap();
-    assert_eq!(w.ledger.hold_for_receipt(note.id).unwrap(), ReceiptHold::Held);
+    assert_eq!(
+        w.ledger.hold_for_receipt(note.id).unwrap(),
+        ReceiptHold::Held
+    );
     assert_eq!(reads(&mut w, "chief", &[note.id], Read::Inbox), 0);
     assert_eq!(w.states(&[note.id]), ["delivering"]);
     assert_eq!(told(&w, conversation), None);
@@ -401,7 +425,10 @@ fn a_new_delivery_does_not_inherit_the_previous_attempts_receipt_hold() {
     let (_, question) = asked(&mut w);
     w.begin(question.id);
     w.ledger.note_handed_once(question.id, true).unwrap();
-    assert_eq!(w.ledger.hold_for_receipt(question.id).unwrap(), ReceiptHold::Held);
+    assert_eq!(
+        w.ledger.hold_for_receipt(question.id).unwrap(),
+        ReceiptHold::Held
+    );
     w.ledger
         .retry_delivery(question.id, "window changed", false)
         .unwrap();
@@ -416,7 +443,10 @@ fn a_task_brief_read_after_a_receipt_hold_still_waits_for_paste_proof() {
     let brief = w.give("zeus", "Parser").message.unwrap();
     w.begin(brief.id);
     w.ledger.note_handed_once(brief.id, true).unwrap();
-    assert_eq!(w.ledger.hold_for_receipt(brief.id).unwrap(), ReceiptHold::Held);
+    assert_eq!(
+        w.ledger.hold_for_receipt(brief.id).unwrap(),
+        ReceiptHold::Held
+    );
     assert_eq!(reads(&mut w, "zeus", &[brief.id], Read::Inbox), 0);
     assert_eq!(w.states(&[brief.id]), ["delivering"]);
 }

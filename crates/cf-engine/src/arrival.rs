@@ -1049,13 +1049,16 @@ impl Dispatcher {
                     let body = format!(
                         "{opening} on T-{number}: a line typed there was answered while the task was at work, and agy runs one turn at a time, so the task's turn is over. {ending}"
                     );
-                    told_now |= self.note_once(project.id, recipient, to, Some(*number), &opening, body)?;
+                    told_now |=
+                        self.note_once(project.id, recipient, to, Some(*number), &opening, body)?;
                 }
             }
         }
-        let (to, number) = own.clone().map_or(("human".to_owned(), None), |(to, number)| {
-            (to, Some(number))
-        });
+        let (to, number) = own
+            .clone()
+            .map_or(("human".to_owned(), None), |(to, number)| {
+                (to, Some(number))
+            });
         if let Some(recipient) = recipient_of(&to) {
             for stop in stops {
                 // One note for each Stop, ever: the ledger holds the ones told (before a restart
@@ -1065,7 +1068,8 @@ impl Dispatcher {
                     "ConsensFlow cannot tell whether @{who}'s window is still at work{on} (agy's Stop {})",
                     stop_tag(&stop)
                 );
-                let said = "agy said a turn ended there, in words that match no message of the window";
+                let said =
+                    "agy said a turn ended there, in words that match no message of the window";
                 let body = match number {
                     Some(number) if to != "human" => format!(
                         "{opening}: {said}. Nothing is pasted again. If the work is not done, cancel the task with `cf task cancel T-{number}` and add it again with `cf task add`, so that it starts in a fresh window."
@@ -1152,9 +1156,8 @@ impl Dispatcher {
                 .is_some_and(|task| task.assignee.as_deref() == Some(message.recipient.as_str()));
         let finished = message.receipt.get("handoffFinished") == Some(&Value::Bool(true));
         let (id, who) = (message.id, message.recipient.as_str());
-        let opening = format!(
-            "m-{id} was pasted into @{who}'s window once and its record has not shown it"
-        );
+        let opening =
+            format!("m-{id} was pasted into @{who}'s window once and its record has not shown it");
         let body = match (to == "human", own_task, message.task_number) {
             (false, true, Some(number)) => format!(
                 "{opening}; it is held, and is not pasted or entered again. It is confirmed when the record shows it. Look at the window. If the message did not go in, cancel the task with `cf task cancel T-{number}` and add it again with `cf task add`: it starts in a fresh window."

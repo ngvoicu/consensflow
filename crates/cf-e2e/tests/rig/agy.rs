@@ -207,9 +207,9 @@ fn an_agy_run_from_the_kits_copy_on_windows_does_its_work() -> Outcome {
 
 /// T-2585: an agy conversation works for life in the first of the folders it saved when it was
 /// made, the role folder of the launch that made it, which goes with that launch's window. The
-/// chief's window closed and resumed takes the note it is given with nobody typing in it (its own
-/// opening exchange ends on its own Stop), and the command it runs succeeds in the working folder
-/// the window made again.
+/// chief's window closed and resumed is idle before anything is typed in it (its own opening
+/// exchange ends on its own Stop), takes the task the chief is told, and the command it runs
+/// succeeds in the working folder the window made again.
 #[test]
 fn an_agy_chief_closed_and_resumed_takes_its_note_and_runs_its_command_in_its_working_folder(
 ) -> Outcome {

@@ -1414,9 +1414,7 @@ impl Dispatcher {
                 .borrow_mut()
                 .note_handed_once(message, matches!(handed, Ok(Admission::Admitted { .. })))
                 .map_err(|error| error.to_string())?;
-            self.handed_into
-                .borrow_mut()
-                .insert(message, pane.clone());
+            self.handed_into.borrow_mut().insert(message, pane.clone());
             if let Ok(Admission::Uncertain { reason }) = &handed {
                 self.seams.log.warn(&format!(
                     "m-{message} was handed to its window once and the host's answer was uncertain ({reason}): it is held until the window's record shows it, or the window ends"

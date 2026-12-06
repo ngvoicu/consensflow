@@ -920,7 +920,11 @@ fn a_later_turns_own_stop_ends_the_task_turn_with_no_result() {
             (Role::Assistant, "I am checking.".to_owned())
         ]
     );
-    assert_eq!(over.lines.ended_without_result, [9], "it names the board message");
+    assert_eq!(
+        over.lines.ended_without_result,
+        [9],
+        "it names the board message"
+    );
     // Before that Stop the person's turn is at work.
     let working = record(read(OK, &transcript, ""));
     assert!(working.in_flight && working.lines.ended_without_result.is_empty());
@@ -1062,7 +1066,10 @@ fn a_child_conversations_events_set_no_history() {
     );
     let events = format!("{child}{}{}", invoked(OK, 5), stop(OK, OPENING_WORDS));
     let resumed = record(read(OK, &text, &events));
-    assert!(!resumed.in_flight, "the child's step count is not this conversation's");
+    assert!(
+        !resumed.in_flight,
+        "the child's step count is not this conversation's"
+    );
 }
 
 /// Events with no step count leave the reader as it was: every turn is read.
@@ -1070,5 +1077,8 @@ fn a_child_conversations_events_set_no_history() {
 fn events_with_no_step_count_leave_every_turn_read() {
     let text = joined(&resumed_rows());
     let resumed = record(read(OK, &text, &stop(OK, OPENING_WORDS)));
-    assert!(resumed.in_flight, "the board turn is not over with no word of the hooks");
+    assert!(
+        resumed.in_flight,
+        "the board turn is not over with no word of the hooks"
+    );
 }

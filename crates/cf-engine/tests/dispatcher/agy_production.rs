@@ -1772,11 +1772,11 @@ fn field_a_members_after_brief_in_a_resumed_window_is_handed_once_and_the_task_w
     let session = w.c.task(w.project, 1).task.assignee.unwrap();
     w.c.close_project(w.project).unwrap();
     w.c.exit(&session);
+    // The first launch's folder went with its window: none of its Stops is seen again.
+    fs::remove_dir_all(w.home.events.parent().unwrap()).unwrap();
     // The resumed launch: its own opening is the second of its words in the record, and the only
     // one its hooks saw.
-    let launches: Vec<PathBuf> = (3..=6)
-        .map(|n| Context::agy_events(w.home.path(), n))
-        .collect();
+    let launches: Vec<PathBuf> = vec![Context::agy_events(w.home.path(), 4)];
     for events in &launches {
         fs::create_dir_all(events.parent().unwrap()).unwrap();
         fs::write(events, "").unwrap();
@@ -1896,7 +1896,7 @@ fn field_a_message_handed_once_before_its_window_ended_is_received_by_a_read_in_
             break;
         }
     }
-    assert_eq!(c.message(first).state, "delivering", "begun again {:?} {:?} {:?}", c.message(first).attempts, c.log.warnings.borrow(), c.project(project).state);
+    assert_eq!(c.message(first).state, "delivering", "begun again");
     assert_eq!(copies_of(&pastes, first), 1, "never pasted again");
     c.advance(200_000);
     passes(&c, 4);
@@ -1995,7 +1995,11 @@ fn the_held_note_to_the_person_says_the_way_on_for_the_chiefs_window() {
     let (c, _home, project, first, _pastes) = handed_uncertain();
     c.advance(200_000);
     passes(&c, 4);
-    let told = notes_naming(&c, project, &format!("m-{first} was pasted into @chief's window"));
+    let told = notes_naming(
+        &c,
+        project,
+        &format!("m-{first} was pasted into @chief's window"),
+    );
     assert_eq!(told.len(), 1, "{told:?}");
     assert_eq!(told[0].0, "human");
     assert!(

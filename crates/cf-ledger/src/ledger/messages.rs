@@ -7,8 +7,8 @@ use serde_json::Value;
 
 use super::Ledger;
 use crate::{
-    messages, Begun, Claim, GivenUp, HandOver, LedgerError, MessageView, NewNote, NewQuestion, Read,
-    ReceiptHold,
+    messages, Begun, Claim, GivenUp, HandOver, LedgerError, MessageView, NewNote, NewQuestion,
+    Read, ReceiptHold,
 };
 
 impl Ledger {

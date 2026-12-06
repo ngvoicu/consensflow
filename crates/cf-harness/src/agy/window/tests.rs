@@ -637,11 +637,22 @@ fn the_mend_makes_no_other_path() {
         launches.join(LAUNCH),
         launches.join("not-a-launch-id").join("role"),
         launches.join(LAUNCH.to_uppercase()).join("role"),
-        launches.join(LAUNCH).join("..").join(OTHER_LAUNCH).join("role"),
+        launches
+            .join(LAUNCH)
+            .join("..")
+            .join(OTHER_LAUNCH)
+            .join("role"),
         launches.join("..").join("agy").join(LAUNCH).join("role"),
-        root.join("integrations").join("claude").join(LAUNCH).join("role"),
+        root.join("integrations")
+            .join("claude")
+            .join(LAUNCH)
+            .join("role"),
         root.join("agy").join(LAUNCH).join("role"),
-        outside.join("integrations").join("agy").join(LAUNCH).join("role"),
+        outside
+            .join("integrations")
+            .join("agy")
+            .join(LAUNCH)
+            .join("role"),
         parent("integrations/agy").join(LAUNCH).join("role"),
         PathBuf::from(format!("{}/{LAUNCH}/role/", launches.display())).join(".."),
     ];

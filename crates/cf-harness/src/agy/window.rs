@@ -140,7 +140,10 @@ fn part(component: Component<'_>, windows: bool) -> String {
 /// `<launches>/<a launch id>/role`, `launches` spelled as given or by its real path.
 fn launch_of_role(launches: &Path, cwd: &Path, windows: bool) -> Option<LaunchId> {
     let parts: Vec<Component<'_>> = cwd.components().collect();
-    let spellings = [Some(launches.to_path_buf()), fs::canonicalize(launches).ok()];
+    let spellings = [
+        Some(launches.to_path_buf()),
+        fs::canonicalize(launches).ok(),
+    ];
     spellings.into_iter().flatten().find_map(|base| {
         let base: Vec<Component<'_>> = base.components().collect();
         if parts.len() != base.len() + 2
@@ -161,7 +164,9 @@ fn launch_of_role(launches: &Path, cwd: &Path, windows: bool) -> Option<LaunchId
         } else {
             role == ROLE_FOLDER
         };
-        role_named.then(|| LaunchId::new(launch.to_str()?)).flatten()
+        role_named
+            .then(|| LaunchId::new(launch.to_str()?))
+            .flatten()
     })
 }
 

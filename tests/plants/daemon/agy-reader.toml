@@ -866,6 +866,16 @@ find = '''        let history = |place: u64| self.hooks.seen_from.is_some_and(|f
 replace = '''        let history = |_place: u64| false;'''
 
 [[plant]]
+name = "agy reader: a member's follow-up brief waits behind a resumed opening that history keeps in flight"
+meant = "field_a_members_after_brief_in_a_resumed_window_is_handed_once_and_the_task_works"
+runs = ["agy-dispatcher"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''        let history = |place: u64| self.hooks.seen_from.is_some_and(|from| place < from);'''
+replace = '''        let history = |_place: u64| false;'''
+
+[[plant]]
 name = "agy reader: history is counted when the n-th turn of a message meets the n-th Stop"
 meant = "a_resumed_opening_exchange_ends_on_its_own_stop"
 runs = ["agy-record"]

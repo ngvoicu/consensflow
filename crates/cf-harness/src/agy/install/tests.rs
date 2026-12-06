@@ -16,7 +16,15 @@ fn a_launch_writes_its_role_and_hooks_in_consensflows_own_folder_and_nowhere_els
     let project = tempfile::tempdir().unwrap();
     let env = env_in(home.path());
     let launch = LaunchId::new(LAUNCH).unwrap();
-    let installed = write(&env, &launch, "chief", "You are the chief.", "/work/proj", "/app/cf").unwrap();
+    let installed = write(
+        &env,
+        &launch,
+        "chief",
+        "You are the chief.",
+        "/work/proj",
+        "/app/cf",
+    )
+    .unwrap();
     let rule = fs::read_to_string(&installed.rule).unwrap();
     assert!(rule.starts_with("---\ntrigger: always_on\n"), "{rule}");
     assert!(rule.contains("You are the chief."));
@@ -52,7 +60,15 @@ fn a_launch_writes_its_role_and_hooks_in_consensflows_own_folder_and_nowhere_els
 fn a_role_with_no_text_is_refused() {
     let home = tempfile::tempdir().unwrap();
     let launch = LaunchId::new(LAUNCH).unwrap();
-    let refused = write(&env_in(home.path()), &launch, "worker", "", "/work/proj", "/app/cf").unwrap_err();
+    let refused = write(
+        &env_in(home.path()),
+        &launch,
+        "worker",
+        "",
+        "/work/proj",
+        "/app/cf",
+    )
+    .unwrap_err();
     assert!(refused.contains("needs its role text"), "{refused}");
 }
 
