@@ -1,0 +1,16 @@
+[
+  {
+    "handle": "zeus",
+    "role": "worker",
+    "roles": [
+      "worker"
+    ],
+    "tier": "standard",
+    "harness": "claude-code",
+    "harnessName": "Claude Code",
+    "model": "claude-sonnet-5",
+    "nameApart": false,
+    "modelName": "zeus",
+    "effort": null
+  }
+]

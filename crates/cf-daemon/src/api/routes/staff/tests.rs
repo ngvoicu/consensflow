@@ -450,3 +450,50 @@ async fn staff_shows_work_currently_assigned_to_a_backup() {
         .unwrap();
     assert_eq!(row["backupTasks"], json!([task]), "{row}");
 }
+
+/// With a lead, the staff says the coordinators beside the members (leads step 11c): the chief
+/// and each lead with the harness, model and effort it runs on and its own hands, and what each
+/// lead leads whole. The members and the slots are as they were.
+#[tokio::test]
+async fn with_a_lead_the_coordinators_are_said_with_what_they_run_on_and_each_scope_whole() {
+    let scene = scene();
+    let (_, before) = staff(&scene, &scene.context).await;
+    let scope = format!("Payments:{}", " cf staff".repeat(560));
+    assert!(scope.chars().count() > 5_000);
+    scene
+        .context
+        .ledger
+        .borrow_mut()
+        .add_lead(
+            scene.project.id,
+            &cf_ledger::NewLead {
+                harness: "codex".into(),
+                model: Some("gpt-6-astra".into()),
+                effort: Some("high".into()),
+                model_name: None,
+                scope: scope.clone(),
+                own_hands: false,
+            },
+        )
+        .unwrap();
+    let (status, said) = staff(&scene, &scene.context).await;
+    assert_eq!(status, 200);
+    assert_eq!(said["members"], before["members"]);
+    assert_eq!(said["slots"], before["slots"]);
+    assert_eq!(
+        said["chief"],
+        json!({
+            "handle": "chief", "harness": "claude-code", "harnessName": "Claude Code",
+            "model": "mybuilder", "modelName": "mybuilder", "effort": null, "ownHands": false,
+        })
+    );
+    assert_eq!(
+        said["leads"],
+        json!([{
+            "handle": "lead-1", "harness": "codex", "harnessName": "Codex",
+            "model": "gpt-6-astra", "modelName": "gpt-6-astra", "effort": "high",
+            "ownHands": false, "scope": scope,
+        }])
+    );
+    assert_eq!(scene.kicks.get(), 0);
+}

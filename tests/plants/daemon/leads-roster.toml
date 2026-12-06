@@ -1,0 +1,90 @@
+# Leads step 11c (T-2611): the roster's news, `cf staff`'s coordinators and a lead's `cf whoami`.
+# Each plant is a silent wrong answer the test it names was written for.
+
+[run]
+roster-news = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "role_news::roster::"]
+roster-parts = ["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "role_news::scope_tests::"]
+roster-staff = ["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "api::routes::staff::tests::with_a_lead_the_coordinators_are_said"]
+roster-whoami = ["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "api::routes::whoami::tests::a_lead_is_told_its_scope"]
+roster-no-lead = ["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "api::routes::tests::no_lead_views"]
+
+[[plant]]
+name = "leads roster: what a lead leads is no part of the news"
+meant = "what_a_lead_leads_is_told_to_the_chief_that_lead_and_the_other_leads"
+runs = ["roster-news"]
+[[plant.edit]]
+file = "crates/cf-engine/src/role_news.rs"
+find = "leads.push((p.handle.clone(), lead.scope.clone(), hands));"
+replace = "leads.push((p.handle.clone(), String::new(), hands));"
+
+[[plant]]
+name = "leads roster: a lead never hears that the project's chief came or went"
+meant = "a_chief_added_or_removed_is_in_every_lead_s_parts"
+runs = ["roster-parts"]
+[[plant.edit]]
+file = "crates/cf-engine/src/role_news.rs"
+find = "            .any(|p| p.left_at.is_none() && p.seat().is_chief())\n    });"
+replace = "            .any(|p| p.seat().is_chief())\n    });"
+
+[[plant]]
+name = "leads roster: the roster's news is left out of the parts a window is told"
+meant = "a_lead_made_is_told_to_the_chief_and_the_other_leads"
+runs = ["roster-news"]
+[[plant.edit]]
+file = "crates/cf-engine/src/role_news.rs"
+find = "    CoordinatorFacts { has_chief, leads }"
+replace = "    let _ = (has_chief, leads);\n    CoordinatorFacts { has_chief: None, leads: Vec::new() }"
+
+[[plant]]
+name = "leads roster: cf staff gives no chief beside the leads"
+meant = "with_a_lead_the_coordinators_are_said_with_what_they_run_on_and_each_scope_whole"
+runs = ["roster-staff"]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/staff.rs"
+find = "if let Some(chief) = present().find(|p| p.seat().is_chief()) {"
+replace = "if let Some(chief) = present().find(|p| p.seat().is_chief() && p.lead.is_some()) {"
+
+[[plant]]
+name = "leads roster: cf staff cuts a lead's scope as a role text does"
+meant = "with_a_lead_the_coordinators_are_said_with_what_they_run_on_and_each_scope_whole"
+runs = ["roster-staff"]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/staff.rs"
+find = "row[\"scope\"] = json!(lead.scope);"
+replace = "row[\"scope\"] = json!(lead.scope.chars().take(300).collect::<String>());"
+
+[[plant]]
+name = "leads roster: cf staff says a coordinator's model by its name alone"
+meant = "with_a_lead_the_coordinators_are_said_with_what_they_run_on_and_each_scope_whole"
+runs = ["roster-staff"]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/staff.rs"
+find = "        \"model\": participant.model,\n"
+replace = "        \"model\": participant.model_name,\n"
+
+[[plant]]
+name = "leads roster: cf staff says the coordinators with no lead"
+meant = "every_view_cf_reads_of_a_project_with_no_lead_is_the_same_json_to_the_byte"
+runs = ["roster-no-lead"]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/staff.rs"
+find = "    if !leads.is_empty() {\n        if let Some(chief)"
+replace = "    if leads.is_empty() || !leads.is_empty() {\n        if let Some(chief)"
+
+[[plant]]
+name = "leads roster: a lead's whoami says nothing of what it leads"
+meant = "a_lead_is_told_its_scope_and_own_hands_under_its_participant"
+runs = ["roster-whoami"]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/whoami.rs"
+find = "if let Some(lead) = &caller.participant.lead {"
+replace = "if let Some(lead) = caller.participant.lead.as_ref().filter(|lead| !lead.own_hands) {"
+
+[[plant]]
+name = "leads roster: whoami says a lead's fields to every window"
+meant = "every_view_cf_reads_of_a_project_with_no_lead_is_the_same_json_to_the_byte"
+runs = ["roster-no-lead"]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/whoami.rs"
+find = "    if let Some(lead) = &caller.participant.lead {\n        participant[\"lead\"] = json!({ \"scope\": lead.scope, \"ownHands\": lead.own_hands });\n    }"
+replace = "    participant[\"lead\"] = caller.participant.lead.as_ref().map_or(Value::Null, |lead| json!({ \"scope\": lead.scope, \"ownHands\": lead.own_hands }));"

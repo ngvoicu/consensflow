@@ -175,7 +175,7 @@ export class LeadDialog {
     this.#help.textContent = chief
       ? "The chief keeps the whole picture: it reads every lead's evidence, may send a feature back with a defect, and takes what comes to you now for want of a chief. Adding it takes no work from the leads: their features, tasks and questions stay theirs."
       : editing
-        ? `Whether ${name} works with its own hands changes in its open window, which is told at its next rest; what it leads is said to its next window.`
+        ? `What ${name} leads and whether it works with its own hands change in its open window, which is told at its next rest.`
         : kind === 'draft'
           ? LEAD_IS.draft
           : chiefLane(shown) === null && shown !== null
@@ -361,7 +361,7 @@ export class LeadDialog {
     } else if (change.ownHands !== undefined) {
       this.#page.note(`${name} is told at its next rest.`)
     } else if (change.scope !== undefined) {
-      this.#page.note(`What ${name} leads is changed: its next window is told.`)
+      this.#page.note(`What ${name} leads is changed: it is told at its next rest.`)
     }
   }
 }

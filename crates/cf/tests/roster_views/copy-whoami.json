@@ -1,0 +1,27 @@
+{
+  "project": {
+    "id": 1,
+    "name": "app",
+    "directory": "/work/app"
+  },
+  "participant": {
+    "handle": "zeus",
+    "role": "worker"
+  },
+  "task": {
+    "number": 1,
+    "title": "Parser",
+    "state": "working",
+    "requester": "chief",
+    "assignee": "zeus",
+    "pool": null,
+    "tier": null,
+    "needs": [],
+    "blockedBy": [],
+    "updatedAt": "<time>"
+  },
+  "copy": {
+    "folder": "/copies/1-abcdef/app",
+    "branch": "cf/T-2"
+  }
+}
