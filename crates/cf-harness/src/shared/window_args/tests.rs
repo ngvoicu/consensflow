@@ -245,22 +245,51 @@ fn an_agy_window_runs_in_full_permission_on_its_model_and_effort_and_resumes_by_
             "--effort",
             "high",
             "--dangerously-skip-permissions",
-            "-i",
-            AGY_OPENING
         ]
     );
     assert_eq!(fresh.prompt, None);
     let resumed = resume(Harness::Agy, agent, Some("c-1"), None).unwrap();
     assert_eq!(&resumed.args[..2], ["--conversation", "c-1"]);
-    assert_eq!(
-        &resumed.args[resumed.args.len() - 2..],
-        ["-i", AGY_OPENING],
-        "a resumed window is opened on the constant prompt too: its hook names its conversation"
-    );
     assert!(resume(Harness::Agy, agent, None, None).is_none());
     let bare = start(Harness::Agy, Agent::default(), None, None).unwrap();
+    assert_eq!(bare.args, ["--dangerously-skip-permissions"]);
+}
+
+/// T-2606: no agy launch, fresh or resumed, holds a prompt of ConsensFlow's: no `-i`, no words
+/// but its flags and the conversation it resumes. A first message is pasted.
+#[test]
+fn an_agy_launch_holds_no_prompt() {
+    let agent = Agent {
+        model: Some("gemini-4-neon-high"),
+        effort: Some("high"),
+        thinking: None,
+        designer: false,
+    };
+    let fresh = start(Harness::Agy, agent, None, None).unwrap();
+    let resumed = resume(Harness::Agy, agent, Some("c-1"), None).unwrap();
+    for launch in [&fresh, &resumed] {
+        assert!(
+            !launch.args.iter().any(|arg| arg == "-i"),
+            "{:?}",
+            launch.args
+        );
+        assert!(
+            launch.args.iter().all(|arg| !arg.contains(' ')),
+            "no words on the command line: {:?}",
+            launch.args
+        );
+        assert_eq!(launch.prompt, None);
+    }
     assert_eq!(
-        bare.args,
-        ["--dangerously-skip-permissions", "-i", AGY_OPENING]
+        resumed.args,
+        [
+            "--conversation",
+            "c-1",
+            "--model",
+            "gemini-4-neon-high",
+            "--effort",
+            "high",
+            "--dangerously-skip-permissions",
+        ]
     );
 }

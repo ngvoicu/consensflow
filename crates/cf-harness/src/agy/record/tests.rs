@@ -1082,3 +1082,138 @@ fn events_with_no_step_count_leave_every_turn_read() {
         "the board turn is not over with no word of the hooks"
     );
 }
+
+// ---- T-2606: a resumed launch writes down where it began ----
+
+/// The line a resumed launch writes first in its events file: its conversation, and one more
+/// than the largest step its transcript held as the launch was planned.
+fn mark(session: &str, steps: u64) -> String {
+    format!(
+        "{}\n",
+        json!({"event": "Resumed", "resumed": {"conversation": session, "steps": steps}})
+    )
+}
+
+/// A home whose transcript of `session` is `text`, each of `launches` a launch folder's events.
+fn home_of_launches(session: &str, text: &str, launches: &[&str]) -> (tempfile::TempDir, Env) {
+    let (home, env) = home_with(session, text, launches.first().copied().unwrap_or(""));
+    for (at, events) in launches.iter().enumerate().skip(1) {
+        let launch = home
+            .path()
+            .join(format!("integrations/agy/launch-{}", at + 1));
+        fs::create_dir_all(&launch).unwrap();
+        fs::write(launch.join("events.jsonl"), events).unwrap();
+    }
+    (home, env)
+}
+
+fn read_launches(session: &str, text: &str, launches: &[&str]) -> Record {
+    let (_home, env) = home_of_launches(session, text, launches);
+    let mut reader = reader(session, &env);
+    record((*reader.look(&Options::default(), 0)).clone())
+}
+
+/// With no opening turn, a resumed window has no event when it opens: its mark alone says where
+/// it began. Every turn before it is history, the last one too (its Stop went with an earlier
+/// launch's folder), and the window is at rest with no turn made.
+#[test]
+fn a_resumed_launch_with_no_event_yet_reads_its_old_turns_as_history_and_is_at_rest() {
+    let text = joined(&[user_row(0, BRIEF), said_row(1, "I am checking.")]);
+    let resumed = record(read(OK, &text, &mark(OK, 2)));
+    assert!(!resumed.in_flight, "the resumed window is at rest");
+    assert_eq!(resumed.settlement, Settlement::Settled);
+    assert!(resumed.lines.ended_without_result.is_empty());
+    assert!(resumed.lines.unmatched_stops.is_empty());
+    assert!(no_answer_is_complete(&resumed));
+}
+
+/// Two launches of one conversation on disk: the earlier one's turn, cut by its close, began
+/// after the earlier mark and before the later one. The latest mark decides: that turn is
+/// history, and the window of the latest launch is at rest.
+#[test]
+fn the_latest_mark_decides_while_an_earlier_launchs_events_are_on_disk() {
+    let cut = "[ConsensFlow m-8 · T-2 · task from @chief]\nGo on.";
+    let text = joined(&[
+        user_row(0, BRIEF),
+        said_row(1, "I am checking."),
+        user_row(2, cut),
+        said_row(3, "Going on."),
+    ]);
+    let earlier = format!("{}{}", mark(OK, 2), invoked(OK, 3));
+    let later = mark(OK, 4);
+    for launches in [[&earlier[..], &later[..]], [&later[..], &earlier[..]]] {
+        let resumed = read_launches(OK, &text, &launches);
+        assert!(!resumed.in_flight, "{launches:?}");
+        assert!(resumed.lines.ended_without_result.is_empty());
+    }
+}
+
+/// A board turn an earlier launch began and its close cut, with its invocation event still on
+/// disk: the next launch's mark puts it in history, so a person's next line, answered and
+/// stopped, never ends it with no result.
+#[test]
+fn a_turn_cut_before_the_mark_is_not_ended_with_no_result_by_the_next_stop() {
+    let typed = "Which window am I in?";
+    let text = joined(&[
+        user_row(0, BRIEF),
+        said_row(1, "I am checking."),
+        user_row(2, typed),
+        said_row(3, "The worker window."),
+    ]);
+    let earlier = invoked(OK, 1);
+    let later = format!("{}{}{}", mark(OK, 2), invoked(OK, 3), stop(OK, typed));
+    let over = read_launches(OK, &text, &[&earlier, &later]);
+    assert!(!over.in_flight);
+    assert!(
+        over.lines.ended_without_result.is_empty(),
+        "{:?}",
+        over.lines.ended_without_result
+    );
+}
+
+/// The mark is no hook event: it names no conversation the window shows, ends no turn, and a
+/// mark of another conversation says nothing of this one.
+#[test]
+fn the_mark_is_no_event_and_names_no_conversation() {
+    let line = mark(OK, 2);
+    assert_eq!(crate::agy::window::conversation_in(&line), None);
+    assert_eq!(crate::agy::window::latest_in(&line), None);
+    let text = joined(&[user_row(0, BRIEF), said_row(1, "I am checking.")]);
+    let other = record(read(OK, &text, &mark("another", 2)));
+    assert!(
+        other.in_flight,
+        "another conversation's mark is not this one's"
+    );
+    let (_home, env) = home_with(OK, &text, &line);
+    assert!(
+        hook_payloads(&env).is_empty(),
+        "the mark carries no payload"
+    );
+}
+
+/// The prompt earlier builds opened every window on: its exchange stays out of the record, the
+/// prompt and agy's reply alike.
+#[test]
+fn an_old_opening_exchange_gives_no_item() {
+    let mut rows = vec![user_row(0, OPENING_OF_EARLIER_BUILDS), said_row(1, "ready")];
+    rows.extend([user_row(2, BRIEF), said_row(3, "Done.")]);
+    let read = record(read(OK, &joined(&rows), &stop(OK, BRIEF)));
+    assert!(
+        read.items
+            .iter()
+            .all(|item| !item.text.contains("ready") && !item.text.contains("Reply with")),
+        "{:?}",
+        words(&read)
+    );
+    assert_eq!(read.items.len(), 2, "{:?}", words(&read));
+}
+
+/// What a launch's plan counts: one more than the largest step of the transcript; none where
+/// there is no transcript.
+#[test]
+fn the_steps_kept_are_one_more_than_the_largest_step() {
+    let text = joined(&[user_row(0, BRIEF), said_row(1, "a"), said_row(7, "b")]);
+    let (_home, env) = home_with(OK, &text, "");
+    assert_eq!(steps_kept(&env, OK), Some(8));
+    assert_eq!(steps_kept(&env, "never-made"), None);
+}

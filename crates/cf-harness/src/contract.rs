@@ -629,6 +629,14 @@ pub trait Window {
     /// harness to say it gives up by [`Launch::first_message_ms`], if not
     /// before.
     fn started(&self) -> Work<'_, Result<Option<String>, String>>;
+    /// The conversation the window's harness made at its first message, where the window opened
+    /// on none (agy makes a conversation when it is first told something, and names it to no one
+    /// before). Asked at each look while the window's conversation has no name: the engine binds
+    /// its conversation to it, in place, and tells the window ([`Window::follow`]). None from a
+    /// harness whose window always opens on a conversation (the default).
+    fn began(&self) -> Option<String> {
+        None
+    }
     /// Once [`Window::started`] gave up, and right before the engine closes the
     /// window: whether its harness says it came up since, with the conversation it
     /// started on where it says that itself (`Some(None)` where ConsensFlow named

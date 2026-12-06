@@ -10,6 +10,13 @@
 //!   result must carry the answer.
 //! - **chief**: the worker is agy too; the check types to the agy chief, as the human does,
 //!   the command that gives the worker a task, and the board must hold that task from the chief.
+//! - **resume** (`live_agy/resume.rs`, T-2606): the member's window closed with its task, its
+//!   launch's folder gone, and a follow-up of the same window: opened again on its conversation
+//!   with no prompt, the follow-up its first message, and its command run.
+//!
+//! Each of the three says what agy said first in each launch: its first hook event, its
+//! transcript's first step (no window is opened on a prompt of ConsensFlow's), and the report of
+//! each first paste.
 //!
 //! - **long**, **silent** (`live_agy/cases.rs`): an agy member on its own model runs several
 //!   tools, and is asked to end a turn on a tool call with no words.
@@ -49,6 +56,8 @@ mod endpoint;
 mod offline;
 #[path = "live_agy/probe.rs"]
 mod probe;
+#[path = "live_agy/resume.rs"]
+mod resume;
 #[path = "live_agy/watch.rs"]
 mod watch;
 
@@ -144,6 +153,7 @@ fn member_run(
             format!("{done:?}"),
         ));
     }
+    resume::check_first_words(log, &members, "agy member", checks);
     cases::keep_files(&members, timeline);
     members.close()
 }
@@ -163,7 +173,7 @@ fn chief_run(log: &Log, timeline: &Timeline, checks: &mut Vec<Check>, version: &
         tier_flag(&tier).join(" ")
     );
     // A person types once agy's input box is there: on a first start in a folder it is drawn
-    // after agy's opening Stop, and what is pasted before is dropped (T-2495).
+    // a while after the trust dialog, and what is pasted before is dropped (T-2495).
     let drawn = find(log, "the chief's input box", WITHIN, LOOK, || {
         let pane = members.lane("chief")?["pane"].clone();
         Ok(members.snapshot(&pane, 3).and_then(|said| {
@@ -199,6 +209,7 @@ fn chief_run(log: &Log, timeline: &Timeline, checks: &mut Vec<Check>, version: &
         given.is_some(),
         version.to_owned(),
     ));
+    resume::check_first_words(log, &members, "agy chief", checks);
     cases::keep_files(&members, timeline);
     members.close()
 }
@@ -210,7 +221,7 @@ fn agy_does_what_its_adapter_reads_of_it() -> Result {
     let version = live::version_of(Harness::Agy);
     let mut wanted = live::list("steps");
     if wanted.is_empty() {
-        wanted = ["member", "chief"]
+        wanted = ["member", "chief", "resume"]
             .into_iter()
             .chain(
                 Case::MODEL
@@ -232,6 +243,7 @@ fn agy_does_what_its_adapter_reads_of_it() -> Result {
             member_run as fn(&Log, &Timeline, &mut Vec<Check>, &str) -> Result<()>,
         ),
         ("chief", chief_run),
+        ("resume", resume::run),
     ] {
         if !asked(name) {
             continue;

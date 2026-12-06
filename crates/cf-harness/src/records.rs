@@ -108,16 +108,17 @@ pub fn answers(
 
 /// Whether `harness` has kept a transcript of `session` at all
 /// (`hasTranscript`): a file of it where the harness keeps them, Codex's
-/// named as Codex names it, Muse's its session's log. Devin keeps a store, not a
-/// transcript: never. A home the places are under, needed and missing, is the
-/// failure.
+/// named as Codex names it, Muse's its session's log, agy's its conversation's
+/// `transcript_full.jsonl`. Devin keeps a store, not a transcript: never. A home
+/// the places are under, needed and missing, is the failure.
 pub fn has_transcript(harness: Harness, session: &str, env: &Env) -> Result<bool, String> {
     match harness {
         Harness::Claude => Ok(claude::paths::transcript(session, env)?.is_some()),
         Harness::Codex => codex::paths::rollout_kept(session, env),
         Harness::Pi => Ok(pi::paths::transcript(session, env)?.is_some()),
         Harness::Muse => Ok(muse::paths::transcript(session, env)?.is_some()),
-        Harness::Devin | Harness::Agy => Ok(false),
+        Harness::Agy => crate::agy::record::transcript_kept(env, session),
+        Harness::Devin => Ok(false),
     }
 }
 

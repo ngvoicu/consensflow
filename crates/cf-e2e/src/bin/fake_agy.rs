@@ -1,5 +1,5 @@
 //! A stand-in for the `agy` CLI in the integration tests (T-1861). It speaks agy 1.5.13's launch
-//! arguments (`--add-dir`, `--model`, `--conversation`, `-i`, the permission flag), keeps its
+//! arguments (`--add-dir`, `--model`, `--conversation`, the permission flag), keeps its
 //! conversation as agy does (`$HOME/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/
 //! transcript_full.jsonl`, a line a step: `USER_INPUT`, `PLANNER_RESPONSE`, `GENERIC`,
 //! `ERROR_MESSAGE`), runs the hooks of the `.agents/hooks.json` of each folder it was given with the
@@ -17,6 +17,13 @@
 //! stand-in's own), and works in the first of them for life; a resume keeps the saved list and
 //! adds its own folders after it. A command whose working folder is gone fails as agy's does
 //! (`Command failed to run: <folder>: no such directory`), and the hooks' `cwd` names it.
+//!
+//! It has no conversation before its first message, which makes one (`SessionStart` carries the
+//! message); a resumed one has no hook event before its first message, whose `PreInvocation` is
+//! its first. An id on `--conversation` it keeps no transcript of opens another conversation at
+//! the first message, as agy 1.5.25's interactive window does (`Conversation <id> not found,
+//! ignoring --conversation flag`). What is typed before its box is drawn is dropped. A launch
+//! with a prompt (`-i`) fails: ConsensFlow opens agy on none (T-2606).
 //!
 //! What it answers: the word a message asks for (`exactly the word: X`, `exactly one line: X`,
 //! `exactly: X`), else `ok`. `SLEEP <seconds>` in a message makes the turn last that long, and
@@ -320,7 +327,6 @@ fn main() {
         last: String::new(),
         hidden: false,
     };
-    let mut opening = None;
     let mut at = 0;
     while at < args.len() {
         let value = args.get(at + 1).cloned();
@@ -337,15 +343,26 @@ fn main() {
                 agy.conversation = Some(id);
                 at += 1;
             }
-            ("-i", Some(prompt)) => {
-                opening = Some(prompt);
-                at += 1;
+            ("-i", _) => {
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "the stand-in agy was opened on a prompt (-i): ConsensFlow opens it on none"
+                );
+                std::process::exit(2);
             }
             _ => {}
         }
         at += 1;
     }
     agy.folders.push(agy.cwd.clone());
+    // An id whose transcript it does not keep is ignored: the first message opens another.
+    if agy.transcript().is_some_and(|file| !file.is_file()) {
+        let _ = write!(
+            std::io::stdout(),
+            "Conversation {} not found, ignoring --conversation flag\r\n",
+            agy.conversation.take().unwrap_or_default()
+        );
+    }
     if agy.conversation.is_some() {
         // A conversation resumed has its steps and its working folder already.
         if let Some(file) = agy.transcript() {
@@ -369,9 +386,8 @@ fn main() {
             }
         }
     }
-    // On a first start in a folder agy 1.5.20 answers its opening prompt with the answered trust
-    // dialog still on screen, draws its box a while after, and drops what comes before it
-    // (T-2495): `FAKE_AGY_LATE_BOX_MS` is that while.
+    // On a first start in a folder agy 1.5.20 draws its box a while after the answered trust
+    // dialog, and drops what comes before it (T-2495): `FAKE_AGY_LATE_BOX_MS` is that while.
     let late = std::env::var("FAKE_AGY_LATE_BOX_MS")
         .ok()
         .and_then(|ms| ms.parse::<u64>().ok());
@@ -397,9 +413,6 @@ fn main() {
             }
         }
     });
-    if let Some(prompt) = opening {
-        turn(&mut agy, &prompt, &input);
-    }
     if let Some(ms) = late {
         thread::sleep(Duration::from_millis(ms));
         while input.try_recv().is_ok() {}

@@ -117,14 +117,7 @@ impl Home {
 
     fn window(&self, session: Option<&str>) -> AgyWindow {
         let services = self.fakes.services(&self.env, Path::new(""));
-        AgyWindow::new(
-            &services,
-            session,
-            self.events(),
-            30_000,
-            "/work/proj",
-            own(),
-        )
+        AgyWindow::new(&services, session, self.events(), "/work/proj", own())
     }
 
     /// The hook's word that the window shows conversation `id`.
@@ -167,6 +160,9 @@ fn a_trust_dialog_that_shows_another_folder_is_left_to_the_human() {
     );
 }
 
+/// agy's input box at rest, as it draws it.
+const BOX: [&str; 4] = [RULE, ">", RULE, REST_FOOTER];
+
 const WORKING_FOOTER: &str = "esc to cancelauto · GPT-OSS 120B (Medium)";
 
 fn drawn(lines: &[&str]) -> Answer {
@@ -181,7 +177,13 @@ fn a_named_conversations_window_is_ready_whatever_its_screen_shows() {
     let home = Home::new();
     let window = home.window(None);
     home.hook_said("c-1");
-    assert_eq!(finished(window.started()).unwrap(), Some("c-1".to_owned()));
+    window.follow("c-1");
+    let host = ScriptedHost::default();
+    host.answer("pane.snapshot", [drawn(&BOX)]);
+    assert_eq!(
+        finished(window.ready(&host, &pane())).unwrap(),
+        Readiness::Ready
+    );
     let quoted = [
         "The keyboard help follows.",
         RULE,
@@ -201,7 +203,6 @@ fn a_named_conversations_window_is_ready_whatever_its_screen_shows() {
             Readiness::Ready,
             "{lines:?}"
         );
-        assert!(window.shows_prompt(&[]), "{lines:?}");
     }
     // The pane host's own word that a paste is on its way, or that it drew nothing, still holds.
     let host = ScriptedHost::default();
@@ -224,8 +225,6 @@ fn a_named_conversations_window_is_ready_whatever_its_screen_shows() {
 fn a_fresh_window_takes_no_paste_until_its_input_box_has_been_drawn() {
     let home = Home::new();
     let window = home.window(None);
-    home.hook_said("c-1");
-    assert_eq!(finished(window.started()).unwrap(), Some("c-1".to_owned()));
     let trusting = [
         "> Yes, I trust this folder",
         "  No, exit",
@@ -273,7 +272,6 @@ fn a_fresh_window_takes_no_paste_until_its_input_box_has_been_drawn() {
         );
     }
     let at_work = home.window(None);
-    assert_eq!(finished(at_work.started()).unwrap(), Some("c-1".to_owned()));
     let host = ScriptedHost::default();
     host.answer("pane.snapshot", [drawn(&[RULE, ">", RULE, WORKING_FOOTER])]);
     assert_eq!(
@@ -290,8 +288,6 @@ fn a_fresh_window_takes_no_paste_until_its_input_box_has_been_drawn() {
 fn a_hint_line_under_the_footer_of_a_fresh_windows_box_does_not_hold_its_first_paste() {
     let home = Home::new();
     let window = home.window(None);
-    home.hook_said("c-1");
-    assert_eq!(finished(window.started()).unwrap(), Some("c-1".to_owned()));
     let hinted = [
         RULE,
         ">",
@@ -307,7 +303,6 @@ fn a_hint_line_under_the_footer_of_a_fresh_windows_box_does_not_hold_its_first_p
         "{hinted:?}"
     );
     let fresh = home.window(None);
-    assert_eq!(finished(fresh.started()).unwrap(), Some("c-1".to_owned()));
     let covered = [
         RULE,
         ">",
@@ -369,7 +364,7 @@ fn a_window_whose_hook_names_another_conversation_than_it_was_resumed_on_is_held
     let window = home.window(Some("old"));
     home.hook_said("new");
     let host = ScriptedHost::default();
-    host.answer("pane.snapshot", [drawn(&[">"])]);
+    host.answer("pane.snapshot", [drawn(&BOX)]);
     let ready = finished(window.ready(&host, &pane())).unwrap();
     assert_eq!(ready, Readiness::Held(Held::ShowsAnother));
     assert!(matches!(
@@ -393,7 +388,7 @@ fn a_window_whose_hook_names_the_conversation_it_was_resumed_on_is_not_switched(
     let window = home.window(Some("same"));
     home.hook_said("same");
     let host = ScriptedHost::default();
-    host.answer("pane.snapshot", [drawn(&[">"])]);
+    host.answer("pane.snapshot", [drawn(&BOX)]);
     assert_eq!(
         finished(window.ready(&host, &pane())).unwrap(),
         Readiness::Ready
@@ -409,7 +404,7 @@ fn a_hook_that_speaks_after_ready_is_met_at_the_paste() {
     let window = home.window(Some("c-1"));
     home.hook_said("c-1");
     let host = ScriptedHost::default();
-    host.answer("pane.snapshot", [drawn(&[">"])]);
+    host.answer("pane.snapshot", [drawn(&BOX)]);
     assert_eq!(
         finished(window.ready(&host, &pane())).unwrap(),
         Readiness::Ready
@@ -423,72 +418,17 @@ fn a_hook_that_speaks_after_ready_is_met_at_the_paste() {
         .all(|(op, _)| op != "pane.write_paste"));
 }
 
-/// 8: a resumed window's id on the command line proves nothing (agy opens a new conversation for
-/// an id it does not know). Until its hook has named the conversation it shows, nothing is pasted,
-/// its record is not read and the window is not at rest; then the hook decides (held and followed
-/// where it names another, free where it names the same).
-#[test]
-fn a_resumed_window_is_held_until_its_hook_has_named_the_conversation_it_shows() {
-    let home = Home::new();
-    let window = home.window(Some("old"));
-    let host = ScriptedHost::default();
-    let ready = finished(window.ready(&host, &pane())).unwrap();
-    assert!(
-        matches!(ready, Readiness::Held(Held::Because(_))),
-        "{ready:?}"
-    );
-    assert!(matches!(
-        finished(window.deliver_on(&host, &pane(), "words", Some(&go()))).unwrap(),
-        Admission::Refused { .. }
-    ));
-    assert!(host.take_asked().is_empty(), "the pane is not asked");
-    let seen = finished(window.observe()).unwrap();
-    assert!(
-        seen.reading.is_none() && !seen.settled,
-        "no record is read yet"
-    );
-    // The first hook says it is the same conversation: now the window is free.
-    home.hook_said("old");
-    host.answer("pane.snapshot", [drawn(&[">"])]);
-    assert_eq!(
-        finished(window.ready(&host, &pane())).unwrap(),
-        Readiness::Ready
-    );
-    assert_eq!(finished(window.started()).unwrap(), None);
-}
-
-/// 8: the start of a resumed window waits for its hook, and follows where it names another
-/// conversation; where none is named it fails as a fresh one does.
-#[test]
-fn a_resumed_window_that_opens_another_conversation_is_followed_by_its_start() {
-    let home = Home::new();
-    let window = home.window(Some("old"));
-    home.hook_said("new");
-    assert_eq!(finished(window.started()).unwrap(), Some("new".to_owned()));
-    let quiet = Home::new();
-    let services = quiet.fakes.services(&quiet.env, Path::new(""));
-    let silent = AgyWindow::new(
-        &services,
-        Some("old"),
-        quiet.events(),
-        0,
-        "/work/proj",
-        own(),
-    );
-    let failed = finished(silent.started());
-    assert!(failed.is_err(), "no hook, no conversation: {failed:?}");
-}
-
 /// The trust dialog is the one thing the screen says (T-1906): before a conversation exists. Once
-/// the hook has named one the window is past it, whatever a conversation quotes.
+/// the hook has named one the window is past it, whatever a conversation quotes. The window is
+/// past what it asks as it starts once its input box is drawn (T-2606).
 #[test]
 fn the_screen_is_read_for_the_trust_dialog_only_before_a_conversation_exists() {
     let home = Home::new();
     let window = home.window(None);
-    assert!(!window.shows_prompt(&screen(&format!("{RULE}\n>\n{RULE}\n{REST_FOOTER}"))));
+    assert!(!window.shows_prompt(&screen(TRUST_ON_YES)));
     assert!(window.names_trust_choices(&screen(TRUST_ON_YES)));
+    assert!(window.shows_prompt(&screen(&format!("{RULE}\n>\n{RULE}\n{REST_FOOTER}"))));
     home.hook_said("c-1");
-    assert!(window.shows_prompt(&screen(TRUST_ON_YES)));
     assert_eq!(window.toward_trust(&screen(TRUST_ON_YES)), None);
     assert!(!window.names_trust_choices(&screen(TRUST_ON_YES)));
 }
@@ -500,7 +440,7 @@ fn a_named_window_whose_transcript_is_not_written_yet_is_not_at_rest() {
     let home = Home::new();
     let window = home.window(None);
     home.hook_said("c-1");
-    assert_eq!(finished(window.started()).unwrap(), Some("c-1".to_owned()));
+    window.follow("c-1");
     let seen = finished(window.observe()).unwrap();
     assert!(!seen.settled, "a record that is not there is no rest");
 }
@@ -538,160 +478,143 @@ fn a_message_the_record_holds_is_never_pasted_again() {
     assert_eq!(asked, ["pane.write_paste"]);
 }
 
-// ---- T-2585 part 1: a resumed window's working folder ----
+// ---- T-2606: a window opens with no prompt of ConsensFlow's ----
 
-const LAUNCH: &str = "0f1e2d3c-4b5a-4968-8776-655443322110";
-const OTHER_LAUNCH: &str = "11111111-2222-4333-8444-555555555555";
-
-/// The agy launches' folder under ConsensFlow's home of `home`, made as a launch makes it.
-fn agy_launches(home: &Home) -> PathBuf {
-    let root = cf_base::home::config_root(&home.env).unwrap();
-    let launches = root.join("integrations").join("agy");
-    fs::create_dir_all(&launches).unwrap();
-    launches
+/// A look at `lines`, as the pane host answers one.
+fn ready_at(window: &AgyWindow, lines: &[&str]) -> Readiness {
+    let host = ScriptedHost::default();
+    host.answer("pane.snapshot", [drawn(lines)]);
+    finished(window.ready(&host, &pane())).unwrap()
 }
 
-/// The hook's word that the window shows conversation `id`, its working folder `cwd`.
-fn hook_said_in(home: &Home, id: &str, cwd: &Path) {
-    let line = json!({"event": "PreInvocation", "payload": {
-        "conversationId": id, "cwd": cwd.to_str().unwrap(), "initialNumSteps": 3}});
-    let mut text = fs::read_to_string(home.events()).unwrap_or_default();
-    text.push_str(&format!("{line}\n"));
-    fs::write(home.events(), text).unwrap();
+fn paste_into(window: &AgyWindow, text: &str) -> Admission {
+    let host = ScriptedHost::default();
+    host.answer(
+        "pane.write_paste",
+        [Answer::Now(Ok(json!({"ok": true, "admitted": true})))],
+    );
+    finished(window.deliver_on(&host, &pane(), text, Some(&go()))).unwrap()
 }
 
-/// Every path under `root`, as a sorted list.
-fn tree(root: &Path) -> Vec<PathBuf> {
-    let mut all = Vec::new();
-    let mut pending = vec![root.to_path_buf()];
-    while let Some(next) = pending.pop() {
-        let Ok(entries) = fs::read_dir(&next) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                pending.push(path.clone());
-            }
-            all.push(path);
-        }
-    }
-    all.sort();
-    all
-}
-
-/// A resumed window whose conversation works in an earlier launch's role folder, gone with its
-/// window, has it made again, empty and owner-only, once its hook names the conversation: at
-/// its start and at a look that it came up.
+/// agy has no conversation before its first message and names none before: a fresh window is
+/// started at once with no conversation, and waits for nothing.
 #[test]
-fn a_resumed_window_makes_its_lost_working_folder_again_empty_and_owner_only() {
-    for came_up in [false, true] {
-        let home = Home::new();
-        let role = agy_launches(&home).join(LAUNCH).join("role");
-        let window = home.window(Some("c-1"));
-        hook_said_in(&home, "c-1", &role);
-        if came_up {
-            assert_eq!(finished(window.came_up()), Some(None));
-        } else {
-            assert_eq!(finished(window.started()).unwrap(), None);
-        }
-        assert!(role.is_dir(), "the working folder is there again");
-        assert_eq!(fs::read_dir(&role).unwrap().count(), 0, "and empty");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            for folder in [&role, &role.parent().unwrap().to_path_buf()] {
-                let mode = fs::metadata(folder).unwrap().permissions().mode() & 0o777;
-                assert_eq!(mode, 0o700, "{} is owner-only", folder.display());
-            }
-        }
-    }
-}
-
-/// The home named through a link (a temporary folder under `/var`, whose real path is under
-/// `/private/var` on the Mac) is the same home: agy's working folder by either spelling is mended.
-#[test]
-fn a_working_folder_named_by_the_homes_real_path_is_mended() {
+fn a_fresh_window_is_started_with_no_conversation() {
     let home = Home::new();
-    let launches = agy_launches(&home);
-    let real = fs::canonicalize(&launches).unwrap();
-    let role = real.join(LAUNCH).join("role");
-    let window = home.window(Some("c-1"));
-    hook_said_in(&home, "c-1", &role);
-    assert_eq!(finished(window.started()).unwrap(), None);
-    assert!(launches.join(LAUNCH).join("role").is_dir());
-}
-
-/// No path but a launch's role folder under ConsensFlow's agy launches is ever made: not a
-/// folder inside it, not one beside it, not one another way up, not another harness's.
-#[test]
-fn the_mend_makes_no_other_path() {
-    let home = Home::new();
-    let launches = agy_launches(&home);
-    let root = cf_base::home::config_root(&home.env).unwrap();
-    let outside = home.dir.path().join("elsewhere");
-    let parent = |path: &str| PathBuf::from(path);
-    let cwds = [
-        launches.join(LAUNCH).join("role").join("deeper"),
-        launches.join(LAUNCH).join("other"),
-        launches.join(LAUNCH),
-        launches.join("not-a-launch-id").join("role"),
-        launches.join(LAUNCH.to_uppercase()).join("role"),
-        launches
-            .join(LAUNCH)
-            .join("..")
-            .join(OTHER_LAUNCH)
-            .join("role"),
-        launches.join("..").join("agy").join(LAUNCH).join("role"),
-        root.join("integrations")
-            .join("claude")
-            .join(LAUNCH)
-            .join("role"),
-        root.join("agy").join(LAUNCH).join("role"),
-        outside
-            .join("integrations")
-            .join("agy")
-            .join(LAUNCH)
-            .join("role"),
-        parent("integrations/agy").join(LAUNCH).join("role"),
-        PathBuf::from(format!("{}/{LAUNCH}/role/", launches.display())).join(".."),
-    ];
-    for cwd in cwds {
-        let before = tree(home.dir.path());
-        let window = home.window(Some("c-1"));
-        let _ = fs::remove_file(home.events());
-        hook_said_in(&home, "c-1", &cwd);
-        assert_eq!(finished(window.started()).unwrap(), None);
-        let made: Vec<PathBuf> = tree(home.dir.path())
-            .into_iter()
-            .filter(|path| !before.contains(path) && *path != home.events())
-            .collect();
-        assert!(made.is_empty(), "{} made {made:?}", cwd.display());
-    }
-}
-
-/// A launch's folder that is a link to elsewhere is not walked through: nothing is made there.
-#[cfg(unix)]
-#[test]
-fn a_launch_folder_that_is_a_link_is_not_walked_through() {
-    let home = Home::new();
-    let launches = agy_launches(&home);
-    let elsewhere = home.dir.path().join("elsewhere");
-    fs::create_dir_all(&elsewhere).unwrap();
-    std::os::unix::fs::symlink(&elsewhere, launches.join(LAUNCH)).unwrap();
-    let window = home.window(Some("c-1"));
-    hook_said_in(&home, "c-1", &launches.join(LAUNCH).join("role"));
-    assert_eq!(finished(window.started()).unwrap(), None);
-    assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
-}
-
-/// A fresh window's own role folder is its launch's: nothing is made for it.
-#[test]
-fn a_fresh_window_makes_no_folder() {
-    let home = Home::new();
-    let role = agy_launches(&home).join(LAUNCH).join("role");
     let window = home.window(None);
-    hook_said_in(&home, "c-1", &role);
-    assert_eq!(finished(window.started()).unwrap(), Some("c-1".to_owned()));
-    assert!(!role.exists());
+    assert_eq!(finished(window.started()).unwrap(), None);
+    assert_eq!(window.began(), None);
+    assert!(!home.events().exists(), "nothing was waited on");
+}
+
+/// A resumed window is known at once, and takes its first paste only once its input box has
+/// been drawn, as a fresh one does: no hook speaks before its first message.
+#[test]
+fn a_resumed_window_takes_no_paste_before_its_box_is_drawn() {
+    let home = Home::new();
+    let window = home.window(Some("c-1"));
+    assert_eq!(finished(window.started()).unwrap(), None);
+    assert_eq!(
+        ready_at(&window, &[]),
+        Readiness::Held(Held::Because(HOLD_UNDRAWN.to_owned()))
+    );
+    assert_eq!(ready_at(&window, &BOX), Readiness::Ready);
+    // Once drawn, the screen decides nothing.
+    assert_eq!(ready_at(&window, &[]), Readiness::Ready);
+}
+
+/// A fresh window with no conversation yet reads as one with nothing in it: at rest, taking
+/// words, with no record and not unnamed.
+#[test]
+fn a_fresh_window_with_no_conversation_is_at_rest_and_takes_words() {
+    let home = Home::new();
+    let window = home.window(None);
+    let seen = finished(window.observe()).unwrap();
+    assert!(seen.reading.is_none());
+    assert!(seen.settled && seen.takes_words, "{seen:?}");
+    assert!(!seen.unnamed);
+    assert_eq!(seen.switched, None);
+    assert_eq!(ready_at(&window, &BOX), Readiness::Ready);
+}
+
+/// Once its first message is handed in, a fresh window is at work on it until agy names the
+/// conversation it made; then its record decides.
+#[test]
+fn a_window_handed_its_first_message_is_at_work_until_agy_names_the_conversation() {
+    let home = Home::new();
+    let window = home.window(None);
+    assert_eq!(ready_at(&window, &BOX), Readiness::Ready);
+    let brief = "[ConsensFlow m-4 \u{b7} T-1 \u{b7} task from @chief]\nWords";
+    assert!(matches!(
+        paste_into(&window, brief),
+        Admission::Admitted { .. }
+    ));
+    let seen = finished(window.observe()).unwrap();
+    assert!(!seen.settled && !seen.takes_words, "{seen:?}");
+    home.hook_said("c-1");
+    let seen = finished(window.observe()).unwrap();
+    assert!(
+        !seen.settled,
+        "named, not bound yet: still its first message"
+    );
+    window.follow("c-1");
+    let seen = finished(window.observe()).unwrap();
+    assert!(seen.reading.is_some(), "the record is read once bound");
+    assert!(!seen.settled, "no transcript yet: at work");
+}
+
+/// The conversation agy made is said by the first event of the launch's hooks that names one,
+/// until the engine has bound it; a resumed window never says one.
+#[test]
+fn the_conversation_agy_made_is_said_once_its_hook_names_it() {
+    let home = Home::new();
+    let window = home.window(None);
+    assert_eq!(window.began(), None);
+    home.hook_said("c-1");
+    home.hook_said("c-2");
+    assert_eq!(window.began().as_deref(), Some("c-1"));
+    window.follow("c-1");
+    assert_eq!(window.began(), None, "said until it is followed");
+    let resumed = home.window(Some("c-9"));
+    assert_eq!(resumed.began(), None);
+}
+
+/// A resumed window agy opened on another conversation (an id it lost) looks at rest on its old
+/// record until its first message; the first event names the other, and the window shows
+/// another: nothing more is pasted and the engine follows it there.
+#[test]
+fn a_resumed_window_whose_first_event_names_another_conversation_shows_another() {
+    let home = Home::new();
+    let window = home.window(Some("old"));
+    assert_eq!(ready_at(&window, &BOX), Readiness::Ready);
+    let seen = finished(window.observe()).unwrap();
+    assert_eq!(seen.switched, None);
+    assert!(
+        seen.reading.is_some(),
+        "its record is read from its first look"
+    );
+    home.hook_said("new");
+    assert_eq!(ready_at(&window, &BOX), Readiness::Held(Held::ShowsAnother));
+    assert!(matches!(
+        paste_into(&window, "words"),
+        Admission::Refused { .. }
+    ));
+    assert_eq!(
+        finished(window.observe()).unwrap().switched.as_deref(),
+        Some("new")
+    );
+}
+
+/// The folder trust dialog is read only on a fresh window that has not drawn its box yet: once
+/// drawn, a dialog its conversation quotes is no question, though no hook has spoken.
+#[test]
+fn the_trust_dialog_is_not_read_once_the_box_was_drawn() {
+    let home = Home::new();
+    let window = home.window(None);
+    assert!(window.names_trust_choices(&screen(TRUST_ON_YES)));
+    assert_eq!(ready_at(&window, &BOX), Readiness::Ready);
+    assert_eq!(window.toward_trust(&screen(TRUST_ON_YES)), None);
+    assert!(!window.names_trust_choices(&screen(TRUST_ON_YES)));
+    let resumed = home.window(Some("c-1"));
+    assert_eq!(resumed.toward_trust(&screen(TRUST_ON_YES)), None);
 }

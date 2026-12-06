@@ -17,9 +17,11 @@
 //!
 //! **Only agy's own word decides a turn** (T-1906; the screen decides nothing):
 //!
-//! - **A turn begins** with a user's message. The window's *opening exchange*, the constant
-//!   prompt it is opened on (`-i`, [`AGY_OPENING`]) and agy's reply to it, is no task's turn: the
-//!   record holds none of its items, so its reply is never a result and never proves a delivery.
+//! - **A turn begins** with a user's message. The *opening exchange* of conversations made before
+//!   3.0.7-alpha.25, the constant prompt earlier builds opened every window on
+//!   ([`OPENING_OF_EARLIER_BUILDS`]) and agy's reply to it, is no task's turn: the record holds
+//!   none of its items, so its reply is never a result and never proves a delivery. A window
+//!   opens on no prompt now (T-2606).
 //! - **A turn ends** only on agy's Stop hook for the message that began it, or on an interruption
 //!   Escape step the record itself writes. A later turn's own Stop (a person's line typed while
 //!   the turn was at work; agy runs one turn at a time) ends it with no result. A model step with words and no call, a thinking
@@ -31,10 +33,14 @@
 //!   as it was said last, and one that says no words any more has none. A finished step with no
 //!   words that answers a tool's result is a message all the same: the turn ended with none.
 //! - **The hooks on disk speak only for the turns they saw begin** (T-2585): a resumed
-//!   conversation's earlier launches took their Stops with their folders. Every invocation event
-//!   carries `initialNumSteps`, one more than the step of the message it answers; a turn whose
-//!   message is before the smallest of them, less one, is history: over, with no answer
-//!   complete, never ended with no result, never counted when Stops are matched to turns.
+//!   conversation's earlier launches took their Stops with their folders. A resumed launch writes
+//!   down where it began, the first line of its events file (a mark, [`super::install::Resumed`]:
+//!   one more than the largest step its transcript held); a turn whose message is before the
+//!   largest mark of the conversation on disk is history: over, with no answer complete, never
+//!   ended with no result, never counted when Stops are matched to turns (T-2606). Where no launch
+//!   on disk marked the conversation, every invocation event carries `initialNumSteps`, one more
+//!   than the step of the message it answers, and history is before the smallest of them, less
+//!   one.
 //!
 //! **Not seen** (no run could make it): a refusal for quota, and what a step looks like while it
 //! streams: a quota refusal is read as any other error, a failure with agy's words and no quota.
@@ -55,7 +61,35 @@ use crate::shared::record::calls::LastCall;
 use crate::shared::record::followed::{Answer, Followed, Parser, TranscriptReader};
 use crate::shared::record::jsonl::Stop;
 use crate::shared::record::reading::{null_record, Item, Record, Role, Settlement};
-use crate::shared::window_args::AGY_OPENING;
+
+/// What ConsensFlow opened an agy window on before 3.0.7-alpha.25: conversations made then
+/// hold it for life, and no item of it is read.
+const OPENING_OF_EARLIER_BUILDS: &str =
+    "This window was opened by ConsensFlow. Reply with exactly the word: ready";
+
+/// One more than the largest step the transcript of `session` holds; none where it cannot be
+/// read. Asks the disk: a launch asks it off the engine's thread.
+pub(crate) fn steps_kept(env: &Env, session: &str) -> Option<u64> {
+    let text = std::fs::read_to_string(transcript(session, env).ok()??).ok()?;
+    text.lines()
+        .enumerate()
+        .filter_map(|(index, line)| {
+            let step = serde_json::from_str::<Value>(line).ok()?;
+            step.is_object().then(|| {
+                step.get("step_index")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(index as u64)
+            })
+        })
+        .max()
+        .map(|largest| largest + 1)
+}
+
+/// Whether agy kept a transcript of conversation `session`: where a hook said it is, or where
+/// agy keeps it under the home `env` names.
+pub(crate) fn transcript_kept(env: &Env, session: &str) -> Result<bool, String> {
+    Ok(transcript(session, env)?.is_some())
+}
 
 /// The words an Escape leaves as an error step.
 const INTERRUPTED: &str = "The stream was interrupted";
@@ -94,14 +128,45 @@ fn transcript(session: &str, env: &Env) -> Result<Option<PathBuf>, String> {
 /// The events of every launch of ConsensFlow's agy windows, each as the payload it carries: the
 /// hooks write one JSON line an event, in each launch's folder under `integrations/agy`.
 fn hook_payloads(env: &Env) -> Vec<(String, Value, String)> {
+    launch_events(env).0
+}
+
+/// Where a resumed launch began, as its events file's first line says (`install::resumed_line`):
+/// the conversation, and one more than the largest step its transcript held.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Mark {
+    conversation: String,
+    steps: u64,
+}
+
+/// The mark `event` is, where it is one. It has no payload: no reader of the hooks' word takes
+/// it for agy's.
+fn mark_of(event: &Value) -> Option<Mark> {
+    if event.get("event").and_then(Value::as_str) != Some(RESUMED) {
+        return None;
+    }
+    let resumed = event.get("resumed")?;
+    Some(Mark {
+        conversation: resumed.get("conversation")?.as_str()?.to_owned(),
+        steps: resumed.get("steps")?.as_u64()?,
+    })
+}
+
+/// The name of a resumed launch's mark in its events file.
+pub(crate) const RESUMED: &str = "Resumed";
+
+/// The events of every launch's events file under `integrations/agy`: the hooks' payloads
+/// ([`hook_payloads`]) and the marks of resumed launches.
+fn launch_events(env: &Env) -> (Vec<(String, Value, String)>, Vec<Mark>) {
     let Some(config) = config_root(env) else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
     let launches = Path::new(&config).join("integrations").join("agy");
     let Ok(launches) = std::fs::read_dir(launches) else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
     let mut payloads = Vec::new();
+    let mut marks = Vec::new();
     for launch in launches.flatten() {
         let Ok(events) = std::fs::read_to_string(launch.path().join("events.jsonl")) else {
             continue;
@@ -111,6 +176,10 @@ fn hook_payloads(env: &Env) -> Vec<(String, Value, String)> {
             let Ok(event) = serde_json::from_str::<Value>(line) else {
                 continue;
             };
+            if let Some(mark) = mark_of(&event) {
+                marks.push(mark);
+                continue;
+            }
             let name = event
                 .get("event")
                 .and_then(Value::as_str)
@@ -121,7 +190,7 @@ fn hook_payloads(env: &Env) -> Vec<(String, Value, String)> {
             }
         }
     }
-    payloads
+    (payloads, marks)
 }
 
 /// The transcript a launch's events name for `session`, where it is a file.
@@ -202,11 +271,22 @@ struct StopSeen {
 /// What the hooks on disk say of conversation `session`: its Stops ([`stops`]) and the first
 /// step they saw begin ([`seen_from`]).
 fn hooks(session: &str, env: &Env) -> Hooks {
-    let payloads = hook_payloads(env);
+    let (payloads, marks) = launch_events(env);
     Hooks {
-        seen_from: seen_from(&payloads, session),
+        seen_from: marked_from(&marks, session).or_else(|| seen_from(&payloads, session)),
         stops: stops(payloads, session),
     }
+}
+
+/// The first step of conversation `session` the latest launch on disk began at: the largest
+/// mark of it (T-2606). An earlier launch's turns are history, though its folder is still on
+/// disk: a window speaks only for the turns that began in it. None where no launch marked it.
+fn marked_from(marks: &[Mark], session: &str) -> Option<u64> {
+    marks
+        .iter()
+        .filter(|mark| mark.conversation == session)
+        .map(|mark| mark.steps)
+        .max()
 }
 
 /// What the hooks on disk say of one conversation.
@@ -418,7 +498,7 @@ impl Answer for Log {
         if self.steps.is_empty() {
             return Err("empty agy transcript".to_owned());
         }
-        let opening = key_of(AGY_OPENING);
+        let opening = key_of(OPENING_OF_EARLIER_BUILDS);
         let stops = &self.hooks.stops;
         // A turn whose message is before the first step the hooks on disk saw begin is history:
         // its Stops went with an earlier launch's folder (T-2585).

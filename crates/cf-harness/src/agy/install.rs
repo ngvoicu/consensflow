@@ -80,7 +80,27 @@ pub(crate) fn hooks_json(pane_cf: &str, events: &str, windows: bool) -> Result<V
     Ok(json!({ GROUP: Value::Object(group) }))
 }
 
-/// Writes the launch's folder: its role as a rule, its hooks, both private to this user.
+/// Where a resumed launch began: its conversation, and one more than the largest step its
+/// transcript held as the launch was planned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Resumed<'a> {
+    pub(crate) conversation: &'a str,
+    pub(crate) steps: u64,
+}
+
+/// The first line of a resumed launch's events file: no `payload` and no id key, so that no
+/// reader of the hooks' word takes it for agy's (T-2606).
+pub(crate) fn resumed_line(resumed: &Resumed<'_>) -> String {
+    json!({
+        "event": super::record::RESUMED,
+        "resumed": { "conversation": resumed.conversation, "steps": resumed.steps },
+    })
+    .to_string()
+}
+
+/// Writes the launch's folder: its role as a rule, its hooks, both private to this user; and, for
+/// a launch `resumed` on a conversation, where it began, as the first line of its events file,
+/// before agy can send any event.
 pub(crate) fn write(
     env: &Env,
     launch: &LaunchId,
@@ -88,6 +108,7 @@ pub(crate) fn write(
     instructions: &str,
     directory: &str,
     pane_cf: &str,
+    resumed: Option<&Resumed<'_>>,
 ) -> Result<Installed, String> {
     if instructions.is_empty() {
         return Err(format!("the {role} window needs its role text"));
@@ -114,6 +135,16 @@ pub(crate) fn write(
         0o600,
     )
     .map_err(said)?;
+    if let Some(resumed) = resumed {
+        // A new launch's folder holds no events yet; were there any, they stay after the mark.
+        let before = std::fs::read_to_string(&events).unwrap_or_default();
+        write_file(
+            Path::new(&events),
+            format!("{}\n{before}", resumed_line(resumed)).as_bytes(),
+            0o600,
+        )
+        .map_err(said)?;
+    }
     Ok(Installed {
         add_dir,
         rule,
