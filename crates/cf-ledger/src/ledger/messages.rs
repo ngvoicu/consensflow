@@ -2,6 +2,7 @@
 //! hold them.
 
 use cf_proto::cf_word::CfWord;
+use cf_proto::panes::PasteReport;
 use rusqlite::OptionalExtension;
 use serde_json::Value;
 
@@ -1329,9 +1330,15 @@ impl Ledger {
     }
 
     /// Notes that message `message_id` was handed to a window whose harness is handed a message
-    /// once (`delivery.handed`), so that nothing hands it over again.
-    pub fn note_handed_once(&mut self, message_id: i64, finished: bool) -> Result<(), LedgerError> {
-        messages::note_handed_once(&mut self.store, message_id, finished)
+    /// once (`delivery.handed`), so that nothing hands it over again, and how its paste went
+    /// where the pane host said.
+    pub fn note_handed_once(
+        &mut self,
+        message_id: i64,
+        finished: bool,
+        paste: Option<&PasteReport>,
+    ) -> Result<(), LedgerError> {
+        messages::note_handed_once(&mut self.store, message_id, finished, paste)
     }
 
     /// Whether `message_id` was ever given back to its queue for `reason`.

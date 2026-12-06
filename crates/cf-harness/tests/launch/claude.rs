@@ -774,11 +774,18 @@ fn gives_the_window_text_it_can_take_and_leaves_a_paste_the_bridge_lost_uncertai
         generation: 7,
     };
     let deliver = || finished(plan.window.deliver(&host, &pane, text)).unwrap();
-    assert_eq!(deliver(), Admission::Admitted { queued: false });
+    assert_eq!(
+        deliver(),
+        Admission::Admitted {
+            queued: false,
+            paste: None
+        }
+    );
     let pasted = host.asked.borrow().last().unwrap().1["body"].clone();
     assert_eq!(pasted, taken);
     let uncertain = |reason: &str| Admission::Uncertain {
         reason: reason.to_owned(),
+        paste: None,
     };
     // The bridge's own deadline, or its end, after the paste went out.
     *answer.borrow_mut() = Ok(json!({ "ok": false, "error": "deadline" }));
@@ -830,7 +837,10 @@ fn pastes_a_message_into_the_window_waiting_for_a_paste_on_its_way_and_for_what_
     assert_eq!(finished(window.ready(&host, &pane)), Ok(Readiness::Ready));
     assert_eq!(
         finished(window.deliver(&host, &pane, "hello")),
-        Ok(Admission::Admitted { queued: false })
+        Ok(Admission::Admitted {
+            queued: false,
+            paste: None
+        })
     );
     let pasted = host.asked.borrow().last().unwrap().clone();
     assert_eq!(pasted.0, "pane.write_paste");
@@ -932,7 +942,10 @@ fn a_window_whose_input_box_reads_empty_takes_the_paste_over_keys_left_in_a_dial
     );
     assert_eq!(
         finished(window.deliver(&host, &pane, "hello")),
-        Ok(Admission::Admitted { queued: false })
+        Ok(Admission::Admitted {
+            queued: false,
+            paste: None
+        })
     );
     let pasted = host.asked.borrow().last().unwrap().clone();
     assert_eq!(pasted.0, "pane.write_paste");

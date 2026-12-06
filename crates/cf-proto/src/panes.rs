@@ -125,6 +125,88 @@ pub struct ReadEmpty {
     pub by: Evidence,
 }
 
+/// Why a paste's Enter went when it did ([`PasteReport::enter`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EnterReason {
+    /// The window echoed the paste and went quiet.
+    Echo,
+    /// The host's cap for the paste came.
+    Cap,
+    /// The cap and its grace were over, with the window's output still not drawn.
+    Overdue,
+}
+
+impl EnterReason {
+    /// The fixed words a warning says it in.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Echo => "Enter after the window's echo",
+            Self::Cap => "Enter at the cap",
+            Self::Overdue => "Enter overdue, the window's output still not drawn",
+        }
+    }
+}
+
+impl PasteReport {
+    /// How the paste went, in fixed words, for a warning: why the Enter went (or that its write
+    /// failed) and what the window printed, from the numbers alone.
+    pub fn how_it_went(&self) -> String {
+        let enter = if self.entered {
+            self.enter.words()
+        } else {
+            "the Enter's write failed"
+        };
+        let printed = if self.printed > 0 {
+            "the window printed after the paste"
+        } else if self.printed_while_written > 0 {
+            "the window printed while the paste was written, and nothing after"
+        } else {
+            "the window printed nothing during or after the paste"
+        };
+        format!("{enter}; {printed}")
+    }
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// How a paste went, as the pane host saw it between the paste and its Enter (`pane.write_paste`'s
+/// `paste`): numbers and fixed words only, never a byte of the body or of the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PasteReport {
+    /// Bytes written for the paste (the clearing key, the brackets, the body).
+    pub bytes: u64,
+    /// Why the Enter's wait ended.
+    pub enter: EnterReason,
+    /// Paste written to Enter written.
+    pub waited_ms: u64,
+    /// Of that, how long the Enter was held for output not drawn.
+    pub pending_ms: u64,
+    /// Bytes the window printed from the paste's admission to the end of its write.
+    pub printed_while_written: u64,
+    /// Bytes it printed from the end of the write to the Enter. Both zero is no echo.
+    pub printed: u64,
+    /// End of the write to the first byte printed after it; none where none came.
+    pub first_print_ms: Option<u64>,
+    /// How long it had printed nothing when the Enter went (at the most `waitedMs`).
+    pub quiet_ms: u64,
+    /// Whether the screen's last lines and cursor at the Enter differ from those at admission;
+    /// none where the host did not look at the Enter (the window not current, or its screen busy).
+    pub box_changed: Option<bool>,
+    /// The window's output count at the Enter.
+    pub read: u64,
+    /// False where the paste went in and the Enter's write failed.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub entered: bool,
+}
+
 /// The most lines of a screen the host sends as its tail, and so the most a
 /// request for it gets. Empty lines are not counted: they are not sent.
 pub const TAIL_LINES: usize = 12;
@@ -614,6 +696,81 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    /// A paste's report goes on the wire in the host's words, says the Enter failed only where
+    /// it did, and refuses a word it does not know.
+    #[test]
+    fn a_paste_report_says_in_fixed_words_what_was_printed_and_how_the_enter_went() {
+        let report = |entered, printed_while_written, printed| PasteReport {
+            bytes: 10,
+            enter: EnterReason::Cap,
+            waited_ms: 2000,
+            pending_ms: 0,
+            printed_while_written,
+            printed,
+            first_print_ms: (printed > 0).then_some(5),
+            quiet_ms: 100,
+            box_changed: None,
+            read: 1,
+            entered,
+        };
+        assert_eq!(
+            report(true, 0, 0).how_it_went(),
+            "Enter at the cap; the window printed nothing during or after the paste"
+        );
+        assert_eq!(
+            report(true, 7, 0).how_it_went(),
+            "Enter at the cap; the window printed while the paste was written, and nothing after"
+        );
+        assert_eq!(
+            report(true, 0, 7).how_it_went(),
+            "Enter at the cap; the window printed after the paste"
+        );
+        assert_eq!(
+            report(false, 0, 0).how_it_went(),
+            "the Enter's write failed; the window printed nothing during or after the paste"
+        );
+    }
+
+    #[test]
+    fn a_paste_report_goes_on_the_wire_in_numbers_and_fixed_words() {
+        let report = PasteReport {
+            bytes: 603,
+            enter: EnterReason::Cap,
+            waited_ms: 2003,
+            pending_ms: 0,
+            printed_while_written: 0,
+            printed: 0,
+            first_print_ms: None,
+            quiet_ms: 2003,
+            box_changed: Some(false),
+            read: 48213377,
+            entered: true,
+        };
+        let wire = serde_json::to_value(report).unwrap();
+        assert_eq!(
+            wire,
+            json!({
+                "bytes": 603, "enter": "cap", "waitedMs": 2003, "pendingMs": 0,
+                "printedWhileWritten": 0, "printed": 0, "firstPrintMs": null,
+                "quietMs": 2003, "boxChanged": false, "read": 48213377,
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<PasteReport>(wire.clone()).unwrap(),
+            report
+        );
+        let mut failed = wire.clone();
+        failed["entered"] = json!(false);
+        assert!(
+            !serde_json::from_value::<PasteReport>(failed)
+                .unwrap()
+                .entered
+        );
+        let mut unknown = wire;
+        unknown["body"] = json!("x");
+        assert!(serde_json::from_value::<PasteReport>(unknown).is_err());
+    }
 
     #[test]
     fn an_exit_of_an_older_host_names_its_pane_and_says_nothing_else() {

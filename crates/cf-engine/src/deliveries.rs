@@ -20,7 +20,7 @@ use cf_ledger::{
     is_told, reopen_or_accept, resumed_in_vain, waiting_for_the_reopen, GivenUp, HandOver,
     MessageView, NewNote, ParticipantView, ProjectView, TaskView,
 };
-use cf_proto::panes::HumanInput;
+use cf_proto::panes::{HumanInput, PasteReport};
 use cf_proto::trace::WindowEvent;
 use serde_json::{json, Value};
 
@@ -39,6 +39,18 @@ use crate::shown::{after_words, words_key, Evidence, Paste, Shown};
 /// What ends the words of a failed message sent back to whoever sent them where they
 /// fill a note's whole room.
 const CUT_SHORT: &str = "\n… (cut short: a note holds no more)";
+
+/// How a paste went, and the look that licensed it: kept in memory with its delivery, for the
+/// one look at the window made when the record is late (`arrival`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Pasted {
+    /// What the pane host said of the paste: none from a host older than the report.
+    pub(crate) report: Option<PasteReport>,
+    /// What the screen showed of the box at the look that licensed the paste.
+    pub(crate) seen: Option<String>,
+    /// Whether that look showed the window's input box, where its harness reads one.
+    pub(crate) box_shown: Option<bool>,
+}
 
 /// The one message on its way into a window.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,6 +83,8 @@ pub(crate) struct Delivering {
     /// Its window sends once ([`cf_harness::contract::Window::sent_once`]) and its record never
     /// showed it in the arrival window: whoever can act was told, once (`arrival`).
     pub(crate) receipt_told: bool,
+    /// How its paste went, where the pane host said (`arrival`).
+    pub(crate) pasted: Option<Pasted>,
     /// The rows its paste was begun with, which an Enter pressed once more for it
     /// sends with it (`arrival`). None for a launch's first message that went in
     /// as its window opened, which is never pressed for.
@@ -861,7 +875,18 @@ impl Dispatcher {
         // What is pasted is what the ledger says it is when delivery begins: the
         // message, and the rows it carries still waiting, which are the set from now.
         // Its `delivery.begun` says what the look that let it go read, where one did.
-        let begun = match self.paced_look(record, message.id) {
+        // Whether that look showed the window's input box, where its harness reads one, is
+        // recorded with it (`boxShown`) and gates nothing.
+        let box_shown = latest.as_ref().and_then(|look| window.shows_box(look));
+        let begun_look = match (self.paced_look(record, message.id), box_shown) {
+            (Some(mut look), Some(shown)) => {
+                look["boxShown"] = json!(shown);
+                Some(look)
+            }
+            (None, Some(shown)) => Some(json!({ "boxShown": shown })),
+            (look, None) => look,
+        };
+        let begun = match begun_look {
             Some(look) => self
                 .seams
                 .ledger
@@ -975,7 +1000,17 @@ impl Dispatcher {
         // The harness's own queue took it (a peer inbox, a broker, a plugin): it
         // shows when the harness gets to it, and sending it again would only make
         // a duplicate.
-        delivering.queued = matches!(outcome, Admission::Admitted { queued: true });
+        delivering.queued = matches!(outcome, Admission::Admitted { queued: true, .. });
+        delivering.pasted = match &outcome {
+            Admission::Admitted { paste, .. } | Admission::Uncertain { paste, .. } => {
+                Some(Pasted {
+                    report: *paste,
+                    seen: latest.as_ref().map(|look| look.at().seen),
+                    box_shown,
+                })
+            }
+            _ => None,
+        };
         delivering.session = session;
         if let Admission::Refused { reason } = &outcome {
             return self.settle_failure(delivering, reason, true);
@@ -1018,7 +1053,7 @@ impl Dispatcher {
             return Ok(());
         }
         if !reported
-            && matches!(outcome, Admission::Admitted { queued: false })
+            && matches!(outcome, Admission::Admitted { queued: false, .. })
             && record.window.borrow().pane.as_ref() == Some(&pane)
         {
             self.seams
@@ -1179,6 +1214,9 @@ impl Dispatcher {
         let admitting = Admitting::handing(self, first.message, first.carried.clone());
         let awaiting_report = AwaitingBriefReport::new(record, &pane, first.message);
         let licence = self.first_licence(record, &window, &pane);
+        // The look that licensed this first paste, kept for the one look made if its record is
+        // late (`boxShown`, `boxChanged`).
+        let licensing = record.delivery.borrow().looked.clone();
         let handed = self
             .hand_over(
                 &*window,
@@ -1238,7 +1276,7 @@ impl Dispatcher {
             return self.held_once(record, first.message, &reason).await;
         }
         if !reported
-            && matches!(outcome, Admission::Admitted { queued: false })
+            && matches!(outcome, Admission::Admitted { queued: false, .. })
             && record.window.borrow().pane.as_ref() == Some(&pane)
         {
             self.seams
@@ -1261,7 +1299,17 @@ impl Dispatcher {
             delivering.session = session;
             // The harness's own queue took it (a peer inbox, a broker): it shows when
             // the harness gets to it, and sending it again would only make a duplicate.
-            delivering.queued = matches!(outcome, Admission::Admitted { queued: true });
+            delivering.queued = matches!(outcome, Admission::Admitted { queued: true, .. });
+            delivering.pasted = match &outcome {
+                Admission::Admitted { paste, .. } | Admission::Uncertain { paste, .. } => {
+                    Some(Pasted {
+                        report: *paste,
+                        seen: licensing.as_ref().map(|look| look.at().seen),
+                        box_shown: licensing.as_ref().and_then(|look| window.shows_box(look)),
+                    })
+                }
+                _ => None,
+            };
         }
         self.changed();
         Ok(())
@@ -1366,10 +1414,13 @@ impl Dispatcher {
             self.seams.log.warn(&format!(
                 "m-{message} was handed to its window once already: it is not pasted again, and is waited for in the window's record"
             ));
-            return Ok(Admission::Admitted { queued: false });
+            return Ok(Admission::Admitted {
+                queued: false,
+                paste: None,
+            });
         }
         let handed = returning(window.deliver_on(host, pane, text, licence)).await;
-        if let Ok(Admission::Uncertain { reason }) = &handed {
+        if let Ok(Admission::Uncertain { reason, .. }) = &handed {
             if let Some(cause) = reason
                 .strip_prefix("codex-diagnostic:")
                 .and_then(|encoded| {
@@ -1387,6 +1438,15 @@ impl Dispatcher {
                 }
             }
         }
+        // How the paste went, said at the pane host's word: for every harness whose window is
+        // pasted into, beside the ledger's note of the hand-over.
+        let paste = match &handed {
+            Ok(Admission::Admitted { paste, .. } | Admission::Uncertain { paste, .. }) => *paste,
+            _ => None,
+        };
+        if let (Some(paste), Some(record)) = (paste, self.record_of_pane(pane)) {
+            let _ = self.trace_window(&record, WindowEvent::Pasted { message, paste });
+        }
         if once
             && matches!(
                 handed,
@@ -1396,7 +1456,11 @@ impl Dispatcher {
             self.seams
                 .ledger
                 .borrow_mut()
-                .note_handed_once(message, matches!(handed, Ok(Admission::Admitted { .. })))
+                .note_handed_once(
+                    message,
+                    matches!(handed, Ok(Admission::Admitted { .. })),
+                    paste.as_ref(),
+                )
                 .map_err(|error| error.to_string())?;
         }
         handed
@@ -1418,6 +1482,7 @@ impl Dispatcher {
             queued: false,
             entered_again: false,
             receipt_told: false,
+            pasted: None,
             carried,
             session: None,
             owed: None,

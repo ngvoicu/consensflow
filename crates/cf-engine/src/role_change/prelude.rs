@@ -218,6 +218,7 @@ impl Dispatcher {
             turned: false,
             entered_again: false,
             receipt_told: false,
+            pasted: None,
             carried: Vec::new(),
             session: None,
             owed: None,

@@ -84,6 +84,53 @@ fn an_agy_worker_whose_box_is_drawn_late_is_pasted_its_task_once_it_is_there() -
     Ok(())
 }
 
+/// An agy that stops reading for 2.5 s as its first input comes (T-2591): the paste's Enter goes at
+/// the host's cap, the window printed nothing, and the message arrives all the same once it reads
+/// on. The report says so, and says that is no proof of loss: the answer is one `delivery.handed`
+/// event whose paste holds `cap` and no print, and the task is done.
+#[test]
+fn an_agy_worker_stopped_for_two_seconds_and_a_half_still_gets_its_task_and_the_report_says_cap(
+) -> Outcome {
+    let rig = Rig::start(
+        config()
+            .agy(FAKE_AGY)
+            .var("FAKE_AGY_STALL_FIRST_INPUT_MS", "2500"),
+    )?;
+    roster(&rig)?;
+    let project = Project::open(&rig, "chief", json!({}))?;
+    project.add_member("agy-worker")?;
+    rig.tell(
+        project.id(),
+        "DISPATCH --tier standard Reply with exactly: AGY_STALLED",
+    )?;
+    rig.wait_for("the stopped agy worker to answer T-1", secs(120), || {
+        Ok(matches!(
+            project.task(1)?["state"].as_str(),
+            Some("done" | "accepted" | "failed" | "paused")
+        ))
+    })?;
+    let task = project.task(1)?;
+    assert!(
+        matches!(task["state"].as_str(), Some("done" | "accepted")),
+        "T-1: {task}\n{}\n{}",
+        rig.log(),
+        rig.failure_report()
+    );
+    let events = rig.events();
+    let handed: Vec<_> = events
+        .iter()
+        .filter(|event| event["kind"] == "delivery.handed" && event["data"]["paste"].is_object())
+        .collect();
+    assert!(!handed.is_empty(), "{events:?}");
+    let paste = &handed[0]["data"]["paste"];
+    assert_eq!(paste["enter"], json!("cap"), "{paste}");
+    assert_eq!(paste["printed"], json!(0), "{paste}");
+    assert_eq!(paste["firstPrintMs"], serde_json::Value::Null, "{paste}");
+    assert!(paste["waitedMs"].as_u64().unwrap() >= 2_000, "{paste}");
+    rig.close()?;
+    Ok(())
+}
+
 #[test]
 fn an_agy_chief_runs_cf_in_its_shell_and_the_task_it_gives_reaches_its_worker() -> Outcome {
     let rig = Rig::start(config().agy(FAKE_AGY))?;

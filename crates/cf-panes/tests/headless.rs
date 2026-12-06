@@ -513,14 +513,14 @@ fn stdio_protocol_opens_pastes_lists_and_kills_a_raw_recorder() {
         }
     }
 
-    assert_eq!(
-        helper.request(
-            "pane.write_paste",
-            json!({"id":pane_id,"generation":generation,"body":"body"}),
-            &mut events,
-        ),
-        json!({"ok":true})
+    // A paste that went in answers how it went beside `ok`.
+    let pasted = helper.request(
+        "pane.write_paste",
+        json!({"id":pane_id,"generation":generation,"body":"body"}),
+        &mut events,
     );
+    assert_eq!(pasted["ok"], json!(true), "{pasted}");
+    assert_eq!(pasted["paste"]["bytes"], json!(16), "{pasted}");
 
     let wanted = "1b5b3230307e626f64791b5b3230317e0d";
     let deadline = Instant::now() + FRAME_TIMEOUT;

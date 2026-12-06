@@ -174,6 +174,7 @@ impl Answer {
             refused: self.admitted == Some(false),
             cause: self.cause.clone(),
             error: self.error.map(str::to_owned),
+            paste: None,
         }
     }
 }

@@ -576,3 +576,30 @@ fn the_digest_kept_follows_the_blank_cell_a_wide_character_leaves_at_the_end_of_
     assert!(screen.feed("世".as_bytes()));
     assert_eq!(screen.grid.digest(), screen.grid.fresh_digest());
 }
+
+/// A look that must not wait leaves a screen whose lock is held, and takes one that is free.
+#[test]
+fn a_look_that_must_not_wait_leaves_a_held_screen() {
+    let screen = std::sync::Arc::new(PaneScreen::new(5, 20));
+    let mut looked = false;
+    assert!(screen.try_with_screen(&mut |_| looked = true) && looked);
+    let (held, release) = (
+        std::sync::Arc::new(std::sync::Barrier::new(2)),
+        std::sync::Arc::new(std::sync::Barrier::new(2)),
+    );
+    let holder = {
+        let (screen, held, release) = (screen.clone(), held.clone(), release.clone());
+        std::thread::spawn(move || {
+            screen.with_screen(&mut |_| {
+                held.wait();
+                release.wait();
+            });
+        })
+    };
+    held.wait();
+    let mut looked = false;
+    assert!(!screen.try_with_screen(&mut |_| looked = true));
+    assert!(!looked);
+    release.wait();
+    holder.join().expect("holder");
+}

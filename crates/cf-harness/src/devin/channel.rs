@@ -16,6 +16,7 @@ fn refused(error: &str) -> Sent {
         refused: true,
         cause: None,
         error: Some(error.to_owned()),
+        paste: None,
     }
 }
 

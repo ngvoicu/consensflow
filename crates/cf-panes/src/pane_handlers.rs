@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 use crate::arbiter::At;
 use crate::arbiter::{ArbiterSnapshot, InputArbiter, Kept, OutputClock, UnsentAt};
 use crate::ended::Ended;
-use crate::input_queue::{wait_for_input_blocking, InputError, InputQueue};
+use crate::input_queue::{lock_report, wait_for_input_blocking, InputError, InputQueue};
 use crate::journal::Journal;
 use crate::output_hub::{OutputHub, PaneOutputMessage};
 use crate::pty::{
@@ -285,20 +285,7 @@ fn register(
     // reached the window, a request it could not read included.
     let paste_queue = Arc::clone(&inputs);
     builder.on("pane.write_paste", move |_bridge, body| {
-        let pasted = paste_request(body).and_then(|request| {
-            let pending = paste_queue.paste(
-                request.key,
-                request.body.into_bytes(),
-                request.at,
-                request.read_empty,
-                request.clear_first.map(String::into_bytes),
-            )?;
-            wait_for_input_blocking(pending)
-        });
-        Ok(match pasted {
-            Ok(()) => json!({"ok":true}),
-            Err(error) => error.paste_answer(),
-        })
+        Ok(paste_answer(&paste_queue, body))
     });
 
     // An Enter of a delivery that is not a paste's first, licensed by a look.
@@ -929,6 +916,33 @@ fn parse_body<T: DeserializeOwned>(body: Value) -> Result<T, String> {
 
 /// A paste's pane and body. A request that does not name them was refused
 /// before anything was written.
+/// The answer to a `pane.write_paste`: `ok` or the refusal, and where a paste went in, how it
+/// went (`paste`: numbers and fixed words, never a byte of the body).
+fn paste_answer(queue: &InputQueue, body: Value) -> Value {
+    let mut report = None;
+    let pasted = paste_request(body).and_then(|request| {
+        let (pending, slot) = queue.paste_reported(
+            request.key,
+            request.body.into_bytes(),
+            request.at,
+            request.read_empty,
+            request.clear_first.map(String::into_bytes),
+        )?;
+        report = Some(slot);
+        wait_for_input_blocking(pending)
+    });
+    // How it went, said by what the host saw: absent where nothing went in.
+    let report = report.and_then(|slot| lock_report(&slot).take());
+    let mut answer = match pasted {
+        Ok(()) => json!({"ok":true}),
+        Err(error) => error.paste_answer(),
+    };
+    if let (Some(report), Some(answer)) = (report, answer.as_object_mut()) {
+        answer.insert("paste".to_owned(), json!(report));
+    }
+    answer
+}
+
 /// A `pane.write_paste` request, read.
 struct PasteWanted {
     key: PaneKey,
@@ -2006,8 +2020,8 @@ mod tests {
             ask(
                 "pane.write_paste",
                 json!({"id":"typing-pane","generation":1,"body":"result"})
-            ),
-            json!({"ok":true})
+            )["ok"],
+            json!(true)
         );
         let snapshot = ask("pane.snapshot", json!({"id":"typing-pane","generation":1}));
         assert_eq!(snapshot["pasteInFlight"], false, "{snapshot}");
@@ -2609,6 +2623,115 @@ repaint 80 '> Ask anything'; repaint 1200 '> Tsk anything'"#;
         );
         assert!(cut["cause"].is_string(), "{cut}");
         assert!(cut.get("bytesWritten").is_none(), "{cut}");
+
+        inputs.close_and_drain();
+        drop(reader);
+        drop(node_stream);
+        connected.bridge.wait_closed().expect("bridge closes");
+    }
+    /// A paste the window took answers how it went (T-2591): numbers and fixed words beside
+    /// `ok`, and none of the body; a refusal answers none.
+    #[cfg(unix)]
+    #[test]
+    fn a_paste_answers_how_it_went() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::net::UnixStream;
+
+        let _pty_guard = crate::pty::serial_pty_test();
+        let panes = Arc::new(PaneTable::new());
+        let arbiter = Arc::new(InputArbiter::new(EnterTiming::fixed(0)));
+        let inputs = Arc::new(InputQueue::new(Arc::clone(&panes), Arc::clone(&arbiter)));
+        let output = Arc::new(OutputHub::new());
+        let (printed, seen) = mpsc::channel();
+        output.register_sink(Arc::new(move |message: PaneOutputMessage| {
+            printed.send(message.bytes).is_ok()
+        }));
+        let mut builder = BridgeBuilder::new(Role::Host, MAX_FRAME_BYTES);
+        register_pane_handlers(
+            &mut builder,
+            Arc::clone(&panes),
+            arbiter,
+            output,
+            Arc::clone(&inputs),
+        );
+        let (rust_stream, mut node_stream) = UnixStream::pair().expect("bridge socket pair");
+        node_stream
+            .write_all(b"{\"url\":\"http://localhost:1/\",\"token\":\"test\"}\n")
+            .expect("write bridge handle");
+        let connected = builder
+            .connect(rust_stream.try_clone().expect("clone socket"), rust_stream)
+            .expect("connect bridge");
+        let mut reader = BufReader::new(node_stream.try_clone().expect("clone node reader"));
+        let mut number = 0;
+        let mut send = |op: &str, body: Value| -> String {
+            number += 1;
+            let id = format!("n-report-{number}");
+            let mut frame =
+                serde_json::to_vec(&json!({"v":1,"id":id,"kind":"req","op":op,"body":body}))
+                    .expect("serialize request");
+            frame.push(b'\n');
+            node_stream.write_all(&frame).expect("write request");
+            id
+        };
+        // Answers are kept by request, whatever order they come in.
+        let mut answers = HashMap::new();
+        let mut answer = |id: &str| -> Value {
+            while !answers.contains_key(id) {
+                let mut line = String::new();
+                reader.read_line(&mut line).expect("read a frame");
+                let frame: Value = serde_json::from_str(line.trim()).expect("frame JSON");
+                if frame["kind"] == "res" {
+                    let answered = frame["id"].as_str().expect("response id").to_string();
+                    answers.insert(answered, frame["body"].clone());
+                }
+            }
+            answers.remove(id).expect("the answer")
+        };
+
+        // A window that reads nothing: a large paste fills its terminal and
+        // waits, once the terminal is raw.
+        let opened = send(
+            "pane.open",
+            json!({"id":"reported-pane","generation":1,"cwd":"/tmp",
+                   "argv":["/bin/sh","-c","/bin/stty raw -echo; printf ready; exec /bin/sleep 1000"],
+                   "env":{},"size":{"rows":24,"cols":80},"backlogBytes":4096}),
+        );
+        assert_eq!(answer(&opened)["ok"], true);
+        let mut terminal = Vec::new();
+        while !terminal.ends_with(b"ready") {
+            terminal.extend(
+                seen.recv_timeout(Duration::from_secs(5))
+                    .expect("the window says it is ready"),
+            );
+        }
+
+        let paste = send(
+            "pane.write_paste",
+            json!({"id":"reported-pane","generation":1,"body":"MARKER-body"}),
+        );
+        let went = answer(&paste);
+        assert_eq!(went["ok"], json!(true), "{went}");
+        let report = &went["paste"];
+        assert_eq!(report["enter"], json!("cap"), "{went}");
+        assert_eq!(
+            report["bytes"],
+            json!(23),
+            "the brackets and the body: {went}"
+        );
+        assert_eq!(report["printed"], json!(0), "{went}");
+        assert_eq!(
+            report["entered"],
+            Value::Null,
+            "an Enter that went says nothing: {went}"
+        );
+        assert!(!went.to_string().contains("MARKER"), "{went}");
+        let stale = send(
+            "pane.write_paste",
+            json!({"id":"reported-pane","generation":2,"body":"late"}),
+        );
+        let refused = answer(&stale);
+        assert_eq!(refused["admitted"], json!(false), "{refused}");
+        assert!(refused.get("paste").is_none(), "{refused}");
 
         inputs.close_and_drain();
         drop(reader);

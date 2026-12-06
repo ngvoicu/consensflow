@@ -245,7 +245,7 @@ fn a_held_receipt_survives_reopen_and_only_the_recipients_inbox_read_settles_it(
     let mut w = world();
     let (_, question) = asked(&mut w);
     w.begin(question.id);
-    w.ledger.note_handed_once(question.id, true).unwrap();
+    w.ledger.note_handed_once(question.id, true, None).unwrap();
     assert!(w.ledger.hold_for_receipt(question.id).unwrap());
     w.edit(|_| {});
     assert_eq!(reads(&mut w, "zeus", &[question.id], Read::Inbox), 0);
@@ -261,7 +261,7 @@ fn an_uncertain_handoff_does_not_release_the_queue_on_an_inbox_read() {
     let mut w = world();
     let (_, question) = asked(&mut w);
     w.begin(question.id);
-    w.ledger.note_handed_once(question.id, false).unwrap();
+    w.ledger.note_handed_once(question.id, false, None).unwrap();
     assert_eq!(reads(&mut w, "chief", &[question.id], Read::Inbox), 0);
     w.edit(|_| {});
     assert!(!w.ledger.hold_for_receipt(question.id).unwrap());
@@ -273,7 +273,7 @@ fn an_early_read_before_the_receipt_hold_is_not_settled_by_the_hold() {
     let mut w = world();
     let (_, question) = asked(&mut w);
     w.begin(question.id);
-    w.ledger.note_handed_once(question.id, true).unwrap();
+    w.ledger.note_handed_once(question.id, true, None).unwrap();
     assert_eq!(reads(&mut w, "chief", &[question.id], Read::Inbox), 0);
     assert!(w.ledger.hold_for_receipt(question.id).unwrap());
     assert_eq!(w.states(&[question.id]), ["delivering"]);
@@ -285,7 +285,7 @@ fn an_early_read_before_the_receipt_hold_is_not_settled_by_the_hold() {
 fn a_role_read_after_a_receipt_hold_still_waits_for_paste_proof() {
     let mut w = world();
     let (conversation, note) = role_on_its_way(&mut w, "the long role");
-    w.ledger.note_handed_once(note.id, true).unwrap();
+    w.ledger.note_handed_once(note.id, true, None).unwrap();
     assert!(w.ledger.hold_for_receipt(note.id).unwrap());
     assert_eq!(reads(&mut w, "chief", &[note.id], Read::Inbox), 0);
     assert_eq!(w.states(&[note.id]), ["delivering"]);
@@ -300,7 +300,7 @@ fn a_new_delivery_does_not_inherit_the_previous_attempts_receipt_hold() {
     let mut w = world();
     let (_, question) = asked(&mut w);
     w.begin(question.id);
-    w.ledger.note_handed_once(question.id, true).unwrap();
+    w.ledger.note_handed_once(question.id, true, None).unwrap();
     assert!(w.ledger.hold_for_receipt(question.id).unwrap());
     w.ledger
         .retry_delivery(question.id, "window changed", false)
@@ -315,7 +315,7 @@ fn a_task_brief_read_after_a_receipt_hold_still_waits_for_paste_proof() {
     let mut w = world();
     let brief = w.give("zeus", "Parser").message.unwrap();
     w.begin(brief.id);
-    w.ledger.note_handed_once(brief.id, true).unwrap();
+    w.ledger.note_handed_once(brief.id, true, None).unwrap();
     assert!(w.ledger.hold_for_receipt(brief.id).unwrap());
     assert_eq!(reads(&mut w, "zeus", &[brief.id], Read::Inbox), 0);
     assert_eq!(w.states(&[brief.id]), ["delivering"]);
@@ -720,4 +720,48 @@ fn what_another_read_in_their_inbox_is_not_received() {
         )
         .expect("a read by another");
     assert_eq!(w.states(&[question.id]), ["queued"]);
+}
+
+/// How a paste went is kept in the `delivery.handed` event of its message (T-2591), beside the
+/// message's number: the message is still handed once, and a read of the event's `message`
+/// finds it.
+#[test]
+fn a_hand_over_keeps_its_paste_report() {
+    use cf_proto::panes::{EnterReason, PasteReport};
+
+    let mut w = world();
+    let (_, question) = asked(&mut w);
+    w.begin(question.id);
+    let paste = PasteReport {
+        bytes: 603,
+        enter: EnterReason::Cap,
+        waited_ms: 2003,
+        pending_ms: 0,
+        printed_while_written: 0,
+        printed: 0,
+        first_print_ms: None,
+        quiet_ms: 2003,
+        box_changed: None,
+        read: 48_213_377,
+        entered: true,
+    };
+    w.ledger
+        .note_handed_once(question.id, true, Some(&paste))
+        .unwrap();
+    assert!(w.ledger.handed_once(question.id).unwrap());
+    let kept: Vec<String> = w
+        .ledger
+        .sqlite()
+        .prepare("SELECT data FROM event WHERE kind = 'delivery.handed'")
+        .unwrap()
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(kept.len(), 1);
+    let event: Value = serde_json::from_str(&kept[0]).unwrap();
+    assert_eq!(event["message"], json!(question.id));
+    assert_eq!(event["paste"], json!(paste));
+    assert_eq!(event["paste"]["enter"], json!("cap"));
+    assert_eq!(event["paste"]["printed"], json!(0));
 }

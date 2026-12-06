@@ -20,7 +20,7 @@ use super::clock::ModelClock;
 use super::program::{Echo, Program, Pty, Written};
 use super::sched;
 use crate::arbiter::{
-    ArbiterError, At, EnterTiming, InputArbiter, OutputClock, OutputCount, Paste,
+    ArbiterError, At, EnterTiming, InputArbiter, OutputClock, OutputCount, Paste, Plainly,
 };
 use crate::pane_handlers::{snapshot_of, took_in};
 use crate::pty::{ActivityReader, Gate, Gated, PaneError, PaneInputWriter, PaneKey};
@@ -125,6 +125,10 @@ impl PaneInputWriter for ModelPane {
 
     fn with_screen(&self, _key: &PaneKey, under: &mut dyn FnMut(Option<&Screen>)) {
         self.screen.with_screen(&mut |screen| under(Some(screen)));
+    }
+
+    fn try_with_screen(&self, _key: &PaneKey, under: &mut dyn FnMut(&Screen)) -> bool {
+        self.screen.try_with_screen(under)
     }
 }
 
@@ -329,7 +333,7 @@ impl World {
                             clear_first,
                         },
                     );
-                    *reply.lock().unwrap() = Some(done);
+                    *reply.lock().unwrap() = Some(done.plainly());
                 }
                 Job::Enter { at, reply } => {
                     *self.pane.kind.lock().unwrap() = EnterKind::Pane;

@@ -41,6 +41,7 @@ pub fn paste_answers() -> Vec<(&'static str, Result<Value, HostError>, Admission
             })),
             Admission::Uncertain {
                 reason: "the pane input failed partway".to_owned(),
+                paste: None,
             },
         ),
         (
@@ -48,6 +49,7 @@ pub fn paste_answers() -> Vec<(&'static str, Result<Value, HostError>, Admission
             Err(failed("deadline", "pane.write_paste passed its deadline")),
             Admission::Uncertain {
                 reason: "pane.write_paste passed its deadline".to_owned(),
+                paste: None,
             },
         ),
         (
@@ -55,12 +57,16 @@ pub fn paste_answers() -> Vec<(&'static str, Result<Value, HostError>, Admission
             Err(failed("eof", "the bridge ended")),
             Admission::Uncertain {
                 reason: "the bridge ended".to_owned(),
+                paste: None,
             },
         ),
         (
             "the pane host writes the paste",
             Ok(json!({ "ok": true })),
-            Admission::Admitted { queued: false },
+            Admission::Admitted {
+                queued: false,
+                paste: None,
+            },
         ),
     ]
 }

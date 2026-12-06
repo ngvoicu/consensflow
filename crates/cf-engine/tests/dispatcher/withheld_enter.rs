@@ -382,6 +382,7 @@ fn an_uncertain_hand_over_to_codex_is_never_given_back_by_an_enter_and_arrives_o
         Box::pin(async {
             Ok(Admission::Uncertain {
                 reason: "the broker's answer was lost".to_owned(),
+                paste: None,
             })
         })
     }));

@@ -193,6 +193,13 @@ pub(crate) trait PaneInputWriter {
         let _ = key;
         under(None);
     }
+
+    /// [`PaneInputWriter::with_screen`] that never waits for the screen's lock: false where the
+    /// pane has no screen or the lock is held (the Enter's look, which must not hold the Enter).
+    fn try_with_screen(&self, key: &PaneKey, under: &mut dyn FnMut(&Screen)) -> bool {
+        let _ = (key, under);
+        false
+    }
 }
 
 /// What a write's gate says, asked with the pane's writer held.
@@ -727,6 +734,20 @@ impl PaneInputWriter for PaneTable {
             Ok(screen) => screen.with_screen(&mut |screen| under(Some(screen))),
             Err(_) => under(None),
         }
+    }
+
+    /// Neither the pane table's lock nor the screen's is waited for: another pane's spawn may
+    /// hold the table, a feed or a snapshot the screen.
+    fn try_with_screen(&self, key: &PaneKey, under: &mut dyn FnMut(&Screen)) -> bool {
+        let screen = match self.panes.try_lock() {
+            Ok(panes) => panes.get(key).map(|pane| Arc::clone(&pane.screen)),
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned
+                .into_inner()
+                .get(key)
+                .map(|pane| Arc::clone(&pane.screen)),
+            Err(std::sync::TryLockError::WouldBlock) => None,
+        };
+        screen.is_some_and(|screen| screen.try_with_screen(under))
     }
 }
 

@@ -6,6 +6,7 @@
 
 use cf_base::json::js_order;
 use cf_proto::ledger::{Begun, MessageView};
+use cf_proto::panes::PasteReport;
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 
@@ -1177,11 +1178,13 @@ pub(crate) fn given_back_because(
 
 /// Notes, in the ledger's events, that message `message_id` was handed to a window whose harness
 /// is handed a message once (`delivery.handed`): whatever gives it back to its queue after, it is
-/// never handed over again (T-1929, 7).
+/// never handed over again (T-1929, 7). The event keeps how the paste went where the pane host
+/// said (`paste`, [`PasteReport`]): numbers and fixed words, kept with the message that is held.
 pub(crate) fn note_handed_once(
     store: &mut Store,
     message_id: i64,
     finished: bool,
+    paste: Option<&PasteReport>,
 ) -> Result<(), LedgerError> {
     store.write(|store| {
         if finished {
@@ -1208,7 +1211,11 @@ pub(crate) fn note_handed_once(
             )
             .optional()?;
         if let Some(project) = project {
-            store.log(project, "delivery.handed", json!({ "message": message_id }))?;
+            let mut data = json!({ "message": message_id });
+            if let Some(paste) = paste {
+                data["paste"] = json!(paste);
+            }
+            store.log(project, "delivery.handed", data)?;
         }
         Ok(())
     })

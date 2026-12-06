@@ -12,10 +12,11 @@ use std::time::{Duration, Instant};
 #[cfg(unix)]
 use portable_pty::PtySize;
 
-use cf_proto::panes::{Evidence, ReadEmpty, SilentPaste};
+use cf_proto::panes::{EnterReason, Evidence, PasteReport, ReadEmpty, SilentPaste};
 
 use super::{
-    sanitize, ArbiterError, Clock, EnterTiming, InputArbiter, OutputClock, Paste, SanitizeError,
+    sanitize, ArbiterError, Clock, EnterTiming, InputArbiter, OutputClock, Paste, Plainly,
+    SanitizeError,
 };
 #[cfg(unix)]
 use crate::pty::{serial_pty_test, OpenedPane};
@@ -267,6 +268,10 @@ struct RecordingWriter {
     /// prints at, after the first write it is given, and whether those prints change what its
     /// screen shows.
     window: Mutex<Option<PlayedWindow>>,
+    /// The screen behind the pane, where a test has one: what the Enter's look reads.
+    screen: Mutex<Option<Arc<crate::screen::PaneScreen>>>,
+    /// Whether the screen's lock is held as the Enter looks: the look that never waits finds none.
+    screen_busy: std::sync::atomic::AtomicBool,
 }
 
 /// A window a test plays behind a pane ([`RecordingWriter::window`]).
@@ -316,6 +321,8 @@ impl RecordingWriter {
                 observed,
                 clock,
                 window: Mutex::new(None),
+                screen: Mutex::new(None),
+                screen_busy: std::sync::atomic::AtomicBool::new(false),
             }),
             receiver,
         )
@@ -327,6 +334,26 @@ impl RecordingWriter {
 }
 
 impl PaneInputWriter for RecordingWriter {
+    fn with_screen(&self, _key: &PaneKey, under: &mut dyn FnMut(Option<&crate::screen::Screen>)) {
+        let screen = self.screen.lock().expect("the screen").clone();
+        match screen {
+            Some(screen) => screen.with_screen(&mut |screen| under(Some(screen))),
+            None => under(None),
+        }
+    }
+
+    fn try_with_screen(
+        &self,
+        _key: &PaneKey,
+        under: &mut dyn FnMut(&crate::screen::Screen),
+    ) -> bool {
+        if self.screen_busy.load(Ordering::SeqCst) {
+            return false;
+        }
+        let screen = self.screen.lock().expect("the screen").clone();
+        screen.is_some_and(|screen| screen.try_with_screen(under))
+    }
+
     fn write(&self, _pane: &PaneKey, bytes: &[u8]) -> Result<(), PaneError> {
         let attempt = self.attempts.fetch_add(1, Ordering::SeqCst) + 1;
         let record = RecordedWrite {
@@ -341,7 +368,11 @@ impl PaneInputWriter for RecordingWriter {
             if let Some((output, prints, shows)) = self.window.lock().expect("the window").take() {
                 for after in prints {
                     let output = Arc::clone(&output);
-                    clock.at(after, move || output.note(shows));
+                    clock.at(after, move || {
+                        output.counts().took(10);
+                        output.counts().drew(10);
+                        output.note(shows);
+                    });
                 }
             }
         }
@@ -2313,16 +2344,18 @@ fn a_write_that_finds_its_pane_gone_is_refused_and_fails_nothing() {
         Err(ArbiterError::Stale)
     ));
     assert!(matches!(
-        arbiter.write_paste(
-            &without_the_pane,
-            &key,
-            Paste {
-                body: b"body",
-                at: None,
-                read_empty: None,
-                clear_first: None
-            }
-        ),
+        arbiter
+            .write_paste(
+                &without_the_pane,
+                &key,
+                Paste {
+                    body: b"body",
+                    at: None,
+                    read_empty: None,
+                    clear_first: None
+                }
+            )
+            .plainly(),
         Err(ArbiterError::Stale)
     ));
     let snapshot = arbiter.snapshot(&key).expect("the pane's input");
@@ -2746,4 +2779,282 @@ mod windows {
         assert!(text.contains("GOT=[typed]"), "{text:?}");
         table.kill(&key).expect("kill the pane");
     }
+}
+
+/// Pastes `body` through an arbiter with `enter`, the window printing nothing for `silent_ms`
+/// and then every 10 ms for `printing_ms` (ten bytes each), and returns how the host says it went.
+fn reported(enter: EnterTiming, silent_ms: u64, printing_ms: u64, body: &[u8]) -> PasteReport {
+    let key = PaneKey::new("reported", 1);
+    let rig = Rig::new(enter);
+    rig.window_showing(&key, None, printing_from(silent_ms, printing_ms), false);
+    let report = rig
+        .arbiter
+        .write_paste_via(
+            rig.writer.as_ref(),
+            &key,
+            Paste {
+                body,
+                at: None,
+                read_empty: None,
+                clear_first: None,
+            },
+        )
+        .expect("write paste");
+    assert!(
+        report.printed == 0 || report.first_print_ms.is_some(),
+        "output printed after the paste has a first moment: {report:?}"
+    );
+    report
+}
+
+const MOST_300: EnterTiming = EnterTiming {
+    least_ms: 0,
+    drawn_after_ms: 0,
+    quiet_ms: 60,
+    most_ms: 300,
+};
+
+/// Where the echo's quiet and the cap come at the same look, it is the cap that sent the Enter,
+/// as before the report: one print at 200 ms is quiet for 100 ms at the cap's 300.
+#[test]
+fn an_echo_quiet_that_comes_with_the_cap_is_the_cap() {
+    let enter = EnterTiming {
+        least_ms: 0,
+        drawn_after_ms: 0,
+        quiet_ms: 100,
+        most_ms: 300,
+    };
+    let report = reported(enter, 200, 10, b"body");
+    assert_eq!(report.enter, EnterReason::Cap, "{report:?}");
+    assert_eq!(report.printed, 10);
+}
+
+/// A window that printed nothing: the Enter goes at the cap, and the answer says there was no
+/// echo and how long the host waited (T-2591).
+#[test]
+fn a_paste_nothing_echoes_answers_cap_and_no_print() {
+    let report = reported(MOST_300, 0, 0, b"body");
+    assert_eq!(report.enter, EnterReason::Cap);
+    assert!((300..305).contains(&report.waited_ms), "{report:?}");
+    assert_eq!(
+        report.quiet_ms, report.waited_ms,
+        "it printed nothing at all"
+    );
+    assert_eq!(
+        (
+            report.printed,
+            report.printed_while_written,
+            report.first_print_ms
+        ),
+        (0, 0, None)
+    );
+    assert_eq!(report.pending_ms, 0);
+    assert_eq!(report.bytes, 16, "the brackets and the body");
+    assert!(report.entered && report.box_changed != Some(true));
+}
+
+/// An echo that comes late and goes quiet: the Enter goes on it, and the answer says when the
+/// first of it came.
+#[test]
+fn a_paste_echoed_late_answers_echo_and_its_first_print() {
+    let enter = EnterTiming {
+        quiet_ms: 60,
+        most_ms: 5_000,
+        ..MOST_300
+    };
+    let report = reported(enter, 300, 50, b"body");
+    assert_eq!(report.enter, EnterReason::Echo);
+    assert!(
+        report
+            .first_print_ms
+            .is_some_and(|ms| (300..305).contains(&ms)),
+        "{report:?}"
+    );
+    assert_eq!(report.printed, 50, "five prints of ten bytes");
+    assert!((400..410).contains(&report.waited_ms), "{report:?}");
+}
+
+/// A window that prints without pause gets its Enter at the cap, and the answer says how much
+/// it printed up to it.
+#[test]
+fn a_window_that_never_stops_printing_answers_cap_and_what_it_printed() {
+    let enter = EnterTiming {
+        quiet_ms: 10_000,
+        ..MOST_300
+    };
+    let report = reported(enter, 0, 3_000, b"body");
+    assert_eq!(report.enter, EnterReason::Cap);
+    assert!(report.printed >= 250, "{report:?}");
+    assert!(report.quiet_ms < 10, "{report:?}");
+}
+
+/// An Enter held for output the window had not drawn says how long it was held.
+#[test]
+fn an_enter_held_for_output_not_drawn_answers_how_long() {
+    let key = PaneKey::new("pending", 1);
+    let rig = Rig::new(MOST_300);
+    let output = rig.arbiter.register(&key).expect("register pane");
+    {
+        let counts = Arc::clone(output.counts());
+        rig.clock
+            .at(Duration::from_millis(50), move || counts.took(5));
+        let counts = Arc::clone(output.counts());
+        rig.clock.at(Duration::from_millis(400), move || {
+            counts.drew(5);
+        });
+    }
+    let report = rig
+        .arbiter
+        .write_paste_via(
+            rig.writer.as_ref(),
+            &key,
+            Paste {
+                body: b"body",
+                at: None,
+                read_empty: None,
+                clear_first: None,
+            },
+        )
+        .expect("write paste");
+    assert!((345..360).contains(&report.pending_ms), "{report:?}");
+    assert!((400..410).contains(&report.waited_ms), "{report:?}");
+    assert_eq!(report.printed, 5);
+}
+
+/// Where the Enter's write fails after the paste went in, the answer is still the report, and
+/// says the Enter did not go.
+#[test]
+fn a_paste_whose_enter_failed_says_it_did_not_enter() {
+    let key = PaneKey::new("enter-failed", 1);
+    let (writer, _observed) = RecordingWriter::new(Some(2));
+    let arbiter = InputArbiter::new(EnterTiming::fixed(0));
+    arbiter.register(&key).expect("register pane");
+    let failed = arbiter
+        .write_paste_plain_reported(writer.as_ref(), &key, b"body")
+        .expect_err("the Enter's write fails");
+    assert!(matches!(failed.error, ArbiterError::Pane(_)));
+    let report = failed.report.expect("the paste went in");
+    assert!(!report.entered);
+    assert_eq!(report.bytes, 16);
+}
+
+/// The report holds numbers and three fixed words, never a byte of the body or of the screen
+/// the Enter was looked at on: both hold a marker, and the screen's look is made.
+#[test]
+fn a_paste_report_holds_no_byte_of_the_body_or_the_screen() {
+    let key = PaneKey::new("marked", 1);
+    let rig = Rig::new(MOST_300);
+    let screen = Arc::new(crate::screen::PaneScreen::new(10, 60));
+    screen.feed(b"MARKER-SCREEN-TEXT\r\n$ ");
+    *rig.writer.screen.lock().expect("the screen") = Some(Arc::clone(&screen));
+    rig.window_showing(&key, None, printing_from(0, 20), false);
+    let report = rig
+        .arbiter
+        .write_paste_via(
+            rig.writer.as_ref(),
+            &key,
+            Paste {
+                body: b"MARKER-SECRET-BODY-TEXT",
+                at: None,
+                read_empty: None,
+                clear_first: None,
+            },
+        )
+        .expect("write paste");
+    assert_eq!(
+        report.box_changed,
+        Some(false),
+        "the screen was looked at, and drew nothing between"
+    );
+    let wire = serde_json::to_value(report).expect("the report");
+    let fields = wire.as_object().expect("an object");
+    let mut names: Vec<&str> = fields.keys().map(String::as_str).collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "boxChanged",
+            "bytes",
+            "enter",
+            "firstPrintMs",
+            "pendingMs",
+            "printed",
+            "printedWhileWritten",
+            "quietMs",
+            "read",
+            "waitedMs"
+        ]
+    );
+    for (name, value) in fields {
+        assert!(
+            value.is_number()
+                || value.is_boolean()
+                || value.is_null()
+                || matches!(value.as_str(), Some("echo" | "cap" | "overdue")),
+            "{name}: {value}"
+        );
+    }
+    assert!(!wire.to_string().contains("MARKER"));
+}
+
+/// Where the screen's lock is held by a feed or a snapshot as the Enter goes, the Enter does not
+/// wait for it: it goes at its cap and the report says it did not look.
+#[test]
+fn an_enter_does_not_wait_for_a_screen_held_and_reports_no_look() {
+    let key = PaneKey::new("held-screen", 1);
+    let rig = Rig::new(MOST_300);
+    let screen = Arc::new(crate::screen::PaneScreen::new(10, 60));
+    *rig.writer.screen.lock().expect("the screen") = Some(Arc::clone(&screen));
+    rig.window_showing(&key, None, printing_from(0, 0), false);
+    // The screen's lock is held by a feed as the Enter looks (the real lock's refusal is
+    // `screen::tests::a_look_that_must_not_wait_leaves_a_held_screen`).
+    rig.writer.screen_busy.store(true, Ordering::SeqCst);
+    let report = rig.arbiter.write_paste_via(
+        rig.writer.as_ref(),
+        &key,
+        Paste {
+            body: b"body",
+            at: None,
+            read_empty: None,
+            clear_first: None,
+        },
+    );
+    let report = report.expect("the Enter went with the screen held");
+    assert_eq!(report.box_changed, None, "{report:?}");
+}
+
+/// An Enter that went overdue (the window had not drawn what it read by its cap) reports no
+/// look, whatever the screen shows: the look is made only where the window is current.
+#[test]
+fn an_overdue_enter_reports_no_look() {
+    let key = PaneKey::new("overdue-look", 1);
+    let rig = Rig::new(MOST_300);
+    let screen = Arc::new(crate::screen::PaneScreen::new(10, 60));
+    *rig.writer.screen.lock().expect("the screen") = Some(Arc::clone(&screen));
+    rig.window_showing(&key, None, printing_from(0, 0), false);
+    // The window read bytes its screen never drew: it is not current at its cap.
+    let output = rig
+        .writer
+        .window
+        .lock()
+        .expect("the window")
+        .as_ref()
+        .map(|(output, _, _)| Arc::clone(output.counts()))
+        .expect("the window");
+    output.took(10);
+    let report = rig
+        .arbiter
+        .write_paste_via(
+            rig.writer.as_ref(),
+            &key,
+            Paste {
+                body: b"body",
+                at: None,
+                read_empty: None,
+                clear_first: None,
+            },
+        )
+        .expect("the Enter went");
+    assert_eq!(report.enter, EnterReason::Overdue, "{report:?}");
+    assert_eq!(report.box_changed, None, "{report:?}");
 }

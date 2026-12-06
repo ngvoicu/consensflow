@@ -4,6 +4,7 @@
 //! own record decides rather than a blind second send.
 
 use cf_base::js;
+use cf_proto::panes::PasteReport;
 use serde_json::Value;
 
 use crate::contract::Admission;
@@ -18,6 +19,9 @@ pub struct Sent {
     /// The channel's own words for what went wrong, then its code for it.
     pub cause: Option<String>,
     pub error: Option<String>,
+    /// How the paste went, as the pane host saw it; none from a channel that is no paste and
+    /// from a host older than the report, and none where the report is one this reads not.
+    pub paste: Option<PasteReport>,
 }
 
 impl Sent {
@@ -34,6 +38,9 @@ impl Sent {
             refused: reply.get("admitted") == Some(&Value::Bool(false)),
             cause: text("cause"),
             error: text("error"),
+            paste: reply
+                .get("paste")
+                .and_then(|report| serde_json::from_value(report.clone()).ok()),
         }
     }
 }
@@ -43,7 +50,10 @@ impl Sent {
 /// harness's own queue.
 pub(crate) fn admission(sent: &Sent, refusal: &str, queued: bool) -> Admission {
     if sent.ok {
-        return Admission::Admitted { queued };
+        return Admission::Admitted {
+            queued,
+            paste: sent.paste,
+        };
     }
     let reason = sent
         .cause
@@ -58,7 +68,10 @@ pub(crate) fn admission(sent: &Sent, refusal: &str, queued: bool) -> Admission {
         }
         Admission::Refused { reason }
     } else {
-        Admission::Uncertain { reason }
+        Admission::Uncertain {
+            reason,
+            paste: sent.paste,
+        }
     }
 }
 

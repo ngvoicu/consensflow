@@ -403,7 +403,7 @@ impl Window for FakeWindow {
         let (launch, given) = (self.launch.clone(), text.to_owned());
         let taking: Taking<'a> = Box::new(move || {
             let admission = fake.take(&launch, &given);
-            if matches!(admission, Admission::Admitted { queued: false }) {
+            if matches!(admission, Admission::Admitted { queued: false, .. }) {
                 host.delivery_reported(pane);
             }
             admission
@@ -444,10 +444,10 @@ impl Window for FakeWindow {
                 Err(later) => later().await,
             };
             let written = match &outcome {
-                Ok(Admission::Admitted { queued: true }) => {
+                Ok(Admission::Admitted { queued: true, .. }) => {
                     json!({ "admitted": true, "queued": true })
                 }
-                Ok(Admission::Admitted { queued: false }) => json!({ "admitted": true }),
+                Ok(Admission::Admitted { queued: false, .. }) => json!({ "admitted": true }),
                 Ok(Admission::Refused { reason }) => json!({ "admitted": false, "reason": reason }),
                 // No Node fake was ever busy: said as its refusals were, and why.
                 Ok(Admission::Busy { reason }) => {
@@ -457,7 +457,7 @@ impl Window for FakeWindow {
                 Ok(Admission::LookAgain { reason }) => {
                     json!({ "admitted": false, "lookAgain": true, "reason": reason })
                 }
-                Ok(Admission::Uncertain { reason }) => {
+                Ok(Admission::Uncertain { reason, .. }) => {
                     json!({ "admitted": null, "reason": reason })
                 }
                 Err(error) => json!({ "$error": { "message": error } }),
@@ -528,6 +528,10 @@ impl Window for FakeWindow {
     /// Not written down, as `took` is not.
     fn held(&self) -> bool {
         self.fake.of_launch(&self.launch, |agent| agent.held)
+    }
+
+    fn sent_once(&self) -> bool {
+        self.fake.of_launch(&self.launch, |agent| agent.sent_once)
     }
 
     /// What the agent says its harness keeps running; not written down, as no Node

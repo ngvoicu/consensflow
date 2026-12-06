@@ -761,7 +761,12 @@ fn a_pasted_message_quoting_a_gone_models_words_on_screen_is_no_refusal_of_its_w
     context.close_project(project.id).unwrap();
     // Handed over, and gone before its record shows it.
     *context.adapter.deliver.borrow_mut() = Some(Rc::new(|_| {
-        Box::pin(async { Ok(cf_harness::contract::Admission::Admitted { queued: false }) })
+        Box::pin(async {
+            Ok(cf_harness::contract::Admission::Admitted {
+                queued: false,
+                paste: None,
+            })
+        })
     }));
     let body = "Pi said: Error: Unknown model: 'claude-opus-5'. Why?";
     let note = context.note_from_consensflow(project.id, "chief", body);

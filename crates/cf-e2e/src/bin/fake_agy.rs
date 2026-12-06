@@ -324,10 +324,20 @@ fn main() {
     agy.hidden = late.is_some();
     agy.draw(REST, "");
 
+    // `FAKE_AGY_STALL_FIRST_INPUT_MS` is a window stopped as the first of its input comes (a
+    // SIGSTOP of agy, T-2591): it reads nothing and draws nothing for that long, then reads on, and
+    // the rest of what was written waits in the terminal.
+    let stall = std::env::var("FAKE_AGY_STALL_FIRST_INPUT_MS")
+        .ok()
+        .and_then(|ms| ms.parse::<u64>().ok());
     let (keys, input) = mpsc::channel::<u8>();
     thread::spawn(move || {
         let mut byte = [0_u8; 1];
+        let mut stall = stall;
         while std::io::stdin().read(&mut byte).is_ok_and(|read| read == 1) {
+            if let Some(ms) = stall.take() {
+                thread::sleep(Duration::from_millis(ms));
+            }
             if keys.send(byte[0]).is_err() {
                 break;
             }

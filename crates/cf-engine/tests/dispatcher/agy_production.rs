@@ -253,6 +253,280 @@ fn field_a_completed_handoff_read_does_not_depend_on_a_later_pane_snapshot() {
     assert_eq!(c.message(first.id).state, "read");
 }
 
+/// The pane host says how a paste went (T-2591): the Enter at the cap and nothing printed after
+/// it. A hand-over the record never shows says so in the trace, the ledger and the warning, and
+/// one look at the window after the arrival limit writes nothing to it: one paste, one Enter.
+#[test]
+fn a_hand_over_nothing_echoed_is_traced_and_told_with_its_cause() {
+    use cf_proto::panes::EnterReason;
+    use cf_proto::trace::{Traced, WindowEvent};
+
+    let home = Home::opened(1);
+    let c = engine(&home);
+    snap(&c, rows(""));
+    let project = agy_chief(&c, home.path());
+    passes(&c, 3);
+    let pastes = pastes_of(&c);
+    let report = json!({
+        "bytes": 603, "enter": "cap", "waitedMs": 2003, "pendingMs": 0,
+        "printedWhileWritten": 0, "printed": 0, "firstPrintMs": null, "quietMs": 2003,
+        "boxChanged": false, "read": 1000
+    });
+    *c.host.paste_report.borrow_mut() = Some(report.clone());
+    let first = c.note_from_consensflow(project, "chief", "first note");
+    passes(&c, 3);
+    let pasted: Vec<_> = c
+        .trace
+        .lines
+        .borrow()
+        .iter()
+        .filter_map(|line| match &line.what {
+            Traced::Window {
+                event: WindowEvent::Pasted { message, paste },
+                ..
+            } => Some((*message, *paste)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(pasted.len(), 1, "{pasted:?}");
+    assert_eq!(pasted[0].0, first.id);
+    assert_eq!(pasted[0].1.enter, EnterReason::Cap);
+    assert_eq!(pasted[0].1.printed, 0);
+    // The ledger keeps it in the hand-over's event, which still says the message.
+    let handed: Value = serde_json::from_str(
+        &c.ledger
+            .borrow()
+            .sqlite()
+            .query_row(
+                "SELECT data FROM event WHERE kind = 'delivery.handed'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(handed["message"], json!(first.id));
+    assert_eq!(handed["paste"], report);
+    assert!(c.ledger.borrow().handed_once(first.id).unwrap());
+    // Past the arrival limit the one look is taken: the window printed nothing since.
+    c.host
+        .set_snapshot(json!({"bottom": rows(""), "typed": 0, "unsent": false,
+        "pasteInFlight": false, "quietMs": 90000, "screenQuietMs": 90000,
+        "outputQuietMs": 90000, "outputRead": 1000, "pasteQuietMs": 80000}));
+    let asked = c.host.requests().len();
+    c.advance(70_000);
+    passes(&c, 4);
+    let unseen: Vec<_> = c
+        .trace
+        .lines
+        .borrow()
+        .iter()
+        .filter_map(|line| match &line.what {
+            Traced::Window {
+                event: event @ WindowEvent::Unseen { .. },
+                ..
+            } => Some(event.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(unseen.len(), 1, "{unseen:?}");
+    let WindowEvent::Unseen {
+        message,
+        printed_since,
+        output_quiet_ms,
+        paste_quiet_ms,
+        box_shown,
+        ..
+    } = &unseen[0]
+    else {
+        unreachable!()
+    };
+    assert_eq!(*message, first.id);
+    assert_eq!(*printed_since, Some(0));
+    assert_eq!(*output_quiet_ms, Some(90_000));
+    assert_eq!(*paste_quiet_ms, Some(80_000));
+    assert_eq!(*box_shown, Some(true));
+    let warned = c.log.warnings.borrow().clone();
+    assert!(
+        warned.iter().any(|line| {
+            line.contains(&format!("m-{} was handed over once", first.id))
+                && line.ends_with(
+                    "(Enter at the cap; the window printed nothing during or after the paste)",
+                )
+        }),
+        "{warned:?}"
+    );
+    assert!(
+        warned.iter().any(|line| line
+            == &format!(
+                "m-{}'s window, looked at once: nothing since the paste",
+                first.id
+            )),
+        "{warned:?}"
+    );
+    // One snapshot after the hand-over's, and no other.
+    let snapshots = c.host.requests()[asked..]
+        .iter()
+        .filter(|(op, _)| op == "pane.snapshot")
+        .count();
+    assert_eq!(snapshots, 1, "exactly the one look at the window");
+    // The look writes nothing to the window: only snapshots after the hand-over.
+    let later: Vec<String> = c.host.requests()[asked..]
+        .iter()
+        .map(|(op, _)| op.clone())
+        .filter(|op| op == "pane.write_paste" || op == "pane.input" || op == "pane.enter")
+        .collect();
+    assert!(later.is_empty(), "{later:?}");
+    assert_eq!(pastes.borrow().len(), 1);
+    assert_eq!(enters(&c), 0);
+}
+
+/// The one look is traced for a host older than the report too, with what the look alone says;
+/// and it is made off the participant's step: a snapshot that never answers holds no delivery.
+#[test]
+fn an_older_hosts_hand_over_is_looked_at_once_and_a_stalled_look_holds_nothing() {
+    use cf_proto::trace::{Traced, WindowEvent};
+
+    let home = Home::opened(1);
+    let c = engine(&home);
+    snap(&c, rows(""));
+    let project = agy_chief(&c, home.path());
+    passes(&c, 3);
+    let pastes = pastes_of(&c);
+    // No `paste` in the host's answer: an older host.
+    *c.host.paste_report.borrow_mut() = None;
+    let first = c.note_from_consensflow(project, "chief", "first note");
+    passes(&c, 3);
+    assert!(c.ledger.borrow().handed_once(first.id).unwrap());
+    // The first snapshot after the arrival limit never answers.
+    let taken = std::cell::Cell::new(false);
+    let stalled = c.host.request_holds.hold(move |args| {
+        let hold = args[0] == "pane.snapshot" && args[1].get("bottom").is_some() && !taken.get();
+        if hold {
+            taken.set(true);
+        }
+        hold
+    });
+    c.advance(70_000);
+    passes(&c, 4);
+    let unseen: Vec<_> = c
+        .trace
+        .lines
+        .borrow()
+        .iter()
+        .filter_map(|line| match &line.what {
+            Traced::Window {
+                event: event @ WindowEvent::Unseen { .. },
+                ..
+            } => Some(event.clone()),
+            _ => None,
+        })
+        .collect();
+    // The look is asked and not yet answered: the delivery goes on all the same.
+    assert!(unseen.is_empty(), "{unseen:?}");
+    let warned = c.log.warnings.borrow().clone();
+    assert!(
+        warned
+            .iter()
+            .any(|line| line.contains(&format!("m-{} was handed over once", first.id))),
+        "{warned:?}"
+    );
+    let chief = c.id(project, "chief");
+    c.ledger
+        .borrow_mut()
+        .receive_read(
+            chief,
+            &[first.id],
+            cf_ledger::Read::Inbox,
+            &cf_proto::cf_word::CfWord::bare(),
+        )
+        .unwrap();
+    let second = c.note_from_consensflow(project, "chief", "second note");
+    passes(&c, 6);
+    assert_eq!(c.message(first.id).state, "read");
+    assert_eq!(
+        c.message(second.id).state,
+        "delivering",
+        "the stalled look held up the next delivery"
+    );
+    assert_eq!(pastes.borrow().len(), 2);
+    // Answered at last, the look is traced with what it alone says: the host sent no report.
+    stalled.open();
+    passes(&c, 2);
+    let unseen: Vec<_> = c
+        .trace
+        .lines
+        .borrow()
+        .iter()
+        .filter_map(|line| match &line.what {
+            Traced::Window {
+                event:
+                    WindowEvent::Unseen {
+                        message,
+                        printed_since,
+                        box_shown,
+                        ..
+                    },
+                ..
+            } => Some((*message, *printed_since, *box_shown)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(unseen, [(first.id, None, Some(true))]);
+}
+
+/// A project deleted while the one look at its window is pending leaves nothing behind: the
+/// look, answered after the purge, traces no `delivery.unseen`.
+#[test]
+fn a_look_answered_after_its_project_was_deleted_traces_nothing() {
+    use cf_proto::trace::{Traced, WindowEvent};
+
+    let home = Home::opened(1);
+    let c = engine(&home);
+    snap(&c, rows(""));
+    let project = agy_chief(&c, home.path());
+    passes(&c, 3);
+    *c.host.paste_report.borrow_mut() = None;
+    let first = c.note_from_consensflow(project, "chief", "first note");
+    passes(&c, 3);
+    assert!(c.ledger.borrow().handed_once(first.id).unwrap());
+    let taken = std::cell::Cell::new(false);
+    let stalled = c.host.request_holds.hold(move |args| {
+        let hold = args[0] == "pane.snapshot" && args[1].get("bottom").is_some() && !taken.get();
+        if hold {
+            taken.set(true);
+        }
+        hold
+    });
+    c.advance(70_000);
+    passes(&c, 4);
+    c.close_project(project).unwrap();
+    c.delete_project(project).unwrap();
+    stalled.open();
+    passes(&c, 3);
+    let unseen = c
+        .trace
+        .lines
+        .borrow()
+        .iter()
+        .filter(|line| {
+            matches!(
+                &line.what,
+                Traced::Window {
+                    event: WindowEvent::Unseen { .. },
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!(unseen, 0);
+    let warned = c.log.warnings.borrow().clone();
+    assert!(
+        !warned.iter().any(|line| line.contains("looked at once")),
+        "{warned:?}"
+    );
+}
+
 #[test]
 fn field_an_uncertain_handoff_stays_held_after_an_inbox_read() {
     let home = Home::opened(1);

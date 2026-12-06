@@ -68,7 +68,10 @@ fn a_torn_line_of_its_wire_log_before_the_session_s_line_neither_stops_the_launc
     });
     assert_eq!(
         finished(window.deliver(&host, &pane(), "hi")).unwrap(),
-        Admission::Admitted { queued: false }
+        Admission::Admitted {
+            queued: false,
+            paste: None
+        }
     );
 }
 
@@ -140,7 +143,13 @@ fn pastes_only_into_the_conversation_it_knows_and_never_into_what_the_human_has_
         "nothing reached the pane"
     );
     home.selects("mild-coin");
-    assert_eq!(deliver("hi"), Admission::Admitted { queued: false });
+    assert_eq!(
+        deliver("hi"),
+        Admission::Admitted {
+            queued: false,
+            paste: None
+        }
+    );
     let pasted = host.asked.borrow().last().unwrap().clone();
     assert_eq!(
         (pasted.0.as_str(), &pasted.1["body"]),
@@ -210,7 +219,10 @@ fn a_window_whose_input_box_shows_its_hint_takes_the_paste_over_keys_left_in_its
     assert_eq!(ready(), Ok(Readiness::Ready));
     assert_eq!(
         finished(window.deliver(&host, &pane(), "hi")),
-        Ok(Admission::Admitted { queued: false })
+        Ok(Admission::Admitted {
+            queued: false,
+            paste: None
+        })
     );
     let pasted = host.asked.borrow().last().unwrap().clone();
     assert_eq!(pasted.0, "pane.write_paste");
@@ -314,7 +326,10 @@ fn on_windows_the_console_drops_a_pastes_non_ascii_marks_so_they_go_in_ascii() {
     let text = "[ConsensFlow m-3 · T-1 · answer from @chief]\nblue — not “red” → done…";
     assert_eq!(
         finished(window.deliver(&host, &pane(), text)),
-        Ok(Admission::Admitted { queued: false })
+        Ok(Admission::Admitted {
+            queued: false,
+            paste: None
+        })
     );
     assert_eq!(
         host.asked.borrow().last().unwrap().1["body"],

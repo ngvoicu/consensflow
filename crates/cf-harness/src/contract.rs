@@ -16,7 +16,7 @@ use std::time::Duration;
 use cf_base::startup::StartFailure;
 use cf_proto::agents::Harness;
 use cf_proto::models::ModelListing;
-use cf_proto::panes::{HumanInput, Servers, SilentPaste};
+use cf_proto::panes::{HumanInput, PasteReport, Servers, SilentPaste};
 use cf_proto::specs::Variant;
 use serde_json::Value;
 
@@ -779,6 +779,11 @@ pub trait Window {
     ) -> Work<'a, Option<String>> {
         Box::pin(async { None })
     }
+    /// Whether `look` shows the window's input box, where the harness reads one: recorded with
+    /// the look that licensed a paste (`boxShown`) and gating nothing; none where it reads none.
+    fn shows_box(&self, _look: &Look) -> Option<bool> {
+        None
+    }
     /// What the pane host said of the human's input into the window at its last
     /// [`Window::ready`], for the trace of a delivery that look held; none where that look
     /// read no snapshot of the pane, or the harness's reads none.
@@ -1127,6 +1132,8 @@ pub enum Admission {
     /// Handed over; `queued` where the harness's own queue took it.
     Admitted {
         queued: bool,
+        /// How the paste went, where the pane host said ([`PasteReport`]).
+        paste: Option<PasteReport>,
     },
     Refused {
         reason: String,
@@ -1145,6 +1152,8 @@ pub enum Admission {
     },
     Uncertain {
         reason: String,
+        /// How the paste went, where it went in and only the Enter failed.
+        paste: Option<PasteReport>,
     },
 }
 

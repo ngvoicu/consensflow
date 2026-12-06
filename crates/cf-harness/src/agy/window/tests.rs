@@ -524,7 +524,7 @@ fn a_message_the_record_holds_is_never_pasted_again() {
     let licence = go();
     let held = finished(window.deliver_on(&host, &pane(), &brief(4), Some(&licence))).unwrap();
     assert!(
-        matches!(held, Admission::Admitted { queued: false }),
+        matches!(held, Admission::Admitted { queued: false, .. }),
         "{held:?}"
     );
     assert!(host.take_asked().is_empty(), "nothing was written");

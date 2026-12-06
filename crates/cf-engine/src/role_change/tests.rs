@@ -971,6 +971,7 @@ fn a_displaced_message_that_rides_in_the_paste_of_another_is_not_begun_and_its_l
         turned: false,
         entered_again: false,
         receipt_told: false,
+        pasted: None,
         carried: Vec::new(),
         session: None,
         owed: None,

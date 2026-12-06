@@ -247,6 +247,7 @@ fn tries_an_uncertain_handover_again_once_its_arrival_window_passes_with_no_sign
             if uncertain {
                 return Ok(Admission::Uncertain {
                     reason: "the plugin did not answer".to_owned(),
+                    paste: None,
                 });
             }
             Ok(taking())

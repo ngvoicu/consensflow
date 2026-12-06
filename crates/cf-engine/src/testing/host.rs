@@ -50,6 +50,9 @@ pub struct FakeHost {
     pub refuse_pastes: Cell<bool>,
     /// The host cannot tell whether a paste reached the pane.
     pub uncertain_pastes: Cell<bool>,
+    /// How a paste that went in is said to have gone (`paste` in the host's answer): a report
+    /// as the pane host sends one.
+    pub paste_report: RefCell<Option<Value>>,
     /// An open waits for this gate.
     pub hold: RefCell<Option<Gate>>,
     /// The window of this handle exits as the next open is answered: the
@@ -261,6 +264,11 @@ impl FakeHost {
             .count()
     }
 
+    /// Every request made of the host, in order: its operation and its body.
+    pub fn requests(&self) -> Vec<(String, Value)> {
+        self.requests.borrow().clone()
+    }
+
     /// What was typed into panes, in order: the body of each `pane.input`, and each `pane.enter`
     /// (an Enter of a delivery, which the engine presses on a look) as the key it is.
     pub fn inputs(&self) -> Vec<Value> {
@@ -372,6 +380,11 @@ impl FakeHost {
         }
         if uncertain {
             answer.insert("admitted".to_owned(), Value::Null);
+        }
+        if op == "pane.write_paste" && !refused && !uncertain {
+            if let Some(report) = self.paste_report.borrow().clone() {
+                answer.insert("paste".to_owned(), report);
+            }
         }
         if op == "pane.snapshot" {
             answer.extend(self.snapshot.borrow().clone());

@@ -336,6 +336,54 @@ fn a_first_message_pasted_once_up_that_its_record_never_shows_is_pressed_enter_f
     context.close();
 }
 
+/// A first message pasted once up that its record never shows keeps the look that licensed it:
+/// the one look made later says whether the box changed since (T-2591).
+#[test]
+fn a_first_messages_late_look_knows_the_box_it_was_pasted_into() {
+    let context = delivered();
+    let (_, brief) = briefed(&context);
+    *context.host.paste_report.borrow_mut() = Some(json!({
+        "bytes": 603, "enter": "cap", "waitedMs": 2003, "pendingMs": 0,
+        "printedWhileWritten": 0, "printed": 0, "firstPrintMs": null, "quietMs": 2003,
+        "boxChanged": null, "read": 1000
+    }));
+    context.pass().unwrap();
+    context.settle();
+    context.adapter.with("zeus", |agent| {
+        agent.arrive = false;
+        agent.sent_once = true;
+    });
+    passes(&context, 2);
+    assert_eq!(times_handed(&context, SEAM, brief), 1);
+    context.advance(70_000);
+    passes(&context, 3);
+    let unseen: Vec<_> = context
+        .trace
+        .lines
+        .borrow()
+        .iter()
+        .filter_map(|line| match &line.what {
+            Traced::Window {
+                event:
+                    WindowEvent::Unseen {
+                        message,
+                        box_changed,
+                        ..
+                    },
+                ..
+            } => Some((*message, *box_changed)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(unseen.len(), 1, "{unseen:?}");
+    assert_eq!(
+        unseen[0].1,
+        Some(false),
+        "the look that licensed it was kept"
+    );
+    context.close();
+}
+
 #[test]
 fn a_first_message_whose_project_closes_while_its_window_takes_it_is_given_back_and_goes_in_once_after_the_resume(
 ) {
@@ -1605,6 +1653,7 @@ fn a_first_briefs_uncertain_codex_handover_is_recorded_without_its_text() {
         Box::pin(async {
             Ok(Admission::Uncertain {
                 reason: r#"codex-diagnostic:{"kind":"rpc-error","method":"thread/queue/add","code":-32600,"elapsedMs":7}"#.to_owned(),
+                paste: None,
             })
         })
     }));

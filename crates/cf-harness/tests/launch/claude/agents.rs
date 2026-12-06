@@ -166,7 +166,10 @@ fn a_message_is_pasted_into_a_window_busy_with_its_agents_as_into_any_at_rest() 
     );
     assert_eq!(
         finished(window.deliver(&host, &pane, "Result of T-2")),
-        Ok(Admission::Admitted { queued: false })
+        Ok(Admission::Admitted {
+            queued: false,
+            paste: None
+        })
     );
 }
 

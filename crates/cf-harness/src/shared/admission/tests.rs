@@ -11,14 +11,14 @@ use super::*;
 /// An outcome as Node wrote it.
 fn written(admission: &Admission) -> Value {
     match admission {
-        Admission::Admitted { queued: false } => json!({ "admitted": true }),
-        Admission::Admitted { queued: true } => json!({ "admitted": true, "queued": true }),
+        Admission::Admitted { queued: false, .. } => json!({ "admitted": true }),
+        Admission::Admitted { queued: true, .. } => json!({ "admitted": true, "queued": true }),
         Admission::Refused { reason } => json!({ "admitted": false, "reason": reason }),
         Admission::Busy { reason } => json!({ "admitted": false, "busy": true, "reason": reason }),
         Admission::LookAgain { reason } => {
             json!({ "admitted": false, "lookAgain": true, "reason": reason })
         }
-        Admission::Uncertain { reason } => json!({ "admitted": null, "reason": reason }),
+        Admission::Uncertain { reason, .. } => json!({ "admitted": null, "reason": reason }),
     }
 }
 
@@ -59,10 +59,14 @@ fn reads_a_refusal_only_where_the_channel_says_nothing_reached_the_harness() {
     };
     let uncertain = |reason: &str| Admission::Uncertain {
         reason: reason.to_owned(),
+        paste: None,
     };
     assert_eq!(
         read(json!({ "ok": true, "admitted": true })),
-        Admission::Admitted { queued: false }
+        Admission::Admitted {
+            queued: false,
+            paste: None
+        }
     );
     let stale = json!({
         "ok": false, "admitted": false, "bytesWritten": 0, "error": "stale-generation", "cause": "gone",
@@ -110,4 +114,46 @@ fn a_reason_that_is_not_words_is_written_as_a_template_writes_it() {
         refused(""),
         "null is none, and an empty word is a word, as `??` took them"
     );
+}
+
+/// A pane host's report of how the paste went (T-2591) is read from its answer, and carried by
+/// the outcome; an older host sends none, and a report this reads not is no failure of the paste.
+#[test]
+fn reads_the_paste_report_of_a_host_and_none_of_an_older_one() {
+    let report = json!({
+        "bytes": 603, "enter": "cap", "waitedMs": 2003, "pendingMs": 0,
+        "printedWhileWritten": 0, "printed": 0, "firstPrintMs": null,
+        "quietMs": 2003, "boxChanged": false, "read": 48213377,
+    });
+    let sent = Sent::from_reply(&json!({ "ok": true, "paste": report }));
+    let paste = sent.paste.expect("the report");
+    assert_eq!(paste.enter, cf_proto::panes::EnterReason::Cap);
+    assert_eq!(paste.waited_ms, 2003);
+    assert!(paste.entered);
+    assert_eq!(
+        admission(
+            &Sent::from_reply(&json!({ "ok": true, "paste": report })),
+            "no",
+            false
+        ),
+        Admission::Admitted {
+            queued: false,
+            paste: Some(paste)
+        }
+    );
+    // The Enter's write failed after the paste went in: uncertain, and the report with it.
+    let mut failed = report.clone();
+    failed["entered"] = json!(false);
+    let reply = json!({ "ok": false, "admitted": null, "error": "uncertain", "cause": "x", "paste": failed });
+    assert!(matches!(
+        admission(&Sent::from_reply(&reply), "no", false),
+        Admission::Uncertain { paste: Some(paste), .. } if !paste.entered
+    ));
+    // An older host: none, and the answer reads as it did.
+    assert_eq!(Sent::from_reply(&json!({ "ok": true })).paste, None);
+    // A report with a word this does not know is none, and the paste is still admitted.
+    let mut unknown = report;
+    unknown["body"] = json!("x");
+    let sent = Sent::from_reply(&json!({ "ok": true, "paste": unknown }));
+    assert!(sent.ok && sent.paste.is_none());
 }

@@ -453,14 +453,14 @@ fn readiness(readiness: &Readiness) -> Value {
 /// What became of a delivery, as Node's `admission` wrote it.
 fn admission(admission: &Admission) -> Value {
     match admission {
-        Admission::Admitted { queued: false } => json!({ "admitted": true }),
-        Admission::Admitted { queued: true } => json!({ "admitted": true, "queued": true }),
+        Admission::Admitted { queued: false, .. } => json!({ "admitted": true }),
+        Admission::Admitted { queued: true, .. } => json!({ "admitted": true, "queued": true }),
         Admission::Refused { reason } => json!({ "admitted": false, "reason": reason }),
         Admission::Busy { reason } => json!({ "admitted": false, "busy": true, "reason": reason }),
         Admission::LookAgain { reason } => {
             json!({ "admitted": false, "lookAgain": true, "reason": reason })
         }
-        Admission::Uncertain { reason } => json!({ "admitted": null, "reason": reason }),
+        Admission::Uncertain { reason, .. } => json!({ "admitted": null, "reason": reason }),
     }
 }
 

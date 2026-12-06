@@ -155,6 +155,7 @@ impl Answer {
             refused: self.admitted == Some(false),
             cause: self.cause.clone(),
             error: self.error.clone(),
+            paste: None,
         }
     }
 }

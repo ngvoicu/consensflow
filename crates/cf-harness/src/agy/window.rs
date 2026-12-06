@@ -421,6 +421,10 @@ impl Window for AgyWindow {
         self.input.borrow().clone()
     }
 
+    fn shows_box(&self, look: &Look) -> Option<bool> {
+        Some(shows_box(look.lines()))
+    }
+
     fn deliver_on<'a>(
         &'a self,
         host: &'a dyn PaneHost,
@@ -449,7 +453,10 @@ impl Window for AgyWindow {
             let session = self.session.borrow().clone();
             if let Some(session) = session {
                 if self.record_holds(&session, text).await {
-                    return Ok(Admission::Admitted { queued: false });
+                    return Ok(Admission::Admitted {
+                        queued: false,
+                        paste: None,
+                    });
                 }
             }
             let licence = licence.ok_or("a window that takes pastes was given no licence")?;

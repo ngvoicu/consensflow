@@ -235,7 +235,13 @@ fn a_window_read_at_rest_by_the_turn_the_quit_cut_is_pasted_into_with_no_key_bef
         },
         "Go on",
     ));
-    assert_eq!(sent, Ok(Admission::Admitted { queued: false }));
+    assert_eq!(
+        sent,
+        Ok(Admission::Admitted {
+            queued: false,
+            paste: None
+        })
+    );
     let asked: Vec<(String, Value)> = host
         .asked
         .borrow()

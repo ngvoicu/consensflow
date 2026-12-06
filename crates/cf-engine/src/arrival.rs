@@ -104,6 +104,7 @@ use crate::runtime::{begin, returning};
 use crate::seams::EngineError;
 use crate::shown::Shown;
 use crate::trust::Trusting;
+use crate::windows::pane_body_drawn;
 
 /// How long a read of the window may take and still say what the window does now:
 /// a pane host answers a snapshot at once, so one that took longer stalled, and what
@@ -234,7 +235,7 @@ impl Dispatcher {
         // A window that is handed a message once is waited on for its record alone: never
         // pasted again, and never pressed Enter for again (T-1906).
         if delivering.owed.is_none() && self.sent_once(record) {
-            return self.wait_for_receipt(record, observed, &delivering);
+            return self.wait_for_receipt(record, observed, &delivering).await;
         }
         if delivering.launch {
             // A first message waits as long as its window asks one of the questions its
@@ -908,9 +909,9 @@ impl Dispatcher {
     /// look before this one asked), and until then it is neither pasted again nor pressed Enter
     /// for. Once the arrival window has passed with no receipt, whoever gave the task is told
     /// once; the message stays on its way, held, as a record that is late is.
-    fn wait_for_receipt(
-        &self,
-        record: &Record,
+    async fn wait_for_receipt(
+        self: &Rc<Self>,
+        record: &Rc<Record>,
         observed: &Observed,
         delivering: &Delivering,
     ) -> Result<(), EngineError> {
@@ -958,14 +959,97 @@ impl Dispatcher {
             {
                 delivering.receipt_told = true;
             }
+            // How the paste went, in the host's own numbers, in the warning's last words.
+            let how = delivering
+                .pasted
+                .as_ref()
+                .and_then(|pasted| pasted.report.as_ref())
+                .map_or_else(String::new, |report| format!(" ({})", report.how_it_went()));
             self.seams.log.warn(&format!(
-                "m-{} was handed over once and its window's record never showed it in {} s: it is held, and not pasted or entered again",
+                "m-{} was handed over once and its window's record never showed it in {} s: it is held, and not pasted or entered again{}",
                 message.id,
-                self.seams.limits.arrival_ms / 1000
+                self.seams.limits.arrival_ms / 1000,
+                how
             ));
+            // One look at the window, written to nothing in it, made off this step: what it
+            // printed since the paste and whether its box changed, said in the trace. A host
+            // that stalls on it holds no delivery.
+            if delivering.pasted.is_some() {
+                let (this, held, delivering) =
+                    (Rc::clone(self), Rc::clone(record), delivering.clone());
+                drop(
+                    crate::runtime::begin(&*self.seams.spawn, async move {
+                        this.look_unseen(&held, &delivering).await;
+                    })
+                    .await,
+                );
+            }
             self.changed();
         }
         Ok(())
+    }
+
+    /// The one look at the window of a message handed over once that its record never showed
+    /// (`delivery.unseen`): a `pane.snapshot`, which writes nothing to the window, traced with
+    /// what the paste's report and its licensing look say. A paste without a report (a host
+    /// older than it) is traced with what the look says alone. Said again in the log, in fixed
+    /// words, what the window printed since.
+    async fn look_unseen(&self, record: &Rc<Record>, delivering: &Delivering) {
+        let Some(pasted) = &delivering.pasted else {
+            return;
+        };
+        let pane = record.window.borrow().pane.clone();
+        let snapshot = match &pane {
+            Some(pane) => returning(
+                self.seams
+                    .host
+                    .request("pane.snapshot", pane_body_drawn(pane)),
+            )
+            .await
+            .ok(),
+            None => None,
+        };
+        // A project deleted while the look was pending: its purge is done, and nothing is
+        // traced or logged for it after.
+        if self.forgotten(record) {
+            return;
+        }
+        let count = |name: &str| {
+            snapshot
+                .as_ref()
+                .and_then(|snapshot| snapshot.get(name))
+                .and_then(Value::as_u64)
+        };
+        let printed_since = count("outputRead")
+            .zip(pasted.report.as_ref())
+            .map(|(read, report)| read.saturating_sub(report.read));
+        let box_changed = snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.get("seen"))
+            .and_then(Value::as_str)
+            .zip(pasted.seen.as_deref())
+            .map(|(now, then)| now != then);
+        let _ = self.trace_window(
+            record,
+            WindowEvent::Unseen {
+                message: delivering.message,
+                printed_since,
+                output_quiet_ms: count("outputQuietMs"),
+                screen_quiet_ms: count("screenQuietMs"),
+                paste_quiet_ms: count("pasteQuietMs"),
+                box_changed,
+                box_shown: pasted.box_shown,
+            },
+        );
+        let since = match printed_since {
+            Some(0) => "nothing since the paste",
+            Some(_) => "it printed since the paste",
+            None => return,
+        };
+        self.seams.log.warn(&format!(
+            "m-{}'s window, looked at once: {since}",
+            delivering.message
+        ));
     }
 
     /// A harness's own end of a turn that its record cannot tie to a message (agy's Stop whose
