@@ -1363,6 +1363,22 @@ impl Dispatcher {
                 .handed_once(message)
                 .unwrap_or(false)
         {
+            // A hand-over into a window its recipient has no more (an earlier process's, or a
+            // pane that ended) can write nothing more there: it is over, as the host's answer
+            // would say (T-2587). One into this same pane is left as it is.
+            let same_pane = self.handed_into.borrow().get(&message) == Some(pane);
+            if !same_pane
+                && self
+                    .seams
+                    .ledger
+                    .borrow_mut()
+                    .hand_over_ended(message)
+                    .map_err(|error| error.to_string())?
+            {
+                self.seams.log.warn(&format!(
+                    "m-{message} was handed into a window that has ended: its hand-over is over, and a whole read in its recipient's inbox can receive it"
+                ));
+            }
             self.seams.log.warn(&format!(
                 "m-{message} was handed to its window once already: it is not pasted again, and is waited for in the window's record"
             ));
@@ -1398,6 +1414,14 @@ impl Dispatcher {
                 .borrow_mut()
                 .note_handed_once(message, matches!(handed, Ok(Admission::Admitted { .. })))
                 .map_err(|error| error.to_string())?;
+            self.handed_into
+                .borrow_mut()
+                .insert(message, pane.clone());
+            if let Ok(Admission::Uncertain { reason }) = &handed {
+                self.seams.log.warn(&format!(
+                    "m-{message} was handed to its window once and the host's answer was uncertain ({reason}): it is held until the window's record shows it, or the window ends"
+                ));
+            }
         }
         handed
     }

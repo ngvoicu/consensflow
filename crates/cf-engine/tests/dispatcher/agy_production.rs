@@ -738,7 +738,7 @@ fn a_stop_tied_to_no_message_is_told_once_and_the_task_stays_working() {
         passes(&w.c, 3);
     }
     assert_eq!(w.outcome(), working());
-    let told = chief_notes(&w.c, w.project, "cannot tie");
+    let told = chief_notes(&w.c, w.project, "cannot tell whether");
     assert_eq!(told.len(), 1, "{told:?}");
     assert!(
         told[0].contains("T-1") && told[0].contains("cf task cancel"),
@@ -749,7 +749,7 @@ fn a_stop_tied_to_no_message_is_told_once_and_the_task_stays_working() {
     // A second unmatched Stop is told too, once.
     w.home.hook("Stop", "another thing");
     passes(&w.c, 3);
-    assert_eq!(chief_notes(&w.c, w.project, "cannot tie").len(), 2);
+    assert_eq!(chief_notes(&w.c, w.project, "cannot tell whether").len(), 2);
 }
 
 /// A brief whose paste never shows in the record: held, pasted once, the chief's one note names
@@ -1308,15 +1308,15 @@ fn one_unmatched_stop_is_told_once_across_later_turns_and_a_close_and_resume() {
     home.say(3, "An earlier answer.");
     home.hook("Stop", "[Pasted text from the earlier question]");
     passes(&c, 4);
-    assert_eq!(human_notes(&c, project, "cannot tie"), 1);
+    assert_eq!(human_notes(&c, project, "cannot tell whether"), 1);
     let warning = c
         .inbox(c.id(project, "human"))
         .into_iter()
-        .find(|m| m.body.contains("cannot tie"))
+        .find(|m| m.body.contains("cannot tell whether"))
         .unwrap()
         .body;
     assert!(!warning.contains("cf task cancel"), "{warning}");
-    assert!(warning.contains("cf inbox"), "{warning}");
+    assert!(warning.contains("\"go on\" is enough"), "{warning}");
     let writes = pastes_of(&c);
     home.user(4, "Thank you");
     home.say(5, "You are welcome");
@@ -1335,7 +1335,7 @@ fn one_unmatched_stop_is_told_once_across_later_turns_and_a_close_and_resume() {
         home.hook("Stop", &brief);
         passes(&c, 4);
     }
-    assert_eq!(human_notes(&c, project, "cannot tie"), 1);
+    assert_eq!(human_notes(&c, project, "cannot tell whether"), 1);
     // The project is closed and resumed: its window's record is a new one, which remembers none of
     // what was told, and the same stored Stop is not told again (the ledger holds the note).
     c.close_project(project).unwrap();
@@ -1355,7 +1355,7 @@ fn one_unmatched_stop_is_told_once_across_later_turns_and_a_close_and_resume() {
         c.advance(10_000);
         passes(&c, 2);
     }
-    assert_eq!(human_notes(&c, project, "cannot tie"), 1);
+    assert_eq!(human_notes(&c, project, "cannot tell whether"), 1);
     // That window is read: a Stop it has not seen is told.
     append(
         &Context::agy_events(home.path(), 2),
@@ -1368,7 +1368,7 @@ fn one_unmatched_stop_is_told_once_across_later_turns_and_a_close_and_resume() {
         c.advance(10_000);
         passes(&c, 2);
     }
-    assert_eq!(human_notes(&c, project, "cannot tie"), 2);
+    assert_eq!(human_notes(&c, project, "cannot tell whether"), 2);
 }
 
 /// T-1929, 18: a Stop that names no input counts as unmatched, and is told once.
@@ -1386,7 +1386,7 @@ fn a_stop_with_no_input_is_unmatched_and_told_once() {
         passes(&w.c, 1);
     }
     assert_eq!(w.outcome(), working());
-    assert_eq!(chief_notes(&w.c, w.project, "cannot tie").len(), 1);
+    assert_eq!(chief_notes(&w.c, w.project, "cannot tell whether").len(), 1);
 }
 
 /// T-1929, 18: the note offers nothing ConsensFlow refuses: the way on is the cancel and add.
@@ -1396,7 +1396,7 @@ fn the_unmatched_stop_note_offers_only_the_way_that_works() {
     w.home.say(3, "The total is seven.");
     w.home.hook("Stop", "[Pasted text #1 +40 lines]");
     assert_eq!(w.outcome(), working());
-    let notes = chief_notes(&w.c, w.project, "cannot tie");
+    let notes = chief_notes(&w.c, w.project, "cannot tell whether");
     assert_eq!(notes.len(), 1);
     assert!(notes[0].contains("cf task cancel") && notes[0].contains("cf task add"));
     assert!(!notes[0].contains("cf task finish"), "{}", notes[0]);
@@ -1569,9 +1569,9 @@ fn a_persons_line_answered_while_the_task_was_at_work_ends_its_turn_with_no_resu
     }
     assert_eq!(w.outcome(), working(), "no result, the task not finished");
     assert!(w.c.finish_task(w.project, 1, "chief").is_err());
-    let told = chief_notes(&w.c, w.project, "with no result");
+    let told = chief_notes(&w.c, w.project, "got no result in @zeus's window on T-1");
     assert_eq!(told.len(), 1, "{told:?}");
-    assert!(told[0].contains("cf task cancel"), "{}", told[0]);
+    assert!(told[0].contains("cf task cancel T-1"), "{}", told[0]);
 }
 
 /// 22: an agy chief's window typed in while a board turn is at work is at rest after the person's
@@ -1624,4 +1624,266 @@ fn a_held_delivery_to_an_agy_chief_tells_the_human_and_not_the_chief() {
         .filter(|m| m.kind == "note" && m.body.contains(&format!("m-{}", note.id)))
         .count();
     assert_eq!(human, 1);
+}
+
+// ---- T-2585: who is told of a turn ended with no result, or of a Stop tied to no message ----
+
+/// Every note in the project that names `about`, to anyone.
+fn notes_naming(c: &Context, project: i64, about: &str) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    for handle in ["human", "chief", "zeus"] {
+        let Some(id) = c
+            .project(project)
+            .participants
+            .iter()
+            .find(|each| each.handle == handle)
+            .map(|each| each.id)
+        else {
+            continue;
+        };
+        found.extend(
+            c.inbox(id)
+                .into_iter()
+                .filter(|m| m.kind == "note" && m.body.contains(about))
+                .map(|m| (handle.to_owned(), m.body)),
+        );
+    }
+    found
+}
+
+/// m-22450: an agy chief at work on its own step (`cf task add --self`), a line typed in its
+/// window answered: no result rests on the chief's turn, and nobody is told; a Stop tied to no
+/// message is the person's to see, never the chief's.
+#[test]
+fn field_a_chief_at_work_on_its_own_step_is_sent_no_note_of_its_own_window() {
+    let home = Home::opened(1);
+    let c = engine(&home);
+    snap(&c, rows(""));
+    let project = agy_chief(&c, home.path());
+    passes(&c, 4);
+    let writes = pastes_of(&c);
+    c.create_task(
+        project,
+        cf_ledger::NewTask {
+            from: "chief".to_owned(),
+            to: Some("chief".to_owned()),
+            body: "Check the parser".to_owned(),
+            ..cf_ledger::NewTask::default()
+        },
+    );
+    passes(&c, 4);
+    let brief = writes.borrow().last().unwrap().clone();
+    home.user(2, &brief);
+    home.say(3, "Checking.");
+    passes(&c, 3);
+    assert_eq!(c.task(project, 1).task.state, "working");
+    home.user(4, "A person's question");
+    home.say(5, "An answer.");
+    home.hook("Stop", "A person's question");
+    for _ in 0..4 {
+        c.advance(10_000);
+        passes(&c, 2);
+    }
+    assert_eq!(notes_naming(&c, project, "got no result"), []);
+    home.user(6, "Another question");
+    home.say(7, "Another answer.");
+    home.hook("Stop", "[Pasted text #3 +9 lines]");
+    for _ in 0..4 {
+        c.advance(10_000);
+        passes(&c, 2);
+    }
+    let told = notes_naming(&c, project, "cannot tell whether @chief's window");
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0].0, "human");
+    assert!(told[0].1.contains("\"go on\" is enough"), "{}", told[0].1);
+    assert!(!told[0].1.contains(" on T-1"), "{}", told[0].1);
+}
+
+/// A member's own task whose turn a typed line ended: its requester is told once for the
+/// message, naming it, across looks and a daemon's restart.
+#[test]
+fn a_members_turn_ended_with_no_result_is_told_once_for_its_message_across_a_restart() {
+    let w = worker();
+    let brief = w.c.task(w.project, 1).messages[0].id;
+    w.home.say(3, "I am checking.");
+    w.home.user(4, "Which window am I in?");
+    w.home.say(5, "This is the worker window.");
+    w.home.hook("Stop", "Which window am I in?");
+    for _ in 0..3 {
+        w.c.advance(10_000);
+        passes(&w.c, 2);
+    }
+    let key = format!("m-{brief} got no result in @zeus's window on T-1");
+    let told = notes_naming(&w.c, w.project, &key);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0].0, "chief");
+    assert!(told[0].1.starts_with(&key), "{}", told[0].1);
+    w.c.ledger.borrow_mut().suspend_for_restart().unwrap();
+    let restarted = w.c.make();
+    restarted.settle_after_restart().unwrap();
+    restarted.resume_project(w.project).unwrap();
+    later_launches(&w.home, 3, 6);
+    for _ in 0..12 {
+        w.c.advance(10_000);
+        restarted.pass().unwrap();
+    }
+    assert_eq!(notes_naming(&w.c, w.project, &key).len(), 1);
+}
+
+// ---- T-2587: a one-shot hand-over ends with its window ----
+
+/// An agy chief handed `first` once, its host's answer uncertain: its window's record never
+/// shows it. Returns the context, the home, the project, the note and the pastes.
+fn handed_uncertain() -> (Context, Home, i64, i64, Rc<RefCell<Vec<String>>>) {
+    let home = Home::opened(1);
+    let c = engine(&home);
+    snap(&c, rows(""));
+    let project = agy_chief(&c, home.path());
+    passes(&c, 3);
+    let pastes = pastes_of(&c);
+    c.host.uncertain_pastes.set(true);
+    let first = c.note_from_consensflow(project, "chief", "first note");
+    passes(&c, 3);
+    c.host.uncertain_pastes.set(false);
+    assert_eq!(c.message(first.id).state, "delivering");
+    assert!(c.message(first.id).receipt.get("handoffFinished").is_none());
+    (c, home, project, first.id, pastes)
+}
+
+fn chief_reads(c: &Context, project: i64, id: i64) {
+    let chief = c.id(project, "chief");
+    c.ledger
+        .borrow_mut()
+        .receive_read(
+            chief,
+            &[id],
+            cf_ledger::Read::Inbox,
+            &cf_proto::cf_word::CfWord::bare(),
+        )
+        .unwrap();
+}
+
+/// m-22294: a message handed once before its window ended, with no read kept, is begun again
+/// in the next window and never pasted; past the arrival window the chief's inbox read receives
+/// it, and the note behind it is pasted once.
+#[test]
+fn field_a_message_handed_once_before_its_window_ended_is_received_by_a_read_in_the_next_window() {
+    let (c, home, project, first, pastes) = handed_uncertain();
+    c.exit("chief");
+    later_launches(&home, 2, 4);
+    c.resume_project(project).unwrap();
+    for _ in 0..40 {
+        c.advance(5_000);
+        passes(&c, 2);
+        if c.message(first).state == "delivering" {
+            break;
+        }
+    }
+    assert_eq!(c.message(first).state, "delivering", "begun again {:?} {:?} {:?}", c.message(first).attempts, c.log.warnings.borrow(), c.project(project).state);
+    assert_eq!(copies_of(&pastes, first), 1, "never pasted again");
+    c.advance(200_000);
+    passes(&c, 4);
+    chief_reads(&c, project, first);
+    assert_eq!(c.message(first).state, "read");
+    let second = c.note_from_consensflow(project, "chief", "second note");
+    passes(&c, 4);
+    assert_eq!(copies_of(&pastes, second.id), 1);
+    assert_eq!(copies_of(&pastes, first), 1);
+}
+
+/// The same over a daemon's restart, its receipt saying nothing of the hand-over's end (a row
+/// of a daemon before 3.0.7-alpha.22).
+#[test]
+fn field_a_message_handed_once_before_a_restart_is_received_by_a_read_in_the_next_window() {
+    let (c, home, project, first, pastes) = handed_uncertain();
+    c.ledger.borrow_mut().suspend_for_restart().unwrap();
+    let restarted = c.make();
+    restarted.settle_after_restart().unwrap();
+    later_launches(&home, 2, 4);
+    restarted.resume_project(project).unwrap();
+    for _ in 0..6 {
+        c.advance(5_000);
+        restarted.pass().unwrap();
+    }
+    assert_eq!(c.message(first).state, "delivering", "begun again");
+    c.advance(200_000);
+    for _ in 0..4 {
+        restarted.pass().unwrap();
+    }
+    chief_reads(&c, project, first);
+    assert_eq!(c.message(first).state, "read");
+    let second = c.note_from_consensflow(project, "chief", "second note");
+    for _ in 0..4 {
+        restarted.pass().unwrap();
+    }
+    assert_eq!(copies_of(&pastes, second.id), 1);
+    assert_eq!(copies_of(&pastes, first), 1);
+}
+
+/// In the next window the chief reads the message inside the arrival window: past it, the read
+/// kept receives it with no second read, no held-message note is written for it, and the next
+/// note goes.
+#[test]
+fn field_a_message_read_before_its_hold_in_the_next_window_is_received_by_the_hold() {
+    let (c, home, project, first, pastes) = handed_uncertain();
+    c.exit("chief");
+    later_launches(&home, 2, 4);
+    c.resume_project(project).unwrap();
+    for _ in 0..6 {
+        c.advance(5_000);
+        passes(&c, 2);
+    }
+    assert_eq!(c.message(first).state, "delivering");
+    chief_reads(&c, project, first);
+    assert_eq!(c.message(first).state, "delivering", "the read is kept");
+    let second = c.note_from_consensflow(project, "chief", "second note");
+    c.advance(200_000);
+    passes(&c, 4);
+    assert_eq!(c.message(first).state, "read");
+    assert_eq!(c.message(first).receipt["read"], "inbox");
+    passes(&c, 4);
+    assert_eq!(copies_of(&pastes, second.id), 1, "the next note goes");
+    assert_eq!(
+        notes_naming(&c, project, &format!("m-{first} was pasted into")),
+        [],
+        "no held-message note for it"
+    );
+}
+
+/// The control of the pane's comparison: an uncertain hand-over given back with its window
+/// still open, begun again in the same pane, stays held after a read.
+#[test]
+fn field_an_uncertain_handoff_given_back_in_its_own_window_stays_held() {
+    let (c, _home, project, first, pastes) = handed_uncertain();
+    c.ledger
+        .borrow_mut()
+        .retry_delivery(first, "the conversation switched", false)
+        .unwrap();
+    for _ in 0..4 {
+        c.advance(5_000);
+        passes(&c, 2);
+    }
+    assert_eq!(c.message(first).state, "delivering", "begun again");
+    c.advance(200_000);
+    passes(&c, 4);
+    chief_reads(&c, project, first);
+    assert_eq!(c.message(first).state, "delivering");
+    assert_eq!(copies_of(&pastes, first), 1);
+}
+
+/// The person is told, of a hand-over to the chief's window not known finished, to close and
+/// open the window after asking for the read; of one known finished, only to ask for the read.
+#[test]
+fn the_held_note_to_the_person_says_the_way_on_for_the_chiefs_window() {
+    let (c, _home, project, first, _pastes) = handed_uncertain();
+    c.advance(200_000);
+    passes(&c, 4);
+    let told = notes_naming(&c, project, &format!("m-{first} was pasted into @chief's window"));
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0].0, "human");
+    assert!(
+        told[0].1.ends_with("then close the chief's window and open it again: ConsensFlow could not confirm that its paste into this window ended, and the window's close ends it. The chief's later messages follow."),
+        "{}",
+        told[0].1
+    );
 }

@@ -13,6 +13,7 @@ agy-record = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "agy::r
 agy-window = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "agy::window::tests::"]
 agy-dispatcher = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::"]
 agy-launch = ["cargo", "test", "--offline", "-p", "cf-harness", "--test", "launch", "agy::"]
+ledger-receipt = ["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "read_in_the_inbox::"]
 
 [[plant]]
 name = "agy reader: a child agent changes the window conversation"
@@ -33,16 +34,15 @@ runs = ["agy-dispatcher"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/arrival.rs"
-find = '''        let way = if !message.recipient_seat().coordinates()
+find = '''        let own_task = !message.recipient_seat().coordinates()
             && task
                 .as_ref()
-                .is_some_and(|task| task.assignee.as_deref() == Some(message.recipient.as_str()))
-        {'''
-replace = '''        let way = if message.task_number.is_some() {'''
+                .is_some_and(|task| task.assignee.as_deref() == Some(message.recipient.as_str()));'''
+replace = '''        let own_task = message.task_number.is_some();'''
 
 [[plant]]
 name = "agy reader: an unmatched coordinator stop tells a task to be cancelled"
-meant = "one_unmatched_stop_is_told_once_across_later_turns_and_a_close_and_resume"
+meant = "field_a_chief_at_work_on_its_own_step_is_sent_no_note_of_its_own_window"
 runs = ["agy-dispatcher"]
 
 [[plant.edit]]
@@ -60,12 +60,12 @@ runs = ["agy-dispatcher"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/arrival.rs"
-find = '''            self.seams
+find = '''            let hold = self
+                .seams
                 .ledger
                 .borrow_mut()
-                .hold_for_receipt(message.id)?;
-'''
-replace = ''''''
+                .hold_for_receipt(message.id)?;'''
+replace = '''            let hold = ReceiptHold::No;'''
 
 [[plant]]
 name = "agy reader: a Stop that says agy continues ends a turn"
@@ -846,3 +846,117 @@ file = "crates/cf-harness/src/agy/window.rs"
 find = '''    line.trim_start().starts_with('>') || line.contains(DIALOG_SIGN)'''
 replace = '''    let _ = line;
     false'''
+
+# ---- T-2585: a resumed window's history, its working folder, and who is told ----
+
+[[plant]]
+name = "agy reader: history before what the hooks saw is read as a turn of this launch"
+meant = "history_before_what_the_hooks_saw_is_over_and_silent"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''        let history = |place: u64| self.hooks.seen_from.is_some_and(|from| place < from);'''
+replace = '''        let history = |_place: u64| false;'''
+
+[[plant]]
+name = "agy reader: history is counted when the n-th turn of a message meets the n-th Stop"
+meant = "a_resumed_opening_exchange_ends_on_its_own_stop"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''                    .filter(|turn| !turn.history && turn.key == key)'''
+replace = '''                    .filter(|turn| turn.key == key)'''
+
+[[plant]]
+name = "agy reader: the first step the hooks saw is taken for history"
+meant = "a_resumed_opening_exchange_ends_on_its_own_stop"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''self.hooks.seen_from.is_some_and(|from| place < from)'''
+replace = '''self.hooks.seen_from.is_some_and(|from| place <= from)'''
+
+[[plant]]
+name = "agy reader: the mend makes a role folder wherever the path ends in one"
+meant = "the_mend_makes_no_other_path"
+runs = ["agy-window"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/window.rs"
+find = '''        if parts.len() != base.len() + 2
+            || !base
+                .iter()
+                .zip(&parts)
+                .all(|(a, b)| part(*a, windows) == part(*b, windows))
+        {
+            return None;
+        }'''
+replace = '''        if parts.len() < base.len() + 2 {
+            return None;
+        }'''
+
+[[plant]]
+name = "agy reader: a member's turn ended with no result is told to nobody"
+meant = "a_members_turn_ended_with_no_result_is_told_once_for_its_message_across_a_restart"
+runs = ["agy-dispatcher"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/arrival.rs"
+find = '''        if let Some((to, number)) = &own {'''
+replace = '''        if let Some((to, number)) = None::<&(String, i64)> {'''
+
+# ---- T-2587: a one-shot hand-over ends with its window ----
+
+[[plant]]
+name = "agy reader: the window's end does not mark its hand-over over"
+meant = "field_a_message_handed_once_before_its_window_ended_is_received_by_a_read_in_the_next_window"
+runs = ["agy-dispatcher"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/deliveries.rs"
+find = '''            if !same_pane
+                && self
+                    .seams
+                    .ledger
+                    .borrow_mut()
+                    .hand_over_ended(message)
+                    .map_err(|error| error.to_string())?
+            {'''
+replace = '''            if !same_pane && false {'''
+
+[[plant]]
+name = "agy reader: a hand-over into the window's own pane is taken for ended"
+meant = "field_an_uncertain_handoff_given_back_in_its_own_window_stays_held"
+runs = ["agy-dispatcher"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/deliveries.rs"
+find = '''            let same_pane = self.handed_into.borrow().get(&message) == Some(pane);'''
+replace = '''            let same_pane = false;'''
+
+[[plant]]
+name = "agy reader: the hold does not receive a read kept before it"
+meant = "a_read_kept_before_the_receipt_hold_is_received_by_the_hold"
+runs = ["ledger-receipt"]
+
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/receipt.rs"
+find = '''        if kept_read(&message).is_some_and(|kept| kept.via == Read::Inbox)
+            && Read::Inbox.receives(&message, role)
+        {'''
+replace = '''        if false && Read::Inbox.receives(&message, role) {'''
+
+[[plant]]
+name = "agy reader: the hold receives a role's or a task's words kept before it"
+meant = "a_role_or_a_tasks_words_kept_before_the_hold_are_not_received_by_it"
+runs = ["ledger-receipt"]
+
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/receipt.rs"
+find = '''        if kept_read(&message).is_some_and(|kept| kept.via == Read::Inbox)
+            && Read::Inbox.receives(&message, role)
+        {'''
+replace = '''        if kept_read(&message).is_some_and(|kept| kept.via == Read::Inbox) {'''

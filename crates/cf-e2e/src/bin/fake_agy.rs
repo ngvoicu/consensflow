@@ -12,6 +12,12 @@
 //! With `AGY_LLM_GATEWAY_URL` set it asks that endpoint instead, as agy does in gateway mode
 //! (`gateway.rs`): the answer, the tool call and the failure are the endpoint's.
 //!
+//! Its working folder is agy's (seen on 1.5.25, T-2585): a conversation saves its workspace
+//! folders sorted by address when it is made (`workspaces.json` beside its transcript, the
+//! stand-in's own), and works in the first of them for life; a resume keeps the saved list and
+//! adds its own folders after it. A command whose working folder is gone fails as agy's does
+//! (`Command failed to run: <folder>: no such directory`), and the hooks' `cwd` names it.
+//!
 //! What it answers: the word a message asks for (`exactly the word: X`, `exactly one line: X`,
 //! `exactly: X`), else `ok`. `SLEEP <seconds>` in a message makes the turn last that long, and
 //! `RUN: <command>` runs the command in its shell, as agy's `run_command` tool, and answers its
@@ -89,6 +95,47 @@ impl Agy {
         id
     }
 
+    /// The file a conversation keeps its saved workspace folders in.
+    fn saved_folders(&self) -> Option<PathBuf> {
+        let id = self.conversation.as_ref()?;
+        Some(
+            self.home
+                .join(".gemini/antigravity-cli/brain")
+                .join(id)
+                .join("workspaces.json"),
+        )
+    }
+
+    /// A new conversation saves its folders sorted by address, and works in the first.
+    fn save_folders(&mut self) {
+        let mut sorted: Vec<String> = self
+            .folders
+            .iter()
+            .map(|folder| folder.to_string_lossy().into_owned())
+            .collect();
+        sorted.sort();
+        sorted.dedup();
+        if let Some(first) = sorted.first() {
+            self.cwd = PathBuf::from(first);
+        }
+        if let Some(file) = self.saved_folders() {
+            let _ = cf_e2e::door::make_dir(file.parent().unwrap_or(Path::new(".")));
+            let _ = fs::write(file, json!(sorted).to_string());
+        }
+    }
+
+    /// A resumed conversation works in the first of the folders it saved when it was made.
+    fn resume_folders(&mut self) {
+        let saved = self
+            .saved_folders()
+            .and_then(|file| fs::read_to_string(file).ok())
+            .and_then(|text| serde_json::from_str::<Vec<String>>(&text).ok())
+            .unwrap_or_default();
+        if let Some(first) = saved.first() {
+            self.cwd = PathBuf::from(first);
+        }
+    }
+
     fn transcript(&self) -> Option<PathBuf> {
         let id = self.conversation.as_ref()?;
         Some(
@@ -158,11 +205,18 @@ impl Agy {
     /// Runs `command` as agy's `run_command` tool, with its two rows: what it printed.
     fn run_command(&mut self, command: &str) -> String {
         self.step("PLANNER_RESPONSE", "MODEL", json!({ "tool_calls": [{ "name": "run_command", "args": { "CommandLine": command } }], "content": "" }));
-        let ran = shell(command)
-            .as_this_window(Window::this())
-            .cwd(&self.cwd)
-            .run();
-        let output = ran.map(|ran| ran.stdout).unwrap_or_default();
+        let output = if self.cwd.is_dir() {
+            let ran = shell(command)
+                .as_this_window(Window::this())
+                .cwd(&self.cwd)
+                .run();
+            ran.map(|ran| ran.stdout).unwrap_or_default()
+        } else {
+            format!(
+                "Command failed to run: {}: no such directory",
+                self.cwd.display()
+            )
+        };
         self.step("GENERIC", "MODEL", json!({ "content": output }));
         output
     }
@@ -292,12 +346,12 @@ fn main() {
         at += 1;
     }
     agy.folders.push(agy.cwd.clone());
-    if let Some(id) = &agy.conversation {
-        // A conversation resumed has its steps already.
+    if agy.conversation.is_some() {
+        // A conversation resumed has its steps and its working folder already.
         if let Some(file) = agy.transcript() {
             agy.steps = fs::read_to_string(file).map_or(0, |text| text.lines().count());
         }
-        let _ = id;
+        agy.resume_folders();
     }
     terminal::raw_mode();
 
@@ -382,6 +436,7 @@ fn turn(agy: &mut Agy, said: &str, input: &mpsc::Receiver<u8>) {
     let first = agy.conversation.is_none() || agy.steps == 0;
     if agy.conversation.is_none() {
         agy.new_conversation();
+        agy.save_folders();
     }
     agy.last = said.to_owned();
     agy.step("USER_INPUT", "USER_EXPLICIT", json!({ "content": format!("<USER_REQUEST>\n{said}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nstand-in\n</ADDITIONAL_METADATA>") }));

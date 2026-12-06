@@ -13,7 +13,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -25,13 +25,14 @@ use serde_json::Value;
 
 use super::record::board_message;
 use crate::contract::{
-    Admission, Held, Observed, Over, Pane, PaneHost, Question, Readiness, Records, Trusts, Window,
-    Work,
+    Admission, Held, LaunchId, Observed, Over, Pane, PaneHost, Question, Readiness, Records,
+    Trusts, Window, Work,
 };
 use crate::records::{Options, Reading, Role};
 use crate::seams::{Services, Time};
 use crate::shared::admission::admission;
 use crate::shared::directory::real_path;
+use crate::shared::launch_files::integrations_path;
 use crate::shared::look::{Look, PasteLicence, NO_LOOK};
 use crate::shared::pane;
 use crate::shared::record_state::{record_state, switched_to};
@@ -108,6 +109,96 @@ pub(super) fn conversation_in(text: &str) -> Option<String> {
         let line: Value = serde_json::from_str(line).ok()?;
         named(&line).or_else(|| named(line.get("payload")?))
     })
+}
+
+/// The working folder (`cwd`) of the first event of `text` that names a conversation: the one
+/// [`conversation_in`] reads.
+fn cwd_in(text: &str) -> Option<String> {
+    text.lines().find_map(|line| {
+        conversation_in(line)?;
+        let line: Value = serde_json::from_str(line).ok()?;
+        let cwd = |object: &Value| object.get("cwd")?.as_str().map(str::to_owned);
+        cwd(&line).or_else(|| cwd(line.get("payload")?))
+    })
+}
+
+/// The name of a launch's own folder that agy works in (`integrations/agy/<launch>/role`).
+const ROLE_FOLDER: &str = "role";
+
+/// One part of a path as it is compared: on Windows, whose file names do not tell case, in
+/// lower case.
+fn part(component: Component<'_>, windows: bool) -> String {
+    let text = component.as_os_str().to_string_lossy();
+    if windows {
+        text.to_lowercase()
+    } else {
+        text.into_owned()
+    }
+}
+
+/// The launch `cwd` is the role folder of, where it is, part by part, exactly
+/// `<launches>/<a launch id>/role`, `launches` spelled as given or by its real path.
+fn launch_of_role(launches: &Path, cwd: &Path, windows: bool) -> Option<LaunchId> {
+    let parts: Vec<Component<'_>> = cwd.components().collect();
+    let spellings = [Some(launches.to_path_buf()), fs::canonicalize(launches).ok()];
+    spellings.into_iter().flatten().find_map(|base| {
+        let base: Vec<Component<'_>> = base.components().collect();
+        if parts.len() != base.len() + 2
+            || !base
+                .iter()
+                .zip(&parts)
+                .all(|(a, b)| part(*a, windows) == part(*b, windows))
+        {
+            return None;
+        }
+        let (Component::Normal(launch), Component::Normal(role)) =
+            (parts[base.len()], parts[base.len() + 1])
+        else {
+            return None;
+        };
+        let role_named = if windows {
+            role.to_string_lossy().eq_ignore_ascii_case(ROLE_FOLDER)
+        } else {
+            role == ROLE_FOLDER
+        };
+        role_named.then(|| LaunchId::new(launch.to_str()?)).flatten()
+    })
+}
+
+/// Makes one folder, owner-only, where nothing is: never a level above it, and never through a
+/// link. Whether the folder is there now.
+fn make_one(folder: &Path) -> bool {
+    match fs::symlink_metadata(folder) {
+        Ok(found) => return found.is_dir(),
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return false,
+        Err(_) => {}
+    }
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    #[cfg(not(unix))]
+    let _ = &mut builder;
+    builder.create(folder).is_ok()
+}
+
+/// A resumed conversation keeps for life the working folder it was made in, which is the role
+/// folder of the launch that made it (agy sorts its folders and works in the first), and that
+/// folder goes with its window: where `cwd` is, part by part, a launch's role folder under
+/// ConsensFlow's agy launches and it is gone, it is made again, empty and owner-only, so that
+/// agy's commands run. No other path is ever made: the launches' folder is never made, the
+/// launch's own only where it is gone, and nothing through a link (T-2585).
+pub(super) fn mend_working_folder(env: &Env, cwd: &str) -> Option<PathBuf> {
+    let launches = PathBuf::from(integrations_path(env, &["agy"]).ok()?);
+    let launch = launch_of_role(&launches, Path::new(cwd), env.on_windows())?;
+    if !launches.is_dir() {
+        return None;
+    }
+    let folder = launches.join(launch.as_str());
+    let role = folder.join(ROLE_FOLDER);
+    if fs::symlink_metadata(&role).is_ok() {
+        return None;
+    }
+    (make_one(&folder) && make_one(&role)).then_some(role)
 }
 
 /// The conversation the last event of `text` that names one names: the one the window shows now
@@ -268,6 +359,22 @@ impl AgyWindow {
         conversation_in(&fs::read_to_string(&self.events).ok()?)
     }
 
+    /// A resumed window's working folder made again where it went with an earlier launch
+    /// ([`mend_working_folder`]): read from the event that named its conversation, before any
+    /// command of agy's can run there.
+    fn mend(&self) {
+        if !self.resumed {
+            return;
+        }
+        let Some(cwd) = fs::read_to_string(&self.events)
+            .ok()
+            .and_then(|text| cwd_in(&text))
+        else {
+            return;
+        };
+        mend_working_folder(&self.env, &cwd);
+    }
+
     /// Whether no conversation exists yet for the window: it is a fresh launch (not a resume,
     /// whose screen restores a conversation's own output) and its hook has named none. The only
     /// time its screen is read: agy asks to trust the folder before it opens one, on what this
@@ -353,6 +460,7 @@ impl Window for AgyWindow {
             let deadline = self.time.wall_ms() + self.first_message_ms;
             while self.time.wall_ms() < deadline {
                 if let Some(named) = self.named() {
+                    self.mend();
                     let known = self.session.borrow().clone();
                     *self.session.borrow_mut() = Some(named.clone());
                     // A resumed window the hook names on the conversation it was resumed on
@@ -374,6 +482,7 @@ impl Window for AgyWindow {
                 return None;
             }
             let named = self.named()?;
+            self.mend();
             let known = self.session.borrow().clone();
             *self.session.borrow_mut() = Some(named.clone());
             Some((known.as_deref() != Some(&named)).then_some(named))

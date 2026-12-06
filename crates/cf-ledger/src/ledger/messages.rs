@@ -8,6 +8,7 @@ use serde_json::Value;
 use super::Ledger;
 use crate::{
     messages, Begun, Claim, GivenUp, HandOver, LedgerError, MessageView, NewNote, NewQuestion, Read,
+    ReceiptHold,
 };
 
 impl Ledger {
@@ -919,9 +920,17 @@ impl Ledger {
         messages::settle_claim(&mut self.store, answer_id, recipient, received)
     }
 
-    /// Mark a completed one-shot handoff held for its missing record receipt.
-    pub fn hold_for_receipt(&mut self, message_id: i64) -> Result<bool, LedgerError> {
+    /// Holds a one-shot hand-over that is over for its missing record receipt: a whole inbox
+    /// read receives it from now on, and one its receipt kept from before receives it now
+    /// ([`ReceiptHold`]).
+    pub fn hold_for_receipt(&mut self, message_id: i64) -> Result<ReceiptHold, LedgerError> {
         messages::hold_for_receipt(&mut self.store, message_id)
+    }
+
+    /// The one-shot hand-over of message `message_id`, on its way, is over by the end of the
+    /// window it was written into: its receipt says `handoffFinished`. Whether it was written.
+    pub fn hand_over_ended(&mut self, message_id: i64) -> Result<bool, LedgerError> {
+        messages::hand_over_ended(&mut self.store, message_id)
     }
 
     /// Messages of `recipient` among `ids` that `cf` served whole are received,

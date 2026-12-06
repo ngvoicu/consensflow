@@ -1219,7 +1219,7 @@ export class BoardView {
           ),
         )
       }
-      section.append(element('h3', 'foryou-sub', 'Notes from your agents'), list)
+      section.append(element('h3', 'foryou-sub', 'Notes for you'), list)
     }
     return section
   }
