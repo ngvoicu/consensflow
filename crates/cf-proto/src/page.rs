@@ -141,6 +141,8 @@ pub enum PageOperation {
     LeadChange,
     /// The person opens a lead's window again on its pane.
     LeadReopen,
+    /// The person opens the chief's window again on its pane, where the project has a lead.
+    ChiefReopen,
     /// Why a project's features could have no branch and folder of their own, said before a
     /// lead is made: read and never written.
     CopiesBecause,
@@ -149,7 +151,7 @@ pub enum PageOperation {
 impl PageOperation {
     /// Every operation, in the order Node's page listed them, then those this
     /// build added, in the order it added them.
-    pub const ALL: [PageOperation; 61] = [
+    pub const ALL: [PageOperation; 62] = [
         Self::ProjectsList,
         Self::ProjectOpen,
         Self::ProjectResume,
@@ -210,6 +212,7 @@ impl PageOperation {
         Self::LeadAdd,
         Self::LeadChange,
         Self::LeadReopen,
+        Self::ChiefReopen,
         Self::CopiesBecause,
     ];
 
@@ -276,6 +279,7 @@ impl PageOperation {
             Self::LeadAdd => "lead.add",
             Self::LeadChange => "lead.change",
             Self::LeadReopen => "lead.reopen",
+            Self::ChiefReopen => "chief.reopen",
             Self::CopiesBecause => "copies.because",
         }
     }
@@ -382,7 +386,7 @@ mod tests {
             .unwrap();
         let mut forwarded: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
         let mut named: Vec<&str> = PageOperation::ALL.map(PageOperation::as_str).to_vec();
-        assert_eq!(named.len(), 61);
+        assert_eq!(named.len(), 62);
         forwarded.sort_unstable();
         named.sort_unstable();
         assert_eq!(named, forwarded);
@@ -438,7 +442,7 @@ mod tests {
             "message.approve",
             "message.decline",
         ];
-        const ADDED: [&str; 33] = [
+        const ADDED: [&str; 34] = [
             "wakeup.get",
             "wakeup.set",
             "project.specs",
@@ -471,6 +475,7 @@ mod tests {
             "lead.add",
             "lead.change",
             "lead.reopen",
+            "chief.reopen",
             "copies.because",
         ];
         let listed: Vec<&str> = PageOperation::ALL.map(PageOperation::as_str).to_vec();

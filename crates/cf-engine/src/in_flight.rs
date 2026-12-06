@@ -269,7 +269,7 @@ impl Dispatcher {
         };
         match arrived {
             Some(item) => {
-                self.confirm_delivered(&message, &json!({ "item": item }))?;
+                self.confirm_gone_delivered(&message, &json!({ "item": item }))?;
                 self.changed();
             }
             // The copy holds its header in an item since its delivery began that is no

@@ -218,6 +218,54 @@ async fn lead_reopen_opens_a_closed_lead_s_window_and_refuses_a_removed_one() {
         .await;
 }
 
+/// `chief.reopen`: where the project has a lead the chief's window that closed by itself opens
+/// again on its conversation; with no lead it is refused (a Resume opens the chief), and with
+/// no chief it is refused `no-chief`.
+#[tokio::test]
+async fn chief_reopen_opens_a_closed_chief_beside_a_lead_and_is_refused_otherwise() {
+    LocalSet::new()
+        .run_until(async {
+            let staffing = staffing();
+            let chief = "chief";
+            let alone = staffing
+                .driven("chief.reopen", json!({ "project": staffing.project }))
+                .await;
+            assert_eq!(
+                alone["ok"], false,
+                "a solo chief's window opens with the Resume: {alone}"
+            );
+            assert!(
+                alone["error"].as_str().unwrap().contains("no lead"),
+                "{alone}"
+            );
+            let opened = staffing.launched(chief);
+            staffing
+                .add_lead(json!({ "harness": "pi", "model": "anthropic/claude-fable-5", "effort": "max", "scope": "docs" , "ownHands": false }))
+                .await;
+            staffing.rig.kit.exit(chief);
+            staffing.rig.kit.settle();
+            assert_eq!(staffing.launched(chief), opened, "nothing is due to it");
+            let reopened = staffing
+                .driven("chief.reopen", json!({ "project": staffing.project }))
+                .await;
+            assert_eq!(reopened, json!({ "ok": true }));
+            assert_eq!(staffing.launched(chief), opened + 1, "opened again");
+            staffing.rig.kit.exit(chief);
+            staffing.rig.kit.settle();
+            let id = staffing.lead(chief).unwrap().id;
+            staffing.remove_by_hand(id);
+            let none = staffing
+                .driven("chief.reopen", json!({ "project": staffing.project }))
+                .await;
+            assert_eq!(
+                none,
+                json!({ "ok": false, "error": format!("no chief in project {}", staffing.project) })
+            );
+            assert_eq!(staffing.launched(chief), opened + 1, "nothing opened");
+        })
+        .await;
+}
+
 /// The page's Try again now on a lead's card that is out is `member.back` with its handle, as
 /// the chief's card's is: the lead is back.
 #[tokio::test]

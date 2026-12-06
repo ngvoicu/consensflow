@@ -25373,7 +25373,7 @@ test('LEAD-13a a lead is edited in what it leads and its own hands alone: no har
   expect(await calls(page, 'lead.switch')).toEqual([])
 })
 
-test("LEAD-13a until their steps the page draws none of the later steps' controls: New project and Project settings have no Leads, a done feature no Send back, the chief beside a lead no Open, a removed lead no History, the person's question no Answer, an empty chief's place no Add chief", async ({
+test("LEAD-13a until their steps the page draws none of the later steps' controls: New project and Project settings have no Leads, a done feature no Send back, a removed lead no History, the person's question no Answer, an empty chief's place no Add chief", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1600, height: 1000 })
@@ -25400,7 +25400,7 @@ test("LEAD-13a until their steps the page draws none of the later steps' control
   const drawer = page.locator('#task-drawer')
   await expect(drawer).toBeVisible()
   await expect(drawer.getByRole('button', { name: /^Send back/ })).toHaveCount(0)
-  // The chief's window down beside a lead: its card says so, with no Open (22).
+  // The chief's window down beside a lead: its card says so, with its Open (22 turned it on).
   const closed = leadsModel({ count: 1 })
   Object.assign(
     closed.boards[1].lanes.find((lane) => lane.participant.handle === 'chief'),
@@ -25408,8 +25408,8 @@ test("LEAD-13a until their steps the page draws none of the later steps' control
   )
   await open(page, closed)
   const chief = page.locator('#stage .terminal-card[data-handle="chief"]')
-  await expect(chief.locator('.seat-closed')).toHaveText("Chief of Staff's window has closed.")
-  await expect(chief.getByRole('button', { name: /terminal again/ })).toHaveCount(0)
+  await expect(chief.locator('.seat-closed')).toContainText("Chief of Staff's window has closed.")
+  await expect(chief.getByRole('button', { name: /terminal again/ })).toHaveCount(1)
   // A removed lead: whose the task was is said, and there is no History of it (13b).
   await open(page, removedLeadModel())
   await page.locator('.card[data-task="12"]').click()
