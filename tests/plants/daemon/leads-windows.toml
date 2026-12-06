@@ -38,15 +38,6 @@ find = "        if !asked && self.lead_is_out(project, participant) {\n         
 replace = "        // A chief whose window keeps failing"
 
 [[plant]]
-name = "leads window: a lead that is out is given a first message"
-meant = "a_lead_out_of_quota_is_opened_by_the_resume_with_no_first_message"
-runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
-[[plant.edit]]
-file = "crates/cf-engine/src/windows.rs"
-find = ".filter(|_| !self.lead_is_out(project, participant));"
-replace = ";"
-
-[[plant]]
 name = "leads window: the Resume opens no lead"
 meant = "the_resume_opens_the_chief_then_each_lead_by_id_then_the_members_at_work"
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
@@ -88,8 +79,8 @@ meant = "a_lead_s_window_that_exits_by_itself_closes_nothing_else_and_the_human_
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/dispatcher.rs"
-find = "self.tell_lead_closed(&project, &participant, &left)?;"
-replace = "let _ = &left;"
+find = "self.tell_lead_closed(&project, &participant, &left)?;\n                left_untold = false;"
+replace = "let _ = &left;\n                left_untold = false;"
 
 [[plant]]
 name = "leads window: the note of a closed lead names nothing that waits"
@@ -205,8 +196,8 @@ meant = "a_reopen_the_host_refused_is_tried_again_with_nothing_queued"
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/dispatcher.rs"
-find = "record.window.borrow_mut().relaunch = None;\n        record.window.borrow_mut().asked_open = true;\n        self.open_soon(lead, None).await;"
-replace = "record.window.borrow_mut().relaunch = None;\n        self.open_soon(lead, None).await;"
+find = "asked_open = !open;\n        self.open_soon(lead, None).await;"
+replace = "asked_open = false;\n        self.open_soon(lead, None).await;"
 
 [[plant]]
 name = "leads window: a kept reopen launches nothing with nothing queued"
@@ -268,8 +259,8 @@ meant = "one_exit_of_a_lead_s_window_that_left_work_running_is_one_notice"
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/dispatcher.rs"
-find = "self.tell_lead_closed(&project, &participant, &left)?;"
-replace = "let _ = left;\n                self.tell_lead_closed(&project, &participant, \"\")?;"
+find = "self.tell_lead_closed(&project, &participant, &left)?;\n                left_untold = false;"
+replace = "let _ = left;\n                self.tell_lead_closed(&project, &participant, \"\")?;\n                left_untold = false;"
 
 [[plant]]
 name = "leads window: a second failed start loses what was left running"
@@ -371,3 +362,41 @@ runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "chief_reopen
 file = "crates/cf-engine/src/dispatcher.rs"
 find = "        self.open_soon(chief.id, None).await;\n        self.changed();\n        Ok(())\n    }\n\n    /// The human hides"
 replace = "        self.changed();\n        Ok(())\n    }\n\n    /// The human hides"
+
+# Leads step 22, after the review of T-2596.
+
+[[plant]]
+name = "leads window: a coordinator that is out is given a first message"
+meant = "a_chief_out_of_quota_beside_a_lead_is_given_no_handoff_at_a_reopen_or_a_resume"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/windows.rs"
+find = "            let first = first.filter(|_| !self.lead_is_out(project, participant));\n"
+replace = ""
+
+[[plant]]
+name = "leads step 22: a reopen of an open lead is kept"
+meant = "a_reopen_of_an_open_coordinator_is_not_kept_and_its_exit_with_nothing_queued_stays_closed"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "asked_open = !open;\n        self.open_soon(lead, None).await;"
+replace = "asked_open = true;\n        self.open_soon(lead, None).await;"
+
+[[plant]]
+name = "leads step 22: a reopen of an open chief is kept"
+meant = "a_reopen_of_an_open_coordinator_is_not_kept_and_its_exit_with_nothing_queued_stays_closed"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "asked_open = !open;\n        self.open_soon(chief.id, None).await;"
+replace = "asked_open = true;\n        self.open_soon(chief.id, None).await;"
+
+[[plant]]
+name = "leads step 22: an exit a replacement launch overtook tells the human nothing"
+meant = "an_exit_overtaken_by_a_replacement_launch_still_tells_the_human_once"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_windows::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "if project.state == \"open\" && !own && lane_alone(&project, &participant) {\n                            let left"
+replace = "if false && lane_alone(&project, &participant) {\n                            let left"

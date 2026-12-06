@@ -775,12 +775,7 @@ impl Dispatcher {
         if self.forgotten(record) {
             return Ok(());
         }
-        // A lead that is out of quota is given no first message: it waits in its queue. Asked
-        // here as well as before the launch, as it may have gone out while the launch waited,
-        // and as Devin is given its first message in the launch's own file.
-        let message = message
-            .filter(|message| !settled.contains(&message.id))
-            .filter(|_| !self.lead_is_out(project, participant));
+        let message = message.filter(|message| !settled.contains(&message.id));
         // A chief's first message is its handoff or not by the conversation it goes
         // on with, so that is looked into first, and then the role its window is
         // given is compared with the one that conversation was told: a conversation
@@ -803,6 +798,11 @@ impl Dispatcher {
             } else {
                 compared.first
             };
+            // A coordinator that is out of quota is given no first message, the chief's
+            // hand-over included: it waits in its queue. Asked here, after the chief's is
+            // chosen, as it may have gone out while the launch waited, and as Devin is given
+            // its first message in the launch's own file.
+            let first = first.filter(|_| !self.lead_is_out(project, participant));
             let resumed = conversation
                 .as_ref()
                 .filter(|conversation| conversation.native_session.is_some());

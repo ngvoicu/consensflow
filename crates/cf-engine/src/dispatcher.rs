@@ -543,7 +543,10 @@ impl Dispatcher {
         // this ask is kept until the window is seen up.
         let record = self.record_of(lead);
         record.window.borrow_mut().relaunch = None;
-        record.window.borrow_mut().asked_open = true;
+        // Kept only for a window that is to come up: one already open has nothing to be seen
+        // up, and a flag left set would have its next exit relaunched with nothing queued.
+        let open = record.window.borrow().pane.is_some();
+        record.window.borrow_mut().asked_open = !open;
         self.open_soon(lead, None).await;
         self.changed();
         Ok(())
@@ -571,7 +574,10 @@ impl Dispatcher {
         require_open(&found)?;
         let record = self.record_of(chief.id);
         record.window.borrow_mut().relaunch = None;
-        record.window.borrow_mut().asked_open = true;
+        // Kept only for a window that is to come up: one already open has nothing to be seen
+        // up, and a flag left set would have its next exit relaunched with nothing queued.
+        let open = record.window.borrow().pane.is_some();
+        record.window.borrow_mut().asked_open = !open;
         self.open_soon(chief.id, None).await;
         self.changed();
         Ok(())
@@ -1446,6 +1452,13 @@ impl Dispatcher {
                 match self.project_of(record.id)? {
                     Some(now) if self.still_as_it_went(&record, launches) => now,
                     _ => {
+                        // A replacement launch began meanwhile and is left alone, but the
+                        // lane's own exit is still told, once, as it is where none began.
+                        let own = record.window.borrow().own_exit_of(pane).is_some();
+                        if project.state == "open" && !own && lane_alone(&project, &participant) {
+                            let left = leaving(shown.left_running(), shown.possibly_left());
+                            self.tell_lead_closed(&project, &participant, &left)?;
+                        }
                         self.changed();
                         return Ok(());
                     }
