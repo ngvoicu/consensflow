@@ -60,18 +60,10 @@ runs = ["own-guide"]
 
 [[plant.edit]]
 file = "crates/cf-daemon/src/api/routes/guide.rs"
-find = '''        cf_engine::roles::guide_instructions(
-            &staff,
-            &cf,
-            folder.as_deref(),
-            caller.project.staff_rules.as_deref(),
-        )'''
-replace = '''        cf_engine::roles::guide_instructions(
-            &staff,
-            &cf,
-            folder.as_deref(),
-            None,
-        )'''
+find = '''    let rules = caller.project.staff_rules.as_deref();
+    let text = cf_engine::roles::with_staff_rules(text, &caller.participant.role, rules);'''
+replace = '''    let rules: Option<&str> = None;
+    let text = cf_engine::roles::with_staff_rules(text, &caller.participant.role, rules);'''
 
 [[plant]]
 name = "own hands: the guide ignores the project's switch"

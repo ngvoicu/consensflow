@@ -200,6 +200,8 @@ impl Dispatcher {
                 ),
             ));
         }
+        // The turns a question of fact began are its asker's, never the task's result.
+        let observed = self.without_facts(&participant, &observed)?;
         let items = observed.items();
         let replacements = self.seams.ledger.borrow().role_notes_to(participant.id)?;
         let start = self

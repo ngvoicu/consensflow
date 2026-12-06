@@ -195,6 +195,15 @@ pub(super) fn held(engine: &Rc<OnceCell<Rc<Dispatcher>>>) -> Rc<crate::api::cont
     })
 }
 
+/// The generation of a member's window open on a task, as the engine, once it exists, says
+/// ([`crate::api::context::FactWindow`]).
+pub(super) fn fact_window(
+    engine: &Rc<OnceCell<Rc<Dispatcher>>>,
+) -> Rc<crate::api::context::FactWindow> {
+    let engine = Rc::clone(engine);
+    Rc::new(move |participant, number| engine.get()?.fact_window(participant, number))
+}
+
 /// Where the project's specs are kept for its chief, as the engine, once it exists, says
 /// ([`crate::api::context::Specing`]).
 pub(super) fn specs_folder(

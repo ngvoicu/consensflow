@@ -504,6 +504,8 @@ impl Dispatcher {
         observed: &Observed,
         watching: Watching,
     ) -> Result<Turn, EngineError> {
+        // The turns a question of fact began are its asker's: no reader below sees them.
+        let observed = &*self.without_facts(participant, observed)?;
         let mut task = self
             .seams
             .ledger

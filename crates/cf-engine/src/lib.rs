@@ -26,6 +26,7 @@ mod deliveries;
 pub mod delivery_text;
 mod dialogs;
 pub mod dispatcher;
+mod facts;
 mod git;
 pub mod handoff;
 pub mod host;

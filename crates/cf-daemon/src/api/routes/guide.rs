@@ -43,22 +43,16 @@ pub(super) async fn handle(
     }
     let text = if caller.project.own_hands {
         let folder = (context.specs_folder)(&caller.project, &caller.participant);
-        cf_engine::roles::guide_instructions(
-            &staff,
-            &cf,
-            folder.as_deref(),
-            caller.project.staff_rules.as_deref(),
-        )
+        cf_engine::roles::guide_instructions(&staff, &cf, folder.as_deref(), None)
     } else {
         let specs = (context.ordinary_specs)(&caller.project, &caller.participant)?;
-        cf_engine::roles::ordinary_guide_instructions(
-            &staff,
-            &cf,
-            specs.as_deref(),
-            caller.project.staff_rules.as_deref(),
-        )
+        cf_engine::roles::ordinary_guide_instructions(&staff, &cf, specs.as_deref(), None)
     }
+    // The active leads, then the project's rules for the staff, last as in its role.
+    .and_then(|text| cf_engine::roles::with_chief_leads(text, &caller.project, &cf))
     .map_err(|failed| Failure::Internal(failed.to_string()))?;
+    let rules = caller.project.staff_rules.as_deref();
+    let text = cf_engine::roles::with_staff_rules(text, &caller.participant.role, rules);
     Ok(Answer::ok(json!({ "text": text })))
 }
 

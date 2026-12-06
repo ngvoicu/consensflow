@@ -39,6 +39,7 @@ fn into_context(w: World) -> (Context, tempfile::TempDir) {
         landing: Rc::new(|_, _, _, _| panic!("this case lands no feature")),
         checking: Rc::new(|_, _, _, _| panic!("this case checks no feature")),
         held: Rc::new(|_| None),
+        fact_window: Rc::new(|_, _| None),
         closing: Default::default(),
         log: Rc::new(Log::new(dir.path())),
         trace: Rc::new(Trace::new(dir.path())),

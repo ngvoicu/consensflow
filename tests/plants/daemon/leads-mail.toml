@@ -1,0 +1,88 @@
+# Leads step 11a (T-2589): coordinators' mail and a question of fact to a member's window. A fact
+# is taken only while the window it is asked of is open on its task, and never by its own
+# decider; one that can no longer reach that window is cancelled and its asker told; its turn is
+# never the task's; it goes in at the window's rest while its task is held or paused; a member's
+# words are never read for a name. Each plant is a bug the test it names was written for.
+#
+# Every name holds `leads mail`, so `cargo xtask plants daemon "leads mail"` runs them.
+
+[[plant]]
+name = "leads mail: a fact is taken with no window open on its task"
+meant = "a_fact_to_a_closed_window_or_no_members_task_is_refused_and_nothing_is_queued"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--test", "lead_mail"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/mail.rs"
+find = "        let Some(generation) = live(assignee.id, number) else {\n"
+replace = "        let Some(generation) = live(assignee.id, number).or(Some(0)) else {\n"
+
+[[plant]]
+name = "leads mail: a task's own decider asks its window a fact"
+meant = "a_fact_to_a_closed_window_or_no_members_task_is_refused_and_nothing_is_queued"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--test", "lead_mail"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/mail.rs"
+find = "        if decider.as_ref().is_some_and(|decider| decider.id == asker.id) {\n"
+replace = "        if decider.as_ref().is_some_and(|decider| decider.id == asker.id && false) {\n"
+
+[[plant]]
+name = "leads mail: a fact meant for an earlier window goes to a later one"
+meant = "a_fact_meant_for_an_earlier_window_is_cancelled_and_its_asker_told_never_read"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--test", "lead_mail"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/mail.rs"
+find = "                if held && generation.is_some() && live(number) == generation {\n"
+replace = "                if held && generation.is_some() && live(number).is_some() {\n"
+
+[[plant]]
+name = "leads mail: a fact to a task done is kept for its window"
+meant = "a_fact_waits_behind_a_turn_that_ends_with_the_result_and_is_then_cancelled_and_told"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "facts::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/mail.rs"
+find = "                if held && generation.is_some() && live(number) == generation {\n"
+replace = "                if generation.is_some() {\n"
+
+[[plant]]
+name = "leads mail: the engine never cancels a stale fact"
+meant = "a_fact_whose_window_closed_is_cancelled_and_opens_no_window"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "facts::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "        self.cancel_stale_facts(participant)?;\n"
+replace = ""
+
+[[plant]]
+name = "leads mail: a fact's turn is read as the task's"
+meant = "a_fact_goes_into_a_held_window_at_rest_and_its_turn_is_no_part_of_the_result"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "facts::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/facts.rs"
+find = "        if !skipping {\n"
+replace = "        if true {\n"
+
+[[plant]]
+name = "leads mail: a paused window takes no fact"
+meant = "a_fact_goes_into_a_paused_window_and_its_turn_tells_the_giver_nothing"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "facts::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/delivery.rs"
+find = "             SELECT 1 FROM task WHERE assignee_id = ?1 AND state IN ('working', 'waiting', 'paused')))\n"
+replace = "             SELECT 1 FROM task WHERE assignee_id = ?1 AND state IN ('working', 'waiting')))\n"
+
+[[plant]]
+name = "leads mail: a member's words are read for a name"
+meant = "a_members_to_is_the_first_of_its_words_and_names_nobody"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--test", "lead_mail"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/questions.rs"
+find = "    if coordinates {\n        return ask_named(context, caller, &body);\n"
+replace = "    if coordinates || body.contains_key(\"to\") {\n        return ask_named(context, caller, &body);\n"
+
+[[plant]]
+name = "leads mail: a fact cancelled before its window got it is shown to its member"
+meant = "a_fact_meant_for_an_earlier_window_is_cancelled_and_its_asker_told_never_read"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--test", "lead_mail"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/message.rs"
+find = "                && message.delivered_at.is_none()\n"
+replace = "                && message.delivered_at.is_none() && false\n"

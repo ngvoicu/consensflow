@@ -83,7 +83,9 @@ pub(crate) fn next_delivery_of(
 
 /// The head of the participant's queue that may go now, of the one row `only`
 /// when it names one. A member's question goes ahead of the rest, as its member
-/// is blocked on it, and the rest go oldest first; an urgent question is the
+/// is blocked on it, and the rest go oldest first; a question of fact to a member's window
+/// (`mail`) goes while it holds a task at work, waiting or paused, in its place by age, and
+/// the engine cancels it first where that window is no longer the one it was asked of; an urgent question is the
 /// chief's `cf tell`, no member's question, and keeps its place by age (3.0.7
 /// chief-meeting, CMT-07).
 fn next_delivery_among(
@@ -122,7 +124,10 @@ fn next_delivery_among(
            SELECT 1 FROM task WHERE assignee_id = ?1 AND state IN ('working', 'waiting')
              AND id IS NOT m.task_id
          ))
-         AND (?2 = 0 OR m.urgent = 1 OR (m.kind = 'answer' AND m.task_id IS NULL
+         AND (?2 = 0 OR m.urgent = 1
+           OR (m.kind = 'question' AND m.task_id IS NULL AND EXISTS (
+             SELECT 1 FROM task WHERE assignee_id = ?1 AND state IN ('working', 'waiting', 'paused')))
+           OR (m.kind = 'answer' AND m.task_id IS NULL
            AND EXISTS (SELECT 1 FROM question_binding b WHERE b.question_id = m.reply_to)) OR m.task_id IN (
            SELECT id FROM task WHERE assignee_id = ?1 AND (state IN ({}) OR (state = 'done' AND m.kind = 'answer'
              AND EXISTS (SELECT 1 FROM question_binding b WHERE b.question_id = m.reply_to)))
@@ -135,7 +140,7 @@ fn next_delivery_among(
          AND NOT {}
          AND NOT {}
          AND (?3 IS NULL OR m.id = ?3)
-       ORDER BY {}NOT (m.kind = 'question' AND m.urgent = 0), m.id LIMIT 1",
+       ORDER BY {}NOT (m.kind = 'question' AND m.urgent = 0 AND (?2 = 0 OR m.task_id IS NOT NULL)), m.id LIMIT 1",
             sql_list(&HELD_TASK_STATES),
             behind_held_words("m"),
             held_by_meeting("m"),

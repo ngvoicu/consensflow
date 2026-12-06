@@ -12,6 +12,16 @@ use serde_json::Value;
 /// both have it.
 pub const ASKED_THEN_END_THE_TURN: &str = "The answer arrives as a message; end your turn now.";
 
+/// What a question of fact says under its words, in the window it was pasted into and in `cf
+/// inbox read` alike (design `leads`, section 8): who asks (`from`, `@lead-1`), that it asks a
+/// fact as one who reads the project's evidence, that it changes nothing of the worker's task,
+/// and how to answer it (`cf`, the window's own word for its command).
+pub fn fact_footer(from: &str, id: i64, cf: &str) -> String {
+    format!(
+        "\n\nA question of fact from {from}, who reads the project's evidence. It changes nothing of your task: who gave it, what it asks and where your result goes stay as they are. Run in your shell: {cf} answer m-{id} \"…\", then go on where you were."
+    )
+}
+
 /// The field of a question request that says when its asking process began, in
 /// milliseconds since the epoch on the machine's own clock. `cf ask`, `cf hook`
 /// and the Codex broker stamp it, and the ledger binds the question to the
