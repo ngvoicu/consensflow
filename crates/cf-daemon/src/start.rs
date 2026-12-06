@@ -470,6 +470,7 @@ async fn run(
         landing: finishing::landing(&engine, &spawn),
         checking: finishing::checking(&engine, &spawn),
         held: finishing::held(&engine),
+        fact_window: finishing::fact_window(&engine),
         closing: crate::api::context::Closing::new(),
         log: Rc::clone(&log),
         trace: Rc::clone(&trace),

@@ -136,6 +136,8 @@ impl Dispatcher {
         record: &Record,
         observed: &Observed,
     ) -> Result<(), EngineError> {
+        // A turn a question of fact began is no work on the resumed task.
+        let observed = &*self.without_facts(participant, observed)?;
         let task = self.seams.ledger.borrow().task_in_hand(participant.id)?;
         let words = task
             .as_ref()

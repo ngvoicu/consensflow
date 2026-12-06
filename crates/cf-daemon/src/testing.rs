@@ -117,6 +117,9 @@ pub struct Finishings {
     /// What the scene's engine holds in the background, by participant: the task, its jobs
     /// and its agents.
     pub held: RefCell<Vec<(i64, i64, usize, usize)>>,
+    /// The members' windows the scene's engine holds open: the participant, the task number
+    /// its window is on and the window's generation.
+    pub windows: RefCell<Vec<(i64, i64, i64)>>,
 }
 
 /// A project of two windows and a question waiting.
@@ -501,6 +504,17 @@ pub fn scene() -> Scene {
                     .iter()
                     .find(|held| held.0 == participant)
                     .map(|held| (held.1, held.2, held.3))
+            })
+        },
+        fact_window: {
+            let finishings = Rc::clone(&finishings);
+            Rc::new(move |participant, number| {
+                finishings
+                    .windows
+                    .borrow()
+                    .iter()
+                    .find(|window| window.0 == participant && window.1 == number)
+                    .map(|window| window.2)
             })
         },
         closing: Closing::new(),

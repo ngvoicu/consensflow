@@ -2148,6 +2148,8 @@ impl Dispatcher {
         if !held && task.state != "queued" {
             return Ok(());
         }
+        // A turn a question of fact began is no going on with the task.
+        let observed = self.without_facts(participant, observed)?;
         // Where the latest words the window was given about the task went in, as
         // turn-end finds them for the task's result (`delivered_at`).
         let items = observed.items();

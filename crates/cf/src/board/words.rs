@@ -69,6 +69,11 @@ impl Split {
         &self.operands
     }
 
+    /// Whether a `--` ended the flags before the command's text: what follows is words alone.
+    pub fn literal(&self) -> bool {
+        self.literal
+    }
+
     /// Whether the switch `flag` was given.
     pub fn on(&self, flag: &str) -> bool {
         self.switches.contains(&flag)

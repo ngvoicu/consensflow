@@ -21,6 +21,7 @@ mod continuations;
 mod delivery;
 mod gate;
 mod holds;
+mod mail;
 mod paused_answers;
 mod pauses;
 mod receipt;
@@ -72,6 +73,10 @@ pub(crate) use holds::{
     note_bound_hold, note_hold, note_hold_busy, note_hold_moved, note_hold_unavailable,
     said as hold_said, tell_goes_on,
 };
+pub(crate) use mail::{
+    address_of, ask_fact, ask_named, cancel_stale_facts, fact_of, facts_to, had_a_lead, note_named,
+};
+pub use mail::{fact_closed_words, Address, FACT};
 
 /// A context-bound task's hold and the configured backup the requester can consider.
 pub struct BoundHoldNote<'a> {

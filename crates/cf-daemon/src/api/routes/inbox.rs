@@ -23,6 +23,8 @@ pub(super) async fn handle(
     caller: &Caller,
     _request: Request,
 ) -> Result<Answer, Failure> {
+    // A question of fact meant for an earlier window of the caller's is cancelled first.
+    super::questions::settle_facts(context, caller)?;
     let messages = context
         .ledger
         .borrow()

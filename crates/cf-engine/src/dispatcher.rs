@@ -1883,6 +1883,9 @@ impl Dispatcher {
         project: &ProjectView,
         participant: &ParticipantView,
     ) -> Result<(), EngineError> {
+        // A question of fact that can no longer reach the window it was asked of goes no
+        // further, before anything is launched or delivered for it.
+        self.cancel_stale_facts(participant)?;
         let record = self.record_of(participant.id);
         if record.window.borrow().pane.is_some() {
             if record.window.borrow().failed_resume_window.is_some() {

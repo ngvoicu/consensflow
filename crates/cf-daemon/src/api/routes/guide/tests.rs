@@ -250,15 +250,78 @@ async fn a_lead_gets_its_own_guide_in_each_working_mode() {
             }
             assert!(!text.contains("Chief of Staff"), "{text}");
             assert_eq!(text.contains("## The staff"), !own_hands, "{text}");
-            assert!(!text.contains("@chief"), "{text}");
+            assert_eq!(text.contains("ask @chief \"…\""), has_chief, "{text}");
+            assert_eq!(text.contains("tell @chief \"…\""), has_chief, "{text}");
             assert_eq!(
                 text.contains("chief reads the project's evidence"),
                 has_chief,
                 "{text}"
             );
-            for forbidden in ["ask @lead-", "tell @lead-", "ask T-"] {
-                assert!(!text.contains(forbidden), "{forbidden}: {text}");
-            }
+            // It is the only lead: no lead beside it to name, and a fact only of the chief's tasks.
+            assert!(!text.contains("@lead-"), "{text}");
+            assert_eq!(text.contains("ask T-31 \"…\""), has_chief, "{text}");
         }
+    }
+}
+
+#[tokio::test]
+async fn the_chiefs_guide_has_its_active_leads_before_the_rules_and_none_without_them() {
+    for own_hands in [false, true] {
+        let scene = scene();
+        scene
+            .context
+            .ledger
+            .borrow_mut()
+            .set_own_hands(scene.project.id, own_hands)
+            .unwrap();
+        write_rules(&scene, Some("- Push to origin only."));
+        let alone = guide(&scene.context, &scene.chief).await.1["text"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(!alone.contains("## The leads"), "{alone}");
+        assert!(!alone.contains("ask T-31"), "{alone}");
+        scene
+            .context
+            .ledger
+            .borrow_mut()
+            .add_lead(
+                scene.project.id,
+                &cf_ledger::NewLead {
+                    harness: "claude-code".to_owned(),
+                    model: None,
+                    effort: None,
+                    model_name: None,
+                    scope: "the billing service".to_owned(),
+                    own_hands: false,
+                },
+            )
+            .unwrap();
+        let text = guide(&scene.context, &scene.chief).await.1["text"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let leads = text.find("## The leads").expect("the leads section");
+        assert!(
+            text[leads..].contains("@lead-1: the billing service"),
+            "{text}"
+        );
+        for taught in ["ask @lead-N \"…\"", "tell @lead-N \"…\"", "ask T-31 \"…\""] {
+            assert!(text.contains(taught), "{taught}: {text}");
+        }
+        assert!(text.ends_with("- Push to origin only.\n"), "{text}");
+        let heading = format!("\n{}", cf_engine::roles::STAFF_RULES_HEADING);
+        let (before, after) = (alone.find(&heading).unwrap(), text.find(&heading).unwrap());
+        assert!(leads < after, "the leads come before the rules: {text}");
+        assert_eq!(
+            &text[..before],
+            &alone[..before],
+            "the guide before them is as it was"
+        );
+        assert_eq!(
+            &text[after..],
+            &alone[before..],
+            "the rules are as they were"
+        );
     }
 }

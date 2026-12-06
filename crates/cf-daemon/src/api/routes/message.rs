@@ -24,6 +24,8 @@ pub(super) async fn handle(
     _request: Request,
     id: &str,
 ) -> Result<Answer, Failure> {
+    // A question of fact meant for an earlier window of the caller's is cancelled first.
+    super::questions::settle_facts(context, caller)?;
     // Digits past what a message's number holds name no message.
     let found = match id.parse::<i64>() {
         Ok(number) => context.ledger.borrow().message(number)?,
@@ -35,6 +37,11 @@ pub(super) async fn handle(
         message.project_id == caller.project.id
             && (Some(message.recipient.as_str()) == handle || message.sender.as_deref() == handle)
             && !(message.state == "gated" && Some(message.recipient.as_str()) == handle)
+            // A question of fact cancelled before it reached a window is not its member's.
+            && !(message.is_fact()
+                && message.state == "cancelled"
+                && message.delivered_at.is_none()
+                && Some(message.recipient.as_str()) == handle)
     });
     // A reminder that is nobody's to read is shown to none. One a meeting holds is
     // told to wait, below, as any message it holds is.

@@ -204,13 +204,28 @@ fn keep_read(store: &mut Store, message: &MessageView, via: Read) -> Result<(), 
         "UPDATE message SET receipt = ? WHERE id = ? AND state = 'delivering'",
         params![receipt.to_string(), message.id],
     )?;
-    if message.kind == "question" && message.recipient_seat().coordinates() && !message.urgent {
+    if message.kind == "question"
+        && message.recipient_seat().coordinates()
+        && !message.urgent
+        && asked_by_a_member(store, message.id)?
+    {
         crate::waiting_questions::read_early(store, message.id)?;
     }
     if message.kind == "note" {
         crate::waiting_questions::note_read_early(store, message.id)?;
     }
     Ok(())
+}
+
+/// Whether a member asked question `id`: only such a question is ever reminded of
+/// (`waiting_questions`), and a coordinator's named question seeds no reminder's clock.
+fn asked_by_a_member(store: &Store, id: i64) -> Result<bool, LedgerError> {
+    let role: Option<String> = store.db.query_row(
+        "SELECT p.role FROM message m LEFT JOIN participant p ON p.id = m.sender_id WHERE m.id = ?",
+        [id],
+        |row| row.get(0),
+    )?;
+    Ok(role.is_some_and(|role| crate::roles::is_role(&role)))
 }
 
 /// A delivery was given back to the queue (`retry_delivery`), and the message had been

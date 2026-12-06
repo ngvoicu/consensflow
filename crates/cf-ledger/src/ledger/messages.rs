@@ -355,6 +355,81 @@ impl Ledger {
         messages::note(&mut self.store, project_id, note)
     }
 
+    /// What `word`, the first of participant `caller`'s words, names as an address of
+    /// coordinators' mail (`messages::mail`): none where it is no address, and the command is
+    /// what it is on main.
+    pub fn mail_address(
+        &self,
+        project: i64,
+        caller: i64,
+        word: &str,
+    ) -> Result<Option<crate::Address>, LedgerError> {
+        let caller = self.store.participant_row(caller)?;
+        messages::address_of(&self.store, project, &caller, word)
+    }
+
+    /// A named note from coordinator `from`: no task, to the coordinator `to` names.
+    pub fn note_named(
+        &mut self,
+        project: i64,
+        from: i64,
+        to: &crate::Address,
+        body: &str,
+    ) -> Result<MessageView, LedgerError> {
+        messages::note_named(&mut self.store, project, from, to, body)
+    }
+
+    /// A named question from coordinator `from`: no task, to the coordinator `to` names.
+    pub fn ask_named(
+        &mut self,
+        project: i64,
+        from: i64,
+        to: &crate::Address,
+        body: &str,
+    ) -> Result<MessageView, LedgerError> {
+        messages::ask_named(&mut self.store, project, from, to, body)
+    }
+
+    /// A question of fact from coordinator `from` to the window of T-`number`, which
+    /// `live(member, number)` says is open on it in the generation it answers, asked in the write.
+    pub fn ask_fact(
+        &mut self,
+        project: i64,
+        from: i64,
+        number: i64,
+        body: &str,
+        live: &dyn Fn(i64, i64) -> Option<i64>,
+    ) -> Result<MessageView, LedgerError> {
+        messages::ask_fact(&mut self.store, project, from, number, body, live)
+    }
+
+    /// Every fact to `participant` not yet in a window that may go no more, `live(number)` being
+    /// the generation of its window open on T-`number` now (none where none is): cancelled, and
+    /// each asker told.
+    pub fn cancel_stale_facts(
+        &mut self,
+        participant: i64,
+        live: &dyn Fn(i64) -> Option<i64>,
+    ) -> Result<Vec<i64>, LedgerError> {
+        messages::cancel_stale_facts(&mut self.store, participant, live)
+    }
+
+    /// Whether the project has ever had a lead, one that left included.
+    pub fn had_a_lead(&self, project: i64) -> Result<bool, LedgerError> {
+        messages::had_a_lead(&self.store, project)
+    }
+
+    /// The facts ever put to `participant`'s windows: the turns they began are no task's.
+    pub fn facts_to(&self, participant: i64) -> Result<Vec<i64>, LedgerError> {
+        messages::facts_to(&self.store, participant)
+    }
+
+    /// Where fact `message` of `project` went (`{ task, taskId, window, generation }`), none
+    /// for any other message.
+    pub fn fact_of(&self, project: i64, message: i64) -> Result<Option<Value>, LedgerError> {
+        messages::fact_of(&self.store, project, message)
+    }
+
     /// A note that reports the ended turn `turn` of a window (see `questions_to_report`).
     pub fn report_note(
         &mut self,

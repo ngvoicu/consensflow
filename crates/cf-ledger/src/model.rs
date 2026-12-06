@@ -111,8 +111,8 @@ pub(crate) fn sql_list(words: &[&str]) -> String {
 
 /// A participant that is still in the project; a member who left is refused.
 pub(crate) fn require_active(row: &ParticipantRow) -> Result<(), LedgerError> {
-    // A lead is removed, not gone from the staff (the leads contracts, section 3).
-    if row.left_at.is_some() && row.seat() == cf_proto::seat::Seat::Lead {
+    // A coordinator is removed, not gone from the staff (the leads contracts, section 3).
+    if row.left_at.is_some() && row.seat().coordinates() {
         return Err(LedgerError::refused_with(
             "lead-removed",
             format!("@{} was removed", row.handle),

@@ -77,6 +77,8 @@ pub(super) async fn read(
     mut request: Request,
 ) -> Result<Answer, Failure> {
     let body = request.json().await?;
+    // A question of fact meant for an earlier window of the caller's is received by none.
+    super::questions::settle_facts(context, caller)?;
     let invalid = || {
         Failure::refuse(
             400,

@@ -235,7 +235,7 @@ fn a_lead_is_asked_to_name_the_task_without_being_called_the_chief() {
     assert_eq!((status, out.as_str()), (Some(2), ""));
     assert_eq!(
         err,
-        format!("cf: name the task: {CF_WORD} tell T-3 \"…\"\n")
+        format!("cf: name the task or who it is for: {CF_WORD} tell T-3 \"…\" · {CF_WORD} tell @chief \"…\"\n")
     );
     assert_eq!(requests(&api), [lookup()]);
 }

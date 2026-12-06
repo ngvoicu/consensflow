@@ -82,6 +82,12 @@ pub type OrdinarySpecs = dyn Fn(&ProjectView, &ParticipantView) -> Result<Option
 /// it holds one; none for any other, and before the engine exists.
 pub type Holding = dyn Fn(i64) -> Option<(i64, usize, usize)>;
 
+/// What the API asks of the engine before a question of fact goes to a member's window
+/// (`fact_window(participant, number)`): the generation of the participant's window open on
+/// T-`number` now; none where it has none, or one closing, or one on other work, and before the
+/// engine exists.
+pub type FactWindow = dyn Fn(i64, i64) -> Option<i64>;
+
 /// Why a feature of project `project` can have no copy (`copies_because(project)`), none
 /// where it can: what git says of the project's folder, which only the engine asks.
 pub type CopiesBecause = dyn Fn(i64) -> Work<'static, Result<Option<String>, Refusal>>;
@@ -157,6 +163,8 @@ pub struct Context {
     pub checking: Rc<Checking>,
     /// What the engine holds a window's task in the background for ([`Holding`]).
     pub held: Rc<Holding>,
+    /// The window a question of fact may go to ([`FactWindow`]).
+    pub fact_window: Rc<FactWindow>,
     pub closing: Closing,
     pub log: Rc<Log>,
     pub trace: Rc<Trace>,
