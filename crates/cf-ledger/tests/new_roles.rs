@@ -51,12 +51,13 @@ fn project_in(
         .create_project_overflowing(&NewProject {
             directory: format!("/work/{name}"),
             name: name.into(),
-            chief: NewChief {
+            chief: Some(NewChief {
                 harness: "claude-code".into(),
                 model: Some("apollo".into()),
                 effort: None,
                 model_name: None,
-            },
+            }),
+            leads: Vec::new(),
             staff,
             gate: false,
             wake_up: None,

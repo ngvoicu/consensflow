@@ -28,12 +28,13 @@ pub fn world_gated(gate: bool) -> World {
         .create_project(&NewProject {
             directory: "/work/app".into(),
             name: "app".into(),
-            chief: NewChief {
+            chief: Some(NewChief {
                 harness: "claude-code".into(),
                 model: None,
                 effort: None,
                 model_name: None,
-            },
+            }),
+            leads: Vec::new(),
             staff: vec![NewMember {
                 harness: "claude-code".into(),
                 model: None,

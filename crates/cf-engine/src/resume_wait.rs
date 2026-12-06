@@ -172,9 +172,7 @@ impl Dispatcher {
         if self.now().saturating_sub(paid) < RESUME_WAIT_NOTICE_MS {
             return Ok(());
         }
-        let Some(decider) = self.decider_handle(project, task.number)? else {
-            return Ok(());
-        };
+        let decider = self.decider_handle(project, task.number)?;
         let Some(decider) = project.participants.iter().find(|p| p.handle == decider) else {
             return Ok(());
         };

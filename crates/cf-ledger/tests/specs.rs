@@ -26,12 +26,13 @@ fn project(ledger: &mut Ledger, name: &str) -> ProjectView {
         .create_project(&NewProject {
             directory: format!("/work/{name}"),
             name: name.into(),
-            chief: NewChief {
+            chief: Some(NewChief {
                 harness: "claude-code".into(),
                 model: Some("apollo".into()),
                 effort: None,
                 model_name: None,
-            },
+            }),
+            leads: Vec::new(),
             staff: Vec::new(),
             gate: false,
             wake_up: None,

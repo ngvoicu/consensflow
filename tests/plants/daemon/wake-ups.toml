@@ -144,9 +144,13 @@ runs = ["ledger-wake-ups"]
 [[plant.edit]]
 file = "crates/cf-ledger/src/wake_ups.rs"
 find = '''    let to = request.setting()?;
-    store.write(|store| keep_wake_up(store, project_id, to))'''
+    store.write(|store| {
+        crate::actor::require_chief(store, project_id, NEED_A_CHIEF)?;
+        keep_wake_up(store, project_id, to)
+    })'''
 replace = '''    store.write(|store| {
         setting(store, project_id)?;
+        crate::actor::require_chief(store, project_id, NEED_A_CHIEF)?;
         keep_wake_up(store, project_id, request.setting()?)
     })'''
 

@@ -262,12 +262,13 @@ pub fn scene() -> Scene {
         .create_project(&NewProject {
             directory: "/work/app".to_owned(),
             name: "app".to_owned(),
-            chief: NewChief {
+            chief: Some(NewChief {
                 harness: "claude-code".to_owned(),
                 model: Some("mybuilder".to_owned()),
                 effort: None,
                 model_name: None,
-            },
+            }),
+            leads: Vec::new(),
             staff: Vec::new(),
             gate: false,
             wake_up: None,

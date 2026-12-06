@@ -701,7 +701,8 @@ async fn project_list_stays_small_across_projects_with_many_sessions() {
         for number in 0..4 {
             let project = held.rig.kit.ledger.borrow_mut().create_project(&cf_ledger::NewProject {
                 directory: format!("/work/extra-{number}"), name: format!("extra-{number}"),
-                chief: cf_ledger::NewChief { harness: "claude-code".into(), model: Some("fake".into()), effort: None, model_name: None },
+                chief: Some(cf_ledger::NewChief { harness: "claude-code".into(), model: Some("fake".into()), effort: None, model_name: None }),
+                leads: Vec::new(),
                 staff: vec![cf_ledger::NewMember { model: Some("fake".into()), effort: None, model_name: Some("zeus".into()), harness: "claude-code".into(), designer: false, roles: vec!["worker".into()], tier: "standard".into() }],
                 gate: false, wake_up: None, specs: None, staff_rules: None, compaction: None, advisor_tool: false, prompt_suggestion: false, own_hands: false,
             }).unwrap();

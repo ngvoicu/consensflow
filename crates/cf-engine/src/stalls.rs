@@ -133,10 +133,8 @@ impl Dispatcher {
         because: &str,
     ) -> Result<(), EngineError> {
         self.tell_stall(project, task, because, because, None)?;
-        if let Some(decider) = self
-            .decider_handle(project, task.number)?
-            .filter(|decider| *decider != task.requester)
-        {
+        let decider = self.decider_handle(project, task.number)?;
+        if decider != task.requester {
             let gone_harness = self.harness_gone(project, task);
             self.seams.ledger.borrow_mut().note_pause_to(
                 project.id,
@@ -149,23 +147,29 @@ impl Dispatcher {
         Ok(())
     }
 
-    /// The handle of the decider of T-`number`; none in a project that has no one to
-    /// decide it.
+    /// The handle of the decider of T-`number`: its coordinator, else the chief, else the
+    /// person, as the ledger has it (leads step 23a).
     pub(crate) fn decider_handle(
         &self,
         project: &ProjectView,
         number: i64,
-    ) -> Result<Option<String>, EngineError> {
-        match self
+    ) -> Result<String, EngineError> {
+        Ok(self
             .seams
             .ledger
             .borrow()
-            .task_decider(project.id, Some(number))
-        {
-            Ok(decider) => Ok(Some(decider)),
-            Err(refused) if refused.code() == Some("chief-gone") => Ok(None),
-            Err(failed) => Err(failed.into()),
-        }
+            .task_decider(project.id, Some(number))?)
+    }
+
+    /// Who hears what no task's giver hears: the chief, or the person in a project with none
+    /// (leads step 23a).
+    pub(crate) fn chief_or_human(&self, project: i64) -> Result<String, EngineError> {
+        Ok(self.seams.ledger.borrow().task_decider(project, None)?)
+    }
+
+    /// Whether `project` has a chief in it now.
+    pub(crate) fn has_chief(&self, project: i64) -> Result<bool, EngineError> {
+        Ok(self.chief_or_human(project)? != "human")
     }
 
     /// Whether `task`'s member runs on a harness this build has no adapter for, as

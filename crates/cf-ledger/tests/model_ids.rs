@@ -139,12 +139,13 @@ fn edit_member_names_a_member_and_its_windows_by_the_model_it_runs_now() {
         .create_project_overflowing(&NewProject {
             directory: "/work/app".into(),
             name: "app".into(),
-            chief: NewChief {
+            chief: Some(NewChief {
                 harness: "claude-code".into(),
                 model: Some("claude-opus-5-5".into()),
                 effort: None,
                 model_name: None,
-            },
+            }),
+            leads: Vec::new(),
             staff: vec![member],
             gate: false,
             wake_up: None,
@@ -262,7 +263,8 @@ fn a_member_on_a_model_whose_id_is_up_to_256_characters_is_added_and_one_of_257_
             .create_project_overflowing(&NewProject {
                 directory: "/work/app".into(),
                 name: "app".into(),
-                chief: chief(),
+                chief: Some(chief()),
+                leads: Vec::new(),
                 staff: Vec::new(),
                 gate: false,
                 wake_up: None,
@@ -302,7 +304,8 @@ fn a_member_on_a_model_whose_id_is_up_to_256_characters_is_added_and_one_of_257_
             .create_project_overflowing(&NewProject {
                 directory: "/work/other".into(),
                 name: "other".into(),
-                chief: chief(),
+                chief: Some(chief()),
+                leads: Vec::new(),
                 staff: vec![pi_member(&id, &id)],
                 gate: false,
                 wake_up: None,
@@ -334,7 +337,8 @@ fn a_member_on_a_model_whose_id_is_up_to_256_characters_is_added_and_one_of_257_
         .create_project_overflowing(&NewProject {
             directory: "/work/app".into(),
             name: "app".into(),
-            chief: chief(),
+            chief: Some(chief()),
+            leads: Vec::new(),
             staff: Vec::new(),
             gate: false,
             wake_up: None,
@@ -359,7 +363,8 @@ fn a_member_on_a_model_whose_id_is_up_to_256_characters_is_added_and_one_of_257_
         .create_project_overflowing(&NewProject {
             directory: "/work/other".into(),
             name: "other".into(),
-            chief: chief(),
+            chief: Some(chief()),
+            leads: Vec::new(),
             staff: vec![pi_member(&id, &too_long)],
             gate: false,
             wake_up: None,

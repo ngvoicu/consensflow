@@ -446,10 +446,10 @@ runs = ["hm-daemon-members"]
 [[plant.edit]]
 file = "crates/cf-ledger/src/projects.rs"
 find = '''
-                effort: chief_effort,
+            effort: model::parse_effort(chief.get("effort"))?,
 '''
 replace = '''
-                effort: None,
+            effort: None,
 '''
 
 [[plant]]

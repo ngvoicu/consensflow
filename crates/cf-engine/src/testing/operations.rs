@@ -306,6 +306,23 @@ impl Context {
         self.run(adding)
     }
 
+    /// The person adds a chief to a project with none ([`Dispatcher::add_chief`]).
+    pub fn add_chief(
+        &self,
+        project: i64,
+        chief: cf_ledger::NewChief,
+        own_hands: Option<bool>,
+    ) -> Result<ParticipantView, EngineError> {
+        let dispatcher = Rc::clone(&self.dispatcher);
+        let adding = self.operation(
+            "addChief",
+            json!([project, chief.harness, chief.model]),
+            answer,
+            async move { dispatcher.add_chief(project, chief, own_hands).await },
+        );
+        self.run(adding)
+    }
+
     /// The person reopens the chief's window on its pane (the page's `chief.reopen`).
     pub fn reopen_chief(&self, project: i64) -> Result<(), EngineError> {
         let dispatcher = Rc::clone(&self.dispatcher);

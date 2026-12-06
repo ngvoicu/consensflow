@@ -2282,3 +2282,176 @@ fn the_held_note_to_the_person_says_the_way_on_for_the_chiefs_window() {
         told[0].1
     );
 }
+
+// ---- leads step 23a: the person's way on, with and without a chief ----
+
+/// The way on a note to the person names for a task they gave, by whether the project has a
+/// chief to ask (leads step 23a).
+fn way_on(chief: bool, with_a_chief: &str) -> String {
+    if chief {
+        with_a_chief.to_owned()
+    } else {
+        "cancel it on the board and add it again, or ask a lead in its terminal".to_owned()
+    }
+}
+
+/// The agy worker, at work on T-1 the person gave it, in a project with a chief or with one
+/// lead and none.
+fn the_persons_worker(chief: bool) -> Worker {
+    let home = Home::opened(2);
+    let c = engine(&home);
+    snap(&c, rows(""));
+    let coordinator = if chief {
+        json!({"chief": {"harness": "claude-code", "model": "claude-opus-5"}})
+    } else {
+        json!({"leads": [{"harness": "claude-code", "model": "claude-opus-5",
+            "scope": "the site", "ownHands": false}]})
+    };
+    let mut request = json!({"directory": home.path(), "name": "persons-worker",
+        "staff": [{"agent": "zeus", "harness": "agy", "role": "worker", "tier": "standard",
+            "model": "gpt-oss-120b-medium"}]});
+    request
+        .as_object_mut()
+        .unwrap()
+        .extend(coordinator.as_object().unwrap().clone());
+    let project = c.open_project(request).unwrap().unwrap().id;
+    let pastes = pastes_of(&c);
+    c.create_task(
+        project,
+        cf_ledger::NewTask {
+            from: "human".to_owned(),
+            to: Some("zeus".to_owned()),
+            body: "Report the answer.".to_owned(),
+            ..cf_ledger::NewTask::default()
+        },
+    );
+    passes(&c, 3);
+    assert_eq!(pastes.borrow().len(), 1, "the worker's first paste");
+    let brief = pastes.borrow()[0].clone();
+    home.user(2, &brief);
+    passes(&c, 3);
+    assert_eq!(c.task(project, 1).task.state, "working");
+    Worker {
+        c,
+        project,
+        brief,
+        pastes,
+        home,
+    }
+}
+
+#[test]
+fn a_persons_task_whose_turn_a_typed_line_ended_names_the_way_on_the_project_has() {
+    for chief in [true, false] {
+        let w = the_persons_worker(chief);
+        let brief = w.c.task(w.project, 1).messages[0].id;
+        w.home.say(3, "I am checking.");
+        w.home.user(4, "Which window am I in?");
+        w.home.say(5, "This is the worker window.");
+        w.home.hook("Stop", "Which window am I in?");
+        for _ in 0..3 {
+            w.c.advance(10_000);
+            passes(&w.c, 2);
+        }
+        let told = notes_naming(&w.c, w.project, "got no result in @zeus's window on T-1");
+        assert_eq!(
+            told,
+            [(
+                "human".to_owned(),
+                format!(
+                    "m-{brief} got no result in @zeus's window on T-1: a line typed there was answered while the task was at work, and agy runs one turn at a time, so the task's turn is over. What agy answered is in that window. The task cannot finish as it is: {}.",
+                    way_on(chief, "ask your chief to give it again")
+                )
+            )],
+            "chief={chief}"
+        );
+    }
+}
+
+#[test]
+fn a_persons_task_whose_stop_matches_nothing_names_the_way_on_the_project_has() {
+    for chief in [true, false] {
+        let w = the_persons_worker(chief);
+        w.home.say(3, "The total is seven.");
+        w.home.hook("Stop", "[Pasted text #1 +40 lines]");
+        assert_eq!(w.outcome(), working());
+        let told = notes_naming(&w.c, w.project, "cannot tell whether");
+        assert_eq!(told.len(), 1, "chief={chief}: {told:?}");
+        assert_eq!(told[0].0, "human");
+        let way = if chief {
+            "ask your chief to give the task again".to_owned()
+        } else {
+            "cancel the task on the board and add it again, or ask a lead in its terminal"
+                .to_owned()
+        };
+        assert!(
+            told[0].1.ends_with(&format!(
+                ": agy said a turn ended there, in words that match no message of the window. Nothing is pasted again. Open the window: if its work is not done, {way}."
+            )),
+            "chief={chief}: {}",
+            told[0].1
+        );
+    }
+}
+
+#[test]
+fn a_persons_brief_held_with_no_receipt_names_the_way_on_the_project_has() {
+    for chief in [true, false] {
+        let home = Home::opened(2);
+        let c = engine(&home);
+        snap(&c, rows(""));
+        let coordinator = if chief {
+            json!({"harness": "claude-code", "model": "claude-opus-5"})
+        } else {
+            Value::Null
+        };
+        let leads = if chief {
+            json!([])
+        } else {
+            json!([{"harness": "claude-code", "model": "claude-opus-5", "scope": "the site",
+                "ownHands": false}])
+        };
+        let project = c
+            .open_project(json!({"directory": home.path(), "name": "persons-receipt",
+                "chief": coordinator, "leads": leads,
+                "staff": [{"agent": "zeus", "harness": "agy", "role": "worker",
+                    "tier": "standard", "model": "gpt-oss-120b-medium"}]}))
+            .unwrap()
+            .unwrap()
+            .id;
+        let pastes = pastes_of(&c);
+        let id = c
+            .create_task(
+                project,
+                cf_ledger::NewTask {
+                    from: "human".to_owned(),
+                    to: Some("zeus".to_owned()),
+                    body: "Report the total.".to_owned(),
+                    ..cf_ledger::NewTask::default()
+                },
+            )
+            .message
+            .unwrap()
+            .id;
+        passes(&c, 3);
+        assert_eq!(pastes.borrow().len(), 1);
+        for wait in [31_000, 200_000] {
+            c.advance(wait);
+            passes(&c, 4);
+        }
+        let told = notes_naming(&c, project, "pasted into @zeus");
+        let way = if chief {
+            "ask your chief to give T-1 again".to_owned()
+        } else {
+            "cancel T-1 on the board and add it again, or ask a lead in its terminal".to_owned()
+        };
+        assert_eq!(
+            told,
+            [(
+                "human".to_owned(),
+                format!("m-{id} was pasted into @zeus's window once and its record has not shown it. ConsensFlow does not paste it again. Open @zeus's window. If the message waits unsent in its input box, press Enter. If it did not go in, {way}.")
+            )],
+            "chief={chief}"
+        );
+    }
+}

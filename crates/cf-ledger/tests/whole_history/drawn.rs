@@ -344,12 +344,13 @@ fn a_tasks_transcript_says_what_each_call_was_and_shows_nothing_only_the_history
         .create_project(&NewProject {
             directory: "/work/app".into(),
             name: "app".into(),
-            chief: NewChief {
+            chief: Some(NewChief {
                 harness: "claude-code".into(),
                 model: Some("apollo".into()),
                 effort: None,
                 model_name: None,
-            },
+            }),
+            leads: Vec::new(),
             staff: vec![NewMember {
                 model: None,
                 effort: None,

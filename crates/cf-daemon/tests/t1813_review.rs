@@ -618,12 +618,13 @@ fn t1823_finding_10_unreadable_pi_ack_does_not_refuse_a_valid_answer_at_another_
     let mut other = cf_ledger::NewProject {
         directory: "/work/B".into(),
         name: "B".into(),
-        chief: cf_ledger::NewChief {
+        chief: Some(cf_ledger::NewChief {
             harness: "claude-code".into(),
             model: None,
             effort: None,
             model_name: None,
-        },
+        }),
+        leads: Vec::new(),
         staff: Vec::new(),
         gate: false,
         wake_up: None,

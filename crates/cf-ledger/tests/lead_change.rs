@@ -14,12 +14,13 @@ fn project(ledger: &mut Ledger, directory: &str) -> ProjectView {
         .create_project_overflowing(&NewProject {
             directory: directory.into(),
             name: "app".into(),
-            chief: NewChief {
+            chief: Some(NewChief {
                 harness: "claude-code".into(),
                 model: Some("apollo".into()),
                 effort: None,
                 model_name: None,
-            },
+            }),
+            leads: Vec::new(),
             staff: vec![],
             gate: false,
             wake_up: None,

@@ -21,12 +21,13 @@ fn project(harness: &str, model: Option<&str>) -> NewProject {
     NewProject {
         directory: "/work/site".to_owned(),
         name: "site".to_owned(),
-        chief: NewChief {
+        chief: Some(NewChief {
             harness: harness.to_owned(),
             model: model.map(str::to_owned),
             effort: None,
             model_name: None,
-        },
+        }),
+        leads: Vec::new(),
         staff: Vec::new(),
         gate: false,
         wake_up: None,
@@ -126,12 +127,12 @@ fn a_chief_holds_the_name_its_harness_lists_for_its_model_from_a_new_project_and
     let dir = tempfile::tempdir().unwrap();
     let mut ledger = ledger_in(&dir);
     let devin = |model_name: Option<&str>, model: Option<&str>| NewProject {
-        chief: NewChief {
+        chief: Some(NewChief {
             harness: "devin".to_owned(),
             model: model.map(str::to_owned),
             effort: Some("high".to_owned()),
             model_name: model_name.map(str::to_owned),
-        },
+        }),
         ..project("devin", None)
     };
     let name = |ledger: &Ledger, project: i64| {
@@ -144,7 +145,13 @@ fn a_chief_holds_the_name_its_harness_lists_for_its_model_from_a_new_project_and
         "chief": { "harness": "devin", "model": "swe-2-high", "effort": "high", "modelName": "swe-2" },
     }))
     .unwrap();
-    assert_eq!(request.chief.model_name.as_deref(), Some("swe-2"));
+    assert_eq!(
+        request
+            .chief
+            .as_ref()
+            .and_then(|chief| chief.model_name.as_deref()),
+        Some("swe-2")
+    );
     let opened = ledger.create_project(&request).unwrap();
     let typed = ledger
         .create_project(&devin(Some("swe-2"), Some("swe-2-high")))
@@ -247,12 +254,12 @@ fn a_new_project_as_json_names_its_chief_by_harness_and_model() {
     .unwrap();
     assert_eq!(
         request.chief,
-        NewChief {
+        Some(NewChief {
             harness: "pi".to_owned(),
             model: Some(PI_MODEL.to_owned()),
             effort: None,
             model_name: None,
-        }
+        })
     );
 }
 

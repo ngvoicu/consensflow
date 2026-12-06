@@ -1,0 +1,125 @@
+# Leads step 23a (T-2613): a project its leads coordinate with no chief. It is made with its leads
+# in one write, or not at all; what went to "the chief" goes to the person; a member's question
+# to the person is never held at the gate, a lead's is, and a hand-over called off moves the gate
+# with the question; what only a chief has is refused and reads as off; a chief added later is
+# one new seat, launched once, and `@chief` is kept for it. Each plant is a bug the test it names
+# was written for.
+#
+# Every name holds `leads no chief`, so `cargo xtask plants daemon "leads no chief"` runs them.
+
+[[plant]]
+name = "leads no chief: a project is made with no coordinator"
+meant = "no_coordinator_is_refused_with_or_without_staff_and_nothing_is_made"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "no_chief_opening"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/projects.rs"
+find = "    if chief_harness.is_none() && leads.is_empty() {\n"
+replace = "    if chief_harness.is_none() && leads.is_empty() && false {\n"
+
+[[plant]]
+name = "leads no chief: the person is no decider in SQL"
+meant = "the_sql_decider_of_the_humans_task_with_no_chief_is_the_human_as_the_rust_one_is"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--lib", "actor::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/actor.rs"
+find = "                 WHERE d.project_id=t.project_id AND d.role='human' ORDER BY d.id LIMIT 1))\"\n"
+replace = "                 WHERE d.project_id=t.project_id AND d.role='human' AND 0 ORDER BY d.id LIMIT 1))\"\n"
+
+[[plant]]
+name = "leads no chief: what goes to the chief goes to the first coordinator"
+meant = "a_members_question_with_no_task_and_on_the_humans_task_is_the_humans_gate_on_or_off"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "no_chief::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/actor.rs"
+find = "    chiefs.retain(|row| row.seat().is_chief());\n"
+replace = "    chiefs.retain(|row| row.seat().coordinates());\n"
+
+[[plant]]
+name = "leads no chief: a member's question to the person is refused"
+meant = "a_members_question_with_no_task_and_on_the_humans_task_is_the_humans_gate_on_or_off"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "no_chief::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages.rs"
+find = "                to_the_person = !question.urgent && asker.seat().is_member();\n"
+replace = "                to_the_person = false;\n"
+
+[[plant]]
+name = "leads no chief: a hand-over called off keeps the question's gate"
+meant = "a_hand_over_called_off_moves_a_question_and_its_gate_both_ways"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--test", "no_chief"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/holding.rs"
+find = "        let state = if to_gate { \"gated\" } else { \"queued\" };\n"
+replace = "        let state = if gated { \"gated\" } else { \"queued\" };\n"
+
+[[plant]]
+name = "leads no chief: a member's note with no task goes to the chief"
+meant = "a_members_note_with_no_task_goes_to_the_person"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--test", "no_chief"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/notes.rs"
+find = "            (None, None) => context\n                .ledger\n                .borrow()\n                .task_decider(caller.project.id, None)?,\n"
+replace = "            (None, None) => \"chief\".to_owned(),\n"
+
+[[plant]]
+name = "leads no chief: a stale wake-up is queued with no chief"
+meant = "a_stale_wake_up_is_read_off_queues_nothing_and_the_cleanups_still_run"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "no_chief::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/wake_ups/due.rs"
+find = "    if crate::actor::chief_of(store, project_id)?.is_none() {\n        return Ok(None);\n    }\n"
+replace = ""
+
+[[plant]]
+name = "leads no chief: a project with no chief keeps its specs on"
+meant = "the_specs_are_off_for_a_project_with_no_chief_whatever_the_app_says"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "no_chief::"]]
+[[plant.edit]]
+file = "crates/cf-proto/src/ledger.rs"
+find = "            .any(|p| p.left_at.is_none() && p.seat().is_chief())\n        {\n            return None;\n"
+replace = "            .any(|p| p.left_at.is_none() && p.seat().is_chief())\n            && false\n        {\n            return None;\n"
+
+[[plant]]
+name = "leads no chief: a second chief is added"
+meant = "a_second_chief_and_an_invalid_pick_change_nothing"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "no_chief_add"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/projects.rs"
+find = "        if crate::actor::chief_of(store, project)?.is_some() {\n"
+replace = "        if crate::actor::chief_of(store, project)?.is_some() && false {\n"
+
+[[plant]]
+name = "leads no chief: a member takes the chief's handle"
+meant = "a_member_whose_model_is_called_chief_never_takes_the_chiefs_handle"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "no_chief_add"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/handles.rs"
+find = "    Ok(crate::model::COORDINATOR_HANDLES.contains(&handle) || handle_taken(db, project, handle)?)\n"
+replace = "    handle_taken(db, project, handle)\n"
+
+[[plant]]
+name = "leads no chief: a new project's leads are not launched"
+meant = "a_project_of_leads_opens_closes_and_resumes_each_lead_once_and_no_chief"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "no_chief::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "            self.record_of(lead.id).window.borrow_mut().asked_open = true;\n            self.open_soon(lead.id, None).await;\n"
+replace = ""
+
+[[plant]]
+name = "leads no chief: a chief added to an open project is not launched"
+meant = "a_chief_added_to_an_open_project_is_launched_once_as_the_chief_and_no_lead_moves"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "no_chief::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "        if found.state == \"open\" {\n            self.record_of(added.id).window.borrow_mut().asked_open = true;\n            self.open_soon(added.id, None).await;\n            self.changed();\n        }\n        Ok(added)\n    }\n\n    /// The person reopens a lead's"
+replace = "        Ok(added)\n    }\n\n    /// The person reopens a lead's"
+
+[[plant]]
+name = "leads no chief: the person's resume failure is told twice"
+meant = "a_resume_that_fails_for_the_persons_task_tells_the_person_once"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "no_chief::"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/stalls.rs"
+find = "        if decider != task.requester {\n"
+replace = "        if decider == decider {\n"

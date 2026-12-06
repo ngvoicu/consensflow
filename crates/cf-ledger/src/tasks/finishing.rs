@@ -1380,11 +1380,7 @@ pub(crate) fn tell_stranded(
         return Ok(());
     }
     let task = store.task_row(project_id, number)?;
-    let decider = match crate::actor::decider_of(store, &task) {
-        Ok(decider) => decider.handle,
-        Err(refused) if refused.code() == Some("chief-gone") => return Ok(()),
-        Err(failed) => return Err(failed),
-    };
+    let decider = crate::actor::decider_of(store, &task)?.handle;
     let told = send(
         store,
         project_id,

@@ -30,6 +30,7 @@ mod taken_back;
 mod told;
 
 use cf_proto::ledger::{MessageView, Question};
+use cf_proto::seat::Seat;
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 
@@ -273,6 +274,10 @@ pub(crate) fn ask_placed(
     store.write(|store| {
         // A member's own question is bound first; its recipient is that holding's decider.
         let mut bound = bound;
+        // A member's own question whose decider is the human (a project with no chief: the
+        // human's task, or none) is put to the person, who answers it from the page; every
+        // other way to the human (named, urgent, a coordinator's) is the terminal's.
+        let mut to_the_person = false;
         let recipient = match to {
             QuestionTo::Named(handle) => handle.clone(),
             QuestionTo::TaskGiver => {
@@ -291,11 +296,14 @@ pub(crate) fn ask_placed(
                 } else {
                     None
                 };
+                to_the_person = !question.urgent && asker.seat().is_member();
                 crate::actor::question_recipient(store, project_id, held)?
             }
         };
         let question_to = recipient.as_str();
-        if store.participant_by_handle(project_id, question_to)?.role == "human" {
+        if store.participant_by_handle(project_id, question_to)?.seat() == Seat::Human
+            && !to_the_person
+        {
             let lead = match store.participant_by_handle(project_id, from) {
                 Ok(asker) => asker.seat().coordinates() && !asker.seat().is_chief(),
                 Err(refused) if refused.code().is_some() => false,

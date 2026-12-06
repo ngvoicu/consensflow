@@ -235,12 +235,13 @@ async fn an_inbox_is_the_humans_unless_the_page_names_a_handle_in_text() {
                 .create_project(&NewProject {
                     directory: "/work/app".to_owned(),
                     name: "app".to_owned(),
-                    chief: NewChief {
+                    chief: Some(NewChief {
                         harness: "claude-code".to_owned(),
                         model: Some("zeus".to_owned()),
                         effort: None,
                         model_name: None,
-                    },
+                    }),
+                    leads: Vec::new(),
                     // A member whose handle is a number's digits.
                     staff: vec![NewMember {
                         model: None,

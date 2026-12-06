@@ -59,16 +59,21 @@ pub(super) async fn handle(
         refuse_cancelled(context, caller)?;
     }
     // The chief's note goes to the human, whatever task it is on (its own
-    // step's requester is itself); a member's to whoever gave its task.
+    // step's requester is itself); a member's to whoever gave its task, and with no task to
+    // the chief, or the person in a project with none (leads step 23a).
     let to = if chief {
-        "human"
+        "human".to_owned()
     } else {
-        decider.as_deref().unwrap_or_else(|| {
-            active
-                .as_ref()
-                .map_or("chief", |thread| thread.task.requester.as_str())
-        })
+        match (decider, &active) {
+            (Some(decider), _) => decider,
+            (None, Some(thread)) => thread.task.requester.clone(),
+            (None, None) => context
+                .ledger
+                .borrow()
+                .task_decider(caller.project.id, None)?,
+        }
     };
+    let to = to.as_str();
     if body.get("to").and_then(Value::as_str) == Some("human") && to != "human" {
         let coordinator = if caller
             .project

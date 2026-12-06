@@ -1494,12 +1494,13 @@ fn t1803_finding_07_open_does_not_retire_a_question_when_its_prior_brief_conflic
         .create_project(&NewProject {
             directory: "/work/B".into(),
             name: "B".into(),
-            chief: NewChief {
+            chief: Some(NewChief {
                 harness: "claude-code".into(),
                 model: None,
                 effort: None,
                 model_name: None,
-            },
+            }),
+            leads: Vec::new(),
             staff: Vec::new(),
             gate: false,
             wake_up: None,
@@ -1562,12 +1563,13 @@ fn t1800_finding_07_conflicting_answer_author_refuses_the_move_without_copying_w
         .create_project(&NewProject {
             directory: "/work/B".into(),
             name: "B".into(),
-            chief: NewChief {
+            chief: Some(NewChief {
                 harness: "claude-code".into(),
                 model: None,
                 effort: None,
                 model_name: None,
-            },
+            }),
+            leads: Vec::new(),
             staff: Vec::new(),
             gate: false,
             wake_up: None,
@@ -1622,12 +1624,13 @@ fn t1800_finding_07_a_foreign_window_binding_cannot_receive_an_answer() {
         .create_project(&NewProject {
             directory: "/work/B".into(),
             name: "B".into(),
-            chief: NewChief {
+            chief: Some(NewChief {
                 harness: "claude-code".into(),
                 model: None,
                 effort: None,
                 model_name: None,
-            },
+            }),
+            leads: Vec::new(),
             staff: vec![NewMember {
                 harness: "claude-code".into(),
                 model: None,

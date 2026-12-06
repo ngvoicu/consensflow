@@ -305,8 +305,15 @@ impl ProjectView {
     /// What its chief's launch is given of specs, where `app` is what the
     /// human says for every project: the project's own word, else the app's,
     /// else the documented folder and variant; none where specs are off for
-    /// this one.
+    /// this one, and none in a project with no chief, whose specs nobody keeps.
     pub fn specs_setting(&self, app: &AppSpecs) -> Option<SpecsSetting> {
+        if !self
+            .participants
+            .iter()
+            .any(|p| p.left_at.is_none() && p.seat().is_chief())
+        {
+            return None;
+        }
         SpecsView::resolve(self.specs.as_ref(), app)
     }
 }

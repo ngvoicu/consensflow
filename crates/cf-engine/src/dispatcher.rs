@@ -276,24 +276,48 @@ impl Dispatcher {
         Ok(())
     }
 
-    /// A new project: the ledger records it with its chief, on the harness and the
-    /// model it names, and its staff, and with the wake-up calls and the specs
-    /// the request says, all in one write; its chief window opens after the
-    /// answer, on the project as that write left it, so its first launch has
-    /// the specs.
+    /// A new project: the ledger records it with its coordinators (its chief, on the harness
+    /// and the model it names, its leads, or both) and its staff, and with the wake-up calls
+    /// and the specs the request says, all in one write; its coordinators' windows open after
+    /// the answer, on the project as that write left it, so the chief's first launch has the
+    /// specs.
     pub async fn open_project(
         self: &Rc<Self>,
         request: NewProject,
     ) -> Result<Option<ProjectView>, EngineError> {
-        self.require_chief(&request.chief.harness, request.chief.model.as_deref())?;
+        self.require_picks(&request)?;
+        let project = self.seams.ledger.borrow_mut().create_project(&request)?;
+        self.open_coordinators(&project).await;
+        self.project_now(project.id)
+    }
+
+    /// What a new project's request picks, each checked where it is given: the chief's harness
+    /// and model where it names a chief, each lead's harness and each member's.
+    fn require_picks(&self, request: &NewProject) -> Result<(), EngineError> {
+        if let Some(chief) = &request.chief {
+            self.require_chief(&chief.harness, chief.model.as_deref())?;
+        }
+        for lead in &request.leads {
+            self.require_adapter(&lead.harness)?;
+        }
         for member in &request.staff {
             self.require_adapter(&member.harness)?;
         }
-        let project = self.seams.ledger.borrow_mut().create_project(&request)?;
-        if let Some(chief) = project.participants.iter().find(|p| p.seat().is_chief()) {
+        Ok(())
+    }
+
+    /// A new project's coordinators, launched once each after its write: the chief first where
+    /// it has one, then each lead by id, an idle one too, each kept until its window is seen up
+    /// with nothing to deliver, as an added lead is ([`Dispatcher::add_lead`]).
+    async fn open_coordinators(self: &Rc<Self>, project: &ProjectView) {
+        let chief = project.participants.iter().find(|p| p.seat().is_chief());
+        if let Some(chief) = chief {
             self.open_soon(chief.id, None).await;
         }
-        self.project_now(project.id)
+        for lead in project.participants.iter().filter(|p| is_lead(p)) {
+            self.record_of(lead.id).window.borrow_mut().asked_open = true;
+            self.open_soon(lead.id, None).await;
+        }
     }
 
     /// Open a project's validated staff while preserving its source backup links.
@@ -302,18 +326,13 @@ impl Dispatcher {
         request: NewProject,
         source: serde_json::Value,
     ) -> Result<Option<ProjectView>, EngineError> {
-        self.require_chief(&request.chief.harness, request.chief.model.as_deref())?;
-        for member in &request.staff {
-            self.require_adapter(&member.harness)?;
-        }
+        self.require_picks(&request)?;
         let project = self
             .seams
             .ledger
             .borrow_mut()
             .create_project_with_staff(&source)?;
-        if let Some(chief) = project.participants.iter().find(|p| p.seat().is_chief()) {
-            self.open_soon(chief.id, None).await;
-        }
+        self.open_coordinators(&project).await;
         self.project_now(project.id)
     }
 
@@ -526,6 +545,33 @@ impl Dispatcher {
         if found.state == "open" {
             // Launched with it (design section 9): as the person's reopen, kept until its
             // window is seen up, with nothing to deliver.
+            self.record_of(added.id).window.borrow_mut().asked_open = true;
+            self.open_soon(added.id, None).await;
+            self.changed();
+        }
+        Ok(added)
+    }
+
+    /// The person adds a chief to a project its leads coordinate (leads step 23a; the page's
+    /// `chief.add` comes with step 23b): its row, and in an open project its window launched
+    /// with it, as a lead's is, with nothing to deliver; a closed project's Resume opens it.
+    /// No task, message or window of anyone else moves; each lead hears of it at rest, by its
+    /// role's news.
+    pub async fn add_chief(
+        self: &Rc<Self>,
+        project: i64,
+        chief: cf_ledger::NewChief,
+        own_hands: Option<bool>,
+    ) -> Result<ParticipantView, EngineError> {
+        let found = self.known_project(project)?;
+        self.require_chief(&chief.harness, chief.model.as_deref())?;
+        let added = self
+            .seams
+            .ledger
+            .borrow_mut()
+            .add_chief(project, &chief, own_hands)?;
+        self.changed();
+        if found.state == "open" {
             self.record_of(added.id).window.borrow_mut().asked_open = true;
             self.open_soon(added.id, None).await;
             self.changed();

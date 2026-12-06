@@ -12,6 +12,8 @@ use std::sync::{
 use rusqlite::{params, OptionalExtension};
 use serde_json::json;
 
+use cf_proto::seat::Seat;
+
 use crate::model::LedgerError;
 use crate::queue::{queue, Queued};
 use crate::store::Store;
@@ -614,7 +616,9 @@ pub(crate) fn retract_brief(store: &mut Store, brief: i64) -> Result<(), LedgerE
 /// for a taskless one) is put to that holding's decider where it differs from its recipient: in
 /// the same write while no window has had it (queued or at the gate, not read early); one
 /// already read stays answerable by who read it, and the new decider is told its words in one
-/// note. With one chief every decider is the chief, and nothing moves.
+/// note. With one chief every decider is the chief, and nothing moves. One that moves between a
+/// coordinator and the human (a project with no chief) takes the gate it would have had if it
+/// had been put to its new recipient: none to the person, the gate between two agents.
 fn follow_its_decider(
     store: &mut Store,
     question: i64,
@@ -638,10 +642,22 @@ fn follow_its_decider(
         || read_early
         || asked.receipt.get("readEarly").is_some();
     if !exposed {
-        store.db.execute(
-            "UPDATE message SET recipient_id = ?2 WHERE id = ?1",
-            params![question, decider.id],
+        // Queued or at the gate, as the gate would have put it to the new recipient.
+        let gated = asked.state == "gated";
+        let sender: Option<i64> = store.db.query_row(
+            "SELECT sender_id FROM message WHERE id = ?",
+            [question],
+            |row| row.get(0),
         )?;
+        let to_gate = crate::queue::gate_holds(store, asked.project_id, sender, decider.id)?;
+        let state = if to_gate { "gated" } else { "queued" };
+        store.db.execute(
+            "UPDATE message SET recipient_id = ?2, state = ?3 WHERE id = ?1",
+            params![question, decider.id, state],
+        )?;
+        if gated && !to_gate {
+            crate::tasks::background_exchange(store, question, false)?;
+        }
         store.log(
             asked.project_id,
             "message.readdressed",
@@ -1172,6 +1188,23 @@ fn question_way_on(
         return Ok(None);
     }
     let reader = store.participant_row(reader)?;
+    // The person decides from the page: the way on is the board's, never a command.
+    if reader.seat() == Seat::Human {
+        match state.as_str() {
+            "working" | "waiting" => {
+                return Ok(Some(format!(
+                    "T-{number} is still running on the board: you can finish or cancel it there."
+                )))
+            }
+            "paused" => {
+                return Ok(Some(format!(
+                    "T-{number} is paused on the board: resume or cancel it there."
+                )))
+            }
+            // A result is reviewed the same from the page as from a window.
+            _ => {}
+        }
+    }
     if reader.seat().coordinates()
         && matches!(
             state.as_str(),

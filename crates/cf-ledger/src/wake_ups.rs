@@ -233,17 +233,33 @@ pub(crate) fn setting(store: &Store, project_id: i64) -> Result<WakeUpSetting, L
         })
 }
 
+/// The setting as it acts: the project's, and off in a project with no chief.
+pub(crate) fn effective(store: &Store, project_id: i64) -> Result<WakeUpSetting, LedgerError> {
+    let mut setting = setting(store, project_id)?;
+    if crate::actor::chief_of(store, project_id)?.is_none() {
+        setting.on = false;
+    }
+    Ok(setting)
+}
+
+/// What a project with no chief is told of its wake-up calls.
+pub(crate) const NEED_A_CHIEF: &str = "project wake-ups need a chief";
+
 /// The human sets a project's wake-up calls. A setting that is the one it
 /// already was changes nothing and logs nothing, so saving the dialog again
 /// does not restart the clock. A setting that turns the calls off withdraws a
-/// wake-up still waiting for its turn.
+/// wake-up still waiting for its turn. A project with no chief is refused, as the calls are
+/// the chief's.
 pub(crate) fn set_wake_up(
     store: &mut Store,
     project_id: i64,
     request: &NewWakeUp,
 ) -> Result<WakeUpSetting, LedgerError> {
     let to = request.setting()?;
-    store.write(|store| keep_wake_up(store, project_id, to))
+    store.write(|store| {
+        crate::actor::require_chief(store, project_id, NEED_A_CHIEF)?;
+        keep_wake_up(store, project_id, to)
+    })
 }
 
 /// What [`set_wake_up`] writes of a setting that was checked, inside the write

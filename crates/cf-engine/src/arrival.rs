@@ -720,7 +720,7 @@ impl Dispatcher {
         let to = match requester.filter(|requester| *requester != message.recipient) {
             Some(requester) => requester,
             None if message.recipient_seat().coordinates() => message.recipient.clone(),
-            None => "chief".to_owned(),
+            None => self.chief_or_human(message.project_id)?,
         };
         let mut notes = vec![NewNote {
             from: None,
@@ -1104,6 +1104,19 @@ impl Dispatcher {
             .ledger
             .borrow()
             .active_task(participant.id, false)?;
+        // With no chief in the project, the person has no one to ask to give a task again: the
+        // board's cancel and add, or a lead in its terminal, is the way on (leads step 23a).
+        let (again, the_task_again) = if project.participants.iter().any(|p| p.seat().is_chief()) {
+            (
+                "ask your chief to give it again",
+                "ask your chief to give the task again",
+            )
+        } else {
+            (
+                "cancel it on the board and add it again, or ask a lead in its terminal",
+                "cancel the task on the board and add it again, or ask a lead in its terminal",
+            )
+        };
         let worker_task = !participant.seat().coordinates()
             && task.as_ref().is_some_and(|thread| {
                 thread.task.assignee.as_deref() == Some(participant.handle.as_str())
@@ -1126,7 +1139,7 @@ impl Dispatcher {
                 for message in unfinished {
                     let opening = format!("m-{message} got no result in @{who}'s window");
                     let ending = if to == "human" {
-                        "What agy answered is in that window. The task cannot finish as it is: ask your chief to give it again.".to_owned()
+                        format!("What agy answered is in that window. The task cannot finish as it is: {again}.")
                     } else {
                         format!("What agy answered is in the window. The task has no result to finish with: cancel it with `cf task cancel T-{number}` and add it again with `cf task add`, so that it starts in a fresh window.")
                     };
@@ -1159,7 +1172,7 @@ impl Dispatcher {
                         "{opening}: {said}. Nothing is pasted again. If the work is not done, cancel the task with `cf task cancel T-{number}` and add it again with `cf task add`, so that it starts in a fresh window."
                     ),
                     Some(_) => format!(
-                        "{opening}: {said}. Nothing is pasted again. Open the window: if its work is not done, ask your chief to give the task again."
+                        "{opening}: {said}. Nothing is pasted again. Open the window: if its work is not done, {the_task_again}."
                     ),
                     None => format!(
                         "{opening}: {said}, so the window reads as at work and is given nothing new. Open the window. If it is at rest, type a line in it (\"go on\" is enough): once agy has answered, ConsensFlow reads it as at rest again."
@@ -1220,9 +1233,10 @@ impl Dispatcher {
             None => None,
         };
         let requester = task.as_ref().map(|task| task.requester.clone());
-        let to = requester
-            .filter(|requester| *requester != message.recipient)
-            .unwrap_or_else(|| "chief".to_owned());
+        let to = match requester.filter(|requester| *requester != message.recipient) {
+            Some(requester) => requester,
+            None => self.chief_or_human(message.project_id)?,
+        };
         // A note to the chief's own window would queue behind the very message it tells of: the
         // human is told (T-1989, 26).
         let to = if to == message.recipient && message.recipient_seat().is_chief() {
@@ -1257,7 +1271,12 @@ impl Dispatcher {
                 )
             }
             (true, true, Some(number)) => format!(
-                "{opening}. ConsensFlow does not paste it again. Open @{who}'s window. If the message waits unsent in its input box, press Enter. If it did not go in, ask your chief to give T-{number} again."
+                "{opening}. ConsensFlow does not paste it again. Open @{who}'s window. If the message waits unsent in its input box, press Enter. If it did not go in, {}.",
+                if self.has_chief(message.project_id)? {
+                    format!("ask your chief to give T-{number} again")
+                } else {
+                    format!("cancel T-{number} on the board and add it again, or ask a lead in its terminal")
+                }
             ),
             (true, _, _) => {
                 let (name, whose) = if message.recipient_seat().is_chief() {

@@ -20,12 +20,13 @@ fn project(name: &str) -> NewProject {
     NewProject {
         directory: format!("/work/{name}"),
         name: name.to_owned(),
-        chief: NewChief {
+        chief: Some(NewChief {
             harness: "claude-code".to_owned(),
             model: Some("apollo".to_owned()),
             effort: None,
             model_name: None,
-        },
+        }),
+        leads: Vec::new(),
         staff: vec![NewMember {
             model: None,
             effort: None,

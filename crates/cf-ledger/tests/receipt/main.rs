@@ -39,6 +39,7 @@ mod lead_notices;
 mod lead_questions;
 mod legacy;
 mod moved_answer_contract;
+mod no_chief;
 mod no_lead;
 mod no_lead_views;
 mod open_questions;

@@ -306,12 +306,13 @@ async fn a_line_may_name_any_message_number_and_only_this_project_s_are_read_out
             .create_project(&cf_ledger::NewProject {
                 directory: "/work/site".to_owned(),
                 name: "site".to_owned(),
-                chief: cf_ledger::NewChief {
+                chief: Some(cf_ledger::NewChief {
                     harness: "codex".to_owned(),
                     model: Some("mybuilder".to_owned()),
                     effort: None,
                     model_name: None,
-                },
+                }),
+                leads: Vec::new(),
                 staff: Vec::new(),
                 gate: false,
                 wake_up: None,
