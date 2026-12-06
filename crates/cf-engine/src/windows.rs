@@ -799,10 +799,19 @@ impl Dispatcher {
                 compared.first
             };
             // A coordinator that is out of quota is given no first message, the chief's
-            // hand-over included: it waits in its queue. Asked here, after the chief's is
-            // chosen, as it may have gone out while the launch waited, and as Devin is given
-            // its first message in the launch's own file.
-            let first = first.filter(|_| !self.lead_is_out(project, participant));
+            // hand-over included: it waits in its queue, and goes first once it is back
+            // (`head_of_line`). Asked here, of the ledger as it is now, after the chief's is
+            // chosen, as it may have gone out while the launch waited (the conversation's
+            // lookup among it), and as Devin is given its first message in the launch's own
+            // file.
+            let out = match self.project_of(participant.id)? {
+                Some(now) => {
+                    let fresh = now.participants.iter().find(|p| p.id == participant.id);
+                    self.lead_is_out(&now, fresh.unwrap_or(participant))
+                }
+                None => self.lead_is_out(project, participant),
+            };
+            let first = first.filter(|_| !out);
             let resumed = conversation
                 .as_ref()
                 .filter(|conversation| conversation.native_session.is_some());

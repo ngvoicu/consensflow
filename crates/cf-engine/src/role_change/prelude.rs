@@ -39,13 +39,33 @@
 
 use std::rc::Rc;
 
-use cf_ledger::{LedgerError, MessageView, ParticipantView, ProjectView};
+use cf_ledger::{Ledger, LedgerError, MessageView, ParticipantView, ProjectView};
 
 use crate::at_work::OnWork;
 use crate::deliveries::Delivering;
 use crate::dispatcher::Dispatcher;
+use crate::handoff::is_handoff;
 use crate::record::Record;
 use crate::seams::EngineError;
+
+/// The head of `participant`'s queue as the ledger chooses it, but for a hand-over still
+/// queued, which goes before the rest by the rules the head goes by: it is what brings its
+/// coordinator in, and a launch held it back only while the coordinator was out of quota
+/// (`launch`), so an older note waiting beside it does not overtake it once it is back.
+fn queue_head(ledger: &Ledger, participant: i64) -> Result<Option<MessageView>, EngineError> {
+    let pending = ledger.pending(participant)?;
+    if !pending.iter().any(|other| other.state == "delivering") {
+        for waiting in pending {
+            if waiting.state == "queued"
+                && is_handoff(&waiting)
+                && ledger.next_delivery_of(participant, waiting.id)?.is_some()
+            {
+                return Ok(Some(waiting));
+            }
+        }
+    }
+    Ok(ledger.next_delivery(participant)?)
+}
 
 /// What a launch put ahead of its window's queue: the replacement of the role,
 /// and the message the launch would have begun with, which goes after it.
@@ -128,7 +148,7 @@ impl Dispatcher {
         let ledger = self.seams.ledger.borrow();
         let prelude = record.delivery.borrow().prelude.clone();
         let Some(prelude) = prelude else {
-            return Ok(ledger.next_delivery(record.id)?);
+            return queue_head(&ledger, record.id);
         };
         let mut waiting = Vec::new();
         for id in [Some(prelude.replacement), prelude.displaced]
@@ -155,7 +175,7 @@ impl Dispatcher {
                 }
             }
         }
-        Ok(ledger.next_delivery(record.id)?)
+        queue_head(&ledger, record.id)
     }
 
     /// The prelude of `record`'s window while its replacement has not been told:

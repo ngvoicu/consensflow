@@ -539,17 +539,27 @@ impl Dispatcher {
             .borrow()
             .require_present_lead(project, lead)?;
         require_open(&found)?;
-        // The person asks for it now: one that failed to start before is tried at once, and
-        // this ask is kept until the window is seen up.
-        let record = self.record_of(lead);
-        record.window.borrow_mut().relaunch = None;
-        // Kept only for a window that is to come up: one already open has nothing to be seen
-        // up, and a flag left set would have its next exit relaunched with nothing queued.
-        let open = record.window.borrow().pane.is_some();
-        record.window.borrow_mut().asked_open = !open;
-        self.open_soon(lead, None).await;
-        self.changed();
+        self.ask_open(lead).await;
         Ok(())
+    }
+
+    /// The person asks for a coordinator's window now (`reopen_lead`, `reopen_chief`): one that
+    /// failed to start before is tried at once, and the ask is kept until the window is seen up.
+    /// A window open already answers it, whether it is up or still coming up on an earlier ask,
+    /// whose promise stands: nothing is kept for it, and nothing is asked to open after the step
+    /// in progress, which a window that goes meanwhile would have relaunched with nothing queued.
+    async fn ask_open(self: &Rc<Self>, participant: i64) {
+        let record = self.record_of(participant);
+        if record.window.borrow().pane.is_some() {
+            return;
+        }
+        {
+            let mut window = record.window.borrow_mut();
+            window.relaunch = None;
+            window.asked_open = true;
+        }
+        self.open_soon(participant, None).await;
+        self.changed();
     }
 
     /// The person reopens the chief's window on its pane (the page's `chief.reopen`): it comes
@@ -572,14 +582,7 @@ impl Dispatcher {
             ));
         }
         require_open(&found)?;
-        let record = self.record_of(chief.id);
-        record.window.borrow_mut().relaunch = None;
-        // Kept only for a window that is to come up: one already open has nothing to be seen
-        // up, and a flag left set would have its next exit relaunched with nothing queued.
-        let open = record.window.borrow().pane.is_some();
-        record.window.borrow_mut().asked_open = !open;
-        self.open_soon(chief.id, None).await;
-        self.changed();
+        self.ask_open(chief.id).await;
         Ok(())
     }
 
@@ -1451,11 +1454,13 @@ impl Dispatcher {
                 // not goes on with its project as it is now.
                 match self.project_of(record.id)? {
                     Some(now) if self.still_as_it_went(&record, launches) => now,
-                    _ => {
+                    now => {
                         // A replacement launch began meanwhile and is left alone, but the
-                        // lane's own exit is still told, once, as it is where none began.
+                        // lane's own exit is still told, once, as it is where none began: in a
+                        // project still open, not one closed or deleted while it settled.
                         let own = record.window.borrow().own_exit_of(pane).is_some();
-                        if project.state == "open" && !own && lane_alone(&project, &participant) {
+                        let open = now.is_some_and(|now| now.state == "open");
+                        if open && !own && lane_alone(&project, &participant) {
                             let left = leaving(shown.left_running(), shown.possibly_left());
                             self.tell_lead_closed(&project, &participant, &left)?;
                         }
