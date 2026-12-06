@@ -15,10 +15,11 @@ pub const ASKED_THEN_END_THE_TURN: &str = "The answer arrives as a message; end 
 /// What a question of fact says under its words, in the window it was pasted into and in `cf
 /// inbox read` alike (design `leads`, section 8): who asks (`from`, `@lead-1`), that it asks a
 /// fact as one who reads the project's evidence, that it changes nothing of the worker's task,
-/// and how to answer it (`cf`, the window's own word for its command).
+/// and how to answer it (`cf`, the window's own word for its command). The turn it begins is
+/// the asker's: the board reads nothing written in it as the task's work or result.
 pub fn fact_footer(from: &str, id: i64, cf: &str) -> String {
     format!(
-        "\n\nA question of fact from {from}, who reads the project's evidence. It changes nothing of your task: who gave it, what it asks and where your result goes stay as they are. Run in your shell: {cf} answer m-{id} \"…\", then go on where you were."
+        "\n\nA question of fact from {from}, who reads the project's evidence. It changes nothing of your task: who gave it, what it asks and where your result goes stay as they are. Answer it in your shell: {cf} answer m-{id} \"…\", then end this turn. Nothing else you write in this turn is read as your task's work or result; go on with the task in your next turn."
     )
 }
 
@@ -175,5 +176,26 @@ mod tests {
         assert!(answer.picks(1).is_empty() && answer.picks(2).is_empty());
         let free: Answer = serde_json::from_value(json!({ "id": 8, "choices": null })).unwrap();
         assert!(free.picks(0).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod fact_footer_tests {
+    use super::fact_footer;
+
+    #[test]
+    fn a_fact_footer_ends_the_turn_and_names_no_task_work() {
+        let text = fact_footer("@lead-1", 9, "cf");
+        assert!(
+            text.contains("cf answer m-9 \"…\", then end this turn."),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "Nothing else you write in this turn is read as your task's work or result"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("go on where you were"), "{text}");
     }
 }

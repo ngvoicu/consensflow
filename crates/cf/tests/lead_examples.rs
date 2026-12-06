@@ -285,24 +285,40 @@ fn an_answer_to_a_coordinators_question_goes_in_each_form() {
 }
 
 #[test]
-fn a_question_of_fact_reads_as_one_in_the_inbox() {
-    let api = scripted(vec![
-        reply(
-            200,
-            json!({"message": {
-                "id": 42, "sender": "lead-1", "kind": "question", "state": "delivered",
-                "body": "Which branch?", "taskNumber": null, "urgent": false,
-                "recipientRole": "worker"
-            }}),
-        ),
-        reply(200, json!({})),
-    ]);
-    let (status, out, err) = run(&api, &["inbox", "read", "m-42"], "");
-    assert_eq!((status, err.as_str()), (Some(0), ""));
-    assert!(out.contains("Which branch?"), "{out}");
-    assert!(
-        out.contains("A question of fact from @lead-1, who reads the project's evidence."),
-        "{out}"
-    );
-    assert!(out.contains("answer m-42 \"…\""), "{out}");
+fn a_question_of_fact_reads_as_one_to_its_recipient_and_plain_to_its_asker() {
+    for (reader, answers) in [("zeus", true), ("lead-1", false)] {
+        let api = scripted(vec![
+            reply(
+                200,
+                json!({"message": {
+                    "id": 42, "sender": "lead-1", "recipient": "zeus", "kind": "question",
+                    "state": "delivered", "body": "Which branch?", "taskNumber": null,
+                    "urgent": false, "recipientRole": "worker"
+                }}),
+            ),
+            reply(
+                200,
+                json!({"participant": {"handle": reader, "role": "worker"}}),
+            ),
+            reply(200, json!({})),
+        ]);
+        let (status, out, err) = run(&api, &["inbox", "read", "m-42"], "");
+        assert_eq!((status, err.as_str()), (Some(0), ""), "{reader}");
+        assert!(out.contains("Which branch?"), "{out}");
+        assert_eq!(
+            out.contains("A question of fact from @lead-1, who reads the project's evidence."),
+            answers,
+            "{reader}: {out}"
+        );
+        assert_eq!(
+            out.contains("answer m-42 \"…\""),
+            answers,
+            "{reader}: {out}"
+        );
+        assert_eq!(
+            out.contains("then end this turn"),
+            answers,
+            "{reader}: {out}"
+        );
+    }
 }

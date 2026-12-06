@@ -325,3 +325,102 @@ fn a_fact_goes_into_a_window_waiting_for_its_giver_and_its_turn_is_neither_resul
     assert_eq!(said_to(&context, project, "chief", REPLY), 0);
     assert_eq!(said_to(&context, project, "lead-1", REPLY), 1);
 }
+
+#[test]
+fn a_manual_finish_after_a_fact_turn_takes_the_write_up_and_never_the_facts_words() {
+    let context = Context::new();
+    let project = at_work(&context);
+    context.adapter.answer_leaving_a_job("zeus", WRITE_UP);
+    context.pass().unwrap();
+    context.pass().unwrap();
+    assert_eq!(context.task(project, 1).task.state, "working", "held");
+    let fact = ask_fact(&context, project);
+    for _ in 0..3 {
+        context.pass().unwrap();
+    }
+    answers_the_fact(&context, project, &fact);
+    context.adapter.with("zeus", |agent| agent.pending.jobs = 1);
+    for _ in 0..3 {
+        context.pass().unwrap();
+    }
+    assert!(results(&context, project).is_empty());
+    context.finish_task(project, 1, "chief").unwrap();
+    context.pass().unwrap();
+    let results = results(&context, project);
+    assert_eq!(results.len(), 1, "{results:?}");
+    assert!(results[0].1.contains(WRITE_UP), "{}", results[0].1);
+    assert!(!results[0].1.contains("FACT-REPLY"), "{}", results[0].1);
+    assert_eq!(context.task(project, 1).task.state, "done");
+}
+
+#[test]
+fn a_gated_fact_approved_after_its_window_closed_is_cancelled_its_asker_told_and_no_window_opens() {
+    let context = Context::new();
+    let project = context.with_staff(&["zeus"]);
+    context
+        .ledger
+        .borrow_mut()
+        .add_lead(
+            project.id,
+            &NewLead {
+                harness: "claude-code".into(),
+                model: None,
+                effort: None,
+                model_name: None,
+                scope: "the site".into(),
+                own_hands: false,
+            },
+        )
+        .expect("a lead");
+    context
+        .ledger
+        .borrow_mut()
+        .set_gate(project.id, true)
+        .unwrap();
+    context.give(project.id, "zeus", "Parser");
+    context.pass().unwrap();
+    let brief = context.task(project.id, 1).messages[0].clone();
+    context
+        .ledger
+        .borrow_mut()
+        .approve_message(brief.id, "human")
+        .unwrap();
+    context.pass().unwrap();
+    context.pass().unwrap();
+    assert_eq!(context.task(project.id, 1).task.state, "working");
+    context
+        .adapter
+        .answer_leaving_a_job("zeus", "Half a parser.");
+    context.pass().unwrap();
+    context.pause_task(project.id, 1);
+    context.pass().unwrap();
+    let fact = ask_fact(&context, project.id);
+    assert_eq!(fact.state, "gated", "held for the human");
+    // The window closes before the human decides, and the human passes it on.
+    context.exit("zeus");
+    let held = context.message(fact.id);
+    if held.state == "gated" {
+        context
+            .ledger
+            .borrow_mut()
+            .approve_message(fact.id, "human")
+            .unwrap();
+    }
+    let launches = context.adapter.prepared().len();
+    for _ in 0..4 {
+        context.pass().unwrap();
+    }
+    let now = context.message(fact.id);
+    assert_eq!(now.state, "cancelled", "{now:?}");
+    let words = format!(
+        "T-1's window closed before m-{} could be delivered",
+        fact.id
+    );
+    assert_eq!(said_to(&context, project.id, "lead-1", &words), 1);
+    let zeus_launched = context.adapter.prepared()[launches..]
+        .iter()
+        .filter(|launch| launch["participant"]["handle"] == "zeus")
+        .count();
+    assert_eq!(zeus_launched, 0, "no window opened for the fact");
+    assert!(!pasted(&context, &fact));
+}

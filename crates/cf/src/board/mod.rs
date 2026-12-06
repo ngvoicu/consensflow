@@ -353,7 +353,7 @@ fn inbox(rest: &[String], board: &Board) -> Result<Said, Failure> {
         let (text, parts) = if role {
             printed_part(&line, &body, part, board.cf().as_str(), id as i64)
                 .ok_or_else(|| a_part_there_is_not(&part.to_string()))?
-        } else if part == 1 && is_fact(&message) {
+        } else if part == 1 && is_fact(&message) && reads_as_recipient(board, &message)? {
             // A question of fact says what it is under its words, as its paste does.
             let from = format!("@{}", js::text(message.get("sender")));
             let id = message
@@ -1018,6 +1018,18 @@ fn text_of(text: String, input: &mut dyn Read) -> Result<String, Failure> {
         .map_err(|cause| Failure::Failed(format!("cannot read standard input ({cause})")))?;
     brief::words_of(&bytes)
         .map_err(|why| Failure::Failed(format!("cannot read standard input: {why}")))
+}
+
+/// Whether the caller is the one `message` is put to: only its recipient is told how to answer
+/// it, not the asker reading what it sent.
+fn reads_as_recipient(board: &Board, message: &Value) -> Result<bool, Failure> {
+    let me = board.get("/api/whoami")?;
+    let handle = me
+        .value()
+        .get("participant")
+        .and_then(|participant| participant.get("handle"))
+        .and_then(Value::as_str);
+    Ok(handle.is_some() && handle == message.get("recipient").and_then(Value::as_str))
 }
 
 /// Whether `message`, as the board gives it, is a question of fact to a member's window: a plain

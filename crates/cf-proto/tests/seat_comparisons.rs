@@ -50,6 +50,7 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("crates/cf-ledger/src/messages/mail.rs", "\"SELECT id FROM participant WHERE project_id = ? AND handle = ? AND role = 'lead'\",", 1, "lookup: a named lead of the project, present or removed"),
     ("crates/cf-ledger/src/messages/mail.rs", "\"SELECT id FROM participant WHERE project_id = ? AND role = 'chief'", 1, "lookup: the project's present chief, the address of a lead's mail"),
     ("crates/cf-ledger/src/messages/mail.rs", "AND m.urgent = 0 AND p.role NOT IN ('chief', 'lead', 'human')", 2, "own: the questions of fact a member's window holds, in SQL"),
+    ("crates/cf-ledger/src/messages/mail.rs", "\"SELECT EXISTS (SELECT 1 FROM participant WHERE project_id = ? AND role = 'lead')\",", 1, "lookup: whether the project ever had a lead, one that left included"),
     ("crates/cf-ledger/src/meeting.rs", "WHERE seat.id = {alias}.recipient_id AND seat.role = 'chief')", 1, "own: the chief's meeting and wake-up, in SQL"),
     ("crates/cf-ledger/src/model.rs", "pub const COORDINATOR_HANDLES: [&str; 2] = [\"human\", \"chief\"];", 1, "names: the reserved handles"),
     ("crates/cf-ledger/src/projects.rs", "let chief = value.get(\"chief\");", 1, "creation: the chief made, or the request's key"),

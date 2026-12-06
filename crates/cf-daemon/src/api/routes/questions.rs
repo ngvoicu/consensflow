@@ -11,7 +11,6 @@
 //! is about it, born with its door shut when the turn that asks is an old one.
 
 use cf_ledger::{Address, NewQuestion, QuestionTo};
-use cf_proto::seat::Seat;
 use serde_json::{json, Value};
 
 use super::{Answer, Caller, Context, Failure, Request};
@@ -32,15 +31,9 @@ pub(super) async fn ask(
     mut request: Request,
 ) -> Result<Answer, Failure> {
     // The human works with the chief in its terminal and is asked there; a project that never
-    // had a lead has nobody else a coordinator could name.
+    // had a lead (one that left counts) has nobody else a coordinator could name.
     let coordinates = caller.participant.seat().coordinates();
-    if coordinates
-        && !caller
-            .project
-            .participants
-            .iter()
-            .any(|participant| participant.seat() == Seat::Lead)
-    {
+    if coordinates && !context.ledger.borrow().had_a_lead(caller.project.id)? {
         return Err(ask_in_your_terminal());
     }
     let mut body = request.json().await?;

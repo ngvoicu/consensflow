@@ -419,3 +419,12 @@ pub(crate) fn facts_to(store: &Store, participant: i64) -> Result<Vec<i64>, Ledg
         .query_map([participant], |row| row.get::<_, i64>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?)
 }
+
+/// Whether the project has ever had a lead, one that left included.
+pub(crate) fn had_a_lead(store: &Store, project: i64) -> Result<bool, LedgerError> {
+    Ok(store.db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM participant WHERE project_id = ? AND role = 'lead')",
+        [project],
+        |row| row.get(0),
+    )?)
+}

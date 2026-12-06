@@ -19,7 +19,7 @@ use cf_harness::contract::Observed;
 use cf_harness::records::{Item, Reading, Role};
 use cf_ledger::ParticipantView;
 
-use crate::delivery_text::header_id;
+use crate::delivery_text::is_paste_of;
 use crate::dispatcher::Dispatcher;
 use crate::seams::EngineError;
 
@@ -81,31 +81,37 @@ impl Dispatcher {
         let Some(Reading::Known(record)) = observed.reading.as_deref() else {
             return Ok(Cow::Borrowed(observed));
         };
-        let Some(items) = without_fact_turns(&record.items, &facts) else {
+        let Some(kept) = without_fact_turns(&record.items, &facts) else {
             return Ok(Cow::Borrowed(observed));
         };
         let mut record = record.clone();
-        record.items = items;
+        // The places of the records stay one for one with the items kept.
+        if let Some(places) = record.lines.places.as_mut() {
+            if places.len() == record.items.len() {
+                *places = kept.iter().map(|&at| places[at]).collect();
+            }
+        }
+        record.items = kept.iter().map(|&at| record.items[at].clone()).collect();
         let mut kept = observed.clone();
         kept.reading = Some(Arc::new(Reading::Known(record)));
         Ok(Cow::Owned(kept))
     }
 }
 
-/// `items` without the turns a paste of one of `facts` began: from that paste up to the next
-/// words the window was given (a user's item that is no compaction's summary: another paste,
-/// the person's words, a notice of its harness's that begins a turn). None where no item is
-/// the paste of a fact.
-pub(crate) fn without_fact_turns(items: &[Item], facts: &[i64]) -> Option<Vec<Item>> {
+/// The indexes of `items` kept without the turns a paste of one of `facts` began: from that
+/// paste up to the next words the window was given (a user's item that is no compaction's
+/// summary: another paste, the person's words, a notice of its harness's that begins a turn).
+/// None where no item is the paste of a fact.
+pub(crate) fn without_fact_turns(items: &[Item], facts: &[i64]) -> Option<Vec<usize>> {
     let mut kept = Vec::with_capacity(items.len());
     let (mut skipping, mut any) = (false, false);
-    for item in items {
+    for (at, item) in items.iter().enumerate() {
         if item.role == Role::User && !item.compaction {
-            skipping = header_id(&item.text).is_some_and(|id| facts.contains(&id));
+            skipping = facts.iter().any(|&id| is_paste_of(&item.text, id, None));
             any |= skipping;
         }
         if !skipping {
-            kept.push(item.clone());
+            kept.push(at);
         }
     }
     any.then_some(kept)
@@ -150,7 +156,7 @@ mod tests {
             item(Role::Assistant, "the build passed"),
         ];
         let kept = without_fact_turns(&items, &[9]).expect("a fact's turn is in the record");
-        let texts: Vec<&str> = kept.iter().map(|item| &*item.text).collect();
+        let texts: Vec<&str> = kept.iter().map(|&at| &*items[at].text).collect();
         assert_eq!(
             texts,
             [

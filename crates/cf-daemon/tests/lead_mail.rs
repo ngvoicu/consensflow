@@ -568,6 +568,7 @@ async fn a_fact_goes_to_the_open_window_of_anothers_task_and_its_answer_to_the_a
     let worker = id(c, p, &session);
     case.windows.borrow_mut().push((worker, t, 7));
     let before = c.ledger.borrow().task(p, t).unwrap().unwrap().task;
+    let feature_before = c.ledger.borrow().task(p, one).unwrap().unwrap();
     for (from, state) in [("chief", "working"), ("lead-2", "working")] {
         let asker = token(c, p, from);
         let (status, asked) = post(
@@ -616,6 +617,31 @@ async fn a_fact_goes_to_the_open_window_of_anothers_task_and_its_answer_to_the_a
         assert_eq!(now, before, "the task is as it was");
     }
     assert_eq!(reminders(c), 0);
+    // The feature it sits under, its checks and their independence are as they were.
+    let feature_after = c.ledger.borrow().task(p, one).unwrap().unwrap();
+    assert_eq!(feature_after, feature_before);
+}
+
+#[tokio::test]
+async fn a_chief_whose_only_lead_left_is_refused_lead_removed_not_sent_to_its_terminal() {
+    let mut w = world();
+    lead(&mut w, "the site");
+    let case = into_case(w);
+    let (c, p) = (&case.c, case.p);
+    let chief = token(c, p, "chief");
+    c.ledger
+        .borrow()
+        .sqlite()
+        .execute(
+            "UPDATE participant SET left_at = '2026-12-01T00:00:00.000Z' WHERE handle = 'lead-1'",
+            [],
+        )
+        .unwrap();
+    let (status, body) = post(c, "/api/questions", &chief, json!({ "body": "@lead-1 hi" })).await;
+    assert_eq!(
+        (status, body["error"].as_str()),
+        (409, Some("lead-removed"))
+    );
 }
 
 #[tokio::test]
@@ -819,4 +845,39 @@ async fn with_approval_a_note_a_question_and_an_answer_each_wait_for_the_human()
         ("queued", "chief")
     );
     assert_eq!(reminders(c), 0);
+}
+
+#[tokio::test]
+async fn a_leads_question_to_the_chief_read_whole_while_its_paste_is_in_flight_starts_no_reminder()
+{
+    let mut w = world();
+    three(&mut w);
+    let case = into_case(w);
+    let (c, p) = (&case.c, case.p);
+    let (one, chief) = (token(c, p, "lead-1"), token(c, p, "chief"));
+    let (_, asked) = post(
+        c,
+        "/api/questions",
+        &one,
+        json!({ "body": "@chief which branch?" }),
+    )
+    .await;
+    let question = asked["message"]["id"].as_i64().unwrap();
+    c.ledger.borrow_mut().begin_delivery(question).unwrap();
+    assert_eq!(row(c, question).state, "delivering");
+    let (status, _) = get(c, &format!("/api/inbox/{question}"), &chief).await;
+    assert_eq!(status, 200);
+    let (status, _) = post(
+        c,
+        "/api/answers/read",
+        &chief,
+        json!({ "answers": [question], "via": "inbox" }),
+    )
+    .await;
+    assert!(status < 300, "{status}");
+    assert_eq!(
+        reminders(c),
+        0,
+        "a coordinator's question waits for nothing"
+    );
 }

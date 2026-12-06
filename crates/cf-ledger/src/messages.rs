@@ -74,7 +74,7 @@ pub(crate) use holds::{
     said as hold_said, tell_goes_on,
 };
 pub(crate) use mail::{
-    address_of, ask_fact, ask_named, cancel_stale_facts, fact_of, facts_to, note_named,
+    address_of, ask_fact, ask_named, cancel_stale_facts, fact_of, facts_to, had_a_lead, note_named,
 };
 pub use mail::{fact_closed_words, Address, FACT};
 

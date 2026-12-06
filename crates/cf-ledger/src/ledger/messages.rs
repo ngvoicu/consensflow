@@ -412,6 +412,11 @@ impl Ledger {
         messages::cancel_stale_facts(&mut self.store, participant, live)
     }
 
+    /// Whether the project has ever had a lead, one that left included.
+    pub fn had_a_lead(&self, project: i64) -> Result<bool, LedgerError> {
+        messages::had_a_lead(&self.store, project)
+    }
+
     /// The facts ever put to `participant`'s windows: the turns they began are no task's.
     pub fn facts_to(&self, participant: i64) -> Result<Vec<i64>, LedgerError> {
         messages::facts_to(&self.store, participant)

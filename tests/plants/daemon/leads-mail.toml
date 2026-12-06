@@ -86,3 +86,39 @@ runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--test", "lead_mail"]
 file = "crates/cf-daemon/src/api/routes/message.rs"
 find = "                && message.delivered_at.is_none()\n"
 replace = "                && message.delivered_at.is_none() && false\n"
+
+[[plant]]
+name = "leads mail: a coordinator's question read early starts a reminder"
+meant = "a_leads_question_to_the_chief_read_whole_while_its_paste_is_in_flight_starts_no_reminder"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--test", "lead_mail"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/receipt.rs"
+find = "        && asked_by_a_member(store, message.id)?\n"
+replace = "        && (asked_by_a_member(store, message.id)? || true)\n"
+
+[[plant]]
+name = "leads mail: an answer to a departed asker is taken"
+meant = "a_removed_lead_and_a_missing_chief_are_refused_in_the_contracts_words"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--test", "lead_mail"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages.rs"
+find = "        let asker = store.participant_of(asker_id)?;\n        require_active(&asker)?;\n"
+replace = "        let asker = store.participant_of(asker_id)?;\n"
+
+[[plant]]
+name = "leads mail: a chief whose only lead left is sent to its terminal"
+meant = "a_chief_whose_only_lead_left_is_refused_lead_removed_not_sent_to_its_terminal"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--test", "lead_mail"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/questions.rs"
+find = "    if coordinates && !context.ledger.borrow().had_a_lead(caller.project.id)? {\n"
+replace = "    if coordinates && !caller.project.participants.iter().any(|p| p.seat() == cf_proto::seat::Seat::Lead) {\n"
+
+[[plant]]
+name = "leads mail: the fact footer sends the worker on with its task in the fact's turn"
+meant = "a_fact_footer_ends_the_turn_and_names_no_task_work"
+runs = [["cargo", "test", "--offline", "-p", "cf-proto", "--lib", "fact_footer_tests"]]
+[[plant.edit]]
+file = "crates/cf-proto/src/questions.rs"
+find = "then end this turn. Nothing else you write in this turn is read as your task's work or result; go on with the task in your next turn."
+replace = "then go on where you were."
