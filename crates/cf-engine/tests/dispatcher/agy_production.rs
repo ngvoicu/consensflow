@@ -385,6 +385,13 @@ struct Worker {
 }
 
 fn worker() -> Worker {
+    worker_given(|c, project| {
+        c.give(project, "zeus", "Report the answer.");
+    })
+}
+
+/// A worker whose first task is added by `give`.
+fn worker_given(give: impl FnOnce(&Context, i64)) -> Worker {
     let home = Home::opened(2);
     let c = engine(&home);
     snap(&c, rows(""));
@@ -397,7 +404,7 @@ fn worker() -> Worker {
         .unwrap()
         .id;
     let pastes = pastes_of(&c);
-    c.give(project, "zeus", "Report the answer.");
+    give(&c, project);
     passes(&c, 3);
     assert_eq!(pastes.borrow().len(), 1, "the worker's first paste");
     let brief = pastes.borrow()[0].clone();
@@ -1728,6 +1735,116 @@ fn a_members_turn_ended_with_no_result_is_told_once_for_its_message_across_a_res
         restarted.pass().unwrap();
     }
     assert_eq!(notes_naming(&w.c, w.project, &key).len(), 1);
+}
+
+/// T-2590 (m-22287): a member's follow-up brief (`--after`) in a window resumed after a close.
+/// The resumed conversation's record holds the earlier launch's turns, whose Stops went with its
+/// folder; this launch's hooks saw only its own opening (`initialNumSteps`). The brief is handed
+/// once, its turn shows in the record, and the task is working with nobody typing into the pane.
+#[test]
+fn field_a_members_after_brief_in_a_resumed_window_is_handed_once_and_the_task_works() {
+    let w = worker_given(|c, project| {
+        c.create_task(
+            project,
+            cf_ledger::NewTask {
+                from: "chief".to_owned(),
+                pool: Some("worker".to_owned()),
+                tier: Some("standard".to_owned()),
+                body: "Report the answer.".to_owned(),
+                ..cf_ledger::NewTask::default()
+            },
+        );
+    });
+    w.home.say(3, "Seven.");
+    w.stop();
+    w.c.ledger
+        .borrow_mut()
+        .record_result(w.project, 1, "The answer is seven.")
+        .unwrap();
+    passes(&w.c, 4);
+    w.c.ledger
+        .borrow_mut()
+        .accept_task(w.project, 1, "chief")
+        .unwrap();
+    passes(&w.c, 2);
+    // The close ends the window's program, which its exit shows.
+    w.c.host.exits_showing(Some(0), None, None);
+    let session = w.c.task(w.project, 1).task.assignee.unwrap();
+    w.c.close_project(w.project).unwrap();
+    w.c.exit(&session);
+    // The resumed launch: its own opening is the second of its words in the record, and the only
+    // one its hooks saw.
+    let launches: Vec<PathBuf> = (3..=6)
+        .map(|n| Context::agy_events(w.home.path(), n))
+        .collect();
+    for events in &launches {
+        fs::create_dir_all(events.parent().unwrap()).unwrap();
+        fs::write(events, "").unwrap();
+    }
+    let hook = |name: &str, steps: Option<u64>, input: &str| {
+        let mut payload = json!({
+            "conversationId": SID, "transcriptPath": w.home.transcript,
+            "lastUserInput": input, "hookEventName": name,
+        });
+        if let Some(steps) = steps {
+            payload["initialNumSteps"] = json!(steps);
+        }
+        if name == "Stop" {
+            payload["fullyIdle"] = json!(true);
+            payload["continuationActive"] = json!(false);
+            payload["terminationReason"] = json!("NO_TOOL_CALL");
+        }
+        for events in &launches {
+            append(events, &json!({"event": name, "payload": payload}));
+        }
+    };
+    hook("SessionStart", None, OPENING);
+    w.home.user(4, OPENING);
+    hook("PreInvocation", Some(5), OPENING);
+    w.home.say(5, "ready");
+    hook("Stop", None, OPENING);
+    w.c.resume_project(w.project).unwrap();
+    for _ in 0..6 {
+        w.c.advance(10_000);
+        passes(&w.c, 2);
+    }
+    let pasted = w.pastes.borrow().len();
+    w.c.create_task(
+        w.project,
+        cf_ledger::NewTask {
+            from: "chief".to_owned(),
+            after: Some(1),
+            body: "Now the second figure".to_owned(),
+            ..cf_ledger::NewTask::default()
+        },
+    );
+    for _ in 0..4 {
+        w.c.advance(10_000);
+        passes(&w.c, 2);
+    }
+    let brief = w
+        .pastes
+        .borrow()
+        .iter()
+        .skip(pasted)
+        .find(|text| text.contains("T-2") && text.contains("Now the second figure"))
+        .cloned()
+        .expect("the follow-up brief was pasted into the resumed window");
+    w.home.user(6, &brief);
+    hook("PreInvocation", Some(7), &brief);
+    w.home.say(7, "Working on it.");
+    for _ in 0..4 {
+        w.c.advance(10_000);
+        passes(&w.c, 2);
+    }
+    assert_eq!(w.c.task(w.project, 2).task.state, "working");
+    let again = w
+        .pastes
+        .borrow()
+        .iter()
+        .filter(|text| text.contains("T-2") && text.contains("Now the second figure"))
+        .count();
+    assert_eq!(again, 1, "handed once");
 }
 
 // ---- T-2587: a one-shot hand-over ends with its window ----
