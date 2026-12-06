@@ -642,8 +642,14 @@ runs = ["agy-dispatcher"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/deliveries.rs"
-find = '''.note_handed_once(message, matches!(handed, Ok(Admission::Admitted { .. })))'''
-replace = '''.note_handed_once(i64::MAX, matches!(handed, Ok(Admission::Admitted { .. })))'''
+find = '''
+                .note_handed_once(
+                    message,
+                    matches!(handed, Ok(Admission::Admitted { .. })),'''
+replace = '''
+                .note_handed_once(
+                    i64::MAX,
+                    matches!(handed, Ok(Admission::Admitted { .. })),'''
 
 [[plant]]
 name = "agy reader: an unreadable record holds the no-receipt note back"
