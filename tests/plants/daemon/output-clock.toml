@@ -200,17 +200,19 @@ runs = ["oc-feed"]
 
 [[plant.edit]]
 file = "crates/cf-panes/src/arbiter.rs"
-find = """        let Some((output, enter)) = admitted else {
+find = '''
+        let Some(admitted) = admitted else {
             return Err(match first {
-                Err(Gated::Refused(refused)) => refused,"""
-replace = """        let Some((output, enter)) = admitted else {
+                Err(Gated::Refused(refused)) => refused,'''
+replace = '''
+        let Some(admitted) = admitted else {
             return Err(match first {
                 Err(Gated::Refused(refused)) => {
                     if matches!(refused, ArbiterError::LookAgain(_)) {
                         let _ = writer.write(pane, &bytes);
                     }
                     refused
-                }"""
+                }'''
 
 [[plant]]
 name = "output clock: a paced paste goes on a look its window's readiness has not approved"
@@ -308,9 +310,13 @@ runs = ["oc-model", "oc-walks"]
 
 [[plant.edit]]
 file = "crates/cf-panes/src/arbiter.rs"
-find = """            if overdue || output.counts().current() {"""
-replace = """            let _ = &output;
-            if true || overdue {"""
+find = '''
+            let current = output.counts().current();
+            if overdue || current {'''
+replace = '''
+            let _ = &output;
+            let current = false;
+            if true || overdue {'''
 
 [[plant]]
 name = "output clock: the read is made outside the gate"
@@ -379,13 +385,17 @@ runs = ["oc-model"]
 
 [[plant.edit]]
 file = "crates/cf-panes/src/arbiter/timing.rs"
-find = """            if since < self.pending_cap_ms() && !output.counts().current() {"""
-replace = """            if since < self.pending_cap_ms() && output.counts().pending() {"""
+find = '''            let held = since < self.pending_cap_ms() && !output.counts().current();'''
+replace = '''            let held = since < self.pending_cap_ms() && output.counts().pending();'''
 
 [[plant.edit]]
 file = "crates/cf-panes/src/arbiter.rs"
-find = """            if overdue || output.counts().current() {"""
-replace = """            if overdue || !output.counts().pending() {"""
+find = '''
+            let current = output.counts().current();
+            if overdue || current {'''
+replace = '''
+            let current = !output.counts().pending();
+            if overdue || current {'''
 
 [[plant]]
 name = "output clock: the first Enter never goes while the terminal holds bytes"
@@ -394,9 +404,10 @@ runs = ["oc-model"]
 
 [[plant.edit]]
 file = "crates/cf-panes/src/arbiter.rs"
-find = """            if overdue || output.counts().current() {"""
-replace = """            let _ = overdue;
-            if output.counts().current() {"""
+find = '''            if overdue || current {'''
+replace = '''
+            let _ = overdue;
+            if current {'''
 
 [[plant]]
 name = "output clock: admission's digest and current check are made without the screen's lock"

@@ -1580,13 +1580,13 @@ runs = ["engine-closed-given-nothing"]
 [[plant.edit]]
 file = "crates/cf-engine/src/deliveries.rs"
 find = '''
-            entered_again: false,
-            receipt_told: false,
-            carried,'''
+            pasted: None,
+            carried,
+            session: None,'''
 replace = '''
-            entered_again: false,
-            receipt_told: false,
-            carried: Vec::new(),'''
+            pasted: None,
+            carried: Vec::new(),
+            session: None,'''
 
 [[plant]]
 name = "resume tasks: a paste whose Enter found a row of it withdrawn waits on its way"

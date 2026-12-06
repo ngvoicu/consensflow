@@ -190,8 +190,8 @@ runs = ["pacing-kit"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/deliveries.rs"
-find = "        let begun = match self.paced_look(record, message.id) {"
-replace = "        let begun = match self.paced_look(record, message.id).filter(|_| false) {"
+find = '''        let begun_look = match (self.paced_look(record, message.id), box_shown) {'''
+replace = '''        let begun_look = match (self.paced_look(record, message.id).filter(|_| false), box_shown) {'''
 
 [[plant]]
 name = "pacing evidence: a retry says nothing of what its looks read"
@@ -230,8 +230,8 @@ runs = ["pacing-ledger"]
 
 [[plant.edit]]
 file = "crates/cf-ledger/src/messages/delivery.rs"
-find = "       ORDER BY {}NOT (m.kind = 'question' AND m.urgent = 0), m.id LIMIT 1\","
-replace = "       ORDER BY {}m.id LIMIT 1\","
+find = '''       ORDER BY {}NOT (m.kind = 'question' AND m.urgent = 0 AND (?2 = 0 OR m.task_id IS NOT NULL)), m.id LIMIT 1",'''
+replace = '''       ORDER BY {}m.id LIMIT 1",'''
 
 [[plant]]
 name = "questions first: an urgent question goes first too"
@@ -240,8 +240,8 @@ runs = ["pacing-ledger"]
 
 [[plant.edit]]
 file = "crates/cf-ledger/src/messages/delivery.rs"
-find = "       ORDER BY {}NOT (m.kind = 'question' AND m.urgent = 0), m.id LIMIT 1\","
-replace = "       ORDER BY {}NOT (m.kind = 'question'), m.id LIMIT 1\","
+find = '''       ORDER BY {}NOT (m.kind = 'question' AND m.urgent = 0 AND (?2 = 0 OR m.task_id IS NOT NULL)), m.id LIMIT 1",'''
+replace = '''       ORDER BY {}NOT (m.kind = 'question' AND (?2 = 0 OR m.task_id IS NOT NULL)), m.id LIMIT 1",'''
 
 [[plant]]
 name = "codex: the broker says nothing of whether its thread is idle"
