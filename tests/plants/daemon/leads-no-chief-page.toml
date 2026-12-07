@@ -88,8 +88,35 @@ meant = "for_you_cuts_a_long_structured_question_to_fit_and_still_shows_it"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "no_chief_add"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/page_reads.rs"
-find = "        if self.questions.is_null() {\n"
+find = "        if self.questions.is_null() || fits(self) {\n"
 replace = "        if true {\n"
+
+[[plant]]
+name = "leads 23b page: a question whose parts fit once its body is cut has its parts cut too"
+meant = "for_you_keeps_distinct_labels_when_cutting_the_text_alone_fits"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "no_chief_add"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/page_reads.rs"
+find = "        if self.questions.is_null() || fits(self) {\n"
+replace = "        if self.questions.is_null() {\n"
+
+[[plant]]
+name = "leads 23b page: a question whose options alone overflow a frame keeps them and shows nothing"
+meant = "for_you_shows_a_question_whose_options_alone_overflow_a_frame"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "no_chief_add"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/page_reads.rs"
+find = "        self.questions = serde_json::Value::Null;\n"
+replace = ""
+
+[[plant]]
+name = "leads 23b page: For you never says what it leaves out is more than notes"
+meant = "for_you_says_when_what_it_leaves_out_is_more_than_notes"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "no_chief_add"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/page_reads.rs"
+find = "        mixed: unread && mixed,\n"
+replace = "        mixed: false && mixed,\n"
 
 [[plant]]
 name = "leads 23b page: For you lists a closed project's questions"

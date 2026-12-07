@@ -1187,7 +1187,12 @@ export class BoardView {
     const soloChief =
       board.lanes.some((lane) => isChief(lane.participant)) &&
       !board.lanes.some((lane) => isLead(lane.participant))
-    const mixed = read.some((message) => message.kind !== 'note') || (unseen > 0 && !soloChief)
+    // The daemon says whether the list holds anything but notes, shown or not: an older question
+    // or a lead's result behind the notes shown leaves a chief-only board mixed too.
+    const mixed =
+      Boolean(inbox.mixed) ||
+      read.some((message) => message.kind !== 'note') ||
+      (unseen > 0 && !soloChief)
     const results = notes.filter((message) => message.kind === 'result').length
     const said = mixed
       ? [
@@ -1224,6 +1229,18 @@ export class BoardView {
     for (const lane of asking) strips.append(this.#asks(lane, board))
     for (const message of questions) strips.append(this.#messageStrip(message, board, now))
     for (const message of waiting) strips.append(this.#messageStrip(message, board, now))
+    // What the frame did not carry is said under the last list it shows: here, when it carried
+    // no note.
+    const earlier = unread - shown
+    const more = () =>
+      element(
+        'li',
+        'strips-more',
+        mixed
+          ? `${earlier} earlier ${earlier === 1 ? 'item' : 'items'} not shown: answer or mark these read to see ${earlier === 1 ? 'it' : 'them'}.`
+          : `${plural(earlier, 'earlier note')} not shown: mark these read to see ${earlier === 1 ? 'it' : 'them'}.`,
+      )
+    if (earlier > 0 && notes.length === 0) strips.append(more())
     // A gated project says what will wait here; otherwise the head's "Nothing waiting" says it all.
     if (waiting.length === 0 && board.project?.gate) {
       strips.append(
@@ -1246,18 +1263,7 @@ export class BoardView {
       list.setAttribute('aria-label', 'Notes for you')
       for (const message of notes) list.append(this.#messageStrip(message, board, now))
       // Those shown, once read or answered, make room for the earlier ones.
-      const earlier = unread - shown
-      if (earlier > 0) {
-        list.append(
-          element(
-            'li',
-            'strips-more',
-            mixed
-              ? `${earlier} earlier ${earlier === 1 ? 'item' : 'items'} not shown: answer or mark these read to see ${earlier === 1 ? 'it' : 'them'}.`
-              : `${plural(earlier, 'earlier note')} not shown: mark these read to see ${earlier === 1 ? 'it' : 'them'}.`,
-          ),
-        )
-      }
+      if (earlier > 0) list.append(more())
       section.append(element('h3', 'foryou-sub', 'Notes for you'), list)
     }
     return section

@@ -935,6 +935,24 @@ fn for_you_cuts_a_long_structured_question_to_fit_and_still_shows_it() {
         .id;
     ledger.mark_read(result).expect("read");
     let session = humans_session(&ledger, before.project);
+    let small_asked = json!([{
+        "question": "Which parser?",
+        "header": "Parser",
+        "options": [{ "label": "PEG", "description": "Packrat" }, { "label": "LR" }],
+        "multiple": false,
+    }]);
+    let small = ledger
+        .ask_to(
+            before.project,
+            &NewQuestion {
+                from: Some(session.clone()),
+                questions: Some(small_asked),
+                ..NewQuestion::default()
+            },
+            &QuestionTo::TaskGiver,
+        )
+        .expect("asked")
+        .id;
     let long = ledger
         .ask_to(
             before.project,
@@ -953,7 +971,7 @@ fn for_you_cuts_a_long_structured_question_to_fit_and_still_shows_it() {
         .expect("asked")
         .id;
     let latest = ledger.latest_messages(human, true).expect("unread");
-    assert_eq!(latest.total, 2, "both open questions counted");
+    assert_eq!(latest.total, 3, "every open question counted");
     assert!(latest.shown >= 1, "never a list that shows nothing");
     let shown = &latest.messages[0];
     assert_eq!(shown.id, long, "the newest first");
@@ -974,11 +992,193 @@ fn for_you_cuts_a_long_structured_question_to_fit_and_still_shows_it() {
     );
     assert!(serde_json::to_vec(&latest.messages).expect("json").len() <= 512 * 1024);
     // A small structured question is left as it was asked.
-    let small = ledger
-        .message(before.question)
-        .expect("read")
-        .expect("there");
-    assert!(small.questions.is_null());
+    let stored = ledger.message(small).expect("read").expect("there");
+    assert!(stored.questions.is_array(), "a structured question");
+    let listed = latest
+        .messages
+        .iter()
+        .find(|m| m.id == small)
+        .expect("the small question listed after the long one");
+    assert_eq!(listed.questions, stored.questions, "its parts whole");
+    assert_eq!(listed.body, stored.body, "its text whole");
+}
+
+/// Review T-2631, 1a: a question whose text runs over a frame with its parts, but whose parts fit
+/// once its text alone is cut, keeps every option's label as asked, each still its own.
+#[test]
+fn for_you_keeps_distinct_labels_when_cutting_the_text_alone_fits() {
+    let (mut ledger, _dir) = ledger();
+    let before = a_project_of_leads_at_work(&mut ledger);
+    let human = id(&ledger, before.project, "human");
+    let session = humans_session(&ledger, before.project);
+    let labels: Vec<String> = (0..32)
+        .map(|at| format!("{}{at:05}", "L".repeat(995)))
+        .collect();
+    let asked = ledger
+        .ask_to(
+            before.project,
+            &NewQuestion {
+                from: Some(session),
+                questions: Some(json!([{
+                    "question": "w".repeat(250_000),
+                    "header": "Which",
+                    "options": labels.iter().map(|label| json!({ "label": label })).collect::<Vec<_>>(),
+                    "multiple": false,
+                }])),
+                ..NewQuestion::default()
+            },
+            &QuestionTo::TaskGiver,
+        )
+        .expect("asked");
+    assert!(
+        serde_json::to_vec(&asked).expect("json").len() > 512 * 1024,
+        "over a frame as asked"
+    );
+    let latest = ledger.latest_messages(human, true).expect("unread");
+    let shown = latest
+        .messages
+        .iter()
+        .find(|m| m.id == asked.id)
+        .expect("shown");
+    let kept: Vec<&str> = shown.questions[0]["options"]
+        .as_array()
+        .expect("its options")
+        .iter()
+        .filter_map(|option| option["label"].as_str())
+        .collect();
+    assert_eq!(kept, labels, "every label whole and its own");
+    assert_eq!(shown.questions, asked.questions, "its parts as asked");
+    assert!(shown.body.len() < asked.body.len(), "its text cut");
+    assert!(serde_json::to_vec(&latest.messages).expect("json").len() <= 512 * 1024);
+}
+
+/// Review T-2631, 1b: a question of so many options that its parts alone overflow a frame, cut
+/// to one character each, is still shown, its text to read, and the older question with it.
+#[test]
+fn for_you_shows_a_question_whose_options_alone_overflow_a_frame() {
+    let (mut ledger, _dir) = ledger();
+    let before = a_project_of_leads_at_work(&mut ledger);
+    let human = id(&ledger, before.project, "human");
+    let result = ledger
+        .inbox(human, 100)
+        .expect("the person's")
+        .into_iter()
+        .find(|m| m.kind == "result")
+        .expect("lead-2's result")
+        .id;
+    ledger.mark_read(result).expect("read");
+    let session = humans_session(&ledger, before.project);
+    let many = ledger
+        .ask_to(
+            before.project,
+            &NewQuestion {
+                from: Some(session),
+                questions: Some(json!([{
+                    "question": "Which?",
+                    "header": "Pick",
+                    "options": (0..16_000).map(|at| json!({ "label": format!("o{at:05}") })).collect::<Vec<_>>(),
+                    "multiple": false,
+                }])),
+                ..NewQuestion::default()
+            },
+            &QuestionTo::TaskGiver,
+        )
+        .expect("asked")
+        .id;
+    let latest = ledger.latest_messages(human, true).expect("unread");
+    assert_eq!(latest.total, 2, "both open questions counted");
+    assert!(latest.shown >= 1, "never a list that shows nothing");
+    assert!(!latest.messages.is_empty());
+    let shown = &latest.messages[0];
+    assert_eq!(shown.id, many, "the newest first");
+    assert!(shown.body.starts_with("Pick: Which?"), "its text to read");
+    assert!(
+        shown.questions.is_null(),
+        "parts too many for a frame: none, the text read"
+    );
+    assert!(
+        latest.messages.iter().any(|m| m.id == before.question),
+        "the older question with it"
+    );
+    assert!(serde_json::to_vec(&latest.messages).expect("json").len() <= 512 * 1024);
+}
+
+/// Review T-2631, 2: the person's unread list says whether anything in it is other than a note,
+/// shown or not: a chief-only board whose leads have gone, with an older question and a lead's
+/// feature result behind a newer note that fills the frame, is mixed; notes alone are not, and
+/// say nothing of it.
+#[test]
+fn for_you_says_when_what_it_leaves_out_is_more_than_notes() {
+    let (mut ledger, _dir) = ledger();
+    let before = a_project_of_leads_at_work(&mut ledger);
+    let human = id(&ledger, before.project, "human");
+    ledger
+        .add_chief(before.project, &chief(), None)
+        .expect("a chief");
+    // The leads depart, as the page's lead removal leaves them: their rows kept, gone.
+    ledger
+        .sqlite()
+        .execute(
+            "UPDATE participant SET left_at = '2026-12-07T00:00:00.000Z'
+              WHERE project_id = ? AND handle IN ('lead-1', 'lead-2')",
+            [before.project],
+        )
+        .expect("the leads depart");
+    // Two notes of escaped characters, each a frame's 384 KB once cut: the newest alone fits.
+    let mut notes = Vec::new();
+    for _ in 0..2 {
+        notes.push(
+            ledger
+                .note(
+                    before.project,
+                    &cf_ledger::NewNote {
+                        from: Some("chief".into()),
+                        to: "human".into(),
+                        body: "\u{1}".repeat(70_000),
+                        task: None,
+                    },
+                )
+                .expect("a note to the person")
+                .id,
+        );
+    }
+    let latest = ledger.latest_messages(human, true).expect("unread");
+    assert_eq!(latest.total, 4, "two notes, the question and the result");
+    assert_eq!(
+        latest.messages.iter().map(|m| m.id).collect::<Vec<_>>(),
+        [notes[1]],
+        "the newest note alone shown"
+    );
+    assert!(latest.mixed, "a question and a result behind it");
+    assert_eq!(
+        serde_json::to_value(&latest).expect("json")["mixed"],
+        json!(true)
+    );
+
+    // Answered and read: notes alone are left, not mixed, and the field is absent.
+    ledger
+        .answer(before.question, human, Some(&json!("Later")), None)
+        .expect("answered");
+    let result = ledger
+        .inbox(human, 100)
+        .expect("the person's")
+        .into_iter()
+        .find(|m| m.kind == "result" && m.task_number == Some(before.finished))
+        .expect("lead-2's result")
+        .id;
+    ledger.mark_read(result).expect("read");
+    let latest = ledger.latest_messages(human, true).expect("unread");
+    assert!(latest.total >= 2);
+    assert!(!latest.mixed, "notes alone");
+    assert!(serde_json::to_value(&latest)
+        .expect("json")
+        .get("mixed")
+        .is_none());
+    let history = ledger.latest_messages(human, false).expect("history");
+    assert!(serde_json::to_value(&history)
+        .expect("json")
+        .get("mixed")
+        .is_none());
 }
 
 /// Review T-2629, 4: For you lists only what Answer takes. A question of a closed project whose

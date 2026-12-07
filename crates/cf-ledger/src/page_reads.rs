@@ -16,7 +16,7 @@ use serde::Serialize;
 
 use crate::board::StaffMark;
 use crate::conversations::{transcript, TRANSCRIPT_ITEM_MAX};
-use crate::model::{cut, title_of, LedgerError, FINISHED_TASK_STATES};
+use crate::model::{cut, title_of, LedgerError, FINISHED_TASK_STATES, MAX_TITLE};
 use crate::projects::project;
 use crate::staff;
 use crate::store::Store;
@@ -71,48 +71,80 @@ impl Text for MessageView {
         self.body = text;
     }
 
-    /// A question asked in parts (`questions`) keeps them to answer: its body and the words of
-    /// its parts share [`TRANSCRIPT_ITEM_MAX`] characters, half each, every word of the parts cut
-    /// to its share; their number, their options and whether several may be picked stay as
-    /// asked. A message with no parts has its body cut as any item's text.
+    /// A message cut in steps, each only while it is still too long for a frame on its own: its
+    /// body at [`TRANSCRIPT_ITEM_MAX`] characters, a question's parts (`questions`) left as
+    /// asked; then its body at half that, and the prompts and descriptions of its parts sharing
+    /// the other half, headers and labels kept to pick; then every word of its parts at an even
+    /// share where that keeps each a title's length ([`MAX_TITLE`]). A question whose parts
+    /// still do not fit (thousands of options) has none: its body, the parts as text, is read.
     fn cut_to_fit(&mut self) {
-        if self.questions.is_null() {
-            self.body = cut(&self.body, TRANSCRIPT_ITEM_MAX);
+        self.body = cut(&self.body, TRANSCRIPT_ITEM_MAX);
+        if self.questions.is_null() || fits(self) {
             return;
         }
         let half = TRANSCRIPT_ITEM_MAX / 2;
         self.body = cut(&self.body, half);
-        let words = count_words(&self.questions).max(1);
-        cut_words(&mut self.questions, (half / words).max(1));
-    }
-}
-
-/// How many words (strings) a JSON value holds.
-fn count_words(value: &serde_json::Value) -> usize {
-    match value {
-        serde_json::Value::String(_) => 1,
-        serde_json::Value::Array(items) => items.iter().map(count_words).sum(),
-        serde_json::Value::Object(fields) => fields.values().map(count_words).sum(),
-        _ => 0,
-    }
-}
-
-/// Every word (string) of a JSON value cut at `most` characters.
-fn cut_words(value: &mut serde_json::Value, most: usize) {
-    match value {
-        serde_json::Value::String(words) => *words = cut(words, most),
-        serde_json::Value::Array(items) => items.iter_mut().for_each(|item| cut_words(item, most)),
-        serde_json::Value::Object(fields) => {
-            fields.values_mut().for_each(|field| cut_words(field, most));
+        let prompts = each_word(&mut self.questions, None, is_prompt, &mut |_| {});
+        let share = (half / prompts.max(1)).max(1);
+        each_word(&mut self.questions, None, is_prompt, &mut |word| {
+            *word = cut(word, share);
+        });
+        if fits(self) {
+            return;
         }
-        _ => {}
+        let words = each_word(&mut self.questions, None, |_| true, &mut |_| {});
+        let share = half / words.max(1);
+        if share >= MAX_TITLE {
+            each_word(&mut self.questions, None, |_| true, &mut |word| {
+                *word = cut(word, share);
+            });
+            if fits(self) {
+                return;
+            }
+        }
+        self.questions = serde_json::Value::Null;
+    }
+}
+
+/// Whether `message` fits in a frame on its own, as a list of one.
+fn fits(message: &MessageView) -> bool {
+    2 + bytes(message) <= PAGE_BYTES
+}
+
+/// A question's prompt or an option's description: the words of its parts cut first.
+fn is_prompt(field: Option<&str>) -> bool {
+    matches!(field, Some("question" | "description"))
+}
+
+/// Each word (string) of a JSON value in a field `pick` takes, by the name of the field that
+/// holds it (a list's items by the list's), given to `visit`; how many there are.
+fn each_word(
+    value: &mut serde_json::Value,
+    field: Option<&str>,
+    pick: fn(Option<&str>) -> bool,
+    visit: &mut dyn FnMut(&mut String),
+) -> usize {
+    match value {
+        serde_json::Value::String(word) if pick(field) => {
+            visit(word);
+            1
+        }
+        serde_json::Value::Array(items) => items
+            .iter_mut()
+            .map(|item| each_word(item, field, pick, visit))
+            .sum(),
+        serde_json::Value::Object(fields) => fields
+            .iter_mut()
+            .map(|(name, item)| each_word(item, Some(name), pick, visit))
+            .sum(),
+        _ => 0,
     }
 }
 
 /// The newest of `items` (newest first) that fit in [`PAGE_BYTES`] as a
 /// JSON list, in that order: what the page reads of a list in one frame.
 /// One too long to fit on its own is cut ([`Text::cut_to_fit`]: its text at
-/// [`TRANSCRIPT_ITEM_MAX`] characters, a question's parts with it) and goes on;
+/// [`TRANSCRIPT_ITEM_MAX`] characters, a question's parts as far as they must be) and goes on;
 /// the first that does not fit ends the list.
 fn newest_that_fit<T: Text>(items: impl IntoIterator<Item = T>) -> Vec<T> {
     let mut fit = Vec::new();
@@ -552,10 +584,14 @@ pub(crate) fn latest_messages(
     } else {
         "(m.state != 'gated' AND ?2 = ?2)".to_owned()
     };
-    let total: i64 = store.db.query_row(
-        &format!("SELECT COUNT(*) AS total FROM message m WHERE m.recipient_id = ?1 AND {which}"),
+    // Whether any of them is other than a note, in the same count: only an unread list says.
+    let (total, mixed): (i64, bool) = store.db.query_row(
+        &format!(
+            "SELECT COUNT(*) AS total, COALESCE(MAX(m.kind != 'note'), 0) AS mixed
+               FROM message m WHERE m.recipient_id = ?1 AND {which}"
+        ),
         params![participant_id, run],
-        |row| row.get("total"),
+        |row| Ok((row.get("total")?, row.get("mixed")?)),
     )?;
     let mut statement = store.db.prepare(&format!(
         "{MESSAGE_SELECT} WHERE m.recipient_id = ?1 AND {which} ORDER BY m.id DESC"
@@ -573,6 +609,7 @@ pub(crate) fn latest_messages(
         shown: messages.len(),
         messages,
         total,
+        mixed: unread && mixed,
     })
 }
 

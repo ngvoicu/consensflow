@@ -1120,7 +1120,9 @@ async function open(page, given = model(), { ready = true } = {}) {
               leadsFeature(message.taskNumber)),
         )
         const messages = all.slice(0, data.inboxFit ?? all.length)
-        return answer({ messages, total: all.length, shown: messages.length })
+        // As the daemon's: an unread list with anything but notes in it, shown or not, says so.
+        const mixed = unread && all.some((message) => message.kind !== 'note')
+        return answer({ messages, total: all.length, shown: messages.length, ...(mixed ? { mixed } : {}) })
       },
       'task.get': ({ project, task }) => {
         const found = data.tasks[`${project}:${task}`]
@@ -27278,6 +27280,39 @@ test("LEAD-36 For you over one frame: a list of notes alone counts its notes as 
   const forYou = page.getByRole('region', { name: 'For you' })
   await expect(forYou.locator('.foryou-status')).toHaveText('2 waiting · 1 note · 1 result · 1 more')
   await expect(forYou.locator('.strips-more')).toHaveText(
+    '1 earlier item not shown: answer or mark these read to see it.',
+  )
+})
+
+test('LEAD-36 For you on a chief-only board counts an older question the frame did not carry as more, as the daemon says, and a frame of questions alone still says what it left out', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  // The leads have gone: the board has its chief alone. Behind the newest note wait an older
+  // question put to the person and an older note; the frame carries the note alone.
+  const data = model()
+  data.inbox[1] = [
+    message(71, 'note', 'chief', 'human', 'The lexer is in.', 1, { state: 'queued' }),
+    message(72, 'question', 'zeus', 'human', 'Keep the old coupon field?', 2, { state: 'queued', taskNumber: 3 }),
+    message(73, 'note', 'chief', 'human', 'The parser is in.', 3, { state: 'queued' }),
+  ]
+  data.inboxFit = 1
+  await open(page, data)
+  const forYou = page.getByRole('region', { name: 'For you' })
+  await expect(forYou.locator('[data-message="71"]')).toHaveCount(1)
+  await expect(forYou.locator('.foryou-status')).toHaveText('1 note · 2 more')
+  await expect(forYou.locator('.strips-more')).toHaveText(
+    '2 earlier items not shown: answer or mark these read to see them.',
+  )
+
+  // A frame that carries the question alone: what it left out is still said, under it.
+  await changed(page, () => {
+    window.__model.inbox[1] = window.__model.inbox[1].filter((item) => item.id !== 71)
+  })
+  await expect(forYou.locator('[data-message="72"]')).toHaveCount(1)
+  await expect(forYou.locator('.foryou-status')).toHaveText('1 waiting · 1 more')
+  await expect(forYou.getByRole('list', { name: 'Notes for you' })).toHaveCount(0)
+  await expect(forYou.getByRole('list', { name: 'Waiting for you' }).locator('.strips-more')).toHaveText(
     '1 earlier item not shown: answer or mark these read to see it.',
   )
 })
