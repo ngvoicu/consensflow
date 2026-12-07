@@ -488,10 +488,20 @@ jobs:
       # coverage read the same lines on both). As `cargo xtask check` runs it, a test
       # holds the two alike (tools/xtask/src/check.rs).
       # 25 since 3.0.7-alpha.18's first batch: the dispatcher's suite took 14.2 minutes on
-      # a hosted Linux runner, N35's model (400 seeds, one thread) being the last test in.
+      # a hosted Linux runner, N35's model (400 seeds) the last test in. On one thread the
+      # model alone took 10.5 minutes and timed the step out on a slow runner (alpha.25's
+      # main run 47744511860, four attempts). CF_N35_JOBS spreads the same 400 seeds over
+      # the runner's 4 cores, each seed still one schedule with its own context. Threads
+      # gain nothing while SQLite counts its memory under one process-wide lock, which
+      # every seed's ledger takes at each allocation (T-2620: 4 threads ran slower than
+      # 1), so this step's SQLite is built without the count (SQLITE_DEFAULT_MEMSTATUS=0;
+      # no code of ours reads it): 4 threads then run the model about 4 times as fast.
+      # The workspace job's engine part tests the SQLite the app ships.
       - run: cargo test --package cf-engine --test dispatcher
         env:
           CF_KIT_PACED: 1
+          CF_N35_JOBS: 4
+          LIBSQLITE3_FLAGS: -DSQLITE_DEFAULT_MEMSTATUS=0
         timeout-minutes: 25
 
   # The app as a download is built, and run as a user would (T-904): the packaged
