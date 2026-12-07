@@ -1,0 +1,12 @@
+{
+  "project": {
+    "id": 1,
+    "name": "app",
+    "directory": "/work/app"
+  },
+  "participant": {
+    "handle": "chief",
+    "role": "chief"
+  },
+  "task": null
+}

@@ -143,3 +143,44 @@ async fn a_window_in_a_copy_is_told_the_copys_folder_beside_the_projects() {
     let (_, said) = api(&scene, Method::GET, "/api/whoami", &scene.zeus, "").await;
     assert!(said.get("copy").is_none(), "{said}");
 }
+
+/// A lead is told what it leads, whole, and whether it works with its own hands, under its
+/// participant (leads step 11c); the chief and the members are told as before.
+#[tokio::test]
+async fn a_lead_is_told_its_scope_and_own_hands_under_its_participant() {
+    let scene = scene();
+    let (_, chief_before) = api(&scene, Method::GET, "/api/whoami", &scene.chief, "").await;
+    let (_, zeus_before) = api(&scene, Method::GET, "/api/whoami", &scene.zeus, "").await;
+    let scope = format!("Reports.{}", " Run cf staff first.".repeat(260));
+    let lead = scene
+        .context
+        .ledger
+        .borrow_mut()
+        .add_lead(
+            scene.project.id,
+            &cf_ledger::NewLead {
+                harness: "claude-code".into(),
+                model: None,
+                effort: None,
+                model_name: None,
+                scope: scope.clone(),
+                own_hands: true,
+            },
+        )
+        .unwrap();
+    let token = scene
+        .context
+        .credentials
+        .issue(scene.project.id, lead.id)
+        .unwrap();
+    let (status, said) = api(&scene, Method::GET, "/api/whoami", &token, "").await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        said["participant"],
+        json!({ "handle": "lead-1", "role": "lead", "lead": { "scope": scope, "ownHands": true } })
+    );
+    let (_, chief) = api(&scene, Method::GET, "/api/whoami", &scene.chief, "").await;
+    let (_, zeus) = api(&scene, Method::GET, "/api/whoami", &scene.zeus, "").await;
+    assert_eq!(chief.to_string(), chief_before.to_string());
+    assert_eq!(zeus.to_string(), zeus_before.to_string());
+}

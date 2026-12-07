@@ -1,0 +1,1 @@
+@zeus (worker) in project app, on T-1: Parser; working in /copies/1-abcdef/app on branch cf/T-2, a copy of the project's folder /work/app

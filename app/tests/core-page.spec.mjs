@@ -25344,7 +25344,7 @@ test('LEAD-13a a lead is edited in what it leads and its own hands alone: no har
   }
   let dialog = await edit()
   await expect(dialog.locator('.lead-dialog-help')).toHaveText(
-    'Whether Lead 1 works with its own hands changes in its open window, which is told at its next rest; what it leads is said to its next window.',
+    'What Lead 1 leads and whether it works with its own hands change in its open window, which is told at its next rest.',
   )
   await expect(dialog.getByRole('group', { name: 'What it runs on' })).toBeHidden()
   await expect(dialog.getByRole('button', { name: 'Remove Lead 1' })).toBeHidden()
@@ -25358,7 +25358,7 @@ test('LEAD-13a a lead is edited in what it leads and its own hands alone: no har
     .toEqual([{ project: 1, lead: 20, scope: 'the checkout and the cart' }])
   await expect(dialog).toBeHidden()
   await expect(page.locator('#status')).toHaveText(
-    'What Lead 1 leads is changed: its next window is told.',
+    'What Lead 1 leads is changed: it is told at its next rest.',
   )
   dialog = await edit()
   await dialog.getByRole('checkbox', { name: /^Do with your own hands/ }).check()
@@ -25831,7 +25831,7 @@ test('LEAD-02 a lead is changed in the same dialog: what it leads in its open wi
     .toEqual([{ project: 1, lead: 20, scope: 'the checkout and the cart' }])
   await expect(dialog).toBeHidden()
   await expect(page.locator('#status')).toHaveText(
-    'What Lead 1 leads is changed: its next window is told.',
+    'What Lead 1 leads is changed: it is told at its next rest.',
   )
   await expect(leadCard(page, 1).locator('.terminal-scope')).toHaveText('the checkout and the cart')
   // Another model starts it afresh: said under the picks, and on Save, before it is pressed.

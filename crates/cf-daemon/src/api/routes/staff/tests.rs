@@ -450,3 +450,136 @@ async fn staff_shows_work_currently_assigned_to_a_backup() {
         .unwrap();
     assert_eq!(row["backupTasks"], json!([task]), "{row}");
 }
+
+/// With a lead, the staff says the coordinators beside the members (leads step 11c): the chief
+/// and each lead with the harness, model and effort it runs on and its own hands, and what each
+/// lead leads whole. The members and the slots are as they were.
+#[tokio::test]
+async fn with_a_lead_the_coordinators_are_said_with_what_they_run_on_and_each_scope_whole() {
+    let scene = scene();
+    let (_, before) = staff(&scene, &scene.context).await;
+    let scope = format!("Payments:{}", " cf staff".repeat(560));
+    assert!(scope.chars().count() > 5_000);
+    scene
+        .context
+        .ledger
+        .borrow_mut()
+        .add_lead(
+            scene.project.id,
+            &cf_ledger::NewLead {
+                harness: "codex".into(),
+                model: Some("gpt-6-astra".into()),
+                effort: Some("high".into()),
+                model_name: None,
+                scope: scope.clone(),
+                own_hands: false,
+            },
+        )
+        .unwrap();
+    let (status, said) = staff(&scene, &scene.context).await;
+    assert_eq!(status, 200);
+    assert_eq!(said["members"], before["members"]);
+    assert_eq!(said["slots"], before["slots"]);
+    assert_eq!(
+        said["chief"],
+        json!({
+            "handle": "chief", "harness": "claude-code", "harnessName": "Claude Code",
+            "model": "mybuilder", "modelName": "mybuilder", "effort": null, "ownHands": false,
+        })
+    );
+    assert_eq!(
+        said["leads"],
+        json!([{
+            "handle": "lead-1", "harness": "codex", "harnessName": "Codex",
+            "model": "gpt-6-astra", "modelName": "gpt-6-astra", "effort": "high",
+            "ownHands": false, "scope": scope,
+        }])
+    );
+    assert_eq!(scene.kicks.get(), 0);
+}
+
+/// A lead added to the scene, on `model` (none: its harness's default), with `own_hands`.
+fn add_lead(scene: &Scene, model: Option<&str>) -> cf_ledger::ParticipantView {
+    scene
+        .context
+        .ledger
+        .borrow_mut()
+        .add_lead(
+            scene.project.id,
+            &cf_ledger::NewLead {
+                harness: "claude-code".into(),
+                model: model.map(str::to_owned),
+                effort: None,
+                model_name: None,
+                scope: "payments".into(),
+                own_hands: false,
+            },
+        )
+        .unwrap()
+}
+
+/// `/api/staff` as `token` reads it.
+async fn staff_as(scene: &Scene, token: &str) -> (u16, serde_json::Value) {
+    let screens = crate::screens::testing::inert();
+    crate::testing::said(
+        crate::api::handle(
+            &scene.context,
+            &screens,
+            crate::testing::request(Method::GET, "/api/staff", Some(token), ""),
+        )
+        .await,
+    )
+}
+
+/// The project's own-hands switch is the chief's: with leads and no chief nothing reads it
+/// (leads contracts, section 1), so the staff says neither a chief nor the switch.
+#[tokio::test]
+async fn with_leads_and_no_chief_the_staff_says_no_chief_and_no_chief_s_own_hands() {
+    let scene = scene();
+    let lead = add_lead(&scene, None);
+    {
+        let mut ledger = scene.context.ledger.borrow_mut();
+        ledger.set_own_hands(scene.project.id, true).unwrap();
+        ledger
+            .sqlite()
+            .execute(
+                "UPDATE participant SET left_at = '2026-12-06T09:00:00.000Z' WHERE project_id = ? AND role = 'chief'",
+                [scene.project.id],
+            )
+            .unwrap();
+    }
+    let token = scene
+        .context
+        .credentials
+        .issue(scene.project.id, lead.id)
+        .unwrap();
+    let (status, said) = staff_as(&scene, &token).await;
+    assert_eq!(status, 200);
+    assert_eq!(said["leads"][0]["handle"], "lead-1");
+    assert!(said.get("chief").is_none(), "{said}");
+    assert!(said.get("ownHands").is_none(), "{said}");
+}
+
+/// A coordinator that needs an edit is said to run on no model, never on its harness's
+/// default; one on its harness's default is said so.
+#[tokio::test]
+async fn a_coordinator_that_needs_an_edit_is_said_so_and_one_on_its_default_says_its_default() {
+    let scene = scene();
+    add_lead(&scene, None);
+    scene
+        .context
+        .ledger
+        .borrow()
+        .sqlite()
+        .execute(
+            "UPDATE participant SET needs_edit = 1, model = NULL, model_name = NULL WHERE project_id = ? AND role = 'chief'",
+            [scene.project.id],
+        )
+        .unwrap();
+    let (_, said) = staff(&scene, &scene.context).await;
+    assert_eq!(
+        said["chief"]["modelName"],
+        cf_ledger::handles::NEEDS_AN_EDIT
+    );
+    assert_eq!(said["leads"][0]["modelName"], "Claude Code default");
+}
