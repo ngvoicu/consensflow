@@ -271,12 +271,7 @@ fn a_launch_still_on_disk_is_not_read_twice() {
             event("Stop", SID, BRIEF, None),
         ],
     );
-    keep(
-        &home.events(A).parent().unwrap().to_path_buf(),
-        A,
-        &folder_in(home.path()),
-    )
-    .unwrap();
+    keep(home.events(A).parent().unwrap(), A, &folder_in(home.path())).unwrap();
     assert!(home.kept(A).exists());
     assert!(
         look(&home).in_flight,

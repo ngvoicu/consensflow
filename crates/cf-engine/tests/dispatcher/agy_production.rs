@@ -2680,9 +2680,9 @@ fn pastes_of_last(c: &Context) -> String {
     c.host
         .requests()
         .into_iter()
-        .filter(|(op, _)| op == "pane.write_paste")
+        .rev()
+        .find(|(op, _)| op == "pane.write_paste")
         .map(|(_, body)| body["body"].as_str().unwrap().to_owned())
-        .last()
         .expect("a paste")
 }
 
