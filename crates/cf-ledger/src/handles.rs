@@ -137,9 +137,9 @@ pub fn member_handle(
     if !taken(&with_harness) {
         return with_harness;
     }
-    // `chief` numbered is `chief-2`, `chief-3`…, each kept for a removed chief: a name that
-    // is `chief` itself (no harness before it) is numbered as a member's instead.
-    let with_harness = if with_harness == "chief" {
+    // A name whose numbers are the handles kept for a removed chief (`chief-2`, `chief-3`…)
+    // is numbered as a member's instead, or the numbering would never end.
+    let with_harness = if retired_chief(&format!("{with_harness}-2")) {
         "member-chief".to_owned()
     } else {
         with_harness
