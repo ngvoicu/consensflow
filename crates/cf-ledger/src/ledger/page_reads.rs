@@ -36,7 +36,9 @@ impl Ledger {
         page_reads::latest_transcript(&self.store, project_id, number, limit)
     }
 
-    /// A participant's newest messages that fit in one frame; with `unread`, the notes still queued.
+    /// A participant's newest messages that fit in one frame; with `unread`, what For you lists:
+    /// the notes still queued, and for the human the questions still to answer and a lead's
+    /// feature results still queued.
     pub fn latest_messages(
         &self,
         participant_id: i64,

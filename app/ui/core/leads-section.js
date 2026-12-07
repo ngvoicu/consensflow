@@ -53,7 +53,8 @@ export class LeadsSection {
   /**
    * `hooks` for Project settings: `board()` the board of the project the dialog is for,
    * `add(project)`, `edit(lead)`, `remove(who)` and `chief(project)`. For New project:
-   * `draft({ lead, number, save })`, the lead's dialog on the draft.
+   * `draft({ lead, number, save })`, the lead's dialog on the draft, and `changed()`, told each
+   * time the draft changes.
    */
   constructor(fieldset, hooks) {
     this.#fieldset = fieldset
@@ -151,6 +152,8 @@ export class LeadsSection {
 
   #draw() {
     const board = this.#board
+    // New project redraws what follows from its draft (the harnesses Computer use is shown for).
+    if (board === null) this.#hooks.changed?.()
     const items =
       board === null
         ? this.#draft.map((lead, at) => this.#draftItem(lead, at))

@@ -789,6 +789,30 @@ fn cancel_unreachable(
     tell_stranded_waiters(store, project_id, task)
 }
 
+/// The person sends a finished feature back to its owner (leads step 23b; the page's
+/// `feature.reopen`, Send back): a feature, checked in the write that reopens it before anything
+/// moves, so a plain task or a task under a feature is refused `not-a-feature` and left as it
+/// was; then [`reopen_task`] as any reopen, its words the defect to the owner.
+pub(crate) fn send_back_feature(
+    store: &mut Store,
+    project_id: i64,
+    number: i64,
+    by: &str,
+    body: &str,
+) -> Result<TaskMoved, LedgerError> {
+    store.write(|store| {
+        let task = store.task_row(project_id, number)?;
+        if !crate::features::is_feature(store, task.id)? {
+            return Err(LedgerError::refused_with(
+                "not-a-feature",
+                format!("T-{number} is no feature (cf task list shows them)"),
+                409,
+            ));
+        }
+        reopen_task(store, project_id, number, by, body)
+    })
+}
+
 /// A follow-up on a finished or failed task: it goes back to its assignee's
 /// queue, and a session the human deleted is brought back to the board for it.
 /// A session with another task in hand takes none, and is refused as a

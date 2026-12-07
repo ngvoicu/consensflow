@@ -48,6 +48,7 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("crates/cf-daemon/src/page/leads.rs", "let lead = body.whole(\"lead\")?;", 1, "request: the field a lead is named in, no role"),
     ("crates/cf-daemon/src/page/leads.rs", "one(\"lead\", changed)", 1, "answer: the key a lead is answered under, no role"),
     ("crates/cf-daemon/src/page/leads.rs", "one(\"lead\", page.engine.add_lead(project, lead).await?)", 1, "answer: the key a lead is answered under, no role"),
+    ("crates/cf-daemon/src/page/leads.rs", "\"chief\",", 1, "answer: the key an added chief is answered under, no role"),
     ("crates/cf-ledger/src/messages/mail.rs", "if handle == \"chief\" {", 1, "address: the chief by its reserved handle, read only for a lead"),
     ("crates/cf-ledger/src/messages/mail.rs", "\"SELECT id FROM participant WHERE project_id = ? AND handle = ? AND role = 'lead'\",", 1, "lookup: a named lead of the project, present or removed"),
     ("crates/cf-ledger/src/messages/mail.rs", "\"SELECT id FROM participant WHERE project_id = ? AND role = 'chief'", 1, "lookup: the project's present chief, the address of a lead's mail"),
