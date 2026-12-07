@@ -322,9 +322,19 @@ impl Ledger {
         crate::messages::may_read(&self.store, &reader, &message)
     }
 
-    /// Each removal that told coordinator `heir`, and where its summary stands.
-    pub fn summaries_for(&self, heir: i64) -> Result<Vec<crate::SummaryOf>, LedgerError> {
-        crate::handover::summaries_for(&self.store, heir)
+    /// Each removal that told coordinator `heir` of `project`, and where its summary stands:
+    /// none for a participant of another project or none at all.
+    pub fn summaries_for(
+        &self,
+        project: i64,
+        heir: i64,
+    ) -> Result<Vec<crate::SummaryOf>, LedgerError> {
+        match self.store.participant_row(heir) {
+            Ok(row) if row.project_id == project => {
+                crate::handover::summaries_for(&self.store, heir)
+            }
+            _ => Ok(Vec::new()),
+        }
     }
 
     /// Open questions already received by the chief, and their last reminder.

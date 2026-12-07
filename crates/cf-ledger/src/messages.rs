@@ -483,19 +483,17 @@ pub(crate) fn answer(
         // window may have answered first, and the board's copy takes that answer.
         let from_window = !question.questions.is_null() && Some(answerer.id) == asker_id;
         // Who answers it now: the one it was put to, or whoever inherited it at a removal
-        // ([`crate::handover::holder_of`]); the one who left is told it was removed.
-        let holder = crate::handover::holder_of(store, &question)?;
+        // ([`crate::handover::answerer_id`]). One that left is removed, for everyone: its
+        // question passes to nobody a removal did not name.
+        let holder = store.participant_row(crate::handover::answerer_id(store, &question)?)?;
         if answerer.id != holder.id && !from_window {
             if answerer.id == question.recipient_id
                 || crate::handover::held_by(store, question_id, answerer.id)?
             {
                 require_active(&answerer)?;
             }
-            let put_to = if holder.id == question.recipient_id {
-                question.recipient.clone()
-            } else {
-                holder.handle.clone()
-            };
+            require_active(&holder)?;
+            let put_to = holder.handle.clone();
             return Err(LedgerError::refused_with(
                 "not-your-question",
                 format!("the question was put to {put_to}, not {}", answerer.handle),
@@ -907,13 +905,15 @@ pub(crate) fn may_read(
     if sender == Some(reader.id) {
         return Ok(true);
     }
-    if message.state == "gated" {
+    // An inheritor reads while it holds the question: in the project, its last hop's.
+    if message.state == "gated" || reader.left_at.is_some() {
         return Ok(false);
     }
     Ok(store
         .db
         .prepare(
             "SELECT 1 FROM inherited i WHERE i.to_id = ?2
+               AND i.hop = (SELECT MAX(l.hop) FROM inherited l WHERE l.question_id = i.question_id)
                AND (i.question_id = ?1
                     OR i.question_id = (SELECT m.reply_to FROM message m
                                         WHERE m.id = ?1 AND m.kind = 'answer')

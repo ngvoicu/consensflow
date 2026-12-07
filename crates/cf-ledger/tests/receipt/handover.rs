@@ -798,3 +798,559 @@ fn a_closed_questions_notice_to_the_person_is_never_held_for_the_person() {
         .unwrap();
     assert_eq!(notices, vec![("queued".to_owned(), None)]);
 }
+
+/// The bodies in `to`'s inbox that hold `word`.
+fn inbox_with(w: &World, to: i64, word: &str) -> Vec<String> {
+    w.ledger
+        .inbox(to, 200)
+        .unwrap()
+        .into_iter()
+        .filter(|m| m.body.contains(word))
+        .map(|m| m.body)
+        .collect()
+}
+
+/// The close notice of `question`'s wait.
+fn close_notice(w: &World, question: i64) -> i64 {
+    w.ledger
+        .sqlite()
+        .query_row(
+            "SELECT note_id FROM question_wait WHERE question_id = ?",
+            [question],
+            |row| row.get(0),
+        )
+        .expect("its close notice")
+}
+
+/// R1 (review blocker 1): an ordinary worker task's brief held at the gate is declined after
+/// its requester left: its inheritor, who did not write it, is told the task by number. Red on
+/// ae733b358: only a feature's brief counted as held, and the words were chosen for the old
+/// requester, so the title reached the inheritor.
+#[test]
+fn a_held_ordinary_briefs_decline_to_an_inheritor_carries_no_title() {
+    let mut w = gated_world();
+    let a = a_lead(&mut w);
+    let b = a_lead(&mut w);
+    let f = feature_of(&mut w, &a, "The site");
+    let created = w
+        .ledger
+        .create_task(
+            w.project,
+            &NewTask {
+                feature: Some(f),
+                from: a.clone(),
+                pool: Some("worker".into()),
+                tier: Some("standard".into()),
+                body: "CANARY-TITLE\n\nCANARY-WORDS".into(),
+                ..NewTask::default()
+            },
+        )
+        .expect("a task");
+    let brief = w
+        .assign(created.task.number, "zeus")
+        .message
+        .expect("its brief");
+    assert_eq!(brief.state, "gated");
+    retire(&mut w, &a, &[(f, &b)], &b);
+    w.ledger.decline_message(brief.id, "human").unwrap();
+    let told = inbox_with(&w, id(&w, &b), "declined");
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(!told[0].contains("CANARY"), "{}", told[0]);
+}
+
+/// R2 (blocker 2): a question on a task the person requested, under a retiring chief's feature,
+/// goes to the rest's inheritor, read or unseen. Red on ae733b358: the feature's inheritor took
+/// it.
+#[test]
+fn a_question_on_a_task_the_person_requested_goes_to_the_rest_whatever_its_feature() {
+    for read in [false, true] {
+        let mut w = world();
+        let b = a_lead(&mut w);
+        let c = a_lead(&mut w);
+        let f = feature_of(&mut w, "chief", "The site");
+        let (task, zeus) = at_work(&mut w, "human", Some(f), "zeus");
+        let question = asks(&mut w, &zeus, task, "Which grammar?");
+        assert_eq!(question.recipient, "chief");
+        if read {
+            w.deliver(question.id);
+        }
+        retire(&mut w, "chief", &[(f, &b)], &c);
+        let (bid, cid, project) = (id(&w, &b), id(&w, &c), w.project);
+        if !read {
+            assert_eq!(w.message(question.id).recipient, c, "read={read}");
+        }
+        assert!(
+            w.ledger.may_read(project, cid, question.id).unwrap(),
+            "read={read}"
+        );
+        assert!(
+            !w.ledger.may_read(project, bid, question.id).unwrap(),
+            "read={read}"
+        );
+        assert!(answer_by(&mut w, question.id, &b, "No").is_err());
+        answer_by(&mut w, question.id, &c, "PEG").expect("the rest's inheritor answers");
+    }
+}
+
+/// R3 (blocker 3): a named question between coordinators stays with whoever it was put to: once
+/// that one left, nobody answers it, and its heir is told it was removed. Red on ae733b358: the
+/// heir's answer went through to the chief.
+#[test]
+fn a_named_question_to_a_removed_coordinator_is_answered_by_nobody() {
+    let mut w = world();
+    let a = a_lead(&mut w);
+    let b = a_lead(&mut w);
+    let question = w
+        .ledger
+        .ask_to(
+            w.project,
+            &NewQuestion {
+                from: Some("chief".into()),
+                body: Some("Is the site on grammar v2?".into()),
+                ..NewQuestion::default()
+            },
+            &QuestionTo::Named(a.clone()),
+        )
+        .expect("a named question")
+        .id;
+    w.deliver(question);
+    retire(&mut w, &a, &[], &b);
+    let refused = answer_by(&mut w, question, &b, "Yes").unwrap_err();
+    assert_eq!(
+        (refused.code(), refused.to_string()),
+        (Some("lead-removed"), format!("@{a} was removed"))
+    );
+    assert!(!w.ledger.may_read(w.project, id(&w, &b), question).unwrap());
+}
+
+/// R5 (blocker 5): A answered a question still at the gate, A left for B, the person declined the
+/// answer (the question is B's, at the gate again), and B left for D: approved, the question is
+/// D's, in place and by its chain. Red on ae733b358: a question with a hop was never readdressed,
+/// and approval queued it for B.
+#[test]
+fn a_reopened_question_passes_unseen_to_the_second_inheritor() {
+    let mut w = gated_world();
+    let a = a_lead(&mut w);
+    let b = a_lead(&mut w);
+    let d = a_lead(&mut w);
+    let f = feature_of(&mut w, &a, "The site");
+    let (task, zeus) = at_work(&mut w, &a, Some(f), "zeus");
+    let question = asks(&mut w, &zeus, task, "Which grammar?").id;
+    // A answers it from the board while it is still held at the gate.
+    let answer = answer_by(&mut w, question, &a, "PEG").unwrap().id;
+    assert_eq!(w.message(question).state, "cancelled");
+    retire(&mut w, &a, &[(f, &b)], &b);
+    w.ledger.decline_message(answer, "human").unwrap();
+    assert_eq!(
+        w.message(question).recipient,
+        b,
+        "the first decline gives it to B"
+    );
+    retire(&mut w, &b, &[], &d);
+    assert_eq!(w.message(question).state, "gated");
+    w.ledger.approve_message(question, "human").unwrap();
+    assert_eq!(w.message(question).recipient, d);
+    let did = id(&w, &d);
+    assert!(w.ledger.may_read(w.project, did, question).unwrap());
+    answer_by(&mut w, question, &d, "LL(1)").expect("D answers");
+}
+
+/// The lead's pause with words to its own worker, on `a`'s feature `f`.
+fn a_pause(w: &mut World, a: &str, task: i64, zeus: &str) -> cf_ledger::MessageView {
+    w.ledger
+        .ask(
+            w.project,
+            &NewQuestion {
+                from: Some(a.to_owned()),
+                to: zeus.to_owned(),
+                body: Some("Stop: the grammar changed".into()),
+                task: Some(task),
+                urgent: true,
+                ..NewQuestion::default()
+            },
+        )
+        .expect("a pause with words")
+}
+
+/// R6a (blocker 6): a pause held at the gate when its lead left is the inheritor's: approved
+/// and delivered, the worker's answer goes to the inheritor and still names the pause. Red on
+/// ae733b358: a gated pause got no hop, its answer went to the rest and no pause was named.
+#[test]
+fn a_gated_pause_is_inherited_with_its_feature() {
+    let mut w = gated_world();
+    let a = a_lead(&mut w);
+    let b = a_lead(&mut w);
+    let f = feature_of(&mut w, &a, "The site");
+    let (task, zeus) = at_work(&mut w, &a, Some(f), "zeus");
+    let pause = a_pause(&mut w, &a, task, &zeus);
+    assert_eq!(pause.state, "gated");
+    retire(&mut w, &a, &[(f, &b)], "chief");
+    w.ledger.approve_message(pause.id, "human").unwrap();
+    w.deliver(pause.id);
+    let answer = answer_by(&mut w, pause.id, &zeus, "Stopped at the lexer").expect("accepted");
+    assert_eq!(answer.recipient, b);
+    assert_eq!(
+        w.ledger.answer_to_current_pause(answer.id).unwrap(),
+        Some(task)
+    );
+}
+
+/// R6b (blocker 6): the worker's turn-end note on a removed lead's pause is written, to whoever
+/// holds the pause now. Red on ae733b358: `@lead-1 was removed`.
+#[test]
+fn a_turn_end_note_on_a_removed_leads_pause_goes_to_its_inheritor() {
+    let mut w = world();
+    let a = a_lead(&mut w);
+    let b = a_lead(&mut w);
+    let f = feature_of(&mut w, &a, "The site");
+    let (task, zeus) = at_work(&mut w, &a, Some(f), "zeus");
+    let pause = a_pause(&mut w, &a, task, &zeus);
+    w.deliver(pause.id);
+    retire(&mut w, &a, &[(f, &b)], "chief");
+    answer_by(&mut w, pause.id, &zeus, "Stopped at the lexer").expect("accepted");
+    let note = w
+        .ledger
+        .note_paused_answer(
+            w.project,
+            task,
+            &zeus,
+            pause.id,
+            None,
+            "Stopped at the lexer",
+        )
+        .expect("the note is written")
+        .expect("a note");
+    assert_eq!(note.recipient, b);
+    assert!(
+        w.ledger
+            .note_paused_answer(
+                w.project,
+                task,
+                &zeus,
+                pause.id,
+                None,
+                "Stopped at the lexer"
+            )
+            .unwrap()
+            .is_none(),
+        "one note for the tell"
+    );
+}
+
+/// R7 (blocker 7): an inheritor's answer that is given up for good tells the inheritor to answer
+/// again. Red on ae733b358: the note was for the physical recipient, who left, so nobody heard.
+#[test]
+fn an_inheritors_failed_answer_tells_the_inheritor_to_answer_again() {
+    let mut w = world();
+    let a = a_lead(&mut w);
+    let b = a_lead(&mut w);
+    let f = feature_of(&mut w, &a, "The site");
+    let (task, zeus) = at_work(&mut w, &a, Some(f), "zeus");
+    let question = asks(&mut w, &zeus, task, "Which grammar?").id;
+    w.deliver(question);
+    retire(&mut w, &a, &[(f, &b)], "chief");
+    let answer = answer_by(&mut w, question, &b, "PEG").unwrap().id;
+    w.begin(answer);
+    w.ledger
+        .give_up_delivery(answer, "the window is gone")
+        .expect("given up");
+    let told = inbox_with(&w, id(&w, &b), &format!("cf answer m-{question}"));
+    assert_eq!(told.len(), 1, "{told:?}");
+}
+
+/// R8a (blocker 8): the inheritor's own word to the member, written before the handover and
+/// delivered after its summary, ends no inherited closed wait. Red on ae733b358: its delivery
+/// ended the wait.
+#[test]
+fn a_word_from_before_the_handover_delivered_after_it_ends_no_inherited_wait() {
+    let mut w = world();
+    let a = a_lead(&mut w);
+    let f = feature_of(&mut w, &a, "The site");
+    let (task, zeus) = at_work(&mut w, &a, Some(f), "zeus");
+    let question = asks(&mut w, &zeus, task, "Which grammar?").id;
+    w.deliver(question);
+    w.ledger.begin_question_engine();
+    w.ledger.close_questions_of_ended_engine().unwrap();
+    let close = close_notice(&w, question);
+    w.deliver(close);
+    let earlier = w.note("chief", &zeus, task, "Earlier").id;
+    assert_eq!(w.message(earlier).state, "queued");
+    let notes = retire(&mut w, &a, &[(f, "chief")], "chief");
+    let summary = summary_to(&notes, id(&w, "chief"));
+    w.deliver(summary);
+    assert!(wait_of(&w, question).is_some(), "the inheritor's wait");
+    w.deliver(earlier);
+    assert!(
+        wait_of(&w, question).is_some(),
+        "a word from before the handover is no act of the inheritor's"
+    );
+    w.note("chief", &zeus, task, "Go on with LL(1)");
+    let later = w
+        .ledger
+        .inbox(id(&w, &zeus), 100)
+        .unwrap()
+        .into_iter()
+        .filter(|m| m.body.contains("Go on with LL(1)"))
+        .map(|m| m.id)
+        .next()
+        .expect("the later word");
+    w.deliver(later);
+    assert!(wait_of(&w, question).is_none(), "its own act ends it");
+}
+
+/// R8b (blocker 8): a close notice addressed again to the inheritor while no window had it
+/// starts the inheritor's clock on its own receipt, not on the summary's. Red on ae733b358: the
+/// clock ran from the summary while the notice was still queued.
+#[test]
+fn a_close_notice_moved_unseen_to_the_inheritor_starts_its_clock_on_its_own_receipt() {
+    let mut w = world();
+    let a = a_lead(&mut w);
+    let f = feature_of(&mut w, &a, "The site");
+    let (task, zeus) = at_work(&mut w, &a, Some(f), "zeus");
+    let question = asks(&mut w, &zeus, task, "Which grammar?").id;
+    w.deliver(question);
+    w.ledger.begin_question_engine();
+    w.ledger.close_questions_of_ended_engine().unwrap();
+    let close = close_notice(&w, question);
+    assert_eq!(w.message(close).state, "queued");
+    let chief = id(&w, "chief");
+    let notes = retire(&mut w, &a, &[(f, "chief")], "chief");
+    // As 10b moves a notice no window had: to the inheritor, in place.
+    w.ledger
+        .sqlite()
+        .execute(
+            "UPDATE message SET recipient_id = ?1 WHERE id = ?2",
+            [chief, close],
+        )
+        .unwrap();
+    w.deliver(summary_to(&notes, chief));
+    assert!(
+        wait_of(&w, question).is_none(),
+        "no clock while its notice is on its way"
+    );
+    w.deliver(close);
+    let wait = wait_of(&w, question).expect("the inheritor's wait");
+    assert_eq!(Some(wait.received_at), w.message(close).delivered_at);
+}
+
+/// R8c (blocker 8): a closed wait begun after the question's handover is the decider's of the
+/// day, a chief added since included. Red on ae733b358: only the question's last inheritor could
+/// hold it, so the new chief's wait was never shown.
+#[test]
+fn a_closed_wait_begun_after_the_handover_is_the_current_deciders() {
+    let mut w = world();
+    let lead = a_lead(&mut w);
+    let (task, zeus) = at_work(&mut w, "chief", None, "zeus");
+    let question = asks(&mut w, &zeus, task, "Which dialect?").id;
+    w.deliver(question);
+    retire(&mut w, "chief", &[], &lead);
+    w.ledger
+        .add_chief(
+            w.project,
+            &cf_ledger::NewChief {
+                harness: "claude-code".into(),
+                model: None,
+                effort: None,
+                model_name: None,
+            },
+            None,
+        )
+        .expect("a new chief");
+    w.ledger.begin_question_engine();
+    w.ledger.close_questions_of_ended_engine().unwrap();
+    let close = close_notice(&w, question);
+    w.deliver(close);
+    let wait = wait_of(&w, question).expect("the decider's wait");
+    assert_eq!(Some(wait.received_at), w.message(close).delivered_at);
+}
+
+/// R9 (blocker 9): a reminder for the one who left that rides, undelivered, in another message
+/// is cancelled with the others. Red on ae733b358: only top-level reminders went, and the carried
+/// one stayed queued for its carrier's paste.
+#[test]
+fn a_carried_reminder_of_the_one_who_left_is_cancelled() {
+    let mut w = world();
+    let a = a_lead(&mut w);
+    let b = a_lead(&mut w);
+    let f = feature_of(&mut w, &a, "The site");
+    let (task, zeus) = at_work(&mut w, &a, Some(f), "zeus");
+    let question = asks(&mut w, &zeus, task, "Which grammar?").id;
+    w.deliver(question);
+    let wait = wait_of(&w, question).expect("it waits");
+    let reminder = w
+        .ledger
+        .remind_question(
+            w.project,
+            question,
+            &wait.expected(),
+            &cf_ledger::NewNote {
+                from: None,
+                to: a.clone(),
+                task: Some(task),
+                body: "Answer it".into(),
+            },
+        )
+        .unwrap()
+        .expect("the lead's reminder")
+        .id;
+    let docs = w
+        .ledger
+        .create_task(
+            w.project,
+            &NewTask {
+                from: "chief".into(),
+                to: Some(a.clone()),
+                handed: true,
+                body: "The docs".into(),
+                ..NewTask::default()
+            },
+        )
+        .expect("a handed feature");
+    let carrier = docs.message.expect("its brief").id;
+    assert_eq!(w.message(carrier).state, "queued");
+    w.ledger
+        .sqlite()
+        .execute(
+            "UPDATE message SET carried_by = ?1 WHERE id = ?2",
+            [carrier, reminder],
+        )
+        .unwrap();
+    retire(&mut w, &a, &[(f, &b), (docs.task.number, &b)], "chief");
+    let gone = w.message(reminder);
+    assert_eq!(
+        (gone.state.as_str(), gone.reason.as_deref()),
+        ("cancelled", Some(format!("@{a} was removed").as_str()))
+    );
+}
+
+/// R10b (blocker 10): a second removal of a removed chief is refused in the chief's words. Red on
+/// ae733b358: `@chief-1 is no coordinator in the project`.
+#[test]
+fn removing_a_removed_chief_again_says_it_was_removed() {
+    let mut w = world();
+    let lead = a_lead(&mut w);
+    let chief = id(&w, "chief");
+    retire(&mut w, "chief", &[], &lead);
+    let (project, heir) = (w.project, id(&w, &lead));
+    let refused = retire_for_tests(&mut w.ledger, project, chief, &[], heir).unwrap_err();
+    assert_eq!(
+        (refused.code(), refused.to_string()),
+        (Some("lead-removed"), "@chief was removed".to_owned())
+    );
+}
+
+/// R12 (blocker 12): an inheritor reads what it inherited while it holds it: once it left, its
+/// own inheritor reads it and it no longer does. Red on ae733b358: any hop, departed or not.
+#[test]
+fn an_inheritor_that_left_reads_nothing_it_inherited() {
+    let mut w = world();
+    let a = a_lead(&mut w);
+    let b = a_lead(&mut w);
+    let d = a_lead(&mut w);
+    let f = feature_of(&mut w, &a, "The site");
+    let (task, zeus) = at_work(&mut w, &a, Some(f), "zeus");
+    let question = asks(&mut w, &zeus, task, "Which grammar?").id;
+    w.deliver(question);
+    retire(&mut w, &a, &[(f, &b)], "chief");
+    let (project, bid, did) = (w.project, id(&w, &b), id(&w, &d));
+    assert!(w.ledger.may_read(project, bid, question).unwrap());
+    retire(&mut w, &b, &[], &d);
+    assert!(!w.ledger.may_read(project, bid, question).unwrap());
+    assert!(w.ledger.may_read(project, did, question).unwrap());
+}
+
+/// Note 13: a removed chief's summary names it as it was then, `chief`, by its project. Red on
+/// ae733b358: `chief-1`, and no project.
+#[test]
+fn a_removed_chiefs_summary_names_it_chief() {
+    let mut w = world();
+    let lead = a_lead(&mut w);
+    let chief = id(&w, "chief");
+    retire(&mut w, "chief", &[], &lead);
+    let heir = id(&w, &lead);
+    let told = w.ledger.summaries_for(w.project, heir).unwrap();
+    assert_eq!(told.len(), 1);
+    assert_eq!(
+        (told[0].left, told[0].handle.as_str(), told[0].was_chief),
+        (chief, "chief", true)
+    );
+    assert!(w
+        .ledger
+        .summaries_for(w.project + 1, heir)
+        .unwrap()
+        .is_empty());
+}
+
+/// R10a (blocker 10): a member an older build named as a removed chief's handle (`chief-2`, legal
+/// before schema 54) leaves that name when edited, and when it left and rejoins. Red on
+/// ae733b358: an edit kept its own name, and a rejoin took its old one back.
+#[test]
+fn a_member_named_as_a_removed_chief_takes_a_members_name_on_edit_and_rejoin() {
+    for rejoin in [false, true] {
+        let mut w = world();
+        let zeus = id(&w, "zeus");
+        let tier: String = w
+            .ledger
+            .sqlite()
+            .query_row("SELECT tier FROM participant WHERE id = ?", [zeus], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        w.ledger
+            .sqlite()
+            .execute(
+                "UPDATE participant SET handle = 'chief-2', effort = 'high' WHERE id = ?",
+                [zeus],
+            )
+            .unwrap();
+        let handle = if rejoin {
+            w.ledger.remove_member(w.project, "chief-2").expect("left");
+            // Its slot free again for the rejoin.
+            w.ledger.remove_member(w.project, "diana").expect("left");
+            w.ledger
+                .add_member(
+                    w.project,
+                    &cf_ledger::NewMember {
+                        harness: "claude-code".into(),
+                        model: None,
+                        effort: Some("high".into()),
+                        model_name: Some("zeus".into()),
+                        designer: false,
+                        roles: vec!["worker".into()],
+                        tier: tier.clone(),
+                    },
+                )
+                .expect("rejoined")
+                .handle
+        } else {
+            w.ledger
+                .edit_member(
+                    w.project,
+                    "chief-2",
+                    &cf_ledger::MemberEdit {
+                        harness: "claude-code".into(),
+                        model: None,
+                        effort: Some("high".into()),
+                        model_name: Some("zeus".into()),
+                        tier: tier.clone(),
+                    },
+                )
+                .expect("edited")
+                .handle
+        };
+        let now: String = w
+            .ledger
+            .sqlite()
+            .query_row(
+                "SELECT handle FROM participant WHERE id = ?",
+                [zeus],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(now, handle, "rejoin={rejoin}: the same participant");
+        assert!(
+            !(handle.starts_with("chief-") && handle[6..].bytes().all(|b| b.is_ascii_digit())),
+            "rejoin={rejoin}: {handle}"
+        );
+    }
+}

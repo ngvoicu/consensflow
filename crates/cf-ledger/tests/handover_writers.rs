@@ -20,7 +20,7 @@ const TABLES: [&str; 2] = ["handover", "inherited"];
 const ALLOWED: [(&str, &str, &str); 4] = [
     (
         "crates/cf-ledger/src/handover.rs",
-        "hand_questions",
+        "add_hop",
         "INSERT INTO inherited (question_id, hop, left_id, to_id) VALUES (?1, ?2, ?3, ?4)",
     ),
     (
@@ -62,7 +62,10 @@ fn only_the_removals_own_write_writes_a_handover_and_an_inherited_question() {
             .expect("the code before its tests");
         read += 1;
         for (function, statement) in strings(text) {
-            if written(&words(&statement)).is_some_and(|table| TABLES.contains(&table.as_str())) {
+            if written(&words(&statement))
+                .iter()
+                .any(|table| TABLES.contains(&table.as_str()))
+            {
                 writes.push((name.clone(), function, statement));
             }
         }
@@ -90,21 +93,40 @@ fn words(statement: &str) -> Vec<String> {
         .collect()
 }
 
-/// The table the statement writes, lower-cased; none where it writes none.
-fn written(words: &[String]) -> Option<String> {
+/// Every table the statement writes, lower-cased, each statement of a batch included; none
+/// where it writes none.
+fn written(words: &[String]) -> Vec<String> {
     let word = |at: usize| words.get(at).map_or("", String::as_str);
-    (0..words.len()).find_map(|at| {
-        let table = match word(at) {
-            "INSERT" | "REPLACE" if word(at + 1) == "INTO" => at + 2,
-            "INSERT" if word(at + 1) == "OR" && word(at + 3) == "INTO" => at + 4,
-            "UPDATE" if word(at + 1) == "OR" => at + 3,
-            // A trigger's or an upsert's `UPDATE` names no table before its `SET`.
-            "UPDATE" if word(at + 2) == "SET" => at + 1,
-            "DELETE" if word(at + 1) == "FROM" => at + 2,
-            _ => return None,
-        };
-        words.get(table).map(|table| table.to_ascii_lowercase())
-    })
+    (0..words.len())
+        .filter_map(|at| {
+            let table = match word(at) {
+                "INSERT" | "REPLACE" if word(at + 1) == "INTO" => at + 2,
+                "INSERT" if word(at + 1) == "OR" && word(at + 3) == "INTO" => at + 4,
+                "UPDATE" if word(at + 1) == "OR" => at + 3,
+                // A trigger's or an upsert's `UPDATE` names no table before its `SET`.
+                "UPDATE" if word(at + 2) == "SET" => at + 1,
+                "DELETE" if word(at + 1) == "FROM" => at + 2,
+                _ => return None,
+            };
+            words.get(table).map(|table| table.to_ascii_lowercase())
+        })
+        .collect()
+}
+
+#[test]
+fn a_write_after_the_first_statement_of_a_batch_is_a_write() {
+    let batch = "UPDATE message SET state = 'cancelled' WHERE id = ?1;
+                 INSERT INTO inherited (question_id, hop, left_id, to_id) VALUES (?1, 1, ?2, ?3);
+                 DELETE FROM handover WHERE left_id = ?2";
+    let found = written(&words(batch));
+    assert_eq!(found, ["message", "inherited", "handover"]);
+    let (_, statement) = strings(&format!("fn batch() {{ db.execute_batch(\"{batch}\") }}"))
+        .into_iter()
+        .next()
+        .expect("the batch's string");
+    assert!(written(&words(&statement))
+        .iter()
+        .any(|table| TABLES.contains(&table.as_str())));
 }
 
 /// Every string of the source with the function it is in, its words in single spaces. A

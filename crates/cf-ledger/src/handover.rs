@@ -45,21 +45,25 @@ pub(crate) struct Heirs {
     )
 )]
 impl Heirs {
-    /// Who inherits `task` (none: a question bound to no task): the feature it is, or the one it
-    /// is under, where `left` owns it, gives that feature's inheritor; anything else the rest's.
-    /// Read before any task row moves.
-    pub(crate) fn of(&self, task: Option<&TaskRow>) -> i64 {
+    /// Who inherits `task` (none: a question bound to no task): the feature it is gives that
+    /// feature's inheritor; a task the person requested, the rest's, whatever feature it is
+    /// under; one under a feature `left` owns, that feature's inheritor; anything else the
+    /// rest's. Read before any task row moves.
+    pub(crate) fn of(&self, store: &Store, task: Option<&TaskRow>) -> Result<i64, LedgerError> {
         let Some(task) = task else {
-            return self.rest;
+            return Ok(self.rest);
         };
-        self.features
-            .get(&task.id)
-            .or_else(|| {
-                task.feature_id
-                    .and_then(|feature| self.features.get(&feature))
-            })
+        if let Some(heir) = self.features.get(&task.id) {
+            return Ok(*heir);
+        }
+        if store.participant_row(task.requester_id)?.seat() == cf_proto::seat::Seat::Human {
+            return Ok(self.rest);
+        }
+        Ok(task
+            .feature_id
+            .and_then(|feature| self.features.get(&feature))
             .copied()
-            .unwrap_or(self.rest)
+            .unwrap_or(self.rest))
     }
 
     /// Each inheritor once, the rest's first.
@@ -118,7 +122,10 @@ pub(crate) fn open(
             404,
         ));
     }
-    if !gone.seat().coordinates() || gone.left_at.is_some() {
+    if gone.left_at.is_some() {
+        crate::model::require_active(&gone)?;
+    }
+    if !gone.seat().coordinates() {
         return Err(refused(
             "not-a-coordinator",
             format!("@{} is no coordinator in the project", gone.handle),
@@ -324,18 +331,20 @@ pub(crate) fn hand_questions(store: &mut Store, heirs: &Heirs) -> Result<Vec<Pas
         let Some(way) = way_of(store, &question, task.as_ref(), left)? else {
             continue;
         };
-        let to = heirs.of(task.as_ref());
+        let to = heirs.of(store, task.as_ref())?;
         if way == Way::Readdressed {
             let Some(asked) = store.message(question.id)? else {
                 continue;
             };
             let heir = store.participant_row(to)?;
             crate::holding::readdress_unexposed(store, &asked, &heir)?;
+            // One that changed hands before (an answer declined at the gate gave it back
+            // unseen): its chain goes on with it, so who holds it and where it is agree.
+            if question.hops > 0 {
+                add_hop(store, question.id, question.hops + 1, left, to)?;
+            }
         } else {
-            store.db.execute(
-                "INSERT INTO inherited (question_id, hop, left_id, to_id) VALUES (?1, ?2, ?3, ?4)",
-                params![question.id, question.hops + 1, left, to],
-            )?;
+            add_hop(store, question.id, question.hops + 1, left, to)?;
         }
         forget_reminders(store, heirs, question.id)?;
         passed.push(Passed {
@@ -346,6 +355,22 @@ pub(crate) fn hand_questions(store: &mut Store, heirs: &Heirs) -> Result<Vec<Pas
         });
     }
     Ok(passed)
+}
+
+/// The question's next hop: from `left`, who held it, to `to`.
+#[cfg_attr(
+    not(feature = "test-support"),
+    expect(
+        dead_code,
+        reason = "its only caller is the fixture until leads step 10b"
+    )
+)]
+fn add_hop(store: &Store, question: i64, hop: i64, left: i64, to: i64) -> Result<(), LedgerError> {
+    store.db.execute(
+        "INSERT INTO inherited (question_id, hop, left_id, to_id) VALUES (?1, ?2, ?3, ?4)",
+        params![question, hop, left, to],
+    )?;
+    Ok(())
 }
 
 #[cfg_attr(
@@ -411,7 +436,7 @@ fn way_of(
         let requested = task.is_some_and(|task| task.requester_id == left);
         let live = matches!(
             asked.state.as_str(),
-            "queued" | "delivering" | "delivered" | "read"
+            "queued" | "gated" | "delivering" | "delivered" | "read"
         ) && task.is_some_and(|task| task.state == "paused");
         return Ok((question.hops > 0 || requested)
             .then_some(Way::Pause)
@@ -424,9 +449,7 @@ fn way_of(
         return Ok(Some(Way::AnswerHeld));
     }
     match asked.state.as_str() {
-        "queued" | "gated" if question.hops == 0 && unseen(store, &asked)? => {
-            Ok(Some(Way::Readdressed))
-        }
+        "queued" | "gated" if unseen(store, &asked)? => Ok(Some(Way::Readdressed)),
         "queued" | "gated" | "delivering" | "delivered" | "read" => Ok(Some(Way::ToAnswer)),
         "cancelled" => {
             // Closed with its window: its wait, where it stands and the one who left requested
@@ -481,7 +504,9 @@ fn forget_reminders(store: &mut Store, heirs: &Heirs, question: i64) -> Result<(
         .prepare(
             "SELECT m.id FROM message m
              WHERE m.recipient_id = ?2 AND m.state IN ('queued', 'gated') AND m.handed_at IS NULL
-               AND m.claimed_at IS NULL AND m.carried_by IS NULL
+               AND m.claimed_at IS NULL
+               AND (m.carried_by IS NULL OR EXISTS (SELECT 1 FROM message c WHERE c.id = m.carried_by
+                      AND c.handed_at IS NULL AND c.claimed_at IS NULL))
                AND COALESCE(json_extract(m.receipt, '$.readEarly'), '') = ''
                AND m.id IN (SELECT reminder_id FROM question_reminder WHERE question_id = ?1
                             UNION SELECT reminder_id FROM question_wait WHERE question_id = ?1)",
@@ -656,6 +681,16 @@ pub(crate) fn holder_of(
     crate::actor::heir_of(store, &store.participant_row(party)?)
 }
 
+/// Who may answer `question` now: the last hop's inheritor where its holder changed with a
+/// removal, else the one it was put to. No fallback past a hop: mail a removal did not hand on
+/// (a named exchange between coordinators) is history, and its addressee's heir answers nothing.
+pub(crate) fn answerer_id(store: &Store, question: &MessageView) -> Result<i64, LedgerError> {
+    Ok(match chain(store, question.id)? {
+        Some((first, last)) if first != asker_id(store, question)? => last,
+        _ => question.recipient_id,
+    })
+}
+
 /// Who a pause's answer goes to now: the last hop's inheritor where the asker's hold changed
 /// with a removal; else the asker while it is in the project; a coordinator that left with no
 /// row for it, the task's decider of the day.
@@ -775,7 +810,8 @@ pub struct SummaryOf {
     pub state: SummaryState,
 }
 
-/// Each removal that told `heir`, in the order they were written.
+/// Each removal that told `heir`, in the order they were written. A chief's handle then was
+/// `chief`, whatever `chief-N` it holds now; a lead keeps its handle.
 pub(crate) fn summaries_for(store: &Store, heir: i64) -> Result<Vec<SummaryOf>, LedgerError> {
     let rows: Vec<(i64, Option<String>, Option<String>)> = store
         .db
@@ -794,10 +830,15 @@ pub(crate) fn summaries_for(store: &Store, heir: i64) -> Result<Vec<SummaryOf>, 
                 (Some("queued" | "gated" | "delivering"), _) => SummaryState::Pending,
                 _ => SummaryState::Lost,
             };
+            let was_chief = row.seat().is_chief();
             Ok(SummaryOf {
                 left,
-                was_chief: row.seat().is_chief(),
-                handle: row.handle,
+                was_chief,
+                handle: if was_chief {
+                    "chief".to_owned()
+                } else {
+                    row.handle
+                },
                 state,
             })
         })

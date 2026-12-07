@@ -713,19 +713,27 @@ impl Dropped {
         told: &[&str],
         body: impl Fn(&str) -> String,
     ) -> Result<(), LedgerError> {
-        let mut senders: Vec<&str> = Vec::new();
+        // Each is addressed by id: a coordinator that left is told nothing, whoever inherited
+        // from it is ([`crate::actor::addressee`]), once.
+        let mut senders: Vec<crate::views::ParticipantRow> = Vec::new();
         for sender in self.0.iter().filter_map(|told| told.sender.as_deref()) {
-            if !told.contains(&sender) && !senders.contains(&sender) {
-                senders.push(sender);
+            if told.contains(&sender) {
+                continue;
+            }
+            let row = store.retained_participant_by_handle(task.project_id, sender)?;
+            let to = crate::actor::addressee(store, &row)?;
+            if !told.contains(&to.handle.as_str()) && !senders.iter().any(|s| s.id == to.id) {
+                senders.push(to);
             }
         }
         for sender in senders {
-            let body = body(sender);
+            let body = body(&sender.handle);
             send(
                 store,
                 task.project_id,
                 &Sent {
-                    to: sender,
+                    to: &sender.handle,
+                    to_id: Some(sender.id),
                     task: Some(task.number),
                     kind: "note",
                     body: &body,

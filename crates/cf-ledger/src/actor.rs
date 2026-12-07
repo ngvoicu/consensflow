@@ -89,6 +89,18 @@ pub(crate) fn require_chief(store: &Store, project: i64, words: &str) -> Result<
     }
 }
 
+/// Who words for `who` reach now: `who` while it is in the project; a coordinator that left,
+/// whoever inherited from it ([`heir_of`]); anyone else that left is refused as it always was.
+pub(crate) fn addressee(
+    store: &Store,
+    who: &ParticipantRow,
+) -> Result<ParticipantRow, LedgerError> {
+    if who.left_at.is_some() && !who.seat().coordinates() {
+        crate::model::require_active(who)?;
+    }
+    heir_of(store, who)
+}
+
 /// `who` while it is in the project, whatever its seat; once a coordinator has left, whoever its
 /// removal handed what comes late to (its `rest` row), followed to the first coordinator still
 /// in the project. A coordinator that left with no handover row at all (a departure written

@@ -180,80 +180,112 @@ pub(crate) fn decline_message(
         );
         if message.kind == "task" {
             if let Some(task) = &task {
-                let requester = store.participant_row(task.requester_id)?.handle;
+                // Each one told is addressed by id: a coordinator that left is told nothing,
+                // whoever inherited from it is ([`crate::actor::addressee`]).
+                let requester_row = store.participant_row(task.requester_id)?;
+                let reader = crate::actor::addressee(store, &requester_row)?;
+                let requester = reader.handle.clone();
                 // Read before the cancel takes the brief away. A handed feature's owner that
-                // was given it hears of the end too; a held brief's title is its author's.
-                let held = crate::features::brief_held(store, task)?;
+                // was given it hears of the end too; a held brief's title is its author's: a
+                // brief no window was ever given, a feature's or an ordinary task's.
+                let held = crate::features::brief_held(store, task)?
+                    || !crate::features::is_feature(store, task.id)?
+                        && !brief_reached(store, task)?;
                 let owner = if crate::features::is_feature(store, task.id)?
                     && crate::features::owner_was_given(store, task)?
                 {
-                    Some(crate::features::owner_of(store, task)?.handle)
-                        .filter(|owner| *owner != requester && owner != by)
+                    let owner = crate::features::owner_of(store, task)?;
+                    Some(crate::actor::addressee(store, &owner)?)
                 } else {
                     None
                 };
                 let off = call_off(store, message.project_id, task.number, by, Ending::Declined)?;
-                let lead = format!(
+                let titled = format!(
                     "@{by} declined T-{} ({}). It is cancelled.",
                     task.number, task.title
                 );
                 let untitled = if held {
                     format!("@{by} declined T-{}. It is cancelled.", task.number)
                 } else {
-                    lead.clone()
+                    titled.clone()
                 };
-                // A held brief's title is its author's: a requester that did not write it (an
-                // inheritor) is told the task by number.
-                let requester_row = store.participant_row(task.requester_id)?;
-                let theirs =
-                    crate::actor::sees_brief(store, task, crate::actor::Actor::of(&requester_row))?;
-                let lead = if held && !theirs {
-                    untitled.clone()
-                } else {
-                    lead
+                // The title is told only to a reader that sees the brief: one that did not
+                // write it (an inheritor) is told the task by number.
+                let words_for = |store: &Store,
+                                 row: &ParticipantRow|
+                 -> Result<String, LedgerError> {
+                    let sees = crate::actor::sees_brief(store, task, crate::actor::Actor::of(row))?;
+                    Ok(if held && !sees {
+                        untitled.clone()
+                    } else {
+                        titled.clone()
+                    })
                 };
-                word = format!("{lead}{}", off.dropped.said_to(&requester));
-                let mut others: Vec<&str> = vec![by, &requester];
+                word = format!(
+                    "{}{}",
+                    words_for(store, &reader)?,
+                    off.dropped.said_to(&requester)
+                );
+                let by_row = store.participant_by_handle(message.project_id, by)?;
+                let mut told_ids: Vec<i64> = vec![by_row.id, reader.id];
+                let mut others: Vec<String> = vec![by.to_owned(), requester.clone()];
+                if requester_row.handle != requester {
+                    others.push(requester_row.handle.clone());
+                }
                 // A feature can be sent back by its overseer rather than its requester.
                 // The person declining that message must tell its sender as well.
                 if crate::features::is_feature(store, task.id)? {
-                    if let Some(sender) = message.sender.as_deref().filter(|sender| {
-                        *sender != requester && *sender != by && *sender != message.recipient
-                    }) {
-                        send(
-                            store,
-                            message.project_id,
-                            &Sent {
-                                from: Some(by),
-                                to: sender,
-                                task: Some(task.number),
-                                body: &untitled,
-                                kind: "note",
-                                ..Sent::default()
-                            },
-                        )?;
-                        others.push(sender);
+                    let sender: Option<i64> = store.db.query_row(
+                        "SELECT sender_id FROM message WHERE id = ?",
+                        [message_id],
+                        |row| row.get(0),
+                    )?;
+                    if let Some(sender) = sender.filter(|sender| *sender != message.recipient_id) {
+                        let sender_row = store.participant_row(sender)?;
+                        let to = crate::actor::addressee(store, &sender_row)?;
+                        if !told_ids.contains(&to.id) {
+                            send(
+                                store,
+                                message.project_id,
+                                &Sent {
+                                    from: Some(by),
+                                    to: &to.handle,
+                                    to_id: Some(to.id),
+                                    task: Some(task.number),
+                                    body: &untitled,
+                                    kind: "note",
+                                    ..Sent::default()
+                                },
+                            )?;
+                            told_ids.push(to.id);
+                            others.push(to.handle.clone());
+                        }
+                        others.push(sender_row.handle);
                     }
                 }
-                if let Some(owner) = &owner {
+                if let Some(owner) = owner.filter(|owner| !told_ids.contains(&owner.id)) {
                     let declined = format!(
-                        "@{by} declined what @{requester} sent you on T-{}. It is cancelled.{}",
+                        "@{by} declined what @{} sent you on T-{}. It is cancelled.{}",
+                        requester_row.handle,
                         task.number,
-                        off.dropped.said_to(owner)
+                        off.dropped.said_to(&owner.handle)
                     );
                     send(
                         store,
                         message.project_id,
                         &Sent {
-                            to: owner,
+                            to: &owner.handle,
+                            to_id: Some(owner.id),
                             task: Some(task.number),
                             body: &declined,
                             kind: "note",
                             ..Sent::default()
                         },
                     )?;
-                    others.push(owner);
+                    told_ids.push(owner.id);
+                    others.push(owner.handle);
                 }
+                let others: Vec<&str> = others.iter().map(String::as_str).collect();
                 off.dropped
                     .tell_the_others(store, task, &untitled, &others)?;
                 told = Some(task.requester_id);
@@ -347,4 +379,15 @@ fn tell_by_id(
         json!({ "message": id, "kind": "note", "from": sender.handle, "to": to.handle }),
     )?;
     Ok(id)
+}
+
+/// Whether any brief of `task` was ever given to a window: one on its way, delivered or read.
+fn brief_reached(store: &Store, task: &crate::views::TaskRow) -> Result<bool, LedgerError> {
+    Ok(store
+        .db
+        .prepare(
+            "SELECT 1 FROM message WHERE task_id = ? AND kind = 'task'
+              AND state IN ('delivering', 'delivered', 'read')",
+        )?
+        .exists([task.id])?)
 }

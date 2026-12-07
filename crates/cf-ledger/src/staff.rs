@@ -231,6 +231,7 @@ pub(crate) fn add_member(
                 id
             ],
         )?;
+        let handle = off_retired_chief(store, project_id, id)?.unwrap_or(handle);
         store.log(
             project_id,
             "member.added",
@@ -469,8 +470,44 @@ pub(crate) fn edit_member(
                 )?;
             }
         }
+        if let Some(renamed) = off_retired_chief(store, project_id, member.id)? {
+            store.log(
+                project_id,
+                "member.renamed",
+                json!({ "from": member.handle, "to": renamed }),
+            )?;
+        }
         participant_view(&store.participant_row(member.id)?)
     })
+}
+
+/// A member named as a removed chief's handle is (`chief-2`, a name an older build gave it)
+/// takes a member's name when it is edited or rejoins: those names are kept for removed chiefs
+/// ([`crate::handles::retired_chief`]). Its new name, where it changed.
+fn off_retired_chief(
+    store: &Store,
+    project_id: i64,
+    id: i64,
+) -> Result<Option<String>, LedgerError> {
+    let row = store.participant_row(id)?;
+    if !crate::handles::retired_chief(&row.handle) {
+        return Ok(None);
+    }
+    let shown = crate::handles::model_shown(
+        row.model_name.as_deref(),
+        row.model.as_deref(),
+        row.harness.as_deref(),
+    );
+    let renamed = crate::handles::model_handle(
+        &shown,
+        row.effort.as_deref(),
+        row.harness.as_deref().unwrap_or_default(),
+        |candidate| {
+            crate::handles::handle_unavailable(&store.db, project_id, candidate).unwrap_or(true)
+        },
+    );
+    crate::handles::rename_member(&store.db, project_id, id, &row.handle, &renamed)?;
+    Ok(Some(renamed))
 }
 
 /// A member leaves the staff. Its open tasks are cancelled, with the

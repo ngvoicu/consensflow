@@ -467,3 +467,39 @@ fn a_feature_failing_beside_other_tasks_keeps_a_note_of_its_own() {
     );
     assert_eq!(mail(&w, feature, "chief")[0], queued(&["note"])[0]);
 }
+
+/// Leads step 10a (review blocker 4): a lead's own feature, sent back by the chief through the
+/// gate, and the chief removed before the person declines the send-back: the decline is
+/// written, and the chief's inheritor hears it in the chief's place. Red on ae733b358: the
+/// notice to the chief went by its handle, refused `lead-removed`, and the send-back stayed at
+/// the gate.
+#[test]
+fn declining_a_send_back_from_a_removed_chief_tells_its_inheritor() {
+    let mut w = world_gated(true);
+    let feature = w.open(LEAD).number;
+    w.done(feature, LEAD, "Done.").expect("finished");
+    for result in results(&w, feature) {
+        if result.state == "gated" {
+            w.ledger
+                .approve_message(result.id, "human")
+                .expect("approved");
+        }
+    }
+    let reopen = w
+        .ledger
+        .reopen_task(w.project, feature, "chief", "The draft is lost")
+        .expect("sent back")
+        .message
+        .expect("its words")
+        .id;
+    let (project, chief, heir) = (w.project, w.id("chief"), w.id(OTHER));
+    cf_ledger::testing::retire_for_tests(&mut w.ledger, project, chief, &[], heir)
+        .expect("retired");
+
+    w.ledger.decline_message(reopen, "human").expect("declined");
+
+    assert_eq!(w.thread(feature).task.state, "cancelled");
+    let told = notes_to(&w, feature, OTHER);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("declined"), "{}", told[0]);
+}

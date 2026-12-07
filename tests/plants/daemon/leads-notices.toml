@@ -68,8 +68,8 @@ meant = "another_coordinators_words_that_reach_the_member_end_no_closed_question
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_notices::"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/waiting_questions.rs"
-find = "    let (value, selected) = if another { (1, waits) } else { (0, ends) };\n"
-replace = "    let (value, selected) = if another { (0, waits) } else { (0, ends) };\n"
+find = "            &format!(\"UPDATE question_wait SET goes_on=1 WHERE question_id IN ({waits})\"),\n"
+replace = "            &format!(\"UPDATE question_wait SET goes_on=0 WHERE question_id IN ({waits})\"),\n"
 
 [[plant]]
 name = "leads notices: a wait left going on is not read as one"
@@ -86,8 +86,8 @@ meant = "the_persons_words_and_the_recipients_answer_end_a_wait_the_other_could_
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_notices::"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/waiting_questions.rs"
-find = "    let (value, selected) = if another { (1, waits) } else { (0, ends) };\n"
-replace = "    let (value, selected) = if another { (1, waits) } else { (1, waits) };\n"
+find = "                \"UPDATE question_wait SET goes_on=0 WHERE question_id IN ({ends}) AND NOT {before}\"\n"
+replace = "                \"UPDATE question_wait SET goes_on=1 WHERE question_id IN ({waits}) AND NOT {before}\"\n"
 
 [[plant]]
 name = "leads notices: the task's end leaves the wait going on"

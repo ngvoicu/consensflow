@@ -186,7 +186,7 @@ fn closed_from() -> String {
       AND asked.role IN ",
             cf_proto::coordinator_roles_sql!(),
             " AND asked.left_at IS NULL
-      AND ({last_heir} IS NULL OR r.id = {last_heir})
+      AND ({last_heir} IS NULL OR w.after_id > {after} OR r.id = {last_heir})
       AND NOT EXISTS (SELECT 1 FROM message a
             WHERE a.sender_id=r.id AND a.recipient_id=b.participant_id AND a.task_id=t.id
               AND a.kind IN ('task','note') AND a.id > max(w.after_id, coalesce({after}, 0))
@@ -224,11 +224,30 @@ pub(crate) fn reached(
         [message],
         |row| row.get(0),
     )?;
-    let (value, selected) = if another { (1, waits) } else { (0, ends) };
-    store.db.execute(
-        &format!("UPDATE question_wait SET goes_on={value} WHERE question_id IN ({selected})"),
-        [message],
-    )?;
+    // Words written before a question's handover are no act of its inheritor's: like another
+    // coordinator's, they end none of its inherited wait, whenever they arrive.
+    let before = "?1 <= coalesce((SELECT h.after_id FROM inherited i
+                   JOIN handover h ON h.left_id = i.left_id AND h.to_id = i.to_id
+                   WHERE i.question_id = question_wait.question_id ORDER BY i.hop DESC LIMIT 1), 0)";
+    if another {
+        store.db.execute(
+            &format!("UPDATE question_wait SET goes_on=1 WHERE question_id IN ({waits})"),
+            [message],
+        )?;
+    } else {
+        store.db.execute(
+            &format!(
+                "UPDATE question_wait SET goes_on=1 WHERE question_id IN ({waits}) AND {before}"
+            ),
+            [message],
+        )?;
+        store.db.execute(
+            &format!(
+                "UPDATE question_wait SET goes_on=0 WHERE question_id IN ({ends}) AND NOT {before}"
+            ),
+            [message],
+        )?;
+    }
     Ok(())
 }
 
@@ -249,13 +268,21 @@ pub(crate) fn let_go(store: &Store, window: i64, task: i64) -> Result<(), Ledger
 ///
 /// A wait its holder inherited at a removal (one begun before the handover) is counted from when
 /// the inheritor had its summary, or from an update later than that: no time of the one who left.
+/// Where its close notice itself was addressed again to the inheritor (no window had it), from
+/// that notice's own receipt.
 fn closed_clock() -> String {
     let after = crate::handover::handover_after_sql("q");
     let summary = crate::handover::summary_clock_sql("q");
     format!(
         "(CASE WHEN {after} IS NOT NULL AND w.after_id < {after}
-               THEN (CASE WHEN w.from_update_at > {summary} THEN w.from_update_at ELSE {summary} END)
-               ELSE coalesce(w.from_update_at, w.first_read_at, n.delivered_at) END)"
+               THEN (CASE WHEN n.recipient_id = {holder}
+                          THEN (CASE WHEN w.from_update_at > coalesce(w.first_read_at, n.delivered_at)
+                                     THEN w.from_update_at
+                                     ELSE coalesce(w.first_read_at, n.delivered_at) END)
+                          WHEN w.from_update_at > {summary} THEN w.from_update_at
+                          ELSE {summary} END)
+               ELSE coalesce(w.from_update_at, w.first_read_at, n.delivered_at) END)",
+        holder = crate::handover::holder_sql("q")
     )
 }
 
