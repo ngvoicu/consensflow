@@ -319,8 +319,8 @@ meant = "a_removed_chiefs_summary_names_it_chief"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "handover::"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/handover.rs"
-find = "                handle: if was_chief {\n"
-replace = "                handle: if false && was_chief {\n"
+find = "                handle: then.unwrap_or(row.handle),\n"
+replace = "                handle: row.handle,\n"
 
 [[plant]]
 name = "leads handover: an inheritor that left reads what it inherited"
