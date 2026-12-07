@@ -135,6 +135,8 @@ fn make_kept_folder(kept: &Path) -> io::Result<()> {
             let mut builder = fs::DirBuilder::new();
             #[cfg(unix)]
             std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+            #[cfg(not(unix))]
+            let _ = &mut builder;
             builder.create(kept)
         }
         Err(error) => Err(error),
