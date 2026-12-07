@@ -83,7 +83,7 @@ pub use messages::{
     bound_backup_guidance, continuation, continuation_in, continuation_tasks, cut_turn,
     cut_turn_unquoted, fact_closed_words, gave_result_reason, is_busy_note, is_told, sent_at_work,
     told_at_work, waiting_for_the_reopen, Address, BoundHoldNote, GivenUp, HandOver, NewNote,
-    NewQuestion, QuestionTo, Read, ReceiptHold, FACT, MAY_STILL_RUN, MOVED_QUESTION,
+    NewQuestion, Owed, QuestionTo, Read, ReceiptHold, FACT, MAY_STILL_RUN, MOVED_QUESTION,
     NOT_PROVEN_GONE, TURN_ON_OPEN_QUESTION, WITHDRAWN_AFTER_HANDED,
 };
 pub use model::LedgerError;

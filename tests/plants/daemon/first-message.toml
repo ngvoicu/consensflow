@@ -150,8 +150,14 @@ runs = ["fm-engine-delivered"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/deliveries.rs"
-find = "            let reason = format!(\"its window refused its first message: {reason}\");\n            return self.held_once(record, first.message, &reason).await;"
-replace = "            let _ = reason;"
+find = '''            Admission::Refused { reason } => (
+                Some(format!("its window refused its first message: {reason}")),
+                Some(format!("it refused it: {reason}")),
+            ),'''
+replace = '''            Admission::Refused { reason } => {
+                let _ = reason;
+                (None, None)
+            }'''
 
 [[plant]]
 name = "first message: a paste the record never shows gets no Enter more"

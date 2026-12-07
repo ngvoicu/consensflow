@@ -9,7 +9,7 @@ use serde_json::Value;
 use super::Ledger;
 use crate::{
     messages, Begun, Claim, GivenUp, HandOver, LedgerError, MessageView, NewNote, NewQuestion,
-    Read, ReceiptHold,
+    Owed, Read, ReceiptHold,
 };
 
 impl Ledger {
@@ -1385,9 +1385,15 @@ impl Ledger {
 
     /// Message `message_id`, on its way and owed still, was turned away by its window with
     /// nothing written: handed to nobody, and pasted into no conversation, till it is admitted
-    /// again.
-    pub fn handed_to_nobody(&mut self, message_id: i64) -> Result<(), LedgerError> {
+    /// again; read where its recipient read it whole meanwhile. Where it stands now.
+    pub fn handed_to_nobody(&mut self, message_id: i64) -> Result<Owed, LedgerError> {
         messages::handed_to_nobody(&mut self.store, message_id)
+    }
+
+    /// Message `message_id`, owed to its window as its first and handed nothing yet, before its
+    /// paste: read where its recipient read it whole. Where it stands now.
+    pub fn owed_unless_read(&mut self, message_id: i64) -> Result<Owed, LedgerError> {
+        messages::owed_unless_read(&mut self.store, message_id)
     }
 
     /// Message `message_id`, on its way, goes into the conversation `conversation_id`

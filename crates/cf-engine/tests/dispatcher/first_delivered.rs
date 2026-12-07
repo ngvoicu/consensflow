@@ -340,6 +340,48 @@ fn a_first_message_the_host_turned_back(reason: &str) {
     context.close();
 }
 
+/// An adapter that failed as it handed a first message over says nothing of what it wrote: the
+/// message is held as refused, and its hand-over's marks are kept (T-2639: only a window's own
+/// answer that nothing went in hands it to nobody).
+#[test]
+fn a_first_message_whose_adapter_failed_keeps_its_hand_overs_marks() {
+    let context = delivered();
+    let failing = Rc::new(Cell::new(false));
+    let failed = Rc::clone(&failing);
+    *context.adapter.deliver.borrow_mut() = Some(Rc::new(move |taking| {
+        let answer = if failed.get() {
+            Err("the adapter broke".to_owned())
+        } else {
+            Ok(taking())
+        };
+        Box::pin(async move { answer })
+    }));
+    let (project, brief) = briefed(&context);
+    context.pass().unwrap();
+    context.settle();
+    failing.set(true);
+    passes(&context, 3);
+    assert_eq!(context.message(brief).state, "delivering", "owed still");
+    assert!(
+        context
+            .ledger
+            .borrow()
+            .handed_unshown(project)
+            .unwrap()
+            .iter()
+            .any(|(id, _)| *id == brief),
+        "its marks are kept"
+    );
+    let said = held(&context, brief);
+    assert!(
+        said.iter().any(|held| held.ends_with(
+            "its window refused its first message: the delivery failed: the adapter broke"
+        )),
+        "{said:?}"
+    );
+    context.close();
+}
+
 #[test]
 fn a_first_message_the_host_turned_back_for_a_changed_box_is_pasted_later_once() {
     a_first_message_the_host_turned_back("box-changed");

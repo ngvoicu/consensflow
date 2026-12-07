@@ -8,7 +8,11 @@
 [run]
 paste-arbiter = ["cargo", "test", "--offline", "-p", "cf-panes", "--lib", "arbiter::tests::"]
 turned-back = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "turned_back"]
-one-look = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::the_one_look_after_an_unseen_hand_over"]
+one-look = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::the_one_look_"]
+resumed-read = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::field_a_resumed_chiefs_first_note"]
+cancelled-first = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::a_first_note_cancelled"]
+unnoted-first = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::a_first_paste_the_host_took"]
+adapter-failed = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "first_delivered::a_first_message_whose_adapter_failed"]
 agy-window = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "agy::window::tests::"]
 
 [[plant]]
@@ -55,12 +59,14 @@ runs = ["turned-back"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/deliveries.rs"
-find = '''                self.not_ready(record, first.message, &why);
-                Some(format!(
-                    "the window is not ready for its first message: {why}"
-                ))'''
-replace = '''                self.not_ready(record, first.message, &why);
-                None'''
+find = '''                (
+                    Some(format!(
+                        "the window is not ready for its first message: {why}"
+                    )),
+                    Some(why),
+                )'''
+replace = '''                let _ = why;
+                (None, None)'''
 
 [[plant]]
 name = "paste report: a first message turned back stays handed over"
@@ -69,14 +75,15 @@ runs = ["turned-back"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/deliveries.rs"
-find = '''        if let Some(reason) = turned_away {
-            self.seams
-                .ledger
-                .borrow_mut()
-                .handed_to_nobody(first.message)?;
-            return'''
-replace = '''        if let Some(reason) = turned_away {
-            return'''
+find = '''            } else {
+                self.seams
+                    .ledger
+                    .borrow_mut()
+                    .handed_to_nobody(first.message)?
+            };'''
+replace = '''            } else {
+                Owed::Still
+            };'''
 
 [[plant]]
 name = "paste report: a first message turned back keeps the conversation it was not pasted into"
@@ -109,3 +116,98 @@ runs = ["agy-window"]
 file = "crates/cf-harness/src/agy/window.rs"
 find = '''        Some(shows_box_at_rest(look.lines()))'''
 replace = '''        Some(shows_box(look.lines()))'''
+
+# T-2639: a read made of a first message whole while nothing of it was written receives it, at
+# the turn-back and before the next paste; one cancelled meanwhile waits for nothing; what the
+# host took stands whatever the ledger's note of it comes to, and an adapter's error keeps the
+# hand-over's marks; the one look's box reading is fresh, and of the window it was asked of.
+
+[[plant]]
+name = "paste report: a first message read whole while turned back is owed still at the turn-back"
+meant = "field_a_resumed_chiefs_first_note_read_whole_while_turned_back_is_read_at_the_turn_back"
+runs = ["resumed-read"]
+
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/delivery.rs"
+find = '''            "UPDATE message SET handed_at = NULL WHERE carried_by = ? AND state = 'queued'",
+            [message_id],
+        )?;
+        received_unless_handed(store, message_id)'''
+replace = '''            "UPDATE message SET handed_at = NULL WHERE carried_by = ? AND state = 'queued'",
+            [message_id],
+        )?;
+        Ok(Owed::Still)'''
+
+[[plant]]
+name = "paste report: a first message read whole between turn-backs is pasted all the same"
+meant = "field_a_resumed_chiefs_first_note_read_whole_between_turn_backs_is_not_pasted_when_the_host_takes_pastes"
+runs = ["resumed-read"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/deliveries.rs"
+find = '''        let owed = self
+            .seams
+            .ledger
+            .borrow_mut()
+            .owed_unless_read(first.message)?;'''
+replace = '''        let owed = Owed::Still;'''
+
+[[plant]]
+name = "paste report: a first message cancelled while turned back is said to wait"
+meant = "a_first_note_cancelled_while_its_window_turns_it_back_is_said_to_wait_nowhere"
+runs = ["cancelled-first"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/deliveries.rs"
+find = '''            if owed != Owed::Still {
+                self.owe_nothing(record, first.message);'''
+replace = '''            if owed == Owed::Read {
+                self.owe_nothing(record, first.message);'''
+
+[[plant]]
+name = "paste report: a hand-over the host took whose note failed is taken for refused"
+meant = "a_first_paste_the_host_took_is_never_pasted_again_when_the_ledger_fails_to_note_it"
+runs = ["unnoted-first"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/deliveries.rs"
+find = '''            if let Err(cause) = noted {
+                self.write_down(&EngineError::from(cause));
+            }'''
+replace = '''            if let Err(cause) = noted {
+                return Err(cause.to_string());
+            }'''
+
+[[plant]]
+name = "paste report: an adapter's error hands its first message to nobody"
+meant = "a_first_message_whose_adapter_failed_keeps_its_hand_overs_marks"
+runs = ["adapter-failed"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/deliveries.rs"
+find = '''            let owed = if failed {'''
+replace = '''            let owed = if failed && !failed {'''
+
+[[plant]]
+name = "paste report: the one look reads the box on a snapshot answered after a stall"
+meant = "the_one_look_says_nothing_of_the_box_when_answered_late_or_from_a_replaced_window"
+runs = ["one-look"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/arrival.rs"
+find = '''        let fresh = self.now() - asked <= SLOW_READ_MS
+            && pane.is_some()'''
+replace = '''        let fresh = asked <= self.now()
+            && pane.is_some()'''
+
+[[plant]]
+name = "paste report: the one look reads the box of a window replaced while it was asked"
+meant = "the_one_look_says_nothing_of_the_box_when_answered_late_or_from_a_replaced_window"
+runs = ["one-look"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/arrival.rs"
+find = '''            && pane.is_some()
+            && record.window.borrow().pane == pane;'''
+replace = '''            && pane.is_some()
+            && record.window.borrow().pane.is_some();'''

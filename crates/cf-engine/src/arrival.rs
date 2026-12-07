@@ -1019,7 +1019,8 @@ impl Dispatcher {
         let Some(pasted) = &delivering.pasted else {
             return;
         };
-        let pane = record.window.borrow().pane.clone();
+        let (window, pane) = self.window_of(record);
+        let asked = self.now();
         let snapshot = match &pane {
             Some(pane) => returning(
                 self.seams
@@ -1052,10 +1053,15 @@ impl Dispatcher {
             .map(|(now, then)| now != then);
         // Whether the box shows on the screen this look reads, not on the one that licensed the
         // paste (T-2630: that one's was copied here): none where this look is no look of it (no
-        // answer, a host behind its output, an older host's).
-        let window = self.window_of(record).0;
+        // answer, a host behind its output, an older host's), where it was answered after a stall
+        // (it says what the window did, as `look_recorded` reads it), or where the window it was
+        // asked of is not the one there now (closed, or replaced: T-2639).
+        let fresh = self.now() - asked <= SLOW_READ_MS
+            && pane.is_some()
+            && record.window.borrow().pane == pane;
         let box_shown = snapshot
             .as_ref()
+            .filter(|_| fresh)
             .and_then(|snapshot| Look::of(snapshot).ok())
             .zip(window)
             .and_then(|(look, window)| window.shows_box(&look));

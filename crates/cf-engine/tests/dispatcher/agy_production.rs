@@ -2416,6 +2416,259 @@ fn field_a_first_message_the_host_turned_back_is_pasted_once_at_the_next_look() 
     assert_eq!(copies_of(&pastes, first), asked + 1, "never pasted again");
 }
 
+/// A resumed agy chief whose turn was cut, its window's host turning back the cut note (its
+/// first message) twice: `unsent-text`, then `look-again`. The note's id.
+fn resumed_chief_turned_back() -> (Context, Home, i64, i64, Rc<RefCell<Vec<String>>>, i64) {
+    let (c, home, project, chief, pastes) = fresh_chief();
+    let first = c.note_from_consensflow(project, "chief", "Begin the turn.");
+    run(&c, 8);
+    let initial = pastes.borrow()[0].clone();
+    home.first_message(&initial);
+    run(&c, 6);
+    assert_eq!(c.message(first.id).state, "delivered");
+    c.close_project(project).unwrap();
+    c.exit("chief");
+    *c.host.paste_refused_as.borrow_mut() = Some((
+        "unsent-text".to_owned(),
+        "the human has unsent text in the window".to_owned(),
+    ));
+    c.resume_project(project).unwrap();
+    run(&c, 8);
+    let launched = c.host.last("chief").unwrap();
+    assert!(launched
+        .argv
+        .windows(2)
+        .any(|pair| pair[0] == "--conversation" && pair[1] == SID));
+    let cut = c
+        .inbox(chief)
+        .into_iter()
+        .find(|m| m.body.contains("stopped in the middle of your turn"))
+        .expect("the cut note")
+        .id;
+    let held = |end: &str| {
+        c.trace.lines.borrow().iter().any(|line| {
+            matches!(&line.what, cf_proto::trace::Traced::Window {
+                event: cf_proto::trace::WindowEvent::DeliveryHeld { message, reason, .. }, ..
+            } if *message == cut && reason.contains("first message") && reason.ends_with(end))
+        })
+    };
+    assert!(held("the human has unsent text in the window"));
+    *c.host.paste_refused_as.borrow_mut() =
+        Some(("look-again".to_owned(), "box-changed".to_owned()));
+    run(&c, 4);
+    assert!(held("box-changed"));
+    (c, home, project, chief, pastes, cut)
+}
+
+fn stamps(c: &Context, id: i64) -> (Option<String>, Option<i64>) {
+    c.ledger
+        .borrow()
+        .sqlite()
+        .query_row(
+            "SELECT handed_at, pasted_into FROM message WHERE id = ?",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap()
+}
+
+/// m-22651's own path (T-2639): a resumed chief's cut note, turned back by its window's host with
+/// nothing written, read whole in the chief's inbox while its paste was at the host, after the
+/// ledger admitted it and before the host's answer. The turn-back finds the read and the note is
+/// read at once: when the host takes pastes again, it is pasted nowhere.
+#[test]
+fn field_a_resumed_chiefs_first_note_read_whole_while_turned_back_is_read_at_the_turn_back() {
+    let (c, _home, project, _chief, pastes, cut) = resumed_chief_turned_back();
+    let stalled = c
+        .host
+        .request_holds
+        .hold(|args| args[0] == "pane.write_paste");
+    run(&c, 2);
+    assert!(
+        stamps(&c, cut).0.is_some(),
+        "admitted, its paste at the host"
+    );
+    chief_reads(&c, project, cut);
+    assert_eq!(c.message(cut).receipt["readEarly"], "inbox");
+    assert_eq!(c.message(cut).state, "delivering", "the read is kept");
+    stalled.open();
+    c.settle();
+    assert_eq!(c.message(cut).state, "read", "the turn-back found the read");
+    assert_eq!(c.message(cut).receipt["read"], "inbox");
+    assert_eq!(stamps(&c, cut), (None, None));
+    let before = copies_of(&pastes, cut);
+    *c.host.paste_refused_as.borrow_mut() = None;
+    run(&c, 6);
+    assert_eq!(
+        copies_of(&pastes, cut),
+        before,
+        "never pasted after the read"
+    );
+    assert_eq!(c.message(cut).state, "read");
+}
+
+/// The same read, and the host takes the next paste at once: the read is found before it, and
+/// nothing is pasted.
+#[test]
+fn field_a_resumed_chiefs_first_note_read_whole_between_turn_backs_is_not_pasted_when_the_host_takes_pastes(
+) {
+    let (c, _home, project, _chief, pastes, cut) = resumed_chief_turned_back();
+    chief_reads(&c, project, cut);
+    let before = copies_of(&pastes, cut);
+    *c.host.paste_refused_as.borrow_mut() = None;
+    run(&c, 6);
+    assert_eq!(
+        copies_of(&pastes, cut),
+        before,
+        "never pasted after the read"
+    );
+    assert_eq!(c.message(cut).state, "read");
+    assert!(c.message(cut).receipt.get("handoffFinished").is_none());
+}
+
+/// T-2639: a first note cancelled while its last turned-back paste was on its way to the host
+/// is no note that waits: the window's turn-back tells nobody it waits, and it stays cancelled.
+#[test]
+fn a_first_note_cancelled_while_its_window_turns_it_back_is_said_to_wait_nowhere() {
+    let (c, _home, project, _chief, _pastes, cut) = resumed_chief_turned_back();
+    let stalled = c
+        .host
+        .request_holds
+        .hold(|args| args[0] == "pane.write_paste");
+    c.advance(605_000);
+    run(&c, 2);
+    assert!(
+        stamps(&c, cut).0.is_some(),
+        "admitted before the host's answer"
+    );
+    c.ledger
+        .borrow_mut()
+        .cancel_message(cut, "withdrawn by the test")
+        .unwrap();
+    c.advance(1);
+    stalled.open();
+    c.settle();
+    run(&c, 3);
+    assert_eq!(c.message(cut).state, "cancelled");
+    let human = c.id(project, "human");
+    let told: Vec<String> = c
+        .inbox(human)
+        .into_iter()
+        .filter(|m| m.body.contains(&format!("m-{cut}")))
+        .map(|m| m.body)
+        .collect();
+    assert!(told.is_empty(), "{told:?}");
+}
+
+/// T-2639: the host took a one-shot window's first paste, and the ledger then failed to write
+/// that it was handed over: what the host did stands. The paste is not taken for turned back,
+/// its marks stay, and it is never pasted again once the ledger writes again.
+#[test]
+fn a_first_paste_the_host_took_is_never_pasted_again_when_the_ledger_fails_to_note_it() {
+    let home = Home::opened(2);
+    let c = engine(&home);
+    snap(&c, rows(""));
+    let project = c
+        .open_project(json!({"directory": home.path(), "name": "unnoted",
+            "chief": {"harness": "claude-code", "model": "claude-opus-5"},
+            "staff": [{"agent": "zeus", "harness": "agy", "role": "worker", "tier": "standard",
+                "model": "gpt-oss-120b-medium"}]}))
+        .unwrap()
+        .unwrap()
+        .id;
+    let pastes = pastes_of(&c);
+    c.ledger
+        .borrow()
+        .sqlite()
+        .execute_batch(
+            "CREATE TEMP TRIGGER unnoted BEFORE INSERT ON event
+               WHEN NEW.kind = 'delivery.handed'
+             BEGIN SELECT RAISE(FAIL, 'the test fails the note'); END;",
+        )
+        .unwrap();
+    let first = c
+        .give(project, "zeus", "Report the answer.")
+        .message
+        .unwrap()
+        .id;
+    passes(&c, 3);
+    assert_eq!(copies_of(&pastes, first), 1, "the host took it");
+    let (handed, pasted) = stamps(&c, first);
+    assert!(handed.is_some() && pasted.is_some(), "its marks stay");
+    c.ledger
+        .borrow()
+        .sqlite()
+        .execute_batch("DROP TRIGGER unnoted")
+        .unwrap();
+    passes(&c, 3);
+    c.advance(70_000);
+    passes(&c, 3);
+    assert_eq!(copies_of(&pastes, first), 1, "never pasted again");
+}
+
+/// T-2639: the one look past the arrival limit says whether the box shows only where its answer
+/// is fresh, and from the window it was asked of: a snapshot answered after a stall over the
+/// slow-read limit, or after the window was replaced, says nothing of the box.
+#[test]
+fn the_one_look_says_nothing_of_the_box_when_answered_late_or_from_a_replaced_window() {
+    use cf_proto::trace::{Traced, WindowEvent};
+
+    let unseen_of = |c: &Context, id: i64| -> Vec<Option<bool>> {
+        c.trace
+            .lines
+            .borrow()
+            .iter()
+            .filter_map(|line| match &line.what {
+                Traced::Window {
+                    event:
+                        WindowEvent::Unseen {
+                            message, box_shown, ..
+                        },
+                    ..
+                } if *message == id => Some(*box_shown),
+                _ => None,
+            })
+            .collect()
+    };
+    let stalled_look = |c: &Context| {
+        let taken = std::cell::Cell::new(false);
+        c.host.request_holds.hold(move |args| {
+            let hold =
+                args[0] == "pane.snapshot" && args[1].get("bottom").is_some() && !taken.get();
+            if hold {
+                taken.set(true);
+            }
+            hold
+        })
+    };
+    for replaced in [false, true] {
+        let home = Home::opened(1);
+        let c = engine(&home);
+        snap(&c, rows(""));
+        let project = agy_chief(&c, home.path());
+        passes(&c, 3);
+        let first = c.note_from_consensflow(project, "chief", "first note");
+        passes(&c, 3);
+        let stalled = stalled_look(&c);
+        c.advance(70_000);
+        passes(&c, 4);
+        if replaced {
+            let original = c.host.last("chief").unwrap().pane;
+            chief_reads(&c, project, first.id);
+            c.close_project(project).unwrap();
+            c.exit("chief");
+            c.resume_project(project).unwrap();
+            passes(&c, 3);
+            assert_ne!(c.host.last("chief").unwrap().pane, original);
+        } else {
+            c.advance(12_000);
+        }
+        stalled.open();
+        passes(&c, 2);
+        assert_eq!(unseen_of(&c, first.id), [None], "replaced: {replaced}");
+    }
+}
+
 /// m-22294: a message handed once before its window ended, with no read kept, is begun again
 /// in the next window and never pasted; past the arrival window the chief's inbox read receives
 /// it, and the note behind it is pasted once.
