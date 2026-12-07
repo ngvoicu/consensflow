@@ -1050,6 +1050,15 @@ impl Dispatcher {
             .and_then(Value::as_str)
             .zip(pasted.seen.as_deref())
             .map(|(now, then)| now != then);
+        // Whether the box shows on the screen this look reads, not on the one that licensed the
+        // paste (T-2630: that one's was copied here): none where this look is no look of it (no
+        // answer, a host behind its output, an older host's).
+        let window = self.window_of(record).0;
+        let box_shown = snapshot
+            .as_ref()
+            .and_then(|snapshot| Look::of(snapshot).ok())
+            .zip(window)
+            .and_then(|(look, window)| window.shows_box(&look));
         let _ = self.trace_window(
             record,
             WindowEvent::Unseen {
@@ -1059,7 +1068,7 @@ impl Dispatcher {
                 screen_quiet_ms: count("screenQuietMs"),
                 paste_quiet_ms: count("pasteQuietMs"),
                 box_changed,
-                box_shown: pasted.box_shown,
+                box_shown,
             },
         );
         let since = match printed_since {

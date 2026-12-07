@@ -1383,6 +1383,13 @@ impl Ledger {
         messages::fail_delivery(&mut self.store, message_id, reason)
     }
 
+    /// Message `message_id`, on its way and owed still, was turned away by its window with
+    /// nothing written: handed to nobody, and pasted into no conversation, till it is admitted
+    /// again.
+    pub fn handed_to_nobody(&mut self, message_id: i64) -> Result<(), LedgerError> {
+        messages::handed_to_nobody(&mut self.store, message_id)
+    }
+
     /// Message `message_id`, on its way, goes into the conversation `conversation_id`
     /// of an open window: what a start reads for it, where the window is switched away.
     pub fn paste_into(&mut self, message_id: i64, conversation_id: i64) -> Result<(), LedgerError> {

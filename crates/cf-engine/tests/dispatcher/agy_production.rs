@@ -422,6 +422,95 @@ fn a_hand_over_nothing_echoed_is_traced_and_told_with_its_cause() {
     assert_eq!(enters(&c), 0);
 }
 
+/// T-2630: the one look made past the arrival limit says whether the box shows on the screen it
+/// reads then, not on the screen that licensed the paste: a box at rest at the paste and gone 60 s
+/// later is `boxShown: false`, and a look the host answers behind its output says nothing of it.
+#[test]
+fn the_one_look_after_an_unseen_hand_over_reads_the_box_on_its_own_screen() {
+    use cf_proto::trace::{Traced, WindowEvent};
+
+    let shown_at_the_look = |later: Value| {
+        let home = Home::opened(1);
+        let c = engine(&home);
+        snap(&c, rows(""));
+        let project = agy_chief(&c, home.path());
+        passes(&c, 3);
+        *c.host.paste_report.borrow_mut() = Some(json!({
+            "bytes": 603, "enter": "cap", "waitedMs": 2003, "pendingMs": 0,
+            "printedWhileWritten": 0, "printed": 0, "firstPrintMs": null, "quietMs": 2003,
+            "boxChanged": false, "read": 1000
+        }));
+        let first = c.note_from_consensflow(project, "chief", "first note");
+        passes(&c, 3);
+        let begun: Value = serde_json::from_str(
+            &c.ledger
+                .borrow()
+                .sqlite()
+                .query_row(
+                    "SELECT data FROM event WHERE kind = 'delivery.begun'",
+                    [],
+                    |row| row.get::<_, String>(0),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            begun["look"]["boxShown"],
+            json!(true),
+            "the box licensed it"
+        );
+        c.host.set_snapshot(later);
+        c.advance(70_000);
+        passes(&c, 4);
+        let unseen: Vec<Option<bool>> = c
+            .trace
+            .lines
+            .borrow()
+            .iter()
+            .filter_map(|line| match &line.what {
+                Traced::Window {
+                    event:
+                        WindowEvent::Unseen {
+                            message, box_shown, ..
+                        },
+                    ..
+                } if *message == first.id => Some(*box_shown),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(unseen.len(), 1, "{unseen:?}");
+        unseen[0]
+    };
+    let quiet = json!({"typed": 0, "unsent": false, "pasteInFlight": false, "quietMs": 90000,
+        "screenQuietMs": 90000, "outputQuietMs": 90000, "pasteQuietMs": 80000});
+    let with = |extra: Value| {
+        let mut snapshot = quiet.clone();
+        snapshot
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        snapshot
+    };
+    assert_eq!(
+        shown_at_the_look(with(json!({"bottom": rows(""), "outputRead": 1000}))),
+        Some(true),
+        "the box at rest still"
+    );
+    assert_eq!(
+        shown_at_the_look(with(
+            json!({"bottom": ["Reading the files.", "", "Thinking…"], "outputRead": 1000})
+        )),
+        Some(false),
+        "the box is gone from the screen"
+    );
+    assert_eq!(
+        shown_at_the_look(with(json!({"bottom": rows(""), "outputRead": 1200,
+            "outputDrawn": 1100}))),
+        None,
+        "a screen behind its output says nothing of the box"
+    );
+}
+
 /// The one look is traced for a host older than the report too, with what the look alone says;
 /// and it is made off the participant's step: a snapshot that never answers holds no delivery.
 #[test]
@@ -2228,6 +2317,103 @@ fn chief_reads(c: &Context, project: i64, id: i64) {
             &cf_proto::cf_word::CfWord::bare(),
         )
         .unwrap();
+}
+
+/// m-22651: a launch's first message the pane host turned back at its gate (`look-again`, nothing
+/// written) was taken for handed over: it waited in a record that could never show it, was said
+/// "handed over once", and held its window's queue for good (the field's was a resumed chief's
+/// first note; every agy window's first message goes the same way, `hand_first`). Turned back, it
+/// is handed over to nobody and owed still, said held for the host's reason, and pasted once at
+/// the next look the host takes, where the record shows it.
+#[test]
+fn field_a_first_message_the_host_turned_back_is_pasted_once_at_the_next_look() {
+    let home = Home::opened(2);
+    let c = engine(&home);
+    snap(&c, rows(""));
+    let project = c
+        .open_project(json!({"directory": home.path(), "name": "turned-back",
+            "chief": {"harness": "claude-code", "model": "claude-opus-5"},
+            "staff": [{"agent": "zeus", "harness": "agy", "role": "worker", "tier": "standard",
+                "model": "gpt-oss-120b-medium"}]}))
+        .unwrap()
+        .unwrap()
+        .id;
+    let pastes = pastes_of(&c);
+    *c.host.paste_refused_as.borrow_mut() =
+        Some(("look-again".to_owned(), "box-changed".to_owned()));
+    let first = c
+        .give(project, "zeus", "Report the answer.")
+        .message
+        .unwrap()
+        .id;
+    passes(&c, 3);
+    assert!(copies_of(&pastes, first) >= 1, "its paste was asked");
+    let handed = |c: &Context| {
+        c.ledger
+            .borrow()
+            .sqlite()
+            .query_row(
+                "SELECT COUNT(*) FROM event WHERE kind = 'delivery.handed'
+                   AND json_extract(data, '$.message') = ?",
+                [first],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(c.message(first).state, "delivering", "owed still");
+    assert_eq!(handed(&c), 0, "nothing was handed over");
+    assert!(
+        c.ledger
+            .borrow()
+            .handed_unshown(project)
+            .unwrap()
+            .iter()
+            .all(|(id, _)| *id != first),
+        "handed over to nobody"
+    );
+    // Past the arrival limit, still turned back: no word of a hand-over.
+    c.advance(70_000);
+    passes(&c, 4);
+    let warned = c.log.warnings.borrow().clone();
+    assert!(
+        warned
+            .iter()
+            .all(|line| !line.contains(&format!("m-{first} was handed over once"))),
+        "{warned:?}"
+    );
+    let held: Vec<String> = c
+        .trace
+        .lines
+        .borrow()
+        .iter()
+        .filter_map(|line| match &line.what {
+            cf_proto::trace::Traced::Window {
+                event:
+                    cf_proto::trace::WindowEvent::DeliveryHeld {
+                        message, reason, ..
+                    },
+                ..
+            } if *message == first => Some(reason.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        held.iter()
+            .any(|reason| reason.contains("first message") && reason.ends_with("box-changed")),
+        "the host's reason is traced: {held:?}"
+    );
+    // The host takes it at the next look: one paste, and the record shows it.
+    *c.host.paste_refused_as.borrow_mut() = None;
+    let asked = copies_of(&pastes, first);
+    passes(&c, 3);
+    assert_eq!(copies_of(&pastes, first), asked + 1, "pasted once");
+    assert_eq!(handed(&c), 1);
+    let sent = pastes.borrow().last().unwrap().clone();
+    home.user(2, &sent);
+    passes(&c, 3);
+    assert_eq!(c.message(first).state, "delivered");
+    assert_eq!(c.task(project, 1).task.state, "working");
+    assert_eq!(copies_of(&pastes, first), asked + 1, "never pasted again");
 }
 
 /// m-22294: a message handed once before its window ended, with no read kept, is begun again

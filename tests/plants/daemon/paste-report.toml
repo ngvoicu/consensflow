@@ -1,12 +1,15 @@
 # What the pane host says of how a paste went is read by the next miss to say why a hand-over the
 # window never showed did not arrive (T-2591): the Enter's reason and what the window printed
-# between the paste and its Enter. Each plant takes one deciding line out, and the case named in
-# `meant` fails.
+# between the paste and its Enter. A paste it turned back is nothing handed over (T-2630). Each
+# plant takes one deciding line out, and the case named in `meant` fails.
 #
 # Every name holds `paste report`: `npm run plants:daemon -- "paste report"` runs them all.
 
 [run]
 paste-arbiter = ["cargo", "test", "--offline", "-p", "cf-panes", "--lib", "arbiter::tests::"]
+turned-back = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "turned_back"]
+one-look = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::the_one_look_after_an_unseen_hand_over"]
+agy-window = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "agy::window::tests::"]
 
 [[plant]]
 name = "paste report: the Enter is always said to have gone on the window's echo"
@@ -39,3 +42,70 @@ find = '''            if since >= self.most_ms {
                 if since >= self.pending_cap_ms()'''
 replace = '''            if since > self.most_ms {
                 if since >= self.pending_cap_ms()'''
+
+# A launch's first message the pane host turned back at its gate, nothing written (`look-again`,
+# `unsent-text`), is owed still and handed to nobody, and is pasted once at a later look (m-22651,
+# T-2630). The one look made when a hand-over's record is late reads the box on its own screen, and
+# agy's box is shown only under its footer at rest.
+
+[[plant]]
+name = "paste report: a first message the host turned back is taken for handed over"
+meant = "a_first_message_the_host_turned_back_for_a_changed_box_is_pasted_later_once"
+runs = ["turned-back"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/deliveries.rs"
+find = '''                self.not_ready(record, first.message, &why);
+                Some(format!(
+                    "the window is not ready for its first message: {why}"
+                ))'''
+replace = '''                self.not_ready(record, first.message, &why);
+                None'''
+
+[[plant]]
+name = "paste report: a first message turned back stays handed over"
+meant = "a_first_message_the_host_turned_back_for_a_changed_box_is_pasted_later_once"
+runs = ["turned-back"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/deliveries.rs"
+find = '''        if let Some(reason) = turned_away {
+            self.seams
+                .ledger
+                .borrow_mut()
+                .handed_to_nobody(first.message)?;
+            return'''
+replace = '''        if let Some(reason) = turned_away {
+            return'''
+
+[[plant]]
+name = "paste report: a first message turned back keeps the conversation it was not pasted into"
+meant = "a_first_message_the_host_turned_back_for_a_changed_box_is_pasted_later_once"
+runs = ["turned-back"]
+
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/delivery.rs"
+find = '''            "UPDATE message SET handed_at = NULL, pasted_into = NULL
+             WHERE id = ? AND state = 'delivering'",'''
+replace = '''            "UPDATE message SET handed_at = NULL
+             WHERE id = ? AND state = 'delivering'",'''
+
+[[plant]]
+name = "paste report: the one look says the box the licensing look saw"
+meant = "the_one_look_after_an_unseen_hand_over_reads_the_box_on_its_own_screen"
+runs = ["one-look"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/arrival.rs"
+find = '''            .and_then(|(look, window)| window.shows_box(&look));'''
+replace = '''            .and_then(|(look, window)| window.shows_box(&look).map(|_| true));'''
+
+[[plant]]
+name = "paste report: agy's box is shown under the footer of a turn at work"
+meant = "the_box_is_shown_only_under_the_footer_at_rest"
+runs = ["agy-window"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/window.rs"
+find = '''        Some(shows_box_at_rest(look.lines()))'''
+replace = '''        Some(shows_box(look.lines()))'''

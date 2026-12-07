@@ -40,7 +40,7 @@ use crate::shown::{after_words, words_key, Evidence, Paste, Shown};
 /// fill a note's whole room.
 const CUT_SHORT: &str = "\n… (cut short: a note holds no more)";
 
-/// How a paste went, and the look that licensed it: kept in memory with its delivery, for the
+/// How a paste went, and what the look that licensed it saw: kept in memory with its delivery, for the
 /// one look at the window made when the record is late (`arrival`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Pasted {
@@ -48,8 +48,6 @@ pub(crate) struct Pasted {
     pub(crate) report: Option<PasteReport>,
     /// What the screen showed of the box at the look that licensed the paste.
     pub(crate) seen: Option<String>,
-    /// Whether that look showed the window's input box, where its harness reads one.
-    pub(crate) box_shown: Option<bool>,
 }
 
 /// The one message on its way into a window.
@@ -1006,10 +1004,11 @@ impl Dispatcher {
                 Some(Pasted {
                     report: *paste,
                     seen: latest.as_ref().map(|look| look.at().seen),
-                    box_shown,
                 })
             }
-            _ => None,
+            Admission::Refused { .. } | Admission::Busy { .. } | Admission::LookAgain { .. } => {
+                None
+            }
         };
         delivering.session = session;
         if let Admission::Refused { reason } = &outcome {
@@ -1215,7 +1214,7 @@ impl Dispatcher {
         let awaiting_report = AwaitingBriefReport::new(record, &pane, first.message);
         let licence = self.first_licence(record, &window, &pane);
         // The look that licensed this first paste, kept for the one look made if its record is
-        // late (`boxShown`, `boxChanged`).
+        // late (`boxChanged`).
         let licensing = record.delivery.borrow().looked.clone();
         let handed = self
             .hand_over(
@@ -1263,16 +1262,38 @@ impl Dispatcher {
             self.give_back(first.message, admitting.because())?;
             return failed.map_or(Ok(()), Err);
         }
-        if let Admission::Refused { reason } = &outcome {
-            self.not_ready(record, first.message, &format!("it refused it: {reason}"));
-            let reason = format!("its window refused its first message: {reason}");
-            return self.held_once(record, first.message, &reason).await;
-        }
-        // Refused for being at work (Pi's extension, D9): nothing went in, so it is owed
-        // still, and goes at a later ready look (Calliope's P3 on T-919).
-        if let Admission::Busy { reason } = &outcome {
-            let reason =
-                format!("its harness refused its first message for being at work: {reason}");
+        // Every answer is read here, and none falls through to the hand-over below by being
+        // left out: a refusal taken for a hand-over waits in a record that can never show it
+        // (m-22651, `LookAgain`). Turned away with nothing written, the message is owed still,
+        // handed to nobody till a later ready look admits it again, and held for its window's
+        // reason, which says no word of the message.
+        let turned_away = match &outcome {
+            Admission::Admitted { .. } | Admission::Uncertain { .. } => None,
+            Admission::Refused { reason } => {
+                self.not_ready(record, first.message, &format!("it refused it: {reason}"));
+                Some(format!("its window refused its first message: {reason}"))
+            }
+            // Refused for being at work (Pi's extension, D9): it goes at a later ready look
+            // (Calliope's P3 on T-919).
+            Admission::Busy { reason } => Some(format!(
+                "its harness refused its first message for being at work: {reason}"
+            )),
+            // The look that licensed the paste was no longer true where the host wrote (the box
+            // changed, output was pending, or the human typed): it goes at the next look, as a
+            // later message does (`deliver`).
+            Admission::LookAgain { reason } => {
+                let why = format!("{CHANGED_AS_HANDED_OVER}: {reason}");
+                self.not_ready(record, first.message, &why);
+                Some(format!(
+                    "the window is not ready for its first message: {why}"
+                ))
+            }
+        };
+        if let Some(reason) = turned_away {
+            self.seams
+                .ledger
+                .borrow_mut()
+                .handed_to_nobody(first.message)?;
             return self.held_once(record, first.message, &reason).await;
         }
         if !reported
@@ -1305,10 +1326,11 @@ impl Dispatcher {
                     Some(Pasted {
                         report: *paste,
                         seen: licensing.as_ref().map(|look| look.at().seen),
-                        box_shown: licensing.as_ref().and_then(|look| window.shows_box(look)),
                     })
                 }
-                _ => None,
+                Admission::Refused { .. }
+                | Admission::Busy { .. }
+                | Admission::LookAgain { .. } => None,
             };
         }
         self.changed();
@@ -1458,7 +1480,10 @@ impl Dispatcher {
         // pasted into, beside the ledger's note of the hand-over.
         let paste = match &handed {
             Ok(Admission::Admitted { paste, .. } | Admission::Uncertain { paste, .. }) => *paste,
-            _ => None,
+            Ok(
+                Admission::Refused { .. } | Admission::Busy { .. } | Admission::LookAgain { .. },
+            )
+            | Err(_) => None,
         };
         if let (Some(paste), Some(record)) = (paste, self.record_of_pane(pane)) {
             let _ = self.trace_window(&record, WindowEvent::Pasted { message, paste });

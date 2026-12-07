@@ -280,6 +280,43 @@ fn a_fresh_window_takes_no_paste_until_its_input_box_has_been_drawn() {
     );
 }
 
+/// T-2630: `boxShown` says the box agy takes a message in, its footer at rest (`? for
+/// shortcuts`); the footer of a turn at work (`esc to cancel`) is drawn under a box that takes
+/// none, and says false. The gate of a fresh window's first paste reads both (the test above):
+/// drawn once, at rest or at work, the box has been drawn.
+#[test]
+fn the_box_is_shown_only_under_the_footer_at_rest() {
+    let home = Home::new();
+    let window = home.window(None);
+    let look = |lines: &[&str]| {
+        crate::shared::look::Look::of(&json!({
+            "ok": true, "bottom": lines, "typed": 0, "seen": "s", "outputCaughtUp": true
+        }))
+        .unwrap()
+    };
+    assert_eq!(window.shows_box(&look(&BOX)), Some(true));
+    assert_eq!(
+        window.shows_box(&look(&[RULE, ">", RULE, WORKING_FOOTER])),
+        Some(false)
+    );
+    // At work after a turn at rest: the footer drawn last decides.
+    assert_eq!(
+        window.shows_box(&look(&[
+            RULE,
+            ">",
+            RULE,
+            REST_FOOTER,
+            "Thinking…",
+            WORKING_FOOTER
+        ])),
+        Some(false)
+    );
+    assert_eq!(
+        window.shows_box(&look(&["Reading the files."])),
+        Some(false)
+    );
+}
+
 /// T-2542: a harness can draw a passing hint under its box's footer (Claude Code 2.1.335 drew
 /// "Image in clipboard · ctrl+v to paste" there). A fresh window whose box and footer are drawn,
 /// with such a line under them, is ready: the hint is no dialog, and no Enter answers it. A

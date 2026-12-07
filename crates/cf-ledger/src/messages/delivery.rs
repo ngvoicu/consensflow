@@ -1103,6 +1103,26 @@ pub(crate) fn paste_into(
     })
 }
 
+/// Message `message_id`, on its way and owed still, was turned away by its window with nothing
+/// written (the pane host's gate, its harness at work, a refusal): its hand-over did not begin,
+/// so it is handed to nobody (`handed_at`, and the rows it carries), and went into no
+/// conversation (`pasted_into`), until the next hand-over admits it again (m-22651: a first
+/// message the host turned back kept both, and was counted and waited for as handed over).
+pub(crate) fn handed_to_nobody(store: &mut Store, message_id: i64) -> Result<(), LedgerError> {
+    store.write(|store| {
+        store.db.execute(
+            "UPDATE message SET handed_at = NULL, pasted_into = NULL
+             WHERE id = ? AND state = 'delivering'",
+            [message_id],
+        )?;
+        store.db.execute(
+            "UPDATE message SET handed_at = NULL WHERE carried_by = ? AND state = 'queued'",
+            [message_id],
+        )?;
+        Ok(())
+    })
+}
+
 /// The native session of the conversation message `message_id` was pasted into, while
 /// it is on its way (the trigger clears it after) and that conversation has one: none
 /// otherwise.
