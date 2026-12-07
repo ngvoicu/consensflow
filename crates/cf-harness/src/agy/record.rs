@@ -46,13 +46,13 @@
 //! streams: a quota refusal is read as any other error, a failure with agy's words and no quota.
 //! A Stop that never comes leaves the turn in flight.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use cf_base::env::Env;
 use cf_base::home::config_root;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::contract::delivery_of;
 use crate::shared::paths::home;
@@ -160,39 +160,47 @@ fn mark_of(event: &Value, launch: &str) -> Option<Mark> {
 /// The name of a resumed launch's mark in its events file.
 pub(crate) const RESUMED: &str = "Resumed";
 
-/// The events of every launch's events file under `integrations/agy`: the hooks' payloads
-/// ([`hook_payloads`]) and the marks of resumed launches.
+/// The events of every launch's events file under `integrations/agy`, and of every launch whose
+/// folder went, as they were kept ([`super::kept`]): the hooks' payloads ([`hook_payloads`]) and
+/// the marks of resumed launches. A launch's events are told by its id and their line in its
+/// events file, kept or not.
 fn launch_events(env: &Env) -> (Vec<(String, Value, String)>, Vec<Mark>) {
     let Some(config) = config_root(env) else {
         return (Vec::new(), Vec::new());
     };
-    let launches = Path::new(&config).join("integrations").join("agy");
-    let Ok(launches) = std::fs::read_dir(launches) else {
-        return (Vec::new(), Vec::new());
-    };
     let mut payloads = Vec::new();
     let mut marks = Vec::new();
-    for launch in launches.flatten() {
+    let mut take = |launch: &str, number: usize, event: &Value| {
+        if let Some(mark) = mark_of(event, launch) {
+            marks.push(mark);
+            return;
+        }
+        let name = event
+            .get("event")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        if let Some(payload) = event.get("payload") {
+            payloads.push((name, payload.clone(), format!("{launch}:{number}")));
+        }
+    };
+    let mut live = BTreeSet::new();
+    let launches = Path::new(&config).join("integrations").join("agy");
+    for launch in std::fs::read_dir(launches).into_iter().flatten().flatten() {
         let Ok(events) = std::fs::read_to_string(launch.path().join("events.jsonl")) else {
             continue;
         };
         let launch_name = launch.file_name().to_string_lossy().into_owned();
         for (number, line) in events.lines().enumerate() {
-            let Ok(event) = serde_json::from_str::<Value>(line) else {
-                continue;
-            };
-            if let Some(mark) = mark_of(&event, &launch_name) {
-                marks.push(mark);
-                continue;
+            if let Ok(event) = serde_json::from_str::<Value>(line) {
+                take(&launch_name, number, &event);
             }
-            let name = event
-                .get("event")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned();
-            if let Some(payload) = event.get("payload") {
-                payloads.push((name, payload.clone(), format!("{launch_name}:{number}")));
-            }
+        }
+        live.insert(launch_name);
+    }
+    for kept in super::kept::read(env, &live) {
+        for (number, event) in &kept.lines {
+            take(&kept.launch, *number, event);
         }
     }
     (payloads, marks)
@@ -238,6 +246,32 @@ fn key_of(text: &str) -> Key {
                 .unwrap_or_default(),
         ),
     }
+}
+
+/// The most of a message's first line a kept Stop holds ([`kept_key`]): a Stop's copy is matched
+/// as the beginning of a turn's message, so a longer line still matches.
+const KEPT_WORDS: usize = 1024;
+
+/// The key of the message `input` as a kept Stop holds it, in place of its words
+/// ([`super::kept`]): its header's id, or the beginning of its first line.
+pub(crate) fn kept_key(input: &str) -> Value {
+    match key_of(input) {
+        Key::Header(message) => json!({ "header": message }),
+        Key::Words(words) => json!({ "words": words.chars().take(KEPT_WORDS).collect::<String>() }),
+    }
+}
+
+/// The key of the message that began the turn an event's `payload` is of: its words, or the key
+/// a kept event holds of them.
+fn input_key(payload: &Value) -> Option<Key> {
+    if let Some(input) = payload.get("lastUserInput").and_then(Value::as_str) {
+        return Some(key_of(input));
+    }
+    let kept = payload.get(super::kept::KEY)?;
+    if let Some(message) = kept.get("header").and_then(Value::as_i64) {
+        return Some(Key::Header(message));
+    }
+    Some(Key::Words(kept.get("words")?.as_str()?.to_owned()))
 }
 
 /// The board message `text` is, by its header: the id its first line names, where that is
@@ -356,10 +390,7 @@ fn stops(payloads: Vec<(String, Value, String)>, session: &str) -> Vec<StopSeen>
                 && payload.get("fullyIdle") != Some(&Value::Bool(false))
         })
         .map(|(_, payload, id)| StopSeen {
-            key: payload
-                .get("lastUserInput")
-                .and_then(Value::as_str)
-                .map(key_of),
+            key: input_key(&payload),
             id,
         })
         .collect()

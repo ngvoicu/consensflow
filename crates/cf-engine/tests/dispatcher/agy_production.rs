@@ -2540,14 +2540,150 @@ fn resumed_fresh_chief() -> (Context, Home, i64, i64, Rc<RefCell<Vec<String>>>) 
     home.hook("Stop", &pasted);
     run(&c, 6);
     assert_eq!(copies_of(&pastes, note.id), 1);
+    let first = latest_events(&c);
     c.close_project(project).unwrap();
     c.exit("chief");
-    // The first launch's folder stays on disk here: where it goes with its window, the chief's
-    // reopening reads its last turn as cut before the new launch is planned (a limit of its
-    // own, not this one's).
+    // The first launch's folder goes with its window, as the daemon's launch files remove it.
+    gone_with_its_window(&home, &first, false);
     c.resume_project(project).unwrap();
     run(&c, 8);
     (c, home, project, chief, pastes)
+}
+
+/// A closed launch's folder goes as the daemon removes it: at its window's close
+/// (`forget_launch`), or every one at a start (`sweep_launches`).
+fn gone_with_its_window(home: &Home, events: &Path, at_a_start: bool) {
+    let root = home.path().to_str().unwrap();
+    if at_a_start {
+        cf_harness::sweep_launches(root).unwrap();
+    } else {
+        let name = events
+            .parent()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap();
+        cf_harness::forget_launch(root, &cf_harness::contract::LaunchId::new(name).unwrap())
+            .unwrap();
+    }
+    assert!(!events.exists(), "the launch's folder went");
+}
+
+/// The notes in `participant`'s inbox that tell it its turn was cut.
+fn cut_notes(c: &Context, participant: i64) -> usize {
+    c.inbox(participant)
+        .into_iter()
+        .filter(|message| message.body.contains("stopped in the middle of your turn"))
+        .count()
+}
+
+/// A chief whose turn ended on agy's Stop, its window closed and its launch's folder gone (at
+/// the close or at the next start), is told of no cut turn when it opens again: what its hooks
+/// said is kept past the folder (m-22656). A resumed launch's turn the same, at the third
+/// opening.
+#[test]
+fn a_finished_turn_whose_launch_folder_went_is_told_as_no_cut() {
+    for at_a_start in [false, true] {
+        let (c, home, project, chief, _pastes) = fresh_chief();
+        c.note_from_consensflow(project, "chief", "Look at the board.");
+        run(&c, 8);
+        let first = latest_events(&c);
+        let pasted = pastes_of_last(&c);
+        home.first_message(&pasted);
+        home.say(1, "Done.");
+        home.hook("Stop", &pasted);
+        run(&c, 6);
+        c.close_project(project).unwrap();
+        c.exit("chief");
+        gone_with_its_window(&home, &first, at_a_start);
+        c.resume_project(project).unwrap();
+        run(&c, 8);
+        assert_eq!(
+            cut_notes(&c, chief),
+            0,
+            "second opening, at a start: {at_a_start}"
+        );
+        // The second launch's mark made the first's turns history: what was kept of them went.
+        let kept = |events: &Path| {
+            let launch = events.parent().unwrap().file_name().unwrap().to_owned();
+            home.path()
+                .join("integrations/agy-kept")
+                .join(format!("{}.jsonl", launch.to_str().unwrap()))
+        };
+        assert!(!kept(&first).exists(), "at a start: {at_a_start}");
+        // The resumed launch's own turn, ended on its Stop, then closed and gone.
+        let second = latest_events(&c);
+        c.note_from_consensflow(project, "chief", "The next step.");
+        run(&c, 8);
+        let pasted = pastes_of_last(&c);
+        home.user(2, &pasted);
+        append(
+            &second,
+            &json!({"event": "PreInvocation", "payload": {"conversationId": SID,
+                "transcriptPath": home.transcript, "lastUserInput": pasted,
+                "hookEventName": "PreInvocation", "initialNumSteps": 3}}),
+        );
+        home.say(3, "Done again.");
+        append(
+            &second,
+            &json!({"event": "Stop", "payload": {"conversationId": SID,
+                "transcriptPath": home.transcript, "lastUserInput": pasted,
+                "hookEventName": "Stop", "fullyIdle": true, "continuationActive": false}}),
+        );
+        run(&c, 6);
+        c.close_project(project).unwrap();
+        c.exit("chief");
+        gone_with_its_window(&home, &second, at_a_start);
+        c.resume_project(project).unwrap();
+        run(&c, 8);
+        assert_eq!(
+            cut_notes(&c, chief),
+            0,
+            "third opening, at a start: {at_a_start}"
+        );
+        assert!(
+            !kept(&second).exists(),
+            "the third launch's mark forgot the second's"
+        );
+        assert_eq!(
+            c.dispatcher.activity(chief).state,
+            cf_engine::ActivityState::Idle
+        );
+    }
+}
+
+/// A chief whose turn had begun and had no Stop when its window went (a quit or a crash), its
+/// launch's folder swept at the next start, is told its turn was cut, once.
+#[test]
+fn a_turn_cut_with_its_window_is_still_told_after_its_launch_folder_went() {
+    for at_a_start in [false, true] {
+        let (c, home, project, chief, _pastes) = fresh_chief();
+        c.note_from_consensflow(project, "chief", "Look at the board.");
+        run(&c, 8);
+        let first = latest_events(&c);
+        let pasted = pastes_of_last(&c);
+        home.first_message(&pasted);
+        home.say(1, "Looking.");
+        run(&c, 6);
+        c.close_project(project).unwrap();
+        c.exit("chief");
+        gone_with_its_window(&home, &first, at_a_start);
+        c.resume_project(project).unwrap();
+        run(&c, 8);
+        assert_eq!(cut_notes(&c, chief), 1, "at a start: {at_a_start}");
+    }
+}
+
+/// The last text pasted into a window.
+fn pastes_of_last(c: &Context) -> String {
+    c.host
+        .requests()
+        .into_iter()
+        .filter(|(op, _)| op == "pane.write_paste")
+        .map(|(_, body)| body["body"].as_str().unwrap().to_owned())
+        .last()
+        .expect("a paste")
 }
 
 /// The events file of the chief's latest launch.

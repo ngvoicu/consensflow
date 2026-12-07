@@ -372,6 +372,9 @@ async fn run(
             if swept == 1 { "" } else { "s" }
         ));
     }
+    // What agy's swept launches said of their turns stays for the conversations agy still
+    // keeps (m-22656): one it keeps no transcript of any more goes.
+    cf_harness::forget_agy_kept_of_gone_transcripts(&env);
     ledger
         .borrow_mut()
         .suspend_for_restart()

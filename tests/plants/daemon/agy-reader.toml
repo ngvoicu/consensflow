@@ -14,6 +14,7 @@ agy-window = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "agy::w
 agy-install = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "agy::install::tests::"]
 agy-adapter = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "agy::adapter::tests::"]
 agy-hook = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "hook_capture::tests::"]
+agy-kept = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "agy::kept::tests::"]
 agy-dispatcher = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::"]
 agy-launch = ["cargo", "test", "--offline", "-p", "cf-harness", "--test", "launch", "agy::"]
 agy-ledger-receipt = ["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "read_in_the_inbox::"]
@@ -516,8 +517,8 @@ runs = ["agy-record"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
-find = '''format!("{launch_name}:{number}")'''
-replace = '''format!("{launch_name}")'''
+find = '''format!("{launch}:{number}")'''
+replace = '''format!("{launch}")'''
 
 [[plant]]
 name = "agy reader: what follows the task's turn is read"
@@ -953,8 +954,8 @@ runs = ["agy-record"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
-find = '''        seen_from: marked_from(&marks, session).or_else(|| seen_from(&payloads, session)),'''
-replace = '''        seen_from: seen_from(&payloads, session).or(marked_from(&[], session)),'''
+find = '''        Some((steps, _)) => Some(*steps),'''
+replace = '''        Some(_) => seen_from(&payloads, session),'''
 
 [[plant]]
 name = "agy reader: the earliest mark of a conversation decides"
@@ -963,10 +964,8 @@ runs = ["agy-record"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
-find = '''        .map(|mark| mark.steps)
-        .max()'''
-replace = '''        .map(|mark| mark.steps)
-        .min()'''
+find = '''    let latest = ours.clone().map(|mark| mark.steps).max()?;'''
+replace = '''    let latest = ours.clone().map(|mark| mark.steps).min()?;'''
 
 [[plant]]
 name = "agy reader: a resumed launch writes no mark"
@@ -1096,3 +1095,37 @@ runs = ["agy-record"]
 file = "crates/cf-harness/src/agy/record.rs"
 find = '''        .is_some_and(|file| std::fs::metadata(file).is_ok_and(|kept| kept.len() > 0)))'''
 replace = '''        .is_some_and(|file| std::fs::metadata(file).is_ok()))'''
+
+[[plant]]
+name = "agy reader: a closed launch's turns are not kept past its folder"
+meant = "a_finished_turn_whose_launch_folder_went_is_told_as_no_cut"
+runs = ["agy-dispatcher"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/shared/launch_files.rs"
+find = '''    if harness == "agy" {
+        // What its hooks said'''
+replace = '''    if harness == "agy-never" {
+        // What its hooks said'''
+
+[[plant]]
+name = "agy reader: a gone launch's kept turns are not read"
+meant = "the_reader_reads_kept_lines_as_the_launchs_own"
+runs = ["agy-kept"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''    for kept in super::kept::read(env, &live) {'''
+replace = '''    for kept in super::kept::read(env, &live).into_iter().take(0) {'''
+
+[[plant]]
+name = "agy reader: a launch still on disk is read with its kept turns again"
+meant = "a_launch_still_on_disk_is_not_read_twice"
+runs = ["agy-kept"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/kept.rs"
+find = '''        .filter(|(launch, _)| !live.contains(launch))
+'''
+replace = '''
+'''

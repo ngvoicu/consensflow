@@ -43,6 +43,7 @@ pub mod records;
 pub mod seams;
 mod shared;
 
+pub use agy::kept::forget_gone as forget_agy_kept_of_gone_transcripts;
 pub use devin::forget_kept;
 pub use shared::admission::Sent;
 pub use shared::launch_files::{forget_launch, sweep_launches, NotRemoved};

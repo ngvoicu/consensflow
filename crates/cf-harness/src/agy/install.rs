@@ -144,6 +144,8 @@ pub(crate) fn write(
             0o600,
         )
         .map_err(said)?;
+        // The mark makes every turn before it history: what earlier launches kept of them goes.
+        super::kept::forget_marked(env, resumed.conversation);
     }
     Ok(Installed {
         add_dir,

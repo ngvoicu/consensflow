@@ -9,7 +9,9 @@
 //! logs are read by listing it). What a Devin launch proves of its first message is
 //! kept when its folder goes, at a window's close as at a start, until a start has
 //! settled what was on its way (`devin::kept`): a window's exit reads its record
-//! once its files went, and a start once it swept them.
+//! once its files went, and a start once it swept them. What an agy launch's hooks
+//! said of its turns is kept the same way (`agy::kept`), until a later launch of its
+//! conversation marks where it began, or agy keeps no transcript of it.
 //!
 //! Each folder goes on its own: one that cannot go (a file Windows holds open)
 //! stops none after it, and is said with the others that could not (gap 5's P2 of
@@ -130,6 +132,20 @@ fn remove_launch(home: &str, harness: &str, folder: &Path, name: &str) -> io::Re
                 error.kind(),
                 format!(
                     "what proves its first message could not be kept in {}: {error}",
+                    kept.display()
+                ),
+            )
+        })?;
+    }
+    if harness == "agy" {
+        // What its hooks said of its turns, which the next reading of its conversation needs
+        // (m-22656): a folder whose turns cannot be kept stays.
+        let kept = crate::agy::kept::folder_in(Path::new(home));
+        crate::agy::kept::keep(folder, name, &kept).map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!(
+                    "what its hooks said of its turns could not be kept in {}: {error}",
                     kept.display()
                 ),
             )
