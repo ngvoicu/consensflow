@@ -3,13 +3,62 @@
 //! SessionStart hook names, its transcript read by the daemon), and an agy chief runs `cf` in its
 //! shell. What the stand-in cannot say is agy's own: the real thing is the live kit's.
 
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
+
 use cf_e2e::rig::{Project, Rig};
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::{config, secs, Outcome};
 
 /// The stand-in for agy, built for these tests.
 const FAKE_AGY: &str = env!("CARGO_BIN_EXE_fake-agy");
+
+/// The prompt earlier builds opened every agy window on (T-2606: none now).
+const OPENING: &str = "Reply with exactly the word: ready";
+
+/// Every agy transcript the stand-in kept in its home, with what it holds now. Read from agy's
+/// own folder, not through the launches' hook events: a window that closed (a worker done with
+/// its task) has had its launch folder removed already.
+fn agy_transcripts(rig: &Rig) -> BTreeMap<PathBuf, String> {
+    let mut found = BTreeMap::new();
+    let home = rig
+        .var(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .unwrap_or_default();
+    let brain = PathBuf::from(home).join(".gemini/antigravity-cli/brain");
+    for conversation in fs::read_dir(brain).into_iter().flatten().flatten() {
+        let path = conversation
+            .path()
+            .join(".system_generated/logs/transcript_full.jsonl");
+        if let Ok(text) = fs::read_to_string(&path) {
+            found.insert(path, text);
+        }
+    }
+    found
+}
+
+/// No agy window was opened on a prompt: no transcript holds the old opening, and each begins
+/// with a message pasted into it (the chief's with the line the case typed, a worker's with its
+/// brief, the board's header first).
+fn no_opening_in(transcripts: &BTreeMap<PathBuf, String>, at_least: usize) {
+    assert!(transcripts.len() >= at_least, "{transcripts:?}");
+    let mut briefs = 0;
+    for (path, text) in transcripts {
+        assert!(!text.contains(OPENING), "{}: {text}", path.display());
+        let first = serde_json::from_str::<Value>(text.lines().next().unwrap_or("null"))
+            .unwrap_or(Value::Null);
+        assert_eq!(first["type"], "USER_INPUT", "{}: {text}", path.display());
+        let content = first["content"].as_str().unwrap_or_default();
+        if content.contains("[ConsensFlow m-") && content.contains("task from @chief") {
+            briefs += 1;
+        }
+    }
+    assert!(
+        briefs >= 1,
+        "a worker's brief is its first step: {transcripts:?}"
+    );
+}
 
 fn roster(rig: &Rig) -> cf_e2e::Result {
     rig.stand_ins(&json!({
@@ -160,6 +209,8 @@ fn an_agy_chief_runs_cf_in_its_shell_and_the_task_it_gives_reaches_its_worker() 
         rig.log(),
         rig.failure_report()
     );
+    // T-2606: the chief's and the worker's conversations, each begun by the board's message.
+    no_opening_in(&agy_transcripts(&rig), 2);
     rig.close()?;
     Ok(())
 }
@@ -254,9 +305,9 @@ fn an_agy_run_from_the_kits_copy_on_windows_does_its_work() -> Outcome {
 
 /// T-2585: an agy conversation works for life in the first of the folders it saved when it was
 /// made, the role folder of the launch that made it, which goes with that launch's window. The
-/// chief's window closed and resumed is idle before anything is typed in it (its own opening
-/// exchange ends on its own Stop), takes the task the chief is told, and the command it runs
-/// succeeds in the working folder the window made again.
+/// chief's window closed and resumed opens on no prompt (T-2606), takes the task the chief is
+/// told, and the command it runs succeeds in the working folder the capture hook made again at
+/// the message's first event, before agy ran anything.
 #[test]
 fn an_agy_chief_closed_and_resumed_takes_its_note_and_runs_its_command_in_its_working_folder(
 ) -> Outcome {
@@ -302,6 +353,8 @@ fn an_agy_chief_closed_and_resumed_takes_its_note_and_runs_its_command_in_its_wo
         rig.failure_report()
     );
     assert!(task.to_string().contains("AGY_AFTER"), "{task}");
+    let transcripts = agy_transcripts(&rig);
+    no_opening_in(&transcripts, 2);
     rig.close()?;
     Ok(())
 }

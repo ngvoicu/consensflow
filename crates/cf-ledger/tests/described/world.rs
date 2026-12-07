@@ -62,12 +62,13 @@ pub fn request(name: &str, directory: &str) -> NewProject {
     NewProject {
         directory: directory.to_owned(),
         name: name.to_owned(),
-        chief: NewChief {
+        chief: Some(NewChief {
             harness: "claude-code".to_owned(),
             model: Some("apollo".to_owned()),
             effort: None,
             model_name: None,
-        },
+        }),
+        leads: Vec::new(),
         staff: Vec::new(),
         gate: false,
         wake_up: None,

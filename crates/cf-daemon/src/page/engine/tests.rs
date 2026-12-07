@@ -12,12 +12,13 @@ fn request() -> NewProject {
     NewProject {
         directory: "/work/app".to_owned(),
         name: "app".to_owned(),
-        chief: NewChief {
+        chief: Some(NewChief {
             harness: "claude-code".to_owned(),
             model: Some("apollo".to_owned()),
             effort: None,
             model_name: None,
-        },
+        }),
+        leads: Vec::new(),
         staff: vec![NewMember {
             model: None,
             effort: None,

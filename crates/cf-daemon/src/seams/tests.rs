@@ -1084,3 +1084,74 @@ fn three_leads_with_the_longest_scopes_each_open_on_all_five_harnesses() {
         }
     }
 }
+
+/// Review T-2615, 4: a chief added to a project its leads coordinate is given, in its real
+/// first role, each lead there with what it leads; and each lead's own text goes from the
+/// words of a project with no chief to those of one with a chief.
+#[test]
+fn a_chief_added_to_a_project_of_leads_is_given_its_leads_in_its_role() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ledger = cf_ledger::open_ledger(
+        &dir.path().join("consensflow.db"),
+        cf_ledger::Options::default(),
+    )
+    .unwrap();
+    let lead = |scope: &str| cf_ledger::NewLead {
+        harness: "claude-code".into(),
+        model: None,
+        effort: None,
+        model_name: None,
+        scope: scope.into(),
+        own_hands: false,
+    };
+    let project = ledger
+        .create_project(&cf_ledger::NewProject {
+            directory: "/work/app".into(),
+            name: "app".into(),
+            chief: None,
+            leads: vec![lead("the payment site"), lead("the reports api")],
+            staff: Vec::new(),
+            gate: false,
+            wake_up: None,
+            specs: None,
+            staff_rules: None,
+            compaction: None,
+            advisor_tool: false,
+            prompt_suggestion: false,
+            own_hands: false,
+        })
+        .unwrap()
+        .id;
+    let texts = RoleTexts::new(Env::default(), "/bundle/bin/cf".to_owned());
+    let lead_text = |ledger: &cf_ledger::Ledger| {
+        let view = ledger.project(project).unwrap().unwrap();
+        texts
+            .instructions(participant(&view, "lead-1"), &view, &[], None)
+            .unwrap()
+    };
+    let before = lead_text(&ledger);
+    ledger
+        .add_chief(
+            project,
+            &cf_ledger::NewChief {
+                harness: "claude-code".into(),
+                model: Some("claude-opus-5".into()),
+                effort: None,
+                model_name: None,
+            },
+            None,
+        )
+        .unwrap();
+    let view = ledger.project(project).unwrap().unwrap();
+    let chief = texts
+        .instructions(participant(&view, "chief"), &view, &[], None)
+        .unwrap();
+    for line in [
+        "- @lead-1: the payment site (own hands: off)",
+        "- @lead-2: the reports api (own hands: off)",
+    ] {
+        assert!(chief.contains(line), "{line}: {chief}");
+    }
+    let after = lead_text(&ledger);
+    assert_ne!(before, after, "a lead's text says it has a chief now");
+}

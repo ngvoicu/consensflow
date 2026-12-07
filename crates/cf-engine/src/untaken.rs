@@ -170,18 +170,26 @@ impl Dispatcher {
             })
     }
 
-    /// Who hears of `message`: whoever gave its task, else the chief; the human where that is
-    /// the window the message waits for, as a note to it would queue behind it (T-1989, 26).
-    fn untaken_told(message: &MessageView, task: Option<&TaskView>) -> String {
-        let to = task
+    /// Who hears of `message`: whoever gave its task, else the chief, else the person; the
+    /// human where that is the window the message waits for, as a note to it would queue
+    /// behind it (T-1989, 26).
+    fn untaken_told(
+        &self,
+        message: &MessageView,
+        task: Option<&TaskView>,
+    ) -> Result<String, EngineError> {
+        let to = match task
             .map(|task| task.requester.clone())
             .filter(|requester| *requester != message.recipient)
-            .unwrap_or_else(|| "chief".to_owned());
-        if to == message.recipient {
+        {
+            Some(requester) => requester,
+            None => self.chief_or_human(message.project_id)?,
+        };
+        Ok(if to == message.recipient {
             "human".to_owned()
         } else {
             to
-        }
+        })
     }
 
     /// The way on that exists today for `to`: the person's Reassign; a chief or a lead has no
@@ -205,7 +213,7 @@ impl Dispatcher {
         for project in projects {
             for untaken in self.untaken(project)? {
                 let Untaken { message, task, why } = untaken;
-                let to = Self::untaken_told(&message, task.as_ref());
+                let to = self.untaken_told(&message, task.as_ref())?;
                 let Some(told) = project.participants.iter().find(|p| p.handle == to) else {
                     continue;
                 };

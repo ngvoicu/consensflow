@@ -219,7 +219,10 @@ pub(crate) fn switch_chief(
     model::require_model_id(&switch.model)?;
     model::parse_model_name(switch.model_name.as_ref().map(|name| json!(name)).as_ref())?;
     store.write(|store| {
-        let chief = store.participant_by_handle(project_id, "chief")?;
+        // The chief in the project now, by its seat: none is refused before anything is written.
+        let chief = crate::actor::chief_of(store, project_id)?.ok_or_else(|| {
+            crate::actor::no_chief(format!("no chief in project {project_id}"))
+        })?;
         store.db.execute(
             "UPDATE participant SET harness = ?, model = ?, effort = ?, model_name = ?, agent = NULL, launched_model = NULL,
            gone_model = NULL, out_until = NULL, out_kind = NULL, needs_edit = 0, out_form = NULL, switched_from_harness = ?, switched_from_model = ?,

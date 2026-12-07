@@ -3,7 +3,8 @@
 //! it runs on and the name the page gives that harness, the model as its harness takes it
 //! and as its harness's list names it (its id), its effort, and whether its name holds
 //! the model and the effort already. A member is a participant who is neither the chief nor the human, runs
-//! on a harness, and is not a session of one (it belongs to no member).
+//! on a harness, and is not a session of one (it belongs to no member). Where the project has a
+//! lead, the coordinators too: the chief and the leads, each lead with what it leads whole.
 
 use serde_json::{json, Value};
 
@@ -144,16 +145,60 @@ pub(super) async fn handle(
         })
         .collect();
     let mut answer = json!({ "members": members, "slots": slots });
-    let leads: Vec<Value> = caller.project.participants.iter().filter(|p| p.left_at.is_none()).filter_map(|p| {
-        p.lead.as_ref().map(|lead| json!({ "handle": p.handle, "scope": lead.scope, "ownHands": lead.own_hands }))
-    }).collect();
+    // The coordinators, only where the project has a lead (leads step 11c): the chief and each
+    // lead with what it runs on and its own hands, and what each lead leads whole (a role text
+    // carries the first 300 characters and sends here for the rest).
+    let present = || {
+        caller
+            .project
+            .participants
+            .iter()
+            .filter(|p| p.left_at.is_none())
+    };
+    let leads: Vec<Value> = present()
+        .filter_map(|p| {
+            p.lead.as_ref().map(|lead| {
+                let mut row = coordinator(p, lead.own_hands);
+                row["scope"] = json!(lead.scope);
+                row
+            })
+        })
+        .collect();
+    let chief = present().find(|p| p.seat().is_chief());
     if !leads.is_empty() {
+        if let Some(chief) = chief {
+            answer["chief"] = coordinator(chief, caller.project.own_hands);
+        }
         answer["leads"] = json!(leads);
     }
-    if caller.project.own_hands {
+    // The project's own-hands switch is its chief's: with no chief nothing reads it.
+    if caller.project.own_hands && chief.is_some() {
         answer["ownHands"] = json!(true);
     }
     Ok(Answer::ok(answer))
+}
+
+/// A coordinator as `cf staff` says it: its handle, the harness, model and effort it runs on,
+/// and whether it works with its own hands.
+fn coordinator(participant: &cf_ledger::ParticipantView, own_hands: bool) -> Value {
+    json!({
+        "handle": participant.handle,
+        "harness": participant.harness,
+        "harnessName": cf_ledger::handles::harness_label(participant.harness.as_deref()),
+        "model": participant.model,
+        // One that needs an edit runs on no model, never on its harness's default.
+        "modelName": if participant.needs_edit {
+            cf_ledger::handles::NEEDS_AN_EDIT.to_owned()
+        } else {
+            cf_ledger::handles::model_shown(
+                participant.model_name.as_deref(),
+                participant.model.as_deref(),
+                participant.harness.as_deref(),
+            )
+        },
+        "effort": participant.effort,
+        "ownHands": own_hands,
+    })
 }
 
 #[cfg(test)]

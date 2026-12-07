@@ -18,6 +18,7 @@ use serde_json::{json, Value};
 use crate::chiefs::{to_human, with_codex};
 
 mod held;
+mod roster;
 
 /// Every harness a chief's window runs on.
 const HARNESSES: [&str; 5] = ["claude-code", "codex", "pi", "devin", "muse"];

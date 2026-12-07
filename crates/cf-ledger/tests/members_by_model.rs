@@ -41,12 +41,13 @@ fn project(ledger: &mut Ledger, staff: Vec<NewMember>) -> ProjectView {
         .create_project_overflowing(&NewProject {
             directory: "/work/app".into(),
             name: "app".into(),
-            chief: NewChief {
+            chief: Some(NewChief {
                 harness: "claude-code".into(),
                 model: Some("claude-opus-5-5".into()),
                 effort: None,
                 model_name: None,
-            },
+            }),
+            leads: Vec::new(),
             staff,
             gate: false,
             wake_up: None,
@@ -714,12 +715,13 @@ fn a_member_with_no_tier_is_refused_at_a_project_s_start_and_at_an_add() {
         .create_project_overflowing(&NewProject {
             directory: "/work/app".into(),
             name: "app".into(),
-            chief: NewChief {
+            chief: Some(NewChief {
                 harness: "claude-code".into(),
                 model: Some("claude-opus-5-5".into()),
                 effort: None,
                 model_name: None,
-            },
+            }),
+            leads: Vec::new(),
             staff: vec![untiered.clone()],
             gate: false,
             wake_up: None,

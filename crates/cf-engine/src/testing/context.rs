@@ -229,6 +229,7 @@ impl Context {
             rewritten: RefCell::new(String::new()),
             with_staff: Cell::new(false),
             with_held: Cell::new(false),
+            with_scopes: Cell::new(false),
             cf: RefCell::new(CfWord::bare()),
         });
         let trace = Rc::new(FakeTrace {

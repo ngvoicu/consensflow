@@ -132,7 +132,7 @@ pub(crate) fn queue(
 /// Whether the project's gate holds a message: one agent's word to another,
 /// when the human approves every hand-off. What the human sends or
 /// receives, what ConsensFlow itself notes, and what an agent tells itself pass.
-fn gate_holds(
+pub(crate) fn gate_holds(
     store: &Store,
     project_id: i64,
     from: Option<i64>,

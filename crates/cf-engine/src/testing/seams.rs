@@ -214,6 +214,9 @@ pub struct FakeRoles {
     /// Whether a chief's text says which roles it is given the lines of, as the real text's
     /// differ by them: not, as no trace of Node's has any.
     pub with_held: Cell<bool>,
+    /// Whether a coordinator's text names each lead with what it leads, as the real texts do:
+    /// not, as no trace of Node's has a lead.
+    pub with_scopes: Cell<bool>,
     /// How a command starts in every window: the word `cf`, unless a test gives the
     /// windows a path.
     pub cf: RefCell<CfWord>,
@@ -253,6 +256,13 @@ impl Roles for FakeRoles {
         }
         if self.with_held.get() && participant.role == "chief" {
             text += &format!(" holding {}", held.join(" "));
+        }
+        if self.with_scopes.get() && participant.seat().coordinates() {
+            for lead in project.participants.iter().filter(|p| p.left_at.is_none()) {
+                if let Some(view) = &lead.lead {
+                    text += &format!("\n@{} leads: {}", lead.handle, view.scope);
+                }
+            }
         }
         if let Some(specs) = specs {
             text += &format!(

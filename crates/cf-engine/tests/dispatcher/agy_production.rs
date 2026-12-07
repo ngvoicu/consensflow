@@ -41,7 +41,11 @@ fn snap(c: &Context, drawn: Vec<String>) {
 
 fn append(file: &Path, row: &Value) {
     writeln!(
-        fs::OpenOptions::new().append(true).open(file).unwrap(),
+        fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(file)
+            .unwrap(),
         "{row}"
     )
     .unwrap();
@@ -75,6 +79,43 @@ impl Home {
         home.say(1, "ready");
         home.hook("Stop", OPENING);
         home
+    }
+
+    /// The launch numbered `launch` opens on no conversation: agy has written nothing yet, and
+    /// makes the conversation `SID` at its first message (T-2606).
+    fn empty(launch: usize) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        // Where agy keeps it under its home (the stand-in's `HOME` is the root): a resume
+        // finds it there once the launch that named it is gone.
+        let transcript = root
+            .path()
+            .join(".gemini/antigravity-cli/brain")
+            .join(SID)
+            .join(".system_generated/logs/transcript_full.jsonl");
+        fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+        let events = Context::agy_events(root.path(), launch);
+        Self {
+            transcript,
+            events,
+            root,
+        }
+    }
+
+    /// agy's first message of a fresh window: it makes `SID`, its SessionStart carrying the
+    /// message, and the message is its first step.
+    fn first_message(&self, text: &str) {
+        self.hook("SessionStart", text);
+        self.user(0, text);
+        self.invoked("PreInvocation", 1, text);
+    }
+
+    /// An invocation event of `SID`, begun when its transcript held `steps` steps.
+    fn invoked(&self, event: &str, steps: u64, input: &str) {
+        let payload = json!({
+            "conversationId": SID, "transcriptPath": self.transcript, "lastUserInput": input,
+            "hookEventName": event, "initialNumSteps": steps,
+        });
+        append(&self.events, &json!({"event": event, "payload": payload}));
     }
 
     fn path(&self) -> &Path {
@@ -850,8 +891,8 @@ fn a_withdrawn_partial_answer_is_absent_from_the_result() {
     );
 }
 
-/// T-1903, 17: the window's opening exchange (the constant `-i` prompt and agy's reply to it) is
-/// never a task's turn, whatever the pane shows and however long the polls: a worker that was
+/// T-1903, 17: the opening exchange of a conversation an earlier build made (the constant `-i`
+/// prompt it opened windows on, and agy's reply to it) is never a task's turn, whatever the pane shows and however long the polls: a worker that was
 /// handed no board paste posts no result.
 fn opening_without_a_receipt(label: &str, screen: &str, gap: bool, historic: bool) {
     let home = Home::opened(2);
@@ -879,8 +920,9 @@ fn opening_without_a_receipt(label: &str, screen: &str, gap: bool, historic: boo
     c.give(project, "zeus", "Handle these figures.");
     passes(&c, 3);
     let argv = c.host.last("zeus").expect("the worker's pane").argv;
-    let opening = argv.windows(2).find(|pair| pair[0] == "-i").unwrap()[1].clone();
-    assert_eq!(opening, OPENING);
+    assert!(!argv.iter().any(|arg| arg == "-i"), "{argv:?}");
+    // The exchange a conversation made by an earlier build holds for life (T-2606).
+    let opening = OPENING.to_owned();
     if screen == "paste" {
         let held = pastes.borrow();
         assert_eq!(held.len(), 1, "{label}");
@@ -1316,7 +1358,10 @@ fn resumed_chief(show_dialog: bool, different: bool) {
         .unwrap()[1]
         .clone();
     let events = Path::new(&root).parent().unwrap().join("events.jsonl");
-    assert!(!events.exists());
+    // The launch wrote where it began, and nothing else: no hook has spoken (T-2606).
+    let marked = fs::read_to_string(&events).unwrap();
+    assert_eq!(marked.lines().count(), 1, "{marked}");
+    assert!(marked.starts_with("{\"event\":\"Resumed\""), "{marked}");
     let note = c.note_from_consensflow(project, "chief", "Deliver after the identity.");
     for _ in 0..12 {
         c.advance(500);
@@ -1324,16 +1369,32 @@ fn resumed_chief(show_dialog: bool, different: bool) {
         c.settle();
         passes(&c, 1);
     }
-    let keys = c
-        .host
-        .inputs()
-        .into_iter()
-        .filter(|input| {
-            input["generation"] == launched.pane.generation && input["bytes"] == json!([13])
-        })
-        .count();
-    assert!(writes.borrow().is_empty(), "no paste before the hook");
-    assert_eq!(keys, 0, "a restored dialog is answered with no key");
+    let keys = || {
+        c.host
+            .inputs()
+            .into_iter()
+            .filter(|input| {
+                input["generation"] == launched.pane.generation && input["bytes"] == json!([13])
+            })
+            .count()
+    };
+    if show_dialog {
+        assert!(
+            writes.borrow().is_empty(),
+            "no paste before the box is drawn"
+        );
+        assert_eq!(keys(), 0, "a restored dialog is answered with no key");
+        snap(&c, rows(""));
+        for _ in 0..12 {
+            c.advance(500);
+            c.timers.fire_next();
+            c.settle();
+            passes(&c, 1);
+        }
+    }
+    // Pasted once its box is drawn, with no hook's word: the resumed window is on its own.
+    assert_eq!(copies_of(&writes, note.id), 1);
+    let pasted = writes.borrow().last().unwrap().clone();
     let named = if different {
         "00000000-0000-4000-8000-000000000063"
     } else {
@@ -1346,8 +1407,23 @@ fn resumed_chief(show_dialog: bool, different: bool) {
     } else {
         home.transcript.clone()
     };
-    fs::write(&events, hook_said_in(&home, named, &file)).unwrap();
-    snap(&c, rows(""));
+    append(
+        &file,
+        &json!({"step_index": 2, "source": "USER_EXPLICIT", "type": "USER_INPUT",
+            "status": "DONE", "content": format!("<USER_REQUEST>\n{pasted}\n</USER_REQUEST>")}),
+    );
+    // The message's first event names the conversation it went into: agy's own on a resume
+    // it knew (`PreInvocation`), another it opened on an id it lost (`SessionStart`).
+    let event = if different {
+        "SessionStart"
+    } else {
+        "PreInvocation"
+    };
+    append(
+        &events,
+        &json!({"event": event, "payload": {"conversationId": named, "transcriptPath": file,
+            "lastUserInput": pasted, "hookEventName": event, "initialNumSteps": 3}}),
+    );
     for _ in 0..12 {
         c.advance(500);
         c.timers.fire_next();
@@ -2281,4 +2357,489 @@ fn the_held_note_to_the_person_says_the_way_on_for_the_chiefs_window() {
         "{}",
         told[0].1
     );
+}
+
+// ---- T-2606: a window opens with no prompt of ConsensFlow's ----
+
+/// Looks and timers enough for a window to come up and a paste to go.
+fn run(c: &Context, times: usize) {
+    for _ in 0..times {
+        c.advance(500);
+        c.timers.fire_next();
+        c.settle();
+        passes(c, 1);
+    }
+}
+
+fn native_of(c: &Context, participant: i64) -> Option<String> {
+    c.ledger
+        .borrow()
+        .current_conversation(participant)
+        .unwrap()
+        .and_then(|conversation| conversation.native_session)
+}
+
+/// A fresh agy chief with nothing queued: one pane launched with no prompt, at rest.
+fn fresh_chief() -> (Context, Home, i64, i64, Rc<RefCell<Vec<String>>>) {
+    let home = Home::empty(1);
+    let c = engine(&home);
+    snap(&c, rows(""));
+    let pastes = pastes_of(&c);
+    let project = agy_chief(&c, home.path());
+    run(&c, 8);
+    let chief = c.id(project, "chief");
+    (c, home, project, chief, pastes)
+}
+
+/// The proof that the engine reads a window with no record yet as at rest: a fresh agy chief
+/// with nothing queued comes up with no opening turn, at rest, nothing pasted and no
+/// conversation named.
+#[test]
+fn a_fresh_chief_with_nothing_queued_comes_up_at_rest_with_no_turn() {
+    let (c, home, _project, chief, pastes) = fresh_chief();
+    let launched = c.host.last("chief").unwrap();
+    assert!(
+        !launched
+            .argv
+            .iter()
+            .any(|arg| arg == "-i" || arg.contains("ready")),
+        "{:?}",
+        launched.argv
+    );
+    assert!(pastes.borrow().is_empty(), "{:?}", pastes.borrow());
+    assert_eq!(
+        c.dispatcher.activity(chief).state,
+        cf_engine::ActivityState::Idle,
+        "{:?}",
+        c.dispatcher.activity(chief)
+    );
+    assert_eq!(native_of(&c, chief), None);
+    assert!(!home.events.exists(), "agy was told nothing");
+    assert_eq!(c.host.opened().len(), 1, "one launch, never given up");
+}
+
+/// The board's first message to a fresh chief is pasted once; agy makes the conversation for
+/// it, and the engine binds the chief's conversation to it in place.
+#[test]
+fn a_board_message_to_a_fresh_chief_with_no_conversation_is_pasted_once_and_makes_it() {
+    let (c, home, project, chief, pastes) = fresh_chief();
+    let conversation = c
+        .ledger
+        .borrow()
+        .current_conversation(chief)
+        .unwrap()
+        .unwrap()
+        .id;
+    let note = c.note_from_consensflow(project, "chief", "Look at the board.");
+    run(&c, 8);
+    assert_eq!(copies_of(&pastes, note.id), 1);
+    let pasted = pastes.borrow()[0].clone();
+    // At work on its first message until agy names the conversation: nothing else is pasted.
+    let other = c.note_from_consensflow(project, "chief", "And this.");
+    run(&c, 4);
+    assert_eq!(pastes.borrow().len(), 1, "{:?}", pastes.borrow());
+    home.first_message(&pasted);
+    run(&c, 4);
+    let now = c
+        .ledger
+        .borrow()
+        .current_conversation(chief)
+        .unwrap()
+        .unwrap();
+    assert_eq!(now.id, conversation, "bound in place, not switched");
+    assert_eq!(now.native_session.as_deref(), Some(SID));
+    home.say(1, "Done.");
+    home.hook("Stop", &pasted);
+    run(&c, 8);
+    assert_eq!(copies_of(&pastes, note.id), 1);
+    assert_eq!(copies_of(&pastes, other.id), 1, "the next goes at rest");
+}
+
+/// A fresh member's brief is pasted once, the first step of the conversation agy makes for
+/// it: no opening, the conversation bound in place with the role text kept on it, and the
+/// task works.
+#[test]
+fn a_fresh_members_brief_is_its_conversations_first_step() {
+    let home = Home::empty(2);
+    let c = engine(&home);
+    snap(&c, rows(""));
+    let project = c
+        .open_project(json!({"directory": home.path(), "name": "worker-probe",
+            "chief": {"harness": "claude-code", "model": "claude-opus-5"},
+            "staff": [{"agent": "zeus", "harness": "agy", "role": "worker", "tier": "standard",
+                "model": "gpt-oss-120b-medium"}]}))
+        .unwrap()
+        .unwrap()
+        .id;
+    let pastes = pastes_of(&c);
+    c.give(project, "zeus", "Report the answer.");
+    run(&c, 8);
+    assert_eq!(pastes.borrow().len(), 1, "{:?}", pastes.borrow());
+    let brief = pastes.borrow()[0].clone();
+    let launched = c.host.last("zeus").unwrap();
+    assert!(
+        !launched.argv.iter().any(|arg| arg == "-i"),
+        "{:?}",
+        launched.argv
+    );
+    let zeus = c.id(project, "zeus");
+    let conversation = c
+        .ledger
+        .borrow()
+        .current_conversation(zeus)
+        .unwrap()
+        .unwrap()
+        .id;
+    let role = c
+        .ledger
+        .borrow()
+        .conversation_role_text(conversation)
+        .unwrap();
+    home.first_message(&brief);
+    run(&c, 4);
+    let now = c
+        .ledger
+        .borrow()
+        .current_conversation(zeus)
+        .unwrap()
+        .unwrap();
+    assert_eq!(now.id, conversation);
+    assert_eq!(now.native_session.as_deref(), Some(SID));
+    assert_eq!(
+        c.ledger
+            .borrow()
+            .conversation_role_text(conversation)
+            .unwrap(),
+        role,
+        "the role text stays on it"
+    );
+    assert_eq!(c.task(project, 1).task.state, "working");
+    home.say(1, "Seven.");
+    home.hook("Stop", &brief);
+    run(&c, 6);
+    let results: Vec<String> = c
+        .task(project, 1)
+        .messages
+        .into_iter()
+        .filter(|m| m.kind == "result")
+        .map(|m| m.body)
+        .collect();
+    assert_eq!(results, ["Seven."]);
+    assert_eq!(pastes.borrow().len(), 1);
+}
+
+/// A chief that had one message, closed and resumed: the launch resumes the conversation,
+/// writes where it began, and is at rest at once.
+fn resumed_fresh_chief() -> (Context, Home, i64, i64, Rc<RefCell<Vec<String>>>) {
+    let (c, home, project, chief, pastes) = fresh_chief();
+    let note = c.note_from_consensflow(project, "chief", "Look at the board.");
+    run(&c, 8);
+    let pasted = pastes.borrow()[0].clone();
+    home.first_message(&pasted);
+    home.say(1, "Done.");
+    home.hook("Stop", &pasted);
+    run(&c, 6);
+    assert_eq!(copies_of(&pastes, note.id), 1);
+    c.close_project(project).unwrap();
+    c.exit("chief");
+    // The first launch's folder stays on disk here: where it goes with its window, the chief's
+    // reopening reads its last turn as cut before the new launch is planned (a limit of its
+    // own, not this one's).
+    c.resume_project(project).unwrap();
+    run(&c, 8);
+    (c, home, project, chief, pastes)
+}
+
+/// The events file of the chief's latest launch.
+fn latest_events(c: &Context) -> PathBuf {
+    let launched = c.host.last("chief").unwrap();
+    let root = launched
+        .argv
+        .windows(2)
+        .find(|pair| pair[0] == "--add-dir" && pair[1].ends_with("role"))
+        .unwrap()[1]
+        .clone();
+    Path::new(&root).parent().unwrap().join("events.jsonl")
+}
+
+/// A resumed chief is on its conversation at once, its old turns history: at rest with no
+/// turn made, and the message queued for it is pasted once, once its box is drawn.
+#[test]
+fn a_resumed_chief_is_at_rest_at_once_and_its_queued_message_is_pasted_once() {
+    let (c, home, project, chief, pastes) = resumed_fresh_chief();
+    let launched = c.host.last("chief").unwrap();
+    let at = launched
+        .argv
+        .iter()
+        .position(|arg| arg == "--conversation")
+        .expect("resumed");
+    assert_eq!(launched.argv[at + 1], SID);
+    assert!(!launched.argv.iter().any(|arg| arg == "-i"));
+    let events = latest_events(&c);
+    let mark: Value =
+        serde_json::from_str(fs::read_to_string(&events).unwrap().lines().next().unwrap()).unwrap();
+    assert_eq!(
+        mark,
+        json!({"event": "Resumed", "resumed": {"conversation": SID, "steps": 2}})
+    );
+    assert_eq!(
+        c.dispatcher.activity(chief).state,
+        cf_engine::ActivityState::Idle
+    );
+    let before = pastes.borrow().len();
+    let note = c.note_from_consensflow(project, "chief", "The next step.");
+    run(&c, 8);
+    assert_eq!(copies_of(&pastes, note.id), 1);
+    assert_eq!(pastes.borrow().len(), before + 1);
+    let pasted = pastes.borrow().last().unwrap().clone();
+    home.user(2, &pasted);
+    append(
+        &events,
+        &json!({"event": "PreInvocation", "payload": {"conversationId": SID,
+            "transcriptPath": home.transcript, "lastUserInput": pasted,
+            "hookEventName": "PreInvocation", "initialNumSteps": 3}}),
+    );
+    run(&c, 6);
+    assert_eq!(native_of(&c, chief).as_deref(), Some(SID));
+    assert_eq!(copies_of(&pastes, note.id), 1);
+}
+
+/// A resumed window agy opened on another conversation (an id it lost) takes its message; the
+/// message's first event names the other conversation, and the engine follows it there, where
+/// the message is proven. Nothing is pasted twice.
+#[test]
+fn a_message_pasted_into_a_resumed_window_that_opened_another_conversation_is_followed_and_proven_there(
+) {
+    let (c, home, project, chief, pastes) = resumed_fresh_chief();
+    let note = c.note_from_consensflow(project, "chief", "The next step.");
+    run(&c, 8);
+    assert_eq!(copies_of(&pastes, note.id), 1);
+    let pasted = pastes.borrow().last().unwrap().clone();
+    const OTHER: &str = "00000000-0000-4000-8000-000000000063";
+    let other = home.path().join("other-transcript.jsonl");
+    append(
+        &other,
+        &json!({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT",
+            "status": "DONE", "content": format!("<USER_REQUEST>\n{pasted}\n</USER_REQUEST>")}),
+    );
+    let events = latest_events(&c);
+    append(
+        &events,
+        &json!({"event": "SessionStart", "payload": {"conversationId": OTHER,
+            "transcriptPath": other, "lastUserInput": pasted, "hookEventName": "SessionStart"}}),
+    );
+    run(&c, 8);
+    assert_eq!(native_of(&c, chief).as_deref(), Some(OTHER));
+    append(
+        &other,
+        &json!({"step_index": 1, "type": "PLANNER_RESPONSE", "source": "MODEL",
+            "status": "DONE", "content": "Done."}),
+    );
+    append(
+        &events,
+        &json!({"event": "Stop", "payload": {"conversationId": OTHER, "transcriptPath": other,
+            "lastUserInput": pasted, "hookEventName": "Stop", "fullyIdle": true,
+            "continuationActive": false, "terminationReason": "NO_TOOL_CALL"}}),
+    );
+    run(&c, 8);
+    assert_eq!(copies_of(&pastes, note.id), 1, "never pasted again");
+    assert_eq!(
+        c.dispatcher.activity(chief).state,
+        cf_engine::ActivityState::Idle
+    );
+}
+
+/// A window closed before agy named a conversation leaves nothing to resume: the next launch
+/// opens afresh.
+#[test]
+fn a_window_closed_before_agy_named_a_conversation_opens_afresh() {
+    let (c, _home, project, chief, _pastes) = fresh_chief();
+    c.close_project(project).unwrap();
+    c.exit("chief");
+    c.resume_project(project).unwrap();
+    run(&c, 8);
+    let launched = c.host.last("chief").unwrap();
+    assert!(
+        !launched.argv.iter().any(|arg| arg == "--conversation"),
+        "{:?}",
+        launched.argv
+    );
+    assert_eq!(c.host.opened().len(), 2);
+    assert_eq!(
+        c.dispatcher.activity(chief).state,
+        cf_engine::ActivityState::Idle
+    );
+}
+
+// ---- leads step 23a: the person's way on, with and without a chief ----
+
+/// The way on a note to the person names for a task they gave, by whether the project has a
+/// chief to ask (leads step 23a).
+fn way_on(chief: bool, with_a_chief: &str) -> String {
+    if chief {
+        with_a_chief.to_owned()
+    } else {
+        "cancel it on the board and add it again, or ask a lead in its terminal".to_owned()
+    }
+}
+
+/// The agy worker, at work on T-1 the person gave it, in a project with a chief or with one
+/// lead and none.
+fn the_persons_worker(chief: bool) -> Worker {
+    let home = Home::opened(2);
+    let c = engine(&home);
+    snap(&c, rows(""));
+    let coordinator = if chief {
+        json!({"chief": {"harness": "claude-code", "model": "claude-opus-5"}})
+    } else {
+        json!({"leads": [{"harness": "claude-code", "model": "claude-opus-5",
+            "scope": "the site", "ownHands": false}]})
+    };
+    let mut request = json!({"directory": home.path(), "name": "persons-worker",
+        "staff": [{"agent": "zeus", "harness": "agy", "role": "worker", "tier": "standard",
+            "model": "gpt-oss-120b-medium"}]});
+    request
+        .as_object_mut()
+        .unwrap()
+        .extend(coordinator.as_object().unwrap().clone());
+    let project = c.open_project(request).unwrap().unwrap().id;
+    let pastes = pastes_of(&c);
+    c.create_task(
+        project,
+        cf_ledger::NewTask {
+            from: "human".to_owned(),
+            to: Some("zeus".to_owned()),
+            body: "Report the answer.".to_owned(),
+            ..cf_ledger::NewTask::default()
+        },
+    );
+    passes(&c, 3);
+    assert_eq!(pastes.borrow().len(), 1, "the worker's first paste");
+    let brief = pastes.borrow()[0].clone();
+    home.user(2, &brief);
+    passes(&c, 3);
+    assert_eq!(c.task(project, 1).task.state, "working");
+    Worker {
+        c,
+        project,
+        brief,
+        pastes,
+        home,
+    }
+}
+
+#[test]
+fn a_persons_task_whose_turn_a_typed_line_ended_names_the_way_on_the_project_has() {
+    for chief in [true, false] {
+        let w = the_persons_worker(chief);
+        let brief = w.c.task(w.project, 1).messages[0].id;
+        w.home.say(3, "I am checking.");
+        w.home.user(4, "Which window am I in?");
+        w.home.say(5, "This is the worker window.");
+        w.home.hook("Stop", "Which window am I in?");
+        for _ in 0..3 {
+            w.c.advance(10_000);
+            passes(&w.c, 2);
+        }
+        let told = notes_naming(&w.c, w.project, "got no result in @zeus's window on T-1");
+        assert_eq!(
+            told,
+            [(
+                "human".to_owned(),
+                format!(
+                    "m-{brief} got no result in @zeus's window on T-1: a line typed there was answered while the task was at work, and agy runs one turn at a time, so the task's turn is over. What agy answered is in that window. The task cannot finish as it is: {}.",
+                    way_on(chief, "ask your chief to give it again")
+                )
+            )],
+            "chief={chief}"
+        );
+    }
+}
+
+#[test]
+fn a_persons_task_whose_stop_matches_nothing_names_the_way_on_the_project_has() {
+    for chief in [true, false] {
+        let w = the_persons_worker(chief);
+        w.home.say(3, "The total is seven.");
+        w.home.hook("Stop", "[Pasted text #1 +40 lines]");
+        assert_eq!(w.outcome(), working());
+        let told = notes_naming(&w.c, w.project, "cannot tell whether");
+        assert_eq!(told.len(), 1, "chief={chief}: {told:?}");
+        assert_eq!(told[0].0, "human");
+        let way = if chief {
+            "ask your chief to give the task again".to_owned()
+        } else {
+            "cancel the task on the board and add it again, or ask a lead in its terminal"
+                .to_owned()
+        };
+        assert!(
+            told[0].1.ends_with(&format!(
+                ": agy said a turn ended there, in words that match no message of the window. Nothing is pasted again. Open the window: if its work is not done, {way}."
+            )),
+            "chief={chief}: {}",
+            told[0].1
+        );
+    }
+}
+
+#[test]
+fn a_persons_brief_held_with_no_receipt_names_the_way_on_the_project_has() {
+    for chief in [true, false] {
+        let home = Home::opened(2);
+        let c = engine(&home);
+        snap(&c, rows(""));
+        let coordinator = if chief {
+            json!({"harness": "claude-code", "model": "claude-opus-5"})
+        } else {
+            Value::Null
+        };
+        let leads = if chief {
+            json!([])
+        } else {
+            json!([{"harness": "claude-code", "model": "claude-opus-5", "scope": "the site",
+                "ownHands": false}])
+        };
+        let project = c
+            .open_project(json!({"directory": home.path(), "name": "persons-receipt",
+                "chief": coordinator, "leads": leads,
+                "staff": [{"agent": "zeus", "harness": "agy", "role": "worker",
+                    "tier": "standard", "model": "gpt-oss-120b-medium"}]}))
+            .unwrap()
+            .unwrap()
+            .id;
+        let pastes = pastes_of(&c);
+        let id = c
+            .create_task(
+                project,
+                cf_ledger::NewTask {
+                    from: "human".to_owned(),
+                    to: Some("zeus".to_owned()),
+                    body: "Report the total.".to_owned(),
+                    ..cf_ledger::NewTask::default()
+                },
+            )
+            .message
+            .unwrap()
+            .id;
+        passes(&c, 3);
+        assert_eq!(pastes.borrow().len(), 1);
+        for wait in [31_000, 200_000] {
+            c.advance(wait);
+            passes(&c, 4);
+        }
+        let told = notes_naming(&c, project, "pasted into @zeus");
+        let way = if chief {
+            "ask your chief to give T-1 again".to_owned()
+        } else {
+            "cancel T-1 on the board and add it again, or ask a lead in its terminal".to_owned()
+        };
+        assert_eq!(
+            told,
+            [(
+                "human".to_owned(),
+                format!("m-{id} was pasted into @zeus's window once and its record has not shown it. ConsensFlow does not paste it again. Open @zeus's window. If the message waits unsent in its input box, press Enter. If it did not go in, {way}.")
+            )],
+            "chief={chief}"
+        );
+    }
 }

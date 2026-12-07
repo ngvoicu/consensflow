@@ -79,8 +79,8 @@ meant = "a_blank_scope_or_an_unknown_harness_is_refused_and_nothing_is_written"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "leads_ledger", "a_blank_scope_or_an_unknown_harness_is_refused_and_nothing_is_written"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/leads.rs"
-find = "let harness = model::require_harness(&lead.harness)?;"
-replace = "let harness = model::require_harness(&lead.harness).unwrap_or(\"claude-code\");"
+find = "let harness = model::require_harness(&self.harness)?;"
+replace = "let harness = model::require_harness(&self.harness).unwrap_or(\"claude-code\");"
 
 [[plant]]
 name = "leads ledger: a lead's adding is not logged"
@@ -88,8 +88,8 @@ meant = "a_lead_is_made_with_its_handle_what_it_leads_and_its_own_hands"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "leads_ledger", "a_lead_is_made_with_its_handle_what_it_leads_and_its_own_hands"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/leads.rs"
-find = "            \"lead.added\","
-replace = "            \"lead.added-not\","
+find = "        \"lead.added\","
+replace = "        \"lead.added-not\","
 
 [[plant]]
 name = "leads ledger: a lead reads its own hands as off"
@@ -326,7 +326,7 @@ meant = "a_leads_model_and_its_name_are_held_to_what_a_chiefs_are"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "leads_ledger", "a_leads_model_and_its_name_are_held_to_what_a_chiefs_are"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/leads.rs"
-find = "    model::parse_model_name(lead.model_name.as_ref().map(|name| json!(name)).as_ref())?;"
+find = "        model::parse_model_name(self.model_name.as_ref().map(|name| json!(name)).as_ref())?;"
 replace = ""
 
 [[plant]]

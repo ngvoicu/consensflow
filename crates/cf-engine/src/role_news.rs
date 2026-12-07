@@ -609,4 +609,93 @@ mod scope_tests {
             .scope = format!("{}b", "x".repeat(300));
         assert_ne!(before, coordinators_told(&project, &chief));
     }
+
+    /// A project of the chief and two leads, `lead-1` and `lead-2`.
+    fn of_two_leads() -> ProjectView {
+        let context = Context::made(Made::default());
+        let mut project = context
+            .open_project(json!({
+                "directory": "/work/app", "name": "app",
+                "chief": { "harness": "claude-code", "model": "diana" }
+            }))
+            .unwrap()
+            .unwrap();
+        let chief = project
+            .participants
+            .iter()
+            .find(|p| p.seat().is_chief())
+            .unwrap()
+            .clone();
+        for (number, scope) in [(1, "payments"), (2, "mobile")] {
+            let mut lead = chief.clone();
+            lead.id = 100 + number;
+            lead.handle = format!("lead-{number}");
+            lead.role = "lead".to_owned();
+            lead.lead = Some(LeadView {
+                scope: scope.to_owned(),
+                own_hands: false,
+            });
+            project.participants.push(lead);
+        }
+        context.close();
+        project
+    }
+
+    fn handle<'a>(project: &'a ProjectView, handle: &str) -> &'a ParticipantView {
+        project
+            .participants
+            .iter()
+            .find(|p| p.handle == handle)
+            .unwrap()
+    }
+
+    /// A chief removed, or added, is news to every lead, whose text says whether the project
+    /// has one; the chief's own text names no chief.
+    #[test]
+    fn a_chief_added_or_removed_is_in_every_lead_s_parts() {
+        let with = of_two_leads();
+        let mut without = with.clone();
+        for p in &mut without.participants {
+            if p.seat().is_chief() {
+                p.left_at = Some("2026-12-06T09:00:00.000Z".to_owned());
+            }
+        }
+        for lead in ["lead-1", "lead-2"] {
+            let before = coordinators_told(&with, handle(&with, lead));
+            let after = coordinators_told(&without, handle(&without, lead));
+            assert_eq!(before.has_chief, Some(true));
+            assert_eq!(after.has_chief, Some(false));
+        }
+        assert_eq!(
+            coordinators_told(&with, handle(&with, "chief")).has_chief,
+            None
+        );
+    }
+
+    /// The chief's text names each lead with its own hands; a lead's names the others' scopes
+    /// and not their switches, and its own switch is its own part.
+    #[test]
+    fn a_lead_s_switch_is_in_the_chief_s_parts_and_its_own_and_not_another_lead_s() {
+        let before = of_two_leads();
+        let mut after = before.clone();
+        for p in &mut after.participants {
+            if p.handle == "lead-1" {
+                p.lead.as_mut().unwrap().own_hands = true;
+            }
+        }
+        let differs = |who: &str| {
+            coordinators_told(&before, handle(&before, who))
+                != coordinators_told(&after, handle(&after, who))
+        };
+        assert!(differs("chief"));
+        assert!(!differs("lead-1"));
+        assert!(!differs("lead-2"));
+        assert_eq!(
+            coordinators_told(&before, handle(&before, "lead-2")).leads,
+            vec![
+                ("lead-1".to_owned(), "payments".to_owned(), None),
+                ("lead-2".to_owned(), "mobile".to_owned(), None),
+            ]
+        );
+    }
 }

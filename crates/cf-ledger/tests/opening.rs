@@ -38,12 +38,13 @@ fn project(name: &str, harness: &str) -> NewProject {
     NewProject {
         directory: format!("/work/{name}"),
         name: name.into(),
-        chief: NewChief {
+        chief: Some(NewChief {
             harness: harness.into(),
             model: None,
             effort: None,
             model_name: None,
-        },
+        }),
+        leads: Vec::new(),
         staff: Vec::new(),
         gate: false,
         wake_up: None,

@@ -53,8 +53,8 @@ meant = "a_lead_added_to_an_open_project_is_launched_with_it_on_its_harness_and_
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_lead_added_to_an_open_project_is_launched_with_it_on_its_harness_and_nothing_else_moves"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/dispatcher.rs"
-find = "            self.record_of(added.id).window.borrow_mut().asked_open = true;\n            self.open_soon(added.id, None).await;"
-replace = "            self.record_of(added.id).window.borrow_mut().asked_open = false;"
+find = "            // window is seen up, with nothing to deliver.\n            self.record_of(added.id).window.borrow_mut().asked_open = true;\n            self.open_soon(added.id, None).await;"
+replace = "            // window is seen up, with nothing to deliver.\n            self.record_of(added.id).window.borrow_mut().asked_open = false;"
 
 [[plant]]
 name = "leads make: a removed lead is opened again"

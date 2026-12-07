@@ -73,12 +73,32 @@ pub fn frozen_world() -> World {
     World::on(Box::new(Fixed), false, Box::new(|_| {}))
 }
 
+/// A project its two leads coordinate, with no chief (leads step 23a): `lead-1` leads the site
+/// on Devin, `lead-2` the API on Codex; the same staff as [`world`]'s.
+pub fn leads_only_world(gate: bool) -> World {
+    World::opened(
+        Box::new(Ticks(1_790_000_000_000)),
+        gate,
+        Box::new(|_| {}),
+        false,
+    )
+}
+
 impl World {
     pub fn traced(trace: Box<dyn FnMut(&cf_ledger::Event)>) -> Self {
         Self::on(Box::new(Ticks(1_790_000_000_000)), false, trace)
     }
 
     fn on(clock: Box<dyn Clock>, gate: bool, trace: Box<dyn FnMut(&cf_ledger::Event)>) -> Self {
+        Self::opened(clock, gate, trace, true)
+    }
+
+    fn opened(
+        clock: Box<dyn Clock>,
+        gate: bool,
+        trace: Box<dyn FnMut(&cf_ledger::Event)>,
+        with_chief: bool,
+    ) -> Self {
         let dir = tempfile::tempdir().expect("a home");
         let mut ledger = open_ledger(
             &dir.path().join("consensflow.db"),
@@ -102,11 +122,33 @@ impl World {
             .create_project(&NewProject {
                 directory: "/work/app".into(),
                 name: "app".into(),
-                chief: NewChief {
+                chief: with_chief.then(|| NewChief {
                     harness: "claude-code".into(),
                     model: Some("apollo".into()),
                     effort: None,
                     model_name: None,
+                }),
+                leads: if with_chief {
+                    Vec::new()
+                } else {
+                    vec![
+                        cf_ledger::NewLead {
+                            harness: "devin".into(),
+                            model: None,
+                            effort: None,
+                            model_name: None,
+                            scope: "the site".into(),
+                            own_hands: false,
+                        },
+                        cf_ledger::NewLead {
+                            harness: "codex".into(),
+                            model: None,
+                            effort: None,
+                            model_name: None,
+                            scope: "the api".into(),
+                            own_hands: false,
+                        },
+                    ]
                 },
                 staff: vec![member("zeus", "standard"), member("diana", "complex")],
                 gate,

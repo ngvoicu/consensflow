@@ -314,12 +314,13 @@ fn work_on_its_way_in_another_project_holds_nothing_back() {
         .create_project_overflowing(&NewProject {
             directory: "/work/other".to_owned(),
             name: "other".to_owned(),
-            chief: NewChief {
+            chief: Some(NewChief {
                 harness: "claude-code".to_owned(),
                 model: Some("apollo".to_owned()),
                 effort: None,
                 model_name: None,
-            },
+            }),
+            leads: Vec::new(),
             staff: vec![NewMember {
                 model: None,
                 effort: None,

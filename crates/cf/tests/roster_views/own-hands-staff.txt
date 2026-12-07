@@ -1,0 +1,11 @@
+The chief works with its own hands; work goes on the board only on the person's word.
+  worker: critical: empty · complex: empty · standard: @zeus · light: empty
+  frontend designer: critical: empty · complex: empty · standard: empty · light: empty
+  architect: critical: empty · complex: empty · standard: empty · light: empty
+  researcher: critical: empty · complex: empty · standard: empty · light: empty
+  advisor: critical: empty · complex: empty · standard: empty · light: empty
+  reviewer: critical: empty · complex: empty · standard: empty · light: empty
+  tester: critical: empty · complex: empty · standard: empty · light: empty
+  integrator: critical: empty · complex: empty · standard: empty · light: empty
+  image designer: empty
+@zeus · worker · standard · Claude Code

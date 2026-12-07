@@ -145,6 +145,7 @@ pub(crate) fn set_meeting(
                     409,
                 ));
             }
+            crate::actor::require_chief(store, project_id, "a meeting needs a chief")?;
             if project.meeting_at.is_none() {
                 let at = store.at();
                 store.db.execute(

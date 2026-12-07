@@ -16,7 +16,7 @@ mod staff_copy;
 mod staff_rules;
 
 use cf_base::json::from_slice_lossy;
-use cf_proto::ledger::{DeletedProject, EventView, ProjectView};
+use cf_proto::ledger::{DeletedProject, EventView, ParticipantView, ProjectView};
 use cf_proto::specs::SpecsView;
 use rusqlite::{params, OptionalExtension, Row};
 use serde_json::{json, Value};
@@ -37,6 +37,7 @@ pub(crate) use staff_copy::create_project_with_staff;
 pub(crate) use staff_rules::set_staff_rules;
 pub use staff_rules::{parse_staff_rules, STAFF_RULES_MAX_BYTES, STAFF_RULES_MAX_LINES};
 
+use crate::leads::NewLead;
 use crate::meeting::{end_every_meeting, end_meeting, Ended};
 use crate::model::{self, LedgerError};
 use crate::specs::{keep_specs, SpecsChange};
@@ -172,14 +173,17 @@ pub struct NewMember {
     pub tier: String,
 }
 
-/// A project to open: where, under what name, its chief, its staff (the
-/// last project's, usually), whether the human approves each message, and
+/// A project to open: where, under what name, its coordinators (a chief, one to three leads, or
+/// both), its staff (the last project's, usually), whether the human approves each message, and
 /// what the human says of its wake-up calls and its specs, kept with it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewProject {
     pub directory: String,
     pub name: String,
-    pub chief: NewChief,
+    /// Its chief; none for a project its leads coordinate (leads step 23a).
+    pub chief: Option<NewChief>,
+    /// The leads it opens with, at most [`crate::MOST_LEADS`]; none for today's project.
+    pub leads: Vec<NewLead>,
     pub staff: Vec<NewMember>,
     pub gate: bool,
     /// The wake-up calls it starts with; none leaves them as a project has them
@@ -200,7 +204,8 @@ pub struct NewProject {
     /// Whether Claude Code's prompt suggestion is left on in its windows, the chief's and the
     /// members'; false (off) is what every project starts with.
     pub prompt_suggestion: bool,
-    /// Whether the chief works itself from the project's first launch.
+    /// Whether the chief works itself from the project's first launch; kept by nothing where
+    /// the project opens with no chief.
     pub own_hands: bool,
 }
 
@@ -211,15 +216,25 @@ impl NewProject {
     pub fn from_json(value: &Value) -> Result<Self, LedgerError> {
         let directory = model::parse_text(value.get("directory"), "directory", 4096)?;
         let name = parse_name(value.get("name"))?;
-        let chief = value.get("chief");
-        let harness = model::parse_harness(chief.and_then(|chief| chief.get("harness")))?;
-        let chief_model = match chief.and_then(|chief| chief.get("model")) {
+        // A request that names no chief (left out, or null) opens one its leads coordinate; a
+        // chief it names is read as it always was.
+        let chief = match value.get("chief") {
             None | Some(Value::Null) => None,
-            given => Some(model::parse_model_id(given)?),
+            Some(chief) => Some(NewChief::from_json(chief)?),
         };
-        let chief_effort = model::parse_effort(chief.and_then(|chief| chief.get("effort")))?;
-        let chief_model_name =
-            model::parse_model_name(chief.and_then(|chief| chief.get("modelName")))?;
+        let leads = match value.get("leads") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(leads)) => leads
+                .iter()
+                .map(NewLead::from_json)
+                .collect::<Result<_, _>>()?,
+            Some(other) => {
+                return Err(LedgerError::refused(
+                    "invalid-leads",
+                    format!("leads is a list of leads, not {other}"),
+                ))
+            }
+        };
         let gate = match value.get("gate") {
             None => false,
             gate => model::parse_gate(gate)?,
@@ -240,12 +255,8 @@ impl NewProject {
         Ok(Self {
             directory,
             name,
-            chief: NewChief {
-                harness: harness.to_string(),
-                model: chief_model,
-                effort: chief_effort,
-                model_name: chief_model_name,
-            },
+            chief,
+            leads,
             staff,
             gate,
             wake_up: NewWakeUp::from_opening(value.get("wakeUp"))?,
@@ -265,6 +276,34 @@ impl NewProject {
                 said => parse_own_hands(said)?,
             },
         })
+    }
+}
+
+impl NewChief {
+    /// The chief a request names, in the order the Node ledger checked it.
+    fn from_json(chief: &Value) -> Result<Self, LedgerError> {
+        let harness = model::parse_harness(chief.get("harness"))?;
+        let model = match chief.get("model") {
+            None | Some(Value::Null) => None,
+            given => Some(model::parse_model_id(given)?),
+        };
+        Ok(Self {
+            harness: harness.to_string(),
+            model,
+            effort: model::parse_effort(chief.get("effort"))?,
+            model_name: model::parse_model_name(chief.get("modelName"))?,
+        })
+    }
+
+    /// Checks the chief's pick as a new project's and an added chief's are checked: its harness,
+    /// its model and its model's name. The harness.
+    pub(crate) fn check(&self) -> Result<&'static str, LedgerError> {
+        let harness = model::require_harness(&self.harness)?;
+        if let Some(chief_model) = &self.model {
+            model::require_model_id(chief_model)?;
+        }
+        model::parse_model_name(self.model_name.as_ref().map(|name| json!(name)).as_ref())?;
+        Ok(harness)
     }
 }
 
@@ -348,10 +387,12 @@ impl NewMember {
             self.effort.as_deref(),
             &self.harness,
             |handle| {
-                crate::handles::handle_taken(&store.db, project, handle).unwrap_or_else(|cause| {
-                    failed = Some(cause);
-                    true
-                })
+                crate::handles::handle_unavailable(&store.db, project, handle).unwrap_or_else(
+                    |cause| {
+                        failed = Some(cause);
+                        true
+                    },
+                )
             },
         );
         match failed {
@@ -379,18 +420,23 @@ pub(crate) fn create_project(
 ) -> Result<ProjectView, LedgerError> {
     model::require_text(&request.directory, "directory", 4096)?;
     require_name(&request.name)?;
-    let chief_harness = model::require_harness(&request.chief.harness)?;
-    if let Some(chief_model) = &request.chief.model {
-        model::require_model_id(chief_model)?;
+    let chief_harness = request.chief.as_ref().map(NewChief::check).transpose()?;
+    // The leads, each checked as `lead.add` checks one, and their number; then that the project
+    // has a coordinator at all (contracts section 4, `project.open`).
+    let leads = request
+        .leads
+        .iter()
+        .map(|lead| Ok((lead, lead.check()?)))
+        .collect::<Result<Vec<_>, LedgerError>>()?;
+    if leads.len() > crate::leads::MOST_LEADS as usize {
+        return Err(crate::leads::too_many_leads());
     }
-    model::parse_model_name(
-        request
-            .chief
-            .model_name
-            .as_ref()
-            .map(|name| json!(name))
-            .as_ref(),
-    )?;
+    if chief_harness.is_none() && leads.is_empty() {
+        return Err(LedgerError::refused(
+            "no-coordinator",
+            "a project needs a chief or a lead",
+        ));
+    }
     let members = request
         .staff
         .iter()
@@ -416,6 +462,19 @@ pub(crate) fn create_project(
         .as_ref()
         .map(NewWakeUp::setting)
         .transpose()?;
+    // What only a chief has (the wake-up, the specs) is taken off with none, and refused on.
+    if chief_harness.is_none() {
+        if wake_up.as_ref().is_some_and(|wake_up| wake_up.on) {
+            return Err(crate::actor::no_chief("project wake-ups need a chief"));
+        }
+        if request
+            .specs
+            .as_ref()
+            .is_some_and(|specs| specs.on == Some(true))
+        {
+            return Err(crate::actor::no_chief("project specs need a chief"));
+        }
+    }
     store.write(|store| {
         let at = store.at();
         store.db.execute(
@@ -431,25 +490,14 @@ pub(crate) fn create_project(
         )?;
         let id = store.db.last_insert_rowid();
         add_participant(store, id, NewParticipant::coordinator("human", None))?;
-        let chief = add_participant(
-            store,
-            id,
-            NewParticipant::coordinator("chief", Some(chief_harness)),
-        )?;
-        store.db.execute(
-            "UPDATE participant SET model = ?, effort = ?, model_name = ? WHERE id = ?",
-            params![
-                request.chief.model,
-                request.chief.effort,
-                // A name goes with a model: none for the harness's own default.
-                request
-                    .chief
-                    .model
-                    .as_ref()
-                    .and(request.chief.model_name.as_ref()),
-                chief.id
-            ],
-        )?;
+        if let (Some(pick), Some(harness)) = (&request.chief, chief_harness) {
+            insert_chief(store, id, pick, harness)?;
+        }
+        let mut made = Vec::with_capacity(leads.len());
+        for (lead, (harness, scope)) in &leads {
+            let added = crate::leads::insert_lead(store, id, lead, harness, scope)?;
+            made.push((added.handle, *harness, *scope, lead.own_hands));
+        }
         for (member, roles) in &members {
             let handle = member.handle(store, id)?;
             add_participant(store, id, NewParticipant::member(&handle, roles, member))?;
@@ -459,7 +507,11 @@ pub(crate) fn create_project(
             "project.created",
             json!({ "name": request.name, "directory": request.directory }),
         )?;
-        if request.own_hands {
+        for (handle, harness, scope, own_hands) in &made {
+            crate::leads::log_lead(store, id, handle, harness, scope, *own_hands)?;
+        }
+        // The chief's own hands are the chief's: with none, nothing reads them.
+        if request.own_hands && request.chief.is_some() {
             set_own_hands(store, id, true)?;
         }
         // Said as the project opens, kept and logged as if the human had said
@@ -485,6 +537,64 @@ pub(crate) fn create_project(
             set_prompt_suggestion(store, id, true)?;
         }
         known_project(store, id)
+    })
+}
+
+/// The chief's participant, on the harness and the model picked, inside the caller's write:
+/// what a new project and an added chief make. Its handle is its role's.
+pub(crate) fn insert_chief(
+    store: &mut Store,
+    project: i64,
+    pick: &NewChief,
+    harness: &'static str,
+) -> Result<ParticipantView, LedgerError> {
+    let chief = add_participant(
+        store,
+        project,
+        NewParticipant::coordinator("chief", Some(harness)),
+    )?;
+    store.db.execute(
+        "UPDATE participant SET model = ?, effort = ?, model_name = ? WHERE id = ?",
+        params![
+            pick.model,
+            pick.effort,
+            // A name goes with a model: none for the harness's own default.
+            pick.model.as_ref().and(pick.model_name.as_ref()),
+            chief.id
+        ],
+    )?;
+    Ok(chief)
+}
+
+/// The person adds a chief to a project that has none (leads step 23a; contracts section 4's
+/// `chief.add`): its participant, on the harness and the model picked, and `chief.added`, in one
+/// write, with its own-hands switch where it is said. Nothing else moves: no task, feature or
+/// message changes hands. A project with a chief is refused `chief-exists`.
+pub(crate) fn add_chief(
+    store: &mut Store,
+    project: i64,
+    pick: &NewChief,
+    own_hands: Option<bool>,
+) -> Result<ParticipantView, LedgerError> {
+    let harness = pick.check()?;
+    store.write(|store| {
+        if crate::actor::chief_of(store, project)?.is_some() {
+            return Err(LedgerError::refused_with(
+                "chief-exists",
+                "this project has a chief",
+                409,
+            ));
+        }
+        let chief = insert_chief(store, project, pick, harness)?;
+        store.log(
+            project,
+            "chief.added",
+            json!({ "handle": chief.handle, "harness": harness, "model": pick.model }),
+        )?;
+        if let Some(on) = own_hands {
+            set_own_hands(store, project, on)?;
+        }
+        participant_view(&store.participant_row(chief.id)?)
     })
 }
 

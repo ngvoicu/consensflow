@@ -40,8 +40,10 @@ impl<'a> Actor<'a> {
     }
 }
 
-/// The project's chief now: the newest one that is still in it.
-fn chief_of(store: &Store, project: i64) -> Result<ParticipantRow, LedgerError> {
+/// The project's chief now: the newest one that is still in it; none in a project its leads
+/// coordinate (leads step 23a). A project that does not exist is refused, as every read of one.
+pub(crate) fn chief_of(store: &Store, project: i64) -> Result<Option<ParticipantRow>, LedgerError> {
+    store.project_row(project)?;
     let mut chiefs = store
         .db
         .prepare("SELECT p.id FROM participant p WHERE p.project_id = ? AND p.left_at IS NULL ORDER BY p.id DESC")?
@@ -51,9 +53,40 @@ fn chief_of(store: &Store, project: i64) -> Result<ParticipantRow, LedgerError> 
         .map(|id| store.participant_row(id))
         .collect::<Result<Vec<_>, _>>()?;
     chiefs.retain(|row| row.seat().is_chief());
-    chiefs.into_iter().next().ok_or_else(|| {
-        LedgerError::refused_with("chief-gone", "this project has no chief to decide it", 409)
-    })
+    Ok(chiefs.into_iter().next())
+}
+
+/// The project's human: the person, at the page.
+fn human_of(store: &Store, project: i64) -> Result<ParticipantRow, LedgerError> {
+    let id: i64 = store.db.query_row(
+        "SELECT id FROM participant WHERE project_id = ? AND role = 'human' ORDER BY id LIMIT 1",
+        [project],
+        |row| row.get(0),
+    )?;
+    store.participant_row(id)
+}
+
+/// Who hears what goes to "the chief" (design section 2's table): the chief, and the human in a
+/// project with no chief.
+pub(crate) fn chief_or_human(store: &Store, project: i64) -> Result<ParticipantRow, LedgerError> {
+    match chief_of(store, project)? {
+        Some(chief) => Ok(chief),
+        None => human_of(store, project),
+    }
+}
+
+/// The refusal of what only a chief has (a wake-up, a meeting, the specs, a switch) in a
+/// project with none, in words that name what needs it.
+pub(crate) fn no_chief(words: impl Into<String>) -> LedgerError {
+    LedgerError::refused_with("no-chief", words, 409)
+}
+
+/// Refuses `no-chief` where `project` has no chief: before anything is written.
+pub(crate) fn require_chief(store: &Store, project: i64, words: &str) -> Result<(), LedgerError> {
+    match chief_of(store, project)? {
+        Some(_) => Ok(()),
+        None => Err(no_chief(words)),
+    }
 }
 
 /// `who` while it is in the project, whatever its seat; the chief once a coordinator has left.
@@ -70,26 +103,29 @@ fn chief_of(store: &Store, project: i64) -> Result<ParticipantRow, LedgerError> 
 pub(crate) fn heir_of(store: &Store, who: &ParticipantRow) -> Result<ParticipantRow, LedgerError> {
     let now = store.participant_row(who.id)?;
     if now.left_at.is_some() && now.seat().coordinates() {
-        chief_of(store, now.project_id)
+        chief_or_human(store, now.project_id)
     } else {
         Ok(now)
     }
 }
 
 /// Who decides a task: its requester where that is a coordinator still in the project;
-/// otherwise the chief. *Why:* the human gives tasks from the page and never decides them on
-/// the board, so the chief decides those; and a lead that left has nobody else.
+/// otherwise the chief; with no chief, the human. *Why:* the human gives tasks from the page
+/// and never decides them on the board, so the chief decides those; a lead that left has
+/// nobody else; and a project its leads coordinate leaves the human's own to the human, who
+/// decides from the page.
 pub(crate) fn decider_of(store: &Store, task: &TaskRow) -> Result<ParticipantRow, LedgerError> {
     let requester = store.participant_row(task.requester_id)?;
     if requester.seat().coordinates() && requester.left_at.is_none() {
         Ok(requester)
     } else {
-        chief_of(store, task.project_id)
+        chief_or_human(store, task.project_id)
     }
 }
 
 /// [`decider_of`] as SQL, the decider's id, for a query that reads task `t` and asks who
-/// decides it row by row (a closed question's wait, `waiting_questions.rs`).
+/// decides it row by row (a closed question's wait, `waiting_questions.rs`): never NULL, as the
+/// project's human is the last resort.
 macro_rules! decider_sql {
     () => {
         concat!(
@@ -99,14 +135,15 @@ macro_rules! decider_sql {
             "), (SELECT d.id FROM participant d WHERE d.project_id=t.project_id
                  AND d.left_at IS NULL AND d.role IN ",
             cf_proto::chief_roles_sql!(),
-            " ORDER BY d.id DESC LIMIT 1))"
+            " ORDER BY d.id DESC LIMIT 1), (SELECT d.id FROM participant d
+                 WHERE d.project_id=t.project_id AND d.role='human' ORDER BY d.id LIMIT 1))"
         )
     };
 }
 pub(crate) use decider_sql;
 
 /// The handle a question bound to `task` is put to: the task's decider, or the chief for a
-/// question bound to none.
+/// question bound to none, the human where the project has no chief.
 pub(crate) fn question_recipient(
     store: &Store,
     project_id: i64,
@@ -123,7 +160,7 @@ pub(crate) fn question_recipient(
             let row = store.task_row(project_id, number)?;
             Ok(decider_of(store, &row)?.handle)
         }
-        None => Ok(chief_of(store, project_id)?.handle),
+        None => Ok(chief_or_human(store, project_id)?.handle),
     }
 }
 

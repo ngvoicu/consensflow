@@ -11,12 +11,13 @@ fn a_project() -> (tempfile::TempDir, Ledger, i64) {
         .create_project(&NewProject {
             directory: "/work/app".to_owned(),
             name: "app".to_owned(),
-            chief: NewChief {
+            chief: Some(NewChief {
                 harness: "claude-code".to_owned(),
                 model: None,
                 effort: None,
                 model_name: None,
-            },
+            }),
+            leads: Vec::new(),
             staff: vec![NewMember {
                 model: None,
                 effort: None,
@@ -91,4 +92,117 @@ fn a_recipient_in_the_project_is_its_own_heir_and_a_removed_lead_s_is_the_chief(
             .handle,
         "chief"
     );
+}
+
+/// A project its two leads coordinate, with no chief, and the human's task in it.
+fn leads_only_with_the_humans_task() -> (tempfile::TempDir, Ledger, i64, i64) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ledger = open_ledger(&dir.path().join("consensflow.db"), Options::default()).unwrap();
+    let lead = |scope: &str| NewLead {
+        harness: "codex".into(),
+        model: None,
+        effort: None,
+        model_name: None,
+        scope: scope.into(),
+        own_hands: false,
+    };
+    let project = ledger
+        .create_project(&NewProject {
+            directory: "/work/app".to_owned(),
+            name: "app".to_owned(),
+            chief: None,
+            leads: vec![lead("the site"), lead("the api")],
+            staff: Vec::new(),
+            gate: false,
+            wake_up: None,
+            specs: None,
+            staff_rules: None,
+            compaction: None,
+            advisor_tool: false,
+            prompt_suggestion: false,
+            own_hands: false,
+        })
+        .unwrap()
+        .id;
+    let task = ledger
+        .create_task(
+            project,
+            &crate::NewTask {
+                from: "human".into(),
+                pool: Some("worker".into()),
+                tier: Some("standard".into()),
+                body: "Parser".into(),
+                ..crate::NewTask::default()
+            },
+        )
+        .unwrap()
+        .task
+        .id;
+    (dir, ledger, project, task)
+}
+
+/// `decider_sql!` and `decider_of` name the same participant for the human's task in a project
+/// with no chief: the human, never NULL (a NULL drops a closed question's wait, and makes `!=`
+/// unknown, `waiting_questions.rs`).
+#[test]
+fn the_sql_decider_of_the_humans_task_with_no_chief_is_the_human_as_the_rust_one_is() {
+    let (_dir, ledger, project, task) = leads_only_with_the_humans_task();
+    let store = ledger.store_for_tests();
+    let row = store
+        .task_row(
+            project,
+            store
+                .db
+                .query_row("SELECT number FROM task WHERE id = ?", [task], |r| r.get(0))
+                .unwrap(),
+        )
+        .unwrap();
+    let rust = super::decider_of(store, &row).unwrap();
+    let sql: Option<i64> = store
+        .db
+        .query_row(
+            concat!(
+                "SELECT ",
+                super::decider_sql!(),
+                " FROM task t WHERE t.id = ?"
+            ),
+            [task],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(rust.handle, "human");
+    assert_eq!(sql, Some(rust.id));
+    let unequal: Option<bool> = store
+        .db
+        .query_row(
+            concat!(
+                "SELECT (SELECT p.id FROM participant p WHERE p.handle = 'lead-1' AND p.project_id = t.project_id) != ",
+                super::decider_sql!(),
+                " FROM task t WHERE t.id = ?"
+            ),
+            [task],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        unequal,
+        Some(true),
+        "a lead is known to be another than the decider"
+    );
+}
+
+/// `heir_of` a lead that left a project with no chief is its human (step 10 names the inheritor).
+#[test]
+fn a_removed_leads_heir_with_no_chief_is_the_human() {
+    let (_dir, ledger, project, _) = leads_only_with_the_humans_task();
+    let store = ledger.store_for_tests();
+    let read = store.participant_by_handle(project, "lead-1").unwrap();
+    store
+        .db
+        .execute(
+            "UPDATE participant SET left_at = '2026-11-01T00:00:00.000Z' WHERE id = ?",
+            [read.id],
+        )
+        .unwrap();
+    assert_eq!(super::heir_of(store, &read).unwrap().handle, "human");
 }

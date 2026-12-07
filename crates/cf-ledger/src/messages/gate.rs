@@ -149,7 +149,14 @@ pub(crate) fn decline_message(
                     )
                 }) =>
             {
-                Some(super::moved_task_takes_no_answer(store, task)?.to_string())
+                Some(
+                    super::moved_task_takes_no_answer(
+                        store,
+                        task,
+                        message.sender.as_deref() == Some("human"),
+                    )?
+                    .to_string(),
+                )
             }
             _ => None,
         };

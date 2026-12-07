@@ -1,5 +1,6 @@
 //! `GET /api/whoami`: who the window is: its project, its participant, the copy it works in
-//! where it works in one, and the task it has in progress.
+//! where it works in one, and the task it has in progress; a lead also what it leads and its own
+//! hands.
 
 use serde_json::{json, Map, Value};
 
@@ -34,13 +35,16 @@ pub(super) async fn handle(
             "directory": caller.project.directory,
         }),
     );
-    answer.insert(
-        "participant".to_owned(),
-        json!({
-            "handle": caller.participant.handle,
-            "role": caller.participant.role,
-        }),
-    );
+    let mut participant = json!({
+        "handle": caller.participant.handle,
+        "role": caller.participant.role,
+    });
+    // A lead is told what it leads, whole, and its own hands (leads step 11c); no other window
+    // is told more than before.
+    if let Some(lead) = &caller.participant.lead {
+        participant["lead"] = json!({ "scope": lead.scope, "ownHands": lead.own_hands });
+    }
+    answer.insert("participant".to_owned(), participant);
     if let Some(copy) = copy {
         answer.insert(
             "copy".to_owned(),

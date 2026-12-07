@@ -45,12 +45,13 @@ fn ledger_before_the_start(root: &Path) -> (Ledger, i64) {
         .create_project(&NewProject {
             directory: workspace.to_string_lossy().into_owned(),
             name: "app".to_owned(),
-            chief: NewChief {
+            chief: Some(NewChief {
                 harness: "claude-code".to_owned(),
                 model: Some("mybuilder".to_owned()),
                 effort: None,
                 model_name: None,
-            },
+            }),
+            leads: Vec::new(),
             staff: Vec::new(),
             gate: false,
             wake_up: None,
@@ -420,12 +421,13 @@ async fn a_devin_chiefs_first_message_behind_bypass_is_received_though_its_windo
                 .create_project(&NewProject {
                     directory: workspace.to_string_lossy().into_owned(),
                     name: "app".to_owned(),
-                    chief: NewChief {
+                    chief: Some(NewChief {
                         harness: "devin".to_owned(),
                         model: Some("mydevin".to_owned()),
                         effort: None,
                         model_name: None,
-                    },
+                    }),
+                    leads: Vec::new(),
                     staff: Vec::new(),
                     gate: false,
                     wake_up: None,
@@ -930,7 +932,8 @@ async fn start_retires_finished_sessions_before_the_first_board_read() {
         let other = ledger.create_project(&NewProject {
             directory: root.path().join("other").to_string_lossy().into_owned(),
             name: "other".into(),
-            chief: NewChief { harness: "claude-code".into(), model: Some("fake".into()), effort: None, model_name: None },
+            chief: Some(NewChief { harness: "claude-code".into(), model: Some("fake".into()), effort: None, model_name: None }),
+            leads: Vec::new(),
             staff: vec![cf_ledger::NewMember { model: Some("fake".into()), effort: None, model_name: Some("zeus".into()), harness: "claude-code".into(), designer: false, roles: vec!["worker".into()], tier: "standard".into() }],
             gate: false, wake_up: None, specs: None, staff_rules: None, compaction: None, advisor_tool: false, prompt_suggestion: false, own_hands: false,
         }).unwrap();

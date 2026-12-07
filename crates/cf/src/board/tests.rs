@@ -1424,7 +1424,7 @@ fn staff_prints_a_leads_scope_whole() {
     );
     assert_eq!(ran.code.unwrap(), 0);
     assert!(
-        ran.out.contains(&format!("@lead-1: {scope}")),
+        ran.out.contains(&format!("\n  leads: {scope}\n")),
         "{}",
         ran.out
     );

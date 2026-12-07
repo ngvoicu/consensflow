@@ -199,6 +199,19 @@ pub fn names_its_model(
     format!("-{handle}-").contains(&format!("-{name}-"))
 }
 
+/// Whether a member joining `project`, or renamed in it, may not be named `handle`: a name the
+/// project has a participant of, in the staff or gone from it ([`handle_taken`]), or an address
+/// ConsensFlow keeps for a seat ([`crate::model::COORDINATOR_HANDLES`]), held or not: a project
+/// with no chief still keeps `@chief` for the one it may add. The migrations' helpers keep
+/// [`handle_taken`], as they were written.
+pub(crate) fn handle_unavailable(
+    db: &Connection,
+    project: i64,
+    handle: &str,
+) -> rusqlite::Result<bool> {
+    Ok(crate::model::COORDINATOR_HANDLES.contains(&handle) || handle_taken(db, project, handle)?)
+}
+
 /// Whether `project` has a participant, in the staff or gone from it, named `handle`.
 pub(crate) fn handle_taken(db: &Connection, project: i64, handle: &str) -> rusqlite::Result<bool> {
     db.query_row(

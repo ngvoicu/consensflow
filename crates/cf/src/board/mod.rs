@@ -681,7 +681,10 @@ fn staff(rest: &[String], board: &Board) -> Result<Said, Failure> {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let own_hands = answer.value().get("ownHands").and_then(Value::as_bool) == Some(true);
+    // The switch is the chief's: a project of leads with no chief has none to say.
+    let chiefless = !leads.is_empty() && answer.value().get("chief").is_none_or(Value::is_null);
+    let own_hands =
+        answer.value().get("ownHands").and_then(Value::as_bool) == Some(true) && !chiefless;
     let slots = slot_lines(
         answer
             .value()
@@ -777,29 +780,44 @@ fn staff(rest: &[String], board: &Board) -> Result<Said, Failure> {
         text
     };
     if leads.is_empty() {
-        Ok(Said::new(members, text))
-    } else {
-        let rows = leads
-            .iter()
-            .map(|lead| {
-                format!(
-                    "@{}: {} · own hands: {}",
-                    js::text(lead.get("handle")),
-                    js::text(lead.get("scope")),
-                    if lead.get("ownHands").and_then(Value::as_bool) == Some(true) {
-                        "on"
-                    } else {
-                        "off"
-                    }
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        Ok(Said::new(
-            json!({ "members": members, "leads": leads }),
-            format!("{text}\nLeads:\n{rows}"),
-        ))
+        return Ok(Said::new(members, text));
     }
+    // With a lead, the coordinators after the members (leads step 11c): the chief where the
+    // project has one, then each lead, each with what it runs on and its own hands, and what
+    // each lead leads whole on a line of its own (a role text carries its first 300 characters
+    // and sends here for the rest).
+    let chief = answer
+        .value()
+        .get("chief")
+        .filter(|chief| !chief.is_null())
+        .cloned();
+    let rows = chief
+        .iter()
+        .chain(&leads)
+        .map(|coordinator| {
+            let own = if coordinator.get("ownHands").and_then(Value::as_bool) == Some(true) {
+                "on"
+            } else {
+                "off"
+            };
+            let line = format!(
+                "@{} · {} · {} · own hands: {own}",
+                js::text(coordinator.get("handle")),
+                js::text(coordinator.get("harnessName")),
+                runs_on(coordinator)
+            );
+            match coordinator.get("scope") {
+                Some(scope) => format!("{line}\n  leads: {}", js::text(Some(scope))),
+                None => line,
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut said = json!({ "members": members, "leads": leads });
+    if let Some(chief) = chief {
+        said["chief"] = chief;
+    }
+    Ok(Said::new(said, format!("{text}\nCoordinators:\n{rows}")))
 }
 
 /// A live hold from the API, using only the closed, validated account-refusal form.
@@ -992,12 +1010,24 @@ fn whoami(rest: &[String], board: &Board) -> Result<Said, Failure> {
         ),
         None => String::new(),
     };
-    let text = format!(
+    let mut text = format!(
         "@{} ({}) in project {}{task}{copy}",
         js::text(participant.and_then(|it| it.get("handle"))),
         js::text(participant.and_then(|it| it.get("role"))),
         js::text(me.get("project").and_then(|it| it.get("name"))),
     );
+    // A lead is told what it leads, whole, and its own hands (leads step 11c).
+    if let Some(lead) = participant.and_then(|it| it.get("lead")) {
+        let own = if lead.get("ownHands").and_then(Value::as_bool) == Some(true) {
+            "on"
+        } else {
+            "off"
+        };
+        text = format!(
+            "{text}\nYou lead: {}\nOwn hands: {own}",
+            js::text(lead.get("scope"))
+        );
+    }
     Ok(Said::new(answer.into_value(), text))
 }
 

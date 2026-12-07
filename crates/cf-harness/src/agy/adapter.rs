@@ -3,8 +3,10 @@
 //! effort. It is handed two workspace folders (`--add-dir`): the project's, and then one of
 //! ConsensFlow's own with the role text and hooks ([`super::install`]), so that nothing is
 //! written into the person's project or into agy's global `~/.gemini`. A conversation is resumed with
-//! `--conversation <id>`. No first message is on the command line: it is pasted once the
-//! window has drawn ([`FirstMessage::Delivered`]).
+//! `--conversation <id>`, only where agy kept its transcript ([`Adapter::resumable`]): agy opens
+//! another conversation on an id it does not know. No prompt and no first message is on the
+//! command line, fresh or resumed (T-2606): agy makes a fresh window's conversation at its first
+//! message, which is pasted once the window's input box is drawn ([`FirstMessage::Delivered`]).
 //!
 //! Not proven (T-1861 step 1, no login could run agy): the keys that interrupt and that empty
 //! its input box, how it reads a paste, its self-updater (which has a lock and a last-check file
@@ -19,7 +21,7 @@ use cf_proto::agents::Harness;
 use cf_proto::models::ModelListing;
 use cf_proto::specs::Variant;
 
-use super::install;
+use super::install::{self, Resumed};
 use super::window::{trust_folders, AgyWindow};
 use crate::contract::{
     Adapter, FirstMessage, Input, Launch, LaunchId, NoDefault, Prepared, Skill, Specs, Work,
@@ -27,6 +29,7 @@ use crate::contract::{
 use crate::detect::executable;
 use crate::seams::Services;
 use crate::shared::paths::agents_skills;
+use crate::shared::resumable::transcript_kept;
 use crate::shared::{specmint, window_args};
 
 /// The key that empties agy's input box: Control-U, the line editors' own. Unproven in agy.
@@ -79,6 +82,12 @@ impl Adapter for AgyAdapter {
         true
     }
 
+    /// agy keeps a conversation's transcript from its first message, and opens another
+    /// conversation on an id it does not know: one it kept no transcript of is opened afresh.
+    fn resumable<'a>(&'a self, session: &'a str) -> Work<'a, Option<bool>> {
+        transcript_kept(&*self.services.records, Harness::Agy, session)
+    }
+
     fn models(&self, _fetch: bool) -> Work<'_, Result<ModelListing, String>> {
         Box::pin(super::models::listed(
             self.env(),
@@ -111,6 +120,15 @@ impl Adapter for AgyAdapter {
                 crate::shared::off_thread::step::FILES,
                 move |env, launch| {
                     let executable = executable(Harness::Agy, env)?;
+                    // Where a resumed launch begins, read from agy's transcript as it is now: its
+                    // record reads every turn before it as history (T-2606).
+                    let resumed = launch.resume.and_then(|conversation| {
+                        let steps = super::record::steps_kept(env, conversation)?;
+                        Some(Resumed {
+                            conversation,
+                            steps,
+                        })
+                    });
                     let installed = install::write(
                         env,
                         launch.id,
@@ -118,6 +136,7 @@ impl Adapter for AgyAdapter {
                         launch.instructions,
                         launch.directory,
                         &pane_cf,
+                        resumed.as_ref(),
                     )?;
                     let copy = specmint::write_own(Harness::Agy, env, launch)?;
                     let folders = trust_folders(launch.directory);
@@ -128,8 +147,8 @@ impl Adapter for AgyAdapter {
             // The project too, so that it is a workspace folder of the conversation (T-2495). The
             // order decides nothing of where agy runs a command: it saves a conversation's
             // folders sorted by address and works in the first, ConsensFlow's role folder
-            // wherever that sorts first; the rule names the project's folder instead, and a
-            // resumed window makes a lost role folder again ([`super::window`], T-2585).
+            // wherever that sorts first; the rule names the project's folder instead, and the
+            // capture hook makes a lost role folder again (`hook_capture`, T-2585, T-2606).
             let mut argv = vec![
                 executable,
                 "--add-dir".to_owned(),
@@ -162,7 +181,6 @@ impl Adapter for AgyAdapter {
                     &self.services,
                     launch.resume,
                     installed.events,
-                    launch.first_message_ms,
                     launch.directory,
                     folders,
                 )),
@@ -195,3 +213,6 @@ impl Adapter for AgyAdapter {
         specmint::write_own_of(Harness::Agy, self.env(), Some(*specs), id).map(|_| ())
     }
 }
+
+#[cfg(test)]
+mod tests;

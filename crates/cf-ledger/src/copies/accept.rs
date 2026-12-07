@@ -447,10 +447,10 @@ pub(crate) fn tell_stopped(
             "ConsensFlow stopped while it was bringing T-{number}'s work into {target}. What the start saw, and git may still have been running then: in T-{number}'s copy, {}; in {target}'s folder, {}. Nothing was repaired. T-{number} is as it was ({state}): accept it again, and where its work is in {target} already, the accept is written with no second merge.",
             seen.copy, seen.target
         );
-        let decider = decider_of(store, &task).ok().map(|row| row.handle);
+        let decider = decider_of(store, &task)?;
         let mut told = vec!["human".to_owned()];
-        if let Some(decider) = decider.filter(|handle| handle != "human") {
-            told.push(decider);
+        if decider.seat() != cf_proto::seat::Seat::Human {
+            told.push(decider.handle);
         }
         for to in &told {
             send(

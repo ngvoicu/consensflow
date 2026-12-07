@@ -445,7 +445,7 @@ pub(crate) fn edit_member(
                 &edit.harness,
                 |candidate| {
                     candidate != member.handle
-                        && crate::handles::handle_taken(&store.db, project_id, candidate)
+                        && crate::handles::handle_unavailable(&store.db, project_id, candidate)
                             .unwrap_or(true)
                 },
             );

@@ -784,15 +784,11 @@ runs = ["mi-ledger-chief-model"]
 [[plant.edit]]
 file = "crates/cf-ledger/src/projects.rs"
 find = '''
-                // A name goes with a model: none for the harness's own default.
-                request
-                    .chief
-                    .model
-                    .as_ref()
-                    .and(request.chief.model_name.as_ref()),
+            // A name goes with a model: none for the harness's own default.
+            pick.model.as_ref().and(pick.model_name.as_ref()),
 '''
 replace = '''
-                None::<&String>,
+            None::<&String>,
 '''
 
 [[plant]]
@@ -803,14 +799,10 @@ runs = ["mi-ledger-chief-model"]
 [[plant.edit]]
 file = "crates/cf-ledger/src/projects.rs"
 find = '''
-                request
-                    .chief
-                    .model
-                    .as_ref()
-                    .and(request.chief.model_name.as_ref()),
+            pick.model.as_ref().and(pick.model_name.as_ref()),
 '''
 replace = '''
-                request.chief.model_name.as_ref(),
+            pick.model_name.as_ref(),
 '''
 
 [[plant]]
@@ -821,10 +813,10 @@ runs = ["mi-ledger-chief-model"]
 [[plant.edit]]
 file = "crates/cf-ledger/src/projects.rs"
 find = '''
-                model_name: chief_model_name,
+            model_name: model::parse_model_name(chief.get("modelName"))?,
 '''
 replace = '''
-                model_name: None,
+            model_name: None,
 '''
 
 [[plant]]

@@ -516,7 +516,8 @@ mod tests {
                 NewProject {
                     directory: "/work/app".to_owned(),
                     name: "app".to_owned(),
-                    chief,
+                    chief: Some(chief),
+                    leads: Vec::new(),
                     staff,
                     gate: false,
                     wake_up: None,
