@@ -191,11 +191,16 @@ fn a_resumed_launch_writes_where_it_began_before_any_event() {
     .unwrap();
     let text = fs::read_to_string(&installed.events).unwrap();
     let first: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+    let at = first["resumed"]["at"]
+        .as_u64()
+        .expect("when the mark was written");
+    assert!(at > 0);
     assert_eq!(
         first,
-        json!({"event": "Resumed", "resumed": {"conversation": "c-1", "steps": 186}})
+        json!({"event": "Resumed", "resumed": {"conversation": "c-1", "steps": 186, "at": at}})
     );
-    assert_eq!(text, format!("{}\n", resumed_line(&resumed)));
+    assert_eq!(text.lines().count(), 1, "{text}");
+    let _ = resumed_line;
     assert!(first.get("payload").is_none(), "no payload: no hook's word");
     let fresh = LaunchId::new("22222222-2222-4222-8222-222222222222").unwrap();
     let installed = write(
@@ -209,4 +214,56 @@ fn a_resumed_launch_writes_where_it_began_before_any_event() {
     )
     .unwrap();
     assert!(!installed.events.exists(), "a fresh launch writes no mark");
+}
+
+/// T-2637: a new mark of a conversation is written after the latest one on disk, though the
+/// clock went back or both came in one millisecond: of two marks at one step the newer launch is
+/// told apart.
+#[test]
+fn a_mark_is_written_after_the_latest_mark_of_its_conversation() {
+    assert_eq!(mark_at(500, None), 500);
+    assert_eq!(mark_at(500, Some(400)), 500);
+    assert_eq!(mark_at(500, Some(500)), 501, "one millisecond");
+    assert_eq!(mark_at(500, Some(900)), 901, "the clock went back");
+    assert_eq!(mark_at(500, Some(u64::MAX)), u64::MAX);
+
+    let home = tempfile::tempdir().unwrap();
+    let env = env_in(home.path());
+    let later = u64::try_from(cf_base::time::Clock::now_ms(
+        &mut cf_base::time::SystemClock,
+    ))
+    .unwrap()
+        + 3_600_000;
+    let resumed = Resumed {
+        conversation: "c-1",
+        steps: 4,
+    };
+    let earlier = write(
+        &env,
+        &LaunchId::new("22222222-2222-4222-8222-222222222222").unwrap(),
+        "worker",
+        "You are a worker.",
+        "/work/proj",
+        "/app/cf",
+        None,
+    )
+    .unwrap();
+    fs::write(
+        &earlier.events,
+        format!("{}\n", resumed_line(&resumed, later)),
+    )
+    .unwrap();
+    let installed = write(
+        &env,
+        &LaunchId::new(LAUNCH).unwrap(),
+        "worker",
+        "You are a worker.",
+        "/work/proj",
+        "/app/cf",
+        Some(&resumed),
+    )
+    .unwrap();
+    let text = fs::read_to_string(&installed.events).unwrap();
+    let first: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+    assert_eq!(first["resumed"]["at"], later + 1);
 }

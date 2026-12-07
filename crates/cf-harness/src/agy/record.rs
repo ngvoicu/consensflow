@@ -46,13 +46,13 @@
 //! streams: a quota refusal is read as any other error, a failure with agy's words and no quota.
 //! A Stop that never comes leaves the turn in flight.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use cf_base::env::Env;
 use cf_base::home::config_root;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::contract::delivery_of;
 use crate::shared::paths::home;
@@ -85,16 +85,35 @@ pub(crate) fn steps_kept(env: &Env, session: &str) -> Option<u64> {
         .map(|largest| largest + 1)
 }
 
-/// Whether agy kept a transcript of conversation `session`: where a hook said it is, or where
-/// agy keeps it under the home `env` names.
+/// Whether agy kept a transcript of conversation `session` ([`transcript`]). One that holds
+/// white space alone is none: a window resumed on it would have no step to mark where it began
+/// (T-2617, T-2628).
 pub(crate) fn transcript_kept(env: &Env, session: &str) -> Result<bool, String> {
-    Ok(transcript(session, env)?.is_some())
+    let Some(file) = transcript(session, env)? else {
+        return Ok(false);
+    };
+    let Ok(mut file) = std::fs::File::open(file) else {
+        return Ok(false);
+    };
+    let mut chunk = [0_u8; 8192];
+    loop {
+        match std::io::Read::read(&mut file, &mut chunk) {
+            Ok(0) | Err(_) => return Ok(false),
+            Ok(read) => {
+                if chunk[..read].iter().any(|byte| !byte.is_ascii_whitespace()) {
+                    return Ok(true);
+                }
+            }
+        }
+    }
 }
 
 /// The words an Escape leaves as an error step.
 const INTERRUPTED: &str = "The stream was interrupted";
 
-/// Where agy keeps conversation `session`'s transcript under `home`.
+/// Where agy keeps conversation `session`'s transcript under `home` ([`transcript_at`] looks at
+/// it part by part).
+#[cfg(test)]
 pub(crate) fn transcript_in(home: &Path, session: &str) -> PathBuf {
     home.join(".gemini/antigravity-cli/brain")
         .join(session)
@@ -113,35 +132,90 @@ pub(crate) fn agy_home(env: &Env) -> Result<String, String> {
     home(env)
 }
 
-/// The transcript of `session`: where a hook of one of ConsensFlow's launches said it is
-/// (`transcriptPath` of an event naming the conversation, in the launch's events file under
-/// `integrations/agy`), else where agy keeps it under the home `env` names. The hook's word comes
-/// first because the home a window runs on need not be the one the daemon reads (the kit's runs).
+/// The transcript of `session`, where agy keeps it under the home `env` names and nowhere else
+/// ([`transcript_at`]): a window runs on the daemon's own home (the adapter launches agy with
+/// the daemon's environment, and the kit gives the daemon the home it keeps for agy), so a path a
+/// hook names is never opened (T-2628, 7 and 8). One that cannot be looked at is an error.
 fn transcript(session: &str, env: &Env) -> Result<Option<PathBuf>, String> {
-    if let Some(said) = said_by_hooks(session, env) {
-        return Ok(Some(said));
+    match transcript_at(Path::new(&agy_home(env)?), session) {
+        TranscriptAt::Kept(file) => Ok(Some(file)),
+        TranscriptAt::Gone | TranscriptAt::Refused => Ok(None),
+        TranscriptAt::Unknown(error) => Err(error),
     }
-    let file = transcript_in(Path::new(&agy_home(env)?), session);
-    Ok(file.is_file().then_some(file))
 }
 
-/// The events of every launch of ConsensFlow's agy windows, each as the payload it carries: the
-/// hooks write one JSON line an event, in each launch's folder under `integrations/agy`.
-fn hook_payloads(env: &Env) -> Vec<(String, Value, String)> {
-    launch_events(env).0
+/// What agy's folder of the home holds of a conversation's transcript.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TranscriptAt {
+    /// A file, reached through no link from `.gemini` down.
+    Kept(PathBuf),
+    /// None there: a part of the way is not found.
+    Gone,
+    /// None to read, though not known gone: a part of the way is a link or not what it should
+    /// be, or the conversation's id is no single plain name. Nothing is opened through it, and
+    /// nothing kept of the conversation goes for it.
+    Refused,
+    /// A part of the way could not be looked at (no permission, a failing disk): nothing is known.
+    Unknown(String),
+}
+
+/// The transcript of conversation `session` under `home`
+/// (`.gemini/antigravity-cli/brain/<session>/.system_generated/logs/transcript_full.jsonl`), each
+/// part looked at as it is, never through a link.
+pub(crate) fn transcript_at(home: &Path, session: &str) -> TranscriptAt {
+    let plain = !session.is_empty()
+        && session != "."
+        && session != ".."
+        && !session.contains(['/', '\\', '\0', ':']);
+    if !plain {
+        return TranscriptAt::Refused;
+    }
+    let parts = [
+        ".gemini",
+        "antigravity-cli",
+        "brain",
+        session,
+        ".system_generated",
+        "logs",
+        "transcript_full.jsonl",
+    ];
+    let mut at = home.to_path_buf();
+    for (place, part) in parts.iter().enumerate() {
+        at.push(part);
+        let last = place == parts.len() - 1;
+        match std::fs::symlink_metadata(&at) {
+            Ok(found) => {
+                let kind = found.file_type();
+                let fits = if last { kind.is_file() } else { kind.is_dir() };
+                if !fits {
+                    return TranscriptAt::Refused;
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return TranscriptAt::Gone
+            }
+            Err(error) => return TranscriptAt::Unknown(format!("{}: {error}", at.display())),
+        }
+    }
+    TranscriptAt::Kept(at)
 }
 
 /// Where a resumed launch began, as its events file's first line says (`install::resumed_line`):
-/// the conversation, and one more than the largest step its transcript held.
+/// the conversation, one more than the largest step its transcript held, and when the mark was
+/// written (none in marks of earlier builds); and the launch whose events file holds it, still
+/// there or kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Mark {
     conversation: String,
     steps: u64,
+    at: u64,
+    launch: String,
+    live: bool,
 }
 
 /// The mark `event` is, where it is one. It has no payload: no reader of the hooks' word takes
 /// it for agy's.
-fn mark_of(event: &Value) -> Option<Mark> {
+fn mark_of(event: &Value, launch: &str, live: bool) -> Option<Mark> {
     if event.get("event").and_then(Value::as_str) != Some(RESUMED) {
         return None;
     }
@@ -149,57 +223,70 @@ fn mark_of(event: &Value) -> Option<Mark> {
     Some(Mark {
         conversation: resumed.get("conversation")?.as_str()?.to_owned(),
         steps: resumed.get("steps")?.as_u64()?,
+        at: resumed.get("at").and_then(Value::as_u64).unwrap_or(0),
+        launch: launch.to_owned(),
+        live,
     })
+}
+
+/// When the latest mark of `conversation` on disk, still there or kept, says it was written;
+/// none where no launch marked it.
+pub(crate) fn latest_mark_at(env: &Env, conversation: &str) -> Option<u64> {
+    let (_, marks) = launch_events(env);
+    marks
+        .iter()
+        .filter(|mark| mark.conversation == conversation)
+        .map(|mark| mark.at)
+        .max()
 }
 
 /// The name of a resumed launch's mark in its events file.
 pub(crate) const RESUMED: &str = "Resumed";
 
-/// The events of every launch's events file under `integrations/agy`: the hooks' payloads
-/// ([`hook_payloads`]) and the marks of resumed launches.
+/// The events of every launch's events file under `integrations/agy`, and of every launch whose
+/// folder went, as they were kept ([`super::kept`]): the hooks' payloads and the marks of resumed
+/// launches. A launch's events are told by its id and their line in its events file, kept or not;
+/// each line is read on its own, and one torn or not JSON is passed over alone.
 fn launch_events(env: &Env) -> (Vec<(String, Value, String)>, Vec<Mark>) {
     let Some(config) = config_root(env) else {
         return (Vec::new(), Vec::new());
     };
-    let launches = Path::new(&config).join("integrations").join("agy");
-    let Ok(launches) = std::fs::read_dir(launches) else {
-        return (Vec::new(), Vec::new());
-    };
     let mut payloads = Vec::new();
     let mut marks = Vec::new();
-    for launch in launches.flatten() {
-        let Ok(events) = std::fs::read_to_string(launch.path().join("events.jsonl")) else {
+    let mut take = |launch: &str, number: usize, event: &Value, live: bool| {
+        if let Some(mark) = mark_of(event, launch, live) {
+            marks.push(mark);
+            return;
+        }
+        let name = event
+            .get("event")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        if let Some(payload) = event.get("payload") {
+            payloads.push((name, payload.clone(), format!("{launch}:{number}")));
+        }
+    };
+    let mut live = BTreeSet::new();
+    let launches = Path::new(&config).join("integrations").join("agy");
+    for launch in std::fs::read_dir(launches).into_iter().flatten().flatten() {
+        let Ok(events) = std::fs::read(launch.path().join("events.jsonl")) else {
             continue;
         };
         let launch_name = launch.file_name().to_string_lossy().into_owned();
-        for (number, line) in events.lines().enumerate() {
-            let Ok(event) = serde_json::from_str::<Value>(line) else {
-                continue;
-            };
-            if let Some(mark) = mark_of(&event) {
-                marks.push(mark);
-                continue;
+        for (number, line) in super::kept::physical_lines(&events) {
+            if let Ok(event) = serde_json::from_str::<Value>(line) {
+                take(&launch_name, number, &event, true);
             }
-            let name = event
-                .get("event")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned();
-            if let Some(payload) = event.get("payload") {
-                payloads.push((name, payload.clone(), format!("{launch_name}:{number}")));
-            }
+        }
+        live.insert(launch_name);
+    }
+    for kept in super::kept::read(env, &live) {
+        for (number, event) in &kept.lines {
+            take(&kept.launch, *number, event, false);
         }
     }
     (payloads, marks)
-}
-
-/// The transcript a launch's events name for `session`, where it is a file.
-fn said_by_hooks(session: &str, env: &Env) -> Option<PathBuf> {
-    hook_payloads(env).into_iter().find_map(|(_, payload, _)| {
-        let named = payload.get("conversationId").and_then(Value::as_str)?;
-        let path = payload.get("transcriptPath").and_then(Value::as_str)?;
-        (named == session && Path::new(path).is_file()).then(|| PathBuf::from(path))
-    })
 }
 
 /// How a turn is told by its message: ConsensFlow's own header (the message id in the first line
@@ -213,6 +300,12 @@ fn said_by_hooks(session: &str, env: &Env) -> Option<PathBuf> {
 enum Key {
     Header(i64),
     Words(String),
+    /// What a kept Stop holds of a line's words ([`kept_key`]): the SHA-256 of them and how many
+    /// characters they were, never the words.
+    Digest {
+        digest: String,
+        chars: usize,
+    },
 }
 
 fn key_of(text: &str) -> Key {
@@ -235,12 +328,51 @@ fn key_of(text: &str) -> Key {
     }
 }
 
+/// The key of the message `input` as a kept Stop holds it, in place of its words
+/// ([`super::kept`]): its header's id, or the SHA-256 of its first line's words, whole, and how
+/// many characters they are (T-2628, 5): no words of a person's line are kept.
+pub(crate) fn kept_key(input: &str) -> Value {
+    match key_of(input) {
+        Key::Header(message) => json!({ "header": message }),
+        Key::Words(words) => json!({
+            "digest": words_digest(&words),
+            "chars": words.chars().count(),
+        }),
+        Key::Digest { digest, chars } => json!({ "digest": digest, "chars": chars }),
+    }
+}
+
+/// The SHA-256 of `words`, in hex.
+fn words_digest(words: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(words.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// The key of the message that began the turn an event's `payload` is of: its words, or the key
+/// a kept event holds of them.
+fn input_key(payload: &Value) -> Option<Key> {
+    if let Some(input) = payload.get("lastUserInput").and_then(Value::as_str) {
+        return Some(key_of(input));
+    }
+    let kept = payload.get(super::kept::KEY)?;
+    if let Some(message) = kept.get("header").and_then(Value::as_i64) {
+        return Some(Key::Header(message));
+    }
+    Some(Key::Digest {
+        digest: kept.get("digest")?.as_str()?.to_owned(),
+        chars: usize::try_from(kept.get("chars")?.as_u64()?).ok()?,
+    })
+}
+
 /// The board message `text` is, by its header: the id its first line names, where that is
 /// ConsensFlow's header ([`Key::Header`]).
 pub(super) fn board_message(text: &str) -> Option<i64> {
     match key_of(text) {
         Key::Header(message) => Some(message),
-        Key::Words(_) => None,
+        Key::Words(_) | Key::Digest { .. } => None,
     }
 }
 
@@ -255,7 +387,25 @@ impl Key {
         match (self, stop) {
             (Key::Header(a), Key::Header(b)) => a == b,
             (Key::Words(said), Key::Words(copy)) => !copy.is_empty() && said.starts_with(copy),
+            // The same rule, the copy's words known by their digest: the line's first `chars`
+            // characters are those words.
+            (Key::Words(said), Key::Digest { digest, chars }) => {
+                *chars > 0
+                    && said.chars().count() >= *chars
+                    && words_digest(&said.chars().take(*chars).collect::<String>()) == *digest
+            }
             _ => false,
+        }
+    }
+
+    /// Whether a Stop whose input is `stop` copies the whole of the first line this key tells,
+    /// not only its beginning.
+    fn is_whole(&self, stop: &Key) -> bool {
+        match (self, stop) {
+            (Key::Words(said), Key::Digest { chars, .. }) => {
+                said.chars().count() == *chars && self.ended_by(stop)
+            }
+            _ => self == stop,
         }
     }
 }
@@ -272,21 +422,36 @@ struct StopSeen {
 /// step they saw begin ([`seen_from`]).
 fn hooks(session: &str, env: &Env) -> Hooks {
     let (payloads, marks) = launch_events(env);
-    Hooks {
-        seen_from: marked_from(&marks, session).or_else(|| seen_from(&payloads, session)),
-        stops: stops(payloads, session),
+    let marked = marked_from(&marks, session);
+    let seen_from = match &marked {
+        Some((steps, _)) => Some(*steps),
+        None => seen_from(&payloads, session),
+    };
+    let mut stops = stops(payloads, session);
+    // Where a mark decides, only the Stops of the launch that holds it speak: one an earlier
+    // launch left on disk ended a turn of history, never one of this window's (T-2617).
+    if let Some((_, owner)) = &marked {
+        stops.retain(|stop| {
+            stop.id
+                .rsplit_once(':')
+                .is_some_and(|(launch, _)| launch == *owner)
+        });
     }
+    Hooks { stops, seen_from }
 }
 
 /// The first step of conversation `session` the latest launch on disk began at: the largest
-/// mark of it (T-2606). An earlier launch's turns are history, though its folder is still on
-/// disk: a window speaks only for the turns that began in it. None where no launch marked it.
-fn marked_from(marks: &[Mark], session: &str) -> Option<u64> {
+/// mark of it (T-2606), with the one launch that holds it. An earlier launch's turns are history,
+/// though its folder is still on disk: a window speaks only for the turns that began in it. Of
+/// marks at one step, a launch still on disk wins over a kept one, then the later written, then
+/// the larger launch id: one launch alone speaks, never two together (T-2628, 6). None where no
+/// launch marked it.
+fn marked_from<'a>(marks: &'a [Mark], session: &str) -> Option<(u64, &'a str)> {
     marks
         .iter()
         .filter(|mark| mark.conversation == session)
-        .map(|mark| mark.steps)
-        .max()
+        .max_by_key(|mark| (mark.steps, mark.live, mark.at, mark.launch.as_str()))
+        .map(|mark| (mark.steps, mark.launch.as_str()))
 }
 
 /// What the hooks on disk say of one conversation.
@@ -335,10 +500,7 @@ fn stops(payloads: Vec<(String, Value, String)>, session: &str) -> Vec<StopSeen>
                 && payload.get("fullyIdle") != Some(&Value::Bool(false))
         })
         .map(|(_, payload, id)| StopSeen {
-            key: payload
-                .get("lastUserInput")
-                .and_then(Value::as_str)
-                .map(key_of),
+            key: input_key(&payload),
             id,
         })
         .collect()
@@ -511,13 +673,8 @@ impl Answer for Log {
             if let Step::User(words) = &said.step {
                 let key = key_of(words);
                 let past = history(*place);
-                // History is never counted when the n-th turn of a message meets the n-th Stop.
-                let ordinal = 1 + turns
-                    .iter()
-                    .filter(|turn| !turn.history && turn.key == key)
-                    .count();
                 let in_opening = key == opening;
-                let mut turn = Turn::begun(key, ordinal, in_opening, items.len());
+                let mut turn = Turn::begun(key, in_opening, items.len());
                 turn.history = past;
                 turns.push(turn);
                 if !in_opening {
@@ -526,7 +683,7 @@ impl Answer for Log {
                 continue;
             }
             if turns.is_empty() {
-                let mut turn = Turn::begun(Key::Words(String::new()), 1, false, 0);
+                let mut turn = Turn::begun(Key::Words(String::new()), false, 0);
                 turn.history = history(*place);
                 turns.push(turn);
             }
@@ -604,8 +761,9 @@ impl Answer for Log {
             .map(|turn| turn.from)
             .chain([items.len()])
             .collect();
+        let ended_by = ends_of(&turns, stops);
         for (at, turn) in turns.iter_mut().enumerate() {
-            turn.settle(&items[turn.from..ends[at]], stops);
+            turn.settle(&items[turn.from..ends[at]], ended_by[at]);
         }
         // agy runs one turn at a time: a later turn that ended on its own Stop means the task's
         // turn, still not over, is (a person's line typed while it was at work). It ends with no
@@ -691,6 +849,38 @@ impl Answer for Log {
     }
 }
 
+/// The Stop each turn of `turns` ends on, where one does: each Stop ends one turn at most, and
+/// the turns take them in order, the n-th turn of a message the n-th Stop that names it. A Stop
+/// that copies a turn's first line whole goes to it before one it is only the beginning of
+/// (agy may cut a copy short): a Stop of `fix foo` ends the turn of `fix foo`, never also a later
+/// one of `fix foo bar`. A turn of history takes none.
+fn ends_of(turns: &[Turn], stops: &[StopSeen]) -> Vec<bool> {
+    let mut used = vec![false; stops.len()];
+    let mut ended = vec![false; turns.len()];
+    for whole in [true, false] {
+        for (at, turn) in turns.iter().enumerate() {
+            if turn.history || ended[at] {
+                continue;
+            }
+            let found = stops.iter().enumerate().position(|(place, stop)| {
+                !used[place]
+                    && stop.key.as_ref().is_some_and(|key| {
+                        if whole {
+                            turn.key.is_whole(key)
+                        } else {
+                            turn.key.ended_by(key)
+                        }
+                    })
+            });
+            if let Some(place) = found {
+                used[place] = true;
+                ended[at] = true;
+            }
+        }
+    }
+    ended
+}
+
 fn item(said: &Said, role: Role, words: &str, id: String, complete: bool) -> Item {
     Item {
         id: Arc::from(id),
@@ -716,11 +906,8 @@ enum Cut {
 /// ended.
 struct Turn {
     key: Key,
-    /// Which turn of that message it is: the n-th of one message ends on the n-th Stop that
-    /// names it.
-    ordinal: usize,
-    /// The window's opening exchange (the constant `-i` prompt and agy's reply): no item of it
-    /// is kept.
+    /// The opening exchange of a conversation made before 3.0.7-alpha.25
+    /// ([`OPENING_OF_EARLIER_BUILDS`] and agy's reply): no item of it is kept.
     opening: bool,
     from: usize,
     last_call: Option<Arc<LastCall>>,
@@ -738,10 +925,9 @@ struct Turn {
 }
 
 impl Turn {
-    fn begun(key: Key, ordinal: usize, opening: bool, from: usize) -> Self {
+    fn begun(key: Key, opening: bool, from: usize) -> Self {
         Self {
             key,
-            ordinal,
             opening,
             from,
             last_call: None,
@@ -753,22 +939,19 @@ impl Turn {
         }
     }
 
-    /// Ended on agy's word, given the items it left: its Stop, which comes after the last of
-    /// its steps. A Stop that comes before the record's last step of the turn (a tool's result
-    /// with no answer to it yet) ends it no more than the step does: the record is behind.
-    fn settle(&mut self, items: &[Item], stops: &[StopSeen]) {
+    /// Ended on agy's word, given the items it left and whether a Stop is its own ([`ends_of`]):
+    /// its Stop, which comes after the last of its steps. A Stop that comes before the record's
+    /// last step of the turn (a tool's result with no answer to it yet) ends it no more than the
+    /// step does: the record is behind.
+    fn settle(&mut self, items: &[Item], has_stop: bool) {
         if self.history {
             return;
         }
-        let named: Vec<&StopSeen> = stops
-            .iter()
-            .filter(|stop| stop.key.as_ref().is_some_and(|key| self.key.ended_by(key)))
-            .collect();
         // A tool's result with no answer to it yet is a record running behind; an error after it
         // is the turn's last step, and the Stop ends it.
         let behind =
             self.last_error.is_none() && items.last().is_some_and(|item| item.role == Role::Tool);
-        let stopped = named.len() >= self.ordinal && !behind && self.cut.is_none();
+        let stopped = has_stop && !behind && self.cut.is_none();
         match &self.last_error {
             // Its Stop came with an error the last step: the turn failed in agy's words.
             Some(words) if stopped => self.cut = Some(Cut::Failed(words.clone())),

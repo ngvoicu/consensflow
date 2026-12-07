@@ -51,6 +51,14 @@ fn append(file: &Path, row: &Value) {
     .unwrap();
 }
 
+/// Where agy keeps conversation `session`'s transcript in the home `root`: the one place the
+/// reader looks (T-2628, 7 and 8).
+fn brain(root: &Path, session: &str) -> PathBuf {
+    root.join(".gemini/antigravity-cli/brain")
+        .join(session)
+        .join(".system_generated/logs/transcript_full.jsonl")
+}
+
 /// An agy home: the conversation's transcript, and the file its hooks write.
 struct Home {
     transcript: PathBuf,
@@ -64,7 +72,8 @@ impl Home {
     /// the opening exchange the window starts on and agy's Stop for it.
     fn opened(launch: usize) -> Self {
         let root = tempfile::tempdir().unwrap();
-        let transcript = root.path().join("transcript.jsonl");
+        let transcript = brain(root.path(), SID);
+        fs::create_dir_all(transcript.parent().unwrap()).unwrap();
         let events = Context::agy_events(root.path(), launch);
         fs::create_dir_all(events.parent().unwrap()).unwrap();
         fs::write(&transcript, "").unwrap();
@@ -87,11 +96,7 @@ impl Home {
         let root = tempfile::tempdir().unwrap();
         // Where agy keeps it under its home (the stand-in's `HOME` is the root): a resume
         // finds it there once the launch that named it is gone.
-        let transcript = root
-            .path()
-            .join(".gemini/antigravity-cli/brain")
-            .join(SID)
-            .join(".system_generated/logs/transcript_full.jsonl");
+        let transcript = brain(root.path(), SID);
         fs::create_dir_all(transcript.parent().unwrap()).unwrap();
         let events = Context::agy_events(root.path(), launch);
         Self {
@@ -1401,7 +1406,8 @@ fn resumed_chief(show_dialog: bool, different: bool) {
         SID
     };
     let file = if different {
-        let other = home.path().join("other-transcript.jsonl");
+        let other = brain(home.path(), named);
+        fs::create_dir_all(other.parent().unwrap()).unwrap();
         fs::copy(&home.transcript, &other).unwrap();
         other
     } else {
@@ -1784,8 +1790,9 @@ fn cancel_and_add_pastes_the_new_message_into_a_fresh_window_and_it_is_received(
     // The new launch has its own hooks and record.
     let events = Context::agy_events(home.path(), 3);
     fs::create_dir_all(events.parent().unwrap()).unwrap();
-    let fresh = home.path().join("fresh.jsonl");
     let sid = "00000000-0000-4000-8000-000000000011";
+    let fresh = brain(home.path(), sid);
+    fs::create_dir_all(fresh.parent().unwrap()).unwrap();
     fs::copy(&home.transcript, &fresh).unwrap();
     fs::write(&events, hook_said_in(&home, sid, &fresh)).unwrap();
     for _ in 0..14 {
@@ -2540,14 +2547,150 @@ fn resumed_fresh_chief() -> (Context, Home, i64, i64, Rc<RefCell<Vec<String>>>) 
     home.hook("Stop", &pasted);
     run(&c, 6);
     assert_eq!(copies_of(&pastes, note.id), 1);
+    let first = latest_events(&c);
     c.close_project(project).unwrap();
     c.exit("chief");
-    // The first launch's folder stays on disk here: where it goes with its window, the chief's
-    // reopening reads its last turn as cut before the new launch is planned (a limit of its
-    // own, not this one's).
+    // The first launch's folder goes with its window, as the daemon's launch files remove it.
+    gone_with_its_window(&home, &first, false);
     c.resume_project(project).unwrap();
     run(&c, 8);
     (c, home, project, chief, pastes)
+}
+
+/// A closed launch's folder goes as the daemon removes it: at its window's close
+/// (`forget_launch`), or every one at a start (`sweep_launches`).
+fn gone_with_its_window(home: &Home, events: &Path, at_a_start: bool) {
+    let root = home.path().to_str().unwrap();
+    if at_a_start {
+        cf_harness::sweep_launches(root).unwrap();
+    } else {
+        let name = events
+            .parent()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap();
+        cf_harness::forget_launch(root, &cf_harness::contract::LaunchId::new(name).unwrap())
+            .unwrap();
+    }
+    assert!(!events.exists(), "the launch's folder went");
+}
+
+/// The notes in `participant`'s inbox that tell it its turn was cut.
+fn cut_notes(c: &Context, participant: i64) -> usize {
+    c.inbox(participant)
+        .into_iter()
+        .filter(|message| message.body.contains("stopped in the middle of your turn"))
+        .count()
+}
+
+/// A chief whose turn ended on agy's Stop, its window closed and its launch's folder gone (at
+/// the close or at the next start), is told of no cut turn when it opens again: what its hooks
+/// said is kept past the folder (m-22656). A resumed launch's turn the same, at the third
+/// opening.
+#[test]
+fn a_finished_turn_whose_launch_folder_went_is_told_as_no_cut() {
+    for at_a_start in [false, true] {
+        let (c, home, project, chief, _pastes) = fresh_chief();
+        c.note_from_consensflow(project, "chief", "Look at the board.");
+        run(&c, 8);
+        let first = latest_events(&c);
+        let pasted = pastes_of_last(&c);
+        home.first_message(&pasted);
+        home.say(1, "Done.");
+        home.hook("Stop", &pasted);
+        run(&c, 6);
+        c.close_project(project).unwrap();
+        c.exit("chief");
+        gone_with_its_window(&home, &first, at_a_start);
+        c.resume_project(project).unwrap();
+        run(&c, 8);
+        assert_eq!(
+            cut_notes(&c, chief),
+            0,
+            "second opening, at a start: {at_a_start}"
+        );
+        // The second launch's mark made the first's turns history: what was kept of them went.
+        let kept = |events: &Path| {
+            let launch = events.parent().unwrap().file_name().unwrap().to_owned();
+            home.path()
+                .join("integrations/agy-kept")
+                .join(format!("{}.jsonl", launch.to_str().unwrap()))
+        };
+        assert!(!kept(&first).exists(), "at a start: {at_a_start}");
+        // The resumed launch's own turn, ended on its Stop, then closed and gone.
+        let second = latest_events(&c);
+        c.note_from_consensflow(project, "chief", "The next step.");
+        run(&c, 8);
+        let pasted = pastes_of_last(&c);
+        home.user(2, &pasted);
+        append(
+            &second,
+            &json!({"event": "PreInvocation", "payload": {"conversationId": SID,
+                "transcriptPath": home.transcript, "lastUserInput": pasted,
+                "hookEventName": "PreInvocation", "initialNumSteps": 3}}),
+        );
+        home.say(3, "Done again.");
+        append(
+            &second,
+            &json!({"event": "Stop", "payload": {"conversationId": SID,
+                "transcriptPath": home.transcript, "lastUserInput": pasted,
+                "hookEventName": "Stop", "fullyIdle": true, "continuationActive": false}}),
+        );
+        run(&c, 6);
+        c.close_project(project).unwrap();
+        c.exit("chief");
+        gone_with_its_window(&home, &second, at_a_start);
+        c.resume_project(project).unwrap();
+        run(&c, 8);
+        assert_eq!(
+            cut_notes(&c, chief),
+            0,
+            "third opening, at a start: {at_a_start}"
+        );
+        assert!(
+            !kept(&second).exists(),
+            "the third launch's mark forgot the second's"
+        );
+        assert_eq!(
+            c.dispatcher.activity(chief).state,
+            cf_engine::ActivityState::Idle
+        );
+    }
+}
+
+/// A chief whose turn had begun and had no Stop when its window went (a quit or a crash), its
+/// launch's folder swept at the next start, is told its turn was cut, once.
+#[test]
+fn a_turn_cut_with_its_window_is_still_told_after_its_launch_folder_went() {
+    for at_a_start in [false, true] {
+        let (c, home, project, chief, _pastes) = fresh_chief();
+        c.note_from_consensflow(project, "chief", "Look at the board.");
+        run(&c, 8);
+        let first = latest_events(&c);
+        let pasted = pastes_of_last(&c);
+        home.first_message(&pasted);
+        home.say(1, "Looking.");
+        run(&c, 6);
+        c.close_project(project).unwrap();
+        c.exit("chief");
+        gone_with_its_window(&home, &first, at_a_start);
+        c.resume_project(project).unwrap();
+        run(&c, 8);
+        assert_eq!(cut_notes(&c, chief), 1, "at a start: {at_a_start}");
+    }
+}
+
+/// The last text pasted into a window.
+fn pastes_of_last(c: &Context) -> String {
+    c.host
+        .requests()
+        .into_iter()
+        .rev()
+        .find(|(op, _)| op == "pane.write_paste")
+        .map(|(_, body)| body["body"].as_str().unwrap().to_owned())
+        .expect("a paste")
 }
 
 /// The events file of the chief's latest launch.
@@ -2578,9 +2721,10 @@ fn a_resumed_chief_is_at_rest_at_once_and_its_queued_message_is_pasted_once() {
     let events = latest_events(&c);
     let mark: Value =
         serde_json::from_str(fs::read_to_string(&events).unwrap().lines().next().unwrap()).unwrap();
+    let at = mark["resumed"]["at"].as_u64().expect("when it was written");
     assert_eq!(
         mark,
-        json!({"event": "Resumed", "resumed": {"conversation": SID, "steps": 2}})
+        json!({"event": "Resumed", "resumed": {"conversation": SID, "steps": 2, "at": at}})
     );
     assert_eq!(
         c.dispatcher.activity(chief).state,
@@ -2616,7 +2760,8 @@ fn a_message_pasted_into_a_resumed_window_that_opened_another_conversation_is_fo
     assert_eq!(copies_of(&pastes, note.id), 1);
     let pasted = pastes.borrow().last().unwrap().clone();
     const OTHER: &str = "00000000-0000-4000-8000-000000000063";
-    let other = home.path().join("other-transcript.jsonl");
+    let other = brain(home.path(), OTHER);
+    fs::create_dir_all(other.parent().unwrap()).unwrap();
     append(
         &other,
         &json!({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT",
@@ -2643,6 +2788,11 @@ fn a_message_pasted_into_a_resumed_window_that_opened_another_conversation_is_fo
     );
     run(&c, 8);
     assert_eq!(copies_of(&pastes, note.id), 1, "never pasted again");
+    assert_eq!(
+        c.message(note.id).state,
+        "delivered",
+        "proven in the conversation it was followed to"
+    );
     assert_eq!(
         c.dispatcher.activity(chief).state,
         cf_engine::ActivityState::Idle

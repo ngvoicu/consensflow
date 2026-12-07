@@ -25090,6 +25090,8 @@ test('LEAD-02 the leads screens, shot', async ({ page }) => {
   if (before) {
     await leadShot(fresh.dialog.getByRole('group', { name: 'Staff', exact: true }), 'new-project-leads')
   } else {
+    // The Leads group shows under "A chief and leads" alone, not the default "A chief".
+    await fresh.dialog.getByRole('radio', { name: 'A chief and leads' }).check()
     const section = fresh.dialog.getByRole('group', { name: 'Leads', exact: true })
     await section.getByRole('button', { name: 'Add lead' }).click()
     const dialog = page.getByRole('dialog', { name: 'Add a lead' })

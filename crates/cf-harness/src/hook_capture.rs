@@ -38,6 +38,12 @@ pub fn event_hook(
     let (file, event) = (file?, event?);
     let mut payload = String::new();
     input.take(MOST_BYTES).read_to_string(&mut payload).ok();
+    // Only into its launch's own folder as it is, and never through a link: a hook that runs
+    // late, after its window closed and its folder went, writes and makes nothing (T-2617), and
+    // a folder or an events file that is a link is no launch's (T-2628, 9).
+    if !own_launch_folder(file) {
+        return None;
+    }
     mend(file, &payload);
     let written = OpenOptions::new().create(true).append(true).open(file);
     if let Ok(mut written) = written {
@@ -50,7 +56,9 @@ pub fn event_hook(
 /// agy's working folder made again where it went with an earlier launch (T-2585), for an event
 /// whose payload has a `cwd`, before the line is written. The launches' folder is the events
 /// file's own grandparent (`<config root>/integrations/agy/<launch>/events.jsonl`), so the hook
-/// asks no environment.
+/// asks no environment. Never the hook's own launch's folder: that one is there while its window
+/// is, and one made again between a close and this would be a launch forgotten made again
+/// (T-2628, 9).
 fn mend(file: &Path, payload: &str) {
     let Ok(payload) = serde_json::from_str::<Value>(payload.trim()) else {
         return;
@@ -61,7 +69,24 @@ fn mend(file: &Path, payload: &str) {
     let Some(launches) = file.parent().and_then(Path::parent) else {
         return;
     };
-    mend_working_folder(launches, Path::new(cwd), cfg!(windows));
+    let own = file
+        .parent()
+        .and_then(Path::file_name)
+        .map(|own| own.to_string_lossy().into_owned());
+    mend_working_folder(launches, Path::new(cwd), cfg!(windows), own.as_deref());
+}
+
+/// Whether `file`, an events file, is in a launch's folder that is a folder and no link, and is
+/// itself no link nor anything but a file where it is there.
+fn own_launch_folder(file: &Path) -> bool {
+    let folder = file
+        .parent()
+        .is_some_and(|folder| fs::symlink_metadata(folder).is_ok_and(|found| found.is_dir()));
+    let events = match fs::symlink_metadata(file) {
+        Ok(found) => found.file_type().is_file(),
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    };
+    folder && events
 }
 
 /// The name of a launch's own folder that agy works in (`integrations/agy/<launch>/role`).
@@ -148,11 +173,19 @@ fn make_one(folder: &Path) -> bool {
 /// agy launches' folder `launches` and it is gone, it is made again, empty and owner-only, so
 /// that agy's commands run. No other path is ever made: the launches' folder is never made, the
 /// launch's own only where it is gone, and nothing through a link (T-2585).
-fn mend_working_folder(launches: &Path, cwd: &Path, windows: bool) -> Option<PathBuf> {
+fn mend_working_folder(
+    launches: &Path,
+    cwd: &Path,
+    windows: bool,
+    own: Option<&str>,
+) -> Option<PathBuf> {
     if !named_launches(launches, windows) {
         return None;
     }
     let launch = launch_of_role(launches, cwd, windows)?;
+    if own.is_some_and(|own| own.eq_ignore_ascii_case(launch.as_str())) {
+        return None;
+    }
     if !launches.is_dir() {
         return None;
     }
