@@ -593,15 +593,8 @@ runs = ["agy-dispatcher"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/deliveries.rs"
-find = '''            && self
-                .seams
-                .ledger
-                .borrow()
-                .handed_once(message)
-                .unwrap_or(false)
-'''
-replace = '''            && false
-'''
+find = '''        if once && (noted || handed_here) {'''
+replace = '''        if once && false {'''
 
 [[plant]]
 name = "agy reader: a hand-over of a window that is handed a message once is not noted"
@@ -611,13 +604,13 @@ runs = ["agy-dispatcher"]
 [[plant.edit]]
 file = "crates/cf-engine/src/deliveries.rs"
 find = '''
-                .note_handed_once(
-                    message,
-                    matches!(handed, Ok(Admission::Admitted { .. })),'''
+            let noted = self.seams.ledger.borrow_mut().note_handed_once(
+                message,
+                matches!(handed, Ok(Admission::Admitted { .. })),'''
 replace = '''
-                .note_handed_once(
-                    i64::MAX,
-                    matches!(handed, Ok(Admission::Admitted { .. })),'''
+            let noted = self.seams.ledger.borrow_mut().note_handed_once(
+                i64::MAX,
+                matches!(handed, Ok(Admission::Admitted { .. })),'''
 
 [[plant]]
 name = "agy reader: an unreadable record holds the no-receipt note back"
@@ -780,8 +773,8 @@ runs = ["agy-window"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/window.rs"
-find = '''    footer.is_some_and(|at| !screen[at + 1..].iter().any(|line| of_a_dialog(line)))'''
-replace = '''    footer.is_some()'''
+find = '''    (!screen[footer + 1..].iter().any(|line| of_a_dialog(line))).then(|| &screen[footer])'''
+replace = '''    Some(&screen[footer])'''
 
 [[plant]]
 name = "agy reader: agy is not handed the project's folder"
@@ -814,8 +807,8 @@ runs = ["agy-window"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/window.rs"
-find = '''    footer.is_some_and(|at| !screen[at + 1..].iter().any(|line| of_a_dialog(line)))'''
-replace = '''    footer.is_some_and(|at| screen[at + 1..].iter().all(|line| line.trim().is_empty()))'''
+find = '''    (!screen[footer + 1..].iter().any(|line| of_a_dialog(line))).then(|| &screen[footer])'''
+replace = '''    (screen[footer + 1..].iter().all(|line| line.trim().is_empty())).then(|| &screen[footer])'''
 
 [[plant]]
 name = "agy reader: a dialog drawn under its box's footer lets a fresh window's first paste go"

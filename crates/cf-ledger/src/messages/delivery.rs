@@ -551,6 +551,14 @@ pub(crate) fn admit(
         {
             return Ok(HandOver::PauseChanged);
         }
+        // Nothing of it handed over yet, and read whole by its recipient while its adapter
+        // waited (agy reads its transcript): that read receives it, and nothing goes in (T-2644).
+        if !again
+            && unhanded(store, message_id)?
+            && received_unless_handed(store, message_id)? == Owed::Read
+        {
+            return Ok(HandOver::Withdrawn);
+        }
         let at = store.at();
         store.db.execute(
             "UPDATE message SET handed_at = ?1
@@ -1100,6 +1108,89 @@ pub(crate) fn paste_into(
             [conversation_id, message_id],
         )?;
         Ok(())
+    })
+}
+
+/// Where a message owed to its window as its first stands ([`handed_to_nobody`],
+/// [`owed_unless_read`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Owed {
+    /// On its way still, and owed: the window is to be given it.
+    Still,
+    /// Served whole to its recipient while nothing of it was written (a read its kind is
+    /// received by): it is `read`, and the window is given nothing.
+    Read,
+    /// On its way no more (cancelled, failed, withdrawn meanwhile): nothing waits.
+    Gone,
+}
+
+/// Message `message_id`, on its way and owed still, was turned away by its window with nothing
+/// written (the pane host's gate, its harness at work, a refusal): its hand-over did not begin,
+/// so it is handed to nobody (`handed_at`, and the rows it carries), and went into no
+/// conversation (`pasted_into`), until the next hand-over admits it again (m-22651: a first
+/// message the host turned back kept both, and was counted and waited for as handed over). A
+/// read its recipient made of it whole meanwhile receives it, as one does a message given back
+/// (`retry_delivery`); one on its way no more is left as it is (T-2639).
+pub(crate) fn handed_to_nobody(store: &mut Store, message_id: i64) -> Result<Owed, LedgerError> {
+    store.write(|store| {
+        let changed = store.db.execute(
+            "UPDATE message SET handed_at = NULL, pasted_into = NULL
+             WHERE id = ? AND state = 'delivering'",
+            [message_id],
+        )?;
+        if changed == 0 {
+            return Ok(Owed::Gone);
+        }
+        store.db.execute(
+            "UPDATE message SET handed_at = NULL WHERE carried_by = ? AND state = 'queued'",
+            [message_id],
+        )?;
+        received_unless_handed(store, message_id)
+    })
+}
+
+/// Message `message_id`, owed to its window as its first and not handed over yet (no `handed_at`),
+/// as its next paste is about to be made: a read its recipient made of it whole since receives it,
+/// and nothing is to be pasted (T-2639: a resumed chief's cut note read while its window turned
+/// pastes back was pasted once the window took them). Left as it is otherwise.
+pub(crate) fn owed_unless_read(store: &mut Store, message_id: i64) -> Result<Owed, LedgerError> {
+    store.write(|store| {
+        let unhanded = store
+            .db
+            .query_row(
+                "SELECT handed_at IS NULL FROM message WHERE id = ? AND state = 'delivering'",
+                [message_id],
+                |row| row.get::<_, bool>(0),
+            )
+            .optional()?;
+        match unhanded {
+            None => Ok(Owed::Gone),
+            Some(false) => Ok(Owed::Still),
+            Some(true) => received_unless_handed(store, message_id),
+        }
+    })
+}
+
+/// Whether message `message_id` has no hand-over mark (`handed_at`).
+fn unhanded(store: &Store, message_id: i64) -> Result<bool, LedgerError> {
+    Ok(store
+        .db
+        .prepare("SELECT 1 FROM message WHERE id = ? AND handed_at IS NULL")?
+        .exists([message_id])?)
+}
+
+/// [`Owed::Read`] where message `message_id`, on its way with nothing of it handed over, was
+/// served whole to its recipient by a read its kind is received by, and is now received by it;
+/// [`Owed::Still`] otherwise. One its window was ever handed (`handed_once`) is left to its
+/// window's record and its hold.
+fn received_unless_handed(store: &mut Store, message_id: i64) -> Result<Owed, LedgerError> {
+    if handed_once(store, message_id)? {
+        return Ok(Owed::Still);
+    }
+    Ok(if settle_when_given_up(store, message_id)? {
+        Owed::Read
+    } else {
+        Owed::Still
     })
 }
 

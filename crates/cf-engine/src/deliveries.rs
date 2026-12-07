@@ -18,7 +18,7 @@ use cf_harness::PasteLicence;
 use cf_ledger::model::MAX_BODY;
 use cf_ledger::{
     is_told, reopen_or_accept, resumed_in_vain, waiting_for_the_reopen, GivenUp, HandOver,
-    MessageView, NewNote, ParticipantView, ProjectView, TaskView,
+    MessageView, NewNote, Owed, ParticipantView, ProjectView, TaskView,
 };
 use cf_proto::panes::{HumanInput, PasteReport};
 use cf_proto::trace::WindowEvent;
@@ -40,7 +40,7 @@ use crate::shown::{after_words, words_key, Evidence, Paste, Shown};
 /// fill a note's whole room.
 const CUT_SHORT: &str = "\n… (cut short: a note holds no more)";
 
-/// How a paste went, and the look that licensed it: kept in memory with its delivery, for the
+/// How a paste went, and what the look that licensed it saw: kept in memory with its delivery, for the
 /// one look at the window made when the record is late (`arrival`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Pasted {
@@ -48,8 +48,6 @@ pub(crate) struct Pasted {
     pub(crate) report: Option<PasteReport>,
     /// What the screen showed of the box at the look that licensed the paste.
     pub(crate) seen: Option<String>,
-    /// Whether that look showed the window's input box, where its harness reads one.
-    pub(crate) box_shown: Option<bool>,
 }
 
 /// The one message on its way into a window.
@@ -1006,10 +1004,11 @@ impl Dispatcher {
                 Some(Pasted {
                     report: *paste,
                     seen: latest.as_ref().map(|look| look.at().seen),
-                    box_shown,
                 })
             }
-            _ => None,
+            Admission::Refused { .. } | Admission::Busy { .. } | Admission::LookAgain { .. } => {
+                None
+            }
         };
         delivering.session = session;
         if let Admission::Refused { reason } = &outcome {
@@ -1198,6 +1197,17 @@ impl Dispatcher {
             part.unsent = false;
             part.unproven = false;
         }
+        // Served whole to its recipient while nothing of it was written (its window turned its
+        // paste back, T-2639): the read receives it, and the window is given nothing.
+        let owed = self
+            .seams
+            .ledger
+            .borrow_mut()
+            .owed_unless_read(first.message)?;
+        if owed != Owed::Still {
+            self.owe_nothing(record, first.message);
+            return Ok(());
+        }
         // The rest the window was seen at came before the turn this message begins, as
         // every monitor of that turn will (`deliver`).
         record.held.borrow_mut().rests.pasted();
@@ -1215,7 +1225,7 @@ impl Dispatcher {
         let awaiting_report = AwaitingBriefReport::new(record, &pane, first.message);
         let licence = self.first_licence(record, &window, &pane);
         // The look that licensed this first paste, kept for the one look made if its record is
-        // late (`boxShown`, `boxChanged`).
+        // late (`boxChanged`).
         let licensing = record.delivery.borrow().looked.clone();
         let handed = self
             .hand_over(
@@ -1234,12 +1244,16 @@ impl Dispatcher {
             .as_ref()
             .is_some_and(|(_, _, reported)| *reported);
         drop(awaiting_report);
-        let outcome = match handed {
-            Ok(admission) => admission,
-            // An adapter that failed never handed it over, and its error must show.
-            Err(error) => Admission::Refused {
-                reason: format!("the delivery failed: {error}"),
-            },
+        // An adapter that failed says nothing of what it wrote: its error must show, and the
+        // hand-over's marks are left as they are.
+        let (outcome, failed) = match handed {
+            Ok(admission) => (admission, false),
+            Err(error) => (
+                Admission::Refused {
+                    reason: format!("the delivery failed: {error}"),
+                },
+                true,
+            ),
         };
         if let Some(cause) = admitting.report_failed.borrow_mut().take() {
             return Err(cause);
@@ -1251,28 +1265,67 @@ impl Dispatcher {
         // for the Resume, or goes again without what was withdrawn of its paste. One
         // withdrawn itself stays so.
         if let Some(failed) = admitting.turned_away() {
-            let mut part = record.delivery.borrow_mut();
-            if part
-                .delivering
-                .as_ref()
-                .is_some_and(|delivering| delivering.message == first.message)
-            {
-                part.delivering = None;
-            }
-            drop(part);
+            self.owe_nothing(record, first.message);
             self.give_back(first.message, admitting.because())?;
             return failed.map_or(Ok(()), Err);
         }
-        if let Admission::Refused { reason } = &outcome {
-            self.not_ready(record, first.message, &format!("it refused it: {reason}"));
-            let reason = format!("its window refused its first message: {reason}");
-            return self.held_once(record, first.message, &reason).await;
-        }
-        // Refused for being at work (Pi's extension, D9): nothing went in, so it is owed
-        // still, and goes at a later ready look (Calliope's P3 on T-919).
-        if let Admission::Busy { reason } = &outcome {
-            let reason =
-                format!("its harness refused its first message for being at work: {reason}");
+        // Every answer is read here, and none falls through to the hand-over below by being
+        // left out: a refusal taken for a hand-over waits in a record that can never show it
+        // (m-22651, `LookAgain`). Turned away with nothing written, the message is owed still,
+        // handed to nobody till a later ready look admits it again, and held for its window's
+        // reason, which says no word of the message.
+        let (turned_away, not_ready) = match &outcome {
+            Admission::Admitted { .. } | Admission::Uncertain { .. } => (None, None),
+            Admission::Refused { reason } => (
+                Some(format!("its window refused its first message: {reason}")),
+                Some(format!("it refused it: {reason}")),
+            ),
+            // Refused for being at work (Pi's extension, D9): it goes at a later ready look
+            // (Calliope's P3 on T-919).
+            Admission::Busy { reason } => (
+                Some(format!(
+                    "its harness refused its first message for being at work: {reason}"
+                )),
+                None,
+            ),
+            // The look that licensed the paste was no longer true where the host wrote (the box
+            // changed, output was pending, or the human typed): it goes at the next look, as a
+            // later message does (`deliver`).
+            Admission::LookAgain { reason } => {
+                let why = format!("{CHANGED_AS_HANDED_OVER}: {reason}");
+                (
+                    Some(format!(
+                        "the window is not ready for its first message: {why}"
+                    )),
+                    Some(why),
+                )
+            }
+        };
+        if let Some(reason) = turned_away {
+            // Nothing written: handed to nobody, and read where its recipient read it whole
+            // meanwhile. One on its way no more (cancelled while the host answered) waits for
+            // nothing, and is said to wait nowhere (T-2639).
+            let owed = if failed {
+                // Its marks are kept; one cancelled while the adapter ran waits for nothing.
+                let found = self.seams.ledger.borrow().message(first.message)?;
+                if found.is_some_and(|found| found.state == "delivering") {
+                    Owed::Still
+                } else {
+                    Owed::Gone
+                }
+            } else {
+                self.seams
+                    .ledger
+                    .borrow_mut()
+                    .handed_to_nobody(first.message)?
+            };
+            if owed != Owed::Still {
+                self.owe_nothing(record, first.message);
+                return Ok(());
+            }
+            if let Some(why) = not_ready {
+                self.not_ready(record, first.message, &why);
+            }
             return self.held_once(record, first.message, &reason).await;
         }
         if !reported
@@ -1305,10 +1358,11 @@ impl Dispatcher {
                     Some(Pasted {
                         report: *paste,
                         seen: licensing.as_ref().map(|look| look.at().seen),
-                        box_shown: licensing.as_ref().and_then(|look| window.shows_box(look)),
                     })
                 }
-                _ => None,
+                Admission::Refused { .. }
+                | Admission::Busy { .. }
+                | Admission::LookAgain { .. } => None,
             };
         }
         self.changed();
@@ -1327,6 +1381,35 @@ impl Dispatcher {
         {
             delivering.not_ready = Some(why.to_owned());
         }
+    }
+
+    /// `message`, the window's first, is owed it no more (read, or on its way no more): nothing
+    /// of it is on its way into the window, and nothing holds it.
+    fn owe_nothing(&self, record: &Record, message: i64) {
+        {
+            let mut part = record.delivery.borrow_mut();
+            let delivering = part
+                .delivering
+                .as_ref()
+                .is_some_and(|delivering| delivering.message == message);
+            let held = part
+                .held
+                .as_ref()
+                .is_some_and(|held| held.message == message);
+            if delivering {
+                part.delivering = None;
+            }
+            // The wait its window's readiness said for it goes with it, as at a change of the
+            // queue's head (`dispatcher`), which a hold cleared here never reaches (T-2644).
+            if held || delivering {
+                part.held = None;
+                part.for_human = None;
+                part.unsent = false;
+                part.unproven = false;
+                part.settling_since = None;
+            }
+        }
+        self.changed();
     }
 
     /// The launch's first message the window is owed, and the text it goes in as.
@@ -1403,14 +1486,26 @@ impl Dispatcher {
         message: i64,
     ) -> Result<Admission, String> {
         let once = window.sent_once();
-        if once
-            && self
+        let noted = self
+            .seams
+            .ledger
+            .borrow()
+            .handed_once(message)
+            .unwrap_or(false);
+        // Handed over by this process though the ledger failed to note it (T-2644): it is not
+        // handed again, and the note is written now if the ledger writes again.
+        let handed_here = self.handed_into.borrow().contains_key(&message);
+        if once && !noted && handed_here {
+            let renoted = self
                 .seams
                 .ledger
-                .borrow()
-                .handed_once(message)
-                .unwrap_or(false)
-        {
+                .borrow_mut()
+                .note_handed_once(message, false, None);
+            if let Err(cause) = renoted {
+                self.write_down(&EngineError::from(cause));
+            }
+        }
+        if once && (noted || handed_here) {
             // A hand-over into a window its recipient has no more (an earlier process's, or a
             // pane that ended) can write nothing more there: it is over, as the host's answer
             // would say (T-2587). One into this same pane is left as it is.
@@ -1458,7 +1553,10 @@ impl Dispatcher {
         // pasted into, beside the ledger's note of the hand-over.
         let paste = match &handed {
             Ok(Admission::Admitted { paste, .. } | Admission::Uncertain { paste, .. }) => *paste,
-            _ => None,
+            Ok(
+                Admission::Refused { .. } | Admission::Busy { .. } | Admission::LookAgain { .. },
+            )
+            | Err(_) => None,
         };
         if let (Some(paste), Some(record)) = (paste, self.record_of_pane(pane)) {
             let _ = self.trace_window(&record, WindowEvent::Pasted { message, paste });
@@ -1469,15 +1567,18 @@ impl Dispatcher {
                 Ok(Admission::Admitted { .. } | Admission::Uncertain { .. })
             )
         {
-            self.seams
-                .ledger
-                .borrow_mut()
-                .note_handed_once(
-                    message,
-                    matches!(handed, Ok(Admission::Admitted { .. })),
-                    paste.as_ref(),
-                )
-                .map_err(|error| error.to_string())?;
+            // What the host did stands, whatever comes of the ledger's note of it: a note that
+            // failed is written down, and the hand-over is still the host's answer (T-2639: taken
+            // for a refusal, a one-shot window's first message was handed to nobody, and its
+            // window was pasted it a second time).
+            let noted = self.seams.ledger.borrow_mut().note_handed_once(
+                message,
+                matches!(handed, Ok(Admission::Admitted { .. })),
+                paste.as_ref(),
+            );
+            if let Err(cause) = noted {
+                self.write_down(&EngineError::from(cause));
+            }
             self.handed_into.borrow_mut().insert(message, pane.clone());
             if let Ok(Admission::Uncertain { reason, .. }) = &handed {
                 self.seams.log.warn(&format!(

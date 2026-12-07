@@ -1019,7 +1019,8 @@ impl Dispatcher {
         let Some(pasted) = &delivering.pasted else {
             return;
         };
-        let pane = record.window.borrow().pane.clone();
+        let (window, pane) = self.window_of(record);
+        let asked = self.now();
         let snapshot = match &pane {
             Some(pane) => returning(
                 self.seams
@@ -1050,6 +1051,21 @@ impl Dispatcher {
             .and_then(Value::as_str)
             .zip(pasted.seen.as_deref())
             .map(|(now, then)| now != then);
+        // Whether the box shows on the screen this look reads, not on the one that licensed the
+        // paste (T-2630: that one's was copied here): none where this look is no look of it (no
+        // answer, a host behind its output, an older host's), where it was answered after a stall
+        // (it says what the window did, as `look_recorded` reads it), or where the window it was
+        // asked of is not the one there now (closed, or replaced: T-2639). A wall clock stepped
+        // back while it was asked leaves its time unknown, and it is no fresh look (T-2644).
+        let fresh = (0..=SLOW_READ_MS).contains(&(self.now() - asked))
+            && pane.is_some()
+            && record.window.borrow().pane == pane;
+        let box_shown = snapshot
+            .as_ref()
+            .filter(|_| fresh)
+            .and_then(|snapshot| Look::of(snapshot).ok())
+            .zip(window)
+            .and_then(|(look, window)| window.shows_box(&look));
         let _ = self.trace_window(
             record,
             WindowEvent::Unseen {
@@ -1059,7 +1075,7 @@ impl Dispatcher {
                 screen_quiet_ms: count("screenQuietMs"),
                 paste_quiet_ms: count("pasteQuietMs"),
                 box_changed,
-                box_shown: pasted.box_shown,
+                box_shown,
             },
         );
         let since = match printed_since {
