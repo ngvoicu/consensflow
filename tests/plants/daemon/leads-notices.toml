@@ -14,8 +14,8 @@ meant = "a_task_stranded_by_a_cancelled_prerequisite_tells_its_own_decider"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_notices::"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/tasks/finishing.rs"
-find = "        Ok(decider) => decider.handle,\n        Err(refused)"
-replace = "        Ok(_) => \"chief\".to_owned(),\n        Err(refused)"
+find = "    let decider = crate::actor::decider_of(store, &task)?.handle;\n"
+replace = "    let decider = { crate::actor::decider_of(store, &task)?; \"chief\".to_owned() };\n"
 
 [[plant]]
 name = "leads notices: a stranded task tells its requester, not its decider"
@@ -23,8 +23,8 @@ meant = "a_task_stranded_by_a_cancelled_prerequisite_tells_its_own_decider"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_notices::"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/tasks/finishing.rs"
-find = "        Ok(decider) => decider.handle,\n        Err(refused)"
-replace = "        Ok(_) => store.participant_row(task.requester_id)?.handle,\n        Err(refused)"
+find = "    let decider = crate::actor::decider_of(store, &task)?.handle;\n"
+replace = "    let decider = store.participant_row(task.requester_id)?.handle;\n"
 
 [[plant]]
 name = "leads notices: an unproven arrival for a lead's own window is told to the chief"
@@ -41,8 +41,8 @@ meant = "a_resume_that_fails_for_a_leads_task_tells_the_lead_alone"
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_notices::"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/stalls.rs"
-find = "            .filter(|decider| *decider != task.requester)\n"
-replace = "            .map(|_| \"chief\".to_owned())\n            .filter(|decider| *decider != task.requester)\n"
+find = "        let decider = self.decider_handle(project, task.number)?;\n        if decider != task.requester {\n"
+replace = "        let decider = { self.decider_handle(project, task.number)?; \"chief\".to_owned() };\n        if decider != task.requester {\n"
 
 [[plant]]
 name = "leads notices: the engine's decider of every task is the chief"
@@ -50,8 +50,8 @@ meant = "resume_words_that_wait_on_a_leads_task_are_told_to_the_lead_and_not_the
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_notices::"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/stalls.rs"
-find = "            Ok(decider) => Ok(Some(decider)),\n"
-replace = "            Ok(_) => Ok(Some(\"chief\".to_owned())),\n"
+find = "            .task_decider(project.id, Some(number))?)\n"
+replace = "            .task_decider(project.id, Some(number))\n            .map(|_| \"chief\".to_owned())?)\n"
 
 [[plant]]
 name = "leads notices: resume words that wait are told to the chief"

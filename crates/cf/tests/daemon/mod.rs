@@ -134,12 +134,13 @@ impl Root {
             .create_project(&NewProject {
                 directory: workspace.to_string_lossy().into_owned(),
                 name: "app".to_owned(),
-                chief: NewChief {
+                chief: Some(NewChief {
                     harness: harness.to_owned(),
                     model: model.map(str::to_owned),
                     effort: None,
                     model_name: None,
-                },
+                }),
+                leads: Vec::new(),
                 staff: vec![NewMember {
                     model: None,
                     effort: None,

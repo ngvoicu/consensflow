@@ -1358,12 +1358,13 @@ async fn window_generation_refuses_conflicting_brief_projects_without_writing() 
                 .create_project(&cf_ledger::NewProject {
                     directory: "/work/generation-other".into(),
                     name: "generation-other".into(),
-                    chief: cf_ledger::NewChief {
+                    chief: Some(cf_ledger::NewChief {
                         harness: "claude-code".into(),
                         model: Some("mybuilder".into()),
                         effort: None,
                         model_name: None,
-                    },
+                    }),
+                    leads: Vec::new(),
                     staff: vec![cf_ledger::NewMember {
                         model: Some("mybuilder".into()),
                         effort: None,

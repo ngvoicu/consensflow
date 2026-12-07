@@ -127,12 +127,13 @@ async fn a_message_of_another_project_is_none_of_this_one_s_even_for_a_handle_th
         .create_project(&cf_ledger::NewProject {
             directory: "/work/other".to_owned(),
             name: "other".to_owned(),
-            chief: cf_ledger::NewChief {
+            chief: Some(cf_ledger::NewChief {
                 harness: "claude-code".to_owned(),
                 model: Some("mybuilder".to_owned()),
                 effort: None,
                 model_name: None,
-            },
+            }),
+            leads: Vec::new(),
             staff: Vec::new(),
             gate: false,
             wake_up: None,

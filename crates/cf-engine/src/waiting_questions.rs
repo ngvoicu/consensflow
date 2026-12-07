@@ -59,8 +59,7 @@ impl Dispatcher {
             // A recipient that no longer decides the task of an open question it holds is
             // offered no move on it. A closed question's wait is the decider's already.
             let others = match wait.held_task {
-                Some(number) => self
-                    .decider_handle(project, number)?
+                Some(number) => Some(self.decider_handle(project, number)?)
                     .filter(|decider| *decider != wait.recipient)
                     .map(|decider| (number, decider)),
                 None => None,

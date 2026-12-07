@@ -20,6 +20,17 @@ impl Ledger {
         projects::create_project(&mut self.store, request)
     }
 
+    /// The person adds a chief to a project with none, with its own-hands switch where it is
+    /// said: refused `chief-exists` where the project has one.
+    pub fn add_chief(
+        &mut self,
+        project: i64,
+        chief: &crate::NewChief,
+        own_hands: Option<bool>,
+    ) -> Result<crate::ParticipantView, LedgerError> {
+        projects::add_chief(&mut self.store, project, chief, own_hands)
+    }
+
     /// A project and the participants still in it; none for an id no project has.
     pub fn project(&self, id: i64) -> Result<Option<ProjectView>, LedgerError> {
         projects::project(&self.store, id)

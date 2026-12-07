@@ -16,12 +16,13 @@ fn project() -> NewProject {
     NewProject {
         directory: "/work/app".into(),
         name: "app".into(),
-        chief: NewChief {
+        chief: Some(NewChief {
             harness: "claude-code".into(),
             model: None,
             effort: None,
             model_name: None,
-        },
+        }),
+        leads: Vec::new(),
         staff: Vec::new(),
         gate: false,
         wake_up: None,

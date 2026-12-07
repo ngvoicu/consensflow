@@ -32,12 +32,13 @@ fn world() -> (tempfile::TempDir, Ledger, i64) {
         .create_project(&NewProject {
             directory: "/work/app".into(),
             name: "app".into(),
-            chief: NewChief {
+            chief: Some(NewChief {
                 harness: "claude-code".into(),
                 model: Some("apollo".into()),
                 effort: None,
                 model_name: None,
-            },
+            }),
+            leads: Vec::new(),
             staff: vec![
                 member("zeus", "advisor", "critical"),
                 member("diana", "worker", "standard"),

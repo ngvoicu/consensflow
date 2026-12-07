@@ -15,12 +15,13 @@ fn project(ledger: &mut Ledger) -> ProjectView {
         .create_project_overflowing(&NewProject {
             directory: "/work/words".into(),
             name: "words".into(),
-            chief: NewChief {
+            chief: Some(NewChief {
                 harness: "codex".into(),
                 model: None,
                 effort: None,
                 model_name: None,
-            },
+            }),
+            leads: Vec::new(),
             staff: vec![NewMember {
                 harness: "pi".into(),
                 model: Some("claude-fable-5-2".into()),
@@ -247,12 +248,13 @@ fn two_members(ledger: &mut Ledger) -> (ProjectView, i64, i64) {
         .create_project_overflowing(&NewProject {
             directory: "/work/words2".into(),
             name: "words2".into(),
-            chief: NewChief {
+            chief: Some(NewChief {
                 harness: "codex".into(),
                 model: None,
                 effort: None,
                 model_name: None,
-            },
+            }),
+            leads: Vec::new(),
             staff: vec![member("low", "frontend"), member("xhigh", "tester")],
             gate: false,
             wake_up: None,

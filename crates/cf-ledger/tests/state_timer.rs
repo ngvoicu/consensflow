@@ -41,12 +41,13 @@ fn board_state_time_is_the_last_move_not_the_last_edit_and_survives_restart() {
         .create_project(&NewProject {
             directory: "/work/state-clock".into(),
             name: "clock".into(),
-            chief: NewChief {
+            chief: Some(NewChief {
                 harness: "claude-code".into(),
                 model: Some("apollo".into()),
                 effort: None,
                 model_name: None,
-            },
+            }),
+            leads: Vec::new(),
             staff: vec![NewMember {
                 model: None,
                 effort: None,
@@ -176,12 +177,13 @@ fn board_state_time_follows_named_creation_and_later_state_moves() {
         .create_project(&NewProject {
             directory: "/work/named-clock".into(),
             name: "clock".into(),
-            chief: NewChief {
+            chief: Some(NewChief {
                 harness: "claude-code".into(),
                 model: Some("apollo".into()),
                 effort: None,
                 model_name: None,
-            },
+            }),
+            leads: Vec::new(),
             staff: vec![NewMember {
                 model: None,
                 effort: None,
@@ -366,12 +368,13 @@ fn board_state_time_uses_the_initial_event_even_when_the_row_was_written_earlier
     let request = NewProject {
         directory: "/work/initial-clock".into(),
         name: "clock".into(),
-        chief: NewChief {
+        chief: Some(NewChief {
             harness: "claude-code".into(),
             model: Some("apollo".into()),
             effort: None,
             model_name: None,
-        },
+        }),
+        leads: Vec::new(),
         staff: vec![NewMember {
             model: None,
             effort: None,

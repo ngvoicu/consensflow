@@ -212,12 +212,8 @@ pub(crate) fn ask_fact(
                 ),
                 _ => refused,
             })?;
-        let decider = match crate::actor::decider_of(store, &task) {
-            Ok(decider) => Some(decider),
-            Err(refused) if refused.code() == Some("chief-gone") => None,
-            Err(failed) => return Err(failed),
-        };
-        if decider.as_ref().is_some_and(|decider| decider.id == asker.id) {
+        let decider = crate::actor::decider_of(store, &task)?;
+        if decider.id == asker.id {
             return Err(LedgerError::refused_with(
                 "ask-in-your-terminal",
                 "ask the human here in your terminal: they read and answer you there",
@@ -229,10 +225,13 @@ pub(crate) fn ask_fact(
             .map(|id| store.participant_row(id))
             .transpose()?;
         let closed = || {
-            let ask = decider.as_ref().map_or_else(
-                || "ask the person here".to_owned(),
-                |decider| format!("ask @{}", decider.handle),
-            );
+            // The person reads the board, not a window: where the task is the human's to decide
+            // (a project with no chief), the way on is the person here.
+            let ask = if decider.seat() == Seat::Human {
+                "ask the person here".to_owned()
+            } else {
+                format!("ask @{}", decider.handle)
+            };
             LedgerError::refused_with(
                 "no-window",
                 format!(

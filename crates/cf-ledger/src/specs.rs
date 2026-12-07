@@ -114,13 +114,14 @@ fn said(view: Option<&SpecsView>) -> Value {
 }
 
 /// Sets what the project says of specs, all three parts at once, and logs it
-/// where it changed.
+/// where it changed. A project with no chief is refused: specs are the chief's.
 pub(crate) fn set_specs(
     store: &mut Store,
     id: i64,
     change: &SpecsChange,
 ) -> Result<ProjectView, LedgerError> {
     store.write(|store| {
+        crate::actor::require_chief(store, id, "project specs need a chief")?;
         keep_specs(store, id, change)?;
         known_project(store, id)
     })

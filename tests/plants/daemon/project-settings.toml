@@ -218,7 +218,11 @@ find = '''        store.log(
             "project.created",
             json!({ "name": request.name, "directory": request.directory }),
         )?;
-        if request.own_hands {
+        for (handle, harness, scope, own_hands) in &made {
+            crate::leads::log_lead(store, id, handle, harness, scope, *own_hands)?;
+        }
+        // The chief's own hands are the chief's: with none, nothing reads them.
+        if request.own_hands && request.chief.is_some() {
             set_own_hands(store, id, true)?;
         }
         // Said as the project opens, kept and logged as if the human had said
@@ -241,7 +245,11 @@ replace = '''        if let Some(wake_up) = wake_up {
             "project.created",
             json!({ "name": request.name, "directory": request.directory }),
         )?;
-        if request.own_hands {
+        for (handle, harness, scope, own_hands) in &made {
+            crate::leads::log_lead(store, id, handle, harness, scope, *own_hands)?;
+        }
+        // The chief's own hands are the chief's: with none, nothing reads them.
+        if request.own_hands && request.chief.is_some() {
             set_own_hands(store, id, true)?;
         }
 '''

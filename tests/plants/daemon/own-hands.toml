@@ -94,8 +94,8 @@ runs = ["own-open-ledger"]
 
 [[plant.edit]]
 file = "crates/cf-ledger/src/projects.rs"
-find = '''        if request.own_hands {'''
-replace = '''        if false && request.own_hands {'''
+find = '''        if request.own_hands && request.chief.is_some() {'''
+replace = '''        if false && request.own_hands && request.chief.is_some() {'''
 
 [[plant]]
 name = "own hands creation: the page operation ignores the field"

@@ -52,8 +52,8 @@ meant = "a_stop_midway_is_told_once_to_the_person_and_the_decider_and_the_mark_c
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "a_stop_midway_is_told_once_to_the_person_and_the_decider_and_the_mark_cleared"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/copies/accept.rs"
-find = "        if let Some(decider) = decider.filter(|handle| handle != \"human\") {"
-replace = "        if let Some(decider) = decider.filter(|handle| handle == \"chief\") {"
+find = "        if decider.seat() != cf_proto::seat::Seat::Human {"
+replace = "        if decider.handle == \"chief\" {"
 
 [[plant]]
 name = "leads accept: a task under a feature is brought into the project's folder"

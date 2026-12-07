@@ -21,8 +21,8 @@ meant = "a_fact_to_a_closed_window_or_no_members_task_is_refused_and_nothing_is_
 runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--test", "lead_mail"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/messages/mail.rs"
-find = "        if decider.as_ref().is_some_and(|decider| decider.id == asker.id) {\n"
-replace = "        if decider.as_ref().is_some_and(|decider| decider.id == asker.id && false) {\n"
+find = "        if decider.id == asker.id {\n"
+replace = "        if decider.id == asker.id && false {\n"
 
 [[plant]]
 name = "leads mail: a fact meant for an earlier window goes to a later one"
@@ -122,3 +122,30 @@ runs = [["cargo", "test", "--offline", "-p", "cf-proto", "--lib", "fact_footer_t
 file = "crates/cf-proto/src/questions.rs"
 find = "then end this turn. Nothing else you write in this turn is read as your task's work or result; go on with the task in your next turn."
 replace = "then go on where you were."
+
+[[plant]]
+name = "leads mail: a fact refused in a project with no chief sends the person to a chief"
+meant = "a_fact_of_a_closed_window_on_the_humans_task_says_ask_the_person_here"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "no_chief::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/mail.rs"
+find = "            let ask = if decider.seat() == Seat::Human {\n"
+replace = "            let ask = if decider.seat() == Seat::Human && false {\n"
+
+[[plant]]
+name = "leads mail: a lead's @chief with no chief goes to the person"
+meant = "a_leads_mail_to_the_chief_is_refused_and_its_unnamed_mail_keeps_its_words"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--test", "no_chief"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/mail.rs"
+find = "                    \"SELECT id FROM participant WHERE project_id = ? AND role = 'chief'\n                       AND left_at IS NULL ORDER BY id DESC LIMIT 1\",\n"
+replace = "                    \"SELECT id FROM participant WHERE project_id = ? AND role IN ('chief', 'human')\n                       AND left_at IS NULL ORDER BY id DESC LIMIT 1\",\n"
+
+[[plant]]
+name = "leads mail: a lead's @chief with no chief goes to another lead"
+meant = "a_leads_mail_to_the_chief_is_refused_and_its_unnamed_mail_keeps_its_words"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--test", "no_chief"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/mail.rs"
+find = "                    \"SELECT id FROM participant WHERE project_id = ? AND role = 'chief'\n                       AND left_at IS NULL ORDER BY id DESC LIMIT 1\",\n"
+replace = "                    \"SELECT id FROM participant WHERE project_id = ? AND role IN ('chief', 'lead')\n                       AND left_at IS NULL ORDER BY id DESC LIMIT 1\",\n"

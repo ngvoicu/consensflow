@@ -244,7 +244,7 @@ fn project_json(request: &NewProject) -> Value {
     json!({
         "directory": request.directory,
         "name": request.name,
-        "chief": { "harness": request.chief.harness, "model": request.chief.model },
+        "chief": request.chief.as_ref().map(|chief| json!({ "harness": chief.harness, "model": chief.model })),
         "gate": request.gate,
         "staff": staff,
     })

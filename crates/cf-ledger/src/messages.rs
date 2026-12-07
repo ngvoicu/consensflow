@@ -30,6 +30,7 @@ mod taken_back;
 mod told;
 
 use cf_proto::ledger::{MessageView, Question};
+use cf_proto::seat::Seat;
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 
@@ -273,6 +274,10 @@ pub(crate) fn ask_placed(
     store.write(|store| {
         // A member's own question is bound first; its recipient is that holding's decider.
         let mut bound = bound;
+        // A member's own question whose decider is the human (a project with no chief: the
+        // human's task, or none) is put to the person, who answers it from the page; every
+        // other way to the human (named, urgent, a coordinator's) is the terminal's.
+        let mut to_the_person = false;
         let recipient = match to {
             QuestionTo::Named(handle) => handle.clone(),
             QuestionTo::TaskGiver => {
@@ -291,11 +296,14 @@ pub(crate) fn ask_placed(
                 } else {
                     None
                 };
+                to_the_person = !question.urgent && asker.seat().is_member();
                 crate::actor::question_recipient(store, project_id, held)?
             }
         };
         let question_to = recipient.as_str();
-        if store.participant_by_handle(project_id, question_to)?.role == "human" {
+        if store.participant_by_handle(project_id, question_to)?.seat() == Seat::Human
+            && !to_the_person
+        {
             let lead = match store.participant_by_handle(project_id, from) {
                 Ok(asker) => asker.seat().coordinates() && !asker.seat().is_chief(),
                 Err(refused) if refused.code().is_some() => false,
@@ -463,6 +471,7 @@ pub(crate) fn answer(
                 )
             })?;
         let answerer = store.participant_row(from)?;
+        let by_the_person = answerer.seat() == Seat::Human;
         let (asker_id, mentioned_task): (Option<i64>, Option<i64>) = store.db.query_row(
             "SELECT sender_id, task_id FROM message WHERE id = ?",
             [question_id],
@@ -502,9 +511,9 @@ pub(crate) fn answer(
         if crate::holding::question_is_live(store, question_id)? == Some(false) {
             if let Some(task) = crate::holding::task_of_question(store, question_id)? {
                 if FINISHED_TASK_STATES.contains(&task.state.as_str()) {
-                    return Err(finished_task_takes_no_answer(store, &task)?);
+                    return Err(finished_task_takes_no_answer(store, &task, by_the_person)?);
                 }
-                return Err(moved_task_takes_no_answer(store, &task)?);
+                return Err(moved_task_takes_no_answer(store, &task, by_the_person)?);
             }
             return Err(LedgerError::refused_with("question-window-closed", "the window that asked this question has ended; start a new task with what you meant to answer", 409));
         }
@@ -514,11 +523,11 @@ pub(crate) fn answer(
         };
         if let Some(task) = answer_task {
             if binding.is_some() && question.reason.as_deref() == Some(MOVED_QUESTION) {
-                return Err(moved_task_takes_no_answer(store, &task)?);
+                return Err(moved_task_takes_no_answer(store, &task, by_the_person)?);
             }
             if FINISHED_TASK_STATES.contains(&task.state.as_str()) {
                 return Err(if binding.is_some() {
-                    finished_task_takes_no_answer(store, &task)?
+                    finished_task_takes_no_answer(store, &task, by_the_person)?
                 } else {
                     legacy_finished_task_takes_no_answer(&task)
                 });
@@ -615,7 +624,11 @@ pub(crate) fn answer(
 
 /// The task may have moved again since the question was withdrawn. Say where it is now,
 /// not where it first went, and direct the answerer's words to the task itself.
-fn moved_task_takes_no_answer(store: &Store, task: &TaskRow) -> Result<LedgerError, LedgerError> {
+fn moved_task_takes_no_answer(
+    store: &Store,
+    task: &TaskRow,
+    for_the_person: bool,
+) -> Result<LedgerError, LedgerError> {
     let number = task.number;
     let place = moved_task_location(store, task)?;
     let holder_gone = match task.assignee_id {
@@ -630,6 +643,26 @@ fn moved_task_takes_no_answer(store: &Store, task: &TaskRow) -> Result<LedgerErr
         }
         None => false,
     };
+    // The person answers on the page, where no `cf` runs: the board's own way on (leads step
+    // 23a). A coordinator's words stay as they were.
+    if for_the_person {
+        let tell = if task.deleted_at.is_some() || holder_gone {
+            "Start a new task with what you meant to answer."
+        } else {
+            match task.state.as_str() {
+                "done" | "failed" | "accepted" | "cancelled" => {
+                    "Start a new task with what you meant to answer."
+                }
+                "paused" => "Resume it on the board with what you meant to answer.",
+                _ => "It is still running on the board: you can finish or cancel it there, and start a new task with what you meant to answer.",
+            }
+        };
+        return Ok(LedgerError::refused_with(
+            "question-moved",
+            format!("T-{number} {place}. {tell}"),
+            409,
+        ));
+    }
     let tell = if task.deleted_at.is_some() {
         "This task was deleted. Start a new task with what you meant to answer, or use cf tell on the new task.".to_owned()
     } else if holder_gone {
@@ -686,13 +719,14 @@ pub(crate) fn moved_task_location(store: &Store, task: &TaskRow) -> Result<Strin
 fn finished_task_takes_no_answer(
     store: &Store,
     task: &TaskRow,
+    for_the_person: bool,
 ) -> Result<LedgerError, LedgerError> {
     if task.deleted_at.is_some()
         || task
             .assignee_id
             .is_some_and(|id| store.participant_row(id).is_ok_and(|p| p.left_at.is_some()))
     {
-        return moved_task_takes_no_answer(store, task);
+        return moved_task_takes_no_answer(store, task, for_the_person);
     }
     let number = task.number;
     let (code, words) = match task.state.as_str() {

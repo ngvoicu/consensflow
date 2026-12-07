@@ -5,9 +5,10 @@ use crate::{wake_ups, LedgerError, MessageView, NewWakeUp, WakeUpSetting};
 
 impl Ledger {
     /// A project's wake-up calls: off, an hour apart and the default words
-    /// until the human says otherwise.
+    /// until the human says otherwise; off in a project with no chief, whatever an older write
+    /// left (a wake-up is the chief's).
     pub fn wake_up(&self, project_id: i64) -> Result<WakeUpSetting, LedgerError> {
-        wake_ups::setting(&self.store, project_id)
+        wake_ups::effective(&self.store, project_id)
     }
 
     /// The human sets a project's wake-up calls, which apply at once.

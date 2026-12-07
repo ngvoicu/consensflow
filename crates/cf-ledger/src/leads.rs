@@ -51,19 +51,61 @@ fn next_handle(store: &Store, project: i64) -> Result<String, LedgerError> {
     unreachable!("a project has fewer handles than numbers")
 }
 
+impl NewLead {
+    /// A lead as a New project's request gives one (`leads: [{ harness, model, effort?,
+    /// modelName?, scope, ownHands }]`), read as `lead.add` reads its body: a scope that is no
+    /// string is no words, which [`NewLead::check`] refuses `blank-scope`; `ownHands` is true or
+    /// false, never left out.
+    pub fn from_json(value: &serde_json::Value) -> Result<Self, LedgerError> {
+        use serde_json::Value;
+        let harness = model::parse_harness(value.get("harness"))?;
+        let model = match value.get("model") {
+            None | Some(Value::Null) => None,
+            given => Some(model::parse_model_id(given)?),
+        };
+        Ok(Self {
+            harness: harness.to_owned(),
+            model,
+            effort: model::parse_effort(value.get("effort"))?,
+            model_name: model::parse_model_name(value.get("modelName"))?,
+            scope: value
+                .get("scope")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            own_hands: crate::projects::parse_own_hands(value.get("ownHands"))?,
+        })
+    }
+
+    /// Checks the lead as `add_lead` does before its write: its harness, its model as a chief's
+    /// is held (`create_project`, `switch_chief`), its model's name and what it leads. The
+    /// harness and the scope, trimmed.
+    pub(crate) fn check(&self) -> Result<(&'static str, &str), LedgerError> {
+        let harness = model::require_harness(&self.harness)?;
+        if let Some(model) = &self.model {
+            model::require_model_id(model)?;
+        }
+        model::parse_model_name(self.model_name.as_ref().map(|name| json!(name)).as_ref())?;
+        Ok((harness, scope_of(&self.scope)?))
+    }
+}
+
+/// The refusal of a fourth lead.
+pub(crate) fn too_many_leads() -> LedgerError {
+    LedgerError::refused_with(
+        "too-many-leads",
+        format!("a project has at most {MOST_LEADS} leads: remove one first"),
+        409,
+    )
+}
+
 /// Adds a lead to a project: its handle is chosen in the write that checks the limit.
 pub(crate) fn add_lead(
     store: &mut Store,
     project: i64,
     lead: &NewLead,
 ) -> Result<ParticipantView, LedgerError> {
-    let harness = model::require_harness(&lead.harness)?;
-    // The model is held to what a chief's is (`create_project`, `switch_chief`).
-    if let Some(model) = &lead.model {
-        model::require_model_id(model)?;
-    }
-    model::parse_model_name(lead.model_name.as_ref().map(|name| json!(name)).as_ref())?;
-    let scope = scope_of(&lead.scope)?;
+    let (harness, scope) = lead.check()?;
     store.write(|store| {
         store.project_row(project)?;
         let present: i64 = store.db.query_row(
@@ -72,46 +114,67 @@ pub(crate) fn add_lead(
             |row| row.get(0),
         )?;
         if present >= MOST_LEADS {
-            return Err(LedgerError::refused_with(
-                "too-many-leads",
-                format!("a project has at most {MOST_LEADS} leads: remove one first"),
-                409,
-            ));
+            return Err(too_many_leads());
         }
-        let handle = next_handle(store, project)?;
-        let added = add_participant(
-            store,
-            project,
-            NewParticipant {
-                handle: &handle,
-                role: Some("lead"),
-                roles: &[],
-                harness: Some(harness),
-                model: lead.model.as_deref(),
-                effort: lead.effort.as_deref(),
-                // A name goes with a model: none for the harness's own default.
-                model_name: lead.model.as_ref().and(lead.model_name.as_deref()),
-                designer: false,
-                tier: None,
-                backup_of: None,
-            },
-        )?;
-        store.db.execute(
-            "INSERT INTO lead (participant_id, scope, own_hands) VALUES (?, ?, ?)",
-            params![added.id, scope, i64::from(lead.own_hands)],
-        )?;
-        store.log(
-            project,
-            "lead.added",
-            json!({
-                "handle": handle,
-                "harness": harness,
-                "scope": scope,
-                "ownHands": lead.own_hands,
-            }),
-        )?;
+        let added = insert_lead(store, project, lead, harness, scope)?;
+        log_lead(store, project, &added.handle, harness, scope, lead.own_hands)?;
         participant_view(&store.participant_row(added.id)?)
     })
+}
+
+/// A lead's participant and its `lead` row, inside the caller's write, under the lowest free
+/// `lead-N`: what [`add_lead`] and a new project's leads make. The lead's event is the caller's.
+pub(crate) fn insert_lead(
+    store: &mut Store,
+    project: i64,
+    lead: &NewLead,
+    harness: &'static str,
+    scope: &str,
+) -> Result<ParticipantView, LedgerError> {
+    let handle = next_handle(store, project)?;
+    let added = add_participant(
+        store,
+        project,
+        NewParticipant {
+            handle: &handle,
+            role: Some("lead"),
+            roles: &[],
+            harness: Some(harness),
+            model: lead.model.as_deref(),
+            effort: lead.effort.as_deref(),
+            // A name goes with a model: none for the harness's own default.
+            model_name: lead.model.as_ref().and(lead.model_name.as_deref()),
+            designer: false,
+            tier: None,
+            backup_of: None,
+        },
+    )?;
+    store.db.execute(
+        "INSERT INTO lead (participant_id, scope, own_hands) VALUES (?, ?, ?)",
+        params![added.id, scope, i64::from(lead.own_hands)],
+    )?;
+    Ok(added)
+}
+
+/// The `lead.added` event of a lead made in this write.
+pub(crate) fn log_lead(
+    store: &mut Store,
+    project: i64,
+    handle: &str,
+    harness: &str,
+    scope: &str,
+    own_hands: bool,
+) -> Result<(), LedgerError> {
+    store.log(
+        project,
+        "lead.added",
+        json!({
+            "handle": handle,
+            "harness": harness,
+            "scope": scope,
+            "ownHands": own_hands,
+        }),
+    )
 }
 
 /// Lead `lead` of `project`, still in it: its handle, what it leads and its own hands. An id

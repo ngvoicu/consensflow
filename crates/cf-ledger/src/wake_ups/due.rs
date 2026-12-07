@@ -268,6 +268,11 @@ pub(crate) fn queue_if_due(
     if project.state != "open" || !wake_up.on || project.meeting_at.is_some() {
         return Ok(None);
     }
+    // A wake-up is the chief's: a project with none has none, whatever an older write left on,
+    // and nothing below that asks for the chief is asked.
+    if crate::actor::chief_of(store, project_id)?.is_none() {
+        return Ok(None);
+    }
     let last = newest(store, project_id)?;
     if let Some(last) = &last {
         if on_its_way(store, last)? {

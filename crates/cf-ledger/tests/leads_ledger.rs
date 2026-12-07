@@ -503,12 +503,13 @@ fn project(ledger: &mut Ledger) -> ProjectView {
         .create_project_overflowing(&NewProject {
             directory: "/work/app".into(),
             name: "app".into(),
-            chief: NewChief {
+            chief: Some(NewChief {
                 harness: "claude-code".into(),
                 model: Some("apollo".into()),
                 effort: None,
                 model_name: None,
-            },
+            }),
+            leads: Vec::new(),
             staff: vec![],
             gate: false,
             wake_up: None,
@@ -688,12 +689,13 @@ fn another_project_has_its_own_lead_1() {
         .create_project_overflowing(&NewProject {
             directory: "/work/other".into(),
             name: "other".into(),
-            chief: NewChief {
+            chief: Some(NewChief {
                 harness: "claude-code".into(),
                 model: None,
                 effort: None,
                 model_name: None,
-            },
+            }),
+            leads: Vec::new(),
             staff: vec![],
             gate: false,
             wake_up: None,
@@ -970,7 +972,8 @@ fn a_task_says_who_added_it_only_where_its_requester_has_changed() {
 
 /// A lead is made by the person on the page alone (step 13a): no file of the product but the
 /// ledger's own, the engine's `add_lead` (and its test kit's wrapper) and the page's `lead.add`
-/// (with the page's seam of the engine)
+/// (with the page's seam of the engine), and the ledger's New project, whose leads no route
+/// gives before step 23b,
 /// names `add_lead` or `NewLead`, by whatever path or wrapper (a bare word, not a call), in any
 /// crate, the app and the xtask included: no route and no command makes one.
 #[test]
@@ -1019,7 +1022,9 @@ fn nothing_but_the_page_s_lead_add_names_add_lead_or_its_request() {
             "cf-engine/src/testing/operations.rs",
             "cf-ledger/src/leads.rs",
             "cf-ledger/src/ledger/staff.rs",
-            "cf-ledger/src/lib.rs"
+            "cf-ledger/src/lib.rs",
+            // A new project's leads (step 23a), which no route reaches before step 23b.
+            "cf-ledger/src/projects.rs"
         ],
         "who names add_lead or NewLead"
     );
