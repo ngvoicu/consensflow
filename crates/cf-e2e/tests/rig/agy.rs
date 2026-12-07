@@ -18,21 +18,21 @@ const FAKE_AGY: &str = env!("CARGO_BIN_EXE_fake-agy");
 /// The prompt earlier builds opened every agy window on (T-2606: none now).
 const OPENING: &str = "Reply with exactly the word: ready";
 
-/// Every agy transcript the hooks of the launches on disk named, with what it holds now.
+/// Every agy transcript the stand-in kept in its home, with what it holds now. Read from agy's
+/// own folder, not through the launches' hook events: a window that closed (a worker done with
+/// its task) has had its launch folder removed already.
 fn agy_transcripts(rig: &Rig) -> BTreeMap<PathBuf, String> {
     let mut found = BTreeMap::new();
-    let launches = rig.home().join("integrations").join("agy");
-    for launch in fs::read_dir(launches).into_iter().flatten().flatten() {
-        let events = fs::read_to_string(launch.path().join("events.jsonl")).unwrap_or_default();
-        for line in events.lines() {
-            let Ok(event) = serde_json::from_str::<Value>(line) else {
-                continue;
-            };
-            if let Some(path) = event["payload"]["transcriptPath"].as_str() {
-                let path = PathBuf::from(path);
-                let text = fs::read_to_string(&path).unwrap_or_default();
-                found.insert(path, text);
-            }
+    let home = rig
+        .var(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .unwrap_or_default();
+    let brain = PathBuf::from(home).join(".gemini/antigravity-cli/brain");
+    for conversation in fs::read_dir(brain).into_iter().flatten().flatten() {
+        let path = conversation
+            .path()
+            .join(".system_generated/logs/transcript_full.jsonl");
+        if let Ok(text) = fs::read_to_string(&path) {
+            found.insert(path, text);
         }
     }
     found
