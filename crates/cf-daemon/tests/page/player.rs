@@ -40,7 +40,24 @@ impl Drop for Connected {
 }
 
 /// What a trace needs to be played.
+/// One operation of a trace whose reply departs from Node's, on purpose, while the rest of the
+/// trace is held to it: the trace, the step's index, the reply this daemon gives, and why. The
+/// step's other records (its calls, its kicks, what it logged and changed) are still Node's.
+type StepDeparted = (&'static str, usize, &'static str, &'static str);
+
+/// The steps that depart, each with its reason.
+const STEPS_DEPARTED: &[StepDeparted] = &[(
+    "core-page-002",
+    3,
+    r#"{"ok":false,"error":"a project needs a chief or a lead"}"#,
+    "a New project that names no chief's pick and no lead (leads step 23b: a project of leads \
+     names no chief) is refused before anything is asked, in the ledger's words, where Node \
+     refused the chief's missing pick",
+)];
+
 struct Player {
+    /// The trace played.
+    name: String,
     rig: Rc<Rig>,
     /// The ledger the operations read: the same one, but for a trace whose
     /// test gave the page a ledger of its own.
@@ -76,6 +93,7 @@ async fn replay(name: &str) -> Result<Tally, Vec<String>> {
     };
     let notes = Rc::new(Notes::default());
     let mut player = Player {
+        name: name.to_owned(),
         standin: Rc::new(Standin::new(Rc::clone(&rig), Rc::clone(&notes))),
         rig,
         page_ledger,
@@ -104,7 +122,7 @@ async fn replay(name: &str) -> Result<Tally, Vec<String>> {
                 closed = true;
             }
             "ledger" => player.problems.extend(player.rig.apply(step)),
-            "operation" => player.operation(step).await,
+            "operation" => player.operation(at, step).await,
             other => player.problems.push(format!(
                 "a step of kind {other}, which a page trace has not"
             )),
@@ -184,7 +202,7 @@ impl Player {
     }
 
     /// One operation, asked as the app asks it.
-    async fn operation(&mut self, step: &Value) {
+    async fn operation(&mut self, at: usize, step: &Value) {
         let name = step["name"].as_str().unwrap_or_default().to_owned();
         let what = format!("operation {} ({name})", step["id"]);
         self.rig.give(step);
@@ -207,7 +225,16 @@ impl Player {
         let after = snapshot(&self.world);
         match answered {
             Ok(Ok(reply)) => {
-                let recorded = step["reply"].as_str().unwrap_or_default();
+                let departed = STEPS_DEPARTED
+                    .iter()
+                    .find(|(trace, index, _, _)| *trace == self.name && *index == at);
+                let recorded = match departed {
+                    Some((_, _, reply, why)) => {
+                        assert!(!why.is_empty(), "a departure says why");
+                        *reply
+                    }
+                    None => step["reply"].as_str().unwrap_or_default(),
+                };
                 let (ours, theirs) = (projected(reply.as_bytes()), projected(recorded.as_bytes()));
                 if let Some(why) = differs(&format!("{what}'s reply"), ours, theirs) {
                     self.problems.push(why);

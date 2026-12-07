@@ -1078,6 +1078,8 @@ export class BoardView {
   #owners = false
   /** The words typed into each question's answer, by its message id, kept across redraws. */
   #answers = new Map()
+  /** The project the drafts in `#answers` are of. */
+  #answersOf = undefined
 
   constructor(root, stack, actions) {
     this.#root = root
@@ -1165,15 +1167,28 @@ export class BoardView {
     const questions = read.filter((message) => asksThePerson(message))
     const notes = read.filter((message) => !asksThePerson(message))
     const count = waiting.length + asking.length + questions.length
-    // Drafts of answers to questions no longer listed go.
-    for (const id of this.#answers.keys()) {
-      if (!questions.some((message) => message.id === id)) this.#answers.delete(id)
+    // Drafts are the project's own: another project shown starts with none. Within it, a draft of
+    // an answer to a question no longer listed goes, once the frame carries all there is; while
+    // the frame leaves some out, its question may only wait behind them, and it is kept.
+    if (this.#answersOf !== board.project?.id) {
+      this.#answers.clear()
+      this.#answersOf = board.project?.id
     }
-    // A list of notes alone counts its unread as notes, as it always did. Where it has questions
-    // or results, what the frame did not carry is not known to be either: it is counted as more.
-    const mixed = read.some((message) => message.kind !== 'note')
-    const results = notes.filter((message) => message.kind === 'result').length
+    if (unread <= shown) {
+      for (const id of this.#answers.keys()) {
+        if (!questions.some((message) => message.id === id)) this.#answers.delete(id)
+      }
+    }
     const unseen = unread - shown
+    // A list of notes alone, on a board with its chief and no lead, counts its unread as notes,
+    // as it always did: nothing else waits for the person there. Where the list has a question or
+    // a result, or the board a lead or no chief, what the frame did not carry is not known to be
+    // a note: it is counted as more.
+    const soloChief =
+      board.lanes.some((lane) => isChief(lane.participant)) &&
+      !board.lanes.some((lane) => isLead(lane.participant))
+    const mixed = read.some((message) => message.kind !== 'note') || (unseen > 0 && !soloChief)
+    const results = notes.filter((message) => message.kind === 'result').length
     const said = mixed
       ? [
           plural(notes.length - results, 'note'),
@@ -1393,7 +1408,10 @@ export class BoardView {
           words.focus()
           return
         }
-        this.#actions.onAnswer(message, said)
+        // Its draft goes with an answer given; a refused one keeps it.
+        Promise.resolve(this.#actions.onAnswer(message, said)).then((given) => {
+          if (given === true) this.#answers.delete(message.id)
+        })
       },
       `Answer m-${message.id}`,
     )

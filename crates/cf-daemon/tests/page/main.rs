@@ -58,10 +58,6 @@ const DEPARTED: &[Departed] = &[
     ("core-page-009", LAST_STAFF_OWN_FIELDS),
     ("core-page-025", UNREACHED),
     ("corners-page-008", UNREACHED),
-    (
-        "core-page-002",
-        "a New project that names no chief's pick and no lead is refused by the ledger, `a project needs a chief or a lead` (leads step 23b: a project of leads names no chief), where Node's dispatcher refused the chief's missing pick before the ledger was asked",
-    ),
 ];
 
 /// The saved agents are gone (harness-models): the pickers ask which harnesses are not

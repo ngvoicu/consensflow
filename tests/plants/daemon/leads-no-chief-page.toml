@@ -72,3 +72,48 @@ runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "no_chief_ad
 file = "crates/cf-ledger/src/projects/own_hands.rs"
 find = "        crate::actor::require_chief(store, id, \"Do with your own hands needs a chief\")?;\n"
 replace = ""
+
+[[plant]]
+name = "leads 23b page: the person's answer is said given and never made"
+meant = "the_persons_page_answer_reaches_the_asking_pane_on_its_task_and_with_no_task"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "page::tests::no_chief_page::"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/page/messages.rs"
+find = "    match ledger.answer(id, human, Some(&Value::String(words)), None) {\n"
+replace = "    let _ = &words;\n    match Ok::<(), cf_ledger::LedgerError>(()) {\n"
+
+[[plant]]
+name = "leads 23b page: a long structured question is cut in its body alone"
+meant = "for_you_cuts_a_long_structured_question_to_fit_and_still_shows_it"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "no_chief_add"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/page_reads.rs"
+find = "        if self.questions.is_null() {\n"
+replace = "        if true {\n"
+
+[[plant]]
+name = "leads 23b page: For you lists a closed project's questions"
+meant = "for_you_leaves_out_a_closed_projects_question_and_an_untracked_one_whose_asker_left"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "no_chief_add"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/page_reads.rs"
+find = "pr.id = m.project_id AND pr.state = 'open')"
+replace = "pr.id = m.project_id)"
+
+[[plant]]
+name = "leads 23b page: For you lists an untracked question whose asker left"
+meant = "for_you_leaves_out_a_closed_projects_question_and_an_untracked_one_whose_asker_left"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "no_chief_add"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/page_reads.rs"
+find = "                                           AND s.project_id = m.project_id AND s.left_at IS NULL)\n"
+replace = "                                           AND s.project_id = m.project_id)\n"
+
+[[plant]]
+name = "leads 23b page: New project takes leads null as no lead"
+meant = "open_refuses_leads_that_are_null"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "page::tests::no_chief_page::"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/page/projects.rs"
+find = "        None => Vec::new(),\n"
+replace = "        None | Some(Value::Null) => Vec::new(),\n"

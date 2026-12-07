@@ -905,3 +905,130 @@ fn for_you_leaves_out_ordinary_results_gated_and_closed_questions_and_counts_wha
         i64::try_from(leads.messages.len()).expect("a count")
     );
 }
+
+/// The session that works on the person's task in [`a_project_of_leads_at_work`].
+fn humans_session(ledger: &Ledger, project: i64) -> String {
+    ledger
+        .sqlite()
+        .query_row(
+            "SELECT p.handle FROM task t JOIN participant p ON p.id = t.assignee_id
+              WHERE t.project_id = ? AND t.body = 'Review the docs'",
+            [project],
+            |row| row.get(0),
+        )
+        .expect("the person's session")
+}
+
+/// Review T-2629, 1: a structured question longer than a frame is cut to fit, its prompt and its
+/// options kept to answer, never a list that shows nothing; an older question still counts.
+#[test]
+fn for_you_cuts_a_long_structured_question_to_fit_and_still_shows_it() {
+    let (mut ledger, _dir) = ledger();
+    let before = a_project_of_leads_at_work(&mut ledger);
+    let human = id(&ledger, before.project, "human");
+    let result = ledger
+        .inbox(human, 100)
+        .expect("the person's")
+        .into_iter()
+        .find(|m| m.kind == "result")
+        .expect("lead-2's result")
+        .id;
+    ledger.mark_read(result).expect("read");
+    let session = humans_session(&ledger, before.project);
+    let long = ledger
+        .ask_to(
+            before.project,
+            &NewQuestion {
+                from: Some(session),
+                questions: Some(json!([{
+                    "question": "w".repeat(530_000),
+                    "header": "Which",
+                    "options": [{ "label": "PEG" }, { "label": "LR" }],
+                    "multiple": false,
+                }])),
+                ..NewQuestion::default()
+            },
+            &QuestionTo::TaskGiver,
+        )
+        .expect("asked")
+        .id;
+    let latest = ledger.latest_messages(human, true).expect("unread");
+    assert_eq!(latest.total, 2, "both open questions counted");
+    assert!(latest.shown >= 1, "never a list that shows nothing");
+    let shown = &latest.messages[0];
+    assert_eq!(shown.id, long, "the newest first");
+    let asked = shown.questions.as_array().expect("its questions kept");
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0]["header"], "Which");
+    let labels: Vec<&str> = asked[0]["options"]
+        .as_array()
+        .expect("its options")
+        .iter()
+        .filter_map(|option| option["label"].as_str())
+        .collect();
+    assert_eq!(labels, ["PEG", "LR"], "its options kept to pick");
+    let prompt = asked[0]["question"].as_str().expect("its prompt");
+    assert!(
+        prompt.starts_with("www") && prompt.len() < 530_000,
+        "cut, not dropped"
+    );
+    assert!(serde_json::to_vec(&latest.messages).expect("json").len() <= 512 * 1024);
+    // A small structured question is left as it was asked.
+    let small = ledger
+        .message(before.question)
+        .expect("read")
+        .expect("there");
+    assert!(small.questions.is_null());
+}
+
+/// Review T-2629, 4: For you lists only what Answer takes. A question of a closed project whose
+/// asking window has not closed yet, and an untracked (older) question whose asker has left, are
+/// no answer box.
+#[test]
+fn for_you_leaves_out_a_closed_projects_question_and_an_untracked_one_whose_asker_left() {
+    let (mut ledger, _dir) = ledger();
+    let before = a_project_of_leads_at_work(&mut ledger);
+    let human = id(&ledger, before.project, "human");
+    let listed = |ledger: &Ledger| {
+        ledger
+            .latest_messages(human, true)
+            .expect("unread")
+            .messages
+            .iter()
+            .any(|m| m.id == before.question)
+    };
+    assert!(listed(&ledger));
+    ledger
+        .set_project_state(before.project, "suspended")
+        .expect("closed");
+    assert!(
+        !listed(&ledger),
+        "a closed project's question is no answer box"
+    );
+    ledger
+        .set_project_state(before.project, "open")
+        .expect("resumed");
+    assert!(listed(&ledger));
+
+    // An older ledger's question: no binding. Listed while its asker is there, not after.
+    ledger
+        .sqlite()
+        .execute(
+            "DELETE FROM question_binding WHERE question_id = ?",
+            [before.question],
+        )
+        .expect("untracked");
+    assert!(
+        listed(&ledger),
+        "an untracked question with its asker there"
+    );
+    let session = humans_session(&ledger, before.project);
+    ledger
+        .sqlite()
+        .execute(
+            "UPDATE participant SET left_at = '2026-12-07T10:00:00.000Z' WHERE project_id = ? AND handle = ?",
+            rusqlite::params![before.project, session],
+        )
+        .expect("its asker left");
+    assert!(!listed(&ledger), "an untracked question whose asker left");
+}

@@ -27281,3 +27281,44 @@ test("LEAD-36 For you over one frame: a list of notes alone counts its notes as 
     '1 earlier item not shown: answer or mark these read to see it.',
   )
 })
+
+test('LEAD-36 a question a newer note pushes out of one frame keeps its typed answer, and what the frame did not carry is counted in neutral words', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  const data = chieflessForYou()
+  data.inbox[1] = data.inbox[1].filter((item) => item.id === 61)
+  data.inboxFit = 1
+  await open(page, data)
+  const forYou = page.getByRole('region', { name: 'For you' })
+  const answer = forYou.getByRole('textbox', { name: 'Your answer to m-61' })
+  await answer.fill('Yes, until the new one ships.')
+  // A newer note takes the one place in the frame: the question is not carried, nor known to be.
+  await changed(page, () =>
+    window.__model.inbox[1].unshift({
+      id: 70,
+      kind: 'note',
+      sender: 'lead-2',
+      recipient: 'human',
+      state: 'queued',
+      reason: null,
+      body: 'The docs index is landed.',
+      createdAt: new Date().toISOString(),
+    }),
+  )
+  await expect(forYou.locator('[data-message="70"]')).toHaveCount(1)
+  await expect(forYou.locator('[data-message="61"]')).toHaveCount(0)
+  await expect(forYou.locator('.foryou-status')).toContainText('1 note · 1 more')
+  await expect(forYou.locator('.strips-more')).toHaveText(
+    '1 earlier item not shown: answer or mark these read to see it.',
+  )
+  // The note read, the question comes back with what was typed into it.
+  await forYou.getByRole('button', { name: 'Mark m-70 read' }).click()
+  await expect.poll(() => calls(page, 'message.read')).toEqual([{ message: 70 }])
+  // The fake daemon records the read; the model marks it, as the daemon's ledger would.
+  await changed(page, () => {
+    window.__model.inbox[1][0].state = 'read'
+  })
+  await expect(forYou.locator('[data-message="61"]')).toHaveCount(1)
+  await expect(answer).toHaveValue('Yes, until the new one ships.')
+})

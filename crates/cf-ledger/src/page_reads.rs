@@ -46,6 +46,12 @@ fn bytes(value: &impl Serialize) -> usize {
 trait Text: Clone + Serialize {
     fn text(&self) -> &str;
     fn set_text(&mut self, text: String);
+
+    /// The item cut to fit a frame on its own: its text at [`TRANSCRIPT_ITEM_MAX`] characters.
+    fn cut_to_fit(&mut self) {
+        let text = cut(self.text(), TRANSCRIPT_ITEM_MAX);
+        self.set_text(text);
+    }
 }
 
 impl Text for TranscriptItem {
@@ -64,13 +70,50 @@ impl Text for MessageView {
     fn set_text(&mut self, text: String) {
         self.body = text;
     }
+
+    /// A question asked in parts (`questions`) keeps them to answer: its body and the words of
+    /// its parts share [`TRANSCRIPT_ITEM_MAX`] characters, half each, every word of the parts cut
+    /// to its share; their number, their options and whether several may be picked stay as
+    /// asked. A message with no parts has its body cut as any item's text.
+    fn cut_to_fit(&mut self) {
+        if self.questions.is_null() {
+            self.body = cut(&self.body, TRANSCRIPT_ITEM_MAX);
+            return;
+        }
+        let half = TRANSCRIPT_ITEM_MAX / 2;
+        self.body = cut(&self.body, half);
+        let words = count_words(&self.questions).max(1);
+        cut_words(&mut self.questions, (half / words).max(1));
+    }
+}
+
+/// How many words (strings) a JSON value holds.
+fn count_words(value: &serde_json::Value) -> usize {
+    match value {
+        serde_json::Value::String(_) => 1,
+        serde_json::Value::Array(items) => items.iter().map(count_words).sum(),
+        serde_json::Value::Object(fields) => fields.values().map(count_words).sum(),
+        _ => 0,
+    }
+}
+
+/// Every word (string) of a JSON value cut at `most` characters.
+fn cut_words(value: &mut serde_json::Value, most: usize) {
+    match value {
+        serde_json::Value::String(words) => *words = cut(words, most),
+        serde_json::Value::Array(items) => items.iter_mut().for_each(|item| cut_words(item, most)),
+        serde_json::Value::Object(fields) => {
+            fields.values_mut().for_each(|field| cut_words(field, most));
+        }
+        _ => {}
+    }
 }
 
 /// The newest of `items` (newest first) that fit in [`PAGE_BYTES`] as a
 /// JSON list, in that order: what the page reads of a list in one frame.
-/// One too long to fit on its own has its text cut at
-/// [`TRANSCRIPT_ITEM_MAX`] characters and goes on; the first that does not
-/// fit ends the list.
+/// One too long to fit on its own is cut ([`Text::cut_to_fit`]: its text at
+/// [`TRANSCRIPT_ITEM_MAX`] characters, a question's parts with it) and goes on;
+/// the first that does not fit ends the list.
 fn newest_that_fit<T: Text>(items: impl IntoIterator<Item = T>) -> Vec<T> {
     let mut fit = Vec::new();
     // A list of n items takes n + 1 bytes of its own: two brackets, n - 1 commas.
@@ -78,8 +121,7 @@ fn newest_that_fit<T: Text>(items: impl IntoIterator<Item = T>) -> Vec<T> {
     for mut item in items {
         let mut size = bytes(&item) + 1;
         if 1 + size > PAGE_BYTES {
-            let text = cut(item.text(), TRANSCRIPT_ITEM_MAX);
-            item.set_text(text);
+            item.cut_to_fit();
             size = bytes(&item) + 1;
         }
         if used + size > PAGE_BYTES {
@@ -449,9 +491,12 @@ fn first_fit<T>(
 ///   stands (`has_standing_answer`), never gated or withdrawn, and asked from a window that is
 ///   still there: a tracked binding still open in this run, its window in the project and, bound
 ///   to a task, still holding that task's brief on a task that takes an answer; an untracked
-///   (older) question on no task or on a task that is not over. Queued or already read;
-/// - for the human only, a lead's feature result still queued for them: one sent before a chief
-///   came stays theirs to open and mark read.
+///   (older) question from an asker still in the project, on no task or on a task not deleted
+///   and not over (`FINISHED_TASK_STATES`, as `Ledger::answer` refuses: a done task's question
+///   still takes its answer). Queued or already read, in an open project: Answer takes nothing
+///   in a closed one;
+/// - for the human only, a lead's feature result still queued for them (its owner has a `lead`
+///   row): one sent before a chief came stays theirs to open and mark read.
 ///
 /// `?1` is the recipient, `?2` the question run of this start.
 fn unread_predicate() -> String {
@@ -460,6 +505,7 @@ fn unread_predicate() -> String {
         "((m.kind = 'note' AND m.state = 'queued')
           OR (EXISTS (SELECT 1 FROM participant hu WHERE hu.id = m.recipient_id AND hu.role = 'human')
               AND ((m.kind = 'question' AND m.state IN ('queued', 'read') AND NOT {standing}
+                    AND EXISTS (SELECT 1 FROM project pr WHERE pr.id = m.project_id AND pr.state = 'open')
                     AND (EXISTS (SELECT 1 FROM question_binding b
                                   JOIN participant w ON w.id = b.participant_id
                                    AND w.project_id = m.project_id AND w.left_at IS NULL
@@ -475,14 +521,17 @@ fn unread_predicate() -> String {
                                                       AND t.deleted_at IS NULL
                                                       AND t.state NOT IN ('accepted', 'cancelled', 'failed'))))
                          OR (NOT EXISTS (SELECT 1 FROM question_binding b WHERE b.question_id = m.id)
+                             AND EXISTS (SELECT 1 FROM participant s WHERE s.id = m.sender_id
+                                           AND s.project_id = m.project_id AND s.left_at IS NULL)
                              AND (m.task_id IS NULL
                                   OR EXISTS (SELECT 1 FROM task t WHERE t.id = m.task_id
+                                               AND t.deleted_at IS NULL
                                                AND t.state NOT IN ('accepted', 'cancelled', 'failed'))))))
                    OR (m.kind = 'result' AND m.state = 'queued'
                        AND EXISTS (SELECT 1 FROM feature f
                                      JOIN task t ON t.id = f.task_id
-                                     JOIN participant o ON o.id = t.assignee_id
-                                    WHERE f.task_id = m.task_id AND o.role = 'lead')))))"
+                                     JOIN lead l ON l.participant_id = t.assignee_id
+                                    WHERE f.task_id = m.task_id)))))"
     )
 }
 

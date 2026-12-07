@@ -905,3 +905,142 @@ async fn initial_leads_and_an_added_chief_are_checked_against_the_read_they_were
         })
         .await;
 }
+
+/// Review T-2629, 3: `leads` left out and `leads: []` are a project with no lead; `leads: null`
+/// is no list, refused as any other: nothing made, launched or woken.
+#[tokio::test]
+async fn open_refuses_leads_that_are_null() {
+    LocalSet::new()
+        .run_until(async {
+            let staffing = staffing();
+            let (projects, launches, kicks) = (
+                staffing.projects(),
+                staffing.launches(),
+                staffing.rig.kicks.get(),
+            );
+            let rows = staffing.rows("participant");
+            let refused = staffing
+                .driven(
+                    "project.open",
+                    with(
+                        json!({ "directory": "/work/null", "staff": [], "leads": null }),
+                        pick(1),
+                    ),
+                )
+                .await;
+            assert_eq!(
+                refused,
+                json!({ "ok": false, "error": "leads is a list of leads, not null" })
+            );
+            assert_eq!(staffing.projects(), projects, "nothing made");
+            assert_eq!(staffing.rows("participant"), rows);
+            assert_eq!(staffing.launches(), launches, "nothing launched");
+            assert_eq!(staffing.rig.kicks.get(), kicks, "nothing woken");
+        })
+        .await;
+}
+
+/// What the agent `handle`'s window was given, its items in order.
+fn saw(kit: &Context, handle: &str) -> String {
+    let items = kit.adapter.agent(handle).items;
+    let texts: Vec<&str> = items.iter().map(|item| &*item.text).collect();
+    texts.join("\n")
+}
+
+fn passes(kit: &Context, count: usize) {
+    for _ in 0..count {
+        kit.pass().unwrap();
+    }
+}
+
+/// Review T-2629, 6: the person's answer given through the page (`question.answer`) goes through
+/// the dispatcher's passes into the window that asked, once, and the task waiting on it works
+/// again; then a question with no task from the same window, answered the same way, reaches it.
+#[tokio::test]
+async fn the_persons_page_answer_reaches_the_asking_pane_on_its_task_and_with_no_task() {
+    LocalSet::new()
+        .run_until(async {
+            let staffing = staffing();
+            let kit = &staffing.rig.kit;
+            let project = kit
+                .open_project(json!({
+                    "directory": "/work/app",
+                    "name": "app",
+                    "leads": [
+                        { "harness": "claude-code", "model": "claude-opus-5", "scope": "the site", "ownHands": false },
+                    ],
+                    "staff": [{ "agent": "zeus", "harness": "claude-code", "roles": ["worker"], "tier": "standard" }],
+                }))
+                .unwrap()
+                .expect("the project")
+                .id;
+            let number = kit
+                .create_task(
+                    project,
+                    NewTask {
+                        from: "human".into(),
+                        pool: Some("worker".into()),
+                        tier: Some("standard".into()),
+                        body: "Parser".into(),
+                        ..NewTask::default()
+                    },
+                )
+                .task
+                .number;
+            passes(kit, 2);
+            let session = kit.task(project, number).task.assignee.expect("a session");
+            let human = kit.id(project, "human");
+            kit.adapter.answer(
+                "zeus",
+                "Should I continue with the live runs, or stop here so you can review the findings first?",
+            );
+            passes(kit, 2);
+            assert_eq!(kit.task(project, number).task.state, "waiting");
+            let question = kit
+                .inbox(human)
+                .into_iter()
+                .find(|m| m.kind == "question")
+                .expect("the person's question")
+                .id;
+            let answered = staffing
+                .driven(
+                    "question.answer",
+                    json!({ "project": project, "message": question, "words": "ANSI." }),
+                )
+                .await;
+            assert_eq!(answered, json!({ "ok": true }));
+            passes(kit, 3);
+            let given = format!("· T-{number} · answer from @human]\nANSI.");
+            assert_eq!(saw(kit, "zeus").matches(&given).count(), 1, "{}", saw(kit, "zeus"));
+            assert_eq!(kit.task(project, number).task.state, "working", "it works again");
+            passes(kit, 2);
+            assert_eq!(saw(kit, "zeus").matches(&given).count(), 1, "once");
+
+            // Its result, the person's accept, and a question with no task from the same window.
+            kit.adapter.answer("zeus", "Parsed, in ANSI.");
+            passes(kit, 2);
+            assert_eq!(kit.task(project, number).task.state, "done");
+            kit.ledger
+                .borrow_mut()
+                .accept_task(project, number, "human")
+                .expect("accepted");
+            passes(kit, 2);
+            let taskless = asks(&staffing, project, &session, "Anything else?");
+            assert_eq!((taskless.recipient.as_str(), taskless.task_number), ("human", None));
+            let answered = staffing
+                .driven(
+                    "question.answer",
+                    json!({ "project": project, "message": taskless.id, "words": "Nothing else." }),
+                )
+                .await;
+            assert_eq!(answered, json!({ "ok": true }));
+            passes(kit, 3);
+            assert_eq!(
+                saw(kit, "zeus").matches("answer from @human]\nNothing else.").count(),
+                1,
+                "{}",
+                saw(kit, "zeus")
+            );
+        })
+        .await;
+}

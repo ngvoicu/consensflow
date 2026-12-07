@@ -232,15 +232,20 @@ const tryAgain = (participant) =>
 const board = new BoardView(boardRoot, $('#stack-dialog'), {
   onRead: (message) => act(() => daemon('message.read', { message: message.id })),
   // A question put to the person, with no chief to take it: answered from For you.
-  onAnswer: (message, words) =>
-    act(async () => {
+  // Whether the answer was given, for the board to let its draft go.
+  onAnswer: async (message, words) => {
+    let given = false
+    await act(async () => {
       await daemon('question.answer', {
         project: state.board.project.id,
         message: message.id,
         words,
       })
+      given = true
       note(`Your answer goes to @${message.sender}.`)
-    }),
+    })
+    return given
+  },
   onSystemSettings: (pane) => act(() => daemon('computer_use.open', { pane })),
   // What waits for the human's approval goes on, goes back, or is declined with a word to its sender.
   onApprove: (message) =>

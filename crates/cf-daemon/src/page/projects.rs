@@ -53,8 +53,9 @@ pub(super) async fn open(page: &Page, body: Body<'_>) -> Result<Fields, Said> {
     } else {
         None
     };
+    // Left out, a project with no lead (as `[]`); `null` is no list, refused as any other.
     let leads = match body.get("leads") {
-        None | Some(Value::Null) => Vec::new(),
+        None => Vec::new(),
         Some(Value::Array(rows)) => {
             let mut leads = Vec::with_capacity(rows.len());
             for row in rows {
@@ -64,6 +65,11 @@ pub(super) async fn open(page: &Page, body: Body<'_>) -> Result<Fields, Said> {
         }
         Some(other) => return Err(Said(format!("leads is a list of leads, not {other}"))),
     };
+    // Neither: no project, refused in the ledger's words (`no-coordinator`) before the engine
+    // or the ledger is asked anything.
+    if chief.is_none() && leads.is_empty() {
+        return Err(Said::from("a project needs a chief or a lead"));
+    }
     let staff = match body.get("staff") {
         None => last_staff(page)?,
         Some(Value::Array(members)) => {
