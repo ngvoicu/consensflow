@@ -530,6 +530,30 @@ fn two_lines_alike_past_a_thousand_characters_are_two_turns_after_a_close() {
         let text = fs::read_to_string(home.kept(A)).unwrap();
         assert!(!text.contains("éé"), "{text}");
     }
+    // The second ended by its Stop and the first at work: the Stop is the second's after the
+    // close too, never taken by the first, which its first 1,024 characters begin.
+    let home = Home::new();
+    transcript_of(
+        &home,
+        &[
+            user(0, &first),
+            said(1, "Working."),
+            user(2, &second),
+            said(3, "Two."),
+        ],
+    );
+    home.launched(
+        A,
+        &[
+            event("PreInvocation", SID, &first, Some(1)),
+            event("PreInvocation", SID, &second, Some(3)),
+            event("Stop", SID, &second, None),
+        ],
+    );
+    let live = said_of(&home);
+    assert!(!live.0, "live: {live:?}");
+    home.forget(A);
+    assert_eq!(said_of(&home), live, "kept");
 }
 
 /// 6: two launches marked at the same step: the live one alone speaks, and an earlier one's

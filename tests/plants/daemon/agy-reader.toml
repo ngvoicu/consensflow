@@ -394,7 +394,7 @@ runs = ["agy-record"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
-find = '''let stopped = named.len() >= self.ordinal &&'''
+find = '''let stopped = has_stop &&'''
 replace = '''let stopped = true &&'''
 
 [[plant]]
@@ -404,8 +404,10 @@ runs = ["agy-record"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
-find = '''.filter(|stop| stop.key.as_ref().is_some_and(|key| self.key.ended_by(key)))'''
-replace = '''.filter(|_| true)'''
+find = '''                            turn.key.ended_by(key)
+'''
+replace = '''                            true
+'''
 
 [[plant]]
 name = "agy reader: a truncated copy of a message is no match"
@@ -434,8 +436,10 @@ runs = ["agy-record"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
-find = '''named.len() >= self.ordinal && !behind'''
-replace = '''named.len() >= 1 && !behind'''
+find = '''                !used[place]
+'''
+replace = '''                (!used[place] || place == 0)
+'''
 
 [[plant]]
 name = "agy reader: the opening exchange is a turn of the record"
@@ -853,8 +857,8 @@ runs = ["agy-record"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
-find = '''                    .filter(|turn| !turn.history && turn.key == key)'''
-replace = '''                    .filter(|turn| turn.key == key)'''
+find = '''            if turn.history || ended[at] {'''
+replace = '''            if ended[at] {'''
 
 [[plant]]
 name = "agy reader: the first step the hooks saw is taken for history"
@@ -1165,7 +1169,7 @@ replace = '''    let mut options'''
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/kept.rs"
-find = '''            not_a_file(file)?;
+find = '''        not_a_file(file)?;
 '''
 replace = '''
 '''
