@@ -48,8 +48,8 @@ meant = "a_hand_over_called_off_moves_an_unread_question_to_the_leads_and_leaves
 runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--test", "lead_questions"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/holding.rs"
-find = "    let exposed = !matches!(asked.state.as_str(), \"queued\" | \"gated\")\n"
-replace = "    let exposed = false && !matches!(asked.state.as_str(), \"queued\" | \"gated\")\n"
+find = "    if crate::handover::unseen(store, &asked)? {\n        return readdress_unexposed(store, &asked, &decider);\n"
+replace = "    if true {\n        return readdress_unexposed(store, &asked, &decider);\n"
 
 [[plant]]
 name = "leads questions: the reader of a read question is told its words, not the new decider"

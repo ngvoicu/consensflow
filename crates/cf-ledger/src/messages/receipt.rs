@@ -213,6 +213,8 @@ fn keep_read(store: &mut Store, message: &MessageView, via: Read) -> Result<(), 
     }
     if message.kind == "note" {
         crate::waiting_questions::note_read_early(store, message.id)?;
+        let at = store.at();
+        crate::handover::summary_received(store, message.id, &at)?;
     }
     Ok(())
 }

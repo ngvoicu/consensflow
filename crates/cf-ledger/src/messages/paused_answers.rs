@@ -342,11 +342,15 @@ fn answered_on_board(
            JOIN message a ON a.reply_to = q.id
           WHERE q.id = ?1 AND q.project_id = ?2 AND q.task_id = ?3
             AND q.kind = 'question' AND q.urgent = 1
-            AND q.sender_id = ?4 AND requester.role IN ",
+            AND (q.sender_id = ?4 OR EXISTS (SELECT 1 FROM inherited i
+                  WHERE i.question_id = q.id AND i.to_id = ?4))
+            AND requester.role IN ",
                 cf_proto::coordinator_roles_sql!(),
                 " AND member.handle = ?5
             AND a.project_id = q.project_id AND a.task_id = q.task_id
-            AND a.sender_id = q.recipient_id AND a.recipient_id = q.sender_id
+            AND a.sender_id = q.recipient_id
+            AND (a.recipient_id = q.sender_id OR EXISTS (SELECT 1 FROM inherited i
+                  WHERE i.question_id = q.id AND i.to_id = a.recipient_id))
             AND a.kind = 'answer' AND a.state IN ('queued', 'delivering', 'delivered', 'read')
           ORDER BY a.id DESC LIMIT 1"
             ),
@@ -470,7 +474,9 @@ pub(crate) fn answer_to_current_pause(
                 cf_proto::coordinator_roles_sql!(),
                 "
             AND q.kind = 'question' AND q.urgent = 1
-            AND q.sender_id = a.recipient_id AND q.recipient_id = a.sender_id
+            AND (q.sender_id = a.recipient_id OR EXISTS (SELECT 1 FROM inherited i
+                  WHERE i.question_id = q.id AND i.to_id = a.recipient_id))
+            AND q.recipient_id = a.sender_id
             AND t.state = 'paused' AND t.assignee_id = q.recipient_id
             AND q.created_at >= t.paused_at
             AND NOT EXISTS (SELECT 1 FROM event moved

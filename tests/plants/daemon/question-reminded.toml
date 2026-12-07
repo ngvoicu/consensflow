@@ -32,8 +32,8 @@ meant = "a_restarted_question_is_a_wait_once_its_note_is_delivered"
 runs = ["question-reminded-ledger"]
 [[plant.edit]]
 file = "crates/cf-ledger/src/waiting_questions.rs"
-find = "const CLOSED_CLOCK: &str = \"coalesce(w.from_update_at, w.first_read_at, n.delivered_at)\";"
-replace = "const CLOSED_CLOCK: &str = \"coalesce(w.from_update_at, w.first_read_at, q.delivered_at)\";"
+find = "               ELSE coalesce(w.from_update_at, w.first_read_at, n.delivered_at) END)\""
+replace = "               ELSE coalesce(w.from_update_at, w.first_read_at, q.delivered_at) END)\""
 
 [[plant]]
 name = "question reminded: the clock is the note's confirmation after an early read"
@@ -41,8 +41,8 @@ meant = "the_clock_starts_at_the_first_inbox_read_of_a_note_still_on_its_way"
 runs = ["question-reminded-ledger"]
 [[plant.edit]]
 file = "crates/cf-ledger/src/waiting_questions.rs"
-find = "const CLOSED_CLOCK: &str = \"coalesce(w.from_update_at, w.first_read_at, n.delivered_at)\";"
-replace = "const CLOSED_CLOCK: &str = \"coalesce(w.from_update_at, n.delivered_at)\";"
+find = "               ELSE coalesce(w.from_update_at, w.first_read_at, n.delivered_at) END)\""
+replace = "               ELSE coalesce(w.from_update_at, n.delivered_at) END)\""
 
 [[plant]]
 name = "question reminded: an early read is not stamped"
@@ -113,9 +113,8 @@ meant = "each_end_stops_the_reminders_and_withdraws_a_queued_one"
 runs = ["question-reminded-ledger"]
 [[plant.edit]]
 file = "crates/cf-ledger/src/waiting_questions.rs"
-find = '''reminder.handed_at IS NULL AND NOT EXISTS (
-               SELECT 1 {CLOSED_FROM} AND w.question_id=own.question_id)"'''
-replace = '''reminder.handed_at IS NULL AND 0"'''
+find = "reminder.handed_at IS NULL AND NOT EXISTS (\n               SELECT 1 {} AND w.question_id=own.question_id)\",\n            closed_from()"
+replace = "reminder.handed_at IS NULL AND 0 {}\",\n            \"\""
 
 [[plant]]
 name = "question reminded: a project that is closed is reminded"

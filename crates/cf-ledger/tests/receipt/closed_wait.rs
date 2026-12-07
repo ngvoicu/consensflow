@@ -204,7 +204,12 @@ fn a_closed_questions_reminder_has_a_cursor_of_its_own_and_the_open_ones_link_st
         let (task, _session, question) = asked(&mut w);
         let open = w
             .ledger
-            .remind_question(w.project, question, None, &reminder_note(task, "Answer it"))
+            .remind_question(
+                w.project,
+                question,
+                &cf_ledger::testing::expected(&w.ledger, w.project, question, None),
+                &reminder_note(task, "Answer it"),
+            )
             .unwrap()
             .expect("the open question's reminder");
         if handed {
@@ -242,7 +247,12 @@ fn a_closed_questions_reminder_has_a_cursor_of_its_own_and_the_open_ones_link_st
         );
         let closed = w
             .ledger
-            .remind_question(w.project, question, None, &reminder_note(task, "It closed"))
+            .remind_question(
+                w.project,
+                question,
+                &cf_ledger::testing::expected(&w.ledger, w.project, question, None),
+                &reminder_note(task, "It closed"),
+            )
             .unwrap()
             .expect("the closed question's own reminder");
         let after: Option<i64> = w
@@ -275,7 +285,12 @@ fn none_is_written_while_one_is_queued_and_the_next_follows_its_delivery() {
     w.deliver(close_note(&w, question));
     let first = w
         .ledger
-        .remind_question(w.project, question, None, &reminder_note(task, "First"))
+        .remind_question(
+            w.project,
+            question,
+            &cf_ledger::testing::expected(&w.ledger, w.project, question, None),
+            &reminder_note(task, "First"),
+        )
         .unwrap()
         .unwrap();
     assert!(w
@@ -283,7 +298,7 @@ fn none_is_written_while_one_is_queued_and_the_next_follows_its_delivery() {
         .remind_question(
             w.project,
             question,
-            Some(first.id),
+            &cf_ledger::testing::expected(&w.ledger, w.project, question, Some(first.id)),
             &reminder_note(task, "Again")
         )
         .unwrap()
@@ -293,7 +308,7 @@ fn none_is_written_while_one_is_queued_and_the_next_follows_its_delivery() {
         .remind_question(
             w.project,
             question,
-            None,
+            &cf_ledger::testing::expected(&w.ledger, w.project, question, None),
             &reminder_note(task, "Stale cursor")
         )
         .unwrap()
@@ -304,7 +319,7 @@ fn none_is_written_while_one_is_queued_and_the_next_follows_its_delivery() {
         .remind_question(
             w.project,
             question,
-            Some(first.id),
+            &cf_ledger::testing::expected(&w.ledger, w.project, question, Some(first.id)),
             &reminder_note(task, "Second"),
         )
         .unwrap();
@@ -373,7 +388,12 @@ fn each_end_stops_the_reminders_and_withdraws_a_queued_one() {
         w.deliver(close_note(&w, question));
         let reminder = w
             .ledger
-            .remind_question(w.project, question, None, &reminder_note(task, "It closed"))
+            .remind_question(
+                w.project,
+                question,
+                &cf_ledger::testing::expected(&w.ledger, w.project, question, None),
+                &reminder_note(task, "It closed"),
+            )
             .unwrap()
             .unwrap_or_else(|| panic!("a reminder before {end}"));
         end_it(&mut w, end, task, &session);
@@ -386,7 +406,12 @@ fn each_end_stops_the_reminders_and_withdraws_a_queued_one() {
                 .remind_question(
                     w.project,
                     question,
-                    Some(reminder.id),
+                    &cf_ledger::testing::expected(
+                        &w.ledger,
+                        w.project,
+                        question,
+                        Some(reminder.id)
+                    ),
                     &reminder_note(task, "Late")
                 )
                 .unwrap()
@@ -601,7 +626,12 @@ fn a_project_close_writes_none_while_it_lasts_and_its_resume_keeps_the_clock() {
     let clock = wait_of(&w, question).unwrap().received_at;
     let reminder = w
         .ledger
-        .remind_question(w.project, question, None, &reminder_note(task, "It closed"))
+        .remind_question(
+            w.project,
+            question,
+            &cf_ledger::testing::expected(&w.ledger, w.project, question, None),
+            &reminder_note(task, "It closed"),
+        )
         .unwrap()
         .unwrap();
     w.ledger
@@ -641,7 +671,12 @@ fn a_project_with_a_recorded_wait_is_deleted_with_it() {
     w.deliver(note);
     let reminder = w
         .ledger
-        .remind_question(w.project, question, None, &reminder_note(task, "It closed"))
+        .remind_question(
+            w.project,
+            question,
+            &cf_ledger::testing::expected(&w.ledger, w.project, question, None),
+            &reminder_note(task, "It closed"),
+        )
         .unwrap()
         .unwrap();
     w.deliver(reminder.id);
@@ -826,7 +861,12 @@ fn the_inbox_shows_no_stale_reminder_and_takes_no_receipt_of_it() {
         w.deliver(close_note(&w, question));
         let reminder = w
             .ledger
-            .remind_question(w.project, question, None, &reminder_note(task, "It closed"))
+            .remind_question(
+                w.project,
+                question,
+                &cf_ledger::testing::expected(&w.ledger, w.project, question, None),
+                &reminder_note(task, "It closed"),
+            )
             .unwrap()
             .unwrap();
         if in_progress {
@@ -871,7 +911,12 @@ fn a_reminder_that_failed_and_was_replaced_is_not_listed() {
     w.deliver(close_note(&w, question));
     let first = w
         .ledger
-        .remind_question(w.project, question, None, &reminder_note(task, "It closed"))
+        .remind_question(
+            w.project,
+            question,
+            &cf_ledger::testing::expected(&w.ledger, w.project, question, None),
+            &reminder_note(task, "It closed"),
+        )
         .unwrap()
         .unwrap();
     w.begin(first.id);
@@ -883,7 +928,7 @@ fn a_reminder_that_failed_and_was_replaced_is_not_listed() {
         .remind_question(
             w.project,
             question,
-            Some(first.id),
+            &cf_ledger::testing::expected(&w.ledger, w.project, question, Some(first.id)),
             &reminder_note(task, "Still closed"),
         )
         .unwrap()
@@ -901,7 +946,12 @@ fn a_delivered_reminder_stays_readable() {
     w.deliver(close_note(&w, question));
     let reminder = w
         .ledger
-        .remind_question(w.project, question, None, &reminder_note(task, "It closed"))
+        .remind_question(
+            w.project,
+            question,
+            &cf_ledger::testing::expected(&w.ledger, w.project, question, None),
+            &reminder_note(task, "It closed"),
+        )
         .unwrap()
         .unwrap();
     w.deliver(reminder.id);
@@ -919,7 +969,12 @@ fn a_reminder_given_back_during_a_close_is_kept() {
     w.deliver(close_note(&w, question));
     let reminder = w
         .ledger
-        .remind_question(w.project, question, None, &reminder_note(task, "It closed"))
+        .remind_question(
+            w.project,
+            question,
+            &cf_ledger::testing::expected(&w.ledger, w.project, question, None),
+            &reminder_note(task, "It closed"),
+        )
         .unwrap()
         .unwrap();
     w.begin(reminder.id);
@@ -948,7 +1003,12 @@ fn a_reminder_that_still_stands_is_read_in_the_inbox_as_before() {
     w.deliver(close_note(&w, question));
     let reminder = w
         .ledger
-        .remind_question(w.project, question, None, &reminder_note(task, "It closed"))
+        .remind_question(
+            w.project,
+            question,
+            &cf_ledger::testing::expected(&w.ledger, w.project, question, None),
+            &reminder_note(task, "It closed"),
+        )
         .unwrap()
         .unwrap();
     let chief = w.id("chief");
@@ -975,7 +1035,12 @@ fn a_receipt_is_taken_of_no_reminder_the_wait_no_longer_allows_even_unlisted() {
         w.deliver(close_note(&w, question));
         let reminder = w
             .ledger
-            .remind_question(w.project, question, None, &reminder_note(task, "It closed"))
+            .remind_question(
+                w.project,
+                question,
+                &cf_ledger::testing::expected(&w.ledger, w.project, question, None),
+                &reminder_note(task, "It closed"),
+            )
             .unwrap()
             .unwrap();
         if in_progress {
@@ -1013,7 +1078,12 @@ fn reminded(w: &mut World) -> (i64, i64) {
     w.deliver(close_note(w, question));
     let reminder = w
         .ledger
-        .remind_question(w.project, question, None, &reminder_note(task, "It closed"))
+        .remind_question(
+            w.project,
+            question,
+            &cf_ledger::testing::expected(&w.ledger, w.project, question, None),
+            &reminder_note(task, "It closed"),
+        )
         .unwrap()
         .unwrap();
     (task, reminder.id)
@@ -1177,7 +1247,7 @@ fn a_hundred_held_reminders_hide_no_note_that_can_be_delivered() {
             .remind_question(
                 w.project,
                 *question,
-                None,
+                &cf_ledger::testing::expected(&w.ledger, w.project, *question, None),
                 &reminder_note(task, "It closed"),
             )
             .unwrap();

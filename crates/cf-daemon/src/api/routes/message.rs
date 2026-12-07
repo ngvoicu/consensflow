@@ -31,18 +31,20 @@ pub(super) async fn handle(
         Ok(number) => context.ledger.borrow().message(number)?,
         Err(_) => None,
     };
-    let handle = Some(caller.participant.handle.as_str());
-    // What still waits for the human is not yet the recipient's to read.
-    let visible = found.filter(|message| {
-        message.project_id == caller.project.id
-            && (Some(message.recipient.as_str()) == handle || message.sender.as_deref() == handle)
-            && !(message.state == "gated" && Some(message.recipient.as_str()) == handle)
-            // A question of fact cancelled before it reached a window is not its member's.
-            && !(message.is_fact()
-                && message.state == "cancelled"
-                && message.delivered_at.is_none()
-                && Some(message.recipient.as_str()) == handle)
-    });
+    // Who may read it is the ledger's to say, by ids: its recipient once it no longer waits for
+    // the human, its sender, and whoever inherited its question at a removal.
+    let visible = match found {
+        Some(message)
+            if context.ledger.borrow().may_read(
+                caller.project.id,
+                caller.participant.id,
+                message.id,
+            )? =>
+        {
+            Some(message)
+        }
+        _ => None,
+    };
     // A reminder that is nobody's to read is shown to none. One a meeting holds is
     // told to wait, below, as any message it holds is.
     let visible = match visible {
@@ -63,7 +65,7 @@ pub(super) async fn handle(
             Err(Failure::refuse(409, "waits", until.refusal(message.id)))
         }
         (Some(message), None) => {
-            let role = Some(message.recipient.as_str()) == handle
+            let role = message.recipient_id == caller.participant.id
                 && context
                     .ledger
                     .borrow()

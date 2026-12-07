@@ -900,7 +900,7 @@ fn a13_a_question_about_an_accepted_topic_still_reminds_for_its_current_holding(
         .remind_question(
             w.project,
             question,
-            None,
+            &cf_ledger::testing::expected(&w.ledger, w.project, question, None),
             &NewNote {
                 from: None,
                 to: "chief".into(),
@@ -934,7 +934,7 @@ fn a13_a_queued_reminder_survives_its_topics_acceptance() {
         .remind_question(
             w.project,
             question,
-            None,
+            &cf_ledger::testing::expected(&w.ledger, w.project, question, None),
             &NewNote {
                 from: None,
                 to: "chief".into(),
@@ -1117,7 +1117,7 @@ fn a13_cancelling_a_topic_keeps_the_other_holdings_queued_reminder() {
         .remind_question(
             w.project,
             question,
-            None,
+            &cf_ledger::testing::expected(&w.ledger, w.project, question, None),
             &NewNote {
                 from: None,
                 to: "chief".into(),
@@ -1189,7 +1189,7 @@ fn a13_finishing_the_chiefs_own_topic_keeps_another_holdings_question_and_remind
                 .remind_question(
                     w.project,
                     question,
-                    None,
+                    &cf_ledger::testing::expected(&w.ledger, w.project, question, None),
                     &NewNote {
                         from: None,
                         to: "chief".into(),
@@ -1229,7 +1229,7 @@ fn a13_finishing_an_unreceived_chief_step_releases_another_holdings_reminder() {
         .remind_question(
             w.project,
             question,
-            None,
+            &cf_ledger::testing::expected(&w.ledger, w.project, question, None),
             &NewNote {
                 from: None,
                 to: "chief".into(),
@@ -1283,7 +1283,7 @@ fn a13_ending_an_unreceived_chief_step_releases_another_holdings_reminder() {
             .remind_question(
                 w.project,
                 question,
-                None,
+                &cf_ledger::testing::expected(&w.ledger, w.project, question, None),
                 &NewNote {
                     from: None,
                     to: "chief".into(),
@@ -1354,7 +1354,7 @@ fn a13_finishing_a_questions_holding_withdraws_its_cross_task_reminder() {
         .remind_question(
             w.project,
             question,
-            None,
+            &cf_ledger::testing::expected(&w.ledger, w.project, question, None),
             &NewNote {
                 from: None,
                 to: "chief".into(),

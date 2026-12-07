@@ -83,18 +83,18 @@ impl Dispatcher {
                     wait.id
                 ),
             };
+            let expected = wait.expected();
             let note = NewNote {
                 from: None,
                 to: wait.recipient,
                 task: wait.task,
                 body,
             };
-            let sent = self.seams.ledger.borrow_mut().remind_question(
-                project.id,
-                wait.id,
-                wait.reminder.as_ref().map(|m| m.id),
-                &note,
-            )?;
+            let sent = self
+                .seams
+                .ledger
+                .borrow_mut()
+                .remind_question(project.id, wait.id, &expected, &note)?;
             if sent.is_some() {
                 self.changed();
             }

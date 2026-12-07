@@ -113,12 +113,71 @@ pub use slots::{
 };
 pub use staff_rules::undo_migration_0026;
 
+/// Leads step 10a's removal for a test ([`crate::Ledger::retire_for_tests`]): `left` retires,
+/// `features` (feature task id, inheritor) and `rest` inherit. Each inheritor and its note.
+pub fn retire_for_tests(
+    ledger: &mut crate::Ledger,
+    project: i64,
+    left: i64,
+    features: &[(i64, i64)],
+    rest: i64,
+) -> Result<Vec<(i64, i64)>, crate::LedgerError> {
+    ledger.retire_for_tests(project, left, features, rest)
+}
+
+/// What a test that writes a reminder itself expects of `question`'s wait: its holder and its
+/// clock as the ledger reads them now, and `cursor`, the last reminder the test saw. A question
+/// that does not wait expects nobody, which no write matches.
+pub fn expected(
+    ledger: &crate::Ledger,
+    project: i64,
+    question: i64,
+    cursor: Option<i64>,
+) -> crate::Expected {
+    let wait = ledger
+        .waiting_questions(project)
+        .ok()
+        .and_then(|waits| waits.into_iter().find(|wait| wait.id == question));
+    match wait {
+        Some(wait) => crate::Expected {
+            cursor,
+            ..wait.expected()
+        },
+        None => crate::Expected {
+            holder: 0,
+            cursor,
+            clock: String::new(),
+        },
+    }
+}
+
+/// Put back the ledger before 0054, the removal's handover: both its tables go and `lead`
+/// gets back the column 0054 dropped, empty, as no build ever wrote it.
+pub fn undo_migration_0054(db: &rusqlite::Connection) -> rusqlite::Result<()> {
+    db.execute_batch("PRAGMA foreign_keys = OFF")?;
+    let undone = db.execute_batch(
+        "BEGIN IMMEDIATE;
+         DROP TABLE IF EXISTS inherited;
+         DROP TABLE IF EXISTS handover;
+         ALTER TABLE lead ADD COLUMN removal_note_id INTEGER
+           CONSTRAINT lead_removal_note_fk REFERENCES message (id) ON DELETE SET NULL;
+         COMMIT;",
+    );
+    if undone.is_err() {
+        let _ = db.execute_batch("ROLLBACK");
+    }
+    db.execute_batch("PRAGMA foreign_keys = ON")?;
+    undone
+}
+
 /// Put back the ledger before 0051, including removing the later landing and delivery tables,
 /// when a fixture reconstructs one (before any older undo).
 pub fn undo_migration_0051(db: &rusqlite::Connection) -> rusqlite::Result<()> {
     db.execute_batch("PRAGMA foreign_keys = OFF")?;
     let undone = db.execute_batch(
         "BEGIN IMMEDIATE;
+         DROP TABLE IF EXISTS inherited;
+         DROP TABLE IF EXISTS handover;
          DROP TABLE IF EXISTS feature_check_delivery;
          DROP TABLE IF EXISTS landing_attempt;
          DROP TABLE IF EXISTS landing_proposal;
@@ -277,6 +336,15 @@ const RESUME_COLUMN_LINES: [&str; 2] = [
 const TESTER_IN_THE_CHECKS: (&str, &str) =
     ("'reviewer', 'tester', 'designer'", "'reviewer', 'designer'");
 
+/// Whether `name` is an object migration 0054 made (the removal's two tables, their indexes and
+/// their triggers): what Node's schema never had.
+pub fn made_by_0054(name: &str) -> bool {
+    name == "handover"
+        || name == "inherited"
+        || name.starts_with("handover_")
+        || name.starts_with("inherited_")
+}
+
 /// The columns migration 0011 added, by table, whose values only this ledger writes.
 const NODE_NEVER_WRITES: [(&str, &str); 4] = [
     ("task", "stop_seq"),
@@ -379,6 +447,8 @@ pub fn hold_apart_what_node_never_writes(tables: &mut Map<String, Value>) {
             "landing_attempt",
             "landing_proposal",
             "feature_check_delivery",
+            "handover",
+            "inherited",
         ])
         .chain(copies::MADE)
         .collect();
@@ -471,6 +541,7 @@ pub fn hold_apart_what_node_never_had_in_its_schema(dump: &mut Value) {
             && entry["name"] != "participant_backup_owner_update"
             && !entry["name"].as_str().is_some_and(copies::made_by_0052)
             && !entry["name"].as_str().is_some_and(copies::made_by_0053)
+            && !entry["name"].as_str().is_some_and(made_by_0054)
             && !copies::MADE.iter().any(|made| entry["name"] == *made)
     });
     for entry in schema {

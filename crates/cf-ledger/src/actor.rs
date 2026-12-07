@@ -89,23 +89,22 @@ pub(crate) fn require_chief(store: &Store, project: i64, words: &str) -> Result<
     }
 }
 
-/// `who` while it is in the project, whatever its seat; the chief once a coordinator has left.
-/// The row is read again by its id, so a removal that landed after the caller read it is seen.
-/// A participant that is no coordinator and has left has no heir: it is returned as it is now,
-/// and its caller does what it does today for a departed member.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the heir's deliveries (leads step 10) are built on it"
-    )
-)]
+/// `who` while it is in the project, whatever its seat; once a coordinator has left, whoever its
+/// removal handed what comes late to (its `rest` row), followed to the first coordinator still
+/// in the project. A coordinator that left with no handover row at all (a departure written
+/// before step 10) is answered for by the chief, or the person where there is none; one with
+/// rows and none of them its rest is an internal error, never that fallback. The row is read
+/// again by its id, so a removal that landed after the caller read it is seen. A participant
+/// that is no coordinator and has left has no heir: it is returned as it is now, and its caller
+/// does what it does today for a departed member.
 pub(crate) fn heir_of(store: &Store, who: &ParticipantRow) -> Result<ParticipantRow, LedgerError> {
     let now = store.participant_row(who.id)?;
-    if now.left_at.is_some() && now.seat().coordinates() {
-        chief_or_human(store, now.project_id)
-    } else {
-        Ok(now)
+    if now.left_at.is_none() || !now.seat().coordinates() {
+        return Ok(now);
+    }
+    match crate::handover::rest_heir(store, &now)? {
+        Some(heir) => store.participant_row(heir),
+        None => chief_or_human(store, now.project_id),
     }
 }
 

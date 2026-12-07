@@ -21,6 +21,7 @@ mod conversations;
 mod copies;
 mod features;
 pub mod handles;
+mod handover;
 mod holding;
 mod leads;
 mod ledger;
@@ -71,6 +72,7 @@ pub use copies::{
     LandingAttempt, LandingPlan, Look, Named, Seen, ToLook, LANDING,
 };
 pub use features::{ChangeBasis, FeatureChange, NewCheck, NewFeature};
+pub use handover::{SummaryOf, SummaryState};
 pub use holding::{QuestionStamp, WindowHolding};
 pub use leads::{NewLead, MOST_LEADS};
 #[cfg(feature = "test-support")]
@@ -106,5 +108,5 @@ pub use tasks::{
     PlanSection, PlanTask, OF_TAKES_A_NEW_WINDOW, RESUME_WORDS, SAME_ERROR_WITHIN_MS,
 };
 pub use tasks::{resumed_in_vain, RetryFact, RetryHold, RetryPlan, NEVER_BEGAN};
-pub use waiting_questions::{QuestionWait, Withheld};
+pub use waiting_questions::{Expected, QuestionWait, Withheld};
 pub use wake_ups::{NewWakeUp, WakeUpSetting, WakeUpUnit, DEFAULT_WAKE_UP_TEXT, WAKE_UP_FLOOR_MS};

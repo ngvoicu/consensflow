@@ -95,8 +95,8 @@ runs = ["ledger-approval"]
 
 [[plant.edit]]
 file = "crates/cf-ledger/src/messages/gate.rs"
-find = '        if told.as_deref() != Some(by) {'
-replace = '        if false {'
+find = "        if told.handle != by {"
+replace = "        if false {"
 
 [[plant]]
 name = "approval: a declined answer takes its question with it"
@@ -105,8 +105,8 @@ runs = ["ledger-approval"]
 
 [[plant.edit]]
 file = "crates/cf-ledger/src/messages/gate.rs"
-find = '            reopen_question(store, question)?;'
-replace = ''
+find = "                reopen_question(store, question, holder.as_ref())?;"
+replace = ""
 
 [[plant]]
 name = "approval: the chief may decide a task whose result still waits at the gate"
@@ -419,11 +419,8 @@ builds = true
 
 [[plant.edit]]
 file = "crates/cf-ledger/src/messages/gate.rs"
-find = '            reopen_question(store, question)?;'
-replace = '''            store.db.execute(
-                "UPDATE message SET state = 'cancelled' WHERE id = ?",
-                [question],
-            )?;'''
+find = "                reopen_question(store, question, holder.as_ref())?;"
+replace = "                store.db.execute(\n                    \"UPDATE message SET state = 'cancelled' WHERE id = ?\",\n                    [question],\n                )?;"
 
 [[plant]]
 name = "approval rig: whoever sent a declined answer is not told to answer it again"
@@ -433,8 +430,8 @@ builds = true
 
 [[plant.edit]]
 file = "crates/cf-ledger/src/messages/gate.rs"
-find = '        if told.as_deref() != Some(by) {'
-replace = '        if false {'
+find = "        if told.handle != by {"
+replace = "        if false {"
 
 # --- the stand-in agent: how long it waits, as its variables tell it ---
 # (the knob a case sets to have a turn cut by the app's quit, on any machine; the

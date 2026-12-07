@@ -39,8 +39,6 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("crates/cf-ledger/src/conversations/chief.rs", "let chief = store.participant_by_handle(project_id, \"chief\")?;", 3, "lookup: the chief by its reserved handle"),
     ("crates/cf-ledger/src/handles.rs", "WHERE member_id IS NULL AND role NOT IN ('human', 'chief') AND agent IS NOT NULL", 1, "frozen: a migration's helper"),
     ("crates/cf-ledger/src/handles.rs", "\"SELECT id, project_id, handle, harness, model, effort, model_name, role = 'chief'", 1, "frozen: a migration's helper"),
-    ("crates/cf-ledger/src/holding.rs", "if recipient.role == \"chief\" && recipient.left_at.is_some() {", 1, "step 10: the heir"),
-    ("crates/cf-ledger/src/holding.rs", "\"SELECT id FROM participant WHERE project_id = ? AND role = 'chief' AND left_at IS NULL ORDER BY id DESC LIMIT 1\",", 1, "step 10: the heir"),
     ("crates/cf-ledger/src/leads.rs", "\"SELECT COUNT(*) FROM participant WHERE project_id = ? AND role = 'lead' AND left_at IS NULL\",", 1, "own: the lead's module counts the leads present against the limit"),
     ("crates/cf-ledger/src/leads.rs", "role: Some(\"lead\"),", 1, "own: the lead's module makes the role"),
     ("crates/cf-ledger/src/leads.rs", "WHERE p.id = ? AND p.project_id = ? AND p.role = 'lead'\",", 1, "own: the lead's module finds a lead of the project to change or reopen"),

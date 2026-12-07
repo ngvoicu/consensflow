@@ -12,6 +12,7 @@ use crate::model::LedgerError;
 use crate::queue::{send, withdraw, Sent};
 use crate::store::Store;
 use crate::tasks::{call_off, Ending};
+use crate::views::ParticipantRow;
 
 /// The human read a message in the app.
 pub(crate) fn mark_read(store: &mut Store, message_id: i64) -> Result<MessageView, LedgerError> {
@@ -126,16 +127,29 @@ pub(crate) fn decline_message(
             "message.declined",
             json!({ "message": message_id, "by": by }),
         )?;
+        // Who holds the question the answer was for: the one told of the decline, by id, as
+        // its author may have left since it answered (a removal's inheritor holds it then).
+        let mut holder = None;
+        let mut closed = None;
         if let (Some(question), "answer") = (message.reply_to, message.kind.as_str()) {
+            if let Some(asked) = store.message(question)? {
+                holder = Some(crate::handover::holder_of(store, &asked)?);
+            }
             if crate::holding::question_is_live(store, question)? != Some(false) {
-                reopen_question(store, question)?;
+                reopen_question(store, question, holder.as_ref())?;
+            } else {
+                closed = Some(question);
             }
         }
         let task = message_task(store, message_id)?;
         let reply_to = message
             .reply_to
             .map_or_else(|| "null".to_string(), |id| id.to_string());
-        let mut told = message.sender.clone();
+        let mut told: Option<i64> = store.db.query_row(
+            "SELECT sender_id FROM message WHERE id = ?",
+            [message_id],
+            |row| row.get(0),
+        )?;
         let moved = match (message.reply_to, task.as_ref()) {
             (Some(question), Some(task))
                 if store.message(question)?.is_some_and(|asked| {
@@ -183,12 +197,22 @@ pub(crate) fn decline_message(
                     "@{by} declined T-{} ({}). It is cancelled.",
                     task.number, task.title
                 );
-                word = format!("{lead}{}", off.dropped.said_to(&requester));
                 let untitled = if held {
                     format!("@{by} declined T-{}. It is cancelled.", task.number)
                 } else {
+                    lead.clone()
+                };
+                // A held brief's title is its author's: a requester that did not write it (an
+                // inheritor) is told the task by number.
+                let requester_row = store.participant_row(task.requester_id)?;
+                let theirs =
+                    crate::actor::sees_brief(store, task, crate::actor::Actor::of(&requester_row))?;
+                let lead = if held && !theirs {
+                    untitled.clone()
+                } else {
                     lead
                 };
+                word = format!("{lead}{}", off.dropped.said_to(&requester));
                 let mut others: Vec<&str> = vec![by, &requester];
                 // A feature can be sent back by its overseer rather than its requester.
                 // The person declining that message must tell its sender as well.
@@ -232,22 +256,38 @@ pub(crate) fn decline_message(
                 }
                 off.dropped
                     .tell_the_others(store, task, &untitled, &others)?;
-                told = Some(requester);
+                told = Some(task.requester_id);
             }
         }
-        if told.as_deref() != Some(by) {
-            send(
-                store,
-                message.project_id,
-                &Sent {
-                    from: Some(by),
-                    to: told.as_deref().unwrap_or("null"),
-                    task: task.as_ref().map(|task| task.number),
-                    body: &word,
-                    kind: "note",
-                    ..Sent::default()
-                },
-            )?;
+        // Whoever is told is addressed by id: an answer's author or a task's requester that
+        // has left is told nothing, and whoever holds its question or its task's decisions now
+        // is ([`crate::handover::holder_of`], [`crate::actor::heir_of`]).
+        let Some(told) = told else {
+            return known_message(store, message_id);
+        };
+        let told = store.participant_row(told)?;
+        let told = if told.left_at.is_some() && told.seat().coordinates() {
+            match (&holder, message.kind.as_str()) {
+                (Some(holder), "answer") => {
+                    word = word.replacen(
+                        "declined your answer",
+                        &format!("declined the answer @{} gave", told.handle),
+                        1,
+                    );
+                    holder.clone()
+                }
+                _ => crate::actor::heir_of(store, &told)?,
+            }
+        } else if let Err(refused) = crate::model::require_active(&told) {
+            return Err(refused);
+        } else {
+            told
+        };
+        if told.handle != by {
+            let notice = tell_by_id(store, message.project_id, by, &told, task.as_ref(), &word)?;
+            if let Some(question) = closed {
+                crate::waiting_questions::link_note(store, question, notice)?;
+            }
         }
         known_message(store, message_id)
     })
@@ -256,12 +296,55 @@ pub(crate) fn decline_message(
 /// A question that was withdrawn from the gate because it was answered there
 /// is held for the human again once that answer is declined: nobody received
 /// an answer, so the question still obliges, and is still the human's to pass on.
-fn reopen_question(store: &Store, question: i64) -> Result<(), LedgerError> {
-    store.db.execute(
+/// One whose holder changed meanwhile (its author was removed) is put to the holder at the
+/// gate: no window ever had it, so it is addressed again in place.
+fn reopen_question(
+    store: &mut Store,
+    question: i64,
+    holder: Option<&ParticipantRow>,
+) -> Result<(), LedgerError> {
+    let reopened = store.db.execute(
         "UPDATE message SET state = 'gated', reason = NULL
          WHERE id = ? AND kind = 'question' AND state = 'cancelled'
            AND reason LIKE 'answered by @%'",
         [question],
     )?;
+    if reopened == 1 {
+        if let (Some(holder), Some(asked)) = (holder, store.message(question)?) {
+            if holder.id != asked.recipient_id && crate::handover::unseen(store, &asked)? {
+                crate::holding::readdress_unexposed(store, &asked, holder)?;
+            }
+        }
+    }
     Ok(())
+}
+
+/// The decline told to `to` by id, as `send` tells it by handle, with its `message.sent`.
+fn tell_by_id(
+    store: &mut Store,
+    project: i64,
+    by: &str,
+    to: &ParticipantRow,
+    task: Option<&crate::views::TaskRow>,
+    word: &str,
+) -> Result<i64, LedgerError> {
+    let sender = store.participant_by_handle(project, by)?;
+    let id = crate::queue::queue(
+        store,
+        project,
+        &crate::queue::Queued {
+            to: to.id,
+            from: Some(sender.id),
+            kind: "note",
+            task_id: task.map(|task| task.id),
+            body: word,
+            ..crate::queue::Queued::default()
+        },
+    )?;
+    store.log(
+        project,
+        "message.sent",
+        json!({ "message": id, "kind": "note", "from": sender.handle, "to": to.handle }),
+    )?;
+    Ok(id)
 }

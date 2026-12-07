@@ -74,7 +74,7 @@ fn made(w: &mut World, kind: &str) -> (i64, i64) {
                 .remind_question(
                     w.project,
                     question,
-                    None,
+                    &cf_ledger::testing::expected(&w.ledger, w.project, question, None),
                     &NewNote {
                         from: None,
                         to: "chief".into(),

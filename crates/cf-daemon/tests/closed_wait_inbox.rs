@@ -131,7 +131,7 @@ async fn q2_the_inbox_serves_no_stale_reminder() {
             .remind_question(
                 w.project,
                 question,
-                None,
+                &cf_ledger::testing::expected(&w.ledger, w.project, question, None),
                 &NewNote {
                     from: None,
                     to: "chief".into(),
@@ -223,7 +223,7 @@ fn remind(w: &mut World, task: i64, question: i64, body: &str) -> i64 {
         .remind_question(
             w.project,
             question,
-            None,
+            &cf_ledger::testing::expected(&w.ledger, w.project, question, None),
             &NewNote {
                 from: None,
                 to: "chief".into(),

@@ -131,8 +131,8 @@ meant = "a_closed_questions_wait_passes_to_the_tasks_decider_of_the_day"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_notices::"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/holding.rs"
-find = "                to: decider.id,\n                from: (state == \"gated\")"
-replace = "                to: asked_of,\n                from: (state == \"gated\")"
+find = "                to: decider.id,\n                from: held.then_some(sender),"
+replace = "                to: asked_of,\n                from: held.then_some(sender),"
 
 [[plant]]
 name = "leads notices: a closed question's words are told to the decider that read them"
@@ -167,8 +167,8 @@ meant = "a_closed_questions_wait_passes_to_the_tasks_decider_of_the_day"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_notices::"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/waiting_questions.rs"
-find = "    JOIN participant r ON r.id=\",\n    crate::actor::decider_sql!(),\n    \"\n"
-replace = "    JOIN participant r ON r.id=q.recipient_id\",\n    \"\n"
+find = "    JOIN participant r ON r.id=\",\n            crate::actor::decider_sql!(),\n            \"\n"
+replace = "    JOIN participant r ON r.id=q.recipient_id\",\n            \"\n"
 
 [[plant]]
 name = "leads notices: the waits' decider of every task is the chief"
