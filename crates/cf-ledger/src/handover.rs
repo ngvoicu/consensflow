@@ -432,15 +432,23 @@ fn way_of(
     if question.asks {
         // A pause with words: its worker's answer is the inheritor's, where the one who left
         // asked it on a task it requested. A removed chief's pause on a task the person gave
-        // follows the task's decider (the person), and gets no row.
+        // follows the task's decider (the person), and gets no row. An answer at the gate
+        // still passes it: declined, the worker's next answer is the inheritor's.
         let requested = task.is_some_and(|task| task.requester_id == left);
         let live = matches!(
             asked.state.as_str(),
             "queued" | "gated" | "delivering" | "delivered" | "read"
         ) && task.is_some_and(|task| task.state == "paused");
+        let on_its_way: bool = store
+            .db
+            .prepare(
+                "SELECT 1 FROM message a WHERE a.reply_to = ?1 AND a.kind = 'answer'
+                   AND a.state IN ('queued', 'delivering')",
+            )?
+            .exists([question.id])?;
         return Ok((question.hops > 0 || requested)
             .then_some(Way::Pause)
-            .filter(|_| live && !had_answer && !held_answer));
+            .filter(|_| live && !had_answer && !on_its_way));
     }
     if over || had_answer {
         return Ok(None);
@@ -513,12 +521,23 @@ fn forget_reminders(store: &mut Store, heirs: &Heirs, question: i64) -> Result<(
         )?
         .query_map(params![question, heirs.left.id], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    crate::messages::withdraw_each(
-        store,
-        heirs.project_id,
-        &pending,
-        &crate::model::removed_words(&heirs.left),
-    )?;
+    // Its own reminders, whatever task they are about: one about another owner's feature is
+    // no copy of that feature's mail (`queue::withdraw` keeps those), and nobody else reads it.
+    let why = crate::model::removed_words(&heirs.left);
+    for id in pending {
+        let cancelled = store.db.execute(
+            "UPDATE message SET state = 'cancelled', reason = ?3
+             WHERE id = ?1 AND recipient_id = ?2 AND state IN ('queued', 'gated')",
+            params![id, heirs.left.id, why],
+        )?;
+        if cancelled > 0 {
+            store.log(
+                heirs.project_id,
+                "delivery.cancelled",
+                json!({ "message": id, "reason": why }),
+            )?;
+        }
+    }
     store.db.execute(
         "UPDATE question_reminder SET reminder_id = NULL WHERE question_id = ?1",
         [question],
@@ -684,11 +703,27 @@ pub(crate) fn holder_of(
 /// Who may answer `question` now: the last hop's inheritor where its holder changed with a
 /// removal, else the one it was put to. No fallback past a hop: mail a removal did not hand on
 /// (a named exchange between coordinators) is history, and its addressee's heir answers nothing.
+/// The one fallback is a member's question put to a coordinator that left before step 10 (no
+/// `handover` row at all): the chief answers it, or the person where there is none, as before.
 pub(crate) fn answerer_id(store: &Store, question: &MessageView) -> Result<i64, LedgerError> {
-    Ok(match chain(store, question.id)? {
-        Some((first, last)) if first != asker_id(store, question)? => last,
-        _ => question.recipient_id,
-    })
+    let asker = asker_id(store, question)?;
+    if let Some((first, last)) = chain(store, question.id)? {
+        if first != asker {
+            return Ok(last);
+        }
+    }
+    let put_to = store.participant_row(question.recipient_id)?;
+    if put_to.left_at.is_some()
+        && put_to.seat().coordinates()
+        && rest_of(store, put_to.id)?.is_none()
+        && store
+            .participant_row(asker)
+            .ok()
+            .is_some_and(|row| row.seat().is_member())
+    {
+        return Ok(crate::actor::chief_or_human(store, put_to.project_id)?.id);
+    }
+    Ok(question.recipient_id)
 }
 
 /// Who a pause's answer goes to now: the last hop's inheritor where the asker's hold changed
@@ -813,6 +848,7 @@ pub struct SummaryOf {
 /// Each removal that told `heir`, in the order they were written, each with the handle its
 /// removal wrote (a removed chief's archive handle `chief-N` came after it).
 pub(crate) fn summaries_for(store: &Store, heir: i64) -> Result<Vec<SummaryOf>, LedgerError> {
+    let project = store.participant_row(heir)?.project_id;
     let rows: Vec<(i64, Option<String>, Option<String>)> = store
         .db
         .prepare(
@@ -835,10 +871,10 @@ pub(crate) fn summaries_for(store: &Store, heir: i64) -> Result<Vec<SummaryOf>, 
                 .db
                 .query_row(
                     "SELECT json_extract(data, '$.handle') FROM event
-                      WHERE kind = 'coordinator.removed'
+                      WHERE project_id = ?2 AND kind = 'coordinator.removed'
                         AND json_extract(data, '$.participant') = ?1
                       ORDER BY id DESC LIMIT 1",
-                    [left],
+                    params![left, project],
                     |row| row.get(0),
                 )
                 .optional()?

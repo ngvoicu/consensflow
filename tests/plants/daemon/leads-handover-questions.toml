@@ -192,9 +192,9 @@ name = "leads handover: an ordinary task's held brief is not held"
 meant = "a_held_ordinary_briefs_decline_to_an_inheritor_carries_no_title"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "handover::"]]
 [[plant.edit]]
-file = "crates/cf-ledger/src/messages/gate.rs"
-find = "                    || !crate::features::is_feature(store, task.id)?\n"
-replace = "                    || false && !crate::features::is_feature(store, task.id)?\n"
+file = "crates/cf-ledger/src/features.rs"
+find = "    held_on_its_way(store, task, true)\n"
+replace = "    Ok(false)\n"
 
 [[plant]]
 name = "leads handover: a task the person requested goes with its feature"
@@ -274,8 +274,8 @@ meant = "a_word_from_before_the_handover_delivered_after_it_ends_no_inherited_wa
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "handover::"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/waiting_questions.rs"
-find = "    let before = \"?1 <= coalesce((SELECT h.after_id FROM inherited i\n"
-replace = "    let before = \"0 AND ?1 <= coalesce((SELECT h.after_id FROM inherited i\n"
+find = "    let before = \"(?1 <= coalesce((SELECT h.after_id FROM inherited i\n"
+replace = "    let before = \"(0 AND ?1 <= coalesce((SELECT h.after_id FROM inherited i\n"
 
 [[plant]]
 name = "leads handover: a close notice moved to the inheritor counts from the summary"
@@ -334,3 +334,117 @@ replace = "    if message.state == \"gated\" {\n"
 file = "crates/cf-ledger/src/messages.rs"
 find = "               AND i.hop = (SELECT MAX(l.hop) FROM inherited l WHERE l.question_id = i.question_id)\n"
 replace = ""
+
+# T-2642: the leftovers of the second review (T-2641).
+
+[[plant]]
+name = "leads handover: a replacement chief sees a retired chief's held brief"
+meant = "a_replacement_chief_does_not_see_a_retired_chiefs_held_brief"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "handover::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/actor.rs"
+find = "        || (window.seat().is_chief() && author.seat() != Seat::Lead && !retired_chief))\n"
+replace = "        || (window.seat().is_chief() && author.seat() != Seat::Lead))\n"
+
+[[plant]]
+name = "leads handover: a cancel tells its requester the title whatever is held"
+meant = "a_cancel_tells_an_inheritor_a_held_features_number_only"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "handover::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/finishing.rs"
+find = "            let first = if held && !sees { &untitled } else { &lead };\n"
+replace = "            let first = if held && sees && !sees { &untitled } else { &lead };\n"
+
+[[plant]]
+name = "leads handover: a decline reads whether its brief was held after withdrawing it"
+meant = "a_decline_after_the_gate_went_off_still_hides_the_held_title"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "handover::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/gate.rs"
+find = "            (\"task\", Some(task)) => crate::features::any_brief_held(store, &task)?,\n"
+replace = "            (\"task\", Some(_)) => false,\n"
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/gate.rs"
+find = "                let owner = if crate::features::is_feature(store, task.id)?\n"
+replace = "                let held = crate::features::any_brief_held(store, task)?;\n                let owner = if crate::features::is_feature(store, task.id)?\n"
+
+[[plant]]
+name = "leads handover: a brief on its way and not handed reached its window"
+meant = "a_brief_on_its_way_not_handed_has_reached_no_window"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "handover::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/features.rs"
+find = "            \"SELECT CASE WHEN state = 'delivering' AND handed_at IS NULL THEN 'queued'\n"
+replace = "            \"SELECT CASE WHEN 0 THEN 'queued'\n"
+
+[[plant]]
+name = "leads handover: a legacy member question's departed chief answers it"
+meant = "legacy_member_question_keeps_its_answerer"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "handover::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/handover.rs"
+find = "        return Ok(crate::actor::chief_or_human(store, put_to.project_id)?.id);\n"
+replace = "        return Ok(question.recipient_id);\n"
+
+[[plant]]
+name = "leads handover: a legacy named question between coordinators falls back"
+meant = "a_legacy_named_question_between_coordinators_keeps_its_refusal"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "handover::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/handover.rs"
+find = "            .is_some_and(|row| row.seat().is_member())\n"
+replace = "            .is_some_and(|row| row.seat().is_member() || row.seat().coordinates())\n"
+
+[[plant]]
+name = "leads handover: an inheritor hears none of the words a decline took from who it inherited from"
+meant = "the_successor_hears_which_tell_a_decline_took"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "handover::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/told.rs"
+find = "                    && crate::actor::addressee(store, &row)?.id == reader.id\n"
+replace = "                    && crate::actor::addressee(store, &row)?.id == reader.id\n                    && false\n"
+
+[[plant]]
+name = "leads handover: a pause whose answer waits at the gate is handed to nobody"
+meant = "declined_pause_answer_goes_back_to_the_feature_heir"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "handover::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/handover.rs"
+find = "                   AND a.state IN ('queued', 'delivering')\",\n"
+replace = "                   AND a.state IN ('queued', 'delivering', 'gated')\",\n"
+
+[[plant]]
+name = "leads handover: a turn end noted to who the requester inherited from is noted again"
+meant = "retry_after_requester_transfer_keeps_one_turn_end_note"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "handover::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/paused_answers.rs"
+find = "(SELECT ?2 UNION SELECT h.left_id FROM handover h JOIN gave ON h.to_id = gave.id),\n"
+replace = "(SELECT ?2 UNION SELECT h.left_id FROM handover h JOIN gave ON 0),\n"
+
+[[plant]]
+name = "leads handover: a wait begun after the handover keeps its cutoff"
+meant = "a_new_wait_after_the_handover_ends_by_normal_delivery"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "handover::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/waiting_questions.rs"
+find = "                  AND question_wait.after_id < coalesce((SELECT h.after_id FROM inherited i\n"
+replace = "                  AND -1 < coalesce((SELECT h.after_id FROM inherited i\n"
+
+[[plant]]
+name = "leads handover: a reminder about another owner's feature stays for the one who left"
+meant = "reminder_about_another_owners_feature_is_cancelled_on_handover"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "handover::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/handover.rs"
+find = "             WHERE id = ?1 AND recipient_id = ?2 AND state IN ('queued', 'gated')\",\n"
+replace = "             WHERE id = ?1 AND recipient_id = ?2 AND state IN ('queued', 'gated')\n               AND NOT EXISTS (SELECT 1 FROM feature f JOIN task t ON t.id = f.task_id\n                 WHERE t.id = message.task_id AND message.recipient_id IS NOT t.assignee_id)\",\n"
+
+[[plant]]
+name = "leads handover: a departed recipient reads a question handed on past it"
+meant = "a_departed_recipient_past_its_hop_reads_nothing"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "handover::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages.rs"
+find = "    if message.recipient_id == reader.id && !passed_on(store, reader, message)? {\n"
+replace = "    if message.recipient_id == reader.id {\n"

@@ -651,6 +651,18 @@ pub fn waiting_for_the_reopen(told: &[MessageView], handle: Option<&str>) -> Str
 /// no window ever had.
 pub(crate) struct Dropped(Vec<MessageView>);
 
+/// The words that say which of one's tells (`ids`) went: nothing when none did.
+fn went(ids: &[String]) -> String {
+    match ids {
+        [] => String::new(),
+        [one] => format!(" What you told its window, {one}, went with it: it never had it."),
+        several => format!(
+            " What you told its window, {}, went with it: it never had them.",
+            several.join(", ")
+        ),
+    }
+}
+
 impl Dropped {
     /// What of `task` is to go, read before it goes, or, for a task that fails,
     /// to wait for its reopen ([`Dropped::waiting_for_the_reopen`]).
@@ -664,22 +676,30 @@ impl Dropped {
         Ok(Self(unreceived_as(store, task, true)?))
     }
 
-    /// What tells `handle` which of its words went: nothing when none did.
-    pub(crate) fn said_to(&self, handle: &str) -> String {
-        let ids: Vec<String> = self
-            .0
-            .iter()
-            .filter(|told| told.sender.as_deref() == Some(handle))
-            .map(|told| format!("m-{}", told.id))
-            .collect();
-        match ids.as_slice() {
-            [] => String::new(),
-            [one] => format!(" What you told its window, {one}, went with it: it never had it."),
-            several => format!(
-                " What you told its window, {}, went with it: it never had them.",
-                several.join(", ")
-            ),
+    /// What tells `reader` which of the words that went are its to hear of, nothing when none
+    /// are: its own, and those of a coordinator that left whose words reach `reader` now
+    /// ([`crate::actor::addressee`]). Another sender still in the project hears of its own.
+    pub(crate) fn said_to_reader(
+        &self,
+        store: &Store,
+        reader: &crate::views::ParticipantRow,
+    ) -> Result<String, LedgerError> {
+        let mut ids: Vec<String> = Vec::new();
+        for told in &self.0 {
+            let Some(sender) = told.sender.as_deref() else {
+                continue;
+            };
+            let theirs = sender == reader.handle || {
+                let row = store.retained_participant_by_handle(reader.project_id, sender)?;
+                row.left_at.is_some()
+                    && row.seat().coordinates()
+                    && crate::actor::addressee(store, &row)?.id == reader.id
+            };
+            if theirs {
+                ids.push(format!("m-{}", told.id));
+            }
         }
+        Ok(went(&ids))
     }
 
     /// What tells which of the words wait for the task's reopen, of `handle`'s, or of
@@ -699,9 +719,7 @@ impl Dropped {
         lead: &str,
         told: &[&str],
     ) -> Result<(), LedgerError> {
-        self.tell_each(store, task, told, |sender| {
-            format!("{lead}{}", self.said_to(sender))
-        })
+        self.tell_each_said(store, task, told, |_, said| format!("{lead}{said}"))
     }
 
     /// Tells each one who told these words, but those `told` already, a note
@@ -712,6 +730,18 @@ impl Dropped {
         task: &TaskRow,
         told: &[&str],
         body: impl Fn(&str) -> String,
+    ) -> Result<(), LedgerError> {
+        self.tell_each_said(store, task, told, |handle, _| body(handle))
+    }
+
+    /// [`Dropped::tell_each`], `body` given each one's handle and what tells it which of the
+    /// words that are its to hear of went ([`Dropped::said_to_reader`]).
+    fn tell_each_said(
+        &self,
+        store: &mut Store,
+        task: &TaskRow,
+        told: &[&str],
+        body: impl Fn(&str, &str) -> String,
     ) -> Result<(), LedgerError> {
         // Each is addressed by id: a coordinator that left is told nothing, whoever inherited
         // from it is ([`crate::actor::addressee`]), once.
@@ -727,7 +757,8 @@ impl Dropped {
             }
         }
         for sender in senders {
-            let body = body(&sender.handle);
+            let said = self.said_to_reader(store, &sender)?;
+            let body = body(&sender.handle, &said);
             send(
                 store,
                 task.project_id,

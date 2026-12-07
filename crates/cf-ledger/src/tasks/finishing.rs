@@ -781,7 +781,7 @@ fn cancel_unreachable(
             to: &requester.handle,
             task: Some(task.number),
             kind: "note",
-            body: &format!("{lead}{}", dropped.said_to(&requester.handle)),
+            body: &format!("{lead}{}", dropped.said_to_reader(store, &requester)?),
             ..Sent::default()
         },
     )?;
@@ -957,8 +957,9 @@ pub(crate) fn cancel_task(
         let asked = store.task_row(project_id, number)?;
         require_decider_by(store, project_id, &asked, by, "cancel")?;
         crate::copies::require_not_accepting(store, &asked)?;
-        // Read before the cancel takes the brief away.
-        let held = crate::features::brief_held(store, &asked)?;
+        // Read before the cancel takes the brief away: a feature's, or an ordinary task's that no
+        // window was given.
+        let held = crate::features::any_brief_held(store, &asked)?;
         let off = call_off(store, project_id, number, by, Ending::Cancelled)?;
         let task = &off.task;
         let requester = store.participant_row(task.requester_id)?;
@@ -973,7 +974,11 @@ pub(crate) fn cancel_task(
             let stopped = off.window.as_ref().map_or_else(String::new, |window| {
                 format!(": @{}'s window was stopped", window.handle)
             });
-            let dropped = off.dropped.said_to(&requester.handle);
+            // A requester that did not write the brief (it inherited the task) is told its
+            // number, and the words that went of whoever it inherited from.
+            let sees = crate::actor::sees_brief(store, task, crate::actor::Actor::of(&requester))?;
+            let first = if held && !sees { &untitled } else { &lead };
+            let dropped = off.dropped.said_to_reader(store, &requester)?;
             send(
                 store,
                 project_id,
@@ -981,7 +986,7 @@ pub(crate) fn cancel_task(
                     to: &requester.handle,
                     task: Some(number),
                     kind: "note",
-                    body: &format!("{lead}{stopped}.{dropped}"),
+                    body: &format!("{first}{stopped}.{dropped}"),
                     ..Sent::default()
                 },
             )?;
@@ -1004,7 +1009,7 @@ pub(crate) fn cancel_task(
                     to: &owner.handle,
                     task: Some(number),
                     kind: "note",
-                    body: &format!("{untitled}.{}", off.dropped.said_to(&owner.handle)),
+                    body: &format!("{untitled}.{}", off.dropped.said_to_reader(store, owner)?),
                     ..Sent::default()
                 },
             )?;

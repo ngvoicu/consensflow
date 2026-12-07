@@ -333,7 +333,9 @@ impl Ledger {
             Ok(row) if row.project_id == project => {
                 crate::handover::summaries_for(&self.store, heir)
             }
-            _ => Ok(Vec::new()),
+            Ok(_) => Ok(Vec::new()),
+            Err(failure) if failure.code() == Some("unknown-participant") => Ok(Vec::new()),
+            Err(failure) => Err(failure),
         }
     }
 

@@ -121,6 +121,12 @@ pub(crate) fn decline_message(
                 409,
             ));
         }
+        // Read before the decline withdraws it: a brief at the gate is held, whatever became of
+        // the gate meanwhile, and the withdrawal would hide that.
+        let held = match (message.kind.as_str(), message_task(store, message_id)?) {
+            ("task", Some(task)) => crate::features::any_brief_held(store, &task)?,
+            _ => false,
+        };
         withdraw(store, message_id, &format!("declined by @{by}"))?;
         store.log(
             message.project_id,
@@ -185,12 +191,8 @@ pub(crate) fn decline_message(
                 let requester_row = store.participant_row(task.requester_id)?;
                 let reader = crate::actor::addressee(store, &requester_row)?;
                 let requester = reader.handle.clone();
-                // Read before the cancel takes the brief away. A handed feature's owner that
-                // was given it hears of the end too; a held brief's title is its author's: a
-                // brief no window was ever given, a feature's or an ordinary task's.
-                let held = crate::features::brief_held(store, task)?
-                    || !crate::features::is_feature(store, task.id)?
-                        && !brief_reached(store, task)?;
+                // A handed feature's owner that was given it hears of the end too; a held
+                // brief's title is its author's (`held`, read before the withdrawal).
                 let owner = if crate::features::is_feature(store, task.id)?
                     && crate::features::owner_was_given(store, task)?
                 {
@@ -224,7 +226,7 @@ pub(crate) fn decline_message(
                 word = format!(
                     "{}{}",
                     words_for(store, &reader)?,
-                    off.dropped.said_to(&requester)
+                    off.dropped.said_to_reader(store, &reader)?
                 );
                 let by_row = store.participant_by_handle(message.project_id, by)?;
                 let mut told_ids: Vec<i64> = vec![by_row.id, reader.id];
@@ -268,7 +270,7 @@ pub(crate) fn decline_message(
                         "@{by} declined what @{} sent you on T-{}. It is cancelled.{}",
                         requester_row.handle,
                         task.number,
-                        off.dropped.said_to(&owner.handle)
+                        off.dropped.said_to_reader(store, &owner)?
                     );
                     send(
                         store,
@@ -379,15 +381,4 @@ fn tell_by_id(
         json!({ "message": id, "kind": "note", "from": sender.handle, "to": to.handle }),
     )?;
     Ok(id)
-}
-
-/// Whether any brief of `task` was ever given to a window: one on its way, delivered or read.
-fn brief_reached(store: &Store, task: &crate::views::TaskRow) -> Result<bool, LedgerError> {
-    Ok(store
-        .db
-        .prepare(
-            "SELECT 1 FROM message WHERE task_id = ? AND kind = 'task'
-              AND state IN ('delivering', 'delivered', 'read')",
-        )?
-        .exists([task.id])?)
 }

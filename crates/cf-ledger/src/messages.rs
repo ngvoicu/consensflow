@@ -891,7 +891,7 @@ pub(crate) fn may_read(
     if message.project_id != reader.project_id {
         return Ok(false);
     }
-    if message.recipient_id == reader.id {
+    if message.recipient_id == reader.id && !passed_on(store, reader, message)? {
         return Ok(message.state != "gated"
             && !(message.is_fact()
                 && message.state == "cancelled"
@@ -914,6 +914,32 @@ pub(crate) fn may_read(
         .prepare(
             "SELECT 1 FROM inherited i WHERE i.to_id = ?2
                AND i.hop = (SELECT MAX(l.hop) FROM inherited l WHERE l.question_id = i.question_id)
+               AND (i.question_id = ?1
+                    OR i.question_id = (SELECT m.reply_to FROM message m
+                                        WHERE m.id = ?1 AND m.kind = 'answer')
+                    OR i.question_id IN (SELECT w.question_id FROM question_wait w
+                                         WHERE w.note_id = ?1))",
+        )?
+        .exists(params![message.id, reader.id])?)
+}
+
+/// Whether `reader`, one that left, received `message` and its question was handed on since:
+/// an inheritor reads only while it holds the question, also one a question was addressed to
+/// again in place before it left in turn (its last hop is another's now).
+fn passed_on(
+    store: &Store,
+    reader: &crate::views::ParticipantRow,
+    message: &MessageView,
+) -> Result<bool, LedgerError> {
+    if reader.left_at.is_none() {
+        return Ok(false);
+    }
+    Ok(store
+        .db
+        .prepare(
+            "SELECT 1 FROM inherited i
+             WHERE i.hop = (SELECT MAX(l.hop) FROM inherited l WHERE l.question_id = i.question_id)
+               AND i.to_id != ?2
                AND (i.question_id = ?1
                     OR i.question_id = (SELECT m.reply_to FROM message m
                                         WHERE m.id = ?1 AND m.kind = 'answer')

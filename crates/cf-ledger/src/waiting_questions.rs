@@ -225,10 +225,14 @@ pub(crate) fn reached(
         |row| row.get(0),
     )?;
     // Words written before a question's handover are no act of its inheritor's: like another
-    // coordinator's, they end none of its inherited wait, whenever they arrive.
-    let before = "?1 <= coalesce((SELECT h.after_id FROM inherited i
+    // coordinator's, they end none of its inherited wait (one begun before the handover),
+    // whenever they arrive. A wait begun after the handover ends as any does.
+    let before = "(?1 <= coalesce((SELECT h.after_id FROM inherited i
                    JOIN handover h ON h.left_id = i.left_id AND h.to_id = i.to_id
-                   WHERE i.question_id = question_wait.question_id ORDER BY i.hop DESC LIMIT 1), 0)";
+                   WHERE i.question_id = question_wait.question_id ORDER BY i.hop DESC LIMIT 1), 0)
+                  AND question_wait.after_id < coalesce((SELECT h.after_id FROM inherited i
+                   JOIN handover h ON h.left_id = i.left_id AND h.to_id = i.to_id
+                   WHERE i.question_id = question_wait.question_id ORDER BY i.hop DESC LIMIT 1), 0))";
     if another {
         store.db.execute(
             &format!("UPDATE question_wait SET goes_on=1 WHERE question_id IN ({waits})"),

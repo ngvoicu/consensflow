@@ -561,9 +561,10 @@ fn reader(store: &Store, task: &TaskRow, tell: i64) -> Result<ParticipantRow, Le
     crate::actor::addressee(store, &requester)
 }
 
-/// The notes of this kind that ConsensFlow wrote to `task`'s requester (or whoever inherited
-/// from it at a removal) about it, with their
-/// ids, in the order written; only those in `state` when it is given.
+/// The notes of this kind that ConsensFlow wrote to `task`'s requester about it, with their
+/// ids, in the order written; only those in `state` when it is given. A requester's handover
+/// chain counts both ways: whoever inherited from it, and whoever it inherited from (its task
+/// moved to it at a removal), so a tell noted to either is noted once.
 fn notes_of(
     store: &Store,
     task: &TaskRow,
@@ -573,8 +574,12 @@ fn notes_of(
         .db
         .prepare(
             "SELECT id, body FROM message
-             WHERE task_id = ?1 AND recipient_id IN (WITH RECURSIVE heirs(id) AS
-                     (SELECT ?2 UNION SELECT h.to_id FROM handover h JOIN heirs ON h.left_id = heirs.id)
+             WHERE task_id = ?1 AND recipient_id IN (WITH RECURSIVE
+                     gave(id) AS
+                       (SELECT ?2 UNION SELECT h.left_id FROM handover h JOIN gave ON h.to_id = gave.id),
+                     heirs(id) AS
+                       (SELECT id FROM gave
+                        UNION SELECT h.to_id FROM handover h JOIN heirs ON h.left_id = heirs.id)
                    SELECT id FROM heirs)
                AND sender_id IS NULL AND kind = 'note'
                AND (?3 IS NULL OR state = ?3) ORDER BY id",

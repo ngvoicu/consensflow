@@ -96,8 +96,8 @@ meant = "a_lead_s_brief_waiting_for_approval_is_seen_by_the_lead_alone"
 runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "routes::task::tests::reads"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/actor.rs"
-find = "    Ok(author.id == window.id || (window.seat().is_chief() && author.seat() != Seat::Lead))\n"
-replace = "    Ok(author.id == window.id || window.seat().is_chief())\n"
+find = "    Ok(author.id == window.id\n        || (window.seat().is_chief() && author.seat() != Seat::Lead && !retired_chief))\n"
+replace = "    Ok(author.id == window.id\n        || (window.seat().is_chief() && !retired_chief))\n"
 
 [[plant]]
 name = "leads rights: every coordinator sees a held brief"
@@ -105,8 +105,8 @@ meant = "the_chief_s_brief_waiting_for_approval_is_the_chief_s_and_no_lead_s"
 runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "routes::task::tests::reads"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/actor.rs"
-find = "    Ok(author.id == window.id || (window.seat().is_chief() && author.seat() != Seat::Lead))\n"
-replace = "    Ok(author.id == window.id || (window.seat().coordinates() && author.seat() != Seat::Lead))\n"
+find = "    Ok(author.id == window.id\n        || (window.seat().is_chief() && author.seat() != Seat::Lead && !retired_chief))\n"
+replace = "    Ok(author.id == window.id\n        || (window.seat().coordinates() && author.seat() != Seat::Lead && !retired_chief))\n"
 
 [[plant]]
 name = "leads rights: its author does not see its held brief"
@@ -114,8 +114,8 @@ meant = "a_lead_s_brief_waiting_for_approval_is_seen_by_the_lead_alone"
 runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "routes::task::tests::reads"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/actor.rs"
-find = "    Ok(author.id == window.id || (window.seat().is_chief() && author.seat() != Seat::Lead))\n"
-replace = "    Ok(window.seat().is_chief() && author.seat() != Seat::Lead)\n"
+find = "    Ok(author.id == window.id\n        || (window.seat().is_chief() && author.seat() != Seat::Lead && !retired_chief))\n"
+replace = "    Ok(window.seat().is_chief() && author.seat() != Seat::Lead && !retired_chief)\n"
 
 [[plant]]
 name = "leads rights: the brief's author is its requester after a transfer"
@@ -123,8 +123,8 @@ meant = "a_removed_lead_s_gated_brief_is_the_chief_s_by_number_and_its_words_onc
 runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "routes::task::tests::reads"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/actor.rs"
-find = "    let author = author_of(store, task)?;\n    Ok(author.id == window.id"
-replace = "    let author = store.participant_row(task.requester_id)?;\n    Ok(author.id == window.id"
+find = "    let author = author_of(store, task)?;\n    let retired_chief"
+replace = "    let author = store.participant_row(task.requester_id)?;\n    let retired_chief"
 
 [[plant]]
 name = "leads rights: the task's view gives a held brief to any window"
