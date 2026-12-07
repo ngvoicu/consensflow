@@ -83,9 +83,9 @@ name = "leads mail: a fact cancelled before its window got it is shown to its me
 meant = "a_fact_meant_for_an_earlier_window_is_cancelled_and_its_asker_told_never_read"
 runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--test", "lead_mail"]]
 [[plant.edit]]
-file = "crates/cf-daemon/src/api/routes/message.rs"
-find = "                && message.delivered_at.is_none()\n"
-replace = "                && message.delivered_at.is_none() && false\n"
+file = "crates/cf-ledger/src/messages.rs"
+find = "                && message.delivered_at.is_none()));\n"
+replace = "                && message.delivered_at.is_none() && false));\n"
 
 [[plant]]
 name = "leads mail: a coordinator's question read early starts a reminder"
@@ -102,8 +102,8 @@ meant = "a_removed_lead_and_a_missing_chief_are_refused_in_the_contracts_words"
 runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--test", "lead_mail"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/messages.rs"
-find = "        let asker = store.participant_of(asker_id)?;\n        require_active(&asker)?;\n"
-replace = "        let asker = store.participant_of(asker_id)?;\n"
+find = "            store.participant_of(asker_id)?\n        };\n        require_active(&asker)?;\n"
+replace = "            store.participant_of(asker_id)?\n        };\n"
 
 [[plant]]
 name = "leads mail: a chief whose only lead left is sent to its terminal"

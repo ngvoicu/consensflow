@@ -139,7 +139,7 @@ runs = ["ledger-receipt"]
 
 [[plant.edit]]
 file = "crates/cf-ledger/src/tasks/finishing.rs"
-find = "            let dropped = off.dropped.said_to(&requester.handle);"
+find = "            let dropped = off.dropped.said_to_reader(store, &requester)?;"
 replace = "            let dropped = String::new();"
 
 [[plant]]
@@ -149,8 +149,14 @@ runs = ["ledger-receipt"]
 
 [[plant.edit]]
 file = "crates/cf-ledger/src/messages/gate.rs"
-find = """                word = format!("{lead}{}", off.dropped.said_to(&requester));"""
-replace = """                word = lead.clone();"""
+find = """
+                word = format!(
+                    "{}{}",
+                    words_for(store, &reader)?,
+                    off.dropped.said_to_reader(store, &reader)?
+                );"""
+replace = """
+                word = words_for(store, &reader)?;"""
 
 [[plant]]
 name = "tell queued: a chief's cancel does not say which of its told words went with it"

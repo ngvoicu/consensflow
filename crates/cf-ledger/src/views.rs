@@ -169,6 +169,7 @@ pub(crate) const PARTICIPANT_SELECT: &str = concat!(
 );
 
 /// A participant's row, as `PARTICIPANT_SELECT` reads it.
+#[derive(Clone)]
 pub(crate) struct ParticipantRow {
     pub(crate) id: i64,
     pub(crate) project_id: i64,

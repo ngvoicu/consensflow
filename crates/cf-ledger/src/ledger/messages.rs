@@ -307,20 +307,55 @@ impl Ledger {
         Ok(hidden)
     }
 
+    /// Whether participant `reader` of `project` may read message `message` whole, by ids
+    /// ([`crate::messages::may_read`]): false for a message or a reader that does not exist.
+    pub fn may_read(&self, project: i64, reader: i64, message: i64) -> Result<bool, LedgerError> {
+        let Ok(reader) = self.store.participant_row(reader) else {
+            return Ok(false);
+        };
+        let Some(message) = self.store.message(message)? else {
+            return Ok(false);
+        };
+        if reader.project_id != project {
+            return Ok(false);
+        }
+        crate::messages::may_read(&self.store, &reader, &message)
+    }
+
+    /// Each removal that told coordinator `heir` of `project`, and where its summary stands:
+    /// none for a participant of another project or none at all.
+    pub fn summaries_for(
+        &self,
+        project: i64,
+        heir: i64,
+    ) -> Result<Vec<crate::SummaryOf>, LedgerError> {
+        match self.store.participant_row(heir) {
+            Ok(row) if row.project_id == project => {
+                crate::handover::summaries_for(&self.store, heir)
+            }
+            Ok(_) => Ok(Vec::new()),
+            Err(failure) if failure.code() == Some("unknown-participant") => Ok(Vec::new()),
+            Err(failure) => Err(failure),
+        }
+    }
+
     /// Open questions already received by the chief, and their last reminder.
     pub fn waiting_questions(&self, project: i64) -> Result<Vec<crate::QuestionWait>, LedgerError> {
         crate::waiting_questions::waiting(&self.store, project)
     }
 
     /// Atomically record a reminder if its question and cursor still stand.
+    /// `expected` is the wait as it was read ([`crate::QuestionWait::expected`]): its holder,
+    /// its last reminder and its clock are read again inside the write, and a difference sends
+    /// nothing.
     pub fn remind_question(
         &mut self,
         project: i64,
         question: i64,
-        previous: Option<i64>,
+        expected: &crate::Expected,
         note: &NewNote,
     ) -> Result<Option<MessageView>, LedgerError> {
-        crate::waiting_questions::remind(&mut self.store, project, question, previous, note)
+        crate::waiting_questions::remind(&mut self.store, project, question, expected, note)
     }
 
     /// Why `message`, a reminder, is not shown to its recipient now: not listed,

@@ -398,6 +398,45 @@ impl Ledger {
         Ok(())
     }
 
+    /// The removal's write with nothing of step 10b in it (leads step 10a's fixture): the
+    /// checks and the `handover` rows, the questions handed over, one plain note of ConsensFlow's
+    /// for each inheritor linked as its summary, and the retirement, in one write that leaves
+    /// nothing where any step refuses. Each inheritor and the id of its note, the rest's first.
+    #[cfg(feature = "test-support")]
+    pub fn retire_for_tests(
+        &mut self,
+        project: i64,
+        left: i64,
+        features: &[(i64, i64)],
+        rest: i64,
+    ) -> Result<Vec<(i64, i64)>, LedgerError> {
+        self.store.write(|store| {
+            let heirs = crate::handover::open(store, project, left, features, rest)?;
+            crate::handover::hand_questions(store, &heirs)?;
+            let mut notes = Vec::new();
+            for to in heirs.all() {
+                let body = format!(
+                    "(test) participant {} was removed; you inherit some of its work.",
+                    heirs.left.id
+                );
+                let note = crate::queue::queue(
+                    store,
+                    project,
+                    &crate::queue::Queued {
+                        to,
+                        kind: "note",
+                        body: &body,
+                        ..crate::queue::Queued::default()
+                    },
+                )?;
+                crate::handover::link_summary(store, heirs.left.id, to, note)?;
+                notes.push((to, note));
+            }
+            crate::handover::retire(store, &heirs)?;
+            Ok(notes)
+        })
+    }
+
     /// The store, for a unit test of the crate's own functions.
     #[cfg(test)]
     pub(crate) fn store_for_tests(&self) -> &crate::store::Store {

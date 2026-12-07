@@ -49,8 +49,8 @@ meant = "a_hand_over_called_off_moves_a_question_and_its_gate_both_ways"
 runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--test", "no_chief"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/holding.rs"
-find = "        let state = if to_gate { \"gated\" } else { \"queued\" };\n"
-replace = "        let state = if gated { \"gated\" } else { \"queued\" };\n"
+find = "    let state = if to_gate { \"gated\" } else { \"queued\" };\n"
+replace = "    let state = if gated { \"gated\" } else { \"queued\" };\n"
 
 [[plant]]
 name = "leads no chief: a member's note with no task goes to the chief"
@@ -94,8 +94,8 @@ meant = "a_member_whose_model_is_called_chief_never_takes_the_chiefs_handle"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "no_chief_add"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/handles.rs"
-find = "    Ok(crate::model::COORDINATOR_HANDLES.contains(&handle) || handle_taken(db, project, handle)?)\n"
-replace = "    handle_taken(db, project, handle)\n"
+find = "    Ok(crate::model::COORDINATOR_HANDLES.contains(&handle)\n        || retired_chief(handle)\n"
+replace = "    Ok(retired_chief(handle)\n"
 
 [[plant]]
 name = "leads no chief: a new project's leads are not launched"

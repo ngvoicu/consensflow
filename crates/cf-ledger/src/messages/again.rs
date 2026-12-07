@@ -25,12 +25,12 @@ pub(super) fn answer_again(question: impl Display) -> String {
 /// each had an answer that did not stand (it was declined, withdrawn or
 /// failed) and has none on its way or received, so the task waits for it until
 /// the one asked answers once more. The question's id, and the id of whoever
-/// it was put to.
+/// holds it now: the one it was put to, or whoever inherited it at a removal.
 fn to_answer_again(store: &Store, task: i64, window: i64) -> Result<Vec<(i64, i64)>, LedgerError> {
     Ok(store
         .db
-        .prepare(
-            "SELECT q.id, q.recipient_id FROM message q
+        .prepare(&format!(
+            "SELECT q.id, {holder} FROM message q
              WHERE q.task_id = ?1 AND q.kind = 'question' AND q.sender_id = ?2 AND q.urgent = 0
                AND q.reason IS NOT ('T-' || (SELECT number FROM task WHERE id = ?1) || ' gave its result with it unanswered')
                AND (NOT EXISTS (SELECT 1 FROM question_binding b WHERE b.question_id = q.id)
@@ -41,7 +41,8 @@ fn to_answer_again(store: &Store, task: i64, window: i64) -> Result<Vec<(i64, i6
                AND NOT EXISTS (SELECT 1 FROM message a WHERE a.reply_to = q.id AND a.kind = 'answer'
                                AND a.state IN ('gated', 'queued', 'delivering', 'delivered', 'read'))
              ORDER BY q.id",
-        )?
+            holder = crate::handover::holder_sql("q")
+        ))?
         .query_map(params![task, window, super::MOVED_QUESTION, super::RESTARTED_QUESTION, super::CLOSED_PROJECT_QUESTION], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?)
 }

@@ -630,7 +630,7 @@ meant = "t1859_a_gated_question_notice_stays_gated_even_when_the_gate_was_switch
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "t1859_a_gated_question_notice_stays_gated_even_when_the_gate_was_switched_off"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/holding.rs"
-find = "                must_gate: state == \"gated\","
+find = "                must_gate: held,"
 replace = "                must_gate: false,"
 
 [[plant]]

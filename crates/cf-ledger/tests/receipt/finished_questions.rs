@@ -175,7 +175,7 @@ fn answering_or_finishing_withdraws_an_unhanded_reminder_and_a_returned_handed_o
                 .remind_question(
                     w.project,
                     question,
-                    None,
+                    &cf_ledger::testing::expected(&w.ledger, w.project, question, None),
                     &NewNote {
                         from: None,
                         to: "chief".into(),
@@ -237,12 +237,22 @@ fn a_pending_question_reminder_cannot_stack_even_after_the_ledger_is_reopened() 
     };
     let first = w
         .ledger
-        .remind_question(w.project, question, None, &note)
+        .remind_question(
+            w.project,
+            question,
+            &cf_ledger::testing::expected(&w.ledger, w.project, question, None),
+            &note,
+        )
         .unwrap()
         .unwrap();
     assert!(w
         .ledger
-        .remind_question(w.project, question, None, &note)
+        .remind_question(
+            w.project,
+            question,
+            &cf_ledger::testing::expected(&w.ledger, w.project, question, None),
+            &note
+        )
         .unwrap()
         .is_none());
     w.edit(|_| {});
@@ -251,7 +261,12 @@ fn a_pending_question_reminder_cannot_stack_even_after_the_ledger_is_reopened() 
     assert_eq!(open[0].reminder.as_ref().unwrap().id, first.id);
     assert!(
         w.ledger
-            .remind_question(w.project, question, Some(first.id), &note)
+            .remind_question(
+                w.project,
+                question,
+                &cf_ledger::testing::expected(&w.ledger, w.project, question, Some(first.id)),
+                &note
+            )
             .unwrap()
             .is_none(),
         "a still queued reminder cannot be followed by another"

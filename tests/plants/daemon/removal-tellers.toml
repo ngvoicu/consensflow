@@ -64,7 +64,7 @@ runs = ["ledger-told-edges"]
 
 [[plant.edit]]
 file = "crates/cf-ledger/src/tasks/finishing.rs"
-find = '            body: &format!("{lead}{}", dropped.said_to(&requester.handle)),'
+find = '            body: &format!("{lead}{}", dropped.said_to_reader(store, &requester)?),'
 replace = "            body: &lead,"
 
 [[plant]]

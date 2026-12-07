@@ -3,7 +3,7 @@
 
 use std::fs;
 
-use cf_ledger::testing::undo_migration_0051;
+use cf_ledger::testing::{undo_migration_0051, undo_migration_0054};
 use cf_ledger::{migrate, open_ledger, Ledger, NewTask, Options, MIGRATIONS, SCHEMA_VERSION};
 use rusqlite::Connection;
 use serde_json::{json, Value};
@@ -133,10 +133,21 @@ fn count(db: &Connection, sql: &str) -> i64 {
     db.query_row(sql, [], |row| row.get(0)).expect(sql)
 }
 
+/// `tables` without the columns a later migration takes out on purpose
+/// (`migrations/dropped.json`): 0054's `lead.removal_note_id`, which nothing ever wrote.
+fn kept(mut tables: Vec<(String, Vec<String>)>) -> Vec<(String, Vec<String>)> {
+    for (table, columns) in &mut tables {
+        if table == "lead" {
+            columns.retain(|column| column != "removal_note_id");
+        }
+    }
+    tables
+}
+
 #[test]
 fn the_migration_keeps_every_row_and_sequence_of_a_populated_ledger() {
     let db = at_the_predecessor();
-    let tables = tables_of(&db);
+    let tables = kept(tables_of(&db));
     let before = every_row(&db, &tables);
     let sequences = "SELECT name || ':' || seq FROM sqlite_sequence ORDER BY rowid";
     let ahead: Vec<String> = db
@@ -340,10 +351,11 @@ fn a_rich_ledger_migrates_with_no_difference_in_a_row_or_a_view() {
     w.ledger.close_in_place().expect("closed");
 
     let raw = Connection::open(&file).expect("opens");
+    undo_migration_0054(&raw).expect("undone");
     undo_migration_0051(&raw).expect("undone");
     raw.execute_batch(&format!("PRAGMA user_version = {}", COPIES - 1))
         .expect("the predecessor's version");
-    let tables = tables_of(&raw);
+    let tables = kept(tables_of(&raw));
     let rows = every_row(&raw, &tables);
     drop(raw);
 

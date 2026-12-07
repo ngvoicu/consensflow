@@ -137,6 +137,13 @@ pub fn member_handle(
     if !taken(&with_harness) {
         return with_harness;
     }
+    // A name whose numbers are the handles kept for a removed chief (`chief-2`, `chief-3`…)
+    // is numbered as a member's instead, or the numbering would never end.
+    let with_harness = if retired_chief(&format!("{with_harness}-2")) {
+        "member-chief".to_owned()
+    } else {
+        with_harness
+    };
     (2..)
         .map(|n| numbered(&with_harness, n))
         .find(|handle| !taken(handle))
@@ -201,15 +208,26 @@ pub fn names_its_model(
 
 /// Whether a member joining `project`, or renamed in it, may not be named `handle`: a name the
 /// project has a participant of, in the staff or gone from it ([`handle_taken`]), or an address
-/// ConsensFlow keeps for a seat ([`crate::model::COORDINATOR_HANDLES`]), held or not: a project
-/// with no chief still keeps `@chief` for the one it may add. The migrations' helpers keep
+/// ConsensFlow keeps for a seat ([`crate::model::COORDINATOR_HANDLES`], and every `chief-N` a
+/// removed chief may take, [`retired_chief`]), held or not: a project with no chief still keeps
+/// `@chief` for the one it may add. The migrations' helpers keep
 /// [`handle_taken`], as they were written.
 pub(crate) fn handle_unavailable(
     db: &Connection,
     project: i64,
     handle: &str,
 ) -> rusqlite::Result<bool> {
-    Ok(crate::model::COORDINATOR_HANDLES.contains(&handle) || handle_taken(db, project, handle)?)
+    Ok(crate::model::COORDINATOR_HANDLES.contains(&handle)
+        || retired_chief(handle)
+        || handle_taken(db, project, handle)?)
+}
+
+/// Whether `handle` is one a removed chief gives `@chief` back for (`chief-` and digits,
+/// [`crate::leads`]): kept from members, held or not.
+pub(crate) fn retired_chief(handle: &str) -> bool {
+    handle
+        .strip_prefix("chief-")
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Whether `project` has a participant, in the staff or gone from it, named `handle`.

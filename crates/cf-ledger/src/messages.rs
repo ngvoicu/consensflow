@@ -482,13 +482,21 @@ pub(crate) fn answer(
         // The one asked, or (a question with options) the asker itself: its
         // window may have answered first, and the board's copy takes that answer.
         let from_window = !question.questions.is_null() && Some(answerer.id) == asker_id;
-        if answerer.id != question.recipient_id && !from_window {
+        // Who answers it now: the one it was put to, or whoever inherited it at a removal
+        // ([`crate::handover::answerer_id`]). One that left is removed, for everyone: its
+        // question passes to nobody a removal did not name.
+        let holder = store.participant_row(crate::handover::answerer_id(store, &question)?)?;
+        if answerer.id != holder.id && !from_window {
+            if answerer.id == question.recipient_id
+                || crate::handover::held_by(store, question_id, answerer.id)?
+            {
+                require_active(&answerer)?;
+            }
+            require_active(&holder)?;
+            let put_to = holder.handle.clone();
             return Err(LedgerError::refused_with(
                 "not-your-question",
-                format!(
-                    "the question was put to {}, not {}",
-                    question.recipient, answerer.handle
-                ),
+                format!("the question was put to {put_to}, not {}", answerer.handle),
                 403,
             ));
         }
@@ -578,7 +586,12 @@ pub(crate) fn answer(
         };
         model::require_text(&text, "body", MAX_BODY)?;
         require_active(&answerer)?;
-        let asker = store.participant_of(asker_id)?;
+        // A pause's asker may have been removed: its answer goes to who asks it now.
+        let asker = if question.urgent && !by_the_person {
+            crate::handover::asker_of(store, &question)?
+        } else {
+            store.participant_of(asker_id)?
+        };
         require_active(&asker)?;
         let id = queue(
             store,
@@ -598,7 +611,7 @@ pub(crate) fn answer(
         store.log(
             question.project_id,
             "message.sent",
-            json!({ "message": id, "kind": "answer", "from": answerer.handle, "to": question.sender }),
+            json!({ "message": id, "kind": "answer", "from": answerer.handle, "to": if asker_id == Some(asker.id) { question.sender.clone() } else { Some(asker.handle.clone()) } }),
         )?;
         // If the window's turn was observed first, its note may still be waiting
         // for the chief. The answer and the change of that note are one write.
@@ -865,6 +878,77 @@ pub(crate) fn withdraw_open_questions(
     Ok(())
 }
 
+/// Whether `reader` may read `message` whole, by ids, never by handles: a message of its
+/// project that it was sent and that does not wait at the gate for it, or one it sent; a
+/// question it inherited at a removal, an answer to such a question that is not at the gate,
+/// and that question's close notice. A question of fact cancelled before it reached a window
+/// is not its member's.
+pub(crate) fn may_read(
+    store: &Store,
+    reader: &crate::views::ParticipantRow,
+    message: &MessageView,
+) -> Result<bool, LedgerError> {
+    if message.project_id != reader.project_id {
+        return Ok(false);
+    }
+    if message.recipient_id == reader.id && !passed_on(store, reader, message)? {
+        return Ok(message.state != "gated"
+            && !(message.is_fact()
+                && message.state == "cancelled"
+                && message.delivered_at.is_none()));
+    }
+    let sender: Option<i64> = store.db.query_row(
+        "SELECT sender_id FROM message WHERE id = ?",
+        [message.id],
+        |row| row.get(0),
+    )?;
+    if sender == Some(reader.id) {
+        return Ok(true);
+    }
+    // An inheritor reads while it holds the question: in the project, its last hop's.
+    if message.state == "gated" || reader.left_at.is_some() {
+        return Ok(false);
+    }
+    Ok(store
+        .db
+        .prepare(
+            "SELECT 1 FROM inherited i WHERE i.to_id = ?2
+               AND i.hop = (SELECT MAX(l.hop) FROM inherited l WHERE l.question_id = i.question_id)
+               AND (i.question_id = ?1
+                    OR i.question_id = (SELECT m.reply_to FROM message m
+                                        WHERE m.id = ?1 AND m.kind = 'answer')
+                    OR i.question_id IN (SELECT w.question_id FROM question_wait w
+                                         WHERE w.note_id = ?1))",
+        )?
+        .exists(params![message.id, reader.id])?)
+}
+
+/// Whether `reader`, one that left, received `message` and its question was handed on since:
+/// an inheritor reads only while it holds the question, also one a question was addressed to
+/// again in place before it left in turn (its last hop is another's now).
+fn passed_on(
+    store: &Store,
+    reader: &crate::views::ParticipantRow,
+    message: &MessageView,
+) -> Result<bool, LedgerError> {
+    if reader.left_at.is_none() {
+        return Ok(false);
+    }
+    Ok(store
+        .db
+        .prepare(
+            "SELECT 1 FROM inherited i
+             WHERE i.hop = (SELECT MAX(l.hop) FROM inherited l WHERE l.question_id = i.question_id)
+               AND i.to_id != ?2
+               AND (i.question_id = ?1
+                    OR i.question_id = (SELECT m.reply_to FROM message m
+                                        WHERE m.id = ?1 AND m.kind = 'answer')
+                    OR i.question_id IN (SELECT w.question_id FROM question_wait w
+                                         WHERE w.note_id = ?1))",
+        )?
+        .exists(params![message.id, reader.id])?)
+}
+
 /// SQL that says the question called `question` (a table alias) has an answer
 /// that stands: one on its way, being delivered, delivered, read, or still held
 /// at the gate. One that was cancelled (declined, withdrawn, taken back with its
@@ -1060,7 +1144,7 @@ pub(crate) fn require_message(
 }
 
 /// The task a message is about, if any.
-fn message_task(store: &Store, message_id: i64) -> Result<Option<TaskRow>, LedgerError> {
+pub(crate) fn message_task(store: &Store, message_id: i64) -> Result<Option<TaskRow>, LedgerError> {
     Ok(store
         .db
         .query_row(

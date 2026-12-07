@@ -206,3 +206,94 @@ fn a_removed_leads_heir_with_no_chief_is_the_human() {
         .unwrap();
     assert_eq!(super::heir_of(store, &read).unwrap().handle, "human");
 }
+
+/// H1: the heir of a coordinator is walked along its handovers' rest rows to the first one
+/// still in the project; rows with no rest row are a broken ledger, never the chief; a
+/// departure from before step 10 (no row) still falls to the chief. Red on main: `heir_of` of
+/// a removed lead is always the chief.
+#[test]
+fn a_removed_coordinators_heir_is_walked_along_its_handovers_to_one_still_here() {
+    let (_dir, mut ledger, project) = a_project();
+    let lead = |scope: &str| NewLead {
+        harness: "claude-code".into(),
+        model: None,
+        effort: None,
+        model_name: None,
+        scope: scope.into(),
+        own_hands: false,
+    };
+    let one = ledger.add_lead(project, &lead("the site")).unwrap();
+    let two = ledger.add_lead(project, &lead("the api")).unwrap();
+    let three = ledger.add_lead(project, &lead("the docs")).unwrap();
+    ledger
+        .retire_for_tests(project, one.id, &[], two.id)
+        .unwrap();
+    assert_eq!(heir_by_id(&ledger, one.id), two.handle);
+    ledger
+        .retire_for_tests(project, two.id, &[], three.id)
+        .unwrap();
+    assert_eq!(heir_by_id(&ledger, one.id), three.handle, "two hops");
+    assert_eq!(heir_by_id(&ledger, two.id), three.handle);
+
+    // A lead gone with handover rows and none of them the rest: refused, not the chief.
+    let four = ledger.add_lead(project, &lead("the cli")).unwrap();
+    let store = ledger.store_for_tests();
+    store
+        .db
+        .execute_batch(&format!(
+            "INSERT INTO handover (left_id, to_id, rest, after_id) VALUES ({}, {}, 0, 0);
+             UPDATE participant SET left_at = '2026-12-07T00:00:00.000Z' WHERE id = {};",
+            four.id, three.id, four.id
+        ))
+        .unwrap();
+    let read = store.participant_row(four.id).unwrap();
+    let Err(broken) = super::heir_of(store, &read) else {
+        panic!("no heir for a broken handover")
+    };
+    assert_eq!(broken.code(), Some("handover-broken"), "{broken}");
+
+    // Gone before step 10: no row, the chief.
+    let five = ledger.add_lead(project, &lead("the app")).unwrap();
+    ledger
+        .store_for_tests()
+        .db
+        .execute(
+            "UPDATE participant SET left_at = '2026-12-07T00:00:00.000Z' WHERE id = ?",
+            [five.id],
+        )
+        .unwrap();
+    assert_eq!(heir_by_id(&ledger, five.id), "chief");
+}
+
+/// H1: a retired chief's handle `chief-N` is never a member's, and a member's numbering never
+/// lands on one, so a project's `chief` can be added again.
+#[test]
+fn no_member_takes_a_retired_chiefs_handle_and_the_numbering_ends() {
+    let (_dir, ledger, project) = a_project();
+    let db = &ledger.store_for_tests().db;
+    for handle in ["chief-1", "chief-2", "chief-17"] {
+        assert!(
+            crate::handles::handle_unavailable(db, project, handle).unwrap(),
+            "{handle}"
+        );
+    }
+    assert!(!crate::handles::handle_unavailable(db, project, "chief-x").unwrap());
+    let mut asked = 0;
+    let made = crate::handles::member_handle("chief", None, None, "", |handle| {
+        asked += 1;
+        assert!(asked < 1000, "the numbering never ends");
+        crate::handles::handle_unavailable(db, project, handle).unwrap()
+    });
+    assert!(!crate::handles::retired_chief(&made), "{made}");
+    assert_eq!(
+        crate::leads::retired_chief_handle(db, project).unwrap(),
+        "chief-1"
+    );
+}
+
+fn heir_by_id(ledger: &Ledger, id: i64) -> String {
+    let store = ledger.store_for_tests();
+    super::heir_of(store, &store.participant_row(id).unwrap())
+        .unwrap()
+        .handle
+}

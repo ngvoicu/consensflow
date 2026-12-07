@@ -78,6 +78,7 @@ fn migration_0053_links_failed_checks_already_waiting_at_the_gate() {
         .check_feature(w.project, feature, &check("chief", false))
         .unwrap();
     let db = w.ledger.sqlite();
+    cf_ledger::testing::undo_migration_0054(db).unwrap();
     db.execute_batch("DROP TABLE feature_check_delivery; PRAGMA user_version = 52;")
         .unwrap();
     cf_ledger::migrate(db, &cf_ledger::MIGRATIONS).unwrap();

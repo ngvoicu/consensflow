@@ -62,7 +62,7 @@ use serde_json::json;
 use crate::model::LedgerError;
 use crate::queue::{send, withdraw as withdraw_message, Sent, SHOWN};
 use crate::store::Store;
-use crate::views::TaskRow;
+use crate::views::{ParticipantRow, TaskRow};
 
 /// What a note tells a requester it can do with the words: the chief takes them with `cf
 /// task finish`, or sends the window on with `cf task resume`; the human, who writes to no
@@ -273,7 +273,7 @@ pub(crate) fn note(
         if notes.iter().any(|(_, said)| said.tell == tell) {
             return Ok(None);
         }
-        let requester = store.participant_row(task.requester_id)?;
+        let requester = reader(store, &task, tell)?;
         let next = if requester.role == "human" {
             Next::Human
         } else {
@@ -303,6 +303,7 @@ pub(crate) fn note(
             project_id,
             &Sent {
                 to: &requester.handle,
+                to_id: Some(requester.id),
                 body: &body,
                 task: Some(number),
                 kind: "note",
@@ -342,11 +343,15 @@ fn answered_on_board(
            JOIN message a ON a.reply_to = q.id
           WHERE q.id = ?1 AND q.project_id = ?2 AND q.task_id = ?3
             AND q.kind = 'question' AND q.urgent = 1
-            AND q.sender_id = ?4 AND requester.role IN ",
+            AND (q.sender_id = ?4 OR EXISTS (SELECT 1 FROM inherited i
+                  WHERE i.question_id = q.id AND i.to_id = ?4))
+            AND requester.role IN ",
                 cf_proto::coordinator_roles_sql!(),
                 " AND member.handle = ?5
             AND a.project_id = q.project_id AND a.task_id = q.task_id
-            AND a.sender_id = q.recipient_id AND a.recipient_id = q.sender_id
+            AND a.sender_id = q.recipient_id
+            AND (a.recipient_id = q.sender_id OR EXISTS (SELECT 1 FROM inherited i
+                  WHERE i.question_id = q.id AND i.to_id = a.recipient_id))
             AND a.kind = 'answer' AND a.state IN ('queued', 'delivering', 'delivered', 'read')
           ORDER BY a.id DESC LIMIT 1"
             ),
@@ -470,7 +475,9 @@ pub(crate) fn answer_to_current_pause(
                 cf_proto::coordinator_roles_sql!(),
                 "
             AND q.kind = 'question' AND q.urgent = 1
-            AND q.sender_id = a.recipient_id AND q.recipient_id = a.sender_id
+            AND (q.sender_id = a.recipient_id OR EXISTS (SELECT 1 FROM inherited i
+                  WHERE i.question_id = q.id AND i.to_id = a.recipient_id))
+            AND q.recipient_id = a.sender_id
             AND t.state = 'paused' AND t.assignee_id = q.recipient_id
             AND q.created_at >= t.paused_at
             AND NOT EXISTS (SELECT 1 FROM event moved
@@ -540,8 +547,24 @@ pub(super) fn show_answered(
     Ok(())
 }
 
+/// Who a note about `task`'s tell `tell` goes to now: its requester while it is in the
+/// project; a coordinator that left, whoever holds that pause now
+/// ([`crate::handover::asker_of`]), else whoever inherited from it.
+fn reader(store: &Store, task: &TaskRow, tell: i64) -> Result<ParticipantRow, LedgerError> {
+    let requester = store.participant_row(task.requester_id)?;
+    if requester.left_at.is_none() || !requester.seat().coordinates() {
+        return Ok(requester);
+    }
+    if let Some(question) = store.message(tell)?.filter(|q| q.kind == "question") {
+        return crate::handover::asker_of(store, &question);
+    }
+    crate::actor::addressee(store, &requester)
+}
+
 /// The notes of this kind that ConsensFlow wrote to `task`'s requester about it, with their
-/// ids, in the order written; only those in `state` when it is given.
+/// ids, in the order written; only those in `state` when it is given. A requester's handover
+/// chain counts both ways: whoever inherited from it, and whoever it inherited from (its task
+/// moved to it at a removal), so a tell noted to either is noted once.
 fn notes_of(
     store: &Store,
     task: &TaskRow,
@@ -551,7 +574,14 @@ fn notes_of(
         .db
         .prepare(
             "SELECT id, body FROM message
-             WHERE task_id = ?1 AND recipient_id = ?2 AND sender_id IS NULL AND kind = 'note'
+             WHERE task_id = ?1 AND recipient_id IN (WITH RECURSIVE
+                     gave(id) AS
+                       (SELECT ?2 UNION SELECT h.left_id FROM handover h JOIN gave ON h.to_id = gave.id),
+                     heirs(id) AS
+                       (SELECT id FROM gave
+                        UNION SELECT h.to_id FROM handover h JOIN heirs ON h.left_id = heirs.id)
+                   SELECT id FROM heirs)
+               AND sender_id IS NULL AND kind = 'note'
                AND (?3 IS NULL OR state = ?3) ORDER BY id",
         )?
         .query_map(params![task.id, task.requester_id, state], |row| {
@@ -595,7 +625,6 @@ pub(crate) fn recover_after_lost_answer(
     if notes.is_empty() {
         return Ok(());
     }
-    let requester = store.participant_row(task.requester_id)?;
     let mut recovered = Vec::new();
     for (id, said) in &notes {
         if tell.is_some_and(|tell| tell != said.tell) || recovered.contains(&said.tell) {
@@ -641,11 +670,13 @@ pub(crate) fn recover_after_lost_answer(
             words: said.words.clone(),
             then,
         });
+        let requester = reader(store, task, said.tell)?;
         send(
             store,
             task.project_id,
             &Sent {
                 to: &requester.handle,
+                to_id: Some(requester.id),
                 body: &body,
                 task: Some(task.number),
                 kind: "note",

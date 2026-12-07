@@ -25,6 +25,43 @@ pub struct QuestionWait {
     pub closed: Option<String>,
 }
 
+impl QuestionWait {
+    /// The wait as it was read, for [`crate::Ledger::remind_question`] to hold its write to.
+    pub fn expected(&self) -> Expected {
+        Expected {
+            holder: self.recipient_id,
+            cursor: self.reminder.as_ref().map(|reminder| reminder.id),
+            clock: self.received_at.clone(),
+        }
+    }
+}
+
+/// What a reminder was written for: who held the question, its last reminder, and the time
+/// its clock runs from. The write reads all three again; a difference sends nothing (a removal
+/// between the read and the write moves the first and the last).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Expected {
+    pub holder: i64,
+    pub cursor: Option<i64>,
+    pub clock: String,
+}
+
+/// Who holds the open question `q` now: who it was put to, or its inheritor at a removal.
+fn holder() -> String {
+    crate::handover::holder_sql("q")
+}
+
+/// When an open question's reminders are counted from: for one inherited at a removal, when
+/// its holder had its summary (never a time of the one who left); else when its recipient had
+/// it, its earliest inbox read while its paste was on its way, else its delivery.
+fn open_clock() -> String {
+    format!(
+        "CASE WHEN EXISTS (SELECT 1 FROM inherited i WHERE i.question_id = q.id)
+              THEN {} ELSE coalesce(qr.first_read_at, q.delivered_at) END",
+        crate::handover::summary_clock_sql("q")
+    )
+}
+
 /// For a tracked question its window's holding is distinct from its topic.
 /// A pre-tracking question continues to use its topic as it did before.
 fn holding_join() -> String {
@@ -76,13 +113,16 @@ pub(crate) fn waiting(store: &Store, project: i64) -> Result<Vec<QuestionWait>, 
         .prepare(&format!(
             "SELECT q.id, topic.number, CASE WHEN t.assignee_id=q.sender_id
                     AND t.state IN ('working', 'waiting', 'paused') THEN t.number END,
-                    s.handle, r.handle, q.recipient_id, coalesce(qr.first_read_at, q.delivered_at), qr.reminder_id
+                    s.handle, r.handle, r.id, {clock}, qr.reminder_id
              FROM message q JOIN participant s ON s.id=q.sender_id
-             JOIN participant r ON r.id=q.recipient_id LEFT JOIN task topic ON topic.id=q.task_id
-             {}
+             JOIN participant r ON r.id={holder} LEFT JOIN task topic ON topic.id=q.task_id
+             {join}
              LEFT JOIN question_reminder qr ON qr.question_id=q.id
-             WHERE q.project_id=? AND {} ORDER BY coalesce(qr.first_read_at, q.delivered_at), q.id",
-            holding_join(), is_open()
+             WHERE q.project_id=? AND {open} AND ({clock}) IS NOT NULL ORDER BY {clock}, q.id",
+            clock = open_clock(),
+            holder = holder(),
+            join = holding_join(),
+            open = is_open()
         ))?
         .query_map([project], |row| {
             Ok((
@@ -123,30 +163,40 @@ pub(crate) fn waiting(store: &Store, project: i64) -> Result<Vec<QuestionWait>, 
 /// place (a queued or gated one counts, one that failed or was taken back does not).
 /// Another coordinator's message ends nothing. Read, never kept, so each end of the wait ends the reminders with no
 /// step of its own. The clock is not part of it.
-const CLOSED_FROM: &str = concat!(
-    "FROM question_wait w
+fn closed_from() -> String {
+    let last_heir =
+        "(SELECT i.to_id FROM inherited i WHERE i.question_id = q.id ORDER BY i.hop DESC LIMIT 1)";
+    format!(
+        concat!(
+            "FROM question_wait w
     JOIN question_binding b ON b.question_id=w.question_id AND (b.closed=2 OR w.goes_on=1)
     JOIN message q ON q.id=w.question_id AND q.kind='question'
     JOIN task t ON t.id=b.task_id AND t.project_id=q.project_id AND t.assignee_id=b.participant_id
     JOIN project pr ON pr.id=q.project_id AND pr.state='open'
     JOIN participant s ON s.id=q.sender_id AND s.project_id=q.project_id
-    JOIN participant asked ON asked.id=q.recipient_id AND asked.project_id=q.project_id
+    JOIN participant asked ON asked.id={holder} AND asked.project_id=q.project_id
     JOIN participant r ON r.id=",
-    crate::actor::decider_sql!(),
-    "
+            crate::actor::decider_sql!(),
+            "
     LEFT JOIN message n ON n.id=w.note_id
     WHERE t.deleted_at IS NULL AND t.state IN ('waiting','working')
       AND s.left_at IS NULL AND s.role NOT IN ",
-    cf_proto::non_member_roles_sql!(),
-    "
+            cf_proto::non_member_roles_sql!(),
+            "
       AND asked.role IN ",
-    cf_proto::coordinator_roles_sql!(),
-    " AND asked.left_at IS NULL
+            cf_proto::coordinator_roles_sql!(),
+            " AND asked.left_at IS NULL
+      AND ({last_heir} IS NULL OR w.after_id > {after} OR r.id = {last_heir})
       AND NOT EXISTS (SELECT 1 FROM message a
             WHERE a.sender_id=r.id AND a.recipient_id=b.participant_id AND a.task_id=t.id
-              AND a.kind IN ('task','note') AND a.id > w.after_id
+              AND a.kind IN ('task','note') AND a.id > max(w.after_id, coalesce({after}, 0))
               AND a.state IN ('queued','gated','delivering','delivered','read'))"
-);
+        ),
+        holder = crate::handover::holder_sql("q"),
+        last_heir = last_heir,
+        after = crate::handover::handover_after_sql("q"),
+    )
+}
 
 /// Message ?1 reached a window with a closed-question wait. Another coordinator's words
 /// (a sender that is a coordinator and not the task's decider, whose wait it is) end no
@@ -174,11 +224,34 @@ pub(crate) fn reached(
         [message],
         |row| row.get(0),
     )?;
-    let (value, selected) = if another { (1, waits) } else { (0, ends) };
-    store.db.execute(
-        &format!("UPDATE question_wait SET goes_on={value} WHERE question_id IN ({selected})"),
-        [message],
-    )?;
+    // Words written before a question's handover are no act of its inheritor's: like another
+    // coordinator's, they end none of its inherited wait (one begun before the handover),
+    // whenever they arrive. A wait begun after the handover ends as any does.
+    let before = "(?1 <= coalesce((SELECT h.after_id FROM inherited i
+                   JOIN handover h ON h.left_id = i.left_id AND h.to_id = i.to_id
+                   WHERE i.question_id = question_wait.question_id ORDER BY i.hop DESC LIMIT 1), 0)
+                  AND question_wait.after_id < coalesce((SELECT h.after_id FROM inherited i
+                   JOIN handover h ON h.left_id = i.left_id AND h.to_id = i.to_id
+                   WHERE i.question_id = question_wait.question_id ORDER BY i.hop DESC LIMIT 1), 0))";
+    if another {
+        store.db.execute(
+            &format!("UPDATE question_wait SET goes_on=1 WHERE question_id IN ({waits})"),
+            [message],
+        )?;
+    } else {
+        store.db.execute(
+            &format!(
+                "UPDATE question_wait SET goes_on=1 WHERE question_id IN ({waits}) AND {before}"
+            ),
+            [message],
+        )?;
+        store.db.execute(
+            &format!(
+                "UPDATE question_wait SET goes_on=0 WHERE question_id IN ({ends}) AND NOT {before}"
+            ),
+            [message],
+        )?;
+    }
     Ok(())
 }
 
@@ -196,16 +269,37 @@ pub(crate) fn let_go(store: &Store, window: i64, task: i64) -> Result<(), Ledger
 /// an earlier build left with no note the ledger names; else when the chief first
 /// had the note, its earliest inbox read while the paste was on its way, else its
 /// delivery. None until it did.
-const CLOSED_CLOCK: &str = "coalesce(w.from_update_at, w.first_read_at, n.delivered_at)";
+///
+/// A wait its holder inherited at a removal (one begun before the handover) is counted from when
+/// the inheritor had its summary, or from an update later than that: no time of the one who left.
+/// Where its close notice itself was addressed again to the inheritor (no window had it), from
+/// that notice's own receipt.
+fn closed_clock() -> String {
+    let after = crate::handover::handover_after_sql("q");
+    let summary = crate::handover::summary_clock_sql("q");
+    format!(
+        "(CASE WHEN {after} IS NOT NULL AND w.after_id < {after}
+               THEN (CASE WHEN n.recipient_id = {holder}
+                          THEN (CASE WHEN w.from_update_at > coalesce(w.first_read_at, n.delivered_at)
+                                     THEN w.from_update_at
+                                     ELSE coalesce(w.first_read_at, n.delivered_at) END)
+                          WHEN w.from_update_at > {summary} THEN w.from_update_at
+                          ELSE {summary} END)
+               ELSE coalesce(w.from_update_at, w.first_read_at, n.delivered_at) END)",
+        holder = crate::handover::holder_sql("q")
+    )
+}
 
 /// The closed questions' waits whose clock has started, oldest first.
 fn closed_waiting(store: &Store, project: i64) -> Result<Vec<QuestionWait>, LedgerError> {
     let rows: Vec<(QuestionWait, Option<i64>)> = store
         .db
         .prepare(&format!(
-            "SELECT q.id, t.number, s.handle, r.handle, r.id, {CLOSED_CLOCK}, w.reminder_id, q.reason
-             {CLOSED_FROM} AND q.project_id=? AND {CLOSED_CLOCK} IS NOT NULL
-             ORDER BY {CLOSED_CLOCK}, q.id"
+            "SELECT q.id, t.number, s.handle, r.handle, r.id, {clock}, w.reminder_id, q.reason
+             {from} AND q.project_id=? AND {clock} IS NOT NULL
+             ORDER BY {clock}, q.id",
+            clock = closed_clock(),
+            from = closed_from()
         ))?
         .query_map([project], |row| {
             let reason: Option<String> = row.get(7)?;
@@ -289,30 +383,32 @@ fn reminder_note(
 
 /// A reminder of a closed question, in one write with its eligibility, its own
 /// cursor and the queued reminder. None where the wait is not eligible, the
-/// cursor is not `previous`, or a reminder is still on its way.
+/// holder, cursor or clock is not what was `expected`, or a reminder is still on its way.
 fn remind_closed(
     store: &mut Store,
     project: i64,
     id: i64,
-    previous: Option<i64>,
+    expected: &Expected,
     new_note: &NewNote,
 ) -> Result<Option<MessageView>, LedgerError> {
     store.write(|store| {
-        let current: Option<(Option<i64>, Option<String>)> = store
+        let current: Option<(Option<i64>, Option<String>, i64, String)> = store
             .db
             .query_row(
                 &format!(
-                    "SELECT w.reminder_id, (SELECT state FROM message WHERE id=w.reminder_id)
-                     {CLOSED_FROM} AND q.id=?1 AND q.project_id=?2 AND {CLOSED_CLOCK} IS NOT NULL"
+                    "SELECT w.reminder_id, (SELECT state FROM message WHERE id=w.reminder_id), r.id, {clock}
+                     {from} AND q.id=?1 AND q.project_id=?2 AND {clock} IS NOT NULL",
+                    clock = closed_clock(),
+                    from = closed_from()
                 ),
                 params![id, project],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()?;
-        let Some((last, state)) = current else {
+        let Some((last, state, holder, clock)) = current else {
             return Ok(None);
         };
-        if last != previous
+        if last != expected.cursor || holder != expected.holder || clock != expected.clock
             || state
                 .as_deref()
                 .is_some_and(|state| matches!(state, "queued" | "gated" | "delivering"))
@@ -345,30 +441,34 @@ pub(crate) fn remind(
     store: &mut Store,
     project: i64,
     id: i64,
-    previous: Option<i64>,
+    expected: &Expected,
     new_note: &NewNote,
 ) -> Result<Option<MessageView>, LedgerError> {
     store.write(|store| {
-        let current: Option<(Option<i64>, Option<String>)> = store
+        let current: Option<(Option<i64>, Option<String>, i64, String)> = store
             .db
             .query_row(
                 &format!(
-                    "SELECT qr.reminder_id, prior.state FROM message q
-                JOIN participant s ON s.id=q.sender_id JOIN participant r ON r.id=q.recipient_id
-                {} LEFT JOIN question_reminder qr ON qr.question_id=q.id
+                    "SELECT qr.reminder_id, prior.state, r.id, {clock} FROM message q
+                JOIN participant s ON s.id=q.sender_id JOIN participant r ON r.id={holder}
+                {join} LEFT JOIN question_reminder qr ON qr.question_id=q.id
                 LEFT JOIN message prior ON prior.id=qr.reminder_id
-                WHERE q.id=?1 AND q.project_id=?2 AND {}",
-                    holding_join(),
-                    is_open()
+                WHERE q.id=?1 AND q.project_id=?2 AND {open} AND ({clock}) IS NOT NULL",
+                    clock = open_clock(),
+                    holder = holder(),
+                    join = holding_join(),
+                    open = is_open()
                 ),
                 params![id, project],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()?;
-        let Some((last, state)) = current else {
-            return remind_closed(store, project, id, previous, new_note);
+        let Some((last, state, holder, clock)) = current else {
+            return remind_closed(store, project, id, expected, new_note);
         };
-        if last != previous
+        if last != expected.cursor
+            || holder != expected.holder
+            || clock != expected.clock
             || state
                 .as_deref()
                 .is_some_and(|state| matches!(state, "queued" | "gated" | "delivering"))
@@ -437,8 +537,9 @@ pub(crate) fn stale_reminder(store: &Store, reminder: i64) -> Result<bool, Ledge
             "SELECT 1 FROM question_reminder qr JOIN message reminder ON reminder.id=qr.reminder_id
         WHERE qr.reminder_id=? AND reminder.handed_at IS NULL AND (qr.ended=1 OR NOT EXISTS (
             SELECT 1 FROM message q JOIN participant s ON s.id=q.sender_id
-            JOIN participant r ON r.id=q.recipient_id {}
+            JOIN participant r ON r.id={} {}
             WHERE q.id=qr.question_id AND {}))",
+            holder(),
             holding_join(),
             is_open()
         ))?
@@ -454,7 +555,8 @@ pub(crate) fn stale_reminder(store: &Store, reminder: i64) -> Result<bool, Ledge
             "SELECT 1 FROM question_wait own JOIN message reminder ON reminder.id=own.reminder_id
              JOIN project held ON held.id=reminder.project_id AND held.state='open'
              WHERE own.reminder_id=? AND reminder.handed_at IS NULL AND NOT EXISTS (
-               SELECT 1 {CLOSED_FROM} AND w.question_id=own.question_id)"
+               SELECT 1 {} AND w.question_id=own.question_id)",
+            closed_from()
         ))?
         .exists([reminder])?)
 }

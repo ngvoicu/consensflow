@@ -243,7 +243,7 @@ fn a_leads_closed_question_waits_until_the_lead_itself_acts_on_the_task() {
         .remind_question(
             w.project,
             question,
-            None,
+            &cf_ledger::testing::expected(&w.ledger, w.project, question, None),
             &NewNote {
                 from: None,
                 to: lead.clone(),
@@ -348,7 +348,7 @@ fn reminds(w: &mut World, question: i64, to: &str, task: i64) -> bool {
         .remind_question(
             w.project,
             question,
-            previous,
+            &cf_ledger::testing::expected(&w.ledger, w.project, question, previous),
             &NewNote {
                 from: None,
                 to: to.into(),
