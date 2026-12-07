@@ -26,8 +26,8 @@ use cf_engine::seams::EngineError;
 use cf_engine::{Activity, ActivityState, Dispatcher, Finished, SwitchTo, SwitchWhen};
 use cf_harness::contract::{Pane, Work};
 use cf_ledger::{
-    DeletedProject, MessageView, NewLead, NewMember, NewProject, ParticipantView, ProjectView,
-    RemovedMember, TaskReleased,
+    DeletedProject, MessageView, NewChief, NewLead, NewMember, NewProject, ParticipantView,
+    ProjectView, RemovedMember, TaskReleased,
 };
 use serde_json::{json, Map, Value};
 
@@ -167,6 +167,15 @@ pub trait Engine {
         &self,
         project: i64,
         lead: NewLead,
+    ) -> Work<'_, Result<ParticipantView, EngineError>>;
+
+    /// The person adds a chief to a project its leads coordinate (`chief.add`): its row, its
+    /// mode where one is given, and its window launched with it in an open project.
+    fn add_chief(
+        &self,
+        project: i64,
+        chief: NewChief,
+        own_hands: Option<bool>,
     ) -> Work<'_, Result<ParticipantView, EngineError>>;
 
     /// The person opens a lead's window again on its pane (`lead.reopen`).
@@ -418,6 +427,15 @@ impl Engine for Rc<Dispatcher> {
         lead: NewLead,
     ) -> Work<'_, Result<ParticipantView, EngineError>> {
         Box::pin(Dispatcher::add_lead(self, project, lead))
+    }
+
+    fn add_chief(
+        &self,
+        project: i64,
+        chief: NewChief,
+        own_hands: Option<bool>,
+    ) -> Work<'_, Result<ParticipantView, EngineError>> {
+        Box::pin(Dispatcher::add_chief(self, project, chief, own_hands))
     }
 
     fn reopen_lead(&self, project: i64, lead: i64) -> Work<'_, Result<(), EngineError>> {

@@ -691,10 +691,14 @@ runs = ["pacing-first-delivered"]
 [[plant.edit]]
 file = "crates/cf-engine/src/deliveries.rs"
 find = '''
-        if let Admission::Busy { reason } = &outcome {
-            let reason =
-                format!("its harness refused its first message for being at work: {reason}");'''
+            Admission::Busy { reason } => (
+                Some(format!(
+                    "its harness refused its first message for being at work: {reason}"
+                )),
+                None,
+            ),'''
 replace = '''
-        if let (Admission::Busy { reason }, true) = (&outcome, false) {
-            let reason =
-                format!("its harness refused its first message for being at work: {reason}");'''
+            Admission::Busy { reason } => {
+                let _ = reason;
+                (None, None)
+            }'''

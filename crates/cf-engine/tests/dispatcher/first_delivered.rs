@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use cf_engine::delivery_text::marker_of;
 use cf_engine::testing::{Context, Made, TRUST_PROMPT, TRUST_QUESTION};
-use cf_engine::SwitchWhen;
+use cf_engine::{SwitchWhen, CHANGED_AS_HANDED_OVER};
 use cf_harness::contract::{FirstMessage, Held, InputBox, Readiness};
 use cf_harness::records::{End, Monitor, Notice, Pending, Role, Source};
 use cf_proto::trace::{Traced, WindowEvent};
@@ -264,6 +264,132 @@ fn a_first_message_refused_for_being_busy_is_pasted_later_once() {
     assert_eq!(given(&context), 1, "pasted once");
     assert_eq!(context.message(brief).state, "delivered");
     context.close();
+}
+
+/// A first message the host turned back at its gate (`look-again`: the look that licensed it
+/// is no longer true; `unsent-text`: the human typed) went nowhere, though the ledger admitted
+/// it: it is owed still, handed over to nobody (`handed_at` cleared), held for the host's
+/// reason, and pasted once at a later ready look (m-22651: it fell into the hand-over's tail,
+/// and waited in a record that could never show it).
+fn a_first_message_the_host_turned_back(reason: &str) {
+    let context = delivered();
+    let turned = Rc::new(Cell::new(false));
+    let turning = Rc::clone(&turned);
+    let why = reason.to_owned();
+    *context.adapter.deliver.borrow_mut() = Some(Rc::new(move |taking| {
+        let admission = if turning.get() {
+            cf_harness::contract::Admission::LookAgain {
+                reason: why.clone(),
+            }
+        } else {
+            taking()
+        };
+        Box::pin(async move { Ok(admission) })
+    }));
+    let (project, brief) = briefed(&context);
+    context.pass().unwrap();
+    context.settle();
+    turned.set(true);
+    passes(&context, 3);
+    assert!(times_handed(&context, SEAM, brief) >= 1, "it was tried");
+    assert_eq!(context.message(brief).state, "delivering", "owed still");
+    assert!(
+        context
+            .ledger
+            .borrow()
+            .handed_unshown(project)
+            .unwrap()
+            .iter()
+            .all(|(id, _)| *id != brief),
+        "handed over to nobody"
+    );
+    let pasted_into = |context: &Context| {
+        context
+            .ledger
+            .borrow()
+            .sqlite()
+            .query_row(
+                "SELECT pasted_into FROM message WHERE id = ?",
+                [brief],
+                |row| row.get::<_, Option<i64>>(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(pasted_into(&context), None, "pasted into no conversation");
+    let said = held(&context, brief);
+    assert!(
+        said.iter().any(|held| held.contains("first message")
+            && held.contains(CHANGED_AS_HANDED_OVER)
+            && held.ends_with(reason)),
+        "{said:?}"
+    );
+    let given = |context: &Context| {
+        context
+            .adapter
+            .agent("zeus")
+            .items
+            .iter()
+            .filter(|item| item.role == Role::User && item.text.contains(&marker_of(brief)))
+            .count()
+    };
+    assert_eq!(given(&context), 0, "nothing went in");
+    turned.set(false);
+    passes(&context, 3);
+    assert_eq!(given(&context), 1, "pasted once");
+    assert_eq!(context.message(brief).state, "delivered");
+    context.close();
+}
+
+/// An adapter that failed as it handed a first message over says nothing of what it wrote: the
+/// message is held as refused, and its hand-over's marks are kept (T-2639: only a window's own
+/// answer that nothing went in hands it to nobody).
+#[test]
+fn a_first_message_whose_adapter_failed_keeps_its_hand_overs_marks() {
+    let context = delivered();
+    let failing = Rc::new(Cell::new(false));
+    let failed = Rc::clone(&failing);
+    *context.adapter.deliver.borrow_mut() = Some(Rc::new(move |taking| {
+        let answer = if failed.get() {
+            Err("the adapter broke".to_owned())
+        } else {
+            Ok(taking())
+        };
+        Box::pin(async move { answer })
+    }));
+    let (project, brief) = briefed(&context);
+    context.pass().unwrap();
+    context.settle();
+    failing.set(true);
+    passes(&context, 3);
+    assert_eq!(context.message(brief).state, "delivering", "owed still");
+    assert!(
+        context
+            .ledger
+            .borrow()
+            .handed_unshown(project)
+            .unwrap()
+            .iter()
+            .any(|(id, _)| *id == brief),
+        "its marks are kept"
+    );
+    let said = held(&context, brief);
+    assert!(
+        said.iter().any(|held| held.ends_with(
+            "its window refused its first message: the delivery failed: the adapter broke"
+        )),
+        "{said:?}"
+    );
+    context.close();
+}
+
+#[test]
+fn a_first_message_the_host_turned_back_for_a_changed_box_is_pasted_later_once() {
+    a_first_message_the_host_turned_back("box-changed");
+}
+
+#[test]
+fn a_first_message_the_host_turned_back_for_unsent_text_is_pasted_later_once() {
+    a_first_message_the_host_turned_back("the human has unsent text in the window");
 }
 
 #[test]

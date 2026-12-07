@@ -17,5 +17,11 @@
     "column": "claude_compaction",
     "renamed_to": "compaction",
     "why": "The compaction size applies to every harness, not Claude's alone: the column is renamed in place and every project keeps its value."
+  },
+  {
+    "migration": 54,
+    "table": "lead",
+    "column": "removal_note_id",
+    "why": "nothing wrote it: a removal tells each inheritor, and handover.note_id holds those notes"
   }
 ]

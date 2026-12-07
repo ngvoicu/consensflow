@@ -9,7 +9,7 @@ use serde_json::Value;
 use super::Ledger;
 use crate::{
     messages, Begun, Claim, GivenUp, HandOver, LedgerError, MessageView, NewNote, NewQuestion,
-    Read, ReceiptHold,
+    Owed, Read, ReceiptHold,
 };
 
 impl Ledger {
@@ -307,20 +307,55 @@ impl Ledger {
         Ok(hidden)
     }
 
+    /// Whether participant `reader` of `project` may read message `message` whole, by ids
+    /// ([`crate::messages::may_read`]): false for a message or a reader that does not exist.
+    pub fn may_read(&self, project: i64, reader: i64, message: i64) -> Result<bool, LedgerError> {
+        let Ok(reader) = self.store.participant_row(reader) else {
+            return Ok(false);
+        };
+        let Some(message) = self.store.message(message)? else {
+            return Ok(false);
+        };
+        if reader.project_id != project {
+            return Ok(false);
+        }
+        crate::messages::may_read(&self.store, &reader, &message)
+    }
+
+    /// Each removal that told coordinator `heir` of `project`, and where its summary stands:
+    /// none for a participant of another project or none at all.
+    pub fn summaries_for(
+        &self,
+        project: i64,
+        heir: i64,
+    ) -> Result<Vec<crate::SummaryOf>, LedgerError> {
+        match self.store.participant_row(heir) {
+            Ok(row) if row.project_id == project => {
+                crate::handover::summaries_for(&self.store, heir)
+            }
+            Ok(_) => Ok(Vec::new()),
+            Err(failure) if failure.code() == Some("unknown-participant") => Ok(Vec::new()),
+            Err(failure) => Err(failure),
+        }
+    }
+
     /// Open questions already received by the chief, and their last reminder.
     pub fn waiting_questions(&self, project: i64) -> Result<Vec<crate::QuestionWait>, LedgerError> {
         crate::waiting_questions::waiting(&self.store, project)
     }
 
     /// Atomically record a reminder if its question and cursor still stand.
+    /// `expected` is the wait as it was read ([`crate::QuestionWait::expected`]): its holder,
+    /// its last reminder and its clock are read again inside the write, and a difference sends
+    /// nothing.
     pub fn remind_question(
         &mut self,
         project: i64,
         question: i64,
-        previous: Option<i64>,
+        expected: &crate::Expected,
         note: &NewNote,
     ) -> Result<Option<MessageView>, LedgerError> {
-        crate::waiting_questions::remind(&mut self.store, project, question, previous, note)
+        crate::waiting_questions::remind(&mut self.store, project, question, expected, note)
     }
 
     /// Why `message`, a reminder, is not shown to its recipient now: not listed,
@@ -1381,6 +1416,19 @@ impl Ledger {
         reason: &str,
     ) -> Result<MessageView, LedgerError> {
         messages::fail_delivery(&mut self.store, message_id, reason)
+    }
+
+    /// Message `message_id`, on its way and owed still, was turned away by its window with
+    /// nothing written: handed to nobody, and pasted into no conversation, till it is admitted
+    /// again; read where its recipient read it whole meanwhile. Where it stands now.
+    pub fn handed_to_nobody(&mut self, message_id: i64) -> Result<Owed, LedgerError> {
+        messages::handed_to_nobody(&mut self.store, message_id)
+    }
+
+    /// Message `message_id`, owed to its window as its first and handed nothing yet, before its
+    /// paste: read where its recipient read it whole. Where it stands now.
+    pub fn owed_unless_read(&mut self, message_id: i64) -> Result<Owed, LedgerError> {
+        messages::owed_unless_read(&mut self.store, message_id)
     }
 
     /// Message `message_id`, on its way, goes into the conversation `conversation_id`

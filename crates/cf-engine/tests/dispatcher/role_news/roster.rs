@@ -434,7 +434,12 @@ fn a_scope_s_own_cf_words_reach_each_note_verbatim_and_its_parts_are_read_by_the
         assert!(note.role, "{note:?}");
         assert!(note.body.contains(&scope));
         // A role's words go in as they were built, whatever the window's `cf`.
-        assert!(!delivery_text(&note, &[], &cf).contains("/opt/consensflow/bin/cf staff"));
+        let preview = delivery_text(&note, &[], &cf);
+        assert!(!preview.contains("/opt/consensflow/bin/cf staff"));
+        assert!(
+            preview.contains("Keep `cf staff`, cf task list and {{cf}} as written"),
+            "{preview}"
+        );
         let parts = cf_base::role_read::role_parts(&note.body);
         assert!(parts.len() >= 2, "{} parts", parts.len());
         assert_eq!(

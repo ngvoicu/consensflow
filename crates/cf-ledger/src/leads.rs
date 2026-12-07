@@ -51,6 +51,32 @@ fn next_handle(store: &Store, project: i64) -> Result<String, LedgerError> {
     unreachable!("a project has fewer handles than numbers")
 }
 
+/// The handle a removed chief gives `@chief` back for: `chief-N`, N from 1 the lowest that no
+/// participant of the project has or had as a handle. *Why:* the lifetime `UNIQUE (project_id,
+/// handle)` is what makes every handle name one participant; with it kept, nothing of the old
+/// chief answers to `chief`, so a chief added after it reads none of its mail.
+pub(crate) fn retired_chief_handle(
+    db: &rusqlite::Connection,
+    project: i64,
+) -> rusqlite::Result<String> {
+    for n in 1.. {
+        let handle = format!("chief-{n}");
+        let used: bool = db.query_row(
+            "SELECT EXISTS (
+               SELECT 1 FROM participant p
+               WHERE p.project_id = ?1
+                 AND (p.handle = ?2
+                      OR EXISTS (SELECT 1 FROM json_each(p.former_handles) f WHERE f.value = ?2)))",
+            params![project, handle],
+            |row| row.get(0),
+        )?;
+        if !used {
+            return Ok(handle);
+        }
+    }
+    unreachable!("a project has fewer handles than numbers")
+}
+
 impl NewLead {
     /// A lead as a New project's request gives one (`leads: [{ harness, model, effort?,
     /// modelName?, scope, ownHands }]`), read as `lead.add` reads its body: a scope that is no

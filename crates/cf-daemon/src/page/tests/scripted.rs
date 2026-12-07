@@ -188,6 +188,15 @@ impl Engine for Scripted {
         unreachable!("{UNUSED}")
     }
 
+    fn add_chief(
+        &self,
+        _: i64,
+        _: cf_ledger::NewChief,
+        _: Option<bool>,
+    ) -> Work<'_, Result<ParticipantView, EngineError>> {
+        unreachable!("{UNUSED}")
+    }
+
     fn reopen_lead(&self, _: i64, _: i64) -> Work<'_, Result<(), EngineError>> {
         unreachable!("{UNUSED}")
     }

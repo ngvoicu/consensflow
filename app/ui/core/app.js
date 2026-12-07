@@ -232,15 +232,20 @@ const tryAgain = (participant) =>
 const board = new BoardView(boardRoot, $('#stack-dialog'), {
   onRead: (message) => act(() => daemon('message.read', { message: message.id })),
   // A question put to the person, with no chief to take it: answered from For you.
-  onAnswer: (message, words) =>
-    act(async () => {
+  // Whether the answer was given, for the board to let its draft go.
+  onAnswer: async (message, words) => {
+    let given = false
+    await act(async () => {
       await daemon('question.answer', {
         project: state.board.project.id,
         message: message.id,
         words,
       })
+      given = true
       note(`Your answer goes to @${message.sender}.`)
-    }),
+    })
+    return given
+  },
   onSystemSettings: (pane) => act(() => daemon('computer_use.open', { pane })),
   // What waits for the human's approval goes on, goes back, or is declined with a word to its sender.
   onApprove: (message) =>
@@ -780,7 +785,8 @@ function render() {
   const project = state.board?.project ?? null
   projectTitle.textContent = project?.name ?? 'No project'
   projectDirectory.textContent = project?.directory ?? ''
-  // What For you lists for the human: their unread notes, shown or not.
+  // What For you lists for the human, shown or not: their unread notes, the questions put to them
+  // still to answer and a lead's feature results still to read (LEAD-36).
   const waiting = state.inbox.total
   inboxButton.textContent = waiting === 0 ? 'Inbox' : `Inbox (${waiting})`
   inboxButton.dataset.waiting = String(waiting > 0)

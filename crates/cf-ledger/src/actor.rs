@@ -89,23 +89,34 @@ pub(crate) fn require_chief(store: &Store, project: i64, words: &str) -> Result<
     }
 }
 
-/// `who` while it is in the project, whatever its seat; the chief once a coordinator has left.
-/// The row is read again by its id, so a removal that landed after the caller read it is seen.
-/// A participant that is no coordinator and has left has no heir: it is returned as it is now,
-/// and its caller does what it does today for a departed member.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the heir's deliveries (leads step 10) are built on it"
-    )
-)]
+/// Who words for `who` reach now: `who` while it is in the project; a coordinator that left,
+/// whoever inherited from it ([`heir_of`]); anyone else that left is refused as it always was.
+pub(crate) fn addressee(
+    store: &Store,
+    who: &ParticipantRow,
+) -> Result<ParticipantRow, LedgerError> {
+    if who.left_at.is_some() && !who.seat().coordinates() {
+        crate::model::require_active(who)?;
+    }
+    heir_of(store, who)
+}
+
+/// `who` while it is in the project, whatever its seat; once a coordinator has left, whoever its
+/// removal handed what comes late to (its `rest` row), followed to the first coordinator still
+/// in the project. A coordinator that left with no handover row at all (a departure written
+/// before step 10) is answered for by the chief, or the person where there is none; one with
+/// rows and none of them its rest is an internal error, never that fallback. The row is read
+/// again by its id, so a removal that landed after the caller read it is seen. A participant
+/// that is no coordinator and has left has no heir: it is returned as it is now, and its caller
+/// does what it does today for a departed member.
 pub(crate) fn heir_of(store: &Store, who: &ParticipantRow) -> Result<ParticipantRow, LedgerError> {
     let now = store.participant_row(who.id)?;
-    if now.left_at.is_some() && now.seat().coordinates() {
-        chief_or_human(store, now.project_id)
-    } else {
-        Ok(now)
+    if now.left_at.is_none() || !now.seat().coordinates() {
+        return Ok(now);
+    }
+    match crate::handover::rest_heir(store, &now)? {
+        Some(heir) => store.participant_row(heir),
+        None => chief_or_human(store, now.project_id),
     }
 }
 
@@ -171,9 +182,10 @@ pub(crate) fn author_of(store: &Store, task: &TaskRow) -> Result<ParticipantRow,
 
 /// Whether a held brief (waiting for approval, or for the Resume) is shown to `by`: the person
 /// and ConsensFlow see it; a window sees it where it wrote it, and the chief also where no lead
-/// did (the human's, a chief's of old). *Why:* the gate's promise is that one agent's words reach
-/// no other agent before the person lets them go; a chief that inherits a removed lead's task
-/// sees its number and state, and its words once approved.
+/// did (the human's, a chief's of old), but a chief that left: a chief added after it is
+/// another agent. *Why:* the gate's promise is that one agent's words reach no other agent
+/// before the person lets them go; a coordinator that inherits a removed one's task sees its
+/// number and state, and its words once approved.
 pub(crate) fn sees_brief(
     store: &Store,
     task: &TaskRow,
@@ -183,7 +195,9 @@ pub(crate) fn sees_brief(
         return Ok(true);
     };
     let author = author_of(store, task)?;
-    Ok(author.id == window.id || (window.seat().is_chief() && author.seat() != Seat::Lead))
+    let retired_chief = author.seat().is_chief() && author.left_at.is_some();
+    Ok(author.id == window.id
+        || (window.seat().is_chief() && author.seat() != Seat::Lead && !retired_chief))
 }
 
 /// Passes the person and ConsensFlow; a window must be in the project and the task's decider.

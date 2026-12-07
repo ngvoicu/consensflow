@@ -109,13 +109,24 @@ pub(crate) fn sql_list(words: &[&str]) -> String {
         .join(", ")
 }
 
+/// The words of a removed coordinator's refusal, and of what its removal withdrew, read from
+/// its seat: `@chief was removed` for a chief, whatever handle it gave `@chief` back for (a
+/// retired chief is `chief-N` only where history names a participant); `@lead-1 was removed`.
+pub(crate) fn removed_words(row: &ParticipantRow) -> String {
+    if row.seat().is_chief() {
+        "@chief was removed".to_owned()
+    } else {
+        format!("@{} was removed", row.handle)
+    }
+}
+
 /// A participant that is still in the project; a member who left is refused.
 pub(crate) fn require_active(row: &ParticipantRow) -> Result<(), LedgerError> {
     // A coordinator is removed, not gone from the staff (the leads contracts, section 3).
     if row.left_at.is_some() && row.seat().coordinates() {
         return Err(LedgerError::refused_with(
             "lead-removed",
-            format!("@{} was removed", row.handle),
+            removed_words(row),
             409,
         ));
     }

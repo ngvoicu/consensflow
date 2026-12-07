@@ -1293,8 +1293,12 @@ replace = '''
 
 [[plant.edit]]
 file = "crates/cf-ledger/src/messages/delivery.rs"
-find = '''            "UPDATE message SET handed_at = NULL WHERE carried_by = ? AND state = 'queued'",'''
-replace = '''            "UPDATE message SET handed_at = handed_at WHERE carried_by = ? AND state = 'queued'",'''
+find = '''        // (`confirm_delivery` takes only the rows handed with the paste).
+        store.db.execute(
+            "UPDATE message SET handed_at = NULL WHERE carried_by = ? AND state = 'queued'",'''
+replace = '''        // (`confirm_delivery` takes only the rows handed with the paste).
+        store.db.execute(
+            "UPDATE message SET handed_at = handed_at WHERE carried_by = ? AND state = 'queued'",'''
 
 [[plant]]
 name = "resume tasks: told words kept for their task's resume stay handed"

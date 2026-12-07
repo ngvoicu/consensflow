@@ -48,6 +48,10 @@ pub struct FakeHost {
     pub refuse_keys: Cell<bool>,
     /// A paste is refused without writing it.
     pub refuse_pastes: Cell<bool>,
+    /// A paste is refused at the host's gate without writing it, with this code and cause
+    /// (`look-again` and `box-changed`, or `unsent-text` and its words), as the pane host
+    /// answers a paste whose licensing look is no longer true.
+    pub paste_refused_as: RefCell<Option<(String, String)>>,
     /// The host cannot tell whether a paste reached the pane.
     pub uncertain_pastes: Cell<bool>,
     /// How a paste that went in is said to have gone (`paste` in the host's answer): a report
@@ -372,11 +376,19 @@ impl FakeHost {
         let mut answer = Map::new();
         let refused = (op == "pane.input" && self.refuse_keys.get())
             || (op == "pane.write_paste" && self.refuse_pastes.get());
+        let gated = (op == "pane.write_paste")
+            .then(|| self.paste_refused_as.borrow().clone())
+            .flatten();
+        let refused = refused || gated.is_some();
         let uncertain = op == "pane.write_paste" && self.uncertain_pastes.get();
         answer.insert("ok".to_owned(), json!(!refused && !uncertain));
         if op == "pane.write_paste" && refused {
             answer.insert("admitted".to_owned(), json!(false));
             answer.insert("bytesWritten".to_owned(), json!(0));
+            if let Some((code, cause)) = gated {
+                answer.insert("error".to_owned(), json!(code));
+                answer.insert("cause".to_owned(), json!(cause));
+            }
         }
         if uncertain {
             answer.insert("admitted".to_owned(), Value::Null);

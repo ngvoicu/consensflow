@@ -565,12 +565,36 @@ pub(crate) fn brief_held(store: &Store, task: &TaskRow) -> Result<bool, LedgerEr
     if task.assignee_id == Some(task.requester_id) || !is_feature(store, task.id)? {
         return Ok(false);
     }
+    held_on_its_way(store, task, false)
+}
+
+/// Whether `task`'s brief is still its author's alone, a feature's ([`brief_held`]) or an
+/// ordinary task's, by the same rule over the briefs of any window. Read before a step takes
+/// the brief away.
+pub(crate) fn any_brief_held(store: &Store, task: &TaskRow) -> Result<bool, LedgerError> {
+    if is_feature(store, task.id)? {
+        return brief_held(store, task);
+    }
+    held_on_its_way(store, task, true)
+}
+
+/// The rule of [`brief_held`] over `task`'s briefs to its assignee, or to any window: one at
+/// the gate is held; one that reached a window (delivered, read, or on its way with its
+/// hand-over let go, `handed_at`) is not; one queued, or on its way and not handed yet, passed
+/// the gate but reached nothing, held only while the project is suspended; with none, nothing
+/// has passed the gate.
+fn held_on_its_way(store: &Store, task: &TaskRow, any_window: bool) -> Result<bool, LedgerError> {
     let states: Vec<String> = store
         .db
         .prepare(
-            "SELECT state FROM message WHERE task_id = ? AND recipient_id = ? AND kind = 'task'",
+            "SELECT CASE WHEN state = 'delivering' AND handed_at IS NULL THEN 'queued'
+                         ELSE state END
+             FROM message WHERE task_id = ?1 AND kind = 'task'
+               AND (?3 OR recipient_id = ?2)",
         )?
-        .query_map(params![task.id, task.assignee_id], |row| row.get(0))?
+        .query_map(params![task.id, task.assignee_id, any_window], |row| {
+            row.get(0)
+        })?
         .collect::<rusqlite::Result<_>>()?;
     if states.iter().any(|state| state == "gated") {
         return Ok(true);

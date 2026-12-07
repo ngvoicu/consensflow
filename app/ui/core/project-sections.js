@@ -63,6 +63,7 @@ export class ProjectSections {
   #promptSuggestion
   #ownHands
   #computerUse
+  #chiefOnly
 
   /**
    * Puts the sections where `mount` is. `page` is what Project settings'
@@ -80,9 +81,13 @@ export class ProjectSections {
     const sections = document.querySelector('#project-sections').content.cloneNode(true)
     const leadsSection = sections.querySelector('.leads-section')
     this.#leads = new LeadsSection(leadsSection, leads)
-    // The Leads section is step 13b's (`lead-steps.js`): until then no dialog has it, and a
-    // new project starts with no lead.
-    if (!LATER.leadsSettings) leadsSection.remove()
+    // New project's draft of first leads is step 23b's, always drawn; a saved project's Leads
+    // section is step 13b's (`lead-steps.js`): until then Project settings has none.
+    if (page !== null && !LATER.leadsSettings) leadsSection.remove()
+    // What only a chief has: off, saying why, where there is no chief's seat (`chiefSeat`).
+    this.#chiefOnly = ['.wakeup-section', '.project-specs', '.own-hands-section'].map((name) =>
+      sections.querySelector(name),
+    )
     this.#rules = new StaffRules(sections.querySelector('.staff-rules'), page)
     this.#compaction = new Compaction(sections.querySelector('.members-compaction'), page)
     this.#advisorTool = new AdvisorTool(sections.querySelector('.members-advisor-tool'), page)
@@ -100,6 +105,29 @@ export class ProjectSections {
     // Enter in a field of a section is that section's own, never its dialog's form's.
     for (const section of sections.querySelectorAll('fieldset.project-section')) holdEnter(section)
     mount.replaceWith(sections)
+  }
+
+  /**
+   * What only a chief has (the wake-up calls, the specs, its own hands), on where there is a
+   * chief's seat, whether or not its window is open, and off where there is none, each saying
+   * why in `why`: New project's setup of leads alone, or a project of leads with no chief. Where
+   * there is a seat, the sections are as they always were, with nothing added.
+   */
+  chiefSeat(present, why) {
+    for (const section of this.#chiefOnly) {
+      section.disabled = !present
+      let said = section.querySelector('.chief-only-why')
+      if (present) {
+        said?.remove()
+        continue
+      }
+      if (said === null) {
+        said = document.createElement('p')
+        said.className = 'staff-hint chief-only-why'
+        section.querySelector('legend').after(said)
+      }
+      said.textContent = why
+    }
   }
 
   /** The leads: a project's, from its board; a new project's first ones, its draft. */

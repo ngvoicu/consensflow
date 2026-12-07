@@ -9,7 +9,9 @@
 //! logs are read by listing it). What a Devin launch proves of its first message is
 //! kept when its folder goes, at a window's close as at a start, until a start has
 //! settled what was on its way (`devin::kept`): a window's exit reads its record
-//! once its files went, and a start once it swept them.
+//! once its files went, and a start once it swept them. What an agy launch's hooks
+//! said of its turns is kept the same way (`agy::kept`), until a later launch of its
+//! conversation marks where it began, or agy keeps no transcript of it.
 //!
 //! Each folder goes on its own: one that cannot go (a file Windows holds open)
 //! stops none after it, and is said with the others that could not (gap 5's P2 of
@@ -36,8 +38,79 @@ pub(crate) const CODEX_FOLDER: &str = "codex";
 
 /// The harness folders a launch's files are in, in the order Node goes through
 /// them. Codex's, which Node had no files for, comes after them, and Muse's, which
-/// came after Node, last.
-const FOLDERS: [&str; 6] = ["claude", "pi", "devin", CODEX_FOLDER, "muse", "agy"];
+/// came after Node, then agy's, last. Each with what is kept of a launch's folder
+/// before it goes ([`remove_launch`]).
+const FOLDERS: [Folder; 6] = [
+    Folder {
+        name: "claude",
+        keep: keep_nothing,
+    },
+    Folder {
+        name: "pi",
+        keep: keep_nothing,
+    },
+    Folder {
+        name: "devin",
+        keep: keep_devin,
+    },
+    Folder {
+        name: CODEX_FOLDER,
+        keep: keep_nothing,
+    },
+    Folder {
+        name: "muse",
+        keep: keep_nothing,
+    },
+    Folder {
+        name: "agy",
+        keep: keep_agy,
+    },
+];
+
+/// A harness's folder under `integrations`: its name, and what is kept of a launch's folder in
+/// it before that goes.
+struct Folder {
+    name: &'static str,
+    keep: Keep,
+}
+
+/// What is kept of the folder `folder` of the launch `name`, in the ConsensFlow folder `home`,
+/// before it goes: a failure keeps the folder; what is said to `note` does not.
+type Keep = fn(&str, &Path, &str, &mut dyn FnMut(String)) -> io::Result<()>;
+
+fn keep_nothing(_: &str, _: &Path, _: &str, _: &mut dyn FnMut(String)) -> io::Result<()> {
+    Ok(())
+}
+
+/// What a Devin launch proves of its first message (`devin::kept`): a folder whose proof cannot
+/// be kept stays.
+fn keep_devin(home: &str, folder: &Path, name: &str, _: &mut dyn FnMut(String)) -> io::Result<()> {
+    let kept = Path::new(home).join("integrations").join(kept::FOLDER);
+    // Said as the keep, and why, not as the removal it stopped (Calliope's P3 on T-697).
+    kept::keep(folder, name, &kept).map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!(
+                "what proves its first message could not be kept in {}: {error}",
+                kept.display()
+            ),
+        )
+    })
+}
+
+/// What an agy launch's hooks said of its turns, which the next reading of its conversation
+/// needs (m-22656, `agy::kept`), as best it can be: where it cannot (its folder a link, or not
+/// writable), that is given to `note` and the folder goes all the same, so that no start is ever
+/// stopped by it (T-2628, 2); the conversation's next reading may then take a finished turn for
+/// one cut.
+fn keep_agy(home: &str, folder: &Path, name: &str, note: &mut dyn FnMut(String)) -> io::Result<()> {
+    if let Err(error) = crate::agy::kept::keep(folder, name, Path::new(home)) {
+        note(format!(
+            "what agy launch {name}'s hooks said of its turns could not be kept: {error}"
+        ));
+    }
+    Ok(())
+}
 
 /// The folders a removal could not take, each with why: every other went.
 #[derive(Debug)]
@@ -106,47 +179,65 @@ fn folder(home: &str, harness_folder: &str, launch: &str) -> String {
 }
 
 /// A window closed: its files go (`forgetLaunch`), from every harness's
-/// folder in `home`, ConsensFlow's folder, each on its own.
+/// folder in `home`, ConsensFlow's folder, each on its own ([`forget_launch_noting`], what
+/// could not be kept said nowhere).
 pub fn forget_launch(home: &str, launch: &LaunchId) -> Result<(), NotRemoved> {
+    forget_launch_noting(home, launch, &mut |_| {})
+}
+
+/// [`forget_launch`], what of an agy launch's turns could not be kept given to `note`.
+pub fn forget_launch_noting(
+    home: &str,
+    launch: &LaunchId,
+    note: &mut dyn FnMut(String),
+) -> Result<(), NotRemoved> {
+    if !integrations_is_a_folder(home, note) {
+        return Ok(());
+    }
     let mut failed = Vec::new();
-    for harness in FOLDERS {
-        let folder = folder(home, harness, launch.as_str());
-        if let Err(error) = remove_launch(home, harness, Path::new(&folder), launch.as_str()) {
+    for harness in &FOLDERS {
+        let folder = folder(home, harness.name, launch.as_str());
+        if let Err(error) = remove_launch(home, harness, Path::new(&folder), launch.as_str(), note)
+        {
             failed.push((folder, error));
         }
     }
     removed(failed)
 }
 
-/// The folder `folder` of the launch `name` in `harness`'s folder goes, what a Devin
-/// launch proves of its first message kept first (`devin::kept`): a folder whose proof
-/// cannot be kept stays.
-fn remove_launch(home: &str, harness: &str, folder: &Path, name: &str) -> io::Result<()> {
-    if harness == "devin" {
-        let kept = Path::new(home).join("integrations").join(kept::FOLDER);
-        // Said as the keep, and why, not as the removal it stopped (Calliope's P3 on T-697).
-        kept::keep(folder, name, &kept).map_err(|error| {
-            io::Error::new(
-                error.kind(),
-                format!(
-                    "what proves its first message could not be kept in {}: {error}",
-                    kept.display()
-                ),
-            )
-        })?;
-    }
+/// The folder `folder` of the launch `name` in `harness`'s folder goes, what is kept of it kept
+/// first ([`Folder`]'s `keep`): a folder whose keep failed stays.
+fn remove_launch(
+    home: &str,
+    harness: &Folder,
+    folder: &Path,
+    name: &str,
+    note: &mut dyn FnMut(String),
+) -> io::Result<()> {
+    (harness.keep)(home, folder, name, note)?;
     remove(folder)
 }
 
 /// At a start, when no window is open: every launch's files go
 /// (`sweepLaunches`), each on its own ([`remove_launch`]), and what is not named
 /// by a launch id stays. How many went; a harness's folder that cannot be read
-/// holds none.
+/// holds none. What could not be kept is said nowhere ([`sweep_launches_noting`]).
 pub fn sweep_launches(home: &str) -> Result<usize, NotRemoved> {
+    sweep_launches_noting(home, &mut |_| {})
+}
+
+/// [`sweep_launches`], what of an agy launch's turns could not be kept given to `note`.
+pub fn sweep_launches_noting(
+    home: &str,
+    note: &mut dyn FnMut(String),
+) -> Result<usize, NotRemoved> {
+    if !integrations_is_a_folder(home, note) {
+        return Ok(0);
+    }
     let mut swept = 0;
     let mut failed = Vec::new();
-    for harness in FOLDERS {
-        let parent = path::join(&[home, "integrations", harness]);
+    for harness in &FOLDERS {
+        let parent = path::join(&[home, "integrations", harness.name]);
         let Ok(names) = entries(Path::new(&parent)) else {
             continue;
         };
@@ -156,13 +247,38 @@ pub fn sweep_launches(home: &str) -> Result<usize, NotRemoved> {
                 continue;
             }
             let launch = entry.path();
-            match remove_launch(home, harness, &launch, &name) {
+            match remove_launch(home, harness, &launch, &name, note) {
                 Ok(()) => swept += 1,
                 Err(error) => failed.push((launch.to_string_lossy().into_owned(), error)),
             }
         }
     }
     removed(failed).map(|()| swept)
+}
+
+/// Whether `integrations` in `home` is a folder of its own, looked at as it is: none there holds
+/// nothing to remove, and a link or anything else is never gone through (nothing in the folder
+/// it leads to goes), which is given to `note` and stops nothing.
+fn integrations_is_a_folder(home: &str, note: &mut dyn FnMut(String)) -> bool {
+    let integrations = Path::new(home).join("integrations");
+    match fs::symlink_metadata(&integrations) {
+        Ok(found) if found.file_type().is_dir() => true,
+        Ok(_) => {
+            note(format!(
+                "{} is a link or not a folder: no launch's files in it were removed",
+                integrations.display()
+            ));
+            false
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+        Err(error) => {
+            note(format!(
+                "{} could not be looked at: no launch's files in it were removed: {error}",
+                integrations.display()
+            ));
+            false
+        }
+    }
 }
 
 /// `rmSync(path, { recursive: true, force: true })`: a folder with all it
@@ -398,6 +514,39 @@ mod tests {
             sweep_launches(&home).unwrap(),
             1,
             "and goes once it can be kept"
+        );
+    }
+
+    /// T-2637: `integrations` that is a link is gone through by no close and no sweep: nothing
+    /// in the folder it leads to goes, and that is said, stopping nothing.
+    #[cfg(unix)]
+    #[test]
+    fn an_integrations_folder_that_is_a_link_is_never_gone_through() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().to_string_lossy().into_owned();
+        let elsewhere = dir.path().join("elsewhere");
+        for launch in [A, B] {
+            let folder = elsewhere.join("claude").join(launch);
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("file"), "x").unwrap();
+        }
+        std::os::unix::fs::symlink(&elsewhere, dir.path().join("integrations")).unwrap();
+        let mut said = Vec::new();
+        forget_launch_noting(&home, &LaunchId::new(A).unwrap(), &mut |note| {
+            said.push(note)
+        })
+        .unwrap();
+        assert_eq!(
+            sweep_launches_noting(&home, &mut |note| said.push(note)).unwrap(),
+            0
+        );
+        for launch in [A, B] {
+            assert!(elsewhere.join("claude").join(launch).join("file").exists());
+        }
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(
+            said.iter().all(|note| note.contains("is a link")),
+            "{said:?}"
         );
     }
 }

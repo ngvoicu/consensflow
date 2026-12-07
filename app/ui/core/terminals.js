@@ -845,11 +845,13 @@ export class TerminalsView {
       const head = element('header', 'terminal-head')
       const body = element('div', 'seat-closed')
       card.append(head, body)
-      this.#empty = { card, head, body, participant: null }
+      // One place for every project: its buttons, kept across redraws, read the project it is
+      // drawn for now (`project`), never the one they were made for.
+      this.#empty = { card, head, body, participant: null, project: { projectId: null } }
     }
-    const { head, body } = this.#empty
+    const { head, body, project } = this.#empty
     // The buttons act on the project the board shows now.
-    const project = { projectId: board.project.id }
+    project.projectId = board.project.id
     this.#empty.room = roomForALead(board)
     redraw(head, [
       element('span', 'lamp'),

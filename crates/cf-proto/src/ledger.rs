@@ -1056,6 +1056,10 @@ pub struct LatestMessages {
     pub messages: Vec<MessageView>,
     pub total: i64,
     pub shown: usize,
+    /// An unread list that holds anything but notes, shown or not: what the frame leaves out is
+    /// then not known to be notes. Absent where every one is a note, and in a history.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mixed: bool,
 }
 
 /// What waits on the chief, for a chief that takes over: members' questions

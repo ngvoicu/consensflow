@@ -25,8 +25,8 @@ meant = "the_handle_is_the_lowest_lead_n_that_was_never_any_participants"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "leads_ledger", "the_handle_is_the_lowest_lead_n_that_was_never_any_participants"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/leads.rs"
-find = "               WHERE p.project_id = ?1\n"
-replace = "               WHERE p.project_id = ?1 AND p.left_at IS NULL\n"
+find = "        let handle = format!(\"lead-{n}\");\n        let used: bool = store.db.query_row(\n            \"SELECT EXISTS (\n               SELECT 1 FROM participant p\n               WHERE p.project_id = ?1\n"
+replace = "        let handle = format!(\"lead-{n}\");\n        let used: bool = store.db.query_row(\n            \"SELECT EXISTS (\n               SELECT 1 FROM participant p\n               WHERE p.project_id = ?1 AND p.left_at IS NULL\n"
 
 [[plant]]
 name = "leads ledger: the handle forgets the names a participant went by"
@@ -34,8 +34,8 @@ meant = "the_handle_is_the_lowest_lead_n_that_was_never_any_participants"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "leads_ledger", "the_handle_is_the_lowest_lead_n_that_was_never_any_participants"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/leads.rs"
-find = "OR EXISTS (SELECT 1 FROM json_each(p.former_handles) f WHERE f.value = ?2)))"
-replace = "OR 0))"
+find = "        let handle = format!(\"lead-{n}\");\n        let used: bool = store.db.query_row(\n            \"SELECT EXISTS (\n               SELECT 1 FROM participant p\n               WHERE p.project_id = ?1\n                 AND (p.handle = ?2\n                      OR EXISTS (SELECT 1 FROM json_each(p.former_handles) f WHERE f.value = ?2)))"
+replace = "        let handle = format!(\"lead-{n}\");\n        let used: bool = store.db.query_row(\n            \"SELECT EXISTS (\n               SELECT 1 FROM participant p\n               WHERE p.project_id = ?1\n                 AND (p.handle = ?2\n                      OR 0))"
 
 [[plant]]
 name = "leads ledger: the handle is taken from every project"
@@ -43,8 +43,8 @@ meant = "another_project_has_its_own_lead_1"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "leads_ledger", "another_project_has_its_own_lead_1"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/leads.rs"
-find = "               WHERE p.project_id = ?1\n"
-replace = "               WHERE ?1 = ?1\n"
+find = "        let handle = format!(\"lead-{n}\");\n        let used: bool = store.db.query_row(\n            \"SELECT EXISTS (\n               SELECT 1 FROM participant p\n               WHERE p.project_id = ?1\n"
+replace = "        let handle = format!(\"lead-{n}\");\n        let used: bool = store.db.query_row(\n            \"SELECT EXISTS (\n               SELECT 1 FROM participant p\n               WHERE ?1 = ?1\n"
 
 [[plant]]
 name = "leads ledger: a lead's own hands are never stored"

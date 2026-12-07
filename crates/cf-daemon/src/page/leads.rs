@@ -6,7 +6,7 @@
 //! its features could have no branch and folder of their own. Each names the lead by its
 //! participant's id.
 
-use cf_ledger::NewLead;
+use cf_ledger::{NewChief, NewLead};
 use serde_json::{json, Value};
 
 use super::body::{one, Body, Fields, Said};
@@ -27,20 +27,50 @@ fn scope_words(given: Option<&Value>) -> &str {
     given.and_then(Value::as_str).unwrap_or_default()
 }
 
-/// `lead.add`: `{ project, harness, model, effort?, read?, scope, ownHands }`. A pick is checked
-/// as a chief's is, in its words; a blank scope and a fourth lead are the ledger's to refuse.
-pub(super) async fn add(page: &Page, body: Body<'_>) -> Result<Fields, Said> {
-    let project = body.whole("project")?;
-    let picked = chief_asked(page, body, true).await?;
-    let lead = NewLead {
+/// A lead as the page asks for one, in Add lead and in each row of New project's `leads`:
+/// `{ harness, model, effort?, read?, scope, ownHands }`. Its pick is checked as a chief's is,
+/// on a harness installed here ([`chief_asked`]), and held as the listing it was picked from
+/// gives it; `ownHands` is true or false, never left out; a blank scope and a fourth lead are the
+/// ledger's to refuse. One reading, so the two ways a lead is made are checked alike.
+pub(super) async fn lead_asked(page: &Page, row: Body<'_>) -> Result<NewLead, Said> {
+    let picked = chief_asked(page, row, true).await?;
+    Ok(NewLead {
         harness: picked.harness,
         model: Some(picked.model),
         effort: picked.effort,
         model_name: picked.model_name,
-        scope: scope_words(body.get("scope")).to_owned(),
-        own_hands: cf_ledger::parse_own_hands(body.get("ownHands"))?,
-    };
+        scope: scope_words(row.get("scope")).to_owned(),
+        own_hands: cf_ledger::parse_own_hands(row.get("ownHands"))?,
+    })
+}
+
+/// `lead.add`: `{ project, harness, model, effort?, read?, scope, ownHands }`. A pick is checked
+/// as a chief's is, in its words; a blank scope and a fourth lead are the ledger's to refuse.
+pub(super) async fn add(page: &Page, body: Body<'_>) -> Result<Fields, Said> {
+    let project = body.whole("project")?;
+    let lead = lead_asked(page, body).await?;
     one("lead", page.engine.add_lead(project, lead).await?)
+}
+
+/// `chief.add`: `{ project, harness, model, effort?, read?, ownHands? }`, to a project its leads
+/// coordinate (leads step 23b). The pick is checked as Add lead checks one; `ownHands`, where it
+/// is given, is true or false and is the chief's mode from its first launch; left out, the
+/// project's stays as it is. The engine launches its window in an open project; a closed one's
+/// Resume does. A project with a chief is the ledger's to refuse.
+pub(super) async fn add_chief(page: &Page, body: Body<'_>) -> Result<Fields, Said> {
+    let project = body.whole("project")?;
+    let own_hands = own_hands_given(body)?;
+    let picked = chief_asked(page, body, true).await?;
+    let chief = NewChief {
+        harness: picked.harness,
+        model: Some(picked.model),
+        effort: picked.effort,
+        model_name: picked.model_name,
+    };
+    one(
+        "chief",
+        page.engine.add_chief(project, chief, own_hands).await?,
+    )
 }
 
 /// `lead.change`: `{ project, lead, scope?, ownHands? }`, at least one of the two.

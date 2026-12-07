@@ -51,6 +51,14 @@ fn append(file: &Path, row: &Value) {
     .unwrap();
 }
 
+/// Where agy keeps conversation `session`'s transcript in the home `root`: the one place the
+/// reader looks (T-2628, 7 and 8).
+fn brain(root: &Path, session: &str) -> PathBuf {
+    root.join(".gemini/antigravity-cli/brain")
+        .join(session)
+        .join(".system_generated/logs/transcript_full.jsonl")
+}
+
 /// An agy home: the conversation's transcript, and the file its hooks write.
 struct Home {
     transcript: PathBuf,
@@ -64,7 +72,8 @@ impl Home {
     /// the opening exchange the window starts on and agy's Stop for it.
     fn opened(launch: usize) -> Self {
         let root = tempfile::tempdir().unwrap();
-        let transcript = root.path().join("transcript.jsonl");
+        let transcript = brain(root.path(), SID);
+        fs::create_dir_all(transcript.parent().unwrap()).unwrap();
         let events = Context::agy_events(root.path(), launch);
         fs::create_dir_all(events.parent().unwrap()).unwrap();
         fs::write(&transcript, "").unwrap();
@@ -87,11 +96,7 @@ impl Home {
         let root = tempfile::tempdir().unwrap();
         // Where agy keeps it under its home (the stand-in's `HOME` is the root): a resume
         // finds it there once the launch that named it is gone.
-        let transcript = root
-            .path()
-            .join(".gemini/antigravity-cli/brain")
-            .join(SID)
-            .join(".system_generated/logs/transcript_full.jsonl");
+        let transcript = brain(root.path(), SID);
         fs::create_dir_all(transcript.parent().unwrap()).unwrap();
         let events = Context::agy_events(root.path(), launch);
         Self {
@@ -420,6 +425,95 @@ fn a_hand_over_nothing_echoed_is_traced_and_told_with_its_cause() {
     assert!(later.is_empty(), "{later:?}");
     assert_eq!(pastes.borrow().len(), 1);
     assert_eq!(enters(&c), 0);
+}
+
+/// T-2630: the one look made past the arrival limit says whether the box shows on the screen it
+/// reads then, not on the screen that licensed the paste: a box at rest at the paste and gone 60 s
+/// later is `boxShown: false`, and a look the host answers behind its output says nothing of it.
+#[test]
+fn the_one_look_after_an_unseen_hand_over_reads_the_box_on_its_own_screen() {
+    use cf_proto::trace::{Traced, WindowEvent};
+
+    let shown_at_the_look = |later: Value| {
+        let home = Home::opened(1);
+        let c = engine(&home);
+        snap(&c, rows(""));
+        let project = agy_chief(&c, home.path());
+        passes(&c, 3);
+        *c.host.paste_report.borrow_mut() = Some(json!({
+            "bytes": 603, "enter": "cap", "waitedMs": 2003, "pendingMs": 0,
+            "printedWhileWritten": 0, "printed": 0, "firstPrintMs": null, "quietMs": 2003,
+            "boxChanged": false, "read": 1000
+        }));
+        let first = c.note_from_consensflow(project, "chief", "first note");
+        passes(&c, 3);
+        let begun: Value = serde_json::from_str(
+            &c.ledger
+                .borrow()
+                .sqlite()
+                .query_row(
+                    "SELECT data FROM event WHERE kind = 'delivery.begun'",
+                    [],
+                    |row| row.get::<_, String>(0),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            begun["look"]["boxShown"],
+            json!(true),
+            "the box licensed it"
+        );
+        c.host.set_snapshot(later);
+        c.advance(70_000);
+        passes(&c, 4);
+        let unseen: Vec<Option<bool>> = c
+            .trace
+            .lines
+            .borrow()
+            .iter()
+            .filter_map(|line| match &line.what {
+                Traced::Window {
+                    event:
+                        WindowEvent::Unseen {
+                            message, box_shown, ..
+                        },
+                    ..
+                } if *message == first.id => Some(*box_shown),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(unseen.len(), 1, "{unseen:?}");
+        unseen[0]
+    };
+    let quiet = json!({"typed": 0, "unsent": false, "pasteInFlight": false, "quietMs": 90000,
+        "screenQuietMs": 90000, "outputQuietMs": 90000, "pasteQuietMs": 80000});
+    let with = |extra: Value| {
+        let mut snapshot = quiet.clone();
+        snapshot
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        snapshot
+    };
+    assert_eq!(
+        shown_at_the_look(with(json!({"bottom": rows(""), "outputRead": 1000}))),
+        Some(true),
+        "the box at rest still"
+    );
+    assert_eq!(
+        shown_at_the_look(with(
+            json!({"bottom": ["Reading the files.", "", "Thinking…"], "outputRead": 1000})
+        )),
+        Some(false),
+        "the box is gone from the screen"
+    );
+    assert_eq!(
+        shown_at_the_look(with(json!({"bottom": rows(""), "outputRead": 1200,
+            "outputDrawn": 1100}))),
+        None,
+        "a screen behind its output says nothing of the box"
+    );
 }
 
 /// The one look is traced for a host older than the report too, with what the look alone says;
@@ -1401,7 +1495,8 @@ fn resumed_chief(show_dialog: bool, different: bool) {
         SID
     };
     let file = if different {
-        let other = home.path().join("other-transcript.jsonl");
+        let other = brain(home.path(), named);
+        fs::create_dir_all(other.parent().unwrap()).unwrap();
         fs::copy(&home.transcript, &other).unwrap();
         other
     } else {
@@ -1784,8 +1879,9 @@ fn cancel_and_add_pastes_the_new_message_into_a_fresh_window_and_it_is_received(
     // The new launch has its own hooks and record.
     let events = Context::agy_events(home.path(), 3);
     fs::create_dir_all(events.parent().unwrap()).unwrap();
-    let fresh = home.path().join("fresh.jsonl");
     let sid = "00000000-0000-4000-8000-000000000011";
+    let fresh = brain(home.path(), sid);
+    fs::create_dir_all(fresh.parent().unwrap()).unwrap();
     fs::copy(&home.transcript, &fresh).unwrap();
     fs::write(&events, hook_said_in(&home, sid, &fresh)).unwrap();
     for _ in 0..14 {
@@ -2230,6 +2326,356 @@ fn chief_reads(c: &Context, project: i64, id: i64) {
         .unwrap();
 }
 
+/// m-22651: a launch's first message the pane host turned back at its gate (`look-again`, nothing
+/// written) was taken for handed over: it waited in a record that could never show it, was said
+/// "handed over once", and held its window's queue for good (the field's was a resumed chief's
+/// first note; every agy window's first message goes the same way, `hand_first`). Turned back, it
+/// is handed over to nobody and owed still, said held for the host's reason, and pasted once at
+/// the next look the host takes, where the record shows it.
+#[test]
+fn field_a_first_message_the_host_turned_back_is_pasted_once_at_the_next_look() {
+    let home = Home::opened(2);
+    let c = engine(&home);
+    snap(&c, rows(""));
+    let project = c
+        .open_project(json!({"directory": home.path(), "name": "turned-back",
+            "chief": {"harness": "claude-code", "model": "claude-opus-5"},
+            "staff": [{"agent": "zeus", "harness": "agy", "role": "worker", "tier": "standard",
+                "model": "gpt-oss-120b-medium"}]}))
+        .unwrap()
+        .unwrap()
+        .id;
+    let pastes = pastes_of(&c);
+    *c.host.paste_refused_as.borrow_mut() =
+        Some(("look-again".to_owned(), "box-changed".to_owned()));
+    let first = c
+        .give(project, "zeus", "Report the answer.")
+        .message
+        .unwrap()
+        .id;
+    passes(&c, 3);
+    assert!(copies_of(&pastes, first) >= 1, "its paste was asked");
+    let handed = |c: &Context| {
+        c.ledger
+            .borrow()
+            .sqlite()
+            .query_row(
+                "SELECT COUNT(*) FROM event WHERE kind = 'delivery.handed'
+                   AND json_extract(data, '$.message') = ?",
+                [first],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(c.message(first).state, "delivering", "owed still");
+    assert_eq!(handed(&c), 0, "nothing was handed over");
+    assert!(
+        c.ledger
+            .borrow()
+            .handed_unshown(project)
+            .unwrap()
+            .iter()
+            .all(|(id, _)| *id != first),
+        "handed over to nobody"
+    );
+    // Past the arrival limit, still turned back: no word of a hand-over.
+    c.advance(70_000);
+    passes(&c, 4);
+    let warned = c.log.warnings.borrow().clone();
+    assert!(
+        warned
+            .iter()
+            .all(|line| !line.contains(&format!("m-{first} was handed over once"))),
+        "{warned:?}"
+    );
+    let held: Vec<String> = c
+        .trace
+        .lines
+        .borrow()
+        .iter()
+        .filter_map(|line| match &line.what {
+            cf_proto::trace::Traced::Window {
+                event:
+                    cf_proto::trace::WindowEvent::DeliveryHeld {
+                        message, reason, ..
+                    },
+                ..
+            } if *message == first => Some(reason.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        held.iter()
+            .any(|reason| reason.contains("first message") && reason.ends_with("box-changed")),
+        "the host's reason is traced: {held:?}"
+    );
+    // The host takes it at the next look: one paste, and the record shows it.
+    *c.host.paste_refused_as.borrow_mut() = None;
+    let asked = copies_of(&pastes, first);
+    passes(&c, 3);
+    assert_eq!(copies_of(&pastes, first), asked + 1, "pasted once");
+    assert_eq!(handed(&c), 1);
+    let sent = pastes.borrow().last().unwrap().clone();
+    home.user(2, &sent);
+    passes(&c, 3);
+    assert_eq!(c.message(first).state, "delivered");
+    assert_eq!(c.task(project, 1).task.state, "working");
+    assert_eq!(copies_of(&pastes, first), asked + 1, "never pasted again");
+}
+
+/// A resumed agy chief whose turn was cut, its window's host turning back the cut note (its
+/// first message) twice: `unsent-text`, then `look-again`. The note's id.
+fn resumed_chief_turned_back() -> (Context, Home, i64, i64, Rc<RefCell<Vec<String>>>, i64) {
+    let (c, home, project, chief, pastes) = fresh_chief();
+    let first = c.note_from_consensflow(project, "chief", "Begin the turn.");
+    run(&c, 8);
+    let initial = pastes.borrow()[0].clone();
+    home.first_message(&initial);
+    run(&c, 6);
+    assert_eq!(c.message(first.id).state, "delivered");
+    c.close_project(project).unwrap();
+    c.exit("chief");
+    *c.host.paste_refused_as.borrow_mut() = Some((
+        "unsent-text".to_owned(),
+        "the human has unsent text in the window".to_owned(),
+    ));
+    c.resume_project(project).unwrap();
+    run(&c, 8);
+    let launched = c.host.last("chief").unwrap();
+    assert!(launched
+        .argv
+        .windows(2)
+        .any(|pair| pair[0] == "--conversation" && pair[1] == SID));
+    let cut = c
+        .inbox(chief)
+        .into_iter()
+        .find(|m| m.body.contains("stopped in the middle of your turn"))
+        .expect("the cut note")
+        .id;
+    let held = |end: &str| {
+        c.trace.lines.borrow().iter().any(|line| {
+            matches!(&line.what, cf_proto::trace::Traced::Window {
+                event: cf_proto::trace::WindowEvent::DeliveryHeld { message, reason, .. }, ..
+            } if *message == cut && reason.contains("first message") && reason.ends_with(end))
+        })
+    };
+    assert!(held("the human has unsent text in the window"));
+    *c.host.paste_refused_as.borrow_mut() =
+        Some(("look-again".to_owned(), "box-changed".to_owned()));
+    run(&c, 4);
+    assert!(held("box-changed"));
+    (c, home, project, chief, pastes, cut)
+}
+
+fn stamps(c: &Context, id: i64) -> (Option<String>, Option<i64>) {
+    c.ledger
+        .borrow()
+        .sqlite()
+        .query_row(
+            "SELECT handed_at, pasted_into FROM message WHERE id = ?",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap()
+}
+
+/// m-22651's own path (T-2639): a resumed chief's cut note, turned back by its window's host with
+/// nothing written, read whole in the chief's inbox while its paste was at the host, after the
+/// ledger admitted it and before the host's answer. The turn-back finds the read and the note is
+/// read at once: when the host takes pastes again, it is pasted nowhere.
+#[test]
+fn field_a_resumed_chiefs_first_note_read_whole_while_turned_back_is_read_at_the_turn_back() {
+    let (c, _home, project, _chief, pastes, cut) = resumed_chief_turned_back();
+    let stalled = c
+        .host
+        .request_holds
+        .hold(|args| args[0] == "pane.write_paste");
+    run(&c, 2);
+    assert!(
+        stamps(&c, cut).0.is_some(),
+        "admitted, its paste at the host"
+    );
+    chief_reads(&c, project, cut);
+    assert_eq!(c.message(cut).receipt["readEarly"], "inbox");
+    assert_eq!(c.message(cut).state, "delivering", "the read is kept");
+    stalled.open();
+    c.settle();
+    assert_eq!(c.message(cut).state, "read", "the turn-back found the read");
+    assert_eq!(c.message(cut).receipt["read"], "inbox");
+    assert_eq!(stamps(&c, cut), (None, None));
+    let before = copies_of(&pastes, cut);
+    *c.host.paste_refused_as.borrow_mut() = None;
+    run(&c, 6);
+    assert_eq!(
+        copies_of(&pastes, cut),
+        before,
+        "never pasted after the read"
+    );
+    assert_eq!(c.message(cut).state, "read");
+}
+
+/// The same read, and the host takes the next paste at once: the read is found before it, and
+/// nothing is pasted.
+#[test]
+fn field_a_resumed_chiefs_first_note_read_whole_between_turn_backs_is_not_pasted_when_the_host_takes_pastes(
+) {
+    let (c, _home, project, _chief, pastes, cut) = resumed_chief_turned_back();
+    chief_reads(&c, project, cut);
+    let before = copies_of(&pastes, cut);
+    *c.host.paste_refused_as.borrow_mut() = None;
+    run(&c, 6);
+    assert_eq!(
+        copies_of(&pastes, cut),
+        before,
+        "never pasted after the read"
+    );
+    assert_eq!(c.message(cut).state, "read");
+    assert!(c.message(cut).receipt.get("handoffFinished").is_none());
+}
+
+/// T-2639: a first note cancelled while its last turned-back paste was on its way to the host
+/// is no note that waits: the window's turn-back tells nobody it waits, and it stays cancelled.
+#[test]
+fn a_first_note_cancelled_while_its_window_turns_it_back_is_said_to_wait_nowhere() {
+    let (c, _home, project, _chief, _pastes, cut) = resumed_chief_turned_back();
+    let stalled = c
+        .host
+        .request_holds
+        .hold(|args| args[0] == "pane.write_paste");
+    c.advance(605_000);
+    run(&c, 2);
+    assert!(
+        stamps(&c, cut).0.is_some(),
+        "admitted before the host's answer"
+    );
+    c.ledger
+        .borrow_mut()
+        .cancel_message(cut, "withdrawn by the test")
+        .unwrap();
+    c.advance(1);
+    stalled.open();
+    c.settle();
+    run(&c, 3);
+    assert_eq!(c.message(cut).state, "cancelled");
+    let human = c.id(project, "human");
+    let told: Vec<String> = c
+        .inbox(human)
+        .into_iter()
+        .filter(|m| m.body.contains(&format!("m-{cut}")))
+        .map(|m| m.body)
+        .collect();
+    assert!(told.is_empty(), "{told:?}");
+}
+
+/// T-2639: the host took a one-shot window's first paste, and the ledger then failed to write
+/// that it was handed over: what the host did stands. The paste is not taken for turned back,
+/// its marks stay, and it is never pasted again once the ledger writes again.
+#[test]
+fn a_first_paste_the_host_took_is_never_pasted_again_when_the_ledger_fails_to_note_it() {
+    let home = Home::opened(2);
+    let c = engine(&home);
+    snap(&c, rows(""));
+    let project = c
+        .open_project(json!({"directory": home.path(), "name": "unnoted",
+            "chief": {"harness": "claude-code", "model": "claude-opus-5"},
+            "staff": [{"agent": "zeus", "harness": "agy", "role": "worker", "tier": "standard",
+                "model": "gpt-oss-120b-medium"}]}))
+        .unwrap()
+        .unwrap()
+        .id;
+    let pastes = pastes_of(&c);
+    c.ledger
+        .borrow()
+        .sqlite()
+        .execute_batch(
+            "CREATE TEMP TRIGGER unnoted BEFORE INSERT ON event
+               WHEN NEW.kind = 'delivery.handed'
+             BEGIN SELECT RAISE(FAIL, 'the test fails the note'); END;",
+        )
+        .unwrap();
+    let first = c
+        .give(project, "zeus", "Report the answer.")
+        .message
+        .unwrap()
+        .id;
+    passes(&c, 3);
+    assert_eq!(copies_of(&pastes, first), 1, "the host took it");
+    let (handed, pasted) = stamps(&c, first);
+    assert!(handed.is_some() && pasted.is_some(), "its marks stay");
+    c.ledger
+        .borrow()
+        .sqlite()
+        .execute_batch("DROP TRIGGER unnoted")
+        .unwrap();
+    passes(&c, 3);
+    c.advance(70_000);
+    passes(&c, 3);
+    assert_eq!(copies_of(&pastes, first), 1, "never pasted again");
+}
+
+/// T-2639: the one look past the arrival limit says whether the box shows only where its answer
+/// is fresh, and from the window it was asked of: a snapshot answered after a stall over the
+/// slow-read limit, or after the window was replaced, says nothing of the box.
+#[test]
+fn the_one_look_says_nothing_of_the_box_when_answered_late_or_from_a_replaced_window() {
+    use cf_proto::trace::{Traced, WindowEvent};
+
+    let unseen_of = |c: &Context, id: i64| -> Vec<Option<bool>> {
+        c.trace
+            .lines
+            .borrow()
+            .iter()
+            .filter_map(|line| match &line.what {
+                Traced::Window {
+                    event:
+                        WindowEvent::Unseen {
+                            message, box_shown, ..
+                        },
+                    ..
+                } if *message == id => Some(*box_shown),
+                _ => None,
+            })
+            .collect()
+    };
+    let stalled_look = |c: &Context| {
+        let taken = std::cell::Cell::new(false);
+        c.host.request_holds.hold(move |args| {
+            let hold =
+                args[0] == "pane.snapshot" && args[1].get("bottom").is_some() && !taken.get();
+            if hold {
+                taken.set(true);
+            }
+            hold
+        })
+    };
+    for replaced in [false, true] {
+        let home = Home::opened(1);
+        let c = engine(&home);
+        snap(&c, rows(""));
+        let project = agy_chief(&c, home.path());
+        passes(&c, 3);
+        let first = c.note_from_consensflow(project, "chief", "first note");
+        passes(&c, 3);
+        let stalled = stalled_look(&c);
+        c.advance(70_000);
+        passes(&c, 4);
+        if replaced {
+            let original = c.host.last("chief").unwrap().pane;
+            chief_reads(&c, project, first.id);
+            c.close_project(project).unwrap();
+            c.exit("chief");
+            c.resume_project(project).unwrap();
+            passes(&c, 3);
+            assert_ne!(c.host.last("chief").unwrap().pane, original);
+        } else {
+            c.advance(12_000);
+        }
+        stalled.open();
+        passes(&c, 2);
+        assert_eq!(unseen_of(&c, first.id), [None], "replaced: {replaced}");
+    }
+}
+
 /// m-22294: a message handed once before its window ended, with no read kept, is begun again
 /// in the next window and never pasted; past the arrival window the chief's inbox read receives
 /// it, and the note behind it is pasted once.
@@ -2540,14 +2986,150 @@ fn resumed_fresh_chief() -> (Context, Home, i64, i64, Rc<RefCell<Vec<String>>>) 
     home.hook("Stop", &pasted);
     run(&c, 6);
     assert_eq!(copies_of(&pastes, note.id), 1);
+    let first = latest_events(&c);
     c.close_project(project).unwrap();
     c.exit("chief");
-    // The first launch's folder stays on disk here: where it goes with its window, the chief's
-    // reopening reads its last turn as cut before the new launch is planned (a limit of its
-    // own, not this one's).
+    // The first launch's folder goes with its window, as the daemon's launch files remove it.
+    gone_with_its_window(&home, &first, false);
     c.resume_project(project).unwrap();
     run(&c, 8);
     (c, home, project, chief, pastes)
+}
+
+/// A closed launch's folder goes as the daemon removes it: at its window's close
+/// (`forget_launch`), or every one at a start (`sweep_launches`).
+fn gone_with_its_window(home: &Home, events: &Path, at_a_start: bool) {
+    let root = home.path().to_str().unwrap();
+    if at_a_start {
+        cf_harness::sweep_launches(root).unwrap();
+    } else {
+        let name = events
+            .parent()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap();
+        cf_harness::forget_launch(root, &cf_harness::contract::LaunchId::new(name).unwrap())
+            .unwrap();
+    }
+    assert!(!events.exists(), "the launch's folder went");
+}
+
+/// The notes in `participant`'s inbox that tell it its turn was cut.
+fn cut_notes(c: &Context, participant: i64) -> usize {
+    c.inbox(participant)
+        .into_iter()
+        .filter(|message| message.body.contains("stopped in the middle of your turn"))
+        .count()
+}
+
+/// A chief whose turn ended on agy's Stop, its window closed and its launch's folder gone (at
+/// the close or at the next start), is told of no cut turn when it opens again: what its hooks
+/// said is kept past the folder (m-22656). A resumed launch's turn the same, at the third
+/// opening.
+#[test]
+fn a_finished_turn_whose_launch_folder_went_is_told_as_no_cut() {
+    for at_a_start in [false, true] {
+        let (c, home, project, chief, _pastes) = fresh_chief();
+        c.note_from_consensflow(project, "chief", "Look at the board.");
+        run(&c, 8);
+        let first = latest_events(&c);
+        let pasted = pastes_of_last(&c);
+        home.first_message(&pasted);
+        home.say(1, "Done.");
+        home.hook("Stop", &pasted);
+        run(&c, 6);
+        c.close_project(project).unwrap();
+        c.exit("chief");
+        gone_with_its_window(&home, &first, at_a_start);
+        c.resume_project(project).unwrap();
+        run(&c, 8);
+        assert_eq!(
+            cut_notes(&c, chief),
+            0,
+            "second opening, at a start: {at_a_start}"
+        );
+        // The second launch's mark made the first's turns history: what was kept of them went.
+        let kept = |events: &Path| {
+            let launch = events.parent().unwrap().file_name().unwrap().to_owned();
+            home.path()
+                .join("integrations/agy-kept")
+                .join(format!("{}.jsonl", launch.to_str().unwrap()))
+        };
+        assert!(!kept(&first).exists(), "at a start: {at_a_start}");
+        // The resumed launch's own turn, ended on its Stop, then closed and gone.
+        let second = latest_events(&c);
+        c.note_from_consensflow(project, "chief", "The next step.");
+        run(&c, 8);
+        let pasted = pastes_of_last(&c);
+        home.user(2, &pasted);
+        append(
+            &second,
+            &json!({"event": "PreInvocation", "payload": {"conversationId": SID,
+                "transcriptPath": home.transcript, "lastUserInput": pasted,
+                "hookEventName": "PreInvocation", "initialNumSteps": 3}}),
+        );
+        home.say(3, "Done again.");
+        append(
+            &second,
+            &json!({"event": "Stop", "payload": {"conversationId": SID,
+                "transcriptPath": home.transcript, "lastUserInput": pasted,
+                "hookEventName": "Stop", "fullyIdle": true, "continuationActive": false}}),
+        );
+        run(&c, 6);
+        c.close_project(project).unwrap();
+        c.exit("chief");
+        gone_with_its_window(&home, &second, at_a_start);
+        c.resume_project(project).unwrap();
+        run(&c, 8);
+        assert_eq!(
+            cut_notes(&c, chief),
+            0,
+            "third opening, at a start: {at_a_start}"
+        );
+        assert!(
+            !kept(&second).exists(),
+            "the third launch's mark forgot the second's"
+        );
+        assert_eq!(
+            c.dispatcher.activity(chief).state,
+            cf_engine::ActivityState::Idle
+        );
+    }
+}
+
+/// A chief whose turn had begun and had no Stop when its window went (a quit or a crash), its
+/// launch's folder swept at the next start, is told its turn was cut, once.
+#[test]
+fn a_turn_cut_with_its_window_is_still_told_after_its_launch_folder_went() {
+    for at_a_start in [false, true] {
+        let (c, home, project, chief, _pastes) = fresh_chief();
+        c.note_from_consensflow(project, "chief", "Look at the board.");
+        run(&c, 8);
+        let first = latest_events(&c);
+        let pasted = pastes_of_last(&c);
+        home.first_message(&pasted);
+        home.say(1, "Looking.");
+        run(&c, 6);
+        c.close_project(project).unwrap();
+        c.exit("chief");
+        gone_with_its_window(&home, &first, at_a_start);
+        c.resume_project(project).unwrap();
+        run(&c, 8);
+        assert_eq!(cut_notes(&c, chief), 1, "at a start: {at_a_start}");
+    }
+}
+
+/// The last text pasted into a window.
+fn pastes_of_last(c: &Context) -> String {
+    c.host
+        .requests()
+        .into_iter()
+        .rev()
+        .find(|(op, _)| op == "pane.write_paste")
+        .map(|(_, body)| body["body"].as_str().unwrap().to_owned())
+        .expect("a paste")
 }
 
 /// The events file of the chief's latest launch.
@@ -2578,9 +3160,10 @@ fn a_resumed_chief_is_at_rest_at_once_and_its_queued_message_is_pasted_once() {
     let events = latest_events(&c);
     let mark: Value =
         serde_json::from_str(fs::read_to_string(&events).unwrap().lines().next().unwrap()).unwrap();
+    let at = mark["resumed"]["at"].as_u64().expect("when it was written");
     assert_eq!(
         mark,
-        json!({"event": "Resumed", "resumed": {"conversation": SID, "steps": 2}})
+        json!({"event": "Resumed", "resumed": {"conversation": SID, "steps": 2, "at": at}})
     );
     assert_eq!(
         c.dispatcher.activity(chief).state,
@@ -2616,7 +3199,8 @@ fn a_message_pasted_into_a_resumed_window_that_opened_another_conversation_is_fo
     assert_eq!(copies_of(&pastes, note.id), 1);
     let pasted = pastes.borrow().last().unwrap().clone();
     const OTHER: &str = "00000000-0000-4000-8000-000000000063";
-    let other = home.path().join("other-transcript.jsonl");
+    let other = brain(home.path(), OTHER);
+    fs::create_dir_all(other.parent().unwrap()).unwrap();
     append(
         &other,
         &json!({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT",
@@ -2643,6 +3227,11 @@ fn a_message_pasted_into_a_resumed_window_that_opened_another_conversation_is_fo
     );
     run(&c, 8);
     assert_eq!(copies_of(&pastes, note.id), 1, "never pasted again");
+    assert_eq!(
+        c.message(note.id).state,
+        "delivered",
+        "proven in the conversation it was followed to"
+    );
     assert_eq!(
         c.dispatcher.activity(chief).state,
         cf_engine::ActivityState::Idle
@@ -2842,4 +3431,464 @@ fn a_persons_brief_held_with_no_receipt_names_the_way_on_the_project_has() {
             "chief={chief}"
         );
     }
+}
+
+// ---- T-2644: the first message's last admission, its hold's board words, and one-shot replays ----
+
+/// A chief switched to claude-code whose first message ("You are the chief now") is held for the
+/// human (`Held::ForHuman`), with the stand-in adapter: the context, project, chief and message.
+fn chief_held_for_human() -> (Context, i64, i64, i64) {
+    use cf_harness::contract::{FirstMessage, Held, Readiness};
+    let c = Context::new();
+    c.adapter.first.set(FirstMessage::Delivered);
+    let project = c.with_staff(&[]).id;
+    passes(&c, 1);
+    c.adapter.answer("chief", "Hello");
+    passes(&c, 1);
+    c.adapter.ready.replace(Some(Rc::new(|| {
+        Ok(Readiness::Held(Held::ForHuman(
+            "a human must clear the window".to_owned(),
+        )))
+    })));
+    let model = cf_engine::testing::MODELS
+        .iter()
+        .find(|(saved, _)| *saved == "apollo")
+        .unwrap()
+        .1;
+    c.switch_chief(
+        project,
+        cf_engine::SwitchTo {
+            harness: "claude-code".into(),
+            model: model.into(),
+            effort: None,
+            model_name: None,
+        },
+        cf_engine::SwitchWhen::Now,
+        false,
+    )
+    .unwrap();
+    c.settle();
+    let chief = c.id(project, "chief");
+    let id = c
+        .inbox(chief)
+        .iter()
+        .find(|m| m.body.starts_with("You are the chief now"))
+        .unwrap()
+        .id;
+    passes(&c, 4);
+    assert_eq!(c.message(id).state, "delivering");
+    let hold = c.dispatcher.held_back(chief).unwrap();
+    assert_eq!(hold.message, id);
+    assert!(hold.reason.contains("first message"));
+    assert_eq!(c.dispatcher.activity(chief).state.as_str(), "waiting");
+    (c, project, chief, id)
+}
+
+/// T-2644 (T-2643's last-admission race): a first message read whole in its recipient's inbox
+/// while its adapter waits (agy reads its transcript there), after the pre-paste look and before
+/// the host's gate asks the ledger, is read at that last admission: nothing is pasted.
+#[test]
+fn a_first_message_read_whole_while_its_adapter_waits_is_read_at_its_last_admission() {
+    use cf_harness::contract::{Admission, Readiness};
+    use std::cell::Cell;
+    let (c, project, chief, id) = chief_held_for_human();
+    c.adapter
+        .ready
+        .replace(Some(Rc::new(|| Ok(Readiness::Ready))));
+    c.adapter.deliver.replace(Some(Rc::new(|_| {
+        Box::pin(async {
+            Ok(Admission::LookAgain {
+                reason: "box-changed".into(),
+            })
+        })
+    })));
+    passes(&c, 2);
+    assert_eq!(stamps(&c, id), (None, None));
+    assert!(c
+        .dispatcher
+        .held_back(chief)
+        .unwrap()
+        .reason
+        .ends_with("box-changed"));
+    let marker = format!("[ConsensFlow m-{id} ");
+    let gate = c.adapter.deliver_holds.hold(move |args| {
+        args[0]["text"]
+            .as_str()
+            .is_some_and(|text| text.contains(&marker))
+    });
+    let took = Rc::new(Cell::new(0));
+    let count = Rc::clone(&took);
+    c.adapter.deliver.replace(Some(Rc::new(move |taking| {
+        let admission = taking();
+        if matches!(admission, Admission::Admitted { .. }) {
+            count.set(count.get() + 1);
+        }
+        Box::pin(async move { Ok(admission) })
+    })));
+    passes(&c, 1);
+    let (handed, pasted) = stamps(&c, id);
+    assert!(
+        handed.is_none() && pasted.is_some(),
+        "past the pre-paste look, before the last admission"
+    );
+    chief_reads(&c, project, id);
+    assert_eq!(c.message(id).receipt["readEarly"], "inbox");
+    gate.open();
+    c.settle();
+    assert!(
+        c.dispatcher.held_back(chief).is_none(),
+        "turned away at its last admission, it holds nothing"
+    );
+    passes(&c, 2);
+    assert_eq!(took.get(), 0, "a message read whole was admitted");
+    assert_eq!(c.message(id).state, "read");
+    assert!(c.dispatcher.held_back(chief).is_none());
+    assert_ne!(c.dispatcher.activity(chief).state.as_str(), "waiting");
+}
+
+/// T-2644: a first message cancelled while its window was looked at before its paste is handed
+/// to no adapter, and its hold and the human's action go at once.
+#[test]
+fn a_first_message_cancelled_before_its_paste_reaches_no_adapter_and_holds_nothing() {
+    use cf_harness::contract::Readiness;
+    use std::cell::Cell;
+    let (c, _project, chief, id) = chief_held_for_human();
+    let once = Cell::new(false);
+    let ledger = c.ledger.clone();
+    c.adapter.ready.replace(Some(Rc::new(move || {
+        if !once.replace(true) {
+            ledger
+                .borrow_mut()
+                .cancel_message(id, "withdrawn while its window was looked at")
+                .unwrap();
+        }
+        Ok(Readiness::Ready)
+    })));
+    let asked = || {
+        c.recorder
+            .calls("adapter:claude-code", &["deliver"])
+            .into_iter()
+            .filter(|(_, body)| {
+                body[0]["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains(&format!("[ConsensFlow m-{id} ")))
+            })
+            .count()
+    };
+    let before = asked();
+    passes(&c, 1);
+    assert_eq!(c.message(id).state, "cancelled");
+    assert_eq!(
+        asked() - before,
+        0,
+        "a cancelled message reached the adapter"
+    );
+    assert!(c.dispatcher.held_back(chief).is_none());
+    passes(&c, 2);
+    assert_ne!(c.dispatcher.activity(chief).state.as_str(), "waiting");
+}
+
+/// T-2644: a first message held for the human, then read whole in its recipient's inbox, is
+/// read at its next look, and the board no longer asks the human for anything.
+#[test]
+fn a_first_message_held_for_the_human_and_read_whole_leaves_no_wait_on_the_board() {
+    use cf_harness::contract::Readiness;
+    let (c, project, chief, id) = chief_held_for_human();
+    chief_reads(&c, project, id);
+    assert_eq!(c.message(id).receipt["readEarly"], "inbox");
+    let asked = || {
+        c.recorder
+            .calls("adapter:claude-code", &["deliver"])
+            .into_iter()
+            .filter(|(_, body)| {
+                body[0]["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains(&format!("[ConsensFlow m-{id} ")))
+            })
+            .count()
+    };
+    let before = asked();
+    c.adapter
+        .ready
+        .replace(Some(Rc::new(|| Ok(Readiness::Ready))));
+    passes(&c, 12);
+    assert_eq!(c.message(id).state, "read");
+    assert_eq!(
+        asked(),
+        before,
+        "read before its paste, it reaches no adapter"
+    );
+    assert!(c.dispatcher.held_back(chief).is_none());
+    assert_ne!(
+        c.dispatcher.activity(chief).state.as_str(),
+        "waiting",
+        "a resolved human action is still on the board"
+    );
+}
+
+/// T-2644: a first message held for the human, cancelled while its window turned its paste back
+/// with nothing written, leaves no wait on the board, and the next message goes.
+#[test]
+fn a_first_message_cancelled_as_its_window_turns_it_back_leaves_no_wait_on_the_board() {
+    use cf_harness::contract::{Admission, Readiness};
+    use std::cell::Cell;
+    let (c, project, chief, id) = chief_held_for_human();
+    let ledger = c.ledger.clone();
+    c.adapter
+        .ready
+        .replace(Some(Rc::new(|| Ok(Readiness::Ready))));
+    let once = Cell::new(false);
+    c.adapter.deliver.replace(Some(Rc::new(move |taking| {
+        let result = if once.replace(true) {
+            taking()
+        } else {
+            ledger
+                .borrow_mut()
+                .cancel_message(id, "withdrawn before the window answered")
+                .unwrap();
+            Admission::LookAgain {
+                reason: "box-changed".into(),
+            }
+        };
+        Box::pin(async move { Ok(result) })
+    })));
+    passes(&c, 12);
+    assert_eq!(c.message(id).state, "cancelled");
+    assert!(c.dispatcher.held_back(chief).is_none());
+    assert_ne!(
+        c.dispatcher.activity(chief).state.as_str(),
+        "waiting",
+        "the wait survived the cancel"
+    );
+    let next = c.note_from_consensflow(project, "chief", "Now continue.");
+    passes(&c, 6);
+    assert_eq!(c.message(next.id).state, "delivered");
+}
+
+/// T-2644: a first message whose hold was settling, read whole, leaves its settling clock with
+/// it: the next message held settling starts its own.
+#[test]
+fn the_next_message_held_settling_starts_its_own_clock_after_a_first_message_was_read() {
+    use cf_harness::contract::{Held, Readiness, SETTLING_WORDS_MS};
+    let (c, project, chief, id) = chief_held_for_human();
+    c.adapter
+        .ready
+        .replace(Some(Rc::new(|| Ok(Readiness::Held(Held::Settling)))));
+    passes(&c, 2);
+    c.advance(SETTLING_WORDS_MS + 100);
+    passes(&c, 2);
+    chief_reads(&c, project, id);
+    c.adapter
+        .ready
+        .replace(Some(Rc::new(|| Ok(Readiness::Ready))));
+    passes(&c, 3);
+    assert_eq!(c.message(id).state, "read");
+    let next = c.note_from_consensflow(project, "chief", "The next note.");
+    c.adapter
+        .ready
+        .replace(Some(Rc::new(|| Ok(Readiness::Held(Held::Settling)))));
+    passes(&c, 5);
+    assert_eq!(c.dispatcher.held_back(chief).unwrap().message, next.id);
+    assert!(
+        !c.dispatcher.holding_unproven(chief).unwrap(),
+        "the next message took its predecessor's settling clock"
+    );
+}
+
+/// T-2644: an adapter that failed while the first message it was handing over was cancelled
+/// keeps the hand-over's marks, and tells the human of no wait: nothing waits.
+#[test]
+fn a_first_message_cancelled_while_its_adapter_failed_tells_the_human_nothing() {
+    use cf_harness::contract::{Admission, FirstMessage};
+    use std::cell::Cell;
+    let c = Context::new();
+    c.adapter.first.set(FirstMessage::Delivered);
+    let project = c.with_staff(&["zeus"]).id;
+    let brief = c.give(project, "zeus", "review task").message.unwrap().id;
+    let turning = Rc::new(Cell::new(false));
+    let turned = Rc::clone(&turning);
+    *c.adapter.deliver.borrow_mut() = Some(Rc::new(move |taking| {
+        let answer = if turned.get() {
+            Ok(Admission::LookAgain {
+                reason: "box-changed".into(),
+            })
+        } else {
+            Ok(taking())
+        };
+        Box::pin(async move { answer })
+    }));
+    c.pass().unwrap();
+    c.settle();
+    turning.set(true);
+    for _ in 0..3 {
+        c.pass().unwrap();
+        c.settle();
+    }
+    let member = c.id(project, "zeus");
+    assert_eq!(c.dispatcher.held_back(member).unwrap().message, brief);
+    let time = c.time.clone();
+    let ledger = c.ledger.clone();
+    *c.adapter.deliver.borrow_mut() = Some(Rc::new(move |taking| {
+        assert!(matches!(taking(), Admission::Admitted { .. }));
+        time.settle_at(time.wall_ms() + 605_000);
+        ledger
+            .borrow_mut()
+            .cancel_message(brief, "cancelled while the adapter worked")
+            .unwrap();
+        Box::pin(async { Err("the adapter failed after admission".into()) })
+    }));
+    c.pass().unwrap();
+    c.settle();
+    let human = c.id(project, "human");
+    let told: Vec<_> = c
+        .inbox(human)
+        .into_iter()
+        .filter(|m| m.body.contains(&format!("m-{brief}")))
+        .map(|m| m.body)
+        .collect();
+    assert_eq!(c.message(brief).state, "cancelled");
+    assert!(
+        stamps(&c, brief).0.is_some(),
+        "its hand-over's mark is kept"
+    );
+    assert!(told.is_empty(), "{told:?}");
+    assert!(c
+        .dispatcher
+        .held_back(member)
+        .is_none_or(|held| held.message != brief));
+}
+
+/// T-2644: the one look past the arrival limit, answered after the wall clock stepped back,
+/// says nothing of the box.
+#[test]
+fn the_one_look_says_nothing_of_the_box_when_the_wall_clock_stepped_back() {
+    use cf_proto::trace::{Traced, WindowEvent};
+    let home = Home::opened(1);
+    let c = engine(&home);
+    snap(&c, rows(""));
+    let project = agy_chief(&c, home.path());
+    passes(&c, 3);
+    let first = c.note_from_consensflow(project, "chief", "first note");
+    passes(&c, 3);
+    let taken = std::cell::Cell::new(false);
+    let stalled = c.host.request_holds.hold(move |args| {
+        let hold = args[0] == "pane.snapshot" && args[1].get("bottom").is_some() && !taken.get();
+        if hold {
+            taken.set(true);
+        }
+        hold
+    });
+    c.advance(70_000);
+    passes(&c, 4);
+    let asked = c.timers.wall_ms();
+    c.advance(12_000);
+    c.step_wall(-20_000);
+    assert!(c.timers.wall_ms() < asked);
+    stalled.open();
+    passes(&c, 2);
+    let unseen: Vec<_> = c
+        .trace
+        .lines
+        .borrow()
+        .iter()
+        .filter_map(|line| match &line.what {
+            Traced::Window {
+                event:
+                    WindowEvent::Unseen {
+                        message, box_shown, ..
+                    },
+                ..
+            } if *message == first.id => Some(*box_shown),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(unseen, [None]);
+}
+
+fn fail_handed_notes(c: &Context, on: bool) {
+    c.ledger
+        .borrow()
+        .sqlite()
+        .execute_batch(if on {
+            "CREATE TEMP TRIGGER unnoted BEFORE INSERT ON event
+               WHEN NEW.kind = 'delivery.handed'
+             BEGIN SELECT RAISE(FAIL, 'the test fails the note'); END;"
+        } else {
+            "DROP TRIGGER unnoted"
+        })
+        .unwrap();
+}
+
+/// T-2644: a worker's one-shot first brief the host took while the ledger failed to note it,
+/// then a Close and Resume in the same process once the ledger writes again: it is never pasted
+/// again, and its note is written.
+#[test]
+fn a_first_brief_the_host_took_unnoted_is_never_pasted_again_after_a_close_and_resume() {
+    let (c, home, project, id, pastes) = unreceived(false);
+    fail_handed_notes(&c, true);
+    snap(&c, rows(""));
+    passes(&c, 4);
+    assert_eq!(copies_of(&pastes, id), 1, "the host took it");
+    assert!(!c.ledger.borrow().handed_once(id).unwrap());
+    fail_handed_notes(&c, false);
+    c.advance(240_000);
+    passes(&c, 4);
+    c.close_project(project).unwrap();
+    later_launches(&home, 3, 6);
+    c.resume_project(project).unwrap();
+    for _ in 0..30 {
+        c.advance(5_000);
+        passes(&c, 2);
+    }
+    assert_eq!(
+        copies_of(&pastes, id),
+        1,
+        "a first brief went to the host twice"
+    );
+    assert!(
+        c.ledger.borrow().handed_once(id).unwrap(),
+        "its note is written"
+    );
+}
+
+/// T-2644: a chief's one-shot note the host took while the ledger failed to note it, then a Close
+/// and Resume in the same process once the ledger writes again: it is never pasted again, its
+/// hand-over is over, and a whole read in the chief's inbox receives it.
+#[test]
+fn a_note_the_host_took_unnoted_is_never_pasted_again_after_a_close_and_resume() {
+    let home = Home::opened(1);
+    let c = engine(&home);
+    snap(&c, rows(""));
+    let project = agy_chief(&c, home.path());
+    passes(&c, 3);
+    let pastes = pastes_of(&c);
+    fail_handed_notes(&c, true);
+    let message = c.note_from_consensflow(project, "chief", "one shot").id;
+    passes(&c, 3);
+    assert_eq!(copies_of(&pastes, message), 1, "the host took it");
+    let (handed, pasted) = stamps(&c, message);
+    assert!(handed.is_some() && pasted.is_some());
+    assert!(!c.ledger.borrow().handed_once(message).unwrap());
+    fail_handed_notes(&c, false);
+    c.close_project(project).unwrap();
+    c.exit("chief");
+    later_launches(&home, 2, 4);
+    c.resume_project(project).unwrap();
+    run(&c, 15);
+    assert_eq!(
+        copies_of(&pastes, message),
+        1,
+        "a one-shot note went to the host twice"
+    );
+    assert!(
+        c.ledger.borrow().handed_once(message).unwrap(),
+        "its note is written"
+    );
+    assert_eq!(c.message(message).receipt["handoffFinished"], true);
+    c.advance(200_000);
+    run(&c, 4);
+    chief_reads(&c, project, message);
+    c.advance(200_000);
+    run(&c, 4);
+    assert_eq!(c.message(message).state, "read");
 }

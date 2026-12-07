@@ -46,7 +46,6 @@ pub const SITES: &[(&str, &str, Kind, usize)] = &[
     ("crates/cf-harness/src/shared/input_box.rs", "read", Kind::Match, 1),
     ("crates/cf-harness/src/shared/input_box.rs", "shown", Kind::Match, 1),
     ("crates/cf-harness/src/shared/launch_files.rs", "harness_folder", Kind::Match, 1),
-    ("crates/cf-harness/src/shared/launch_files.rs", "remove_launch", Kind::IdEq, 1),
     ("crates/cf-harness/src/shared/window_args.rs", "model_and_effort", Kind::Match, 1),
     ("crates/cf-harness/src/shared/window_args.rs", "window", Kind::Match, 1),
 

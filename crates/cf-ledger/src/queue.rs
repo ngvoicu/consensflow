@@ -155,6 +155,9 @@ pub(crate) fn gate_holds(
 pub(crate) struct Sent<'a> {
     pub(crate) from: Option<&'a str>,
     pub(crate) to: &'a str,
+    /// The recipient by id, where it is known so (one who may have left is addressed by
+    /// [`crate::actor::addressee`]): `to` is then not read.
+    pub(crate) to_id: Option<i64>,
     pub(crate) body: &'a str,
     pub(crate) task: Option<i64>,
     pub(crate) kind: &'a str,
@@ -185,7 +188,10 @@ pub(crate) fn send(
             .from
             .map(|from| store.participant_by_handle(project_id, from))
             .transpose()?;
-        let recipient = store.participant_by_handle(project_id, message.to)?;
+        let recipient = match message.to_id {
+            Some(id) => store.participant_row(id)?,
+            None => store.participant_by_handle(project_id, message.to)?,
+        };
         let shown = message
             .shown
             .filter(|_| message.from.is_none() && recipient.seat().coordinates());

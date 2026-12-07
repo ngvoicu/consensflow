@@ -51,7 +51,7 @@ runs = ["daemon-restart", "harness-launch-files"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/shared/launch_files.rs"
-find = "            match remove_launch(home, harness, &launch, &name) {"
+find = "            match remove_launch(home, harness, &launch, &name, note) {"
 replace = "            match remove(&launch) {"
 
 [[plant]]
@@ -61,8 +61,8 @@ runs = ["harness-launch-files"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/shared/launch_files.rs"
-find = "        if let Err(error) = remove_launch(home, harness, Path::new(&folder), launch.as_str()) {"
-replace = "        if let Err(error) = remove(Path::new(&folder)) {"
+find = "        if let Err(error) = remove_launch(home, harness, Path::new(&folder), launch.as_str(), note)"
+replace = "        if let Err(error) = remove(Path::new(&folder))"
 
 [[plant]]
 name = "devin gaps 4 5: the record reader reads nothing that was kept"
@@ -151,8 +151,8 @@ runs = ["harness-launch-files"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/shared/launch_files.rs"
-find = "                    \"what proves its first message could not be kept in {}: {error}\","
-replace = "                    \"{}: {error}\","
+find = "                \"what proves its first message could not be kept in {}: {error}\","
+replace = "                \"{}: {error}\","
 
 [[plant]]
 name = "devin gaps 4 5: a kept file no reader can read fails every session's proof"
@@ -189,5 +189,5 @@ runs = ["daemon-restart"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/shared/launch_files.rs"
-find = "        if let Err(error) = remove_launch(home, harness, Path::new(&folder), launch.as_str()) {"
-replace = "        if let Err(error) = remove(Path::new(&folder)) {"
+find = "        if let Err(error) = remove_launch(home, harness, Path::new(&folder), launch.as_str(), note)"
+replace = "        if let Err(error) = remove(Path::new(&folder))"

@@ -436,6 +436,7 @@ mod leads;
 mod meeting;
 mod members;
 mod models;
+mod no_chief_page;
 mod no_lead;
 mod opening;
 mod prompt_suggestion;

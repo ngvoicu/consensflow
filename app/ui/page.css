@@ -1846,6 +1846,16 @@ tr[data-hue] .row-name { color: var(--seat); }
 .strip-message[data-hue] { box-shadow: inset 3px 0 0 var(--seat); }
 .strip-answer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; padding: 0 12px 10px; }
 .strip-answer-words { padding: 7px 9px; border-radius: 6px; border: 1px solid var(--line); background: var(--ink); color: var(--text); font: 13px/1.45 var(--ui); resize: vertical; }
+.strip-answer-hint { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 12px; }
+/* A question's own questions, in the person's answer: each header, its words, its options. */
+.strip-questions { list-style: none; margin: 0; padding: 0 12px 8px; display: grid; gap: 6px; }
+.strip-question-head { display: inline-block; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.strip-question-text { margin: 2px 0; }
+.strip-question-options { margin: 0; padding-left: 18px; color: var(--muted); }
+/* A lead's feature result, to open and mark read: marked as a result, not a note. */
+.strip-result { border-left: 3px solid var(--ok); }
+/* What only a chief has, off where there is none: why, under its name. */
+.chief-only-why { margin: 0 0 6px; }
 /* A lead asking the person in its terminal: the strip in its colour. */
 .strip-chief[data-hue] { --state: var(--seat); }
 .strip-chief[data-hue] .strip-number { padding: 0 6px; white-space: nowrap; }

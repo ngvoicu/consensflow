@@ -288,8 +288,8 @@ meant = "declining_a_reopen_of_a_handed_feature_tells_its_owner_once"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "declining_a_reopen_of_a_handed_feature_tells_its_owner_once"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/messages/gate.rs"
-find = "                        .filter(|owner| *owner != requester && owner != by)"
-replace = "                        .filter(|owner| *owner == requester && owner != by)"
+find = "                if let Some(owner) = owner.filter(|owner| !told_ids.contains(&owner.id)) {"
+replace = "                if let Some(owner) = owner.filter(|owner| told_ids.contains(&owner.id)) {"
 
 [[plant]]
 name = "leads board: a flag with no value is no flag"

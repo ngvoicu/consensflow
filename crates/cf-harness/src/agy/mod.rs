@@ -9,6 +9,7 @@
 mod adapter;
 pub(crate) mod declared;
 pub(crate) mod install;
+pub(crate) mod kept;
 pub mod models;
 pub mod record;
 mod window;

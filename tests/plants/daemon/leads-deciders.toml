@@ -104,8 +104,8 @@ meant = "a_recipient_in_the_project_is_its_own_heir_and_a_removed_lead_s_is_the_
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--lib", "actor::"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/actor.rs"
-find = "    if now.left_at.is_some() && now.seat().coordinates() {\n"
-replace = "    if now.left_at.is_some() || !now.seat().coordinates() {\n"
+find = "    if now.left_at.is_none() || !now.seat().coordinates() {\n"
+replace = "    if now.left_at.is_none() && now.seat().coordinates() {\n"
 
 [[plant]]
 name = "leads deciders: the heir is asked of the row as the caller read it"

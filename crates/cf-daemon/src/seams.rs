@@ -305,7 +305,11 @@ impl LaunchFolders {
 impl LaunchFiles for LaunchFolders {
     fn forget(&self, launch: &LaunchId) {
         let home = self.home.to_string_lossy();
-        if let Err(failed) = cf_harness::forget_launch(&home, launch) {
+        let log = self.errors.log();
+        let noted = cf_harness::forget_launch_noting(&home, launch, &mut |not_kept| {
+            log.warn("an agy launch's turns were not kept", Some(&not_kept));
+        });
+        if let Err(failed) = noted {
             self.errors.log().error(
                 "a launch's files could not be removed",
                 Some(&failed.to_string()),

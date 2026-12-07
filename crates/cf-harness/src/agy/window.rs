@@ -55,20 +55,34 @@ pub(super) const ID_KEYS: [&str; 4] = [
 const HOLD_UNDRAWN: &str = "agy has not drawn its input box yet";
 
 /// What agy draws under its input box, at rest and at work (1.5.13, 1.5.20).
-const BOX_FOOTERS: [&str; 2] = ["? for shortcuts", "esc to cancel"];
+const BOX_FOOTERS: [&str; 2] = [REST_FOOTER, "esc to cancel"];
 
-/// Whether the last thing `screen` shows is agy's input box: the footer under it, with no line of
-/// a dialog below. A line under the footer that is no dialog's is a passing hint and holds
-/// nothing (a harness draws one there: Claude Code 2.1.335's "Image in clipboard · ctrl+v to
-/// paste", T-2542); a dialog drawn under the footer is the last thing shown, and an Enter would
-/// answer it.
+/// The footer agy draws under its input box at rest, where a paste and its Enter are a message.
+const REST_FOOTER: &str = "? for shortcuts";
+
+/// Whether the last thing `screen` shows is agy's input box: the footer under it, at rest or at
+/// work, with no line of a dialog below. A line under the footer that is no dialog's is a passing
+/// hint and holds nothing (a harness draws one there: Claude Code 2.1.335's "Image in clipboard ·
+/// ctrl+v to paste", T-2542); a dialog drawn under the footer is the last thing shown, and an
+/// Enter would answer it.
 fn shows_box(screen: &[String]) -> bool {
+    box_footer(screen).is_some()
+}
+
+/// [`shows_box`], at rest: the footer drawn last is the one of a box that takes a message
+/// (T-2630: the footer of a turn at work was read as the box shown).
+fn shows_box_at_rest(screen: &[String]) -> bool {
+    box_footer(screen).is_some_and(|footer| footer.trim_start().starts_with(REST_FOOTER))
+}
+
+/// The footer under agy's input box drawn last on `screen`, where no dialog is drawn under it.
+fn box_footer(screen: &[String]) -> Option<&String> {
     let footer = screen.iter().rposition(|line| {
         BOX_FOOTERS
             .iter()
             .any(|footer| line.trim_start().starts_with(footer))
-    });
-    footer.is_some_and(|at| !screen[at + 1..].iter().any(|line| of_a_dialog(line)))
+    })?;
+    (!screen[footer + 1..].iter().any(|line| of_a_dialog(line))).then(|| &screen[footer])
 }
 
 /// Whether `line` is a dialog's: a choice its cursor marks (`> `), or the dialog's own footer.
@@ -410,7 +424,7 @@ impl Window for AgyWindow {
     }
 
     fn shows_box(&self, look: &Look) -> Option<bool> {
-        Some(shows_box(look.lines()))
+        Some(shows_box_at_rest(look.lines()))
     }
 
     fn deliver_on<'a>(

@@ -873,11 +873,19 @@ async function open(page, given = model(), { ready = true } = {}) {
         return answer({ task: found })
       },
       // The person's answer to a question put to them: the question read, the answer on its way.
+      // A question of another project, or none, is the daemon's one refusal; one put to another
+      // is not the person's; a closed project's takes no answer (the leads' step 23b).
       'question.answer': ({ project, message, words }) => {
-        const asked = (data.inbox[project] ?? []).find((each) => each.id === message)
-        if (asked?.recipient !== 'human') {
+        if (data.answerRefusal) return { ok: false, error: data.answerRefusal }
+        const asked = (data.inbox[project] ?? []).find(
+          (each) => each.id === message && each.kind === 'question',
+        )
+        if (asked === undefined) return { ok: false, error: `no question m-${message} in this project` }
+        if (asked.recipient !== 'human') {
           return { ok: false, error: 'the question was not put to you' }
         }
+        const shown = data.boards[project].project
+        if (shown.state !== 'open') return { ok: false, error: `${shown.name} is closed: resume it first` }
         asked.state = 'read'
         asked.answer = words
         return answer({})
@@ -1088,23 +1096,33 @@ async function open(page, given = model(), { ready = true } = {}) {
         return specsAnswer()
       },
       // The newest messages one frame holds (all of them, unless a test says
-      // how many fit) and how many there are; asked for what For you lists,
-      // only the notes not yet read.
+      // how many fit) and how many there are; asked for what For you lists:
+      // the notes not yet read, the questions put to the person and not yet
+      // answered (queued or read), whoever coordinates now, and a lead's feature
+      // results still queued (the leads' step 23b).
       'inbox.get': ({ project, unread }) => {
-        // The notes not yet read, and, in a project with no chief (the leads' step 23b), the
-        // questions put to the person and not yet answered.
-        const chiefless = !(data.boards[project]?.lanes ?? []).some(
-          (lane) => lane.participant.role === 'chief',
-        )
+        const board = data.boards[project]
+        const tasks = [...(board?.open ?? []), ...(board?.lanes ?? []).flatMap((lane) => lane.tasks)]
+        const leadsFeature = (number) =>
+          tasks.some(
+            (task) => task.number === number && task.feature && /^lead-/.test(task.assignee ?? ''),
+          )
         const all = (data.inbox[project] ?? []).filter(
           (message) =>
             !unread ||
-            (message.state === 'queued' &&
-              (message.kind === 'note' ||
-                (chiefless && message.kind === 'question' && message.recipient === 'human'))),
+            (message.state === 'queued' && message.kind === 'note') ||
+            (message.kind === 'question' &&
+              message.recipient === 'human' &&
+              ['queued', 'read'].includes(message.state) &&
+              message.answer === undefined) ||
+            (message.kind === 'result' &&
+              message.state === 'queued' &&
+              leadsFeature(message.taskNumber)),
         )
         const messages = all.slice(0, data.inboxFit ?? all.length)
-        return answer({ messages, total: all.length, shown: messages.length })
+        // As the daemon's: an unread list with anything but notes in it, shown or not, says so.
+        const mixed = unread && all.some((message) => message.kind !== 'note')
+        return answer({ messages, total: all.length, shown: messages.length, ...(mixed ? { mixed } : {}) })
       },
       'task.get': ({ project, task }) => {
         const found = data.tasks[`${project}:${task}`]
@@ -1187,12 +1205,17 @@ async function open(page, given = model(), { ready = true } = {}) {
                 activity: { state: 'closed' },
                 pane: null,
               },
-              {
-                participant: { ...person(31, 'chief', 'chief', body.harness), model: body.model },
-                tasks: [],
-                activity: { state: 'working' },
-                pane: { id: 'p3-chief', generation: 1 },
-              },
+              // Its chief, where the body picked one: a project of leads alone has none (23b).
+              ...(body.harness === undefined
+                ? []
+                : [
+                    {
+                      participant: { ...person(31, 'chief', 'chief', body.harness), model: body.model },
+                      tasks: [],
+                      activity: { state: 'working' },
+                      pane: { id: 'p3-chief', generation: 1 },
+                    },
+                  ]),
               // Its first leads, in the same write (LEAD-02): their windows open after the chief's.
               ...(body.leads ?? []).map((lead, at) => ({
                 participant: {
@@ -2253,27 +2276,42 @@ test("draws a member's sessions as lanes under it, named, and counts its open wi
   ).toHaveText('@zeus · amber-pine')
 })
 
-test('asks the human nothing in For you: the chief asks in its terminal', async ({ page }) => {
+test('For you answers only a question the daemon lists as put to the person, whoever coordinates (LEAD-36); the chief itself asks in its terminal', async ({
+  page,
+}) => {
   const data = model()
-  // Even a question that reached the human's inbox (an older ledger's) is not shown.
+  // A question the daemon lists for the person (one an older ledger put to them, or one asked
+  // before a chief was added) is the person's to answer here, a chief or not (leads step 23b).
   data.inbox[1].push({
     id: 12,
     kind: 'question',
     state: 'queued',
-    sender: 'chief',
+    sender: 'zeus',
     recipient: 'human',
     taskNumber: 1,
     body: 'Ship it to production today?',
     questions: null,
     createdAt: at(2),
   })
+  // One put to the chief is the chief's: never in the person's list.
+  data.inbox[1].push({
+    id: 13,
+    kind: 'question',
+    state: 'queued',
+    sender: 'zeus',
+    recipient: 'chief',
+    taskNumber: 1,
+    body: 'Which branch?',
+    questions: null,
+    createdAt: at(1),
+  })
   await open(page, data)
   const bay = page.getByRole('region', { name: 'For you' })
-  await expect(bay.locator('.foryou-status')).toHaveText('1 note')
-  await expect(bay.locator('.strip-message[data-message="12"]')).toHaveCount(0)
-  await expect(bay.getByRole('textbox')).toHaveCount(0)
+  await expect(bay.locator('.foryou-status')).toHaveText('1 waiting · 1 note')
+  await expect(bay.locator('.strip-message[data-message="12"]')).toHaveCount(1)
+  await expect(bay.getByRole('textbox', { name: 'Your answer to m-12' })).toHaveCount(1)
+  await expect(bay.locator('.strip-message[data-message="13"]')).toHaveCount(0)
   await expect(bay.locator('.bay-empty')).toHaveCount(0)
-  await expect(bay.getByRole('list', { name: 'Waiting for you' })).toHaveCount(0)
 })
 
 test("points the human to the chief's terminal while the chief waits for them there", async ({
@@ -9638,7 +9676,10 @@ test('New project has Staff, the rules for the staff, compaction, the advisor to
       ),
   ).toEqual([
     'directory',
+    // Who coordinates, and the first leads under the chief's pick (LEAD-36, step 23b).
+    'Who coordinates',
     'The chief',
+    'Leads',
     'Staff',
     'Rules for the staff',
     'Compaction',
@@ -9693,8 +9734,9 @@ test('New project has Staff, the rules for the staff, compaction, the advisor to
   const markup = (id) =>
     page.evaluate(
       (id) =>
-        // Every section but Staff, which each dialog draws for itself: one markup for the rest.
-        [...document.querySelectorAll(`#${id} .project-section`)].slice(1).map((section) => {
+        // Every section but Staff, which each dialog draws for itself, and New project's draft of
+        // first leads, which a saved project's settings have from step 13b: one markup for the rest.
+        [...document.querySelectorAll(`#${id} .project-section:not(.leads-section)`)].slice(1).map((section) => {
           const copy = section.cloneNode(true)
           // What each dialog gives its own: the rules' counter's id, and the field's reference to it.
           copy.querySelector('.staff-rules-count')?.removeAttribute('id')
@@ -10245,6 +10287,14 @@ const legendsOf = (page, id) =>
  */
 const NEW_PROJECT_LACKS = {}
 
+/**
+ * The sections of New project that Project settings does not hold yet, and why: New project's
+ * draft of first leads is step 23b's, a saved project's Leads section step 13b's (`lead-steps.js`).
+ */
+const PROJECT_SETTINGS_LACKS = {
+  Leads: "a saved project's Leads section is step 13b's; New project's draft of first leads is 23b's",
+}
+
 test('New project holds every section Project settings holds, in its order, but those named with a reason', async ({
   page,
 }) => {
@@ -10265,8 +10315,10 @@ test('New project holds every section Project settings holds, in its order, but 
     expect(made, legend).not.toContain(legend)
     expect(reason.length, `${legend} has no reason`).toBeGreaterThan(20)
   }
-  expect(made).toEqual(settings.filter((legend) => !(legend in NEW_PROJECT_LACKS)))
-  expect(made).toHaveLength(10)
+  expect(made.filter((legend) => !(legend in PROJECT_SETTINGS_LACKS))).toEqual(
+    settings.filter((legend) => !(legend in NEW_PROJECT_LACKS)),
+  )
+  expect(made).toHaveLength(11)
 })
 
 test('New project: the rules for the staff and the compaction are written as they are in Project settings, counted and checked as typed, and start with the project', async ({
@@ -14864,20 +14916,34 @@ test("counts the human's unread notes on Inbox, and opens For you with it, from 
 }) => {
   await page.setViewportSize({ width: 1400, height: 900 })
   const data = model()
-  // An older ledger's question to the human is no note: For you shows none, Inbox counts none.
-  data.inbox[1].push({
-    id: 12,
-    kind: 'question',
-    state: 'queued',
-    sender: 'chief',
-    recipient: 'human',
-    taskNumber: 1,
-    body: 'Ship it?',
-    questions: null,
-    createdAt: at(2),
-  })
+  // A question the daemon lists as put to the person is theirs to answer, and Inbox counts it
+  // (LEAD-36); one put to the chief is not listed, and not counted.
+  data.inbox[1].push(
+    {
+      id: 12,
+      kind: 'question',
+      state: 'queued',
+      sender: 'zeus',
+      recipient: 'human',
+      taskNumber: 1,
+      body: 'Ship it?',
+      questions: null,
+      createdAt: at(2),
+    },
+    {
+      id: 13,
+      kind: 'question',
+      state: 'queued',
+      sender: 'zeus',
+      recipient: 'chief',
+      taskNumber: 1,
+      body: 'Which branch?',
+      questions: null,
+      createdAt: at(1),
+    },
+  )
   await open(page, data)
-  const inbox = page.getByRole('button', { name: 'Inbox (1)' })
+  const inbox = page.getByRole('button', { name: 'Inbox (2)' })
   await expect(inbox).toHaveAttribute('data-waiting', 'true')
   const board = page.getByRole('region', { name: 'Board' })
   await page.getByRole('button', { name: 'Hide board' }).click()
@@ -24672,10 +24738,15 @@ const dockBoxes = (page) =>
 
 /**
  * What the page adds with no lead (the design's exceptions, leads.md section 1, point 4), as
- * step 13a lands it: the chief's Add lead alone. The Leads section and New project's choice of
- * who coordinates are step 13b's, and no dialog has them until then.
+ * steps 13a and 23b land it: the chief's Add lead, and New project's choice of who coordinates
+ * with its draft of first leads (23b), in that dialog alone. A saved project's Leads section is
+ * step 13b's, and Project settings has none until then.
  */
 const NO_LEAD_ADDITIONS = ['.add-lead']
+const NEW_PROJECT_ADDITIONS = [
+  '#new-project-dialog fieldset.setup-pick',
+  '#new-project-dialog fieldset.leads-section',
+]
 
 /**
  * Today's page, as a person sees it with the default model at a laptop's size: the command bar,
@@ -24705,7 +24776,10 @@ async function todaysPage(page) {
   const fresh = await newProject(page)
   await expect(fresh.dialog).toBeVisible()
   await expect(fresh.chief.harness.locator('option')).not.toHaveCount(0)
-  seen.newProject = await outline(page, '#new-project-dialog', NO_LEAD_ADDITIONS)
+  seen.newProject = await outline(page, '#new-project-dialog', [
+    ...NO_LEAD_ADDITIONS,
+    ...NEW_PROJECT_ADDITIONS,
+  ])
   await fresh.dialog.getByRole('button', { name: 'Cancel' }).click()
   await page.getByRole('button', { name: 'Project settings' }).click()
   const settings = page.getByRole('dialog', { name: 'Project settings' })
@@ -25016,6 +25090,8 @@ test('LEAD-02 the leads screens, shot', async ({ page }) => {
   if (before) {
     await leadShot(fresh.dialog.getByRole('group', { name: 'Staff', exact: true }), 'new-project-leads')
   } else {
+    // The Leads group shows under "A chief and leads" alone, not the default "A chief".
+    await fresh.dialog.getByRole('radio', { name: 'A chief and leads' }).check()
     const section = fresh.dialog.getByRole('group', { name: 'Leads', exact: true })
     await section.getByRole('button', { name: 'Add lead' }).click()
     const dialog = page.getByRole('dialog', { name: 'Add a lead' })
@@ -25373,22 +25449,23 @@ test('LEAD-13a a lead is edited in what it leads and its own hands alone: no har
   expect(await calls(page, 'lead.switch')).toEqual([])
 })
 
-test("LEAD-13a until their steps the page draws none of the later steps' controls: New project and Project settings have no Leads, a done feature no Send back, a removed lead no History, the person's question no Answer, an empty chief's place no Add chief", async ({
+test("LEAD-13a until their steps the page draws none of the later steps' controls: Project settings has no Leads and a removed lead no History; 23b's (New project's setup, Send back, Answer, Add chief) are drawn", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1600, height: 1000 })
-  // New project and Project settings: no choice of who coordinates and no Leads section (13b).
+  // New project has its choice of who coordinates and its draft of leads (23b); Project settings
+  // no Leads section (13b).
   await open(page, leadsModel())
   const fresh = await newProject(page)
   await expect(fresh.dialog).toBeVisible()
-  await expect(fresh.dialog.locator('fieldset.setup-pick, fieldset.leads-section')).toHaveCount(0)
+  await expect(fresh.dialog.locator('fieldset.setup-pick, fieldset.leads-section')).toHaveCount(2)
   await fresh.dialog.getByRole('button', { name: 'Cancel' }).click()
   await page.getByRole('button', { name: 'Project settings' }).click()
   const settings = page.getByRole('dialog', { name: 'Project settings' })
   await expect(settings).toBeVisible()
   await expect(settings.locator('fieldset.leads-section')).toHaveCount(0)
   await settings.getByRole('button', { name: 'Close' }).first().click()
-  // A done feature: its drawer says what landed and what was checked, and has no Send back (23b).
+  // A done feature: its drawer says what landed and what was checked, and has Send back (23b).
   const done = leadsModel()
   const t9 = done.boards[1].lanes
     .find((lane) => lane.participant.handle === 'lead-1')
@@ -25399,7 +25476,7 @@ test("LEAD-13a until their steps the page draws none of the later steps' control
   await page.locator('.card[data-task="9"]').click()
   const drawer = page.locator('#task-drawer')
   await expect(drawer).toBeVisible()
-  await expect(drawer.getByRole('button', { name: /^Send back/ })).toHaveCount(0)
+  await expect(drawer.getByRole('button', { name: /^Send back/ })).toHaveCount(1)
   // The chief's window down beside a lead: its card says so, with its Open (22 turned it on).
   const closed = leadsModel({ count: 1 })
   Object.assign(
@@ -25415,15 +25492,20 @@ test("LEAD-13a until their steps the page draws none of the later steps' control
   await page.locator('.card[data-task="12"]').click()
   await expect(drawer.locator('.drawer-owner-about')).toHaveText('added by @lead-1, which was removed')
   await expect(drawer.getByRole('button', { name: /conversations$/ })).toHaveCount(0)
-  // No chief (23a, 23b): the empty place has no Add chief, and a question to the person no Answer.
+  // No chief (23a, 23b): the empty place has Add chief, and a question to the person its Answer.
   const chiefless = chieflessModel()
   chiefless.inbox[1] = [
     message(61, 'question', 'zeus', 'human', 'Keep the old coupon field?', 2, { state: 'queued' }),
   ]
   await open(page, chiefless)
   const place = page.getByRole('region', { name: "The chief's place: this project has no chief" })
-  await expect(place.getByRole('button')).toHaveText(['Add lead', 'Project settings'])
-  await expect(page.getByRole('button', { name: /^Answer m-61/ })).toHaveCount(0)
+  await expect(place.getByRole('button')).toHaveText([
+    'Add lead',
+    'Add chief',
+    'Project settings',
+    'Add chief',
+  ])
+  await expect(page.getByRole('button', { name: /^Answer m-61/ })).toHaveCount(1)
 })
 
 /** The board's own cards of a feature the chief handed Lead 1 (T-1), a task under it (T-2) and a
@@ -26838,4 +26920,442 @@ test('T-1861 shots: the harness lists of New project and a member editor', async
   await listed(settings.locator('[name="memberHarness"]'))
   await settings.locator('[name="memberHarness"]').scrollIntoViewIfNeeded()
   await settings.screenshot({ path: join(dir, 'member-editor.png') })
+})
+
+// ─── No chief on the page (LEAD-36, leads step 23b) ─────────────────────────────────────────────
+//
+// What step 23b turns on in the shipped build (`core/lead-steps.js`), tested with the build's own
+// switches, never `laterSteps`: New project's choice of who coordinates and its draft leads; Add
+// chief (`chief.add`); Send back (`feature.reopen`); a question put to the person, answered in For
+// you (`question.answer`). The saved project's Leads section, the handover, a lead's switch and a
+// removed lead's History stay their own steps'.
+
+/** A project of two leads and no chief (harbour) whose For you holds a question put to the person
+ * and a lead's feature result, both still queued. */
+function chieflessForYou() {
+  const data = chieflessModel()
+  data.inbox[1] = [
+    message(61, 'question', 'zeus', 'human', 'Keep the old coupon field?', 3, { state: 'queued', taskNumber: 12 }),
+    message(62, 'result', 'lead-1', 'human', 'The checkout redesign is landed and checked.', 2, {
+      state: 'queued',
+      taskNumber: 9,
+    }),
+  ]
+  return data
+}
+
+test('LEAD-36 New project in the shipped build offers a chief, leads or both: a chief alone sends the old body, leads send no chief and nothing only a chief has, and the board made has the empty chief place', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1100 })
+  const data = model()
+  data.openMakesBoard = true
+  await open(page, data)
+  const made = await newProject(page)
+  const setup = made.dialog.getByRole('group', { name: 'Who coordinates' })
+  await expect(setup.getByRole('radio')).toHaveCount(3)
+  await expect(setup.getByRole('radio', { name: 'A chief', exact: true })).toBeChecked()
+  const section = made.dialog.getByRole('group', { name: 'Leads', exact: true })
+  await expect(section).toBeHidden()
+  // Leads: the chief's pick is not asked for, and what only a chief has says why it is off.
+  await setup.getByRole('radio', { name: 'Leads', exact: true }).check()
+  await expect(made.dialog.getByRole('group', { name: 'The chief' })).toBeHidden()
+  for (const name of ['Wake-up calls', 'Specs', 'Do with your own hands']) {
+    const group = made.dialog.getByRole('group', { name, exact: true })
+    await expect(group, name).toHaveJSProperty('disabled', true)
+    await expect(group.locator('input, select, textarea').first(), name).toBeDisabled()
+    await expect(group.locator('.chief-only-why'), name).toHaveText(
+      'Only a chief has this: this setup has no chief.',
+    )
+  }
+  // No lead yet: refused here, nothing asked of the daemon.
+  await made.start.click()
+  await expect(made.refusal).toHaveText(
+    'Add a lead in the Leads section: this setup starts with one to three.',
+  )
+  expect(await calls(page, 'project.open')).toEqual([])
+  const add = async (scope, harness, model) => {
+    await section.getByRole('button', { name: 'Add lead' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Add a lead' })
+    await dialog.getByLabel('What it leads').fill(scope)
+    await dialog.locator('[name="leadHarness"]').selectOption({ label: harness })
+    await expect(dialog.locator('[name="leadModel"]')).toBeEnabled()
+    await dialog.locator('[name="leadModel"]').selectOption(model)
+    await dialog.getByRole('button', { name: 'Add', exact: true }).click()
+    await expect(dialog).toBeHidden()
+  }
+  // Computer use is drawn for the harnesses of the leads drafted, as they come.
+  const blocks = made.dialog.locator('fieldset.computer-use .computer-use-block[data-harness]')
+  await expect(made.dialog.locator('fieldset.computer-use')).toBeHidden()
+  await add('the mobile app', 'Codex', 'gpt-6-astra')
+  await expect(blocks).toHaveCount(1)
+  await expect(blocks).toHaveAttribute('data-harness', 'codex')
+  await add('the website', 'Claude Code', 'claude-sonnet-5')
+  await expect(blocks).toHaveCount(2)
+  // A chief and leads: the chief's choices are on again, and the draft is kept across the setups.
+  await setup.getByRole('radio', { name: 'A chief and leads' }).check()
+  await expect(made.calls.on).toBeEnabled()
+  await expect(made.dialog.locator('.chief-only-why')).toHaveCount(0)
+  await made.calls.on.check()
+  await setup.getByRole('radio', { name: 'Leads', exact: true }).check()
+  await expect(section.locator('.lead-item')).toHaveCount(2)
+  await made.start.click()
+  await expect.poll(async () => (await calls(page, 'project.open')).length).toBe(1)
+  const [body] = await calls(page, 'project.open')
+  for (const key of ['harness', 'model', 'effort', 'read', 'wakeUp', 'specs', 'ownHands']) {
+    expect(body, key).not.toHaveProperty(key)
+  }
+  expect(body.leads).toEqual([
+    { harness: 'codex', model: 'gpt-6-astra', scope: 'the mobile app', ownHands: false },
+    { harness: 'claude-code', model: 'claude-sonnet-5', scope: 'the website', ownHands: false },
+  ])
+  // The board made has no chief: its place is empty and first, then the leads in their order.
+  await expect.poll(() => dockOrder(page)).toEqual([undefined, 'lead-1', 'lead-2'])
+  await expect(
+    page.getByRole('region', { name: "The chief's place: this project has no chief" }).getByRole('button'),
+  ).toHaveText(['Add lead', 'Add chief', 'Project settings', 'Add chief'])
+  // A chief alone, in the same dialog again: the request a project always started with.
+  const again = await newProject(page)
+  await expect(again.dialog.getByRole('radio', { name: 'A chief', exact: true })).toBeChecked()
+  await pickChief(again.dialog, 'Claude Code', 'claude-opus-5-5')
+  await again.start.click()
+  await expect.poll(async () => (await calls(page, 'project.open')).length).toBe(2)
+  const solo = (await calls(page, 'project.open'))[1]
+  expect(solo).not.toHaveProperty('leads')
+  expect(solo).not.toHaveProperty('setup')
+  expect(solo).toMatchObject({ harness: 'claude-code', model: 'claude-opus-5-5' })
+})
+
+test("LEAD-36 Add chief keeps the same board: the question put to the person stays and is answered after it, a lead's feature result opens and is marked read, and a typed answer stays with its question", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  await open(page, chieflessForYou())
+  const forYou = page.getByRole('region', { name: 'For you' })
+  await expect(forYou.locator('.foryou-status')).toHaveText('2 waiting · 1 result')
+  const result = forYou.locator('[data-message="62"]')
+  await expect(result).toHaveClass(/strip-result/)
+  await expect(result.locator('.strip-route')).toHaveText('Result from @lead-1 · T-9')
+  await expect(result.getByRole('button')).toHaveText(['Open task', 'Mark read'])
+  // A typed answer stays with its question while another comes in above it.
+  const answer = forYou.getByRole('textbox', { name: 'Your answer to m-61' })
+  await answer.fill('Yes, until the new one ships.')
+  await changed(page, () =>
+    window.__model.inbox[1].unshift({
+      id: 63,
+      kind: 'question',
+      sender: 'lead-2',
+      recipient: 'human',
+      state: 'queued',
+      reason: null,
+      body: 'Ship the docs today?',
+      createdAt: new Date().toISOString(),
+    }),
+  )
+  await expect(forYou.locator('[data-message="63"]')).toHaveCount(1)
+  await expect(answer).toHaveValue('Yes, until the new one ships.')
+  await expect(forYou.getByRole('textbox', { name: 'Your answer to m-63' })).toHaveValue('')
+  // Add chief, from the empty place: the same board, now with its chief first.
+  const place = page.getByRole('region', { name: "The chief's place: this project has no chief" })
+  await place.getByRole('button', { name: 'Add chief' }).first().click()
+  const chief = page.getByRole('dialog', { name: 'Add a chief' })
+  await chief.locator('[name="leadHarness"]').selectOption({ label: 'Claude Code' })
+  await expect(chief.locator('[name="leadModel"]')).toBeEnabled()
+  await chief.locator('[name="leadModel"]').selectOption('claude-opus-5-5')
+  await chief.getByRole('button', { name: 'Add chief' }).click()
+  await expect
+    .poll(() => calls(page, 'chief.add'))
+    .toEqual([{ project: 1, harness: 'claude-code', model: 'claude-opus-5-5', ownHands: false }])
+  await expect.poll(() => dockOrder(page)).toEqual(['chief', 'lead-1', 'lead-2', 'zeus'])
+  await expect(place).toHaveCount(0)
+  // The question asked before the chief came is still the person's, answered here.
+  await expect(answer).toHaveValue('Yes, until the new one ships.')
+  await forYou.getByRole('button', { name: 'Answer m-61' }).click()
+  await expect
+    .poll(() => calls(page, 'question.answer'))
+    .toEqual([{ project: 1, message: 61, words: 'Yes, until the new one ships.' }])
+  await expect(forYou.locator('[data-message="61"]')).toHaveCount(0)
+  // The lead's result: its task opens, and it is marked read, nothing accepted or sent back.
+  await result.getByRole('button', { name: 'Mark m-62 read' }).click()
+  await expect.poll(() => calls(page, 'message.read')).toEqual([{ message: 62 }])
+  expect(await calls(page, 'feature.reopen')).toEqual([])
+})
+
+test("LEAD-36 a question with options shows its questions and options in the person's answer, one line a question; a blank answer sends nothing, a refusal keeps it, and a closed project answers nothing", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  const data = chieflessModel()
+  data.inbox[1] = [
+    message(64, 'question', 'zeus', 'human', 'Coupon: keep the old field?\nRelease: today or Monday?', 1, {
+      state: 'read',
+      questions: [
+        {
+          header: 'Coupon',
+          question: 'Keep the old coupon field?',
+          options: [{ label: 'Yes', description: 'until the new one ships' }, { label: 'No' }],
+          multiple: false,
+        },
+        {
+          header: 'Release',
+          question: 'Release today or Monday?',
+          options: [{ label: 'Today' }, { label: 'Monday' }],
+          multiple: false,
+        },
+      ],
+    }),
+  ]
+  await open(page, data)
+  const asked = page.getByRole('region', { name: 'For you' }).locator('[data-message="64"]')
+  await expect(asked.locator('.strip-question-head')).toHaveText(['Coupon', 'Release'])
+  await expect(asked.locator('.strip-question-text')).toHaveText([
+    'Keep the old coupon field?',
+    'Release today or Monday?',
+  ])
+  await expect(asked.locator('.strip-question-option')).toHaveText([
+    'Yes: until the new one ships',
+    'No',
+    'Today',
+    'Monday',
+  ])
+  await expect(asked.locator('.strip-answer-hint')).toHaveText(
+    'Answer each question on its own line, in order: an option, or your words.',
+  )
+  await asked.getByRole('button', { name: 'Answer m-64' }).click()
+  expect(await calls(page, 'question.answer')).toEqual([])
+  await page.evaluate(() => {
+    window.__model.answerRefusal = 'the question was not put to you'
+  })
+  await asked.getByRole('textbox', { name: 'Your answer to m-64' }).fill('Yes\nMonday')
+  await asked.getByRole('button', { name: 'Answer m-64' }).click()
+  await expect(page.locator('#status')).toHaveText('the question was not put to you')
+  await expect(asked.getByRole('textbox', { name: 'Your answer to m-64' })).toHaveValue('Yes\nMonday')
+  // A closed project's For you reads: no answer box.
+  const closed = chieflessModel()
+  closed.inbox[1] = data.inbox[1]
+  closed.projects[0].state = 'suspended'
+  closed.boards[1].project.state = 'suspended'
+  await open(page, closed)
+  await expect(page.locator('[data-message="64"]')).toHaveCount(1)
+  await expect(page.getByRole('button', { name: 'Answer m-64' })).toHaveCount(0)
+})
+
+test("LEAD-36 switching between two projects of leads, the empty chief place's Add chief, Add lead and Project settings act on the project shown", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  const data = twoOpen()
+  for (const id of [1, 2]) {
+    data.boards[id].lanes = data.boards[id].lanes.filter((lane) => lane.participant.role !== 'chief')
+    const lead = leadLane(id * 100 + 1, 1, id === 1 ? 'Alpha' : 'Beta')
+    lead.participant.projectId = id
+    data.boards[id].lanes.push(lead)
+  }
+  await open(page, data)
+  const place = page.getByRole('region', { name: "The chief's place: this project has no chief" })
+  await expect(place).toBeVisible()
+  await chooseProject(page, 'foundry')
+  await expect(page.locator('#project-title')).toHaveText('foundry')
+  await expect(page.locator('#stage [data-handle="lead-1"] .terminal-scope')).toHaveText('Beta')
+  // Add chief: for foundry.
+  await place.getByRole('button', { name: 'Add chief' }).first().click()
+  const chief = page.getByRole('dialog', { name: 'Add a chief' })
+  await expect(chief).toBeVisible()
+  await chief.locator('[name="leadHarness"]').selectOption({ label: 'Claude Code' })
+  await expect(chief.locator('[name="leadModel"]')).toBeEnabled()
+  await chief.locator('[name="leadModel"]').selectOption('claude-opus-5-5')
+  await chief.getByRole('button', { name: 'Add chief' }).click()
+  await expect
+    .poll(() => calls(page, 'chief.add'))
+    .toEqual([{ project: 2, harness: 'claude-code', model: 'claude-opus-5-5', ownHands: false }])
+  // Back to harbour, still with no chief: Add lead and Project settings act on harbour.
+  await chooseProject(page, 'harbour')
+  await expect(page.locator('#project-title')).toHaveText('harbour')
+  await place.getByRole('button', { name: /^Add a lead/ }).click()
+  await expect(page.getByRole('dialog', { name: 'Add a lead' })).toBeVisible()
+  await expect.poll(() => calls(page, 'copies.because')).toEqual([{ project: 1 }])
+  await page.getByRole('dialog', { name: 'Add a lead' }).getByRole('button', { name: 'Cancel' }).click()
+  await place.getByRole('button', { name: 'Project settings' }).click()
+  await expect(page.getByRole('dialog', { name: 'Project settings' })).toBeVisible()
+})
+
+test('LEAD-36 Send back in the shipped build: a done or failed feature goes back to its owner with the words kept across a refresh; an accepted one, a plain task and a closed project have none', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  const data = leadsModel()
+  const t9 = data.boards[1].lanes
+    .find((lane) => lane.participant.handle === 'lead-1')
+    .tasks.find((each) => each.number === 9)
+  t9.state = 'done'
+  data.tasks['1:9'].state = 'done'
+  await open(page, data)
+  await page.locator('.card[data-task="9"]').click()
+  const drawer = page.locator('#task-drawer')
+  await drawer.getByRole('button', { name: 'Send back…' }).click()
+  const words = drawer.getByRole('textbox', { name: 'What is wrong with T-9' })
+  await words.fill('The coupon is ignored.')
+  // The board refreshes while the words are typed: they stay, open.
+  await changed(page)
+  await expect(words).toBeVisible()
+  await expect(words).toHaveValue('The coupon is ignored.')
+  await drawer.getByRole('button', { name: 'Send back to Lead 1' }).click()
+  await expect
+    .poll(() => calls(page, 'feature.reopen'))
+    .toEqual([{ project: 1, task: 9, words: 'The coupon is ignored.' }])
+  // Failed: sent back too; accepted: not from here.
+  for (const [state, offered] of [
+    ['failed', 1],
+    ['accepted', 0],
+  ]) {
+    const again = leadsModel()
+    again.boards[1].lanes
+      .find((lane) => lane.participant.handle === 'lead-1')
+      .tasks.find((each) => each.number === 9).state = state
+    again.tasks['1:9'].state = state
+    await open(page, again)
+    await page.locator('.card[data-task="9"]').click()
+    await expect(drawer.getByRole('button', { name: 'Send back…' }), state).toHaveCount(offered)
+  }
+  // A plain task: none.
+  await page.getByRole('button', { name: 'Close the task' }).click()
+  await page.locator('.card[data-task="12"]').click()
+  await expect(drawer.getByRole('button', { name: 'Send back…' })).toHaveCount(0)
+  // A closed project: none.
+  const closed = leadsModel()
+  closed.projects[0].state = 'suspended'
+  closed.boards[1].project.state = 'suspended'
+  closed.boards[1].lanes
+    .find((lane) => lane.participant.handle === 'lead-1')
+    .tasks.find((each) => each.number === 9).state = 'done'
+  closed.tasks['1:9'].state = 'done'
+  await open(page, closed)
+  await page.locator('.card[data-task="9"]').click()
+  await expect(drawer).toBeVisible()
+  await expect(drawer.getByRole('button', { name: 'Send back…' })).toHaveCount(0)
+})
+
+test("LEAD-36 what only a chief has (wake-up calls, specs, own hands) is off in Project settings with no chief seat, saying why, and on with a chief whose window closed", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1100 })
+  await open(page, chieflessModel())
+  await page.getByRole('button', { name: 'Project settings' }).first().click()
+  const settings = page.getByRole('dialog', { name: 'Project settings' })
+  await expect(settings).toBeVisible()
+  await expect(settings.locator('fieldset.leads-section')).toHaveCount(0)
+  for (const name of ['Wake-up calls', 'Specs', 'Do with your own hands']) {
+    const group = settings.getByRole('group', { name, exact: true })
+    await expect(group, name).toHaveJSProperty('disabled', true)
+    await expect(group.locator('input, select, textarea').first(), name).toBeDisabled()
+    await expect(group.locator('.chief-only-why'), name).toHaveText(
+      'Only a chief has this: this project has no chief. Add one from its place on the board.',
+    )
+  }
+  // A chief whose window closed still has its seat: its settings are on.
+  const closed = leadsModel({ count: 1 })
+  Object.assign(
+    closed.boards[1].lanes.find((lane) => lane.participant.handle === 'chief'),
+    { pane: null, activity: { state: 'closed' } },
+  )
+  await open(page, closed)
+  await page.locator('#project-settings-button').click()
+  for (const name of ['Wake-up calls', 'Specs', 'Do with your own hands']) {
+    const group = settings.getByRole('group', { name, exact: true })
+    await expect(group, name).toHaveJSProperty('disabled', false)
+    await expect(group.locator('input, select, textarea').first(), name).toBeEnabled()
+  }
+  await expect(settings.locator('.chief-only-why')).toHaveCount(0)
+})
+
+test("LEAD-36 For you over one frame: a list of notes alone counts its notes as always; one with a question or a result counts what it did not carry as more, in neutral words", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  const data = chieflessForYou()
+  data.inbox[1].push(
+    message(65, 'note', 'lead-2', 'human', 'The docs index is landed.', 1, { state: 'queued' }),
+    message(66, 'note', 'lead-2', 'human', 'The docs search is landed.', 1, { state: 'queued' }),
+  )
+  data.inboxFit = 3
+  await open(page, data)
+  const forYou = page.getByRole('region', { name: 'For you' })
+  await expect(forYou.locator('.foryou-status')).toHaveText('2 waiting · 1 note · 1 result · 1 more')
+  await expect(forYou.locator('.strips-more')).toHaveText(
+    '1 earlier item not shown: answer or mark these read to see it.',
+  )
+})
+
+test('LEAD-36 For you on a chief-only board counts an older question the frame did not carry as more, as the daemon says, and a frame of questions alone still says what it left out', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  // The leads have gone: the board has its chief alone. Behind the newest note wait an older
+  // question put to the person and an older note; the frame carries the note alone.
+  const data = model()
+  data.inbox[1] = [
+    message(71, 'note', 'chief', 'human', 'The lexer is in.', 1, { state: 'queued' }),
+    message(72, 'question', 'zeus', 'human', 'Keep the old coupon field?', 2, { state: 'queued', taskNumber: 3 }),
+    message(73, 'note', 'chief', 'human', 'The parser is in.', 3, { state: 'queued' }),
+  ]
+  data.inboxFit = 1
+  await open(page, data)
+  const forYou = page.getByRole('region', { name: 'For you' })
+  await expect(forYou.locator('[data-message="71"]')).toHaveCount(1)
+  await expect(forYou.locator('.foryou-status')).toHaveText('1 note · 2 more')
+  await expect(forYou.locator('.strips-more')).toHaveText(
+    '2 earlier items not shown: answer or mark these read to see them.',
+  )
+
+  // A frame that carries the question alone: what it left out is still said, under it.
+  await changed(page, () => {
+    window.__model.inbox[1] = window.__model.inbox[1].filter((item) => item.id !== 71)
+  })
+  await expect(forYou.locator('[data-message="72"]')).toHaveCount(1)
+  await expect(forYou.locator('.foryou-status')).toHaveText('1 waiting · 1 more')
+  await expect(forYou.getByRole('list', { name: 'Notes for you' })).toHaveCount(0)
+  await expect(forYou.getByRole('list', { name: 'Waiting for you' }).locator('.strips-more')).toHaveText(
+    '1 earlier item not shown: answer or mark these read to see it.',
+  )
+})
+
+test('LEAD-36 a question a newer note pushes out of one frame keeps its typed answer, and what the frame did not carry is counted in neutral words', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  const data = chieflessForYou()
+  data.inbox[1] = data.inbox[1].filter((item) => item.id === 61)
+  data.inboxFit = 1
+  await open(page, data)
+  const forYou = page.getByRole('region', { name: 'For you' })
+  const answer = forYou.getByRole('textbox', { name: 'Your answer to m-61' })
+  await answer.fill('Yes, until the new one ships.')
+  // A newer note takes the one place in the frame: the question is not carried, nor known to be.
+  await changed(page, () =>
+    window.__model.inbox[1].unshift({
+      id: 70,
+      kind: 'note',
+      sender: 'lead-2',
+      recipient: 'human',
+      state: 'queued',
+      reason: null,
+      body: 'The docs index is landed.',
+      createdAt: new Date().toISOString(),
+    }),
+  )
+  await expect(forYou.locator('[data-message="70"]')).toHaveCount(1)
+  await expect(forYou.locator('[data-message="61"]')).toHaveCount(0)
+  await expect(forYou.locator('.foryou-status')).toContainText('1 note · 1 more')
+  await expect(forYou.locator('.strips-more')).toHaveText(
+    '1 earlier item not shown: answer or mark these read to see it.',
+  )
+  // The note read, the question comes back with what was typed into it.
+  await forYou.getByRole('button', { name: 'Mark m-70 read' }).click()
+  await expect.poll(() => calls(page, 'message.read')).toEqual([{ message: 70 }])
+  // The fake daemon records the read; the model marks it, as the daemon's ledger would.
+  await changed(page, () => {
+    window.__model.inbox[1][0].state = 'read'
+  })
+  await expect(forYou.locator('[data-message="61"]')).toHaveCount(1)
+  await expect(answer).toHaveValue('Yes, until the new one ships.')
 })

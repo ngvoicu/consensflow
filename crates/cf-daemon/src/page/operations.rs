@@ -47,6 +47,10 @@ pub(super) async fn serve(page: &Page, operation: PageOperation, body: Value) ->
         PageOperation::LeadReopen => leads::reopen(page, body).await,
         PageOperation::ChiefReopen => leads::reopen_chief(page, body).await,
         PageOperation::CopiesBecause => leads::copies_because(page, body).await,
+        // No chief on the page (leads step 23b).
+        PageOperation::ChiefAdd => leads::add_chief(page, body).await,
+        PageOperation::FeatureReopen => tasks::send_back(page, body).await,
+        PageOperation::QuestionAnswer => messages::answer(page, body).await,
         // The sessions' windows.
         PageOperation::SessionOpen => sessions::open(page, body).await,
         PageOperation::SessionHide => sessions::hide(page, body).await,

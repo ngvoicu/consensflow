@@ -229,8 +229,9 @@ fn a_conversation_with_no_transcript_yet_is_a_record_not_there() {
 }
 
 #[test]
-fn a_hooks_word_of_where_the_transcript_is_beats_the_home_the_daemon_reads() {
-    // The conversation's brain is in a home the daemon does not run on (the kit's runs).
+fn a_hooks_word_of_a_transcript_outside_agys_folder_of_the_home_is_never_read() {
+    // A hook names a file outside the brain of the home agy runs on: it is no transcript, and the
+    // home is read, which holds none (T-2628, 8).
     let elsewhere = tempfile::tempdir().unwrap();
     let file = elsewhere.path().join("transcript_full.jsonl");
     fs::write(&file, fixture("ok")).unwrap();
@@ -254,10 +255,39 @@ fn a_hooks_word_of_where_the_transcript_is_beats_the_home_the_daemon_reads() {
         ("CONSENSFLOW_HOME", config.path().to_str().unwrap()),
     ]);
     let reading = (*reader(OK, &env).look(&Options::default(), 0)).clone();
-    assert_eq!(record(reading).settlement, Settlement::Settled);
-    // Another conversation's events name no file for this one: its home is read, and holds none.
-    let other = (*reader(TOOL, &env).look(&Options::default(), 0)).clone();
-    assert!(matches!(other, Reading::Missing(_)), "{other:?}");
+    assert!(matches!(reading, Reading::Missing(_)), "{reading:?}");
+    assert_eq!(transcript_kept(&env, OK), Ok(false));
+}
+
+/// A conversation's folder in agy's brain that is a link leads nowhere the reader goes: its
+/// transcript is none (T-2628, 8).
+#[cfg(unix)]
+#[test]
+fn a_brain_folder_that_is_a_link_holds_no_transcript() {
+    let home = tempfile::tempdir().unwrap();
+    let elsewhere = home.path().join("elsewhere");
+    let real = transcript_in(&elsewhere, OK);
+    fs::create_dir_all(real.parent().unwrap()).unwrap();
+    fs::write(&real, fixture("ok")).unwrap();
+    let brain = home.path().join(".gemini/antigravity-cli/brain");
+    fs::create_dir_all(&brain).unwrap();
+    std::os::unix::fs::symlink(
+        elsewhere.join(".gemini/antigravity-cli/brain").join(OK),
+        brain.join(OK),
+    )
+    .unwrap();
+    let path = home.path().to_str().unwrap();
+    let env = Env::from_vars([("HOME", path), ("CONSENSFLOW_HOME", path)]);
+    assert_eq!(transcript_kept(&env, OK), Ok(false));
+    let reading = (*reader(OK, &env).look(&Options::default(), 0)).clone();
+    assert!(matches!(reading, Reading::Missing(_)), "{reading:?}");
+}
+
+/// A transcript of white space alone is none kept: its window opens afresh (T-2628, 11).
+#[test]
+fn a_transcript_of_white_space_alone_is_not_kept() {
+    let (_home, env) = home_with(OK, " \t\r\n  \n", "");
+    assert_eq!(transcript_kept(&env, OK), Ok(false));
 }
 
 /// A Stop the hooks write after the transcript was last read is met at the next look, though no
@@ -1186,7 +1216,7 @@ fn the_mark_is_no_event_and_names_no_conversation() {
     );
     let (_home, env) = home_with(OK, &text, &line);
     assert!(
-        hook_payloads(&env).is_empty(),
+        launch_events(&env).0.is_empty(),
         "the mark carries no payload"
     );
 }
@@ -1216,4 +1246,54 @@ fn the_steps_kept_are_one_more_than_the_largest_step() {
     let (_home, env) = home_with(OK, &text, "");
     assert_eq!(steps_kept(&env, OK), Some(8));
     assert_eq!(steps_kept(&env, "never-made"), None);
+}
+
+/// A Stop an earlier launch left on disk speaks for no turn of the latest: with a mark deciding
+/// where the window began, only its own launch's Stops end a turn. A person's line in the resumed
+/// window that repeats the words of a line an earlier launch saw stopped is at work until its own
+/// Stop (T-2617).
+#[test]
+fn an_earlier_launchs_stop_does_not_end_a_turn_of_the_marked_launch() {
+    let typed = "Go on.";
+    let text = joined(&[
+        user_row(0, typed),
+        said_row(1, "Going on."),
+        user_row(2, typed),
+        said_row(3, "Going on again."),
+    ]);
+    let earlier = format!("{}{}", invoked(OK, 1), stop(OK, typed));
+    let later = format!("{}{}", mark(OK, 2), invoked(OK, 3));
+    let stopped = format!("{later}{}", stop(OK, typed));
+    for first in [true, false] {
+        let order = |later: &str| -> Vec<String> {
+            let both = [earlier.clone(), later.to_owned()];
+            if first {
+                both.to_vec()
+            } else {
+                both.into_iter().rev().collect()
+            }
+        };
+        let launches = order(&later);
+        let launches: Vec<&str> = launches.iter().map(String::as_str).collect();
+        assert!(
+            read_launches(OK, &text, &launches).in_flight,
+            "{launches:?}"
+        );
+        let launches = order(&stopped);
+        let launches: Vec<&str> = launches.iter().map(String::as_str).collect();
+        assert!(
+            !read_launches(OK, &text, &launches).in_flight,
+            "its own Stop ends it: {launches:?}"
+        );
+    }
+}
+
+/// An empty transcript is no conversation kept: its window opens afresh, never resumed on a
+/// conversation with no step to mark where it began (T-2617).
+#[test]
+fn an_empty_transcript_is_not_kept() {
+    let (_home, env) = home_with(OK, "", "");
+    assert_eq!(transcript_kept(&env, OK), Ok(false));
+    let (_home, env) = home_with(OK, &joined(&[user_row(0, BRIEF)]), "");
+    assert_eq!(transcript_kept(&env, OK), Ok(true));
 }

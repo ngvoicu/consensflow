@@ -14,16 +14,19 @@ export const LATER = Object.freeze({
   leadSwitch: false,
   /** 10c: removing a coordinator, the handover (`coordinator.leaving`, `coordinator.remove`). */
   removal: false,
-  /** 13b: the Leads section of Project settings and New project, and New project's setup. */
+  /**
+   * 13b: the Leads section of a saved project's settings. New project's choice of who coordinates
+   * and its draft of first leads are 23b's, and always drawn.
+   */
   leadsSettings: false,
   /** 13b: a removed coordinator's History, from a task's drawer. */
   removedHistory: false,
   /** 22: the chief's window that closed by itself beside a lead, opened again (`chief.reopen`). */
   chiefReopen: true,
-  /** 23b: a chief added to a project of leads (`chief.add`). */
-  chiefAdd: false,
+  /** 23b: a chief added to a project of leads (`chief.add`), from its empty place. */
+  chiefAdd: true,
   /** 23b: a feature sent back by the person (`feature.reopen`). */
-  featureReopen: false,
+  featureReopen: true,
   /** 23b: a question put to the person, answered in For you (`question.answer`). */
-  questionAnswer: false,
+  questionAnswer: true,
 })

@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 pub fn request_deadline_ms(operation: &str) -> Option<u64> {
     match operation {
         "models.get" | "project.open" | "chief.switch" | "member.add" | "member.edit"
-        | "backup.add" | "backup.change" | "lead.add" => {
+        | "backup.add" | "backup.change" | "lead.add" | "chief.add" => {
             Some(crate::models::PAGE_MODEL_REQUEST_TIMEOUT_MS)
         }
         _ => None,
@@ -146,12 +146,19 @@ pub enum PageOperation {
     /// Why a project's features could have no branch and folder of their own, said before a
     /// lead is made: read and never written.
     CopiesBecause,
+    /// The person adds a chief to a project its leads coordinate (leads step 23b): its harness,
+    /// model and effort as a lead's, and its mode where given; its window opens with it.
+    ChiefAdd,
+    /// The person sends a finished feature back to its owner with the defect (Send back).
+    FeatureReopen,
+    /// The person answers a question put to them, in For you.
+    QuestionAnswer,
 }
 
 impl PageOperation {
     /// Every operation, in the order Node's page listed them, then those this
     /// build added, in the order it added them.
-    pub const ALL: [PageOperation; 62] = [
+    pub const ALL: [PageOperation; 65] = [
         Self::ProjectsList,
         Self::ProjectOpen,
         Self::ProjectResume,
@@ -214,6 +221,9 @@ impl PageOperation {
         Self::LeadReopen,
         Self::ChiefReopen,
         Self::CopiesBecause,
+        Self::ChiefAdd,
+        Self::FeatureReopen,
+        Self::QuestionAnswer,
     ];
 
     /// The name the page, the app and the bridge say it by (`project.open`).
@@ -281,6 +291,9 @@ impl PageOperation {
             Self::LeadReopen => "lead.reopen",
             Self::ChiefReopen => "chief.reopen",
             Self::CopiesBecause => "copies.because",
+            Self::ChiefAdd => "chief.add",
+            Self::FeatureReopen => "feature.reopen",
+            Self::QuestionAnswer => "question.answer",
         }
     }
 
@@ -367,6 +380,7 @@ mod tests {
             "backup.add",
             "backup.change",
             "lead.add",
+            "chief.add",
         ] {
             assert!(
                 request_deadline_ms(operation).is_some_and(|ms| ms >= two_refreshes + 15_000),
@@ -386,7 +400,7 @@ mod tests {
             .unwrap();
         let mut forwarded: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
         let mut named: Vec<&str> = PageOperation::ALL.map(PageOperation::as_str).to_vec();
-        assert_eq!(named.len(), 62);
+        assert_eq!(named.len(), 65);
         forwarded.sort_unstable();
         named.sort_unstable();
         assert_eq!(named, forwarded);
@@ -442,7 +456,7 @@ mod tests {
             "message.approve",
             "message.decline",
         ];
-        const ADDED: [&str; 34] = [
+        const ADDED: [&str; 37] = [
             "wakeup.get",
             "wakeup.set",
             "project.specs",
@@ -477,6 +491,9 @@ mod tests {
             "lead.reopen",
             "chief.reopen",
             "copies.because",
+            "chief.add",
+            "feature.reopen",
+            "question.answer",
         ];
         let listed: Vec<&str> = PageOperation::ALL.map(PageOperation::as_str).to_vec();
         assert_eq!(listed[..RECORDED.len()], RECORDED);

@@ -17,6 +17,8 @@ use cf_proto::seat::Seat;
 use crate::model::LedgerError;
 use crate::queue::{queue, Queued};
 use crate::store::Store;
+use crate::views::ParticipantRow;
+use crate::MessageView;
 
 // A process lifetime is memory only: opening a ledger never rewrites rows.
 // A new dispatcher gets a distinct suffix, including in restart fixtures.
@@ -633,47 +635,8 @@ fn follow_its_decider(
     if decider.id == asked.recipient_id {
         return Ok(());
     }
-    let read_early: bool = store
-        .db
-        .prepare(
-            "SELECT 1 FROM question_reminder WHERE question_id = ? AND first_read_at IS NOT NULL",
-        )?
-        .exists([question])?;
-    let exposed = !matches!(asked.state.as_str(), "queued" | "gated")
-        || read_early
-        || asked.receipt.get("readEarly").is_some();
-    if !exposed {
-        // Queued or at the gate, as the gate would have put it to the new recipient.
-        let gated = asked.state == "gated";
-        let sender: Option<i64> = store.db.query_row(
-            "SELECT sender_id FROM message WHERE id = ?",
-            [question],
-            |row| row.get(0),
-        )?;
-        // Only a move across the person changes what the gate says: between two
-        // coordinators the question keeps the state it has, as one the person let go stays
-        // let go (review T-2615, 2).
-        let across_the_person =
-            asked.recipient_seat() == Seat::Human || decider.seat() == Seat::Human;
-        let to_gate = if across_the_person {
-            crate::queue::gate_holds(store, asked.project_id, sender, decider.id)?
-        } else {
-            gated
-        };
-        let state = if to_gate { "gated" } else { "queued" };
-        store.db.execute(
-            "UPDATE message SET recipient_id = ?2, state = ?3 WHERE id = ?1",
-            params![question, decider.id, state],
-        )?;
-        if gated && !to_gate {
-            crate::tasks::background_exchange(store, question, false)?;
-        }
-        store.log(
-            asked.project_id,
-            "message.readdressed",
-            serde_json::json!({ "message": question, "from": asked.recipient, "to": decider.handle }),
-        )?;
-        return Ok(());
+    if crate::handover::unseen(store, &asked)? {
+        return readdress_unexposed(store, &asked, &decider);
     }
     let number: Option<i64> = match task {
         Some(task) => Some(store.db.query_row(
@@ -712,6 +675,47 @@ fn follow_its_decider(
             body,
             task: number,
         },
+    )?;
+    Ok(())
+}
+
+/// A message no window has seen (queued or at the gate, [`crate::handover::unseen`]) is put to
+/// `to` in place, in one write, with one `message.readdressed` naming both. One that moves
+/// between a coordinator and the human takes the gate it would have had if it had been put to
+/// its new recipient: none to the person, the gate between two agents; one that moves between
+/// two coordinators keeps its state, gated or let go.
+pub(crate) fn readdress_unexposed(
+    store: &mut Store,
+    asked: &MessageView,
+    to: &ParticipantRow,
+) -> Result<(), LedgerError> {
+    let gated = asked.state == "gated";
+    let sender: Option<i64> = store.db.query_row(
+        "SELECT sender_id FROM message WHERE id = ?",
+        [asked.id],
+        |row| row.get(0),
+    )?;
+    // Only a move across the person changes what the gate says: between two
+    // coordinators the message keeps the state it has, as one the person let go stays
+    // let go (review T-2615, 2).
+    let across_the_person = asked.recipient_seat() == Seat::Human || to.seat() == Seat::Human;
+    let to_gate = if across_the_person {
+        crate::queue::gate_holds(store, asked.project_id, sender, to.id)?
+    } else {
+        gated
+    };
+    let state = if to_gate { "gated" } else { "queued" };
+    store.db.execute(
+        "UPDATE message SET recipient_id = ?2, state = ?3 WHERE id = ?1",
+        params![asked.id, to.id, state],
+    )?;
+    if gated && !to_gate {
+        crate::tasks::background_exchange(store, asked.id, false)?;
+    }
+    store.log(
+        asked.project_id,
+        "message.readdressed",
+        serde_json::json!({ "message": asked.id, "from": asked.recipient, "to": to.handle }),
     )?;
     Ok(())
 }
@@ -1031,7 +1035,9 @@ pub(crate) fn return_answer(
            AND q.sender_id = b.participant_id AND a.task_id IS b.task_id
            AND (q.task_id IS NULL OR EXISTS (SELECT 1 FROM task t WHERE t.id = q.task_id AND t.project_id = q.project_id))
            AND (b.task_id IS NULL OR EXISTS (SELECT 1 FROM task t WHERE t.id = b.task_id AND t.project_id = q.project_id))
-           AND a.recipient_id = b.participant_id AND a.sender_id = q.recipient_id
+           AND a.recipient_id = b.participant_id
+           AND (a.sender_id = q.recipient_id
+                OR EXISTS (SELECT 1 FROM inherited i WHERE i.question_id = q.id AND i.to_id = a.sender_id))
            AND COALESCE(json_extract(a.receipt, '$.readEarly'), '') = ''",
             [answer],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
@@ -1051,20 +1057,14 @@ pub(crate) fn return_answer(
         }
         return Ok(false);
     };
+    // Its words go back to who holds the question now: its author while it is in the project,
+    // else whoever inherited it ([`crate::handover::holder_of`]), the person where nobody did.
     let mut recipient = store.participant_row(author)?;
-    if recipient.role == "chief" && recipient.left_at.is_some() {
-        let current: Option<i64> = store.db.query_row(
-            "SELECT id FROM participant WHERE project_id = ? AND role = 'chief' AND left_at IS NULL ORDER BY id DESC LIMIT 1",
-            [project], |row| row.get(0),
-        ).optional()?;
-        let Some(current) = current else {
-            return Err(LedgerError::refused_with(
-                "chief-gone",
-                "the answer cannot be returned until this project has a chief",
-                409,
-            ));
-        };
-        recipient = store.participant_row(current)?;
+    if recipient.left_at.is_some() {
+        let asked = store.message(question)?.ok_or_else(|| {
+            LedgerError::refused_with("unknown-message", format!("no message {question}"), 404)
+        })?;
+        recipient = crate::handover::holder_of(store, &asked)?;
     }
     let way_on = question_way_on(store, question, place, recipient.id)?
         .map(|way| format!(" {way}"))
@@ -1446,15 +1446,17 @@ pub(crate) fn close_project_question(
             "@{handle}'s question m-{question} on T-{number} closed when {}.{passed}{detail}{way_on}",
             end.reason()
         );
+        // A notice the ledger derives is never held for the person it is for.
+        let held = state == "gated" && decider.seat() != Seat::Human;
         let note = queue(
             store,
             project,
             &Queued {
                 to: decider.id,
-                from: (state == "gated").then_some(sender),
+                from: held.then_some(sender),
                 kind: "note",
                 body: &body,
-                must_gate: state == "gated",
+                must_gate: held,
                 ..Queued::default()
             },
         )?;
