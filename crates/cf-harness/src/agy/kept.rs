@@ -165,12 +165,16 @@ static WRITES: AtomicU64 = AtomicU64::new(0);
 /// owner-only as it is made, then put in place, never where a link or anything but a file is.
 /// What it wrote goes where it is not put in place.
 fn put_in_place(kept: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
-    let file = kept.join(name);
     let partial = kept.join(format!(
         "{name}.{}.{}{PARTIAL}",
         std::process::id(),
         WRITES.fetch_add(1, Ordering::Relaxed)
     ));
+    put_in_place_through(&kept.join(name), &partial, bytes)
+}
+
+/// [`put_in_place`] as `file`, written first as `partial`.
+fn put_in_place_through(file: &Path, partial: &Path, bytes: &[u8]) -> io::Result<()> {
     let not_a_file = |file: &Path| -> io::Result<()> {
         match fs::symlink_metadata(file) {
             Ok(found) if !found.file_type().is_file() => Err(refused(file)),
@@ -178,20 +182,23 @@ fn put_in_place(kept: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
             _ => Ok(()),
         }
     };
-    let written = not_a_file(&file).and_then(|()| {
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let mut written = options.open(&partial)?;
-        written.write_all(bytes)?;
-        written.sync_all()?;
-        drop(written);
-        not_a_file(&file)?;
-        fs::rename(&partial, &file)
-    });
+    not_a_file(file)?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    // Made new here, or not at all: a file that was there under the name is never this write's,
+    // and stays.
+    let mut opened = options.open(partial)?;
+    let written = (|| {
+        opened.write_all(bytes)?;
+        opened.sync_all()?;
+        drop(opened);
+        not_a_file(file)?;
+        fs::rename(partial, file)
+    })();
     if written.is_err() {
-        let _ = fs::remove_file(&partial);
+        let _ = fs::remove_file(partial);
     }
     written
 }
@@ -220,6 +227,17 @@ fn kept_line(number: usize, line: &str) -> Option<String> {
         .unwrap_or(name);
     let conversation = payload.get("conversationId")?.as_str()?;
     let kept = match hook {
+        // A child agent's invocation (its root another conversation) is none of this
+        // conversation's: kept without its root, it would read as one of its own and set where
+        // its history ends ([`super::record`]'s `seen_from`).
+        "PreInvocation" | "PostInvocation"
+            if payload
+                .get("rootConversationId")
+                .and_then(Value::as_str)
+                .is_some_and(|root| !root.is_empty() && root != conversation) =>
+        {
+            return None
+        }
         "PreInvocation" | "PostInvocation" => json!({
             "conversationId": conversation,
             "initialNumSteps": payload.get("initialNumSteps")?.as_u64()?,
@@ -326,8 +344,9 @@ pub(crate) fn forget_marked(env: &Env, conversation: &str) {
 
 /// At a start: what a save cut short left goes, and so does every kept launch whose
 /// conversations agy's folder of the home `env` names is known to hold no transcript of any more
-/// (each part of the way looked at: gone, or a link). One whose transcript could not be looked at
-/// (no permission, a failing disk) stays, and so does every one where the home is not known.
+/// (a part of the way not found). One whose transcript could not be looked at (no permission, a
+/// failing disk, a link or something else on the way, a name that is no plain one) stays, and so
+/// does one that names no conversation, and every one where the home is not known.
 pub fn forget_gone(env: &Env) {
     let Some(kept) = kept_folder_of(env) else {
         return;
@@ -342,9 +361,12 @@ pub fn forget_gone(env: &Env) {
         return;
     };
     for launch in read(env, &BTreeSet::new()) {
-        let gone = named(&launch.lines).iter().all(|conversation| {
-            transcript_at(Path::new(&home), conversation) == TranscriptAt::Gone
-        });
+        // A file that names no conversation is known of none: it stays.
+        let named = named(&launch.lines);
+        let gone = !named.is_empty()
+            && named.iter().all(|conversation| {
+                transcript_at(Path::new(&home), conversation) == TranscriptAt::Gone
+            });
         if gone {
             forget(env, &launch.launch);
         }

@@ -90,17 +90,20 @@ pub(crate) struct Resumed<'a> {
 
 /// The first line of a resumed launch's events file: no `payload` and no id key, so that no
 /// reader of the hooks' word takes it for agy's (T-2606); and when it was written, in
-/// milliseconds, which tells two marks at one step apart (T-2628, 6).
-pub(crate) fn resumed_line(resumed: &Resumed<'_>) -> String {
-    let at = u64::try_from(cf_base::time::Clock::now_ms(
-        &mut cf_base::time::SystemClock,
-    ))
-    .unwrap_or(0);
+/// milliseconds, which tells two marks at one step apart (T-2628, 6): `at` ([`mark_at`]).
+pub(crate) fn resumed_line(resumed: &Resumed<'_>, at: u64) -> String {
     json!({
         "event": super::record::RESUMED,
         "resumed": { "conversation": resumed.conversation, "steps": resumed.steps, "at": at },
     })
     .to_string()
+}
+
+/// When a new mark of a conversation says it was written: now (`now_ms`), but after the latest
+/// mark of the conversation on disk (`latest`), so that of two marks at one step the newer launch
+/// is told apart though the clock went back or both came in one millisecond.
+pub(crate) fn mark_at(now_ms: u64, latest: Option<u64>) -> u64 {
+    latest.map_or(now_ms, |latest| now_ms.max(latest.saturating_add(1)))
 }
 
 /// Writes the launch's folder: its role as a rule, its hooks, both private to this user; and, for
@@ -143,9 +146,17 @@ pub(crate) fn write(
     if let Some(resumed) = resumed {
         // A new launch's folder holds no events yet; were there any, they stay after the mark.
         let before = std::fs::read_to_string(&events).unwrap_or_default();
+        let now = u64::try_from(cf_base::time::Clock::now_ms(
+            &mut cf_base::time::SystemClock,
+        ))
+        .unwrap_or(0);
+        let at = mark_at(
+            now,
+            super::record::latest_mark_at(env, resumed.conversation),
+        );
         write_file(
             Path::new(&events),
-            format!("{}\n{before}", resumed_line(resumed)).as_bytes(),
+            format!("{}\n{before}", resumed_line(resumed, at)).as_bytes(),
             0o600,
         )
         .map_err(said)?;

@@ -191,6 +191,9 @@ pub fn forget_launch_noting(
     launch: &LaunchId,
     note: &mut dyn FnMut(String),
 ) -> Result<(), NotRemoved> {
+    if !integrations_is_a_folder(home, note) {
+        return Ok(());
+    }
     let mut failed = Vec::new();
     for harness in &FOLDERS {
         let folder = folder(home, harness.name, launch.as_str());
@@ -228,6 +231,9 @@ pub fn sweep_launches_noting(
     home: &str,
     note: &mut dyn FnMut(String),
 ) -> Result<usize, NotRemoved> {
+    if !integrations_is_a_folder(home, note) {
+        return Ok(0);
+    }
     let mut swept = 0;
     let mut failed = Vec::new();
     for harness in &FOLDERS {
@@ -248,6 +254,31 @@ pub fn sweep_launches_noting(
         }
     }
     removed(failed).map(|()| swept)
+}
+
+/// Whether `integrations` in `home` is a folder of its own, looked at as it is: none there holds
+/// nothing to remove, and a link or anything else is never gone through (nothing in the folder
+/// it leads to goes), which is given to `note` and stops nothing.
+fn integrations_is_a_folder(home: &str, note: &mut dyn FnMut(String)) -> bool {
+    let integrations = Path::new(home).join("integrations");
+    match fs::symlink_metadata(&integrations) {
+        Ok(found) if found.file_type().is_dir() => true,
+        Ok(_) => {
+            note(format!(
+                "{} is a link or not a folder: no launch's files in it were removed",
+                integrations.display()
+            ));
+            false
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+        Err(error) => {
+            note(format!(
+                "{} could not be looked at: no launch's files in it were removed: {error}",
+                integrations.display()
+            ));
+            false
+        }
+    }
 }
 
 /// `rmSync(path, { recursive: true, force: true })`: a folder with all it
@@ -483,6 +514,39 @@ mod tests {
             sweep_launches(&home).unwrap(),
             1,
             "and goes once it can be kept"
+        );
+    }
+
+    /// T-2637: `integrations` that is a link is gone through by no close and no sweep: nothing
+    /// in the folder it leads to goes, and that is said, stopping nothing.
+    #[cfg(unix)]
+    #[test]
+    fn an_integrations_folder_that_is_a_link_is_never_gone_through() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().to_string_lossy().into_owned();
+        let elsewhere = dir.path().join("elsewhere");
+        for launch in [A, B] {
+            let folder = elsewhere.join("claude").join(launch);
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("file"), "x").unwrap();
+        }
+        std::os::unix::fs::symlink(&elsewhere, dir.path().join("integrations")).unwrap();
+        let mut said = Vec::new();
+        forget_launch_noting(&home, &LaunchId::new(A).unwrap(), &mut |note| {
+            said.push(note)
+        })
+        .unwrap();
+        assert_eq!(
+            sweep_launches_noting(&home, &mut |note| said.push(note)).unwrap(),
+            0
+        );
+        for launch in [A, B] {
+            assert!(elsewhere.join("claude").join(launch).join("file").exists());
+        }
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(
+            said.iter().all(|note| note.contains("is a link")),
+            "{said:?}"
         );
     }
 }

@@ -644,3 +644,121 @@ fn the_transcript_is_kept_after_the_mark_forgot_the_earlier_launch() {
     forget_gone(&env);
     assert_eq!(super::super::record::transcript_kept(&env, SID), Ok(true));
 }
+
+// ---- T-2637: the wrap-up of T-2628 and T-2634 ----
+
+/// What a look says of a conversation's turns: whether it is at work, and which answers are
+/// complete.
+fn said_of(home: &Home) -> (bool, Vec<bool>) {
+    let record = look(home);
+    let complete = record.items.iter().map(|item| item.complete).collect();
+    (record.in_flight, complete)
+}
+
+/// A child agent's invocation (its root another conversation) sets no history once kept: what
+/// the reader reads after the save is what it read before.
+#[test]
+fn a_child_agents_invocation_sets_no_history_once_kept() {
+    let home = Home::new();
+    transcript_of(&home, &[user(0, BRIEF), said(1, "Done.")]);
+    let mut child = event("PreInvocation", SID, BRIEF, Some(5));
+    child["payload"]["rootConversationId"] = json!(OTHER);
+    home.launched(A, &[child, event("Stop", SID, BRIEF, None)]);
+    let live = said_of(&home);
+    assert_eq!(live, (false, vec![true, true]), "its Stop ends the turn");
+    home.forget(A);
+    assert_eq!(said_of(&home), live, "kept: no boundary");
+}
+
+/// A kept file that names no conversation is known of none: a start keeps it.
+#[test]
+fn a_kept_file_that_names_no_conversation_stays_at_a_start() {
+    let home = Home::new();
+    kept_launch(&home, A, &[event("Stop", "", BRIEF, None)]);
+    forget_gone(&home.env());
+    assert!(home.kept(A).exists());
+}
+
+/// Only a transcript not found forgets what was kept: one reached through a link, one that is no
+/// file, or a conversation whose id is no plain name is not known gone.
+#[cfg(unix)]
+#[test]
+fn a_transcript_not_found_alone_forgets_what_was_kept() {
+    // The conversation's brain folder a link.
+    let home = Home::new();
+    kept_launch(&home, A, &[event("Stop", SID, BRIEF, None)]);
+    let transcript = home.transcript(SID);
+    let brain = transcript
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let elsewhere = home.path().join("elsewhere");
+    fs::rename(brain, &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, brain).unwrap();
+    forget_gone(&home.env());
+    assert!(home.kept(A).exists(), "a link is not gone");
+
+    // The transcript a folder, not a file.
+    let home = Home::new();
+    kept_launch(&home, A, &[event("Stop", SID, BRIEF, None)]);
+    fs::remove_file(home.transcript(SID)).unwrap();
+    fs::create_dir(home.transcript(SID)).unwrap();
+    forget_gone(&home.env());
+    assert!(home.kept(A).exists(), "no file is not gone");
+
+    // An id that is no plain name.
+    let home = Home::new();
+    kept_launch(&home, A, &[event("Stop", "../x", BRIEF, None)]);
+    forget_gone(&home.env());
+    assert!(home.kept(A).exists(), "no plain name is not gone");
+
+    // Not found: it goes.
+    fs::remove_file(home.transcript(SID)).unwrap();
+    kept_launch(&home, B, &[event("Stop", SID, BRIEF, None)]);
+    forget_gone(&home.env());
+    assert!(!home.kept(B).exists(), "not found is gone");
+}
+
+/// Each Stop ends one turn at most: the Stop of `fix foo` ends its turn, and a later turn of
+/// `fix foo bar`, which its copy is the beginning of, is at work with none of its own, while the
+/// window is open and after its close.
+#[test]
+fn a_stop_ends_one_turn_never_also_a_later_one_its_copy_begins() {
+    let home = Home::new();
+    transcript_of(
+        &home,
+        &[
+            user(0, "fix foo"),
+            said(1, "Fixed."),
+            user(2, "fix foo bar"),
+            said(3, "Working."),
+        ],
+    );
+    home.launched(
+        A,
+        &[
+            event("PreInvocation", SID, "fix foo", Some(1)),
+            event("Stop", SID, "fix foo", None),
+            event("PreInvocation", SID, "fix foo bar", Some(3)),
+        ],
+    );
+    assert!(look(&home).in_flight, "live: the second turn is cut");
+    home.forget(A);
+    assert!(look(&home).in_flight, "kept: the second turn is cut");
+}
+
+/// A save whose partial's name was taken already writes nothing there and takes nothing away.
+#[test]
+fn a_save_never_removes_a_partial_it_did_not_make() {
+    let home = Home::new();
+    fs::create_dir_all(folder_in(home.path())).unwrap();
+    let file = folder_in(home.path()).join(format!("{A}.jsonl"));
+    let partial = folder_in(home.path()).join(format!("{A}.jsonl.1.0.partial"));
+    fs::write(&partial, "someone's").unwrap();
+    assert!(put_in_place_through(&file, &partial, b"mine\n").is_err());
+    assert_eq!(fs::read_to_string(&partial).unwrap(), "someone's");
+    assert!(!file.exists());
+}
