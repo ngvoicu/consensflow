@@ -217,3 +217,40 @@ fn a_late_hook_of_a_forgotten_launch_makes_nothing_again() {
     hooked(&launches.events(), "Stop", &lost);
     assert_eq!(tree(launches.root.path()), before, "nothing is made");
 }
+
+/// A launch folder that is a link, or an events file that is one, is written through by no
+/// hook, and no folder is mended for it (T-2628, 9).
+#[cfg(unix)]
+#[test]
+fn a_hook_writes_and_mends_through_no_link() {
+    let launches = Launches::new();
+    let elsewhere = launches.root.path().join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    fs::remove_dir(launches.folder().join(THIS_LAUNCH)).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, launches.folder().join(THIS_LAUNCH)).unwrap();
+    let lost = launches.folder().join(LAUNCH).join("role");
+    hooked(&launches.events(), "Stop", &lost);
+    assert_eq!(
+        fs::read_dir(&elsewhere).unwrap().count(),
+        0,
+        "nothing written there"
+    );
+    assert!(!lost.exists(), "nothing mended");
+
+    let launches = Launches::new();
+    let outside = launches.root.path().join("outside.txt");
+    fs::write(&outside, "untouched").unwrap();
+    std::os::unix::fs::symlink(&outside, launches.events()).unwrap();
+    hooked(&launches.events(), "Stop", &lost);
+    assert_eq!(fs::read_to_string(&outside).unwrap(), "untouched");
+}
+
+/// The hook mends an earlier launch's working folder only, never its own launch's: a close
+/// between its look and the folder's making would make the closing launch again (T-2628, 9).
+#[test]
+fn a_hook_never_mends_its_own_launchs_folder() {
+    let launches = Launches::new();
+    let own = launches.folder().join(THIS_LAUNCH).join("role");
+    hooked(&launches.events(), "PreInvocation", &own);
+    assert!(!own.exists());
+}

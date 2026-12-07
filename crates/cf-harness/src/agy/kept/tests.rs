@@ -5,6 +5,11 @@ use cf_base::env::Env;
 use serde_json::{json, Value};
 
 use super::*;
+
+/// The kept folder of the ConsensFlow folder `home`.
+fn folder_in(home: &Path) -> PathBuf {
+    home.join("integrations").join(FOLDER)
+}
 use crate::records::{Options, Reading};
 use crate::shared::launch_files::{forget_launch, sweep_launches};
 
@@ -131,7 +136,10 @@ fn a_launch_that_goes_keeps_its_turns_lines_and_nothing_else() {
     assert_eq!(numbers, [0, 2, 4, 5, 6]);
     assert_eq!(kept[0]["resumed"], json!({"conversation": SID, "steps": 2}));
     assert_eq!(kept[3]["payload"][KEY], json!({"header": 12}));
-    assert_eq!(kept[4]["payload"][KEY], json!({"words": "Line one."}));
+    let digest = super::super::record::kept_key("Line one.");
+    assert_eq!(kept[4]["payload"][KEY], digest);
+    assert_eq!(digest["chars"], 9);
+    assert_eq!(digest["digest"].as_str().unwrap().len(), 64);
     assert_eq!(kept[1]["payload"]["initialNumSteps"], 3);
     let text = fs::read_to_string(home.kept(A)).unwrap();
     for gone in [
@@ -142,6 +150,8 @@ fn a_launch_that_goes_keeps_its_turns_lines_and_nothing_else() {
         "modelName",
         "secrets",
         "lastUserInput",
+        "Line one",
+        "transcriptPath",
     ] {
         assert!(!text.contains(gone), "{gone} is not kept: {text}");
     }
@@ -167,12 +177,13 @@ fn a_launch_with_no_turns_lines_keeps_no_file() {
     );
     fs::create_dir_all(folder_in(home.path())).unwrap();
     fs::write(home.kept(B), "{\"line\":0}\n").unwrap();
-    fs::create_dir_all(home.events(B).parent().unwrap()).unwrap();
+    home.launched(B, &[tool(SID)]);
     home.forget(B);
     assert!(!home.kept(B).exists(), "the obsolete file went");
 }
 
-/// The kept folder is never written through a link: a launch whose turns cannot be kept stays.
+/// The kept folder is never written through a link; the launch's folder goes all the same, and
+/// the window's close is no failure (T-2628, 2), what could not be kept said.
 #[cfg(unix)]
 #[test]
 fn a_kept_folder_that_is_a_link_is_not_written_through() {
@@ -183,9 +194,17 @@ fn a_kept_folder_that_is_a_link_is_not_written_through() {
     std::os::unix::fs::symlink(&elsewhere, folder_in(home.path())).unwrap();
     home.launched(A, &[event("Stop", SID, BRIEF, None)]);
     let home_path = home.path().to_str().unwrap().to_owned();
-    assert!(forget_launch(&home_path, &LaunchId::new(A).unwrap()).is_err());
-    assert!(home.events(A).exists(), "the launch stays");
+    let mut said = Vec::new();
+    crate::shared::launch_files::forget_launch_noting(
+        &home_path,
+        &LaunchId::new(A).unwrap(),
+        &mut |note| said.push(note),
+    )
+    .unwrap();
+    assert!(!home.events(A).exists(), "the launch went");
     assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains(A), "{said:?}");
 }
 
 fn look(home: &Home) -> crate::shared::record::reading::Record {
@@ -271,7 +290,7 @@ fn a_launch_still_on_disk_is_not_read_twice() {
             event("Stop", SID, BRIEF, None),
         ],
     );
-    keep(home.events(A).parent().unwrap(), A, &folder_in(home.path())).unwrap();
+    keep(home.events(A).parent().unwrap(), A, home.path()).unwrap();
     assert!(home.kept(A).exists());
     assert!(
         look(&home).in_flight,
@@ -299,26 +318,329 @@ fn a_later_launchs_mark_forgets_what_was_kept_of_its_conversation() {
     assert!(home.kept(B).exists(), "it names another");
 }
 
-/// At a start, what was kept of conversations agy keeps no transcript of goes, by the path its
-/// events said or where agy keeps it; what was kept of one it keeps stays.
+/// At a start, what was kept of conversations agy keeps no transcript of goes; what was kept of
+/// one it keeps stays.
 #[test]
 fn a_start_forgets_what_was_kept_of_conversations_agy_no_longer_keeps() {
     let home = Home::new();
-    let elsewhere = home.path().join("kit/transcript_full.jsonl");
-    fs::create_dir_all(elsewhere.parent().unwrap()).unwrap();
-    fs::write(&elsewhere, "").unwrap();
-    let mut said_elsewhere = event("Stop", OTHER, BRIEF, None);
-    said_elsewhere["payload"]["transcriptPath"] = json!(elsewhere);
     home.launched(A, &[event("Stop", SID, BRIEF, None)]);
-    home.launched(B, &[said_elsewhere]);
+    home.launched(B, &[event("Stop", OTHER, BRIEF, None)]);
     let root = home.path().to_str().unwrap().to_owned();
     assert_eq!(sweep_launches(&root).unwrap(), 2);
     forget_gone(&home.env());
     assert!(home.kept(A).exists(), "agy keeps its transcript");
-    assert!(home.kept(B).exists(), "where its events said");
+    assert!(!home.kept(B).exists(), "agy keeps none of its conversation");
     fs::remove_file(home.transcript(SID)).unwrap();
-    fs::remove_file(&elsewhere).unwrap();
     forget_gone(&home.env());
     assert!(!home.kept(A).exists());
-    assert!(!home.kept(B).exists());
+}
+
+// ---- T-2628: the review's blockers ----
+
+/// A `PermissionsExt` mode set on `path`, put back by its owner at the end of a test.
+#[cfg(unix)]
+fn chmod(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// A launch kept, with its folder gone: its events are `lines`.
+fn kept_launch(home: &Home, launch: &str, lines: &[Value]) {
+    home.launched(launch, lines);
+    home.forget(launch);
+    assert!(home.kept(launch).exists(), "{launch} was kept");
+}
+
+/// 1: a kept folder that is a link is read through by nothing, and nothing is taken out of the
+/// folder it leads to, by either pruner.
+#[cfg(unix)]
+#[test]
+fn a_kept_folder_that_is_a_link_is_never_read_or_pruned_through() {
+    let home = Home::new();
+    let elsewhere = home.path().join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    transcript_of(&home, &[user(0, BRIEF), said(1, "Done.")]);
+    let lines = format!(
+        "{}\n",
+        json!({"line": 1, "event": "Stop", "payload": {"conversationId": SID, KEY: {"header": 12}}})
+    );
+    fs::write(elsewhere.join(format!("{A}.jsonl")), &lines).unwrap();
+    fs::write(elsewhere.join(format!("{B}.jsonl.partial")), "x").unwrap();
+    fs::create_dir_all(home.path().join("integrations")).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, folder_in(home.path())).unwrap();
+    assert!(look(&home).in_flight, "a Stop through a link is not read");
+    forget_marked(&home.env(), SID);
+    fs::remove_file(home.transcript(SID)).unwrap();
+    forget_gone(&home.env());
+    assert!(elsewhere.join(format!("{A}.jsonl")).exists());
+    assert!(elsewhere.join(format!("{B}.jsonl.partial")).exists());
+}
+
+/// 1: a save writes no file through a link: not a partial left where an earlier save wrote one,
+/// nor the kept file itself.
+#[cfg(unix)]
+#[test]
+fn a_save_writes_through_no_link_at_the_partial_or_the_kept_file() {
+    let home = Home::new();
+    let outside = home.path().join("outside.txt");
+    fs::write(&outside, "untouched").unwrap();
+    fs::create_dir_all(folder_in(home.path())).unwrap();
+    std::os::unix::fs::symlink(
+        &outside,
+        folder_in(home.path()).join(format!("{A}.jsonl.partial")),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(&outside, home.kept(B)).unwrap();
+    for launch in [A, B] {
+        home.launched(launch, &[event("Stop", SID, BRIEF, None)]);
+        home.forget(launch);
+    }
+    assert_eq!(fs::read_to_string(&outside).unwrap(), "untouched");
+    assert!(
+        fs::symlink_metadata(home.kept(B))
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        "a kept file that is a link is not replaced"
+    );
+    assert!(home.kept(A).is_file(), "A was kept beside the stray link");
+    let left: Vec<String> = fs::read_dir(folder_in(home.path()))
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| {
+            name.ends_with(".partial") && !name.starts_with(&format!("{A}.jsonl.partial"))
+        })
+        .collect();
+    assert!(left.is_empty(), "no partial of a save is left: {left:?}");
+}
+
+/// 2: a kept folder that is a link, or one that cannot be written, never stops a start's sweep:
+/// the launches go all the same.
+#[cfg(unix)]
+#[test]
+fn a_kept_folder_that_cannot_be_written_never_stops_a_sweep() {
+    for linked in [true, false] {
+        let home = Home::new();
+        let elsewhere = home.path().join("elsewhere");
+        fs::create_dir_all(&elsewhere).unwrap();
+        fs::create_dir_all(home.path().join("integrations")).unwrap();
+        if linked {
+            std::os::unix::fs::symlink(&elsewhere, folder_in(home.path())).unwrap();
+        } else {
+            fs::create_dir_all(folder_in(home.path())).unwrap();
+            chmod(&folder_in(home.path()), 0o500);
+        }
+        home.launched(A, &[event("Stop", SID, BRIEF, None)]);
+        let root = home.path().to_str().unwrap().to_owned();
+        let swept = sweep_launches(&root);
+        if !linked {
+            chmod(&folder_in(home.path()), 0o700);
+        }
+        assert_eq!(swept.unwrap(), 1, "linked: {linked}");
+        assert!(!home.events(A).exists(), "linked: {linked}");
+        assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
+    }
+}
+
+/// 3: a line torn inside a character is passed over alone, in a launch's events and in a kept
+/// file: every whole line before and after it is kept and read.
+#[test]
+fn a_line_torn_inside_a_character_is_passed_over_alone() {
+    let home = Home::new();
+    transcript_of(&home, &[user(0, BRIEF), said(1, "Done.")]);
+    home.launched(A, &[event("PreInvocation", SID, BRIEF, Some(1))]);
+    let mut events = fs::read(home.events(A)).unwrap();
+    events.extend_from_slice(&[0xE2, 0x82, b'\n']);
+    events.extend_from_slice(format!("{}\n", event("Stop", SID, BRIEF, None)).as_bytes());
+    events.extend_from_slice(&[b'{', 0xE2, 0x82]);
+    fs::write(home.events(A), &events).unwrap();
+    assert!(
+        !look(&home).in_flight,
+        "the live file is read past the torn line"
+    );
+    let root = home.path().to_str().unwrap().to_owned();
+    assert_eq!(sweep_launches(&root).unwrap(), 1);
+    let numbers: Vec<u64> = home
+        .kept_lines(A)
+        .iter()
+        .map(|line| line["line"].as_u64().unwrap())
+        .collect();
+    assert_eq!(numbers, [0, 2], "the Stop keeps its line's number");
+    assert!(!look(&home).in_flight, "kept");
+    let mut kept = fs::read(home.kept(A)).unwrap();
+    kept.extend_from_slice(&[0xE2, 0x82, b'\n']);
+    fs::write(home.kept(A), &kept).unwrap();
+    assert!(
+        !look(&home).in_flight,
+        "a torn kept line is passed over alone"
+    );
+}
+
+/// 4: a launch whose folder holds no events file (forgotten twice, or swept with only the role
+/// folder its hook made again) leaves what was kept of it as it is.
+#[test]
+fn a_launch_with_no_events_file_leaves_what_was_kept_of_it() {
+    let home = Home::new();
+    transcript_of(&home, &[user(0, BRIEF), said(1, "Done.")]);
+    kept_launch(&home, A, &[event("Stop", SID, BRIEF, None)]);
+    home.forget(A);
+    assert!(home.kept(A).exists(), "forgotten twice");
+    fs::create_dir_all(home.path().join("integrations/agy").join(A).join("role")).unwrap();
+    let root = home.path().to_str().unwrap().to_owned();
+    assert_eq!(sweep_launches(&root).unwrap(), 1);
+    assert!(home.kept(A).exists(), "swept with only its role folder");
+    assert!(!look(&home).in_flight);
+}
+
+/// 5: two people's lines that begin with the same 1,024 characters and more, the first ended by
+/// its Stop and the second at work: the second is at work while the window is open, after its
+/// close and after a start's sweep. A kept Stop holds no words of the line.
+#[test]
+fn two_lines_alike_past_a_thousand_characters_are_two_turns_after_a_close() {
+    let shared = "é".repeat(1024);
+    let first = format!("{shared}A and more");
+    let second = format!("{shared}B and more");
+    for at_a_start in [false, true] {
+        let home = Home::new();
+        transcript_of(
+            &home,
+            &[
+                user(0, &first),
+                said(1, "One."),
+                user(2, &second),
+                said(3, "Working."),
+            ],
+        );
+        home.launched(
+            A,
+            &[
+                event("PreInvocation", SID, &first, Some(1)),
+                event("Stop", SID, &first, None),
+                event("PreInvocation", SID, &second, Some(3)),
+            ],
+        );
+        assert!(look(&home).in_flight, "live");
+        if at_a_start {
+            sweep_launches(home.path().to_str().unwrap()).unwrap();
+        } else {
+            home.forget(A);
+        }
+        assert!(look(&home).in_flight, "kept, at a start: {at_a_start}");
+        let text = fs::read_to_string(home.kept(A)).unwrap();
+        assert!(!text.contains("éé"), "{text}");
+    }
+}
+
+/// 6: two launches marked at the same step: the live one alone speaks, and an earlier one's
+/// Stop ends no turn of it.
+#[test]
+fn of_two_launches_marked_at_one_step_the_live_one_alone_speaks() {
+    let home = Home::new();
+    let typed = "Go on.";
+    transcript_of(
+        &home,
+        &[
+            user(0, BRIEF),
+            said(1, "Done."),
+            user(2, typed),
+            said(3, "Going."),
+        ],
+    );
+    kept_launch(&home, B, &[mark(SID, 2), event("Stop", SID, typed, None)]);
+    home.launched(
+        A,
+        &[mark(SID, 2), event("PreInvocation", SID, typed, Some(3))],
+    );
+    assert!(look(&home).in_flight);
+}
+
+/// 8: what is kept of each line is what the reader reads of it and nothing else: a mark its
+/// conversation and step, an invocation its conversation and step count, a Stop that ends a
+/// turn its conversation and its message's key. A Stop that ends none is not kept.
+#[test]
+fn a_kept_line_holds_only_what_the_reader_reads() {
+    let home = Home::new();
+    let mut goes_on = event("Stop", SID, BRIEF, None);
+    goes_on["payload"]["fullyIdle"] = json!(false);
+    let mut resumed = mark(SID, 2);
+    resumed["resumed"]["extra"] = json!("x");
+    home.launched(
+        A,
+        &[
+            resumed,
+            event("PreInvocation", SID, BRIEF, Some(3)),
+            goes_on,
+            event("Stop", SID, BRIEF, None),
+        ],
+    );
+    home.forget(A);
+    let kept = home.kept_lines(A);
+    let keys = |value: &Value| -> Vec<String> {
+        let mut keys: Vec<String> = value.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        keys
+    };
+    assert_eq!(kept.len(), 3, "{kept:?}");
+    assert_eq!(keys(&kept[0]["resumed"]), ["conversation", "steps"]);
+    assert_eq!(
+        keys(&kept[1]["payload"]),
+        ["conversationId", "initialNumSteps"]
+    );
+    assert_eq!(keys(&kept[2]["payload"]), ["conversationId", KEY]);
+    assert_eq!(kept[2]["line"], 3);
+}
+
+/// 8: a transcript a hook named outside agy's own folder of the home is never read nor counted
+/// as kept; a transcript that cannot be looked at is kept, only one known gone goes.
+#[cfg(unix)]
+#[test]
+fn only_a_transcript_known_gone_forgets_what_was_kept() {
+    let home = Home::new();
+    let outside = home.path().join("kit/transcript_full.jsonl");
+    fs::create_dir_all(outside.parent().unwrap()).unwrap();
+    fs::write(&outside, "").unwrap();
+    let mut said_outside = event("Stop", OTHER, BRIEF, None);
+    said_outside["payload"]["transcriptPath"] = json!(outside);
+    kept_launch(&home, B, &[said_outside]);
+    kept_launch(&home, A, &[event("Stop", SID, BRIEF, None)]);
+    let brain = home.transcript(SID);
+    let folder = brain.parent().unwrap().parent().unwrap().parent().unwrap();
+    chmod(folder, 0o000);
+    forget_gone(&home.env());
+    chmod(folder, 0o700);
+    assert!(
+        home.kept(A).exists(),
+        "a transcript that cannot be looked at is not gone"
+    );
+    assert!(
+        !home.kept(B).exists(),
+        "a transcript outside agy's folder is none"
+    );
+}
+
+/// 10: a partial a save left when it was cut goes at a start.
+#[test]
+fn a_partial_a_cut_save_left_goes_at_a_start() {
+    let home = Home::new();
+    fs::create_dir_all(folder_in(home.path())).unwrap();
+    let stale = folder_in(home.path()).join(format!("{A}.jsonl.77.0.partial"));
+    fs::write(&stale, "half").unwrap();
+    forget_gone(&home.env());
+    assert!(!stale.exists());
+}
+
+/// 7: what a later launch's mark forgets is no way to the transcript: the conversation is still
+/// kept after the mark, and after a start.
+#[test]
+fn the_transcript_is_kept_after_the_mark_forgot_the_earlier_launch() {
+    let home = Home::new();
+    transcript_of(&home, &[user(0, BRIEF), said(1, "Done.")]);
+    kept_launch(&home, A, &[event("Stop", SID, BRIEF, None)]);
+    forget_marked(&home.env(), SID);
+    assert!(!home.kept(A).exists());
+    let env = home.env();
+    assert_eq!(super::super::record::transcript_kept(&env, SID), Ok(true));
+    forget_gone(&env);
+    assert_eq!(super::super::record::transcript_kept(&env, SID), Ok(true));
 }

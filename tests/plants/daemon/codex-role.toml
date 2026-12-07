@@ -377,11 +377,14 @@ runs = ["harness-specmint"]
 [[plant.edit]]
 file = "crates/cf-harness/src/shared/launch_files.rs"
 find = '''
-    for harness in FOLDERS {
-        let parent = path::join(&[home, "integrations", harness]);'''
+    for harness in &FOLDERS {
+        let parent = path::join(&[home, "integrations", harness.name]);'''
 replace = '''
-    for harness in FOLDERS.into_iter().chain(["specmint"]) {
-        let parent = path::join(&[home, "integrations", harness]);'''
+    for harness in FOLDERS.iter().chain(std::iter::once(&Folder {
+        name: "specmint",
+        keep: keep_nothing,
+    })) {
+        let parent = path::join(&[home, "integrations", harness.name]);'''
 
 [[plant.edit]]
 file = "crates/cf-harness/src/shared/launch_files.rs"

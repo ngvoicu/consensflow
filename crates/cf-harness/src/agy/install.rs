@@ -89,11 +89,16 @@ pub(crate) struct Resumed<'a> {
 }
 
 /// The first line of a resumed launch's events file: no `payload` and no id key, so that no
-/// reader of the hooks' word takes it for agy's (T-2606).
+/// reader of the hooks' word takes it for agy's (T-2606); and when it was written, in
+/// milliseconds, which tells two marks at one step apart (T-2628, 6).
 pub(crate) fn resumed_line(resumed: &Resumed<'_>) -> String {
+    let at = u64::try_from(cf_base::time::Clock::now_ms(
+        &mut cf_base::time::SystemClock,
+    ))
+    .unwrap_or(0);
     json!({
         "event": super::record::RESUMED,
-        "resumed": { "conversation": resumed.conversation, "steps": resumed.steps },
+        "resumed": { "conversation": resumed.conversation, "steps": resumed.steps, "at": at },
     })
     .to_string()
 }

@@ -964,8 +964,8 @@ runs = ["agy-record"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
-find = '''    let latest = ours.clone().map(|mark| mark.steps).max()?;'''
-replace = '''    let latest = ours.clone().map(|mark| mark.steps).min()?;'''
+find = '''        .max_by_key(|mark| (mark.steps, mark.live, mark.at, mark.launch.as_str()))'''
+replace = '''        .min_by_key(|mark| (mark.steps, mark.live, mark.at, mark.launch.as_str()))'''
 
 [[plant]]
 name = "agy reader: a resumed launch writes no mark"
@@ -1067,8 +1067,8 @@ runs = ["agy-hook"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/hook_capture.rs"
-find = '''    if !file.parent().is_some_and(Path::is_dir) {
-        return;
+find = '''    if !own_launch_folder(file) {
+        return None;
     }
 '''
 replace = '''
@@ -1081,10 +1081,8 @@ runs = ["agy-record"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
-find = '''    if let Some((_, launches)) = &marked {
-        stops.retain('''
-replace = '''    if let Some((_, launches)) = &marked.filter(|_| false) {
-        stops.retain('''
+find = '''                .is_some_and(|(launch, _)| launch == *owner)'''
+replace = '''                .is_some_and(|(launch, _)| launch == *owner || !launch.is_empty())'''
 
 [[plant]]
 name = "agy reader: an empty transcript is kept and resumed"
@@ -1093,8 +1091,8 @@ runs = ["agy-record"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
-find = '''        .is_some_and(|file| std::fs::metadata(file).is_ok_and(|kept| kept.len() > 0)))'''
-replace = '''        .is_some_and(|file| std::fs::metadata(file).is_ok()))'''
+find = '''            Ok(0) | Err(_) => return Ok(false),'''
+replace = '''            Ok(0) | Err(_) => return Ok(true),'''
 
 [[plant]]
 name = "agy reader: a closed launch's turns are not kept past its folder"
@@ -1103,10 +1101,10 @@ runs = ["agy-dispatcher"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/shared/launch_files.rs"
-find = '''    if harness == "agy" {
-        // What its hooks said'''
-replace = '''    if harness == "agy-never" {
-        // What its hooks said'''
+find = '''        name: "agy",
+        keep: keep_agy,'''
+replace = '''        name: "agy",
+        keep: keep_nothing,'''
 
 [[plant]]
 name = "agy reader: a gone launch's kept turns are not read"
@@ -1129,3 +1127,167 @@ find = '''        .filter(|(launch, _)| !live.contains(launch))
 '''
 replace = '''
 '''
+
+# ---- T-2628: the critical review's blockers ----
+
+[[plant]]
+name = "agy reader: a transcript of white space alone is kept"
+meant = "a_transcript_of_white_space_alone_is_not_kept"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''                if chunk[..read].iter().any(|byte| !byte.is_ascii_whitespace()) {'''
+replace = '''                if read > 0 {'''
+
+[[plant]]
+name = "agy reader: a kept folder that is a link is read and pruned through"
+meant = "a_kept_folder_that_is_a_link_is_never_read_or_pruned_through"
+runs = ["agy-kept"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/kept.rs"
+find = '''        Found::Folder => return Ok(Some(kept)),
+        Found::Other => return Err(refused(&kept)),'''
+replace = '''        Found::Folder | Found::Other => return Ok(Some(kept)),'''
+
+[[plant]]
+name = "agy reader: a save puts its file in place over a link"
+meant = "a_save_writes_through_no_link_at_the_partial_or_the_kept_file"
+runs = ["agy-kept"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/kept.rs"
+find = '''    let written = not_a_file(&file).and_then(|()| {'''
+replace = '''    let written = Ok::<(), io::Error>(()).and_then(|()| {'''
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/kept.rs"
+find = '''        not_a_file(&file)?;
+'''
+replace = '''
+'''
+
+[[plant]]
+name = "agy reader: a kept folder that cannot be written stops a start's sweep"
+meant = "a_kept_folder_that_cannot_be_written_never_stops_a_sweep"
+runs = ["agy-kept"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/shared/launch_files.rs"
+find = '''    if let Err(error) = crate::agy::kept::keep(folder, name, Path::new(home)) {'''
+replace = '''    crate::agy::kept::keep(folder, name, Path::new(home))?;
+    if let Err(error) = Ok::<(), io::Error>(()) {'''
+
+[[plant]]
+name = "agy reader: a line torn inside a character ends the reading of its file"
+meant = "a_line_torn_inside_a_character_is_passed_over_alone"
+runs = ["agy-kept"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/kept.rs"
+find = '''        .filter_map(|(number, line)| {
+            let line = line.strip_suffix'''
+replace = '''        .map_while(|(number, line)| {
+            let line = line.strip_suffix'''
+
+[[plant]]
+name = "agy reader: a launch with no events file forgets what was kept of it"
+meant = "a_launch_with_no_events_file_leaves_what_was_kept_of_it"
+runs = ["agy-kept"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/kept.rs"
+find = '''        Err(error) if is_missing(&error) => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let lines: Vec<String>'''
+replace = '''        Err(error) if is_missing(&error) => Vec::new(),
+        Err(error) => return Err(error),
+    };
+    let lines: Vec<String>'''
+
+[[plant]]
+name = "agy reader: a kept Stop knows a line by its first thousand characters"
+meant = "two_lines_alike_past_a_thousand_characters_are_two_turns_after_a_close"
+runs = ["agy-kept"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''            "digest": words_digest(&words),
+            "chars": words.chars().count(),'''
+replace = '''            "digest": words_digest(&words.chars().take(1024).collect::<String>()),
+            "chars": words.chars().count().min(1024),'''
+
+[[plant]]
+name = "agy reader: of two marks at one step the kept one speaks"
+meant = "of_two_launches_marked_at_one_step_the_live_one_alone_speaks"
+runs = ["agy-kept"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''        .max_by_key(|mark| (mark.steps, mark.live, mark.at, mark.launch.as_str()))'''
+replace = '''        .max_by_key(|mark| (mark.steps, !mark.live, mark.at, mark.launch.as_str()))'''
+
+[[plant]]
+name = "agy reader: a kept invocation holds where its transcript is"
+meant = "a_kept_line_holds_only_what_the_reader_reads"
+runs = ["agy-kept"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/kept.rs"
+find = '''            "initialNumSteps": payload.get("initialNumSteps")?.as_u64()?,
+        }),'''
+replace = '''            "initialNumSteps": payload.get("initialNumSteps")?.as_u64()?,
+            "transcriptPath": payload.get("transcriptPath"),
+        }),'''
+
+[[plant]]
+name = "agy reader: a transcript is read through a link in agy's brain"
+meant = "a_brain_folder_that_is_a_link_holds_no_transcript"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''                let fits = if last { kind.is_file() } else { kind.is_dir() };'''
+replace = '''                let fits = last || !kind.is_file();'''
+
+[[plant]]
+name = "agy reader: a transcript that cannot be looked at is taken for gone"
+meant = "only_a_transcript_known_gone_forgets_what_was_kept"
+runs = ["agy-kept"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''            Err(error) => return TranscriptAt::Unknown(format!("{}: {error}", at.display())),'''
+replace = '''            Err(_) => return TranscriptAt::Gone,'''
+
+[[plant]]
+name = "agy reader: a partial a cut save left stays"
+meant = "a_partial_a_cut_save_left_goes_at_a_start"
+runs = ["agy-kept"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/kept.rs"
+find = '''        if partial && entry.file_type().is_ok_and(|kind| kind.is_file()) {'''
+replace = '''        if partial && entry.file_type().is_ok_and(|kind| kind.is_file() && kind.is_dir()) {'''
+
+[[plant]]
+name = "agy reader: a hook writes through a launch folder that is a link"
+meant = "a_hook_writes_and_mends_through_no_link"
+runs = ["agy-hook"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/hook_capture.rs"
+find = '''        .is_some_and(|folder| fs::symlink_metadata(folder).is_ok_and(|found| found.is_dir()));'''
+replace = '''        .is_some_and(Path::is_dir);'''
+
+[[plant]]
+name = "agy reader: a hook mends its own launch's folder"
+meant = "a_hook_never_mends_its_own_launchs_folder"
+runs = ["agy-hook"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/hook_capture.rs"
+find = '''    if own.is_some_and(|own| own.eq_ignore_ascii_case(launch.as_str())) {'''
+replace = '''    if own.is_some_and(|own| own.is_empty() && own == launch.as_str()) {'''

@@ -46,7 +46,9 @@ mod shared;
 pub use agy::kept::forget_gone as forget_agy_kept_of_gone_transcripts;
 pub use devin::forget_kept;
 pub use shared::admission::Sent;
-pub use shared::launch_files::{forget_launch, sweep_launches, NotRemoved};
+pub use shared::launch_files::{
+    forget_launch, forget_launch_noting, sweep_launches, sweep_launches_noting, NotRemoved,
+};
 pub use shared::look::{
     after_wait, licence_enter, licence_paste, AfterWait, At, BoxReading, BoxState, EnterFor,
     EnterLicence, Look, NoLook, PasteLicence, NO_LOOK, SCREEN_QUIET_FOR_ENTER_MS,

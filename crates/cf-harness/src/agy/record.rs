@@ -85,18 +85,35 @@ pub(crate) fn steps_kept(env: &Env, session: &str) -> Option<u64> {
         .map(|largest| largest + 1)
 }
 
-/// Whether agy kept a transcript of conversation `session`: where a hook said it is, or where
-/// agy keeps it under the home `env` names. An empty one is none: a window resumed on it would
-/// have no step to mark where it began (T-2617).
+/// Whether agy kept a transcript of conversation `session` ([`transcript`]). One that holds
+/// white space alone is none: a window resumed on it would have no step to mark where it began
+/// (T-2617, T-2628).
 pub(crate) fn transcript_kept(env: &Env, session: &str) -> Result<bool, String> {
-    Ok(transcript(session, env)?
-        .is_some_and(|file| std::fs::metadata(file).is_ok_and(|kept| kept.len() > 0)))
+    let Some(file) = transcript(session, env)? else {
+        return Ok(false);
+    };
+    let Ok(mut file) = std::fs::File::open(file) else {
+        return Ok(false);
+    };
+    let mut chunk = [0_u8; 8192];
+    loop {
+        match std::io::Read::read(&mut file, &mut chunk) {
+            Ok(0) | Err(_) => return Ok(false),
+            Ok(read) => {
+                if chunk[..read].iter().any(|byte| !byte.is_ascii_whitespace()) {
+                    return Ok(true);
+                }
+            }
+        }
+    }
 }
 
 /// The words an Escape leaves as an error step.
 const INTERRUPTED: &str = "The stream was interrupted";
 
-/// Where agy keeps conversation `session`'s transcript under `home`.
+/// Where agy keeps conversation `session`'s transcript under `home` ([`transcript_at`] looks at
+/// it part by part).
+#[cfg(test)]
 pub(crate) fn transcript_in(home: &Path, session: &str) -> PathBuf {
     home.join(".gemini/antigravity-cli/brain")
         .join(session)
@@ -115,37 +132,87 @@ pub(crate) fn agy_home(env: &Env) -> Result<String, String> {
     home(env)
 }
 
-/// The transcript of `session`: where a hook of one of ConsensFlow's launches said it is
-/// (`transcriptPath` of an event naming the conversation, in the launch's events file under
-/// `integrations/agy`), else where agy keeps it under the home `env` names. The hook's word comes
-/// first because the home a window runs on need not be the one the daemon reads (the kit's runs).
+/// The transcript of `session`, where agy keeps it under the home `env` names and nowhere else
+/// ([`transcript_at`]): a window runs on the daemon's own home (the adapter launches agy with
+/// the daemon's environment, and the kit gives the daemon the home it keeps for agy), so a path a
+/// hook names is never opened (T-2628, 7 and 8). One that cannot be looked at is an error.
 fn transcript(session: &str, env: &Env) -> Result<Option<PathBuf>, String> {
-    if let Some(said) = said_by_hooks(session, env) {
-        return Ok(Some(said));
+    match transcript_at(Path::new(&agy_home(env)?), session) {
+        TranscriptAt::Kept(file) => Ok(Some(file)),
+        TranscriptAt::Gone => Ok(None),
+        TranscriptAt::Unknown(error) => Err(error),
     }
-    let file = transcript_in(Path::new(&agy_home(env)?), session);
-    Ok(file.is_file().then_some(file))
 }
 
-/// The events of every launch of ConsensFlow's agy windows, each as the payload it carries: the
-/// hooks write one JSON line an event, in each launch's folder under `integrations/agy`.
-fn hook_payloads(env: &Env) -> Vec<(String, Value, String)> {
-    launch_events(env).0
+/// What agy's folder of the home holds of a conversation's transcript.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TranscriptAt {
+    /// A file, reached through no link from `.gemini` down.
+    Kept(PathBuf),
+    /// None there: a part of the way is missing, or is a link or not what it should be, or the
+    /// conversation's id is no single plain name.
+    Gone,
+    /// A part of the way could not be looked at (no permission, a failing disk): nothing is known.
+    Unknown(String),
+}
+
+/// The transcript of conversation `session` under `home`
+/// (`.gemini/antigravity-cli/brain/<session>/.system_generated/logs/transcript_full.jsonl`), each
+/// part looked at as it is, never through a link.
+pub(crate) fn transcript_at(home: &Path, session: &str) -> TranscriptAt {
+    let plain = !session.is_empty()
+        && session != "."
+        && session != ".."
+        && !session.contains(['/', '\\', '\0', ':']);
+    if !plain {
+        return TranscriptAt::Gone;
+    }
+    let parts = [
+        ".gemini",
+        "antigravity-cli",
+        "brain",
+        session,
+        ".system_generated",
+        "logs",
+        "transcript_full.jsonl",
+    ];
+    let mut at = home.to_path_buf();
+    for (place, part) in parts.iter().enumerate() {
+        at.push(part);
+        let last = place == parts.len() - 1;
+        match std::fs::symlink_metadata(&at) {
+            Ok(found) => {
+                let kind = found.file_type();
+                let fits = if last { kind.is_file() } else { kind.is_dir() };
+                if !fits {
+                    return TranscriptAt::Gone;
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return TranscriptAt::Gone
+            }
+            Err(error) => return TranscriptAt::Unknown(format!("{}: {error}", at.display())),
+        }
+    }
+    TranscriptAt::Kept(at)
 }
 
 /// Where a resumed launch began, as its events file's first line says (`install::resumed_line`):
-/// the conversation, and one more than the largest step its transcript held; and the launch
-/// whose events file holds it.
+/// the conversation, one more than the largest step its transcript held, and when the mark was
+/// written (none in marks of earlier builds); and the launch whose events file holds it, still
+/// there or kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Mark {
     conversation: String,
     steps: u64,
+    at: u64,
     launch: String,
+    live: bool,
 }
 
 /// The mark `event` is, where it is one. It has no payload: no reader of the hooks' word takes
 /// it for agy's.
-fn mark_of(event: &Value, launch: &str) -> Option<Mark> {
+fn mark_of(event: &Value, launch: &str, live: bool) -> Option<Mark> {
     if event.get("event").and_then(Value::as_str) != Some(RESUMED) {
         return None;
     }
@@ -153,7 +220,9 @@ fn mark_of(event: &Value, launch: &str) -> Option<Mark> {
     Some(Mark {
         conversation: resumed.get("conversation")?.as_str()?.to_owned(),
         steps: resumed.get("steps")?.as_u64()?,
+        at: resumed.get("at").and_then(Value::as_u64).unwrap_or(0),
         launch: launch.to_owned(),
+        live,
     })
 }
 
@@ -161,17 +230,17 @@ fn mark_of(event: &Value, launch: &str) -> Option<Mark> {
 pub(crate) const RESUMED: &str = "Resumed";
 
 /// The events of every launch's events file under `integrations/agy`, and of every launch whose
-/// folder went, as they were kept ([`super::kept`]): the hooks' payloads ([`hook_payloads`]) and
-/// the marks of resumed launches. A launch's events are told by its id and their line in its
-/// events file, kept or not.
+/// folder went, as they were kept ([`super::kept`]): the hooks' payloads and the marks of resumed
+/// launches. A launch's events are told by its id and their line in its events file, kept or not;
+/// each line is read on its own, and one torn or not JSON is passed over alone.
 fn launch_events(env: &Env) -> (Vec<(String, Value, String)>, Vec<Mark>) {
     let Some(config) = config_root(env) else {
         return (Vec::new(), Vec::new());
     };
     let mut payloads = Vec::new();
     let mut marks = Vec::new();
-    let mut take = |launch: &str, number: usize, event: &Value| {
-        if let Some(mark) = mark_of(event, launch) {
+    let mut take = |launch: &str, number: usize, event: &Value, live: bool| {
+        if let Some(mark) = mark_of(event, launch, live) {
             marks.push(mark);
             return;
         }
@@ -187,32 +256,23 @@ fn launch_events(env: &Env) -> (Vec<(String, Value, String)>, Vec<Mark>) {
     let mut live = BTreeSet::new();
     let launches = Path::new(&config).join("integrations").join("agy");
     for launch in std::fs::read_dir(launches).into_iter().flatten().flatten() {
-        let Ok(events) = std::fs::read_to_string(launch.path().join("events.jsonl")) else {
+        let Ok(events) = std::fs::read(launch.path().join("events.jsonl")) else {
             continue;
         };
         let launch_name = launch.file_name().to_string_lossy().into_owned();
-        for (number, line) in events.lines().enumerate() {
+        for (number, line) in super::kept::physical_lines(&events) {
             if let Ok(event) = serde_json::from_str::<Value>(line) {
-                take(&launch_name, number, &event);
+                take(&launch_name, number, &event, true);
             }
         }
         live.insert(launch_name);
     }
     for kept in super::kept::read(env, &live) {
         for (number, event) in &kept.lines {
-            take(&kept.launch, *number, event);
+            take(&kept.launch, *number, event, false);
         }
     }
     (payloads, marks)
-}
-
-/// The transcript a launch's events name for `session`, where it is a file.
-fn said_by_hooks(session: &str, env: &Env) -> Option<PathBuf> {
-    hook_payloads(env).into_iter().find_map(|(_, payload, _)| {
-        let named = payload.get("conversationId").and_then(Value::as_str)?;
-        let path = payload.get("transcriptPath").and_then(Value::as_str)?;
-        (named == session && Path::new(path).is_file()).then(|| PathBuf::from(path))
-    })
 }
 
 /// How a turn is told by its message: ConsensFlow's own header (the message id in the first line
@@ -226,6 +286,12 @@ fn said_by_hooks(session: &str, env: &Env) -> Option<PathBuf> {
 enum Key {
     Header(i64),
     Words(String),
+    /// What a kept Stop holds of a line's words ([`kept_key`]): the SHA-256 of them and how many
+    /// characters they were, never the words.
+    Digest {
+        digest: String,
+        chars: usize,
+    },
 }
 
 fn key_of(text: &str) -> Key {
@@ -248,17 +314,27 @@ fn key_of(text: &str) -> Key {
     }
 }
 
-/// The most of a message's first line a kept Stop holds ([`kept_key`]): a Stop's copy is matched
-/// as the beginning of a turn's message, so a longer line still matches.
-const KEPT_WORDS: usize = 1024;
-
 /// The key of the message `input` as a kept Stop holds it, in place of its words
-/// ([`super::kept`]): its header's id, or the beginning of its first line.
+/// ([`super::kept`]): its header's id, or the SHA-256 of its first line's words, whole, and how
+/// many characters they are (T-2628, 5): no words of a person's line are kept.
 pub(crate) fn kept_key(input: &str) -> Value {
     match key_of(input) {
         Key::Header(message) => json!({ "header": message }),
-        Key::Words(words) => json!({ "words": words.chars().take(KEPT_WORDS).collect::<String>() }),
+        Key::Words(words) => json!({
+            "digest": words_digest(&words),
+            "chars": words.chars().count(),
+        }),
+        Key::Digest { digest, chars } => json!({ "digest": digest, "chars": chars }),
     }
+}
+
+/// The SHA-256 of `words`, in hex.
+fn words_digest(words: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(words.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// The key of the message that began the turn an event's `payload` is of: its words, or the key
@@ -271,7 +347,10 @@ fn input_key(payload: &Value) -> Option<Key> {
     if let Some(message) = kept.get("header").and_then(Value::as_i64) {
         return Some(Key::Header(message));
     }
-    Some(Key::Words(kept.get("words")?.as_str()?.to_owned()))
+    Some(Key::Digest {
+        digest: kept.get("digest")?.as_str()?.to_owned(),
+        chars: usize::try_from(kept.get("chars")?.as_u64()?).ok()?,
+    })
 }
 
 /// The board message `text` is, by its header: the id its first line names, where that is
@@ -279,7 +358,7 @@ fn input_key(payload: &Value) -> Option<Key> {
 pub(super) fn board_message(text: &str) -> Option<i64> {
     match key_of(text) {
         Key::Header(message) => Some(message),
-        Key::Words(_) => None,
+        Key::Words(_) | Key::Digest { .. } => None,
     }
 }
 
@@ -294,6 +373,13 @@ impl Key {
         match (self, stop) {
             (Key::Header(a), Key::Header(b)) => a == b,
             (Key::Words(said), Key::Words(copy)) => !copy.is_empty() && said.starts_with(copy),
+            // The same rule, the copy's words known by their digest: the line's first `chars`
+            // characters are those words.
+            (Key::Words(said), Key::Digest { digest, chars }) => {
+                *chars > 0
+                    && said.chars().count() >= *chars
+                    && words_digest(&said.chars().take(*chars).collect::<String>()) == *digest
+            }
             _ => false,
         }
     }
@@ -319,29 +405,28 @@ fn hooks(session: &str, env: &Env) -> Hooks {
     let mut stops = stops(payloads, session);
     // Where a mark decides, only the Stops of the launch that holds it speak: one an earlier
     // launch left on disk ended a turn of history, never one of this window's (T-2617).
-    if let Some((_, launches)) = &marked {
+    if let Some((_, owner)) = &marked {
         stops.retain(|stop| {
             stop.id
                 .rsplit_once(':')
-                .is_some_and(|(launch, _)| launches.contains(&launch))
+                .is_some_and(|(launch, _)| launch == *owner)
         });
     }
     Hooks { stops, seen_from }
 }
 
 /// The first step of conversation `session` the latest launch on disk began at: the largest
-/// mark of it (T-2606), with the launches that hold it. An earlier launch's turns are history,
-/// though its folder is still on disk: a window speaks only for the turns that began in it.
-/// None where no launch marked it.
-fn marked_from<'a>(marks: &'a [Mark], session: &str) -> Option<(u64, Vec<&'a str>)> {
-    let ours = marks.iter().filter(|mark| mark.conversation == session);
-    let latest = ours.clone().map(|mark| mark.steps).max()?;
-    Some((
-        latest,
-        ours.filter(|mark| mark.steps == latest)
-            .map(|mark| mark.launch.as_str())
-            .collect(),
-    ))
+/// mark of it (T-2606), with the one launch that holds it. An earlier launch's turns are history,
+/// though its folder is still on disk: a window speaks only for the turns that began in it. Of
+/// marks at one step, a launch still on disk wins over a kept one, then the later written, then
+/// the larger launch id: one launch alone speaks, never two together (T-2628, 6). None where no
+/// launch marked it.
+fn marked_from<'a>(marks: &'a [Mark], session: &str) -> Option<(u64, &'a str)> {
+    marks
+        .iter()
+        .filter(|mark| mark.conversation == session)
+        .max_by_key(|mark| (mark.steps, mark.live, mark.at, mark.launch.as_str()))
+        .map(|mark| (mark.steps, mark.launch.as_str()))
 }
 
 /// What the hooks on disk say of one conversation.

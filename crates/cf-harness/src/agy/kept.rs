@@ -6,27 +6,38 @@
 //! launch's `events.jsonl`, and that file goes with the launch's folder, at its window's close
 //! and at every start. A conversation's record read when its window opens again (a Resume, a
 //! chief's reopening) had none of its Stops, and read a turn that ended as one the close cut.
-//! So the removal keeps, for each launch, its `Resumed` mark and its `Stop`, `PreInvocation` and
-//! `PostInvocation` events, each cut to what the reader reads of it (no tool's words, no
-//! message's body past its first line) and under its line's number in the events file, so that a
-//! Stop's identity (`<launch>:<line>`) is the one it had. The reader reads them beside the
-//! launches' own ([`super::record`]).
+//! So the removal keeps, for each launch, what the reader reads of its lines and nothing more
+//! (T-2628, 8), each under its line's number in the events file, so that a Stop's identity
+//! (`<launch>:<line>`) is the one it had:
 //!
-//! A kept file goes once a later launch of its conversation wrote its mark ([`forget_marked`]):
-//! the mark makes every turn before it history. And at a start, where agy keeps no transcript of
-//! any conversation it names any more ([`forget_gone`]). A launch with no such line keeps no file.
+//! - a `Resumed` mark: its conversation, its step, and when it was written;
+//! - a `PreInvocation` or `PostInvocation`: its conversation and its step count;
+//! - a `Stop` that ends a turn: its conversation and the key of the message that began the turn,
+//!   a board message's id or the SHA-256 of a person's line ([`super::record::kept_key`]), never
+//!   the words.
+//!
+//! The reader reads them beside the launches' own ([`super::record`]). A kept file goes once a
+//! later launch of its conversation wrote its mark ([`forget_marked`]): the mark makes every turn
+//! before it history. And at a start, where agy's folder of the home is known to hold no
+//! transcript of any conversation it names any more ([`forget_gone`]).
+//!
+//! Every operation on the folder first looks at `integrations` and `agy-kept` as they are: a link
+//! or anything but a folder there is refused, never gone through (T-2628, 1). A file is written
+//! under a name of its own, made new and owner-only, then put in place. Lines are read one by one
+//! from the bytes: one torn or not UTF-8 is passed over alone (T-2628, 3).
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use cf_base::env::Env;
-use cf_base::file::{is_missing, write_file, FileError};
+use cf_base::file::is_missing;
 use cf_base::home::config_root;
 use serde_json::{json, Map, Value};
 
-use super::record::{agy_home, kept_key, transcript_in, RESUMED};
+use super::record::{agy_home, kept_key, transcript_at, TranscriptAt, RESUMED};
 use crate::contract::LaunchId;
 use crate::shared::record::find::entries;
 
@@ -37,110 +48,199 @@ pub(crate) const FOLDER: &str = "agy-kept";
 /// What a kept file is named by: its launch's id and this.
 const KIND: &str = ".jsonl";
 
-/// The events whose lines are kept: those that say where a turn began and ended.
-const KEPT_EVENTS: [&str; 3] = ["Stop", "PreInvocation", "PostInvocation"];
+/// What a file being written ends in, until it is put in place.
+const PARTIAL: &str = ".partial";
 
-/// What of a kept event's payload the reader reads.
-const KEPT_FIELDS: [&str; 7] = [
-    "conversationId",
-    "rootConversationId",
-    "transcriptPath",
-    "hookEventName",
-    "initialNumSteps",
-    "fullyIdle",
-    "continuationActive",
-];
+/// The field of a kept Stop that holds the key of the message that began its turn, in place of
+/// the message's words (`lastUserInput`).
+pub(crate) const KEY: &str = "keptKey";
 
-/// The kept-files folder of the ConsensFlow folder `home`.
-pub(crate) fn folder_in(home: &Path) -> PathBuf {
-    home.join("integrations").join(FOLDER)
+/// The lines of `bytes`, each with its number (from 0) as the file has it: split at each line
+/// feed, a carriage return before it taken off, and each read as UTF-8 on its own. A line that is
+/// not is passed over, and no other with it.
+pub(crate) fn physical_lines(bytes: &[u8]) -> impl Iterator<Item = (usize, &str)> {
+    bytes
+        .split(|byte| *byte == b'\n')
+        .enumerate()
+        .filter_map(|(number, line)| {
+            let line = line.strip_suffix(b"\r").unwrap_or(line);
+            std::str::from_utf8(line).ok().map(|text| (number, text))
+        })
 }
 
-/// The kept-files folder of the ConsensFlow folder `env` names, where it names one.
-fn folder_of(env: &Env) -> Option<PathBuf> {
-    config_root(env).map(|root| folder_in(Path::new(&root)))
+/// What a path is, looked at as it is: a folder, something else (a link included), or nothing.
+enum Found {
+    Folder,
+    Other,
+    Nothing,
 }
 
-/// Keeps what the launch folder `launch`, named `name`, says of its turns, in `kept`: written
-/// whole (a start that stops halfway leaves no file half written), owner-only, never through a
-/// link. A launch with no such line keeps nothing, and a file kept of it before goes.
-pub(crate) fn keep(launch: &Path, name: &str, kept: &Path) -> io::Result<()> {
-    let file = kept.join(format!("{name}{KIND}"));
-    let events = match fs::read_to_string(launch.join("events.jsonl")) {
+fn found(path: &Path) -> io::Result<Found> {
+    match fs::symlink_metadata(path) {
+        Ok(found) if found.file_type().is_dir() => Ok(Found::Folder),
+        Ok(_) => Ok(Found::Other),
+        Err(error) if is_missing(&error) => Ok(Found::Nothing),
+        Err(error) => Err(error),
+    }
+}
+
+fn refused(path: &Path) -> io::Error {
+    io::Error::other(format!(
+        "{} is not a folder of ConsensFlow's (a link, or not a folder)",
+        path.display()
+    ))
+}
+
+/// The kept folder of the ConsensFlow folder `home`, where `integrations` and it are folders of
+/// their own, never links: none where it is not there (made, owner-only, where `make` says);
+/// refused where something else is.
+fn kept_folder(home: &Path, make: bool) -> io::Result<Option<PathBuf>> {
+    let integrations = home.join("integrations");
+    match found(&integrations)? {
+        Found::Folder => {}
+        Found::Other => return Err(refused(&integrations)),
+        Found::Nothing => return Ok(None),
+    }
+    let kept = integrations.join(FOLDER);
+    match found(&kept)? {
+        Found::Folder => return Ok(Some(kept)),
+        Found::Other => return Err(refused(&kept)),
+        Found::Nothing if !make => return Ok(None),
+        Found::Nothing => {}
+    }
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    #[cfg(not(unix))]
+    let _ = &mut builder;
+    match builder.create(&kept) {
+        Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
+        _ => {}
+    }
+    match found(&kept)? {
+        Found::Folder => Ok(Some(kept)),
+        _ => Err(refused(&kept)),
+    }
+}
+
+/// The kept folder of the ConsensFlow folder `env` names, where it is there and is one.
+fn kept_folder_of(env: &Env) -> Option<PathBuf> {
+    let root = config_root(env)?;
+    kept_folder(Path::new(&root), false).ok().flatten()
+}
+
+/// Keeps what the launch folder `launch`, named `name`, says of its turns, in the kept folder of
+/// the ConsensFlow folder `home`. A launch folder with no events file says nothing (forgotten
+/// twice, or only the working folder its hook made again): what was kept of it stays. One whose
+/// events hold no line to keep keeps no file, and a file kept of it before goes.
+pub(crate) fn keep(launch: &Path, name: &str, home: &Path) -> io::Result<()> {
+    if LaunchId::new(name).is_none() {
+        return Err(io::Error::other(format!("{name} is no launch's id")));
+    }
+    let events = match fs::read(launch.join("events.jsonl")) {
         Ok(events) => events,
-        Err(error) if is_missing(&error) => String::new(),
+        Err(error) if is_missing(&error) => return Ok(()),
         Err(error) => return Err(error),
     };
-    let lines: Vec<String> = events
-        .lines()
-        .enumerate()
+    let lines: Vec<String> = physical_lines(&events)
         .filter_map(|(number, line)| kept_line(number, line))
         .collect();
+    let file_name = format!("{name}{KIND}");
     if lines.is_empty() {
-        return remove_file(&file);
+        return match kept_folder(home, false)? {
+            Some(kept) => remove_file(&kept.join(file_name)),
+            None => Ok(()),
+        };
     }
-    make_kept_folder(kept)?;
-    let failed = |failed: FileError| io::Error::other(failed.to_string());
-    let partial = kept.join(format!("{name}{KIND}.partial"));
+    let kept = kept_folder(home, true)?.ok_or_else(|| refused(&home.join("integrations")))?;
     let mut said = lines.join("\n");
     said.push('\n');
-    write_file(&partial, said.as_bytes(), 0o600).map_err(failed)?;
-    fs::rename(&partial, &file)
+    put_in_place(&kept, &file_name, said.as_bytes())
 }
 
-/// The kept form of line `number` of an events file, where it is one to keep: a `Resumed` mark as
-/// it is, or a turn's event with its payload cut to the reader's fields and the message that
-/// began the turn as its key.
+/// How many files this process began to write: with its id, a name no other write has.
+static WRITES: AtomicU64 = AtomicU64::new(0);
+
+/// Writes `bytes` as `name` in the folder `kept`: under a name of its own, made new and
+/// owner-only as it is made, then put in place, never where a link or anything but a file is.
+/// What it wrote goes where it is not put in place.
+fn put_in_place(kept: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
+    let file = kept.join(name);
+    let partial = kept.join(format!(
+        "{name}.{}.{}{PARTIAL}",
+        std::process::id(),
+        WRITES.fetch_add(1, Ordering::Relaxed)
+    ));
+    let not_a_file = |file: &Path| -> io::Result<()> {
+        match fs::symlink_metadata(file) {
+            Ok(found) if !found.file_type().is_file() => Err(refused(file)),
+            Err(error) if !is_missing(&error) => Err(error),
+            _ => Ok(()),
+        }
+    };
+    let written = not_a_file(&file).and_then(|()| {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut written = options.open(&partial)?;
+        written.write_all(bytes)?;
+        written.sync_all()?;
+        drop(written);
+        not_a_file(&file)?;
+        fs::rename(&partial, &file)
+    });
+    if written.is_err() {
+        let _ = fs::remove_file(&partial);
+    }
+    written
+}
+
+/// The kept form of line `number` of an events file, where it is one to keep ([`self`]).
 fn kept_line(number: usize, line: &str) -> Option<String> {
     let event = serde_json::from_str::<Value>(line).ok()?;
     let name = event.get("event").and_then(Value::as_str)?;
     if name == RESUMED {
         let resumed = event.get("resumed")?;
-        return Some(json!({"line": number, "event": RESUMED, "resumed": resumed}).to_string());
+        let mut kept = Map::new();
+        kept.insert(
+            "conversation".to_owned(),
+            json!(resumed.get("conversation")?.as_str()?),
+        );
+        kept.insert("steps".to_owned(), json!(resumed.get("steps")?.as_u64()?));
+        if let Some(at) = resumed.get("at").and_then(Value::as_u64) {
+            kept.insert("at".to_owned(), json!(at));
+        }
+        return Some(json!({"line": number, "event": RESUMED, "resumed": kept}).to_string());
     }
-    let payload = event.get("payload")?.as_object()?;
+    let payload = event.get("payload")?;
     let hook = payload
         .get("hookEventName")
         .and_then(Value::as_str)
         .unwrap_or(name);
-    if !KEPT_EVENTS.contains(&hook) {
-        return None;
-    }
-    let mut kept = Map::new();
-    for field in KEPT_FIELDS {
-        if let Some(value) = payload.get(field) {
-            kept.insert(field.to_owned(), value.clone());
+    let conversation = payload.get("conversationId")?.as_str()?;
+    let kept = match hook {
+        "PreInvocation" | "PostInvocation" => json!({
+            "conversationId": conversation,
+            "initialNumSteps": payload.get("initialNumSteps")?.as_u64()?,
+        }),
+        "Stop" => {
+            // A Stop that says agy goes on ends no turn: nothing of it is read.
+            if payload.get("continuationActive") == Some(&Value::Bool(true))
+                || payload.get("fullyIdle") == Some(&Value::Bool(false))
+            {
+                return None;
+            }
+            let mut kept = Map::new();
+            kept.insert("conversationId".to_owned(), json!(conversation));
+            if let Some(input) = payload.get("lastUserInput").and_then(Value::as_str) {
+                kept.insert(KEY.to_owned(), kept_key(input));
+            }
+            Value::Object(kept)
         }
-    }
-    if let Some(input) = payload.get("lastUserInput").and_then(Value::as_str) {
-        kept.insert(KEY.to_owned(), kept_key(input));
-    }
-    Some(json!({"line": number, "event": name, "payload": kept}).to_string())
-}
-
-/// The field of a kept payload that holds the key of the message that began its turn, in place
-/// of the message's words (`lastUserInput`).
-pub(crate) const KEY: &str = "keptKey";
-
-/// The kept folder, made owner-only where it is not; refused where something else is there, a
-/// link included.
-fn make_kept_folder(kept: &Path) -> io::Result<()> {
-    match fs::symlink_metadata(kept) {
-        Ok(found) if found.is_dir() => Ok(()),
-        Ok(_) => Err(io::Error::other(format!(
-            "{} is not a folder of ConsensFlow's",
-            kept.display()
-        ))),
-        Err(error) if is_missing(&error) => {
-            let mut builder = fs::DirBuilder::new();
-            #[cfg(unix)]
-            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-            #[cfg(not(unix))]
-            let _ = &mut builder;
-            builder.create(kept)
-        }
-        Err(error) => Err(error),
-    }
+        _ => return None,
+    };
+    Some(json!({"line": number, "event": hook, "payload": kept}).to_string())
 }
 
 fn remove_file(file: &Path) -> io::Result<()> {
@@ -160,17 +260,16 @@ pub(crate) struct KeptLaunch {
 /// whose own events file is still there, which says it all). A file whose name is no launch's,
 /// or a line torn or not written so, is passed over.
 pub(crate) fn read(env: &Env, live: &BTreeSet<String>) -> Vec<KeptLaunch> {
-    let Some(kept) = folder_of(env) else {
+    let Some(kept) = kept_folder_of(env) else {
         return Vec::new();
     };
     kept_files(&kept)
         .into_iter()
         .filter(|(launch, _)| !live.contains(launch))
         .filter_map(|(launch, file)| {
-            let text = fs::read_to_string(file).ok()?;
-            let lines = text
-                .lines()
-                .filter_map(|line| {
+            let bytes = fs::read(file).ok()?;
+            let lines = physical_lines(&bytes)
+                .filter_map(|(_, line)| {
                     let value = serde_json::from_str::<Value>(line).ok()?;
                     let number = usize::try_from(value.get("line")?.as_u64()?).ok()?;
                     Some((number, value))
@@ -199,48 +298,19 @@ fn kept_files(kept: &Path) -> Vec<(String, PathBuf)> {
         .collect()
 }
 
-/// The conversations a kept file's `lines` name, each with the transcripts its events said it
-/// is in.
-fn named(lines: &[(usize, Value)]) -> Vec<(String, Vec<String>)> {
-    let mut conversations: Vec<(String, Vec<String>)> = Vec::new();
-    let mut name = |conversation: &str, transcript: Option<&str>| {
-        let at = match conversations.iter().position(|(c, _)| c == conversation) {
-            Some(at) => at,
-            None => {
-                conversations.push((conversation.to_owned(), Vec::new()));
-                conversations.len() - 1
-            }
-        };
-        if let Some(transcript) = transcript {
-            conversations[at].1.push(transcript.to_owned());
-        }
-    };
-    for (_, line) in lines {
-        if let Some(conversation) = line
-            .get("resumed")
-            .and_then(|resumed| resumed.get("conversation"))
-            .and_then(Value::as_str)
-        {
-            name(conversation, None);
-        }
-        let Some(payload) = line.get("payload") else {
-            continue;
-        };
-        let transcript = payload.get("transcriptPath").and_then(Value::as_str);
-        for field in ["conversationId", "rootConversationId"] {
-            if let Some(conversation) = payload
-                .get(field)
+/// The conversations a kept file's `lines` name.
+fn named(lines: &[(usize, Value)]) -> BTreeSet<String> {
+    lines
+        .iter()
+        .filter_map(|(_, line)| {
+            line.get("resumed")
+                .and_then(|resumed| resumed.get("conversation"))
+                .or_else(|| line.get("payload")?.get("conversationId"))
                 .and_then(Value::as_str)
-                .filter(|c| !c.is_empty())
-            {
-                name(
-                    conversation,
-                    transcript.filter(|_| field == "conversationId"),
-                );
-            }
-        }
-    }
-    conversations
+                .filter(|conversation| !conversation.is_empty())
+                .map(str::to_owned)
+        })
+        .collect()
 }
 
 /// A later launch of `conversation` wrote its mark: every kept launch that names it alone goes,
@@ -248,32 +318,41 @@ fn named(lines: &[(usize, Value)]) -> Vec<(String, Vec<String>)> {
 pub(crate) fn forget_marked(env: &Env, conversation: &str) {
     for launch in read(env, &BTreeSet::new()) {
         let named = named(&launch.lines);
-        if !named.is_empty() && named.iter().all(|(c, _)| c == conversation) {
+        if !named.is_empty() && named.iter().all(|c| c == conversation) {
             forget(env, &launch.launch);
         }
     }
 }
 
-/// At a start: every kept launch none of whose conversations agy keeps a transcript of any more
-/// goes (where its events said it is, or where agy keeps it under the home `env` names), and so
-/// does one that names none.
+/// At a start: what a save cut short left goes, and so does every kept launch whose
+/// conversations agy's folder of the home `env` names is known to hold no transcript of any more
+/// (each part of the way looked at: gone, or a link). One whose transcript could not be looked at
+/// (no permission, a failing disk) stays, and so does every one where the home is not known.
 pub fn forget_gone(env: &Env) {
-    let home = agy_home(env).ok();
+    let Some(kept) = kept_folder_of(env) else {
+        return;
+    };
+    for entry in entries(&kept).unwrap_or_default() {
+        let partial = entry.file_name().to_string_lossy().ends_with(PARTIAL);
+        if partial && entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+    let Ok(home) = agy_home(env) else {
+        return;
+    };
     for launch in read(env, &BTreeSet::new()) {
-        let kept = named(&launch.lines).iter().any(|(conversation, said)| {
-            said.iter().any(|path| Path::new(path).is_file())
-                || home
-                    .as_ref()
-                    .is_some_and(|home| transcript_in(Path::new(home), conversation).is_file())
+        let gone = named(&launch.lines).iter().all(|conversation| {
+            transcript_at(Path::new(&home), conversation) == TranscriptAt::Gone
         });
-        if !kept {
+        if gone {
             forget(env, &launch.launch);
         }
     }
 }
 
 fn forget(env: &Env, launch: &str) {
-    if let Some(kept) = folder_of(env) {
+    if let Some(kept) = kept_folder_of(env) {
         let _ = remove_file(&kept.join(format!("{launch}{KIND}")));
     }
 }

@@ -229,8 +229,9 @@ fn a_conversation_with_no_transcript_yet_is_a_record_not_there() {
 }
 
 #[test]
-fn a_hooks_word_of_where_the_transcript_is_beats_the_home_the_daemon_reads() {
-    // The conversation's brain is in a home the daemon does not run on (the kit's runs).
+fn a_hooks_word_of_a_transcript_outside_agys_folder_of_the_home_is_never_read() {
+    // A hook names a file outside the brain of the home agy runs on: it is no transcript, and the
+    // home is read, which holds none (T-2628, 8).
     let elsewhere = tempfile::tempdir().unwrap();
     let file = elsewhere.path().join("transcript_full.jsonl");
     fs::write(&file, fixture("ok")).unwrap();
@@ -254,10 +255,39 @@ fn a_hooks_word_of_where_the_transcript_is_beats_the_home_the_daemon_reads() {
         ("CONSENSFLOW_HOME", config.path().to_str().unwrap()),
     ]);
     let reading = (*reader(OK, &env).look(&Options::default(), 0)).clone();
-    assert_eq!(record(reading).settlement, Settlement::Settled);
-    // Another conversation's events name no file for this one: its home is read, and holds none.
-    let other = (*reader(TOOL, &env).look(&Options::default(), 0)).clone();
-    assert!(matches!(other, Reading::Missing(_)), "{other:?}");
+    assert!(matches!(reading, Reading::Missing(_)), "{reading:?}");
+    assert_eq!(transcript_kept(&env, OK), Ok(false));
+}
+
+/// A conversation's folder in agy's brain that is a link leads nowhere the reader goes: its
+/// transcript is none (T-2628, 8).
+#[cfg(unix)]
+#[test]
+fn a_brain_folder_that_is_a_link_holds_no_transcript() {
+    let home = tempfile::tempdir().unwrap();
+    let elsewhere = home.path().join("elsewhere");
+    let real = transcript_in(&elsewhere, OK);
+    fs::create_dir_all(real.parent().unwrap()).unwrap();
+    fs::write(&real, fixture("ok")).unwrap();
+    let brain = home.path().join(".gemini/antigravity-cli/brain");
+    fs::create_dir_all(&brain).unwrap();
+    std::os::unix::fs::symlink(
+        elsewhere.join(".gemini/antigravity-cli/brain").join(OK),
+        brain.join(OK),
+    )
+    .unwrap();
+    let path = home.path().to_str().unwrap();
+    let env = Env::from_vars([("HOME", path), ("CONSENSFLOW_HOME", path)]);
+    assert_eq!(transcript_kept(&env, OK), Ok(false));
+    let reading = (*reader(OK, &env).look(&Options::default(), 0)).clone();
+    assert!(matches!(reading, Reading::Missing(_)), "{reading:?}");
+}
+
+/// A transcript of white space alone is none kept: its window opens afresh (T-2628, 11).
+#[test]
+fn a_transcript_of_white_space_alone_is_not_kept() {
+    let (_home, env) = home_with(OK, " \t\r\n  \n", "");
+    assert_eq!(transcript_kept(&env, OK), Ok(false));
 }
 
 /// A Stop the hooks write after the transcript was last read is met at the next look, though no
@@ -1186,7 +1216,7 @@ fn the_mark_is_no_event_and_names_no_conversation() {
     );
     let (_home, env) = home_with(OK, &text, &line);
     assert!(
-        hook_payloads(&env).is_empty(),
+        launch_events(&env).0.is_empty(),
         "the mark carries no payload"
     );
 }

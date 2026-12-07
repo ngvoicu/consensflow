@@ -51,6 +51,14 @@ fn append(file: &Path, row: &Value) {
     .unwrap();
 }
 
+/// Where agy keeps conversation `session`'s transcript in the home `root`: the one place the
+/// reader looks (T-2628, 7 and 8).
+fn brain(root: &Path, session: &str) -> PathBuf {
+    root.join(".gemini/antigravity-cli/brain")
+        .join(session)
+        .join(".system_generated/logs/transcript_full.jsonl")
+}
+
 /// An agy home: the conversation's transcript, and the file its hooks write.
 struct Home {
     transcript: PathBuf,
@@ -64,7 +72,8 @@ impl Home {
     /// the opening exchange the window starts on and agy's Stop for it.
     fn opened(launch: usize) -> Self {
         let root = tempfile::tempdir().unwrap();
-        let transcript = root.path().join("transcript.jsonl");
+        let transcript = brain(root.path(), SID);
+        fs::create_dir_all(transcript.parent().unwrap()).unwrap();
         let events = Context::agy_events(root.path(), launch);
         fs::create_dir_all(events.parent().unwrap()).unwrap();
         fs::write(&transcript, "").unwrap();
@@ -87,11 +96,7 @@ impl Home {
         let root = tempfile::tempdir().unwrap();
         // Where agy keeps it under its home (the stand-in's `HOME` is the root): a resume
         // finds it there once the launch that named it is gone.
-        let transcript = root
-            .path()
-            .join(".gemini/antigravity-cli/brain")
-            .join(SID)
-            .join(".system_generated/logs/transcript_full.jsonl");
+        let transcript = brain(root.path(), SID);
         fs::create_dir_all(transcript.parent().unwrap()).unwrap();
         let events = Context::agy_events(root.path(), launch);
         Self {
@@ -1401,7 +1406,8 @@ fn resumed_chief(show_dialog: bool, different: bool) {
         SID
     };
     let file = if different {
-        let other = home.path().join("other-transcript.jsonl");
+        let other = brain(home.path(), named);
+        fs::create_dir_all(other.parent().unwrap()).unwrap();
         fs::copy(&home.transcript, &other).unwrap();
         other
     } else {
@@ -1784,8 +1790,9 @@ fn cancel_and_add_pastes_the_new_message_into_a_fresh_window_and_it_is_received(
     // The new launch has its own hooks and record.
     let events = Context::agy_events(home.path(), 3);
     fs::create_dir_all(events.parent().unwrap()).unwrap();
-    let fresh = home.path().join("fresh.jsonl");
     let sid = "00000000-0000-4000-8000-000000000011";
+    let fresh = brain(home.path(), sid);
+    fs::create_dir_all(fresh.parent().unwrap()).unwrap();
     fs::copy(&home.transcript, &fresh).unwrap();
     fs::write(&events, hook_said_in(&home, sid, &fresh)).unwrap();
     for _ in 0..14 {
@@ -2714,9 +2721,10 @@ fn a_resumed_chief_is_at_rest_at_once_and_its_queued_message_is_pasted_once() {
     let events = latest_events(&c);
     let mark: Value =
         serde_json::from_str(fs::read_to_string(&events).unwrap().lines().next().unwrap()).unwrap();
+    let at = mark["resumed"]["at"].as_u64().expect("when it was written");
     assert_eq!(
         mark,
-        json!({"event": "Resumed", "resumed": {"conversation": SID, "steps": 2}})
+        json!({"event": "Resumed", "resumed": {"conversation": SID, "steps": 2, "at": at}})
     );
     assert_eq!(
         c.dispatcher.activity(chief).state,
@@ -2752,7 +2760,8 @@ fn a_message_pasted_into_a_resumed_window_that_opened_another_conversation_is_fo
     assert_eq!(copies_of(&pastes, note.id), 1);
     let pasted = pastes.borrow().last().unwrap().clone();
     const OTHER: &str = "00000000-0000-4000-8000-000000000063";
-    let other = home.path().join("other-transcript.jsonl");
+    let other = brain(home.path(), OTHER);
+    fs::create_dir_all(other.parent().unwrap()).unwrap();
     append(
         &other,
         &json!({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT",

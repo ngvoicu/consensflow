@@ -364,8 +364,12 @@ async fn run(
         log.info(&cut);
     }
     // No window survives a restart: what every launch left in the home goes.
-    let swept = cf_harness::sweep_launches(&home.to_string_lossy())
-        .map_err(|failed| StartError::System(failed.to_string()))?;
+    // What an agy launch's hooks said of its turns that could not be kept is written down, and
+    // never stops the start (T-2628, 2).
+    let swept = cf_harness::sweep_launches_noting(&home.to_string_lossy(), &mut |not_kept| {
+        log.warn("an agy launch's turns were not kept", Some(&not_kept));
+    })
+    .map_err(|failed| StartError::System(failed.to_string()))?;
     if swept > 0 {
         log.info(&format!(
             "swept {swept} launch folder{}",

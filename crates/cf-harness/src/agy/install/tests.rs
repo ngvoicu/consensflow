@@ -191,11 +191,16 @@ fn a_resumed_launch_writes_where_it_began_before_any_event() {
     .unwrap();
     let text = fs::read_to_string(&installed.events).unwrap();
     let first: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+    let at = first["resumed"]["at"]
+        .as_u64()
+        .expect("when the mark was written");
+    assert!(at > 0);
     assert_eq!(
         first,
-        json!({"event": "Resumed", "resumed": {"conversation": "c-1", "steps": 186}})
+        json!({"event": "Resumed", "resumed": {"conversation": "c-1", "steps": 186, "at": at}})
     );
-    assert_eq!(text, format!("{}\n", resumed_line(&resumed)));
+    assert_eq!(text.lines().count(), 1, "{text}");
+    let _ = resumed_line;
     assert!(first.get("payload").is_none(), "no payload: no hook's word");
     let fresh = LaunchId::new("22222222-2222-4222-8222-222222222222").unwrap();
     let installed = write(
