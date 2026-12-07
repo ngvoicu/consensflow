@@ -1217,3 +1217,53 @@ fn the_steps_kept_are_one_more_than_the_largest_step() {
     assert_eq!(steps_kept(&env, OK), Some(8));
     assert_eq!(steps_kept(&env, "never-made"), None);
 }
+
+/// A Stop an earlier launch left on disk speaks for no turn of the latest: with a mark deciding
+/// where the window began, only its own launch's Stops end a turn. A person's line in the resumed
+/// window that repeats the words of a line an earlier launch saw stopped is at work until its own
+/// Stop (T-2617).
+#[test]
+fn an_earlier_launchs_stop_does_not_end_a_turn_of_the_marked_launch() {
+    let typed = "Go on.";
+    let text = joined(&[
+        user_row(0, typed),
+        said_row(1, "Going on."),
+        user_row(2, typed),
+        said_row(3, "Going on again."),
+    ]);
+    let earlier = format!("{}{}", invoked(OK, 1), stop(OK, typed));
+    let later = format!("{}{}", mark(OK, 2), invoked(OK, 3));
+    let stopped = format!("{later}{}", stop(OK, typed));
+    for first in [true, false] {
+        let order = |later: &str| -> Vec<String> {
+            let both = [earlier.clone(), later.to_owned()];
+            if first {
+                both.to_vec()
+            } else {
+                both.into_iter().rev().collect()
+            }
+        };
+        let launches = order(&later);
+        let launches: Vec<&str> = launches.iter().map(String::as_str).collect();
+        assert!(
+            read_launches(OK, &text, &launches).in_flight,
+            "{launches:?}"
+        );
+        let launches = order(&stopped);
+        let launches: Vec<&str> = launches.iter().map(String::as_str).collect();
+        assert!(
+            !read_launches(OK, &text, &launches).in_flight,
+            "its own Stop ends it: {launches:?}"
+        );
+    }
+}
+
+/// An empty transcript is no conversation kept: its window opens afresh, never resumed on a
+/// conversation with no step to mark where it began (T-2617).
+#[test]
+fn an_empty_transcript_is_not_kept() {
+    let (_home, env) = home_with(OK, "", "");
+    assert_eq!(transcript_kept(&env, OK), Ok(false));
+    let (_home, env) = home_with(OK, &joined(&[user_row(0, BRIEF)]), "");
+    assert_eq!(transcript_kept(&env, OK), Ok(true));
+}

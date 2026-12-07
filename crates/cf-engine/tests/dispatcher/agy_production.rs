@@ -2644,6 +2644,11 @@ fn a_message_pasted_into_a_resumed_window_that_opened_another_conversation_is_fo
     run(&c, 8);
     assert_eq!(copies_of(&pastes, note.id), 1, "never pasted again");
     assert_eq!(
+        c.message(note.id).state,
+        "delivered",
+        "proven in the conversation it was followed to"
+    );
+    assert_eq!(
         c.dispatcher.activity(chief).state,
         cf_engine::ActivityState::Idle
     );

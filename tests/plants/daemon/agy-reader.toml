@@ -1060,3 +1060,39 @@ find = '''        transcript_kept(&*self.services.records, Harness::Agy, session
 replace = '''        let _ = (transcript_kept, session);
         Box::pin(async { Some(true) })
 '''
+
+[[plant]]
+name = "agy reader: a late hook of a forgotten launch makes its folder again"
+meant = "a_late_hook_of_a_forgotten_launch_makes_nothing_again"
+runs = ["agy-hook"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/hook_capture.rs"
+find = '''    if !file.parent().is_some_and(Path::is_dir) {
+        return;
+    }
+'''
+replace = '''
+'''
+
+[[plant]]
+name = "agy reader: an earlier launch's Stop ends a turn of the marked launch"
+meant = "an_earlier_launchs_stop_does_not_end_a_turn_of_the_marked_launch"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''    if let Some((_, launches)) = &marked {
+        stops.retain('''
+replace = '''    if let Some((_, launches)) = &marked.filter(|_| false) {
+        stops.retain('''
+
+[[plant]]
+name = "agy reader: an empty transcript is kept and resumed"
+meant = "an_empty_transcript_is_not_kept"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''        .is_some_and(|file| std::fs::metadata(file).is_ok_and(|kept| kept.len() > 0)))'''
+replace = '''        .is_some_and(|file| std::fs::metadata(file).is_ok()))'''

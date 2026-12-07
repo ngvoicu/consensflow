@@ -86,9 +86,11 @@ pub(crate) fn steps_kept(env: &Env, session: &str) -> Option<u64> {
 }
 
 /// Whether agy kept a transcript of conversation `session`: where a hook said it is, or where
-/// agy keeps it under the home `env` names.
+/// agy keeps it under the home `env` names. An empty one is none: a window resumed on it would
+/// have no step to mark where it began (T-2617).
 pub(crate) fn transcript_kept(env: &Env, session: &str) -> Result<bool, String> {
-    Ok(transcript(session, env)?.is_some())
+    Ok(transcript(session, env)?
+        .is_some_and(|file| std::fs::metadata(file).is_ok_and(|kept| kept.len() > 0)))
 }
 
 /// The words an Escape leaves as an error step.
@@ -132,16 +134,18 @@ fn hook_payloads(env: &Env) -> Vec<(String, Value, String)> {
 }
 
 /// Where a resumed launch began, as its events file's first line says (`install::resumed_line`):
-/// the conversation, and one more than the largest step its transcript held.
+/// the conversation, and one more than the largest step its transcript held; and the launch
+/// whose events file holds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Mark {
     conversation: String,
     steps: u64,
+    launch: String,
 }
 
 /// The mark `event` is, where it is one. It has no payload: no reader of the hooks' word takes
 /// it for agy's.
-fn mark_of(event: &Value) -> Option<Mark> {
+fn mark_of(event: &Value, launch: &str) -> Option<Mark> {
     if event.get("event").and_then(Value::as_str) != Some(RESUMED) {
         return None;
     }
@@ -149,6 +153,7 @@ fn mark_of(event: &Value) -> Option<Mark> {
     Some(Mark {
         conversation: resumed.get("conversation")?.as_str()?.to_owned(),
         steps: resumed.get("steps")?.as_u64()?,
+        launch: launch.to_owned(),
     })
 }
 
@@ -176,7 +181,7 @@ fn launch_events(env: &Env) -> (Vec<(String, Value, String)>, Vec<Mark>) {
             let Ok(event) = serde_json::from_str::<Value>(line) else {
                 continue;
             };
-            if let Some(mark) = mark_of(&event) {
+            if let Some(mark) = mark_of(&event, &launch_name) {
                 marks.push(mark);
                 continue;
             }
@@ -272,21 +277,37 @@ struct StopSeen {
 /// step they saw begin ([`seen_from`]).
 fn hooks(session: &str, env: &Env) -> Hooks {
     let (payloads, marks) = launch_events(env);
-    Hooks {
-        seen_from: marked_from(&marks, session).or_else(|| seen_from(&payloads, session)),
-        stops: stops(payloads, session),
+    let marked = marked_from(&marks, session);
+    let seen_from = match &marked {
+        Some((steps, _)) => Some(*steps),
+        None => seen_from(&payloads, session),
+    };
+    let mut stops = stops(payloads, session);
+    // Where a mark decides, only the Stops of the launch that holds it speak: one an earlier
+    // launch left on disk ended a turn of history, never one of this window's (T-2617).
+    if let Some((_, launches)) = &marked {
+        stops.retain(|stop| {
+            stop.id
+                .rsplit_once(':')
+                .is_some_and(|(launch, _)| launches.contains(&launch))
+        });
     }
+    Hooks { stops, seen_from }
 }
 
 /// The first step of conversation `session` the latest launch on disk began at: the largest
-/// mark of it (T-2606). An earlier launch's turns are history, though its folder is still on
-/// disk: a window speaks only for the turns that began in it. None where no launch marked it.
-fn marked_from(marks: &[Mark], session: &str) -> Option<u64> {
-    marks
-        .iter()
-        .filter(|mark| mark.conversation == session)
-        .map(|mark| mark.steps)
-        .max()
+/// mark of it (T-2606), with the launches that hold it. An earlier launch's turns are history,
+/// though its folder is still on disk: a window speaks only for the turns that began in it.
+/// None where no launch marked it.
+fn marked_from<'a>(marks: &'a [Mark], session: &str) -> Option<(u64, Vec<&'a str>)> {
+    let ours = marks.iter().filter(|mark| mark.conversation == session);
+    let latest = ours.clone().map(|mark| mark.steps).max()?;
+    Some((
+        latest,
+        ours.filter(|mark| mark.steps == latest)
+            .map(|mark| mark.launch.as_str())
+            .collect(),
+    ))
 }
 
 /// What the hooks on disk say of one conversation.
@@ -719,8 +740,8 @@ struct Turn {
     /// Which turn of that message it is: the n-th of one message ends on the n-th Stop that
     /// names it.
     ordinal: usize,
-    /// The window's opening exchange (the constant `-i` prompt and agy's reply): no item of it
-    /// is kept.
+    /// The opening exchange of a conversation made before 3.0.7-alpha.25
+    /// ([`OPENING_OF_EARLIER_BUILDS`] and agy's reply): no item of it is kept.
     opening: bool,
     from: usize,
     last_call: Option<Arc<LastCall>>,

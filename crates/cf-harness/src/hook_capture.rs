@@ -50,8 +50,12 @@ pub fn event_hook(
 /// agy's working folder made again where it went with an earlier launch (T-2585), for an event
 /// whose payload has a `cwd`, before the line is written. The launches' folder is the events
 /// file's own grandparent (`<config root>/integrations/agy/<launch>/events.jsonl`), so the hook
-/// asks no environment.
+/// asks no environment. Only while the hook's own launch's folder is there: a hook that runs
+/// late, after its window closed and its folder went, makes nothing again (T-2617).
 fn mend(file: &Path, payload: &str) {
+    if !file.parent().is_some_and(Path::is_dir) {
+        return;
+    }
     let Ok(payload) = serde_json::from_str::<Value>(payload.trim()) else {
         return;
     };

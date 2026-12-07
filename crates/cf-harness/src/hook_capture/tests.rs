@@ -202,3 +202,18 @@ fn a_launch_folder_that_is_a_link_is_not_walked_through() {
     );
     assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
 }
+
+/// A hook that runs late, after its window closed and its launch's folder went, makes nothing
+/// again: not its own launch's working folder, nor the events file there. A launch forgotten
+/// stays forgotten (T-2617).
+#[test]
+fn a_late_hook_of_a_forgotten_launch_makes_nothing_again() {
+    let launches = Launches::new();
+    fs::remove_dir(launches.folder().join(THIS_LAUNCH)).unwrap();
+    let before = tree(launches.root.path());
+    let own = launches.folder().join(THIS_LAUNCH).join("role");
+    hooked(&launches.events(), "Stop", &own);
+    let lost = launches.folder().join(LAUNCH).join("role");
+    hooked(&launches.events(), "Stop", &lost);
+    assert_eq!(tree(launches.root.path()), before, "nothing is made");
+}
