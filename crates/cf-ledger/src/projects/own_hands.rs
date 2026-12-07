@@ -23,6 +23,9 @@ pub(crate) fn set_own_hands(
 ) -> Result<ProjectView, LedgerError> {
     store.write(|store| {
         let from = store.project_row(id)?.own_hands == 1;
+        // How the chief works is the chief's: with none, even a write that changes nothing is
+        // refused, and nothing is written (leads step 23b).
+        crate::actor::require_chief(store, id, "Do with your own hands needs a chief")?;
         if from != on {
             let at = store.at();
             store.db.execute(

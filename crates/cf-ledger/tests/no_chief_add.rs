@@ -536,3 +536,372 @@ fn a_member_whose_model_is_called_chief_never_takes_the_chiefs_handle() {
         .expect("the chief's handle is free");
     assert_eq!(seat.handle, "chief");
 }
+
+/// T-2615 Finding 7 (leads step 23b): how the chief works is the chief's, so a write of it in a
+/// project with no chief is refused `no-chief`, even one that changes nothing, and nothing is
+/// written: no row, no event. The value is checked first, and an unknown project is refused as
+/// it always was. A chief added with no mode leaves the project's as it is; one given a mode takes
+/// it in the same write; with a seat, a write goes through.
+#[test]
+fn mode_writes_require_a_chief_even_if_the_value_is_unchanged() {
+    let (mut ledger, _dir) = ledger();
+    let project = opened(
+        &mut ledger,
+        "app",
+        None,
+        vec![lead("the site")],
+        Vec::new(),
+        false,
+    );
+    let before = rows(&ledger, "project");
+    let events_before = events(&ledger, project);
+    for on in [false, true] {
+        let (refused, words) = code(ledger.set_own_hands(project, on));
+        assert_eq!(
+            (refused, words.as_str()),
+            (Some("no-chief"), "Do with your own hands needs a chief"),
+            "on={on}"
+        );
+    }
+    assert_eq!(rows(&ledger, "project"), before, "nothing written");
+    assert_eq!(events(&ledger, project), events_before, "nothing logged");
+    assert_eq!(
+        code(ledger.set_own_hands(project + 100, true)).0,
+        Some("unknown-project")
+    );
+    assert_eq!(
+        cf_ledger::parse_own_hands(Some(&json!("yes")))
+            .err()
+            .and_then(|refused| refused.code()),
+        Some("invalid-own-hands")
+    );
+
+    let added = ledger.add_chief(project, &chief(), None).expect("a chief");
+    let view = ledger.project(project).expect("read").expect("there");
+    assert!(
+        !view.own_hands,
+        "a chief added with no mode works through its staff"
+    );
+    ledger
+        .set_own_hands(project, true)
+        .expect("with a seat, the write goes through");
+    assert!(
+        ledger
+            .project(project)
+            .expect("read")
+            .expect("there")
+            .own_hands
+    );
+    assert_eq!(added.role, "chief");
+
+    let other = opened(
+        &mut ledger,
+        "api",
+        None,
+        vec![lead("the api")],
+        Vec::new(),
+        false,
+    );
+    ledger
+        .add_chief(other, &chief(), Some(true))
+        .expect("a chief that works itself");
+    assert!(
+        ledger
+            .project(other)
+            .expect("read")
+            .expect("there")
+            .own_hands
+    );
+    let third = opened(
+        &mut ledger,
+        "web",
+        None,
+        vec![lead("the web")],
+        Vec::new(),
+        false,
+    );
+    ledger
+        .add_chief(third, &chief(), Some(false))
+        .expect("a chief that does not");
+    assert!(
+        !ledger
+            .project(third)
+            .expect("read")
+            .expect("there")
+            .own_hands
+    );
+}
+
+/// For you (leads step 23b): the person's unread list is the notes still queued for them, the
+/// questions put to them that still need an answer (queued or read, with no answer that stands,
+/// asked from a window that is still there), and a lead's feature result still queued for them,
+/// kept after a chief is added. An ordinary task's result, a question gated between agents, one
+/// answered, one whose window closed and a result read are not in it. Any other participant's
+/// unread list is its queued notes, as before. The count and the rows are one predicate.
+#[test]
+fn for_you_keeps_open_human_questions_and_earlier_feature_results() {
+    let (mut ledger, _dir) = ledger();
+    let before = a_project_of_leads_at_work(&mut ledger);
+    let human = id(&ledger, before.project, "human");
+    let unread = |ledger: &Ledger, who: i64| {
+        let latest = ledger.latest_messages(who, true).expect("unread");
+        let ids: Vec<i64> = latest.messages.iter().map(|m| m.id).collect();
+        assert_eq!(latest.shown, ids.len());
+        (ids, latest.total)
+    };
+    let result = ledger
+        .inbox(human, 100)
+        .expect("the person's")
+        .into_iter()
+        .find(|m| m.kind == "result" && m.task_number == Some(before.finished))
+        .expect("lead-2's result")
+        .id;
+    let note = ledger
+        .note(
+            before.project,
+            &cf_ledger::NewNote {
+                from: Some(LEAD.into()),
+                to: "human".into(),
+                body: "FYI".into(),
+                task: None,
+            },
+        )
+        .expect("a note to the person")
+        .id;
+    assert_eq!(
+        unread(&ledger, human),
+        (vec![note, before.question, result], 3),
+        "the note, the open question and the lead's feature result"
+    );
+    // Read, and still to be answered.
+    ledger.mark_read(before.question).expect("read on the page");
+    ledger.mark_read(note).expect("the note read");
+    assert_eq!(unread(&ledger, human), (vec![before.question, result], 2));
+
+    // A chief added keeps both with the person; the chief's list has neither.
+    let chief_id = ledger
+        .add_chief(before.project, &chief(), None)
+        .expect("a chief")
+        .id;
+    assert_eq!(unread(&ledger, human), (vec![before.question, result], 2));
+    assert!(unread(&ledger, chief_id).0.is_empty());
+
+    // A lead's next result goes to the chief now; a lead's unread list stays its notes.
+    let lead_id = id(&ledger, before.project, LEAD);
+    for who in [lead_id, chief_id] {
+        assert!(
+            unread(&ledger, who).0.iter().all(|m| ledger
+                .message(*m)
+                .expect("read")
+                .expect("there")
+                .kind
+                == "note"),
+            "@{who}: notes only"
+        );
+    }
+
+    // Answered: it leaves the list. The result stays until it is read.
+    ledger
+        .answer(before.question, human, Some(&json!("The api's")), None)
+        .expect("the person answers");
+    assert_eq!(unread(&ledger, human), (vec![result], 1));
+    ledger.mark_read(result).expect("the result read");
+    assert_eq!(unread(&ledger, human), (Vec::new(), 0));
+
+    // The full history is as it was: everything but what waits at the gate.
+    let full = ledger.latest_messages(human, false).expect("history");
+    assert!(full.messages.iter().all(|m| m.state != "gated"));
+    assert!(full
+        .messages
+        .iter()
+        .any(|m| m.id == before.question || m.id == result));
+}
+
+/// An ordinary task's result to the person, a question gated between agents, and a question
+/// whose asking window was closed by a restart are no For you item; two long questions over a
+/// frame count both and show the one that fits.
+#[test]
+fn for_you_leaves_out_ordinary_results_gated_and_closed_questions_and_counts_what_it_cuts() {
+    let (mut ledger, _dir) = ledger();
+    let before = a_project_of_leads_at_work(&mut ledger);
+    let human = id(&ledger, before.project, "human");
+    let unread = |ledger: &Ledger| {
+        let latest = ledger.latest_messages(human, true).expect("unread");
+        (
+            latest.messages.iter().map(|m| m.id).collect::<Vec<_>>(),
+            latest.total,
+            latest.shown,
+        )
+    };
+    let result = ledger
+        .inbox(human, 100)
+        .expect("the person's")
+        .into_iter()
+        .find(|m| m.kind == "result")
+        .expect("lead-2's result")
+        .id;
+    ledger.mark_read(result).expect("read");
+    // The person's own task finished: its result is an ordinary one, on the board's path.
+    let humans: i64 = ledger
+        .sqlite()
+        .query_row(
+            "SELECT number FROM task WHERE project_id = ? AND body = 'Review the docs'",
+            [before.project],
+            |row| row.get(0),
+        )
+        .expect("the person's task");
+    ledger
+        .answer(before.question, human, Some(&json!("These")), None)
+        .expect("answered");
+    let ordinary = ledger
+        .record_result(before.project, humans, "Reviewed")
+        .expect("its result")
+        .message
+        .expect("to the person");
+    assert_eq!(
+        (ordinary.kind.as_str(), ordinary.recipient.as_str()),
+        ("result", "human")
+    );
+    assert_eq!(
+        unread(&ledger),
+        (Vec::new(), 0, 0),
+        "an ordinary result is no For you item"
+    );
+
+    // The worker of a lead's task whose brief still waits at the gate holds no task: what it
+    // asks goes to the person, bound to no task. Two long ones over one frame: both counted,
+    // the newest shown.
+    let session: String = ledger
+        .sqlite()
+        .query_row(
+            "SELECT p.handle FROM task t JOIN participant p ON p.id = t.assignee_id
+              WHERE t.project_id = ? AND t.body = 'The header'",
+            [before.project],
+            |row| row.get(0),
+        )
+        .expect("the worker's session");
+    let long = "q".repeat(300_000);
+    let mut asked = Vec::new();
+    for _ in 0..2 {
+        let question = ledger
+            .ask_to(
+                before.project,
+                &NewQuestion {
+                    from: Some(session.clone()),
+                    body: Some(long.clone()),
+                    ..NewQuestion::default()
+                },
+                &QuestionTo::TaskGiver,
+            )
+            .expect("the worker asks");
+        assert_eq!(
+            (question.recipient.as_str(), question.task_number),
+            ("human", None),
+            "taskless, to the person"
+        );
+        asked.push(question.id);
+    }
+    assert_eq!(
+        unread(&ledger),
+        (vec![asked[1]], 2, 1),
+        "both counted, the newest shown"
+    );
+    for question in &asked {
+        ledger
+            .answer(*question, human, Some(&json!("Later")), None)
+            .expect("answered");
+    }
+    assert_eq!(unread(&ledger), (Vec::new(), 0, 0));
+
+    // A restart closes the windows' questions: no answer box is left for one.
+    let late = ledger
+        .ask_to(
+            before.project,
+            &NewQuestion {
+                from: Some(session.clone()),
+                body: Some("Still there?".into()),
+                ..NewQuestion::default()
+            },
+            &QuestionTo::TaskGiver,
+        )
+        .expect("asked")
+        .id;
+    assert_eq!(unread(&ledger), (vec![late], 1, 1));
+    ledger.begin_question_engine();
+    ledger.close_questions_of_ended_engine().expect("closed");
+    let (left, total, shown) = unread(&ledger);
+    assert_eq!(
+        (total, shown),
+        (3, 3),
+        "the notes of the answers it returned"
+    );
+    for id in left {
+        let message = ledger.message(id).expect("read").expect("there");
+        assert_eq!(
+            message.kind, "note",
+            "restart-closed: no question is left to answer"
+        );
+    }
+    assert_eq!(
+        code(ledger.answer(late, human, Some(&json!("Yes")), None)).0,
+        Some("question-window-closed"),
+        "and the ledger agrees"
+    );
+    for id in unread(&ledger).0 {
+        ledger.mark_read(id).expect("read");
+    }
+
+    // Its brief passed on, a question it puts to its lead waits at the gate: the person's to
+    // pass on, never theirs to answer.
+    let brief: i64 = ledger
+        .sqlite()
+        .query_row(
+            "SELECT m.id FROM message m JOIN task t ON t.id = m.task_id
+              WHERE t.project_id = ? AND t.body = 'The header' AND m.state = 'gated'",
+            [before.project],
+            |row| row.get(0),
+        )
+        .expect("the worker's held brief");
+    ledger.approve_message(brief, "human").expect("passed on");
+    ledger.begin_delivery(brief).expect("begins");
+    ledger
+        .confirm_delivery(brief, Some(&json!({ "item": "i-2" })))
+        .expect("confirmed");
+    let held = ledger
+        .ask_to(
+            before.project,
+            &NewQuestion {
+                from: Some(session.clone()),
+                body: Some("Which header?".into()),
+                ..NewQuestion::default()
+            },
+            &QuestionTo::TaskGiver,
+        )
+        .expect("asked");
+    assert_eq!(
+        (held.recipient.as_str(), held.state.as_str()),
+        (LEAD, "gated"),
+        "to its lead, held for the person"
+    );
+    assert_eq!(unread(&ledger).1, 0, "a gated question is no answer box");
+    // Passed on, it is queued for its lead: a lead answers in its window, and its unread list
+    // stays the notes queued for it.
+    ledger.approve_message(held.id, "human").expect("passed on");
+    let lead = id(&ledger, before.project, LEAD);
+    let leads = ledger
+        .latest_messages(lead, true)
+        .expect("the lead's unread");
+    assert!(
+        leads.messages.iter().all(|m| m.kind == "note"),
+        "{:?}",
+        leads
+            .messages
+            .iter()
+            .map(|m| (m.id, &m.kind))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        leads.total,
+        i64::try_from(leads.messages.len()).expect("a count")
+    );
+}

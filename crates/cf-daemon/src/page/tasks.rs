@@ -3,6 +3,8 @@
 //! its worker said last, resumed, and the finished ones taken off the board.
 
 use cf_base::js;
+use cf_engine::require_open;
+use cf_ledger::model::{parse_text, MAX_BODY};
 use cf_ledger::RESUME_WORDS;
 use serde_json::Value;
 
@@ -76,6 +78,22 @@ pub(super) async fn finish(page: &Page, body: Body<'_>) -> Result<Fields, Said> 
     fields.insert("jobs".to_owned(), finished.jobs.into());
     fields.insert("agents".to_owned(), finished.agents.into());
     Ok(fields)
+}
+
+/// `feature.reopen`: `{ project, task, words }` (leads step 23b, Send back): a finished feature
+/// back to its owner, the person's words its defect; a task that is no feature is the ledger's to
+/// refuse before anything moves. Words that are no text, blank or longer than a message, and a
+/// closed project, are refused.
+pub(super) async fn send_back(page: &Page, body: Body<'_>) -> Result<Fields, Said> {
+    let project = body.whole("project")?;
+    let number = body.whole("task")?;
+    let words = parse_text(body.get("words"), "words", MAX_BODY)?;
+    let mut ledger = page.ledger.borrow_mut();
+    if let Some(found) = ledger.project(project)? {
+        require_open(&found)?;
+    }
+    let moved = ledger.send_back_feature(project, number, HUMAN, &words)?;
+    one("task", moved.task)
 }
 
 /// `task.resume`: the human resumes without writing to the agent: the words

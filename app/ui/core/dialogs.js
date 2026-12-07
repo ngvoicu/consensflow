@@ -11,6 +11,7 @@ import {
 } from './board.js'
 import { harnessesOf } from './computer-use.js'
 import { LATER } from './lead-steps.js'
+import { chiefless } from './leads.js'
 import { harnessOf, modelOf, modelOptionText } from './model-option.js'
 import { holdEnter, ProjectSections } from './project-sections.js'
 import {
@@ -1278,8 +1279,14 @@ export class NewProjectDialog {
         // Before there is a project, the folder picked is what computer use is read for.
         scope: () => (dialog.open ? { directory: this.#form.elements.directory.value } : null),
       },
-      // The first leads, picked in the lead's dialog and kept here until the project starts.
-      { draft: (opened) => page.leads.draft(opened) },
+      // The first leads, picked in the lead's dialog and kept here until the project starts;
+      // Computer use is drawn again for their harnesses as they change.
+      {
+        draft: (opened) => page.leads.draft(opened),
+        changed: () => {
+          if (this.#sections !== undefined) this.#drawComputerUse()
+        },
+      },
     )
     this.#page = page
     // One set of reads for the dialog: the chief's picker and the members' share them.
@@ -1297,14 +1304,10 @@ export class NewProjectDialog {
     )
     // Computer use is shown for the harnesses the chief and the staff run on, as they are picked.
     this.#form.elements.chiefHarness.addEventListener('change', () => this.#drawComputerUse())
-    // Who coordinates: a chief, leads, or both (LEAD-02). The chief's pick shows where there is
-    // a chief, the Leads section where there are leads, under it: both answer the setup's choice.
-    // Both are step 13b's (`lead-steps.js`): until then New project makes a chief alone.
-    if (LATER.leadsSettings) {
-      dialog.querySelector('.chief-pick').after(dialog.querySelector('.leads-section'))
-    } else {
-      dialog.querySelector('.setup-pick').remove()
-    }
+    // Who coordinates: a chief, leads, or both (LEAD-02, step 23b). The chief's pick shows where
+    // there is a chief, the Leads section where there are leads, under it: both answer the
+    // setup's choice. A chief alone is the project as it always started.
+    dialog.querySelector('.chief-pick').after(dialog.querySelector('.leads-section'))
     for (const radio of this.#form.querySelectorAll('[name="setup"]')) {
       radio.addEventListener('change', () => this.#drawSetup())
     }
@@ -1361,13 +1364,20 @@ export class NewProjectDialog {
     pick.hidden = setup === 'leads'
     pick.disabled = setup === 'leads'
     this.#sections.leads.setup(setup)
+    // What only a chief has is off with none, what was set in it kept for a setup with one.
+    this.#sections.chiefSeat(setup !== 'leads', 'Only a chief has this: this setup has no chief.')
     this.#drawComputerUse()
   }
 
-  /** Computer use, drawn for the harnesses of the chief picked and of the members picked. */
+  /**
+   * Computer use, drawn for the harnesses of the chief picked, of the first leads drafted where
+   * the setup has leads, and of the members picked.
+   */
   #drawComputerUse() {
+    const setup = this.#setup
     const kinds = [
-      this.#setup === 'leads' ? '' : this.#form.elements.chiefHarness.value,
+      setup === 'leads' ? '' : this.#form.elements.chiefHarness.value,
+      ...(setup === 'solo' ? [] : this.#sections.leads.values().map((lead) => lead.harness)),
       ...this.#draft.map((member) => member.harness),
     ]
     this.#sections.computerUse.draw(new Set(kinds.filter(Boolean)))
@@ -1434,14 +1444,17 @@ export class NewProjectDialog {
     }
     // Its first leads, made in the same write as its chief (LEAD-02): said only where there are.
     if (setup !== 'solo' && leads.length > 0) body.leads = leads
-    if (wakeUp !== null) body.wakeUp = wakeUp
-    if (specs !== null) body.specs = specs
+    // What only a chief has is said only where the setup has a chief: what was set while one was
+    // picked stays in the dialog, and goes nowhere with leads alone.
+    const chief = setup !== 'leads'
+    if (chief && wakeUp !== null) body.wakeUp = wakeUp
+    if (chief && specs !== null) body.specs = specs
     if (rules !== null) body.rules = rules
     // Always said, null for the harness's own point: a request that says nothing starts on the default.
     body.compaction = compaction
     if (advisorTool) body.advisorTool = true
     if (promptSuggestion) body.promptSuggestion = true
-    if (ownHands) body.ownHands = true
+    if (chief && ownHands) body.ownHands = true
     this.#say('')
     let refused = null
     try {
@@ -1959,6 +1972,8 @@ export class SwitchChiefDialog {
  * while the human is still on that project, and it takes the board of no other.
  */
 export class ProjectSettingsDialog {
+  /** Its sections, for what only a chief has. */
+  #chiefSections
   #dialog
   #form
   #slots
@@ -2067,6 +2082,7 @@ export class ProjectSettingsDialog {
       },
     )
     this.#leads = sections.leads
+    this.#chiefSections = sections
     // Who coordinates comes before the staff they give work to, as in New project.
     if (LATER.leadsSettings) {
       dialog.querySelector('.staff-section').before(dialog.querySelector('.leads-section'))
@@ -2233,6 +2249,7 @@ export class ProjectSettingsDialog {
     this.#ownHands.show(board.project)
     this.#computerUse.show(computerUse)
     this.#leads.show(board)
+    this.#drawChiefSeat(board)
     this.#draw()
     this.#specs.draw(board.project, true)
     this.#dialog.showModal()
@@ -2292,7 +2309,20 @@ export class ProjectSettingsDialog {
     this.#board = board
     this.#ownHands.update(board.project)
     this.#leads.show(board)
+    this.#drawChiefSeat(board)
     this.#draw()
+  }
+
+  /**
+   * What only a chief has, on where the project has a chief's seat, its window open or not, and
+   * off, saying why, where it has none: a chief added turns them on as the board says so.
+   */
+  #drawChiefSeat(board) {
+    // A project is made with a chief or a lead: with leads, the chief's seat is there or not.
+    this.#chiefSections.chiefSeat(
+      !chiefless(board),
+      'Only a chief has this: this project has no chief. Add one from its place on the board.',
+    )
   }
 
   /**

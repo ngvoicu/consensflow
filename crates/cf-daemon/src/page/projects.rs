@@ -12,6 +12,7 @@ use serde_json::{json, Map, Value};
 
 use super::body::{one, Body, Fields, Said};
 use super::chief::chief_asked;
+use super::leads::lead_asked;
 use super::staff::picked_member;
 use super::Page;
 
@@ -21,7 +22,12 @@ pub(super) async fn list(page: &Page) -> Result<Fields, Said> {
     one("projects", projects)
 }
 
-/// `project.open`: the chief on the harness, model and effort given (`chief_asked`); the
+/// The fields of the chief's picker in a New project body.
+const CHIEF_PICK: [&str; 4] = ["harness", "model", "effort", "read"];
+
+/// `project.open`: the chief on the harness, model and effort given (`chief_asked`), where the
+/// body names one; the leads given (`leads`, each as `lead.add` takes one: `lead_asked`), none
+/// to three, at least one of the two (the ledger's `no-coordinator`); the
 /// staff given, each member a harness, a model its harness lists, an effort and a tier, as
 /// Add member takes one, else the last staff, but its members on a harness not installed
 /// here. The gate, the wake-up calls
@@ -39,7 +45,25 @@ pub(super) async fn open(page: &Page, body: Body<'_>) -> Result<Fields, Said> {
         None | Some(Value::Null) => json!(basename(directory)?),
         Some(name) => name.clone(),
     };
-    let chief = chief_asked(page, body, false).await?;
+    // The chief's flat picker: a body that names any of it asks for a chief, and its pick is
+    // checked whole, so a harness with no model is refused, never read as a project of leads;
+    // one that names none of it asks for none (leads step 23b).
+    let chief = if CHIEF_PICK.iter().any(|key| body.get(key).is_some()) {
+        Some(chief_asked(page, body, false).await?)
+    } else {
+        None
+    };
+    let leads = match body.get("leads") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(rows)) => {
+            let mut leads = Vec::with_capacity(rows.len());
+            for row in rows {
+                leads.push(lead_asked(page, Body::new(row)).await?);
+            }
+            leads
+        }
+        Some(other) => return Err(Said(format!("leads is a list of leads, not {other}"))),
+    };
     let staff = match body.get("staff") {
         None => last_staff(page)?,
         Some(Value::Array(members)) => {
@@ -92,15 +116,37 @@ pub(super) async fn open(page: &Page, body: Body<'_>) -> Result<Fields, Said> {
         request.insert("directory".to_owned(), directory.clone());
     }
     request.insert("name".to_owned(), name);
-    request.insert(
-        "chief".to_owned(),
-        json!({
-            "harness": chief.harness,
-            "model": chief.model,
-            "effort": chief.effort,
-            "modelName": chief.model_name,
-        }),
-    );
+    if let Some(chief) = &chief {
+        request.insert(
+            "chief".to_owned(),
+            json!({
+                "harness": chief.harness,
+                "model": chief.model,
+                "effort": chief.effort,
+                "modelName": chief.model_name,
+            }),
+        );
+    }
+    // Each lead as it was checked, in the order given: the one request the engine checks and
+    // the ledger writes from, so the project is made whole or not at all.
+    if !leads.is_empty() {
+        request.insert(
+            "leads".to_owned(),
+            leads
+                .iter()
+                .map(|lead| {
+                    json!({
+                        "harness": lead.harness,
+                        "model": lead.model,
+                        "effort": lead.effort,
+                        "modelName": lead.model_name,
+                        "scope": lead.scope,
+                        "ownHands": lead.own_hands,
+                    })
+                })
+                .collect(),
+        );
+    }
     for key in [
         "gate",
         "wakeUp",
@@ -296,7 +342,8 @@ pub(super) async fn prompt_suggestion(page: &Page, body: Body<'_>) -> Result<Fie
     one("project", project)
 }
 
-/// Only the person's page can switch how the chief works.
+/// Only the person's page can switch how the chief works; with no chief, even to what it is,
+/// it is refused `no-chief` (the ledger's).
 pub(super) async fn own_hands(page: &Page, body: Body<'_>) -> Result<Fields, Said> {
     let on = cf_ledger::parse_own_hands(body.get("ownHands"))?;
     let project = page

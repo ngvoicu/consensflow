@@ -780,7 +780,8 @@ function render() {
   const project = state.board?.project ?? null
   projectTitle.textContent = project?.name ?? 'No project'
   projectDirectory.textContent = project?.directory ?? ''
-  // What For you lists for the human: their unread notes, shown or not.
+  // What For you lists for the human, shown or not: their unread notes, the questions put to them
+  // still to answer and a lead's feature results still to read (LEAD-36).
   const waiting = state.inbox.total
   inboxButton.textContent = waiting === 0 ? 'Inbox' : `Inbox (${waiting})`
   inboxButton.dataset.waiting = String(waiting > 0)

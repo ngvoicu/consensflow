@@ -1,0 +1,74 @@
+# Leads step 23b (T-2625, `[LEAD-36]`): no chief on the page. New project opens a chief, its
+# leads, or both in one write, each lead checked against the listing its picker showed; `chief.add`,
+# `feature.reopen` and `question.answer` reach the real page bridge; For you lists the person's
+# open questions and a lead's earlier feature results; how the chief works is refused with no
+# chief. Each plant is a bug the test it names was written for.
+#
+# Every name holds `leads 23b page`, so `cargo xtask plants daemon "leads 23b page"` runs them.
+
+[[plant]]
+name = "leads 23b page: New project drops its initial leads"
+meant = "open_preserves_solo_and_builds_the_requested_coordinators_atomically"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "page::tests::no_chief_page::"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/page/projects.rs"
+find = "    if !leads.is_empty() {\n        request.insert(\n            \"leads\".to_owned(),\n"
+replace = "    if leads.is_empty() {\n        request.insert(\n            \"leads\".to_owned(),\n"
+
+[[plant]]
+name = "leads 23b page: an initial lead is checked against the newest listing, not its read"
+meant = "initial_leads_and_an_added_chief_are_checked_against_the_read_they_were_shown"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "page::tests::no_chief_page::"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/page/projects.rs"
+find = "                leads.push(lead_asked(page, Body::new(row)).await?);\n"
+replace = "                let mut row = row.clone();\n                if let Some(fields) = row.as_object_mut() {\n                    fields.remove(\"read\");\n                }\n                leads.push(lead_asked(page, Body::new(&row)).await?);\n"
+
+[[plant]]
+name = "leads 23b page: Send back reopens a task that is no feature"
+meant = "human_can_reopen_only_a_feature_and_the_owner_receives_the_defect"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "page::tests::no_chief_page::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/finishing.rs"
+find = "        let task = store.task_row(project_id, number)?;\n        if !crate::features::is_feature(store, task.id)? {\n"
+replace = "        let task = store.task_row(project_id, number)?;\n        if !crate::features::is_feature(store, task.id)? && false {\n"
+
+[[plant]]
+name = "leads 23b page: the person answering is the message's project's, not the one named"
+meant = "human_answers_its_own_question_through_the_page_into_the_asking_window"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "page::tests::no_chief_page::"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/page/messages.rs"
+find = "    let found = ledger.project(project)?.ok_or_else(missing)?;\n"
+replace = "    let asked_in = ledger.message(id)?.map_or(project, |message| message.project_id);\n    let found = ledger.project(asked_in)?.ok_or_else(missing)?;\n"
+[[plant.edit]]
+file = "crates/cf-daemon/src/page/messages.rs"
+find = "        .filter(|message| message.kind == \"question\" && message.project_id == project)\n"
+replace = "        .filter(|message| message.kind == \"question\" && message.project_id == found.id)\n"
+
+[[plant]]
+name = "leads 23b page: For you keeps a question that has its answer"
+meant = "for_you_keeps_open_human_questions_and_earlier_feature_results"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "no_chief_add"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/page_reads.rs"
+find = "              AND ((m.kind = 'question' AND m.state IN ('queued', 'read') AND NOT {standing}\n"
+replace = "              AND ((m.kind = 'question' AND m.state IN ('queued', 'read') AND {standing} IS NOT NULL\n"
+
+[[plant]]
+name = "leads 23b page: For you shows the person's questions to every participant"
+meant = "for_you_leaves_out_ordinary_results_gated_and_closed_questions_and_counts_what_it_cuts"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "no_chief_add"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/page_reads.rs"
+find = "          OR (EXISTS (SELECT 1 FROM participant hu WHERE hu.id = m.recipient_id AND hu.role = 'human')\n"
+replace = "          OR (EXISTS (SELECT 1 FROM participant hu WHERE hu.id = m.recipient_id)\n"
+
+[[plant]]
+name = "leads 23b page: how the chief works is written with no chief"
+meant = "mode_writes_require_a_chief_even_if_the_value_is_unchanged"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "no_chief_add"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/projects/own_hands.rs"
+find = "        crate::actor::require_chief(store, id, \"Do with your own hands needs a chief\")?;\n"
+replace = ""

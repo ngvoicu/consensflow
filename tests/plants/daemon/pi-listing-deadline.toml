@@ -12,10 +12,10 @@ runs = ["pi-listing-deadline"]
 
 [[plant.edit]]
 file = "crates/cf-proto/src/page.rs"
-find = '''| "backup.add" | "backup.change" | "lead.add" => {
+find = '''| "backup.add" | "backup.change" | "lead.add" | "chief.add" => {
             Some(crate::models::PAGE_MODEL_REQUEST_TIMEOUT_MS)
         }'''
-replace = '''| "backup.add" | "backup.change" | "lead.add" => None,'''
+replace = '''| "backup.add" | "backup.change" | "lead.add" | "chief.add" => None,'''
 
 [[plant]]
 name = "pi listing deadline: the outer wait ends at the adapter timeout"

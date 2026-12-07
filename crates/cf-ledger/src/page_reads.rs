@@ -441,32 +441,80 @@ fn first_fit<T>(
     Some(chosen)
 }
 
+/// What For you lists for a participant (`unread`), as one SQL predicate over the message `m`,
+/// the same in the count and in the rows, so `total` and `shown` count one set:
+///
+/// - the notes still queued for it, whoever it is;
+/// - for the human only, the questions put to them that still need an answer: no answer that
+///   stands (`has_standing_answer`), never gated or withdrawn, and asked from a window that is
+///   still there: a tracked binding still open in this run, its window in the project and, bound
+///   to a task, still holding that task's brief on a task that takes an answer; an untracked
+///   (older) question on no task or on a task that is not over. Queued or already read;
+/// - for the human only, a lead's feature result still queued for them: one sent before a chief
+///   came stays theirs to open and mark read.
+///
+/// `?1` is the recipient, `?2` the question run of this start.
+fn unread_predicate() -> String {
+    let standing = crate::messages::has_standing_answer("m");
+    format!(
+        "((m.kind = 'note' AND m.state = 'queued')
+          OR (EXISTS (SELECT 1 FROM participant hu WHERE hu.id = m.recipient_id AND hu.role = 'human')
+              AND ((m.kind = 'question' AND m.state IN ('queued', 'read') AND NOT {standing}
+                    AND (EXISTS (SELECT 1 FROM question_binding b
+                                  JOIN participant w ON w.id = b.participant_id
+                                   AND w.project_id = m.project_id AND w.left_at IS NULL
+                                 WHERE b.question_id = m.id AND b.closed = 0 AND b.run_id = ?2
+                                   AND ((b.task_id IS NULL AND b.first_brief_id IS NULL)
+                                        OR EXISTS (SELECT 1 FROM question_holding h
+                                                     JOIN task t ON t.id = h.task_id
+                                                    WHERE h.participant_id = b.participant_id
+                                                      AND h.closed = 0 AND h.run_id = ?2
+                                                      AND h.task_id = b.task_id
+                                                      AND h.first_brief_id = b.first_brief_id
+                                                      AND t.assignee_id = b.participant_id
+                                                      AND t.deleted_at IS NULL
+                                                      AND t.state NOT IN ('accepted', 'cancelled', 'failed'))))
+                         OR (NOT EXISTS (SELECT 1 FROM question_binding b WHERE b.question_id = m.id)
+                             AND (m.task_id IS NULL
+                                  OR EXISTS (SELECT 1 FROM task t WHERE t.id = m.task_id
+                                               AND t.state NOT IN ('accepted', 'cancelled', 'failed'))))))
+                   OR (m.kind = 'result' AND m.state = 'queued'
+                       AND EXISTS (SELECT 1 FROM feature f
+                                     JOIN task t ON t.id = f.task_id
+                                     JOIN participant o ON o.id = t.assignee_id
+                                    WHERE f.task_id = m.task_id AND o.role = 'lead')))))"
+    )
+}
+
 /// A participant's messages as the page reads them in one frame, newest
 /// first: those that fit, never what still waits for the human, with how
-/// many there are and how many came. `unread` keeps to the notes still
-/// queued: what For you lists for the human.
+/// many there are and how many came. `unread` keeps to what For you lists
+/// ([`unread_predicate`]): the queued notes, and for the human the questions
+/// still to answer and a lead's feature results still queued.
 pub(crate) fn latest_messages(
     store: &Store,
     participant_id: i64,
     unread: bool,
 ) -> Result<LatestMessages, LedgerError> {
+    let run = store.question_run.as_str();
+    // History binds the run as well, unread by its predicate, so both read the same parameters.
     let which = if unread {
-        "m.kind = 'note' AND m.state = 'queued'"
+        unread_predicate()
     } else {
-        "m.state != 'gated'"
+        "(m.state != 'gated' AND ?2 = ?2)".to_owned()
     };
     let total: i64 = store.db.query_row(
-        &format!("SELECT COUNT(*) AS total FROM message m WHERE m.recipient_id = ? AND {which}"),
-        params![participant_id],
+        &format!("SELECT COUNT(*) AS total FROM message m WHERE m.recipient_id = ?1 AND {which}"),
+        params![participant_id, run],
         |row| row.get("total"),
     )?;
     let mut statement = store.db.prepare(&format!(
-        "{MESSAGE_SELECT} WHERE m.recipient_id = ? AND {which} ORDER BY m.id DESC"
+        "{MESSAGE_SELECT} WHERE m.recipient_id = ?1 AND {which} ORDER BY m.id DESC"
     ))?;
     // Read as far as the frame goes, not to the end.
     let mut failed = None;
     let rows = statement
-        .query_map([participant_id], message_view)?
+        .query_map(params![participant_id, run], message_view)?
         .map_while(|row| row.map_err(|cause| failed = Some(cause)).ok());
     let messages = newest_that_fit(rows);
     if let Some(cause) = failed {

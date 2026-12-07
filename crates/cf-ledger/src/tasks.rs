@@ -30,7 +30,7 @@ pub(crate) use finishing::{
     accept_brought_task, accept_failed_task, accept_task, call_off, cancel_task, delete_tasks,
     fail_task, give_up_task, left_running, note_stranded_waits, record_feature_result_by,
     record_finished, record_finished_by, record_result, record_result_by, release_ready,
-    reopen_task, require_result_received, result_queued_for, results_queued_for,
+    reopen_task, require_result_received, result_queued_for, results_queued_for, send_back_feature,
     tell_stranded_waiters, tell_waiting_for_failed, waiting_for_it_of, Ending,
 };
 pub use giving::{asked_role, lead_takes_new_work, NewTask, OF_TAKES_A_NEW_WINDOW};

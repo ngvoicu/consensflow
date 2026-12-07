@@ -275,6 +275,15 @@ impl Engine for Standin {
         unreachable!("the stand-in opens no chief")
     }
 
+    fn add_chief(
+        &self,
+        _: i64,
+        _: cf_ledger::NewChief,
+        _: Option<bool>,
+    ) -> Work<'_, Result<ParticipantView, EngineError>> {
+        unreachable!("Adding a chief is not part of the recorded page traces")
+    }
+
     fn reopen_lead(&self, _: i64, _: i64) -> Work<'_, Result<(), EngineError>> {
         unreachable!("A lead's window is not part of the recorded page traces")
     }

@@ -503,7 +503,7 @@ runs = ["page-new-project"]
 
 [[plant.edit]]
 file = "app/ui/core/dialogs.js"
-find = '''    if (specs !== null) body.specs = specs
+find = '''    if (chief && specs !== null) body.specs = specs
 '''
 replace = ""
 
@@ -514,7 +514,7 @@ runs = ["page-new-project"]
 
 [[plant.edit]]
 file = "app/ui/core/dialogs.js"
-find = '''    if (wakeUp !== null) body.wakeUp = wakeUp
+find = '''    if (chief && wakeUp !== null) body.wakeUp = wakeUp
 '''
 replace = ""
 

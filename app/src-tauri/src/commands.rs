@@ -648,6 +648,9 @@ const DAEMON_OPERATIONS: &[&str] = &[
     "lead.reopen",
     "chief.reopen",
     "copies.because",
+    "chief.add",
+    "feature.reopen",
+    "question.answer",
 ];
 
 #[tauri::command]

@@ -16,7 +16,7 @@ use super::reading::home_installed;
 use super::*;
 
 /// What `harness` lists, as its adapter reads its recorded answer.
-fn recorded(harness: &str) -> ModelListing {
+pub(super) fn recorded(harness: &str) -> ModelListing {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../app/tests/fixtures/models")
         .join(format!("{harness}.json"));
@@ -964,7 +964,7 @@ impl Staffing {
 impl Staffing {
     /// `models.get` of `kind`'s harness (by its program's name, `devin`): the answer, which names
     /// the read the page's picker shows.
-    async fn reads(&self, harness: &str) -> Value {
+    pub(super) async fn reads(&self, harness: &str) -> Value {
         ask(&self.app, "models.get", json!({ "harness": harness })).await
     }
 

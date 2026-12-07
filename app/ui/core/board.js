@@ -5,7 +5,6 @@ import {
   checkedSaid,
   checkedShort,
   checkOf,
-  chiefless,
   commitShown,
   hueOf,
   landedShort,
@@ -45,8 +44,11 @@ import { coordinates, holdsMemberSeat, isChief, isLead } from './seat.js'
 const ACTIVE = ['working', 'waiting', 'queued', 'paused', 'open']
 /** What the chief (or the human) may stop: a task on the board or in a window. */
 const PAUSABLE = ['open', 'queued', 'working', 'waiting']
-/** A feature the person may send back to its owner: done, or accepted (main's reopen). */
-const SENDABLE = ['done', 'accepted']
+/**
+ * A feature the person may send back to its owner (`feature.reopen`): done or failed, as any
+ * reopen takes one. An accepted feature goes back by an overseer's failed check, not from here.
+ */
+const SENDABLE = ['done', 'failed']
 /** What the human may give back to the board for another member of its tier. */
 const REASSIGNABLE = ['queued', 'working', 'waiting', 'paused']
 /** The states in which the human may take what a worker said last as the task's result. */
@@ -1074,6 +1076,8 @@ export class BoardView {
    * board has a lead, or a task a lead added (`ownersShown`); with neither, a card is today's.
    */
   #owners = false
+  /** The words typed into each question's answer, by its message id, kept across redraws. */
+  #answers = new Map()
 
   constructor(root, stack, actions) {
     this.#root = root
@@ -1155,12 +1159,30 @@ export class BoardView {
     // own list. The daemon reads the newest one frame holds, and says how many
     // there are.
     const { messages: read, total: unread, shown } = inbox
-    // A question put to the person, in a project with no chief (design section 2), waits for its
-    // answer here, with what waits for approval; a note or a result is read in its own list. With
-    // a chief, the chief asks in its terminal and For you shows no question, as always.
-    const questions = chiefless(board) ? read.filter((message) => asksThePerson(message)) : []
+    // A question put to the person (design section 2) waits for its answer here, with what waits
+    // for approval, whoever coordinates now: one asked before a chief was added is still the
+    // person's, as the daemon lists it. A note or a lead's feature result is read in its own list.
+    const questions = read.filter((message) => asksThePerson(message))
     const notes = read.filter((message) => !asksThePerson(message))
     const count = waiting.length + asking.length + questions.length
+    // Drafts of answers to questions no longer listed go.
+    for (const id of this.#answers.keys()) {
+      if (!questions.some((message) => message.id === id)) this.#answers.delete(id)
+    }
+    // A list of notes alone counts its unread as notes, as it always did. Where it has questions
+    // or results, what the frame did not carry is not known to be either: it is counted as more.
+    const mixed = read.some((message) => message.kind !== 'note')
+    const results = notes.filter((message) => message.kind === 'result').length
+    const unseen = unread - shown
+    const said = mixed
+      ? [
+          plural(notes.length - results, 'note'),
+          plural(results, 'result'),
+          unseen > 0 ? `${unseen} more` : null,
+        ].filter((part) => part !== null && !part.startsWith('0 '))
+      : unread - questions.length <= 0
+        ? []
+        : [plural(unread - questions.length, 'note')]
     const section = element('section', 'foryou')
     section.setAttribute('role', 'region')
     section.setAttribute('aria-label', 'For you')
@@ -1170,12 +1192,12 @@ export class BoardView {
       element(
         'span',
         'foryou-status',
-        count === 0 && held.length === 0 && unread - questions.length <= 0
+        count === 0 && held.length === 0 && said.length === 0
           ? 'Nothing waiting'
           : [
               count === 0 ? null : `${count} waiting`,
               held.length === 0 ? null : `${held.length} held`,
-              unread - questions.length <= 0 ? null : plural(unread - questions.length, 'note'),
+              ...said,
             ]
               .filter(Boolean)
               .join(' · '),
@@ -1208,14 +1230,16 @@ export class BoardView {
       const list = element('ol', 'strips')
       list.setAttribute('aria-label', 'Notes for you')
       for (const message of notes) list.append(this.#messageStrip(message, board, now))
-      // Those shown, once read, make room for the earlier ones.
+      // Those shown, once read or answered, make room for the earlier ones.
       const earlier = unread - shown
       if (earlier > 0) {
         list.append(
           element(
             'li',
             'strips-more',
-            `${plural(earlier, 'earlier note')} not shown: mark these read to see ${earlier === 1 ? 'it' : 'them'}.`,
+            mixed
+              ? `${earlier} earlier ${earlier === 1 ? 'item' : 'items'} not shown: answer or mark these read to see ${earlier === 1 ? 'it' : 'them'}.`
+              : `${plural(earlier, 'earlier note')} not shown: mark these read to see ${earlier === 1 ? 'it' : 'them'}.`,
           ),
         )
       }
@@ -1276,7 +1300,11 @@ export class BoardView {
    * and one marked read would never reach it.
    */
   #messageStrip(message, board, now, held = false) {
-    const item = element('li', 'strip strip-message')
+    // A lead's feature result, which the person opens and marks read: drawn as a result.
+    const item = element(
+      'li',
+      message.kind === 'result' ? 'strip strip-message strip-result' : 'strip strip-message',
+    )
     item.dataset.kind = message.kind
     item.dataset.message = String(message.id)
     // From a lead, where the board has leads: its colour, as its card and its row have it.
@@ -1285,6 +1313,8 @@ export class BoardView {
       item.dataset.hue = String(hueOf(message.sender, board))
     }
     const gated = message.state === 'gated'
+    // A question put to the person is answered here: one with options shows each, in the answer.
+    const answered = asksThePerson(message) && !gated && !held
     const line = element('div', 'strip-line')
     line.append(
       element('span', 'strip-number', `m-${message.id}`),
@@ -1322,8 +1352,10 @@ export class BoardView {
     }
     // A question put to the person: answered here, and the answer goes to who asked.
     // Answered in place by `question.answer`, step 23b's (`lead-steps.js`).
-    if (LATER.questionAnswer && asksThePerson(message) && !gated && !held) {
-      item.append(this.#answer(message))
+    // Only an open project's board answers: a closed one's reads.
+    if (LATER.questionAnswer && answered) {
+      if (message.questions) item.append(questionsShown(message.questions))
+      if (acts(board)) item.append(this.#answer(message))
     } else if (!gated && !held && acts(board)) {
       actions.append(
         button(
@@ -1344,10 +1376,14 @@ export class BoardView {
    */
   #answer(message) {
     const form = element('div', 'strip-answer')
+    const several = (message.questions?.length ?? 0) > 1
     const words = element('textarea', 'strip-answer-words')
-    words.rows = 2
+    words.rows = several ? message.questions.length : 2
     words.setAttribute('aria-label', `Your answer to m-${message.id}`)
     words.placeholder = `Your answer, for ${who(message.sender)}`
+    // What was typed stays with its question, whatever comes and goes around it.
+    words.value = this.#answers.get(message.id) ?? ''
+    words.addEventListener('input', () => this.#answers.set(message.id, words.value))
     const send = button(
       'Answer',
       'primary-button',
@@ -1361,6 +1397,17 @@ export class BoardView {
       },
       `Answer m-${message.id}`,
     )
+    if (message.questions?.length > 0) {
+      form.append(
+        element(
+          'p',
+          'strip-answer-hint',
+          several
+            ? 'Answer each question on its own line, in order: an option, or your words.'
+            : 'Answer with an option, or in your words.',
+        ),
+      )
+    }
     form.append(words, send)
     return form
   }
@@ -2001,6 +2048,11 @@ export class TaskDrawer {
   /** Whether the task's assignee coordinates: the chief's or a lead's own work. */
   #coordinated = false
   /**
+   * Send back opened on a feature, with what was typed into it: `{ projectId, number, words }`,
+   * kept across the drawer's redraws while the board refreshes; null where none is open.
+   */
+  #sendBackOpen = null
+  /**
    * What the task is, how it stands and what the human may do with it, at the drawer's
    * top however long its story: acting on a task never takes reading down it.
    */
@@ -2097,9 +2149,14 @@ export class TaskDrawer {
     const actions = element('div', 'drawer-actions')
     if (!closed) actions.append(...this.#taskActions(task, wait))
     // The person's Send back is `feature.reopen`, step 23b's (`lead-steps.js`).
-    if (LATER.featureReopen && !closed && task.feature && SENDABLE.includes(task.state)) {
-      actions.append(this.#sendBack(task, owner))
-    }
+    const sendable =
+      LATER.featureReopen &&
+      !closed &&
+      task.feature &&
+      !task.deletedAt &&
+      SENDABLE.includes(task.state)
+    if (sendable) actions.append(this.#sendBack(task, owner))
+    else if (this.#sendingBack(task)) this.#sendBackOpen = null
     if (actions.childElementCount > 0) top.push(actions)
     const sections = [this.#story(task, same, now)]
     // What its window wrote is read only when asked for, folded until then.
@@ -2134,6 +2191,7 @@ export class TaskDrawer {
     const wrap = element('div', 'send-back')
     const open = button('Send back…', 'quiet-button', () => {
       wrap.dataset.open = 'true'
+      this.#sendBackOpen = { projectId: task.projectId, number: task.number, words: words.value }
       words.focus()
     })
     open.title = `Send T-${task.number} back to ${to} with what is wrong: it is at work again`
@@ -2142,6 +2200,14 @@ export class TaskDrawer {
     words.rows = 3
     words.setAttribute('aria-label', `What is wrong with T-${task.number}`)
     words.placeholder = `What is wrong, for ${to} to fix: what you ran, what you saw`
+    // Open, with what was typed, as it was before the board was drawn again.
+    if (this.#sendingBack(task)) {
+      wrap.dataset.open = 'true'
+      words.value = this.#sendBackOpen.words
+    }
+    words.addEventListener('input', () => {
+      if (this.#sendingBack(task)) this.#sendBackOpen.words = words.value
+    })
     const send = button('', 'primary-button', () => {
       const said = words.value.trim()
       if (said === '') {
@@ -2154,12 +2220,20 @@ export class TaskDrawer {
     const cancel = button('Cancel', 'quiet-button', () => {
       delete wrap.dataset.open
       words.value = ''
+      this.#sendBackOpen = null
     })
     const buttons = element('div', 'send-back-buttons')
     buttons.append(cancel, send)
     form.append(words, buttons)
     wrap.append(open, form)
     return wrap
+  }
+
+  /** Whether Send back is open on `task`. */
+  #sendingBack(task) {
+    return (
+      this.#sendBackOpen?.projectId === task.projectId && this.#sendBackOpen?.number === task.number
+    )
   }
 
   /** Why a task waiting for its member cannot run, and whether the member can be tried now. */
@@ -2403,6 +2477,33 @@ function ownerLine({ name, hue, scope, doneBy, removed, feature, overseer, under
 
 /** Whether a message is a question put to the person: answered in For you. */
 const asksThePerson = (message) => message.kind === 'question' && message.recipient === 'human'
+
+/**
+ * A question's questions, as its asker's harness put them: each one's header, its words and its
+ * options, each option with what it says of itself. Drawn with `textContent`, never markup.
+ */
+function questionsShown(questions) {
+  const list = element('ol', 'strip-questions')
+  for (const asked of questions) {
+    const item = element('li', 'strip-question')
+    if (asked.header) item.append(element('span', 'strip-question-head', String(asked.header)))
+    if (asked.question) item.append(element('p', 'strip-question-text', String(asked.question)))
+    const options = element('ul', 'strip-question-options')
+    for (const option of asked.options ?? []) {
+      const label = String(option.label ?? '')
+      options.append(
+        element(
+          'li',
+          'strip-question-option',
+          option.description ? `${label}: ${option.description}` : label,
+        ),
+      )
+    }
+    if (options.childElementCount > 0) item.append(options)
+    list.append(item)
+  }
+  return list
+}
 
 /** Whose a task is, in a card's label: "Lead 1's", "the chief's", or "yours" with no chief. */
 const ownerSaid = (owner) =>
