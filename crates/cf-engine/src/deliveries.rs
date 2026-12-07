@@ -1204,7 +1204,7 @@ impl Dispatcher {
             .ledger
             .borrow_mut()
             .owed_unless_read(first.message)?;
-        if owed == Owed::Read {
+        if owed != Owed::Still {
             self.owe_nothing(record, first.message);
             return Ok(());
         }
@@ -1265,15 +1265,7 @@ impl Dispatcher {
         // for the Resume, or goes again without what was withdrawn of its paste. One
         // withdrawn itself stays so.
         if let Some(failed) = admitting.turned_away() {
-            let mut part = record.delivery.borrow_mut();
-            if part
-                .delivering
-                .as_ref()
-                .is_some_and(|delivering| delivering.message == first.message)
-            {
-                part.delivering = None;
-            }
-            drop(part);
+            self.owe_nothing(record, first.message);
             self.give_back(first.message, admitting.because())?;
             return failed.map_or(Ok(()), Err);
         }
@@ -1314,7 +1306,13 @@ impl Dispatcher {
             // meanwhile. One on its way no more (cancelled while the host answered) waits for
             // nothing, and is said to wait nowhere (T-2639).
             let owed = if failed {
-                Owed::Still
+                // Its marks are kept; one cancelled while the adapter ran waits for nothing.
+                let found = self.seams.ledger.borrow().message(first.message)?;
+                if found.is_some_and(|found| found.state == "delivering") {
+                    Owed::Still
+                } else {
+                    Owed::Gone
+                }
             } else {
                 self.seams
                     .ledger
@@ -1390,19 +1388,25 @@ impl Dispatcher {
     fn owe_nothing(&self, record: &Record, message: i64) {
         {
             let mut part = record.delivery.borrow_mut();
-            if part
+            let delivering = part
                 .delivering
                 .as_ref()
-                .is_some_and(|delivering| delivering.message == message)
-            {
-                part.delivering = None;
-            }
-            if part
+                .is_some_and(|delivering| delivering.message == message);
+            let held = part
                 .held
                 .as_ref()
-                .is_some_and(|held| held.message == message)
-            {
+                .is_some_and(|held| held.message == message);
+            if delivering {
+                part.delivering = None;
+            }
+            // The wait its window's readiness said for it goes with it, as at a change of the
+            // queue's head (`dispatcher`), which a hold cleared here never reaches (T-2644).
+            if held || delivering {
                 part.held = None;
+                part.for_human = None;
+                part.unsent = false;
+                part.unproven = false;
+                part.settling_since = None;
             }
         }
         self.changed();
@@ -1482,14 +1486,26 @@ impl Dispatcher {
         message: i64,
     ) -> Result<Admission, String> {
         let once = window.sent_once();
-        if once
-            && self
+        let noted = self
+            .seams
+            .ledger
+            .borrow()
+            .handed_once(message)
+            .unwrap_or(false);
+        // Handed over by this process though the ledger failed to note it (T-2644): it is not
+        // handed again, and the note is written now if the ledger writes again.
+        let handed_here = self.handed_into.borrow().contains_key(&message);
+        if once && !noted && handed_here {
+            let renoted = self
                 .seams
                 .ledger
-                .borrow()
-                .handed_once(message)
-                .unwrap_or(false)
-        {
+                .borrow_mut()
+                .note_handed_once(message, false, None);
+            if let Err(cause) = renoted {
+                self.write_down(&EngineError::from(cause));
+            }
+        }
+        if once && (noted || handed_here) {
             // A hand-over into a window its recipient has no more (an earlier process's, or a
             // pane that ended) can write nothing more there: it is over, as the host's answer
             // would say (T-2587). One into this same pane is left as it is.

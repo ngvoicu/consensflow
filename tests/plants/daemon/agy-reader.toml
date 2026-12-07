@@ -587,15 +587,8 @@ runs = ["agy-dispatcher"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/deliveries.rs"
-find = '''            && self
-                .seams
-                .ledger
-                .borrow()
-                .handed_once(message)
-                .unwrap_or(false)
-'''
-replace = '''            && false
-'''
+find = '''        if once && (noted || handed_here) {'''
+replace = '''        if once && false {'''
 
 [[plant]]
 name = "agy reader: a hand-over of a window that is handed a message once is not noted"

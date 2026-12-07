@@ -551,6 +551,14 @@ pub(crate) fn admit(
         {
             return Ok(HandOver::PauseChanged);
         }
+        // Nothing of it handed over yet, and read whole by its recipient while its adapter
+        // waited (agy reads its transcript): that read receives it, and nothing goes in (T-2644).
+        if !again
+            && unhanded(store, message_id)?
+            && received_unless_handed(store, message_id)? == Owed::Read
+        {
+            return Ok(HandOver::Withdrawn);
+        }
         let at = store.at();
         store.db.execute(
             "UPDATE message SET handed_at = ?1
@@ -1161,6 +1169,14 @@ pub(crate) fn owed_unless_read(store: &mut Store, message_id: i64) -> Result<Owe
             Some(true) => received_unless_handed(store, message_id),
         }
     })
+}
+
+/// Whether message `message_id` has no hand-over mark (`handed_at`).
+fn unhanded(store: &Store, message_id: i64) -> Result<bool, LedgerError> {
+    Ok(store
+        .db
+        .prepare("SELECT 1 FROM message WHERE id = ? AND handed_at IS NULL")?
+        .exists([message_id])?)
 }
 
 /// [`Owed::Read`] where message `message_id`, on its way with nothing of it handed over, was

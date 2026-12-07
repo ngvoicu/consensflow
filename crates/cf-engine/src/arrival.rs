@@ -1055,8 +1055,9 @@ impl Dispatcher {
         // paste (T-2630: that one's was copied here): none where this look is no look of it (no
         // answer, a host behind its output, an older host's), where it was answered after a stall
         // (it says what the window did, as `look_recorded` reads it), or where the window it was
-        // asked of is not the one there now (closed, or replaced: T-2639).
-        let fresh = self.now() - asked <= SLOW_READ_MS
+        // asked of is not the one there now (closed, or replaced: T-2639). A wall clock stepped
+        // back while it was asked leaves its time unknown, and it is no fresh look (T-2644).
+        let fresh = (0..=SLOW_READ_MS).contains(&(self.now() - asked))
             && pane.is_some()
             && record.window.borrow().pane == pane;
         let box_shown = snapshot

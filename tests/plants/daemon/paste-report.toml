@@ -14,6 +14,13 @@ cancelled-first = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "d
 unnoted-first = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::a_first_paste_the_host_took"]
 adapter-failed = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "first_delivered::a_first_message_whose_adapter_failed"]
 agy-window = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "agy::window::tests::"]
+last-admission = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::a_first_message_read_whole_while_its_adapter_waits"]
+cancelled-before = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::a_first_message_cancelled_before_its_paste"]
+read-for-human = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::a_first_message_held_for_the_human_and_read_whole"]
+settling-clock = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::the_next_message_held_settling"]
+failed-cancelled = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::a_first_message_cancelled_while_its_adapter_failed"]
+clock-step = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::the_one_look_says_nothing_of_the_box_when_the_wall"]
+unnoted-reopen = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "took_unnoted_is_never_pasted_again_after_a_close_and_resume"]
 
 [[plant]]
 name = "paste report: the Enter is always said to have gone on the window's echo"
@@ -140,8 +147,8 @@ replace = '''            "UPDATE message SET handed_at = NULL WHERE carried_by =
 
 [[plant]]
 name = "paste report: a first message read whole between turn-backs is pasted all the same"
-meant = "field_a_resumed_chiefs_first_note_read_whole_between_turn_backs_is_not_pasted_when_the_host_takes_pastes"
-runs = ["resumed-read"]
+meant = "a_first_message_held_for_the_human_and_read_whole_leaves_no_wait_on_the_board"
+runs = ["read-for-human"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/deliveries.rs"
@@ -195,10 +202,8 @@ runs = ["one-look"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/arrival.rs"
-find = '''        let fresh = self.now() - asked <= SLOW_READ_MS
-            && pane.is_some()'''
-replace = '''        let fresh = asked <= self.now()
-            && pane.is_some()'''
+find = '''        let fresh = (0..=SLOW_READ_MS).contains(&(self.now() - asked))'''
+replace = '''        let fresh = (0..).contains(&(self.now() - asked))'''
 
 [[plant]]
 name = "paste report: the one look reads the box of a window replaced while it was asked"
@@ -211,3 +216,142 @@ find = '''            && pane.is_some()
             && record.window.borrow().pane == pane;'''
 replace = '''            && pane.is_some()
             && record.window.borrow().pane.is_some();'''
+
+# T-2644: a read made of a first message whole while its adapter waits is read at the last
+# admission; one cancelled before its paste reaches no adapter; a first message owed nothing more
+# takes its window's wait words with it; one cancelled while its adapter failed waits for nothing;
+# a look answered across a wall clock stepped back is no fresh look; and a one-shot paste whose
+# note failed is not handed again by the same process.
+
+[[plant]]
+name = "paste report: a first message read whole while its adapter waits is admitted at the last admission"
+meant = "a_first_message_read_whole_while_its_adapter_waits_is_read_at_its_last_admission"
+runs = ["last-admission"]
+
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/delivery.rs"
+find = '''            && received_unless_handed(store, message_id)? == Owed::Read
+        {
+            return Ok(HandOver::Withdrawn);'''
+replace = '''            && received_unless_handed(store, message_id)? == Owed::Gone
+        {
+            return Ok(HandOver::Withdrawn);'''
+
+[[plant]]
+name = "paste report: a first message turned away at its last admission keeps its window's wait"
+meant = "a_first_message_read_whole_while_its_adapter_waits_is_read_at_its_last_admission"
+runs = ["last-admission"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/deliveries.rs"
+find = '''        if let Some(failed) = admitting.turned_away() {
+            self.owe_nothing(record, first.message);'''
+replace = '''        if let Some(failed) = admitting.turned_away() {
+            let mut part = record.delivery.borrow_mut();
+            if part
+                .delivering
+                .as_ref()
+                .is_some_and(|delivering| delivering.message == first.message)
+            {
+                part.delivering = None;
+            }
+            drop(part);'''
+
+[[plant]]
+name = "paste report: a first message cancelled before its paste is handed to its adapter"
+meant = "a_first_message_cancelled_before_its_paste_reaches_no_adapter_and_holds_nothing"
+runs = ["cancelled-before"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/deliveries.rs"
+find = '''        if owed != Owed::Still {
+            self.owe_nothing(record, first.message);
+            return Ok(());
+        }
+        // The rest the window was seen at'''
+replace = '''        if owed == Owed::Read {
+            self.owe_nothing(record, first.message);
+            return Ok(());
+        }
+        // The rest the window was seen at'''
+
+[[plant]]
+name = "paste report: a first message owed nothing more leaves the human's action on the board"
+meant = "a_first_message_held_for_the_human_and_read_whole_leaves_no_wait_on_the_board"
+runs = ["read-for-human"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/deliveries.rs"
+find = '''                part.held = None;
+                part.for_human = None;
+                part.unsent = false;
+                part.unproven = false;
+                part.settling_since = None;
+            }
+        }
+        self.changed();'''
+replace = '''                part.held = None;
+                part.unsent = false;
+                part.unproven = false;
+                part.settling_since = None;
+            }
+        }
+        self.changed();'''
+
+[[plant]]
+name = "paste report: a first message owed nothing more leaves its settling clock to the next"
+meant = "the_next_message_held_settling_starts_its_own_clock_after_a_first_message_was_read"
+runs = ["settling-clock"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/deliveries.rs"
+find = '''                part.unproven = false;
+                part.settling_since = None;
+            }
+        }
+        self.changed();'''
+replace = '''                part.unproven = false;
+            }
+        }
+        self.changed();'''
+
+[[plant]]
+name = "paste report: a first message cancelled while its adapter failed is held for the human"
+meant = "a_first_message_cancelled_while_its_adapter_failed_tells_the_human_nothing"
+runs = ["failed-cancelled"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/deliveries.rs"
+find = '''                if found.is_some_and(|found| found.state == "delivering") {'''
+replace = '''                if found.is_some() {'''
+
+[[plant]]
+name = "paste report: the one look reads the box on a snapshot answered across a wall clock stepped back"
+meant = "the_one_look_says_nothing_of_the_box_when_the_wall_clock_stepped_back"
+runs = ["clock-step"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/arrival.rs"
+find = '''        let fresh = (0..=SLOW_READ_MS).contains(&(self.now() - asked))'''
+replace = '''        let fresh = self.now() - asked <= SLOW_READ_MS'''
+
+[[plant]]
+name = "paste report: a one-shot paste whose note failed is handed again after a Close and Resume"
+meant = "a_first_brief_the_host_took_unnoted_is_never_pasted_again_after_a_close_and_resume"
+runs = ["unnoted-reopen"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/deliveries.rs"
+find = '''        if once && (noted || handed_here) {'''
+replace = '''        if once && noted {'''
+
+[[plant]]
+name = "paste report: a one-shot paste whose note failed is never noted once the ledger writes"
+meant = "a_note_the_host_took_unnoted_is_never_pasted_again_after_a_close_and_resume"
+runs = ["unnoted-reopen"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/deliveries.rs"
+find = '''                .note_handed_once(message, false, None);'''
+replace = '''                .handed_once(message)
+                .map(|_| ());'''
