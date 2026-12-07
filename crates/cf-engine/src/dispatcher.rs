@@ -2025,6 +2025,44 @@ impl Dispatcher {
         Ok(())
     }
 
+    /// A window that opened on no conversation (agy makes one at its first message, T-2606) says
+    /// the one its harness made once it has: the participant's conversation, which has no name
+    /// yet, is bound to it in place, and the window told. Nothing is followed, greeted or reset:
+    /// the conversation was born, not switched, and keeps its role text.
+    fn bind_began(
+        &self,
+        participant: &ParticipantView,
+        record: &Record,
+    ) -> Result<(), EngineError> {
+        let window = record.window.borrow().window.clone();
+        let Some(window) = window else {
+            return Ok(());
+        };
+        let Some(began) = window.began().filter(|began| !began.is_empty()) else {
+            return Ok(());
+        };
+        let conversation = self
+            .seams
+            .ledger
+            .borrow()
+            .current_conversation(participant.id)?;
+        let Some(conversation) = conversation.filter(|conversation| {
+            conversation
+                .native_session
+                .as_deref()
+                .is_none_or(str::is_empty)
+        }) else {
+            return Ok(());
+        };
+        self.seams
+            .ledger
+            .borrow_mut()
+            .bind_conversation(conversation.id, &began)?;
+        window.follow(&began);
+        self.changed();
+        Ok(())
+    }
+
     async fn step_open(
         self: &Rc<Self>,
         project: &ProjectView,
@@ -2164,6 +2202,7 @@ impl Dispatcher {
             }
             self.set_activity(record, activity)?;
         }
+        self.bind_began(participant, record)?;
         self.copy(participant, record, &observed)?;
         // The human switched the window to another conversation: this look was the old one's last.
         if let Some(session) = &observed.switched {

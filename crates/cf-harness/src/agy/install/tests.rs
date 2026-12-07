@@ -23,6 +23,7 @@ fn a_launch_writes_its_role_and_hooks_in_consensflows_own_folder_and_nowhere_els
         "You are the chief.",
         "/work/proj",
         "/app/cf",
+        None,
     )
     .unwrap();
     let rule = fs::read_to_string(&installed.rule).unwrap();
@@ -67,6 +68,7 @@ fn a_role_with_no_text_is_refused() {
         "",
         "/work/proj",
         "/app/cf",
+        None,
     )
     .unwrap_err();
     assert!(refused.contains("needs its role text"), "{refused}");
@@ -154,6 +156,7 @@ fn the_rule_names_the_folder_the_window_works_in_before_the_role() {
         "You are a worker.",
         copy,
         "/app/cf",
+        None,
     )
     .unwrap();
     let rule = fs::read_to_string(&installed.rule).unwrap();
@@ -162,4 +165,48 @@ fn the_rule_names_the_folder_the_window_works_in_before_the_role() {
     );
     let at = rule.find(&said).unwrap_or_else(|| panic!("{rule}"));
     assert!(at < rule.find("You are a worker.").unwrap(), "{rule}");
+}
+
+/// T-2606: a resumed launch writes where it began as the first line of its events file, before
+/// agy can send any event: its conversation, and one more than the largest step its transcript
+/// held. A fresh launch writes none.
+#[test]
+fn a_resumed_launch_writes_where_it_began_before_any_event() {
+    let home = tempfile::tempdir().unwrap();
+    let env = env_in(home.path());
+    let launch = LaunchId::new(LAUNCH).unwrap();
+    let resumed = Resumed {
+        conversation: "c-1",
+        steps: 186,
+    };
+    let installed = write(
+        &env,
+        &launch,
+        "worker",
+        "You are a worker.",
+        "/work/proj",
+        "/app/cf",
+        Some(&resumed),
+    )
+    .unwrap();
+    let text = fs::read_to_string(&installed.events).unwrap();
+    let first: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+    assert_eq!(
+        first,
+        json!({"event": "Resumed", "resumed": {"conversation": "c-1", "steps": 186}})
+    );
+    assert_eq!(text, format!("{}\n", resumed_line(&resumed)));
+    assert!(first.get("payload").is_none(), "no payload: no hook's word");
+    let fresh = LaunchId::new("22222222-2222-4222-8222-222222222222").unwrap();
+    let installed = write(
+        &env,
+        &fresh,
+        "worker",
+        "You are a worker.",
+        "/work/proj",
+        "/app/cf",
+        None,
+    )
+    .unwrap();
+    assert!(!installed.events.exists(), "a fresh launch writes no mark");
 }

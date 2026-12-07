@@ -145,12 +145,15 @@ impl Paced {
 }
 
 /// Whether a look read the window's record: one not there was read, and holds
-/// nothing; one that could not be read says nothing.
+/// nothing; one that could not be read says nothing. A window with no record at all
+/// is read where its harness says it is at rest and takes words: it has no
+/// conversation yet, and nothing failed to be read (an agy window before its first
+/// message, T-2606). Every other window with none is at work or starting, and waits.
 fn read(observed: &Observed) -> bool {
-    observed
-        .reading
-        .as_deref()
-        .is_some_and(|reading| !Reading::read_failed(reading))
+    match observed.reading.as_deref() {
+        Some(reading) => !Reading::read_failed(reading),
+        None => observed.settled && observed.takes_words,
+    }
 }
 
 /// Why a message waits for a window whose harness's live word is that it is at work.

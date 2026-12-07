@@ -166,9 +166,11 @@ fn window(
                 drop_env: &["OPENAI_API_KEY"],
             }
         }
-        // `--conversation <id>` resumes; a fresh agy names its conversation itself (its
-        // SessionStart hook says which). `--dangerously-skip-permissions` is the full-permission
-        // mode. The role text and hooks come from a folder the adapter adds (`--add-dir`).
+        // `--conversation <id>` resumes; a fresh agy makes its conversation at its first message
+        // and names it then (its SessionStart hook says which). `--dangerously-skip-permissions`
+        // is the full-permission mode. The role text and hooks come from a folder the adapter
+        // adds (`--add-dir`). No prompt and no message is on the command line, fresh or resumed:
+        // a first message is pasted once the window's input box is drawn (T-2606).
         Harness::Agy => {
             let mut args = match (resumed, session) {
                 (true, Some(session)) => words(&["--conversation", session]),
@@ -176,14 +178,6 @@ fn window(
             };
             args.extend(model_and_effort(harness, agent));
             args.push("--dangerously-skip-permissions".to_owned());
-            // agy makes a conversation at its first message and names it to no one before, and
-            // ignores a resume id it does not know (it opens another conversation): its window
-            // is opened, fresh or resumed, on a constant first prompt of its own (`-i`), which
-            // is all a command line holds of it, so that its SessionStart hook names the
-            // conversation it shows before the engine pastes any board message (T-1861, seen
-            // live: the window held for ever on "agy never said which conversation it opened";
-            // T-1885, 8: a resumed window was pasted into before its hook had spoken).
-            args.extend(words(&["-i", AGY_OPENING]));
             Invocation {
                 command: "agy",
                 args,
@@ -214,11 +208,6 @@ fn window(
         }
     })
 }
-
-/// What a fresh agy window is first told on its command line, so that agy opens its conversation:
-/// no message of anyone's, and nothing secret.
-pub(crate) const AGY_OPENING: &str =
-    "This window was opened by ConsensFlow. Reply with exactly the word: ready";
 
 /// How Muse names a model in its contributor mode, where Meta trains on what the
 /// model sees: `muse-spark-1.3-contributor`.

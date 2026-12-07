@@ -11,6 +11,9 @@
 agy-args = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "shared::window_args::tests::"]
 agy-record = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "agy::record::tests::"]
 agy-window = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "agy::window::tests::"]
+agy-install = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "agy::install::tests::"]
+agy-adapter = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "agy::adapter::tests::"]
+agy-hook = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "hook_capture::tests::"]
 agy-dispatcher = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::"]
 agy-launch = ["cargo", "test", "--offline", "-p", "cf-harness", "--test", "launch", "agy::"]
 agy-ledger-receipt = ["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "read_in_the_inbox::"]
@@ -253,7 +256,7 @@ runs = ["agy-window"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/window.rs"
-find = '''        !self.resumed && self.named().is_none()
+find = '''        !self.resumed && !self.drawn.get() && self.named().is_none()
     }'''
 replace = '''        true
     }'''
@@ -265,10 +268,11 @@ runs = ["agy-window"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/window.rs"
-find = '''        self.named().is_some()
-    }'''
-replace = '''        false
-    }'''
+find = '''        if self.drawn.get() || self.named().is_some() {
+            return true;
+        }
+        let drawn = shows_box(screen);'''
+replace = '''        let drawn = false;'''
 
 [[plant]]
 name = "agy reader: a window that is handed a message once says it is handed it again"
@@ -327,52 +331,6 @@ find = '''                Some(shown) => switched_to(observed, shown),'''
 replace = '''                Some(_) => observed,'''
 
 [[plant]]
-name = "agy reader: a resumed window is ready before its hook has spoken"
-meant = "a_resumed_window_is_held_until_its_hook_has_named_the_conversation_it_shows"
-runs = ["agy-window"]
-
-[[plant.edit]]
-file = "crates/cf-harness/src/agy/window.rs"
-find = '''            if !self.identified() {
-                return Ok(Readiness::Held(Held::Because(HOLD_RESUMED.to_owned())));'''
-replace = '''            if false {
-                return Ok(Readiness::Held(Held::Because(HOLD_RESUMED.to_owned())));'''
-
-[[plant]]
-name = "agy reader: a resumed window takes a paste before its hook has spoken"
-meant = "a_resumed_window_is_held_until_its_hook_has_named_the_conversation_it_shows"
-runs = ["agy-window"]
-
-[[plant.edit]]
-file = "crates/cf-harness/src/agy/window.rs"
-find = '''            if !self.identified() {
-                return Ok(Admission::Refused {'''
-replace = '''            if false {
-                return Ok(Admission::Refused {'''
-
-[[plant]]
-name = "agy reader: a resumed window's record is read before its hook has spoken"
-meant = "a_resumed_window_is_held_until_its_hook_has_named_the_conversation_it_shows"
-runs = ["agy-window"]
-
-[[plant.edit]]
-file = "crates/cf-harness/src/agy/window.rs"
-find = '''.filter(|_| self.identified());'''
-replace = '''.filter(|_| true);'''
-
-[[plant]]
-name = "agy reader: a resumed window's start does not wait for its hook"
-meant = "a_resumed_window_that_opens_another_conversation_is_followed_by_its_start"
-runs = ["agy-window"]
-
-[[plant.edit]]
-file = "crates/cf-harness/src/agy/window.rs"
-find = '''            if !self.resumed && self.session.borrow().is_some() {
-                return Ok(None);'''
-replace = '''            if self.session.borrow().is_some() {
-                return Ok(None);'''
-
-[[plant]]
 name = "agy reader: a conversation whose transcript is not written is at rest"
 meant = "a_named_window_whose_transcript_is_not_written_yet_is_not_at_rest"
 runs = ["agy-window"]
@@ -383,15 +341,19 @@ find = '''                settled: observed.settled && !unwritten,'''
 replace = '''                settled: observed.settled,'''
 
 [[plant]]
-name = "agy reader: a resumed window is opened on no prompt"
-meant = "an_agy_window_runs_in_full_permission_on_its_model_and_effort_and_resumes_by_conversation"
+name = "agy reader: an agy launch is opened on a prompt"
+meant = "an_agy_launch_holds_no_prompt"
 runs = ["agy-args"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/shared/window_args.rs"
-find = '''            args.extend(words(&["-i", AGY_OPENING]));
-'''
-replace = ''''''
+find = '''            args.push("--dangerously-skip-permissions".to_owned());
+            Invocation {
+                command: "agy",'''
+replace = '''            args.push("--dangerously-skip-permissions".to_owned());
+            args.extend(words(&["-i", "Reply with exactly the word: ready"]));
+            Invocation {
+                command: "agy",'''
 
 [[plant]]
 name = "agy reader: a delivery to a window that sends once is pasted again"
@@ -605,8 +567,8 @@ runs = ["agy-dispatcher"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/window.rs"
-find = '''!self.resumed && self.named().is_none()'''
-replace = '''self.named().is_none()'''
+find = '''!self.resumed && !self.drawn.get() && self.named().is_none()'''
+replace = '''!self.drawn.get() && self.named().is_none()'''
 
 [[plant]]
 name = "agy reader: a brief the record holds is pasted"
@@ -775,7 +737,7 @@ file = "crates/cf-harness/src/agy/adapter.rs"
 find = '''            let pane_cf = self.services.bundle.pane_cf.clone();
 '''
 replace = '''            let pane_cf = self.services.bundle.pane_cf.clone();
-            let early = install::write(env, launch.id, launch.role, launch.instructions, launch.directory, &pane_cf)?;
+            let early = install::write(env, launch.id, launch.role, launch.instructions, launch.directory, &pane_cf, None)?;
 '''
 
 [[plant.edit]]
@@ -787,6 +749,7 @@ find = '''                    let installed = install::write(
                         launch.instructions,
                         launch.directory,
                         &pane_cf,
+                        resumed.as_ref(),
                     )?;
 '''
 replace = '''                    let installed = early;
@@ -799,10 +762,10 @@ runs = ["agy-window"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/window.rs"
-find = '''            if !self.resumed && !self.drawn.get() {
-'''
-replace = '''            if !self.resumed && !self.drawn.get() && false {
-'''
+find = '''            if !self.drawn.get() {
+                if !shows_box(look.lines()) {'''
+replace = '''            if !self.drawn.get() && false {
+                if !shows_box(look.lines()) {'''
 
 [[plant]]
 name = "agy reader: a footer anywhere on the screen is the box"
@@ -903,11 +866,11 @@ replace = '''self.hooks.seen_from.is_some_and(|from| place <= from)'''
 
 [[plant]]
 name = "agy reader: the mend makes a role folder wherever the path ends in one"
-meant = "the_mend_makes_no_other_path"
-runs = ["agy-window"]
+meant = "no_other_path_is_ever_made"
+runs = ["agy-hook"]
 
 [[plant.edit]]
-file = "crates/cf-harness/src/agy/window.rs"
+file = "crates/cf-harness/src/hook_capture.rs"
 find = '''        if parts.len() != base.len() + 2
             || !base
                 .iter()
@@ -982,3 +945,118 @@ find = '''        if kept_read(&message).is_some_and(|kept| kept.via == Read::In
             && Read::Inbox.receives(&message, role)
         {'''
 replace = '''        if kept_read(&message).is_some_and(|kept| kept.via == Read::Inbox) {'''
+
+[[plant]]
+name = "agy reader: a resumed launch's mark is not read"
+meant = "a_resumed_launch_with_no_event_yet_reads_its_old_turns_as_history_and_is_at_rest"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''        seen_from: marked_from(&marks, session).or_else(|| seen_from(&payloads, session)),'''
+replace = '''        seen_from: seen_from(&payloads, session).or(marked_from(&[], session)),'''
+
+[[plant]]
+name = "agy reader: the earliest mark of a conversation decides"
+meant = "the_latest_mark_decides_while_an_earlier_launchs_events_are_on_disk"
+runs = ["agy-record"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''        .map(|mark| mark.steps)
+        .max()'''
+replace = '''        .map(|mark| mark.steps)
+        .min()'''
+
+[[plant]]
+name = "agy reader: a resumed launch writes no mark"
+meant = "a_resumed_launch_writes_where_it_began_before_any_event"
+runs = ["agy-install"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/install.rs"
+find = '''    if let Some(resumed) = resumed {'''
+replace = '''    if let Some(resumed) = resumed.filter(|_| false) {'''
+
+[[plant]]
+name = "agy reader: the conversation agy made is never bound"
+meant = "a_fresh_members_brief_is_its_conversations_first_step"
+runs = ["agy-dispatcher"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = '''        self.bind_began(participant, record)?;
+'''
+replace = '''        let _ = Self::bind_began;
+'''
+
+[[plant]]
+name = "agy reader: a window with no record is never read at rest"
+meant = "a_board_message_to_a_fresh_chief_with_no_conversation_is_pasted_once_and_makes_it"
+runs = ["agy-dispatcher"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/pacing.rs"
+find = '''        None => observed.settled && observed.takes_words,'''
+replace = '''        None => false,'''
+
+[[plant]]
+name = "agy reader: the box gate is skipped on a resumed window"
+meant = "a_resumed_window_takes_no_paste_before_its_box_is_drawn"
+runs = ["agy-window"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/window.rs"
+find = '''            if !self.drawn.get() {
+                if !shows_box(look.lines()) {'''
+replace = '''            if !self.drawn.get() && !self.resumed {
+                if !shows_box(look.lines()) {'''
+
+[[plant]]
+name = "agy reader: a fresh window with no conversation reads at work"
+meant = "a_fresh_window_with_no_conversation_is_at_rest_and_takes_words"
+runs = ["agy-window"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/window.rs"
+find = '''                return Ok(with_no_conversation(
+                    self.handed.get() || self.named().is_some(),
+                ));'''
+replace = '''                return Ok(with_no_conversation(true));'''
+
+[[plant]]
+name = "agy reader: a window handed its first message with no conversation reads at rest"
+meant = "a_window_handed_its_first_message_is_at_work_until_agy_names_the_conversation"
+runs = ["agy-window"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/window.rs"
+find = '''                self.handed.set(true);
+'''
+replace = '''
+'''
+
+[[plant]]
+name = "agy reader: the hook does not make a lost working folder again"
+meant = "an_event_whose_working_folder_is_a_lost_role_folder_makes_it_again_before_its_line"
+runs = ["agy-hook"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/hook_capture.rs"
+find = '''    mend(file, &payload);
+'''
+replace = '''    let _ = mend;
+'''
+
+[[plant]]
+name = "agy reader: a conversation agy kept no transcript of is resumed"
+meant = "a_conversation_agy_kept_no_transcript_of_is_not_resumed"
+runs = ["agy-adapter"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/adapter.rs"
+find = '''        transcript_kept(&*self.services.records, Harness::Agy, session)
+'''
+replace = '''        let _ = (transcript_kept, session);
+        Box::pin(async { Some(true) })
+'''
