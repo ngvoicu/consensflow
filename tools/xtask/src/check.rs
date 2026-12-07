@@ -389,6 +389,8 @@ mod tests {
     /// plain run hid) is a step of CI too, as the gate runs it, beside the plain kit of the
     /// `workspace` job (Calliope's re-check of `a0aecd192`, T-854): of the `platform-free`
     /// job, which runs once, on Linux, since cf-engine holds no code of one system's (T-1161).
+    /// There N35's model spreads its seeds over four threads (`CF_N35_JOBS`), the same seeds,
+    /// on a SQLite built without its memory count, whose one lock held the threads (T-2620).
     #[test]
     fn the_paced_kit_the_gate_runs_is_a_step_of_cis_platform_free_job_with_its_variable() {
         let context = context();
@@ -417,7 +419,7 @@ mod tests {
             "ci.yml's platform-free job runs once, on Linux:\n{job}"
         );
         let step = format!(
-            "      - run: {run}\n        env:\n          {PACED_VARIABLE}: 1\n        timeout-minutes: "
+            "      - run: {run}\n        env:\n          {PACED_VARIABLE}: 1\n          CF_N35_JOBS: 4\n          LIBSQLITE3_FLAGS: -DSQLITE_DEFAULT_MEMSTATUS=0\n        timeout-minutes: "
         );
         assert!(
             job.contains(&step),
