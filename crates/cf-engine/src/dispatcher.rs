@@ -308,15 +308,23 @@ impl Dispatcher {
 
     /// A new project's coordinators, launched once each after its write: the chief first where
     /// it has one, then each lead by id, an idle one too, each kept until its window is seen up
-    /// with nothing to deliver, as an added lead is ([`Dispatcher::add_lead`]).
+    /// with nothing to deliver, as an added lead is ([`Dispatcher::add_lead`]); and the chief
+    /// beside leads too, whose own lane takes a window that goes before it is seen up for a
+    /// failed start only where it was asked open (review T-2615, 5). A chief alone opens as it
+    /// always has.
     async fn open_coordinators(self: &Rc<Self>, project: &ProjectView) {
         let chief = project.participants.iter().find(|p| p.seat().is_chief());
-        if let Some(chief) = chief {
-            self.open_soon(chief.id, None).await;
-        }
-        for lead in project.participants.iter().filter(|p| is_lead(p)) {
-            self.record_of(lead.id).window.borrow_mut().asked_open = true;
-            self.open_soon(lead.id, None).await;
+        for coordinator in chief
+            .into_iter()
+            .chain(project.participants.iter().filter(|p| is_lead(p)))
+        {
+            if lane_alone(project, coordinator) {
+                self.record_of(coordinator.id)
+                    .window
+                    .borrow_mut()
+                    .asked_open = true;
+            }
+            self.open_soon(coordinator.id, None).await;
         }
     }
 

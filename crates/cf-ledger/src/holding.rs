@@ -618,7 +618,8 @@ pub(crate) fn retract_brief(store: &mut Store, brief: i64) -> Result<(), LedgerE
 /// already read stays answerable by who read it, and the new decider is told its words in one
 /// note. With one chief every decider is the chief, and nothing moves. One that moves between a
 /// coordinator and the human (a project with no chief) takes the gate it would have had if it
-/// had been put to its new recipient: none to the person, the gate between two agents.
+/// had been put to its new recipient: none to the person, the gate between two agents; one that
+/// moves between two coordinators keeps its state, gated or let go.
 fn follow_its_decider(
     store: &mut Store,
     question: i64,
@@ -649,7 +650,16 @@ fn follow_its_decider(
             [question],
             |row| row.get(0),
         )?;
-        let to_gate = crate::queue::gate_holds(store, asked.project_id, sender, decider.id)?;
+        // Only a move across the person changes what the gate says: between two
+        // coordinators the question keeps the state it has, as one the person let go stays
+        // let go (review T-2615, 2).
+        let across_the_person =
+            asked.recipient_seat() == Seat::Human || decider.seat() == Seat::Human;
+        let to_gate = if across_the_person {
+            crate::queue::gate_holds(store, asked.project_id, sender, decider.id)?
+        } else {
+            gated
+        };
         let state = if to_gate { "gated" } else { "queued" };
         store.db.execute(
             "UPDATE message SET recipient_id = ?2, state = ?3 WHERE id = ?1",
@@ -1404,7 +1414,7 @@ pub(crate) fn close_project_question(
          JOIN participant recipient ON recipient.id=q.recipient_id AND recipient.project_id=q.project_id
          WHERE q.id=? AND b.closed=0 AND q.kind='question' AND q.urgent=0
            AND q.state IN ('queued','delivering','gated','delivered','read')
-           AND sender.role NOT IN ", cf_proto::non_member_roles_sql!(), " AND recipient.role IN ", cf_proto::coordinator_roles_sql!(), "
+           AND sender.role NOT IN ", cf_proto::non_member_roles_sql!(), " AND recipient.role IN ", cf_proto::non_member_roles_sql!(), "
            AND NOT EXISTS (SELECT 1 FROM message a WHERE a.reply_to=q.id AND a.kind='answer'
                            AND a.state NOT IN ('cancelled','failed'))"),
         [question], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?,r.get(9)?)),

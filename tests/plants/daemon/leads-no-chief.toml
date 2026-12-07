@@ -103,7 +103,7 @@ meant = "a_project_of_leads_opens_closes_and_resumes_each_lead_once_and_no_chief
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "no_chief::"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/dispatcher.rs"
-find = "            self.record_of(lead.id).window.borrow_mut().asked_open = true;\n            self.open_soon(lead.id, None).await;\n"
+find = "            .chain(project.participants.iter().filter(|p| is_lead(p)))\n"
 replace = ""
 
 [[plant]]
@@ -123,3 +123,93 @@ runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher"
 file = "crates/cf-engine/src/stalls.rs"
 find = "        if decider != task.requester {\n"
 replace = "        if decider == decider {\n"
+
+[[plant]]
+name = "leads no chief: a meeting is started with no chief"
+meant = "the_wake_up_the_meeting_the_specs_and_a_switch_are_refused_before_anything_is_written"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "no_chief::the_wake_up_the_meeting"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/meeting.rs"
+find = "            crate::actor::require_chief(store, project_id, \"a meeting needs a chief\")?;\n"
+replace = ""
+
+[[plant]]
+name = "leads no chief: the specs are set with no chief"
+meant = "the_wake_up_the_meeting_the_specs_and_a_switch_are_refused_before_anything_is_written"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "no_chief::the_wake_up_the_meeting"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/specs.rs"
+find = "        crate::actor::require_chief(store, id, \"project specs need a chief\")?;\n"
+replace = ""
+
+[[plant]]
+name = "leads no chief: a wake-up is set with no chief"
+meant = "the_wake_up_the_meeting_the_specs_and_a_switch_are_refused_before_anything_is_written"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "no_chief::the_wake_up_the_meeting"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/wake_ups.rs"
+find = "        crate::actor::require_chief(store, project_id, NEED_A_CHIEF)?;\n"
+replace = ""
+
+[[plant]]
+name = "leads no chief: a project with no chief opens with its wake-up on"
+meant = "a_project_with_no_chief_opens_with_its_wake_up_and_specs_off_and_refuses_them_on"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "no_chief_opening"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/projects.rs"
+find = "        if wake_up.as_ref().is_some_and(|wake_up| wake_up.on) {\n"
+replace = "        if wake_up.as_ref().is_some_and(|wake_up| wake_up.on) && false {\n"
+
+[[plant]]
+name = "leads no chief: a project with no chief opens with its specs on"
+meant = "a_project_with_no_chief_opens_with_its_wake_up_and_specs_off_and_refuses_them_on"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "no_chief_opening"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/projects.rs"
+find = "            .is_some_and(|specs| specs.on == Some(true))\n"
+replace = "            .is_some_and(|specs| specs.on == Some(true) && false)\n"
+
+[[plant]]
+name = "leads no chief: an added chief is not logged"
+meant = "a_chief_added_takes_no_work_message_or_result_from_anyone_and_is_one_new_seat"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "no_chief_add"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/projects.rs"
+find = "            \"chief.added\",\n"
+replace = "            \"participant.added\",\n"
+
+[[plant]]
+name = "leads no chief: an added chief takes the person's waiting mail"
+meant = "a_chief_added_takes_no_work_message_or_result_from_anyone_and_is_one_new_seat"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "no_chief_add"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/projects.rs"
+find = "        let chief = insert_chief(store, project, pick, harness)?;\n        store.log(\n            project,\n            \"chief.added\",\n"
+replace = "        let chief = insert_chief(store, project, pick, harness)?;\n        store.db.execute(\"UPDATE message SET recipient_id = ?1 WHERE project_id = ?2 AND recipient_id IN (SELECT id FROM participant WHERE role = 'human')\", rusqlite::params![chief.id, project])?;\n        store.log(\n            project,\n            \"chief.added\",\n"
+
+[[plant]]
+name = "leads no chief: a lost stop with no chief says ask your chief"
+meant = "a_persons_task_whose_stop_matches_nothing_names_the_way_on_the_project_has"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::a_persons_"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/arrival.rs"
+find = "        let (again, the_task_again) = if project.participants.iter().any(|p| p.seat().is_chief()) {\n"
+replace = "        let (again, the_task_again) = if project.participants.iter().any(|p| p.seat().coordinates()) {\n"
+
+[[plant]]
+name = "leads no chief: a brief held with no chief says ask your chief"
+meant = "a_persons_brief_held_with_no_receipt_names_the_way_on_the_project_has"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::a_persons_"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/arrival.rs"
+find = "                if self.has_chief(message.project_id)? {\n"
+replace = "                if self.has_chief(message.project_id)? || true {\n"
+
+[[plant]]
+name = "leads no chief: a new project's chief beside leads is not asked open"
+meant = "a_new_projects_chief_beside_leads_whose_first_window_goes_before_up_is_tried_again"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "no_chief::a_new_projects_chief"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "            if lane_alone(project, coordinator) {\n"
+replace = "            if is_lead(coordinator) {\n"

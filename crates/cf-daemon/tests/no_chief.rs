@@ -22,8 +22,8 @@ use cf_daemon::{
     files::{Log, Trace},
 };
 use cf_engine::seams::QuestionWindowStart;
-use cf_ledger::{HandOver, NewFeature, NewTask};
-use fixture::{leads_only_world, World};
+use cf_ledger::{HandOver, NewFeature, NewLead, NewTask};
+use fixture::{gated_world, leads_only_world, World};
 use hyper::Method;
 use serde_json::{json, Value};
 use std::cell::RefCell;
@@ -309,20 +309,23 @@ async fn a_leads_mail_to_the_chief_is_refused_and_its_unnamed_mail_keeps_its_wor
     let (c, p, _dir) = into_context(w);
     let one = token(&c, p, LEAD);
     let before = (count(&c, "event"), count(&c, "message"));
-    for (path, body) in [
-        ("/api/notes", json!({ "named": "@chief", "body": "hi" })),
-        ("/api/questions", json!({ "body": "@chief hi" })),
-    ] {
-        let (status, answer) = post(&c, path, &one, body).await;
-        assert_eq!(
-            (status, answer["error"].as_str(), answer["message"].as_str()),
-            (
-                409,
-                Some("no-chief"),
-                Some("this project has no chief: tell the person here")
-            ),
-            "{path}"
-        );
+    for lead in [LEAD, "lead-2"] {
+        let auth = token(&c, p, lead);
+        for (path, body) in [
+            ("/api/notes", json!({ "named": "@chief", "body": "hi" })),
+            ("/api/questions", json!({ "body": "@chief hi" })),
+        ] {
+            let (status, answer) = post(&c, path, &auth, body).await;
+            assert_eq!(
+                (status, answer["error"].as_str(), answer["message"].as_str()),
+                (
+                    409,
+                    Some("no-chief"),
+                    Some("this project has no chief: tell the person here")
+                ),
+                "{lead} {path}"
+            );
+        }
     }
     let (status, body) = post(
         &c,
@@ -349,4 +352,183 @@ async fn a_leads_mail_to_the_chief_is_refused_and_its_unnamed_mail_keeps_its_wor
         before,
         "nothing written"
     );
+}
+
+/// Review T-2615, 2: with a chief and a lead and the gate on, a question the person let go to
+/// one coordinator stays let go when a called-off hand-over moves it to the other, both ways:
+/// the person is never asked twice for the same words.
+#[tokio::test]
+async fn a_question_let_go_between_two_coordinators_stays_let_go_when_it_moves() {
+    for (first, second) in [(LEAD, "chief"), ("chief", LEAD)] {
+        let mut w = gated_world();
+        w.ledger
+            .add_lead(
+                w.project,
+                &NewLead {
+                    harness: "codex".into(),
+                    model: None,
+                    effort: None,
+                    model_name: None,
+                    scope: "the site".into(),
+                    own_hands: false,
+                },
+            )
+            .unwrap();
+        let (old, session, brief) = given_by(&mut w, first);
+        let under = (second == LEAD).then(|| feature(&mut w));
+        let (c, p, _dir) = into_context(w);
+        take(&c, brief);
+        c.ledger
+            .borrow_mut()
+            .record_result(p, old, "Result")
+            .unwrap();
+        let (next, brief) = follow_up(&c, p, second, &session, under);
+        let auth = issued(&c, p, id(&c, p, &session));
+        handed(&c, brief);
+        let (status, body) = post(
+            &c,
+            "/api/questions",
+            &auth,
+            json!({ "body": "Asked during the send" }),
+        )
+        .await;
+        assert_eq!(
+            (status, body["message"]["task"].as_i64()),
+            (201, Some(next)),
+            "{first}->{second}: {body}"
+        );
+        let q = body["message"]["id"].as_i64().unwrap();
+        let asked = message(&c, q);
+        assert_eq!(
+            (asked.recipient.as_str(), asked.state.as_str()),
+            (second, "gated"),
+            "{first}->{second}"
+        );
+        c.ledger.borrow_mut().approve_message(q, "human").unwrap();
+        assert_eq!(message(&c, q).state, "queued", "{first}->{second}");
+        c.ledger.borrow_mut().question_brief_refused(brief).unwrap();
+        let moved = message(&c, q);
+        assert_eq!(
+            (moved.recipient.as_str(), moved.state.as_str()),
+            (first, "queued"),
+            "{first}->{second}: called off"
+        );
+    }
+}
+
+/// Review T-2615, 4: a question already read when its hand-over is called off stays with who
+/// read it, the person or a lead, who may still answer it; the task's decider again is told its
+/// words once.
+#[tokio::test]
+async fn a_read_question_across_a_called_off_hand_over_stays_with_its_reader_on_either_side() {
+    for (first, second) in [(LEAD, "human"), ("human", LEAD)] {
+        let mut w = leads_only_world(false);
+        let (old, session, brief) = given_by(&mut w, first);
+        let under = (second == LEAD).then(|| feature(&mut w));
+        let (c, p, _dir) = into_context(w);
+        take(&c, brief);
+        c.ledger
+            .borrow_mut()
+            .record_result(p, old, "Result")
+            .unwrap();
+        let (_next, brief) = follow_up(&c, p, second, &session, under);
+        let auth = issued(&c, p, id(&c, p, &session));
+        handed(&c, brief);
+        let (status, body) = post(
+            &c,
+            "/api/questions",
+            &auth,
+            json!({ "body": "Asked during the send" }),
+        )
+        .await;
+        assert_eq!(status, 201, "{first}->{second}: {body}");
+        let q = body["message"]["id"].as_i64().unwrap();
+        assert_eq!(message(&c, q).recipient, second);
+        // Its reader has it: the person on the page, a lead in its window.
+        if second == "human" {
+            c.ledger.borrow_mut().mark_read(q).unwrap();
+        } else {
+            let mut l = c.ledger.borrow_mut();
+            l.begin_delivery(q).unwrap();
+            l.confirm_delivery(q, Some(&json!({"test":"received"})))
+                .unwrap();
+        }
+        c.ledger.borrow_mut().question_brief_refused(brief).unwrap();
+        assert_eq!(
+            message(&c, q).recipient,
+            second,
+            "{first}->{second}: a read question stays with its reader"
+        );
+        let told: Vec<String> = c
+            .ledger
+            .borrow()
+            .inbox(id(&c, p, first), 100)
+            .unwrap()
+            .into_iter()
+            .filter(|m| m.kind == "note" && m.body.contains("Asked during the send"))
+            .map(|m| m.body)
+            .collect();
+        assert_eq!(told.len(), 1, "{first}->{second}: {told:?}");
+        assert!(told[0].contains(&format!("m-{q}")), "{told:?}");
+        let reader = id(&c, p, second);
+        let answer = c
+            .ledger
+            .borrow_mut()
+            .answer(q, reader, Some(&json!("Use PEG")), None)
+            .unwrap();
+        assert_eq!(answer.task_number, Some(old), "{first}->{second}");
+    }
+}
+
+/// Review T-2615, 4: a member's note whose request arrived while its window held one task, and
+/// whose words came after the window moved on to a task another decider gives, is filed on the
+/// task held at arrival and goes to that task's decider, in a project with no chief.
+#[tokio::test]
+async fn a_late_note_is_filed_on_the_task_held_at_arrival_and_goes_to_its_decider() {
+    for (first, second) in [(LEAD, "human"), ("human", LEAD)] {
+        let mut w = leads_only_world(false);
+        let (old, session, brief) = given_by(&mut w, first);
+        let under = (second == LEAD).then(|| feature(&mut w));
+        let (c, p, _dir) = into_context(w);
+        take(&c, brief);
+        let auth = issued(&c, p, id(&c, p, &session));
+        let (send, words) = tokio::sync::oneshot::channel::<bytes::Bytes>();
+        let request = Request::new(
+            Method::POST,
+            "/api/notes",
+            Some(format!("Bearer {auth}")),
+            Body::new(futures_util::stream::once(async move {
+                Ok(words.await.expect("the body"))
+            })),
+        )
+        .unwrap();
+        let caller = caller_of(&c, &request).unwrap();
+        let route = recognize(&request.method, &request.path).unwrap();
+        let noted = dispatch(&c, &caller, route, request);
+        let moved = async {
+            c.ledger
+                .borrow_mut()
+                .record_result(p, old, "Result")
+                .unwrap();
+            let (next, brief) = follow_up(&c, p, second, &session, under);
+            take(&c, brief);
+            send.send(bytes::Bytes::from(
+                json!({ "body": "Late words" }).to_string(),
+            ))
+            .unwrap();
+            next
+        };
+        let (answered, _next) = tokio::join!(noted, moved);
+        let answered = answered.unwrap_or_else(|e| e.answer());
+        let Content::Json(body) = answered.content else {
+            panic!("expected JSON")
+        };
+        assert_eq!(answered.status, 201, "{first}->{second}: {body}");
+        let note = message(&c, body["message"]["id"].as_i64().unwrap());
+        assert_eq!(
+            (note.recipient.as_str(), note.task_number),
+            (first, Some(old)),
+            "{first}->{second}: filed on the task held at arrival"
+        );
+    }
 }

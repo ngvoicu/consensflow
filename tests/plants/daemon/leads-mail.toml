@@ -131,3 +131,21 @@ runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "
 file = "crates/cf-ledger/src/messages/mail.rs"
 find = "            let ask = if decider.seat() == Seat::Human {\n"
 replace = "            let ask = if decider.seat() == Seat::Human && false {\n"
+
+[[plant]]
+name = "leads mail: a lead's @chief with no chief goes to the person"
+meant = "a_leads_mail_to_the_chief_is_refused_and_its_unnamed_mail_keeps_its_words"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--test", "no_chief"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/mail.rs"
+find = "                    \"SELECT id FROM participant WHERE project_id = ? AND role = 'chief'\n                       AND left_at IS NULL ORDER BY id DESC LIMIT 1\",\n"
+replace = "                    \"SELECT id FROM participant WHERE project_id = ? AND role IN ('chief', 'human')\n                       AND left_at IS NULL ORDER BY id DESC LIMIT 1\",\n"
+
+[[plant]]
+name = "leads mail: a lead's @chief with no chief goes to another lead"
+meant = "a_leads_mail_to_the_chief_is_refused_and_its_unnamed_mail_keeps_its_words"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--test", "no_chief"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/mail.rs"
+find = "                    \"SELECT id FROM participant WHERE project_id = ? AND role = 'chief'\n                       AND left_at IS NULL ORDER BY id DESC LIMIT 1\",\n"
+replace = "                    \"SELECT id FROM participant WHERE project_id = ? AND role IN ('chief', 'lead')\n                       AND left_at IS NULL ORDER BY id DESC LIMIT 1\",\n"

@@ -450,3 +450,70 @@ fn the_persons_returned_answer_names_the_boards_way_on() {
         assert!(!notes[0].contains("cf "), "paused={paused}: {}", notes[0]);
     }
 }
+
+/// Review T-2615, 1: a member's question to the person that a Close ends is told to the person,
+/// its decider, in the board's words; nothing reminds the person of it in a window; and the
+/// person's late answer is refused in the board's words, never a `cf` command.
+#[test]
+fn a_question_to_the_person_closed_by_a_close_is_told_to_them_in_the_boards_words() {
+    let mut w = leads_only_world(false);
+    let (task, session) = at_work(&mut w, "human");
+    let question = asks_its_giver(&mut w, &session, "Which dialect?").id;
+    let human = w.id("human");
+    w.ledger.mark_read(question).expect("the person reads it");
+    // The person's Close, and the Resume after it.
+    w.ledger
+        .set_project_state(w.project, "suspended")
+        .expect("closed");
+    let window = w.id(&session);
+    w.ledger
+        .close_question_window(window, None)
+        .expect("its window closes");
+    w.ledger
+        .set_project_state(w.project, "open")
+        .expect("resumed");
+    let told: Vec<String> = w
+        .ledger
+        .inbox(human, 100)
+        .expect("the person's")
+        .into_iter()
+        .filter(|m| {
+            m.kind == "note"
+                && m.body
+                    .contains(&format!("question m-{question} on T-{task} closed"))
+        })
+        .map(|m| m.body)
+        .collect();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(
+        told[0].contains(&format!(
+            "T-{task} is still running on the board: you can finish or cancel it there."
+        )),
+        "{}",
+        told[0]
+    );
+    assert!(!told[0].contains("cf "), "{}", told[0]);
+    for lead in ["lead-1", "lead-2"] {
+        let id = w.id(lead);
+        assert!(
+            w.ledger
+                .inbox(id, 100)
+                .expect("a lead's")
+                .iter()
+                .all(|m| !m.body.contains(&format!("m-{question}"))),
+            "{lead} hears nothing of it"
+        );
+    }
+    assert!(
+        w.ledger
+            .waiting_questions(w.project)
+            .expect("the waits")
+            .iter()
+            .all(|wait| wait.id != question),
+        "no window reminder for the person"
+    );
+    let (refused, words) = code(w.ledger.answer(question, human, Some(&json!("ANSI")), None));
+    assert_eq!(refused, Some("question-moved"), "{words}");
+    assert!(!words.contains("cf "), "{words}");
+    assert!(words.contains("on the board"), "{words}");
+}

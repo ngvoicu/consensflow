@@ -261,3 +261,222 @@ fn a_resume_that_fails_for_the_persons_task_tells_the_person_once() {
     let words = format!("@{session}'s window could not be opened");
     assert_eq!(told(&context, project, "human", &words).len(), 1);
 }
+
+/// The member's window, as the test agent was given it.
+fn saw(context: &Context, handle: &str) -> String {
+    let items = context.adapter.agent(handle).items;
+    let texts: Vec<&str> = items.iter().map(|item| &*item.text).collect();
+    texts.join("\n")
+}
+
+fn asks_the_person(context: &Context, project: i64, session: &str, words: &str) -> i64 {
+    context
+        .ledger
+        .borrow_mut()
+        .ask_to(
+            project,
+            &cf_ledger::NewQuestion {
+                from: Some(session.to_owned()),
+                body: Some(words.to_owned()),
+                ..cf_ledger::NewQuestion::default()
+            },
+            &cf_ledger::QuestionTo::TaskGiver,
+        )
+        .expect("asked")
+        .id
+}
+
+/// Review T-2615, 4: the person's answer, given by `Ledger::answer` as the page gives it, is
+/// pasted into the member's window that asked, read whole there, and its task works again; and
+/// once that task is accepted, the person's answer to a question with no task reaches the same
+/// window.
+#[test]
+fn the_persons_answer_reaches_the_members_window_on_its_task_and_with_no_task() {
+    let context = Context::new();
+    let project = leads_only(&context);
+    let number = context
+        .create_task(
+            project,
+            NewTask {
+                from: "human".into(),
+                pool: Some("worker".into()),
+                tier: Some("standard".into()),
+                body: "Parser".into(),
+                ..NewTask::default()
+            },
+        )
+        .task
+        .number;
+    passes(&context, 2);
+    let session = context
+        .task(project, number)
+        .task
+        .assignee
+        .expect("a session");
+    let human = context.id(project, "human");
+    // The turn ends on a question: it is the person's, as its task is, and the task waits.
+    context.adapter.answer(
+        "zeus",
+        "Should I continue with the live runs, or stop here so you can review the findings first?",
+    );
+    passes(&context, 2);
+    assert_eq!(context.task(project, number).task.state, "waiting");
+    let question = context
+        .inbox(human)
+        .into_iter()
+        .find(|m| m.kind == "question")
+        .expect("the person's question")
+        .id;
+    let answer = context
+        .ledger
+        .borrow_mut()
+        .answer(question, human, Some(&json!("ANSI.")), None)
+        .expect("the person answers")
+        .id;
+    passes(&context, 3);
+    assert!(
+        saw(&context, "zeus").contains(&format!("· T-{number} · answer from @human]\nANSI.")),
+        "{}",
+        saw(&context, "zeus")
+    );
+    assert!(
+        matches!(context.message(answer).state.as_str(), "delivered" | "read"),
+        "{}",
+        context.message(answer).state
+    );
+    assert_eq!(context.task(project, number).task.state, "working");
+
+    // The task's result, the person's accept, and a question with no task from the same window.
+    context.adapter.answer("zeus", "Parsed, in ANSI.");
+    passes(&context, 2);
+    assert_eq!(context.task(project, number).task.state, "done");
+    context
+        .ledger
+        .borrow_mut()
+        .accept_task(project, number, "human")
+        .expect("accepted");
+    passes(&context, 2);
+    let taskless = asks_the_person(&context, project, &session, "Anything else?");
+    let asked = context.message(taskless);
+    assert_eq!(
+        (asked.recipient.as_str(), asked.task_number),
+        ("human", None)
+    );
+    let answer = context
+        .ledger
+        .borrow_mut()
+        .answer(taskless, human, Some(&json!("Nothing else.")), None)
+        .expect("the person answers")
+        .id;
+    passes(&context, 3);
+    assert!(
+        saw(&context, "zeus").contains("answer from @human]\nNothing else."),
+        "{}",
+        saw(&context, "zeus")
+    );
+    assert!(
+        matches!(context.message(answer).state.as_str(), "delivered" | "read"),
+        "{}",
+        context.message(answer).state
+    );
+}
+
+/// Review T-2615, 4: with no chief, each lead's window goes on its own: a note reaches an idle
+/// lead while the other is at work, and one lead's window that exits leaves the other's and the
+/// project up.
+#[test]
+fn an_idle_lead_takes_its_note_beside_a_busy_one_and_one_leads_exit_leaves_the_rest_up() {
+    let context = Context::new();
+    let project = leads_only(&context);
+    passes(&context, 6);
+    context.adapter.answer("lead-1", "Ready.");
+    context.adapter.answer("lead-2", "Ready.");
+    passes(&context, 4);
+    // lead-1 is at work on the person's words, and stays so.
+    let busy = context.note(project, "human", "lead-1", "Plan the site.");
+    passes(&context, 3);
+    assert!(
+        matches!(
+            context.message(busy.id).state.as_str(),
+            "delivered" | "read"
+        ),
+        "{}",
+        context.message(busy.id).state
+    );
+    let idle = context.note(project, "human", "lead-2", "Plan the api.");
+    passes(&context, 3);
+    assert!(
+        matches!(
+            context.message(idle.id).state.as_str(),
+            "delivered" | "read"
+        ),
+        "an idle lead takes its note beside a busy one: {}",
+        context.message(idle.id).state
+    );
+    context.adapter.answer("lead-2", "Planned.");
+    passes(&context, 3);
+    let lead_2 = context.id(project, "lead-2");
+    let pane = context.dispatcher.pane(lead_2);
+    assert!(pane.is_some());
+    context.exit("lead-1");
+    passes(&context, 4);
+    assert_eq!(
+        context.project(project).state,
+        "open",
+        "the project stays up"
+    );
+    assert_eq!(
+        context.dispatcher.pane(lead_2),
+        pane,
+        "lead-2's window stays"
+    );
+    let after = context.note(project, "human", "lead-2", "And the reports.");
+    passes(&context, 3);
+    assert!(
+        matches!(
+            context.message(after.id).state.as_str(),
+            "delivered" | "read"
+        ),
+        "{}",
+        context.message(after.id).state
+    );
+}
+
+/// Review T-2615, 5: a project opened with a chief and leads launches each coordinator as the
+/// person asked for it: a first window of the chief's that goes before it is seen up is tried
+/// again, as a lead's is, and never taken for a seat the person closed.
+#[test]
+fn a_new_projects_chief_beside_leads_whose_first_window_goes_before_up_is_tried_again() {
+    for handle in ["chief", "lead-1"] {
+        let context = Context::new();
+        let project = context
+            .open_project(json!({
+                "directory": "/work/app",
+                "name": "app",
+                "chief": { "harness": "claude-code", "model": "claude-opus-5" },
+                "leads": [
+                    { "harness": "claude-code", "model": "claude-sonnet-5", "scope": "the site", "ownHands": false },
+                ],
+                "staff": [{ "agent": "zeus", "harness": "claude-code", "roles": ["worker"], "tier": "standard" }],
+            }))
+            .unwrap()
+            .expect("the project")
+            .id;
+        context.settle();
+        let id = context.id(project, handle);
+        assert!(context.dispatcher.pane(id).is_some(), "{handle}");
+        context.exit(handle);
+        assert!(context.dispatcher.pane(id).is_none(), "{handle}");
+        context.advance(5_000);
+        passes(&context, 4);
+        assert!(
+            context.dispatcher.pane(id).is_some(),
+            "{handle}: tried again"
+        );
+        assert!(
+            told(&context, project, "human", "could not start").len() == 1,
+            "{handle}: {:?}",
+            notes(&context, context.id(project, "human"))
+        );
+    }
+}
