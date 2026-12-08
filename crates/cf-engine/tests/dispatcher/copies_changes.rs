@@ -341,7 +341,7 @@ fn no_carried_path_is_listed_or_shown_and_the_page_counts_those_left_out() {
         ledger
             .sqlite()
             .execute(
-                "UPDATE copy SET carried_ever = json_insert(carried_ever, '$[#]', 'local/feature.env')
+                "UPDATE copy SET carried_ever = json_insert(carried_ever, '$[#]', 'local/feature.env', '$[#]', 'secrets')
                   WHERE task_number = ?",
                 [feature],
             )
@@ -351,11 +351,24 @@ fn no_carried_path_is_listed_or_shown_and_the_page_counts_those_left_out() {
     write(&copy, ".mcp.json", "{\"token\":\"changed in the copy\"}\n");
     write(&copy, "AGENTS.md", "changed in the copy\n");
     write(&copy, "local/feature.env", "TOKEN=feature\n");
+    write(&copy, "secrets/key.txt", "TOKEN=in a carried folder\n");
     write(&copy, "src/real.rs", "fn real() {}\n");
     let page = world.list(number);
     assert_eq!(paths(&page), ["src/real.rs"]);
-    assert_eq!((page.total, page.carried_hidden), (1, Some(3)));
-    for path in [".mcp.json", "AGENTS.md", "local/feature.env"] {
+    assert_eq!((page.total, page.carried_hidden), (1, Some(4)));
+    for path in [
+        ".mcp.json",
+        "AGENTS.md",
+        "local/feature.env",
+        // On a folder that does not tell case apart, the same files by other names.
+        ".MCP.json",
+        "agents.md",
+        "LOCAL/feature.env",
+        "Local/Feature.ENV",
+        "secrets/key.txt",
+        "SECRETS/key.txt",
+        "Secrets/Key.TXT",
+    ] {
         let (code, words, status) = world.file_from(number, path, 0, false).expect_err(path);
         assert_eq!((code.as_str(), status), ("unknown-change", 404), "{path}");
         assert_eq!(words, format!("{path} is not among T-{number}'s changes"));
@@ -576,7 +589,8 @@ fn an_accepted_task_shows_what_its_accept_brought() {
     write(&copy, "later.txt", "after the accept\n");
     let page = world.list(number);
     assert_eq!(page.against.kind, "brought");
-    assert_eq!(page.against.name, format!("T-{number}"));
+    // As the page says it: what T-n's accept brought into this branch.
+    assert_eq!(page.against.name, format!("cf/T-{feature}"));
     assert_eq!(
         (page.against.base.as_str(), page.against.head.as_str()),
         (moved.as_str(), brought.as_str())
@@ -625,6 +639,8 @@ fn a_feature_shows_what_would_land_and_whole_shows_it_since_before_its_first_lan
     assert!(page.files.is_empty() && page.total == 0, "{page:?}");
     let whole = world.list_after(feature, None, true).unwrap();
     assert_eq!(whole.against.kind, "before-landing");
+    // The branch it landed on, as the page says it.
+    assert_eq!(whole.against.name, "main");
     assert_eq!(whole.against.base, began);
     assert_eq!(paths(&whole), ["feature.txt"]);
     // Asked whole, any other task changes nothing.
@@ -641,7 +657,16 @@ fn a_feature_shows_what_would_land_and_whole_shows_it_since_before_its_first_lan
         (page.against.kind.as_str(), page.against.base.as_str()),
         ("began", began.as_str())
     );
-    assert_eq!(page.against.name, format!("T-{feature}"));
+    // The page says that this could not be compared with it: the project's branch, unnamed.
+    assert_eq!(page.against.name, "the project's branch");
+    // A branch of a history of its own: it is named.
+    git(&world.repo, &["checkout", "-q", "--orphan", "elsewhere"]);
+    git(&world.repo, &["commit", "-qm", "a history of its own"]);
+    let page = world.list(feature);
+    assert_eq!(
+        (page.against.kind.as_str(), page.against.name.as_str()),
+        ("began", "elsewhere")
+    );
     world.context.close();
 }
 
@@ -812,5 +837,69 @@ fn what_cannot_be_compared_is_refused_in_words() {
         )) && words.ends_with(&format!(" in {}", copy.display())),
         "{words}"
     );
+    world.context.close();
+}
+
+/// Two accepts on one copy, each a fast-forward: the second's Changes are what it brought
+/// after the first, not the first's work too.
+#[test]
+fn a_follow_ups_accept_on_the_same_copy_shows_only_what_it_brought() {
+    let world = world();
+    let (feature, _) = world.feature();
+    let (first, handle, copy) = world.at_work(feature);
+    write(&copy, "t5.txt", "the first's\n");
+    world.done(&handle);
+    world
+        .context
+        .accept_task(world.project.id, first, "chief", None)
+        .expect("the first accepted");
+    let second = world
+        .context
+        .create_task(
+            world.project.id,
+            NewTask {
+                from: "chief".to_owned(),
+                pool: Some("worker".to_owned()),
+                tier: Some("standard".to_owned()),
+                feature: Some(feature),
+                of: Some(first),
+                body: "Go on".to_owned(),
+                ..NewTask::default()
+            },
+        )
+        .task
+        .number;
+    world.pass();
+    let handle = world
+        .context
+        .task(world.project.id, second)
+        .task
+        .assignee
+        .expect("a window");
+    write(&copy, "t7.txt", "the second's\n");
+    world.done(&handle);
+    world
+        .context
+        .accept_task(world.project.id, second, "chief", None)
+        .expect("the second accepted");
+    let brought = |number: i64| {
+        world
+            .context
+            .task(world.project.id, number)
+            .task
+            .brought
+            .unwrap()
+            .head
+    };
+    let page = world.list(second);
+    assert_eq!(page.against.kind, "brought");
+    assert_eq!(
+        page.against.base,
+        brought(first),
+        "from what the first brought"
+    );
+    assert_eq!(page.against.head, brought(second));
+    assert_eq!(paths(&page), ["t7.txt"]);
+    assert_eq!(paths(&world.list(first)), ["t5.txt"]);
     world.context.close();
 }

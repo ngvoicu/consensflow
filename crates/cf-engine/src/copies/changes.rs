@@ -256,7 +256,6 @@ impl Dispatcher {
                 )))
             }
         };
-        let task = format!("T-{number}");
         // An accepted task: what its accept brought, committed work alone.
         if let (true, Some(brought)) = (basis.accepted && !basis.feature, &basis.brought_head) {
             let range = format!("{base}..{brought}");
@@ -275,14 +274,30 @@ impl Dispatcher {
                 )
                 .await
                 .map_err(failed)?;
-            let from = merge
+            let mut from = merge
                 .split_whitespace()
                 .nth(2)
                 .map_or(base.clone(), str::to_owned);
+            // An earlier accept of the same copy brought its own work: start after it.
+            for earlier in &basis.brought_before {
+                if earlier != brought
+                    && ancestor(git, &main, earlier, brought)
+                        .await
+                        .map_err(failed)?
+                    && ancestor(git, &main, &from, earlier).await.map_err(failed)?
+                {
+                    from = earlier.clone();
+                    break;
+                }
+            }
+            let name = match &basis.brought_into {
+                Some(into) => into.clone(),
+                None => project_branch(git, &main).await.map_err(failed)?,
+            };
             return Ok(Compared {
                 against: Against {
                     kind: "brought".to_owned(),
-                    name: task,
+                    name,
                     base: from.clone(),
                     head: brought.clone(),
                     tree: None,
@@ -300,7 +315,13 @@ impl Dispatcher {
             .clone()
             .filter(|_| whole && basis.feature);
         let target = match (&landed, &basis.into) {
-            (Some(was), _) => Some((was.clone(), "before-landing", task.clone())),
+            (Some(was), _) => {
+                let on = match &basis.first_landed_on {
+                    Some(on) => on.clone(),
+                    None => project_branch(git, &main).await.map_err(failed)?,
+                };
+                Some((was.clone(), "before-landing", on))
+            }
             (None, Some(into)) if !basis.feature => into
                 .branch
                 .as_ref()
@@ -317,6 +338,10 @@ impl Dispatcher {
                 }),
         };
         let mut found = None;
+        // Where nothing could be compared, the branch that was tried says what could not be.
+        let tried = target
+            .as_ref()
+            .map_or_else(|| PROJECTS_BRANCH.to_owned(), |(_, _, name)| name.clone());
         if let Some((target, kind, name)) = target {
             if let Some(target) = commit(git, &main, &target).await.map_err(failed)? {
                 let said = git
@@ -331,7 +356,7 @@ impl Dispatcher {
                 }
             }
         }
-        let (from, kind, name) = found.unwrap_or((base.clone(), "began", task));
+        let (from, kind, name) = found.unwrap_or((base.clone(), "began", tried));
         // The working tree, only where the folder is the copy's registered worktree on its
         // own branch.
         let copy = PathBuf::from(&folder);
@@ -648,9 +673,11 @@ impl Dispatcher {
     /// file its path names and never through a link (section 4.2, one file, 5).
     async fn new_file_diff(&self, compared: &Compared, path: &str) -> Result<Whole, EngineError> {
         let (root, wanted) = (compared.folder.clone(), path.to_owned());
-        let opened = carry::apart(&*self.seams.copies, move || open_new(&root, &wanted))
-            .await
-            .map_err(|said| self.unread_as(compared, &said))?;
+        let opened = carry::apart(&*self.seams.copies, move || {
+            open_new(&root, &wanted, FILE_MOST)
+        })
+        .await
+        .map_err(|said| self.unread_as(compared, &said))?;
         let marker = format!("new {path}");
         Ok(match opened {
             None => {
@@ -676,6 +703,36 @@ impl Dispatcher {
             )),
         })
     }
+}
+
+/// How a page names the project's branch where it is on none.
+const PROJECTS_BRANCH: &str = "the project's branch";
+
+/// The short name of the branch the project's folder has checked out, or
+/// [`PROJECTS_BRANCH`] where it has none.
+async fn project_branch(git: Git<'_>, main: &Path) -> Result<String, git::Failed> {
+    Ok(checked_out(git, main).await?.map_or_else(
+        || PROJECTS_BRANCH.to_owned(),
+        |reference| {
+            reference
+                .strip_prefix("refs/heads/")
+                .unwrap_or(&reference)
+                .to_owned()
+        },
+    ))
+}
+
+/// Whether commit `older` is `newer` or one of its ancestors.
+async fn ancestor(
+    git: Git<'_>,
+    main: &Path,
+    older: &str,
+    newer: &str,
+) -> Result<bool, git::Failed> {
+    let said = git
+        .ask(main, &["merge-base", "--is-ancestor", older, newer])
+        .await?;
+    Ok(said.code == 0)
 }
 
 /// The page's files as git and ConsensFlow counted them.
@@ -740,7 +797,9 @@ async fn listed(git: Git<'_>, main: &Path, copy: &Path) -> Result<bool, git::Fai
 /// Whether `path` is left out of Changes: a carried path, or one below a carried folder
 /// (section 4.4). What is carried is the person's own settings, and a diff of one shows a token.
 fn hidden(path: &str, carried: &[String]) -> bool {
-    is_carried(path, carried)
+    // A folder that does not tell case apart opens a carried file by any case of its name.
+    let carried: Vec<String> = carried.iter().map(|path| path.to_lowercase()).collect();
+    is_carried(&path.to_lowercase(), &carried)
 }
 
 /// The words of a `--raw` status letter.
@@ -929,7 +988,7 @@ fn same_file(seen: &std::fs::Metadata, opened: &std::fs::Metadata) -> bool {
 
 /// The new file `path` under `root`, opened as [`Opened`] says; none where it is not there or
 /// is reached through a link.
-fn open_new(root: &Path, path: &str) -> std::io::Result<Option<Opened>> {
+fn open_new(root: &Path, path: &str, most: u64) -> std::io::Result<Option<Opened>> {
     if !real_folders_above(root, path)? {
         return Ok(None);
     }
@@ -950,12 +1009,27 @@ fn open_new(root: &Path, path: &str) -> std::io::Result<Option<Opened>> {
         return Ok(None);
     };
     let size = file.metadata()?.len();
+    let executable = executable(&seen);
+    let over = |size| {
+        Ok(Some(Opened::File {
+            bytes: Vec::new(),
+            size,
+            executable,
+        }))
+    };
+    if size > most {
+        return over(size);
+    }
     let mut bytes = Vec::new();
-    file.take(FILE_MOST + 1).read_to_end(&mut bytes)?;
+    file.take(most + 1).read_to_end(&mut bytes)?;
+    // Grown past the bound since its size was taken.
+    if bytes.len() as u64 > most {
+        return over(bytes.len() as u64);
+    }
     Ok(Some(Opened::File {
         bytes,
         size,
-        executable: executable(&seen),
+        executable,
     }))
 }
 
@@ -977,7 +1051,8 @@ fn count_new(root: &Path, paths: &[String]) -> BTreeMap<String, Option<u64>> {
     let mut counted = BTreeMap::new();
     let mut read = 0;
     for path in paths {
-        let Ok(Some(Opened::File { bytes, size, .. })) = open_new(root, path) else {
+        let most = COUNT_FILE_MOST.min(COUNT_PAGE_MOST - read);
+        let Ok(Some(Opened::File { bytes, size, .. })) = open_new(root, path, most) else {
             continue;
         };
         if size > COUNT_FILE_MOST || read + size > COUNT_PAGE_MOST {
@@ -1272,13 +1347,38 @@ mod tests {
         assert_eq!(counts["bin"], None);
     }
 
+    /// A new file over the bound is not read: its size is all that is taken (section 4.2, 5).
+    #[test]
+    fn a_new_file_over_the_bound_is_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("big.txt"), "x".repeat(100)).unwrap();
+        let Some(Opened::File { bytes, size, .. }) = open_new(dir.path(), "big.txt", 10).unwrap()
+        else {
+            panic!("a file");
+        };
+        assert_eq!(
+            (bytes.len(), size),
+            (0, 100),
+            "nothing read of a file over the bound"
+        );
+        let Some(Opened::File { bytes, size, .. }) = open_new(dir.path(), "big.txt", 100).unwrap()
+        else {
+            panic!("a file");
+        };
+        assert_eq!((bytes.len(), size), (100, 100));
+    }
+
     /// A new file whose folder went since git listed it is no change of the copy's: no
     /// refusal that git could not be read.
     #[test]
     fn a_new_file_whose_folder_went_is_not_there() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(open_new(dir.path(), "gone/new.txt").unwrap().is_none());
-        assert!(open_new(dir.path(), "new.txt").unwrap().is_none());
+        assert!(open_new(dir.path(), "gone/new.txt", FILE_MOST)
+            .unwrap()
+            .is_none());
+        assert!(open_new(dir.path(), "new.txt", FILE_MOST)
+            .unwrap()
+            .is_none());
     }
 
     /// A path swapped for a link between the look and the open is refused, not read (the
