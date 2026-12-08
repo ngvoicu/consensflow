@@ -873,7 +873,12 @@ fn real_folders_above(root: &Path, path: &str) -> std::io::Result<bool> {
     let parts: Vec<&str> = path.split('/').collect();
     for part in &parts[..parts.len().saturating_sub(1)] {
         at.push(part);
-        let seen = std::fs::symlink_metadata(&at)?;
+        let seen = match std::fs::symlink_metadata(&at) {
+            Ok(seen) => seen,
+            // Gone since git listed it: no file of the copy's there.
+            Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(cause) => return Err(cause),
+        };
         if !seen.is_dir() || seen.file_type().is_symlink() || reparse_point(&seen) {
             return Ok(false);
         }
@@ -1265,6 +1270,15 @@ mod tests {
         let counts = numstat("3\t1\tsp ace/a\tb\0-\t-\tbin\0");
         assert_eq!(counts["sp ace/a\tb"], Some((3, 1)));
         assert_eq!(counts["bin"], None);
+    }
+
+    /// A new file whose folder went since git listed it is no change of the copy's: no
+    /// refusal that git could not be read.
+    #[test]
+    fn a_new_file_whose_folder_went_is_not_there() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(open_new(dir.path(), "gone/new.txt").unwrap().is_none());
+        assert!(open_new(dir.path(), "new.txt").unwrap().is_none());
     }
 
     /// A path swapped for a link between the look and the open is refused, not read (the

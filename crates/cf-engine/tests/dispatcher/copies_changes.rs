@@ -21,6 +21,8 @@ struct World {
     context: Context,
     project: ProjectView,
     repo: PathBuf,
+    // Read by the tests of links, which run where links are made without a right.
+    #[cfg_attr(not(unix), allow(dead_code))]
     dir: TempDir,
 }
 
