@@ -1355,6 +1355,17 @@ export class BoardView {
     item.append(line)
     const actions = element('div', 'strip-actions')
     if (gated && acts(board)) actions.append(...this.#gateActions(message))
+    // A landing held at the gate: what it would land, read before it is approved.
+    if (gated && message.kind === 'note' && message.reason === 'landing' && message.taskNumber) {
+      actions.append(
+        button(
+          'Changes',
+          'quiet-button',
+          () => this.#actions.onChanges(message.taskNumber),
+          `Changes: what T-${message.taskNumber} would land`,
+        ),
+      )
+    }
     if (message.taskNumber) {
       actions.append(
         button('Open task', 'quiet-button', () => this.#actions.onOpenTask(message.taskNumber)),
@@ -2172,6 +2183,9 @@ export class TaskDrawer {
       top.push(featureFacts(task, underIt, (number) => this.#actions.onOpenTask(number), now))
     }
     const actions = element('div', 'drawer-actions')
+    // What it changed, or what a feature would land: read only, so a closed project's task has it too.
+    const changes = this.#changes(task)
+    if (changes !== null) actions.append(changes)
     if (!closed) actions.append(...this.#taskActions(task, wait))
     // The person's Send back is `feature.reopen`, step 23b's (`lead-steps.js`).
     const sendable =
@@ -2252,6 +2266,25 @@ export class TaskDrawer {
     form.append(words, buttons)
     wrap.append(open, form)
     return wrap
+  }
+
+  /**
+   * Changes (CPT-10), where the task has a copy of its own that was made, or is a feature with
+   * one: what it changed there, or what the feature would land, read in the Changes viewer. A
+   * task that works in the project's folder or in another's copy, or whose copy was never made,
+   * has none.
+   */
+  #changes(task) {
+    const copy = task.feature ? task.feature.copy : task.copy
+    if (!copy?.madeAt || (copy.task ?? task.number) !== task.number) return null
+    return button(
+      'Changes',
+      'quiet-button',
+      () => this.#actions.onChanges(this.#task),
+      task.feature
+        ? `Changes: what T-${task.number} would land`
+        : `Changes: what T-${task.number} changed`,
+    )
   }
 
   /** Whether Send back is open on `task`. */

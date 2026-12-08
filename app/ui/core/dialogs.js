@@ -10,6 +10,7 @@ import {
   vacationButton,
 } from './board.js'
 import { harnessesOf } from './computer-use.js'
+import { KeptCopies, RemoveCopyDialog } from './copies.js'
 import { LATER } from './lead-steps.js'
 import { chiefless } from './leads.js'
 import { harnessOf, modelOf, modelOptionText } from './model-option.js'
@@ -1995,6 +1996,11 @@ export class ProjectSettingsDialog {
   #computerUse
   /** The project's leads (LEAD-02), drawn from its board. */
   #leads
+  /**
+   * Its copies (CPT-11), the last section, put in only where the project has one or names a build
+   * folder; read from the daemon as the dialog opens.
+   */
+  #copies
   /** The project the dialog was last opened for, by id: the one it is for until it closes. */
   #project = null
   /** The board of that project, as the dialog last drew it. */
@@ -2096,6 +2102,21 @@ export class ProjectSettingsDialog {
     this.#promptSuggestion = sections.promptSuggestion
     this.#ownHands = sections.ownHands
     this.#computerUse = sections.computerUse
+    // The copies act for the project the dialog is open for, and for none once it is shut; their
+    // Remove asks in a dialog of its own, over this one.
+    const copiesPage = {
+      daemon: page.daemon,
+      act: page.act,
+      note: page.note,
+      report: page.report,
+      project: () => (dialog.open ? this.#project : null),
+    }
+    this.#copies = new KeptCopies(
+      document.querySelector('#copies-section'),
+      copiesPage,
+      new RemoveCopyDialog(document.querySelector('#copy-remove-dialog'), copiesPage),
+      (section) => this.#form.querySelector(':scope > .dialog-actions').before(section),
+    )
     // What the dialog changes is its project's, whichever board the page shows now.
     this.#gate.addEventListener('change', () => {
       const project = this.#project
@@ -2218,10 +2239,11 @@ export class ProjectSettingsDialog {
    * dialog is up already: what was asked for is not what the human is after any more.
    */
   async open(project) {
-    const [calls, , computerUse] = await Promise.all([
+    const [calls, , computerUse, copies] = await Promise.all([
       this.#wakeUp.read(project),
       this.#page.readSpecs(),
       this.#computerUse.read({ project }),
+      this.#copies.read(project),
     ])
     const board = this.#page.board()
     if (this.#dialog.open || this.#page.selected() !== project || board?.project.id !== project) {
@@ -2252,6 +2274,7 @@ export class ProjectSettingsDialog {
     this.#drawChiefSeat(board)
     this.#draw()
     this.#specs.draw(board.project, true)
+    this.#copies.show(board.project, copies)
     this.#dialog.showModal()
     void this.#markGone(this.#staffHarnesses())
   }

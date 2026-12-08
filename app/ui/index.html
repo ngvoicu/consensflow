@@ -106,6 +106,19 @@
       </div>
     </form>
   </dialog>
+  <!-- What a deleted project leaves on disk (core/copies.js, D11): its copies' folders and their
+       branches, which a delete never takes. Shown only where it leaves one. -->
+  <dialog id="deleted-dialog" class="settings" aria-labelledby="deleted-title">
+    <form class="dialog-form" method="dialog">
+      <h2 id="deleted-title">The project is deleted</h2>
+      <p class="dialog-help deleted-said"></p>
+      <ul class="deleted-copies" aria-label="Left on disk"></ul>
+      <p class="dialog-help deleted-how">Remove them with git once you no longer need them: ConsensFlow deletes no folder and no branch of a deleted project.</p>
+      <div class="dialog-actions">
+        <button class="primary-button" type="submit">OK</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="delete-tasks-dialog" class="settings" aria-labelledby="delete-tasks-title">
     <form class="dialog-form" method="dialog">
       <h2 id="delete-tasks-title">Delete these tasks?</h2>
@@ -400,6 +413,68 @@
       </div>
     </form>
   </dialog>
+
+  <!-- Removing a copy (core/copies.js, CPT-11): what goes and what stays, from a look read as it
+       opens, before its button can be pressed; then what came of it. -->
+  <dialog id="copy-remove-dialog" class="settings" aria-labelledby="copy-remove-title">
+    <form class="dialog-form" method="dialog">
+      <h2 id="copy-remove-title">Remove a copy</h2>
+      <p class="copy-remove-where"></p>
+      <div class="copy-remove-body"></div>
+      <div class="dialog-actions">
+        <button class="quiet-button" type="button" name="copy-keep">Keep it</button>
+        <button class="danger-button" type="button" name="copy-remove" disabled>Remove copy</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Changes (core/changes.js, CPT-10): what a task changed, or what a feature would land, file by
+       file, each file's diff read when it is opened, part by part. -->
+  <dialog id="changes-dialog" class="changes-viewer" aria-labelledby="changes-title">
+    <header class="changes-head">
+      <h2 id="changes-title">Changes</h2>
+      <span class="changes-task"></span>
+      <div class="changes-whole" role="group" aria-label="Which change of the feature" hidden>
+        <button class="changes-whole-button" type="button" name="changes-now" aria-pressed="true">Would land now</button>
+        <button class="changes-whole-button" type="button" name="changes-whole" aria-pressed="false">The whole feature</button>
+      </div>
+      <form method="dialog"><button class="quiet-button" type="submit">Close</button></form>
+    </header>
+    <div class="changes-against" role="status"></div>
+    <div class="changes-panes">
+      <section class="changes-files" aria-label="Files changed"></section>
+      <section class="changes-diff" aria-label="The file's change"></section>
+    </div>
+  </dialog>
+
+  <!-- The copies of a project's code (core/copies.js, CPT-11), last in Project settings: each a
+       folder and a branch a task or a feature works in, kept until the person removes it, and the
+       build folders a cancel frees. Put in only where the project has a copy or names a build
+       folder: a project that never had one has no such section at all. -->
+  <template id="copies-section">
+    <fieldset class="project-section copies-section">
+      <legend>Copies</legend>
+      <p class="dialog-help">A task or a feature that changes files works in a copy of the project's code: a folder of its own, on a branch of its own. A copy stays on disk until you remove it here, and its branch stays in the repository after that.</p>
+      <div class="copies-bar">
+        <p class="copies-count" role="status"></p>
+        <button class="quiet-button" type="button" name="copies-read">Read again</button>
+      </div>
+      <p class="staff-hint copies-refusal" role="alert" hidden></p>
+      <div class="copies-outcome" role="status" hidden></div>
+      <ol class="copies-list" aria-label="Copies on disk"></ol>
+      <div class="copies-more" hidden><button class="quiet-button" type="button" name="copies-more"></button></div>
+      <div class="build-folders">
+        <h3 class="build-folders-head">Build folders</h3>
+        <p class="dialog-help">What a build makes in a copy, such as node_modules or target: when a task or a feature is cancelled, ConsensFlow frees these folders in its copy, once. A folder is freed only where it is a real folder of the copy, with no link or junction on the way, git ignores it, and git tracks no file in it. One it cannot free is told to you once, and not tried again.</p>
+        <label>Folders inside the project, one a line<textarea name="build-folders" rows="3" spellcheck="false" autocomplete="off" placeholder="node_modules&#10;target"></textarea></label>
+        <p class="staff-hint build-folders-hint" role="alert" hidden></p>
+        <div class="dialog-actions">
+          <span class="build-folders-saved" role="status"></span>
+          <button class="primary-button" type="button" name="build-folders-save">Save build folders</button>
+        </div>
+      </div>
+    </fieldset>
+  </template>
 
   <!-- The sections of a project's settings that Project settings and New project share, one markup
        for both: each dialog has a copy (core/project-sections.js), and a section is added here or
