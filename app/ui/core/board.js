@@ -899,7 +899,7 @@ export function outWords({ participant, activity, busy }, now) {
 
 /**
  * What a row, or the chief's card in the dock, says its participant is
- * doing, and the state that colours it: a chief being switched or a member out of
+ * doing, and the state that colours it: a coordinator being switched or a member out of
  * quota say so before anything its window does. A member with no terminal open says nothing (null): its row has no
  * status line.
  */
@@ -911,7 +911,7 @@ export function laneStatus(lane, board, now) {
     return [
       'switching',
       isLead(participant)
-        ? `Starting afresh on ${on}`
+        ? `Switching ${leadName(participant)} to ${on} after this turn`
         : `Switching the chief to ${on} after this turn`,
     ]
   }

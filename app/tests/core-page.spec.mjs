@@ -696,15 +696,25 @@ async function open(page, given = model(), { ready = true } = {}) {
         if (ownHands !== undefined) lane.participant.lead.ownHands = ownHands
         return answer({ lead: lane.participant })
       },
-      // Afresh on what was picked: its window closes and another opens, on a new conversation.
-      'lead.switch': ({ project, lead, harness, model, effort }) => {
+      // Switched to what was picked (step 14): with its window open, not out of quota, in an
+      // open project, `turn` or an ask waits, and its lane shows the pending switch as the
+      // chief's does; else its window closes and another opens on the pick at once. The answer
+      // is the lead as it runs now: unswitched while the switch waits.
+      'lead.switch': ({ project, lead, harness, model, effort, when = 'now', note = false }) => {
         const refused = data.leadRefusals?.['lead.switch']
         if (refused !== undefined) return { ok: false, error: refused }
-        const lane = data.boards[project].lanes.find((one) => one.participant.id === lead)
+        const board = data.boards[project]
+        const lane = board.lanes.find((one) => one.participant.id === lead)
+        const out = lane.participant.outUntil != null && Date.parse(lane.participant.outUntil) > Date.now()
+        const waits =
+          board.project.state === 'open' && lane.pane != null && !out && (when === 'turn' || note === true)
+        if (waits) {
+          lane.switching = { harness, model }
+          return answer({ lead: lane.participant })
+        }
         Object.assign(lane.participant, { harness, model, modelName: model, effort: effort ?? null })
         delete lane.participant.ranOn
-        // Its lane shows the pending switch, as the chief's lane does (contracts, section 2).
-        lane.switching = { harness, model }
+        lane.switching = null
         return answer({ lead: lane.participant })
       },
       // What removing a coordinator would hand over (contracts, section 2): the features it
@@ -26023,34 +26033,50 @@ test('LEAD-02 a lead is changed in the same dialog: what it leads in its open wi
     'What Lead 1 leads is changed: it is told at its next rest.',
   )
   await expect(leadCard(page, 1).locator('.terminal-scope')).toHaveText('the checkout and the cart')
-  // Another model starts it afresh: said under the picks, and on Save, before it is pressed.
+  // Another model switches it: said under the picks, with Switch chief's two controls, and on
+  // Save, before it is pressed.
   dialog = await edit()
+  const when = dialog.getByRole('group', { name: 'If it is in the middle of a turn' })
+  const askFirst = dialog.getByRole('checkbox', { name: 'First ask it to write down where things stand' })
+  await expect(when).toBeHidden()
+  await expect(askFirst).toBeHidden()
   await dialog.locator('[name="leadModel"]').selectOption('claude-sonnet-5')
   await expect(afresh).toBeVisible()
   await expect(afresh).toHaveText(
-    'Another harness, model or effort starts it afresh: its window closes and a new conversation opens on what you picked. Its features, its tasks and what waits for it stay its own, and its first message says where they are. The old conversation stays in History.',
+    'Another harness, model or effort switches it: its window closes and a new conversation opens on what you picked. Its first message hands its work over, and it reads its earlier conversations with cf history; you read them in its History.',
   )
-  await expect(dialog.locator('[type="submit"]')).toHaveText('Save and start afresh')
-  // Picked back, nothing starts afresh.
+  await expect(when).toBeVisible()
+  await expect(askFirst).toBeVisible()
+  await expect(when.getByRole('radio', { name: 'Let it finish its turn, then switch' })).toBeChecked()
+  await expect(when.getByRole('radio', { name: 'Switch now, cutting its turn off' })).not.toBeChecked()
+  await expect(askFirst).not.toBeChecked()
+  await expect(dialog.locator('[type="submit"]')).toHaveText('Save and switch')
+  // Picked back, nothing switches.
   await dialog.locator('[name="leadModel"]').selectOption('claude-opus-5-5')
   await expect(afresh).toBeHidden()
+  await expect(when).toBeHidden()
+  await expect(askFirst).toBeHidden()
   await expect(dialog.locator('[type="submit"]')).toHaveText('Save')
   await dialog.locator('[name="leadHarness"]').selectOption({ label: 'Codex' })
   await expect(dialog.locator('[name="leadModel"]')).toBeEnabled()
   await dialog.locator('[name="leadModel"]').selectOption('gpt-6-astra')
-  await dialog.getByRole('button', { name: 'Save and start afresh' }).click()
+  await dialog.getByRole('button', { name: 'Save and switch' }).click()
   await expect
     .poll(() => calls(page, 'lead.switch'))
-    .toEqual([{ project: 1, lead: 20, harness: 'codex', model: 'gpt-6-astra' }])
+    .toEqual([
+      { project: 1, lead: 20, harness: 'codex', model: 'gpt-6-astra', when: 'turn', note: false },
+    ])
   // Nothing else changed, so nothing else is sent.
   expect(await calls(page, 'lead.change')).toHaveLength(1)
   await expect(page.locator('#status')).toHaveText(
-    'Lead 1 starts afresh on Codex · gpt-6-astra: its features and tasks are still its own, and its first message says where they are.',
+    'Lead 1 is switched to Codex · gpt-6-astra after its turn.',
   )
-  await expect(leadCard(page, 1).locator('.terminal-about .terminal-meta')).toHaveText('Codex · gpt-6-astra')
-  // Its lane's pending switch, the chief's own field, says so on its card while it is under way.
+  // Until its turn ends it runs on what it ran on, and its lane says the switch waits.
+  await expect(leadCard(page, 1).locator('.terminal-about .terminal-meta')).toHaveText(
+    'Claude Code · claude-opus-5-5',
+  )
   await expect(leadCard(page, 1).locator('.terminal-status')).toHaveText(
-    'Starting afresh on Codex (gpt-6-astra)',
+    'Switching Lead 1 to Codex (gpt-6-astra) after this turn',
   )
   await expect(leadCard(page, 1).locator('.terminal-status')).toHaveAttribute('data-state', 'switching')
   // A refusal is said in the dialog, which stays as the person left it.
@@ -26064,6 +26090,305 @@ test('LEAD-02 a lead is changed in the same dialog: what it leads in its open wi
   await expect(dialog.locator('.dialog-refusal')).toHaveText('no lead @lead-1 in this project')
   await expect(dialog).toBeVisible()
   await expect(dialog.getByLabel('What it leads')).toHaveValue('the cart')
+})
+
+/** Opens Edit Lead 1 from its card, on what it runs on. */
+async function editLead1(page, model = 'claude-opus-5-5') {
+  await leadCard(page, 1).getByRole('button', { name: /^Edit Lead 1/ }).click()
+  const dialog = page.getByRole('dialog', { name: 'Edit Lead 1' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.locator('[name="leadModel"]')).toHaveValue(model)
+  return dialog
+}
+
+/** The lead dialog's two switch controls, Switch chief's own (step 14). */
+const leadSwitchControls = (dialog) => ({
+  when: dialog.getByRole('group', { name: 'If it is in the middle of a turn' }),
+  turn: dialog.getByRole('radio', { name: 'Let it finish its turn, then switch' }),
+  now: dialog.getByRole('radio', { name: 'Switch now, cutting its turn off' }),
+  askFirst: dialog.getByRole('checkbox', { name: 'First ask it to write down where things stand' }),
+})
+
+for (const [said, when, note, status, waits] of [
+  [
+    'now',
+    'now',
+    false,
+    'Lead 1 is switched to Claude Code · claude-sonnet-5: its first message hands its work over.',
+    false,
+  ],
+  ['after its turn', 'turn', false, 'Lead 1 is switched to Claude Code · claude-sonnet-5 after its turn.', true],
+  [
+    'asked first, after its turn',
+    'turn',
+    true,
+    'Lead 1 writes down where things stand, then is switched to Claude Code · claude-sonnet-5.',
+    true,
+  ],
+  [
+    'asked first, now',
+    'now',
+    true,
+    'Lead 1 writes down where things stand, then is switched to Claude Code · claude-sonnet-5.',
+    true,
+  ],
+]) {
+  test(`LEAD-25 Save and switch sends Switch chief's two controls as picked: ${said}`, async ({ page }) => {
+    await page.setViewportSize({ width: 2560, height: 1440 })
+    await open(page, leadsModel())
+    const dialog = await editLead1(page)
+    const controls = leadSwitchControls(dialog)
+    await dialog.locator('[name="leadModel"]').selectOption('claude-sonnet-5')
+    await expect(controls.when).toBeVisible()
+    if (when === 'now') await controls.now.check()
+    if (note) await controls.askFirst.check()
+    await dialog.getByRole('button', { name: 'Save and switch' }).click()
+    await expect
+      .poll(() => calls(page, 'lead.switch'))
+      .toEqual([
+        { project: 1, lead: 20, harness: 'claude-code', model: 'claude-sonnet-5', when, note },
+      ])
+    expect(await calls(page, 'lead.change')).toEqual([])
+    await expect(dialog).toBeHidden()
+    await expect(page.locator('#status')).toHaveText(status)
+    const card = leadCard(page, 1)
+    if (waits) {
+      await expect(card.locator('.terminal-status')).toHaveText(
+        'Switching Lead 1 to Claude Code (claude-sonnet-5) after this turn',
+      )
+      await expect(card.locator('.terminal-about .terminal-meta')).toHaveText('Claude Code · claude-opus-5-5')
+    } else {
+      await expect(card.locator('.terminal-status')).not.toHaveAttribute('data-state', 'switching')
+      await expect(card.locator('.terminal-about .terminal-meta')).toHaveText('Claude Code · claude-sonnet-5')
+    }
+    // Each opening starts again from the gentle one: its turn finished, unasked.
+    const again = await editLead1(page, waits ? 'claude-opus-5-5' : 'claude-sonnet-5')
+    await again.locator('[name="leadModel"]').selectOption(waits ? 'claude-sonnet-5' : 'claude-opus-5-5')
+    const fresh = leadSwitchControls(again)
+    await expect(fresh.turn).toBeChecked()
+    await expect(fresh.askFirst).not.toBeChecked()
+  })
+}
+
+test("LEAD-25 what it leads and its own hands saved with a new pick: lead.change, then lead.switch with Switch chief's controls", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 2560, height: 1440 })
+  const data = leadsModel()
+  data.models.claude.listing = listed([
+    { id: 'claude-opus-5-5', label: 'Opus 5.5', efforts: ['high', 'max'] },
+    { id: 'claude-sonnet-5', label: 'Sonnet 5', efforts: [] },
+  ])
+  await open(page, data)
+  const dialog = await editLead1(page)
+  await expect(dialog.locator('[name="leadEffort"]')).toHaveValue('high')
+  await dialog.getByLabel('What it leads').fill('the cart')
+  await dialog.getByRole('checkbox', { name: /^Do with your own hands/ }).check()
+  await dialog.locator('[name="leadEffort"]').selectOption('max')
+  await expect(leadSwitchControls(dialog).when).toBeVisible()
+  await leadSwitchControls(dialog).askFirst.check()
+  await dialog.getByRole('button', { name: 'Save and switch' }).click()
+  await expect
+    .poll(() => calls(page, 'lead.switch'))
+    .toEqual([
+      { project: 1, lead: 20, harness: 'claude-code', model: 'claude-opus-5-5', effort: 'max', when: 'turn', note: true },
+    ])
+  expect(await calls(page, 'lead.change')).toEqual([
+    { project: 1, lead: 20, scope: 'the cart', ownHands: true },
+  ])
+  await expect(page.locator('#status')).toHaveText(
+    'Lead 1 writes down where things stand, then is switched to Claude Code · claude-opus-5-5 · max.',
+  )
+})
+
+test('LEAD-25 a lead edited only in what it leads or its own hands shows no switch controls, and Save sends lead.change alone', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 2560, height: 1440 })
+  const data = leadsModel()
+  // Its harness lists no model it runs on: an edit that keeps it still saves.
+  data.models.claude.listing = listed([{ id: 'claude-sonnet-5', label: 'Sonnet 5', efforts: [] }])
+  await open(page, data)
+  await leadCard(page, 1).getByRole('button', { name: /^Edit Lead 1/ }).click()
+  const dialog = page.getByRole('dialog', { name: 'Edit Lead 1' })
+  await expect(dialog).toBeVisible()
+  const controls = leadSwitchControls(dialog)
+  await dialog.getByLabel('What it leads').fill('the checkout and the cart')
+  await dialog.getByRole('checkbox', { name: /^Do with your own hands/ }).check()
+  await expect(dialog.locator('.lead-afresh')).toBeHidden()
+  await expect(controls.when).toBeHidden()
+  await expect(controls.askFirst).toBeHidden()
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect
+    .poll(() => calls(page, 'lead.change'))
+    .toEqual([{ project: 1, lead: 20, scope: 'the checkout and the cart', ownHands: true }])
+  await expect(dialog).toBeHidden()
+  expect(await calls(page, 'lead.switch')).toEqual([])
+})
+
+test("LEAD-25 a lead running on another model than its saved one: picking the saved one back is a switch, with its controls", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 2560, height: 1440 })
+  const data = leadsModel()
+  const lead = data.boards[1].lanes.find((lane) => lane.participant.handle === 'lead-1')
+  lead.participant.ranOn = 'claude-sonnet-5'
+  await open(page, data)
+  const dialog = await editLead1(page, 'claude-sonnet-5')
+  const controls = leadSwitchControls(dialog)
+  await expect(controls.when).toBeHidden()
+  await dialog.locator('[name="leadModel"]').selectOption('claude-opus-5-5')
+  await expect(controls.when).toBeVisible()
+  await expect(controls.askFirst).toBeVisible()
+  await expect(dialog.locator('[type="submit"]')).toHaveText('Save and switch')
+  await dialog.getByRole('button', { name: 'Save and switch' }).click()
+  await expect
+    .poll(() => calls(page, 'lead.switch'))
+    .toEqual([
+      { project: 1, lead: 20, harness: 'claude-code', model: 'claude-opus-5-5', when: 'turn', note: false },
+    ])
+})
+
+for (const [said, arrange, settings = false] of [
+  [
+    'in a closed project',
+    (data) => {
+      data.boards[1].project.state = 'suspended'
+      data.projects[0].state = 'suspended'
+      const lead = data.boards[1].lanes.find((lane) => lane.participant.handle === 'lead-1')
+      lead.pane = null
+      lead.activity = { state: 'closed' }
+    },
+    // A closed project's dock draws no cards: its lead is edited from Project settings.
+    true,
+  ],
+  [
+    'whose window is closed',
+    (data) => {
+      const lead = data.boards[1].lanes.find((lane) => lane.participant.handle === 'lead-1')
+      lead.pane = null
+      lead.activity = { state: 'closed' }
+    },
+  ],
+  [
+    'out of quota',
+    (data) => {
+      const lead = data.boards[1].lanes.find((lane) => lane.participant.handle === 'lead-1')
+      lead.participant.outUntil = new Date(Date.now() + 3_600_000).toISOString()
+    },
+  ],
+]) {
+  test(`LEAD-25 a lead ${said} has no turn to wait for: no switch controls, and it is switched at once`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 2560, height: 1440 })
+    const data = leadsModel()
+    arrange(data)
+    let dialog
+    if (settings) {
+      const leads = (await settingsOn(page, data)).getByRole('group', { name: 'Leads', exact: true })
+      await leads.getByRole('button', { name: 'Edit Lead 1' }).click()
+      dialog = page.getByRole('dialog', { name: 'Edit Lead 1' })
+      await expect(dialog.locator('[name="leadModel"]')).toHaveValue('claude-opus-5-5')
+    } else {
+      await open(page, data)
+      dialog = await editLead1(page)
+    }
+    const controls = leadSwitchControls(dialog)
+    await dialog.locator('[name="leadModel"]').selectOption('claude-sonnet-5')
+    await expect(dialog.locator('.lead-afresh')).toBeVisible()
+    await expect(dialog.locator('[type="submit"]')).toHaveText('Save and switch')
+    await expect(controls.when).toBeHidden()
+    await expect(controls.askFirst).toBeHidden()
+    await dialog.getByRole('button', { name: 'Save and switch' }).click()
+    await expect
+      .poll(() => calls(page, 'lead.switch'))
+      .toEqual([
+        { project: 1, lead: 20, harness: 'claude-code', model: 'claude-sonnet-5', when: 'now', note: false },
+      ])
+    await expect(page.locator('#status')).toHaveText(
+      'Lead 1 is switched to Claude Code · claude-sonnet-5: its first message hands its work over.',
+    )
+  })
+}
+
+test("LEAD-25 a chief and a lead switching at once: each lane says its own pending switch, and Switch chief's dialog keeps its own controls", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 2560, height: 1440 })
+  await open(page, leadsModel())
+  await page.evaluate(() => {
+    const lanes = window.__model.boards[1].lanes
+    lanes.find((lane) => lane.participant.handle === 'chief').switching = {
+      harness: 'codex',
+      model: 'gpt-6-astra',
+    }
+    lanes.find((lane) => lane.participant.handle === 'lead-2').switching = {
+      harness: 'claude-code',
+      model: 'claude-sonnet-5',
+    }
+    window.__listeners.get('state-changed')()
+  })
+  await expect(page.locator('#stage .terminal-card[data-handle="chief"] .terminal-status')).toHaveText(
+    'Switching the chief to Codex (gpt-6-astra) after this turn',
+  )
+  await expect(leadCard(page, 2).locator('.terminal-status')).toHaveText(
+    'Switching Lead 2 to Claude Code (claude-sonnet-5) after this turn',
+  )
+  await expect(leadCard(page, 2).locator('.terminal-status')).toHaveAttribute('data-state', 'switching')
+  await expect(leadCard(page, 1).locator('.terminal-status')).toHaveText('Working')
+  const chief = page.locator('#switch-chief-dialog')
+  await expect(chief.locator('legend', { hasText: 'If the chief is in the middle of a turn' })).toHaveCount(1)
+  await expect(chief.locator('[name="when"]')).toHaveCount(2)
+  await expect(chief.locator('[name="note"]')).toHaveCount(1)
+  await expect(chief.locator('[name="leadWhen"], [name="leadNote"]')).toHaveCount(0)
+})
+
+test("LEAD-25 a refused switch is said in the dialog, which stays as the person left it, its controls too", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 2560, height: 1440 })
+  const data = leadsModel()
+  data.leadRefusals = { 'lead.switch': "@lead-1's window would not close: close it and switch it again" }
+  await open(page, data)
+  const dialog = await editLead1(page)
+  const controls = leadSwitchControls(dialog)
+  await dialog.locator('[name="leadModel"]').selectOption('claude-sonnet-5')
+  await controls.now.check()
+  await controls.askFirst.check()
+  await dialog.getByRole('button', { name: 'Save and switch' }).click()
+  await expect(dialog.locator('.dialog-refusal')).toHaveText(
+    "@lead-1's window would not close: close it and switch it again",
+  )
+  await expect(dialog).toBeVisible()
+  await expect(dialog.locator('[name="leadModel"]')).toHaveValue('claude-sonnet-5')
+  await expect(controls.now).toBeChecked()
+  await expect(controls.askFirst).toBeChecked()
+  expect(await calls(page, 'lead.switch')).toEqual([
+    { project: 1, lead: 20, harness: 'claude-code', model: 'claude-sonnet-5', when: 'now', note: true },
+  ])
+})
+
+test('LEAD-25 Save and switch open when another project is chosen sends nothing, to either project', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 2560, height: 1440 })
+  await open(page, twoOpen(leadsModel()))
+  const dialog = await editLead1(page)
+  await dialog.locator('[name="leadModel"]').selectOption('claude-sonnet-5')
+  await leadSwitchControls(dialog).now.check()
+  await hold(page, 'board.get')
+  await page.evaluate(() =>
+    [...document.querySelectorAll('.project-select')].find((node) => node.textContent.includes('foundry')).click(),
+  )
+  await expect.poll(() => calls(page, 'board.get')).toContainEqual({ project: 2 })
+  await dialog.evaluate((node) => node.querySelector('[type="submit"]').click())
+  await settled(page)
+  await letGo(page, 'board.get')
+  await settled(page)
+  expect(await calls(page, 'lead.switch')).toEqual([])
+  expect(await calls(page, 'lead.change')).toEqual([])
+  await expect(dialog).toBeHidden()
 })
 
 test("LEAD-02 removing a lead is a handover: who takes each feature it owns and the rest, the chief by default, its conversation kept private in History, all or nothing", async ({
