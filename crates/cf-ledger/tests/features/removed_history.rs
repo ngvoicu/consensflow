@@ -80,7 +80,7 @@ fn a_removed_lead_s_history_is_read_by_its_handle_its_conversations_and_none() {
     said(&mut w, LEAD, "second plan");
     let part_of = {
         let read = w.ledger.read_history(w.project, LEAD, &ask()).unwrap();
-        read.entries[0].key.clone()
+        read.entries[0].key
     };
     remove(&mut w, LEAD, &[], None);
     assert_eq!(texts(&w, LEAD), ["first plan", "second plan"]);
