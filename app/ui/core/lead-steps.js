@@ -3,7 +3,8 @@
  * section 6.3), each for the daemon operation it needs: until that step lands, the page draws
  * none of them, and a person can do only what the daemon can. Making a lead (`lead.add`),
  * changing what it leads and its own hands (`lead.change`), opening its window again
- * (`lead.reopen`) and its Try again now (`member.back`) are 13a's, and always drawn.
+ * (`lead.reopen`) and its Try again now (`member.back`) are 13a's, and always drawn; another
+ * harness, model or effort for it (`lead.switch`) is 11d's, and drawn since.
  *
  * The screens for every step were built together (`wt/leads-screens`); the page's suites serve
  * this file with every control on for the tests of those screens, so they stay held until their
@@ -11,9 +12,9 @@
  */
 export const LATER = Object.freeze({
   /** 11d: another harness, model or effort for a lead, which starts it afresh (`lead.switch`). */
-  leadSwitch: false,
+  leadSwitch: true,
   /** 10c: removing a coordinator, the handover (`coordinator.leaving`, `coordinator.remove`). */
-  removal: false,
+  removal: true,
   /**
    * 13b: the Leads section of a saved project's settings. New project's choice of who coordinates
    * and its draft of first leads are 23b's, and always drawn.

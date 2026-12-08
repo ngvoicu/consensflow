@@ -142,6 +142,36 @@ pub(crate) fn open(
             gone.handle
         )));
     }
+    require_work_settled(store, project_id, &gone)?;
+    let after_id: i64 =
+        store
+            .db
+            .query_row("SELECT COALESCE(MAX(id), 0) FROM message", [], |row| {
+                row.get(0)
+            })?;
+    let heirs = Heirs {
+        project_id,
+        left: gone,
+        rest,
+        features: map,
+    };
+    for to in heirs.all() {
+        store.db.execute(
+            "INSERT INTO handover (left_id, to_id, rest, after_id) VALUES (?1, ?2, ?3, ?4)",
+            params![left, to, i64::from(to == rest), after_id],
+        )?;
+    }
+    Ok(heirs)
+}
+
+/// Refuses `handover-broken` where a landing or an accept `gone` began is under way, or stopped
+/// and was not recovered: its record names it by its handle, so it is settled first and is never
+/// another's. Read only: the engine asks it before it closes the window, and `open` again.
+pub(crate) fn require_work_settled(
+    store: &Store,
+    project_id: i64,
+    gone: &ParticipantRow,
+) -> Result<(), LedgerError> {
     // A landing or an accept it began and did not end names it by its handle (the copy's mark,
     // the landing's attempt): settled first, so its record is never another's.
     let marked: Option<Option<i64>> = store
@@ -177,25 +207,7 @@ pub(crate) fn open(
             gone.handle
         )));
     }
-    let after_id: i64 =
-        store
-            .db
-            .query_row("SELECT COALESCE(MAX(id), 0) FROM message", [], |row| {
-                row.get(0)
-            })?;
-    let heirs = Heirs {
-        project_id,
-        left: gone,
-        rest,
-        features: map,
-    };
-    for to in heirs.all() {
-        store.db.execute(
-            "INSERT INTO handover (left_id, to_id, rest, after_id) VALUES (?1, ?2, ?3, ?4)",
-            params![left, to, i64::from(to == rest), after_id],
-        )?;
-    }
-    Ok(heirs)
+    Ok(())
 }
 
 /// The checks of a removal before any inheritor is read: `left` is a coordinator still in
@@ -852,10 +864,9 @@ pub struct SummaryOf {
     pub state: SummaryState,
 }
 
-/// Each removal that told `heir`, in the order they were written, each with the handle its
-/// removal wrote (a removed chief's archive handle `chief-N` came after it).
+/// Each removal that told `heir`, in the order they were written, each with the handle it had
+/// as it left (a removed chief's archive handle `chief-N` came after it).
 pub(crate) fn summaries_for(store: &Store, heir: i64) -> Result<Vec<SummaryOf>, LedgerError> {
-    let project = store.participant_row(heir)?.project_id;
     let rows: Vec<(i64, Option<String>, Option<String>)> = store
         .db
         .prepare(
@@ -873,23 +884,18 @@ pub(crate) fn summaries_for(store: &Store, heir: i64) -> Result<Vec<SummaryOf>, 
                 (Some("queued" | "gated" | "delivering"), _) => SummaryState::Pending,
                 _ => SummaryState::Lost,
             };
-            // Its handle then, as its removal wrote it: a chief's is `chief-N` only since.
-            let then: Option<String> = store
-                .db
-                .query_row(
-                    "SELECT json_extract(data, '$.handle') FROM event
-                      WHERE project_id = ?2 AND kind = 'coordinator.removed'
-                        AND json_extract(data, '$.participant') = ?1
-                      ORDER BY id DESC LIMIT 1",
-                    params![left, project],
-                    |row| row.get(0),
-                )
-                .optional()?
-                .flatten();
+            // Its handle then: a lead keeps its own as it leaves; a chief, made `@chief` and
+            // only renamed `chief-N` by its removal, was `chief`. Read from its row alone, as
+            // each idle look at a coordinator asks it (`role_news`): no search of the events.
+            let was_chief = row.seat().is_chief();
             Ok(SummaryOf {
                 left,
-                was_chief: row.seat().is_chief(),
-                handle: then.unwrap_or(row.handle),
+                was_chief,
+                handle: if was_chief {
+                    "chief".to_owned()
+                } else {
+                    row.handle
+                },
                 state,
             })
         })

@@ -52,6 +52,20 @@ impl Ledger {
         crate::removal::leaving(&self.store, project, who)
     }
 
+    /// Whether removing coordinator `who` of `project` as `handover` asks would be refused, read
+    /// only: the write's own refusals (`last-coordinator`, `lead-removed`, `not-a-coordinator`,
+    /// `unknown-inheritor`, `not-its-feature`, and `handover-broken` for a landing or an accept
+    /// of its still under way), all but its window's transport, which only the window's close
+    /// settles. The engine asks it before it closes the window (step 10c).
+    pub fn check_removal(
+        &self,
+        project: i64,
+        who: i64,
+        handover: &crate::Handover,
+    ) -> Result<(), LedgerError> {
+        crate::removal::check(&self.store, project, who, handover)
+    }
+
     /// Removes coordinator `who` of `project` in one write: its questions, its work and its
     /// other mail to the inheritors `handover` names (a line left out takes the default), one
     /// summary to each, then its retirement. Its window is closed and settled by now (the
@@ -69,6 +83,19 @@ impl Ledger {
     /// (`lead-removed`), in the contracts' words; answers the lead's handle otherwise.
     pub fn require_present_lead(&self, project: i64, lead: i64) -> Result<String, LedgerError> {
         crate::leads::present_lead(&self.store, project, lead).map(|(handle, _, _)| handle)
+    }
+
+    /// Switches lead `lead` to another harness, model or effort in one write (the page's
+    /// `lead.switch`, through the engine, which closes its window before and opens it after):
+    /// its conversation ends and one note of where its work is waits as its first message. A
+    /// pick it runs on already writes nothing.
+    pub fn switch_lead(
+        &mut self,
+        project: i64,
+        lead: i64,
+        to: &crate::LeadSwitch,
+    ) -> Result<crate::LeadSwitched, LedgerError> {
+        crate::lead_switch::switch_lead(&mut self.store, project, lead, to)
     }
 
     /// Changes what lead `lead` leads, its own-hands switch, or both, under its open window:

@@ -45,12 +45,16 @@ pub(super) async fn serve(page: &Page, operation: PageOperation, body: Value) ->
         PageOperation::LeadAdd => leads::add(page, body).await,
         PageOperation::LeadChange => leads::change(page, body).await,
         PageOperation::LeadReopen => leads::reopen(page, body).await,
+        PageOperation::LeadSwitch => leads::switch(page, body).await,
         PageOperation::ChiefReopen => leads::reopen_chief(page, body).await,
         PageOperation::CopiesBecause => leads::copies_because(page, body).await,
         // No chief on the page (leads step 23b).
         PageOperation::ChiefAdd => leads::add_chief(page, body).await,
         PageOperation::FeatureReopen => tasks::send_back(page, body).await,
         PageOperation::QuestionAnswer => messages::answer(page, body).await,
+        // Removing a coordinator, its handover (leads step 10c).
+        PageOperation::CoordinatorLeaving => leads::leaving(page, body).await,
+        PageOperation::CoordinatorRemove => leads::remove(page, body).await,
         // The sessions' windows.
         PageOperation::SessionOpen => sessions::open(page, body).await,
         PageOperation::SessionHide => sessions::hide(page, body).await,

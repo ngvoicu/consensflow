@@ -25407,7 +25407,38 @@ test("LEAD-13a Add lead says first why this project's features get no branch of 
   expect(await calls(page, 'copies.because')).toEqual([{ project: 1 }])
 })
 
-test('LEAD-13a a lead is edited in what it leads and its own hands alone: no harness, model or effort to pick and no Remove until their steps, and each change says who is told when', async ({
+// What step 10c turns on in the shipped build (`core/lead-steps.js`), tested with the build's own
+// switches, never `laterSteps`: a lead's Remove, from its Edit, through `coordinator.leaving` and
+// `coordinator.remove`. The chief's Remove is in the saved project's Leads section, 13b's.
+test('LEAD-18 the shipped build removes a lead from its Edit: one with nothing open at once, one with work through the handover, and the chief has no Remove before 13b', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 2560, height: 1440 })
+  await open(page, leadsModel())
+  await leadCard(page, 3).getByRole('button', { name: /^Edit Lead 3/ }).click()
+  await page.getByRole('dialog', { name: 'Edit Lead 3' }).getByRole('button', { name: 'Remove Lead 3' }).click()
+  await expect.poll(() => calls(page, 'coordinator.leaving')).toEqual([{ project: 1, who: 22 }])
+  await expect.poll(() => calls(page, 'coordinator.remove')).toEqual([{ project: 1, who: 22 }])
+  await expect(page.getByRole('dialog', { name: 'Remove Lead 3?' })).toHaveCount(0)
+  await expect(page.locator('#status')).toHaveText(
+    'Lead 3 is removed. It had nothing open; its conversation stays in its History.',
+  )
+  await leadCard(page, 1).getByRole('button', { name: /^Edit Lead 1/ }).click()
+  await page.getByRole('dialog', { name: 'Edit Lead 1' }).getByRole('button', { name: 'Remove Lead 1' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Remove Lead 1?' })
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: 'Hand over and remove Lead 1' }).click()
+  await expect
+    .poll(() => calls(page, 'coordinator.remove'))
+    .toEqual([
+      { project: 1, who: 22 },
+      { project: 1, who: 20, handover: { features: { 'T-9': 'chief' } } },
+    ])
+  await expect(dialog).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Remove the chief' })).toHaveCount(0)
+})
+
+test('LEAD-13a a lead is edited in what it leads and its own hands, and since 11d what it runs on: Remove since 10c, and each change says who is told when', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 2560, height: 1440 })
@@ -25422,11 +25453,11 @@ test('LEAD-13a a lead is edited in what it leads and its own hands alone: no har
   await expect(dialog.locator('.lead-dialog-help')).toHaveText(
     'What Lead 1 leads and whether it works with its own hands change in its open window, which is told at its next rest.',
   )
-  await expect(dialog.getByRole('group', { name: 'What it runs on' })).toBeHidden()
-  await expect(dialog.getByRole('button', { name: 'Remove Lead 1' })).toBeHidden()
+  // What it runs on is picked here since step 11d; step 10c's Remove is on in the shipped build (`lead-steps.js`).
+  await expect(dialog.getByRole('group', { name: 'What it runs on' })).toBeVisible()
+  await expect(dialog.locator('[name="leadModel"]')).toHaveValue('claude-opus-5-5')
+  await expect(dialog.getByRole('button', { name: 'Remove Lead 1' })).toBeVisible()
   await expect(dialog.getByRole('note', { name: 'Its features' })).toBeHidden()
-  // No model is read: nothing is picked here.
-  expect(await calls(page, 'models.get')).toEqual([])
   await dialog.getByLabel('What it leads').fill('the checkout and the cart')
   await dialog.getByRole('button', { name: 'Save' }).click()
   await expect
@@ -25448,6 +25479,52 @@ test('LEAD-13a a lead is edited in what it leads and its own hands alone: no har
   await expect(page.locator('#status')).toHaveText('Lead 1 is told at its next rest.')
   expect(await calls(page, 'lead.switch')).toEqual([])
 })
+
+for (const [reading, unread] of [
+  ['refused', (data) => (data.modelsRefusal = { claude: 'harness-unavailable' })],
+  ['empty', (data) => (data.models.claude.listing = listed([]))],
+  [
+    'without its model',
+    (data) =>
+      (data.models.claude.listing = listed([
+        { id: 'claude-sonnet-5', label: 'Sonnet 5', efforts: [] },
+      ])),
+  ],
+]) {
+  test(`LEAD-22 a lead's own words and hands are saved when its harness's list is ${reading}: only a new pick needs a model picked`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 2560, height: 1440 })
+    const data = leadsModel()
+    unread(data)
+    await open(page, data)
+    const edit = async () => {
+      await leadCard(page, 1).getByRole('button', { name: /^Edit Lead 1/ }).click()
+      const dialog = page.getByRole('dialog', { name: 'Edit Lead 1' })
+      await expect(dialog).toBeVisible()
+      return dialog
+    }
+    let dialog = await edit()
+    await dialog.getByLabel('What it leads').fill('the checkout and the cart')
+    await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeVisible()
+    await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect
+      .poll(() => calls(page, 'lead.change'))
+      .toEqual([{ project: 1, lead: 20, scope: 'the checkout and the cart' }])
+    await expect(dialog).toBeHidden()
+    dialog = await edit()
+    await dialog.getByRole('checkbox', { name: /^Do with your own hands/ }).check()
+    await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect
+      .poll(() => calls(page, 'lead.change'))
+      .toEqual([
+        { project: 1, lead: 20, scope: 'the checkout and the cart' },
+        { project: 1, lead: 20, ownHands: true },
+      ])
+    await expect(dialog).toBeHidden()
+    expect(await calls(page, 'lead.switch')).toEqual([])
+  })
+}
 
 test("LEAD-13a until their steps the page draws none of the later steps' controls: Project settings has no Leads and a removed lead no History; 23b's (New project's setup, Send back, Answer, Add chief) are drawn", async ({
   page,

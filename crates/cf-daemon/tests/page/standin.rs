@@ -288,8 +288,26 @@ impl Engine for Standin {
         unreachable!("A lead's window is not part of the recorded page traces")
     }
 
+    fn switch_lead(
+        &self,
+        _: i64,
+        _: i64,
+        _: SwitchTo,
+    ) -> Work<'_, Result<ParticipantView, EngineError>> {
+        unreachable!("A lead's switch is not part of the recorded page traces")
+    }
+
     fn copies_because(&self, _: i64) -> Work<'_, Result<Option<String>, EngineError>> {
         unreachable!("Making a lead is not part of the recorded page traces")
+    }
+
+    fn remove_coordinator(
+        &self,
+        _: i64,
+        _: i64,
+        _: cf_ledger::Handover,
+    ) -> Work<'_, Result<cf_ledger::Removed, EngineError>> {
+        unreachable!("Removing a coordinator is not part of the recorded page traces")
     }
 
     fn open_project(

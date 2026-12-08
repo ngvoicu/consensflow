@@ -334,8 +334,9 @@ runs = ["lf-off"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/windows.rs"
-find = """        let handed_on = !self.launch_still_wanted(record, participant, first_id)
-            && first_id.is_some_and(|message| !self.first_message_held(participant, message));"""
+find = """        let handed_on = !self.still_in_project(participant)
+            || (!self.launch_still_wanted(record, participant, first_id)
+                && first_id.is_some_and(|message| !self.first_message_held(participant, message)));"""
 replace = """        let handed_on = false;"""
 
 [[plant]]

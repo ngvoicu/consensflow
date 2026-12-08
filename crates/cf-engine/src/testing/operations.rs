@@ -277,6 +277,35 @@ impl Context {
         self.run(removal)
     }
 
+    /// The person removes a coordinator ([`Dispatcher::remove_coordinator`], the page's
+    /// `coordinator.remove`), written down with who left as it left.
+    pub fn remove_coordinator(
+        &self,
+        project: i64,
+        who: i64,
+        handover: cf_ledger::Handover,
+    ) -> Result<cf_ledger::Removed, EngineError> {
+        let removal = self.begin_remove_coordinator(project, who, handover);
+        self.finish(removal)
+    }
+
+    /// A removal of a coordinator begun where it is called, its first wait not passed.
+    pub fn begin_remove_coordinator(
+        &self,
+        project: i64,
+        who: i64,
+        handover: cf_ledger::Handover,
+    ) -> Answer<Result<cf_ledger::Removed, EngineError>> {
+        let dispatcher = Rc::clone(&self.dispatcher);
+        let removal = self.operation(
+            "removeCoordinator",
+            json!([project, who, handover.features, handover.rest]),
+            |removed: &cf_ledger::Removed| answer(&removed.who),
+            async move { dispatcher.remove_coordinator(project, who, handover).await },
+        );
+        self.executor.start_now(removal)
+    }
+
     /// The human opens a session's window (`openWindow`).
     pub fn open_window(
         &self,
@@ -333,6 +362,41 @@ impl Context {
             async move { dispatcher.reopen_chief(project).await },
         );
         self.run(reopening)
+    }
+
+    /// The person switches a lead to another harness, model or effort (the page's
+    /// `lead.switch`).
+    pub fn switch_lead(
+        &self,
+        project: i64,
+        lead: i64,
+        to: SwitchTo,
+    ) -> Result<ParticipantView, EngineError> {
+        self.run(self.switching_lead(project, lead, to))
+    }
+
+    /// The person's `lead.switch`, begun where it is called.
+    pub fn begin_switch_lead(
+        &self,
+        project: i64,
+        lead: i64,
+        to: SwitchTo,
+    ) -> Answer<Result<ParticipantView, EngineError>> {
+        self.executor
+            .start_now(self.switching_lead(project, lead, to))
+    }
+
+    fn switching_lead(
+        &self,
+        project: i64,
+        lead: i64,
+        to: SwitchTo,
+    ) -> impl Future<Output = Result<ParticipantView, EngineError>> + 'static {
+        let dispatcher = Rc::clone(&self.dispatcher);
+        let asked = json!([project, lead, to.harness, to.model, to.effort]);
+        self.operation("switchLead", asked, answer, async move {
+            dispatcher.switch_lead(project, lead, to).await
+        })
     }
 
     /// The person reopens a lead's window on its pane (the page's `lead.reopen`).

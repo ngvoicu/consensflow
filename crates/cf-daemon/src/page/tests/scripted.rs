@@ -201,11 +201,29 @@ impl Engine for Scripted {
         unreachable!("{UNUSED}")
     }
 
+    fn switch_lead(
+        &self,
+        _: i64,
+        _: i64,
+        _: SwitchTo,
+    ) -> Work<'_, Result<ParticipantView, EngineError>> {
+        unreachable!("{UNUSED}")
+    }
+
     fn reopen_chief(&self, _: i64) -> Work<'_, Result<(), EngineError>> {
         unreachable!("{UNUSED}")
     }
 
     fn copies_because(&self, _: i64) -> Work<'_, Result<Option<String>, EngineError>> {
+        unreachable!("{UNUSED}")
+    }
+
+    fn remove_coordinator(
+        &self,
+        _: i64,
+        _: i64,
+        _: cf_ledger::Handover,
+    ) -> Work<'_, Result<cf_ledger::Removed, EngineError>> {
         unreachable!("{UNUSED}")
     }
 

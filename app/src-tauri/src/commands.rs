@@ -651,6 +651,9 @@ const DAEMON_OPERATIONS: &[&str] = &[
     "chief.add",
     "feature.reopen",
     "question.answer",
+    "coordinator.leaving",
+    "coordinator.remove",
+    "lead.switch",
 ];
 
 #[tauri::command]
