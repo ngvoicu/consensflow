@@ -241,6 +241,13 @@ file = "crates/cf-harness/src/shared/admission.rs"
 find = '''    if (sent.ok || sent.refused) && says_unechoed(sent) {'''
 replace = '''    if sent.refused && says_unechoed(sent) {'''
 
+# The host's literal words read an `ok: true` that says unechoed as uncertain too (T-2657 finding 2):
+# the mutant takes that reading out with the check above.
+[[plant.edit]]
+file = "crates/cf-harness/src/shared/admission.rs"
+find = '''        let proven = reply.get("ok") == Some(&Value::Bool(false))'''
+replace = '''        let proven = reply.get("ok").is_some_and(Value::is_boolean)'''
+
 [[plant]]
 name = "unentered paste: the watch of a brief presses Enter on a window whose paste got none"
 meant = "the_watch_of_a_brief_presses_no_enter_into_a_window_whose_later_paste_got_none"
@@ -287,6 +294,13 @@ find = '''                Admission::Admitted { .. } | Admission::Uncertain { ..
 replace = '''                Admission::Admitted { .. } | Admission::Uncertain { .. }
             ) && false
                 && part'''
+
+# Every readable look reads the mark against the copy too (T-2657 finding 8), which lifts this one
+# once the record shows the brief: the mutant keeps the mark there as well.
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = '''            if let Err(error) = self.lift_unentered(record, &pane) {'''
+replace = '''            if let Err(error) = Ok::<bool, EngineError>(pane.id.is_empty()) {'''
 
 [[plant]]
 name = "unentered paste: an item written again since the paste lifts its mark"
