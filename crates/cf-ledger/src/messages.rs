@@ -1088,7 +1088,15 @@ pub(crate) fn readable_inbox(
     let ids: Vec<i64> = store
         .db
         .prepare(
-            "SELECT id FROM message WHERE recipient_id = ? AND state != 'gated' ORDER BY id DESC",
+            // Nor one a removal withdrew while it waited at the gate: its recipient never reads
+            // it ([`withdrawn_at_the_gate`]), in the list as in full (T-2655, 3).
+            "SELECT id FROM message m WHERE m.recipient_id = ? AND m.state != 'gated'
+               AND NOT (m.state = 'cancelled' AND m.delivered_at IS NULL AND EXISTS (
+                   SELECT 1 FROM event e WHERE e.project_id = m.project_id
+                      AND e.kind = 'message.cancelled' AND json_valid(e.data)
+                      AND json_extract(e.data, '$.message') = m.id
+                      AND json_extract(e.data, '$.gated') = 1))
+             ORDER BY m.id DESC",
         )?
         .query_map([participant_id], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;

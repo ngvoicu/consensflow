@@ -371,3 +371,56 @@ fn a_declined_answer_of_a_removed_chief_names_the_chief() {
     );
     assert!(!told.body.contains("@chief-"), "{}", told.body);
 }
+
+/// Eighteen thousand questions on one task pass the summary's limit: its numbers-only form
+/// states the commands once and keeps every number and the roster. Red on `48a82b003`: two
+/// commands a question cut the list at m-15193 and lost the roster.
+#[test]
+fn a_summary_of_thousands_of_questions_keeps_every_number() {
+    let mut w = world();
+    let a = a_lead(&mut w);
+    let f = feature_of(&mut w, &a, "Build");
+    let (task, worker) = at_work(&mut w, &a, Some(f), "zeus");
+    let q = asks(&mut w, &worker, task, "Ordinary question");
+    w.deliver(q.id);
+    // Copies of the delivered question, contiguous ids, one statement.
+    let count: i64 = 18_000;
+    w.ledger
+        .sqlite()
+        .execute(
+            "WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < ?2)
+             INSERT INTO message(project_id, sender_id, recipient_id, task_id, kind, body, state,
+                                 created_at, delivered_at)
+             SELECT project_id, sender_id, recipient_id, task_id, kind, body, state, created_at,
+                    delivered_at
+               FROM message, seq WHERE message.id = ?1",
+            rusqlite::params![q.id, count - 1],
+        )
+        .unwrap();
+    let removed = remove(&mut w, &a, &[], "chief");
+    assert_eq!(removed.to_answer.len(), count as usize);
+    let body = &summary_to(&removed, &w, "chief").body;
+    assert!(body.encode_utf16().count() <= 1_000_000);
+    assert_eq!(body.matches("cf answer").count(), 1, "the commands once");
+    let named: std::collections::HashSet<i64> = body
+        .split("m-")
+        .skip(1)
+        .filter_map(|rest| {
+            let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+            digits.parse().ok()
+        })
+        .collect();
+    let missing: Vec<_> = removed
+        .to_answer
+        .iter()
+        .filter(|m| !named.contains(&m.id))
+        .map(|m| m.id)
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "{} missing, first {:?}",
+        missing.len(),
+        missing.first()
+    );
+    assert!(body.contains("The coordinators now:"), "the roster");
+}

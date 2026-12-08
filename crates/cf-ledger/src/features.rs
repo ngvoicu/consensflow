@@ -574,17 +574,19 @@ pub(crate) fn brief_held(store: &Store, task: &TaskRow) -> Result<bool, LedgerEr
     if !is_feature(store, task.id)? {
         return Ok(false);
     }
-    // A feature its owner asked of itself was never given it by another: held only where it
-    // inherited one that another wrote and that still waits at the gate (a removal made its
-    // inheritor both owner and requester).
-    if task.assignee_id == Some(task.requester_id) {
-        return Ok(store
+    // A feature its owner opened for itself has no brief, and nothing of it is held. One whose
+    // handed brief a removal gave its owner as requester too (even its own author, back from a
+    // lead) is held by the brief's rule, gate and Close alike.
+    if task.assignee_id == Some(task.requester_id)
+        && !store
             .db
             .prepare(
-                "SELECT 1 FROM message WHERE task_id = ?1 AND kind = 'task' AND state = 'gated'
-                   AND sender_id IS NOT ?2",
+                "SELECT 1 FROM message WHERE task_id = ?1 AND kind = 'task' AND recipient_id = ?2
+                   AND state != 'cancelled'",
             )?
-            .exists(params![task.id, task.assignee_id])?);
+            .exists(params![task.id, task.assignee_id])?
+    {
+        return Ok(false);
     }
     held_on_its_way(store, task, false)
 }

@@ -160,6 +160,23 @@ pub(crate) fn open(
             gone.handle
         )));
     }
+    // A stopped landing clears the copy's mark and keeps its attempt for recovery: that attempt
+    // names it too (T-2655, 6).
+    let attempt: Option<i64> = store
+        .db
+        .query_row(
+            "SELECT c.task_number FROM landing_attempt a JOIN copy c ON c.id = a.copy_id
+              WHERE c.project_id = ?1 AND a.owner = ?2 ORDER BY c.id LIMIT 1",
+            params![project_id, gone.handle],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(number) = attempt {
+        return Err(broken(format!(
+            "@{}'s landing of T-{number} stopped and was not recovered: it was not settled",
+            gone.handle
+        )));
+    }
     let after_id: i64 =
         store
             .db

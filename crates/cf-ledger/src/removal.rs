@@ -108,6 +108,22 @@ pub(crate) fn leaving(store: &Store, project: i64, who: i64) -> Result<Leaving, 
             }
         }
     }
+    // A finished task another requested that it decides: the person's, or a removed
+    // coordinator's, the chief decides (T-2655, 7).
+    let decided: i64 = store.db.query_row(
+        concat!(
+            "SELECT COUNT(*) FROM task t
+              WHERE t.project_id = ?1 AND t.state = 'done' AND t.deleted_at IS NULL
+                AND t.requester_id != ?2
+                AND NOT EXISTS (SELECT 1 FROM feature f WHERE f.task_id = t.id)
+                AND ",
+            crate::actor::decider_sql!(),
+            " = ?2"
+        ),
+        params![project, left.id],
+        |row| row.get(0),
+    )?;
+    to_decide += u32::try_from(decided).unwrap_or(u32::MAX);
     // A finished feature it oversees and does not own (the chief, a lead's).
     let done: Vec<i64> = store
         .db
@@ -656,6 +672,16 @@ fn readdress_mail(
         if role_text.is_some() {
             continue;
         }
+        // A moving feature's result goes once, to who oversees the feature after the move
+        // ([`follow_overseers`]), never first to its new owner (T-2655, 4).
+        let feature_moves = |t: i64| {
+            moving
+                .iter()
+                .any(|one| one.how == Move::Feature && one.task.id == t)
+        };
+        if message.kind == "result" && task.is_some_and(feature_moves) {
+            continue;
+        }
         let to = match addressee_now(store, heirs, moving, &message, task, reply_to)? {
             Some(to) => to,
             None => continue,
@@ -702,6 +728,12 @@ fn follow_carrier(
                 .execute("UPDATE message SET carried_by = NULL WHERE id = ?", [id])?;
         } else {
             crate::holding::readdress_unexposed(store, &message, to)?;
+            // A carrier takes only what is let go with it: one the move put at the gate goes
+            // on its own once approved, never stranded on a carrier delivered first (T-2655, 2).
+            store.db.execute(
+                "UPDATE message SET carried_by = NULL WHERE id = ? AND state = 'gated'",
+                [id],
+            )?;
         }
     }
     Ok(())
@@ -723,11 +755,9 @@ fn follow_overseers(
             .prepare(
                 "SELECT id FROM message WHERE task_id = ?1 AND kind = 'result'
                    AND state IN ('queued', 'gated') AND carried_by IS NULL
-                   AND recipient_id != ?2 AND recipient_id != ?3 ORDER BY id",
+                   AND recipient_id != ?2 ORDER BY id",
             )?
-            .query_map(params![feature.id, overseer, heirs.left.id], |row| {
-                row.get(0)
-            })?
+            .query_map(params![feature.id, overseer], |row| row.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         for id in results {
             let Some(message) = store.message(id)? else {
@@ -1067,18 +1097,28 @@ fn summary(
             .filter(|p| p.to == to && p.way == way)
             .collect()
     };
+    // Numbers alone say the commands once, not on each question (T-2655, 8).
     let to_answer: Vec<String> = way(Way::ToAnswer)
         .into_iter()
         .map(|p| {
-            format!(
-                "m-{q}{} (cf inbox read m-{q}, then cf answer m-{q} \"…\")",
-                on(p),
-                q = p.question
-            )
+            if bare {
+                format!("m-{}{}", p.question, on(p))
+            } else {
+                format!(
+                    "m-{q}{} (cf inbox read m-{q}, then cf answer m-{q} \"…\")",
+                    on(p),
+                    q = p.question
+                )
+            }
         })
         .collect();
     if !to_answer.is_empty() {
-        lines.push(format!("Questions to answer: {}.", listed(&to_answer)));
+        let how = if bare {
+            " (each: cf inbox read m-N, then cf answer m-N \"…\")"
+        } else {
+            ""
+        };
+        lines.push(format!("Questions to answer{how}: {}.", listed(&to_answer)));
     }
     let readdressed_q: Vec<String> = way(Way::Readdressed)
         .into_iter()
