@@ -1,0 +1,134 @@
+# Leads step 10b (T-2651): a removal's work. Each feature, each task the removed coordinator
+# requested and each own step goes to the inheritor the person named, in one write after its
+# questions; mail between coordinators no window saw is cancelled, a landing at the gate is
+# withdrawn, the rest of the mail no window saw is addressed again to who holds its task now;
+# each inheritor is told once, by a note approval never holds, with no word of a brief still
+# held. Each plant is a bug the test it names was written for.
+#
+# Every name holds `leads handover work`, so `cargo xtask plants daemon "leads handover work"`
+# runs them.
+
+[[plant]]
+name = "leads handover work: a feature it does not own is taken as its own"
+meant = "a_refused_removal_writes_nothing"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "removal::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/removal.rs"
+find = "    id.filter(|id| owned.contains(id))\n"
+replace = "    id.filter(|id| *id > 0)\n"
+
+[[plant]]
+name = "leads handover work: the last coordinator is removed"
+meant = "the_default_inheritor_and_the_last_coordinator"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "removal::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/handover.rs"
+find = "    if others == 0 {\n"
+replace = "    if others < 0 {\n"
+
+[[plant]]
+name = "leads handover work: unseen mail between coordinators stays for one who left"
+meant = "mail_between_coordinators_is_cancelled_unseen_and_kept_seen"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "removal::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/removal.rs"
+find = "        if crate::handover::unseen(store, &message)? {\n            cancel(store, heirs.project_id, id, &why)?;\n"
+replace = "        if false && crate::handover::unseen(store, &message)? {\n            cancel(store, heirs.project_id, id, &why)?;\n"
+
+[[plant]]
+name = "leads handover work: a landing at the gate is handed on, not withdrawn"
+meant = "approval_on_a_held_landing_is_withdrawn_and_a_held_brief_is_named_by_number"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "removal::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/removal.rs"
+find = "        for landing in held_landings(store, left.id)? {\n"
+replace = "        for landing in held_landings(store, left.id)?.into_iter().filter(|_| false) {\n"
+
+[[plant]]
+name = "leads handover work: a held brief's title is in the summary"
+meant = "approval_on_a_held_landing_is_withdrawn_and_a_held_brief_is_named_by_number"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "removal::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/removal.rs"
+find = "    if held && !crate::actor::sees_brief(store, task, crate::actor::Actor::Window(to))? {\n"
+replace = "    if false && held && !crate::actor::sees_brief(store, task, crate::actor::Actor::Window(to))? {\n"
+
+[[plant]]
+name = "leads handover work: the summary waits for approval"
+meant = "approval_on_a_held_landing_is_withdrawn_and_a_held_brief_is_named_by_number"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "removal::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/removal.rs"
+find = "                    kind: \"note\",\n                    body: &body,\n"
+replace = "                    kind: \"note\",\n                    body: &body,\n                    from: Some(heirs.left.id),\n"
+
+[[plant]]
+name = "leads handover work: a task it requested keeps no word of who wrote it"
+meant = "a_leads_features_and_tasks_go_to_their_inheritors_and_each_is_told_once"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "removal::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/removal.rs"
+find = "                \"UPDATE task SET requester_id = ?2, added_by_id = COALESCE(added_by_id, ?3),\n"
+replace = "                \"UPDATE task SET requester_id = ?2, added_by_id = added_by_id + 0 * ?3,\n"
+
+[[plant]]
+name = "leads handover work: a task it requested keeps who left as its requester"
+meant = "a_closed_wait_inherited_by_a_lead_waits_on_that_lead"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "handover_work::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/removal.rs"
+find = "                \"UPDATE task SET requester_id = ?2, added_by_id = COALESCE(added_by_id, ?3),\n"
+replace = "                \"UPDATE task SET requester_id = requester_id + 0 * ?2, added_by_id = COALESCE(added_by_id, ?3),\n"
+
+[[plant]]
+name = "leads handover work: a handed feature's result goes to the rest, not its overseer now"
+meant = "a_handed_features_result_crosses_to_the_person_once_readdressed"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "removal::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/removal.rs"
+find = "        return Ok(Some(overseer_after(store, heirs, &row)?));\n"
+replace = "        return Ok(Some(heirs.rest));\n"
+
+[[plant]]
+name = "leads handover work: the tasks move before their questions are handed"
+meant = "a_pause_is_handed_before_its_task_moves"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "handover_work::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/removal.rs"
+find = "        let passed = crate::handover::hand_questions(store, &heirs)?;\n"
+replace = ""
+[[plant.edit]]
+file = "crates/cf-ledger/src/removal.rs"
+find = "        let readdressed = readdress_mail(store, &heirs, &moving)?;\n"
+replace = "        let passed = crate::handover::hand_questions(store, &heirs)?;\n        let readdressed = readdress_mail(store, &heirs, &moving)?;\n"
+
+[[plant]]
+name = "leads handover work: a removal is no one write"
+meant = "a_removal_that_fails_at_its_last_step_leaves_every_row"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "removal::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/removal.rs"
+find = "    store.write(|store| {\n        let left = crate::handover::require_removable(store, project, who)?;\n"
+replace = "    let run = |store: &mut Store| {\n        let left = crate::handover::require_removable(store, project, who)?;\n"
+[[plant.edit]]
+file = "crates/cf-ledger/src/removal.rs"
+find = "        })\n    })\n}\n\n/// The inheritor of a line left out"
+replace = "        })\n    };\n    run(store)\n}\n\n/// The inheritor of a line left out"
+
+[[plant]]
+name = "leads handover work: an unseen answer to a pause leaves the pause behind"
+meant = "an_unseen_answer_to_a_removed_leads_pause_reaches_the_inheritor_as_the_pauses_answer"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "handover_work::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/handover.rs"
+find = "        let on_its_way = on_its_way && !answers_unseen(store, question.id)?;\n"
+replace = "        let on_its_way = on_its_way;\n"
+
+[[plant]]
+name = "leads handover work: an own step at work stays at work with nobody"
+meant = "an_own_step_at_work_is_the_inheritors_and_its_brief_comes_again"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "removal::"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/removal.rs"
+find = "            let again = matches!(task.state.as_str(), \"queued\" | \"working\" | \"waiting\");\n"
+replace = "            let again = matches!(task.state.as_str(), \"waiting\");\n"

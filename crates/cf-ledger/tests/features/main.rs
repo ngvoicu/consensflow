@@ -14,4 +14,5 @@ mod land;
 mod moves;
 mod open;
 mod oversight;
+mod removal;
 mod review;
