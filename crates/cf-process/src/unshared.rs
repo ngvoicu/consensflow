@@ -124,6 +124,7 @@ mod tests {
     /// A program whose working folder it is holds it.
     #[cfg(windows)]
     #[test]
+    #[allow(clippy::disallowed_methods)] // The test starts what holds the folder, and ends it.
     fn a_folder_a_program_works_in_is_held() {
         let dir = tempfile::tempdir().unwrap();
         let mut child = std::process::Command::new("cmd")

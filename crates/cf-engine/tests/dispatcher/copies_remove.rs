@@ -930,6 +930,7 @@ fn with_no_copy_row_the_list_is_empty_and_no_git_runs() {
 /// where the junction leads, as it was.
 #[cfg(windows)]
 #[test]
+#[allow(clippy::disallowed_methods)] // The test starts what it holds or links with.
 fn a_junction_under_an_ignored_folder_refuses_the_remove_and_nothing_anywhere_is_deleted() {
     let world = world();
     let (number, copy, folder) = world.accepted();
@@ -1003,6 +1004,7 @@ fn a_junction_under_an_ignored_folder_refuses_the_remove_and_nothing_anywhere_is
 /// A junction inside a build folder being freed is deleted as itself: what it leads to stays.
 #[cfg(windows)]
 #[test]
+#[allow(clippy::disallowed_methods)] // The test starts what it holds or links with.
 fn a_junction_inside_a_build_folder_is_freed_as_itself_and_what_it_leads_to_stays() {
     let world = world();
     world
@@ -1050,6 +1052,7 @@ fn a_junction_inside_a_build_folder_is_freed_as_itself_and_what_it_leads_to_stay
 /// before anything is deleted, and takes it once the program is gone.
 #[cfg(windows)]
 #[test]
+#[allow(clippy::disallowed_methods)] // The test starts what it holds or links with.
 fn a_program_working_in_the_copy_refuses_its_remove_on_windows() {
     let world = world();
     let (number, copy, folder) = world.accepted();
