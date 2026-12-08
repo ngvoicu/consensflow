@@ -277,6 +277,35 @@ impl Context {
         self.run(removal)
     }
 
+    /// The person removes a coordinator ([`Dispatcher::remove_coordinator`], the page's
+    /// `coordinator.remove`), written down with who left as it left.
+    pub fn remove_coordinator(
+        &self,
+        project: i64,
+        who: i64,
+        handover: cf_ledger::Handover,
+    ) -> Result<cf_ledger::Removed, EngineError> {
+        let removal = self.begin_remove_coordinator(project, who, handover);
+        self.finish(removal)
+    }
+
+    /// A removal of a coordinator begun where it is called, its first wait not passed.
+    pub fn begin_remove_coordinator(
+        &self,
+        project: i64,
+        who: i64,
+        handover: cf_ledger::Handover,
+    ) -> Answer<Result<cf_ledger::Removed, EngineError>> {
+        let dispatcher = Rc::clone(&self.dispatcher);
+        let removal = self.operation(
+            "removeCoordinator",
+            json!([project, who, handover.features, handover.rest]),
+            |removed: &cf_ledger::Removed| answer(&removed.who),
+            async move { dispatcher.remove_coordinator(project, who, handover).await },
+        );
+        self.executor.start_now(removal)
+    }
+
     /// The human opens a session's window (`openWindow`).
     pub fn open_window(
         &self,

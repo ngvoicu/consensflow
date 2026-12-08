@@ -26,8 +26,8 @@ use cf_engine::seams::EngineError;
 use cf_engine::{Activity, ActivityState, Dispatcher, Finished, SwitchTo, SwitchWhen};
 use cf_harness::contract::{Pane, Work};
 use cf_ledger::{
-    DeletedProject, MessageView, NewChief, NewLead, NewMember, NewProject, ParticipantView,
-    ProjectView, RemovedMember, TaskReleased,
+    DeletedProject, Handover, MessageView, NewChief, NewLead, NewMember, NewProject,
+    ParticipantView, ProjectView, Removed, RemovedMember, TaskReleased,
 };
 use serde_json::{json, Map, Value};
 
@@ -186,6 +186,15 @@ pub trait Engine {
 
     /// Why a project's features could have no copy, as git says it (`copies.because`).
     fn copies_because(&self, project: i64) -> Work<'_, Result<Option<String>, EngineError>>;
+
+    /// The person removes a coordinator (`coordinator.remove`): its window closes, then one
+    /// write hands its work to who `handover` names; a refusal anywhere writes nothing of it.
+    fn remove_coordinator(
+        &self,
+        project: i64,
+        who: i64,
+        handover: Handover,
+    ) -> Work<'_, Result<Removed, EngineError>>;
 
     /// A member out of quota is back before its reset (`backFromQuota`).
     fn back_from_quota(&self, project: i64, handle: &str) -> Result<ParticipantView, EngineError>;
@@ -448,6 +457,15 @@ impl Engine for Rc<Dispatcher> {
 
     fn copies_because(&self, project: i64) -> Work<'_, Result<Option<String>, EngineError>> {
         Box::pin(async move { Dispatcher::copies_because(self, project).await })
+    }
+
+    fn remove_coordinator(
+        &self,
+        project: i64,
+        who: i64,
+        handover: Handover,
+    ) -> Work<'_, Result<Removed, EngineError>> {
+        Box::pin(Dispatcher::remove_coordinator(self, project, who, handover))
     }
 
     fn back_from_quota(&self, project: i64, handle: &str) -> Result<ParticipantView, EngineError> {

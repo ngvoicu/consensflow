@@ -108,12 +108,12 @@ meant = "a_removal_that_fails_at_its_last_step_leaves_every_row"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "removal::"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/removal.rs"
-find = "    store.write(|store| {\n        let left = crate::handover::require_removable(store, project, who)?;\n"
-replace = "    let run = |store: &mut Store| {\n        let left = crate::handover::require_removable(store, project, who)?;\n"
+find = "    store.write(|store| {\n        let (left, rest, features) = resolve(store, project, who, handover)?;\n"
+replace = "    let run = |store: &mut Store| {\n        let (left, rest, features) = resolve(store, project, who, handover)?;\n"
 [[plant.edit]]
 file = "crates/cf-ledger/src/removal.rs"
-find = "        })\n    })\n}\n\n/// The inheritor of a line left out"
-replace = "        })\n    };\n    run(store)\n}\n\n/// The inheritor of a line left out"
+find = "        })\n    })\n}\n\n/// The removal `handover` asks for"
+replace = "        })\n    };\n    run(store)\n}\n\n/// The removal `handover` asks for"
 
 [[plant]]
 name = "leads handover work: an unseen answer to a pause leaves the pause behind"

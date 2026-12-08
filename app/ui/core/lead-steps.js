@@ -13,7 +13,7 @@ export const LATER = Object.freeze({
   /** 11d: another harness, model or effort for a lead, which starts it afresh (`lead.switch`). */
   leadSwitch: false,
   /** 10c: removing a coordinator, the handover (`coordinator.leaving`, `coordinator.remove`). */
-  removal: false,
+  removal: true,
   /**
    * 13b: the Leads section of a saved project's settings. New project's choice of who coordinates
    * and its draft of first leads are 23b's, and always drawn.

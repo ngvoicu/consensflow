@@ -142,6 +142,36 @@ pub(crate) fn open(
             gone.handle
         )));
     }
+    require_work_settled(store, project_id, &gone)?;
+    let after_id: i64 =
+        store
+            .db
+            .query_row("SELECT COALESCE(MAX(id), 0) FROM message", [], |row| {
+                row.get(0)
+            })?;
+    let heirs = Heirs {
+        project_id,
+        left: gone,
+        rest,
+        features: map,
+    };
+    for to in heirs.all() {
+        store.db.execute(
+            "INSERT INTO handover (left_id, to_id, rest, after_id) VALUES (?1, ?2, ?3, ?4)",
+            params![left, to, i64::from(to == rest), after_id],
+        )?;
+    }
+    Ok(heirs)
+}
+
+/// Refuses `handover-broken` where a landing or an accept `gone` began is under way, or stopped
+/// and was not recovered: its record names it by its handle, so it is settled first and is never
+/// another's. Read only: the engine asks it before it closes the window, and `open` again.
+pub(crate) fn require_work_settled(
+    store: &Store,
+    project_id: i64,
+    gone: &ParticipantRow,
+) -> Result<(), LedgerError> {
     // A landing or an accept it began and did not end names it by its handle (the copy's mark,
     // the landing's attempt): settled first, so its record is never another's.
     let marked: Option<Option<i64>> = store
@@ -177,25 +207,7 @@ pub(crate) fn open(
             gone.handle
         )));
     }
-    let after_id: i64 =
-        store
-            .db
-            .query_row("SELECT COALESCE(MAX(id), 0) FROM message", [], |row| {
-                row.get(0)
-            })?;
-    let heirs = Heirs {
-        project_id,
-        left: gone,
-        rest,
-        features: map,
-    };
-    for to in heirs.all() {
-        store.db.execute(
-            "INSERT INTO handover (left_id, to_id, rest, after_id) VALUES (?1, ?2, ?3, ?4)",
-            params![left, to, i64::from(to == rest), after_id],
-        )?;
-    }
-    Ok(heirs)
+    Ok(())
 }
 
 /// The checks of a removal before any inheritor is read: `left` is a coordinator still in

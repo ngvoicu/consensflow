@@ -6,7 +6,10 @@
 
 use cf_engine::delivery_text::delivery_text;
 use cf_engine::testing::Context;
-use cf_ledger::{MemberEdit, MessageView, NewLead, NewMember, ProjectView, Read};
+use cf_harness::records::Role;
+use cf_ledger::{
+    Handover, MemberEdit, MessageView, NewChief, NewLead, NewMember, ProjectView, Read,
+};
 use cf_proto::cf_word::{CfWord, Shell};
 use serde_json::json;
 
@@ -460,5 +463,190 @@ fn a_scope_s_own_cf_words_reach_each_note_verbatim_and_its_parts_are_read_by_the
         }
         assert_eq!(ledger.message(note.id).unwrap().unwrap().state, "read");
     }
+    roster.context.close();
+}
+
+// ─── A removal told by its handover summary (leads step 10c) ─────────────────────────────────
+//
+// Each inheritor of a removal is told by its summary, which says the coordinators as they are
+// after it: the roster's news leaves that removal out of what the inheritor was told while the
+// summary is on its way or was had. A lost summary tells nothing and leaves the news as it was;
+// a coordinator that inherited nothing hears of the removal by its role, as the (1, 1, 0) rule
+// of 11c says; a lead or a chief added since compares as always.
+
+impl Roster {
+    /// The person removes `who`, the rest to `rest` (the default where none): its summaries.
+    fn remove(&self, who: i64, rest: Option<&str>) -> Vec<MessageView> {
+        self.context
+            .remove_coordinator(
+                self.project.id,
+                who,
+                Handover {
+                    features: Vec::new(),
+                    rest: rest.map(str::to_owned),
+                },
+            )
+            .expect("removed")
+            .notes
+    }
+
+    /// How many times `message` went into a window: the user turns that carry its header.
+    fn pasted(&self, handle: &str, message: i64) -> usize {
+        let header = format!("[ConsensFlow m-{message} ");
+        self.context.adapter.try_agent(handle).map_or(0, |agent| {
+            agent
+                .items
+                .iter()
+                .filter(|item| item.role == Role::User && item.text.starts_with(&header))
+                .count()
+        })
+    }
+}
+
+#[test]
+fn a_lead_removed_is_told_to_its_inheritor_by_the_summary_alone_and_to_the_other_lead_by_its_role()
+{
+    let roster = Roster::new();
+    let mut summaries = Vec::new();
+    let told = roster.told_after(|roster| summaries = roster.remove(roster.second, None));
+    assert_eq!(told, (0, 1, 0), "the chief inherits: its summary says it");
+    assert_eq!(summaries.len(), 1);
+    assert_eq!(summaries[0].recipient_id, roster.chief);
+    assert_eq!(roster.pasted("chief", summaries[0].id), 1);
+    // Had, the summary still says it: later rests tell nothing more.
+    let again = roster.told_after(|_| {});
+    assert_eq!(again, (0, 0, 0));
+    roster.context.close();
+}
+
+#[test]
+fn a_lead_that_inherits_is_told_by_the_summary_and_the_chief_by_its_role() {
+    let roster = Roster::new();
+    let mut summaries = Vec::new();
+    let told = roster.told_after(|roster| summaries = roster.remove(roster.second, Some("lead-1")));
+    assert_eq!(told, (1, 0, 0));
+    assert_eq!(summaries[0].recipient_id, roster.first);
+    assert_eq!(roster.pasted("lead-1", summaries[0].id), 1);
+    roster.context.close();
+}
+
+/// A summary still waiting when its inheritor comes to rest with nothing handed to it (held at
+/// a gate here, as no summary is now: the state the window's rest can meet it in) says the
+/// removal: the role's news at that rest leaves the removal out, and the summary, let go, goes
+/// in once.
+#[test]
+fn a_summary_still_waiting_at_the_inheritor_s_rest_leaves_the_removal_out_of_its_role_s_news() {
+    let roster = Roster::new();
+    roster.context.adapter.busy("chief");
+    let summaries = roster.remove(roster.second, None);
+    passes(&roster.context);
+    assert_eq!(roster.context.message(summaries[0].id).state, "queued");
+    roster.sql(
+        "UPDATE message SET state = 'gated' WHERE id = ?",
+        summaries[0].id,
+    );
+    let before = roster.counts();
+    roster.context.adapter.answer("chief", "Done.");
+    Roster::settle(&roster.context);
+    let after = roster.counts();
+    assert_eq!(
+        after.0 - before.0,
+        0,
+        "the waiting summary says it, not the role's news"
+    );
+    assert_eq!(roster.pasted("chief", summaries[0].id), 0);
+    roster.sql(
+        "UPDATE message SET state = 'queued' WHERE id = ?",
+        summaries[0].id,
+    );
+    Roster::settle(&roster.context);
+    assert_eq!(roster.pasted("chief", summaries[0].id), 1);
+    assert_eq!(roster.counts().0, after.0, "and nothing more of it after");
+    roster.context.close();
+}
+
+/// A summary lost before it went in told nothing: its inheritor hears of the removal by its
+/// role, as one that inherited nothing does.
+#[test]
+fn a_lost_summary_leaves_the_removal_to_the_role_s_news() {
+    let roster = Roster::new();
+    roster.context.adapter.busy("chief");
+    let summaries = roster.remove(roster.second, None);
+    passes(&roster.context);
+    assert_eq!(roster.context.message(summaries[0].id).state, "queued");
+    roster.sql(
+        "UPDATE message SET state = 'failed', reason = 'gave up' WHERE id = ?",
+        summaries[0].id,
+    );
+    let before = roster.counts();
+    roster.context.adapter.answer("chief", "Done.");
+    Roster::settle(&roster.context);
+    let after = roster.counts();
+    assert_eq!(after.0 - before.0, 1, "the chief is told by its role");
+    assert_eq!(roster.pasted("chief", summaries[0].id), 0);
+    roster.context.close();
+}
+
+/// A change while the summary waits is told by the role's news, and nothing of the role's news
+/// withdraws the summary: it goes in once.
+#[test]
+fn a_change_while_the_summary_waits_is_told_and_the_summary_is_never_withdrawn() {
+    let roster = Roster::new();
+    roster.context.adapter.busy("chief");
+    let summaries = roster.remove(roster.second, None);
+    roster.change_lead(roster.first, Some("payments and refunds"), None);
+    passes(&roster.context);
+    roster.context.adapter.answer("chief", "Done.");
+    let before = roster.counts();
+    Roster::settle(&roster.context);
+    // Changed back and again while the chief works: a note of its role that waits is withdrawn
+    // as ever, and the summary is not.
+    roster.change_lead(roster.first, Some("payment reports"), None);
+    Roster::settle(&roster.context);
+    let after = roster.counts();
+    assert!(
+        after.0 > before.0,
+        "the scope's change is told to the chief"
+    );
+    let summary = roster.context.message(summaries[0].id);
+    assert!(
+        summary.state == "delivered" || summary.state == "read",
+        "{}",
+        summary.state
+    );
+    assert_eq!(roster.pasted("chief", summaries[0].id), 1, "once");
+    roster.context.close();
+}
+
+/// The chief removed: the lead that inherits is told by its summary, the other lead by its
+/// role; a chief added after it is news to both, as any chief added is.
+#[test]
+fn a_chief_removed_then_one_added_the_summary_tells_its_inheritor_and_the_new_chief_is_news_to_every_lead(
+) {
+    let roster = Roster::new();
+    let mut summaries = Vec::new();
+    let told = roster.told_after(|roster| summaries = roster.remove(roster.chief, None));
+    assert_eq!((told.1, told.2), (0, 1), "lead-1, the lowest, inherits");
+    assert_eq!(summaries[0].recipient_id, roster.first);
+    let told = roster.told_after(|roster| {
+        roster
+            .context
+            .add_chief(
+                roster.project.id,
+                NewChief {
+                    harness: "claude-code".to_owned(),
+                    model: Some("diana".to_owned()),
+                    effort: None,
+                    model_name: None,
+                },
+                None,
+            )
+            .expect("a chief after the chief");
+    });
+    assert_eq!(
+        (told.1, told.2),
+        (1, 1),
+        "a new chief is news to every lead"
+    );
     roster.context.close();
 }

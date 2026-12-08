@@ -67,6 +67,7 @@ mod codex_role_replay;
 mod compacting;
 mod compaction_window;
 mod computer_use;
+mod coordinator_removal;
 mod copies_accept;
 mod copies_land;
 mod copies_launch;

@@ -3,10 +3,11 @@
 //! chief's ([`chief_asked`]), with what it leads and its own hands, and the engine launches its
 //! window with it; `lead.change` changes what it leads and its own hands under its open
 //! window; `lead.reopen` opens its window again; `copies.because` says, before one is made, why
-//! its features could have no branch and folder of their own. Each names the lead by its
-//! participant's id.
+//! its features could have no branch and folder of their own; `coordinator.leaving` and
+//! `coordinator.remove` read and do a coordinator's removal, its handover (step 10c). Each names
+//! the lead or the coordinator by its participant's id.
 
-use cf_ledger::{NewChief, NewLead};
+use cf_ledger::{Handover, NewChief, NewLead};
 use serde_json::{json, Value};
 
 use super::body::{one, Body, Fields, Said};
@@ -110,4 +111,98 @@ pub(super) async fn copies_because(page: &Page, body: Body<'_>) -> Result<Fields
         fields.insert("noCopyBecause".to_owned(), json!(because));
     }
     Ok(fields)
+}
+
+/// `coordinator.leaving`: `{ project, who }`, answered `{ features, tasks, ownSteps, questions,
+/// toDecide, default }`: what removing coordinator `who` would hand over, for the handover's
+/// dialog (leads step 10c). Read only: it wakes no dispatcher. Refused as the removal is
+/// (`last-coordinator`, `lead-removed`, `not-a-coordinator`), and `no project <id>`.
+pub(super) async fn leaving(page: &Page, body: Body<'_>) -> Result<Fields, Said> {
+    let project = body.whole("project")?;
+    let who = body.whole("who")?;
+    let ledger = page.ledger.borrow();
+    if ledger.project(project)?.is_none() {
+        return Err(Said(format!("no project {project}")));
+    }
+    let leaving = ledger.leaving(project, who)?;
+    let mut fields = Fields::new();
+    fields.insert(
+        "features".to_owned(),
+        serde_json::to_value(&leaving.features)?,
+    );
+    fields.insert("tasks".to_owned(), json!(leaving.tasks));
+    fields.insert("ownSteps".to_owned(), json!(leaving.own_steps));
+    fields.insert("questions".to_owned(), json!(leaving.questions));
+    fields.insert("toDecide".to_owned(), json!(leaving.to_decide));
+    fields.insert("default".to_owned(), json!(leaving.default));
+    Ok(fields)
+}
+
+/// `coordinator.remove`: `{ project, who, handover?: { features?: { "T-9": "lead-2" }, rest?:
+/// "chief" } }`, answered `{ who }`, the coordinator as it left (leads step 10c). Its window
+/// closes first; then one write hands each feature to the coordinator named for it and the rest
+/// to the one named for the rest, a line left out to the default. Refused, with nothing written:
+/// `last-coordinator`, `unknown-inheritor`, `not-its-feature`, `window-kept`, `handover-broken`,
+/// `lead-removed`, `no project <id>`, and a handover that is not of that shape.
+pub(super) async fn remove(page: &Page, body: Body<'_>) -> Result<Fields, Said> {
+    let project = body.whole("project")?;
+    let who = body.whole("who")?;
+    let handover = handover_asked(body.get("handover"))?;
+    let removed = page
+        .engine
+        .remove_coordinator(project, who, handover)
+        .await?;
+    one("who", removed.who)
+}
+
+/// The handover as the page names it: each feature by its task (`T-9`) to a coordinator's
+/// handle, and the rest to one. Anything else is refused, in words that say what it takes.
+fn handover_asked(given: Option<&Value>) -> Result<Handover, Said> {
+    const SHAPE: &str = "handover is { features: { \"T-9\": \"lead-2\" }, rest: \"chief\" }, each part left out or given";
+    let Some(given) = given else {
+        return Ok(Handover::default());
+    };
+    let Some(fields) = given.as_object() else {
+        return Err(Said(format!("{SHAPE}, not {given}")));
+    };
+    if let Some(other) = fields
+        .keys()
+        .find(|key| !["features", "rest"].contains(&key.as_str()))
+    {
+        return Err(Said(format!("{SHAPE}: {other} is no part of it")));
+    }
+    let mut handover = Handover::default();
+    if let Some(rest) = fields.get("rest") {
+        let Some(handle) = rest.as_str().filter(|handle| !handle.is_empty()) else {
+            return Err(Said(format!(
+                "{SHAPE}: rest names a coordinator, not {rest}"
+            )));
+        };
+        handover.rest = Some(handle.to_owned());
+    }
+    if let Some(features) = fields.get("features") {
+        let Some(lines) = features.as_object() else {
+            return Err(Said(format!(
+                "{SHAPE}: features is an object, not {features}"
+            )));
+        };
+        for (task, heir) in lines {
+            let number = task
+                .strip_prefix("T-")
+                .filter(|digits| {
+                    !digits.is_empty()
+                        && !digits.starts_with('0')
+                        && digits.bytes().all(|byte| byte.is_ascii_digit())
+                })
+                .and_then(|digits| digits.parse::<i64>().ok())
+                .ok_or_else(|| Said(format!("{SHAPE}: {task} is no task, as T-9 is")))?;
+            let Some(handle) = heir.as_str().filter(|handle| !handle.is_empty()) else {
+                return Err(Said(format!(
+                    "{SHAPE}: {task} goes to a coordinator, not {heir}"
+                )));
+            };
+            handover.features.push((number, handle.to_owned()));
+        }
+    }
+    Ok(handover)
 }

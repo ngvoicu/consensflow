@@ -66,7 +66,7 @@
 //! and recorded all the same, with the specs it was told before.
 
 use cf_harness::contract::Adapter;
-use cf_ledger::{works_with_own_hands, NewNote, ParticipantView, ProjectView};
+use cf_ledger::{works_with_own_hands, NewNote, ParticipantView, ProjectView, SummaryState};
 use cf_proto::specs::SpecsSetting;
 
 use crate::dispatcher::Dispatcher;
@@ -102,6 +102,9 @@ struct CoordinatorFacts {
 pub(crate) struct Told {
     parts: Parts,
     staff: Vec<ParticipantView>,
+    /// The chief its parts say the project has, by its id: a removed chief's summary to this
+    /// window takes it out of them, and a chief told since is another one (leads step 10c).
+    chief: Option<i64>,
 }
 
 /// A note that tells a window of a change and waits to go in.
@@ -110,6 +113,8 @@ struct Written {
     message: i64,
     /// The parts the window is told of once it is delivered.
     parts: Parts,
+    /// The chief those parts say the project has.
+    chief: Option<i64>,
 }
 
 /// What a window's part of the record keeps for its news.
@@ -204,8 +209,18 @@ impl Told {
                 coordinators: coordinators_told(project, participant),
             },
             staff: project.participants.clone(),
+            chief: chief_of(project),
         }
     }
+}
+
+/// The chief still in `project`, by its id.
+fn chief_of(project: &ProjectView) -> Option<i64> {
+    project
+        .participants
+        .iter()
+        .find(|p| p.left_at.is_none() && p.seat().is_chief())
+        .map(|p| p.id)
 }
 
 impl Dispatcher {
@@ -316,6 +331,7 @@ impl Dispatcher {
         let Some(told) = told else {
             return Ok(());
         };
+        let told = self.less_summarised(project, participant, told)?;
         if told.parts == wanted {
             record.window.borrow_mut().news.seen = None;
             return Ok(());
@@ -334,6 +350,44 @@ impl Dispatcher {
             return Ok(());
         }
         self.write_news(project, participant, record, &told, wanted)
+    }
+
+    /// What `participant`'s window was told, less each removal whose handover summary to it
+    /// is on its way or was had (leads step 10c): the summary says the coordinators as they are
+    /// after the removal, so a lead that left goes out of the leads it was told, and a chief that
+    /// left, where it is the chief it was told of, makes it told of none. A summary that was
+    /// lost tells nothing, and takes nothing out; a removal that did not tell this window, a
+    /// lead added or changed and a chief added since all compare as they would.
+    fn less_summarised(
+        &self,
+        project: &ProjectView,
+        participant: &ParticipantView,
+        mut told: Told,
+    ) -> Result<Told, EngineError> {
+        let summaries = self
+            .seams
+            .ledger
+            .borrow()
+            .summaries_for(project.id, participant.id)?;
+        for summary in summaries {
+            if summary.state == SummaryState::Lost {
+                continue;
+            }
+            if summary.was_chief {
+                if told.chief == Some(summary.left) {
+                    told.chief = None;
+                    if let Some(has_chief) = told.parts.coordinators.has_chief.as_mut() {
+                        *has_chief = false;
+                    }
+                }
+            } else {
+                told.parts
+                    .coordinators
+                    .leads
+                    .retain(|(handle, _, _)| *handle != summary.handle);
+            }
+        }
+        Ok(told)
     }
 
     /// What became of the note written before, if one was: whether the look may go
@@ -365,6 +419,7 @@ impl Dispatcher {
                 let mut part = record.window.borrow_mut();
                 if let Some(told) = part.news.told.as_mut() {
                     told.parts = written.parts;
+                    told.chief = written.chief;
                 }
                 part.news.waiting = None;
                 Ok(true)
@@ -464,6 +519,7 @@ impl Dispatcher {
             part.news.waiting = Some(Written {
                 message: note.id,
                 parts: wanted,
+                chief: chief_of(project),
             });
             part.news.seen = None;
         }

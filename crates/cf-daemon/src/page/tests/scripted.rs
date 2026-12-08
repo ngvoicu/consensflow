@@ -209,6 +209,15 @@ impl Engine for Scripted {
         unreachable!("{UNUSED}")
     }
 
+    fn remove_coordinator(
+        &self,
+        _: i64,
+        _: i64,
+        _: cf_ledger::Handover,
+    ) -> Work<'_, Result<cf_ledger::Removed, EngineError>> {
+        unreachable!("{UNUSED}")
+    }
+
     fn back_from_quota(&self, _: i64, _: &str) -> Result<ParticipantView, EngineError> {
         unreachable!("{UNUSED}")
     }

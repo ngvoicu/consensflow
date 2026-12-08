@@ -38,6 +38,7 @@ mod ownership;
 mod pacing;
 mod privacy;
 mod record;
+mod removal;
 mod resume;
 mod resume_wait;
 mod resumed_at_work;

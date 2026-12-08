@@ -441,6 +441,7 @@ mod no_lead;
 mod opening;
 mod prompt_suggestion;
 mod reading;
+mod removal;
 mod roles;
 mod scripted;
 mod specs;

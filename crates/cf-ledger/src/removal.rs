@@ -180,26 +180,7 @@ pub(crate) fn remove_coordinator(
     handover: &Handover,
 ) -> Result<Removed, LedgerError> {
     store.write(|store| {
-        let left = crate::handover::require_removable(store, project, who)?;
-        let default = default_heir(store, project, left.id)?;
-        let rest = match &handover.rest {
-            Some(handle) => inheritor(store, project, left.id, handle)?,
-            None => default,
-        };
-        let owned = owned_features(store, project, left.id)?;
-        let mut lines: BTreeMap<i64, i64> = BTreeMap::new();
-        for (number, handle) in &handover.features {
-            let feature = feature_of(store, project, *number, &owned, &left)?;
-            if lines.contains_key(&feature) {
-                return Err(not_its_feature(format!("T-{number} is named twice")));
-            }
-            let to = inheritor(store, project, left.id, handle)?;
-            lines.insert(feature, to);
-        }
-        for feature in &owned {
-            lines.entry(*feature).or_insert(default);
-        }
-        let features: Vec<(i64, i64)> = lines.into_iter().collect();
+        let (left, rest, features) = resolve(store, project, who, handover)?;
 
         // 1 and 2: the checks and the rows, then the questions, before any task moves.
         let heirs = crate::handover::open(store, project, left.id, &features, rest)?;
@@ -288,6 +269,51 @@ pub(crate) fn remove_coordinator(
             notes: messages(store, &notes)?,
         })
     })
+}
+
+/// The removal `handover` asks for, resolved to ids once: who leaves, the inheritor of the rest,
+/// and each feature it owns to its inheritor (a line left out takes the default). Refused as the
+/// write is: `last-coordinator`, `lead-removed`, `not-a-coordinator`, `unknown-inheritor`,
+/// `not-its-feature`.
+fn resolve(
+    store: &Store,
+    project: i64,
+    who: i64,
+    handover: &Handover,
+) -> Result<(ParticipantRow, i64, Vec<(i64, i64)>), LedgerError> {
+    let left = crate::handover::require_removable(store, project, who)?;
+    let default = default_heir(store, project, left.id)?;
+    let rest = match &handover.rest {
+        Some(handle) => inheritor(store, project, left.id, handle)?,
+        None => default,
+    };
+    let owned = owned_features(store, project, left.id)?;
+    let mut lines: BTreeMap<i64, i64> = BTreeMap::new();
+    for (number, handle) in &handover.features {
+        let feature = feature_of(store, project, *number, &owned, &left)?;
+        if lines.contains_key(&feature) {
+            return Err(not_its_feature(format!("T-{number} is named twice")));
+        }
+        let to = inheritor(store, project, left.id, handle)?;
+        lines.insert(feature, to);
+    }
+    for feature in &owned {
+        lines.entry(*feature).or_insert(default);
+    }
+    Ok((left, rest, lines.into_iter().collect()))
+}
+
+/// Whether the removal `handover` asks for would be refused, read only, before the engine
+/// closes the coordinator's window (step 10c): everything the write checks but the window's own
+/// transport, which only its close settles. A request the write would refuse closes no window.
+pub(crate) fn check(
+    store: &Store,
+    project: i64,
+    who: i64,
+    handover: &Handover,
+) -> Result<(), LedgerError> {
+    let (left, _, _) = resolve(store, project, who, handover)?;
+    crate::handover::require_work_settled(store, project, &left)
 }
 
 /// The inheritor of a line left out: the chief where there is one still in the project, else
