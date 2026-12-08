@@ -359,16 +359,38 @@ fn an_agy_chief_closed_and_resumed_takes_its_note_and_runs_its_command_in_its_wo
     Ok(())
 }
 
-/// The USER_INPUT steps of `transcripts` that hold every one of `words`.
+/// How many times the USER_INPUT steps of `transcripts` hold every one of `words`: within each
+/// step, the fewest times any of them is in it, so a step that holds a message twice counts two.
 fn inputs_with(transcripts: &BTreeMap<PathBuf, String>, words: &[&str]) -> usize {
     transcripts
         .values()
         .flat_map(|text| text.lines())
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
         .filter(|step| step["type"] == "USER_INPUT")
-        .filter(|step| {
+        .map(|step| {
             let content = step["content"].as_str().unwrap_or_default();
-            words.iter().all(|word| content.contains(word))
+            words
+                .iter()
+                .map(|word| content.matches(word).count())
+                .min()
+                .unwrap_or(0)
+        })
+        .sum()
+}
+
+/// The pastes the stand-in agy windows of `rig` were given that hold every one of `words`.
+fn pastes_with(rig: &Rig, words: &[&str]) -> usize {
+    let home = rig
+        .var(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .unwrap_or_default();
+    let log = PathBuf::from(home).join(".gemini/antigravity-cli/fake-pastes.jsonl");
+    fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|line| {
+            let paste = line["paste"].as_str().unwrap_or_default();
+            words.iter().all(|word| paste.contains(word))
         })
         .count()
 }
@@ -478,23 +500,48 @@ fn an_agy_worker_stopped_for_six_seconds_is_held_for_the_person_whose_enter_send
         }
         Ok(held.is_some() || answered()?)
     })?;
+    // The worker's brief, by its message: the only task's, queued to its window as it was given it.
+    let events = rig.events();
+    let brief = events
+        .iter()
+        .find(|event| event["kind"] == "task.assigned" && event["data"]["message"].is_i64())
+        .map(|event| event["data"]["message"].clone())
+        .ok_or_else(|| {
+            let kinds: Vec<&Value> = events.iter().map(|event| &event["kind"]).collect();
+            format!("no brief was sent to the agy worker: {kinds:?}")
+        })?;
     if pane.is_null() {
-        // The Enter went: only where the screen could not be looked at.
-        let events = rig.events();
-        let handed: Vec<_> = events
+        // The Enter went: only where the screen could not be looked at. The brief's own hand-over
+        // says so, with no look at its Enter (`boxChanged` there and null) and an Enter that went
+        // as a paste with no look gets it: at the cap, or overdue.
+        let handed: Vec<&Value> = events
             .iter()
-            .filter(|event| {
-                event["kind"] == "delivery.handed" && event["data"]["paste"].is_object()
-            })
+            .filter(|event| event["kind"] == "delivery.handed" && event["data"]["message"] == brief)
             .collect();
-        assert!(!handed.is_empty(), "{events:?}");
-        let paste = &handed[0]["data"]["paste"];
+        assert_eq!(handed.len(), 1, "{events:?}");
+        let paste = handed[0]["data"]["paste"]
+            .as_object()
+            .ok_or("the brief's hand-over has no report")?;
         assert_eq!(
-            paste["boxChanged"],
-            Value::Null,
-            "an Enter with a look: {paste}"
+            paste.get("boxChanged"),
+            Some(&Value::Null),
+            "an Enter with a look: {paste:?}"
         );
+        assert!(
+            matches!(
+                paste.get("enter").and_then(Value::as_str),
+                Some("cap" | "overdue")
+            ),
+            "{paste:?}"
+        );
+        assert_ne!(paste.get("entered"), Some(&Value::Bool(false)), "{paste:?}");
     } else {
+        // Held for the person after the one paste that got no Enter: nothing more was pasted.
+        assert_eq!(
+            pastes_with(&rig, &["task from @chief", "AGY_SIX"]),
+            1,
+            "one paste of the brief before the person's Enter"
+        );
         rig.types(&pane, b"\r")?;
     }
     rig.wait_for("the agy worker to answer T-1", secs(120), answered)?;
@@ -510,6 +557,11 @@ fn an_agy_worker_stopped_for_six_seconds_is_held_for_the_person_whose_enter_send
         inputs_with(&transcripts, &["task from @chief", "AGY_SIX"]),
         1,
         "{transcripts:?}"
+    );
+    assert_eq!(
+        pastes_with(&rig, &["task from @chief", "AGY_SIX"]),
+        1,
+        "the brief was pasted once"
     );
     rig.close()?;
     Ok(())

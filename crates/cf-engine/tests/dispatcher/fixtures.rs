@@ -50,6 +50,16 @@ pub fn fail_next_retry(context: &Context) {
     fail_next(context, "retry_delivery", "the ledger could not be written");
 }
 
+/// The ledger's confirmation of a paste the human sent by hand fails once, the next time it is
+/// written.
+pub fn fail_next_confirm_by_hand(context: &Context) {
+    fail_next(
+        context,
+        "confirm_sent_by_hand",
+        "the ledger could not be written",
+    );
+}
+
 /// The ledger's `call` fails once, the next time it is made, in `words`.
 fn fail_next(context: &Context, call: &'static str, words: &'static str) {
     let failing = Rc::new(Cell::new(true));

@@ -824,9 +824,17 @@ impl Answer for Log {
                 .map(|stop| stop.id.clone())
                 .collect()
         };
+        // What the window was given after the task's turn is left out, but that it was given is
+        // kept: a send empties the input box, which is what the engine reads of it.
+        let sent_after_task = items[kept..]
+            .iter()
+            .filter(|item| item.role == Role::User)
+            .map(|item| Arc::clone(&item.id))
+            .collect();
         items.truncate(kept);
         let at = &turns[focus];
         let mut record = Record::new();
+        record.lines.sent_after_task = sent_after_task;
         record.lines.unmatched_stops = unmatched;
         record.lines.ended_without_result = ended_without_result;
         record.items = items;

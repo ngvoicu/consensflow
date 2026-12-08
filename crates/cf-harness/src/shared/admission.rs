@@ -16,6 +16,9 @@ pub struct Sent {
     pub ok: bool,
     /// `admitted: false`: refused before the hand-over.
     pub refused: bool,
+    /// `admitted: true`, a JSON true: the host says it handed the paste over. Only this, with
+    /// the rest of its proof, reads a paste as written with no Enter ([`admission`]).
+    pub admitted: bool,
     /// The channel's own words for what went wrong, then its code for it.
     pub cause: Option<String>,
     pub error: Option<String>,
@@ -36,6 +39,7 @@ impl Sent {
         Self {
             ok: reply.get("ok") == Some(&Value::Bool(true)),
             refused: reply.get("admitted") == Some(&Value::Bool(false)),
+            admitted: reply.get("admitted") == Some(&Value::Bool(true)),
             cause: text("cause"),
             error: text("error"),
             paste: reply
@@ -49,6 +53,18 @@ impl Sent {
 /// failure that says none, `queued` whether a success went into the
 /// harness's own queue.
 pub(crate) fn admission(sent: &Sent, refusal: &str, queued: bool) -> Admission {
+    // An answer that says the paste got no Enter and also says it went, or that nothing went in,
+    // contradicts itself: it may have gone, and is uncertain (T-2654 finding 2).
+    if (sent.ok || sent.refused) && says_unechoed(sent) {
+        return Admission::Uncertain {
+            reason: sent
+                .cause
+                .clone()
+                .or_else(|| sent.error.clone())
+                .unwrap_or_else(|| refusal.to_owned()),
+            paste: sent.paste,
+        };
+    }
     if sent.ok {
         return Admission::Admitted {
             queued,
@@ -77,15 +93,31 @@ pub(crate) fn admission(sent: &Sent, refusal: &str, queued: bool) -> Admission {
     }
 }
 
-/// The report of a paste the host wrote with no Enter, the window having drawn nothing of it: only
-/// where its code says `unechoed` **and** its report says `enter: unechoed` and `entered: false`.
-/// Either without the other is uncertain: the Enter may have gone.
+/// The report of a paste the host wrote with no Enter, the window having drawn nothing of it. All of
+/// it must say so, each word as the host writes it: `admitted: true`, `ok: false`, the code
+/// `unechoed`, a report of `enter: unechoed` and `entered: false`, nothing printed after the
+/// admission nor while it was written, and `boxChanged: false` (the screen looked at, and the one
+/// the paste was admitted on). Anything less, or anything else, is uncertain: the Enter may have
+/// gone, or the window drawn the paste (T-2654 finding 2).
 fn unentered(sent: &Sent) -> Option<PasteReport> {
     let paste = sent.paste?;
-    (sent.error.as_deref() == Some("unechoed")
+    (sent.admitted
+        && !sent.ok
+        && sent.error.as_deref() == Some("unechoed")
         && paste.enter == EnterReason::Unechoed
-        && !paste.entered)
-        .then_some(paste)
+        && !paste.entered
+        && paste.printed == 0
+        && paste.printed_while_written == 0
+        && paste.box_changed == Some(false))
+    .then_some(paste)
+}
+
+/// Whether any part of `sent` says its paste got no Enter for being undrawn.
+fn says_unechoed(sent: &Sent) -> bool {
+    sent.error.as_deref() == Some("unechoed")
+        || sent
+            .paste
+            .is_some_and(|paste| paste.enter == EnterReason::Unechoed)
 }
 
 #[cfg(test)]

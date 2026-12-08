@@ -225,3 +225,73 @@ fn an_unechoed_answer_is_unentered_and_either_half_alone_is_uncertain() {
     failed["admitted"] = json!(null);
     assert!(matches!(read(failed), Admission::Uncertain { .. }));
 }
+
+/// T-2654 finding 2: an unechoed answer reads as `Unentered` only where every proof field says it.
+/// Any contradiction (the paste said gone, nothing said admitted, something printed, the screen
+/// not looked at or changed) is uncertain, and an answer that says nothing went in but carries an
+/// unechoed report is uncertain too, never a refusal.
+#[test]
+fn an_unechoed_answer_that_contradicts_itself_is_uncertain() {
+    let read = |reply: Value| admission(&Sent::from_reply(&reply), "refused", false);
+    let whole = || unechoed(unechoed_report("unechoed", false));
+    assert!(matches!(read(whole()), Admission::Unentered { .. }));
+    type Change = Box<dyn Fn(&mut Value)>;
+    let changes: Vec<(&str, Change)> = vec![
+        ("ok true", Box::new(|reply| reply["ok"] = json!(true))),
+        (
+            "admitted missing",
+            Box::new(|reply| {
+                reply.as_object_mut().unwrap().remove("admitted");
+            }),
+        ),
+        (
+            "admitted null",
+            Box::new(|reply| reply["admitted"] = json!(null)),
+        ),
+        (
+            "admitted a word",
+            Box::new(|reply| reply["admitted"] = json!("true")),
+        ),
+        ("admitted 1", Box::new(|reply| reply["admitted"] = json!(1))),
+        (
+            "admitted false",
+            Box::new(|reply| reply["admitted"] = json!(false)),
+        ),
+        (
+            "printed",
+            Box::new(|reply| reply["paste"]["printed"] = json!(62)),
+        ),
+        (
+            "printed while written",
+            Box::new(|reply| reply["paste"]["printedWhileWritten"] = json!(3)),
+        ),
+        (
+            "box changed",
+            Box::new(|reply| reply["paste"]["boxChanged"] = json!(true)),
+        ),
+        (
+            "box not looked at",
+            Box::new(|reply| reply["paste"]["boxChanged"] = json!(null)),
+        ),
+        (
+            "box missing",
+            Box::new(|reply| {
+                reply["paste"].as_object_mut().unwrap().remove("boxChanged");
+            }),
+        ),
+    ];
+    for (name, change) in changes {
+        let mut reply = whole();
+        change(&mut reply);
+        let outcome = read(reply);
+        assert!(
+            matches!(outcome, Admission::Uncertain { .. }),
+            "{name}: {outcome:?}"
+        );
+    }
+    // A refusal before the hand-over that carries no unechoed word is a refusal still.
+    assert!(matches!(
+        read(json!({ "ok": false, "admitted": false, "error": "stale" })),
+        Admission::Refused { .. }
+    ));
+}

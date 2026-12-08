@@ -11,6 +11,8 @@
 //! paste in its box as the paste ends, as agy does (the pane host's echo of it, T-2649).
 //! `FAKE_AGY_DEAF_AFTER_STOP_MS` is agy busy after its turn's `Stop` (the field's m-22710): for that
 //! long it drops what it is given and draws nothing of it, and an Enter only draws its box again.
+//! Each bracketed paste it is given is written, a line of JSON a paste, to
+//! `$HOME/.gemini/antigravity-cli/fake-pastes.jsonl` (a test counts the pastes of a message).
 //!
 //! With `AGY_LLM_GATEWAY_URL` set it asks that endpoint instead, as agy does in gateway mode
 //! (`gateway.rs`): the answer, the tool call and the failure are the endpoint's.
@@ -444,6 +446,7 @@ fn main() {
     let mut deaf_until: Option<Instant> = None;
     let mut text = Vec::<u8>::new();
     let mut pasting = false;
+    let mut paste_from = 0;
     while let Ok(byte) = input.recv() {
         if deaf_until.is_some_and(|until| Instant::now() < until) {
             if byte == b'\r' {
@@ -465,12 +468,14 @@ fn main() {
                     match sequence.as_slice() {
                         b"200~" => {
                             pasting = true;
+                            paste_from = text.len();
                             if let Some(ms) = stall_paste.take() {
                                 thread::sleep(Duration::from_millis(ms));
                             }
                         }
                         b"201~" => {
                             pasting = false;
+                            note_paste(&text[paste_from.min(text.len())..]);
                             agy.draw_box(REST, "", &String::from_utf8_lossy(&text));
                         }
                         _ => {}
@@ -489,6 +494,16 @@ fn main() {
             0x03 => {}
             other => text.push(other),
         }
+    }
+}
+
+/// Writes down a paste the stand-in was given (`fake-pastes.jsonl`).
+fn note_paste(body: &[u8]) {
+    let path = home().join(".gemini/antigravity-cli/fake-pastes.jsonl");
+    let _ = cf_e2e::door::make_dir(path.parent().unwrap_or(Path::new(".")));
+    if let Ok(mut file) = cf_e2e::door::append(&path) {
+        let line = json!({ "paste": String::from_utf8_lossy(body) });
+        let _ = writeln!(file, "{line}");
     }
 }
 

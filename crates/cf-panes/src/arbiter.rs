@@ -748,7 +748,26 @@ impl InputArbiter {
             let written = writer.write_gated(pane, b"\r", &mut |_screening| {
                 let now = self.clock.now();
                 let overdue = millis_since(now, at) >= enter.pending_cap_ms();
-                let (read, _, current) = output.counts().sample();
+                let (mut read, _, mut current) = output.counts().sample();
+                // A paste that asks takes its count and its screen at one moment, the screen's
+                // lock held, as the feed draws and counts what it drew under it: the three things
+                // its Enter is withheld on (nothing printed since its admission, the window
+                // current, its screen as it was) are then true together, or the Enter goes.
+                let mut looked = false;
+                if asks && current {
+                    let mut one_moment = None;
+                    writer.try_with_screen(pane, &mut |screen| {
+                        let (read, _, current) = output.counts().sample();
+                        one_moment = Some((read, current, screen.seen()));
+                    });
+                    seen_enter = None;
+                    if let Some((read_then, current_then, seen)) = one_moment {
+                        looked = true;
+                        read = read_then;
+                        current = current_then;
+                        seen_enter = current.then_some(seen);
+                    }
+                }
                 if overdue || current {
                     if let Some(from) = held_from.take() {
                         held_ms += millis_since(now, from);
@@ -757,19 +776,28 @@ impl InputArbiter {
                     // never waited for (the pane table's lock or the screen's may be held by a
                     // spawn, a feed or a snapshot): a window not current has no look, so an
                     // overdue Enter reports none.
-                    seen_enter = None;
-                    if current {
-                        writer.try_with_screen(pane, &mut |screen| {
-                            seen_enter = Some(screen.seen());
-                        });
+                    if !looked {
+                        seen_enter = None;
+                        if current && !asks {
+                            writer.try_with_screen(pane, &mut |screen| {
+                                seen_enter = Some(screen.seen());
+                            });
+                        }
                     }
                     // A paste that asks gets no Enter where, at this one moment with the writer
                     // held, the window printed nothing since its admission, is current, and its
-                    // screen is the one it was then. A screen that cannot be looked at is asked
-                    // again, a while; everything else is uncertain and gets its Enter.
+                    // screen is the one it was then; the answer reports that moment. A screen
+                    // that cannot be looked at is asked again, a while; everything else is
+                    // uncertain and gets its Enter.
                     if asks && current && read == read_admitted {
                         match seen_enter {
                             Some(seen) if Some(seen) == seen_admitted => {
+                                went = Some(EnterWent {
+                                    at: now,
+                                    read,
+                                    quiet_ms: output.quiet_ms(now),
+                                    overdue: false,
+                                });
                                 return Gate::Refuse(ArbiterError::Unechoed);
                             }
                             Some(_) => {}
@@ -810,8 +838,8 @@ impl InputArbiter {
             quiet_ms: None,
             overdue: false,
         });
-        // Paste written to Enter written.
-        let waited_ms = millis_since(self.clock.now(), at);
+        // Paste written to Enter written; to the moment it was withheld, where it was.
+        let waited_ms = millis_since(if unechoed { went.at } else { self.clock.now() }, at);
         let printed = went.read.saturating_sub(waited.read_start);
         let box_changed = match (seen_admitted, seen_enter) {
             (Some(admitted), Some(enter)) if !went.overdue => Some(admitted != enter),

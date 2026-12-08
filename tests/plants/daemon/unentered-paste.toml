@@ -5,6 +5,11 @@
 # that empties its box. Each plant takes one deciding line out, and the case named in `meant`
 # fails.
 #
+# The review T-2654 added a plant for each guard its findings asked for: the host's one moment, the
+# admission's whole proof, the watch's Enter, the mark's ordered boundary, the person's own send past
+# the task's turn, the read of a held message, the launch spared, the settle's clock and order, and
+# the ledger's failures.
+#
 # Every name holds `unentered paste`: `npm run plants:daemon -- "unentered paste"` runs them all.
 
 [run]
@@ -15,6 +20,18 @@ up-agy-adapter = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "ag
 up-given-back = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::an_unentered_paste_is_given_back"]
 up-three = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::three_unentered_pastes"]
 up-settle = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::the_paste_after_one_unentered"]
+up-watch = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::the_watch_of_a_brief"]
+up-first-cleared = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::a_first_message_pasted_again_and_handed_over"]
+up-boundary = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::an_item_"]
+up-own-send = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::the_persons_own_message_after"]
+up-read-held = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::a_first_message_held_over_an_unentered"]
+up-read-at-host = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::a_message_read_whole_while_its_unentered"]
+up-launch = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::a_brief_held_after_three"]
+up-clock = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::the_settle_after_an_unentered_paste"]
+up-settle-changed = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::a_screen_changed_within_the_settle"]
+up-refund = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::a_giving_back_that_fails_once"]
+up-confirm = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::a_confirmation_by_hand_that_fails_once"]
+up-withdrawn = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::a_withdrawn_note_the_person_sent"]
 
 [[plant]]
 name = "unentered paste: the gate always writes the Enter"
@@ -23,10 +40,9 @@ runs = ["up-arbiter"]
 
 [[plant.edit]]
 file = "crates/cf-panes/src/arbiter.rs"
-find = '''                            Some(seen) if Some(seen) == seen_admitted => {
-                                return Gate::Refuse(ArbiterError::Unechoed);
-                            }'''
-replace = '''                            Some(seen) if Some(seen) == seen_admitted => {}'''
+find = '''
+                                return Gate::Refuse(ArbiterError::Unechoed);'''
+replace = ''''''
 
 [[plant]]
 name = "unentered paste: the gate withholds the Enter though the window printed"
@@ -157,5 +173,225 @@ runs = ["up-settle"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/box_keys.rs"
-find = '''                && self.now() - unentered.answered < limits.settle_ms'''
-replace = '''                && self.now() - unentered.answered < 0'''
+find = '''                && self.seams.time.monotonic_ms() - answered < limits.settle_ms'''
+replace = '''                && self.seams.time.monotonic_ms() - answered < 0'''
+
+[[plant]]
+name = "unentered paste: the gate counts the output apart from its look at the screen"
+meant = "a_print_between_the_count_and_the_look_is_seen_and_the_enter_goes"
+runs = ["up-arbiter"]
+
+[[plant.edit]]
+file = "crates/cf-panes/src/arbiter.rs"
+find = '''                    writer.try_with_screen(pane, &mut |screen| {
+                        let (read, _, current) = output.counts().sample();
+                        one_moment = Some((read, current, screen.seen()));
+                    });'''
+replace = '''                    writer.try_with_screen(pane, &mut |screen| {
+                        one_moment = Some((read, current, screen.seen()));
+                    });'''
+
+[[plant]]
+name = "unentered paste: an answer that does not say it was admitted is read as no Enter"
+meant = "an_unechoed_answer_that_contradicts_itself_is_uncertain"
+runs = ["up-admission"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/shared/admission.rs"
+find = '''    (sent.admitted
+        && !sent.ok'''
+replace = '''    (!sent.refused
+        && !sent.ok'''
+
+[[plant]]
+name = "unentered paste: a window that printed is read as one that drew nothing"
+meant = "an_unechoed_answer_that_contradicts_itself_is_uncertain"
+runs = ["up-admission"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/shared/admission.rs"
+find = '''        && paste.printed == 0
+'''
+replace = ''''''
+
+[[plant]]
+name = "unentered paste: a screen not looked at is read as one as it was"
+meant = "an_unechoed_answer_that_contradicts_itself_is_uncertain"
+runs = ["up-admission"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/shared/admission.rs"
+find = '''        && paste.box_changed == Some(false))'''
+replace = '''        && paste.box_changed != Some(true))'''
+
+[[plant]]
+name = "unentered paste: an answer that says it went and got no Enter is read as gone"
+meant = "an_unechoed_answer_that_contradicts_itself_is_uncertain"
+runs = ["up-admission"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/shared/admission.rs"
+find = '''    if (sent.ok || sent.refused) && says_unechoed(sent) {'''
+replace = '''    if sent.refused && says_unechoed(sent) {'''
+
+[[plant]]
+name = "unentered paste: the watch of a brief presses Enter on a window whose paste got none"
+meant = "the_watch_of_a_brief_presses_no_enter_into_a_window_whose_later_paste_got_none"
+runs = ["up-watch"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/never_began.rs"
+find = '''        if self.unentered_in(record, &pane) {
+            return Ok(None);
+        }
+'''
+replace = ''''''
+
+[[plant]]
+name = "unentered paste: a first message handed over keeps the mark of the paste before it"
+meant = "a_first_message_pasted_again_and_handed_over_leaves_no_mark_on_its_window"
+runs = ["up-first-cleared"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/deliveries.rs"
+find = '''                Admission::Admitted { .. } | Admission::Uncertain { .. }
+            ) && part'''
+replace = '''                Admission::Admitted { .. } | Admission::Uncertain { .. }
+            ) && false
+                && part'''
+
+[[plant]]
+name = "unentered paste: an item written again since the paste lifts its mark"
+meant = "an_item_the_copy_had_before_the_paste_written_again_lifts_no_mark"
+runs = ["up-boundary"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/deliveries.rs"
+find = '''            .user_items_after(record.id, after)?;'''
+replace = '''            .copied_items_since(record.id, None, &stale.since)?;
+        let _ = after;'''
+
+[[plant]]
+name = "unentered paste: the ledger counts every item copied since, not those made after"
+meant = "an_item_copied_before_the_paste_in_the_same_millisecond_lifts_no_mark"
+runs = ["up-boundary"]
+
+[[plant.edit]]
+file = "crates/cf-ledger/src/conversations/transcripts/read.rs"
+find = '''         AND t.compaction = 0 AND t.rowid > ?2'''
+replace = '''         AND t.compaction = 0 AND (t.rowid > ?2 OR t.copied_at >= '')'''
+
+[[plant]]
+name = "unentered paste: the person's own send past the task's turn lifts no mark"
+meant = "the_persons_own_message_after_an_earlier_board_turn_lifts_the_mark"
+runs = ["up-own-send"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/deliveries.rs"
+find = '''        if given.is_empty() && !sent_after_task {'''
+replace = '''        if given.is_empty() {
+            let _ = sent_after_task;'''
+
+[[plant]]
+name = "unentered paste: agy's reader says nothing of the sends past the task's turn"
+meant = "the_persons_own_message_after_an_earlier_board_turn_lifts_the_mark"
+runs = ["up-own-send"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/record.rs"
+find = '''        record.lines.sent_after_task = sent_after_task;'''
+replace = '''        let _: Vec<Arc<str>> = sent_after_task;'''
+
+[[plant]]
+name = "unentered paste: a first message read whole while held stays held"
+meant = "a_first_message_held_over_an_unentered_paste_and_read_whole_holds_nothing"
+runs = ["up-read-held"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/deliveries.rs"
+find = '''        if self
+            .seams
+            .ledger
+            .borrow_mut()
+            .owed_unless_read(first.message)?
+            != Owed::Still'''
+replace = '''        if false
+            && self
+                .seams
+                .ledger
+                .borrow_mut()
+                .owed_unless_read(first.message)?
+                != Owed::Still'''
+
+[[plant]]
+name = "unentered paste: a message read whole at the host is held all the same"
+meant = "a_message_read_whole_while_its_unentered_paste_was_at_the_host_is_held_nowhere"
+runs = ["up-read-at-host"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/deliveries.rs"
+find = '''            if self.refund_unentered(record)? == Some(true) {'''
+replace = '''            if self.refund_unentered(record)?.is_some() {'''
+
+[[plant]]
+name = "unentered paste: a brief held over pastes that got no Enter spends the launch's time"
+meant = "a_brief_held_after_three_unentered_pastes_outlives_the_launch_and_fails_nothing"
+runs = ["up-launch"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/deliveries.rs"
+find = '''                let spared =
+                    unsent || matches!(held, Held::ForHuman(_)) && self.unentered_in(record, &pane);'''
+replace = '''                let spared = unsent;'''
+
+[[plant]]
+name = "unentered paste: the settle is counted on the wall clock"
+meant = "the_settle_after_an_unentered_paste_is_not_cut_short_by_a_clock_set_forward"
+runs = ["up-clock"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/box_keys.rs"
+find = '''                && self.seams.time.monotonic_ms() - answered < limits.settle_ms'''
+replace = '''                && self.now() - answered < limits.settle_ms'''
+
+[[plant]]
+name = "unentered paste: the settle holds a window the look holds for the person"
+meant = "a_screen_changed_within_the_settle_holds_the_window_for_the_person_at_once"
+runs = ["up-settle-changed"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/box_keys.rs"
+find = '''        if let (PasteLicence::Go { .. }, Some(answered)) = (&licence, answered) {'''
+replace = '''        if let (_, Some(answered)) = (&licence, answered) {'''
+
+[[plant]]
+name = "unentered paste: a giving back the ledger failed is never made"
+meant = "a_giving_back_that_fails_once_is_made_at_the_next_look"
+runs = ["up-refund"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = '''        self.refund_unentered(record)?;
+'''
+replace = ''''''
+
+[[plant]]
+name = "unentered paste: the mark goes before the ledger confirms the send by hand"
+meant = "a_confirmation_by_hand_that_fails_once_is_made_at_the_next_look"
+runs = ["up-confirm"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/deliveries.rs"
+find = '''        let confirmed = match (sent, found) {'''
+replace = '''        record.delivery.borrow_mut().uncleared = None;
+        let confirmed = match (sent, found) {'''
+
+[[plant]]
+name = "unentered paste: a withdrawn note the person sent is not confirmed"
+meant = "a_withdrawn_note_the_person_sent_is_confirmed_as_arrived_after_all"
+runs = ["up-withdrawn"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/deliveries.rs"
+find = '''                    "queued" | "cancelled" | "failed" => {'''
+replace = '''                    "queued" => {'''

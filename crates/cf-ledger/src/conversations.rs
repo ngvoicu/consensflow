@@ -29,7 +29,8 @@ pub use history::{HistoryAsk, HISTORY_FIND_MAX, HISTORY_PART, HISTORY_SCAN_BYTES
 pub use transcripts::TRANSCRIPT_ITEM_MAX;
 pub(crate) use transcripts::{
     copied_item_with, copied_items_since, copied_items_with, copy_transcript, head_copied,
-    require_reader, split_copied, transcript, typed_at, typed_since,
+    require_reader, split_copied, transcript, transcript_boundary, typed_at, typed_since,
+    user_items_after,
 };
 
 /// The most bytes a name the history reads holds: a conversation's harness, a

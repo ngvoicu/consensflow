@@ -221,6 +221,12 @@ pub struct Lines {
     /// at a time (agy, T-1989, 22): the engine tells whoever can act once for the message
     /// (T-2585).
     pub ended_without_result: Vec<i64>,
+    /// The messages given to the window that its record shows after the task's turn, which the
+    /// reader leaves out of its items (agy's: a person's lines after the turn a board message
+    /// began, T-1929), each by its item's id, in order. They are no part of the task; the engine
+    /// reads from them only that the window's input box was sent since (a send empties it,
+    /// T-2654 finding 4). Empty for a reader that leaves nothing out.
+    pub sent_after_task: Vec<Arc<str>>,
     /// The harness says the window is not free though no turn runs (Pi's word `busy`: it
     /// compacts, sums up a branch, or holds a prompt someone submitted): neither at rest nor at
     /// work ([`Record::neither`]).

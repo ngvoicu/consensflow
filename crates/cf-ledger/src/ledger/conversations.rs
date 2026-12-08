@@ -247,6 +247,23 @@ impl Ledger {
         conversations::copied_items_since(&self.store, participant_id, text, since)
     }
 
+    /// Where ConsensFlow's copy of every conversation stands now: rows made from now on are after
+    /// it ([`Ledger::user_items_after`]).
+    pub fn transcript_boundary(&self) -> Result<i64, LedgerError> {
+        conversations::transcript_boundary(&self.store)
+    }
+
+    /// Every item of the participant's current conversation it was given, among the rows made
+    /// after `boundary` ([`Ledger::transcript_boundary`]), in order: its id and its words. An
+    /// item written again since, or copied before it in the same millisecond, is none of them.
+    pub fn user_items_after(
+        &self,
+        participant_id: i64,
+        boundary: i64,
+    ) -> Result<Vec<(String, String)>, LedgerError> {
+        conversations::user_items_after(&self.store, participant_id, boundary)
+    }
+
     /// The time now, as the ledger writes it (a transcript item's `copied_at`).
     pub fn now(&mut self) -> String {
         self.store.at()

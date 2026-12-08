@@ -274,6 +274,9 @@ struct RecordingWriter {
     screen_busy: std::sync::atomic::AtomicBool,
     /// Whether the window prints ten bytes as the first write it is given is written (`window`).
     prints_as_written: std::sync::atomic::AtomicBool,
+    /// What the window does once, as the Enter is about to look at its screen: the moment
+    /// between a count taken before the look and the look itself.
+    before_look: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 /// A window a test plays behind a pane ([`RecordingWriter::window`]).
@@ -326,6 +329,7 @@ impl RecordingWriter {
                 screen: Mutex::new(None),
                 screen_busy: std::sync::atomic::AtomicBool::new(false),
                 prints_as_written: std::sync::atomic::AtomicBool::new(false),
+                before_look: Mutex::new(None),
             }),
             receiver,
         )
@@ -352,6 +356,9 @@ impl PaneInputWriter for RecordingWriter {
     ) -> bool {
         if self.screen_busy.load(Ordering::SeqCst) {
             return false;
+        }
+        if let Some(before) = self.before_look.lock().expect("the hook").take() {
+            before();
         }
         let screen = self.screen.lock().expect("the screen").clone();
         screen.is_some_and(|screen| screen.try_with_screen(under))
@@ -3232,6 +3239,79 @@ fn a_screen_that_changed_with_nothing_printed_gets_its_enter() {
     assert!(report.entered, "{report:?}");
     assert_eq!(report.box_changed, Some(true), "{report:?}");
     assert_eq!(report.printed, 0, "{report:?}");
+}
+
+/// T-2654 finding 2: the window printed, and drew back the very screen it showed, between a
+/// count taken before the Enter's look and the look itself. No one moment says nothing was
+/// printed, the window current and its screen unchanged: the count is taken with the screen's
+/// lock held, and the Enter goes, its report the moment it was decided at.
+#[test]
+fn a_print_between_the_count_and_the_look_is_seen_and_the_enter_goes() {
+    let (rig, key, _screen, at) = echo_rig("count-then-look", Vec::new());
+    let counts = rig
+        .writer
+        .window
+        .lock()
+        .expect("the window")
+        .as_ref()
+        .map(|(output, _, _)| Arc::clone(output.counts()))
+        .expect("the window");
+    *rig.writer.before_look.lock().expect("the hook") = Some(Box::new(move || {
+        counts.took(62);
+        counts.drew(62);
+    }));
+    let report = echo_asked(&rig, &key, Some(at)).expect("the Enter went");
+    assert!(report.entered, "{report:?}");
+    assert_ne!(report.enter, EnterReason::Unechoed, "{report:?}");
+    assert_eq!(report.printed, 62, "{report:?}");
+    assert_eq!(written(&rig).last().map(Vec::as_slice), Some(&b"\r"[..]));
+}
+
+/// The same print still undrawn at the look: the window is not current at that moment, and the
+/// Enter goes overdue.
+#[test]
+fn a_print_undrawn_at_the_look_is_seen_and_the_enter_goes() {
+    let (rig, key, _screen, at) = echo_rig("count-then-undrawn", Vec::new());
+    let counts = rig
+        .writer
+        .window
+        .lock()
+        .expect("the window")
+        .as_ref()
+        .map(|(output, _, _)| Arc::clone(output.counts()))
+        .expect("the window");
+    // Drawn a moment later, as a feed draws what it read: the Enter has gone by then.
+    *rig.writer.before_look.lock().expect("the hook") = Some(Box::new(move || {
+        counts.took(7);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            counts.drew(7);
+        });
+    }));
+    let report = echo_asked(&rig, &key, Some(at)).expect("the Enter went");
+    assert!(report.entered, "{report:?}");
+    assert_eq!(report.enter, EnterReason::Overdue, "{report:?}");
+    assert_eq!(report.box_changed, None, "{report:?}");
+}
+
+/// The grace's end is a hard deadline: a window that printed 47 ms before it, too late to be
+/// quiet for the echo's 120 ms, has its Enter at the deadline, said `cap` with what it printed,
+/// never withheld as unechoed.
+#[test]
+fn a_print_just_before_the_graces_end_gets_its_enter_at_the_deadline_said_cap() {
+    let (rig, key, _screen, at) = echo_rig("grace-end", printing_from(4_953, 1));
+    let report = echo_asked(&rig, &key, Some(at)).expect("the Enter went");
+    assert!(report.entered, "{report:?}");
+    assert_eq!(report.enter, EnterReason::Cap, "{report:?}");
+    assert!(report.printed > 0, "{report:?}");
+    assert!(
+        report
+            .first_print_ms
+            .is_some_and(|first| (4_953..4_960).contains(&first)),
+        "{report:?}"
+    );
+    assert!((5_000..5_005).contains(&report.waited_ms), "{report:?}");
+    assert_eq!(written(&rig).last().map(Vec::as_slice), Some(&b"\r"[..]));
 }
 
 /// A window with output it has not drawn at the grace's end has its Enter overdue, as before.

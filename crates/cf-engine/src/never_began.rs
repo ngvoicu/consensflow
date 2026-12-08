@@ -348,6 +348,13 @@ impl Dispatcher {
             EnterLicence::Wait(_) if look.unsent() => return Ok(Some(Pressed::Unsent)),
             EnterLicence::Wait(_) => return Ok(Some(Pressed::Printing)),
         };
+        // A paste of ours the window drew nothing of may lie in its box still (`deliver`'s
+        // unentered mark): an Enter would send it, and the paste that goes again would be a
+        // second copy. No key while the mark of this window stands; the once is not spent, and
+        // the next pass looks again (T-2654 finding 1).
+        if self.unentered_in(record, &pane) {
+            return Ok(None);
+        }
         if !self.enter(&pane, &at).await.ok {
             return Ok(None);
         }

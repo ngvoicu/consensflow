@@ -396,7 +396,11 @@ impl EnterTiming {
                 .quiet_ms(now)
                 .filter(|quiet| *quiet < since && since - quiet >= self.drawn_after_ms);
             // The cap first, as before the report: where the cap and the echo's quiet come at the
-            // same look, it is the cap that sent the Enter.
+            // same look, it is the cap that sent the Enter. The grace's end is a hard deadline,
+            // as the cap is: a paste that asked and whose window printed in the grace, too late to
+            // be quiet for `quiet_ms` before it ended, has its Enter at the deadline, said `cap`
+            // (the Enter went for the time, not for a drawn echo), and no `unechoed`, since
+            // something was printed (T-2654 finding 2).
             if since >= self.most_ms {
                 let silent = *past_the_cap.get_or_insert_with(|| {
                     echo_from.is_some_and(|admitted| output.counts().read_bytes() == admitted)

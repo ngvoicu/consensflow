@@ -14,6 +14,7 @@ fn refused(error: &str) -> Sent {
     Sent {
         ok: false,
         refused: true,
+        admitted: false,
         cause: None,
         error: Some(error.to_owned()),
         paste: None,

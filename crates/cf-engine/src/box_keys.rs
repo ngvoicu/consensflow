@@ -59,18 +59,13 @@ impl Dispatcher {
             .clone()
             .filter(|stale| &stale.pane == pane);
         let uncleared = mark.as_ref().is_some_and(|stale| stale.unentered.is_none());
-        // A window that drew nothing of the last paste may only be slow to read it (stopped, or
-        // busy after its turn): the next waits the settle from the host's answer, lest the two be
-        // drawn together and sent as one.
-        let limits = &self.seams.limits;
-        if let Some(unentered) = mark.as_ref().and_then(|stale| stale.unentered.as_ref()) {
-            if unentered.tries < UNENTERED_PASTES
-                && !limits.settle_from_first_look
-                && self.now() - unentered.answered < limits.settle_ms
-            {
-                return PasteLicence::Wait(Held::Because(UNENTERED_SETTLING.to_owned()));
-            }
-        }
+        // When the host said the last paste got no Enter, on the clock that does not step, where
+        // the mark is one of that.
+        let answered = mark
+            .as_ref()
+            .and_then(|stale| stale.unentered.as_ref())
+            .filter(|unentered| unentered.tries < UNENTERED_PASTES)
+            .map(|unentered| unentered.answered);
         let unentered = mark
             .and_then(|stale| stale.unentered)
             .map(|unentered| Unentered {
@@ -96,7 +91,22 @@ impl Dispatcher {
             enter_needs_echo: window.enter_needs_echo(),
             unentered,
         };
-        licence_paste(look, window.harness(), state, clear)
+        let licence = licence_paste(look, window.harness(), state, clear);
+        // A window that drew nothing of the last paste may only be slow to read it (stopped, or
+        // busy after its turn): a paste the look licenses waits the settle from the host's
+        // answer, lest the two be drawn together and sent as one. Only a go waits: a screen
+        // changed since, a key of the person's or the last of the pastes holds the window for
+        // the person at once (T-2654 finding 7). Counted on the clock that does not step, so a
+        // wall clock set back holds nothing longer, and one set forward sends nothing early.
+        let limits = &self.seams.limits;
+        if let (PasteLicence::Go { .. }, Some(answered)) = (&licence, answered) {
+            if !limits.settle_from_first_look
+                && self.seams.time.monotonic_ms() - answered < limits.settle_ms
+            {
+                return PasteLicence::Wait(Held::Because(UNENTERED_SETTLING.to_owned()));
+            }
+        }
+        licence
     }
 
     /// Whether the window of `record` in `pane` may take a delivery now, on one look at it where it

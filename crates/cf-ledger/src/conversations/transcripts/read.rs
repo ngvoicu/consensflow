@@ -308,6 +308,40 @@ pub(crate) fn copied_items_since(
         .collect::<rusqlite::Result<_>>()?)
 }
 
+/// Where ConsensFlow's copy of every conversation stands now: the last row it holds, in the
+/// order rows are made. A row made from now on is after it; a row there is now, written again
+/// (an item that completed, or changed), keeps its place before it.
+pub(crate) fn transcript_boundary(store: &Store) -> Result<i64, LedgerError> {
+    Ok(store.db.query_row(
+        "SELECT COALESCE(MAX(rowid), 0) FROM transcript",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
+/// Every item ConsensFlow's copy of the participant's current conversation shows it was given
+/// that is a row made after `boundary` ([`transcript_boundary`]), in order: its id and its words.
+/// An item the copy had at the boundary is none of them, however it was written again since, nor
+/// one copied in the same millisecond before it (T-2654 finding 3).
+pub(crate) fn user_items_after(
+    store: &Store,
+    participant_id: i64,
+    boundary: i64,
+) -> Result<Vec<(String, String)>, LedgerError> {
+    Ok(store
+        .db
+        .prepare(
+            "SELECT t.item_id, t.text FROM transcript t JOIN conversation c ON c.id = t.conversation_id
+       WHERE c.participant_id = ?1 AND c.ended_at IS NULL AND t.role = 'user'
+         AND t.compaction = 0 AND t.rowid > ?2
+       ORDER BY t.seq",
+        )?
+        .query_map(params![participant_id, boundary], |row| {
+            Ok((row.get("item_id")?, row.get("text")?))
+        })?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
 /// Whether the participant's windows hold words the human typed after the
 /// delivery of message `after`, copied since `since` (when that message was
 /// queued): see [`typed_at`].

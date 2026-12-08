@@ -2258,6 +2258,16 @@ impl Dispatcher {
         }
         self.bind_began(participant, record)?;
         self.copy(participant, record, &observed)?;
+        if let Some(cf_harness::records::Reading::Known(read)) = observed.reading.as_deref() {
+            record
+                .delivery
+                .borrow_mut()
+                .sent_after_task
+                .clone_from(&read.lines.sent_after_task);
+        }
+        // A paste that got no Enter whose message the ledger failed to give back is given back
+        // now (`deliver`).
+        self.refund_unentered(record)?;
         // The human switched the window to another conversation: this look was the old one's last.
         if let Some(session) = &observed.switched {
             if record.delivery.borrow().delivering.is_some() {
