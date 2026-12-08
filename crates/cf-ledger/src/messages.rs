@@ -882,7 +882,8 @@ pub(crate) fn withdraw_open_questions(
 /// project that it was sent and that does not wait at the gate for it, or one it sent; a
 /// question it inherited at a removal, an answer to such a question that is not at the gate,
 /// and that question's close notice. A question of fact cancelled before it reached a window
-/// is not its member's.
+/// is not its member's, nor is a message a removal withdrew from the gate, which the person
+/// never let go.
 pub(crate) fn may_read(
     store: &Store,
     reader: &crate::views::ParticipantRow,
@@ -895,7 +896,8 @@ pub(crate) fn may_read(
         return Ok(message.state != "gated"
             && !(message.is_fact()
                 && message.state == "cancelled"
-                && message.delivered_at.is_none()));
+                && message.delivered_at.is_none())
+            && !withdrawn_at_the_gate(store, message)?);
     }
     let sender: Option<i64> = store.db.query_row(
         "SELECT sender_id FROM message WHERE id = ?",
@@ -921,6 +923,21 @@ pub(crate) fn may_read(
                                          WHERE w.note_id = ?1))",
         )?
         .exists(params![message.id, reader.id])?)
+}
+
+/// Whether `message` was withdrawn while it waited at the gate, by a removal that wrote so.
+fn withdrawn_at_the_gate(store: &Store, message: &MessageView) -> Result<bool, LedgerError> {
+    if message.state != "cancelled" || message.delivered_at.is_some() {
+        return Ok(false);
+    }
+    Ok(store
+        .db
+        .prepare(
+            "SELECT 1 FROM event WHERE project_id = ?1 AND kind = 'message.cancelled'
+               AND json_valid(data) AND json_extract(data, '$.message') = ?2
+               AND json_extract(data, '$.gated') = 1",
+        )?
+        .exists(params![message.project_id, message.id])?)
 }
 
 /// Whether `reader`, one that left, received `message` and its question was handed on since:

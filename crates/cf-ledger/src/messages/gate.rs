@@ -305,7 +305,7 @@ pub(crate) fn decline_message(
                 (Some(holder), "answer") => {
                     word = word.replacen(
                         "declined your answer",
-                        &format!("declined the answer @{} gave", told.handle),
+                        &format!("declined the answer {} gave", crate::model::known_as(&told)),
                         1,
                     );
                     holder.clone()

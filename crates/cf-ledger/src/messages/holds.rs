@@ -382,12 +382,15 @@ pub(crate) fn tell_goes_on(store: &mut Store, task: &TaskRow) -> Result<(), Ledg
     if notes[given..].iter().any(|(body, _)| *body == told) {
         return Ok(());
     }
-    let requester = store.participant_row(task.requester_id)?;
+    // By id: a requester that was removed (the chief that handed a feature) is told nothing,
+    // whoever its removal handed the rest to is.
+    let requester = crate::actor::addressee(store, &store.participant_row(task.requester_id)?)?;
     send(
         store,
         task.project_id,
         &Sent {
             to: &requester.handle,
+            to_id: Some(requester.id),
             body: &told,
             task: Some(task.number),
             kind: "note",

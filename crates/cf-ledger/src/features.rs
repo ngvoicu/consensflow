@@ -488,22 +488,31 @@ pub(crate) fn tell_what_the_owner_decided(
     if !owner_decides(store, task, by)? {
         return Ok(());
     }
-    let readers: Vec<String> = store
+    let ids: Vec<i64> = store
         .db
         .prepare(
-            "SELECT DISTINCT p.handle FROM message m JOIN participant p ON p.id = m.recipient_id
+            "SELECT DISTINCT m.recipient_id FROM message m
               WHERE m.task_id = ? AND m.kind = 'result' AND m.state != 'cancelled'
-                AND p.handle != ?",
+              ORDER BY m.recipient_id",
         )?
-        .query_map(params![task.id, by], |row| row.get(0))?
+        .query_map([task.id], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
+    // Each by id: a reader that was removed is told nothing, whoever inherited from it is, once.
+    let mut readers: Vec<ParticipantRow> = Vec::new();
+    for id in ids {
+        let reader = crate::actor::addressee(store, &store.participant_row(id)?)?;
+        if reader.handle != by && !readers.iter().any(|r| r.id == reader.id) {
+            readers.push(reader);
+        }
+    }
     let number = task.number;
     for reader in readers {
         send(
             store,
             task.project_id,
             &Sent {
-                to: &reader,
+                to: &reader.handle,
+                to_id: Some(reader.id),
                 task: Some(number),
                 kind: "note",
                 body: &format!("@{by} {word} T-{number}, whose result is yours to read."),
@@ -562,8 +571,20 @@ pub(crate) fn keep_what_was_checked(
 /// Whether the brief of the handed feature `task` never reached its owner past the person's
 /// gate, or the project's Close: its title and words are its author's alone until it does.
 pub(crate) fn brief_held(store: &Store, task: &TaskRow) -> Result<bool, LedgerError> {
-    if task.assignee_id == Some(task.requester_id) || !is_feature(store, task.id)? {
+    if !is_feature(store, task.id)? {
         return Ok(false);
+    }
+    // A feature its owner asked of itself was never given it by another: held only where it
+    // inherited one that another wrote and that still waits at the gate (a removal made its
+    // inheritor both owner and requester).
+    if task.assignee_id == Some(task.requester_id) {
+        return Ok(store
+            .db
+            .prepare(
+                "SELECT 1 FROM message WHERE task_id = ?1 AND kind = 'task' AND state = 'gated'
+                   AND sender_id IS NOT ?2",
+            )?
+            .exists(params![task.id, task.assignee_id])?);
     }
     held_on_its_way(store, task, false)
 }

@@ -113,10 +113,16 @@ pub(crate) fn sql_list(words: &[&str]) -> String {
 /// its seat: `@chief was removed` for a chief, whatever handle it gave `@chief` back for (a
 /// retired chief is `chief-N` only where history names a participant); `@lead-1 was removed`.
 pub(crate) fn removed_words(row: &ParticipantRow) -> String {
+    format!("{} was removed", known_as(row))
+}
+
+/// How a coordinator is named in words, also once removed: `@chief` for a chief (a retired
+/// chief's row says `chief-N`, for history only), else `@` and its own handle.
+pub(crate) fn known_as(row: &ParticipantRow) -> String {
     if row.seat().is_chief() {
-        "@chief was removed".to_owned()
+        "@chief".to_owned()
     } else {
-        format!("@{} was removed", row.handle)
+        format!("@{}", row.handle)
     }
 }
 

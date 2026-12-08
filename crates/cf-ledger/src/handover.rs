@@ -132,13 +132,31 @@ pub(crate) fn open(
         .db
         .prepare(
             "SELECT 1 FROM message WHERE recipient_id = ?1
-               AND (state = 'delivering' OR (state = 'queued'
+               AND (state = 'delivering' OR (state IN ('queued', 'gated')
                     AND (claimed_at IS NOT NULL OR handed_at IS NOT NULL)))",
         )?
         .exists([left])?;
     if unsettled {
         return Err(broken(format!(
             "@{}'s window still has a message on its way: its transport was not settled",
+            gone.handle
+        )));
+    }
+    // A landing or an accept it began and did not end names it by its handle (the copy's mark,
+    // the landing's attempt): settled first, so its record is never another's.
+    let marked: Option<Option<i64>> = store
+        .db
+        .query_row(
+            "SELECT busy_task FROM copy WHERE project_id = ?1 AND busy IS NOT NULL
+               AND busy_by = ?2 ORDER BY id LIMIT 1",
+            params![project_id, gone.handle],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(number) = marked {
+        let on = number.map_or_else(|| "a copy".to_owned(), |n| format!("T-{n}'s copy"));
+        return Err(broken(format!(
+            "@{}'s work on {on} is under way: it was not settled",
             gone.handle
         )));
     }

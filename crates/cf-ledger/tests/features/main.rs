@@ -15,4 +15,5 @@ mod moves;
 mod open;
 mod oversight;
 mod removal;
+mod removal_guards;
 mod review;

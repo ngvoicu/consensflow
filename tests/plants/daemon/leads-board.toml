@@ -231,8 +231,8 @@ replace = "        None => None,"
 
 [[plant]]
 name = "leads board: an owner's decision withdraws the chief's result"
-meant = "what_the_owner_decides_leaves_the_chiefs_result_and_tells_the_chief_once"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "what_the_owner_decides_leaves_the_chiefs_result_and_tells_the_chief_once"]]
+meant = "the_owners_cancel_leaves_the_chiefs_result_and_tells_the_chief_once"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "review::the_owners_cancel_leaves_the_chiefs_result_and_tells_the_chief_once"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/features.rs"
 find = "    Ok(is_feature(store, task.id)? && owner_of(store, task)?.handle == by)"
@@ -249,12 +249,12 @@ replace = "                \"0\",\n                crate::waiting_questions::oth
 
 [[plant]]
 name = "leads board: the chief is not told what the owner decided"
-meant = "what_the_owner_decides_leaves_the_chiefs_result_and_tells_the_chief_once"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "what_the_owner_decides_leaves_the_chiefs_result_and_tells_the_chief_once"]]
+meant = "the_owners_cancel_leaves_the_chiefs_result_and_tells_the_chief_once"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "review::the_owners_cancel_leaves_the_chiefs_result_and_tells_the_chief_once"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/features.rs"
-find = "AND p.handle != ?\","
-replace = "AND p.handle = ?\","
+find = "        if reader.handle != by && !readers.iter().any(|r| r.id == reader.id) {\n"
+replace = "        if reader.handle == by && !readers.iter().any(|r| r.id == reader.id) {\n"
 
 [[plant]]
 name = "leads board: accepting a failed feature writes the decider's result"

@@ -42,11 +42,16 @@ fn pid(w: &World, handle: &str) -> i64 {
         .unwrap_or_else(|_| panic!("no @{handle}"))
 }
 
-fn remove(w: &mut World, who: &str, features: &[(i64, &str)], rest: Option<&str>) -> Removed {
+pub(super) fn remove(
+    w: &mut World,
+    who: &str,
+    features: &[(i64, &str)],
+    rest: Option<&str>,
+) -> Removed {
     try_remove(w, who, features, rest).expect("removed")
 }
 
-fn try_remove(
+pub(super) fn try_remove(
     w: &mut World,
     who: &str,
     features: &[(i64, &str)],
@@ -84,7 +89,7 @@ fn state(w: &World, number: i64) -> String {
 }
 
 /// Every row of every table, in order: what a refusal must leave as it was.
-fn every_row(w: &World) -> Vec<String> {
+pub(super) fn every_row(w: &World) -> Vec<String> {
     let db = w.ledger.sqlite();
     let tables: Vec<String> = db
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
@@ -113,7 +118,11 @@ fn every_row(w: &World) -> Vec<String> {
 }
 
 /// The summary `removed` wrote to `heir`.
-fn summary_to<'a>(removed: &'a Removed, w: &World, heir: &str) -> &'a cf_ledger::MessageView {
+pub(super) fn summary_to<'a>(
+    removed: &'a Removed,
+    w: &World,
+    heir: &str,
+) -> &'a cf_ledger::MessageView {
     let heir = pid(w, heir);
     let notes: Vec<_> = removed
         .notes
@@ -716,10 +725,9 @@ fn approval_on_a_held_landing_is_withdrawn_and_a_held_brief_is_named_by_number()
     );
 }
 
-/// A big removal is never refused for the length of its summary: a line names at most so many
-/// numbers, then how many more.
+/// A big removal is never refused for the length of its summary, and names every number.
 #[test]
-fn a_big_removal_names_its_tasks_in_bounded_lines() {
+fn a_big_removal_names_every_task() {
     let mut w = world();
     let f = w.open(LEAD).number;
     let mut numbers = Vec::new();
@@ -728,8 +736,10 @@ fn a_big_removal_names_its_tasks_in_bounded_lines() {
     }
     let removed = remove(&mut w, LEAD, &[(f, OTHER)], Some("chief"));
     let body = &summary_to(&removed, &w, OTHER).body;
-    assert!(body.contains("and 20 more"), "{body}");
-    assert!(body.len() < 8_000, "{}", body.len());
+    for number in numbers {
+        assert!(body.contains(&format!("T-{number} ")), "T-{number}: {body}");
+    }
+    assert!(!body.contains("more"), "{body}");
     assert_eq!(removed.moved.len(), 70);
 }
 
@@ -806,10 +816,10 @@ fn a_removal_that_fails_at_its_last_step_leaves_every_row() {
     assert_eq!(every_row(&w), before, "nothing written");
 }
 
-/// An own step at work when its coordinator leaves is the inheritor's own step, open again:
-/// its brief no window had goes no further, and the inheritor's comes at once, its needs met.
+/// An own step whose brief no window had is the inheritor's own step: that brief goes on to the
+/// inheritor, from its author, and no second brief is written.
 #[test]
-fn an_own_step_at_work_is_the_inheritors_and_its_brief_comes_again() {
+fn an_own_steps_unseen_brief_goes_on_to_the_inheritor() {
     let mut w = world();
     let step = w
         .create(NewTask {
@@ -835,19 +845,52 @@ fn an_own_step_at_work_is_the_inheritors_and_its_brief_comes_again() {
         whose(&w, step),
         (OTHER.into(), Some(OTHER.into()), Some(LEAD.into()))
     );
+    assert_eq!(message(&w, old[0]), (OTHER.into(), "queued".into(), None));
+    let briefs = w
+        .thread(step)
+        .messages
+        .iter()
+        .filter(|m| m.kind == "task")
+        .count();
+    assert_eq!(briefs, 1, "no second brief");
+    assert_eq!(state(&w, step), "queued");
+}
+
+/// An own step at work when its coordinator leaves is the inheritor's own step, open again: the
+/// brief its window had stays as it was read, and the inheritor's comes at once, its needs met.
+#[test]
+fn an_own_step_at_work_is_the_inheritors_and_its_brief_comes_again() {
+    let mut w = world();
+    let step = w
+        .create(NewTask {
+            from: LEAD.into(),
+            to: Some(LEAD.into()),
+            body: "Write the release notes".into(),
+            ..NewTask::default()
+        })
+        .expect("an own step")
+        .task
+        .number;
+    w.arrives(step);
+    assert_eq!(state(&w, step), "working");
+    let old = w
+        .thread(step)
+        .messages
+        .into_iter()
+        .find(|m| m.kind == "task")
+        .expect("its brief");
+    remove(&mut w, LEAD, &[], Some(OTHER));
+    let kept = w.ledger.message(old.id).unwrap().unwrap();
     assert_eq!(
-        message(&w, old[0]),
-        (
-            "lead-1".into(),
-            "cancelled".into(),
-            Some("@lead-1 was removed".into())
-        )
+        (kept.recipient, kept.state, kept.receipt),
+        (old.recipient, old.state, old.receipt),
+        "as it was read"
     );
     let briefs: Vec<(String, String)> = w
         .thread(step)
         .messages
         .iter()
-        .filter(|m| m.kind == "task" && m.id != old[0])
+        .filter(|m| m.kind == "task" && m.id != old.id)
         .map(|m| (m.recipient.clone(), m.state.clone()))
         .collect();
     assert_eq!(briefs, vec![(OTHER.to_owned(), "queued".to_owned())]);

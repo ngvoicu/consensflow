@@ -284,3 +284,90 @@ fn a_question_read_by_the_lead_who_left_is_answered_by_the_features_inheritor() 
     );
     answer_by(&mut w, question.id, &b, "PEG").expect("the inheritor answers");
 }
+
+/// The close notice of a closed question's wait has no task of its own: found by its wait's
+/// link, it goes with its question to the feature's inheritor, never to the rest's.
+#[test]
+fn an_unread_close_notice_follows_its_wait_to_the_features_heir() {
+    let mut w = world();
+    let a = a_lead(&mut w);
+    let b = a_lead(&mut w);
+    let f = feature_of(&mut w, &a, "Site");
+    let (task, zeus) = at_work(&mut w, &a, Some(f), "zeus");
+    let question = asks(&mut w, &zeus, task, "Which option?").id;
+    w.deliver(question);
+    w.ledger.begin_question_engine();
+    w.ledger.close_questions_of_ended_engine().unwrap();
+    let notice = close_notice(&w, question);
+    assert_eq!(w.message(notice).state, "queued");
+    let removed = remove(&mut w, &a, &[(f, &b)], "chief");
+    assert_eq!(w.message(notice).recipient, b);
+    assert!(summary_to(&removed, &w, &b)
+        .body
+        .contains(&format!("m-{notice}")));
+}
+
+/// An answer of the one who left that is on its way, approved, waits for nobody's approval.
+#[test]
+fn an_approved_answer_is_told_as_on_its_way() {
+    let mut w = world();
+    let a = a_lead(&mut w);
+    let (task, zeus) = at_work(&mut w, "chief", None, "zeus");
+    let question = asks(&mut w, &zeus, task, "Choose?");
+    w.deliver(question.id);
+    let reply = answer_by(&mut w, question.id, "chief", "Reply").unwrap();
+    assert_eq!(reply.state, "queued");
+    let removed = remove(&mut w, "chief", &[], &a);
+    let body = &summary_to(&removed, &w, &a).body;
+    assert!(!body.contains("waits for approval"), "{body}");
+    assert!(body.contains(&format!("m-{}", question.id)), "{body}");
+}
+
+/// A held answer passed on twice is still told as its author's, the old chief's, by the name
+/// it had: never the lead between, never `@chief-1`.
+#[test]
+fn a_held_answer_keeps_its_author_along_a_chain() {
+    let mut w = gated_world();
+    let a = a_lead(&mut w);
+    let b = a_lead(&mut w);
+    let (task, zeus) = at_work(&mut w, "chief", None, "zeus");
+    let question = asks(&mut w, &zeus, task, "What next?");
+    w.ledger.approve_message(question.id, "human").unwrap();
+    w.deliver(question.id);
+    let reply = answer_by(&mut w, question.id, "chief", "Reply").unwrap();
+    assert_eq!(reply.state, "gated");
+    remove(&mut w, "chief", &[], &a);
+    let removed = remove(&mut w, &a, &[], &b);
+    let body = &summary_to(&removed, &w, &b).body;
+    assert!(body.contains("answer by @chief "), "{body}");
+    assert!(!body.contains(&format!("answer by @{a}")), "{body}");
+    assert!(!body.contains("@chief-"), "{body}");
+}
+
+/// The person declines the removed chief's answer: the inheritor is told it was `@chief`'s.
+#[test]
+fn a_declined_answer_of_a_removed_chief_names_the_chief() {
+    let mut w = gated_world();
+    let a = a_lead(&mut w);
+    let (task, zeus) = at_work(&mut w, "chief", None, "zeus");
+    let question = asks(&mut w, &zeus, task, "What next?");
+    w.ledger.approve_message(question.id, "human").unwrap();
+    w.deliver(question.id);
+    let reply = answer_by(&mut w, question.id, "chief", "Reply").unwrap();
+    remove(&mut w, "chief", &[], &a);
+    w.ledger.decline_message(reply.id, "human").unwrap();
+    let heir = id(&w, &a);
+    let told = w
+        .ledger
+        .inbox(heir, 200)
+        .unwrap()
+        .into_iter()
+        .find(|m| m.body.contains("declined the answer"))
+        .expect("the inheritor is told");
+    assert!(
+        told.body.contains("the answer @chief gave"),
+        "{}",
+        told.body
+    );
+    assert!(!told.body.contains("@chief-"), "{}", told.body);
+}

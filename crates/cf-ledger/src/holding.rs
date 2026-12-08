@@ -697,9 +697,11 @@ pub(crate) fn readdress_unexposed(
     )?;
     // Only a move across the person changes what the gate says: between two
     // coordinators the message keeps the state it has, as one the person let go stays
-    // let go (review T-2615, 2).
+    // let go (review T-2615, 2). One its sender wrote to itself (an own step's brief) was
+    // never the gate's to judge: going to another, it is judged now.
     let across_the_person = asked.recipient_seat() == Seat::Human || to.seat() == Seat::Human;
-    let to_gate = if across_the_person {
+    let to_itself = sender == Some(asked.recipient_id);
+    let to_gate = if across_the_person || to_itself {
         crate::queue::gate_holds(store, asked.project_id, sender, to.id)?
     } else {
         gated

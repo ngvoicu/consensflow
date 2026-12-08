@@ -18,6 +18,7 @@
 
 use std::collections::BTreeMap;
 
+use cf_base::text::utf16_len;
 use cf_proto::ledger::{MessageView, ParticipantView, TaskView};
 use rusqlite::{params, OptionalExtension};
 use serde_json::json;
@@ -39,14 +40,17 @@ pub struct Handover {
 /// What a removal of a coordinator would hand over, read only, for the page's dialog.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Leaving {
-    /// Each feature it owns that is not final: each needs an inheritor.
+    /// Each feature it owns that is not final: each needs an inheritor. A feature whose brief
+    /// is still held at the gate comes with its title, which the person's approval shows, and
+    /// no body.
     pub features: Vec<TaskView>,
-    /// The tasks it requested that are not final, features and own steps aside.
+    /// The tasks that move that are not final, features and own steps aside: those it
+    /// requested, and those given to it.
     pub tasks: u32,
     pub own_steps: u32,
     /// The questions it holds that would change hands.
     pub questions: u32,
-    /// The results it has to decide.
+    /// The results it has to decide: of tasks it requested, and of features it oversees.
     pub to_decide: u32,
     /// The handle a line left out goes to.
     pub default: String,
@@ -64,8 +68,15 @@ pub struct Removed {
     pub notes: Vec<MessageView>,
 }
 
-/// The most numbers one line of a summary names; the rest are counted.
-const LINE_MOST: usize = 50;
+/// The most characters of a lead's scope, and of a feature's folder or branch, a summary
+/// quotes: every number it names is kept whole, its free text is cut.
+const QUOTE_MOST: usize = 400;
+
+/// What a cut quote ends with.
+const CUT: &str = "…";
+
+/// What a summary that would not fit a message even with numbers alone ends with.
+const SUMMARY_CUT: &str = "\n… (cut: the rest is on the board, cf task list)";
 
 /// The task states a removal leaves as they are: nothing is decided on them any more.
 const FINAL: &str = "('accepted', 'cancelled')";
@@ -73,12 +84,17 @@ const FINAL: &str = "('accepted', 'cancelled')";
 /// What `who`'s removal would hand over. Refused as the removal is.
 pub(crate) fn leaving(store: &Store, project: i64, who: i64) -> Result<Leaving, LedgerError> {
     let left = crate::handover::require_removable(store, project, who)?;
-    let features = owned_features(store, project, left.id)?
-        .into_iter()
-        .map(|id| crate::tasks::task_by_id(store, id))
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut tasks = 0;
+    let mut features = Vec::new();
+    for id in owned_features(store, project, left.id)? {
+        let mut view = crate::tasks::task_by_id(store, id)?;
+        if crate::features::brief_held(store, &crate::tasks::task_row_by_id(store, id)?)? {
+            view.body = String::new();
+        }
+        features.push(view);
+    }
+    let mut tasks = u32::try_from(given(store, project, left.id)?.len()).unwrap_or(u32::MAX);
     let mut own_steps = 0;
+    let mut to_decide = 0;
     for task in requested(store, project, left.id)? {
         if crate::features::is_feature(store, task.id)? {
             continue;
@@ -87,14 +103,27 @@ pub(crate) fn leaving(store: &Store, project: i64, who: i64) -> Result<Leaving, 
             own_steps += 1;
         } else {
             tasks += 1;
+            if task.state == "done" {
+                to_decide += 1;
+            }
         }
     }
-    let to_decide: u32 = store.db.query_row(
-        "SELECT COUNT(*) FROM task WHERE project_id = ?1 AND requester_id = ?2
-           AND assignee_id IS NOT ?2 AND state = 'done' AND deleted_at IS NULL",
-        params![project, left.id],
-        |row| row.get(0),
-    )?;
+    // A finished feature it oversees and does not own (the chief, a lead's).
+    let done: Vec<i64> = store
+        .db
+        .prepare(
+            "SELECT t.id FROM feature f JOIN task t ON t.id = f.task_id
+              WHERE t.project_id = ?1 AND t.state = 'done' AND t.deleted_at IS NULL
+                AND t.assignee_id IS NOT ?2 ORDER BY t.id",
+        )?
+        .query_map(params![project, left.id], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for id in done {
+        let feature = crate::tasks::task_row_by_id(store, id)?;
+        if crate::features::overseer_of(store, &feature)?.id == left.id {
+            to_decide += 1;
+        }
+    }
     Ok(Leaving {
         features,
         tasks,
@@ -182,7 +211,7 @@ pub(crate) fn remove_coordinator(
         // 4: one summary for each inheritor, with the coordinators as they are after the write.
         let mut notes = Vec::new();
         for to in heirs.all() {
-            let body = summary(
+            let body = summary_that_fits(
                 store,
                 &heirs,
                 to,
@@ -345,6 +374,19 @@ fn requested(store: &Store, project: i64, left: i64) -> Result<Vec<TaskRow>, Led
         .collect::<rusqlite::Result<_>>()?)
 }
 
+/// The tasks given to `left` by another that are no feature and not final, oldest first.
+fn given(store: &Store, project: i64, left: i64) -> Result<Vec<TaskRow>, LedgerError> {
+    Ok(store
+        .db
+        .prepare(&format!(
+            "SELECT * FROM task WHERE project_id = ?1 AND assignee_id = ?2 AND requester_id != ?2
+               AND deleted_at IS NULL AND state NOT IN {FINAL}
+               AND NOT EXISTS (SELECT 1 FROM feature f WHERE f.task_id = task.id) ORDER BY id"
+        ))?
+        .query_map(params![project, left], TaskRow::read)?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
 /// Every task of `left`'s that moves, and to whom: sorted before anything moves, as an own step
 /// is known by its requester being its assignee, which the move itself undoes. A feature it
 /// handed to another coordinator stays: its overseer is read again.
@@ -371,16 +413,7 @@ fn sort_work(store: &Store, heirs: &Heirs) -> Result<Vec<Moving>, LedgerError> {
         let to = heirs.of(store, Some(&task))?;
         moving.push(Moving { task, how, to });
     }
-    let given: Vec<TaskRow> = store
-        .db
-        .prepare(&format!(
-            "SELECT * FROM task WHERE project_id = ?1 AND assignee_id = ?2 AND requester_id != ?2
-               AND deleted_at IS NULL AND state NOT IN {FINAL}
-               AND NOT EXISTS (SELECT 1 FROM feature f WHERE f.task_id = task.id) ORDER BY id"
-        ))?
-        .query_map(params![heirs.project_id, left], TaskRow::read)?
-        .collect::<rusqlite::Result<_>>()?;
-    for task in given {
+    for task in given(store, heirs.project_id, left)? {
         let to = heirs.of(store, Some(&task))?;
         moving.push(Moving {
             task,
@@ -425,7 +458,14 @@ fn move_task(store: &mut Store, heirs: &Heirs, one: &Moving) -> Result<(), Ledge
             )?;
         }
         Move::OwnStep | Move::Assigned => {
-            let again = matches!(task.state.as_str(), "queued" | "working" | "waiting");
+            // A brief or a reopen's words no window had go on, addressed again with the mail
+            // below, as they stand at the gate. Where a window had them, the task is open
+            // again, and its brief comes to the inheritor when its needs are met.
+            let again = match task.state.as_str() {
+                "working" | "waiting" => true,
+                "queued" => !unseen_brief(store, task.id, left)?,
+                _ => false,
+            };
             store.db.execute(
                 "UPDATE task SET assignee_id = ?2,
                         requester_id = CASE WHEN requester_id = ?3 THEN ?2 ELSE requester_id END,
@@ -436,28 +476,6 @@ fn move_task(store: &mut Store, heirs: &Heirs, one: &Moving) -> Result<(), Ledge
                   WHERE id = ?1",
                 params![task.id, one.to, left, at, again],
             )?;
-            // Its brief no window had goes no further: the inheritor's comes when its needs
-            // are met. One a window had stays as it was read.
-            let briefs: Vec<i64> = store
-                .db
-                .prepare(
-                    "SELECT id FROM message WHERE task_id = ?1 AND recipient_id = ?2
-                       AND kind = 'task' AND state IN ('queued', 'gated') ORDER BY id",
-                )?
-                .query_map(params![task.id, left], |row| row.get(0))?
-                .collect::<rusqlite::Result<_>>()?;
-            for brief in briefs {
-                if let Some(message) = store.message(brief)? {
-                    if crate::handover::unseen(store, &message)? {
-                        cancel(
-                            store,
-                            heirs.project_id,
-                            brief,
-                            &crate::model::removed_words(&heirs.left),
-                        )?;
-                    }
-                }
-            }
             if again {
                 store.log(
                     heirs.project_id,
@@ -481,8 +499,34 @@ fn move_task(store: &mut Store, heirs: &Heirs, one: &Moving) -> Result<(), Ledge
     Ok(())
 }
 
-/// A message withdrawn in `reason`'s words.
+/// Whether task `task` has a brief for `left` that no window had.
+fn unseen_brief(store: &Store, task: i64, left: i64) -> Result<bool, LedgerError> {
+    let briefs: Vec<i64> = store
+        .db
+        .prepare(
+            "SELECT id FROM message WHERE task_id = ?1 AND recipient_id = ?2
+               AND kind = 'task' AND state IN ('queued', 'gated') ORDER BY id",
+        )?
+        .query_map(params![task, left], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for brief in briefs {
+        if let Some(message) = store.message(brief)? {
+            if crate::handover::unseen(store, &message)? {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// A message withdrawn in `reason`'s words. None a removal withdraws carries another: a brief,
+/// which carries, is addressed again, never withdrawn. Its event says whether it was at the gate:
+/// one the person never let go is never its recipient's to read (`messages::may_read`).
 fn cancel(store: &mut Store, project: i64, id: i64, reason: &str) -> Result<(), LedgerError> {
+    let gated = store
+        .db
+        .prepare("SELECT 1 FROM message WHERE id = ? AND state = 'gated'")?
+        .exists([id])?;
     let changed = store.db.execute(
         "UPDATE message SET state = 'cancelled', reason = ?2
           WHERE id = ?1 AND state IN ('queued', 'gated')",
@@ -492,7 +536,7 @@ fn cancel(store: &mut Store, project: i64, id: i64, reason: &str) -> Result<(), 
         store.log(
             project,
             "message.cancelled",
-            json!({ "message": id, "reason": reason }),
+            json!({ "message": id, "reason": reason, "gated": gated }),
         )?;
     }
     Ok(())
@@ -562,6 +606,23 @@ fn readdress_mail(
     moving: &[Moving],
 ) -> Result<Vec<(i64, i64)>, LedgerError> {
     let left = heirs.left.id;
+    let why = crate::model::removed_words(&heirs.left);
+    // Its own role news, withdrawn.
+    let news: Vec<i64> = store
+        .db
+        .prepare(
+            "SELECT id FROM message WHERE recipient_id = ?1 AND state IN ('queued', 'gated')
+               AND carried_by IS NULL AND role_text IS NOT NULL ORDER BY id",
+        )?
+        .query_map([left], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for id in news {
+        if let Some(message) = store.message(id)? {
+            if crate::handover::unseen(store, &message)? {
+                cancel(store, heirs.project_id, id, &why)?;
+            }
+        }
+    }
     let rows: Vec<ForLeft> = store
         .db
         .prepare(
@@ -581,7 +642,6 @@ fn readdress_mail(
             ))
         })?
         .collect::<rusqlite::Result<_>>()?;
-    let why = crate::model::removed_words(&heirs.left);
     let mut readdressed = Vec::new();
     for (id, task, role_text, reply_to, summary) in rows {
         if summary {
@@ -594,7 +654,6 @@ fn readdress_mail(
             continue;
         }
         if role_text.is_some() {
-            cancel(store, heirs.project_id, id, &why)?;
             continue;
         }
         let to = match addressee_now(store, heirs, moving, &message, task, reply_to)? {
@@ -603,11 +662,84 @@ fn readdress_mail(
         };
         let row = store.participant_row(to)?;
         crate::holding::readdress_unexposed(store, &message, &row)?;
-        store.db.execute(
-            "UPDATE message SET recipient_id = ?2 WHERE carried_by = ?1 AND recipient_id = ?3",
-            params![id, to, left],
-        )?;
+        follow_carrier(store, id, left, &row)?;
         readdressed.push((id, to));
+    }
+    readdressed.extend(follow_overseers(store, heirs, moving)?);
+    Ok(readdressed)
+}
+
+/// What `carrier`, addressed again to `to`, carries for `left`: each no window had follows it;
+/// each a window had (read alone, or on its way) is let go of it, its recipient, state and
+/// receipt as they were.
+fn follow_carrier(
+    store: &mut Store,
+    carrier: i64,
+    left: i64,
+    to: &ParticipantRow,
+) -> Result<(), LedgerError> {
+    let carried: Vec<i64> = store
+        .db
+        .prepare("SELECT id FROM message WHERE carried_by = ?1 AND recipient_id = ?2 ORDER BY id")?
+        .query_map(params![carrier, left], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for id in carried {
+        let Some(message) = store.message(id)? else {
+            continue;
+        };
+        let exposed = !matches!(message.state.as_str(), "queued" | "gated")
+            || message.receipt.get("readEarly").is_some()
+            || store
+                .db
+                .prepare(
+                    "SELECT 1 FROM message WHERE id = ?
+                       AND (claimed_at IS NOT NULL OR handed_at IS NOT NULL)",
+                )?
+                .exists([id])?;
+        if exposed {
+            store
+                .db
+                .execute("UPDATE message SET carried_by = NULL WHERE id = ?", [id])?;
+        } else {
+            crate::holding::readdress_unexposed(store, &message, to)?;
+        }
+    }
+    Ok(())
+}
+
+/// The results no window had of each feature that moved, addressed to who oversees it now
+/// where the move changed that: a lead's feature the chief inherits is the person's to oversee.
+fn follow_overseers(
+    store: &mut Store,
+    heirs: &Heirs,
+    moving: &[Moving],
+) -> Result<Vec<(i64, i64)>, LedgerError> {
+    let mut readdressed = Vec::new();
+    for one in moving.iter().filter(|one| one.how == Move::Feature) {
+        let feature = crate::tasks::task_row_by_id(store, one.task.id)?;
+        let overseer = overseer_after(store, heirs, &feature)?;
+        let results: Vec<i64> = store
+            .db
+            .prepare(
+                "SELECT id FROM message WHERE task_id = ?1 AND kind = 'result'
+                   AND state IN ('queued', 'gated') AND carried_by IS NULL
+                   AND recipient_id != ?2 AND recipient_id != ?3 ORDER BY id",
+            )?
+            .query_map(params![feature.id, overseer, heirs.left.id], |row| {
+                row.get(0)
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        for id in results {
+            let Some(message) = store.message(id)? else {
+                continue;
+            };
+            if !crate::handover::unseen(store, &message)? {
+                continue;
+            }
+            let row = store.participant_row(overseer)?;
+            crate::holding::readdress_unexposed(store, &message, &row)?;
+            readdressed.push((id, overseer));
+        }
     }
     Ok(readdressed)
 }
@@ -633,6 +765,22 @@ fn addressee_now(
             }
         }
     }
+    // A close notice has no task of its own: its wait's link finds its question, whose task
+    // it goes with, as the wait did.
+    let of_wait: Option<i64> = store
+        .db
+        .query_row(
+            &format!(
+                "SELECT {} FROM question_wait w JOIN message q ON q.id = w.question_id
+                  WHERE w.note_id = ?1",
+                crate::holding::task_for_question_sql("q")
+            ),
+            [message.id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    let task = task.or(of_wait);
     let Some(task) = task else {
         return Ok(Some(heirs.rest));
     };
@@ -695,23 +843,84 @@ fn overseer_after(store: &Store, heirs: &Heirs, feature: &TaskRow) -> Result<i64
     }
 }
 
-/// `items` named in a line of at most [`LINE_MOST`], then how many more.
+/// `items`, each named.
 fn listed(items: &[String]) -> String {
-    let mut line = items
-        .iter()
-        .take(LINE_MOST)
-        .cloned()
-        .collect::<Vec<_>>()
-        .join(", ");
-    if items.len() > LINE_MOST {
-        line.push_str(&format!(" and {} more", items.len() - LINE_MOST));
+    items.join(", ")
+}
+
+/// `text` cut to at most `most` characters (as a message counts them), [`CUT`] ending one that
+/// was cut.
+fn clip(text: &str, most: usize) -> String {
+    if utf16_len(text) <= most {
+        return text.to_owned();
     }
-    line
+    let room = most.saturating_sub(utf16_len(CUT));
+    let mut used = 0;
+    let mut cut = String::new();
+    for c in text.chars() {
+        used += c.len_utf16();
+        if used > room {
+            break;
+        }
+        cut.push(c);
+    }
+    cut.push_str(CUT);
+    cut
+}
+
+/// The summary for `to`, within a message's bound: every number whole and its free text cut
+/// ([`QUOTE_MOST`]); where that is still too long, numbers alone; where even those are, cut,
+/// saying so.
+fn summary_that_fits(
+    store: &Store,
+    heirs: &Heirs,
+    to: i64,
+    passed: &[Passed],
+    moving: &[Moving],
+    readdressed: &[(i64, i64)],
+    withdrawn: &[i64],
+) -> Result<String, LedgerError> {
+    let max = crate::model::MAX_BODY;
+    let of = Told {
+        passed,
+        moving,
+        readdressed,
+        withdrawn,
+    };
+    let body = summary(store, heirs, to, &of, false)?;
+    if utf16_len(&body) <= max {
+        return Ok(body);
+    }
+    let bare = summary(store, heirs, to, &of, true)?;
+    if utf16_len(&bare) <= max {
+        return Ok(bare);
+    }
+    let mut cut = clip(&bare, max - utf16_len(SUMMARY_CUT) + utf16_len(CUT));
+    cut.truncate(cut.len() - CUT.len());
+    cut.push_str(SUMMARY_CUT);
+    Ok(cut)
+}
+
+/// What a removal did, as its summaries name it.
+struct Told<'a> {
+    passed: &'a [Passed],
+    moving: &'a [Moving],
+    readdressed: &'a [(i64, i64)],
+    withdrawn: &'a [i64],
 }
 
 /// How a task is named to `to`: its number, and its title where `to` may read its brief. A
-/// brief still held for its author (at the gate, or for the Resume) is named by number only.
-fn named(store: &Store, task: &TaskRow, to: &ParticipantRow) -> Result<String, LedgerError> {
+/// brief still held for its author (at the gate, or for the Resume) is named by number only,
+/// and so is every task of a `bare` summary.
+fn named(
+    store: &Store,
+    task: &TaskRow,
+    to: &ParticipantRow,
+    bare: bool,
+) -> Result<String, LedgerError> {
+    if bare {
+        return Ok(format!("T-{}", task.number));
+    }
     let held = crate::features::any_brief_held(store, task)?;
     if held && !crate::actor::sees_brief(store, task, crate::actor::Actor::Window(to))? {
         return Ok(format!("T-{}", task.number));
@@ -724,15 +933,20 @@ fn named(store: &Store, task: &TaskRow, to: &ParticipantRow) -> Result<String, L
 /// own by state, its own steps, the questions to answer and the pauses to end, what was
 /// addressed to it, the landing withdrawn; and the coordinators as they are after the write. No
 /// word or title of a brief still held, and nothing of the conversation of the one who left.
+/// `bare`: numbers alone, no title, scope or folder.
 fn summary(
     store: &Store,
     heirs: &Heirs,
     to: i64,
-    passed: &[Passed],
-    moving: &[Moving],
-    readdressed: &[(i64, i64)],
-    withdrawn: &[i64],
+    of: &Told<'_>,
+    bare: bool,
 ) -> Result<String, LedgerError> {
+    let Told {
+        passed,
+        moving,
+        readdressed,
+        withdrawn,
+    } = *of;
     let heir = store.participant_row(to)?;
     let left = &heirs.left;
     let gone = crate::model::removed_words(left);
@@ -743,9 +957,13 @@ fn summary(
             [left.id],
             |row| row.get(0),
         )
-        .optional()?;
+        .optional()?
+        .filter(|_| !bare);
     let mut lines = vec![match scope {
-        Some(scope) => format!("{gone}; it led {scope}. What it held is yours now, as below."),
+        Some(scope) => format!(
+            "{gone}; it led {}. What it held is yours now, as below.",
+            clip(&scope, QUOTE_MOST)
+        ),
         None => format!("{gone}. What it held is yours now, as below."),
     }];
     let mine: Vec<&Moving> = moving.iter().filter(|one| one.to == to).collect();
@@ -762,12 +980,15 @@ fn summary(
             )
             .optional()?;
         let place = match copy {
-            Some((Some(folder), Some(branch))) => {
-                format!(" (its folder {folder}, branch {branch})")
-            }
+            _ if bare => String::new(),
+            Some((Some(folder), Some(branch))) => format!(
+                " (its folder {}, branch {})",
+                clip(&folder, QUOTE_MOST),
+                clip(&branch, QUOTE_MOST)
+            ),
             _ => " (no folder of its own yet)".to_owned(),
         };
-        features.push(format!("{}{place}", named(store, &task, &heir)?));
+        features.push(format!("{}{place}", named(store, &task, &heir, bare)?));
     }
     if !features.is_empty() {
         lines.push(format!(
@@ -775,8 +996,7 @@ fn summary(
             listed(&features)
         ));
     }
-    let mut by_state: BTreeMap<usize, (String, Vec<String>)> = BTreeMap::new();
-    const ORDER: [&str; 9] = [
+    const STATES: [&str; 9] = [
         "open",
         "queued",
         "working",
@@ -787,26 +1007,32 @@ fn summary(
         "accepted",
         "cancelled",
     ];
-    for one in mine
-        .iter()
-        .filter(|one| matches!(one.how, Move::Requested | Move::Assigned))
-    {
-        let task = crate::tasks::task_row_by_id(store, one.task.id)?;
-        let at = ORDER
-            .iter()
-            .position(|s| *s == task.state)
-            .unwrap_or(ORDER.len());
-        by_state
-            .entry(at)
-            .or_insert_with(|| (task.state.clone(), Vec::new()))
-            .1
-            .push(named(store, &task, &heir)?);
-    }
-    if !by_state.is_empty() {
+    // The tasks it requested are the inheritor's to decide; the tasks given to it (the
+    // person's, which the person decides) are the inheritor's to do.
+    for (how, says) in [
+        (Move::Requested, "Tasks now yours to decide"),
+        (Move::Assigned, "Tasks given to it, now yours to do"),
+    ] {
+        let mut by_state: BTreeMap<usize, (String, Vec<String>)> = BTreeMap::new();
+        for one in mine.iter().filter(|one| one.how == how) {
+            let task = crate::tasks::task_row_by_id(store, one.task.id)?;
+            let at = STATES
+                .iter()
+                .position(|s| *s == task.state)
+                .unwrap_or(STATES.len());
+            by_state
+                .entry(at)
+                .or_insert_with(|| (task.state.clone(), Vec::new()))
+                .1
+                .push(named(store, &task, &heir, bare)?);
+        }
+        if by_state.is_empty() {
+            continue;
+        }
         let states: Vec<String> = by_state
             .values()
             .map(|(state, tasks)| {
-                let read = if state == "done" {
+                let read = if state == "done" && how == Move::Requested {
                     " (its result to read: cf task get)"
                 } else {
                     ""
@@ -814,7 +1040,7 @@ fn summary(
                 format!("{state}{read}: {}", listed(tasks))
             })
             .collect();
-        lines.push(format!("Tasks now yours to decide: {}.", states.join("; ")));
+        lines.push(format!("{says}: {}.", states.join("; ")));
     }
     let steps: Vec<String> = mine
         .iter()
@@ -824,6 +1050,7 @@ fn summary(
                 store,
                 &crate::tasks::task_row_by_id(store, one.task.id)?,
                 &heir,
+                bare,
             )
         })
         .collect::<Result<_, _>>()?;
@@ -863,15 +1090,29 @@ fn summary(
             listed(&readdressed_q)
         ));
     }
-    let held: Vec<String> = way(Way::AnswerHeld)
-        .into_iter()
-        .map(|p| format!("m-{}{}", p.question, on(p)))
-        .collect();
-    if !held.is_empty() {
+    // An answer that stands, by its author as it is named: at the gate, the inheritor's to
+    // answer again if declined; approved, on its way to its asker.
+    let mut at_gate: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut on_way: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for p in way(Way::AnswerHeld) {
+        let (author, gated) = standing_answer(store, p.question)?;
+        let line = format!("m-{}{}", p.question, on(p));
+        if gated {
+            at_gate.entry(author).or_default().push(line);
+        } else {
+            on_way.entry(author).or_default().push(line);
+        }
+    }
+    for (author, held) in at_gate {
         lines.push(format!(
-            "Questions whose answer by @{} waits for approval: {}. Declined, each is yours to answer.",
-            left.handle,
+            "Questions whose answer by {author} waits for approval: {}. Declined, each is yours to answer.",
             listed(&held)
+        ));
+    }
+    for (author, sent) in on_way {
+        lines.push(format!(
+            "Questions {author} answered, the answer on its way to its asker: {}.",
+            listed(&sent)
         ));
     }
     let waits: Vec<String> = way(Way::Wait)
@@ -925,6 +1166,22 @@ fn summary(
         coordinators_now(store, heirs)?
     ));
     Ok(lines.join("\n"))
+}
+
+/// The author of the answer to `question` that stands, as it is named in words, and whether
+/// that answer waits at the gate.
+fn standing_answer(store: &Store, question: i64) -> Result<(String, bool), LedgerError> {
+    let (sender, state): (Option<i64>, String) = store.db.query_row(
+        "SELECT sender_id, state FROM message WHERE reply_to = ?1 AND kind = 'answer'
+           AND state IN ('queued', 'delivering', 'gated') ORDER BY id DESC LIMIT 1",
+        [question],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let author = match sender {
+        Some(id) => crate::model::known_as(&store.participant_row(id)?),
+        None => "ConsensFlow".to_owned(),
+    };
+    Ok((author, state == "gated"))
 }
 
 /// The coordinators as they are after the write, the chief first.
