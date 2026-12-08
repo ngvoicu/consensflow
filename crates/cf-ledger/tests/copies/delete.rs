@@ -95,9 +95,9 @@ fn references(db: &Connection) -> Vec<(String, String)> {
     .collect()
 }
 
-/// A project's delete removes no copy: what it leaves on disk, a named copy whose folder the
-/// person did not remove, is listed with it (D1a decision 42); a copy never named, and one
-/// removed, are not.
+/// A project's delete removes no copy: what it leaves on disk, every named copy, is listed with
+/// it (D1a decision 42), a removed one with when it went, for its branch stays (D11); a copy
+/// never named is not.
 #[test]
 fn a_projects_delete_lists_the_copies_it_leaves_on_disk() {
     let mut w = world().on();
@@ -118,9 +118,17 @@ fn a_projects_delete_lists_the_copies_it_leaves_on_disk() {
         .iter()
         .map(|copy| (copy.task, copy.branch.clone()))
         .collect();
-    assert_eq!(left, vec![(first, Some("cf/T-1".to_owned()))]);
+    assert_eq!(
+        left,
+        vec![
+            (first, Some("cf/T-1".to_owned())),
+            (second, Some("cf/T-2".to_owned()))
+        ]
+    );
     let said = serde_json::to_value(&deleted).expect("json");
     assert_eq!(said["copies"][0]["folder"], "/copies/cf/T-1");
+    assert!(said["copies"][0].get("removedAt").is_none());
+    assert_eq!(said["copies"][1]["removedAt"], "x");
 }
 
 /// With no copy, the delete's line is today's: no `copies`.

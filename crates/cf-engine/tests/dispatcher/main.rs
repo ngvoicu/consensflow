@@ -71,6 +71,7 @@ mod coordinator_removal;
 mod copies_accept;
 mod copies_land;
 mod copies_launch;
+mod copies_remove;
 mod decided_results;
 mod deleted_sessions;
 mod deliveries;

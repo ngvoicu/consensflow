@@ -117,6 +117,10 @@ pub struct FakeCopies {
     pub move_source_after_candidate: RefCell<Option<(String, String)>>,
     pub move_source_after_sparse: RefCell<Option<(String, String)>>,
     pub advance_before_merge: RefCell<Option<String>>,
+    /// A git subcommand whose answer is the code given: run for real first where `true` (a git
+    /// that failed after it did its work), not run at all where `false` (one that said it
+    /// did and did nothing). What a change came to is read after it, never off its code.
+    pub ended: RefCell<Option<(String, i32, bool)>>,
     /// Simulate losing the answer after a real marked fast-forward.
     pub fail_after_marked_merge: Cell<bool>,
     /// Simulate a successful merge whose expected action is absent from the log.
@@ -173,7 +177,27 @@ impl CopyHost for FakeCopies {
             }
         }
         let broken = self.broken.borrow().clone();
-        let answer = if self.root.borrow().is_none() {
+        let ended = self
+            .ended
+            .borrow()
+            .clone()
+            .filter(|(word, _, _)| args.contains(&word.as_str()));
+        let answer = if let (Some((_, code, run)), true) = (ended, self.root.borrow().is_some()) {
+            let said = if run {
+                git_in(folder, args)
+            } else {
+                GitSaid {
+                    code: 0,
+                    out: String::new(),
+                    err: String::new(),
+                }
+            };
+            Ok(GitSaid {
+                code,
+                err: format!("{}said for the test", said.err),
+                ..said
+            })
+        } else if self.root.borrow().is_none() {
             Err("this test has no git".to_owned())
         } else if broken.is_some_and(|word| args.contains(&word.as_str())) {
             Ok(GitSaid {

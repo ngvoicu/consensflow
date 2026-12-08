@@ -654,6 +654,10 @@ const DAEMON_OPERATIONS: &[&str] = &[
     "coordinator.leaving",
     "coordinator.remove",
     "lead.switch",
+    "copies.list",
+    "copy.look",
+    "copy.remove",
+    "project.build_folders",
 ];
 
 #[tauri::command]

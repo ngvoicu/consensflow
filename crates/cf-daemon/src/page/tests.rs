@@ -426,6 +426,7 @@ mod busy;
 mod claude_scan;
 mod compaction;
 mod computer_use;
+mod copies;
 mod deleting;
 mod describing;
 mod gate;

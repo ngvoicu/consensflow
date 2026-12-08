@@ -652,8 +652,19 @@ fn same_bytes(one: &Path, other: &Path) -> bool {
         && hash(one).is_some_and(|hash_of| Some(hash_of) == hash(other))
 }
 
+/// Whether `path` of the copy `copy` is the link carrying the project's own link at `path` of
+/// `main` would make now, its folders the copy's own (a carried link Remove deletes itself).
+pub(super) fn is_carried_link(main: &Path, copy: &Path, path: &str) -> bool {
+    let dest = Dest {
+        main,
+        copy,
+        left: Vec::new(),
+    };
+    dest.same_link(&main.join(path), Path::new(path))
+}
+
 /// The SHA-256 of a file's bytes, in hex.
-fn hash(file: &Path) -> Option<String> {
+pub(super) fn hash(file: &Path) -> Option<String> {
     let mut read = fs::File::open(file).ok()?;
     let mut digest = Sha256::new();
     let mut chunk = vec![0; 64 * 1024];

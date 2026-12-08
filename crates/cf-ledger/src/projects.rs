@@ -8,6 +8,7 @@
 //! their harness ([`compaction`]).
 
 mod advisor_tool;
+mod build_folders;
 mod compaction;
 mod describing;
 mod own_hands;
@@ -23,6 +24,8 @@ use serde_json::{json, Value};
 
 pub use advisor_tool::parse_advisor_tool;
 pub(crate) use advisor_tool::set_advisor_tool;
+pub(crate) use build_folders::set_build_folders;
+pub use build_folders::{parse_build_folders, BUILD_FOLDERS_MOST};
 pub use compaction::{
     launch_size, parse_compaction, COMPACTION_DEFAULT, COMPACTION_MAX, COMPACTION_MIN,
 };

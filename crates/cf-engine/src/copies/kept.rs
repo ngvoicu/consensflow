@@ -1,0 +1,638 @@
+//! What git says of a kept copy (leads step 24a, `[LEAD-38]`): the facts a row of Project
+//! settings opens on (`copy.look`), and the checks a Remove makes before anything is deleted.
+//! Both read the one function here ([`refusals`]), so no check is written twice: the look gets
+//! every refusal, the Remove the first. Nothing here writes, and the look takes no turn of the
+//! project: what it meets midway it answers as it saw it, and Remove decides again under the
+//! turn.
+
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+
+use cf_ledger::{Carried, CopyRow, LedgerError};
+use cf_proto::copies::{Because, CopyLook, LookTarget, Paths};
+
+use super::accept::{checked_out, named, same_folder, under_way};
+use super::carry::{hash, is_carried_link};
+use super::project_folder;
+use crate::dispatcher::Dispatcher;
+use crate::git::{self, Git};
+use crate::seams::EngineError;
+
+/// A refusal of a Remove: its code and its words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct No {
+    pub(super) kind: &'static str,
+    pub(super) words: String,
+}
+
+impl No {
+    pub(super) fn new(kind: &'static str, words: impl Into<String>) -> Self {
+        Self {
+            kind,
+            words: words.into(),
+        }
+    }
+
+    pub(super) fn refused(self) -> EngineError {
+        EngineError::Refused(cf_base::refusal::Refusal::with_status(
+            self.kind, self.words, 409,
+        ))
+    }
+}
+
+/// Git could not be read: the look's and the Remove's refusal.
+pub(super) fn unread(number: i64) -> No {
+    No::new(
+        "git-failed",
+        format!("T-{number}'s copy could not be read: git did not answer. Nothing was removed"),
+    )
+}
+
+/// What `git worktree list` says of a folder.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Listed {
+    pub(super) listed: bool,
+    pub(super) prunable: bool,
+    pub(super) locked: bool,
+}
+
+impl Listed {
+    /// Git no longer has it as a worktree.
+    pub(super) fn gone(self) -> bool {
+        !self.listed || self.prunable
+    }
+}
+
+/// What `git worktree list --porcelain -z`, run in the project's folder `main`, says of `folder`.
+pub(super) async fn listed(
+    git: Git<'_>,
+    main: &Path,
+    folder: &Path,
+) -> Result<Listed, git::Failed> {
+    let fields = git
+        .names(main, &["worktree", "list", "--porcelain", "-z"])
+        .await?;
+    let mut found = Listed::default();
+    let mut here = false;
+    for field in fields {
+        if let Some(path) = field.strip_prefix("worktree ") {
+            here = same_folder(Path::new(path), folder);
+            found.listed |= here;
+        } else if here {
+            match field.split(' ').next() {
+                Some("prunable") => found.prunable = true,
+                Some("locked") => found.locked = true,
+                _ => {}
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// One record of `git status --porcelain=v2 -z --ignored=matching`, as a Remove reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Record {
+    /// A tracked path changed, staged or not, or an unmerged one.
+    Changed(String),
+    /// A new file, or a repository of its own (a trailing `/`).
+    New(String),
+    /// An ignored file, or an ignored folder as one line (a trailing `/`).
+    Ignored(String),
+}
+
+/// The records of a status, `!` ones too: the reader of its own a Remove has, so that
+/// [`super::accept::entries`], which drops them, is not changed.
+pub(super) fn records(said: &str) -> Vec<Record> {
+    let mut fields = said.split('\0').filter(|field| !field.is_empty());
+    let mut found = Vec::new();
+    while let Some(field) = fields.next() {
+        let (kind, rest) = field.split_once(' ').unwrap_or((field, ""));
+        match kind {
+            "1" => found.push(Record::Changed(
+                rest.splitn(8, ' ').nth(7).unwrap_or_default().to_owned(),
+            )),
+            "2" => {
+                found.push(Record::Changed(
+                    rest.splitn(9, ' ').nth(8).unwrap_or_default().to_owned(),
+                ));
+                // A rename's other path is a field of its own.
+                if let Some(original) = fields.next() {
+                    found.push(Record::Changed(original.to_owned()));
+                }
+            }
+            "u" => found.push(Record::Changed(
+                rest.splitn(10, ' ').nth(9).unwrap_or_default().to_owned(),
+            )),
+            "?" => found.push(Record::New(rest.to_owned())),
+            "!" => found.push(Record::Ignored(rest.to_owned())),
+            _ => {}
+        }
+    }
+    found
+}
+
+/// The paths a status shows, as a Remove sorts them.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(super) struct Status {
+    /// Tracked changes, unmerged paths, new files that were not carried in.
+    pub(super) uncommitted: Vec<String>,
+    /// Carried files that are no longer what was carried.
+    pub(super) carried_changed: Vec<String>,
+    /// Carried files as they were carried, which a Remove deletes itself.
+    pub(super) carried_goes: Vec<String>,
+    /// What goes with the folder: ignored files, and ignored folders as one line.
+    pub(super) ignored: Vec<String>,
+}
+
+/// Whether every folder from `copy` down to `path` (`path` itself where `whole`) is a real
+/// folder: a directory, no link, and on Windows no reparse point of any kind; else the first
+/// part that fails, and why ([`Way::Missing`] where a part is not there).
+pub(crate) fn real_folders(copy: &Path, path: &Path, whole: bool) -> Result<(), Way> {
+    let parts: Vec<Component> = path.components().collect();
+    let mut at = copy.to_path_buf();
+    let upto = if whole {
+        parts.len()
+    } else {
+        parts.len().saturating_sub(1)
+    };
+    // The copy's own folder is the first part judged.
+    for part in std::iter::once(None).chain(parts.iter().take(upto).map(Some)) {
+        if let Some(part) = part {
+            if !matches!(part, Component::Normal(_)) {
+                return Err(Way::NotAFolder);
+            }
+            at.push(part);
+        }
+        let Ok(found) = at.symlink_metadata() else {
+            return Err(Way::Missing);
+        };
+        if found.file_type().is_symlink() || reparse_point(&found) {
+            return Err(Way::Link);
+        }
+        if !found.is_dir() {
+            return Err(Way::NotAFolder);
+        }
+    }
+    Ok(())
+}
+
+/// Why a way down a copy is not one of real folders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Way {
+    Missing,
+    Link,
+    NotAFolder,
+}
+
+/// Whether `found`, read without following, is a folder of its own: no link, no reparse point.
+pub(super) fn real_dir(found: &fs::Metadata) -> bool {
+    found.is_dir() && !found.file_type().is_symlink() && !reparse_point(found)
+}
+
+#[cfg(windows)]
+fn reparse_point(found: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    /// `FILE_ATTRIBUTE_REPARSE_POINT`: a junction, a link, a mount point or any other.
+    const REPARSE_POINT: u32 = 0x400;
+    found.file_attributes() & REPARSE_POINT != 0
+}
+
+#[cfg(not(windows))]
+fn reparse_point(_: &fs::Metadata) -> bool {
+    false
+}
+
+/// Whether the new file `path` of `copy` is a carried file as it was carried: its exact path on
+/// the row, its folders the copy's own, and a regular file whose bytes hash to the row's, or the
+/// link carrying the project's own would make now.
+pub(super) fn unchanged_carried(main: &Path, copy: &Path, path: &str, carried: &Carried) -> bool {
+    if real_folders(copy, Path::new(path), false).is_err() {
+        return false;
+    }
+    let at = copy.join(path);
+    let Ok(found) = at.symlink_metadata() else {
+        return false;
+    };
+    if found.file_type().is_symlink() {
+        return is_carried_link(main, copy, path);
+    }
+    if reparse_point(&found) || !found.is_file() {
+        return false;
+    }
+    carried
+        .sha256
+        .as_deref()
+        .is_some_and(|sha| hash(&at).as_deref() == Some(sha))
+}
+
+/// The status of `copy` sorted for a Remove: what is not committed, what was carried and
+/// changed, what was carried and goes, and what is ignored.
+pub(super) async fn status(
+    git: Git<'_>,
+    main: &Path,
+    copy: &Path,
+    carried: &[Carried],
+) -> Result<Status, git::Failed> {
+    let said = git
+        .ask(
+            copy,
+            &[
+                "status",
+                "--porcelain=v2",
+                "-z",
+                "--untracked-files=all",
+                "--ignored=matching",
+            ],
+        )
+        .await?;
+    if said.code != 0 {
+        return Err(git::Failed(said.err));
+    }
+    let mut found = Status::default();
+    let mut new = Vec::new();
+    for record in records(&said.out) {
+        match record {
+            Record::Changed(path) => found.uncommitted.push(path),
+            Record::Ignored(path) => found.ignored.push(path),
+            Record::New(path) => new.push(path),
+        }
+    }
+    let (main, copy, carried) = (main.to_path_buf(), copy.to_path_buf(), carried.to_vec());
+    // Hashed off the engine's thread: a carried file may be large.
+    let sorted = super::carry::apart(git.host(), move || {
+        let mut sorted = Vec::new();
+        for path in new {
+            let on_row = carried.iter().find(|file| file.path == path);
+            let kind = match on_row {
+                _ if path.ends_with('/') => 0,
+                None => 0,
+                Some(file) if unchanged_carried(&main, &copy, &path, file) => 2,
+                Some(_) => 1,
+            };
+            sorted.push((kind, path));
+        }
+        Ok(sorted)
+    })
+    .await
+    .map_err(git::Failed)?;
+    for (kind, path) in sorted {
+        match kind {
+            0 => found.uncommitted.push(path),
+            1 => found.carried_changed.push(path),
+            _ => found.carried_goes.push(path),
+        }
+    }
+    Ok(found)
+}
+
+/// The tracked files of `copy` a flag of the index hides from status: skip-worktree (`S`) or
+/// assume-unchanged (a lower-case tag).
+pub(super) async fn flagged(git: Git<'_>, copy: &Path) -> Result<Vec<String>, git::Failed> {
+    let fields = git.names(copy, &["ls-files", "-v", "-z"]).await?;
+    Ok(fields
+        .into_iter()
+        .filter_map(|field| {
+            let (tag, path) = field.split_once(' ')?;
+            let flagged = tag == "S" || tag.chars().all(|c| c.is_ascii_lowercase());
+            flagged.then(|| path.to_owned())
+        })
+        .collect())
+}
+
+/// What git says of a copy's folder, read in the project's folder `main` and in the folder.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Seen {
+    pub(super) there: bool,
+    pub(super) listed: Listed,
+    /// Listed, not prunable, there, of the project's repository, its top the folder.
+    pub(super) registered: bool,
+    pub(super) on_branch: bool,
+    /// Read only where there and registered.
+    pub(super) mid: Option<&'static str>,
+    pub(super) status: Option<Status>,
+}
+
+impl Seen {
+    /// Neither there nor git's worktree: a Remove only marks the row.
+    pub(super) fn gone(&self) -> bool {
+        !self.there && self.listed.gone()
+    }
+}
+
+/// What git says of `row`'s folder now; the status read where `deep` and the folder is its
+/// registered worktree.
+pub(super) async fn see(
+    git: Git<'_>,
+    main: &Path,
+    row: &CopyRow,
+    deep: bool,
+) -> Result<Seen, git::Failed> {
+    let folder = PathBuf::from(row.folder.as_deref().unwrap_or_default());
+    let there = folder
+        .symlink_metadata()
+        .is_ok_and(|found| found.is_dir() && !found.file_type().is_symlink());
+    let listed = listed(git, main, &folder).await?;
+    let mut seen = Seen {
+        there,
+        listed,
+        ..Seen::default()
+    };
+    if !there || listed.gone() {
+        return Ok(seen);
+    }
+    let common = |folder: &Path| {
+        let folder = folder.to_path_buf();
+        async move {
+            git.ask(
+                &folder,
+                &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+            )
+            .await
+        }
+    };
+    let (main_common, copy_common) = (common(main).await?, common(&folder).await?);
+    let top = git.ask(&folder, &["rev-parse", "--show-toplevel"]).await?;
+    seen.registered = main_common.code == 0
+        && copy_common.code == 0
+        && same_folder(
+            Path::new(main_common.out.trim_end()),
+            Path::new(copy_common.out.trim_end()),
+        )
+        && top.code == 0
+        && same_folder(Path::new(top.out.trim_end()), &folder);
+    if !seen.registered {
+        return Ok(seen);
+    }
+    let full = format!("refs/heads/{}", row.branch.as_deref().unwrap_or_default());
+    seen.on_branch = checked_out(git, &folder).await?.as_deref() == Some(full.as_str());
+    seen.mid = under_way(git, &folder).await?;
+    if deep {
+        seen.status = Some(status(git, main, &folder, &row.carried).await?);
+    }
+    Ok(seen)
+}
+
+/// Every refusal of the engine's a Remove of `row` meets in what was seen, in its order (steps
+/// 3 and 5 to 8 of the contract's section 3.3): `open` are the handles with a window of it
+/// open or opening. None where the folder is gone.
+pub(super) fn refusals(row: &CopyRow, open: &[String], seen: &Seen) -> Vec<No> {
+    let n = row.task_number;
+    let folder = row.folder.as_deref().unwrap_or_default();
+    let branch = row.branch.as_deref().unwrap_or_default();
+    let mut found = Vec::new();
+    // 3: no window of it.
+    if let Some(first) = open.first() {
+        let words = match open.len() {
+            1 => format!(
+                "@{first} has a window open in T-{n}'s copy: end its session, then remove it"
+            ),
+            more => format!(
+                "@{first} and {} more have a window open in T-{n}'s copy: end their sessions, then remove it",
+                more - 1
+            ),
+        };
+        found.push(No::new("window-open", words));
+    }
+    // 4: gone, which is not refused.
+    if seen.gone() {
+        return found;
+    }
+    // 5: its registered worktree, on its own branch.
+    if !(seen.there && !seen.listed.gone() && seen.registered && seen.on_branch) {
+        found.push(No::new(
+            "copy-moved",
+            format!(
+                "T-{n}'s copy at {folder} is not on its branch {branch}, or is not its worktree any more: nothing was removed. Put it back on {branch}, or remove it yourself with git"
+            ),
+        ));
+        return found;
+    }
+    // 6: no worktree lock.
+    if seen.listed.locked {
+        found.push(No::new(
+            "worktree-locked",
+            format!(
+                "T-{n}'s copy is locked (git worktree lock): unlock it, then remove it. Nothing was removed"
+            ),
+        ));
+    }
+    // 7: no operation under way.
+    if let Some(what) = seen.mid {
+        found.push(No::new(
+            "copy-mid-operation",
+            format!(
+                "T-{n}'s copy is in the middle of a {what}: finish it there, then remove it. Nothing was removed"
+            ),
+        ));
+    }
+    // 8: nothing but unchanged carried files.
+    if let Some(status) = &seen.status {
+        if !status.uncommitted.is_empty() {
+            found.push(No::new(
+                "files-not-committed",
+                format!(
+                    "T-{n}'s copy has work that is not committed ({}): commit it or delete it in {folder}, then remove it. Nothing was removed",
+                    named(&status.uncommitted)
+                ),
+            ));
+        }
+        if !status.carried_changed.is_empty() {
+            found.push(No::new(
+                "carried-changed",
+                format!(
+                    "T-{n}'s copy has files ConsensFlow carried into it that were changed since ({}): keep what you need of them, delete them in {folder}, then remove it. Nothing was removed",
+                    named(&status.carried_changed)
+                ),
+            ));
+        }
+    }
+    found
+}
+
+fn because(error: &LedgerError) -> Because {
+    match error {
+        LedgerError::Refused(refusal) => Because {
+            kind: refusal.code.to_owned(),
+            words: refusal.message.clone(),
+        },
+        other => Because {
+            kind: "ledger".to_owned(),
+            words: other.to_string(),
+        },
+    }
+}
+
+fn some_paths(paths: &[String]) -> Option<Paths> {
+    (!paths.is_empty()).then(|| Paths::of(paths))
+}
+
+impl Dispatcher {
+    /// The handles of `copy`'s windows that are open or opening now (D13): every participant
+    /// whose copy it is, departed ones too, with a window or an operation in flight.
+    pub(super) fn open_windows_of(&self, copy: i64) -> Result<Vec<String>, EngineError> {
+        let windows = self.seams.ledger.borrow().copy_windows(copy)?;
+        let protected = self.retirement_protected(None);
+        Ok(windows
+            .into_iter()
+            .filter(|(id, _)| protected.contains(id))
+            .map(|(_, handle)| handle)
+            .collect())
+    }
+
+    /// What git says of copy `copy` of `project` now, and every refusal its Remove would give
+    /// (`copy.look`). Read only: no turn, no write. Refused `unknown-copy`, and `git-failed`
+    /// where git did not answer.
+    pub async fn copy_look(&self, project: i64, copy: i64) -> Result<CopyLook, EngineError> {
+        let found = self.known_project(project)?;
+        let (kept, ledger_says) = {
+            let ledger = self.seams.ledger.borrow();
+            let kept = ledger.kept_copy(project, copy)?;
+            let says = ledger.remove_refusals(project, copy)?;
+            (kept, says)
+        };
+        let row = &kept.row;
+        let n = row.task_number;
+        let main = project_folder(&found);
+        let git = Git::new(&*self.seams.copies);
+        let seen = see(git, &main, row, true)
+            .await
+            .map_err(|_| unread(n).refused())?;
+        let open = self.open_windows_of(row.id)?;
+        let mut look = CopyLook {
+            copy: kept.view.clone(),
+            there: seen.there,
+            registered: seen.registered,
+            gone: seen.gone(),
+            on_branch: seen.on_branch,
+            locked: seen.listed.locked,
+            mid_operation: seen.mid.map(str::to_owned),
+            windows: open.clone(),
+            target: None,
+            not_in: None,
+            uncommitted: None,
+            carried_changed: None,
+            carried_goes: None,
+            ignored: None,
+            flagged: None,
+            removable: false,
+            because: ledger_says.iter().map(because).collect(),
+        };
+        if let Some(status) = &seen.status {
+            look.uncommitted = some_paths(&status.uncommitted);
+            look.carried_changed = some_paths(&status.carried_changed);
+            look.carried_goes =
+                (!status.carried_goes.is_empty()).then_some(status.carried_goes.len());
+            look.ignored = some_paths(&status.ignored);
+            let folder = PathBuf::from(row.folder.as_deref().unwrap_or_default());
+            let hidden = flagged(git, &folder)
+                .await
+                .map_err(|_| unread(n).refused())?;
+            look.flagged = some_paths(&hidden);
+        }
+        // The branch its commits are counted against, and how many are not in it: read in the
+        // project's folder, so a copy whose folder is gone is counted too.
+        let target = match row.into_copy_id {
+            Some(into) => {
+                let feature = self.seams.ledger.borrow().copy(into)?;
+                feature.branch.map(|branch| LookTarget {
+                    name: branch,
+                    task: Some(feature.task_number),
+                })
+            }
+            None => checked_out(git, &main)
+                .await
+                .map_err(|_| unread(n).refused())?
+                .map(|full| LookTarget {
+                    name: full.trim_start_matches("refs/heads/").to_owned(),
+                    task: None,
+                }),
+        };
+        if let (Some(target), Some(branch)) = (&target, row.branch.as_deref()) {
+            let range = format!("refs/heads/{}..refs/heads/{branch}", target.name);
+            let counted = git
+                .ask(&main, &["rev-list", "--count", &range])
+                .await
+                .map_err(|_| unread(n).refused())?;
+            if counted.code == 0 {
+                look.not_in = counted.out.trim().parse().ok();
+            }
+        }
+        look.target = target;
+        look.because
+            .extend(refusals(row, &open, &seen).into_iter().map(|no| Because {
+                kind: no.kind.to_owned(),
+                words: no.words,
+            }));
+        look.removable = look.because.is_empty();
+        Ok(look)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_status_is_read_record_by_record_ignored_ones_too() {
+        let said = "1 .M N... 100644 100644 100644 a a src/a.rs\0\
+                    2 R. N... 100644 100644 100644 a a R100 new.rs\0old.rs\0\
+                    u UU N... 100644 100644 100644 100644 a b c both.rs\0\
+                    ? notes.txt\0\
+                    ? vendor/\0\
+                    ! node_modules/\0\
+                    ! x.log\0";
+        assert_eq!(
+            records(said),
+            vec![
+                Record::Changed("src/a.rs".into()),
+                Record::Changed("new.rs".into()),
+                Record::Changed("old.rs".into()),
+                Record::Changed("both.rs".into()),
+                Record::New("notes.txt".into()),
+                Record::New("vendor/".into()),
+                Record::Ignored("node_modules/".into()),
+                Record::Ignored("x.log".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_path_with_spaces_is_read_whole() {
+        assert_eq!(
+            records("1 M. N... 100644 100644 100644 a b my file.txt\0! a b/\0"),
+            vec![
+                Record::Changed("my file.txt".into()),
+                Record::Ignored("a b/".into())
+            ]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_way_down_a_copy_is_of_real_folders_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let copy = dir.path();
+        fs::create_dir_all(copy.join("a/b")).unwrap();
+        fs::write(copy.join("a/file"), "x").unwrap();
+        std::os::unix::fs::symlink(copy.join("a"), copy.join("link")).unwrap();
+        assert_eq!(real_folders(copy, Path::new("a/b"), true), Ok(()));
+        assert_eq!(real_folders(copy, Path::new("a/b/new"), false), Ok(()));
+        assert_eq!(
+            real_folders(copy, Path::new("link/b"), true),
+            Err(Way::Link)
+        );
+        assert_eq!(real_folders(copy, Path::new("link"), true), Err(Way::Link));
+        assert_eq!(
+            real_folders(copy, Path::new("a/file/x"), true),
+            Err(Way::NotAFolder)
+        );
+        assert_eq!(
+            real_folders(copy, Path::new("a/none/x"), true),
+            Err(Way::Missing)
+        );
+        assert_eq!(
+            real_folders(copy, Path::new("a/../a"), true),
+            Err(Way::NotAFolder)
+        );
+    }
+}

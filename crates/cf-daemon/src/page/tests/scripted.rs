@@ -234,4 +234,20 @@ impl Engine for Scripted {
     fn require_adapter(&self, _: &str) -> Result<(), EngineError> {
         unreachable!("{UNUSED}")
     }
+
+    fn copy_look(
+        &self,
+        _: i64,
+        _: i64,
+    ) -> Work<'_, Result<cf_proto::copies::CopyLook, EngineError>> {
+        unreachable!("{UNUSED}")
+    }
+
+    fn copy_remove(
+        &self,
+        _: i64,
+        _: i64,
+    ) -> Work<'_, Result<cf_proto::copies::CopyRemoved, EngineError>> {
+        unreachable!("{UNUSED}")
+    }
 }
