@@ -1282,6 +1282,12 @@ impl Dispatcher {
             delivery.prelude = if handed_on { None } else { prelude };
         }
         if handed_on {
+            // Its first message, if it is still on its way here (a move that came between its
+            // pick and its begin), is given back rather than left on its way to no window; one
+            // cancelled or moved already is no longer on its way, and nothing is done.
+            if let Some(message) = first_id {
+                self.give_back(message, "its window was not wanted as it opened")?;
+            }
             self.retire(record).await?;
             self.changed();
             return Ok(());

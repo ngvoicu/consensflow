@@ -864,10 +864,9 @@ pub struct SummaryOf {
     pub state: SummaryState,
 }
 
-/// Each removal that told `heir`, in the order they were written, each with the handle its
-/// removal wrote (a removed chief's archive handle `chief-N` came after it).
+/// Each removal that told `heir`, in the order they were written, each with the handle it had
+/// as it left (a removed chief's archive handle `chief-N` came after it).
 pub(crate) fn summaries_for(store: &Store, heir: i64) -> Result<Vec<SummaryOf>, LedgerError> {
-    let project = store.participant_row(heir)?.project_id;
     let rows: Vec<(i64, Option<String>, Option<String>)> = store
         .db
         .prepare(
@@ -885,23 +884,18 @@ pub(crate) fn summaries_for(store: &Store, heir: i64) -> Result<Vec<SummaryOf>, 
                 (Some("queued" | "gated" | "delivering"), _) => SummaryState::Pending,
                 _ => SummaryState::Lost,
             };
-            // Its handle then, as its removal wrote it: a chief's is `chief-N` only since.
-            let then: Option<String> = store
-                .db
-                .query_row(
-                    "SELECT json_extract(data, '$.handle') FROM event
-                      WHERE project_id = ?2 AND kind = 'coordinator.removed'
-                        AND json_extract(data, '$.participant') = ?1
-                      ORDER BY id DESC LIMIT 1",
-                    params![left, project],
-                    |row| row.get(0),
-                )
-                .optional()?
-                .flatten();
+            // Its handle then: a lead keeps its own as it leaves; a chief, made `@chief` and
+            // only renamed `chief-N` by its removal, was `chief`. Read from its row alone, as
+            // each idle look at a coordinator asks it (`role_news`): no search of the events.
+            let was_chief = row.seat().is_chief();
             Ok(SummaryOf {
                 left,
-                was_chief: row.seat().is_chief(),
-                handle: then.unwrap_or(row.handle),
+                was_chief,
+                handle: if was_chief {
+                    "chief".to_owned()
+                } else {
+                    row.handle
+                },
                 state,
             })
         })

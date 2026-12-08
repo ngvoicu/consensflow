@@ -73,23 +73,35 @@ impl Dispatcher {
                         this.confirm_arrival(&held, observed)?;
                     }
                 }
+                // What is still on its way is held aside while the window closes, and given
+                // back only once it is gone: a window the host keeps keeps it on its way, so
+                // nothing is pasted into it a second time.
                 let delivering = held.delivery.borrow_mut().delivering.take();
-                if let Some(delivering) = delivering {
-                    this.give_back(
-                        delivering.message,
-                        &format!("@{} was removed before it arrived", participant.handle),
-                    )?;
-                }
-                if !this.close_own(&held, &pane).await? {
-                    this.changed();
-                    return Err(EngineError::Refused(Refusal::with_status(
-                        "window-kept",
-                        format!(
-                            "@{}'s window would not close: close it and remove it again",
-                            participant.handle
-                        ),
-                        409,
-                    )));
+                match this.close_own(&held, &pane).await {
+                    Ok(true) => {
+                        if let Some(delivering) = delivering {
+                            this.give_back(
+                                delivering.message,
+                                &format!("@{} was removed before it arrived", participant.handle),
+                            )?;
+                        }
+                    }
+                    Ok(false) => {
+                        held.delivery.borrow_mut().delivering = delivering;
+                        this.changed();
+                        return Err(EngineError::Refused(Refusal::with_status(
+                            "window-kept",
+                            format!(
+                                "@{}'s window would not close: close it and remove it again",
+                                participant.handle
+                            ),
+                            409,
+                        )));
+                    }
+                    Err(error) => {
+                        held.delivery.borrow_mut().delivering = delivering;
+                        return Err(error);
+                    }
                 }
             }
             if this.forgotten(&held) {

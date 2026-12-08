@@ -38,8 +38,17 @@ meant = "a_window_the_host_will_not_close_refuses_the_removal_and_nothing_of_it_
 runs = ["removal-engine"]
 [[plant.edit]]
 file = "crates/cf-engine/src/removal.rs"
-find = "                if !this.close_own(&held, &pane).await? {\n"
-replace = "                if !this.close_own(&held, &pane).await? && pane.generation == u64::MAX {\n"
+find = "                match this.close_own(&held, &pane).await {\n"
+replace = "                match this.close_own(&held, &pane).await.map(|_| true) {\n"
+
+[[plant]]
+name = "leads removal engine: a paste on its way into a window the host keeps is given back"
+meant = "a_paste_on_its_way_into_a_window_the_host_keeps_stays_there_and_is_given_back_only_once_it_closes"
+runs = ["removal-engine"]
+[[plant.edit]]
+file = "crates/cf-engine/src/removal.rs"
+find = "                    Ok(false) => {\n                        held.delivery.borrow_mut().delivering = delivering;\n"
+replace = "                    Ok(false) => {\n                        if let Some(delivering) = delivering {\n                            this.give_back(delivering.message, \"@lead-1 was removed before it arrived\")?;\n                        }\n"
 
 [[plant]]
 name = "leads removal engine: a closed window's token is never revoked"

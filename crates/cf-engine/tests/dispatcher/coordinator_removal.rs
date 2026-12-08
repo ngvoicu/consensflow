@@ -141,6 +141,24 @@ fn pasted(c: &Context, handle: &str) -> Vec<i64> {
         .collect()
 }
 
+/// How many times `message` was handed to `handle`'s window, arrived or not: the adapter's
+/// `deliver`s into one of its panes that carry its header.
+fn typed(c: &Context, handle: &str, message: i64) -> usize {
+    let header = format!("[ConsensFlow m-{message} ");
+    c.recorder
+        .calls("adapter:claude-code", &["deliver"])
+        .into_iter()
+        .filter(|(_, body)| {
+            body[0]["pane"]["id"]
+                .as_str()
+                .is_some_and(|id| cf_engine::testing::window_of(id, handle))
+                && body[0]["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains(&header))
+        })
+        .count()
+}
+
 fn times(ids: &[i64], id: i64) -> usize {
     ids.iter().filter(|each| **each == id).count()
 }
@@ -280,6 +298,67 @@ fn a_window_the_host_will_not_close_refuses_the_removal_and_nothing_of_it_is_wri
         .remove_coordinator(two.project, two.lead, Handover::default())
         .expect("removed once the host closes it");
     assert_eq!(two.removal_rows(), (1, 1));
+    two.c.close();
+}
+
+/// A paste on its way into a window the host keeps stays on its way there: not given back to be
+/// pasted a second time into the window that stays, nor said to be removed. Given back only once
+/// the window is gone, it goes in once, to the inheritor.
+#[test]
+fn a_paste_on_its_way_into_a_window_the_host_keeps_stays_there_and_is_given_back_only_once_it_closes(
+) {
+    let two = two();
+    two.c.adapter.with("lead-1", |agent| agent.arrive = false);
+    let note = two
+        .c
+        .note(two.project, "human", "lead-1", "Look at the totals.");
+    for _ in 0..3 {
+        two.c.pass().unwrap();
+        if two.c.message(note.id).state == "delivering" {
+            break;
+        }
+    }
+    assert_eq!(two.c.message(note.id).state, "delivering");
+    assert_eq!(typed(&two.c, "lead-1", note.id), 1);
+    two.c.host.refuse_kills.set(true);
+    let refused = two
+        .c
+        .remove_coordinator(two.project, two.lead, Handover::default())
+        .unwrap_err();
+    assert_eq!(refused.refusal().code, "window-kept");
+    let kept = two.c.message(note.id);
+    assert_eq!(
+        (kept.state.as_str(), kept.recipient_id),
+        ("delivering", two.lead),
+        "still on its way into the window that stays"
+    );
+    let said_removed = format!(
+        "SELECT COUNT(*) FROM message WHERE id = {} AND reason LIKE '%was removed%'",
+        note.id
+    );
+    assert_eq!(two.count(&said_removed), 0, "no one was removed");
+    two.c.pass().unwrap();
+    assert_eq!(
+        typed(&two.c, "lead-1", note.id),
+        1,
+        "never pasted a second time"
+    );
+    two.c.host.refuse_kills.set(false);
+    two.c
+        .remove_coordinator(two.project, two.lead, Handover::default())
+        .expect("removed once the host closes it");
+    let now = two.c.message(note.id);
+    assert_eq!(
+        (now.state.as_str(), now.recipient_id),
+        ("queued", two.chief)
+    );
+    two.settle();
+    assert_eq!(
+        times(&pasted(&two.c, "chief"), note.id),
+        1,
+        "once, to the chief"
+    );
+    assert_eq!(typed(&two.c, "lead-1", note.id), 1);
     two.c.close();
 }
 
