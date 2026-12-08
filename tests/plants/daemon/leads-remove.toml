@@ -1,0 +1,179 @@
+# Leads step 24a (T-2672, [LEAD-38]): a kept copy's look, the person's Remove and a cancelled
+# copy's build folders. Each plant is a bug the test it names was written for: the ledger's in
+# crates/cf-ledger/tests/copies/remove.rs, the engine's in
+# crates/cf-engine/tests/dispatcher/copies_remove.rs, the page's in
+# crates/cf-daemon/src/page/tests/copies.rs.
+
+[run]
+ledger-remove = ["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "remove::"]
+engine-remove = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "copies_remove::"]
+page-copies = ["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "page::tests::copies"]
+engine-kept = ["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "copies::kept"]
+
+[[plant]]
+name = "leads remove: a task at work in the copy does not refuse its Remove"
+meant = "each_refusal_of_the_remove_writes_nothing_and_is_said_in_its_words"
+runs = ["ledger-remove"]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies/remove.rs"
+find = "    if let Some(m) = at_work(store, row.id)?.first() {"
+replace = "    if let Some(m) = at_work(store, row.id)?.first().filter(|_| false) {"
+
+[[plant]]
+name = "leads remove: a project's delete forgets the branches of removed copies"
+meant = "a_removed_copys_branch_is_named_by_the_projects_delete"
+runs = ["ledger-remove"]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies.rs"
+find = "WHERE project_id = ? AND folder IS NOT NULL ORDER BY id"
+replace = "WHERE project_id = ? AND folder IS NOT NULL AND removed_at IS NULL ORDER BY id"
+
+[[plant]]
+name = "leads remove: a cancel marks no build folders to free"
+meant = "a_cancel_marks_its_copys_build_folders_only_where_the_project_names_one"
+runs = ["ledger-remove"]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/finishing.rs"
+find = "        crate::copies::remove::mark_builds_of(store, project_id, &asked)?;\n"
+replace = ""
+
+[[plant]]
+name = "leads remove: a freeing leaves its mark, so it is tried again"
+meant = "a_freeing_ends_with_one_write_and_tells_the_person_once_of_what_it_left"
+runs = ["ledger-remove"]
+[[plant.edit]]
+file = "crates/cf-ledger/src/copies/remove.rs"
+find = '.execute("UPDATE copy SET free_build = 0 WHERE id = ?", [id])?;'
+replace = '.execute("UPDATE copy SET free_build = free_build WHERE id = ?", [id])?;'
+
+[[plant]]
+name = "leads remove: a removal is judged by git's code, not by its worktree list"
+meant = "a_git_that_fails_after_it_dropped_the_registration_leaves_the_row_removed"
+runs = ["engine-remove"]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/remove.rs"
+find = "        if !after.gone() {\n"
+replace = "        if !after.gone() || said.as_ref().is_ok_and(|said| said.code != 0) {\n"
+
+[[plant]]
+name = "leads remove: the look lists every ignored file, not an ignored folder as one line"
+meant = "a_copy_done_with_is_removed_its_ignored_folder_with_it_and_its_branch_stays"
+runs = ["engine-remove"]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/kept.rs"
+find = '"--ignored=matching",'
+replace = '"--ignored",'
+
+[[plant]]
+name = "leads remove: work not committed does not refuse a Remove"
+meant = "each_refusal_before_the_delete_leaves_every_byte_of_the_copy_as_it_was"
+runs = ["engine-remove"]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/kept.rs"
+find = "        if !status.uncommitted.is_empty() {"
+replace = "        if !status.uncommitted.is_empty() && status.uncommitted.is_empty() {"
+
+[[plant]]
+name = "leads remove: a window open in the copy does not refuse its Remove"
+meant = "a_window_open_in_the_copy_refuses_its_remove"
+runs = ["engine-remove"]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/kept.rs"
+find = '        found.push(No::new("window-open", words));'
+replace = "        drop(words);"
+
+[[plant]]
+name = "leads remove: a build folder git tracks files in is deleted"
+meant = "a_cancelled_copys_build_folders_are_freed_once_and_what_is_left_is_told"
+runs = ["engine-remove"]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/build.rs"
+find = "            Ok(said) if said.code == 0 => Checked::Left(TRACKED),"
+replace = "            Ok(said) if said.code == 0 => Checked::Free,"
+
+[[plant]]
+name = "leads remove: a build folder below a link is not checked for the link"
+meant = "a_build_folder_below_a_link_is_left"
+runs = ["engine-remove"]
+platforms = ["macos", "linux"]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/build.rs"
+find = '''        // a: a real folder, from the copy's root down.
+        if let Err(way) = real_folders(copy, Path::new(folder), true) {
+            return way_why(way);
+        }'''
+replace = "        // a: a real folder, from the copy's root down."
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/build.rs"
+find = '''fn delete(copy: &Path, folder: &str) -> Checked {
+    if let Err(way) = real_folders(copy, Path::new(folder), true) {
+        return way_why(way);
+    }'''
+replace = "fn delete(copy: &Path, folder: &str) -> Checked {"
+
+[[plant]]
+name = "leads remove: the pass frees no build folders"
+meant = "a_cancelled_copys_build_folders_are_freed_once_and_what_is_left_is_told"
+runs = ["engine-remove"]
+platforms = ["macos", "linux"]
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = "        self.free_builds_due().await?;\n"
+replace = ""
+
+[[plant]]
+name = "leads remove: a Remove a stop cut short is never settled"
+meant = "a_stop_during_a_remove_is_settled_at_the_start_by_what_git_lists"
+runs = ["engine-remove"]
+[[plant.edit]]
+file = "crates/cf-engine/src/resume.rs"
+find = "        if let Err(failed) = self.settle_stopped_removes().await {"
+replace = "        if let Err(failed) = Ok::<(), EngineError>(()) {"
+
+[[plant]]
+name = "leads remove: copy.remove takes a force"
+meant = "copy_remove_takes_no_force_and_a_refusal_writes_nothing"
+runs = ["page-copies"]
+[[plant.edit]]
+file = "crates/cf-daemon/src/page/copies.rs"
+find = '    if body.get("force").is_some() {'
+replace = '    if body.get("force").is_some_and(|_| false) {'
+
+[[plant]]
+name = "leads remove: copies.list wakes the dispatcher"
+meant = "copies_list_reads_the_ledger_a_page_at_a_time_and_wakes_nothing"
+runs = ["page-copies"]
+[[plant.edit]]
+file = "crates/cf-proto/src/page.rs"
+find = '''                | Self::CopiesList
+                | Self::CopyLook
+        )'''
+replace = "        )"
+
+[[plant]]
+name = "leads remove: the search for links passes a link or a junction by"
+meant = "a_search_for_links_finds_them_at_any_depth_and_follows_none"
+runs = ["engine-kept"]
+platforms = ["macos", "linux"]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/kept.rs"
+find = "            if found.file_type().is_symlink() || reparse_point(&found) {"
+replace = "            if found.file_type().is_symlink() && reparse_point(&found) {"
+
+[[plant]]
+name = "leads remove: a search that could not read the copy whole says it holds no link"
+meant = "a_search_that_cannot_read_the_copy_whole_never_says_none"
+runs = ["engine-kept"]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/kept.rs"
+find = '                return Links::Unread("it holds too many files to search");'
+replace = "                return Links::None;"
+
+[[plant]]
+name = "leads remove: links found in a copy refuse nothing"
+meant = "links_refuse_a_remove_in_their_own_words_and_none_refuse_nothing"
+runs = ["engine-kept"]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/kept.rs"
+find = "        Links::None => None,"
+replace = "        Links::None | Links::Found { .. } => None,"

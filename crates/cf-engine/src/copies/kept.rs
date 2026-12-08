@@ -12,7 +12,7 @@ use cf_ledger::{Carried, CopyRow, LedgerError};
 use cf_proto::copies::{Because, CopyLook, LookTarget, Paths};
 
 use super::accept::{checked_out, named, same_folder, under_way};
-use super::carry::{hash, is_carried_link};
+use super::carry::{apart, hash, is_carried_link};
 use super::project_folder;
 use crate::dispatcher::Dispatcher;
 use crate::git::{self, Git};
@@ -300,6 +300,93 @@ pub(super) async fn flagged(git: Git<'_>, copy: &Path) -> Result<Vec<String>, gi
 }
 
 /// What git says of a copy's folder, read in the project's folder `main` and in the folder.
+/// The most entries a search for links reads; a copy with more is refused, never taken.
+pub(super) const LINKS_WALK_MOST: usize = 500_000;
+
+/// The most links a refusal names; past them it says there are more.
+const LINKS_NAMED: usize = 10;
+
+/// What a search of a copy for links and junctions found (Windows: git 2.52 followed a junction
+/// below an ignored folder and deleted what it led to, T-2672).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) enum Links {
+    /// None anywhere in the copy, every entry read.
+    #[default]
+    None,
+    /// Their paths, relative and in `/`, the first ten; `more` where the search stopped at them.
+    Found { paths: Vec<String>, more: bool },
+    /// The search could not read the copy whole: why.
+    Unread(&'static str),
+}
+
+/// Every link, junction and other reparse point in `folder`, at any depth, ignored folders too:
+/// none is followed. Fail closed: a folder or an entry that cannot be read, or more than `most`
+/// entries, is [`Links::Unread`], never [`Links::None`]. It stops once it has named ten.
+pub(super) fn links_in(folder: &Path, most: usize) -> Links {
+    let mut paths = Vec::new();
+    let mut read = 0usize;
+    let mut todo = vec![folder.to_path_buf()];
+    while let Some(at) = todo.pop() {
+        let Ok(entries) = fs::read_dir(&at) else {
+            return Links::Unread("a folder in it could not be read");
+        };
+        for entry in entries {
+            let Ok(entry) = entry else {
+                return Links::Unread("a folder in it could not be read");
+            };
+            read += 1;
+            if read > most {
+                return Links::Unread("it holds too many files to search");
+            }
+            let path = entry.path();
+            let Ok(found) = path.symlink_metadata() else {
+                return Links::Unread("an entry in it could not be read");
+            };
+            if found.file_type().is_symlink() || reparse_point(&found) {
+                paths.push(
+                    path.strip_prefix(folder)
+                        .unwrap_or(&path)
+                        .to_string_lossy()
+                        .replace('\\', "/"),
+                );
+                if paths.len() > LINKS_NAMED {
+                    paths.sort();
+                    paths.truncate(LINKS_NAMED);
+                    return Links::Found { paths, more: true };
+                }
+            } else if found.is_dir() {
+                todo.push(path);
+            }
+        }
+    }
+    if paths.is_empty() {
+        return Links::None;
+    }
+    paths.sort();
+    Links::Found { paths, more: false }
+}
+
+/// The refusal what a search for links found gives, where it gives one.
+pub(super) fn links_refusal(n: i64, folder: &str, links: &Links) -> Option<No> {
+    match links {
+        Links::None => None,
+        Links::Found { paths, more } => Some(No::new(
+            "copy-holds-links",
+            format!(
+                "T-{n}'s copy holds links or junctions ({}{}); on Windows, git can follow them and delete what they point to. Delete them in {folder}, then remove the copy. Nothing was removed",
+                paths.join(", "),
+                if *more { ", …" } else { "" }
+            ),
+        )),
+        Links::Unread(why) => Some(No::new(
+            "folder-unread",
+            format!(
+                "T-{n}'s copy could not be searched whole for links or junctions ({why}); on Windows, git can follow them and delete what they point to. Nothing was removed"
+            ),
+        )),
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub(super) struct Seen {
     pub(super) there: bool,
@@ -310,6 +397,8 @@ pub(super) struct Seen {
     /// Read only where there and registered.
     pub(super) mid: Option<&'static str>,
     pub(super) status: Option<Status>,
+    /// Searched only on Windows, and only where `status` was read.
+    pub(super) links: Links,
 }
 
 impl Seen {
@@ -446,6 +535,8 @@ pub(super) fn refusals(row: &CopyRow, open: &[String], seen: &Seen) -> Vec<No> {
             ));
         }
     }
+    // 8b: on Windows, no link or junction anywhere in it.
+    found.extend(links_refusal(n, folder, &seen.links));
     found
 }
 
@@ -467,6 +558,20 @@ fn some_paths(paths: &[String]) -> Option<Paths> {
 }
 
 impl Dispatcher {
+    /// On Windows, every link and junction in the copy `seen` read whole, searched off the
+    /// engine's thread; elsewhere, and where git's status was not read, none is searched.
+    pub(super) async fn links_of(&self, row: &CopyRow, seen: &Seen) -> Links {
+        if !cfg!(windows) || seen.status.is_none() {
+            return Links::None;
+        }
+        let folder = PathBuf::from(row.folder.as_deref().unwrap_or_default());
+        apart(&*self.seams.copies, move || {
+            Ok(links_in(&folder, LINKS_WALK_MOST))
+        })
+        .await
+        .unwrap_or(Links::Unread("the search did not end"))
+    }
+
     /// The handles of `copy`'s windows that are open or opening now (D13): every participant
     /// whose copy it is, departed ones too, with a window or an operation in flight.
     pub(super) fn open_windows_of(&self, copy: i64) -> Result<Vec<String>, EngineError> {
@@ -494,9 +599,10 @@ impl Dispatcher {
         let n = row.task_number;
         let main = project_folder(&found);
         let git = Git::new(&*self.seams.copies);
-        let seen = see(git, &main, row, true)
+        let mut seen = see(git, &main, row, true)
             .await
             .map_err(|_| unread(n).refused())?;
+        seen.links = self.links_of(row, &seen).await;
         let open = self.open_windows_of(row.id)?;
         let mut look = CopyLook {
             copy: kept.view.clone(),
@@ -571,6 +677,82 @@ impl Dispatcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_search_for_links_finds_them_at_any_depth_and_follows_none() {
+        use std::os::unix::fs::symlink;
+
+        let copy = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(outside.path().join("deep/link-below")).unwrap();
+        std::fs::create_dir_all(copy.path().join("node_modules/.pnpm/pkg")).unwrap();
+        std::fs::write(copy.path().join("README.md"), "x").unwrap();
+        assert_eq!(links_in(copy.path(), LINKS_WALK_MOST), Links::None);
+        symlink(outside.path(), copy.path().join("node_modules/linked-out")).unwrap();
+        symlink("README.md", copy.path().join("readme-link")).unwrap();
+        // Below the link, outside the copy: never reached, so never named.
+        symlink("/", outside.path().join("deep/link-below/root")).unwrap();
+        assert_eq!(
+            links_in(copy.path(), LINKS_WALK_MOST),
+            Links::Found {
+                paths: vec![
+                    "node_modules/linked-out".to_owned(),
+                    "readme-link".to_owned()
+                ],
+                more: false
+            }
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_search_names_ten_links_and_says_there_are_more() {
+        let copy = tempfile::tempdir().unwrap();
+        for n in 0..12 {
+            std::os::unix::fs::symlink("x", copy.path().join(format!("l{n:02}"))).unwrap();
+        }
+        let Links::Found { paths, more } = links_in(copy.path(), LINKS_WALK_MOST) else {
+            panic!("found none");
+        };
+        assert_eq!(paths.len(), 10);
+        assert!(more);
+    }
+
+    #[test]
+    fn a_search_that_cannot_read_the_copy_whole_never_says_none() {
+        let copy = tempfile::tempdir().unwrap();
+        for n in 0..5 {
+            std::fs::create_dir_all(copy.path().join(format!("d{n}/e"))).unwrap();
+        }
+        assert!(matches!(links_in(copy.path(), 4), Links::Unread(_)));
+        assert!(matches!(
+            links_in(&copy.path().join("not-there"), LINKS_WALK_MOST),
+            Links::Unread(_)
+        ));
+    }
+
+    #[test]
+    fn links_refuse_a_remove_in_their_own_words_and_none_refuse_nothing() {
+        assert_eq!(links_refusal(4, "C:/c/T-4", &Links::None), None);
+        let found = Links::Found {
+            paths: vec!["node_modules/linked-out".to_owned(), "out".to_owned()],
+            more: true,
+        };
+        let no = links_refusal(4, "C:/c/T-4", &found).unwrap();
+        assert_eq!(no.kind, "copy-holds-links");
+        assert_eq!(
+            no.words,
+            "T-4's copy holds links or junctions (node_modules/linked-out, out, …); on Windows, git can follow them and delete what they point to. Delete them in C:/c/T-4, then remove the copy. Nothing was removed"
+        );
+        let unread =
+            links_refusal(4, "C:/c/T-4", &Links::Unread("an entry could not be read")).unwrap();
+        assert_eq!(unread.kind, "folder-unread");
+        assert_eq!(
+            unread.words,
+            "T-4's copy could not be searched whole for links or junctions (an entry could not be read); on Windows, git can follow them and delete what they point to. Nothing was removed"
+        );
+    }
 
     #[test]
     fn a_status_is_read_record_by_record_ignored_ones_too() {

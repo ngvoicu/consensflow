@@ -923,3 +923,198 @@ fn with_no_copy_row_the_list_is_empty_and_no_git_runs() {
     assert!(context.copies.asked.borrow().is_empty());
     let _ = git_in;
 }
+
+/// A junction below an ignored folder that leads out of the copy. Git 2.52.0.windows.1's unforced
+/// `worktree remove` followed one and deleted what it led to (T-2672): so a copy with any link or
+/// junction in it is not removable, and its Remove refuses with every byte, in the copy and
+/// where the junction leads, as it was.
+#[cfg(windows)]
+#[test]
+fn a_junction_under_an_ignored_folder_refuses_the_remove_and_nothing_anywhere_is_deleted() {
+    let world = world();
+    let (number, copy, folder) = world.accepted();
+    let outside = tempfile::tempdir().unwrap();
+    write(outside.path(), "sentinel.txt", "keep me\n");
+    write(outside.path(), "deep/also.txt", "keep me too\n");
+    write(&folder, "node_modules/pkg/index.js", "x\n");
+    let link = folder.join("node_modules").join("linked-out");
+    let made = std::process::Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .arg(&link)
+        .arg(outside.path())
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    assert!(link.join("sentinel.txt").exists(), "the junction leads out");
+    let words = format!(
+        "T-{number}'s copy holds links or junctions (node_modules/linked-out); on Windows, git can follow them and delete what they point to. Delete them in {}, then remove the copy. Nothing was removed",
+        folder.display()
+    );
+    let look = world.look(copy.id).unwrap();
+    assert!(!look.removable);
+    assert!(
+        look.because
+            .iter()
+            .any(|because| because.kind == "copy-holds-links" && because.words == words),
+        "{:?}",
+        look.because
+    );
+    let inside = bytes(&outside.path().to_path_buf());
+    let before = whole(&world, &folder);
+    let removed = world.remove(copy.id);
+    eprintln!(
+        "junction removal: {removed:?}; git {}",
+        git(&world.repo, &["--version"])
+    );
+    assert_eq!(
+        std::fs::read_to_string(outside.path().join("sentinel.txt"))
+            .ok()
+            .as_deref(),
+        Some("keep me\n"),
+        "DATA LOSS: what the junction led to was deleted"
+    );
+    assert_eq!(
+        std::fs::read_to_string(outside.path().join("deep/also.txt"))
+            .ok()
+            .as_deref(),
+        Some("keep me too\n"),
+        "DATA LOSS: what the junction led to was deleted"
+    );
+    assert_eq!(bytes(&outside.path().to_path_buf()), inside);
+    assert_eq!(refused(removed), ("copy-holds-links".to_owned(), words));
+    assert_eq!(
+        whole(&world, &folder),
+        before,
+        "every byte of the copy as it was"
+    );
+    assert_eq!(world.busy(copy.id), None);
+    assert!(world.removed_at(copy.id).is_none());
+    // The junction deleted by hand, as the words say: then it goes.
+    std::fs::remove_dir(&link).unwrap();
+    world.remove(copy.id).unwrap();
+    assert!(!folder.exists());
+    assert_eq!(
+        std::fs::read_to_string(outside.path().join("sentinel.txt")).unwrap(),
+        "keep me\n"
+    );
+    world.context.close();
+}
+
+/// A junction inside a build folder being freed is deleted as itself: what it leads to stays.
+#[cfg(windows)]
+#[test]
+fn a_junction_inside_a_build_folder_is_freed_as_itself_and_what_it_leads_to_stays() {
+    let world = world();
+    world
+        .context
+        .ledger
+        .borrow_mut()
+        .set_build_folders(world.project.id, &["node_modules".into()])
+        .unwrap();
+    let (number, _, folder) = world.working();
+    let handle = world.session(number);
+    let outside = tempfile::tempdir().unwrap();
+    write(outside.path(), "sentinel.txt", "keep me\n");
+    write(&folder, "node_modules/pkg/index.js", "x\n");
+    let made = std::process::Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .arg(folder.join("node_modules").join("linked-out"))
+        .arg(outside.path())
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    world
+        .context
+        .ledger
+        .borrow_mut()
+        .cancel_task(world.project.id, number, "chief")
+        .unwrap();
+    world.end_window(&handle);
+    world.pass();
+    eprintln!(
+        "build freeing: node_modules there = {}",
+        folder.join("node_modules").exists()
+    );
+    assert_eq!(
+        std::fs::read_to_string(outside.path().join("sentinel.txt"))
+            .ok()
+            .as_deref(),
+        Some("keep me\n"),
+        "DATA LOSS: freeing a build folder deleted what a junction in it led to"
+    );
+    assert!(!folder.join("node_modules").exists(), "freed");
+    world.context.close();
+}
+
+/// A program whose working folder is the copy holds it on Windows: Remove refuses `copy-held`
+/// before anything is deleted, and takes it once the program is gone.
+#[cfg(windows)]
+#[test]
+fn a_program_working_in_the_copy_refuses_its_remove_on_windows() {
+    let world = world();
+    let (number, copy, folder) = world.accepted();
+    let mut held = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-Command", "Start-Sleep -Seconds 60"])
+        .current_dir(&folder)
+        .spawn()
+        .unwrap();
+    let before = whole(&world, &folder);
+    let refusal = refused(world.remove(copy.id));
+    held.kill().unwrap();
+    held.wait().unwrap();
+    assert_eq!(
+        refusal,
+        (
+            "copy-held".to_owned(),
+            format!(
+                "a program is working in {}: close it, then remove T-{number}'s copy. Nothing was removed",
+                folder.display()
+            )
+        )
+    );
+    assert_eq!(whole(&world, &folder), before);
+    assert_eq!(world.busy(copy.id), None);
+    world.remove(copy.id).unwrap();
+    assert!(!folder.exists());
+    world.context.close();
+}
+
+/// A file held open, unshared, in an ignored folder: git removes what it can. The answer says
+/// what is left, or git's refusal; the branch stays either way.
+#[cfg(windows)]
+#[test]
+fn a_file_held_open_in_an_ignored_folder_is_what_a_removal_leaves() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let world = world();
+    let (_, copy, folder) = world.accepted();
+    write(&folder, "node_modules/held.bin", "x\n");
+    write(&folder, "node_modules/free.js", "x\n");
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(folder.join("node_modules/held.bin"))
+        .unwrap();
+    let branch = copy.branch.clone().unwrap();
+    let removed = world.remove(copy.id);
+    drop(held);
+    eprintln!("held-file removal: {removed:?}");
+    match removed {
+        Ok(removed) => {
+            let left = removed.left.expect("what is left is said");
+            assert!(
+                left.first.contains(&"node_modules/held.bin".to_owned()),
+                "{left:?}"
+            );
+            assert!(!folder.join("node_modules/free.js").exists());
+            assert!(world.removed_at(copy.id).is_some());
+        }
+        Err(error) => {
+            assert_eq!(error.refusal().code, "git-refused", "{error}");
+            assert!(world.removed_at(copy.id).is_none());
+        }
+    }
+    assert!(!git(&world.repo, &["rev-parse", &format!("refs/heads/{branch}")]).is_empty());
+    assert_eq!(world.busy(copy.id), None);
+    world.context.close();
+}

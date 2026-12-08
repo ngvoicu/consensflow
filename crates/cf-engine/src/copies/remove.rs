@@ -190,10 +190,12 @@ impl Dispatcher {
                 .collect::<Vec<_>>()
         };
         // 4 to 8.
-        let seen = match see(git, &main, row, true).await {
+        let mut seen = match see(git, &main, row, true).await {
             Ok(seen) => seen,
             Err(failed) => return Err(self.removal_refused(n, unread(n), &failed.0)),
         };
+        // 8b: on Windows, git can follow a link or junction and delete what it leads to.
+        seen.links = self.links_of(row, &seen).await;
         if let Some(first) = refusals(row, &open, &seen).into_iter().next() {
             return Err(first.refused());
         }
