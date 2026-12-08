@@ -1,0 +1,132 @@
+# Leads step 10c (T-2661, `[LEAD-18]`): a coordinator's removal, the window's retirement. The
+# engine holds the coordinator's record alone, asks the ledger first whether it would refuse,
+# closes the window (settling what was on its way), then writes the removal once; a window the
+# host keeps refuses it with nothing written; a launch asked for before it opens nothing of the
+# one who left. Its inheritors' role news leaves out what their summaries said. The page's
+# `coordinator.leaving` reads and wakes nothing, and `coordinator.remove` takes a handover only
+# of its shape. Each plant is a silent wrong answer the test it names was written for.
+#
+# Every name holds `leads removal engine`, so `cargo xtask plants daemon "leads removal engine"`
+# runs them.
+
+[run]
+removal-engine = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "coordinator_removal::"]
+removal-news = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "role_news::roster::"]
+removal-page = ["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "page::tests::removal::"]
+
+[[plant]]
+name = "leads removal engine: two removals of one coordinator are not held apart"
+meant = "two_removals_of_one_coordinator_at_once_retire_it_once_and_the_second_is_refused_as_removed"
+runs = ["removal-engine"]
+[[plant.edit]]
+file = "crates/cf-engine/src/removal.rs"
+find = "        let removed = self.exclusive(&record, work).await.await?;\n"
+replace = "        let removed = work.await?;\n"
+
+[[plant]]
+name = "leads removal engine: a request the write would refuse closes the window first"
+meant = "a_request_the_write_would_refuse_closes_no_window_and_writes_nothing"
+runs = ["removal-engine"]
+[[plant.edit]]
+file = "crates/cf-ledger/src/removal.rs"
+find = "    let (left, _, _) = resolve(store, project, who, handover)?;\n    crate::handover::require_work_settled(store, project, &left)\n"
+replace = "    let _ = (store, project, who, handover);\n    Ok(())\n"
+
+[[plant]]
+name = "leads removal engine: a window the host keeps is removed all the same"
+meant = "a_window_the_host_will_not_close_refuses_the_removal_and_nothing_of_it_is_written"
+runs = ["removal-engine"]
+[[plant.edit]]
+file = "crates/cf-engine/src/removal.rs"
+find = "                match this.close_own(&held, &pane).await {\n"
+replace = "                match this.close_own(&held, &pane).await.map(|_| true) {\n"
+
+[[plant]]
+name = "leads removal engine: a paste on its way into a window the host keeps is given back"
+meant = "a_paste_on_its_way_into_a_window_the_host_keeps_stays_there_and_is_given_back_only_once_it_closes"
+runs = ["removal-engine"]
+[[plant.edit]]
+file = "crates/cf-engine/src/removal.rs"
+find = "                    Ok(false) => {\n                        held.delivery.borrow_mut().delivering = delivering;\n"
+replace = "                    Ok(false) => {\n                        if let Some(delivering) = delivering {\n                            this.give_back(delivering.message, \"@lead-1 was removed before it arrived\")?;\n                        }\n"
+
+[[plant]]
+name = "leads removal engine: a closed window's token is never revoked"
+meant = "a_lead_s_open_window_closes_first_then_one_write_hands_over_and_its_mail_goes_in_once_to_the_inheritor"
+runs = ["removal-engine", "removal-page"]
+[[plant.edit]]
+file = "crates/cf-engine/src/windows.rs"
+find = "        *record.privacy.borrow_mut() = PrivacyPart::default();\n        if let Some(token) = token {\n            self.seams.credentials.revoke(&token);\n        }\n"
+replace = "        *record.privacy.borrow_mut() = PrivacyPart::default();\n        let _ = token;\n"
+
+[[plant]]
+name = "leads removal engine: a launch prepared for one removed meanwhile opens its window"
+meant = "a_launch_asked_for_before_the_removal_opens_no_window_of_the_one_who_left_and_hands_it_nothing"
+runs = ["removal-engine"]
+[[plant.edit]]
+file = "crates/cf-engine/src/windows.rs"
+find = "        if !self.still_in_project(participant) {\n            if let Some(delivering) = delivering {\n"
+replace = "        if participant.id < 0 {\n            if let Some(delivering) = delivering {\n"
+
+[[plant]]
+name = "leads removal engine: a window opened for one removed meanwhile is kept and handed over"
+meant = "a_launch_asked_for_before_the_removal_opens_no_window_of_the_one_who_left_and_hands_it_nothing"
+runs = ["removal-engine"]
+[[plant.edit]]
+file = "crates/cf-engine/src/windows.rs"
+find = "        let handed_on = !self.still_in_project(participant)\n            || (!self"
+replace = "        let handed_on = participant.id < 0\n            || (!self"
+
+[[plant]]
+name = "leads removal engine: an inheritor whose summary waits is told the removal again"
+meant = "a_summary_still_waiting_at_the_inheritor_s_rest_leaves_the_removal_out_of_its_role_s_news"
+runs = ["removal-news"]
+[[plant.edit]]
+file = "crates/cf-engine/src/role_news.rs"
+find = "            if summary.state == SummaryState::Lost {\n"
+replace = "            if summary.state != SummaryState::Received {\n"
+
+[[plant]]
+name = "leads removal engine: a lost summary leaves the removal untold"
+meant = "a_lost_summary_leaves_the_removal_to_the_role_s_news"
+runs = ["removal-news"]
+[[plant.edit]]
+file = "crates/cf-engine/src/role_news.rs"
+find = "            if summary.state == SummaryState::Lost {\n"
+replace = "            if summary.state == SummaryState::Lost && summary.left < 0 {\n"
+
+[[plant]]
+name = "leads removal engine: a removed chief's summary hides a chief added since"
+meant = "a_chief_removed_then_one_added_the_summary_tells_its_inheritor_and_the_new_chief_is_news_to_every_lead"
+runs = ["removal-news"]
+[[plant.edit]]
+file = "crates/cf-engine/src/role_news.rs"
+find = "                if told.chief == Some(summary.left) {\n"
+replace = "                if told.chief.is_some() || summary.left > 0 {\n"
+
+[[plant]]
+name = "leads removal engine: coordinator.leaving wakes the dispatcher"
+meant = "coordinator_leaving_reads_what_would_be_handed_over_and_wakes_nothing"
+runs = ["removal-page"]
+[[plant.edit]]
+file = "crates/cf-proto/src/page.rs"
+find = "                | Self::CopiesBecause\n                | Self::CoordinatorLeaving\n"
+replace = "                | Self::CopiesBecause\n"
+
+[[plant]]
+name = "leads removal engine: a handover's unknown part is let through"
+meant = "coordinator_remove_takes_a_handover_only_of_its_shape_and_a_refusal_writes_nothing"
+runs = ["removal-page"]
+[[plant.edit]]
+file = "crates/cf-daemon/src/page/leads.rs"
+find = '''        .find(|key| !["features", "rest"].contains(&key.as_str()))'''
+replace = '''        .find(|key| key.is_empty())'''
+
+[[plant]]
+name = "leads removal engine: a feature is named by a number with a leading zero"
+meant = "coordinator_remove_takes_a_handover_only_of_its_shape_and_a_refusal_writes_nothing"
+runs = ["removal-page"]
+[[plant.edit]]
+file = "crates/cf-daemon/src/page/leads.rs"
+find = "                        && !digits.starts_with('0')\n"
+replace = "                        && !digits.starts_with('x')\n"

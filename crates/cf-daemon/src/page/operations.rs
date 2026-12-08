@@ -51,6 +51,9 @@ pub(super) async fn serve(page: &Page, operation: PageOperation, body: Value) ->
         PageOperation::ChiefAdd => leads::add_chief(page, body).await,
         PageOperation::FeatureReopen => tasks::send_back(page, body).await,
         PageOperation::QuestionAnswer => messages::answer(page, body).await,
+        // Removing a coordinator, its handover (leads step 10c).
+        PageOperation::CoordinatorLeaving => leads::leaving(page, body).await,
+        PageOperation::CoordinatorRemove => leads::remove(page, body).await,
         // The sessions' windows.
         PageOperation::SessionOpen => sessions::open(page, body).await,
         PageOperation::SessionHide => sessions::hide(page, body).await,

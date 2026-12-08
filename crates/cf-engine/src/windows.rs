@@ -1272,14 +1272,22 @@ impl Dispatcher {
         let first_id = delivering.as_ref().map(|first| first.message);
         // Not wanted for another reason (a Close, a move) is the exit's to settle, which gives
         // the message back; one handed on is cancelled already and has nothing to give back.
-        let handed_on = !self.launch_still_wanted(record, participant, first_id)
-            && first_id.is_some_and(|message| !self.first_message_held(participant, message));
+        // One removed meanwhile (leads step 10c) is handed nothing, and its window closes.
+        let handed_on = !self.still_in_project(participant)
+            || (!self.launch_still_wanted(record, participant, first_id)
+                && first_id.is_some_and(|message| !self.first_message_held(participant, message)));
         {
             let mut delivery = record.delivery.borrow_mut();
             delivery.delivering = if handed_on { None } else { delivering };
             delivery.prelude = if handed_on { None } else { prelude };
         }
         if handed_on {
+            // Its first message, if it is still on its way here (a move that came between its
+            // pick and its begin), is given back rather than left on its way to no window; one
+            // cancelled or moved already is no longer on its way, and nothing is done.
+            if let Some(message) = first_id {
+                self.give_back(message, "its window was not wanted as it opened")?;
+            }
             self.retire(record).await?;
             self.changed();
             return Ok(());
@@ -1740,6 +1748,16 @@ impl Dispatcher {
         if self.forgotten(record) {
             return Ok(true);
         }
+        // Removed while its launch was prepared (leads step 10c): no window of it opens.
+        if !self.still_in_project(participant) {
+            if let Some(delivering) = delivering {
+                self.give_back(
+                    delivering.message,
+                    "its participant left before its window opened",
+                )?;
+            }
+            return Ok(true);
+        }
         if !self.in_open_project(participant.project_id)? {
             if let Some(delivering) = delivering {
                 self.give_back(
@@ -2031,7 +2049,10 @@ impl Dispatcher {
     /// Whether a launch of `participant`'s window is still wanted, which is the one question
     /// every step of it asks, a step of the adapter's, the window's open and the first message
     /// going in: its record is not forgotten, no move of its task waits for it, its project is
-    /// open, and the first message it was to give is still held for it ([`first_message_held`]).
+    /// open, its participant is still in it, and the first message it was to give is still held
+    /// for it and still its own ([`first_message_held`]): a coordinator removed while its launch
+    /// waited opens no window, and its message, addressed to its inheritor, goes in once, there
+    /// (leads step 10c).
     pub(crate) fn launch_still_wanted(
         &self,
         record: &Rc<Record>,
@@ -2041,7 +2062,21 @@ impl Dispatcher {
         !self.forgotten(record)
             && record.window.borrow().moving == 0
             && self.in_open_project(participant.project_id).unwrap_or(true)
+            && self.still_in_project(participant)
             && first.is_none_or(|message| self.first_message_held(participant, message))
+    }
+
+    /// Whether `participant` is still in its project: not removed, its project not deleted. A
+    /// ledger that cannot be read keeps it.
+    fn still_in_project(&self, participant: &ParticipantView) -> bool {
+        match self.seams.ledger.borrow().project(participant.project_id) {
+            Ok(Some(project)) => project
+                .participants
+                .iter()
+                .any(|p| p.id == participant.id && p.left_at.is_none()),
+            Ok(None) => false,
+            Err(_) => true,
+        }
     }
 
     /// Whether the message a launch was to give first still stands for `participant`: not
@@ -2057,6 +2092,11 @@ impl Dispatcher {
             return false;
         };
         if ["cancelled", "failed"].contains(&found.state.as_str()) {
+            return false;
+        }
+        // Addressed again to another since the launch was asked for (a removal's inheritor):
+        // it is that one's to be given.
+        if found.recipient_id != participant.id {
             return false;
         }
         // Only what starts or goes on with the task's work for this member is judged by the

@@ -255,3 +255,56 @@ async fn the_heir_reads_a_removed_chiefs_question_and_a_new_chief_reads_none_of_
         "its asker"
     );
 }
+
+/// Leads step 10c: a removed chief's window acts no longer. Its token, revoked or still held, is
+/// refused 401 once its removal is written (the participant it names left the project); a chief
+/// added after it is a participant of its own, `@chief`, whose token is its own.
+#[tokio::test]
+async fn a_removed_chiefs_window_token_is_refused_and_a_chief_added_after_it_has_its_own() {
+    let mut w = world();
+    assert_eq!(lead(&mut w, "the site"), "lead-1");
+    let case = into_case(w);
+    let (c, p) = (&case.c, case.p);
+    let chief = id(c, p, "chief");
+    let old = token(c, p, "chief");
+    let whoami = |credential: &str| req(Method::GET, "/api/whoami", credential, None);
+    assert_eq!(caller_of(c, &whoami(&old)).unwrap().participant.id, chief);
+    let removed = c
+        .ledger
+        .borrow_mut()
+        .remove_coordinator(p, chief, &cf_ledger::Handover::default())
+        .unwrap();
+    assert_eq!(removed.who.handle, "chief-1");
+    let refused = caller_of(c, &whoami(&old)).unwrap_err().answer();
+    assert_eq!(refused.status, 401, "held, the old token is refused");
+    c.credentials.revoke(&old);
+    assert_eq!(
+        caller_of(c, &whoami(&old)).unwrap_err().answer().status,
+        401
+    );
+    let added = c
+        .ledger
+        .borrow_mut()
+        .add_chief(
+            p,
+            &NewChief {
+                harness: "claude-code".into(),
+                model: None,
+                effort: None,
+                model_name: None,
+            },
+            None,
+        )
+        .unwrap();
+    assert_ne!(added.id, chief);
+    let new = c.credentials.issue(p, added.id).unwrap();
+    let caller = caller_of(c, &whoami(&new)).unwrap();
+    assert_eq!(
+        (caller.participant.id, caller.participant.handle.as_str()),
+        (added.id, "chief")
+    );
+    assert_eq!(
+        caller_of(c, &whoami(&old)).unwrap_err().answer().status,
+        401
+    );
+}

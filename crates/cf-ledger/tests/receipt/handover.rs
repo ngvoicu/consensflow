@@ -1286,6 +1286,38 @@ fn a_removed_chiefs_summary_names_it_chief() {
         .is_empty());
 }
 
+/// Leads step 10c: the summaries are read on every idle look at a coordinator (role news), so
+/// they are read from the handovers and the participants alone, never by a search of the
+/// events: with every `coordinator.removed` event gone, each still names who left as it was.
+#[test]
+fn the_summaries_name_who_left_without_reading_the_events() {
+    let mut w = world();
+    let lead = a_lead(&mut w);
+    let other = a_lead(&mut w);
+    let (chief, gone) = (id(&w, "chief"), id(&w, &other));
+    retire(&mut w, &other, &[], &lead);
+    retire(&mut w, "chief", &[], &lead);
+    w.ledger
+        .sqlite()
+        .execute("DELETE FROM event WHERE kind = 'coordinator.removed'", [])
+        .unwrap();
+    let heir = id(&w, &lead);
+    let told: Vec<(i64, String, bool)> = w
+        .ledger
+        .summaries_for(w.project, heir)
+        .unwrap()
+        .into_iter()
+        .map(|summary| (summary.left, summary.handle, summary.was_chief))
+        .collect();
+    assert_eq!(
+        told,
+        vec![
+            (gone, other.clone(), false),
+            (chief, "chief".to_owned(), true)
+        ]
+    );
+}
+
 /// R10a (blocker 10): a member an older build named as a removed chief's handle (`chief-2`, legal
 /// before schema 54) leaves that name when edited, and when it left and rejoins. Red on
 /// ae733b358: an edit kept its own name, and a rejoin took its old one back.

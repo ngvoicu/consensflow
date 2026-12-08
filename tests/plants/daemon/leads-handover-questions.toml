@@ -319,7 +319,7 @@ meant = "a_removed_chiefs_summary_names_it_chief"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "handover::"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/handover.rs"
-find = "                handle: then.unwrap_or(row.handle),\n"
+find = "                handle: if was_chief {\n                    \"chief\".to_owned()\n                } else {\n                    row.handle\n                },\n"
 replace = "                handle: row.handle,\n"
 
 [[plant]]

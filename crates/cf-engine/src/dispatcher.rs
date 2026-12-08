@@ -487,7 +487,7 @@ impl Dispatcher {
 
     /// Participants that left are forgotten at once, quota marks and all; a
     /// window one still has closes once its step in progress is over.
-    async fn forget(self: &Rc<Self>, participants: &[i64]) -> Result<(), EngineError> {
+    pub(crate) async fn forget(self: &Rc<Self>, participants: &[i64]) -> Result<(), EngineError> {
         let mut leaving = Vec::new();
         for id in participants {
             let Some(record) = self.take_record(*id) else {

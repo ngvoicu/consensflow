@@ -52,6 +52,20 @@ impl Ledger {
         crate::removal::leaving(&self.store, project, who)
     }
 
+    /// Whether removing coordinator `who` of `project` as `handover` asks would be refused, read
+    /// only: the write's own refusals (`last-coordinator`, `lead-removed`, `not-a-coordinator`,
+    /// `unknown-inheritor`, `not-its-feature`, and `handover-broken` for a landing or an accept
+    /// of its still under way), all but its window's transport, which only the window's close
+    /// settles. The engine asks it before it closes the window (step 10c).
+    pub fn check_removal(
+        &self,
+        project: i64,
+        who: i64,
+        handover: &crate::Handover,
+    ) -> Result<(), LedgerError> {
+        crate::removal::check(&self.store, project, who, handover)
+    }
+
     /// Removes coordinator `who` of `project` in one write: its questions, its work and its
     /// other mail to the inheritors `handover` names (a line left out takes the default), one
     /// summary to each, then its retirement. Its window is closed and settled by now (the

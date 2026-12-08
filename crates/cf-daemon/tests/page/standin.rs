@@ -292,6 +292,15 @@ impl Engine for Standin {
         unreachable!("Making a lead is not part of the recorded page traces")
     }
 
+    fn remove_coordinator(
+        &self,
+        _: i64,
+        _: i64,
+        _: cf_ledger::Handover,
+    ) -> Work<'_, Result<cf_ledger::Removed, EngineError>> {
+        unreachable!("Removing a coordinator is not part of the recorded page traces")
+    }
+
     fn open_project(
         &self,
         request: NewProject,
