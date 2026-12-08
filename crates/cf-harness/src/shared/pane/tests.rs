@@ -50,6 +50,7 @@ fn go(read_empty: Option<Evidence>, clear_first: Option<&'static [u8]>) -> Paste
         },
         read_empty,
         clear_first,
+        enter_needs_echo: false,
     }
 }
 
@@ -220,4 +221,40 @@ fn a_paste_says_the_look_it_was_licensed_by_and_a_wait_writes_nothing() {
         &PasteLicence::Wait(crate::contract::Held::Unsent),
     )));
     assert!(sent.refused && host.asked.borrow().is_empty());
+}
+
+/// The field that asks the host for no Enter without an echo goes only where the licence says so
+/// (its window asks, and its look's host said it knows the field), and nothing else changes.
+#[test]
+fn a_paste_asks_for_its_echo_only_where_its_licence_says_so() {
+    let asked = |enter_needs_echo: bool| {
+        let host = AnsweringHost::new(|_| Ok(json!({"ok": true, "admitted": true})));
+        let licence = match go(None, None) {
+            PasteLicence::Go {
+                at,
+                read_empty,
+                clear_first,
+                ..
+            } => PasteLicence::Go {
+                at,
+                read_empty,
+                clear_first,
+                enter_needs_echo,
+            },
+            wait => wait,
+        };
+        finished(Box::pin(write_paste(&host, &pane(), "hello", &licence)));
+        let body = host.asked.borrow()[0].1.clone();
+        body
+    };
+    let asking = asked(true);
+    assert_eq!(asking["enterNeedsEcho"], json!(true));
+    let mut plain = asking.clone();
+    plain.as_object_mut().unwrap().remove("enterNeedsEcho");
+    assert_eq!(
+        asked(false),
+        plain,
+        "the request of a paste that does not ask is today's"
+    );
+    assert!(plain.get("clearFirst").is_none());
 }

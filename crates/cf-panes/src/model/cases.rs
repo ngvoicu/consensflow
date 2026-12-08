@@ -1227,7 +1227,7 @@ fn t2255_a_screen_that_never_holds_still_keeps_the_paste_until_ctrl_u() {
             world.program.lock().unwrap().print_line(1, "09:59:59");
             settled(&world);
             let look = world.look().expect("a look");
-            let licence = licence_paste(&look, harness, BoxState::default(), &[3]);
+            let licence = licence_paste(&look, harness, BoxState::default(), Some(&[3]));
             ticking(&world, 8);
             let before = world.program.lock().unwrap().taken.len();
             let held_pasted = world.program.lock().unwrap().held.len();

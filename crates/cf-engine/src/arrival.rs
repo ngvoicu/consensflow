@@ -681,7 +681,7 @@ impl Dispatcher {
                 return Ok(false);
             };
             ledger
-                .copied_items_since(participant, &marker_of(message), &begun)?
+                .copied_items_since(participant, Some(&marker_of(message)), &begun)?
                 .into_iter()
                 .find(|(item, _)| !own(item))
         };
@@ -1450,6 +1450,7 @@ impl Dispatcher {
                     since,
                     unquiet_since: None,
                     unquiet_last: None,
+                    unentered: None,
                 });
                 return Ok(());
             }

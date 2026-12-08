@@ -311,12 +311,12 @@ runs = ["oc-model", "oc-walks"]
 [[plant.edit]]
 file = "crates/cf-panes/src/arbiter.rs"
 find = '''
-            let current = output.counts().current();
-            if overdue || current {'''
+                let (read, _, current) = output.counts().sample();
+                if overdue || current {'''
 replace = '''
-            let _ = &output;
-            let current = false;
-            if true || overdue {'''
+                let _ = &output;
+                let (read, current) = (read_admitted, false);
+                if true || overdue {'''
 
 [[plant]]
 name = "output clock: the read is made outside the gate"
@@ -391,11 +391,12 @@ replace = '''            let held = since < self.pending_cap_ms() && output.coun
 [[plant.edit]]
 file = "crates/cf-panes/src/arbiter.rs"
 find = '''
-            let current = output.counts().current();
-            if overdue || current {'''
+                let (read, _, current) = output.counts().sample();
+                if overdue || current {'''
 replace = '''
-            let current = !output.counts().pending();
-            if overdue || current {'''
+                let (read, _, _) = output.counts().sample();
+                let current = !output.counts().pending();
+                if overdue || current {'''
 
 [[plant]]
 name = "output clock: the first Enter never goes while the terminal holds bytes"

@@ -300,7 +300,7 @@ impl Adapter for MuseAdapter {
     /// Pasted, and its box cleared with Control-C ([`CLEAR_INPUT`]).
     fn input(&self) -> Input {
         Input::Pasted {
-            clear: &CLEAR_INPUT,
+            clear: Some(&CLEAR_INPUT),
         }
     }
 

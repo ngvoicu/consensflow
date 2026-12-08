@@ -51,7 +51,7 @@ pub use shared::launch_files::{
 };
 pub use shared::look::{
     after_wait, licence_enter, licence_paste, AfterWait, At, BoxReading, BoxState, EnterFor,
-    EnterLicence, Look, NoLook, PasteLicence, NO_LOOK, SCREEN_QUIET_FOR_ENTER_MS,
+    EnterLicence, Look, NoLook, PasteLicence, Unentered, NO_LOOK, SCREEN_QUIET_FOR_ENTER_MS,
 };
 pub use shared::off_thread::OVER as CALLED_OFF;
 pub use shared::off_thread::{called_off, late_step, launch_wanted, while_wanted};

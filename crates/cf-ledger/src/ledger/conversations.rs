@@ -236,12 +236,12 @@ impl Ledger {
     }
 
     /// Every item of the participant's current conversation it was given that
-    /// contains `text`, first copied at `since` or after ([`Ledger::now`]), in
-    /// order: its id and its words.
+    /// contains `text` (any, where none is named), first copied at `since` or after
+    /// ([`Ledger::now`]), in order: its id and its words.
     pub fn copied_items_since(
         &self,
         participant_id: i64,
-        text: &str,
+        text: Option<&str>,
         since: &str,
     ) -> Result<Vec<(String, String)>, LedgerError> {
         conversations::copied_items_since(&self.store, participant_id, text, since)

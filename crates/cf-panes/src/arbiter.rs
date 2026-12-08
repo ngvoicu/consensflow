@@ -27,7 +27,7 @@ use state::{
 };
 pub(crate) use timing::Clock;
 pub(crate) use timing::Waiting;
-use timing::{millis_since, WallClock, PENDING_GRACE_MS};
+use timing::{millis_since, WallClock, PENDING_GRACE_MS, UNECHOED_LOOK_MS};
 pub use timing::{EnterTiming, OutputClock, OutputCount};
 #[cfg(test)]
 pub(crate) use timing::{AFTER_LOADS, BETWEEN_LOADS};
@@ -76,6 +76,11 @@ pub struct Paste<'a> {
     pub read_empty: Option<ReadEmpty>,
     /// The key that empties the box, written with the body.
     pub clear_first: Option<&'a [u8]>,
+    /// The paste gets no Enter where the window draws nothing of it (`enterNeedsEcho`): its wait
+    /// goes on past the cap for an echo, and the Enter's gate refuses
+    /// ([`ArbiterError::Unechoed`]) where, at its end, the window printed nothing since the
+    /// paste's admission, is current, and its screen was looked at and is as it was then.
+    pub enter_needs_echo: bool,
 }
 
 /// A screen the host kept at one of the person's keys: what a look gives a reader, and whether
@@ -133,6 +138,9 @@ pub enum ArbiterError {
     /// the caller looks again.
     LookAgain(Why),
     InvalidBody(SanitizeError),
+    /// The paste went in and no Enter was written: it asked for its echo, and the window drew
+    /// nothing of it ([`Paste::enter_needs_echo`]). Nothing of it was sent.
+    Unechoed,
     /// The write itself failed, once begun: some of the input may have
     /// reached the pane.
     Pane(PaneError),
@@ -147,6 +155,10 @@ impl fmt::Display for ArbiterError {
             Self::InputFailed => write!(formatter, "pane input is failed until restart"),
             Self::Unsent => write!(formatter, "the human has unsent text in the window"),
             Self::LookAgain(why) => write!(formatter, "{}", why.cause()),
+            Self::Unechoed => write!(
+                formatter,
+                "the window drew nothing of the paste: no Enter was written"
+            ),
             Self::InvalidBody(error) => write!(formatter, "invalid paste body: {error}"),
             Self::Pane(error) => error.fmt(formatter),
             Self::LockPoisoned => write!(formatter, "input arbiter lock is poisoned"),
@@ -226,6 +238,9 @@ struct Admitted {
     read: u64,
     /// What the screen showed of its box at admission.
     seen: Option<Seen>,
+    /// The paste asks for its echo, came with a look, and the pane has a screen: the Enter's gate
+    /// may withhold its Enter ([`Paste::enter_needs_echo`]).
+    asks: bool,
 }
 
 /// What the Enter's gate saw when it let the Enter go.
@@ -611,7 +626,7 @@ impl InputArbiter {
                 .map(|(at, timing)| (at, timing, Arc::clone(&state.output)))
         };
         if let Some((at, timing, output)) = pasted {
-            timing.wait(self.clock.as_ref(), &output, at);
+            timing.wait(self.clock.as_ref(), &output, at, None);
         }
         Ok(())
     }
@@ -709,45 +724,83 @@ impl InputArbiter {
             enter,
             read: read_admitted,
             seen: seen_admitted,
+            asks,
         } = admitted;
         // The Enter's wait begins once the paste itself is written. It goes once the window's
         // output is drawn, and is looked at again with the pane's writer held, where it is
         // written: a read that came while it waited for the writer holds it back too, up to the
         // same cap.
         let at = self.clock.now();
-        let waited = enter.wait(self.clock.as_ref(), &output, at);
+        let waited = enter.wait(
+            self.clock.as_ref(),
+            &output,
+            at,
+            asks.then_some(read_admitted),
+        );
         let mut seen_enter = None;
         let mut went = None;
         let mut held_from = None;
         let mut held_ms = 0;
-        let written = writer.write_gated(pane, b"\r", &mut |_screening| {
-            let now = self.clock.now();
-            let overdue = millis_since(now, at) >= enter.pending_cap_ms();
-            let current = output.counts().current();
-            if overdue || current {
-                if let Some(from) = held_from.take() {
-                    held_ms += millis_since(now, from);
+        // When the gate of a paste that asks first found the screen's lock held.
+        let mut look_from: Option<Instant> = None;
+        let written = loop {
+            let mut look_again = false;
+            let written = writer.write_gated(pane, b"\r", &mut |_screening| {
+                let now = self.clock.now();
+                let overdue = millis_since(now, at) >= enter.pending_cap_ms();
+                let (read, _, current) = output.counts().sample();
+                if overdue || current {
+                    if let Some(from) = held_from.take() {
+                        held_ms += millis_since(now, from);
+                    }
+                    // The screen at the Enter, looked at here where the Enter is decided, and
+                    // never waited for (the pane table's lock or the screen's may be held by a
+                    // spawn, a feed or a snapshot): a window not current has no look, so an
+                    // overdue Enter reports none.
+                    seen_enter = None;
+                    if current {
+                        writer.try_with_screen(pane, &mut |screen| {
+                            seen_enter = Some(screen.seen());
+                        });
+                    }
+                    // A paste that asks gets no Enter where, at this one moment with the writer
+                    // held, the window printed nothing since its admission, is current, and its
+                    // screen is the one it was then. A screen that cannot be looked at is asked
+                    // again, a while; everything else is uncertain and gets its Enter.
+                    if asks && current && read == read_admitted {
+                        match seen_enter {
+                            Some(seen) if Some(seen) == seen_admitted => {
+                                return Gate::Refuse(ArbiterError::Unechoed);
+                            }
+                            Some(_) => {}
+                            None => {
+                                let from = *look_from.get_or_insert(now);
+                                if millis_since(now, from) < UNECHOED_LOOK_MS {
+                                    look_again = true;
+                                    return Gate::Refuse(ArbiterError::Busy);
+                                }
+                            }
+                        }
+                    }
+                    went = Some(EnterWent {
+                        at: now,
+                        read,
+                        quiet_ms: output.quiet_ms(now),
+                        overdue: !current,
+                    });
+                    Gate::Go
+                } else {
+                    held_from.get_or_insert(now);
+                    Gate::Wait
                 }
-                // The screen at the Enter, looked at here where the Enter is decided, and
-                // never waited for (the pane table's lock or the screen's may be held by a
-                // spawn, a feed or a snapshot): a window not current has no look, so an
-                // overdue Enter reports none.
-                seen_enter = None;
-                if current {
-                    writer.try_with_screen(pane, &mut |screen| seen_enter = Some(screen.seen()));
-                }
-                went = Some(EnterWent {
-                    at: now,
-                    read: output.counts().read_bytes(),
-                    quiet_ms: output.quiet_ms(now),
-                    overdue: !current,
-                });
-                Gate::Go
-            } else {
-                held_from.get_or_insert(now);
-                Gate::Wait
+            });
+            if !look_again {
+                break written;
             }
-        });
+            // The writer is let go while the screen is waited for.
+            self.clock.rest(std::time::Duration::from_millis(5));
+        };
+        let unechoed = matches!(written, Err(Gated::Refused(ArbiterError::Unechoed)));
         // A paste is answered as it went: a lock poisoned meanwhile fails the
         // pane's next admission, never what this paste already wrote.
         self.paste_ended(&state, true);
@@ -766,7 +819,9 @@ impl InputArbiter {
         };
         let report = PasteReport {
             bytes: bytes.len() as u64,
-            enter: if went.overdue {
+            enter: if unechoed {
+                EnterReason::Unechoed
+            } else if went.overdue {
                 EnterReason::Overdue
             } else {
                 waited.reason
@@ -816,6 +871,7 @@ impl InputArbiter {
                 at: None,
                 read_empty,
                 clear_first: None,
+                enter_needs_echo: false,
             },
         )
         .map(|_| ())
@@ -838,6 +894,7 @@ impl InputArbiter {
                 at: None,
                 read_empty: None,
                 clear_first: None,
+                enter_needs_echo: false,
             },
         )
     }
@@ -900,6 +957,7 @@ impl InputArbiter {
             enter: self.enter.for_delivery(state.silent_paste, body),
             read: state.output.counts().read_bytes(),
             seen,
+            asks: paste.enter_needs_echo && paste.at.is_some() && seen.is_some(),
         });
         Gate::Go
     }

@@ -35,6 +35,7 @@ pub(crate) async fn write_paste(
         at,
         read_empty,
         clear_first,
+        enter_needs_echo,
     } = licence
     else {
         return not_admitted();
@@ -55,6 +56,10 @@ pub(crate) async fn write_paste(
     if let Some(keys) = clear_first {
         // The key is one control byte; the body of a request is text.
         request["clearFirst"] = json!(String::from_utf8_lossy(keys));
+    }
+    // Only where the look said its host knows it: an older host refuses a field it does not know.
+    if *enter_needs_echo {
+        request["enterNeedsEcho"] = json!(true);
     }
     answer(host, "pane.write_paste", request).await
 }

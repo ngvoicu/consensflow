@@ -269,7 +269,7 @@ fn unsent(question: &Value) -> Result<Value, String> {
         return Ok(json!("nolook"));
     };
     Ok(
-        match crate::licence_paste(&look, harness, crate::BoxState::default(), &[]) {
+        match crate::licence_paste(&look, harness, crate::BoxState::default(), None) {
             crate::PasteLicence::Go {
                 at,
                 read_empty: Some(by),

@@ -133,10 +133,10 @@ fn an_agy_worker_whose_box_is_drawn_late_is_pasted_its_task_once_it_is_there() -
     Ok(())
 }
 
-/// An agy that stops reading for 2.5 s as its first input comes (T-2591): the paste's Enter goes at
-/// the host's cap, the window printed nothing, and the message arrives all the same once it reads
-/// on. The report says so, and says that is no proof of loss: the answer is one `delivery.handed`
-/// event whose paste holds `cap` and no print, and the task is done.
+/// An agy that stops reading for 2.5 s as its first input comes (T-2591): its paste asks for its
+/// echo (T-2649), so the host waits past its cap, within its grace, for the window to draw it; it
+/// does once it reads on, and the Enter goes on that echo. The answer is one `delivery.handed`
+/// event whose paste holds `echo` and its first print after 2 s, and the task is done.
 #[test]
 fn an_agy_worker_stopped_for_two_seconds_and_a_half_still_gets_its_task_and_the_report_says_cap(
 ) -> Outcome {
@@ -172,9 +172,9 @@ fn an_agy_worker_stopped_for_two_seconds_and_a_half_still_gets_its_task_and_the_
         .collect();
     assert!(!handed.is_empty(), "{events:?}");
     let paste = &handed[0]["data"]["paste"];
-    assert_eq!(paste["enter"], json!("cap"), "{paste}");
-    assert_eq!(paste["printed"], json!(0), "{paste}");
-    assert_eq!(paste["firstPrintMs"], serde_json::Value::Null, "{paste}");
+    assert_eq!(paste["enter"], json!("echo"), "{paste}");
+    assert!(paste["printed"].as_u64().unwrap() > 0, "{paste}");
+    assert!(paste["firstPrintMs"].as_u64().unwrap() >= 2_000, "{paste}");
     assert!(paste["waitedMs"].as_u64().unwrap() >= 2_000, "{paste}");
     rig.close()?;
     Ok(())
@@ -355,6 +355,162 @@ fn an_agy_chief_closed_and_resumed_takes_its_note_and_runs_its_command_in_its_wo
     assert!(task.to_string().contains("AGY_AFTER"), "{task}");
     let transcripts = agy_transcripts(&rig);
     no_opening_in(&transcripts, 2);
+    rig.close()?;
+    Ok(())
+}
+
+/// The USER_INPUT steps of `transcripts` that hold every one of `words`.
+fn inputs_with(transcripts: &BTreeMap<PathBuf, String>, words: &[&str]) -> usize {
+    transcripts
+        .values()
+        .flat_map(|text| text.lines())
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|step| step["type"] == "USER_INPUT")
+        .filter(|step| {
+            let content = step["content"].as_str().unwrap_or_default();
+            words.iter().all(|word| content.contains(word))
+        })
+        .count()
+}
+
+/// The field's loss (T-2630, m-22710): agy deaf for a while after its turn's `Stop`, so the paste
+/// of the worker's result lands in nothing and nothing of it is drawn. The host writes no Enter;
+/// the result goes back to its queue and is pasted again once the window takes input, and is in the
+/// chief's conversation once.
+#[test]
+fn an_agy_chief_deaf_after_its_stop_gets_the_result_pasted_again_and_once() -> Outcome {
+    let rig = Rig::start(
+        config()
+            .agy(FAKE_AGY)
+            .var("FAKE_AGY_DEAF_AFTER_STOP_MS", "6000"),
+    )?;
+    rig.stand_ins(&json!({
+        "schemaVersion": 1,
+        "agents": [
+            { "id": "chief", "kind": "agy", "model": "gpt-oss-120b-medium" },
+            { "id": "claude-worker", "kind": "claude-code", "model": "fake", "workTier": "standard" },
+        ],
+    }))?;
+    let project = Project::open(&rig, "chief", json!({}))?;
+    project.add_member("claude-worker")?;
+    // The chief's turn outlasts the worker's, so the result waits for the chief's Stop.
+    rig.tell(
+        project.id(),
+        "RUN: cf task add --tier standard \"Reply with exactly: AGY_DEAF_DONE\"\nSLEEP 12",
+    )?;
+    rig.wait_for("the worker to answer T-1", secs(120), || {
+        Ok(matches!(
+            project.task(1)?["state"].as_str(),
+            Some("done" | "accepted" | "failed" | "paused")
+        ))
+    })?;
+    rig.wait_for("the chief to be given the result", secs(120), || {
+        Ok(inputs_with(
+            &agy_transcripts(&rig),
+            &["[ConsensFlow m-", "AGY_DEAF_DONE"],
+        ) >= 1)
+    })?;
+    // Past any further paste it could have had.
+    std::thread::sleep(secs(12));
+    let transcripts = agy_transcripts(&rig);
+    assert_eq!(
+        inputs_with(&transcripts, &["[ConsensFlow m-", "AGY_DEAF_DONE"]),
+        1,
+        "{transcripts:?}\n{}",
+        rig.log()
+    );
+    // The first paste got no Enter, and its message went back to its queue for it.
+    let events = rig.events();
+    assert!(
+        events
+            .iter()
+            .any(|event| event["kind"] == "delivery.retried"
+                && event.to_string().contains("its paste got no Enter")),
+        "the first paste got none: {events:?}"
+    );
+    rig.close()?;
+    Ok(())
+}
+
+/// An agy stopped for 6 s as its first paste begins, past the host's wait for the paste's echo:
+/// no Enter is written, and once it draws the paste the window is held for the person. Their Enter
+/// sends it: it is in the worker's conversation once, and the task is done.
+///
+/// The host withholds the Enter only on a look at the screen as the paste went in and at its
+/// Enter; where the pane's screen could not be looked at then (a loaded machine), the Enter goes as
+/// before, and its report says so (`boxChanged` none). Any other way it went fails the case.
+#[test]
+fn an_agy_worker_stopped_for_six_seconds_is_held_for_the_person_whose_enter_sends_it_once(
+) -> Outcome {
+    let rig = Rig::start(
+        config()
+            .agy(FAKE_AGY)
+            .var("FAKE_AGY_STALL_PASTE_MS", "6000"),
+    )?;
+    roster(&rig)?;
+    let project = Project::open(&rig, "chief", json!({}))?;
+    project.add_member("agy-worker")?;
+    rig.tell(
+        project.id(),
+        "DISPATCH --tier standard Reply with exactly: AGY_SIX",
+    )?;
+    let answered = || -> cf_e2e::Result<bool> {
+        Ok(matches!(
+            project.task(1)?["state"].as_str(),
+            Some("done" | "accepted" | "failed" | "paused")
+        ))
+    };
+    // The worker's lane, held for the person in the board's words (cut short, as a lane's are).
+    let mut pane = Value::Null;
+    rig.wait_for("the worker to be held for the person", secs(120), || {
+        let board = project.board()?;
+        let held = board["lanes"].as_array().and_then(|lanes| {
+            lanes.iter().find(|lane| {
+                lane["activity"]["reason"].as_str().is_some_and(|said| {
+                    said.starts_with(
+                        "ConsensFlow pasted a message into this window and pressed no Enter",
+                    )
+                })
+            })
+        });
+        if let Some(lane) = held {
+            pane = lane["pane"].clone();
+        }
+        Ok(held.is_some() || answered()?)
+    })?;
+    if pane.is_null() {
+        // The Enter went: only where the screen could not be looked at.
+        let events = rig.events();
+        let handed: Vec<_> = events
+            .iter()
+            .filter(|event| {
+                event["kind"] == "delivery.handed" && event["data"]["paste"].is_object()
+            })
+            .collect();
+        assert!(!handed.is_empty(), "{events:?}");
+        let paste = &handed[0]["data"]["paste"];
+        assert_eq!(
+            paste["boxChanged"],
+            Value::Null,
+            "an Enter with a look: {paste}"
+        );
+    } else {
+        rig.types(&pane, b"\r")?;
+    }
+    rig.wait_for("the agy worker to answer T-1", secs(120), answered)?;
+    let task = project.task(1)?;
+    assert!(
+        matches!(task["state"].as_str(), Some("done" | "accepted")),
+        "T-1: {task}\n{}\n{}",
+        rig.log(),
+        rig.failure_report()
+    );
+    let transcripts = agy_transcripts(&rig);
+    assert_eq!(
+        inputs_with(&transcripts, &["task from @chief", "AGY_SIX"]),
+        1,
+        "{transcripts:?}"
+    );
     rig.close()?;
     Ok(())
 }

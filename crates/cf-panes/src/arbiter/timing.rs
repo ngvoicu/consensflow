@@ -290,7 +290,7 @@ impl EnterTiming {
     /// [`EnterTiming::wait`] on the wall clock, for a test of another module of this crate.
     #[cfg(test)]
     pub(crate) fn wait_released(&self, output: &OutputClock, pasted: Instant) {
-        self.wait(&WallClock, output, pasted);
+        self.wait(&WallClock, output, pasted, None);
     }
 
     /// [`EnterTiming::wait`] on a test's own clock, for a test of another module of this crate.
@@ -301,7 +301,7 @@ impl EnterTiming {
         output: &OutputClock,
         pasted: Instant,
     ) {
-        self.wait(clock, output, pasted);
+        self.wait(clock, output, pasted, None);
     }
 
     /// A fixed wait, whatever the window prints.
@@ -353,12 +353,15 @@ impl EnterTiming {
     /// window has taken it in already. The Enter does not go while the pane is not current
     /// ([`OutputCount::sample`]), up to the cap and [`PENDING_GRACE_MS`] more: a window that
     /// prints without pause for longer than that gets its Enter at the end of it, as it did
-    /// before the counts (the cap is a limit, `.specs`).
+    /// before the counts (the cap is a limit, `.specs`). A paste that asks for its echo gives its
+    /// window's output count at admission (`echo_from`): where the window printed nothing from
+    /// then to the cap, its echo is waited for to the same end, and goes by the echo's rule.
     pub(super) fn wait(
         &self,
         clock: &dyn Clock,
         output: &OutputClock,
         pasted: Instant,
+        echo_from: Option<u64>,
     ) -> EnterWait {
         let read_start = output.counts().read_bytes();
         let mut waited = EnterWait {
@@ -368,6 +371,8 @@ impl EnterTiming {
             read_start,
         };
         let mut held_since: Option<Instant> = None;
+        // Whether the wait goes on past the cap for an echo: decided once, at the cap.
+        let mut past_the_cap: Option<bool> = None;
         loop {
             // One look at the time for both numbers: the paste's age and the quiet are of the
             // same moment, however long the thread was kept from running between them.
@@ -393,10 +398,15 @@ impl EnterTiming {
             // The cap first, as before the report: where the cap and the echo's quiet come at the
             // same look, it is the cap that sent the Enter.
             if since >= self.most_ms {
-                if since >= self.pending_cap_ms() && !output.counts().current() {
-                    waited.reason = EnterReason::Overdue;
+                let silent = *past_the_cap.get_or_insert_with(|| {
+                    echo_from.is_some_and(|admitted| output.counts().read_bytes() == admitted)
+                });
+                if !silent || since >= self.pending_cap_ms() {
+                    if since >= self.pending_cap_ms() && !output.counts().current() {
+                        waited.reason = EnterReason::Overdue;
+                    }
+                    return waited;
                 }
-                return waited;
             }
             if since >= self.least_ms && echoed.is_some_and(|quiet| quiet >= self.quiet_ms) {
                 waited.reason = EnterReason::Echo;
@@ -415,3 +425,7 @@ impl EnterTiming {
 /// How long past its cap a paste's Enter waits for a window that still has output not drawn:
 /// less than the five seconds an adapter allows a paste beyond its harness's cap.
 pub(super) const PENDING_GRACE_MS: u64 = 3_000;
+
+/// How long the Enter's gate of a paste that asked for its echo asks again for a look at a screen
+/// whose lock is held, before the Enter goes as it would have without the ask.
+pub(super) const UNECHOED_LOOK_MS: u64 = 250;

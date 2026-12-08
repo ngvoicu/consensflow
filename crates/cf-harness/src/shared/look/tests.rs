@@ -61,7 +61,7 @@ fn a_box_with_no_words_and_no_keys_goes_with_the_look_it_was_read_on() {
         &look(&snapshot("", false, None)),
         Harness::Claude,
         BoxState::default(),
-        CLEAR,
+        Some(CLEAR),
     );
     assert_eq!(
         licence,
@@ -72,6 +72,7 @@ fn a_box_with_no_words_and_no_keys_goes_with_the_look_it_was_read_on() {
             },
             read_empty: None,
             clear_first: None,
+            enter_needs_echo: false,
         }
     );
 }
@@ -83,13 +84,13 @@ fn a_box_with_no_words_and_no_keys_goes_with_the_look_it_was_read_on() {
 fn a_box_that_holds_the_humans_draft_waits_whatever_the_counts_say_after() {
     let held = look(&snapshot("my unsent draft", true, Some(30_000)));
     assert_eq!(
-        licence_paste(&held, Harness::Claude, BoxState::default(), CLEAR),
+        licence_paste(&held, Harness::Claude, BoxState::default(), Some(CLEAR)),
         PasteLicence::Wait(Held::Unsent)
     );
     // The host counts no key and the box holds words all the same: still wait.
     let held = look(&snapshot("my unsent draft", false, None));
     assert_eq!(
-        licence_paste(&held, Harness::Claude, BoxState::default(), CLEAR),
+        licence_paste(&held, Harness::Claude, BoxState::default(), Some(CLEAR)),
         PasteLicence::Wait(Held::Unsent)
     );
 }
@@ -120,7 +121,7 @@ fn over_count(unsent_at: Value) -> Look {
 }
 
 fn paste_on(look: &Look) -> PasteLicence {
-    licence_paste(look, Harness::Claude, BoxState::default(), CLEAR)
+    licence_paste(look, Harness::Claude, BoxState::default(), Some(CLEAR))
 }
 
 fn goes_on(look: &Look) -> Option<Evidence> {
@@ -368,7 +369,7 @@ fn a_key_younger_than_a_second_waits_for_the_screen_to_catch_up() {
     for unsent in [true, false] {
         let young = look(&snapshot("", unsent, Some(400)));
         assert!(matches!(
-            licence_paste(&young, Harness::Claude, BoxState::default(), CLEAR),
+            licence_paste(&young, Harness::Claude, BoxState::default(), Some(CLEAR)),
             PasteLicence::Wait(_)
         ));
     }
@@ -383,7 +384,7 @@ fn a_paste_on_its_way_waits() {
             &look(&on_its_way),
             Harness::Claude,
             BoxState::default(),
-            CLEAR
+            Some(CLEAR)
         ),
         PasteLicence::Wait(Held::Because(_))
     ));
@@ -397,14 +398,15 @@ fn a_stale_paste_is_cleared_first_only_from_a_box_that_holds_it() {
         stale_paste: true,
         put_back_by_our_stop: true,
         typed_at_put_back: None,
+        ..BoxState::default()
     };
     let holds = look(&snapshot("/compact", false, None));
-    match licence_paste(&holds, Harness::Claude, stale, CLEAR) {
+    match licence_paste(&holds, Harness::Claude, stale.clone(), Some(CLEAR)) {
         PasteLicence::Go { clear_first, .. } => assert_eq!(clear_first, Some(CLEAR)),
         other => panic!("{other:?}"),
     }
     let empty = look(&snapshot("", false, None));
-    match licence_paste(&empty, Harness::Claude, stale, CLEAR) {
+    match licence_paste(&empty, Harness::Claude, stale.clone(), Some(CLEAR)) {
         PasteLicence::Go { clear_first, .. } => assert_eq!(clear_first, None, "an empty box"),
         other => panic!("{other:?}"),
     }
@@ -413,7 +415,7 @@ fn a_stale_paste_is_cleared_first_only_from_a_box_that_holds_it() {
     let mut unread = snapshot("", false, None);
     unread["bottom"] = json!(["⏺ 4"]);
     unread["typed"] = json!(0);
-    match licence_paste(&look(&unread), Harness::Claude, stale, CLEAR) {
+    match licence_paste(&look(&unread), Harness::Claude, stale.clone(), Some(CLEAR)) {
         PasteLicence::Go {
             clear_first,
             read_empty,
@@ -440,11 +442,12 @@ fn a_box_that_does_not_read_with_our_words_in_it_holds_once_a_key_of_the_persons
         stale_paste: true,
         put_back_by_our_stop: true,
         typed_at_put_back: None,
+        ..BoxState::default()
     };
     let mut unread = snapshot("", false, None);
     unread["bottom"] = json!(["⏺ 4"]);
     // `typed` is 4 here: the person pressed keys, none left unsent.
-    match licence_paste(&look(&unread), Harness::Claude, stale, CLEAR) {
+    match licence_paste(&look(&unread), Harness::Claude, stale.clone(), Some(CLEAR)) {
         PasteLicence::Wait(Held::ForHuman(words)) => {
             assert!(!words.contains("typed"), "{words}");
             assert!(!words.contains("press Enter"), "{words}");
@@ -458,7 +461,7 @@ fn a_box_that_does_not_read_with_our_words_in_it_holds_once_a_key_of_the_persons
     unsent["bottom"] = json!(["⏺ 4"]);
     unsent["typed"] = json!(0);
     assert_eq!(
-        licence_paste(&look(&unsent), Harness::Claude, stale, CLEAR),
+        licence_paste(&look(&unsent), Harness::Claude, stale, Some(CLEAR)),
         PasteLicence::Wait(Held::Unsent)
     );
     // A stale paste that was not put back by our own stop (a `/compact` the human's cancel left,
@@ -475,8 +478,9 @@ fn a_box_that_does_not_read_with_our_words_in_it_holds_once_a_key_of_the_persons
                 stale_paste: true,
                 put_back_by_our_stop: false,
                 typed_at_put_back: None,
+                ..BoxState::default()
             },
-            CLEAR
+            Some(CLEAR)
         ),
         PasteLicence::Wait(Held::Unsent)
     );
@@ -485,7 +489,12 @@ fn a_box_that_does_not_read_with_our_words_in_it_holds_once_a_key_of_the_persons
     unread["bottom"] = json!(["⏺ 4"]);
     unread["typed"] = json!(0);
     assert!(matches!(
-        licence_paste(&look(&unread), Harness::Claude, BoxState::default(), CLEAR),
+        licence_paste(
+            &look(&unread),
+            Harness::Claude,
+            BoxState::default(),
+            Some(CLEAR)
+        ),
         PasteLicence::Go {
             clear_first: None,
             ..
@@ -594,10 +603,11 @@ fn a_put_back_in_a_box_that_reads_is_not_cleared_after_a_key_of_the_persons_sinc
         stale_paste: true,
         put_back_by_our_stop: true,
         typed_at_put_back,
+        ..BoxState::default()
     };
     let recalled = look(&snapshot("my own earlier words", false, None));
     assert_eq!(recalled.at().typed, 4);
-    match licence_paste(&recalled, Harness::Claude, stopped(Some(3)), CLEAR) {
+    match licence_paste(&recalled, Harness::Claude, stopped(Some(3)), Some(CLEAR)) {
         PasteLicence::Wait(Held::ForHuman(words)) => {
             assert!(
                 !words.contains("press Enter") && !words.contains("typed"),
@@ -606,13 +616,245 @@ fn a_put_back_in_a_box_that_reads_is_not_cleared_after_a_key_of_the_persons_sinc
         }
         other => panic!("{other:?}"),
     }
-    match licence_paste(&recalled, Harness::Claude, stopped(Some(4)), CLEAR) {
+    match licence_paste(&recalled, Harness::Claude, stopped(Some(4)), Some(CLEAR)) {
         PasteLicence::Go { clear_first, .. } => assert_eq!(clear_first, Some(CLEAR)),
         other => panic!("{other:?}"),
     }
     // Not kept (no look saw the put-back yet): as before.
-    match licence_paste(&recalled, Harness::Claude, stopped(None), CLEAR) {
+    match licence_paste(&recalled, Harness::Claude, stopped(None), Some(CLEAR)) {
         PasteLicence::Go { clear_first, .. } => assert_eq!(clear_first, Some(CLEAR)),
         other => panic!("{other:?}"),
     }
+}
+
+/// A look whose host says it withholds the Enter of a paste that gets no echo.
+fn asking(answer: Value) -> Look {
+    let mut answer = answer;
+    answer["enterNeedsEcho"] = json!(true);
+    look(&answer)
+}
+
+/// The mark of a paste that got no Enter, licensed by `at`.
+fn unentered(at: At, out: bool) -> BoxState {
+    BoxState {
+        enter_needs_echo: true,
+        unentered: Some(Unentered { at, out }),
+        ..BoxState::default()
+    }
+}
+
+/// T-2649: a paste the window drew nothing of goes again on a screen as it was when it went in and
+/// with no key of the person's since, with nothing before it, asking again for its echo.
+#[test]
+fn an_unentered_paste_on_a_screen_as_it_was_is_licensed_again_with_no_key() {
+    let now = asking(snapshot("", false, None));
+    let licence = licence_paste(&now, Harness::Agy, unentered(now.at(), false), None);
+    assert_eq!(
+        licence,
+        PasteLicence::Go {
+            at: now.at(),
+            read_empty: None,
+            clear_first: None,
+            enter_needs_echo: true,
+        }
+    );
+    // A window whose harness names a key gets none either: the box is not read.
+    let licence = licence_paste(
+        &now,
+        Harness::Claude,
+        unentered(now.at(), false),
+        Some(CLEAR),
+    );
+    assert!(
+        matches!(
+            licence,
+            PasteLicence::Go {
+                clear_first: None,
+                ..
+            }
+        ),
+        "{licence:?}"
+    );
+}
+
+/// The screen changed since the paste that got no Enter: the box may hold it, so nothing is
+/// written and the window is held for the person, in the words that say what to do.
+#[test]
+fn a_screen_that_changed_since_holds_it_for_the_person() {
+    let mut then = snapshot("", false, None);
+    then["seen"] = json!("00000000000000bb");
+    let now = asking(snapshot("", false, None));
+    let licence = licence_paste(&now, Harness::Agy, unentered(look(&then).at(), false), None);
+    assert_eq!(
+        licence,
+        PasteLicence::Wait(Held::ForHuman(UNENTERED_CHANGED.to_owned()))
+    );
+}
+
+/// A key of the person's since (the host's count moved, whatever the screen): held for them.
+#[test]
+fn a_key_of_the_persons_since_holds_it_for_the_person() {
+    let mut then = snapshot("", false, None);
+    then["typed"] = json!(3);
+    let now = asking(snapshot("", false, None));
+    let licence = licence_paste(&now, Harness::Agy, unentered(look(&then).at(), false), None);
+    assert_eq!(
+        licence,
+        PasteLicence::Wait(Held::ForHuman(UNENTERED_CHANGED.to_owned()))
+    );
+}
+
+/// After the third paste in a row with no Enter the window is held for the person, on any look.
+#[test]
+fn the_third_unentered_paste_holds_the_window() {
+    let now = asking(snapshot("", false, None));
+    let licence = licence_paste(&now, Harness::Agy, unentered(now.at(), true), None);
+    assert_eq!(
+        licence,
+        PasteLicence::Wait(Held::ForHuman(UNENTERED_OUT.to_owned()))
+    );
+}
+
+/// A paste of ours left in the box of a window whose harness names no key that empties it is held
+/// for the person: no key goes, and no paste beside it.
+#[test]
+fn a_paste_of_ours_left_in_a_window_with_no_key_is_held_for_the_person() {
+    let stale = BoxState {
+        stale_paste: true,
+        ..BoxState::default()
+    };
+    let holds = look(&snapshot("old words", false, None));
+    assert_eq!(
+        licence_paste(&holds, Harness::Claude, stale.clone(), None),
+        PasteLicence::Wait(Held::ForHuman(PUT_BACK_UNREAD.to_owned()))
+    );
+    // A box read empty holds nothing of it: the paste goes, with no key.
+    let empty = look(&snapshot("", false, None));
+    assert!(matches!(
+        licence_paste(&empty, Harness::Claude, stale, None),
+        PasteLicence::Go {
+            clear_first: None,
+            ..
+        }
+    ));
+}
+
+/// agy names no key that empties its box: no licence of its window carries one, whatever the
+/// engine knows of the box and whatever a reader reads of it.
+#[test]
+fn no_licence_of_an_agy_window_carries_a_key() {
+    let then = look(&snapshot("", false, None)).at();
+    let mut states = Vec::new();
+    for stale_paste in [false, true] {
+        for put_back_by_our_stop in [false, true] {
+            for typed_at_put_back in [None, Some(0), Some(9)] {
+                for marked in [None, Some(false), Some(true)] {
+                    states.push(BoxState {
+                        stale_paste,
+                        put_back_by_our_stop,
+                        typed_at_put_back,
+                        enter_needs_echo: true,
+                        unentered: marked.map(|out| Unentered {
+                            at: then.clone(),
+                            out,
+                        }),
+                    });
+                }
+            }
+        }
+    }
+    let mut unread = snapshot("", false, None);
+    unread["bottom"] = json!(["no box here"]);
+    unread["cursor"] = Value::Null;
+    let mut untyped = snapshot("", false, None);
+    untyped["typed"] = json!(0);
+    let readings = [
+        snapshot("", false, None),
+        snapshot("words", false, None),
+        snapshot("words", true, Some(60_000)),
+        unread,
+        untyped,
+    ];
+    // agy's own input, as its adapter says it.
+    let env =
+        cf_base::env::Env::from_vars([("HOME", "/nowhere"), ("CONSENSFLOW_HOME", "/nowhere")]);
+    let fakes = crate::testing::Fakes::new(&env);
+    let agy = crate::agy::AgyAdapter::new(&fakes.services(&env, std::path::Path::new("")));
+    let crate::contract::Input::Pasted { clear } = crate::contract::Adapter::input(&agy) else {
+        panic!("agy takes pastes");
+    };
+    let mut goes = 0;
+    for reading in &readings {
+        for harness in [Harness::Agy, Harness::Claude] {
+            for state in &states {
+                let now = asking(reading.clone());
+                if let PasteLicence::Go { clear_first, .. } =
+                    licence_paste(&now, harness, state.clone(), clear)
+                {
+                    goes += 1;
+                    assert_eq!(clear_first, None, "{state:?} on {reading}");
+                }
+            }
+        }
+    }
+    assert!(goes > 0, "some looks license a paste");
+}
+
+/// A paste asks for no Enter without its echo only where its window asks and the look's host said
+/// it knows to (`enterNeedsEcho`): a host older than that refuses a field it does not know.
+#[test]
+fn the_field_goes_only_where_the_looks_host_said_it_knows_it() {
+    let asks = |window: bool, host: bool| {
+        let mut answer = snapshot("", false, None);
+        if host {
+            answer["enterNeedsEcho"] = json!(true);
+        }
+        let state = BoxState {
+            enter_needs_echo: window,
+            ..BoxState::default()
+        };
+        match licence_paste(&look(&answer), Harness::Agy, state, None) {
+            PasteLicence::Go {
+                enter_needs_echo, ..
+            } => enter_needs_echo,
+            PasteLicence::Wait(held) => panic!("{held:?}"),
+        }
+    };
+    assert!(asks(true, true));
+    assert!(!asks(true, false), "an older host");
+    assert!(!asks(false, true), "a window that does not ask");
+    assert!(!asks(false, false));
+}
+
+/// Of the six harnesses' windows only agy's asks: the trait's default says no, and agy's window
+/// is the one that says otherwise.
+#[test]
+fn of_the_six_windows_only_agys_asks_for_its_echo() {
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut saying = Vec::new();
+    let mut folders = vec![source.clone()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                // A window's own (no `pub`): the look's reading of its host is another thing.
+                if text.lines().any(|line| {
+                    line.trim_start()
+                        .starts_with("fn enter_needs_echo(&self) -> bool")
+                }) {
+                    saying.push(
+                        path.strip_prefix(&source)
+                            .unwrap()
+                            .to_string_lossy()
+                            .replace('\\', "/"),
+                    );
+                }
+            }
+        }
+    }
+    saying.sort();
+    assert_eq!(saying, ["agy/window.rs", "contract.rs"]);
 }

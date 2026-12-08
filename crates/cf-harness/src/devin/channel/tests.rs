@@ -35,6 +35,7 @@ fn go() -> PasteLicence {
         },
         read_empty: None,
         clear_first: None,
+        enter_needs_echo: false,
     }
 }
 

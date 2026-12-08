@@ -282,8 +282,8 @@ pub(crate) fn copied_items_with(
 }
 
 /// Every item ConsensFlow's copy of the participant's current conversation shows
-/// it was given that contains `text` and was first copied at `since` or after, in
-/// order: its id and its words. What the window was given from then on, never an
+/// it was given that contains `text` (any, where none is named) and was first copied at
+/// `since` or after, in order: its id and its words. What the window was given from then on, never an
 /// earlier copy of the same words, or a header quoted before (Calliope's review of
 /// 2026-10-21, round 12); which of them is a paste is the reader's to tell, as of
 /// [`copied_items_with`]. An item copied again as it was keeps the time it was
@@ -291,15 +291,15 @@ pub(crate) fn copied_items_with(
 pub(crate) fn copied_items_since(
     store: &Store,
     participant_id: i64,
-    text: &str,
+    text: Option<&str>,
     since: &str,
 ) -> Result<Vec<(String, String)>, LedgerError> {
     Ok(store
         .db
         .prepare(
             "SELECT t.item_id, t.text FROM transcript t JOIN conversation c ON c.id = t.conversation_id
-       WHERE c.participant_id = ? AND c.ended_at IS NULL AND t.role = 'user'
-         AND t.compaction = 0 AND instr(t.text, ?) > 0 AND t.copied_at >= ?
+       WHERE c.participant_id = ?1 AND c.ended_at IS NULL AND t.role = 'user'
+         AND t.compaction = 0 AND (?2 IS NULL OR instr(t.text, ?2) > 0) AND t.copied_at >= ?3
        ORDER BY t.seq",
         )?
         .query_map(params![participant_id, text, since], |row| {

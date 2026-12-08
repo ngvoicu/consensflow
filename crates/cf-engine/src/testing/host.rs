@@ -57,6 +57,9 @@ pub struct FakeHost {
     /// How a paste that went in is said to have gone (`paste` in the host's answer): a report
     /// as the pane host sends one.
     pub paste_report: RefCell<Option<Value>>,
+    /// How many of the next pastes the host writes with no Enter, the window having drawn nothing
+    /// of them: answered `unechoed` as the pane host answers a paste that asked for its echo.
+    pub unechoed_pastes: Cell<usize>,
     /// An open waits for this gate.
     pub hold: RefCell<Option<Gate>>,
     /// The window of this handle exits as the next open is answered: the
@@ -372,6 +375,8 @@ impl FakeHost {
             own(op, &body);
         }
         let drawn_asked = body.get("bottom").is_some();
+        // The brackets and the body, as the host counts a paste's bytes.
+        let paste_bytes = body["body"].as_str().map_or(0, str::len) + 12;
         self.requests.borrow_mut().push((op.to_owned(), body));
         let mut answer = Map::new();
         let refused = (op == "pane.input" && self.refuse_keys.get())
@@ -381,6 +386,19 @@ impl FakeHost {
             .flatten();
         let refused = refused || gated.is_some();
         let uncertain = op == "pane.write_paste" && self.uncertain_pastes.get();
+        let unechoed =
+            op == "pane.write_paste" && !refused && !uncertain && self.unechoed_pastes.get() > 0;
+        if unechoed {
+            self.unechoed_pastes.set(self.unechoed_pastes.get() - 1);
+            return json!({
+                "ok": false, "admitted": true, "error": "unechoed",
+                "cause": "the window drew nothing of the paste: no Enter was written",
+                "paste": {"bytes": paste_bytes, "enter": "unechoed", "entered": false, "waitedMs": 5003,
+                          "pendingMs": 0, "printedWhileWritten": 0, "printed": 0,
+                          "firstPrintMs": null, "quietMs": 5003, "boxChanged": false,
+                          "read": 1000},
+            });
+        }
         answer.insert("ok".to_owned(), json!(!refused && !uncertain));
         if op == "pane.write_paste" && refused {
             answer.insert("admitted".to_owned(), json!(false));

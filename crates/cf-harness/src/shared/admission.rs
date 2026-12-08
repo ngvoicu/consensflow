@@ -4,7 +4,7 @@
 //! own record decides rather than a blind second send.
 
 use cf_base::js;
-use cf_proto::panes::PasteReport;
+use cf_proto::panes::{EnterReason, PasteReport};
 use serde_json::Value;
 
 use crate::contract::Admission;
@@ -67,12 +67,25 @@ pub(crate) fn admission(sent: &Sent, refusal: &str, queued: bool) -> Admission {
             return Admission::LookAgain { reason };
         }
         Admission::Refused { reason }
+    } else if let Some(paste) = unentered(sent) {
+        Admission::Unentered { reason, paste }
     } else {
         Admission::Uncertain {
             reason,
             paste: sent.paste,
         }
     }
+}
+
+/// The report of a paste the host wrote with no Enter, the window having drawn nothing of it: only
+/// where its code says `unechoed` **and** its report says `enter: unechoed` and `entered: false`.
+/// Either without the other is uncertain: the Enter may have gone.
+fn unentered(sent: &Sent) -> Option<PasteReport> {
+    let paste = sent.paste?;
+    (sent.error.as_deref() == Some("unechoed")
+        && paste.enter == EnterReason::Unechoed
+        && !paste.entered)
+        .then_some(paste)
 }
 
 #[cfg(test)]

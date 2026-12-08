@@ -754,3 +754,46 @@ fn every_field_and_part_a_read_goes_through_is_charged_as_what_it_is() {
     let charged = usize::try_from(rows).expect("small");
     assert_eq!(read.scanned.fields, charged, "{:?}", read.scanned);
 }
+
+/// What the window was given since a time, with no words named (T-2649: a paste that got no
+/// Enter is lifted by any message given after it): every item copied since, in order; with words
+/// named, only the items that hold them; and nothing copied before the time.
+#[test]
+fn every_message_given_since_is_read_where_no_words_are_named() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let mut ledger = ledger_in(&dir);
+    let view = project(&mut ledger);
+    let chief = id_of(&view, "chief");
+    let conversation = ledger
+        .start_conversation(chief, "claude-code")
+        .expect("a conversation")
+        .id;
+    let given = vec![
+        json!({ "id": "u-1", "role": "user", "text": "[mark] ours" }),
+        json!({ "id": "a-1", "role": "assistant", "text": "an answer" }),
+        json!({ "id": "u-2", "role": "user", "text": "their own words" }),
+    ];
+    ledger
+        .copy_transcript(conversation, &given, 0)
+        .expect("copied");
+    let both = vec![
+        ("u-1".to_owned(), "[mark] ours".to_owned()),
+        ("u-2".to_owned(), "their own words".to_owned()),
+    ];
+    assert_eq!(
+        ledger.copied_items_since(chief, None, "").expect("read"),
+        both
+    );
+    assert_eq!(
+        ledger
+            .copied_items_since(chief, Some("[mark]"), "")
+            .expect("read"),
+        both[..1]
+    );
+    assert_eq!(
+        ledger
+            .copied_items_since(chief, None, "9999")
+            .expect("read"),
+        []
+    );
+}

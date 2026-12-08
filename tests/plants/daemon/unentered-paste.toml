@@ -1,0 +1,161 @@
+# A paste agy drew nothing of gets no Enter (T-2649): the pane host withholds the Enter of a paste
+# that asks for its echo where the window printed nothing and its screen is as it was; the adapter
+# reads that answer as a paste that got no Enter; the engine gives the message back and pastes it
+# again, with no key, only on the screen as it was, three times at the most; and agy names no key
+# that empties its box. Each plant takes one deciding line out, and the case named in `meant`
+# fails.
+#
+# Every name holds `unentered paste`: `npm run plants:daemon -- "unentered paste"` runs them all.
+
+[run]
+up-arbiter = ["cargo", "test", "--offline", "-p", "cf-panes", "--lib", "arbiter::tests::"]
+up-admission = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "shared::admission::tests::"]
+up-look = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "shared::look::tests::"]
+up-agy-adapter = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "agy::adapter::tests::"]
+up-given-back = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::an_unentered_paste_is_given_back"]
+up-three = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::three_unentered_pastes"]
+up-settle = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::the_paste_after_one_unentered"]
+
+[[plant]]
+name = "unentered paste: the gate always writes the Enter"
+meant = "a_paste_that_asks_for_its_echo_and_gets_none_gets_no_enter"
+runs = ["up-arbiter"]
+
+[[plant.edit]]
+file = "crates/cf-panes/src/arbiter.rs"
+find = '''                            Some(seen) if Some(seen) == seen_admitted => {
+                                return Gate::Refuse(ArbiterError::Unechoed);
+                            }'''
+replace = '''                            Some(seen) if Some(seen) == seen_admitted => {}'''
+
+[[plant]]
+name = "unentered paste: the gate withholds the Enter though the window printed"
+meant = "a_window_that_printed_anything_gets_its_enter_at_the_cap_as_before"
+runs = ["up-arbiter"]
+
+[[plant.edit]]
+file = "crates/cf-panes/src/arbiter.rs"
+find = '''                    if asks && current && read == read_admitted {'''
+replace = '''                    if asks && current {'''
+
+[[plant]]
+name = "unentered paste: the gate withholds the Enter with no look at the screen"
+meant = "a_screen_that_cannot_be_looked_at_gets_its_enter"
+runs = ["up-arbiter"]
+
+[[plant.edit]]
+file = "crates/cf-panes/src/arbiter.rs"
+find = '''                                if millis_since(now, from) < UNECHOED_LOOK_MS {
+                                    look_again = true;
+                                    return Gate::Refuse(ArbiterError::Busy);
+                                }'''
+replace = '''                                let _ = (from, &mut look_again);
+                                return Gate::Refuse(ArbiterError::Unechoed);'''
+
+[[plant]]
+name = "unentered paste: a silent window's Enter goes at the cap, with no wait for a late echo"
+meant = "an_echo_after_the_cap_within_the_grace_gets_its_enter"
+runs = ["up-arbiter"]
+
+[[plant.edit]]
+file = "crates/cf-panes/src/arbiter/timing.rs"
+find = '''                if !silent || since >= self.pending_cap_ms() {'''
+replace = '''                if silent || !silent || since >= self.pending_cap_ms() {'''
+
+[[plant]]
+name = "unentered paste: an unechoed answer is read as a paste admitted"
+meant = "an_unechoed_answer_is_unentered_and_either_half_alone_is_uncertain"
+runs = ["up-admission", "up-given-back"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/shared/admission.rs"
+find = '''        Admission::Unentered { reason, paste }'''
+replace = '''        let _ = reason;
+        Admission::Admitted {
+            queued: false,
+            paste: Some(paste),
+        }'''
+
+[[plant]]
+name = "unentered paste: a paste that got no Enter is noted handed over"
+meant = "an_unentered_paste_is_given_back_and_pasted_once_more_with_no_key"
+runs = ["up-given-back"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/deliveries.rs"
+find = '''                Ok(Admission::Admitted { .. } | Admission::Uncertain { .. })
+            )'''
+replace = '''                Ok(Admission::Admitted { .. } | Admission::Uncertain { .. } | Admission::Unentered { .. })
+            )'''
+
+[[plant]]
+name = "unentered paste: the second paste goes though the screen changed"
+meant = "a_screen_that_changed_since_holds_it_for_the_person"
+runs = ["up-look"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/shared/look.rs"
+find = '''        if look.at() != unentered.at {'''
+replace = '''        if look.at().typed != unentered.at.typed {'''
+
+[[plant]]
+name = "unentered paste: the second paste goes though a key of the person's came since"
+meant = "a_key_of_the_persons_since_holds_it_for_the_person"
+runs = ["up-look"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/shared/look.rs"
+find = '''        if look.at() != unentered.at {'''
+replace = '''        if look.at().seen != unentered.at.seen {'''
+
+[[plant]]
+name = "unentered paste: a window with no key is given a key all the same"
+meant = "a_paste_of_ours_left_in_a_window_with_no_key_is_held_for_the_person"
+runs = ["up-look"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/shared/look.rs"
+find = '''        let Some(clear) = clear else {
+            return PasteLicence::Wait(Held::ForHuman(PUT_BACK_UNREAD.to_owned()));
+        };'''
+replace = '''        let clear = clear.unwrap_or(&[0x15]);'''
+
+[[plant]]
+name = "unentered paste: agy names a key that empties its box"
+meant = "agy_names_no_key_that_empties_its_box"
+runs = ["up-agy-adapter"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/agy/adapter.rs"
+find = '''        Input::Pasted { clear: None }'''
+replace = '''        Input::Pasted { clear: Some(&[0x15]) }'''
+
+[[plant]]
+name = "unentered paste: there is no end to the pastes that get no Enter"
+meant = "three_unentered_pastes_hold_the_window_and_no_fourth_goes"
+runs = ["up-three"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/box_keys.rs"
+find = '''                out: unentered.tries >= UNENTERED_PASTES,'''
+replace = '''                out: unentered.tries >= UNENTERED_PASTES && false,'''
+
+[[plant]]
+name = "unentered paste: the field is sent to a host that did not say it knows it"
+meant = "the_field_goes_only_where_the_looks_host_said_it_knows_it"
+runs = ["up-look"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/shared/look.rs"
+find = '''    let enter_needs_echo = state.enter_needs_echo && look.enter_needs_echo();'''
+replace = '''    let enter_needs_echo = state.enter_needs_echo;'''
+
+[[plant]]
+name = "unentered paste: the next paste goes before the window had the settle to draw the last"
+meant = "the_paste_after_one_unentered_waits_the_settle_from_the_hosts_answer"
+runs = ["up-settle"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/box_keys.rs"
+find = '''                && self.now() - unentered.answered < limits.settle_ms'''
+replace = '''                && self.now() - unentered.answered < 0'''

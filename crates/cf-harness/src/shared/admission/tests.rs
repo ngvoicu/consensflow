@@ -19,6 +19,9 @@ fn written(admission: &Admission) -> Value {
             json!({ "admitted": false, "lookAgain": true, "reason": reason })
         }
         Admission::Uncertain { reason, .. } => json!({ "admitted": null, "reason": reason }),
+        Admission::Unentered { reason, .. } => {
+            json!({ "admitted": true, "unentered": true, "reason": reason })
+        }
     }
 }
 
@@ -156,4 +159,69 @@ fn reads_the_paste_report_of_a_host_and_none_of_an_older_one() {
     unknown["body"] = json!("x");
     let sent = Sent::from_reply(&json!({ "ok": true, "paste": unknown }));
     assert!(sent.ok && sent.paste.is_none());
+}
+
+/// The pane host's answer to a paste that went in with no Enter (T-2649), with `fields` changed.
+fn unechoed(paste: Value) -> Value {
+    json!({
+        "ok": false, "admitted": true, "error": "unechoed",
+        "cause": "the window drew nothing of the paste: no Enter was written",
+        "paste": paste,
+    })
+}
+
+fn unechoed_report(enter: &str, entered: bool) -> Value {
+    let mut report = json!({
+        "bytes": 7302, "enter": enter, "waitedMs": 5003, "pendingMs": 0,
+        "printedWhileWritten": 0, "printed": 0, "firstPrintMs": null, "quietMs": 5003,
+        "boxChanged": false, "read": 48213377,
+    });
+    if !entered {
+        report["entered"] = json!(false);
+    }
+    report
+}
+
+/// A paste that got no Enter is `Unentered` only where the host's code says `unechoed` and its
+/// report says `enter: unechoed` and `entered: false`: either without the other is uncertain, and
+/// held as a paste that may have gone.
+#[test]
+fn an_unechoed_answer_is_unentered_and_either_half_alone_is_uncertain() {
+    let read = |reply: Value| admission(&Sent::from_reply(&reply), "refused", false);
+    let reason = "the window drew nothing of the paste: no Enter was written".to_owned();
+    let report: PasteReport = serde_json::from_value(unechoed_report("unechoed", false)).unwrap();
+    assert_eq!(
+        read(unechoed(unechoed_report("unechoed", false))),
+        Admission::Unentered {
+            reason: reason.clone(),
+            paste: report,
+        }
+    );
+    // The code with no report, or with a report of an Enter that went or of another reason.
+    let uncertain = |paste: Option<Value>| {
+        let mut reply = unechoed(json!(null));
+        match paste {
+            Some(paste) => reply["paste"] = paste,
+            None => {
+                reply.as_object_mut().unwrap().remove("paste");
+            }
+        }
+        read(reply)
+    };
+    for paste in [
+        None,
+        Some(unechoed_report("unechoed", true)),
+        Some(unechoed_report("cap", false)),
+        Some(unechoed_report("cap", true)),
+    ] {
+        assert!(
+            matches!(uncertain(paste.clone()), Admission::Uncertain { .. }),
+            "{paste:?}"
+        );
+    }
+    // The report with another code: an Enter whose write failed is uncertain.
+    let mut failed = unechoed(unechoed_report("unechoed", false));
+    failed["error"] = json!("uncertain");
+    failed["admitted"] = json!(null);
+    assert!(matches!(read(failed), Admission::Uncertain { .. }));
 }
