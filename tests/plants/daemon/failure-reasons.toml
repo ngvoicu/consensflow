@@ -1055,9 +1055,9 @@ meant = "an_operations_work_is_small_where_it_is_made_its_steps_and_holds_on_the
 runs = ["engine-future-sizes"]
 
 [[plant.edit]]
-file = "crates/cf-engine/src/dispatcher.rs"
-find = "            Box::pin(this.perform_switch(&found, &chief, &held, to)).await?;"
-replace = "            this.perform_switch(&found, &chief, &held, to).await?;"
+file = "crates/cf-engine/src/chief_switch.rs"
+find = "        Box::pin(self.perform_switch(project, who, record, to)).await?;"
+replace = "        self.perform_switch(project, who, record, to).await?;"
 
 # A window that cannot be launched: the human hears that the chief could not start, and a task
 # given to a worker whose window cannot be launched fails and its requester hears why. Held by

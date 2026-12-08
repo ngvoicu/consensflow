@@ -669,11 +669,10 @@ fn cancel_seat_notes(store: &mut Store, heirs: &Heirs) -> Result<(), LedgerError
         .map(|(id, _)| id)
         .collect();
     for id in ids {
-        let Some(message) = store.message(id)? else {
-            continue;
-        };
-        if crate::handover::unseen(store, &message)? {
-            cancel(store, heirs.project_id, id, &why)?;
+        if let Some(message) = store.message(id)? {
+            if crate::handover::unseen(store, &message)? {
+                cancel(store, heirs.project_id, id, &why)?;
+            }
         }
     }
     Ok(())

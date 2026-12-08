@@ -154,10 +154,10 @@ find = "        .check_reader(project, number, &caller.participant.handle)?;\n"
 replace = "        .check_reader(project, number, if Asked::of(request.param(\"page\"), request.param(\"find\")).is_some() { \"human\" } else { &caller.participant.handle })?;\n"
 
 [[plant]]
-name = "leads rights: a lead reads the chief's history"
-meant = "a_lead_does_not_read_the_chief_s_history_and_nothing_is_written_down"
+name = "leads rights: a member reads a coordinator's history"
+meant = "a_lead_reads_its_own_history_and_the_chief_its_own_and_a_member_none"
 runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "routes::history"]]
 [[plant.edit]]
 file = "crates/cf-daemon/src/api/routes/history.rs"
-find = "    if !caller.participant.seat().is_chief() {\n"
-replace = "    if !caller.participant.seat().coordinates() {\n"
+find = "    if !caller.participant.seat().coordinates() {\n"
+replace = "    if false {\n"
