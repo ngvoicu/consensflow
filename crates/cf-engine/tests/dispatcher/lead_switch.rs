@@ -9,7 +9,7 @@
 use cf_engine::testing::Context;
 use cf_engine::SwitchTo;
 use cf_harness::records::Role;
-use cf_ledger::{NewLead, ParticipantView, LEAD_AFRESH};
+use cf_ledger::{NewLead, NewQuestion, ParticipantView, LEAD_AFRESH};
 use serde_json::Value;
 
 use crate::chiefs::{to, with_codex};
@@ -575,5 +575,109 @@ fn two_switches_at_once_go_one_after_the_other_and_end_on_the_second() {
         ),
         2
     );
+    context.close();
+}
+
+/// A lead whose window last ran on another model than its own (the card's `ranOn`, what the
+/// dialog opens on), switched back to its own model: its window closes and a fresh one opens on
+/// its own model with the note first. Red before: the pick was compared with its own model alone,
+/// nothing moved, and the page said it started afresh (T-2664).
+#[test]
+fn a_lead_that_ran_on_another_model_switched_back_to_its_own_opens_afresh_on_it() {
+    let (context, project, added) = with_a_lead();
+    let own = lead_now(&context, project);
+    context
+        .ledger
+        .borrow()
+        .sqlite()
+        .execute(
+            "UPDATE participant SET launched_model = 'claude-sonnet-5' WHERE id = ?",
+            [added.id],
+        )
+        .unwrap();
+    assert_eq!(
+        lead_now(&context, project).ran_on.as_deref(),
+        Some("claude-sonnet-5")
+    );
+    let before = launches(&context, "lead-1").len();
+    let after = last_message(&context);
+    let back = context
+        .switch_lead(
+            project,
+            added.id,
+            SwitchTo {
+                harness: "claude-code".into(),
+                model: own.model.clone().unwrap(),
+                effort: own.effort.clone(),
+                model_name: None,
+            },
+        )
+        .expect("switched back");
+    assert_eq!(back.ran_on, None);
+    passes(&context);
+    assert_eq!(killed(&context).len(), 1, "its window closed");
+    let fresh = launches(&context, "lead-1");
+    assert_eq!(fresh.len(), before + 1, "a fresh window");
+    let launch = fresh.last().unwrap();
+    assert!(launch["resume"].is_null());
+    assert_eq!(
+        launch["agent"]["model"],
+        own.model.clone().unwrap().as_str()
+    );
+    assert!(
+        mail_to(&context, project, "lead-1", after)
+            .iter()
+            .any(|body| body.starts_with(LEAD_AFRESH)),
+        "its note"
+    );
+    assert_eq!(
+        count(
+            &context,
+            "SELECT COUNT(*) FROM event WHERE kind = 'lead.switched'"
+        ),
+        1
+    );
+    context.close();
+}
+
+/// A lead switched while its project is suspended, with an older note and a question already
+/// waiting for it: at the Resume its fresh window is given the note that it started afresh first,
+/// and the older words after it. Red before: the oldest message went first, ahead of the note
+/// that says where its work is (T-2664).
+#[test]
+fn at_the_resume_after_a_suspended_switch_the_fresh_window_is_given_its_note_first() {
+    let (context, project, added) = with_a_lead();
+    context.close_project(project).unwrap();
+    passes(&context);
+    let older = context.note(project, "zeus", "lead-1", "An older note");
+    let question = context
+        .ledger
+        .borrow_mut()
+        .ask(
+            project,
+            &NewQuestion {
+                from: Some("chief".into()),
+                to: "lead-1".into(),
+                body: Some("Which port?".into()),
+                ..NewQuestion::default()
+            },
+        )
+        .unwrap();
+    context
+        .switch_lead(project, added.id, to("codex", "astraeus"))
+        .expect("switched closed");
+    let note = context
+        .ledger
+        .borrow()
+        .inbox(added.id, 10)
+        .unwrap()
+        .into_iter()
+        .find(|m| m.body.starts_with(LEAD_AFRESH))
+        .expect("its note");
+    context.resume_project(project).unwrap();
+    passes(&context);
+    assert_ne!(context.message(note.id).state, "queued", "the note first");
+    assert_eq!(context.message(older.id).state, "queued", "{older:?}");
+    assert_eq!(context.message(question.id).state, "queued");
     context.close();
 }

@@ -6,7 +6,8 @@
 //! on main: `Ledger::switch_lead` did not exist.
 
 use cf_ledger::{
-    Handover, LeadSwitch, LeadSwitched, MessageView, NewQuestion, NewTask, LEAD_AFRESH,
+    Handover, LeadSwitch, LeadSwitched, MessageView, NewNote, NewQuestion, NewTask, CHIEF_CUT,
+    LEAD_AFRESH,
 };
 
 use super::accept::make;
@@ -424,4 +425,146 @@ fn a_refused_switch_writes_nothing() {
     }
     assert!(w.ledger.switch_lead(w.project + 99, lead, &pick).is_err());
     assert_eq!(every_row(&w), before);
+}
+
+/// A lead switched while its project is suspended, with an older note, an older question and a
+/// note that its turn was cut already waiting: the cut note spoke of the conversation that ended
+/// and is taken back, and once the project is open again the fresh-start note is given first,
+/// before the older words. Red before: the oldest message headed the queue (T-2664).
+#[test]
+fn a_suspended_switch_s_note_is_given_first_and_a_cut_note_is_taken_back() {
+    let mut w = world();
+    let lead = w.id(LEAD);
+    w.ledger.set_project_state(w.project, "suspended").unwrap();
+    let older = w
+        .ledger
+        .note(
+            w.project,
+            &NewNote {
+                from: Some("chief".into()),
+                to: LEAD.into(),
+                body: "An older note".into(),
+                task: None,
+            },
+        )
+        .unwrap();
+    let question = w
+        .ledger
+        .ask(
+            w.project,
+            &NewQuestion {
+                from: Some("chief".into()),
+                to: LEAD.into(),
+                body: Some("Which port?".into()),
+                ..NewQuestion::default()
+            },
+        )
+        .unwrap();
+    let cut = w
+        .ledger
+        .note(
+            w.project,
+            &NewNote {
+                from: None,
+                to: LEAD.into(),
+                body: format!("{CHIEF_CUT}. Go on."),
+                task: None,
+            },
+        )
+        .unwrap();
+    let switched = switch(&mut w, LEAD, &to("codex", "gpt-6.1-sol", None));
+    w.ledger.set_project_state(w.project, "open").unwrap();
+    let head = w.ledger.next_delivery(lead).unwrap().expect("a head");
+    assert_eq!(head.id, note_of(&switched).id, "the fresh-start note first");
+    assert_eq!(
+        w.ledger.message(cut.id).unwrap().unwrap().state,
+        "cancelled",
+        "the cut note goes"
+    );
+    assert_eq!(w.ledger.message(older.id).unwrap().unwrap().state, "queued");
+    assert_eq!(
+        w.ledger.message(question.id).unwrap().unwrap().state,
+        "queued"
+    );
+}
+
+/// A lead whose window last ran on another model than its own (the card's `ranOn`), switched back
+/// to its own: that is a switch, not the pick it runs on. Its conversation ends, the model it ran
+/// on is cleared, and the note waits. Red before: the pick was compared with its own model alone
+/// and nothing moved, while the page said it started afresh (T-2664).
+#[test]
+fn a_lead_that_ran_on_another_model_switched_back_to_its_own_starts_afresh() {
+    let mut w = world();
+    let lead = w.id(LEAD);
+    switch(&mut w, LEAD, &to("codex", "gpt-6.1-sol", None));
+    let conversation = w.ledger.start_conversation(lead, "codex").unwrap();
+    w.ledger
+        .sqlite()
+        .execute(
+            "UPDATE participant SET launched_model = 'gpt-6-astra' WHERE id = ?",
+            [lead],
+        )
+        .unwrap();
+    let back = switch(&mut w, LEAD, &to("codex", "gpt-6.1-sol", None));
+    assert!(back.note.is_some(), "a switch");
+    assert_eq!(back.lead.launched_model, None);
+    assert_eq!(back.lead.ran_on, None);
+    assert!(w.ledger.current_conversation(lead).unwrap().is_none());
+    let ended: Option<String> = w
+        .ledger
+        .sqlite()
+        .query_row(
+            "SELECT ended_at FROM conversation WHERE id = ?",
+            [conversation.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(ended.is_some(), "its conversation ended");
+    assert_eq!(switched_events(&w).len(), 2);
+
+    // Its window running on its own model is the pick it runs on: nothing moves.
+    w.ledger
+        .sqlite()
+        .execute(
+            "UPDATE participant SET launched_model = 'gpt-6.1-sol' WHERE id = ?",
+            [lead],
+        )
+        .unwrap();
+    let same = switch(&mut w, LEAD, &to("codex", "gpt-6.1-sol", None));
+    assert!(same.note.is_none(), "ran on its own model");
+}
+
+/// Its own step that is done waits for its decision: the note names it there, once, and not
+/// among its own steps as well.
+#[test]
+fn a_done_own_step_is_named_once_among_the_results_to_decide() {
+    let mut w = world();
+    let step = w
+        .create(NewTask {
+            from: LEAD.into(),
+            to: Some(LEAD.into()),
+            body: "Write the release notes".into(),
+            ..NewTask::default()
+        })
+        .expect("an own step")
+        .task
+        .number;
+    // Done by its own hands: the row as a finished step leaves it.
+    w.ledger
+        .sqlite()
+        .execute(
+            "UPDATE task SET state = 'done' WHERE project_id = ? AND number = ?",
+            [w.project, step],
+        )
+        .unwrap();
+    let switched = switch(&mut w, LEAD, &to("codex", "gpt-6.1-sol", None));
+    let body = &note_of(&switched).body;
+    assert_eq!(body.matches(&format!("T-{step} ")).count(), 1, "{body}");
+    assert!(
+        body.contains(&format!(
+            "Results that wait for your decision (cf task get, then accept or reopen): T-{step} "
+        )),
+        "{body}"
+    );
+    assert!(!body.contains("Your own steps"), "{body}");
 }

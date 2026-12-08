@@ -25449,6 +25449,52 @@ test('LEAD-13a a lead is edited in what it leads and its own hands, and since 11
   expect(await calls(page, 'lead.switch')).toEqual([])
 })
 
+for (const [reading, unread] of [
+  ['refused', (data) => (data.modelsRefusal = { claude: 'harness-unavailable' })],
+  ['empty', (data) => (data.models.claude.listing = listed([]))],
+  [
+    'without its model',
+    (data) =>
+      (data.models.claude.listing = listed([
+        { id: 'claude-sonnet-5', label: 'Sonnet 5', efforts: [] },
+      ])),
+  ],
+]) {
+  test(`LEAD-22 a lead's own words and hands are saved when its harness's list is ${reading}: only a new pick needs a model picked`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 2560, height: 1440 })
+    const data = leadsModel()
+    unread(data)
+    await open(page, data)
+    const edit = async () => {
+      await leadCard(page, 1).getByRole('button', { name: /^Edit Lead 1/ }).click()
+      const dialog = page.getByRole('dialog', { name: 'Edit Lead 1' })
+      await expect(dialog).toBeVisible()
+      return dialog
+    }
+    let dialog = await edit()
+    await dialog.getByLabel('What it leads').fill('the checkout and the cart')
+    await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeVisible()
+    await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect
+      .poll(() => calls(page, 'lead.change'))
+      .toEqual([{ project: 1, lead: 20, scope: 'the checkout and the cart' }])
+    await expect(dialog).toBeHidden()
+    dialog = await edit()
+    await dialog.getByRole('checkbox', { name: /^Do with your own hands/ }).check()
+    await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect
+      .poll(() => calls(page, 'lead.change'))
+      .toEqual([
+        { project: 1, lead: 20, scope: 'the checkout and the cart' },
+        { project: 1, lead: 20, ownHands: true },
+      ])
+    await expect(dialog).toBeHidden()
+    expect(await calls(page, 'lead.switch')).toEqual([])
+  })
+}
+
 test("LEAD-13a until their steps the page draws none of the later steps' controls: Project settings has no Leads and a removed lead no History; 23b's (New project's setup, Send back, Answer, Add chief) are drawn", async ({
   page,
 }) => {

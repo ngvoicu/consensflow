@@ -10,6 +10,7 @@ use cf_proto::ledger::{MessageView, ParticipantView};
 use rusqlite::params;
 use serde_json::json;
 
+use crate::meeting::CHIEF_CUT;
 use crate::model::{self, LedgerError, FINISHED_TASK_STATES};
 use crate::store::Store;
 use crate::views::{participant_view, ParticipantRow, TaskRow};
@@ -97,6 +98,24 @@ pub(crate) fn switch_lead(
         for id in earlier {
             crate::messages::cancel_message(store, id, "the lead was switched again")?;
         }
+        // A note that its turn was cut speaks of the conversation that ended: the fresh window
+        // had no such turn.
+        let cut: Vec<i64> = store
+            .db
+            .prepare(
+                "SELECT id FROM message
+                  WHERE recipient_id = ?1 AND sender_id IS NULL AND kind = 'note'
+                    AND state = 'queued' AND substr(body, 1, ?2) = ?3
+                  ORDER BY id",
+            )?
+            .query_map(
+                params![lead, CHIEF_CUT.chars().count() as i64, CHIEF_CUT],
+                |row| row.get(0),
+            )?
+            .collect::<rusqlite::Result<_>>()?;
+        for id in cut {
+            crate::messages::cancel_message(store, id, "the lead was started afresh")?;
+        }
         let now = store.participant_row(lead)?;
         let body = note_that_fits(store, &now, to)?;
         let note = crate::queue::queue(
@@ -128,10 +147,15 @@ pub(crate) fn switch_lead(
 }
 
 /// Whether `to` is what lead `was` runs on now, and it needs no edit: its harness, model and
-/// effort alike.
+/// effort alike, and its window last ran on its own model (no `ran_on` on its card: a window kept
+/// on another model is switched back to its own afresh).
 fn same_pick(was: &ParticipantRow, harness: &str, to: &LeadSwitch) -> bool {
     was.harness.as_deref() == Some(harness)
         && was.model.as_deref() == Some(to.model.as_str())
+        && was
+            .launched_model
+            .as_ref()
+            .is_none_or(|launched| Some(launched) == was.model.as_ref())
         && was.effort == to.effort
         && was.needs_edit == 0
         && was.gone_model.is_none()
@@ -284,22 +308,27 @@ fn note(
             by_state(store, &gave, lead, bare)?
         ));
     }
-    let steps = tasks(
+    // A result that waits for its decision is said once, there.
+    let decide = to_decide(store, lead)?;
+    let undecided = |task: &TaskRow| !decide.iter().any(|d| d.id == task.id);
+    let mut steps = tasks(
         store,
         lead,
         &format!("t.requester_id = ?2 AND t.assignee_id = ?2 AND NOT {FEATURE}"),
     )?;
+    steps.retain(undecided);
     if !steps.is_empty() {
         work.push(format!(
             "Your own steps: {}.",
             by_state(store, &steps, lead, bare)?
         ));
     }
-    let given = tasks(
+    let mut given = tasks(
         store,
         lead,
         &format!("t.assignee_id = ?2 AND t.requester_id != ?2 AND NOT {FEATURE}"),
     )?;
+    given.retain(undecided);
     if !given.is_empty() {
         work.push(format!(
             "Tasks given to you: {}.",
@@ -320,7 +349,6 @@ fn note(
             listed.join(", ")
         ));
     }
-    let decide = to_decide(store, lead)?;
     if !decide.is_empty() {
         let listed = decide
             .iter()

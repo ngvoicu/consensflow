@@ -19,10 +19,13 @@ use crate::runtime::caught;
 use crate::seams::EngineError;
 
 /// Whether `to` is what `lead` runs on now, with nothing in its row asking for an edit: the
-/// ledger writes nothing for it, so its window is not touched either.
+/// ledger writes nothing for it, so its window is not touched either. A window that last ran on
+/// another model than its own (`ran_on`) does not run on its own: switched back to it, it starts
+/// afresh on it.
 fn runs_on(lead: &ParticipantView, to: &SwitchTo) -> bool {
     lead.harness.as_deref() == Some(to.harness.as_str())
         && lead.model.as_deref() == Some(to.model.as_str())
+        && lead.ran_on.is_none()
         && lead.effort == to.effort
         && !lead.needs_edit
         && lead.gone_model.is_none()
@@ -84,9 +87,12 @@ impl Dispatcher {
                 // Held aside while the window closes, so its exit settles none of it: given
                 // back once the window went, the window's again where it stays.
                 let delivering = held.delivery.borrow_mut().delivering.take();
-                if !Box::pin(this.close_own(&held, &pane)).await? {
+                let closed = Box::pin(this.close_own(&held, &pane)).await;
+                if !matches!(closed, Ok(true)) {
+                    // Kept, or its close failed: what was on its way is the window's again.
                     held.delivery.borrow_mut().delivering = delivering;
                     this.changed();
+                    closed?;
                     return Err(EngineError::said(
                         "window-kept",
                         format!("@{handle}'s window would not close: close it and switch it again"),

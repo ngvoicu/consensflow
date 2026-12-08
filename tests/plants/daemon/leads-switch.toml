@@ -30,8 +30,8 @@ meant = "a_window_that_will_not_close_refuses_the_switch_and_nothing_is_written"
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_switch::a_window_that_will_not_close_refuses_the_switch_and_nothing_is_written"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/lead_switch.rs"
-find = "                if !Box::pin(this.close_own(&held, &pane)).await? {"
-replace = "                if !Box::pin(this.close_own(&held, &pane)).await? && false {"
+find = "                if !matches!(closed, Ok(true)) {"
+replace = "                if !matches!(closed, Ok(true)) && false {"
 
 [[plant]]
 name = "leads switch: the old conversation goes on"
@@ -135,3 +135,42 @@ runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "page::tests:
 file = "crates/cf-daemon/src/page/leads.rs"
 find = "    let lead = lead_named(body)?;\n    let picked = chief_asked(page, body, true).await?;\n    answered(page.engine.switch_lead(project, lead, picked).await?)"
 replace = "    let lead = lead_named(body)?;\n    let picked = cf_engine::SwitchTo {\n        harness: body.text(\"harness\").into_owned(),\n        model: body.text(\"model\").into_owned(),\n        effort: body.get(\"effort\").and_then(Value::as_str).map(str::to_owned),\n        model_name: None,\n    };\n    answered(page.engine.switch_lead(project, lead, picked).await?)"
+
+[[plant]]
+name = "leads switch: an older message is given before the fresh-start note"
+meant = "a_suspended_switch_s_note_is_given_first_and_a_cut_note_is_taken_back"
+runs = [
+  ["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "lead_switch::a_suspended_switch_s_note_is_given_first_and_a_cut_note_is_taken_back"],
+  ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_switch::at_the_resume_after_a_suspended_switch_the_fresh_window_is_given_its_note_first"],
+]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/delivery.rs"
+find = "AND substr(m.body, 1, {}) = '{LEAD_AFRESH}'), \\"
+replace = "AND substr(m.body, 1, {}) = '{LEAD_AFRESH}' AND 0), \\"
+
+[[plant]]
+name = "leads switch: a note that the ended conversation's turn was cut stays queued"
+meant = "a_suspended_switch_s_note_is_given_first_and_a_cut_note_is_taken_back"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "lead_switch::a_suspended_switch_s_note_is_given_first_and_a_cut_note_is_taken_back"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/lead_switch.rs"
+find = "            crate::messages::cancel_message(store, id, \"the lead was started afresh\")?;\n"
+replace = "            let _ = id;\n"
+
+[[plant]]
+name = "leads switch: the engine takes a window kept on another model for one on its own"
+meant = "a_lead_that_ran_on_another_model_switched_back_to_its_own_opens_afresh_on_it"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_switch::a_lead_that_ran_on_another_model_switched_back_to_its_own_opens_afresh_on_it"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/lead_switch.rs"
+find = "        && lead.ran_on.is_none()\n"
+replace = ""
+
+[[plant]]
+name = "leads switch: the ledger takes a lead that ran on another model for one on its own"
+meant = "a_lead_that_ran_on_another_model_switched_back_to_its_own_starts_afresh"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "lead_switch::a_lead_that_ran_on_another_model_switched_back_to_its_own_starts_afresh"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/lead_switch.rs"
+find = "            .is_none_or(|launched| Some(launched) == was.model.as_ref())"
+replace = "            .is_none_or(|_| true)"
