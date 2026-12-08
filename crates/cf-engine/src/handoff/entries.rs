@@ -1,5 +1,6 @@
-//! What the chief's earlier conversations say, as the entries a page is made
-//! of: each item rendered, a delivery as one line with its outcome.
+//! What a coordinator's earlier conversations say, as the entries a page is made
+//! of: each item rendered, a delivery as one line with its outcome, in words for its
+//! reader's seat.
 
 use cf_base::js;
 use cf_base::refusal::Refusal;
@@ -7,7 +8,7 @@ use cf_proto::cf_word::CfWord;
 use cf_proto::ledger::{ChiefConversation, HistoryItem};
 
 use super::text::{defuse, delivered, first_line, name_of, typed_before, Shown};
-use super::{Gist, Lookup};
+use super::{Gist, Lookup, Reader};
 
 /// Past this a number is no id the ledger could hold: 2^63.
 const BEYOND_IDS: f64 = 9_223_372_036_854_775_808.0;
@@ -16,6 +17,7 @@ const BEYOND_IDS: f64 = 9_223_372_036_854_775_808.0;
 /// each of its items that is shown. With `find`, no headings, and only the
 /// entries that contain it, each after a line saying where it is from.
 pub(super) fn entries_of(
+    reader: Reader,
     conversations: &[ChiefConversation],
     message: Lookup<'_>,
     tools: bool,
@@ -44,10 +46,14 @@ pub(super) fn entries_of(
             } else {
                 String::new()
             };
-            entries.push(format!("── The chief on {harness}, {when}{left_out} ──"));
+            let whose = match reader {
+                Reader::Chief => "The chief",
+                Reader::Lead => "You",
+            };
+            entries.push(format!("── {whose} on {harness}, {when}{left_out} ──"));
         }
         for item in &conversation.items {
-            let Some(shown) = render(item, &view.harness, message, tools, cf)? else {
+            let Some(shown) = render(reader, item, &view.harness, message, tools, cf)? else {
                 continue;
             };
             match &needle {
@@ -65,6 +71,7 @@ pub(super) fn entries_of(
 
 /// One item of a conversation as a page shows it, or none when it is left out.
 fn render(
+    reader: Reader,
     item: &HistoryItem,
     harness: &str,
     message: Lookup<'_>,
@@ -76,11 +83,11 @@ fn render(
         return Ok(tools.then(|| format!("Tool output:\n{}", defuse(text))));
     }
     if item.role == "assistant" {
-        return Ok(Some(format!(
-            "{} chief: {}",
-            name_of(harness),
-            defuse(text)
-        )));
+        let said = match reader {
+            Reader::Chief => " chief:",
+            Reader::Lead => " (you):",
+        };
+        return Ok(Some(format!("{}{said} {}", name_of(harness), defuse(text))));
     }
     // The harness's own words in the user's place: no human's, and no delivery.
     if item.compaction {
@@ -96,7 +103,7 @@ fn render(
     };
     // What the human had typed before a delivery went in with it.
     let before = js::trim(typed_before(text, &header));
-    let outcome = delivery_line(header.id, message, cf)?;
+    let outcome = delivery_line(reader, header.id, message, cf)?;
     Ok(Some(if before.is_empty() {
         outcome
     } else {
@@ -106,14 +113,19 @@ fn render(
 
 /// A delivery as one line: what it was, and what came of it. `digits` are the
 /// id the header names, read as `Number(digits)` was.
-fn delivery_line(digits: &str, message: Lookup<'_>, cf: &CfWord) -> Result<String, Refusal> {
+fn delivery_line(
+    reader: Reader,
+    digits: &str,
+    message: Lookup<'_>,
+    cf: &CfWord,
+) -> Result<String, Refusal> {
     let (id, ledger_id) = message_id(digits);
     let found = match ledger_id {
         Some(ledger_id) => message(ledger_id)?,
         None => None,
     };
     Ok(match found {
-        Some(m) => outcome_line(&id, &Gist::from(&m), cf),
+        Some(m) => outcome_line(reader, &id, &Gist::from(&m), cf),
         None => format!("· m-{id}: a message ConsensFlow delivered (no longer on record)"),
     })
 }
@@ -129,7 +141,7 @@ pub(super) fn message_id(digits: &str) -> (String, Option<i64>) {
 
 /// A delivered message `m`, named `id`, as one line: what it was, and what came of it, and the
 /// command that reads it, which `cf` starts: the window's own, where a window is to run it.
-pub(super) fn outcome_line(id: &str, m: &Gist<'_>, cf: &CfWord) -> String {
+pub(super) fn outcome_line(reader: Reader, id: &str, m: &Gist<'_>, cf: &CfWord) -> String {
     let from = m
         .sender
         .map_or_else(|| "ConsensFlow".to_owned(), |sender| format!("@{sender}"));
@@ -146,9 +158,18 @@ pub(super) fn outcome_line(id: &str, m: &Gist<'_>, cf: &CfWord) -> String {
                 gist()
             )
         }
-        "task" => format!("· m-{id}: {from} gave the chief T-{task}: \"{}\"", gist()),
+        "task" => {
+            let whom = match reader {
+                Reader::Chief => "the chief",
+                Reader::Lead => "you",
+            };
+            format!("· m-{id}: {from} gave {whom} T-{task}: \"{}\"", gist())
+        }
         "answer" => format!("· m-{id}: {from} answered{on}: \"{}\"", gist()),
-        _ if m.is_handoff() => format!("· m-{id}: the handoff that brought this chief in"),
+        _ if m.is_handoff() => match reader {
+            Reader::Chief => format!("· m-{id}: the handoff that brought this chief in"),
+            Reader::Lead => format!("· m-{id}: the hand-over that opened this window"),
+        },
         _ => format!(
             "· m-{id}: a note from {from}{on}: \"{}\" ({cf} inbox read m-{id})",
             gist()
@@ -167,15 +188,21 @@ mod tests {
         let nothing =
             |_: i64| -> Result<Option<MessageView>, Refusal> { panic!("no id to ask for") };
         for digits in ["99999999999999999999", "9223372036854775808"] {
-            let line = delivery_line(digits, &nothing, &CfWord::bare()).unwrap();
+            let line = delivery_line(Reader::Chief, digits, &nothing, &CfWord::bare()).unwrap();
             assert!(line.ends_with("(no longer on record)"), "{line}");
         }
         assert_eq!(
-            delivery_line("1000000000000000000000", &nothing, &CfWord::bare()).unwrap(),
+            delivery_line(
+                Reader::Chief,
+                "1000000000000000000000",
+                &nothing,
+                &CfWord::bare()
+            )
+            .unwrap(),
             "· m-1e+21: a message ConsensFlow delivered (no longer on record)"
         );
         assert_eq!(
-            delivery_line(&"9".repeat(400), &nothing, &CfWord::bare()).unwrap(),
+            delivery_line(Reader::Chief, &"9".repeat(400), &nothing, &CfWord::bare()).unwrap(),
             "· m-Infinity: a message ConsensFlow delivered (no longer on record)"
         );
     }

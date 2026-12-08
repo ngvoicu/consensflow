@@ -41,7 +41,7 @@ use cf_proto::trace::{TraceLine, Traced, WindowEvent};
 
 use crate::background::leaving;
 use crate::chief_model::held_for_no_default;
-use crate::chief_switch::SwitchTo;
+use crate::chief_switch::{SwitchTo, Switched};
 use crate::computer_use::ComputerUseState;
 use crate::copies::CopiesState;
 use crate::pacing::{self, Frontier};
@@ -2631,13 +2631,12 @@ impl Dispatcher {
             // Asked of the project as it is once the chief's step in progress is over.
             let now = this.known_project(project)?;
             require_open(&now)?;
-            let open = held.window.borrow().pane.is_some();
-            if open && !this.is_out(&chief) && (when == SwitchWhen::Turn || note) {
-                return this.after_turn(&held, to, note);
+            let switched = this
+                .switch_coordinator(&now, &chief, &held, to, when, note)
+                .await?;
+            if switched == Switched::Waiting {
+                return Ok(());
             }
-            // On the heap, as the dispatcher's other big steps are: inline it took the
-            // switch's future past its budget (3.0.6-alpha.3's integration B, T-664).
-            Box::pin(this.perform_switch(&found, &chief, &held, to)).await?;
             // One deleted while the old window was looked at or closed stopped the switch there.
             if this.forgotten(&held) {
                 return Err(EngineError::said(
@@ -2645,7 +2644,7 @@ impl Dispatcher {
                     format!("no project {project}"),
                 ));
             }
-            if held.pending_switch.borrow().is_some() {
+            if switched == Switched::Kept {
                 return Err(EngineError::said(
                     "window-kept",
                     "the chief's window would not close: the switch waits, and is tried again after its turn",

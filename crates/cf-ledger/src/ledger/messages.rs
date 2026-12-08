@@ -390,6 +390,20 @@ impl Ledger {
         messages::note(&mut self.store, project_id, note)
     }
 
+    /// A note of ConsensFlow's own, on no task, to participant `to` by its id: the row and its
+    /// `message.sent` are what [`Ledger::note`] writes to its handle. A coordinator's seat notes
+    /// (a hand-over, the ask before a switch) go so, never to a handle another may hold later.
+    pub fn seat_note(
+        &mut self,
+        project_id: i64,
+        to: i64,
+        body: &str,
+    ) -> Result<MessageView, LedgerError> {
+        #[cfg(feature = "test-support")]
+        self.watched("note", None)?;
+        messages::seat_note(&mut self.store, project_id, to, body)
+    }
+
     /// What `word`, the first of participant `caller`'s words, names as an address of
     /// coordinators' mail (`messages::mail`): none where it is no address, and the command is
     /// what it is on main.

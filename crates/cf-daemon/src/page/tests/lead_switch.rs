@@ -1,5 +1,6 @@
 //! A lead's edit of its harness, model or effort from the page (leads step 11d, `[LEAD-22]`;
-//! contracts section 2's `lead.switch`): `{ project, lead, harness, model, effort?, read? }`,
+//! contracts section 2's `lead.switch`, with `when` and `note` since step 14):
+//! `{ project, lead, harness, model, effort?, read?, when?, note? }`,
 //! the pick checked as Add lead and Switch chief check one, in their words, before the lead's
 //! window is touched; the answer is the lead as it runs now, the same participant. An id that is
 //! no lead, a removed lead, a window that would not close, a field of the wrong type and a field
@@ -133,7 +134,7 @@ async fn a_lead_switched_to_each_harness_keeps_its_seat_and_opens_afresh_on_the_
                 assert!(
                     fresh["message"]
                         .as_str()
-                        .is_some_and(|message| message.contains(cf_ledger::LEAD_AFRESH)),
+                        .is_some_and(|message| message.contains(cf_ledger::LEAD_HANDOVER)),
                     "{harness}: {fresh}"
                 );
                 assert_eq!(staffing.switched_events(), 1, "{harness}");
@@ -270,11 +271,37 @@ async fn a_field_of_the_wrong_type_or_one_it_does_not_take_is_refused() {
                 ),
                 (
                     json!({ "project": staffing.project, "lead": id, "harness": "codex", "model": "gpt-6.1-sol", "scope": "x" }),
-                    "lead.switch takes project, lead, harness, model, effort and read, not scope",
+                    "lead.switch takes project, lead, harness, model, effort, read, when and note, not scope",
                 ),
                 (
                     json!({ "project": staffing.project, "lead": id, "harness": "codex", "model": "gpt-6.1-sol", "read": 7 }),
                     "read is the token models.get answered with",
+                ),
+                (
+                    json!({ "project": staffing.project, "lead": id, "harness": "codex", "model": "gpt-6.1-sol", "when": "later" }),
+                    "when is now or turn",
+                ),
+                (
+                    json!({ "project": staffing.project, "lead": id, "harness": "codex", "model": "gpt-6.1-sol", "when": 1 }),
+                    "when is now or turn",
+                ),
+                (
+                    json!({ "project": staffing.project, "lead": id, "harness": "codex", "model": "gpt-6.1-sol", "note": "yes" }),
+                    "note is true or false",
+                ),
+                // The order the fields are checked in: an unknown field, `when`, `note`, then the
+                // project and the lead.
+                (
+                    json!({ "lead": "x", "harness": "codex", "model": "gpt-6.1-sol", "when": "later", "note": 1, "scope": "x" }),
+                    "lead.switch takes project, lead, harness, model, effort, read, when and note, not scope",
+                ),
+                (
+                    json!({ "lead": "x", "harness": "codex", "model": "gpt-6.1-sol", "when": "later", "note": 1 }),
+                    "when is now or turn",
+                ),
+                (
+                    json!({ "lead": "x", "harness": "codex", "model": "gpt-6.1-sol", "note": 1 }),
+                    "note is true or false",
                 ),
             ] {
                 let refused = staffing.driven("lead.switch", body.clone()).await;
@@ -286,6 +313,40 @@ async fn a_field_of_the_wrong_type_or_one_it_does_not_take_is_refused() {
             assert_eq!(refused["ok"], false, "{refused}");
             assert_eq!(staffing.kills(), 0);
             assert_eq!(staffing.switched_events(), 0);
+        })
+        .await;
+}
+
+/// D5. `when` and `note` are read: `now` with no note switches at once, as 11d's page did; `turn`
+/// with a note first asks the lead where things stand, and the lead runs as it did while the
+/// switch waits.
+#[tokio::test]
+async fn when_and_note_say_how_the_switch_goes() {
+    LocalSet::new()
+        .run_until(async {
+            let staffing = staffing();
+            let id = staffing.a_lead().await;
+            let now = staffing
+                .switch(
+                    id,
+                    json!({ "harness": "codex", "model": "gpt-6.1-sol", "effort": "ultra", "when": "now", "note": false }),
+                )
+                .await;
+            assert_eq!(now["ok"], true, "{now}");
+            assert_eq!(now["lead"]["harness"], "codex", "{now}");
+            assert_eq!(staffing.kills(), 1);
+            assert_eq!(staffing.switched_events(), 1);
+            let waits = staffing
+                .switch(
+                    id,
+                    json!({ "harness": "claude-code", "model": "claude-opus-5-5", "effort": "high", "when": "turn", "note": true }),
+                )
+                .await;
+            assert_eq!(waits["ok"], true, "{waits}");
+            assert_eq!(waits["lead"]["harness"], "codex", "as it runs while it waits: {waits}");
+            staffing.rig.kit.settle();
+            assert_eq!(staffing.kills(), 1, "its window stays until it answers");
+            assert_eq!(staffing.switched_events(), 1);
         })
         .await;
 }

@@ -115,6 +115,58 @@ impl Ledger {
         conversations::chief_open_work(&self.store, project_id)
     }
 
+    /// Coordinator `who`'s ended conversations, oldest first, with their items: what its
+    /// `cf history` pages.
+    pub fn coordinator_history(
+        &self,
+        project_id: i64,
+        who: i64,
+    ) -> Result<Vec<ChiefConversation>, LedgerError> {
+        conversations::coordinator_history(&self.store, project_id, who)
+    }
+
+    /// What waits on coordinator `who`, for its hand-over; a task whose brief is held from it
+    /// with no title.
+    pub fn coordinator_open_work(
+        &self,
+        project_id: i64,
+        who: i64,
+    ) -> Result<ChiefOpenWork, LedgerError> {
+        conversations::coordinator_open_work(&self.store, project_id, who)
+    }
+
+    /// Coordinator `who`'s latest switch; none before any.
+    pub fn last_switch_of(
+        &self,
+        project_id: i64,
+        who: i64,
+    ) -> Result<Option<LastSwitch>, LedgerError> {
+        conversations::last_switch_of(&self.store, project_id, who)
+    }
+
+    /// The person's switch of coordinator `who`, the chief or a lead, in one write.
+    pub fn switch_coordinator(
+        &mut self,
+        project_id: i64,
+        who: i64,
+        switch: &ChiefSwitch,
+    ) -> Result<ProjectView, LedgerError> {
+        conversations::switch_coordinator(&mut self.store, project_id, who, switch)
+    }
+
+    /// Coordinator `who` read its history: `chief.history.read` for the chief,
+    /// `lead.history.read` for a lead.
+    pub fn coordinator_history_read(
+        &mut self,
+        project_id: i64,
+        who: i64,
+        page: i64,
+        find: Option<&str>,
+        tools: bool,
+    ) -> Result<(), LedgerError> {
+        conversations::coordinator_history_read(&mut self.store, project_id, who, page, find, tools)
+    }
+
     /// The human's Switch chief.
     pub fn switch_chief(
         &mut self,

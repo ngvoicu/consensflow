@@ -40,6 +40,7 @@ Run these in your shell; a command written in your reply does nothing.
     cf answer m-12 "…"            answer a member's question
     cf note --human "…"           tell the human something on the board; nothing waits on it
     cf staff                       the slots, who holds each and which are empty, and the members
+    cf history                    after the person switched you to another harness: what they and your earlier windows said (--page 2, --find "…")
     cf --help                     all of it
 
 Any "…" can be `-`: the text then comes from standard input, as written. Pass a brief that holds backticks, `$` or quotes in a heredoc whose word is quoted, `<<'BRIEF'`, always: in double quotes or an unquoted heredoc the shell runs backticks and `$( )` as commands before ConsensFlow sees them. To put a value in, write it out.

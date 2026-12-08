@@ -206,6 +206,8 @@ impl Engine for Scripted {
         _: i64,
         _: i64,
         _: SwitchTo,
+        _: SwitchWhen,
+        _: bool,
     ) -> Work<'_, Result<ParticipantView, EngineError>> {
         unreachable!("{UNUSED}")
     }

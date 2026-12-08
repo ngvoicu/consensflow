@@ -1,42 +1,69 @@
-//! A lead's edit of its harness, model or effort (leads step 11d, `[LEAD-22]`; the ledger's
-//! `switch_lead`, the page's `lead.switch`): one write keeps its participant, ends its
-//! conversation, runs it on the pick, and queues one note of ConsensFlow's own of where its work
-//! is, never held by approval and never naming a brief held for another. A refusal and a pick it
-//! already runs on write nothing; a second switch takes back the first note it never read. Red
-//! on main: `Ledger::switch_lead` did not exist.
+//! A lead's edit of its harness, model or effort (leads step 11d, `[LEAD-22]`, and its hand-over
+//! since leads step 14; the ledger's `switch_coordinator` and `lead_handover`, the page's
+//! `lead.switch`): one write keeps its participant, ends its conversation and runs it on the
+//! pick, and one hand-over of ConsensFlow's own names where its work is, never held by approval
+//! and never naming a brief held for another. A refusal and a pick it already runs on write
+//! nothing; a switch takes back an older build's fresh-start note it never read.
 
 use cf_ledger::{
-    Handover, LeadSwitch, LeadSwitched, MessageView, NewNote, NewQuestion, NewTask, CHIEF_CUT,
-    LEAD_AFRESH,
+    ChiefSwitch, Handover, MessageView, NewNote, NewQuestion, NewTask, ParticipantView, CHIEF_CUT,
+    LEAD_AFRESH, LEAD_HANDOVER,
 };
 
 use super::accept::make;
 use super::fixture::{refused, world, world_gated, World, LEAD, OTHER};
 use super::removal::every_row;
 
-fn to(harness: &str, model: &str, effort: Option<&str>) -> LeadSwitch {
-    LeadSwitch {
+fn to(harness: &str, model: &str, effort: Option<&str>) -> ChiefSwitch {
+    ChiefSwitch {
         harness: harness.into(),
         model: model.into(),
         effort: effort.map(str::to_owned),
         model_name: None,
+        cut: false,
     }
 }
 
-fn switch(w: &mut World, lead: &str, pick: &LeadSwitch) -> LeadSwitched {
-    let id = w.id(lead);
-    w.ledger.switch_lead(w.project, id, pick).expect("switched")
+/// A lead's switch as the engine writes it: the switch, then, where it moved anything, the
+/// hand-over, opened as the engine opens it.
+struct LeadSwitched {
+    lead: ParticipantView,
+    note: Option<MessageView>,
 }
 
-/// The lead's queued notes of ConsensFlow's own that start it afresh.
-fn afresh_notes(w: &World, lead: &str) -> Vec<(i64, String)> {
+fn switch(w: &mut World, lead: &str, pick: &ChiefSwitch) -> LeadSwitched {
+    let id = w.id(lead);
+    let before = switched_events(w).len();
+    let view = w
+        .ledger
+        .switch_coordinator(w.project, id, pick)
+        .expect("switched");
+    let now = view
+        .participants
+        .into_iter()
+        .find(|p| p.id == id)
+        .expect("the lead");
+    let note = (switched_events(w).len() > before).then(|| {
+        w.ledger
+            .lead_handover(
+                w.project,
+                id,
+                &format!("{LEAD_HANDOVER} {} ({}).", pick.harness, pick.model),
+            )
+            .expect("its hand-over")
+    });
+    LeadSwitched { lead: now, note }
+}
+
+/// The lead's notes of ConsensFlow's own that hand its work over.
+fn handovers(w: &World, lead: &str) -> Vec<(i64, String)> {
     let id = w.id(lead);
     let mut statement = w
         .ledger
         .sqlite()
         .prepare(
             "SELECT id, state FROM message WHERE recipient_id = ? AND sender_id IS NULL
-               AND kind = 'note' AND body LIKE 'The person started you afresh%' ORDER BY id",
+               AND kind = 'note' AND body LIKE 'The person switched you to%' ORDER BY id",
         )
         .unwrap();
     statement
@@ -177,15 +204,11 @@ fn a_switch_keeps_the_lead_and_its_work_ends_its_conversation_and_queues_one_not
         "ungated, from ConsensFlow, on no task"
     );
     assert_eq!(note.recipient_id, lead);
-    assert!(note.body.starts_with(LEAD_AFRESH), "{}", note.body);
+    assert!(note.body.starts_with(LEAD_HANDOVER), "{}", note.body);
     let body = &note.body;
     for said in [
-        "codex (gpt-6.1-sol, high effort)",
-        "your conversation before has ended",
-        "History",
-        "You are still @lead-1",
-        "cf task list",
-        "cf inbox",
+        "codex (gpt-6.1-sol)",
+        "\n\nWhere your work is:\n",
         &format!("Your features: T-{f} "),
         &format!("branch cf/T-{f}"),
         &format!("T-{under} "),
@@ -199,7 +222,13 @@ fn a_switch_keeps_the_lead_and_its_work_ends_its_conversation_and_queues_one_not
         assert!(body.contains(said), "{said:?} in {body}");
     }
     assert!(!body.contains("Which port"), "no question's words: {body}");
-    assert_eq!(afresh_notes(&w, LEAD).len(), 1, "one note");
+    assert!(
+        body.ends_with(
+            "\n\nThen tell the person, in one line, that you have taken over and what you see as next."
+        ),
+        "{body}"
+    );
+    assert_eq!(handovers(&w, LEAD).len(), 1, "one note");
 
     let events = switched_events(&w);
     assert_eq!(events.len(), 1);
@@ -209,7 +238,25 @@ fn a_switch_keeps_the_lead_and_its_work_ends_its_conversation_and_queues_one_not
     assert_eq!(events[0]["to"]["harness"], "codex");
     assert_eq!(events[0]["to"]["model"], "gpt-6.1-sol");
     assert_eq!(events[0]["to"]["effort"], "high");
-    assert_eq!(events[0]["note"], note.id);
+    assert_eq!(events[0]["cut"], false);
+    assert!(
+        events[0].get("note").is_none(),
+        "the hand-over is its own message"
+    );
+    let from: (Option<String>, Option<String>) = w
+        .ledger
+        .sqlite()
+        .query_row(
+            "SELECT switched_from_harness, switched_from_model FROM participant WHERE id = ?",
+            [lead],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        from,
+        (Some("claude-code".to_owned()), None),
+        "what it was switched from"
+    );
 }
 
 /// A model alone and an effort alone each start the lead afresh, as a harness does.
@@ -270,40 +317,63 @@ fn a_lead_out_of_quota_is_back_on_the_new_pick() {
     assert!(switched.lead.out_until.is_none(), "{:?}", switched.lead);
 }
 
-/// Switched twice before it read the first note: the first is taken back, and one waits.
+/// A fresh-start note an older build queued and the lead never read is taken back by a switch,
+/// as the conversation it spoke of ended; one it read stays as it was. No fresh-start note is
+/// written any more: the switch's own note is its hand-over.
 #[test]
-fn a_second_switch_takes_back_the_note_the_first_left_unread() {
+fn a_switch_takes_back_an_older_build_s_fresh_start_note_left_unread() {
     let mut w = world();
-    let first = switch(&mut w, LEAD, &to("codex", "gpt-6.1-sol", None));
-    let second = switch(&mut w, LEAD, &to("pi", "pi-model", None));
-    let notes = afresh_notes(&w, LEAD);
-    assert_eq!(
-        notes,
-        [
-            (note_of(&first).id, "cancelled".to_owned()),
-            (note_of(&second).id, "queued".to_owned())
-        ]
-    );
-    let reason: Option<String> = w
+    let unread = w
         .ledger
-        .sqlite()
-        .query_row(
-            "SELECT reason FROM message WHERE id = ?",
-            [note_of(&first).id],
-            |row| row.get(0),
+        .note(
+            w.project,
+            &NewNote {
+                from: None,
+                to: LEAD.into(),
+                body: format!("{LEAD_AFRESH} on codex (gpt-6.1-sol): …"),
+                task: None,
+            },
         )
         .unwrap();
-    assert_eq!(reason.as_deref(), Some("the lead was switched again"));
-    assert!(note_of(&second).body.contains("pi (pi-model)"));
-    // One it read stays as it was.
-    w.ledger.begin_delivery(note_of(&second).id).unwrap();
-    w.ledger
-        .confirm_delivery(note_of(&second).id, None)
+    let read = w
+        .ledger
+        .note(
+            w.project,
+            &NewNote {
+                from: None,
+                to: LEAD.into(),
+                body: format!("{LEAD_AFRESH} on pi (pi-model): …"),
+                task: None,
+            },
+        )
         .unwrap();
-    let third = switch(&mut w, LEAD, &to("codex", "gpt-6.1-sol", None));
-    let notes = afresh_notes(&w, LEAD);
-    assert_eq!(notes[1], (note_of(&second).id, "delivered".to_owned()));
-    assert_eq!(notes[2], (note_of(&third).id, "queued".to_owned()));
+    w.ledger.begin_delivery(read.id).unwrap();
+    w.ledger.confirm_delivery(read.id, None).unwrap();
+    let switched = switch(&mut w, LEAD, &to("pi", "pi-model", None));
+    let state_and_reason = |id: i64| -> (String, Option<String>) {
+        w.ledger
+            .sqlite()
+            .query_row(
+                "SELECT state, reason FROM message WHERE id = ?",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap()
+    };
+    assert_eq!(
+        state_and_reason(unread.id),
+        (
+            "cancelled".to_owned(),
+            Some("the lead was switched again".to_owned())
+        )
+    );
+    assert_eq!(state_and_reason(read.id).0, "delivered");
+    assert!(note_of(&switched).body.contains("pi (pi-model)"));
+    assert_eq!(
+        w.count("SELECT COUNT(*) FROM message WHERE body LIKE 'The person started you afresh%'"),
+        2,
+        "none written"
+    );
 }
 
 /// A task the lead inherited from a removed lead, whose brief is still held at the gate for its
@@ -354,7 +424,7 @@ fn a_lead_with_nothing_open_is_told_so() {
     assert!(
         note_of(&switched)
             .body
-            .ends_with("Nothing is open for you on the board."),
+            .contains("\n\nNothing is open for you on the board.\n\nThen tell the person"),
         "{}",
         note_of(&switched).body
     );
@@ -388,12 +458,11 @@ fn a_big_note_names_every_task_within_the_bound() {
     assert!(body.encode_utf16().count() <= cf_ledger::model::MAX_BODY);
 }
 
-/// No lead of the project (the chief, a member, an unknown id), a removed lead, and a pick the
-/// ledger does not hold are refused, and nothing is written.
+/// A member, an unknown id and a removed lead are refused, as is a pick the ledger does not
+/// hold, and nothing is written.
 #[test]
 fn a_refused_switch_writes_nothing() {
     let mut w = world();
-    let chief = w.id("chief");
     let zeus = w.zeus;
     let other = w.id(OTHER);
     w.ledger
@@ -410,20 +479,40 @@ fn a_refused_switch_writes_nothing() {
     let before = every_row(&w);
     let pick = to("codex", "gpt-6.1-sol", None);
     for (who, code, words) in [
-        (chief, "no-lead", format!("no lead {chief} in this project")),
-        (zeus, "no-lead", format!("no lead {zeus} in this project")),
-        (9999, "no-lead", "no lead 9999 in this project".to_owned()),
+        (
+            zeus,
+            "not-a-coordinator",
+            format!(
+                "participant {zeus} is no coordinator of project {}",
+                w.project
+            ),
+        ),
+        (
+            9999,
+            "not-a-coordinator",
+            format!(
+                "participant 9999 is no coordinator of project {}",
+                w.project
+            ),
+        ),
         (other, "lead-removed", "@lead-2 was removed".to_owned()),
     ] {
         assert_eq!(
-            refused(w.ledger.switch_lead(w.project, who, &pick)),
+            refused(w.ledger.switch_coordinator(w.project, who, &pick)),
             (code.to_owned(), words)
         );
     }
     for bad in [to("nothing", "m", None), to("codex", "", None)] {
-        assert!(w.ledger.switch_lead(w.project, lead, &bad).is_err());
+        assert!(w.ledger.switch_coordinator(w.project, lead, &bad).is_err());
     }
-    assert!(w.ledger.switch_lead(w.project + 99, lead, &pick).is_err());
+    assert!(w
+        .ledger
+        .switch_coordinator(w.project + 99, lead, &pick)
+        .is_err());
+    assert!(
+        w.ledger.lead_handover(w.project, other, "x").is_err(),
+        "no hand-over for a removed lead"
+    );
     assert_eq!(every_row(&w), before);
 }
 
@@ -475,7 +564,7 @@ fn a_suspended_switch_s_note_is_given_first_and_a_cut_note_is_taken_back() {
     let switched = switch(&mut w, LEAD, &to("codex", "gpt-6.1-sol", None));
     w.ledger.set_project_state(w.project, "open").unwrap();
     let head = w.ledger.next_delivery(lead).unwrap().expect("a head");
-    assert_eq!(head.id, note_of(&switched).id, "the fresh-start note first");
+    assert_eq!(head.id, note_of(&switched).id, "the hand-over first");
     assert_eq!(
         w.ledger.message(cut.id).unwrap().unwrap().state,
         "cancelled",

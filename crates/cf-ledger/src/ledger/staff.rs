@@ -85,17 +85,15 @@ impl Ledger {
         crate::leads::present_lead(&self.store, project, lead).map(|(handle, _, _)| handle)
     }
 
-    /// Switches lead `lead` to another harness, model or effort in one write (the page's
-    /// `lead.switch`, through the engine, which closes its window before and opens it after):
-    /// its conversation ends and one note of where its work is waits as its first message. A
-    /// pick it runs on already writes nothing.
-    pub fn switch_lead(
+    /// Lead `lead`'s hand-over, queued as its first message (leads step 14): `head`, the
+    /// engine's opening, then where its work is, within a message's bound.
+    pub fn lead_handover(
         &mut self,
         project: i64,
         lead: i64,
-        to: &crate::LeadSwitch,
-    ) -> Result<crate::LeadSwitched, LedgerError> {
-        crate::lead_switch::switch_lead(&mut self.store, project, lead, to)
+        head: &str,
+    ) -> Result<cf_proto::ledger::MessageView, LedgerError> {
+        crate::lead_switch::lead_handover(&mut self.store, project, lead, head)
     }
 
     /// Changes what lead `lead` leads, its own-hands switch, or both, under its open window:

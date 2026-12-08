@@ -234,13 +234,19 @@ fn a_lead_is_given_less_than_the_chief_and_nothing_the_chief_alone_says() {
         "consensflow-chief",
         "Switch the chief",
         "Specmint",
-        "{{cf}} history",
-        "cf history",
         "the chief's own agent",
         "Nobody on your staff is an integrator",
     ] {
         assert!(!text.contains(chief_only), "{chief_only}: {text}");
     }
+    // Its own history, in its words, once the person switched it (leads step 14).
+    assert!(
+        text.contains(
+            "    cf history                    after the person switched you to another harness"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("earlier chief"), "{text}");
     // What the staff's other roles take stays: the lead hands out work to the same staff.
     assert!(text.contains("task add --tier <tier>"), "{text}");
     assert!(text.contains("task add --review"), "{text}");

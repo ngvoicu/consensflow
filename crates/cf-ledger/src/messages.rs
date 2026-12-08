@@ -186,6 +186,32 @@ pub(crate) fn note(
     )
 }
 
+/// A note of ConsensFlow's own, on no task, to participant `to` by its id ([`note`] to it).
+pub(crate) fn seat_note(
+    store: &mut Store,
+    project_id: i64,
+    to: i64,
+    body: &str,
+) -> Result<MessageView, LedgerError> {
+    if store.participant_row(to)?.project_id != project_id {
+        return Err(LedgerError::refused_with(
+            "unknown-participant",
+            format!("no participant {to} in project {project_id}"),
+            404,
+        ));
+    }
+    send(
+        store,
+        project_id,
+        &Sent {
+            to_id: Some(to),
+            body,
+            kind: "note",
+            ..Sent::default()
+        },
+    )
+}
+
 /// A note that reports the ended turn `turn` of a window to its task's requester (T-2197):
 /// as [`note`], and its `message.sent` event carries `report: turn`, which is how the ledger
 /// knows the turn was told (`questions_to_report`).
