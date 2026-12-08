@@ -12,6 +12,7 @@ import {
   leadName,
   ownerOf,
   ownersShown,
+  removedName,
   scopeOf,
   tasksUnder,
   underOf,
@@ -2486,13 +2487,13 @@ function ownerLine({ name, hue, scope, doneBy, removed, feature, overseer, under
     )
     line.append(way)
   }
-  // A removed coordinator's History is step 13b's (`lead-steps.js`): `history.get` refuses one.
+  // A removed coordinator's History (step 13b, `lead-steps.js`), read by the handle it has now.
   if (removed && LATER.removedHistory) {
     const history = button(
       'History',
       'quiet-button drawer-owner-history',
       () => actions.onHistory(removed),
-      `Read everything kept of ${leadName({ handle: removed.handle })}'s conversations`,
+      `Read everything kept of ${removedName(removed.handle)}'s conversations`,
     )
     line.append(history)
   }

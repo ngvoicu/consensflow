@@ -10288,12 +10288,10 @@ const legendsOf = (page, id) =>
 const NEW_PROJECT_LACKS = {}
 
 /**
- * The sections of New project that Project settings does not hold yet, and why: New project's
- * draft of first leads is step 23b's, a saved project's Leads section step 13b's (`lead-steps.js`).
+ * The sections of New project that Project settings does not hold, and why: none since step 13b
+ * drew a saved project's Leads section (`lead-steps.js`).
  */
-const PROJECT_SETTINGS_LACKS = {
-  Leads: "a saved project's Leads section is step 13b's; New project's draft of first leads is 23b's",
-}
+const PROJECT_SETTINGS_LACKS = {}
 
 test('New project holds every section Project settings holds, in its order, but those named with a reason', async ({
   page,
@@ -10690,7 +10688,7 @@ test('shows and sets human approval from Project settings, which has no review p
 
 // The list below holds the Prompt suggestion section too; the title is left as it was, for the
 // plants that name it by this title find no other (a retitled page test strands them).
-test("names the board's button and its dialog Project settings, with Staff, Rules for the staff, Compaction, Advisor tool, Human approval, Wake-up calls and Specs as its sections, in that order", async ({
+test("names the board's button and its dialog Project settings, with Leads, Staff, Rules for the staff, Compaction, Advisor tool, Human approval, Wake-up calls and Specs as its sections, in that order", async ({
   page,
 }) => {
   await open(page)
@@ -10703,6 +10701,7 @@ test("names the board's button and its dialog Project settings, with Staff, Rule
   await expect(dialog.getByRole('heading', { name: 'Project settings' })).toBeVisible()
   // Computer use is last, and there since the project has Claude Code members.
   await expect(dialog.locator('fieldset.project-section > legend')).toHaveText([
+    'Leads',
     'Staff',
     'Rules for the staff',
     'Compaction',
@@ -13518,6 +13517,7 @@ test('project menu: Project settings… opens the dialog of the board’s Projec
   // The same dialog the button opens: its sections, and the project's own staff and calls.
   // Computer use is last, and there since the project has Claude Code members.
   await expect(dialog.locator('fieldset.project-section > legend')).toHaveText([
+    'Leads',
     'Staff',
     'Rules for the staff',
     'Compaction',
@@ -14423,6 +14423,7 @@ test('Project settings: the sections are the same distance apart and spaced alik
     })
   })
   expect(sections.map(({ name }) => name)).toEqual([
+    'Leads',
     'Staff',
     'Rules for the staff',
     'Compaction',
@@ -24738,11 +24739,10 @@ const dockBoxes = (page) =>
 
 /**
  * What the page adds with no lead (the design's exceptions, leads.md section 1, point 4), as
- * steps 13a and 23b land it: the chief's Add lead, and New project's choice of who coordinates
- * with its draft of first leads (23b), in that dialog alone. A saved project's Leads section is
- * step 13b's, and Project settings has none until then.
+ * steps 13a, 23b and 13b land it: the chief's Add lead, New project's choice of who coordinates
+ * with its draft of first leads (23b), and a saved project's Leads section (13b).
  */
-const NO_LEAD_ADDITIONS = ['.add-lead']
+const NO_LEAD_ADDITIONS = ['.add-lead', '#project-settings-dialog fieldset.leads-section']
 const NEW_PROJECT_ADDITIONS = [
   '#new-project-dialog fieldset.setup-pick',
   '#new-project-dialog fieldset.leads-section',
@@ -24786,20 +24786,6 @@ async function todaysPage(page) {
   await expect(settings).toBeVisible()
   seen.settings = await outline(page, '#project-settings-dialog', NO_LEAD_ADDITIONS)
   return seen
-}
-
-/**
- * The page with every leads' control on, as each later step of the build will turn its own on in
- * `core/lead-steps.js` (11d, 10c, 13b, 22, 23b): for the tests of the screens those steps land,
- * built with 13a's (`wt/leads-screens`). Asked before the page is opened.
- */
-async function laterSteps(page) {
-  const file = readFileSync(new URL('../ui/core/lead-steps.js', import.meta.url), 'utf8')
-  const on = file.replaceAll(': false,', ': true,')
-  expect(on, 'lead-steps.js lists the later controls, each off').not.toBe(file)
-  await page.route('**/core/lead-steps.js', (route) =>
-    route.fulfill({ contentType: 'text/javascript; charset=utf-8', body: on }),
-  )
 }
 
 const NO_LEAD_PAGE = new URL('./fixtures/no-lead-page.json', import.meta.url)
@@ -25007,7 +24993,6 @@ async function printSeats(page, data) {
  * With `CF_LEADS_SHOTS_BEFORE=1` the same scenes with no lead, as the page was before them.
  */
 test('LEAD-02 the leads screens, shot', async ({ page }) => {
-  await laterSteps(page)
   test.skip(LEAD_SHOTS === null, 'shots are taken only where CF_LEADS_SHOTS names a folder')
   test.setTimeout(120_000)
   const before = process.env.CF_LEADS_SHOTS_BEFORE === '1'
@@ -25155,7 +25140,6 @@ function chieflessModel() {
  * screens' page before the direction, the same scenes as that page drew them.
  */
 test("LEAD-02 the leads' screens to the owner's direction, shot", async ({ page }) => {
-  await laterSteps(page)
   test.skip(DIRECTION_SHOTS === null, 'shots are taken only where CF_LEADS_SHOTS_2 names a folder')
   test.setTimeout(240_000)
   const before = process.env.CF_LEADS_SHOTS_BEFORE === '1'
@@ -25409,8 +25393,9 @@ test("LEAD-13a Add lead says first why this project's features get no branch of 
 
 // What step 10c turns on in the shipped build (`core/lead-steps.js`), tested with the build's own
 // switches, never `laterSteps`: a lead's Remove, from its Edit, through `coordinator.leaving` and
-// `coordinator.remove`. The chief's Remove is in the saved project's Leads section, 13b's.
-test('LEAD-18 the shipped build removes a lead from its Edit: one with nothing open at once, one with work through the handover, and the chief has no Remove before 13b', async ({
+// `coordinator.remove`. The chief's Remove is in the saved project's Leads section (13b), not on
+// the board.
+test('LEAD-18 the shipped build removes a lead from its Edit: one with nothing open at once, one with work through the handover, and the chief has no Remove on the board', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 2560, height: 1440 })
@@ -25526,63 +25511,109 @@ for (const [reading, unread] of [
   })
 }
 
-test("LEAD-13a until their steps the page draws none of the later steps' controls: Project settings has no Leads and a removed lead no History; 23b's (New project's setup, Send back, Answer, Add chief) are drawn", async ({
+// What step 13b turns on in the shipped build (`core/lead-steps.js`, every control on since), tested
+// with the build's own switches: a saved project's Leads section, before Staff, with the chief's
+// Remove; and a removed coordinator's History from a task's drawer, a lead's or a retired chief's
+// (`chief-N`), read by the handle it has now. A member who left offers none.
+test("LEAD-37 the shipped build: Project settings has its Leads section before Staff, the chief's Remove beside a lead, Add chief with none, and a removed lead's or chief's History from a task's drawer", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 1600, height: 1000 })
-  // New project has its choice of who coordinates and its draft of leads (23b); Project settings
-  // no Leads section (13b).
+  await page.setViewportSize({ width: 1600, height: 1100 })
+  const legends = (dialog) => dialog.locator('fieldset.project-section > legend')
+  // A chief alone: the section is there, first, says so, and has Add lead and no chief's line.
+  let settings = await settingsOn(page, model())
+  await expect(legends(settings).nth(0)).toHaveText('Leads')
+  await expect(legends(settings).nth(1)).toHaveText('Staff')
+  let leads = settings.getByRole('group', { name: 'Leads', exact: true })
+  await expect(leads.locator('.leads-setup')).toHaveText(
+    'This project has a chief alone: the chief leads all the work.',
+  )
+  await expect(leads.locator('.lead-item')).toHaveCount(0)
+  await expect(leads.getByRole('button', { name: 'Remove the chief' })).toHaveCount(0)
+  await leads.getByRole('button', { name: 'Add lead' }).click()
+  const adding = page.getByRole('dialog', { name: 'Add a lead' })
+  await expect(adding).toBeVisible()
+  await adding.getByRole('button', { name: 'Cancel' }).click()
+  await expect(adding).toBeHidden()
+  // A chief and a lead: each with its line; the chief's Remove is on and opens the handover,
+  // whose Hand over removes it; the lead's Edit opens the lead's own dialog.
+  const one = leadsModel({ count: 1 })
+  const chiefId = one.boards[1].lanes.find((lane) => lane.participant.handle === 'chief').participant.id
+  settings = await settingsOn(page, one)
+  leads = settings.getByRole('group', { name: 'Leads', exact: true })
+  await expect(leads.locator('.lead-item')).toHaveCount(2)
+  await expect(leads.locator('.lead-item .lead-item-name')).toHaveText(['Chief', 'Lead 1'])
+  const removeChief = leads.getByRole('button', { name: 'Remove the chief' })
+  await expect(removeChief).not.toHaveAttribute('aria-disabled', 'true')
+  await leads.getByRole('button', { name: 'Edit Lead 1' }).click()
+  const editing = page.getByRole('dialog', { name: 'Edit Lead 1' })
+  await expect(editing).toBeVisible()
+  await editing.getByRole('button', { name: 'Cancel' }).click()
+  await removeChief.click()
+  const handover = page.getByRole('dialog', { name: 'Remove the chief?' })
+  await expect(handover).toBeVisible()
+  await expect(handover.getByRole('combobox', { name: 'Who takes the rest of its work' })).toHaveValue(
+    'lead-1',
+  )
+  await handover.getByRole('button', { name: 'Hand over and remove the chief' }).click()
+  await expect
+    .poll(async () => (await calls(page, 'coordinator.remove')).map(({ project, who }) => ({ project, who })))
+    .toEqual([{ project: 1, who: chiefId }])
+  await expect(handover).toBeHidden()
+  // No chief: the section's empty place has Add chief, which opens the chief's dialog; the one
+  // lead left is the last coordinator, and its Remove says so.
+  const alone = chieflessModel()
+  alone.boards[1].lanes = alone.boards[1].lanes.filter((lane) => lane.participant.handle !== 'lead-2')
+  await open(page, alone)
+  await page.locator('#project-settings-button').click()
+  settings = page.getByRole('dialog', { name: 'Project settings' })
+  leads = settings.getByRole('group', { name: 'Leads', exact: true })
+  await expect(leads.locator('.lead-item .lead-item-name')).toHaveText(['No chief', 'Lead 1'])
+  await expect(leads.getByRole('button', { name: 'Remove Lead 1' })).toHaveAttribute('aria-disabled', 'true')
+  await leads.getByRole('button', { name: 'Add a chief to this project' }).click()
+  await expect(page.getByRole('dialog', { name: 'Add a chief' })).toBeVisible()
+  // New project keeps its three setups, and its draft of leads (23b).
   await open(page, leadsModel())
   const fresh = await newProject(page)
-  await expect(fresh.dialog).toBeVisible()
   await expect(fresh.dialog.locator('fieldset.setup-pick, fieldset.leads-section')).toHaveCount(2)
+  await expect(fresh.dialog.locator('fieldset.setup-pick').getByRole('radio')).toHaveCount(3)
   await fresh.dialog.getByRole('button', { name: 'Cancel' }).click()
-  await page.getByRole('button', { name: 'Project settings' }).click()
-  const settings = page.getByRole('dialog', { name: 'Project settings' })
-  await expect(settings).toBeVisible()
-  await expect(settings.locator('fieldset.leads-section')).toHaveCount(0)
-  await settings.getByRole('button', { name: 'Close' }).first().click()
-  // A done feature: its drawer says what landed and what was checked, and has Send back (23b).
-  const done = leadsModel()
-  const t9 = done.boards[1].lanes
-    .find((lane) => lane.participant.handle === 'lead-1')
-    .tasks.find((each) => each.number === 9)
-  t9.state = 'done'
-  done.tasks['1:9'].state = 'done'
-  await open(page, done)
-  await page.locator('.card[data-task="9"]').click()
+  // A removed lead's History, and a retired chief's, from the drawer of a task each added; a
+  // task a member who left added says nothing of it, and offers no History.
+  const removed = removedLeadModel()
+  const zeus = removed.boards[1].lanes.find((lane) => lane.participant.handle === 'zeus')
+  const byChief = task(16, 'Tidy the release notes', 'working', 'lead-1', 'zeus', 5, {
+    pool: 'worker',
+    addedBy: 'chief-1',
+  })
+  const byMember = task(17, 'Check the totals', 'working', 'chief', 'zeus', 6, {
+    pool: 'worker',
+    addedBy: 'hermes',
+  })
+  zeus.tasks.push(byChief, byMember)
+  removed.tasks['1:16'] = { ...byChief, messages: [] }
+  removed.tasks['1:17'] = { ...byMember, messages: [] }
+  await open(page, removed)
   const drawer = page.locator('#task-drawer')
+  const viewer = page.getByRole('dialog', { name: 'History', exact: true })
+  for (const [number, handle, name] of [
+    [12, 'lead-1', 'Lead 1'],
+    [16, 'chief-1', '@chief-1'],
+  ]) {
+    await page.locator(`.card[data-task="${number}"]`).click()
+    await expect(drawer.locator('.drawer-owner-about')).toHaveText(`added by @${handle}, which was removed`)
+    await drawer.getByRole('button', { name: `Read everything kept of ${name}'s conversations` }).click()
+    await expect(viewer).toBeVisible()
+    await expect
+      .poll(async () => (await calls(page, 'history.get')).at(-1))
+      .toEqual({ project: 1, handle, tools: true })
+    await viewer.getByRole('button', { name: 'Close' }).click()
+    await drawer.getByRole('button', { name: 'Close the task' }).click()
+  }
+  await page.locator('.card[data-task="17"]').click()
   await expect(drawer).toBeVisible()
-  await expect(drawer.getByRole('button', { name: /^Send back/ })).toHaveCount(1)
-  // The chief's window down beside a lead: its card says so, with its Open (22 turned it on).
-  const closed = leadsModel({ count: 1 })
-  Object.assign(
-    closed.boards[1].lanes.find((lane) => lane.participant.handle === 'chief'),
-    { pane: null, activity: { state: 'closed' } },
-  )
-  await open(page, closed)
-  const chief = page.locator('#stage .terminal-card[data-handle="chief"]')
-  await expect(chief.locator('.seat-closed')).toContainText("Chief of Staff's window has closed.")
-  await expect(chief.getByRole('button', { name: /terminal again/ })).toHaveCount(1)
-  // A removed lead: whose the task was is said, and there is no History of it (13b).
-  await open(page, removedLeadModel())
-  await page.locator('.card[data-task="12"]').click()
-  await expect(drawer.locator('.drawer-owner-about')).toHaveText('added by @lead-1, which was removed')
+  await expect(drawer.locator('.drawer-owner-about')).toHaveCount(0)
   await expect(drawer.getByRole('button', { name: /conversations$/ })).toHaveCount(0)
-  // No chief (23a, 23b): the empty place has Add chief, and a question to the person its Answer.
-  const chiefless = chieflessModel()
-  chiefless.inbox[1] = [
-    message(61, 'question', 'zeus', 'human', 'Keep the old coupon field?', 2, { state: 'queued' }),
-  ]
-  await open(page, chiefless)
-  const place = page.getByRole('region', { name: "The chief's place: this project has no chief" })
-  await expect(place.getByRole('button')).toHaveText([
-    'Add lead',
-    'Add chief',
-    'Project settings',
-    'Add chief',
-  ])
-  await expect(page.getByRole('button', { name: /^Answer m-61/ })).toHaveCount(1)
 })
 
 /** The board's own cards of a feature the chief handed Lead 1 (T-1), a task under it (T-2) and a
@@ -25964,7 +25995,6 @@ test("LEAD-02 each lead's own hands is its own switch on its card, as the chief'
 test('LEAD-02 a lead is changed in the same dialog: what it leads in its open window, another harness, model or effort afresh, which is said before Save', async ({
   page,
 }) => {
-  await laterSteps(page)
   await page.setViewportSize({ width: 2560, height: 1440 })
   await open(page, leadsModel())
   const edit = async () => {
@@ -26039,7 +26069,6 @@ test('LEAD-02 a lead is changed in the same dialog: what it leads in its open wi
 test("LEAD-02 removing a lead is a handover: who takes each feature it owns and the rest, the chief by default, its conversation kept private in History, all or nothing", async ({
   page,
 }) => {
-  await laterSteps(page)
   const data = leadsModel()
   const lead = data.boards[1].lanes.find((lane) => lane.participant.handle === 'lead-1')
   // Beside its feature at work (T-9, with T-12 under it), a step of its own (T-15), and what the
@@ -26131,7 +26160,6 @@ test("LEAD-02 removing a lead is a handover: who takes each feature it owns and 
 test('LEAD-02 a coordinator with nothing open leaves at once, the chief too is removed by a handover, the last coordinator stays, and New project drops a lead of its own with no question', async ({
   page,
 }) => {
-  await laterSteps(page)
   await page.setViewportSize({ width: 1440, height: 1100 })
   await open(page, leadsModel())
   await page.getByRole('button', { name: 'Project settings' }).click()
@@ -26317,7 +26345,6 @@ test("LEAD-02 the board shows each feature with its owner, the tasks under it, a
 test('LEAD-02 the person sends a done feature back to its owner with what is wrong, and a feature with no branch of its own says why', async ({
   page,
 }) => {
-  await laterSteps(page)
   const data = leadsModel()
   const t9 = data.boards[1].lanes
     .find((lane) => lane.participant.handle === 'lead-1')
@@ -26410,7 +26437,6 @@ test('LEAD-02 For you holds what every coordinator waits for: the chief and each
 test('LEAD-02 New project offers who coordinates (a chief, leads, or both) and starts with its leads, from the same dialog, and Project settings has the same section', async ({
   page,
 }) => {
-  await laterSteps(page)
   await page.setViewportSize({ width: 1440, height: 1100 })
   const data = model()
   data.openMakesBoard = true
@@ -26524,7 +26550,6 @@ test('LEAD-02 New project offers who coordinates (a chief, leads, or both) and s
 test('LEAD-02 New project with leads only sends no chief: its first leads alone, and the chief\'s pick is not asked for', async ({
   page,
 }) => {
-  await laterSteps(page)
   await page.setViewportSize({ width: 1440, height: 1100 })
   await open(page)
   const made = await newProject(page)
@@ -26554,7 +26579,6 @@ test('LEAD-02 New project with leads only sends no chief: its first leads alone,
 test("LEAD-02 a project with no chief has the chief's place empty, with Add lead, Add chief and Project settings, and what waits for the person in For you, a question answered there", async ({
   page,
 }) => {
-  await laterSteps(page)
   const data = chieflessModel()
   data.noCopyBecause = { 1: "this project's folder is no git repository's root" }
   data.inbox[1] = [
@@ -26637,7 +26661,6 @@ test("LEAD-02 a project with no chief has the chief's place empty, with Add lead
 test("LEAD-02 the chief's window that closed by itself beside a lead keeps its card, which opens it again (chief.reopen); with no lead, the chief's card is as before", async ({
   page,
 }) => {
-  await laterSteps(page)
   const data = leadsModel({ count: 1 })
   Object.assign(
     data.boards[1].lanes.find((lane) => lane.participant.handle === 'chief'),
@@ -26753,7 +26776,6 @@ function removedLeadModel() {
 test("LEAD-02 a removed lead's history opens from a task's drawer, where it says whose the task was", async ({
   page,
 }) => {
-  await laterSteps(page)
   await page.setViewportSize({ width: 1600, height: 1000 })
   await open(page, removedLeadModel())
   const drawer = page.locator('#task-drawer')
@@ -26914,7 +26936,6 @@ test('LEAD-13a the screens of making a lead, shot', async ({ page }) => {
 })
 
 test('LEAD-02 a removed lead and a closed lead that is out, shot', async ({ page }) => {
-  await laterSteps(page)
   test.skip(LEAD_SHOTS === null, 'shots are taken only where CF_LEADS_SHOTS names a folder')
   await page.setViewportSize({ width: 1600, height: 1000 })
   await open(page, removedLeadModel())
@@ -27320,7 +27341,10 @@ test("LEAD-36 what only a chief has (wake-up calls, specs, own hands) is off in 
   await page.getByRole('button', { name: 'Project settings' }).first().click()
   const settings = page.getByRole('dialog', { name: 'Project settings' })
   await expect(settings).toBeVisible()
-  await expect(settings.locator('fieldset.leads-section')).toHaveCount(0)
+  // Its Leads section (13b) has the empty place's Add chief.
+  await expect(
+    settings.getByRole('group', { name: 'Leads', exact: true }).getByRole('button', { name: 'Add a chief to this project' }),
+  ).toHaveCount(1)
   for (const name of ['Wake-up calls', 'Specs', 'Do with your own hands']) {
     const group = settings.getByRole('group', { name, exact: true })
     await expect(group, name).toHaveJSProperty('disabled', true)

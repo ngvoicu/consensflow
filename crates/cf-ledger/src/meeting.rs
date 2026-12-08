@@ -15,10 +15,12 @@
 //! here so that the engine that writes them and the ledger that knows them by them
 //! say them alike.
 //!
-//! The human's Stop ends a meeting, and so do the project's Close and the daemon's
-//! start after a quit, each logged with why (`project.meeting`). What was held then
-//! goes as any queued message does: at once after a Stop, at the Resume after a
-//! Close, paced by the engine, a member's question first.
+//! The human's Stop ends a meeting, and so do the project's Close, the daemon's
+//! start after a quit and the chief's removal, each logged with why
+//! (`project.meeting`). What was held then goes as any queued message does: at once
+//! after a Stop or a removal (to the chief added after), at the Resume after a
+//! Close, paced by the engine, a member's question first. A lead's removal keeps
+//! the meeting: it is the chief's.
 
 use cf_proto::ledger::{MessageView, ProjectView};
 use rusqlite::{params, OptionalExtension};
@@ -55,6 +57,8 @@ pub(crate) enum Ended {
     Closed,
     /// The daemon's start, after the app quit or stopped.
     Quit,
+    /// The chief's removal: the meeting was with it (leads step 13b).
+    Removed,
 }
 
 impl Ended {
@@ -63,6 +67,7 @@ impl Ended {
             Self::Stopped => "stopped",
             Self::Closed => "closed",
             Self::Quit => "quit",
+            Self::Removed => "removed",
         }
     }
 }

@@ -12,6 +12,7 @@ import {
   boardTasks,
   hueOf,
   isLeadHandle,
+  isRetiredChiefHandle,
   leadName,
   ownerOf,
   ownersShown,
@@ -580,16 +581,16 @@ function terminalOf(task) {
 }
 
 /**
- * The lead `task` names that is no longer on the board, which was removed: `{ handle, how }`,
- * `added` where it gave the task (its `addedBy` once its requester changed, or its own step's
- * requester) and `done` where it held it (a feature that failed with it); else null.
+ * The coordinator `task` names that is no longer on the board, which was removed: a lead
+ * (`lead-N`) or a retired chief (`chief-N`, the handle the ledger gave it as it left), by the
+ * handle it has now, which its History is read by: `{ handle, how }`, `added` where it gave the
+ * task (its `addedBy` once its requester changed, or its own step's requester) and `done` where
+ * it held it (a feature that failed with it); else null. A member who left is none of these.
  */
 function removedLeadOf(task, board) {
   const on = (handle) => (board?.lanes ?? []).some((lane) => lane.participant.handle === handle)
-  const gone = (handle) => isLeadHandle(handle) && !on(handle)
-  if (typeof task.addedBy === 'string' && !on(task.addedBy)) {
-    return { handle: task.addedBy, how: 'added' }
-  }
+  const gone = (handle) => (isLeadHandle(handle) || isRetiredChiefHandle(handle)) && !on(handle)
+  if (gone(task.addedBy)) return { handle: task.addedBy, how: 'added' }
   if (gone(task.requester)) return { handle: task.requester, how: 'added' }
   if (gone(task.assignee)) return { handle: task.assignee, how: 'done' }
   return null

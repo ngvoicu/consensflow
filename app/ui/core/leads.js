@@ -27,6 +27,19 @@ export const LAST_COORDINATOR = 'A project keeps one coordinator: add another fi
 /** Whether `handle` is a lead's: `lead-N`, a handle no member is ever given (design section 2). */
 export const isLeadHandle = (handle) => /^lead-[1-9][0-9]*$/.test(handle ?? '')
 
+/**
+ * Whether `handle` is a removed chief's: the ledger gives a chief it retires `chief-N`, so that
+ * `@chief` names the chief now (leads-removal-handover); a handle no member is ever given.
+ */
+export const isRetiredChiefHandle = (handle) => /^chief-[1-9][0-9]*$/.test(handle ?? '')
+
+/**
+ * What the page calls a coordinator that was removed, by the handle it has now: "Lead 2", or
+ * "@chief-1" for a retired chief, the one a later chief does not answer to.
+ */
+export const removedName = (handle) =>
+  isLeadHandle(handle) ? leadName({ handle }) : `@${handle}`
+
 /** A lead's number, from its handle: `lead-2` is 2. */
 export const leadNumber = (participant) =>
   Number(/^lead-([1-9][0-9]*)$/.exec(participant?.handle ?? '')?.[1] ?? 0)
