@@ -960,7 +960,7 @@ fn a_junction_under_an_ignored_folder_refuses_the_remove_and_nothing_anywhere_is
         "{:?}",
         look.because
     );
-    let inside = bytes(&outside.path().to_path_buf());
+    let inside = bytes(outside.path());
     let before = whole(&world, &folder);
     let removed = world.remove(copy.id);
     eprintln!(
@@ -981,7 +981,7 @@ fn a_junction_under_an_ignored_folder_refuses_the_remove_and_nothing_anywhere_is
         Some("keep me too\n"),
         "DATA LOSS: what the junction led to was deleted"
     );
-    assert_eq!(bytes(&outside.path().to_path_buf()), inside);
+    assert_eq!(bytes(outside.path()), inside);
     assert_eq!(refused(removed), ("copy-holds-links".to_owned(), words));
     assert_eq!(
         whole(&world, &folder),
