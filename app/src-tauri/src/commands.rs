@@ -653,6 +653,7 @@ const DAEMON_OPERATIONS: &[&str] = &[
     "question.answer",
     "coordinator.leaving",
     "coordinator.remove",
+    "lead.switch",
 ];
 
 #[tauri::command]

@@ -289,7 +289,10 @@ export class LeadDialog {
       return
     }
     const picks = opened.kind !== 'edit' || LATER.leadSwitch
-    if (picks && !this.#picker.picked()) return
+    // An edit that keeps what the lead runs on needs no model picked: its own words and hands
+    // are saved though its harness's list is refused, empty or lacks its model.
+    const needsPick = opened.kind !== 'edit' || this.#afreshNow()
+    if (picks && needsPick && !this.#picker.picked()) return
     const ownHands = form.elements.leadOwnHands.checked
     const picked = picks ? this.#picker.values() : null
     if (opened.kind === 'draft') {

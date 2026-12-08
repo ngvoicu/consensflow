@@ -364,6 +364,41 @@ impl Context {
         self.run(reopening)
     }
 
+    /// The person switches a lead to another harness, model or effort (the page's
+    /// `lead.switch`).
+    pub fn switch_lead(
+        &self,
+        project: i64,
+        lead: i64,
+        to: SwitchTo,
+    ) -> Result<ParticipantView, EngineError> {
+        self.run(self.switching_lead(project, lead, to))
+    }
+
+    /// The person's `lead.switch`, begun where it is called.
+    pub fn begin_switch_lead(
+        &self,
+        project: i64,
+        lead: i64,
+        to: SwitchTo,
+    ) -> Answer<Result<ParticipantView, EngineError>> {
+        self.executor
+            .start_now(self.switching_lead(project, lead, to))
+    }
+
+    fn switching_lead(
+        &self,
+        project: i64,
+        lead: i64,
+        to: SwitchTo,
+    ) -> impl Future<Output = Result<ParticipantView, EngineError>> + 'static {
+        let dispatcher = Rc::clone(&self.dispatcher);
+        let asked = json!([project, lead, to.harness, to.model, to.effort]);
+        self.operation("switchLead", asked, answer, async move {
+            dispatcher.switch_lead(project, lead, to).await
+        })
+    }
+
     /// The person reopens a lead's window on its pane (the page's `lead.reopen`).
     pub fn reopen_lead(&self, project: i64, lead: i64) -> Result<(), EngineError> {
         let dispatcher = Rc::clone(&self.dispatcher);

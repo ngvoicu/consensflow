@@ -11,6 +11,7 @@ mod decide;
 mod done;
 mod fixture;
 mod land;
+mod lead_switch;
 mod moves;
 mod open;
 mod oversight;

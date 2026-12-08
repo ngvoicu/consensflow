@@ -21,6 +21,7 @@ use super::receipt::{
 use super::told::{arrived_after_all, behind_held_words, fail_for, kept_for_resume, told};
 use super::{known_message, message_task, messages, require_message, settle_answered, NewNote};
 use crate::conversations::{current_conversation, set_conversation_role_text};
+use crate::lead_switch::LEAD_AFRESH;
 use crate::meeting::{held_by_meeting, CHIEF_CUT};
 use crate::model::{self, sql_list, LedgerError, HELD_TASK_STATES};
 use crate::roles;
@@ -106,12 +107,19 @@ fn next_delivery_among(
         return Ok(None);
     }
     let serial = i64::from(roles::is_role(participant.role.as_str()));
-    // A lead's note that its turn was cut goes before whatever waits for it: its word to go on
+    // A lead's note that it was started afresh goes first: it is the first thing its fresh
+    // window is given, whatever waited before (a Resume after a switch, a launch tried again).
+    // Its note that its turn was cut goes next, before whatever waits for it: its word to go on
     // is no longer true after words that came later (`Dispatcher::withdraw_superseded_cut`).
     // The chief's queue keeps its order by age.
     let seat = participant.seat();
     let cut_first = if seat.coordinates() && !seat.is_chief() {
-        format!("NOT (m.sender_id IS NULL AND m.kind = 'note' AND m.body LIKE '{CHIEF_CUT}%'), ")
+        format!(
+            "NOT (m.sender_id IS NULL AND m.kind = 'note' AND m.task_id IS NULL \
+               AND substr(m.body, 1, {}) = '{LEAD_AFRESH}'), \
+             NOT (m.sender_id IS NULL AND m.kind = 'note' AND m.body LIKE '{CHIEF_CUT}%'), ",
+            LEAD_AFRESH.chars().count()
+        )
     } else {
         String::new()
     };

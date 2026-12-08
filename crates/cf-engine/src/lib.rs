@@ -32,6 +32,7 @@ pub mod handoff;
 pub mod host;
 mod image_facts;
 mod in_flight;
+mod lead_switch;
 mod local_network;
 mod never_began;
 mod ownership;

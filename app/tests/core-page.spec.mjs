@@ -25438,7 +25438,7 @@ test('LEAD-18 the shipped build removes a lead from its Edit: one with nothing o
   await expect(page.getByRole('button', { name: 'Remove the chief' })).toHaveCount(0)
 })
 
-test('LEAD-13a a lead is edited in what it leads and its own hands: no harness, model or effort to pick until its step, Remove since 10c, and each change says who is told when', async ({
+test('LEAD-13a a lead is edited in what it leads and its own hands, and since 11d what it runs on: Remove since 10c, and each change says who is told when', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 2560, height: 1440 })
@@ -25453,12 +25453,11 @@ test('LEAD-13a a lead is edited in what it leads and its own hands: no harness, 
   await expect(dialog.locator('.lead-dialog-help')).toHaveText(
     'What Lead 1 leads and whether it works with its own hands change in its open window, which is told at its next rest.',
   )
-  await expect(dialog.getByRole('group', { name: 'What it runs on' })).toBeHidden()
-  // Step 10c's handover is on in the shipped build (`lead-steps.js`).
+  // What it runs on is picked here since step 11d; step 10c's Remove is on in the shipped build (`lead-steps.js`).
+  await expect(dialog.getByRole('group', { name: 'What it runs on' })).toBeVisible()
+  await expect(dialog.locator('[name="leadModel"]')).toHaveValue('claude-opus-5-5')
   await expect(dialog.getByRole('button', { name: 'Remove Lead 1' })).toBeVisible()
   await expect(dialog.getByRole('note', { name: 'Its features' })).toBeHidden()
-  // No model is read: nothing is picked here.
-  expect(await calls(page, 'models.get')).toEqual([])
   await dialog.getByLabel('What it leads').fill('the checkout and the cart')
   await dialog.getByRole('button', { name: 'Save' }).click()
   await expect
@@ -25480,6 +25479,52 @@ test('LEAD-13a a lead is edited in what it leads and its own hands: no harness, 
   await expect(page.locator('#status')).toHaveText('Lead 1 is told at its next rest.')
   expect(await calls(page, 'lead.switch')).toEqual([])
 })
+
+for (const [reading, unread] of [
+  ['refused', (data) => (data.modelsRefusal = { claude: 'harness-unavailable' })],
+  ['empty', (data) => (data.models.claude.listing = listed([]))],
+  [
+    'without its model',
+    (data) =>
+      (data.models.claude.listing = listed([
+        { id: 'claude-sonnet-5', label: 'Sonnet 5', efforts: [] },
+      ])),
+  ],
+]) {
+  test(`LEAD-22 a lead's own words and hands are saved when its harness's list is ${reading}: only a new pick needs a model picked`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 2560, height: 1440 })
+    const data = leadsModel()
+    unread(data)
+    await open(page, data)
+    const edit = async () => {
+      await leadCard(page, 1).getByRole('button', { name: /^Edit Lead 1/ }).click()
+      const dialog = page.getByRole('dialog', { name: 'Edit Lead 1' })
+      await expect(dialog).toBeVisible()
+      return dialog
+    }
+    let dialog = await edit()
+    await dialog.getByLabel('What it leads').fill('the checkout and the cart')
+    await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeVisible()
+    await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect
+      .poll(() => calls(page, 'lead.change'))
+      .toEqual([{ project: 1, lead: 20, scope: 'the checkout and the cart' }])
+    await expect(dialog).toBeHidden()
+    dialog = await edit()
+    await dialog.getByRole('checkbox', { name: /^Do with your own hands/ }).check()
+    await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect
+      .poll(() => calls(page, 'lead.change'))
+      .toEqual([
+        { project: 1, lead: 20, scope: 'the checkout and the cart' },
+        { project: 1, lead: 20, ownHands: true },
+      ])
+    await expect(dialog).toBeHidden()
+    expect(await calls(page, 'lead.switch')).toEqual([])
+  })
+}
 
 test("LEAD-13a until their steps the page draws none of the later steps' controls: Project settings has no Leads and a removed lead no History; 23b's (New project's setup, Send back, Answer, Add chief) are drawn", async ({
   page,

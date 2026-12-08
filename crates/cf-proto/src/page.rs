@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 pub fn request_deadline_ms(operation: &str) -> Option<u64> {
     match operation {
         "models.get" | "project.open" | "chief.switch" | "member.add" | "member.edit"
-        | "backup.add" | "backup.change" | "lead.add" | "chief.add" => {
+        | "backup.add" | "backup.change" | "lead.add" | "chief.add" | "lead.switch" => {
             Some(crate::models::PAGE_MODEL_REQUEST_TIMEOUT_MS)
         }
         _ => None,
@@ -158,12 +158,15 @@ pub enum PageOperation {
     /// The person removes a coordinator, its work to who it names (leads step 10c): its window
     /// closes, then one write hands over everything.
     CoordinatorRemove,
+    /// The person runs a lead on another harness, model or effort (leads step 11d): it starts
+    /// afresh, keeping its participant, with one note of where its work is.
+    LeadSwitch,
 }
 
 impl PageOperation {
     /// Every operation, in the order Node's page listed them, then those this
     /// build added, in the order it added them.
-    pub const ALL: [PageOperation; 67] = [
+    pub const ALL: [PageOperation; 68] = [
         Self::ProjectsList,
         Self::ProjectOpen,
         Self::ProjectResume,
@@ -231,6 +234,7 @@ impl PageOperation {
         Self::QuestionAnswer,
         Self::CoordinatorLeaving,
         Self::CoordinatorRemove,
+        Self::LeadSwitch,
     ];
 
     /// The name the page, the app and the bridge say it by (`project.open`).
@@ -303,6 +307,7 @@ impl PageOperation {
             Self::QuestionAnswer => "question.answer",
             Self::CoordinatorLeaving => "coordinator.leaving",
             Self::CoordinatorRemove => "coordinator.remove",
+            Self::LeadSwitch => "lead.switch",
         }
     }
 
@@ -391,6 +396,7 @@ mod tests {
             "backup.change",
             "lead.add",
             "chief.add",
+            "lead.switch",
         ] {
             assert!(
                 request_deadline_ms(operation).is_some_and(|ms| ms >= two_refreshes + 15_000),
@@ -410,7 +416,7 @@ mod tests {
             .unwrap();
         let mut forwarded: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
         let mut named: Vec<&str> = PageOperation::ALL.map(PageOperation::as_str).to_vec();
-        assert_eq!(named.len(), 67);
+        assert_eq!(named.len(), 68);
         forwarded.sort_unstable();
         named.sort_unstable();
         assert_eq!(named, forwarded);
@@ -466,7 +472,7 @@ mod tests {
             "message.approve",
             "message.decline",
         ];
-        const ADDED: [&str; 39] = [
+        const ADDED: [&str; 40] = [
             "wakeup.get",
             "wakeup.set",
             "project.specs",
@@ -506,6 +512,7 @@ mod tests {
             "question.answer",
             "coordinator.leaving",
             "coordinator.remove",
+            "lead.switch",
         ];
         let listed: Vec<&str> = PageOperation::ALL.map(PageOperation::as_str).to_vec();
         assert_eq!(listed[..RECORDED.len()], RECORDED);
