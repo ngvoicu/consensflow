@@ -61,8 +61,8 @@ meant = "the_landings_mark_keeps_a_task_out_of_the_features_folder"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "the_landings_mark_keeps_a_task_out_of_the_features_folder"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/copies/accept.rs"
-find = "            if kind == \"accept\" || kind == \"land\" {"
-replace = "            if kind == \"accept\" {"
+find = "            if kind == \"accept\" || kind == \"land\" || kind == \"remove\" {"
+replace = "            if kind == \"accept\" || kind == \"remove\" {"
 
 [[plant]]
 name = "leads land: a landing a stop left marked is never told"
