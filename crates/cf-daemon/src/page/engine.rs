@@ -181,6 +181,15 @@ pub trait Engine {
     /// The person opens a lead's window again on its pane (`lead.reopen`).
     fn reopen_lead(&self, project: i64, lead: i64) -> Work<'_, Result<(), EngineError>>;
 
+    /// The person runs a lead on another harness, model or effort (`lead.switch`): it starts
+    /// afresh, keeping its participant.
+    fn switch_lead(
+        &self,
+        project: i64,
+        lead: i64,
+        to: SwitchTo,
+    ) -> Work<'_, Result<ParticipantView, EngineError>>;
+
     /// The person opens the chief's window again, where the project has a lead (`chief.reopen`).
     fn reopen_chief(&self, project: i64) -> Work<'_, Result<(), EngineError>>;
 
@@ -440,6 +449,15 @@ impl Engine for Rc<Dispatcher> {
 
     fn reopen_lead(&self, project: i64, lead: i64) -> Work<'_, Result<(), EngineError>> {
         Box::pin(Dispatcher::reopen_lead(self, project, lead))
+    }
+
+    fn switch_lead(
+        &self,
+        project: i64,
+        lead: i64,
+        to: SwitchTo,
+    ) -> Work<'_, Result<ParticipantView, EngineError>> {
+        Box::pin(Dispatcher::switch_lead(self, project, lead, to))
     }
 
     fn reopen_chief(&self, project: i64) -> Work<'_, Result<(), EngineError>> {

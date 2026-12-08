@@ -2,7 +2,8 @@
 //! page operations): `lead.add` takes its harness, model and effort as Switch chief takes a
 //! chief's ([`chief_asked`]), with what it leads and its own hands, and the engine launches its
 //! window with it; `lead.change` changes what it leads and its own hands under its open
-//! window; `lead.reopen` opens its window again; `copies.because` says, before one is made, why
+//! window; `lead.switch` runs it afresh on another harness, model or effort (step 11d);
+//! `lead.reopen` opens its window again; `copies.because` says, before one is made, why
 //! its features could have no branch and folder of their own. Each names the lead by its
 //! participant's id.
 
@@ -84,6 +85,34 @@ pub(super) async fn change(page: &Page, body: Body<'_>) -> Result<Fields, Said> 
         .borrow_mut()
         .change_lead(project, lead, scope, own_hands)?;
     one("lead", changed)
+}
+
+/// What `lead.switch` takes; any other field is refused, so a page that sends what this build
+/// does not read is told so rather than ignored.
+const SWITCH_FIELDS: [&str; 6] = ["project", "lead", "harness", "model", "effort", "read"];
+
+/// `lead.switch`: `{ project, lead, harness, model, effort?, read? }`. The pick is checked as
+/// Switch chief and Add lead check one ([`chief_asked`]), in their words, before the engine
+/// touches the lead's window; the engine refuses an id that is no lead (`no-lead`), a removed
+/// lead (`lead-removed`) and a window that would not close (`window-kept`). The lead as it runs
+/// now is the answer, with what it leads and its own hands.
+pub(super) async fn switch(page: &Page, body: Body<'_>) -> Result<Fields, Said> {
+    if let Some(field) = body.json().as_object().and_then(|fields| {
+        fields
+            .keys()
+            .find(|field| !SWITCH_FIELDS.contains(&field.as_str()))
+    }) {
+        return Err(Said(format!(
+            "lead.switch takes project, lead, harness, model, effort and read, not {field}"
+        )));
+    }
+    let project = body.whole("project")?;
+    let lead = body.whole("lead")?;
+    let picked = chief_asked(page, body, true).await?;
+    one(
+        "lead",
+        page.engine.switch_lead(project, lead, picked).await?,
+    )
 }
 
 /// `lead.reopen`: `{ project, lead }`; its lane says the rest.

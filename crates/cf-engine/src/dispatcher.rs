@@ -269,7 +269,11 @@ impl Dispatcher {
     /// The chief asked for: a harness whose windows ConsensFlow opens, and a model of
     /// it. Whether the harness lists that model is the daemon's to ask, which reads the
     /// lists ([`cf_proto::models`]).
-    fn require_chief(&self, harness: &str, model: Option<&str>) -> Result<(), EngineError> {
+    pub(crate) fn require_chief(
+        &self,
+        harness: &str,
+        model: Option<&str>,
+    ) -> Result<(), EngineError> {
         let model = require_chief_model(model)?;
         self.require_adapter(harness)?;
         cf_ledger::model::require_model_id(model)?;
