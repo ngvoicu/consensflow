@@ -149,7 +149,7 @@ async fn coordinator_remove_takes_a_handover_only_of_its_shape_and_a_refusal_wri
                 .give(staffing.project, "chief", "Not lead-1's feature")
                 .task
                 .number;
-            let shape = "handover is { features: { \"T-9\": \"lead-2\" }, rest: \"chief\" }, each part left out or given";
+            let shape = "handover is { features: { \"T-9\": \"lead-2\" }, rest: \"lead-1\" }, each part left out or given";
             let malformed: Vec<(Value, String)> = vec![
                 (json!(null), format!("{shape}, not null")),
                 (json!("chief"), format!("{shape}, not \"chief\"")),

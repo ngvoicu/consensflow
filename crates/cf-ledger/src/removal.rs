@@ -271,6 +271,9 @@ pub(crate) fn remove_coordinator(
     })
 }
 
+/// Who leaves, the id of the rest's inheritor, and each feature's id with its inheritor's.
+type Resolved = (ParticipantRow, i64, Vec<(i64, i64)>);
+
 /// The removal `handover` asks for, resolved to ids once: who leaves, the inheritor of the rest,
 /// and each feature it owns to its inheritor (a line left out takes the default). Refused as the
 /// write is: `last-coordinator`, `lead-removed`, `not-a-coordinator`, `unknown-inheritor`,
@@ -280,7 +283,7 @@ fn resolve(
     project: i64,
     who: i64,
     handover: &Handover,
-) -> Result<(ParticipantRow, i64, Vec<(i64, i64)>), LedgerError> {
+) -> Result<Resolved, LedgerError> {
     let left = crate::handover::require_removable(store, project, who)?;
     let default = default_heir(store, project, left.id)?;
     let rest = match &handover.rest {

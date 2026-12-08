@@ -112,8 +112,8 @@ find = "    store.write(|store| {\n        let (left, rest, features) = resolve(
 replace = "    let run = |store: &mut Store| {\n        let (left, rest, features) = resolve(store, project, who, handover)?;\n"
 [[plant.edit]]
 file = "crates/cf-ledger/src/removal.rs"
-find = "        })\n    })\n}\n\n/// The removal `handover` asks for"
-replace = "        })\n    };\n    run(store)\n}\n\n/// The removal `handover` asks for"
+find = "        })\n    })\n}\n\n/// Who leaves, the id of the rest"
+replace = "        })\n    };\n    run(store)\n}\n\n/// Who leaves, the id of the rest"
 
 [[plant]]
 name = "leads handover work: an unseen answer to a pause leaves the pause behind"

@@ -158,7 +158,7 @@ pub(super) async fn remove(page: &Page, body: Body<'_>) -> Result<Fields, Said> 
 /// The handover as the page names it: each feature by its task (`T-9`) to a coordinator's
 /// handle, and the rest to one. Anything else is refused, in words that say what it takes.
 fn handover_asked(given: Option<&Value>) -> Result<Handover, Said> {
-    const SHAPE: &str = "handover is { features: { \"T-9\": \"lead-2\" }, rest: \"chief\" }, each part left out or given";
+    const SHAPE: &str = "handover is { features: { \"T-9\": \"lead-2\" }, rest: \"lead-1\" }, each part left out or given";
     let Some(given) = given else {
         return Ok(Handover::default());
     };
