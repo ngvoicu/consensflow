@@ -427,6 +427,31 @@ mod tests {
         );
     }
 
+    /// The `workspace` job's engine part, on the hosted Mac and Windows, runs the dispatcher's
+    /// whole suite with the test threads every ledger of which allocates through SQLite: it too
+    /// is built without the memory count, whose one lock the threads queue on, and N35's model
+    /// spreads its 400 seeds over four threads (T-2650: the step reached its 45 minutes on a
+    /// hosted Mac, main run 47904194415).
+    #[test]
+    fn the_workspace_jobs_engine_part_runs_on_a_sqlite_without_its_memory_count() {
+        let workflow = fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/ci.yml"),
+        )
+        .unwrap();
+        let job: String = workflow
+            .lines()
+            .skip_while(|line| *line != "  workspace:")
+            .skip(1)
+            .take_while(|line| !(line.starts_with("  ") && !line.starts_with("   ")))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        let step = "      - if: matrix.part == 'engine'\n        run: cargo test -p cf-engine -p cf-harness\n        env:\n          CF_N35_JOBS: 4\n          LIBSQLITE3_FLAGS: -DSQLITE_DEFAULT_MEMSTATUS=0\n        timeout-minutes: ";
+        assert!(
+            job.contains(step),
+            "ci.yml's workspace job runs its engine part as:\n{step}\n{job}"
+        );
+    }
+
     #[test]
     fn check_takes_no_arguments() {
         let (mut out, mut err) = (Vec::new(), Vec::new());

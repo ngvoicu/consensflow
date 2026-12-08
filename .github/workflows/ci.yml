@@ -178,8 +178,20 @@ jobs:
       # 45 each: N35's model (400 seeds, one test, 135 s on a quick Mac) took 13 minutes on a
       # hosted Mac in the dispatcher's own run (45919558645), the engine's part's tests about
       # 20 and the rest's about 21 to 28 with the build (main's runs of 2026-11-27 to 29).
+      # The engine's part grew to the hosted Mac's 45 minutes (alpha.26's main run
+      # 47904194415: 44m45s, and a time-out), all but 2 of them the dispatcher's suite.
+      # Its tests' ledgers all allocate through SQLite's one process-wide memory-count
+      # lock, which the test threads queue on (T-2620), so this part's SQLite is built
+      # without the count, as platform-free's dispatcher step is, and N35's model spreads
+      # its 400 seeds over 4 threads. T-2650, the step on a Mac with 3 test threads: 19.8
+      # minutes before, 9.0 after (sys time 22 minutes to 2); on Windows the model alone
+      # took 175 s before and 92 s after, the same totals. The rest's part tests the SQLite
+      # the app ships (cf-ledger, cf-daemon).
       - if: matrix.part == 'engine'
         run: cargo test -p cf-engine -p cf-harness
+        env:
+          CF_N35_JOBS: 4
+          LIBSQLITE3_FLAGS: -DSQLITE_DEFAULT_MEMSTATUS=0
         timeout-minutes: 45
       - if: matrix.part == 'rest'
         run: cargo test --workspace --exclude app --exclude cf-e2e --exclude cf-engine --exclude cf-harness --exclude cf-publish
@@ -496,7 +508,7 @@ jobs:
       # every seed's ledger takes at each allocation (T-2620: 4 threads ran slower than
       # 1), so this step's SQLite is built without the count (SQLITE_DEFAULT_MEMSTATUS=0;
       # no code of ours reads it): 4 threads then run the model about 4 times as fast.
-      # The workspace job's engine part tests the SQLite the app ships.
+      # The workspace job's rest part tests the SQLite the app ships.
       - run: cargo test --package cf-engine --test dispatcher
         env:
           CF_KIT_PACED: 1
