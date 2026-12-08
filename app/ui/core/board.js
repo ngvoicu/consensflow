@@ -2269,14 +2269,15 @@ export class TaskDrawer {
   }
 
   /**
-   * Changes (CPT-10), where the task has a copy of its own that was made, or is a feature with
-   * one: what it changed there, or what the feature would land, read in the Changes viewer. A
-   * task that works in the project's folder or in another's copy, or whose copy was never made,
-   * has none.
+   * Changes (CPT-10), where the task's view has a copy that was made, or is a feature with one:
+   * what it changed there, or what the feature would land, read in the Changes viewer. The copy
+   * may be an earlier task's that a follow-up works on in (`--of`, `--after`): the follow-up's
+   * changes are its own. A task that works in the project's folder, or whose copy was never
+   * made, has none.
    */
   #changes(task) {
     const copy = task.feature ? task.feature.copy : task.copy
-    if (!copy?.madeAt || (copy.task ?? task.number) !== task.number) return null
+    if (!copy?.madeAt) return null
     return button(
       'Changes',
       'quiet-button',

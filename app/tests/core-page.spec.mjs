@@ -28207,6 +28207,38 @@ test('LEAD-38 Changes opens from the drawer of a task with a copy of its own, sa
   expect(await calls(page, 'changes.file')).toEqual([])
 })
 
+test("LEAD-38 a follow-up that works in an earlier task's copy has Changes in its drawer, read for itself", async ({
+  page,
+}) => {
+  const data = changesModel()
+  // T-7 follows T-2 up (--of), in T-2's copy: its copy is T-2's, made, and named for T-2.
+  const zeus = data.boards[1].lanes.find((lane) => lane.participant.handle === 'zeus')
+  const followUp = task(7, 'Follow the parser up', 'done', 'chief', 'zeus', 1, {
+    copy: { ...data.tasks['1:2'].copy },
+  })
+  zeus.tasks.push(followUp)
+  data.tasks['1:7'] = { ...followUp, messages: [] }
+  data.changes['1:7'] = {
+    against: { kind: 'target', name: 'main', base: commitOf(1), head: commitOf(9) },
+    files: [{ path: 'src/parser.js', status: 'modified', added: 5, removed: 2 }],
+    diffs: { 'src/parser.js': { parts: ['@@ -1 +1 @@\n-a\n+b\n'], cut: { shown: 12, total: 900 } } },
+  }
+  await open(page, data)
+  await page.locator('button.card[data-task="7"]').click()
+  const drawer = page.getByRole('complementary', { name: 'Task T-7' })
+  const changes = drawer.getByRole('button', { name: 'Changes: what T-7 changed' })
+  await expect(changes).toBeVisible()
+  await changes.click()
+  const dialog = changesDialog(page)
+  await expect(dialog.locator('.changes-task')).toHaveText('T-7Follow the parser up')
+  await expect(dialog.locator('.changes-path')).toHaveText(['src/parser.js'])
+  expect(await calls(page, 'changes.list')).toEqual([{ project: 1, task: 7 }])
+  // Its diff's command runs in the copy it works in: T-2's folder.
+  await dialog.locator('.changes-file').first().click()
+  await expect(dialog.locator('.changes-command-where')).toHaveText(`Run this in ${COPIES}/T-2:`)
+  expect(await calls(page, 'changes.file')).toEqual([{ project: 1, task: 7, path: 'src/parser.js' }])
+})
+
 test('LEAD-38 a file of Changes is read a part at a time, the next sent back as given, a cut said with the command that shows all; binary, too large and a refusal each said', async ({
   page,
 }) => {
@@ -28368,7 +28400,7 @@ test("LEAD-38 a landed feature's Changes says nothing is new and offers its whol
   expect((await calls(page, 'changes.list')).at(-1)).toEqual({ project: 1, task: 9 })
 })
 
-test('LEAD-38 a landing held at the gate opens its feature\'s Changes; a task with no copy of its own, or one never made, has no Changes', async ({
+test('LEAD-38 a landing held at the gate opens its feature\'s Changes; a task with no copy, or one never made, has no Changes', async ({
   page,
 }) => {
   const data = leadsModel()
@@ -28417,7 +28449,7 @@ test('LEAD-38 a landing held at the gate opens its feature\'s Changes; a task wi
   await expect(dialog.locator('.changes-task')).toHaveText('T-11The docs site, new index')
   await expect(which).toBeHidden()
   await dialog.getByRole('button', { name: 'Close' }).click()
-  // T-12 works with no copy of its own, and T-9's copy, in its drawer, was never made.
+  // T-12's view has no copy, and T-9's copy, in its drawer, was never made.
   await page.locator('button.card[data-task="12"]').click()
   const drawer = page.locator('#task-drawer')
   await expect(drawer).toHaveAttribute('aria-label', 'Task T-12')
