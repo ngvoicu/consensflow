@@ -234,4 +234,25 @@ impl Engine for Scripted {
     fn require_adapter(&self, _: &str) -> Result<(), EngineError> {
         unreachable!("{UNUSED}")
     }
+
+    fn changes_list(
+        &self,
+        _: i64,
+        _: i64,
+        _: Option<String>,
+        _: bool,
+    ) -> Work<'_, Result<cf_proto::changes::ChangesPage, EngineError>> {
+        unreachable!("{UNUSED}")
+    }
+
+    fn changes_file(
+        &self,
+        _: i64,
+        _: i64,
+        _: String,
+        _: u64,
+        _: bool,
+    ) -> Work<'_, Result<cf_proto::changes::ChangePart, EngineError>> {
+        unreachable!("{UNUSED}")
+    }
 }

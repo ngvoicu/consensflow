@@ -69,6 +69,7 @@ pub use conversations::{
     ChiefSwitch, HistoryAsk, TranscriptBoundary, FIELD_MAX, HISTORY_FIND_MAX, HISTORY_PART,
     HISTORY_SCAN_BYTES, ID_SHOWN, NATIVE_SESSION_MAX, TRANSCRIPT_ITEM_MAX,
 };
+pub use copies::ChangesBasis;
 pub use copies::{
     AcceptPlan, ApprovedLanding, Bring, Brought, Carried, CopyDelivery, CopyRow, CopyWords, Landed,
     LandingAttempt, LandingPlan, Look, Named, Seen, ToLook, LANDING,

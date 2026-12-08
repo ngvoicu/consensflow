@@ -69,6 +69,7 @@ mod compaction_window;
 mod computer_use;
 mod coordinator_removal;
 mod copies_accept;
+mod copies_changes;
 mod copies_land;
 mod copies_launch;
 mod decided_results;

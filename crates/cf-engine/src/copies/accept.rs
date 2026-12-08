@@ -56,7 +56,7 @@ pub(super) fn refused(kind: &'static str, words: impl Into<String>) -> Refused {
 }
 
 /// Bound the encoded Windows command line, including conservative quoting space.
-fn path_batches(paths: &[String]) -> Result<Vec<Vec<&str>>, git::Failed> {
+pub(super) fn path_batches(paths: &[String]) -> Result<Vec<Vec<&str>>, git::Failed> {
     const MAX_PATH_UNITS: usize = 20_000;
     let mut batches: Vec<Vec<&str>> = Vec::new();
     let mut batch = Vec::new();

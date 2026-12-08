@@ -1,0 +1,42 @@
+# Leads step 24b (T-2673, `[LEAD-38]`, CPT-10): a task's and a feature's Changes, `changes.list`
+# and `changes.file`. Each plant takes out one check whose loss is silent and costly: a carried
+# file's content (a token in `.mcp.json`) shown on the page, a diff run on a file over its bound
+# (past git's 64 MiB a stream), and a new file read through a link that was swapped in for it.
+#
+# Every name holds `leads changes`: `cargo xtask plants daemon "leads changes"` runs them all.
+
+[[plant]]
+name = "leads changes: a carried path is listed and shown"
+meant = "no_carried_path_is_listed_or_shown_and_the_page_counts_those_left_out"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "copies_changes::no_carried_path_is_listed_or_shown_and_the_page_counts_those_left_out"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/changes.rs"
+find = "fn hidden(path: &str, carried: &[String]) -> bool {\n    is_carried(path, carried)\n}\n"
+replace = "fn hidden(path: &str, carried: &[String]) -> bool {\n    let _ = (path, carried, is_carried);\n    false\n}\n"
+
+[[plant]]
+name = "leads changes: a tracked file's diff is run with a side over 2 MiB"
+meant = "no_diff_is_run_where_a_side_is_over_2_mib"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "copies_changes::no_diff_is_run_where_a_side_is_over_2_mib"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/changes.rs"
+find = "        if over(before) || over(after) {\n"
+replace = "        if over(None) && (over(before) || over(after)) {\n"
+
+[[plant]]
+name = "leads changes: a new file over 2 MiB is read and shown"
+meant = "no_diff_is_run_where_a_side_is_over_2_mib"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "copies_changes::no_diff_is_run_where_a_side_is_over_2_mib"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/changes.rs"
+find = "            Some(Opened::File { size, .. }) if size > FILE_MOST => Whole::TooLarge(TooLarge {\n"
+replace = "            Some(Opened::File { size, .. }) if size > FILE_MOST * 1024 => Whole::TooLarge(TooLarge {\n"
+
+[[plant]]
+name = "leads changes: a new file is read through a link swapped in for it"
+meant = "a_path_swapped_for_a_link_between_the_look_and_the_open_is_not_read"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "copies::changes::tests::a_path_swapped_for_a_link_between_the_look_and_the_open_is_not_read"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/copies/changes.rs"
+find = "    Ok(same_file(seen, &opened).then_some(file))\n"
+replace = "    let _ = (seen, opened, same_file);\n    Ok(Some(file))\n"

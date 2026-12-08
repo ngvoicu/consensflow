@@ -2,7 +2,7 @@
 
 use super::Ledger;
 use crate::copies::{
-    self, AcceptPlan, ApprovedLanding, Brought, Carried, CopyRow, CopyWords, Landed,
+    self, AcceptPlan, ApprovedLanding, Brought, Carried, ChangesBasis, CopyRow, CopyWords, Landed,
     LandingAttempt, LandingPlan, Look, Named, Seen, ToLook,
 };
 use crate::model::LedgerError;
@@ -249,5 +249,10 @@ impl Ledger {
         number: i64,
     ) -> Result<Vec<(i64, String)>, LedgerError> {
         copies::land::unaccepted_under(&self.store, project, number)
+    }
+
+    /// What task `number`'s Changes compare (leads step 24b): read only.
+    pub fn changes_basis(&self, project: i64, number: i64) -> Result<ChangesBasis, LedgerError> {
+        copies::changes::basis(&self.store, project, number)
     }
 }

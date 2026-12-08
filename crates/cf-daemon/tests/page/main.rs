@@ -78,7 +78,7 @@ const UNREACHED: &str =
 /// The operations this build added to Node's: no recording of Node's asks
 /// them, and the page's own unit tests (`src/page/tests`) do. `harnesses.missing` is
 /// what is left of Node's `agents.list`.
-const ADDED: [PageOperation; 41] = [
+const ADDED: [PageOperation; 43] = [
     PageOperation::HarnessesMissing,
     PageOperation::WakeUpGet,
     PageOperation::WakeUpSet,
@@ -120,6 +120,8 @@ const ADDED: [PageOperation; 41] = [
     PageOperation::CoordinatorLeaving,
     PageOperation::CoordinatorRemove,
     PageOperation::LeadSwitch,
+    PageOperation::ChangesList,
+    PageOperation::ChangesFile,
 ];
 
 /// Every operation of Node's page is asked by some trace: what the traces hold

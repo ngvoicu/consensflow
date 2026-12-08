@@ -7,6 +7,7 @@
 //! such row every task works in the project's folder, as before.
 
 pub(crate) mod accept;
+pub(crate) mod changes;
 pub(crate) mod land;
 
 pub(crate) use accept::{
@@ -14,6 +15,7 @@ pub(crate) use accept::{
     require_not_accepting, require_not_held, stopped, tell_stopped,
 };
 pub use accept::{AcceptPlan, Bring, Brought, Seen};
+pub use changes::ChangesBasis;
 pub use land::{ApprovedLanding, Landed, LandingAttempt, LandingPlan, Look, ToLook, LANDING};
 
 use rusqlite::{params, OptionalExtension};
