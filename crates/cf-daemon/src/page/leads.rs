@@ -7,7 +7,7 @@
 //! its features could have no branch and folder of their own. Each names the lead by its
 //! participant's id.
 
-use cf_ledger::{NewChief, NewLead};
+use cf_ledger::{NewChief, NewLead, ParticipantView};
 use serde_json::{json, Value};
 
 use super::body::{one, Body, Fields, Said};
@@ -74,22 +74,41 @@ pub(super) async fn add_chief(page: &Page, body: Body<'_>) -> Result<Fields, Sai
     )
 }
 
+/// The lead a request names, by its participant's id: `lead.change`'s and `lead.switch`'s.
+fn lead_named(body: Body<'_>) -> Result<i64, Said> {
+    let lead = body.whole("lead")?;
+    Ok(lead)
+}
+
+/// A lead as an operation answers it, under its one key.
+fn answered(changed: ParticipantView) -> Result<Fields, Said> {
+    one("lead", changed)
+}
+
 /// `lead.change`: `{ project, lead, scope?, ownHands? }`, at least one of the two.
 pub(super) async fn change(page: &Page, body: Body<'_>) -> Result<Fields, Said> {
     let project = body.whole("project")?;
-    let lead = body.whole("lead")?;
+    let lead = lead_named(body)?;
     let scope = body.get("scope").map(|given| scope_words(Some(given)));
     let own_hands = own_hands_given(body)?;
     let changed = page
         .ledger
         .borrow_mut()
         .change_lead(project, lead, scope, own_hands)?;
-    one("lead", changed)
+    answered(changed)
 }
 
-/// What `lead.switch` takes; any other field is refused, so a page that sends what this build
-/// does not read is told so rather than ignored.
-const SWITCH_FIELDS: [&str; 6] = ["project", "lead", "harness", "model", "effort", "read"];
+/// What `lead.switch` takes beside the field that names its lead ([`lead_named`]); any other
+/// field is refused, so a page that sends what this build does not read is told so rather than
+/// ignored.
+const SWITCH_FIELDS: [&str; 5] = ["project", "harness", "model", "effort", "read"];
+
+/// Whether `field` is one `lead.switch` reads: a field of its pick or project, or the one
+/// [`lead_named`] reads the lead from (asked of it, so the field's name is said in one place).
+fn switch_reads(field: &str) -> bool {
+    SWITCH_FIELDS.contains(&field)
+        || lead_named(Body::new(&serde_json::json!({ field: 1 }))).is_ok()
+}
 
 /// `lead.switch`: `{ project, lead, harness, model, effort?, read? }`. The pick is checked as
 /// Switch chief and Add lead check one ([`chief_asked`]), in their words, before the engine
@@ -97,22 +116,19 @@ const SWITCH_FIELDS: [&str; 6] = ["project", "lead", "harness", "model", "effort
 /// lead (`lead-removed`) and a window that would not close (`window-kept`). The lead as it runs
 /// now is the answer, with what it leads and its own hands.
 pub(super) async fn switch(page: &Page, body: Body<'_>) -> Result<Fields, Said> {
-    if let Some(field) = body.json().as_object().and_then(|fields| {
-        fields
-            .keys()
-            .find(|field| !SWITCH_FIELDS.contains(&field.as_str()))
-    }) {
+    if let Some(field) = body
+        .json()
+        .as_object()
+        .and_then(|fields| fields.keys().find(|field| !switch_reads(field)))
+    {
         return Err(Said(format!(
             "lead.switch takes project, lead, harness, model, effort and read, not {field}"
         )));
     }
     let project = body.whole("project")?;
-    let lead = body.whole("lead")?;
+    let lead = lead_named(body)?;
     let picked = chief_asked(page, body, true).await?;
-    one(
-        "lead",
-        page.engine.switch_lead(project, lead, picked).await?,
-    )
+    answered(page.engine.switch_lead(project, lead, picked).await?)
 }
 
 /// `lead.reopen`: `{ project, lead }`; its lane says the rest.

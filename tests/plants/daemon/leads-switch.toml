@@ -124,8 +124,8 @@ meant = "a_field_of_the_wrong_type_or_one_it_does_not_take_is_refused"
 runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "page::tests::lead_switch::a_field_of_the_wrong_type_or_one_it_does_not_take_is_refused"]]
 [[plant.edit]]
 file = "crates/cf-daemon/src/page/leads.rs"
-find = "            .find(|field| !SWITCH_FIELDS.contains(&field.as_str()))"
-replace = "            .find(|field| field.is_empty())"
+find = "        .and_then(|fields| fields.keys().find(|field| !switch_reads(field)))"
+replace = "        .and_then(|fields| fields.keys().find(|field| field.is_empty()))"
 
 [[plant]]
 name = "leads switch: the page does not check the pick"
@@ -133,5 +133,5 @@ meant = "a_refused_pick_is_said_as_switch_chief_says_it_and_leaves_the_window"
 runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "page::tests::lead_switch::a_refused_pick_is_said_as_switch_chief_says_it_and_leaves_the_window"]]
 [[plant.edit]]
 file = "crates/cf-daemon/src/page/leads.rs"
-find = "    let lead = body.whole(\"lead\")?;\n    let picked = chief_asked(page, body, true).await?;\n    one(\n        \"lead\",\n        page.engine.switch_lead(project, lead, picked).await?,\n    )"
-replace = "    let lead = body.whole(\"lead\")?;\n    let picked = cf_engine::SwitchTo {\n        harness: body.text(\"harness\").into_owned(),\n        model: body.text(\"model\").into_owned(),\n        effort: body.get(\"effort\").and_then(Value::as_str).map(str::to_owned),\n        model_name: None,\n    };\n    one(\n        \"lead\",\n        page.engine.switch_lead(project, lead, picked).await?,\n    )"
+find = "    let lead = lead_named(body)?;\n    let picked = chief_asked(page, body, true).await?;\n    answered(page.engine.switch_lead(project, lead, picked).await?)"
+replace = "    let lead = lead_named(body)?;\n    let picked = cf_engine::SwitchTo {\n        harness: body.text(\"harness\").into_owned(),\n        model: body.text(\"model\").into_owned(),\n        effort: body.get(\"effort\").and_then(Value::as_str).map(str::to_owned),\n        model_name: None,\n    };\n    answered(page.engine.switch_lead(project, lead, picked).await?)"
